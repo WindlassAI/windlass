@@ -24,7 +24,7 @@ ok() { echo "ok   $*" >&2; }
 stack_env() { # directory project
   mkdir -p "$1"
   printf '%s\n' "COMPOSE_PROJECT_NAME=$2" SELFHOST_HTTP_PORT=1 SELFHOST_GATEWAY_PORT=2 "SELFHOST_VOLUME=$2_none" \
-    SELFHOST_RELEASE=check RIVET_ADMIN_TOKEN=x WLP_SECRET=x WLP_PUBLIC_URL=http://127.0.0.1:1 \
+    SELFHOST_RELEASE=check SELFHOST_ENGINE_TAG=check RIVET_ADMIN_TOKEN=x WLP_SECRET=x WLP_PUBLIC_URL=http://127.0.0.1:1 \
     WLP_PUBLIC_ENDPOINT=http://127.0.0.1:2 WLP_DEMO=0 WLP_SANDBOX=fake > "$1/stack.env"
 }
 stack_env "$tmp/stack" wlp-offsite-check
