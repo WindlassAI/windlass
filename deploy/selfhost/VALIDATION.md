@@ -242,7 +242,7 @@ A further small-archive run with `SELFHOST_CHECK_ENGINE_IMAGE` set to the local 
 
 ## Restore drill
 
-The full drill was not run on this host: the live stack and its session containers kept the 1-minute load near 2, and a second engine catching up on live data would push it past the limit. Run it on an idle host that has the live images (or after loading them), from the repository root:
+The full drill was not run on this host: the live stack and its session containers kept the 1-minute load near 2, and a second engine catching up on live data would push it past the limit. It ran on the two-vCPU AWS host of the [engine readiness drill](#engine-readiness-drill-28-november-2026) with a copy of a live archive. With Rivet's default 5 s storage command deadline the restored engine never became ready. With `command_timeout_ms` 600000 the server was healthy 10 s after it started, and the account and session counts matched the source. That run also showed the drill clearing its own wait timeouts. It now keeps them, waits for the engine's readiness instead of its CPU, and gives the drill engine this checkout's `engine.json`. Run it on an idle host that has the live images (or after loading them), from the repository root:
 
 ```sh
 SELFHOST_BACKUP_AGE_IDENTITY=/secure/windlass-backup.agekey \

@@ -29,8 +29,9 @@ done
 [[ -z $(docker ps -aq --filter "label=com.docker.compose.project=$drill_project") ]] ||
   fail "containers of $drill_project already exist; remove them first"
 # Compose prefers the shell's variables over an env file. Clear every stack setting, so only the files
-# written below decide what the drill runs.
-while IFS= read -r var; do unset "$var"; done < <(compgen -e | grep -E '^(COMPOSE_|WLP_|RIVET_|SELFHOST_)' | grep -vE '^SELFHOST_(DRILL|BACKUP)_')
+# written below decide what the drill runs. The wait timeouts are read only by stack-wait.sh, never by Compose.
+while IFS= read -r var; do unset "$var"; done < <(compgen -e | grep -E '^(COMPOSE_|WLP_|RIVET_|SELFHOST_)' |
+  grep -vE '^SELFHOST_(DRILL|BACKUP)_|^SELFHOST_(ENGINE_SETTLE_TIMEOUT|ENGINE_READY_TIMEOUT|SERVER_HEALTH_TIMEOUT)$')
 
 load_ok() {
   awk -v max="$max_load" '{ exit !($1 < max) }' /proc/loadavg || fail "1-minute load $(cut -d' ' -f1 /proc/loadavg) is not below $max_load"
@@ -81,6 +82,7 @@ stack = {
     "SELFHOST_GATEWAY_PORT": gateway_port,
     "SELFHOST_VOLUME": project + "_pending",
     "SELFHOST_RELEASE": "drill",
+    "SELFHOST_ENGINE_TAG": "drill",
     "SELFHOST_SERVER_ENV_FILE": run + "/drill.server.env",
     "SELFHOST_ENGINE_ORIGIN": value(ee, "RIVET__TOPOLOGY__DATACENTERS__DEFAULT__PUBLIC_URL"),
     "SELFHOST_ISSUER_GENERATION": value(ee, "RIVET__AUTH__JWT__ISSUER_GENERATION"),
@@ -112,10 +114,17 @@ source_project=${src[0]} source_volume=${src[1]}
 [[ $source_project != "$drill_project" ]] || fail "the source and drill projects are the same"
 [[ $http_port != "${src[3]}" && $gateway_port != "${src[2]}" ]] || fail "the drill ports equal the source's"
 
-# Lower priority than any real stack, a CPU cap, and no restarts: a failing drill stays down.
-cat > "$run/drill.compose.yaml" <<'YAML'
+# Lower priority than any real stack, a CPU cap, and no restarts: a failing drill stays down. The engine
+# reads this checkout's engine.json, whatever the source image carries: with Rivet's default 5 s storage
+# command deadline the start-up clean-up of a long-running stack's index never finishes.
+grep -q '"command_timeout_ms"' "$kit/engine.json" || fail "engine.json sets no storage command_timeout_ms"
+cat > "$run/drill.compose.yaml" <<YAML
 services:
-  engine: { cpu_shares: 256, cpus: 1.0, restart: "no" }
+  engine:
+    cpu_shares: 256
+    cpus: 1.0
+    restart: "no"
+    volumes: [{ type: bind, source: $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$kit/engine.json"), target: /etc/rivet/engine.json, read_only: true }]
   server: { cpu_shares: 256, cpus: 0.75, restart: "no" }
 YAML
 docker tag "${src[4]}" "$drill_project-engine:drill"
@@ -156,10 +165,7 @@ wait_guard=load_ok
 echo "Starting the drill engine" >&2
 "${dc[@]}" up -d --no-build engine >&2
 engine=$("${dc[@]}" ps -q engine)
-engine_settled "$engine" "$gateway_port" || {
-  curl -fsS --max-time 3 -o /dev/null "http://127.0.0.1:$gateway_port/health" || fail "the drill engine never became healthy"
-  echo "The drill engine is healthy but still busy; starting the server" >&2
-}
+engine_ready "$engine" || fail "the drill engine did not become ready"
 echo "Starting the drill server" >&2
 "${dc[@]}" up -d --no-build server >&2
 server=$("${dc[@]}" ps -q server)
