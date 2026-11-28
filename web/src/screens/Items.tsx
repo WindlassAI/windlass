@@ -633,9 +633,7 @@ export function NewItemDialog({
 								) : null}
 							</RunLine>
 							{planning ? (
-								<p className="field-note">
-									{planningLine(runModelName(planning, accountModels.list), runOf(selectedLayers, "reviewer").agent)}
-								</p>
+								<p className="field-note">{planningLine(planning.agent, runModelName(planning, accountModels.list))}</p>
 							) : null}
 							{destination.wait ? (
 								<p className="field-note tone-warn">

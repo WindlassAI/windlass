@@ -785,11 +785,10 @@ async function defaultBuilder(
 	}
 	try {
 		if (!profile) throw new UserError("Choose an available sandbox profile.", { code: "bad_profile" });
-		// A one-implementer plan reuses this Windlass workspace, with the build model.
-		const build =
-			job.role === "planner"
-				? resolveRun({ ...job.context, item: { ...job.context.item, harness: "windlass" } }, "builder")
-				: null;
+		// A one-implementer plan reuses the planner's workspace, its agent switching to the build model: the planner
+		// runs the item's agent, which is the one that builds.
+		const builder = job.role === "planner" ? resolveRun(job.context, "builder") : null;
+		const build = builder && builder.agent === run.agent ? builder : null;
 		const session = await makeSession(
 			owner,
 			{

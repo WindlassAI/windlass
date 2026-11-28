@@ -5712,7 +5712,7 @@ const pushedRun = (head: string) => [
 	const single = walk(proposed, [{ kind: "answer", choice: alternative?.id }]);
 	expect(
 		"a split plan's CI fallback starts one implementer from the approval question",
-		alternative?.label === "Use the current Windlass session as one implementer" &&
+		alternative?.label === "Use the current session as one implementer" &&
 			single.item.mode === "single" &&
 			!single.item.jobs?.length &&
 			single.item.run?.step.kind === "implement" &&

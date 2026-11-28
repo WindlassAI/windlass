@@ -280,7 +280,7 @@ test("an approval block holds back approving the feature, as on the web, and say
 		kind: "plan_approval",
 		approvalBlock: block,
 		choices: [
-			{ id: "run_single", label: "Use the current Windlass session as one implementer" },
+			{ id: "run_single", label: "Use the current session as one implementer" },
 			choice("revise"),
 			choice("give_up"),
 		],

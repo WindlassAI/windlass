@@ -109,7 +109,7 @@ test("a planner's case for one implementer is a plan update: the plan post in Sl
 		id: `${id}:q4`,
 		kind,
 		choices: [
-			{ id: "run_single", label: "Approve the current Windlass session as one implementer" },
+			{ id: "run_single", label: "Approve the current session as one implementer" },
 			{ id: "orchestrate_anyway", label: "Ask for subtasks" },
 		],
 	});

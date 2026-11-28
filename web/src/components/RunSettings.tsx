@@ -22,6 +22,7 @@ import { effortsOf, harnessOptions } from "../lib/models";
 import {
 	SOURCE_WORDS,
 	payerWords,
+	planningLine,
 	placeName,
 	runModelName,
 	runOf,
@@ -523,7 +524,9 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 			</Loading>
 		);
 	const run = runOf({ account: defaults, sizes: inputs.sizes });
-	const planning = runOf({ account: defaults, sizes: inputs.sizes }, "planner");
+	// Windlass's planning model: it plans and reviews what Windlass builds, and checks plans and writes summaries for
+	// every agent. Another agent plans and reviews what it builds itself, on the model it builds with.
+	const planning = runOf({ account: defaults, sizes: inputs.sizes }, "critic");
 	const change = (patch: AccountDefaultsPatch) =>
 		save(async () => {
 			const next = await client.user(auth).saveAccountDefaults(patch);
@@ -533,11 +536,17 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 		<div className="run-default">
 			<h3 className="usage-title">Builds with</h3>
 			<AgentFields run={run} inputs={inputs} disabled={saving} onChange={change} />
-			<h3 className="usage-title">Plans &amp; reviews with</h3>
+			<h3 className="usage-title">{planningTitle(run.agent)}</h3>
+			{run.agent !== "windlass" && <p className="field-note">{planningLine(run.agent, "")}</p>}
 			<AgentFields run={planning} inputs={inputs} disabled={saving} review={defaults} onChange={change} />
 			{status}
 		</div>
 	);
+}
+
+/** The heading over Windlass's planning model: what it does there, given the agent that builds. */
+function planningTitle(builder: HarnessId): string {
+	return builder === "windlass" ? "Plans & reviews with" : "Checks plans & writes summaries with";
 }
 
 // ---- a repository's overrides ---------------------------------------------------------------------
@@ -616,7 +625,7 @@ export function RepositoryOverrides({
 		sizes: inputs.sizes,
 	};
 	const run = runOf(layers);
-	const planning = runOf(layers, "planner");
+	const planning = runOf(layers, "critic");
 	const hosted = runOf({ ...layers, item: { place: "hosted" } satisfies RunSettings });
 	const change = (patch: AccountDefaultsPatch) => persist(async () => onSaved(await save(patch)));
 	const reset = (patch: AccountDefaultsPatch) => {
@@ -664,8 +673,13 @@ export function RepositoryOverrides({
 				<AgentFields run={run} inputs={inputs} disabled={saving} onChange={change} />
 			</OverrideRow>
 			<OverrideRow
-				title="Plans &amp; reviews"
-				value={runWords(planning, inputs.list, inputs.models.list, { place: false })}
+				title={planningTitle(run.agent).replace(/ with$/, "")}
+				value={[
+					run.agent === "windlass" ? null : `${HARNESS_NAMES[run.agent]} plans and reviews; Windlass:`,
+					runWords(planning, inputs.list, inputs.models.list, { place: false }),
+				]
+					.filter(Boolean)
+					.join(" ")}
 				source={sourceOf(planning, ["model", "effort"]) === "repository" ? "repository" : "account"}
 				overridden={defaults.reviewModel != null || defaults.reviewEffort != null}
 				open={open === "review"}

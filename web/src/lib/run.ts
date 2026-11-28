@@ -115,11 +115,12 @@ export function payerWords(
 }
 
 /**
- * Who plans a Plan-first item and who reviews it, in one line: Windlass plans, on the planning model; the review
- * runs the agent that builds, as the server resolves the reviewer (resolve-run.ts).
+ * Who plans a Plan-first item and who reviews it, in one line: the agent that builds, as the server resolves the
+ * planner and the reviewer (resolve-run.ts). Windlass plans on the planning model; another agent plans on the model
+ * it builds with, and a plan it files over MCP always comes to the person (blueprint.ts `considerCritic`).
  */
-export function planningLine(model: string, reviewer: HarnessId): string {
-	return reviewer === "windlass"
+export function planningLine(planner: HarnessId, model: string): string {
+	return planner === "windlass"
 		? `Planning and review run on Windlass with ${model}.`
-		: `Planning runs on Windlass with ${model}. ${HARNESS_NAMES[reviewer]} reviews the work.`;
+		: `${HARNESS_NAMES[planner]} plans and reviews the work too. Its plans come to you for approval.`;
 }

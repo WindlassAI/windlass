@@ -1708,7 +1708,7 @@ export function singlePlanAlternative(item: FactoryItem) {
 		item.featurePlan?.status === "proposed" &&
 		item.filedTurn === currentKey(item)
 	)
-		return { id: "run_single" as const, label: "Use the current Windlass session as one implementer" };
+		return { id: "run_single" as const, label: "Use the current session as one implementer" };
 }
 
 function trustedPlanInputs(item: FactoryItem): boolean {
@@ -1729,7 +1729,7 @@ function considerCritic(c: Change) {
 		item.context &&
 		(resolveRun(item.context, "builder").agent !== "windlass" || item.useHosted)
 	)
-		return askPlan(c, "Confirm the current Windlass session before it implements this item.");
+		return askPlan(c, "Confirm the current session before it implements this item.");
 	const context = item.context;
 	if (
 		context &&

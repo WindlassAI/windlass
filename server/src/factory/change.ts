@@ -293,7 +293,7 @@ function singleFirstPlan({ task, mode, featurePlan, untrusted }: FactoryItem, no
 			...IMPLEMENT,
 			kind: "refine",
 			charge: "plan",
-			text: `Read the repository. File a proposal with file_plan. Suggest a single item for small or unverifiable work. Include open questions and budget each verifiable subtask.\n\n${taskWithNote}`,
+			text: `Read the repository, and change nothing in it while planning. File a proposal with file_plan. Suggest a single item for small or unverifiable work. Include open questions and budget each verifiable subtask.\n\n${taskWithNote}`,
 			...marked(untrusted),
 		};
 	const text = `${taskWithNote}\n\n${BUILDER_ASSUMPTIONS} ${ASK_WHEN_BLOCKED}`;
