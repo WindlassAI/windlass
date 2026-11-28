@@ -19,6 +19,7 @@ import {
 	type RunSettings,
 } from "../../../server/src/factory/resolve-run";
 import { HARNESS_NAMES } from "./acp";
+import { type ConnectionInputs, paidByWords } from "./connections";
 import { cleanModelName } from "./models";
 import { usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 
@@ -94,9 +95,20 @@ export function runWords(
 		.join(" · ");
 }
 
-/** Who pays for a machine agent's turns, in a few words; null for Windlass's own models. */
-export function payerWords(run: Pick<ResolvedRun, "agent" | "payer" | "place">): string | null {
-	if (run.payer === "unconfirmed") return "payer needs confirmation";
-	if (run.agent === "windlass" && run.payer === "windlass") return null;
-	return run.payer === "machine" ? "its own sign-in" : "your key";
+/**
+ * What pays for the run's turns, in the Connections page's words (`paidByWords`): Pay with's answer, or a login kept
+ * on the machine. Windlass's own models say nothing; its `openai/…` models run on your key. Null until `inputs` are
+ * read, and for "any of your machines", where it depends on the machine.
+ */
+export function payerWords(
+	run: Pick<ResolvedRun, "agent" | "payer" | "place">,
+	machines: readonly MachineSummary[] | null,
+	inputs: ConnectionInputs | null,
+): string | null {
+	if (run.agent === "windlass") return run.payer === "key" ? "your key" : null;
+	if (!inputs) return null;
+	if (run.place === "hosted") return paidByWords(run.agent, "hosted", inputs)?.words ?? null;
+	if (run.place === "any-machine") return null;
+	const machine = machines?.find(m => m.machineId === (run.place as { machine: string }).machine);
+	return machine ? (paidByWords(run.agent, machine, inputs)?.words ?? null) : null;
 }

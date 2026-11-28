@@ -204,7 +204,7 @@ async function oldItem(t: TestContext, item: object, metadata: object = meta, se
 	return { ...ctx, vars: second };
 }
 
-test("C2 wakes an old pending builder with its filed policy and asks before choosing an unknown payer", async t => {
+test("C2 wakes an old pending builder with its filed policy, and Pay with decides who pays without asking", async t => {
 	const pendingBuilder = {
 		policy: oldPolicy,
 		repository: { id: 1 },
@@ -229,18 +229,11 @@ test("C2 wakes an old pending builder with its filed policy and asks before choo
 		[job!.role, run.agent, run.model, run.effort, run.profile, run.size, run.place],
 		["builder", "claude", "opus", "high", "docker-hardened", "small", oldPolicy.place],
 	);
-	assert.match(checkRunPlace(run, []).wait!, /payer/);
+	// An item filed before Pay with is not asked who pays: the turn's start decides (pay-with.ts).
+	assert.doesNotMatch(checkRunPlace(run, []).wait ?? "", /payer|sign-in/);
+	assert.equal(run.payer, "machine");
 	const started = advance(loaded, { kind: "start", by: "owner", at: 2 }).item;
-	assert.match(started.question!.choices.find(c => c.id === "wait")!.label, /own sign-in/);
-	const answer = advance(started, {
-		kind: "answer",
-		by: "owner",
-		question: started.question!.id,
-		choice: "wait",
-		at: 3,
-	});
-	assert.equal(answer.item.resolved!.payer, "machine");
-	assert.ok(answer.effects.some(e => e.kind === "resolve_default_place"));
+	assert.ok(!started.question?.choices.some(c => /own sign-in/.test(c.label)));
 });
 
 test("C2 resumes a pre-resolver Plan-first job on its available machine", async t => {

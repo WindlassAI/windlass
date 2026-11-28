@@ -1284,10 +1284,6 @@ async function loadOnWake(c: Pick<Ctx, "db" | "client">) {
 				hostedSize: session?.hostedSize ?? item.placement?.hostedSize,
 			});
 	}
-	if (settings.harness && settings.harness !== "windlass" && settings.place !== "hosted") {
-		const signIn = item.agent?.signIn;
-		settings.payer = signIn === "subscription" || signIn === "chatgpt" ? "machine" : "unconfirmed";
-	}
 	// A proposal already refreshed on a newer server can have repository layers but no filed item layer.
 	const context = (item.context = { ...item.context, item: { ...settings, ...item.context?.item } });
 	item.runRole = role;
@@ -1305,13 +1301,7 @@ async function loadOnWake(c: Pick<Ctx, "db" | "client">) {
 			hostedSize: task.needs?.hostedSize ?? hostedSizeFor(task.needs ?? {}) ?? undefined,
 		};
 		// Resolve the saved machine id from the approved route, never a possibly renamed display name.
-		const resolved = partRun({ item: part }, { ...task, place: undefined });
-		if (
-			resolved.agent !== "windlass" &&
-			(place.kind === "machine" || route?.alternatives.some(p => p.kind === "machine"))
-		)
-			resolved.payer = "unconfirmed";
-		task.resolved = resolved;
+		task.resolved = partRun({ item: part }, { ...task, place: undefined });
 	}
 	for (const plan of [item.approvedPlan, item.featurePlan]) {
 		if (plan?.status === "approved") for (const task of plan.subtasks) recoverPart(task);

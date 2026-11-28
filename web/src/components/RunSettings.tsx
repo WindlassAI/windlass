@@ -32,6 +32,7 @@ import {
 import { sizeLabel, sizeName } from "../lib/sizes";
 import { linkProps } from "../lib/router";
 import { useMachines } from "../state/machines";
+import { usePayerInputs } from "../state/connections";
 import { useApp, useAuth } from "../state/app";
 import { useCatalogs, useHostedCredentials, useModels, type AccountState } from "../state/hooks";
 import { CloudIcon, MachineIcon } from "./Icons";
@@ -382,7 +383,7 @@ export function RunLine({
 	children?: ReactNode;
 }) {
 	const source = sourceOf(run, ["place", "agent", "model", "effort"]);
-	const payer = payerWords(run);
+	const payer = payerWords(run, machines, usePayerInputs());
 	return (
 		<p className="run-line" data-source={source}>
 			<span className="run-line-icon" aria-hidden="true">

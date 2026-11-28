@@ -58,10 +58,11 @@ import {
 	startingProfile,
 } from "../lib/repositories";
 import { linkProps, navigate } from "../lib/router";
-import { cellId } from "../lib/connections";
+import { cellId, paidByWords } from "../lib/connections";
 import { submissionOf, type Submission } from "../lib/submission";
 import { perHour, sizeName, sizeSpec, startingSize } from "../lib/sizes";
 import { useMachines } from "../state/machines";
+import { usePayerInputs } from "../state/connections";
 import { useApp, useAuth } from "../state/app";
 import { takeLaunchDraft, useGithub } from "../state/github";
 import { handOver } from "../state/handover";
@@ -534,6 +535,9 @@ export function StartComposer({
 	const harness: HarnessId =
 		wantedHarness !== "windlass" && agentProblemHere(wantedHarness) === null ? wantedHarness : "windlass";
 	const other = harness === "windlass" ? null : HARNESS_NAMES[harness];
+	// What pays for the agent here, as Connections says it: Pay with's answer, or a login kept on the machine.
+	const payerInputs = usePayerInputs();
+	const paidBy = other && payerInputs ? paidByWords(harness, chosenMachine ?? "hosted", payerInputs) : null;
 	const sizes =
 		chosenMachine === null
 			? (info?.hostedSizes ?? []).filter(size => planSizes === null || planSizes.includes(size.id))
@@ -1301,7 +1305,14 @@ export function StartComposer({
 			description = catalogs[harness].reading
 				? "Reading models…"
 				: `“${machineName}”'s runner reports ${name}'s models once it has checked.`;
-		} else description = machineProblem ?? "Use your Settings key";
+		} else
+			description =
+				machineProblem ??
+				(paidBy
+					? paidBy.paying
+						? `Paid with ${paidBy.words}`
+						: paidBy.words
+					: "Paid with your plan or key, as Connections sets");
 		const blocked = !!(other && machineProblem);
 		defaultRows.push({
 			id: `${harness}:${blocked ? "none" : "default"}`,
@@ -1655,11 +1666,12 @@ export function StartComposer({
 		: hostedOption
 			? `Runs hosted, ${sizeName(hostedOption.id)} (${sizeSpec(hostedOption.id)}${perHour(hostedOption.usdPerHour) ? ` · ${perHour(hostedOption.usdPerHour)}` : ""}).`
 			: "Runs hosted.";
-	const signIn = !other
-		? ""
-		: chosenMachine
-			? ` Uses ${machineLabel(chosenMachine)}'s ${HARNESS_NAMES[harness]} sign-in.`
-			: " Uses your API key.";
+	const signIn =
+		!other || !paidBy
+			? ""
+			: paidBy.paying
+				? ` Paid with ${paidBy.words}.`
+				: ` ${paidBy.words[0]!.toUpperCase()}${paidBy.words.slice(1)}.`;
 	const isolation =
 		!item && chosenProfile
 			? { name: chosenProfile.name, sentence: `${chosenProfile.name}: ${chosenProfile.summary} ${where}${signIn}` }

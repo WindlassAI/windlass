@@ -264,7 +264,7 @@ function agentOnMachine(m: Machine, task: PlanSubtask): Availability {
 
 /**
  * Whether a place can run the subtask's agent, from its last report: the agent's own rules (`agentOnMachine`),
- * the payer the part was approved with, and its model. Every refusal is permanent: the owner changes the
+ * and its model. Every refusal is permanent: the owner changes the
  * machine, then approves or retries.
  */
 function agentFit(
@@ -275,16 +275,6 @@ function agentFit(
 ): Unfit | null {
 	const harness = subtaskHarness(task);
 	if (verdict && !verdict.ok) return { text: refusalText(verdict), whole: true };
-	if (verdict) {
-		const chosen = task.resolved;
-		if (
-			chosen &&
-			typeof chosen.place === "object" &&
-			chosen.place.machine === machine.machineId &&
-			chosen.payer !== "machine"
-		)
-			return { text: "The payer selected for this part has changed. Restore its original payer before retrying." };
-	}
 	const list = usesAccountModels(harness)
 		? inventory.models?.windlass
 		: inventory.models?.machines?.[machine.machineId]?.[harness];
@@ -568,12 +558,6 @@ export function choosePlacement(
 	warm: string[] = [],
 	at = Date.now(),
 ) {
-	if (task.resolved?.payer === "unconfirmed")
-		return {
-			refused:
-				"This plan did not record the machine agent’s payer. Revise the placement and approve it with the intended payer.",
-			permanent: true,
-		} as const;
 	if (task.resolved) {
 		if (task.resolved.agent === "windlass")
 			inventory = { ...inventory, featureModel: inventory.models?.windlass?.defaultModel };

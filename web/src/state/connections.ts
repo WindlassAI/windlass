@@ -41,6 +41,13 @@ export function useConnectionInputs(): { inputs: ConnectionInputs | null; error:
 	return { inputs, error, reload: rereadProviders };
 }
 
+/** What a run line says pays (lib/connections.ts `paidByWords`): the Connections inputs with the saved Pay with choices. */
+export function usePayerInputs(): ConnectionInputs | null {
+	const { inputs } = useConnectionInputs();
+	const { choices } = usePayWith();
+	return inputs && choices ? { ...inputs, payWith: choices } : null;
+}
+
 /** The Pay-with choices, and saving one agent's: the list comes back whole from the save. */
 export function usePayWith() {
 	const { client, explain } = useApp();

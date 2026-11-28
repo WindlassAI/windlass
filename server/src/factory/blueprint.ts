@@ -121,7 +121,6 @@ import {
 	outOfMemory,
 	ownSpent,
 	ownTokens,
-	confirmPayerChoice,
 	pendingCheck,
 	plannerBudgetText,
 	popHeld,
@@ -341,7 +340,7 @@ function askRunPlace(c: Change, reason: string) {
 	const run = c.item.resolved;
 	const hosted = !c.item.awaitingReviewer && run?.place !== "hosted" && run?.fallback === "hosted" && !c.item.useHosted;
 	// A recovered run keeps its filed place, even if no machine is available yet.
-	const choices: Question["choices"] = [run?.payer === "unconfirmed" ? confirmPayerChoice : choice("wait")];
+	const choices: Question["choices"] = [choice("wait")];
 	if (hosted) choices.push(hostedChoice(run?.agent));
 	choices.push(choice("give_up"));
 	ask(c, "run_place", reason, choices, null, null);
@@ -812,7 +811,6 @@ function stepFact(c: Change, fact: StepFact): boolean {
 					const agent = [harnessName(run.agent), run.model, run.effort].filter(Boolean).join(" · ");
 					run.place = runPlace(place.place);
 					run.payer = place.payer ?? run.payer;
-					const payer = run.payer === "key" ? "your Settings key" : "the machine sign-in";
 					const hosted = place.hostedSize && hostedTerms(run.size, place.hostedSize, fact.inventory);
 					job.task.review = {
 						inherited: run,
@@ -820,7 +818,7 @@ function stepFact(c: Change, fact: StepFact): boolean {
 						...(hosted && { hosted }),
 					};
 					const size = hosted ? `, ${hosted.size} at ${hosted.rate}× the standard hosted rate` : "";
-					job.placementRefusal = `Run this repair with ${agent} on ${place.name} using ${payer}${size}? It works without asking and ${place.sendSecrets ? "gets" : "does not get"} repository secrets.`;
+					job.placementRefusal = `Run this repair with ${agent} on ${place.name}${size}? It works without asking and ${place.sendSecrets ? "gets" : "does not get"} repository secrets.`;
 					return askPlacement(c, job);
 				}
 				job.placement = fit.decision;
@@ -1961,11 +1959,7 @@ function takeChoice(
 ): boolean {
 	const { item } = c;
 	if (question.kind === "run_place" && (fact.choice === "wait" || fact.choice === "use_hosted")) {
-		if (fact.choice === "wait" && item.resolved?.payer === "unconfirmed") {
-			if (!item.context) return false;
-			item.context.item = { ...item.context.item, payer: "machine" };
-			item.resolved = resolveRun(item.context, item.runRole ?? "builder");
-		} else if (fact.choice === "use_hosted") item.useHosted = true;
+		if (fact.choice === "use_hosted") item.useHosted = true;
 		return waitForDefaultPlace(c, item.awaitingPlace!, fact.choice === "wait" ? undefined : c.at);
 	}
 	if ((question.kind === "plan_approval" || question.kind === "replan_approval") && fact.choice === "larger_sandbox") {

@@ -27,6 +27,7 @@ import { showsSubtasks } from "../components/Subtasks";
 import { Menu, type MenuItem, type MenuSpec } from "../components/ui/Menu";
 import { AgentGlyph, Pill } from "../components/ui/Pill";
 import { machineLabel } from "../lib/machines";
+import { usePayerInputs } from "../state/connections";
 import { HARNESS_NAMES } from "../lib/acp";
 import { SOURCE_WORDS, placeName, payerWords, runModelName, sourceOf } from "../lib/run";
 import { runAgent, type ResolvedRun } from "../../../server/src/factory/resolve-run";
@@ -1607,6 +1608,7 @@ function PlanRoutes({
 	refusal: string | null;
 }) {
 	const heading = useId();
+	const payerInputs = usePayerInputs();
 	const parent = parentPlaceName(view.place, machines);
 	const done = new Set(view.completedSubtasks ?? []);
 	return (
@@ -1664,7 +1666,17 @@ function PlanRoutes({
 										{i > 0 && <span className="tone-faint">or </span>}
 										<span className="plan-place-name">{placeWord(name)}</span>
 										<SecretsTag sent={sendSecrets} />
-										{task.resolved && <span> · {payerWords({ ...task.resolved, payer }) ?? "Windlass usage"}</span>}
+										{(() => {
+											if (!task.resolved) return null;
+											const at = place.kind === "hosted" ? "hosted" : { machine: place.machineId };
+											const words =
+												payerWords(
+													{ ...task.resolved, place: at, payer: payer ?? task.resolved.payer },
+													machines,
+													payerInputs,
+												) ?? (task.resolved.agent === "windlass" ? "Windlass usage" : null);
+											return words ? <span> · {words}</span> : null;
+										})()}
 										{place.kind === "hosted" && route.hosted && (
 											<p>
 												Saved {HOSTED_SIZE_NAMES[route.hosted.saved]} · Proposed {HOSTED_SIZE_NAMES[route.hosted.size]}{" "}

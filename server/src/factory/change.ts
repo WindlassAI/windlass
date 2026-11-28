@@ -244,14 +244,10 @@ export class Change {
 	}
 }
 
-export function hostedChoice(agent?: HarnessId, profile?: FeatureJob["hostedProfile"]) {
+export function hostedChoice(_agent?: HarnessId, profile?: FeatureJob["hostedProfile"]) {
 	const isolation = profile ? ` (${isolationName(profile)})` : "";
-	const payer = agent && agent !== "windlass" ? " with my key" : "";
-	return { id: "use_hosted" as const, label: "Run on Hosted" + isolation + payer };
+	return { id: "use_hosted" as const, label: "Run on Hosted" + isolation };
 }
-
-/** A run filed before its payer was recorded: the owner confirms the machine's own sign-in. */
-export const confirmPayerChoice = { id: "wait" as const, label: "Use the machine’s own sign-in" };
 
 export const IMPLEMENT: TurnPlan = {
 	kind: "implement",

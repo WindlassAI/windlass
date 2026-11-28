@@ -9,6 +9,7 @@ import {
 	HOSTED_NEEDS_WINDLASS,
 	hostedCell,
 	machineCell,
+	paidByWords,
 	planBadge,
 	withMachineLoginNote,
 } from "./connections";
@@ -256,5 +257,31 @@ describe("a plan's health in its cell", () => {
 			now,
 		);
 		expect(chatgpt.action).toEqual({ kind: "plan", provider: "openai", reconnect: true });
+	});
+});
+
+describe("what pays, in words, wherever a run is shown", () => {
+	const codex = { id: "codex" as const, adapter: "", image: "" };
+	const both = inputs({ plans: { allowed: true, plans: [plan("openai")] }, chatgpt: true, keys: [key("openai")] });
+
+	it("says Pay with's answer, hosted and on a machine with no login of its own: never a payer saved on the item", () => {
+		expect(paidByWords("codex", "hosted", both)).toEqual({ words: "ChatGPT plan · key as backup", paying: true });
+		const onPlan = machine([{ ...codex, signIn: "none", paysWith: true, platformKeys: ["openai"] }]);
+		expect(paidByWords("codex", onPlan, both)).toEqual({ words: "ChatGPT plan · key as backup", paying: true });
+		const keyOnly = {
+			...both,
+			payWith: [{ harness: "codex" as const, payWith: "key" as const, whenLimited: null, updatedAt: 1 }],
+		};
+		expect(paidByWords("codex", "hosted", keyOnly)).toEqual({ words: "OpenAI key", paying: true });
+		expect(paidByWords("claude", "hosted", inputs())).toEqual({
+			words: "nothing connected pays for it",
+			paying: false,
+		});
+	});
+
+	it("says a login kept on the machine where one is, and nothing for an agent not there", () => {
+		const kept = machine([{ id: "claude", adapter: "", image: "", signIn: "token" }]);
+		expect(paidByWords("claude", kept, inputs())).toEqual({ words: "this machine's own login", paying: true });
+		expect(paidByWords("codex", machine([]), both)).toBeNull();
 	});
 });

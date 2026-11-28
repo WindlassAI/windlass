@@ -177,7 +177,7 @@ describe("the picker's model names and credentials", () => {
 		expect(sourceOf("opencode", "xai/grok-4")).toBe("other");
 	});
 
-	it("says whose credential serves a provider: the machine's sign-in first, the key where it pays, keys when hosted", () => {
+	it("says whose credential serves a provider: the machine's sign-in first, Pay with for a plan agent, keys otherwise", () => {
 		const claude = {
 			id: "claude" as const,
 			adapter: "",
@@ -191,8 +191,19 @@ describe("the picker's model names and credentials", () => {
 		);
 		expect(
 			credentialWords("claude", "anthropic", { ...claude, machineSignIns: undefined, paysWith: true }, "mac-mini"),
-		).toBe("Claude plan");
-		expect(credentialWords("claude", "anthropic", null, null)).toBe("Anthropic key");
+		).toBe("your plan or key");
+		// A key relayed to the machine does not decide: Pay with does, as at the turn.
+		expect(
+			credentialWords(
+				"codex",
+				"openai",
+				{ id: "codex", adapter: "", image: "", signIn: "token", paysWith: true, platformKeys: ["openai"] },
+				"oracle-vm",
+			),
+		).toBe("your plan or key");
+		expect(credentialWords("claude", "anthropic", null, null)).toBe("your plan or key");
+		expect(credentialWords("codex", "openai", null, null)).toBe("your plan or key");
+		expect(credentialWords("opencode", "openai", null, null)).toBe("OpenAI key");
 		const opencode = {
 			id: "opencode" as const,
 			adapter: "",
