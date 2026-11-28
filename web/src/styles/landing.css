@@ -3900,52 +3900,86 @@
 	text-underline-offset: 3px;
 }
 
-/* 04: who runs where. */
-.lp-grid-card {
+/* 04: the agents, what pays and where they run. */
+.lp-agents-card {
 	overflow: hidden;
 }
-.lp-grid {
-	width: 100%;
-	border-collapse: collapse;
-	font-size: var(--text-14);
-}
-.lp-grid th,
-.lp-grid td {
-	padding: 14px 20px;
+.lp-agents-list {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px 28px;
+	margin: 0;
+	padding: 18px 20px;
+	list-style: none;
 	border-bottom: 1px solid var(--line);
-	text-align: left;
-	vertical-align: middle;
 }
-.lp-grid thead th {
-	color: var(--ink-faint);
-	font-size: var(--text-13);
-	font-weight: var(--weight-medium);
-}
-.lp-grid thead th svg {
-	vertical-align: -2px;
-	margin-right: 6px;
-}
-.lp-grid td {
-	color: var(--ink-dim);
-}
-.lp-grid-agent {
+.lp-agents-list li {
 	display: inline-flex;
 	align-items: center;
 	gap: 10px;
 	color: var(--ink);
+	font-size: var(--text-14);
 	font-weight: var(--weight-medium);
 }
-.lp-grid-ok {
-	vertical-align: -2px;
-	margin-right: 6px;
-	color: var(--ok);
+.lp-agents-ways {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.lp-keys {
-	display: flex;
-	flex-wrap: wrap;
+.lp-agents-way {
+	display: grid;
+	align-content: start;
+	gap: 10px;
+	padding: 18px 20px;
+}
+.lp-agents-way + .lp-agents-way {
+	border-left: 1px solid var(--line);
+}
+.lp-agents-rows {
+	display: grid;
+	gap: 14px;
+	margin: 0;
+}
+.lp-agents-rows > div {
+	display: grid;
+	grid-template-columns: 116px minmax(0, 1fr);
+	gap: 12px;
+	align-items: baseline;
+}
+.lp-agents-rows dt {
+	display: inline-flex;
 	align-items: center;
-	gap: 10px 22px;
-	padding: 14px 20px;
+	gap: 6px;
+	color: var(--ink);
+	font-size: var(--text-14);
+	font-weight: var(--weight-medium);
+}
+.lp-agents-rows dd {
+	display: grid;
+	gap: 6px;
+	margin: 0;
+	color: var(--ink-dim);
+	font-size: var(--text-14);
+	line-height: 1.5;
+}
+.lp-agents-rows small {
+	color: var(--ink-faint);
+	font-size: var(--text-13);
+}
+.lp-agents-rows code {
+	font-size: var(--text-13);
+}
+@media (max-width: 720px) {
+	.lp-agents-ways {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.lp-agents-rows > div {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 6px;
+	}
+	.lp-agents-way + .lp-agents-way {
+		border-left: 0;
+		border-top: 1px solid var(--line);
+	}
 }
 .lp-keys-marks {
 	display: flex;
@@ -4129,11 +4163,6 @@
 	.lp-pipe-step::after {
 		display: none;
 	}
-	.lp-grid th,
-	.lp-grid td {
-		padding: 12px;
-		font-size: var(--text-13);
-	}
 	.lp-bar-gh {
 		display: none;
 	}
@@ -4141,7 +4170,7 @@
 .lp-head + .lp-pipe,
 .lp-head + .lp-cards3,
 .lp-head + .lp-plans,
-.lp-head + .lp-grid-card {
+.lp-head + .lp-agents-card {
 	margin-top: 44px;
 }
 .lp-hero-top .lp-h1 {
@@ -4247,7 +4276,7 @@
 		.lp-checks-fig,
 		.lp-setup-fig,
 		.lp-steer,
-		.lp-grid-card,
+		.lp-agents-card,
 		.lp-small,
 		.lp-bullets li,
 		.lp-faq-item,
@@ -4373,27 +4402,30 @@
 			--n: 7;
 		}
 
-		/* The agent table fills row by row. */
-		.lp-grid-card {
-			view-timeline: --lp-grid block;
+		/* The agent card fills part by part. */
+		.lp-agents-card {
+			view-timeline: --lp-agents block;
 		}
-		.lp-grid tbody tr,
-		.lp-keys {
+		.lp-agents-list li,
+		.lp-agents-way {
 			animation: lp-tick linear both;
-			animation-timeline: --lp-grid;
+			animation-timeline: --lp-agents;
 			animation-range: entry calc(20% + var(--n, 0) * 8%) cover calc(32% + var(--n, 0) * 8%);
 		}
-		.lp-grid tbody tr:nth-child(2) {
+		.lp-agents-list li:nth-child(2) {
 			--n: 1;
 		}
-		.lp-grid tbody tr:nth-child(3) {
+		.lp-agents-list li:nth-child(3) {
 			--n: 2;
 		}
-		.lp-grid tbody tr:nth-child(4) {
+		.lp-agents-list li:nth-child(4) {
 			--n: 3;
 		}
-		.lp-keys {
+		.lp-agents-way {
 			--n: 4;
+		}
+		.lp-agents-way + .lp-agents-way {
+			--n: 5;
 		}
 	}
 }

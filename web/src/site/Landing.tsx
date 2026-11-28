@@ -32,7 +32,7 @@ import { ProviderIcon } from "../components/ProviderIcon";
 import { Wordmark } from "../components/Wordmark";
 import { ACCESS_URL } from "./config";
 import {
-	AGENT_GRID,
+	AGENTS,
 	type AgentId,
 	FACTORY_STEPS,
 	FAQ,
@@ -245,7 +245,7 @@ function WorksWith() {
 			<div className="lp-works-group">
 				<span className="lp-works-label">Runs</span>
 				<ul>
-					{AGENT_GRID.map(agent => (
+					{AGENTS.map(agent => (
 						<li key={agent.id}>
 							<AgentMark id={agent.id} />
 							{agent.id === "windlass" ? "Windlass" : agent.name}
@@ -507,64 +507,82 @@ function AgentsSection() {
 					kicker="Any agent, anywhere"
 					title="Bring the agent"
 					dim="you already trust."
-					lede="Run Claude Code, Codex, OpenCode or the Windlass agent with your own API keys. Use hosted sandboxes, or pair your own Mac, Linux or Windows machine. It connects out to Windlass, so nothing on your network has to open up."
+					lede="Choose Claude Code, Codex, OpenCode or the Windlass agent for each item or repository. Your Mac, Linux or Windows machine connects out to Windlass, so nothing on your network has to open up."
 				/>
-				<div className="lp-card lp-grid-card">
-					<table className="lp-grid">
-						<thead>
-							<tr>
-								<th scope="col">
-									<span className="visually-hidden">Agent</span>
-								</th>
-								<th scope="col">
-									<CloudIcon size={14} /> Hosted
-								</th>
-								<th scope="col">
-									<MachineIcon size={14} /> Your machine
-								</th>
-							</tr>
-						</thead>
-						<tbody>
-							{AGENT_GRID.map(agent => (
-								<tr key={agent.id}>
-									<th scope="row">
-										<span className="lp-grid-agent">
-											<AgentMark id={agent.id} size={18} />
-											{agent.name}
+				<div className="lp-card lp-agents-card">
+					<ul className="lp-agents-list">
+						{AGENTS.map(agent => (
+							<li key={agent.id}>
+								<AgentMark id={agent.id} size={18} />
+								{agent.name}
+							</li>
+						))}
+					</ul>
+					<div className="lp-agents-ways">
+						<div className="lp-agents-way">
+							<span className="lp-works-label">Pays with</span>
+							<dl className="lp-agents-rows">
+								<div>
+									<dt>Your plan</dt>
+									<dd>
+										<span className="lp-keys-marks">
+											<span>
+												<ProviderLogo provider="anthropic" /> Claude Pro or Max
+											</span>
+											<span>
+												<ProviderLogo provider="openai" /> ChatGPT
+											</span>
 										</span>
-									</th>
-									<td>
-										<CheckIcon size={13} className="lp-grid-ok" /> {agent.hosted}
-									</td>
-									<td>
-										<CheckIcon size={13} className="lp-grid-ok" /> {agent.machine}
-									</td>
-								</tr>
-							))}
-						</tbody>
-					</table>
-					<div className="lp-keys">
-						<span className="lp-works-label">With your own keys for</span>
-						<span className="lp-keys-marks">
-							<span>
-								<ProviderLogo provider="anthropic" /> Anthropic
-							</span>
-							<span>
-								<ProviderLogo provider="openai" /> OpenAI
-							</span>
-							<span>
-								<ProviderLogo provider="google" /> Gemini
-							</span>
-							<span>
-								<ProviderLogo provider="openrouter" /> OpenRouter
-							</span>
-						</span>
+										<small>
+											Connect it once: <code>npx @windlassai/cli connect</code>
+										</small>
+									</dd>
+								</div>
+								<div>
+									<dt>Your keys</dt>
+									<dd>
+										<span className="lp-keys-marks">
+											<span>
+												<ProviderLogo provider="anthropic" /> Anthropic
+											</span>
+											<span>
+												<ProviderLogo provider="openai" /> OpenAI
+											</span>
+											<span>
+												<ProviderLogo provider="google" /> Gemini
+											</span>
+											<span>
+												<ProviderLogo provider="openrouter" /> OpenRouter
+											</span>
+										</span>
+									</dd>
+								</div>
+							</dl>
+						</div>
+						<div className="lp-agents-way">
+							<span className="lp-works-label">Runs on</span>
+							<dl className="lp-agents-rows">
+								<div>
+									<dt>
+										<CloudIcon size={14} /> Hosted
+									</dt>
+									<dd>Sandboxes on an allowlisted network, nothing to install</dd>
+								</div>
+								<div>
+									<dt>
+										<MachineIcon size={14} /> Your machine
+									</dt>
+									<dd>
+										Mac, Linux or Windows with Docker
+										<small>
+											Pair it: <code>npx @windlassai/cli connect --machine</code>
+										</small>
+									</dd>
+								</div>
+							</dl>
+						</div>
 					</div>
 				</div>
-				<p className="lp-small">
-					Planning and review run on the Windlass agent. On your own machine, agents can use your own local sign-ins;
-					Windlass never sees those logins.
-				</p>
 			</div>
 		</section>
 	);
