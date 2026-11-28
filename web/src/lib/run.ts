@@ -6,6 +6,7 @@
 import {
 	machineLabel,
 	type AccountDefaults,
+	type HarnessId,
 	type HostedSizeOption,
 	type MachineSummary,
 	type ModelList,
@@ -111,4 +112,14 @@ export function payerWords(
 	if (run.place === "any-machine") return null;
 	const machine = machines?.find(m => m.machineId === (run.place as { machine: string }).machine);
 	return machine ? (paidByWords(run.agent, machine, inputs)?.words ?? null) : null;
+}
+
+/**
+ * Who plans a Plan-first item and who reviews it, in one line: Windlass plans, on the planning model; the review
+ * runs the agent that builds, as the server resolves the reviewer (resolve-run.ts).
+ */
+export function planningLine(model: string, reviewer: HarnessId): string {
+	return reviewer === "windlass"
+		? `Planning and review run on Windlass with ${model}.`
+		: `Planning runs on Windlass with ${model}. ${HARNESS_NAMES[reviewer]} reviews the work.`;
 }

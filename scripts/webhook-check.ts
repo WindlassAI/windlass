@@ -1434,7 +1434,7 @@ async function run() {
 			client.githubHooks.getOrCreate(["app"], service()) as unknown as {
 				checkReviewer(enabled: boolean): Promise<void>;
 			};
-		await check("G4 requested PR review uses the default Windlass model on the selected machine", async () => {
+		await check("G4 a machine item is reviewed by the agent that built it, on the selected machine", async () => {
 			const machines = client.user.get([uid], service()) as unknown as {
 				checkPlaceMachine(id: string, state: string): Promise<void>;
 			};
@@ -1457,10 +1457,14 @@ async function run() {
 				const reviewer = (
 					await client.agentSession.get([uid, view.reviewerSessionId], { params: { token: ownerToken } }).snapshot()
 				).summary;
+				const builder = (
+					await client.agentSession.get([uid, view.sessionId!], { params: { token: ownerToken } }).snapshot()
+				).summary;
 				assert.deepEqual(reviewer.place, place);
-				assert.equal(reviewer.harness ?? "windlass", "windlass");
+				// The reviewer is the builder's agent, on the model it builds with, not Windlass on its own.
+				assert.equal(reviewer.harness, "claude");
 				assert.equal(reviewer.profile, "docker-hardened");
-				assert.equal(reviewer.model, (await g2User.models()).defaultModel);
+				assert.equal(reviewer.model, builder.model);
 			} finally {
 				await reviewerSettings().checkReviewer(process.env.WLP_FACTORY_REVIEWER === "on");
 				await machines.checkPlaceMachine(place.machineId, "removed");

@@ -935,7 +935,7 @@ it("opens an item's repository placement in the composer and honors an explicit 
 	const line = host.querySelector(".run-line")!.textContent!;
 	expect(line).toContain("Parts run on");
 	expect(host.querySelector(".start-run")?.textContent).toContain(
-		"Planning and review run on Windlass with GPT-6 Sol.",
+		"Planning runs on Windlass with GPT-6 Sol. Claude Code reviews the work.",
 	);
 	expect(line).toContain("nas · Claude Code");
 	expect(line).toContain("set for this repository");

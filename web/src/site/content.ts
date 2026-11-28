@@ -166,7 +166,7 @@ export const FAQ: Faq[] = [
 	{
 		question: "Which agents and models can I use?",
 		answer:
-			"Claude Code, Codex, OpenCode and the Windlass agent, on your Claude or ChatGPT plan (connect it once with npx @windlassai/cli) or your own keys for Anthropic, OpenAI, Google Gemini or OpenRouter. Planning and review run on the Windlass agent; the others build quick items and the parts of a plan (Codex quick items only).",
+			"Claude Code, Codex, OpenCode and the Windlass agent, on your Claude or ChatGPT plan (connect it once with npx @windlassai/cli) or your own keys for Anthropic, OpenAI, Google Gemini or OpenRouter. Planning runs on the Windlass agent; every agent builds quick items and the parts of a plan, and reviews the work it builds.",
 	},
 	{
 		question: "Where does the agent's code run?",

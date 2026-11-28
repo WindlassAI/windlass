@@ -64,6 +64,8 @@ const acpRoles = (agent: AcpProfile): readonly Role[] => [
 	"session",
 	...(agent.items ? (["quick"] as const) : []),
 	...(agent.items && agent.subtasks ? (["part", "repair"] as const) : []),
+	// An agent that can file a review reviews the work it built.
+	...(agent.items && agent.capabilities.platformTools.includes("file_review") ? (["reviewer"] as const) : []),
 ];
 /** The work each agent may do, from its record's `items` and `subtasks`. Windlass does every step. */
 export const AGENT_ROLES: Readonly<Record<HarnessId, readonly Role[]>> = {

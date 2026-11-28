@@ -588,3 +588,19 @@ test("a part of an agent with a sandbox of its own is placed in Open, and refuse
 	const quick = availability({ agent: "codex", role: "quick", place: on(machines.ready), credentials: everything });
 	assert.equal(quick.ok && quick.profile, "docker-windlass-sandbox");
 });
+
+test("an agent that can file a review reviews, where it can build", () => {
+	const review = (agent: HarnessId, machine: MachineSummary) =>
+		cell(availability({ agent, role: "reviewer", place: on(machine), credentials: everything }));
+	assert.deepEqual(
+		HARNESS_IDS.map(agent => review(agent, machines.ready)),
+		HARNESS_IDS.map(() => "yes"),
+	);
+	// Nobody watches a review either: the agent must be paid for there already.
+	assert.equal(review("claude", machines.signedOut), "nothing_pays");
+	// Planning stays Windlass's.
+	assert.equal(
+		cell(availability({ agent: "claude", role: "planner", place: hosted, credentials: everything })),
+		"role_is_windlass_only",
+	);
+});

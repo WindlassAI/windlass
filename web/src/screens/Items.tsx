@@ -37,7 +37,7 @@ import { Dialog } from "../components/Dialog";
 import { PlaceChoice, machineUnusable } from "../components/PlaceChoice";
 import { itemAgentProblem } from "../lib/availability";
 import { RunLine } from "../components/RunSettings";
-import { runModelName, runOf } from "../lib/run";
+import { planningLine, runModelName, runOf } from "../lib/run";
 import { hostedAgentProblem, subtaskHarnessProblem } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_NAMES, MACHINE_HARNESS_ORDER } from "../lib/acp";
 import { ChevronIcon, WarnIcon } from "../components/Icons";
@@ -634,7 +634,7 @@ export function NewItemDialog({
 							</RunLine>
 							{planning ? (
 								<p className="field-note">
-									Planning and review run on Windlass with {runModelName(planning, accountModels.list)}.
+									{planningLine(runModelName(planning, accountModels.list), runOf(selectedLayers, "reviewer").agent)}
 								</p>
 							) : null}
 							{destination.wait ? (
