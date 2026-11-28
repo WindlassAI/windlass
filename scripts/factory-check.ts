@@ -5310,6 +5310,15 @@ const pushedRun = (head: string) => [
 	])
 		assert.equal(start(proposal).item.question?.kind, "plan_approval");
 	const planning = walk(feature, [{ kind: "start" }]).item;
+	// The same plan, filed by the planner's host tool and over MCP, where any process in its container could have filed it.
+	const ended = { ...turnEnded("succeeded", null), autoApprovePlans: true };
+	const byHost = walk(planning, [{ kind: "file_plan", plan }, ended]);
+	assert.equal(effect(byHost.last, "deliver")?.to, "critic");
+	const overMcp = walk(planning, [{ kind: "file_plan", plan, via: "mcp" }, ended]);
+	assert.equal(overMcp.item.question?.kind, "plan_approval");
+	assert.match(overMcp.item.question!.text, /planner whose tools only it can call/);
+	assert.ok(!effect(overMcp.last, "deliver"), "a plan filed over MCP reached the critic");
+	expect("a plan filed over MCP goes to its owner, never to the critic's automatic approval", true);
 	for (const subtasks of [
 		[part("a"), { ...part("b"), dependsOn: ["missing"] }],
 		[

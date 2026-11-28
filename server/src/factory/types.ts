@@ -349,6 +349,8 @@ export interface FactoryItem {
 	mode?: import("../contract.js").ItemMode;
 	singleBudget?: ItemBudget;
 	filedTurn?: string;
+	/** The plan of `filedTurn` came over MCP, which any process in the planner's container can reach: the owner approves it. */
+	filedVia?: "mcp";
 	replans?: number;
 	/** Why the feature was last planned again, as its revised plan's card says it. */
 	replanWhy?: string;
@@ -588,7 +590,7 @@ export type Fact =
 			spent: ItemSpend;
 			budget?: ItemBudget;
 	  }
-	| { kind: "file_plan"; inventory?: PlacementInventory; at: number; key: string; plan: unknown }
+	| { kind: "file_plan"; inventory?: PlacementInventory; at: number; key: string; plan: unknown; via?: "mcp" }
 	| { kind: "edit_plan"; inventory?: PlacementInventory; at: number; by: string; version: number; plan: unknown }
 	/** `agents`: the subtasks whose agent works without asking that the person confirmed (`ItemAction`). */
 	| { kind: "refresh_plan"; version: number; inventory: PlacementInventory; at: number }

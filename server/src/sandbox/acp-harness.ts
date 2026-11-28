@@ -36,16 +36,7 @@ function unsupported(input: RunTurnInput): string | undefined {
 	if (input.reportScreenshots) return "report screenshots";
 	// A tool that must not be served from inside the sandbox is refused, not left out: the turn would run without what its caller counts on.
 	return (
-		[
-			"script",
-			"onEvent",
-			"onUnasked",
-			"onServerQuestion",
-			"onServerApproved",
-			"onServers",
-			"onPlan",
-			"onPlanReview",
-		] as const
+		["script", "onEvent", "onUnasked", "onServerQuestion", "onServerApproved", "onServers", "onPlanReview"] as const
 	).find(key => input[key] !== undefined);
 }
 

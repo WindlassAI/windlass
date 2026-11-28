@@ -101,9 +101,11 @@ export type PlatformToolHandler = (call: TurnPublishRequest, signal: AbortSignal
  * that came that way to the person (`TurnPublishRequest.via`). "host": only where the model alone can call
  * it (Windlass's host tools):
  *
- *   file_plan    the planner's plan becomes subtasks the owner approves. A rogue plan would reach the
- *                owner's approval as the planner's; the planner runs only on Windlass today.
  *   file_plan_review    the plan critic can approve a plan for automatic execution.
+ *
+ * `file_plan` is "asked": a plan filed over MCP may come from any process in the planner's container, so it is
+ * marked as filed that way and always goes to the owner, never to automatic approval (blueprint.ts,
+ * `considerCritic`). A plan only becomes work once the owner approves it.
  */
 export const TOOL_REACH: Readonly<Record<PlatformTool, "sandbox" | "asked" | "host">> = Object.freeze({
 	file_repo_setup: "host",
@@ -114,7 +116,7 @@ export const TOOL_REACH: Readonly<Record<PlatformTool, "sandbox" | "asked" | "ho
 	[PUBLISH_TOOL]: "asked",
 	[PUSH_TOOL]: "sandbox",
 	[FETCH_BASE_TOOL]: "sandbox",
-	[PLAN_TOOL]: "host",
+	[PLAN_TOOL]: "asked",
 	[PLAN_REVIEW_TOOL]: "host",
 	[REVIEW_TOOL]: "sandbox",
 });
@@ -132,6 +134,8 @@ export const MCP_TOOLS = Object.freeze(
 export const MCP_LIMITS: Readonly<Partial<Record<PlatformTool, number>>> = Object.freeze({
 	[PUSH_TOOL]: 5,
 	[FETCH_BASE_TOOL]: 3,
+	// A plan the platform refuses is answered with why, so the planner files again: a few tries a turn.
+	[PLAN_TOOL]: 3,
 	[REVIEW_TOOL]: 1,
 });
 

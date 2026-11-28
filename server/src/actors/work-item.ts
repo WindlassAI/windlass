@@ -4778,7 +4778,7 @@ export const workItem = actor({
 				...(s.item.unsandboxed?.length && { unsandboxed: s.item.unsandboxed }),
 			};
 		},
-		internalFilePlan: async (c, input: { key: string; plan: unknown }): Promise<string> => {
+		internalFilePlan: async (c, input: { key: string; plan: unknown; via?: "mcp" }): Promise<string> => {
 			requireService(c);
 			try {
 				const { item, meta } = c.vars.stored!;
