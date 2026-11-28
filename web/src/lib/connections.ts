@@ -243,6 +243,46 @@ export function machineCell(harness: HarnessId, machine: MachineSummary, hosted:
 	return { id, state: "machine", label: "Own sign-in", detail: machineMethodWords(entry), action: null };
 }
 
+/**
+ * What pays for `harness` at `place`, in the words its Connections cell uses. The run line, a plan's parts and the
+ * composer say this, never a payer saved on an item: the turn's start decides as this cell does (pay-with.ts, or a
+ * login kept on the machine). `paying`: something does pay; else `words` say why nothing can. Null where the agent
+ * is not on that machine.
+ */
+export function paidByWords(
+	harness: HarnessId,
+	place: "hosted" | MachineSummary,
+	inputs: ConnectionInputs,
+	now = Date.now(),
+): { words: string; paying: boolean } | null {
+	const hosted = hostedCell(harness, inputs, now);
+	const cell = place === "hosted" ? hosted : machineCell(harness, place, hosted);
+	// A machine's cell that pays as Hosted says "Same as Hosted" where Hosted names its backup key.
+	const detail = cell.detail === "Same as Hosted" ? hosted.detail : cell.detail;
+	switch (cell.state) {
+		case "plan":
+			return { words: detail?.startsWith("Key ") ? `${cell.label} · key as backup` : cell.label, paying: true };
+		case "key":
+			return {
+				words: cell.label === "Your key" || cell.label === "Your keys" ? cell.label.toLowerCase() : cell.label,
+				paying: true,
+			};
+		case "machine":
+			return {
+				words: cell.ownLogin?.state === "kept" ? "this machine's own login" : "its own sign-in there",
+				paying: true,
+			};
+		case "bad":
+			return { words: "its key failed its check", paying: false };
+		case "none":
+			return { words: "nothing connected pays for it", paying: false };
+		case "unknown":
+			return { words: "its sign-in there is not checked", paying: false };
+		default:
+			return null;
+	}
+}
+
 /** What the Hosted cell says when nothing on Windlass pays for the agent but a login is kept on one of the machines. */
 export const HOSTED_NEEDS_WINDLASS = (harness: HarnessId) =>
 	`Hosted ${machineHarness(harness)?.name ?? harness} needs your plan or a key on Windlass.`;

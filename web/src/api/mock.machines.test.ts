@@ -636,7 +636,7 @@ describe("the start composer's agent picker", () => {
 		expect(created[0]?.mode).toBe("ask");
 	});
 
-	it("says the isolation and whose sign-in the agent uses in one plain line, and Strict or Open with nas's sandboxes", async () => {
+	it("says the isolation and what pays for the agent in one plain line, and Strict or Open with nas's sandboxes", async () => {
 		await open();
 		expect(sandboxLine()).toMatch(
 			/^Isolation: Strict: Commands sandboxed, no internet\. For untrusted code\. Runs hosted/,
@@ -646,7 +646,7 @@ describe("the start composer's agent picker", () => {
 		agents();
 		agent("claude");
 		expect(sandboxLine()).toBe(
-			"Isolation: Open: Commands run freely and can reach the internet. Runs on nas. Uses nas's Claude Code sign-in.",
+			"Isolation: Open: Commands run freely and can reach the internet. Runs on nas. Paid with this machine's own login.",
 		);
 		expect(sandboxLine()).not.toMatch(/token|relay|Docker/);
 		// nas's sandboxes: Strict and Open, each with its outcome line, and no amber.

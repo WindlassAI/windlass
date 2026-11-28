@@ -6176,7 +6176,7 @@ const pushedRun = (head: string) => [
 	]);
 	assert.equal(offer.item.jobs!.at(-1)!.placement, undefined);
 	assert.equal(effect(offer.last, "dispatch"), undefined);
-	assert.match(offer.item.question!.text, /Claude Code on hosted using your Settings key.*works without asking/);
+	assert.match(offer.item.question!.text, /Claude Code on hosted\? It works without asking/);
 	assert.deepEqual(
 		offer.item.question!.choices.map(choice => choice.id),
 		["approve", "give_up"],

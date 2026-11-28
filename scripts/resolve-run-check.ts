@@ -133,3 +133,14 @@ test("out of memory keeps the workspace until the owner approves the size and ra
 	});
 	assert.equal(answer.effects.find(e => e.kind === "fresh_sandbox")?.hostedSize, "standard");
 });
+
+test("a payer saved on an item is read and ignored: the place alone says where the credential comes from", () => {
+	const on = (place: "hosted" | { machine: string }, payer: "key" | "machine" | "unconfirmed") =>
+		resolveRun({ item: { place, harness: "codex", payer } }, "builder");
+	for (const payer of ["key", "machine", "unconfirmed"] as const) {
+		const machine = on({ machine: "mac" }, payer);
+		assert.deepEqual([machine.payer, machine.sources.payer], ["machine", "deployment"]);
+		const hosted = on("hosted", payer);
+		assert.deepEqual([hosted.payer, hosted.sources.payer], ["key", "deployment"]);
+	}
+});

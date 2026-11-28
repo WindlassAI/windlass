@@ -11,6 +11,7 @@ import {
 import {
 	hostedCatalog,
 	keyProviders,
+	planProviders,
 	usesAccountModels,
 	windlassProvider,
 	type CheckedProvider,
@@ -173,13 +174,13 @@ export function credentialWords(
 		return entry?.machineProviders?.includes("free") ? "free" : machine ? `OpenCode Zen login · ${machine}` : "";
 	if (source === "other") return entry && machine ? `login on ${machine}` : "";
 	const key = `${SOURCE_NAMES[source]} key`;
-	if (harness === "windlass" || !entry || !machine) return key;
+	if (harness === "windlass") return key;
+	// An agent a plan can pay for: Pay with decides between the plan and the key (Connections), hosted and on a
+	// machine with no login of its own there, whatever key is also relayed there.
+	const payWith = planProviders(harness).some(provider => provider === source);
+	if (!entry || !machine) return payWith ? "your plan or key" : key;
+	if (entry.paysWith && payWith) return entry.signIn === "none" ? "not connected" : "your plan or key";
 	if (entry.platformKeys?.includes(source)) return key;
-	// Paid with the account's plan or key (Connections → Pay with), as hosted.
-	if (entry.paysWith) {
-		if (entry.signIn === "none") return "not connected";
-		return harness === "claude" ? "Claude plan" : "ChatGPT plan";
-	}
 	if (entry.id === "opencode" && !entry.machineProviders && !entry.keyRelay && entry.signIn === "token")
 		return `login on ${machine}`;
 	if (!entry.machineSignIns?.includes(source))

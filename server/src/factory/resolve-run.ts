@@ -30,6 +30,10 @@ export interface RunSettings extends ItemPlaceDefaults {
 	effort?: string | null;
 	profile?: SandboxProfileId | null;
 	hostedSize?: HostedSize | null;
+	/**
+	 * Read from older filings and ignored: what pays is Pay with's answer at the turn (pay-with.ts), or a login kept on
+	 * the machine, never a choice saved on the item.
+	 */
 	payer?: CredentialSource | "unconfirmed" | null;
 }
 export interface RunContext {
@@ -47,6 +51,7 @@ interface RunValues {
 	effort: string | null;
 	profile: SandboxProfileId | null;
 	size: HostedSize;
+	/** Where the turn's credential comes from, by the place alone: hosted (Pay with), the machine (Pay with or a login kept there), or Windlass's own. */
 	payer: CredentialSource | "windlass" | "unconfirmed";
 }
 export type ActualRun = Omit<ResolvedRun, "size"> & { size: HostedSize | number | null };
@@ -201,7 +206,6 @@ export function resolveRun(
 		set("fallback", layer.placeFallback, source);
 		set("size", layer.hostedSize, source);
 		set("profile", place === "hosted" ? layer.profile : layer.machineProfile, source);
-		if (agent !== "windlass" && place !== "hosted") set("payer", layer.payer, source);
 		if (usesAccountModels(agent)) {
 			set("model", layer.model, source);
 			set("effort", planning ? (layer.reviewEffort ?? layer.effort) : layer.effort, source);
