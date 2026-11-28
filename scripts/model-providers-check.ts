@@ -564,7 +564,7 @@ test("what pays on a machine: Pay with, unless Claude Code's own login is kept t
 		assert.equal(machine.harnesses?.[0]?.paysWith, true);
 		assert.match(
 			JSON.stringify(await place(machine)),
-			/nothing can pay for Claude Code there \(connect a plan or add a key on Connections\)/,
+			/Nothing connected can pay for Claude Code on “Desk”\. Connect a plan or add a key on Connections\./,
 		);
 	});
 });
