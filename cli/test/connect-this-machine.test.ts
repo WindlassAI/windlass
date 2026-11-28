@@ -230,6 +230,10 @@ test("connect --machine at a terminal asks, and Enter keeps the plan from Windla
 	assert.equal(run.code, 0, run.stdout);
 	assert.match(run.stdout, /Use your Claude plan from Windlass \(recommended\)/);
 	assert.match(run.stdout, /Keep a login on this machine only/);
+	assert.match(
+		run.stdout,
+		/Claude Code on this machine uses your Claude plan from Windlass\. To keep a login here instead: /,
+	);
 	assert.deepEqual(
 		dockerCalls().map(args => args[0]),
 		["info", "pull", "run"],

@@ -91,7 +91,12 @@ export async function chooseClaudeHere(localClaude: boolean): Promise<void> {
 		say("  2. Keep a login on this machine only");
 		here = (await ask("Choose 1 or 2 [1]: ")) === "2";
 	}
-	if (!here) return;
+	if (!here) {
+		say(
+			`\nClaude Code on this machine uses your Claude plan from Windlass. To keep a login here instead: ${THIS_MACHINE_CLAUDE_COMMAND}`,
+		);
+		return;
+	}
 	say("");
 	try {
 		await connectClaudeHere();

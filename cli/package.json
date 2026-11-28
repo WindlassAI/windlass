@@ -1,6 +1,6 @@
 {
   "name": "@windlassai/cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Connect your own plans and machines to Windlass from a terminal.",
   "license": "Apache-2.0",
   "repository": {
