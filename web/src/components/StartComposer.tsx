@@ -1,6 +1,7 @@
 import { availableCatalog } from "../../../server/src/sandbox/harnesses.js";
 import { resolveStartPlace } from "../../../server/src/start-place";
 import { checkRunPlace } from "../../../server/src/factory/default-place";
+import { isolationName } from "../../../server/src/contract/isolation";
 import { runModelName, runOf } from "../lib/run";
 import { RunLine } from "./RunSettings";
 import { monthReset, monthState } from "../lib/hosted";
@@ -85,14 +86,7 @@ import {
 	subtaskHarnessProblem,
 	usesAccountModels,
 } from "../../../server/src/sandbox/harnesses.js";
-import {
-	HARNESS_PROFILE,
-	itemHarnesses,
-	itemProfilesHere,
-	machineUnusable,
-	offeredHarnesses,
-	onPullRequest,
-} from "./PlaceChoice";
+import { HARNESS_PROFILE, itemProfilesHere, machineUnusable, onPullRequest } from "./PlaceChoice";
 import { repositoryMenu, useBranches, useRepositorySearch, type PickedRepository } from "./RepositoryMenu";
 import { SecretsField } from "./Secrets";
 import { SetupField, useSetupDraft } from "./SetupCommand";
@@ -529,19 +523,16 @@ export function StartComposer({
 				: null));
 	const keys = useHostedCredentials();
 	const placeProfiles = chosenMachine ? chosenMachine.profiles : (info?.profiles ?? []);
-	const hardened = placeProfiles.some(candidate => candidate.id === HARNESS_PROFILE && candidate.available);
 	const wantedHarness = harnessChoice ?? (item ? (destination?.harness ?? "windlass") : defaultRun.agent);
-	const harnessesHere = (machine: MachineSummary | null) => (item ? itemHarnesses(machine) : offeredHarnesses(machine));
 	const hostedProfile = placeProfiles.find(p => p.available && p.platformKeys);
 	const hostedProblem = (id: Exclude<HarnessId, "windlass">) => hostedAgentProblem(id, keys, !!hostedProfile);
-	const runsHere = (id: HarnessId) => (item ? itemProfilesHere(chosenMachine, id).length > 0 : hardened);
+	/** Why an agent cannot do this work on a machine, in the isolation named or in any, as the server would say it. */
+	const machineProblemOf = item ? itemAgentProblem : sessionAgentProblem;
+	/** Why an agent cannot be used at the chosen place; null when it can. */
+	const agentProblemHere = (id: Exclude<HarnessId, "windlass">): string | null =>
+		chosenMachine ? machineProblemOf(chosenMachine, id) : hostedProblem(id);
 	const harness: HarnessId =
-		wantedHarness !== "windlass" &&
-		(chosenMachine
-			? runsHere(wantedHarness) && harnessesHere(chosenMachine).some(offered => offered.id === wantedHarness)
-			: !hostedProblem(wantedHarness))
-			? wantedHarness
-			: "windlass";
+		wantedHarness !== "windlass" && agentProblemHere(wantedHarness) === null ? wantedHarness : "windlass";
 	const other = harness === "windlass" ? null : HARNESS_NAMES[harness];
 	const sizes =
 		chosenMachine === null
@@ -556,13 +547,6 @@ export function StartComposer({
 				? sizeChoice
 				: defaultSize;
 	const hostedOption = sizes.find(size => size.id === hostedSize) ?? null;
-	/** Why an agent cannot be used at the chosen place, as the server would say it; null when it can. */
-	const agentProblemHere = (id: Exclude<HarnessId, "windlass">): string | null =>
-		chosenMachine
-			? item
-				? itemAgentProblem(chosenMachine, id)
-				: sessionAgentProblem(chosenMachine, id)
-			: hostedProblem(id);
 	// The agent wanted is not the one that will run: said whenever it happens, whoever chose it.
 	const harnessProblem =
 		wantedHarness === "windlass" || wantedHarness === harness || machinesReading
@@ -582,24 +566,40 @@ export function StartComposer({
 		keys,
 	);
 
-	const hasCodexSandbox = (machine: MachineSummary | null) =>
-		harness === "codex" && machine?.harnesses?.some(h => h.id === "codex" && h.modes?.includes("workspace-write"));
-	// A Codex work item runs in Codex's sandbox unless "Docker, hardened" is picked (server/src/sandbox/harnesses.ts, `itemModes`).
 	const launchProfile =
 		startPlace && placeChoice !== undefined && startPlace.source !== "launch" ? null : profileChoice;
 	const askedProfile =
 		launchProfile ??
 		startPlace?.profile ??
 		(destination?.place.kind === "machine" ? (destination.profile ?? null) : null);
-	const codexItemSandbox = item && hasCodexSandbox(chosenMachine) && askedProfile !== HARNESS_PROFILE;
-	const profile =
-		hasCodexSandbox(chosenMachine) && (askedProfile === "docker-windlass-sandbox" || codexItemSandbox)
-			? "docker-windlass-sandbox"
-			: other
-				? chosenMachine
-					? HARNESS_PROFILE
-					: (hostedProfile?.id ?? null)
-				: startingProfile(askedProfile, defaults, info ? { profiles: placeProfiles } : null);
+	/** Why the agent chosen cannot use an isolation of a machine; null when it can, and for Windlass, which the profile itself judges. */
+	const isolationProblem = (machine: MachineSummary, id: SandboxProfileId): string | null =>
+		harness === "windlass" ? null : machineProblemOf(machine, harness, id);
+	/**
+	 * The isolation another agent runs in on a machine: the one asked for where it can use it; else, for a work item,
+	 * the agent's own (Codex's is its sandbox, in Strict), and for a session Open, or whichever it can use there.
+	 */
+	const agentProfile = (machine: MachineSummary): SandboxProfileId => {
+		if (askedProfile && isolationProblem(machine, askedProfile) === null) return askedProfile;
+		if (item) return itemProfilesHere(machine, harness)[0] ?? HARNESS_PROFILE;
+		if (isolationProblem(machine, HARNESS_PROFILE) === null) return HARNESS_PROFILE;
+		return machine.profiles.find(candidate => isolationProblem(machine, candidate.id) === null)?.id ?? HARNESS_PROFILE;
+	};
+	const profile = other
+		? chosenMachine
+			? agentProfile(chosenMachine)
+			: (hostedProfile?.id ?? null)
+		: startingProfile(askedProfile, defaults, info ? { profiles: placeProfiles } : null);
+	// Plan first was chosen, and the agent chosen cannot build its parts: the item is filed as Quick, and says so.
+	const quickNote =
+		item && partProblem && info?.items?.orchestrate && itemMode === "orchestrate"
+			? `${partProblem} This one is filed as Quick.`
+			: null;
+	// An isolation chosen at launch that the agent cannot use: it runs in another, and says so.
+	const isolationNote =
+		other && chosenMachine && launchProfile && profile && launchProfile !== profile
+			? `This one runs in ${isolationName(profile)} isolation. ${isolationProblem(chosenMachine, launchProfile) ?? ""}`.trim()
+			: null;
 	const modelList = other ? options.models : models.list;
 	const offers = (id: string) => modelList?.models.some(candidate => candidate.id === id) === true;
 	// An empty model lets the harness select its reported default.
@@ -1033,11 +1033,9 @@ export function StartComposer({
 			{repoActions}
 		</div>
 	);
+	/** Whether the agent chosen can use this isolation: on a machine by its rules there, hosted where plans and keys reach. */
 	const supportsHarness = (candidate: SandboxProfile, machine: MachineSummary | null) =>
-		!other ||
-		(!machine && candidate.platformKeys) ||
-		candidate.id === HARNESS_PROFILE ||
-		(hasCodexSandbox(machine) && candidate.id === "docker-windlass-sandbox");
+		!other || (machine ? isolationProblem(machine, candidate.id) === null : !!candidate.platformKeys);
 	const hasAvailableProfile = placeProfiles.some(
 		candidate => candidate.available && supportsHarness(candidate, chosenMachine),
 	);
@@ -1047,17 +1045,19 @@ export function StartComposer({
 		const here = machine === null ? chosenMachine === null : chosenMachine?.machineId === machine.machineId;
 		const list = machine ? machine.profiles : (info?.profiles ?? []);
 		return list
-			.filter(candidate => supportsHarness(candidate, machine))
+			.filter(candidate => machine !== null || supportsHarness(candidate, machine))
 			.map(candidate => {
+				// A machine lists both its isolations. One the agent chosen cannot use says why, with what to do.
+				const problem = machine && candidate.available ? isolationProblem(machine, candidate.id) : null;
 				return {
 					id: candidate.id,
 					label: candidate.name,
 					// A machine's profile can be out of use for a reason its owner can fix (Docker stopped); the deployment's are never listed then.
-					description: candidate.available
-						? candidate.summary
-						: (candidate.unavailableReason ?? "Can't be used right now."),
+					description:
+						problem ??
+						(candidate.available ? candidate.summary : (candidate.unavailableReason ?? "Can't be used right now.")),
 					wrap: true,
-					disabled: !candidate.available,
+					disabled: !candidate.available || problem !== null,
 					checked: here && profile === candidate.id,
 					onSelect: () => {
 						setPlace(machine?.machineId ?? null);
@@ -1141,9 +1141,6 @@ export function StartComposer({
 					text: `Runs on “${machineLabel(chosenMachine)}” without asking. ${chosenMachine.status === "online" ? "If the machine is away, the item waits." : `It is offline since ${clockTime(chosenMachine.since, now)}, so the item waits until it is back.`}`,
 					warn: false,
 				}
-			: null,
-		other && chosenMachine && !hasCodexSandbox(chosenMachine)
-			? { text: `${other} runs in Open isolation only.`, warn: false }
 			: null,
 	].filter(note => note !== null);
 	const whereGroups: MenuGroup[] =
@@ -1259,23 +1256,19 @@ export function StartComposer({
 
 	const machineEntry = chosenMachine?.harnesses?.find(entry => entry.id === harness) ?? null;
 	const machineName = chosenMachine ? machineLabel(chosenMachine) : null;
-	const machineProblem =
-		chosenMachine && !hardened ? `Runs only in Open isolation, which “${machineName}” can't run now.` : null;
+	// The agent that runs is one the place can run, so it has no problem there (`harness`).
+	const machineProblem: string | null = null;
 	const agentButtons: { id: HarnessId; reason?: string | null }[] = [{ id: "windlass" }];
 	if (chosenMachine) {
-		const here = harnessesHere(chosenMachine);
 		// Every agent is listed, in the screens' order. One this machine cannot run says where it can, or why not here.
 		for (const id of MACHINE_HARNESS_ORDER) {
-			if (here.some(h => h.id === id)) {
-				agentButtons.push({ id, reason: machineProblem });
-				continue;
-			}
-			const hosts = mine.filter(m => why(m) === null && harnessesHere(m).some(h => h.id === id));
+			const problem = machineProblemOf(chosenMachine, id);
+			const hosts = problem
+				? mine.filter(m => m !== chosenMachine && why(m) === null && machineProblemOf(m, id) === null)
+				: [];
 			agentButtons.push({
 				id,
-				reason: hosts.length
-					? `On ${hosts.map(machineLabel).join(", ")}: choose that machine first`
-					: (agentProblemHere(id) ?? `Can't be used on “${machineName}” now.`),
+				reason: hosts.length ? `On ${hosts.map(machineLabel).join(", ")}: choose that machine first` : problem,
 			});
 		}
 	} else {
@@ -1446,11 +1439,14 @@ export function StartComposer({
 							</p>
 						),
 				)}
-				{harnessProblem ? (
-					<p className="tone-warn" role="status">
-						{harnessProblem}
-					</p>
-				) : null}
+				{[harnessProblem, isolationNote, quickNote].map(
+					note =>
+						note && (
+							<p key={note} className="tone-warn" role="status">
+								{note}
+							</p>
+						),
+				)}
 				{!other && ignored.model ? <p className="tone-warn">{ignored.model}</p> : null}
 			</>
 		),
@@ -1515,7 +1511,8 @@ export function StartComposer({
 			? { label: "Effort", width: 220, groups: [effortGroup(efforts, effort, agentModel, setEffort)], hints: false }
 			: null;
 	const agentValue = `${HARNESS_NAMES[harness]} · ${agentModel}`;
-	const agentWarn = harnessProblem !== null || (!other && ignored.model !== null);
+	const agentWarn =
+		harnessProblem !== null || isolationNote !== null || quickNote !== null || (!other && ignored.model !== null);
 
 	const criteriaValue = acceptance.length === 0 ? "none" : count(acceptance.length);
 	const criteriaField = (
