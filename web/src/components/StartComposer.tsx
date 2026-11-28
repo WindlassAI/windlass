@@ -108,6 +108,7 @@ import { ProviderLogo } from "./AgentLogos";
 import { SplitButton } from "./ui/Button";
 import { Tooltip } from "./ui/Tooltip";
 import { useSurface } from "./ui/useMediaQuery";
+import { itemAgentProblem, sessionAgentProblem } from "../lib/availability";
 import { machineLabel } from "../lib/machines";
 
 import { ITEM_MODE_WORDS, orchestrateProblem } from "../lib/feature";
@@ -555,10 +556,20 @@ export function StartComposer({
 				? sizeChoice
 				: defaultSize;
 	const hostedOption = sizes.find(size => size.id === hostedSize) ?? null;
+	/** Why an agent cannot be used at the chosen place, as the server would say it; null when it can. */
+	const agentProblemHere = (id: Exclude<HarnessId, "windlass">): string | null =>
+		chosenMachine
+			? item
+				? itemAgentProblem(chosenMachine, id)
+				: sessionAgentProblem(chosenMachine, id)
+			: hostedProblem(id);
+	// The agent wanted is not the one that will run: said whenever it happens, whoever chose it.
 	const harnessProblem =
-		item || harnessChoice !== null || wantedHarness === harness || machinesReading
+		wantedHarness === "windlass" || wantedHarness === harness || machinesReading
 			? null
-			: `Your default agent is ${HARNESS_NAMES[wantedHarness]}, which ${chosenMachine ? `“${machineLabel(chosenMachine)}” does not offer now` : "is unavailable here"}, so this one is ${HARNESS_NAMES[harness]}.`;
+			: !item && harnessChoice === null
+				? `Your default agent is ${HARNESS_NAMES[wantedHarness]}, which ${chosenMachine ? `“${machineLabel(chosenMachine)}” does not offer now` : "is unavailable here"}, so this one is ${HARNESS_NAMES[harness]}.`
+				: `${HARNESS_NAMES[wantedHarness]} can't be used ${chosenMachine ? `on “${machineLabel(chosenMachine)}”` : "on Hosted"}, so this one is ${HARNESS_NAMES[harness]}.${agentProblemHere(wantedHarness) ? " " + agentProblemHere(wantedHarness) : ""}`;
 	const catalogs = {
 		codex: useCatalog(chosenMachine, "codex"),
 		claude: useCatalog(chosenMachine, "claude"),
@@ -1253,12 +1264,19 @@ export function StartComposer({
 	const agentButtons: { id: HarnessId; reason?: string | null }[] = [{ id: "windlass" }];
 	if (chosenMachine) {
 		const here = harnessesHere(chosenMachine);
-		for (const { id } of here) agentButtons.push({ id, reason: machineProblem });
-		for (const id of MACHINE_HARNESS_IDS) {
-			if (here.some(h => h.id === id)) continue;
+		// Every agent is listed, in the screens' order. One this machine cannot run says where it can, or why not here.
+		for (const id of MACHINE_HARNESS_ORDER) {
+			if (here.some(h => h.id === id)) {
+				agentButtons.push({ id, reason: machineProblem });
+				continue;
+			}
 			const hosts = mine.filter(m => why(m) === null && harnessesHere(m).some(h => h.id === id));
-			if (hosts.length)
-				agentButtons.push({ id, reason: `On ${hosts.map(machineLabel).join(", ")}: choose that machine first` });
+			agentButtons.push({
+				id,
+				reason: hosts.length
+					? `On ${hosts.map(machineLabel).join(", ")}: choose that machine first`
+					: (agentProblemHere(id) ?? `Can't be used on “${machineName}” now.`),
+			});
 		}
 	} else {
 		for (const id of MACHINE_HARNESS_ORDER) agentButtons.push({ id, reason: hostedProblem(id) });
@@ -1901,7 +1919,7 @@ export function StartComposer({
 								dot={agentWarn ? "warn" : modelChanged ? "changed" : null}
 								dotLabel={
 									harnessProblem
-										? "the default agent cannot be used here"
+										? "the agent wanted cannot be used here"
 										: agentWarn
 											? "the saved default cannot be used"
 											: undefined
