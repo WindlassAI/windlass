@@ -32,8 +32,8 @@ export const PROOF: Proof[] = [
 	},
 	{
 		key: "keys",
-		title: "Your keys stay out of the sandbox.",
-		text: "Model keys are relayed per turn, and Windlass pushes the branch itself.",
+		title: "Your plan and keys stay out of the sandbox.",
+		text: "Your plan's token or model key is relayed per turn, and Windlass pushes the branch itself.",
 	},
 	{
 		key: "open",
@@ -69,7 +69,7 @@ export const SAFETY: SafetyCard[] = [
 	{
 		key: "keys",
 		title: "Credentials stay outside",
-		text: "Your model key is relayed per turn and never written into the sandbox. Windlass pushes the branch itself with a token for that one repository, so the agent is never handed one.",
+		text: "Your plan's token or model key is relayed per turn and never written into the sandbox. Windlass pushes the branch itself with a token for that one repository, so the agent is never handed one.",
 	},
 	{
 		key: "network",
@@ -163,7 +163,7 @@ export const FAQ: Faq[] = [
 	{
 		question: "Does Windlass store my code or keys?",
 		answer:
-			"Your API keys are stored encrypted and relayed per turn; they are never written into the sandbox. Code lives in your repository, and in the sandbox while an agent works on it. Repository secrets you choose to share are passed in as environment variables. Self-host if you want everything on your own infrastructure.",
+			"Your plans' tokens and API keys are stored encrypted and relayed per turn; they are never written into the sandbox. Code lives in your repository, and in the sandbox while an agent works on it. Repository secrets you choose to share are passed in as environment variables. Self-host if you want everything on your own infrastructure.",
 	},
 	{
 		question: "Can it merge on its own?",
@@ -173,7 +173,7 @@ export const FAQ: Faq[] = [
 	{
 		question: "Which agents and models can I use?",
 		answer:
-			"Claude Code, Codex, OpenCode and the Windlass agent, with your own keys for Anthropic, OpenAI, Google Gemini or OpenRouter. Planning and review run on the Windlass agent; the others build quick items and the parts of a plan (Codex quick items only).",
+			"Claude Code, Codex, OpenCode and the Windlass agent, on your Claude or ChatGPT plan (connect it once with npx @windlassai/cli) or your own keys for Anthropic, OpenAI, Google Gemini or OpenRouter. Planning and review run on the Windlass agent; the others build quick items and the parts of a plan (Codex quick items only).",
 	},
 	{
 		question: "Where does the agent's code run?",
@@ -183,7 +183,7 @@ export const FAQ: Faq[] = [
 	{
 		question: "What does it cost to run?",
 		answer:
-			"Hosted time is on your plan; time on your own machines is not counted. Model tokens are billed by your provider, on your own key. Each item has a budget in dollars, and its page shows what it cost: model, sandbox and retries.",
+			"Hosted time is on your plan; time on your own machines is not counted. Model use runs on your Claude or ChatGPT plan, or is billed by your provider on your own key. Each item has a budget in dollars, and its page shows what it cost: model, sandbox and retries.",
 	},
 	{
 		question: "Is it open source?",
