@@ -191,3 +191,63 @@ Release and backup paths on the restored data, with the same 10 minute deadline:
 `dc config --hash engine` matched the engine container's `com.docker.compose.config-hash` label until the service definition changed. An earlier `backup.sh` that restarted the server with `compose start` left it stopped against an engine created before the healthcheck: Compose refused the dependency ("no healthcheck configured"). The script now restarts the same containers with `docker start`.
 
 The drill projects, restored volumes, copied archive and credential file were removed afterwards, and the archive copies and credential files were shredded.
+
+# Off-site backups, 28 November 2026
+
+Test host: the same Oracle Ampere arm64 machine, while the live stack served users. Nothing in this section touched a running stack, its volume, its env files or the scheduled backup. The checks used a loopback S3 stand-in (`rclone serve s3`), throwaway age keys and copies of archives.
+
+## Offline check
+
+```sh
+deploy/selfhost/check-offsite.sh                          # small generated archive
+deploy/selfhost/check-offsite.sh /scratch/engine-copy.tar.gz  # copy of a real 228 MB archive
+```
+
+With the small archive every case passed:
+
+```text
+ok   settings file readable by others refused
+ok   private key in recipients file refused
+ok   plaintext without a recipient stays local
+ok   failure recorded in the status file
+ok   upload run: uploaded 2, remote kept 2, remote deleted 0, local pruned 0
+ok   only encrypted objects were uploaded
+ok   local copies marked as verified off-site
+ok   success recorded, last error kept
+ok   a second run uploads nothing
+ok   … decrypts with the owner key to the original (1 entries)    (and the escrow key, for both objects)
+ok   restore refuses an archive that differs from its checksum
+ok   prune run: uploaded 2, remote kept 4, remote deleted 0, local pruned 2
+ok   newest two kept locally, older verified copies pruned
+ok   pruned copies remain off-site
+ok   failed upload left local copies alone: offsite FAILED for wlp-offsite-check at upload engine-….tar.gz.age: exit 1
+ok   retention run: uploaded 0, remote kept 23, remote deleted 125, local pruned 0
+ok   48 h + 14 daily + 8 weekly kept exactly 23 verified copies; pre-deploy copies did not take daily slots
+ok   unverified uploads: recent kept, old removed
+ok   orphan checksum removed
+ok   other objects and projects untouched
+ok   minimum count keeps the newest 3
+PASS offsite upload, verification, retention and download checks
+```
+
+The retention case seeds 149 dated objects (two per day, at 21:30 and a 21:21 "pre-deploy" copy, back to early January, plus copies inside the last 48 hours) and fixes the clock at Sunday 2026-03-15 12:00 UTC. The 23 survivors are exactly the five copies from the last 48 hours, one more kept by the 7-copy minimum, the 21:30 copy of each day back to 2 March (14 days in all), and the newest copy of each of the six older ISO weeks back to 25 January (8 weeks in all).
+
+With a copy of the newest live archive (228,082,473 bytes, 5,448 tar entries), run with a 50 % CPU cap and a watchdog that stops at a 1-minute load of 3, the refusals, both uploads (one encrypted by `offsite.sh` from a plaintext copy, one already encrypted), size and downloaded SHA-256 verification, checksum files, markers and status file passed, and both objects decrypted with each of the two keys to a byte-identical archive with all 5,448 entries. The watchdog then stopped the run at load 3.04; a second attempt with a 25 % cap was stopped at load 3.60 while another process on the host used a full core. The later cases are size-independent and passed with the small archive.
+
+A further small-archive run with `SELFHOST_CHECK_ENGINE_IMAGE` set to the local Rivet 3.1.1 engine image also passed `restore from the bucket into a scratch volume` and `restore from the file into a scratch volume`: `restore.sh` fetched the object and its checksum file, verified it, decrypted it with the escrow key and extracted it into a new volume, which the check counted and removed.
+
+`drill.sh` refused a project named `wlp-live` and a port already in use before reading anything. With a fake source env file whose server env held GitHub App and E2B keys, it wrote a drill env with only the kept values and loopback URLs and a server env with only the older key ring, cleared a `COMPOSE_PROJECT_NAME=wlp-live` set in the calling shell, and removed its files when the first Docker step failed. Its pre-start validator accepted a clean drill config and refused one with an extra `LINEAR_API_KEY` and one naming the live volume.
+
+`bash -n` and ShellCheck 0.10.0 (`-x -s bash`, warning level) pass on the changed scripts apart from variables assigned in the sourced library. `check-backup.sh` needs the staging stack and was not run here.
+
+## Restore drill
+
+The full drill was not run on this host: the live stack and its session containers kept the 1-minute load near 2, and a second engine catching up on live data would push it past the limit. Run it on an idle host that has the live images (or after loading them), from the repository root:
+
+```sh
+SELFHOST_BACKUP_AGE_IDENTITY=/secure/windlass-backup.agekey \
+SELFHOST_DRILL_MIN_USERS=1 \
+  deploy/selfhost/drill.sh ~/.config/windlass-platform/live/live.env /path/to/engine-….tar.gz.age
+```
+
+It prints `DRILL PASS` after the engine, server, actor-count and account checks, and removes the `wlp-drill` containers, volume, image tags and generated env files either way.

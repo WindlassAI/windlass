@@ -68,7 +68,7 @@ unhealthy=0
 start_stack || unhealthy=1
 echo "Stop and volume copy took $((copied_at - stopped_at)) s, engine readiness and server start $((SECONDS - copied_at)) s" >&2
 
-step=compress
+step="compress"
 gzip -1 "$work/data.tar"
 gzip -t "$work/data.tar.gz"
 archive="$work/data.tar.gz"
