@@ -169,7 +169,7 @@ take their subtask's agent choice, or the feature's (see [Subtask agents](#subta
 "none" and "unknown"). Each item turn checks the machine's report again before its sandbox opens
 (`itemSignInRefusal` in `agent-session.ts`): a signed-out agent refuses the turn, and the item asks
 with the login hint.
-A machine harness runs Quick items and, except Codex (`subtasks`), Plan-first subtasks ([Subtask agents](#subtask-agents)),
+A machine harness runs Quick items and Plan-first subtasks ([Subtask agents](#subtask-agents); Codex's on `docker-hardened` only),
 never a planner, only on a machine, in a profile it has an item mode for (`itemModes`): Claude Code and
 OpenCode in `docker-hardened`; Codex in `docker-windlass-sandbox` by default, or `docker-hardened` when
 the filing names it ([docs/codex.md](codex.md#work-items)). It starts every turn in that mode, which never

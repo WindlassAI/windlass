@@ -1717,15 +1717,12 @@ async function clientCheck(state: string) {
 			["windlass", "claude", "opencode", "codex"].map(id => itemHarnessProblem(id as "codex")),
 			[null, null, null, null],
 		);
+		// Every agent builds Plan-first parts, Codex among them.
 		assert.deepEqual(
-			["windlass", "claude", "opencode"].map(id => subtaskHarnessProblem(id as "codex")),
-			[null, null, null],
+			["windlass", "claude", "opencode", "codex"].map(id => subtaskHarnessProblem(id as "codex")),
+			[null, null, null, null],
 		);
-		assert.equal(
-			subtaskHarnessProblem("codex"),
-			"Plan-first subtasks run Windlass, Claude Code or OpenCode for now. Codex runs Quick items only.",
-		);
-		assert.deepEqual([CODEX.items, CODEX.subtasks], [true, false]);
+		assert.deepEqual([CODEX.items, CODEX.subtasks], [true, true]);
 		assert.deepEqual(
 			[
 				itemTokensOf(CODEX, "chatgpt"),

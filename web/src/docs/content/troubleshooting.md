@@ -147,9 +147,9 @@ The machine's runner is older than this platform serves, so it cannot connect. R
 
 Open **Settings → Model providers** and add an Anthropic key. Codex uses OpenAI. OpenCode can use any connected provider. The hosted profile must support the key relay.
 
-**"Codex runs Quick items only."**
+**"Codex runs only in Open isolation on “…”."**
 
-Choose **Quick** to run an item with Codex. In **Plan first**, Windlass plans the work. Its subtasks can run with Windlass, Claude Code or OpenCode.
+In **Plan first**, Windlass plans the work and its subtasks can run with Windlass, Claude Code, OpenCode or Codex. A Codex subtask runs in Open isolation: in Strict its commands run in Codex's own sandbox, where the platform does not check a subtask's work. A Quick item with Codex can still run in Strict.
 
 **"… asks you every time it wants to publish …"**\
 Claude Code, OpenCode and Codex can't publish without asking: they reach the publish tool from inside the sandbox, where another program could call it in the agent's name. Answer each request, or publish from the session panel.

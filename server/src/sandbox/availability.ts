@@ -294,6 +294,16 @@ function hostedCredentials(agent: AcpProfile["id"], credentials: Credentials): H
 	return [...(rule === "plan" ? [] : keys), ...(rule === "key" ? [] : plans)];
 }
 
+/**
+ * The machine profiles an agent does unattended work in, its own default first. A part of a Plan-first item, or a
+ * repair, does not run where the agent's commands are in its own sandbox (Codex in Strict): the platform runs no
+ * checks on what it changed there, and a request to leave the sandbox would end the part.
+ */
+function unattendedProfiles(acp: AcpProfile, role: Role): SandboxProfileId[] {
+	const part = role === "part" || role === "repair";
+	return itemProfiles(acp.id).filter(p => acp.profiles.includes(p) && !(part && acp.sandboxedOn.includes(p)));
+}
+
 /** Windlass, at any place: its own models run on the ChatGPT plan, a `provider/…` model on that provider's key. */
 function windlassPayer(credentials: Credentials, model: string | undefined): Code | null {
 	const qualified = model?.includes("/") ? selectedKey("windlass", model, keyProviders("windlass")) : undefined;
@@ -378,7 +388,7 @@ function refusal(ask: Ask, profile: SandboxProfileId): Refusal | null {
 	const entry = acp ? machine.harnesses?.find(h => h.id === acp.id) : undefined;
 	if (acp && !entry) return { code: "machine_lacks_agent" };
 	if (acp) {
-		const profiles = unattended(role) ? itemProfiles(agent).filter(p => acp.profiles.includes(p)) : acp.profiles;
+		const profiles = unattended(role) ? unattendedProfiles(acp, role) : acp.profiles;
 		if (!profiles.includes(profile)) return { code: "agent_needs_isolation", allowed: isolationsOf(profiles) };
 	}
 	if (machine.allowedProfiles && !machine.allowedProfiles.some(id => id === profile))
@@ -433,7 +443,8 @@ function judge(ask: Ask, profile: SandboxProfileId): Availability {
 /** The profiles the place lists, the agent's own default for unattended work first (`itemProfiles`: Codex's is Strict). */
 function candidates(ask: Omit<Ask, "profile">): SandboxProfileId[] {
 	const listed = (ask.place.kind === "hosted" ? ask.place.profiles : ask.place.machine.profiles).map(p => p.id);
-	const first = unattended(ask.role) && ask.place.kind === "machine" ? itemProfiles(ask.agent) : [];
+	const acp = machineHarness(ask.agent);
+	const first = acp && unattended(ask.role) && ask.place.kind === "machine" ? unattendedProfiles(acp, ask.role) : [];
 	return [...first.filter(id => listed.includes(id)), ...listed.filter(id => !first.includes(id))];
 }
 
