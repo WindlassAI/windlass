@@ -69,10 +69,13 @@ describe("hostedItemAgentProblem", () => {
 });
 
 describe("partAgentProblem", () => {
-	it("refuses an agent that builds Quick items only, whatever the machine", () => {
+	it("lets every agent build a part, Codex in Open isolation only", () => {
 		expect(partAgentProblem(machine(), "claude")).toBeNull();
-		expect(partAgentProblem(machine(), "codex")).toBe(
-			"Codex runs Quick items only for now, not Plan-first parts. Choose Quick, or another agent for the parts.",
+		expect(partAgentProblem(machine(), "codex")).toBeNull();
+		expect(partAgentProblem(machine(), "codex", "docker-hardened")).toBeNull();
+		// In Strict Codex's commands run in its own sandbox, where the platform checks nothing of a part's work.
+		expect(partAgentProblem(machine(), "codex", "docker-windlass-sandbox")).toBe(
+			"Codex runs only in Open isolation on “Bench”. Choose Open isolation.",
 		);
 	});
 });

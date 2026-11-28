@@ -547,8 +547,8 @@ Each subtask says which **agent** it runs, on which model and effort. The planne
 While the plan is open you can change each subtask's agent, model and effort. The menus offer only what the subtask's place offers:
 
 - **This platform** runs Windlass, on any model of your account.
-- **A machine of yours** also offers Claude Code and OpenCode where its runner reports them signed in. One that is not signed in is listed but can't be chosen. The models and efforts are the ones the machine reported for that agent.
-- **Codex** runs Quick items only. If a part resolves to Codex, approval asks you to **Use Windlass for these parts** or **Choose another agent**.
+- **A machine of yours** also offers Claude Code, OpenCode and Codex where its runner was started with them and something pays for them. One that cannot build a subtask there is listed with the reason, and can't be chosen. The models and efforts are the ones the machine reported for that agent.
+- **Codex** builds a subtask in Open isolation only. A Quick item with Codex can also run in Strict.
 
 A subtask with no agent of its own shows the agent it resolves to and where that comes from, for example "— your default". **The default** in its agent menu returns it there; **Windlass** pins it to Windlass.
 

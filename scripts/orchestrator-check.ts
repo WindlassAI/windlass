@@ -2402,11 +2402,8 @@ test("the planner's proposal cannot pick an agent the place does not offer, has 
 		agentMac(),
 		/Windlass: That model is not among the ones your ChatGPT plan offers/,
 	);
-	refused(
-		{ harness: "codex" },
-		agentMac(),
-		/Plan-first subtasks run Windlass, Claude Code or OpenCode for now\. Codex runs Quick items only\./,
-	);
+	// Codex builds parts too: this machine was not started with it, which is the reason given.
+	refused({ harness: "codex" }, agentMac(), /The runner on “Mac” was not started with Codex/);
 	const hosted = choosePlacement(
 		task({ harness: "claude" }),
 		{ preferred: { kind: "hosted" }, alternatives: [] },
@@ -4179,8 +4176,9 @@ test("approval resolves the current defaults before confirming or placing each p
 		...approve,
 		inventory: { ...inventory, defaults: { repository: { harness: "codex" } } },
 	});
+	// A default of Codex is an agent that builds parts: the plan is offered for approval, with no other agent to choose first.
 	assert.equal(changed.item.featurePlan?.status, "proposed");
-	assert.equal(changed.item.question?.choices[0]?.label, "Use Windlass for these parts");
+	assert.equal(changed.item.question?.choices[0]?.label, "Approve the plan");
 });
 
 test("a sibling's Hosted route, secrets and explicit size are bound to the reviewed version", () => {
@@ -4228,7 +4226,7 @@ test("a sibling's Hosted route, secrets and explicit size are bound to the revie
 	assert.equal(changed.featurePlan?.status, "proposed");
 });
 
-test("Codex parts require an owner choice before plan approval", () => {
+test("a default of Codex builds the parts: the plan is offered for approval, with no other agent to choose first", () => {
 	const item = started();
 	item.context = { account: { harness: "codex" } };
 	const key = currentKey(item)!;
@@ -4244,22 +4242,11 @@ test("Codex parts require an owner choice before plan approval", () => {
 		flags: [],
 		spend: { tokens: 10, hostedSeconds: 1 },
 	});
-	assert.match(done.item.question!.text, /Codex cannot build Plan-first parts/);
+	assert.doesNotMatch(done.item.question!.text, /cannot build Plan-first parts/);
 	const choices = done.item.question!.choices.map(c => c.id);
-	assert.deepEqual(choices, ["use_windlass", "use_claude", "use_opencode", "revise"]);
-	const chosen = advance(done.item, {
-		kind: "answer",
-		at: 4,
-		by: "owner",
-		question: done.item.question!.id,
-		choice: "use_opencode",
-	});
-	assert.ok(
-		chosen.item.featurePlan!.subtasks.every(
-			t => t.resolved?.agent === "opencode" && t.resolved.sources.agent === "item",
-		),
-	);
-	assert.ok(chosen.item.question!.choices.some(c => c.id === "approve"));
+	assert.ok(choices.includes("approve"), choices.join());
+	assert.ok(!choices.includes("use_windlass"), choices.join());
+	assert.ok(done.item.featurePlan!.subtasks.every(t => t.resolved?.agent === "codex"));
 });
 
 test("a part asks for Hosted when its machine is offline and the owner allowed Hosted", () => {

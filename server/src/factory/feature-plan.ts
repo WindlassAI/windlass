@@ -16,6 +16,7 @@ import { SIZE_WEIGHT } from "../billing/meter.js";
 import { choice } from "./answered.js";
 import { runAgent } from "./resolve-run.js";
 import {
+	SUBTASK_HARNESSES,
 	anyOf,
 	subtaskHarnessProblem,
 	harnessName,
@@ -327,7 +328,10 @@ export function agentOf(value: unknown): SubtaskAgent | undefined {
 	for (const key of Object.keys(a))
 		requirePlan(["harness", "model", "effort"].includes(key), "Unknown agent field: " + key);
 	const harness = knownHarness(a.harness);
-	requirePlan(harness !== null, "Choose a supported agent: windlass, claude or opencode.");
+	requirePlan(
+		harness !== null,
+		`Choose a supported agent: ${anyOf(["windlass", ...SUBTASK_HARNESSES.map(agent => agent.id)])}.`,
+	);
 	const id = (v: unknown, what: string, max: number) => {
 		requirePlan(
 			typeof v === "string" && v.length > 0 && v.length <= max && /^[\w.:/@+\[\]-]+$/.test(v),
@@ -349,7 +353,8 @@ export function agentProfileProblem(task: Pick<PlanSubtask, "agent" | "needs">):
 	// The profiles of its record, on a machine or hosted; Windlass runs in any.
 	const acp = agent && machineHarness(agent.harness);
 	if (!acp || profile === undefined) return null;
-	const profiles = [...acp.profiles, ...hostedProfiles];
+	// A part does not run where the agent's commands are in its own sandbox (availability.ts, `unattendedProfiles`).
+	const profiles = [...acp.profiles.filter(p => !acp.sandboxedOn.includes(p)), ...hostedProfiles];
 	if (profiles.includes(profile)) return null;
 	return `${acp.name} runs only in ${anyOf([...new Set(profiles.map(isolationName))])} isolation.`;
 }

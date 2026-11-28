@@ -566,3 +566,25 @@ test("a work item's place says the rule and what to do, not a list of things to 
 	);
 	assert.equal(placeProblem({ place: "any-machine", harness: "claude" }, [machines.noClaude, machines.ready]), null);
 });
+
+test("a part of an agent with a sandbox of its own is placed in Open, and refused in Strict, where its Quick item may run", () => {
+	const place = (id?: SandboxProfileId) =>
+		choosePlacement(
+			{
+				...(part("codex", "docker-hardened") as object),
+				...(id ? { needs: { profile: id } } : { needs: {} }),
+			} as never,
+			{ preferred: { kind: "machine", machineId: machines.ready.machineId }, alternatives: [] },
+			{ machines: plannerMachines([machines.ready]), hostedProfiles: [], hostedCredentials: [] },
+		);
+	const open = place();
+	assert.equal("decision" in open && open.decision?.profile, "docker-hardened");
+	const strict = place("docker-windlass-sandbox");
+	assert.equal(
+		"refused" in strict && strict.refused,
+		`${harnessName("codex")} runs only in Open isolation on “ready”. Choose Open isolation.`,
+	);
+	// A Quick item of Codex's still takes its sandbox, in Strict, first.
+	const quick = availability({ agent: "codex", role: "quick", place: on(machines.ready), credentials: everything });
+	assert.equal(quick.ok && quick.profile, "docker-windlass-sandbox");
+});

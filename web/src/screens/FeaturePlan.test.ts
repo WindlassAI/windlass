@@ -1245,7 +1245,7 @@ describe("agents in a feature's plan", () => {
 		expect(menuRow("OpenCode")).toBeTruthy(); // nas offers only Claude Code.
 	});
 
-	it("reads the current default for inherited agents and asks before replacing unsupported parts", async () => {
+	it("reads the current default for inherited agents, Codex among them, and asks to confirm the ones that work without asking", async () => {
 		make({ items: "features" });
 		const feature = await featureNamed("Email tide alerts to subscribers");
 		await api().saveRepositoryDefaults(feature.repository.id, { harness: "claude" });
@@ -1258,15 +1258,13 @@ describe("agents in a feature's plan", () => {
 		await expect(
 			api().actOnItem(feature.id, { kind: "approve_plan", version: fresh.plan!.version, agents: ["templates"] }),
 		).rejects.toThrow(/confirm that it runs Claude Code/);
+		// Codex builds parts too: the plan stays approvable, with no other agent to choose first.
 		await api().saveRepositoryDefaults(feature.repository.id, { harness: "codex" });
 		await show(`/items/${feature.id}`);
-		expect(button("Approve version 1")).toBeUndefined();
-		expect(button("OpenCode")).toBeTruthy();
-		await act(async () => button("Use Windlass for these parts")!.click());
-		await settle();
+		expect(button("Use Windlass for these parts")).toBeUndefined();
 		const updated = await api().item(feature.id);
 		expect(updated.plan?.status).toBe("proposed");
-		expect(updated.plan?.subtasks.map(t => t.resolved?.agent)).toEqual(["claude", "windlass"]);
+		expect(updated.plan?.subtasks.map(t => t.resolved?.agent)).toEqual(["claude", "codex"]);
 	});
 
 	it("changes a subtask's agent among what its place offers, saves it, and asks to confirm the new one", async () => {
@@ -1275,7 +1273,7 @@ describe("agents in a feature's plan", () => {
 		await show(`/items/${feature.id}`);
 		act(() => pill("Agent: Windlass", row("sender")).click());
 		// "nas" reports Claude Code only, signed in. Every agent is listed; the ones that cannot build a part there are
-		// disabled, each with why: Codex runs Quick items only, and the runner was not started with OpenCode.
+		// disabled, each with why: the runner was not started with Codex or OpenCode.
 		const rows = [...document.querySelectorAll('[role="menuitemradio"]')];
 		expect(rows.map(one => one.querySelector(".ui-item-label")?.textContent)).toEqual([
 			"The default",
@@ -1285,7 +1283,7 @@ describe("agents in a feature's plan", () => {
 			"OpenCode",
 		]);
 		expect(rows.map(one => one.getAttribute("aria-disabled") === "true")).toEqual([false, false, false, true, true]);
-		expect(rows[3]?.textContent).toContain("Codex runs Quick items only.");
+		expect(rows[3]?.textContent).toContain("was not started with Codex");
 		expect(rows[4]?.textContent).toContain("was not started with OpenCode");
 		act(() => menuRow("Claude Code")!.click());
 		await settle(2);

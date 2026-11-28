@@ -44,15 +44,14 @@ describe("itemHarnesses", () => {
 		).toEqual(["opencode"]);
 	});
 
-	it("lists every agent for a Plan-first subtask, and says why Codex and an agent the machine lacks cannot build one", () => {
+	it("lists every agent for a Plan-first subtask, Codex among them, and says why one the machine lacks cannot build one", () => {
 		const bench = machine([
 			{ id: "claude", signIn: "token" },
 			{ id: "codex", signIn: "token" },
 		]);
 		const choices = agentChoices(bench);
 		expect(choices.map(choice => choice.id)).toEqual(["windlass", "claude", "codex", "opencode"]);
-		expect(choices.map(choice => choice.problem === null)).toEqual([true, true, false, false]);
-		expect(choices[2]?.problem).toMatch(/Codex runs Quick items only\.$/);
+		expect(choices.map(choice => choice.problem === null)).toEqual([true, true, true, false]);
 		expect(choices[3]?.problem).toBe(
 			"The runner on “Bench” was not started with OpenCode. Restart it with --harness opencode added.",
 		);
