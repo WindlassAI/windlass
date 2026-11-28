@@ -580,13 +580,14 @@ describe("the mock's work items", () => {
 				"machine_not_connected",
 				'"nas" has not connected yet. Start its runner, and once the Machines page shows it online, start the agent again.',
 			],
-			["docker", "m_nas", "bad_profile", 'Your machine "nas" offers no available sandbox profile for this item.'],
+			// The server's rule and the machine's own reason, instead of a sentence of the mock's.
+			["docker", "m_nas", "bad_profile", "isolation can't be used on “nas” now."],
 			["off", "m_nas", "machines_off", "Machines are not available on this platform."],
 		];
 		for (const [machine, machineId, reason, message] of cases) {
 			const mock = make("none", machine);
 			const refused = mock.user(auth).createItem({ ...input, place: { kind: "machine", machineId } });
-			await expect(refused, machine).rejects.toMatchObject({ reason, message });
+			await expect(refused, machine).rejects.toMatchObject({ reason, message: expect.stringContaining(message) });
 			// Nothing was filed.
 			expect(await mock.user(auth).listItems()).toEqual([]);
 			mock.dispose();
