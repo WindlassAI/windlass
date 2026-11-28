@@ -16,6 +16,7 @@ import { profilesForItems } from "../../../server/src/factory/default-place";
 import { hostedAgentProblem, itemProfiles, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import type { ResolvedRun, RunSettings } from "../../../server/src/factory/resolve-run";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "../lib/acp";
+import { hostedItemAgentProblem, itemAgentProblem } from "../lib/availability";
 import { machineLabel, machineProfileName } from "../lib/machines";
 import { effortsOf, harnessOptions } from "../lib/models";
 import {
@@ -97,15 +98,16 @@ function useRunInputs() {
 		profile: ResolvedRun["profile"],
 	): string | null => {
 		if (agent === "windlass") return null;
-		if (place === "hosted") return keys ? hostedAgentProblem(agent, keys, keyProfile) : null;
+		// The rule the server applies when an item is filed with these defaults, and what to do about it.
+		if (place === "hosted") {
+			if (!keys) return null;
+			return (
+				hostedAgentProblem(agent, keys, keyProfile) ??
+				(info ? hostedItemAgentProblem(info.profiles, keys, agent, profile ?? undefined) : null)
+			);
+		}
 		const machine = typeof place === "object" ? list?.find(m => m.machineId === place.machine) : null;
-		if (!machine) return null;
-		const profiles = profilesForItems(machine, agent);
-		if (profile && profiles.length && !profiles.some(p => p.id === profile))
-			return `${HARNESS_NAMES[agent]} cannot use ${machineProfileName(profile)} on ${machineLabel(machine)}. Choose a compatible isolation under Place.`;
-		return profiles.length
-			? null
-			: `${HARNESS_NAMES[agent]} can't run on ${machineLabel(machine)} now. Check that it is signed in there.`;
+		return machine ? itemAgentProblem(machine, agent, profile ?? undefined) : null;
 	};
 	return { info, machines, list, models, sizes, modelsOf, agentProblem };
 }

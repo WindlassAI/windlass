@@ -13,13 +13,13 @@
 import type { HarnessId, MachineSummary, ModelList, PlanSubtask, SubtaskAgent } from "@contract";
 import type { AgentModels } from "../../../server/src/factory/placement.js";
 import {
-	SUBTASK_HARNESSES,
 	hostedAgentProblem,
-	machineHarness,
+	subtaskHarnessProblem,
 	usesAccountModels,
 	worksWithoutAsking,
 } from "../../../server/src/sandbox/harnesses.js";
-import { HARNESS_NAMES } from "./acp";
+import { HARNESS_NAMES, MACHINE_HARNESS_ORDER } from "./acp";
+import { partAgentProblem } from "./availability";
 import { machineLabel } from "./machines";
 import { cleanModelName, harnessOptions, modelName, type ReportedOptions } from "./models";
 
@@ -39,8 +39,8 @@ export interface AgentChoice {
 }
 
 /**
- * The agents a subtask may run at a place: Windlass everywhere; on a machine also each agent subtasks
- * run (harnesses.ts `subtasks`: not Codex) that it reports, those not signed in listed with why. Null machine: this platform.
+ * The agents a subtask may run at a place: Windlass everywhere, and every other agent, each with why it cannot
+ * build a part there where it cannot (availability.ts). Null machine: this platform.
  */
 export function agentChoices(
 	machine: MachineSummary | null,
@@ -48,21 +48,15 @@ export function agentChoices(
 	keyProfile = false,
 ): AgentChoice[] {
 	const choices: AgentChoice[] = [{ id: "windlass", name: HARNESS_NAMES.windlass, problem: null }];
-	if (!machine)
-		for (const { id } of SUBTASK_HARNESSES) {
-			choices.push({ id, name: HARNESS_NAMES[id], problem: hostedAgentProblem(id, keys, keyProfile) });
-		}
-	for (const reported of machine?.harnesses ?? []) {
-		if (machineHarness(reported.id)?.subtasks !== true) continue;
-		const name = HARNESS_NAMES[reported.id];
-		const problem =
-			reported.signIn === "token"
-				? null
-				: reported.signIn === "none"
-					? `Not signed in on ${machineLabel(machine!)}.`
-					: `${machineLabel(machine!)} could not say whether it is signed in.`;
-		choices.push({ id: reported.id, name, problem });
-	}
+	// Every agent is listed. One that cannot build a part here says why, as the server will when the plan is checked.
+	for (const id of MACHINE_HARNESS_ORDER)
+		choices.push({
+			id,
+			name: HARNESS_NAMES[id],
+			problem:
+				subtaskHarnessProblem(id) ??
+				(machine ? partAgentProblem(machine, id) : hostedAgentProblem(id, keys, keyProfile)),
+		});
 	return choices;
 }
 
