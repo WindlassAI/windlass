@@ -2,7 +2,7 @@ import { availableCatalog } from "../../../server/src/sandbox/harnesses.js";
 import { resolveStartPlace } from "../../../server/src/start-place";
 import { checkRunPlace } from "../../../server/src/factory/default-place";
 import { isolationName } from "../../../server/src/contract/isolation";
-import { runModelName, runOf } from "../lib/run";
+import { planningLine, runModelName, runOf } from "../lib/run";
 import { RunLine } from "./RunSettings";
 import { monthReset, monthState } from "../lib/hosted";
 import {
@@ -2073,7 +2073,7 @@ export function StartComposer({
 							/>
 							{planning && (
 								<p className="field-note">
-									Planning and review run on Windlass with {runModelName(planning, models.list)}.
+									{planningLine(runModelName(planning, models.list), runOf(selectedLayers, "reviewer").agent)}
 								</p>
 							)}
 							{destination?.wait ? (

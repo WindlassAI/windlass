@@ -167,7 +167,8 @@ export function resolveRun(
 	const placeLayer = priority.find(([, settings]) => settings.place != null);
 	const planning = role === "planner" || role === "reviewer" || role === "critic" || role === "summary";
 	const implementation = role === "builder" || role === "part" || role === "repair";
-	const agentLayer = implementation ? agentLayerOf(layers) : undefined;
+	// The reviewer runs the agent that built the work. Planning, the plan's critic and the summary are Windlass's.
+	const agentLayer = implementation || role === "reviewer" ? agentLayerOf(layers) : undefined;
 	const place = placeLayer?.[1].place ?? "hosted";
 	const agent = agentLayer?.[1].harness ?? "windlass";
 	const values: RunValues = {
@@ -210,7 +211,8 @@ export function resolveRun(
 			set("effort", layer.machineEffort, source);
 		}
 	}
-	if (planning) {
+	// The planning model is one of Windlass's: another agent's reviewer keeps the model its builder runs.
+	if (planning && usesAccountModels(agent)) {
 		const review = priority.find(([, layer]) => layer.reviewModel != null);
 		if (review) set("model", review[1].reviewModel, review[0]);
 	}

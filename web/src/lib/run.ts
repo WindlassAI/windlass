@@ -6,6 +6,7 @@
 import {
 	machineLabel,
 	type AccountDefaults,
+	type HarnessId,
 	type HostedSizeOption,
 	type MachineSummary,
 	type ModelList,
@@ -99,4 +100,14 @@ export function payerWords(run: Pick<ResolvedRun, "agent" | "payer" | "place">):
 	if (run.payer === "unconfirmed") return "payer needs confirmation";
 	if (run.agent === "windlass" && run.payer === "windlass") return null;
 	return run.payer === "machine" ? "its own sign-in" : "your key";
+}
+
+/**
+ * Who plans a Plan-first item and who reviews it, in one line: Windlass plans, on the planning model; the review
+ * runs the agent that builds, as the server resolves the reviewer (resolve-run.ts).
+ */
+export function planningLine(model: string, reviewer: HarnessId): string {
+	return reviewer === "windlass"
+		? `Planning and review run on Windlass with ${model}.`
+		: `Planning runs on Windlass with ${model}. ${HARNESS_NAMES[reviewer]} reviews the work.`;
 }
