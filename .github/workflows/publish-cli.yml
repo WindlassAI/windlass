@@ -1,0 +1,50 @@
+name: Publish CLI
+
+# Publishes @windlassai/cli to npm when a `cli-v<version>` tag is pushed. The tag must name the version in
+# cli/package.json. The package carries npm provenance from this workflow. Publishing uses npm trusted publishing
+# (OIDC, no token) once it is set up for this workflow on npmjs.com; until then, the NPM_TOKEN secret.
+
+on:
+  push:
+    tags: ['cli-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-cli
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.22.2'
+          registry-url: 'https://registry.npmjs.org'
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@11.5.1
+      - run: corepack enable pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check the tag names the package's version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: test "${TAG#cli-v}" = "$(node -p 'require("./cli/package.json").version')"
+      - run: pnpm --filter @windlassai/cli typecheck
+      - run: pnpm --filter @windlassai/cli test
+      - run: pnpm --filter @windlassai/cli build
+      - name: Check the package runs
+        run: node cli/dist/windlassai.mjs --help
+      - name: Publish
+        working-directory: cli
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --provenance --access public

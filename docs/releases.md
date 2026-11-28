@@ -84,6 +84,20 @@ from the new image (its `capabilities` command lists `session-backups`), and aft
 machine session: a turn logs `[wlp] backup.saved`, `docker volume ls` shows the backups volume, and
 removing the session's container then sending a prompt logs `[wlp] backup.restored`.
 
+## Publish the CLI
+
+`@windlassai/cli` (`cli/`) is the `npx @windlassai/cli connect …` command the web shows for plans and machines. It
+has no runtime dependencies: `cli/build.mjs` bundles it into `dist/windlassai.mjs`.
+
+1. Update the version in `cli/package.json` and merge the reviewed change into `main`.
+2. Tag that commit `cli-v<version>` and push the tag. [Publish CLI](../.github/workflows/publish-cli.yml) checks the
+   tag names the package's version, typechecks, tests and builds the CLI, and publishes it with npm provenance.
+3. Publishing uses npm trusted publishing for that workflow (npmjs.com → the package → Settings → Trusted
+   publishing: this repository, workflow `publish-cli.yml`). Before it is set up, which needs the package to exist,
+   the workflow publishes with the `NPM_TOKEN` repository secret, a granular npm token that may publish
+   `@windlassai/cli`. Remove the secret once trusted publishing works.
+4. Check it from a clean directory: `npx @windlassai/cli@<version> --help`.
+
 ## Developer checks
 
 From the workspace root, `pnpm check:release` checks workflow permissions, action pins, build arguments, bundle scanning and the release gate. The setup and architecture regressions run with `node --test scripts/runner-setup-check.mjs`. Run `actionlint .github/workflows/ci.yml .github/workflows/release-images.yml` to check Actions syntax and expressions.
