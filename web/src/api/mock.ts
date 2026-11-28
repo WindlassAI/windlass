@@ -23,6 +23,7 @@ import {
 	initialHarnessModels,
 	sessionCapabilities,
 } from "../../../server/src/sandbox/harnesses.js";
+import { hostedItemAgentProblem, sessionAgentProblem } from "../lib/availability";
 import { workspaceNetwork } from "../lib/machines";
 import { codexModes } from "../../../server/src/sandbox/codex-modes.js";
 import { applyOffers, offered, type OfferRow } from "../../../server/src/factory/readiness-track";
@@ -60,7 +61,6 @@ import {
 	MAX_CHECK_TIMEOUT_SECONDS,
 	MIN_SECRET_VALUE_CHARS,
 	MAX_TITLE_CHARS,
-	isolationName,
 	generatedSessionTitle,
 	promptTitle,
 	sessionTitle,
@@ -5904,18 +5904,13 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				if (harness !== "windlass") {
 					if (!machine && !hostedPayer(harness, input.model, hostedCredentialsOf(world())))
 						throw new PlatformError("user", hostedKeyMessage(harness), { reason: "harness_signed_out" });
-					if (machine ? input.profile !== "docker-hardened" : !profile.platformKeys)
-						throw new PlatformError(
-							"user",
-							`${HARNESS_NAMES[harness]} requires the ${isolationName("docker-hardened")} profile.`,
-							{ reason: "bad_input" },
-						);
+					// The server's rule for this agent at this place and isolation (availability.ts), in its words.
+					const problem = machine
+						? sessionAgentProblem(machine, harness, input.profile)
+						: hostedItemAgentProblem(profiles, hostedCredentialsOf(world()), harness, input.profile);
+					if (problem) throw new PlatformError("user", problem, { reason: "bad_input" });
 					if (input.publishUnasked)
 						throw new PlatformError("user", publishAsksEveryTime(HARNESS_NAMES[harness]), { reason: "bad_input" });
-					if (machine && !machine.harnesses?.some(offered => offered.id === harness))
-						throw new PlatformError("user", `This machine does not offer ${HARNESS_NAMES[harness]}.`, {
-							reason: "bad_input",
-						});
 				}
 				const models = harness !== "windlass" ? initialHarnessModels(options) : modelsFor(world().profile);
 				if (input.model) {

@@ -39,6 +39,8 @@ import {
 import { finishedItems, itemSize } from "../../../server/src/factory/usage-summary.js";
 import { withAgent } from "../lib/subtask-agents";
 import { harnessName, knownHarness, subtaskHarnessProblem } from "../../../server/src/sandbox/harnesses.js";
+import { profilesForItems } from "../../../server/src/factory/default-place.js";
+import { itemAgentProblem } from "../lib/availability";
 import { checkItemEffort } from "../../../server/src/account-models.js";
 import {
 	reviewPart,
@@ -5502,34 +5504,30 @@ export function createMockItems(deps: MockItemsDeps) {
 					input.place?.kind === "machine" ? { kind: "machine", machineId: input.place.machineId } : { kind: "hosted" };
 				// The builder's agent, as user-items.ts `cleanItemInput` and user.ts `makeSession` take it.
 				const harness = resolved.agent;
-				if (!destination?.wait && harness !== "windlass" && place.kind === "machine") {
-					const offered = machineFor(auth, place.machineId).harnesses?.find(one => one.id === harness);
-					if (!offered)
-						throw new PlatformError("user", `This machine does not offer ${harnessName(harness)}.`, {
-							reason: "bad_input",
-						});
-					if (offered.signIn !== "token")
-						throw new PlatformError(
-							"user",
-							offered.paysWith
-								? `Nothing can pay for ${harnessName(harness)} on “${machineFor(auth, place.machineId).name}” yet. Connect a plan or add a key on Connections.`
-								: `${harnessName(harness)} on “${machineFor(auth, place.machineId).name}” is not signed in. Run windlass-runner login ${harness} there.`,
-							{ reason: "harness_signed_out" },
-						);
-				}
 				let profile: SandboxProfileId | undefined;
 				if (!destination?.wait && place.kind === "machine") {
 					const machine = machineFor(auth, place.machineId);
-					const available = machine.profiles.filter(one => one.available);
-					const asked = harness === "windlass" || harness === "codex" ? input.profile : "docker-hardened";
-					const chosen = available.find(one => one.id === asked) ?? available[0];
-					if (!chosen)
+					// The isolations the server lets a work item run this agent in there (`profilesForItems`): the one asked
+					// for where it is among them, else the agent's own. With none, the server's rule, in its words.
+					const usable = profilesForItems(machine, harness).map(one => one.id);
+					const chosen = usable.find(id => id === input.profile) ?? usable[0];
+					if (!chosen) {
+						const offered = machine.harnesses?.find(one => one.id === harness);
 						throw new PlatformError(
 							"user",
-							`Your machine "${machine.name}" offers no available sandbox profile for this item.`,
-							{ reason: "bad_profile" },
+							itemAgentProblem(machine, harness) ??
+								`Your machine "${machine.name}" offers no available sandbox profile for this item.`,
+							{
+								reason:
+									harness === "windlass"
+										? "bad_profile"
+										: offered && offered.signIn !== "token"
+											? "harness_signed_out"
+											: "bad_input",
+							},
 						);
-					profile = chosen.id;
+					}
+					profile = chosen;
 				}
 				// The effort every turn runs at: one the agent reported for the item's model, as the server holds it.
 				if (input.effort !== undefined && input.effort !== null) {
