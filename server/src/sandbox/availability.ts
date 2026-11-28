@@ -437,6 +437,16 @@ function candidates(ask: Omit<Ask, "profile">): SandboxProfileId[] {
 	return [...first.filter(id => listed.includes(id)), ...listed.filter(id => !first.includes(id))];
 }
 
+/** The rules about one isolation; another isolation of the place may pass them. */
+const ABOUT_THE_PROFILE: readonly Code[] = [
+	"agent_needs_isolation",
+	"sandbox_check_missing",
+	"profile_not_allowed",
+	"profile_unavailable",
+	"profile_unknown",
+	"no_relay",
+];
+
 /** Every profile of the place this agent can do this work in, its default first. */
 export function availableProfiles(ask: Omit<Ask, "profile">): SandboxProfileId[] {
 	return candidates(ask).filter(profile => judge(ask, profile).ok);
@@ -451,6 +461,8 @@ export function availability(ask: Ask): Availability {
 	const tried = candidates(ask).map(profile => judge(ask, profile));
 	return (
 		tried.find(result => result.ok) ??
+		// A reason that holds whatever the isolation says more than one about an isolation that was not asked for.
+		tried.find(result => !result.ok && !ABOUT_THE_PROFILE.includes(result.code)) ??
 		// "It needs Open" says nothing when Open is what failed: prefer the reason of a profile the agent could use.
 		tried.find(result => !result.ok && result.code !== "agent_needs_isolation") ??
 		tried[0] ??

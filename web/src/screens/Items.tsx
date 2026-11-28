@@ -34,7 +34,8 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type R
 import { hasReason } from "../api/client";
 import { MACHINE_REFUSALS } from "../api/errors";
 import { Dialog } from "../components/Dialog";
-import { PlaceChoice, itemHarnesses, itemProfilesHere, machineUnusable } from "../components/PlaceChoice";
+import { PlaceChoice, machineUnusable } from "../components/PlaceChoice";
+import { itemAgentProblem } from "../lib/availability";
 import { RunLine } from "../components/RunSettings";
 import { runModelName, runOf } from "../lib/run";
 import { hostedAgentProblem, subtaskHarnessProblem } from "../../../server/src/sandbox/harnesses.js";
@@ -436,15 +437,13 @@ export function NewItemDialog({
 				) ?? null)
 			: null;
 	const hostedProfile = platform.info?.profiles.find(p => p.available && p.platformKeys);
-	const agents = chosenMachine
-		? itemHarnesses(chosenMachine).map(({ id }) => ({
-				id,
-				reason: itemProfilesHere(chosenMachine, id).length ? null : `Not available on ${machineLabel(chosenMachine)}`,
-			}))
-		: MACHINE_HARNESS_ORDER.map(id => ({
-				id,
-				reason: hostedAgentProblem(id, keys, !!hostedProfile),
-			}));
+	// Every agent is listed. One that cannot run here is disabled, with the rule and what to do about it.
+	const agents = MACHINE_HARNESS_ORDER.map(id => ({
+		id,
+		reason: chosenMachine ? itemAgentProblem(chosenMachine, id) : hostedAgentProblem(id, keys, !!hostedProfile),
+	}));
+	// On a machine the reasons differ by agent, so they are written out; on Hosted they are one, and stay a tooltip.
+	const unavailable = chosenMachine ? agents.filter(({ reason }) => reason) : [];
 	const catalog = useCatalog(agent === "windlass" ? null : chosenMachine, agent === "windlass" ? "claude" : agent);
 	const modelList =
 		agent === "windlass" ? accountModels.list : harnessOptions(chosenMachine, agent, catalog.options, keys).models;
@@ -681,6 +680,11 @@ export function NewItemDialog({
 							{partProblem && orchestrate && modeChoice === "orchestrate" ? (
 								<p className="field-note">{partProblem}</p>
 							) : null}
+							{unavailable.map(({ id, reason }) => (
+								<p key={id} className="field-note">
+									{HARNESS_NAMES[id]}: {reason}
+								</p>
+							))}
 						</div>
 						{modelList && modelList.models.length > 0 ? (
 							<div className="item-agent-fields">

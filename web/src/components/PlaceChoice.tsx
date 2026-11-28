@@ -4,11 +4,10 @@ import { HARNESS_NAMES, type ReportedHarness } from "../lib/acp";
 import { linkProps } from "../lib/router";
 import { MachineState } from "./MachineState";
 import { machineLabel } from "../lib/machines";
+import { profilesForItems } from "../../../server/src/factory/default-place.js";
 import {
 	capabilitiesOf,
 	checksSentence,
-	itemModeOf,
-	itemProfiles,
 	machineHarness,
 	worksWithoutAsking,
 } from "../../../server/src/sandbox/harnesses.js";
@@ -230,13 +229,7 @@ export function onPullRequest(harness: HarnessId): string {
 	return checks === "none" ? " It does not run this repository's checks; CI's result is on the pull request." : "";
 }
 
+/** The isolations of the machine a work item can run this agent in, as the server decides it (`profilesForItems`). */
 export function itemProfilesHere(machine: MachineSummary | null, harness: HarnessId): SandboxProfileId[] {
-	const reported = offeredHarnesses(machine).find(offered => offered.id === harness);
-	// A machine must report the probed item mode before we offer the harness's own sandbox.
-	return itemProfiles(harness).filter(
-		id =>
-			machine?.profiles.some(profile => profile.id === id && profile.available) &&
-			(!machineHarness(harness)?.sandboxedOn.includes(id) ||
-				reported?.modes?.includes(itemModeOf(harness, id) ?? "") === true),
-	);
+	return machine ? profilesForItems(machine, harness).map(profile => profile.id) : [];
 }

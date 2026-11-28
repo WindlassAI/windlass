@@ -12,7 +12,13 @@ const machine = (
 	({
 		machineId: "m_1",
 		name: "Bench",
-		harnesses,
+		warnings: [],
+		// As the server lists a signed-in agent: with the method it signed in by.
+		harnesses: harnesses.map(h => ({
+			...(h.signIn === "token" && h.id === "codex" && { method: "chatgpt" }),
+			...(h.signIn === "token" && h.id === "claude" && { method: "subscription" }),
+			...h,
+		})),
 		profiles: profiles.map(id => ({ id, available: true })),
 	}) as unknown as MachineSummary;
 
