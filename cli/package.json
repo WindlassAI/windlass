@@ -1,9 +1,17 @@
 {
   "name": "@windlassai/cli",
-  "private": true,
   "version": "0.1.0",
   "description": "Connect your own plans and machines to Windlass from a terminal.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/WindlassAI/windlass-platform.git",
+    "directory": "cli"
+  },
+  "homepage": "https://usewindlass.com",
+  "bugs": {
+    "url": "https://github.com/WindlassAI/windlass-platform/issues"
+  },
   "type": "module",
   "bin": {
     "windlassai": "dist/windlassai.mjs"
@@ -11,6 +19,10 @@
   "files": [
     "dist"
   ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "engines": {
     "node": ">=18"
   },
