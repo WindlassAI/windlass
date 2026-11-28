@@ -451,7 +451,7 @@ describe("the start composer's agent picker", () => {
 		await open();
 		place("m_workshop");
 		await settle();
-		expect(agents()).toEqual(["Windlass", "Claude Code", "OpenCode", "Codex"]);
+		expect(agents()).toEqual(["Windlass", "Claude Code", "Codex", "OpenCode"]);
 		switchAgent("opencode");
 		expect(text()).toContain("OpenAI login · workshop");
 		switchAgent("claude");
@@ -521,6 +521,12 @@ describe("the start composer's agent picker", () => {
 		place("m_build");
 		expect(value("on")).toContain("build-box");
 		expect(agents()).toEqual(["Windlass"]);
+		// The other agents are listed there too, disabled, each with where it can run or why it cannot here.
+		expect(
+			[...pop()!.querySelectorAll('.agent-switch button[aria-disabled="true"]')].map(button =>
+				button.getAttribute("aria-label"),
+			),
+		).toEqual(["Claude Code", "Codex", "OpenCode"]);
 		chip("agent", true);
 		place("platform");
 		expect(agents()).toEqual(["Windlass"]);
