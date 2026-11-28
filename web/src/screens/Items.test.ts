@@ -253,6 +253,20 @@ describe("filing a work item", () => {
 		expect(text()).toContain("Can't run sandboxes right now.");
 	});
 
+	it("lists every agent on a machine, and says why one cannot be used there", async () => {
+		await start("online");
+		change();
+		act(() => radio("m_nas")!.click());
+		expect(radio("claude")?.disabled).toBe(false);
+		// The machine's runner was started with Claude Code only: the others are listed, with the reason and the fix.
+		expect(radio("codex")?.disabled).toBe(true);
+		expect(radio("opencode")?.disabled).toBe(true);
+		expect(text()).toContain(
+			"Codex: The runner on “nas” was not started with Codex. Restart it with --harness codex added.",
+		);
+		expect(text()).not.toContain("Not available on");
+	});
+
 	it("offers only the hosted place and shows which agents need a Settings key", async () => {
 		await start("off");
 		expect(runLine()).toContain("Hosted · Windlass");
