@@ -240,6 +240,20 @@ A further small-archive run with `SELFHOST_CHECK_ENGINE_IMAGE` set to the local 
 
 `bash -n` and ShellCheck 0.10.0 (`-x -s bash`, warning level) pass on the changed scripts apart from variables assigned in the sourced library. `check-backup.sh` needs the staging stack and was not run here.
 
+## Cloudflare R2
+
+The same host, on 28 November 2026, against the real R2 bucket for engine backups with its bucket-scoped token, under a separate `engine-test` prefix. The settings file was a mode-600 copy of the live one with only the prefix changed. The recipients file held the owner's public key and a throwaway key made for this test, so that the copy could be decrypted on the host. The archive was a scratch copy of the newest live archive (244,231,329 bytes). No stack, live file or scheduled job was touched.
+
+| Step | Result |
+|---|---|
+| `offsite.sh`: encrypt, upload, check size, re-download and hash, checksum file, marker, status file | 91 s end to end, 1-minute load at most 2.0; object 244,291,243 bytes; status `uploaded 1, remote kept 1` |
+| Download of the object and its checksum file, as `restore.sh` fetches them | 43 s, `sha256sum -c` OK |
+| Object header, read straight from the bucket | `age-encryption.org/v1`, two X25519 stanzas |
+| Decrypt with the throwaway key | byte-identical to the archive copy (same SHA-256 as the live original); `tar -tzf` lists 5,661 entries |
+| Remote retention with 37 seeded verified copies (48 h, two pre-deploy copies, 25 days, 8 older weeks), an old and a recent unverified upload, an orphan checksum, an unrelated object and another project | 62 s; kept 20 and deleted 18 copies with their checksum files, plus the old unverified upload and the orphan, exactly as computed in advance; the real copy, the recent unverified upload, the unrelated object and the other project stayed |
+
+Everything under `engine-test/` was deleted afterwards. The throwaway private key, the test settings file and the archive copies were shredded.
+
 ## Restore drill
 
 The full drill was not run on this host: the live stack and its session containers kept the 1-minute load near 2, and a second engine catching up on live data would push it past the limit. It ran on the two-vCPU AWS host of the [engine readiness drill](#engine-readiness-drill-28-november-2026) with a copy of a live archive. With Rivet's default 5 s storage command deadline the restored engine never became ready. With `command_timeout_ms` 600000 the server was healthy 10 s after it started, and the account and session counts matched the source. That run also showed the drill clearing its own wait timeouts. It now keeps them, waits for the engine's readiness instead of its CPU, and gives the drill engine this checkout's `engine.json`. Run it on an idle host that has the live images (or after loading them), from the repository root:
