@@ -7,7 +7,7 @@ import {
 	type SandboxPlace,
 	type SandboxProfileId,
 } from "../contract.js";
-import { availability, availableProfiles, refusalText } from "../sandbox/availability.js";
+import { type Code, availability, availableProfiles, refusalText } from "../sandbox/availability.js";
 import { initialHarnessModels, machinePayerProblem, knownHarness } from "../sandbox/harnesses.js";
 import { resolveRun, runAgent, type ResolvedRun } from "./resolve-run.js";
 import { agentModelRefusal, machineSlots, runnerProblem, type AgentModels } from "./placement.js";
@@ -43,6 +43,12 @@ function itemAvailability(machine: MachineSummary, harness: HarnessId, profile?:
 		credentials: NO_CREDENTIALS,
 	});
 }
+/**
+ * The rules no wait cures: the choice itself has to change, or the runner be started another way. Chosen when
+ * filing, they are refused there; a saved default waits and says why, as for anything else.
+ */
+const NO_WAIT_CURES: readonly Code[] = ["agent_needs_isolation", "machine_lacks_agent", "profile_unknown"];
+
 /** A machine's report says what pays for its agents, and Windlass's payer is the turn's to judge. */
 const NO_CREDENTIALS = { keys: [] };
 
@@ -162,8 +168,11 @@ export function checkRunPlace(
 			const catalogModel = model.code === "bad_model" && list?.source === "harness" && list.fetchedAt != null;
 			refusal = { code: catalogModel ? "bad_input" : model.code, message: model.message };
 			reasons.push(`“${label}”: ${model.reason}.`);
-		} else if (!verdict.ok) reasons.push(refusalText(verdict));
-		else {
+		} else if (!verdict.ok) {
+			const line = refusalText(verdict);
+			if (NO_WAIT_CURES.includes(verdict.code)) refusal = { code: "bad_input", message: line };
+			reasons.push(line);
+		} else {
 			const room = roomProblem(machine);
 			const place = { kind: "machine" as const, machineId: machine.machineId };
 			if (room) reasons.push(`“${label}” ${room}`);

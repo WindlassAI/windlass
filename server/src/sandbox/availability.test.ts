@@ -538,7 +538,16 @@ test("a work item's place says the rule and what to do, not a list of things to 
 		{ item: { place: { machine: "ready" }, harness: "claude", machineProfile: "docker-windlass-sandbox" } },
 		"builder",
 	);
-	assert.equal(checkRunPlace(run, [machines.ready]).wait, strict);
+	const refusedStrict = checkRunPlace(run, [machines.ready]);
+	assert.equal(refusedStrict.wait, strict);
+	// No wait cures it, so a filing that chose it is refused with the same sentence.
+	assert.deepEqual(refusedStrict.refusal, { code: "bad_input", message: strict });
+	// What may change on its own is waited for: the owner allowing Strict, a machine that has no network.
+	const denied = resolveRun(
+		{ item: { place: { machine: "strict-denied" }, harness: "codex", machineProfile: "docker-windlass-sandbox" } },
+		"builder",
+	);
+	assert.equal(checkRunPlace(denied, [machines.strictDenied]).refusal, undefined);
 	assert.equal(
 		placeProblem({ place: { machine: "ready" }, harness: "claude", machineProfile: "docker-windlass-sandbox" }, [
 			machines.ready,
