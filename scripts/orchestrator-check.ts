@@ -206,7 +206,7 @@ test("single suggestion waits for either explicit choice, and planning spend car
 	const item = proposed(p);
 	assert.equal(item.question!.kind, "single_suggested");
 	assert.deepEqual(item.question!.choices, [
-		{ id: "run_single", label: "Approve the current Windlass session as one implementer" },
+		{ id: "run_single", label: "Approve the current session as one implementer" },
 		{ id: "orchestrate_anyway", label: "Ask for subtasks" },
 	]);
 	for (const choice of ["run_single", "orchestrate_anyway"] as const) {

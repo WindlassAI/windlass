@@ -64,6 +64,10 @@ const acpRoles = (agent: AcpProfile): readonly Role[] => [
 	"session",
 	...(agent.items ? (["quick"] as const) : []),
 	...(agent.items && agent.subtasks ? (["part", "repair"] as const) : []),
+	// An agent that builds Plan-first parts and can file a plan plans the items it builds.
+	...(agent.items && agent.subtasks && agent.capabilities.platformTools.includes("file_plan")
+		? (["planner"] as const)
+		: []),
 	// An agent that can file a review reviews the work it built.
 	...(agent.items && agent.capabilities.platformTools.includes("file_review") ? (["reviewer"] as const) : []),
 ];

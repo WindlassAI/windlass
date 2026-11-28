@@ -10,7 +10,7 @@ export const CHOICES: Record<ChoiceId, string> = {
 	dismiss: "Dismiss",
 	send: "Send it to the agent",
 	leave: "Leave it",
-	run_single: "Approve the current Windlass session as one implementer",
+	run_single: "Approve the current session as one implementer",
 	orchestrate_anyway: "Ask for subtasks",
 	approve: "Approve the plan",
 	revise: "Revise the plan",

@@ -935,7 +935,7 @@ it("opens an item's repository placement in the composer and honors an explicit 
 	const line = host.querySelector(".run-line")!.textContent!;
 	expect(line).toContain("Parts run on");
 	expect(host.querySelector(".start-run")?.textContent).toContain(
-		"Planning runs on Windlass with GPT-6 Sol. Claude Code reviews the work.",
+		"Claude Code plans and reviews the work too. Its plans come to you for approval.",
 	);
 	expect(line).toContain("nas · Claude Code");
 	expect(line).toContain("set for this repository");
@@ -946,6 +946,15 @@ it("opens an item's repository placement in the composer and honors an explicit 
 	const title = host.querySelector<HTMLInputElement>(".start-item input[maxlength]")!;
 	expect(title.value).toBe("Run this one on the platform");
 	write("Check  hosted placement", title);
+	// Claude Code plans the item it builds: hosted, with nothing to pay for it, the item is refused when filed.
+	await launchMenu("File as a draft");
+	await settle();
+	expect(host.querySelector(".start-item")?.textContent).toContain(
+		"Add an Anthropic key on the Connections page to run Claude Code here.",
+	);
+	expect((await user.listItems()).find(i => i.title === "Check  hosted placement")).toBeUndefined();
+	await user.saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(32)}` });
+	await act(async () => void window.dispatchEvent(new Event(PROVIDERS_CHANGED)));
 	await launchMenu("File as a draft");
 	await settle();
 	const filed = (await user.listItems()).find(i => i.title === "Check  hosted placement");

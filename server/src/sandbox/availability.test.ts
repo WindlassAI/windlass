@@ -516,8 +516,8 @@ test("a refusal is one sentence and what to do about it", () => {
 		"On that machine, run: docker exec -it windlass-runner windlass-runner login opencode",
 	);
 
-	const planner = availability({ agent: "claude", role: "planner", place: hosted, credentials: everything });
-	assert.equal(!planner.ok && planner.message, "Windlass does the planning for now, whatever agent builds.");
+	const critic = availability({ agent: "claude", role: "critic", place: hosted, credentials: everything });
+	assert.equal(!critic.ok && critic.message, "Windlass does the plan review for now, whatever agent builds.");
 });
 
 test("without a profile it takes the agent's own default, else says why not", () => {
@@ -598,9 +598,20 @@ test("an agent that can file a review reviews, where it can build", () => {
 	);
 	// Nobody watches a review either: the agent must be paid for there already.
 	assert.equal(review("claude", machines.signedOut), "nothing_pays");
-	// Planning stays Windlass's.
+	// The plan's critic stays Windlass's.
 	assert.equal(
-		cell(availability({ agent: "claude", role: "planner", place: hosted, credentials: everything })),
+		cell(availability({ agent: "claude", role: "critic", place: hosted, credentials: everything })),
 		"role_is_windlass_only",
 	);
+});
+
+test("an agent that builds Plan-first parts plans the items it builds, where it can build", () => {
+	const plan = (agent: HarnessId, machine: MachineSummary) =>
+		cell(availability({ agent, role: "planner", place: on(machine), credentials: everything }));
+	assert.deepEqual(
+		HARNESS_IDS.map(agent => plan(agent, machines.ready)),
+		HARNESS_IDS.map(() => "yes"),
+	);
+	// Nobody watches planning: the agent must be paid for there already.
+	assert.equal(plan("claude", machines.signedOut), "nothing_pays");
 });

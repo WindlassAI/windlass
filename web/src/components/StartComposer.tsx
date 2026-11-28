@@ -2084,9 +2084,7 @@ export function StartComposer({
 								changeLabel="Change for this item"
 							/>
 							{planning && (
-								<p className="field-note">
-									{planningLine(runModelName(planning, models.list), runOf(selectedLayers, "reviewer").agent)}
-								</p>
+								<p className="field-note">{planningLine(planning.agent, runModelName(planning, models.list))}</p>
 							)}
 							{destination?.wait ? (
 								<p className="field-note tone-warn">

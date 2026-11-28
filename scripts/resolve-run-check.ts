@@ -47,8 +47,8 @@ test("each field has its own precedence and source", () => {
 	assert.equal(resolveRun({ deployment: context.deployment }, "planner").model, "deployment-model");
 });
 
-test("planning, the plan's critic, the summary and setup use the Windlass model", () => {
-	for (const role of ["planner", "critic", "summary", "setup", "environment"] as const) {
+test("the plan's critic, the summary and setup use the Windlass model", () => {
+	for (const role of ["critic", "summary", "setup", "environment"] as const) {
 		const { agent, model, effort, sources } = resolveRun(context, role);
 		assert.equal(agent, "windlass");
 		assert.equal(model, "windlass-model");
@@ -57,23 +57,22 @@ test("planning, the plan's critic, the summary and setup use the Windlass model"
 	}
 });
 
-test("the reviewer runs the agent that built the work, on that agent's model", () => {
+test("the planner and the reviewer run the agent that builds, on that agent's model", () => {
 	const builder = resolveRun(context, "builder");
-	const reviewer = resolveRun(context, "reviewer");
-	assert.deepEqual(
-		[reviewer.agent, reviewer.model, reviewer.effort, reviewer.sources.agent],
-		[builder.agent, builder.model, builder.effort, builder.sources.agent],
-	);
-	assert.equal(reviewer.agent, "opencode");
-	// The planning model is one of Windlass's: it is not handed to another agent's reviewer.
-	const planned = resolveRun(
-		{ ...context, account: { ...context.account, reviewModel: "windlass-review" } },
-		"reviewer",
-	);
-	assert.equal(planned.model, builder.model);
-	// A Windlass builder is reviewed by Windlass, on the planning model where one is saved.
-	const windlass = resolveRun({ account: { model: "astra", reviewModel: "windlass-review" } }, "reviewer");
-	assert.deepEqual([windlass.agent, windlass.model], ["windlass", "windlass-review"]);
+	for (const role of ["planner", "reviewer"] as const) {
+		const run = resolveRun(context, role);
+		assert.deepEqual(
+			[run.agent, run.model, run.effort, run.sources.agent],
+			[builder.agent, builder.model, builder.effort, builder.sources.agent],
+		);
+		assert.equal(run.agent, "opencode");
+		// The planning model is one of Windlass's: it is not handed to another agent's planner or reviewer.
+		const planned = resolveRun({ ...context, account: { ...context.account, reviewModel: "windlass-review" } }, role);
+		assert.equal(planned.model, builder.model);
+		// A Windlass builder plans and is reviewed on Windlass, on the planning model where one is saved.
+		const windlass = resolveRun({ account: { model: "astra", reviewModel: "windlass-review" } }, role);
+		assert.deepEqual([windlass.agent, windlass.model], ["windlass", "windlass-review"]);
+	}
 });
 
 test("planning prefers the review model over filed build models and charges its provider", () => {

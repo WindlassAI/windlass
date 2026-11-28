@@ -61,7 +61,7 @@ See [configuration.md](configuration.md#linear).
 
 ## Where an item runs
 
-For issue intake and the Factory composer, **Where work items run** takes the repository's setting, then the account's, then Hosted. A machine choice can save its agent, model, effort, profile and whether to wait or fall back to hosted Windlass. Any machine takes the first compatible online machine with room. Plan first uses Windlass to plan and can pass the saved machine agent and its model and effort to parts. A caller can also choose the place explicitly. With `WLP_MACHINES=1`, send `"place": {"kind": "machine", "machineId": "…"}` with the item. Its session
+For issue intake and the Factory composer, **Where work items run** takes the repository's setting, then the account's, then Hosted. A machine choice can save its agent, model, effort, profile and whether to wait or fall back to hosted Windlass. Any machine takes the first compatible online machine with room. Plan first plans with the item's agent (`resolve-run.ts`: the planner, like the reviewer, resolves the builder's agent and model; Windlass keeps the planning model for itself, the plan's critic and the summary) and can pass the saved machine agent and its model and effort to parts. A plan another agent files over MCP always goes to its owner. A caller can also choose the place explicitly. With `WLP_MACHINES=1`, send `"place": {"kind": "machine", "machineId": "…"}` with the item. Its session
 uses the requested `profile` if the machine offers it, otherwise the first available profile in its
 last report. The runner must have reported an available profile at least once. When a turn is due
 and the machine is offline or does not answer, the item waits without spending its budget and resumes

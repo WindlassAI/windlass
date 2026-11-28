@@ -224,7 +224,7 @@ describe("the mock's work items", () => {
 		mock.dispose();
 	});
 
-	it("files Quick with the selected machine agent and Plan first with a Windlass planner", async () => {
+	it("files Quick and Plan first with the selected machine agent, which also plans", async () => {
 		const online = make(undefined, "online");
 		const user = online.user(auth);
 		const task = { repository: { id: 7101 }, title: "Log the release's checksum", body: "", mode: "single" as const };
@@ -237,7 +237,7 @@ describe("the mock's work items", () => {
 			mode: "orchestrate",
 			place: { kind: "machine", machineId: "m_nas" },
 		});
-		expect(feature).toMatchObject({ mode: "orchestrate", agent: { harness: "windlass" } });
+		expect(feature).toMatchObject({ mode: "orchestrate", agent: { harness: "claude" } });
 		const claude = await user.createItem({
 			...task,
 			harness: "claude",
