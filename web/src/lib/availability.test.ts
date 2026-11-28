@@ -1,7 +1,7 @@
 /** What the pickers say of an agent a work item cannot run on a machine: the server's rule, with what to do. */
 import type { MachineSummary } from "@contract";
 import { describe, expect, it } from "vitest";
-import { itemAgentProblem } from "./availability";
+import { hostedItemAgentProblem, itemAgentProblem, partAgentProblem } from "./availability";
 
 const machine = (own: Partial<MachineSummary> = {}) =>
 	({
@@ -43,5 +43,36 @@ describe("itemAgentProblem", () => {
 			harnesses: [{ id: "codex", signIn: "token", modes: ["agent-full-access"] }],
 		} as Partial<MachineSummary>);
 		expect(itemAgentProblem(unreported, "codex")).toMatch(/^Codex on “Bench” pays with a method it did not report/);
+	});
+});
+
+describe("hostedItemAgentProblem", () => {
+	const profiles = [
+		{ id: "e2b" as const, available: true },
+		{ id: "e2b-open" as const, available: true, platformKeys: true as const },
+	];
+	const keys = [{ provider: "anthropic" as const, checkedAt: 1 }];
+
+	it("is null where a key or plan can pay in an isolation the agent runs in", () => {
+		expect(hostedItemAgentProblem(profiles, keys, "claude")).toBeNull();
+		expect(hostedItemAgentProblem(profiles, keys, "claude", "e2b-open")).toBeNull();
+	});
+
+	it("says so for a saved isolation the agent cannot use on Hosted, and when nothing connected can pay", () => {
+		expect(hostedItemAgentProblem(profiles, keys, "claude", "e2b")).toBe(
+			"Claude Code runs only in Open isolation on Hosted. Choose Open isolation.",
+		);
+		expect(hostedItemAgentProblem(profiles, [], "claude")).toBe(
+			"Nothing connected can pay for Claude Code on Hosted. Connect a plan or add a key on Connections.",
+		);
+	});
+});
+
+describe("partAgentProblem", () => {
+	it("refuses an agent that builds Quick items only, whatever the machine", () => {
+		expect(partAgentProblem(machine(), "claude")).toBeNull();
+		expect(partAgentProblem(machine(), "codex")).toBe(
+			"Codex runs Quick items only for now, not Plan-first parts. Choose Quick, or another agent for the parts.",
+		);
 	});
 });

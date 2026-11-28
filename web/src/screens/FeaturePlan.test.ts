@@ -1274,12 +1274,19 @@ describe("agents in a feature's plan", () => {
 		const feature = await featureNamed("Email tide alerts to subscribers");
 		await show(`/items/${feature.id}`);
 		act(() => pill("Agent: Windlass", row("sender")).click());
-		// "nas" reports Claude Code only, signed in: the default, Windlass and Claude Code are offered, nothing else.
-		expect(
-			[...document.querySelectorAll('[role="menuitemradio"]')].map(
-				one => one.querySelector(".ui-item-label")?.textContent,
-			),
-		).toEqual(["The default", "Windlass", "Claude Code"]);
+		// "nas" reports Claude Code only, signed in. Every agent is listed; the ones that cannot build a part there are
+		// disabled, each with why: Codex runs Quick items only, and the runner was not started with OpenCode.
+		const rows = [...document.querySelectorAll('[role="menuitemradio"]')];
+		expect(rows.map(one => one.querySelector(".ui-item-label")?.textContent)).toEqual([
+			"The default",
+			"Windlass",
+			"Claude Code",
+			"Codex",
+			"OpenCode",
+		]);
+		expect(rows.map(one => one.getAttribute("aria-disabled") === "true")).toEqual([false, false, false, true, true]);
+		expect(rows[3]?.textContent).toContain("Codex runs Quick items only.");
+		expect(rows[4]?.textContent).toContain("was not started with OpenCode");
 		act(() => menuRow("Claude Code")!.click());
 		await settle(2);
 		expect(fact("sender", "agent")).toContain("works without asking");
