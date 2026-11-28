@@ -1683,8 +1683,11 @@ function proposePlan(c: Change, fact: Extract<Fact, { kind: "edit_plan" | "file_
 	)
 		return false;
 	item.featurePlan = proposed;
-	if (fact.kind === "file_plan") item.filedTurn = fact.key;
-	else askPlan(c);
+	if (fact.kind === "file_plan") {
+		item.filedTurn = fact.key;
+		if (fact.via) item.filedVia = fact.via;
+		else delete item.filedVia;
+	} else askPlan(c);
 	return true;
 }
 
@@ -1717,6 +1720,9 @@ function considerCritic(c: Change) {
 		plan = item.featurePlan;
 	if (!trustedPlanInputs(item)) return askPlan(c, "Automatic approval requires a plan based on trusted inputs.");
 	if (!plan || item.filedTurn !== c.key) return askPlan(c, "The planner did not file a plan for this turn.");
+	// A plan filed over MCP may have come from any process in the planner's container: its owner approves it.
+	if (item.filedVia === "mcp")
+		return askPlan(c, "Automatic approval requires a plan filed by a planner whose tools only it can call.");
 	if (unsupportedParts(plan, completedKeys(item)).length) return askPlan(c);
 	if (
 		plan.singleSuggested &&

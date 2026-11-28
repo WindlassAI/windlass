@@ -409,7 +409,16 @@ assert.equal(
 		usage: "context",
 		checks: "platform",
 		envLists: false,
-		platformTools: ["report", "ask_person", "request_secret", "publish", "push", "fetch_base", "file_review"],
+		platformTools: [
+			"report",
+			"ask_person",
+			"request_secret",
+			"publish",
+			"push",
+			"fetch_base",
+			"file_plan",
+			"file_review",
+		],
 		reportScreenshots: false,
 		models: "harness",
 		planMode: false,
@@ -465,7 +474,7 @@ assert.equal(
 	for (const acp of ["claude", "opencode", "codex"] as const)
 		assert.deepEqual(
 			[...capabilitiesOf(acp).platformTools],
-			["report", ASK_TOOL, "request_secret", "publish", "push", "fetch_base", "file_review"],
+			["report", ASK_TOOL, "request_secret", "publish", "push", "fetch_base", "file_plan", "file_review"],
 			`${acp} can be given the tools available over MCP`,
 		);
 	const { MCP_TOOLS } = await import("../server/src/platform-tools.js");
@@ -1142,7 +1151,7 @@ async function clientCheck(state: string) {
 		{ onServerApproved() {} },
 		{ onServers() {} },
 		{ onServerQuestion: async () => false },
-		{ onPlan: () => "" },
+		// A plan may be filed over MCP (`file_plan` is "asked"); the plan critic's decision may not.
 		{ onPlanReview: async () => "" },
 	];
 	for (const guard of guards) {
@@ -1818,15 +1827,19 @@ async function platformToolsCheck(state: string) {
 	const harness = harnessOf({ machine: { name: "Bench" } } as SandboxLayer, "claude");
 	assert.deepEqual(
 		[...tools.MCP_TOOLS],
-		["report", "ask_person", "request_secret", "publish", "push", "fetch_base", "file_review"],
-		"item reviewers may file over MCP",
+		["report", "ask_person", "request_secret", "publish", "push", "fetch_base", "file_plan", "file_review"],
+		"item reviewers and planners may file over MCP",
 	);
 	for (const tool of ["report", "ask_person", "request_secret", "push", "fetch_base", "file_review"] as const)
 		assert.equal(tools.TOOL_REACH[tool], "sandbox", `${tool} may be called by any process`);
 	assert.equal(tools.TOOL_REACH.publish, "asked", "publish is served over MCP only because it asks every time");
-	for (const tool of ["file_plan", "file_plan_review"] as const)
-		assert.equal(tools.TOOL_REACH[tool], "host", `${tool} stays a host tool`);
-	assert.deepEqual({ ...tools.MCP_LIMITS }, { push: 5, fetch_base: 3, file_review: 1 });
+	assert.equal(
+		tools.TOOL_REACH.file_plan,
+		"asked",
+		"file_plan is served over MCP only because a plan filed that way always goes to the owner",
+	);
+	assert.equal(tools.TOOL_REACH.file_plan_review, "host", "file_plan_review stays a host tool");
+	assert.deepEqual({ ...tools.MCP_LIMITS }, { push: 5, fetch_base: 3, file_plan: 3, file_review: 1 });
 
 	// The Claude image's managed policy allows exactly the endpoint its adapter makes for this server, and OpenCode's runs the bridge.
 	const route = `mcp-${Buffer.from(tools.PLATFORM_MCP_SERVER_ID, "utf8").toString("base64url")}`;
@@ -2047,12 +2060,17 @@ async function platformToolsCheck(state: string) {
 	);
 	assert.deepEqual(opened.at(-1), []);
 	assert.match(older.join(""), /cannot take the platform's tools, so this turn has no report or ask_person/);
-	// The planner's and the plan critic's filing tools are never served from the sandbox: such a turn is refused.
-	for (const guard of [{ onPlan: () => "" }, { onPlanReview: async () => "" }]) {
-		const refused = await harness.runTurn(handle, { prompt: "plain", ...builder, ...guard });
-		assert.match(refused.failure?.message ?? "", /which it does not take here/);
-	}
-	ok("plain sessions, planner and plan critic get no server; an older adapter is noted");
+	// The plan critic's filing tool is never served from the sandbox: such a turn is refused.
+	const refused = await harness.runTurn(handle, { prompt: "plain", ...builder, onPlanReview: async () => "" });
+	assert.match(refused.failure?.message ?? "", /which it does not take here/);
+	// A planning turn is taken: its plan is filed over MCP, marked so, and goes to the owner (blueprint.ts).
+	variant = { acp: true, late: false };
+	assert.equal((await harness.runTurn(handle, { prompt: "plain", onPlan: () => "" })).failure, null);
+	assert.ok(
+		(opened.at(-1) as { name?: string }[] | undefined)?.length,
+		"a planning turn is given the platform's server for file_plan",
+	);
+	ok("a plain session and the plan critic get no server, a planner gets one; an older adapter is noted");
 
 	variant = { acp: true, late: false };
 	await mcpPushCheck(harness, handle, opened, said);

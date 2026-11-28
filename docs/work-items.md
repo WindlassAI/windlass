@@ -281,8 +281,9 @@ in `agent-publish.ts`), how a call runs (`runPlatformTool`), and where each may 
 
 A builder gets `report`, `ask_person`, `push` and `fetch_base`. A person's session on a connected
 repository gets `publish`, `push` and `fetch_base`. Both can get `request_secret`: supplying a value
-takes a separate owner action. A summary can file a report. A planner files a plan and the critic
-files its decision through host tools. A reviewer gets `file_review`, through a host tool on Windlass
+takes a separate owner action. A summary can file a report. A planner files a plan, through a host tool
+on Windlass or up to three times a turn over MCP on another agent; a plan filed over MCP is marked so and always
+goes to its owner, never to automatic approval. The critic files its decision through a host tool only. A reviewer gets `file_review`, through a host tool on Windlass
 or once per turn over MCP on a machine agent. A call is answered only
 while the turn's prompt runs; one before it or after it reaches no handler. Over MCP one turn may push
 at most 5 times and fetch the base at most 3 times (`MCP_LIMITS`); a call past that reaches no handler,
