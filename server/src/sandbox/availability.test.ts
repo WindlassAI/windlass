@@ -567,7 +567,7 @@ test("a work item's place says the rule and what to do, not a list of things to 
 	assert.equal(placeProblem({ place: "any-machine", harness: "claude" }, [machines.noClaude, machines.ready]), null);
 });
 
-test("a Codex part is placed in Open, and refused in Strict, where a Quick item of its may run", () => {
+test("a part of an agent with a sandbox of its own is placed in Open, and refused in Strict, where its Quick item may run", () => {
 	const place = (id?: SandboxProfileId) =>
 		choosePlacement(
 			{
