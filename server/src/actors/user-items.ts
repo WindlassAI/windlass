@@ -773,7 +773,8 @@ async function defaultBuilder(
 			: checkRunPlace(run, machines, models);
 	// Explicit filing choices fail at the call site. A saved default or a retry can wait for availability.
 	const filedChoice =
-		phase === "file" && [run.sources.place, run.sources.agent, run.sources.model, run.sources.effort].includes("item");
+		phase === "file" &&
+		[run.sources.place, run.sources.agent, run.sources.profile, run.sources.model, run.sources.effort].includes("item");
 	if (filedChoice && destination.refusal)
 		throw new UserError(destination.refusal.message, { code: destination.refusal.code });
 	if (destination.wait && !child) return { session: null, destination };

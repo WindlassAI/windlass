@@ -1537,24 +1537,32 @@ async function claudeChecks(
 					repository: { id: repo.id },
 					harness: "claude" as const,
 				};
-				for (const [destination, requestedProfile] of [
-					[{ kind: "hosted" }, profile],
-					[place, "docker-windlass-sandbox"],
-				] as const) {
-					const waiting = await user.createItem({
-						...raw,
-						place: destination,
-						mode: "single",
-						profile: requestedProfile,
-						start: true,
-					});
-					assert(waiting.question?.kind === "run_place" && waiting.awaitingPlace, "missing placement question");
-					assert(
-						!(await user.listSessions()).some(s => s.id === waiting.sessionId),
-						"started a builder on an unavailable placement",
+				const waiting = await user.createItem({
+					...raw,
+					place: { kind: "hosted" },
+					mode: "single",
+					profile,
+					start: true,
+				});
+				assert(waiting.question?.kind === "run_place" && waiting.awaitingPlace, "missing placement question");
+				assert(
+					!(await user.listSessions()).some(s => s.id === waiting.sessionId),
+					"started a builder on an unavailable placement",
+				);
+				await user.actOnItem({ id: waiting.id, action: { kind: "cancel" } });
+				// An isolation the agent never runs in is refused where it is chosen, not filed to wait for it.
+				const before = (await user.listItems()).length;
+				const strict = await user
+					.createItem({ ...raw, place, mode: "single", profile: "docker-windlass-sandbox", start: true })
+					.then(
+						() => null,
+						(error: Error & { code?: string }) => error,
 					);
-					await user.actOnItem({ id: waiting.id, action: { kind: "cancel" } });
-				}
+				assert(
+					strict?.code === "bad_input" && /runs only in Open isolation on/.test(strict.message),
+					`Strict was not refused at filing: ${strict?.code} ${strict?.message}`,
+				);
+				assert((await user.listItems()).length === before, "a refused filing left an item");
 				const planFirst = await user.createItem({ ...raw, place, mode: "orchestrate", start: false });
 				assert(
 					planFirst.mode === "orchestrate" && planFirst.resolved?.agent === "windlass",
