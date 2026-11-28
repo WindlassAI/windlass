@@ -85,24 +85,17 @@ export const SAFETY: SafetyCard[] = [
 
 export type AgentId = "windlass" | "claude" | "codex" | "opencode";
 
-export interface AgentRow {
+export interface Agent {
 	id: AgentId;
 	name: string;
-	hosted: string;
-	machine: string;
 }
 
-/** Where each agent runs, and what it can take on there. Planning and review run on Windlass. */
-export const AGENT_GRID: AgentRow[] = [
-	{
-		id: "windlass",
-		name: "Windlass agent",
-		hosted: "Everything, plans included",
-		machine: "Everything, plans included",
-	},
-	{ id: "claude", name: "Claude Code", hosted: "Quick items and plan parts", machine: "Quick items and plan parts" },
-	{ id: "codex", name: "Codex", hosted: "Quick items", machine: "Quick items" },
-	{ id: "opencode", name: "OpenCode", hosted: "Quick items and plan parts", machine: "Quick items and plan parts" },
+/** The agents Windlass runs, hosted and on your machines. */
+export const AGENTS: Agent[] = [
+	{ id: "windlass", name: "Windlass agent" },
+	{ id: "claude", name: "Claude Code" },
+	{ id: "codex", name: "Codex" },
+	{ id: "opencode", name: "OpenCode" },
 ];
 
 export interface Plan {

@@ -13,7 +13,7 @@
 import type { ReactElement } from "react";
 import { absolute, SITE_NAME, SITE_URL } from "./config";
 import {
-	AGENT_GRID,
+	AGENTS,
 	FACTORY_STEPS,
 	FAQ,
 	LANDING_DESCRIPTION,
@@ -94,13 +94,10 @@ function landingMarkdown(): string {
 		"",
 		"## Agents and where they run",
 		"",
-		...AGENT_GRID.map(
-			agent =>
-				`- **${agent.name}**: hosted: ${agent.hosted.toLowerCase()}; on your machine: ${agent.machine.toLowerCase()}.`,
-		),
+		`${AGENTS.map(agent => agent.name).join(", ")}: each runs hosted and on your machines, on your Claude or ChatGPT plan (connected once with \`npx @windlassai/cli connect\`) or your own keys for Anthropic, OpenAI, Google Gemini or OpenRouter.`,
 		"",
 		// jargon-ok: llms.txt is reference text for machines, where the layers belong
-		"Hosted sandboxes are E2B microVMs on an allowlisted network. Your own Mac, Linux or Windows (WSL) machine with Docker runs a small runner that connects out to the platform; nothing on the machine needs to be reachable from outside. Planning and review run on the Windlass agent.",
+		"Hosted sandboxes are E2B microVMs on an allowlisted network. Your own Mac, Linux or Windows (WSL) machine with Docker runs a small runner that connects out to the platform; nothing on the machine needs to be reachable from outside.",
 		"",
 		"## Repo setup",
 		"",
