@@ -179,7 +179,7 @@ function Hero({ signIn }: { signIn?: ReactNode }) {
 							{signIn ?? <StaticSignIn />}
 						</div>
 						<ul className="lp-hero-facts">
-							<li>Bring your own API keys</li>
+							<li>Use your Claude or ChatGPT plan, or your own keys</li>
 							<li>
 								<a href={`${REPO_URL}#self-hosting`} rel="noopener">
 									Self-host it
