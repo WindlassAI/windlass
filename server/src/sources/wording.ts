@@ -13,7 +13,7 @@ import { spellUsd } from "../factory/budget.js";
 import { openPlanQuestions } from "../factory/feature-plan.js";
 import type { FactoryItem } from "../factory/types.js";
 import type { ModeReason } from "./types.js";
-import { asksPlan, type Resolution } from "./updates.js";
+import { asksPlan } from "./updates.js";
 
 export type { ModeReason };
 
@@ -284,19 +284,6 @@ export const notices = {
 		),
 };
 
-/**
- * What a private place adds under a notice (wording.ts `notices`): the plan's parts and its budget, or the question
- * itself. `parts` and `question` are outside text, made safe by the caller.
- */
-export const noticeDetail = {
-	plan: (parts: readonly string[], usd: number | null) => {
-		const count = parts.length === 1 ? "1 part" : `${parts.length} parts`;
-		const budget = usd === null ? "" : `, with a budget of ${spellUsd(usd)}`;
-		return parts.length ? `${count}${budget}:\n${parts.map(part => `- ${part}`).join("\n")}` : "";
-	},
-	question: (question: string) => `> ${question.replace(/\n/g, "\n> ")}`,
-};
-
 /** What a pull request's card says of where the item stands (Linear's attachment subtitle). */
 export function cardLine(status: Status): string {
 	switch (status.kind) {
@@ -313,18 +300,6 @@ export function cardLine(status: Status): string {
 		default:
 			return "Open; checks and review running";
 	}
-}
-
-/** Said where a status is not moved for an item that stopped or was cancelled: what is left to the people there. */
-export const statusKept = "The issue status is left as it is.";
-
-/** How the plan or a question was answered, said in place of its notice once it closed. `who`: the person, as the place writes them. */
-export function answeredLine(how: Resolution, who: string): string {
-	if (how === "closed") return "This question is no longer open.";
-	if (how.approved) return `Plan approved by ${who}.`;
-	if (how.picked === "run_single") return `${who} approved building it in one piece.`;
-	if (how.picked === "orchestrate_anyway") return `${who} asked to split it into parts.`;
-	return `Answered by ${who}: ${how.choice ?? ""}`;
 }
 
 /** Who asked, and how they ask again there: what every refusal is worded from. */

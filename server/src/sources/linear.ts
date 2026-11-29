@@ -1,7 +1,8 @@
 /**
  * The Linear issue an item was filed from, rendered as what is written there: the one status comment edited in place, a
- * notice when someone must act (with the plan's parts or the question: a Linear workspace is the team's own, not public),
- * that notice edited once it is answered, and the pull request's card. The words are wording.ts's; linear/app.ts writes them.
+ * notice when someone must act (with the plan or the question in words of its own, asking.ts: a Linear workspace is the
+ * team's own, not public), how it was answered added under that notice, and the pull request's card. The words are
+ * wording.ts's and asking.ts's; linear/app.ts writes them.
  */
 
 import { hostCaps } from "../codehost/capabilities.js";
@@ -13,14 +14,20 @@ import { sourceCaps } from "./registry.js";
 import type { BindingOf } from "./types.js";
 import type { Resolution } from "./updates.js";
 import {
-	answeredLine,
+	answeredWords,
+	askWords,
+	type AskWords,
+	pickedLabel,
+	planHeadings,
+	planWords,
+	statusKeptWords,
+} from "./asking.js";
+import {
 	cardLine,
 	heading,
 	modeLine,
-	noticeDetail,
 	notices,
 	requestName,
-	statusKept,
 	statusLine,
 	statusOf,
 	type Asker,
@@ -61,6 +68,20 @@ const plainLines = (text: string) =>
 				.replace(/^(\d+)([.)])/, "$1\\$2"),
 		)
 		.join("\n");
+
+/** Outside text quoted: each line its own paragraph of the quote, so no renderer joins them into one. */
+const quoted = (text: string) =>
+	plainLines(text.trim())
+		.split("\n")
+		.map(line => `> ${line}`)
+		.join("\n>\n");
+
+/**
+ * A list of outside lines: each item escaped as `inline` does. asking.ts takes a line's own list mark off, so no item
+ * starts with a mark that would need an escape.
+ */
+const list = (lines: readonly string[], more = 0) =>
+	[...lines, ...(more ? [planHeadings.more(more)] : [])].map(line => `- ${inline(line)}`).join("\n");
 
 /** The item's person, who filed it from Linear, by their Linear name. */
 const ownerOf = (binding: LinearBinding) => inline(binding.origin.sender);
@@ -138,10 +159,37 @@ export function statusText({ item, binding, repository, url, title }: LinearScen
 	const owner = ownerOf(binding);
 	const status = statusOf(item, noteOn(binding, note));
 	const line = statusLine(status, placeOf(binding, repository, item, title), owner);
-	const kept = status.kind === "failed" || status.kind === "cancelled" ? ` ${statusKept}` : "";
+	const kept = status.kind === "failed" || status.kind === "cancelled" ? ` ${statusKeptWords}` : "";
 	const lines = [heading(owner, url), `**Status:** ${line}${kept}`];
 	if (binding.modeReason) lines.push(modeLine(binding.modeReason, owner));
 	return lines.join("\n\n");
+}
+
+/** The plan under its notice: its goal, parts, checks, budget and open questions, or the planner's case for one piece. */
+function planDetail(item: FactoryItem): string {
+	const plan = item.featurePlan;
+	if (!plan) return "";
+	const words = planWords(plan, item.question);
+	const sections = [`**${planHeadings.goal}** ${inline(words.goal)}`];
+	if (words.single !== null) sections.push(`**${planHeadings.single(words.count)}**`, quoted(words.single));
+	if (words.parts.shown.length)
+		sections.push(`**${planHeadings.parts(words.count)}**`, list(words.parts.shown, words.parts.more));
+	if (words.checks.shown.length)
+		sections.push(`**${planHeadings.checks}**`, list(words.checks.shown, words.checks.more));
+	if (words.budget) sections.push(`**${planHeadings.budget}** ${planHeadings.upTo(words.budget)}`);
+	if (words.questions.length)
+		sections.push(`**${planHeadings.questions(words.questions.length)}**`, list(words.questions));
+	return sections.join("\n\n");
+}
+
+/** A question under its notice: what is needed in plain words, the secret by name, the agent's own words, the choices. */
+function questionDetail(words: AskWords): string {
+	const sections = [words.lead];
+	if (words.secret) sections.push(`**Secret:** \`${words.secret}\``);
+	// What an agent or someone else wrote: plain text, never a live link or image.
+	if (words.quote) sections.push(`**${inline(words.quote.label)}:**`, quoted(words.quote.text));
+	if (words.choices.length) sections.push(`**${planHeadings.choices}**`, list(words.choices));
+	return sections.join("\n\n");
 }
 
 /** A notice that tells someone to act, with what they act on; null when there is nothing to say (no pull request to review). */
@@ -154,32 +202,28 @@ export function noticeText(
 		place = placeOf(binding, repository, item, title);
 	const withDetail = (notice: string, detail: string) => (detail ? `${notice}\n\n${detail}` : notice);
 	switch (kind) {
-		case "plan": {
-			const plan = item.featurePlan;
-			return withDetail(
-				notices.plan(owner, url, place, item),
-				plan
-					? noticeDetail.plan(
-							plan.subtasks.map(part => inline(part.title)),
-							plan.budget.usd ?? null,
-						)
-					: "",
-			);
-		}
+		case "plan":
+			return withDetail(notices.plan(owner, url, place, item), planDetail(item));
 		case "question": {
 			const question = item.question;
-			const said = question && !question.secret && question.kind !== "secret_needed";
-			// The question can quote what an agent or someone else wrote: plain text, never a live link or image.
+			const pr = item.pr ? place.pr!(item.pr.number) : null;
 			return withDetail(
 				notices.question(owner, url, place),
-				said ? noticeDetail.question(plainLines(question.text)) : "",
+				question ? questionDetail(askWords(question, place.host, pr, inline)) : "",
 			);
 		}
 		case "ready":
 			return item.pr ? notices.ready(owner, item.pr.number, place) : null;
 		case "failed":
-			return `${notices.failed(item.run?.stopReason ?? null, noteOn(binding, note)?.by ?? null, place)} ${statusKept}`;
+			return notices.failed(item.run?.stopReason ?? null, noteOn(binding, note)?.by ?? null, place);
 	}
+}
+
+/** How the plan or a question was answered, added under its notice: the person by name, their choice and their note. */
+function answeredText(how: Resolution, owner: string): string {
+	const choice = how === "closed" ? null : pickedLabel(how);
+	const line = `**${answeredWords(how, owner, choice === null ? null : inline(choice))}**`;
+	return how !== "closed" && how.note ? `${line}\n\n${quoted(how.note)}` : line;
 }
 
 /** The pull request's card: named by its repository, number and title, with where it stands. */
@@ -216,17 +260,11 @@ export function linearWrite(write: LinearChange, scene: LinearScene): LinearWrit
 			return body ? { key: "comment", commentId: noticeComment(item.id, write), body } : null;
 		}
 		case "answered":
+			// Only the item's own person answers, in Windlass or from a source: they are named, wherever they answered.
 			return {
-				key: "edit",
+				key: "append",
 				commentId: noticeComment(item.id, write),
-				body: answeredLine(
-					write.how === "closed" || write.how.choice === undefined
-						? write.how
-						: { ...write.how, choice: inline(write.how.choice) },
-					write.how === "closed" || write.how.by === "web"
-						? ownerOf(binding)
-						: `someone in ${sourceCaps(write.how.by.source).displayName}`,
-				),
+				text: answeredText(write.how, ownerOf(binding)),
 			};
 		case "card":
 			return card(scene);
@@ -237,4 +275,6 @@ export function linearWrite(write: LinearChange, scene: LinearScene): LinearWrit
 
 /** Whether a write names the pull request, so its title is read from the code host first. */
 export const namesPullRequest = (write: LinearChange) =>
-	write.key === "status" || write.key === "card" || (write.key === "notice" && write.notice === "ready");
+	write.key === "status" ||
+	write.key === "card" ||
+	(write.key === "notice" && (write.notice === "ready" || write.notice === "question"));
