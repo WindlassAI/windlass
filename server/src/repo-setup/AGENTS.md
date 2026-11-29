@@ -20,6 +20,7 @@ The check is the `repo-setup` key of the `rules` group in `scripts/ci-groups.jso
 - `./workflow-commands.ts` reads only the `run` field of each job step in a workflow, to supply command evidence.
 - `./filing.ts` holds `validateDraft`, which checks the agent's filing tool arguments (files, notes, citations, limits, redaction) and returns `AcceptedDraft`. It also holds `privateLine`, `safeTarget` and `smokeCommand`.
 - `./publish.ts` covers `checkSetupFiling`, which scans the repository at the pinned commit, validates and smoke-tests skills, and `publishSetup`, which pushes a dated setup branch and opens or updates the pull request.
+- `./commit-check.ts` holds `setupCommitRefusal`, which refuses a setup commit unless it is one commit on the expected parent holding exactly the accepted bytes (blob ids computed on the server), plus the Claude Code skills link and restored paths. `publishSetup` runs it on git's listing from the transport user's copy before the push.
 - `./review.ts` runs the reviewer turn (`reviewSetup`, `REVIEW_MS`) and reconciles its verdicts with the revision (`reconcileReview`).
 - `./phase.ts` holds `SetupPhase`, which tracks draft, review and revision state and builds the `SetupDiagnosis`.
 - `./notes.ts` holds the owner's sealed setup notes and the last publication, in the user actor's SQLite (`NOTES_TABLE`, `PUBLICATION_TABLE`, 30-day `NOTE_LIFETIME`).
@@ -34,4 +35,5 @@ Callers: `server/src/actors/agent-session.ts` (the setup turn), `server/src/acto
 - Submitted commands are never executed during validation. Only path-existence checks replay against the trusted tree. A skill's smoke check is the single `test -f|-e|-d <path>` or `ls -- <path>` line under its `## Check` heading (`smokeCommand`), run in the sandbox with a 3-second timeout.
 - A guide with an unsupported line is refused whole, and the agent must file it again. Skills that fail their smoke check are dropped instead.
 - A filing is pinned to the scanned commit. If the repository moved, `checkSetupFiling` fails rather than validating against a different tree.
+- Any process in the sandbox may file a draft or a review over MCP. Processes are stopped before the review, the revision and the publish clone, and a review filed over MCP is labelled as such in the diagnosis and the pull request body.
 - `privateLine` refuses lines with saved secret values, credential-like text, home directories, email addresses or IP addresses. Notes are stored sealed.

@@ -206,6 +206,8 @@ const PROFILES: SandboxProfile[] = [
 
 interface FakeSandbox {
 	reviewCloneFailed?: boolean;
+	/** What a repository setup's publish wrote into its clone (`cat > './path'`): path -> content. */
+	setupFiles?: Map<string, string>;
 	/** "(outlive-delete)": the fake provider drops or refuses removal of this sandbox. */
 	outlives?: boolean;
 	privateData: boolean;
@@ -294,6 +296,9 @@ export class FakeHandle implements SandboxHandle {
 		const env = options.env ?? {};
 		if (env.WLP_ATTACH_STEP) return this.attachStep(env, options.stdin ?? "");
 		if (command.endsWith("\ngit rev-parse --verify 'HEAD^{commit}'")) return ok("a".repeat(40));
+		const written = /&& cat > '\.\/([^']+)'$/.exec(command);
+		if (written) (this.sandbox.setupFiles ??= new Map()).set(written[1]!, options.stdin ?? "");
+		if (command.includes('echo "wlp:setupcommit"')) return this.setupCommitListing(command);
 		const step = options.env?.[BACKUP_ENV.step];
 		const result =
 			step === undefined ? this.interpret(command) : this.backupStep(step, options.env ?? {}, options.stdin ?? "");
@@ -332,6 +337,29 @@ export class FakeHandle implements SandboxHandle {
 			default:
 				return ok("");
 		}
+	}
+
+	/**
+	 * git.ts `outgoingListing` of a setup publish: one commit on the parent the script names, adding exactly
+	 * what the publish wrote into its clone, as git would list it.
+	 */
+	private setupCommitListing(command: string): ExecResult {
+		const named = (name: string) => new RegExp(`^${name}=([0-9a-f]{40})$`, "m").exec(command)?.[1] ?? "";
+		const files = [...(this.sandbox.setupFiles ?? new Map<string, string>())];
+		// The next publish writes every file it pushes again.
+		this.sandbox.setupFiles?.clear();
+		const oid = (content: string) =>
+			createHash("sha1")
+				.update(`blob ${Buffer.byteLength(content)}\0`)
+				.update(content)
+				.digest("hex");
+		const sections = [
+			`${named("sha")} ${named("parent")}\n`,
+			files.map(([path, content]) => `:000000 100644 ${"0".repeat(40)} ${oid(content)} A\0${path}\0`).join(""),
+			files.map(([path, content]) => `100644 blob ${oid(content)}\t${path}\0`).join(""),
+			"",
+		];
+		return ok(["wlp:setupcommit", ...sections.map(text => Buffer.from(text).toString("base64"))].join("\n") + "\n");
 	}
 
 	/** Understands the few commands the platform runs; anything else succeeds with no output. */

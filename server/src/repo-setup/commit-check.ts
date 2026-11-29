@@ -1,0 +1,105 @@
+import { createHash } from "node:crypto";
+import type { OutgoingListing } from "../github/git.js";
+
+/** A path's entry in a tree: its mode and object id. */
+export interface TreeEntry {
+	mode: string;
+	oid: string;
+}
+
+/** What the setup commit may hold, every value computed on the server from what it accepted. */
+export interface SetupCommitExpectation {
+	/** The commit the push sends. */
+	head: string;
+	/** Its only parent: the scanned commit, or the setup branch's head when a setup pull request is open. */
+	parent: string;
+	/** The accepted guides and skills, by path, with their exact bytes. */
+	files: ReadonlyMap<string, string>;
+	/** Paths the publish may add as a symbolic link, with its target (`.claude/skills`); present or absent. */
+	links: ReadonlyMap<string, string>;
+	/** Paths the publish puts back as the scanned commit has them (an earlier publication's files the draft no longer has). */
+	restored: readonly string[];
+}
+
+/** The git blob id of `content` (SHA-1, as the repositories setup clones use). */
+export function blobOid(content: string | Buffer): string {
+	const bytes = typeof content === "string" ? Buffer.from(content, "utf8") : content;
+	return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+}
+
+const ZERO = "0".repeat(40);
+
+/** `git ls-tree -r -z` output: path → entry. Null when a record is not one. */
+export function parseTree(text: string): Map<string, TreeEntry> | null {
+	const entries = new Map<string, TreeEntry>();
+	for (const record of text.split("\0")) {
+		if (record === "") continue;
+		const match = /^(\d{6}) (blob|tree|commit) ([0-9a-f]{40})\t(.+)$/s.exec(record);
+		if (!match || entries.has(match[4]!)) return null;
+		entries.set(match[4]!, { mode: match[1]!, oid: match[3]! });
+	}
+	return entries;
+}
+
+/** `git diff-tree -r -z --raw --no-renames --no-abbrev` output: path → its new entry, null for a deletion. */
+export function parseChanges(text: string): Map<string, TreeEntry | null> | null {
+	const parts = text.split("\0");
+	if (parts.at(-1) === "") parts.pop();
+	if (parts.length % 2) return null;
+	const changes = new Map<string, TreeEntry | null>();
+	for (let i = 0; i < parts.length; i += 2) {
+		const match = /^:(\d{6}) (\d{6}) ([0-9a-f]{40}) ([0-9a-f]{40}) ([ADMT])$/.exec(parts[i]!);
+		const path = parts[i + 1]!;
+		if (!match || !path || changes.has(path)) return null;
+		const [, , mode, , oid, status] = match;
+		if (status === "D" ? oid !== ZERO || mode !== "000000" : oid === ZERO) return null;
+		changes.set(path, status === "D" ? null : { mode: mode!, oid: oid! });
+	}
+	return changes;
+}
+
+const same = (a: TreeEntry | null | undefined, b: TreeEntry | null | undefined) =>
+	(a ?? null) === null ? (b ?? null) === null : !!b && a!.mode === b.mode && a!.oid === b.oid;
+
+/**
+ * Why the commit setup is about to push is not exactly the accepted files, or null when it is: one commit,
+ * on `parent`, changing only the accepted paths (each to the blob of its accepted bytes, as a regular file),
+ * the links the publish adds (to their target) and the paths it restores (to the scanned commit's entry),
+ * and holding each accepted file. A pure function of git's listing (`outgoingListing`) and the server's draft.
+ */
+export function setupCommitRefusal(listing: OutgoingListing, expect: SetupCommitExpectation): string | null {
+	const commits = listing.commits.split("\n").filter(Boolean);
+	if (commits.length !== 1) return `The setup commit is ${commits.length} commits, not one.`;
+	const [head, ...parents] = commits[0]!.split(" ");
+	if (head !== expect.head) return "The setup commit is not the one that was scanned.";
+	if (parents.length !== 1 || parents[0] !== expect.parent)
+		return "The setup commit is not on the commit setup started from.";
+	const changes = parseChanges(listing.changes);
+	const after = parseTree(listing.after);
+	const before = parseTree(listing.before);
+	if (!changes || !after || !before) return "Git's listing of the setup commit could not be read.";
+	// Every path the commit may touch, and what it must be once it does: absent (null) or one entry.
+	const wanted = new Map<string, TreeEntry | null>();
+	for (const [path, content] of expect.files) wanted.set(path, { mode: "100644", oid: blobOid(content) });
+	for (const path of expect.restored) {
+		const kept = [...before].filter(([p]) => p === path || p.startsWith(path + "/"));
+		if (!kept.length) wanted.set(path, null);
+		for (const [p, entry] of kept) wanted.set(p, entry);
+	}
+	const linked = new Map([...expect.links].map(([path, target]) => [path, { mode: "120000", oid: blobOid(target) }]));
+	const allowed = (path: string, entry: TreeEntry | null) =>
+		wanted.has(path) ? same(wanted.get(path), entry) : linked.has(path) && same(linked.get(path), entry);
+	for (const [path, entry] of changes)
+		if (!allowed(path, entry))
+			return wanted.has(path) || linked.has(path)
+				? `${path} in the setup commit is not what was accepted.`
+				: `The setup commit also changes ${path}, which setup did not write.`;
+	// `after` lists the accepted and restored paths only: a link is judged by the change it makes, if any.
+	for (const [path, entry] of after)
+		if (!wanted.has(path) || !same(wanted.get(path), entry))
+			return `${path} in the setup commit is not what was accepted.`;
+	for (const [path, entry] of wanted)
+		if (!same(entry, after.get(path)))
+			return entry ? `${path} is missing from the setup commit.` : `${path} was not removed from the setup commit.`;
+	return null;
+}

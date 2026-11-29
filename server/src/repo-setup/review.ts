@@ -2,12 +2,18 @@ import type { SetupPhase } from "./phase.js";
 import { readOnlyReview } from "../github/git.js";
 import { sessionRepository } from "../github/publish.js";
 import type { RunTurnInput, RunTurnResult } from "../sandbox/api.js";
+import { isTurnSandbox, sweepSessionProcesses } from "../sandbox/provider.js";
 import { pruneCitations, type AcceptedDraft } from "./filing.js";
 import { checkSetupFiling, type SetupTurn } from "./publish.js";
 
 export const REVIEW_MS = 5 * 60_000;
 export const PUBLISH_MS = 60_000;
 type Decision = { path: string; verdict: "ok" | "fix" | "drop"; findings: string[] };
+
+/** Stops every process left in the setup's sandbox, where the sandbox can (provider.ts, `sweepSessionProcesses`). */
+async function clearProcesses(turn: SetupTurn) {
+	if (isTurnSandbox(turn.sandbox)) await sweepSessionProcesses(turn.sandbox);
+}
 
 function reviewFiles(rows: unknown, draft: AcceptedDraft): Decision[] {
 	if (!Array.isArray(rows))
@@ -110,6 +116,9 @@ export async function reviewSetup(
 	}
 
 	let { filed, result } = await draft(input.prompt, input.windlassSessionId, draftDeadline);
+	// Nothing the draft turn started may file the review or the revision (an agent served its tools over MCP can leave
+	// processes): each phase starts with none left. What the turn wrote outside the workspace stays (platform-tools.ts).
+	await clearProcesses(turn);
 	observation.begin("review");
 	const reviewAt = Date.now();
 	const budget = phase(Math.min(reviewAt + REVIEW_MS, endsAt - PUBLISH_MS));
@@ -132,7 +141,7 @@ export async function reviewSetup(
 			),
 		{ revokeAfter: true },
 	);
-	const { filed: review } = await observation.file(
+	const { filed: review, via: reviewVia } = await observation.file(
 		{
 			...input,
 			...budget,
@@ -149,6 +158,7 @@ export async function reviewSetup(
 	);
 	const original = filed;
 	if (review.some(r => r.verdict === "fix")) {
+		await clearProcesses(turn);
 		observation.begin("revision");
 		const prompt =
 			(result.windlassSessionId
@@ -194,5 +204,5 @@ export async function reviewSetup(
 	}
 	observation.leftOut = accepted.leftOut;
 	if (!accepted.files.size) throw Error("The review left no files to publish.");
-	return { filed: accepted, result };
+	return { filed: { ...accepted, ...(reviewVia === "mcp" && { reviewOverMcp: true as const }) }, result };
 }

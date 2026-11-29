@@ -8,7 +8,11 @@ import {
 	type StoredRepository,
 } from "../github/publish.js";
 import type { StoredConnection } from "../github/repos.js";
+import { type PushAttempt, outgoingListing } from "../github/git.js";
+import { GithubProblem } from "../github/problem.js";
 import type { SandboxHandle } from "../sandbox/api.js";
+import { isTurnSandbox, sweepSessionProcesses } from "../sandbox/provider.js";
+import { setupCommitRefusal } from "./commit-check.js";
 import {
 	evidencePaths,
 	privateLine,
@@ -20,6 +24,14 @@ import {
 } from "./filing.js";
 import { isGuide } from "./guide-check.js";
 import type { DraftRequest, SetupNote, SkillFiling } from "./types.js";
+
+/** The link a publish with skills adds for Claude Code, and its target. */
+const CLAUDE_SKILLS = ".claude/skills";
+const SKILLS_LINK = "../.agents/skills";
+
+/** What the pull request says of a review filed over MCP (`AcceptedDraft.reviewOverMcp`). */
+export const REVIEW_OVER_MCP =
+	"Review filed over MCP: any process in the sandbox may have filed it, so it is not an independent check of these guides.";
 
 export interface SetupTurn {
 	app: GithubApp;
@@ -127,6 +139,7 @@ export function setupBodies(
 	const sections = [text];
 	if (skillChecks) sections.push("Skill checks\n\n" + skillChecks);
 	if (draft.leftOut?.length) sections.push("Left out\n\n" + draft.leftOut.map(note => "- " + note).join("\n"));
+	if (draft.reviewOverMcp) sections.push(REVIEW_OVER_MCP);
 	const body = sections.join("\n\n");
 	const clean = (s: string) =>
 		privateLine(s, {
@@ -168,6 +181,8 @@ export async function publishSetup(turn: SetupTurn, draft: AcceptedDraft, signal
 		!/^windlass\/repo-setup-\d{8}$/.test(branch)
 	)
 		throw Error("The guide branch must be separate from the default branch.");
+	// Nothing an agent's turn left running may write into the clone. The commit is checked below whatever happened.
+	if (isTurnSandbox(sandbox)) await sweepSessionProcesses(sandbox);
 	const cloned = await cloneRepository(
 		app,
 		connection,
@@ -198,7 +213,7 @@ export async function publishSetup(turn: SetupTurn, draft: AcceptedDraft, signal
 	);
 	if (draft.skills.size) {
 		const linked = await sandbox.run(
-			"if test -d .claude && test ! -L .claude && test ! -e .claude/skills && test ! -L .claude/skills; then ln -s ../.agents/skills .claude/skills && echo linked; fi",
+			`if test -d .claude && test ! -L .claude && test ! -e ${CLAUDE_SKILLS} && test ! -L ${CLAUDE_SKILLS}; then ln -s ${SKILLS_LINK} ${CLAUDE_SKILLS} && echo linked; fi`,
 			{ cwd: directory, signal, timeoutMs: 5000 },
 		);
 		if (linked.exitCode !== 0) throw Error("Could not link the repository skills.");
@@ -206,23 +221,45 @@ export async function publishSetup(turn: SetupTurn, draft: AcceptedDraft, signal
 	}
 	// A collection of draft files replaces the previous publication, including files dropped by the reviewer.
 	const previous = request.previous;
+	const restored: string[] = [];
 	if (available && previous?.pull.number === available.number) {
 		const dropped = previous.files.filter(path => !draft.files.has(path));
-		if (previous.linkedToClaude && !draft.skills.size) dropped.push(".claude/skills");
+		if (previous.linkedToClaude && !draft.skills.size) dropped.push(CLAUDE_SKILLS);
+		restored.push(...dropped);
 		if (dropped.length) {
 			if (
 				previous.head !== available.headSha ||
-				dropped.some(path => !safeTarget(path) || (path !== ".claude/skills" && !isGuide(path)))
+				dropped.some(path => !safeTarget(path) || (path !== CLAUDE_SKILLS && !isGuide(path)))
 			)
 				throw Error("The earlier draft changed. Review the pull request before changing this repository again.");
 			const paths = dropped.map(path => `"${path}"`).join(" ");
-			const restored = await sandbox.run(
+			const put = await sandbox.run(
 				`git -c core.hooksPath=/dev/null restore --source=${commit} --staged --worktree -- ${paths}`,
 				{ cwd: directory, signal, timeoutMs: 5000 },
 			);
-			if (restored.exitCode !== 0) throw Error("Could not remove earlier setup changes.");
+			if (put.exitCode !== 0) throw Error("Could not remove earlier setup changes.");
 		}
 	}
+	// The commit is pushed only if it holds exactly what was accepted, every blob checked against the bytes the server holds:
+	// whatever any process in the sandbox did to the clone, the files written there or git's state (commit-check.ts).
+	const expectation = {
+		parent: available ? available.headSha : commit,
+		files: draft.files,
+		links: new Map(draft.skills.size ? [[CLAUDE_SKILLS, SKILLS_LINK]] : []),
+		restored,
+	};
+	const check = async (box: SandboxHandle, attempt: PushAttempt) => {
+		const listing = await outgoingListing(box, attempt, {
+			parent: expectation.parent,
+			scanned: commit,
+			paths: [...draft.files.keys(), ...restored],
+			restored,
+		});
+		const refused = listing
+			? setupCommitRefusal(listing, { ...expectation, head: attempt.head })
+			: "Git could not list the setup commit.";
+		if (refused) throw new GithubProblem("github_failed", `Nothing was pushed. ${refused} Run setup again.`);
+	};
 	const { body, privateBody } = setupBodies(draft, turn);
 	const pull = available ? infoOf(available, request.previous?.pull.pushedAt ?? Date.now(), "") : null;
 	signal.throwIfAborted();
@@ -241,6 +278,7 @@ export async function publishSetup(turn: SetupTurn, draft: AcceptedDraft, signal
 		privateBody,
 		evidence: null,
 		redact: turn.redact,
+		check,
 	});
 	return {
 		pull: result.pull,

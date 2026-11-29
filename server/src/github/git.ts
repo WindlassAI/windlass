@@ -797,7 +797,7 @@ export function probeScript(baseSha: string | null, pushed: string | null): stri
 	].join("\n");
 }
 
-interface PushAttempt {
+export interface PushAttempt {
 	id: string;
 	head: string;
 	baseSha: string | null;
@@ -1351,6 +1351,65 @@ export async function outgoingPatch(sandbox: SandboxHandle, pending?: PushAttemp
 		return null;
 	pending.objects = objects;
 	return Buffer.from(encoded, "base64").toString("utf8");
+}
+
+/** What `outgoingListing` read of the commit to push: each section as git printed it. */
+export interface OutgoingListing {
+	/** `git rev-list --parents`: one line per outgoing commit, its id then its parents. */
+	commits: string;
+	/** `git diff-tree -r -z --raw --no-renames` from `parent` to the commit. */
+	changes: string;
+	/** `git ls-tree -r -z --full-tree` of the commit, at `paths`. */
+	after: string;
+	/** `git ls-tree -r -z --full-tree` of `scanned`, at `restored`; empty with none. */
+	before: string;
+}
+
+/**
+ * Lists the commit `outgoingPatch` scanned, from the transport user's copy of exactly the objects the push
+ * sends (the range's digest is checked first, as the push checks it): the outgoing commits, what the commit
+ * changes from `parent`, and what it holds at `paths`, and what `scanned` holds at `restored`. Nothing of the
+ * workspace is read, so a process of the agent's cannot change the answer. Null when git could not say.
+ */
+export async function outgoingListing(
+	sandbox: SandboxHandle,
+	attempt: PushAttempt,
+	look: { parent: string; scanned: string; paths: string[]; restored: string[] },
+): Promise<OutgoingListing | null> {
+	if (!attempt.objects || !/^[0-9a-f]{64}$/.test(attempt.objects)) return null;
+	const quoted = (paths: string[]) => paths.map(path => shellQuote(path)).join(" ");
+	const section = (command: string) => `{ ${command}; } | base64 -w0; echo`;
+	const script = [
+		"set -eu -o pipefail",
+		`export PATH=${SYSTEM_PATH}`,
+		`private=${shellQuote(transportDirectory(attempt.id))}`,
+		'cd -- "$private" || exit 4',
+		PLAIN_GIT,
+		'git() { plain_git --git-dir="$private/repo" "$@"; }',
+		`sha=${commitId(attempt.head)}`,
+		`parent=${commitId(look.parent)}`,
+		`scanned=${commitId(look.scanned)}`,
+		...outgoingBoundaries(attempt.baseSha, attempt.pushed, '"$sha"'),
+		`actual=$(${rangeDigest}); [ "\${actual%% *}" = ${attempt.objects} ] || exit 4`,
+		'echo "wlp:setupcommit"',
+		section('git rev-list --parents "$sha" --not "$@" --'),
+		section('git diff-tree -r -z --raw --no-renames --no-abbrev "$parent" "$sha"'),
+		section(`git --literal-pathspecs ls-tree -r -z --full-tree "$sha" -- ${quoted(look.paths)}`),
+		look.restored.length
+			? section(`git --literal-pathspecs ls-tree -r -z --full-tree "$scanned" -- ${quoted(look.restored)}`)
+			: "echo",
+	].join("\n");
+	const result = await sandbox
+		.run(script, { gitUser: true, cwd: "/", stdin: "", timeoutMs: PROBE_TIMEOUT_MS })
+		.catch(() => null);
+	if (!result || result.exitCode !== 0 || result.timedOut || result.aborted) return null;
+	const lines = result.stdout.split("\n");
+	const at = lines.indexOf("wlp:setupcommit");
+	if (at < 0 || lines.length < at + 5) return null;
+	const [commits, changes, after, before] = lines
+		.slice(at + 1, at + 5)
+		.map(line => Buffer.from(line, "base64").toString("utf8"));
+	return { commits: commits!, changes: changes!, after: after!, before: before! };
 }
 
 export function probeWork(sandbox: SandboxHandle, baseSha: string | null, pushed: string | null): Promise<GitOutcome> {

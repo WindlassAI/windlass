@@ -3,7 +3,7 @@
 // Session actions interleave at every await, so each phase keeps the original order of its awaits and state writes.
 import { SETUP_TURN_MS } from "../user-readiness.js";
 import { isGuide } from "../../repo-setup/guide-check.js";
-import { SetupPhase } from "../../repo-setup/phase.js";
+import { SetupPhase, setupAccounting } from "../../repo-setup/phase.js";
 import { REVIEW_MS, PUBLISH_MS, reviewSetup } from "../../repo-setup/review.js";
 import { publishSetup, type SetupTurn } from "../../repo-setup/publish.js";
 import { privateLine, type AcceptedDraft } from "../../repo-setup/filing.js";
@@ -1046,9 +1046,12 @@ export async function turnTools(c: Ctx, t: TurnScope, opened: OpenedTurn): Promi
 		}),
 		onStartMark: (point, ms) => t.clock?.mark(point, ms),
 		wantsTitle: !meta.titleIsTyped && !meta.origin && !meta.titleGenerated,
-		onAcpUpdate: update => {
+		onAcpUpdate: received => {
 			if (!t.open) return;
 			prompted(c, t);
+			// Reads and model output can contain the owner's raw setup notes: only accounting is kept or shown, as for Windlass.
+			const update = meta.readiness?.draft ? setupAccounting(received) : received;
+			if (!update) return;
 			if (update.sessionUpdate === "usage_update" && update.rateLimit) recordLimit(c, t, update.rateLimit);
 			if (update.sessionUpdate === "usage_update") t.watch?.reported(update.cost);
 			if (caps.events === "acp") t.acpTimeline.update(update);
@@ -2203,8 +2206,10 @@ async function saveWorkspace(
 	used: SandboxHandle,
 ): Promise<void> {
 	const { meta, turn, reviewer, result } = t;
-	// The agent's session is copied out of the sandbox meanwhile, when the agent ran: both only read.
-	const saving = caps.backups && result && t.layer ? saveBackup(c, meta, turn, used, t.layer) : undefined;
+	// The agent's session is copied out of the sandbox meanwhile, when the agent ran: both only read. Never a setup
+	// draft's: its conversation may quote the owner's sealed notes, and an answered question starts a new one anyway.
+	const saving =
+		caps.backups && result && t.layer && !meta.readiness?.draft ? saveBackup(c, meta, turn, used, t.layer) : undefined;
 	const copied = reviewer || c.vars.stopping || c.vars.destroying ? null : await copyWorkspace(c, meta, used);
 	if (!copied) await dropWorkspace(c);
 	await saving;

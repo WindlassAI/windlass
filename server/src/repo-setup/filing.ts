@@ -26,6 +26,8 @@ export interface AcceptedDraft {
 	files: Map<string, string>;
 	decisions: NoteDecision[];
 	skills: Map<string, "ran" | "static only">;
+	/** The review was filed over MCP, so any process in the sandbox may have filed it (review.ts). */
+	reviewOverMcp?: true;
 }
 const verdicts: Verdict[] = ["team", "personal", "private", "secret", "stale", "question", "duplicate"];
 const opaqueCredential =
@@ -68,7 +70,10 @@ function list(v: unknown, max: number) {
 function short(v: unknown) {
 	if (typeof v !== "string" || !v.trim() || v.length > 200 || /[\r\n\x00]/.test(v))
 		throw Error("Use short, single-line descriptions.");
-	return v.trim();
+	// Shown to the owner as text: no control or invisible formatting characters (tabs, bidirectional overrides).
+	const plain = v.replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g, " ").trim();
+	if (!plain) throw Error("Use short, single-line descriptions.");
+	return plain;
 }
 
 interface Proof {

@@ -1,9 +1,34 @@
-import type { WindlassEvent } from "../contract.js";
+import type { AcpUpdate, WindlassEvent } from "../contract.js";
 import { redact } from "../github/redact.js";
 import type { RunTurnInput, RunTurnResult, TurnPublishRequest } from "../sandbox/api.js";
 import { skillPath } from "./guide-check.js";
 import { privateLine, skillFrontmatter } from "./filing.js";
 import type { SetupDiagnosis, SetupNote, SkillFiling } from "./types.js";
+
+/**
+ * What a setup draft's turn keeps of an ACP agent's update: its usage, by these fields alone, and nothing else. The
+ * agent reads the owner's sealed notes, so its messages, thoughts, tool calls, plans and titles may quote them;
+ * none is stored, streamed or used for the session's title (Windlass's events are cut the same way).
+ */
+export function setupAccounting(update: AcpUpdate): AcpUpdate | null {
+	if (update.sessionUpdate !== "usage_update") return null;
+	const { used, size, cost, rateLimit, fiveHourUsedPct } = update;
+	return {
+		sessionUpdate: "usage_update",
+		used,
+		size,
+		...(cost !== undefined && { cost }),
+		...(rateLimit !== undefined && { rateLimit }),
+		...(fiveHourUsedPct !== undefined && { fiveHourUsedPct }),
+	};
+}
+
+/**
+ * How many filings one phase checks. Over MCP any process in the sandbox may call the tool, so this bounds what
+ * calls can make the platform do (each check reads the repository at GitHub), and when it is reached the diagnosis
+ * says so, and that the calls may not all be the agent's. The first filing that passes closes the phase.
+ */
+export const SETUP_FILINGS = 10;
 
 export class SetupPhase {
 	leftOut: string[] = [];
@@ -15,6 +40,11 @@ export class SetupPhase {
 	private outcome = "failed";
 	private stopReason: string | null = null;
 	private noteLines: string[] = [];
+	private seq = 0;
+	private checked = 0;
+	private limited = false;
+	private overMcp = false;
+	private reviewVia: "mcp" | "host" | null = null;
 
 	constructor(
 		private readonly model: string,
@@ -48,6 +78,16 @@ export class SetupPhase {
 		this.lastMessage = null;
 		this.outcome = "failed";
 		this.stopReason = null;
+		this.checked = 0;
+		this.limited = false;
+		this.overMcp = false;
+	}
+
+	/** What the diagnosis says of a phase that reached `SETUP_FILINGS`. */
+	private limitText() {
+		return this.overMcp
+			? `The call limit of ${SETUP_FILINGS} filings was reached. Any process in the sandbox may have made the calls, not only the agent.`
+			: `The agent reached the call limit of ${SETUP_FILINGS} filings.`;
 	}
 
 	startSkillFiling(files: unknown, revision: boolean): SkillFiling {
@@ -111,6 +151,8 @@ export class SetupPhase {
 			model: this.clean(this.model),
 			toolOffered: this.offered,
 			attempts: this.calls.size,
+			...(this.limited && { callLimit: this.limitText() }),
+			...(this.reviewVia === "mcp" && { reviewOverMcp: true }),
 			...(this.leftOut.length > 0 && { leftOut: this.leftOut }),
 			rejections: [...this.calls.values()].filter((s): s is string => s !== null),
 			lastMessage: this.lastMessage,
@@ -129,19 +171,30 @@ export class SetupPhase {
 		const tool = reviewing ? "file_repo_setup_review" : "file_repo_setup";
 		let filing: T | undefined;
 		let checking = false;
+		let via = "host" as "mcp" | "host";
 		const handle = async (call: TurnPublishRequest, withdrawn: AbortSignal) => {
-			const id = call.messageId + "/" + call.callId;
+			// An MCP call may come without an id: each is still its own attempt.
+			const id = call.callId ? call.messageId + "/" + call.callId : "call-" + ++this.seq;
 			this.calls.set(id, null);
+			if (call.via === "mcp") this.overMcp = true;
 			const signal = AbortSignal.any([input.signal!, withdrawn]);
-			if (checking || filing !== undefined || signal.aborted) {
-				this.calls.set(id, "This filing is closed.");
-				return "This filing is closed.";
+			const refuse = (reason: string) => {
+				this.calls.set(id, reason);
+				return reason;
+			};
+			if (filing !== undefined || signal.aborted) return refuse("This filing is closed.");
+			if (checking) return refuse("Another filing is being checked. Call " + tool + " again once it is answered.");
+			if (this.checked >= SETUP_FILINGS) {
+				this.limited = true;
+				return refuse(this.limitText());
 			}
+			this.checked++;
 			checking = true;
 			try {
 				const checked = await check(call.arguments, signal);
 				signal.throwIfAborted();
 				filing = checked;
+				via = call.via ?? "host";
 				return reviewing ? "Review filed. End the turn." : "Guides filed. End the turn.";
 			} catch (error) {
 				const reason = this.clean(error instanceof Error ? error.message : "Check the filing format.");
@@ -192,6 +245,7 @@ export class SetupPhase {
 				agent + (this.offered ? " could not finish. " : " could not start. ") + this.clean(result.failure.message),
 			);
 		if (filing === undefined) {
+			if (this.limited) throw Error(this.limitText() + " Run setup again.");
 			const refused = this.diagnosis().rejections.at(-1);
 			if (refused)
 				throw Error((reviewing ? "The review was refused. " : "The proposed guides were refused. ") + refused);
@@ -201,6 +255,7 @@ export class SetupPhase {
 					" Run setup again.",
 			);
 		}
-		return { filed: filing, result };
+		if (reviewing) this.reviewVia = via;
+		return { filed: filing, result, via };
 	}
 }

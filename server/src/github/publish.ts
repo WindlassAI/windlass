@@ -9,6 +9,7 @@ import { type GithubApp, GithubError, type Pull, type Repository } from "./app.j
 import {
 	CLONE_MINUTES,
 	type GitOutcome,
+	type PushAttempt,
 	checkoutWork,
 	cloneWithToken,
 	hasMirror,
@@ -24,6 +25,7 @@ import {
 	readWork,
 } from "./git.js";
 import { withGitCredential } from "../codehost/credential.js";
+import { errorText } from "../util.js";
 import { refHead } from "./feature.js";
 import { outgoingCredentials, redact } from "./redact.js";
 import {
@@ -333,6 +335,11 @@ export interface PushInput {
 	lease?: string | null;
 	/** Takes the saved secrets of the session's repository and account out of text: what it would change is not pushed. */
 	redact?: (text: string) => string;
+	/**
+	 * Looks at the scanned commit before it is pushed, from the transport user's copy of what the push sends;
+	 * throws GithubProblem to refuse it, and nothing is pushed (repository setup's `setupCommitRefusal`).
+	 */
+	check?: (sandbox: SandboxHandle, attempt: PushAttempt) => Promise<void>;
 }
 
 /** What `pushWork` did. */
@@ -588,6 +595,15 @@ export async function scannedPush(
 	if (leaking.files.length > 0) {
 		await discardHandover(sandbox, committed.attempt);
 		throw new GithubProblem("github_failed", secretRefusal(leaking));
+	}
+	if (input.check) {
+		try {
+			if (!committed.attempt) throw new GithubProblem("github_failed", "The commit to push could not be found.");
+			await input.check(sandbox, committed.attempt);
+		} catch (error) {
+			await discardHandover(sandbox, committed.attempt);
+			throw error instanceof GithubProblem ? error : new GithubProblem("github_failed", errorText(error));
+		}
 	}
 
 	let pushed: GitOutcome;
