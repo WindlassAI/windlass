@@ -440,8 +440,9 @@ async function intakeChecks(
 			body: alert,
 		});
 		assert.equal(posted.status, 202);
+		// The row is listed when the item is filed; the webhook's name arrives with the item's first summary.
 		const row = await pollUntil(20_000)("item filed by a webhook", async () =>
-			(await user.listItems({ source: "webhook" })).find(i => i.title === title),
+			(await user.listItems({ source: "webhook" })).find(i => i.title === title && i.hook),
 		);
 		assert.equal(row.repository.provider, "gitlab");
 		assert.equal(String(row.repository.id), String(p.id));
