@@ -398,7 +398,7 @@ command with `quick`. An issue labelled `bug` always runs Quick.
 The planner reads the repository and proposes two to six subtasks with owned paths, dependencies,
 acceptance checks and token budgets. Planning, summary and review share one item's own allowance.
 Approval adds each part's budget to the feature's. A part gets between a tenth of one item's tokens
-(at least 1,000) and one full item allowance. Switching to one implementer keeps the planning spend.
+(at least 1,000) and one full item allowance. Switching to one implementer keeps the planning spend. The implementer works in the planner's session and workspace but in a conversation of its own: an agent keeps the instructions and tools of its conversation's first prompt, so one that went on from the planner's would still be told it plans and may not write.
 The approval question shows
 the proposed split. A client can answer plan questions or edit the split using `edit_plan` with the
 displayed version. `approve_plan` requires that same version and answered questions. On

@@ -1515,10 +1515,12 @@ async function takeDelivered(c: Ctx, meta: SessionMeta, key: string, slot: strin
 			await giveBack(c, meta, key, slot);
 			return;
 		}
-		// The owner approved one implementer in the planner's workspace.
+		// The owner approved one implementer in the planner's workspace. It builds in a conversation of its own:
+		// an agent keeps the instructions and the tools of its conversation's first prompt, so one that went on
+		// from the planner's would still be told it plans and may not write, and would lack the builder's tools.
 		if (meta.origin?.afterPlanning && !row.agent && !row.checkout) {
 			const build = meta.origin.afterPlanning;
-			if (build.model !== meta.model) meta.windlassSessionId = null;
+			meta.windlassSessionId = null;
 			meta.model = build.model;
 			meta.origin.effort = build.effort ?? undefined;
 			delete meta.origin.afterPlanning;

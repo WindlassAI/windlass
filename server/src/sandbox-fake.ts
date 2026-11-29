@@ -231,6 +231,12 @@ interface FakeSession {
 	hostToolNames?: string[];
 	/** Windlass retains the selected agent when resume omits it. */
 	agent?: string;
+	/**
+	 * The agent the conversation began as. Windlass fixes a conversation's instructions at its first prompt, so they
+	 * name that agent and its restrictions in every later request, whatever the agent is switched to: the model
+	 * goes on as that agent.
+	 */
+	startedAs?: string;
 	/** The last `seq` written, so a continued session keeps counting. */
 	seq: number;
 	turns: number;
@@ -906,6 +912,7 @@ export class FakeWindlass implements Windlass {
 		input.onHostTools?.(visibleTools);
 		const agentMeta = turnAgentMeta(input.planner ? "planner" : input.onReview ? "reviewer" : null, input.clearPlanner);
 		if (agentMeta.agent !== undefined) session.agent = agentMeta.agent;
+		if (session.turns === 0) session.startedAs = agentMeta.agent;
 		sessions.set(sessionId, session);
 		session.turns += 1;
 		const turn = session.turns;
@@ -1808,7 +1815,9 @@ export class FakeWindlass implements Windlass {
 			}
 			summarize();
 
-			const files = session.agent === "planner" ? undefined : this.sandboxes.all.get(sandbox.id)?.files;
+			// A planner changes nothing, and neither does a conversation that began as one (`startedAs`).
+			const plans = session.agent === "planner" || session.startedAs === "planner";
+			const files = plans ? undefined : this.sandboxes.all.get(sandbox.id)?.files;
 			files?.set(`notes/turn-${turn}.md`, `# Turn ${turn}\n\n${input.prompt.slice(0, 200)}\n`);
 			if (turn === 1) files?.set("made.txt", "hello\n");
 			if (text.includes("(change-setup-fixture)")) files?.set("index/setup.sh", "echo child-setup\n");
