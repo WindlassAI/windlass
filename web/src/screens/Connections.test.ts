@@ -206,7 +206,7 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	// limit link lands on.
 	expect(section("pay")).toBeNull();
 	expect(row("plan-openai")?.querySelector(".conn-limit-note")?.textContent).toBe(
-		"At its limit, work waits for the reset.",
+		"At its limit, items wait for the reset and a session's prompt is turned away until then.",
 	);
 	expect(row("plan-openai")?.getAttribute("aria-current")).toBe("true");
 	expect(host.textContent).not.toMatch(/no openai key/i);
@@ -224,7 +224,9 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	);
 	expect(card.querySelector("label[for='pay-codex-with']")?.textContent).toBe("When Codex runs: pay with");
 	const meaning = () => card.querySelector(".conn-pay-meaning")?.textContent;
-	expect(meaning()).toBe("When Codex runs, at the plan's limit, items wait for the reset and sessions ask you first.");
+	expect(meaning()).toBe(
+		"When Codex runs, at the plan's limit, items wait and offer your key and sessions ask you first.",
+	);
 	const limited = card.querySelector<HTMLButtonElement>("#pay-codex-limited")!;
 	expect(limited.disabled).toBe(false);
 	await chooseOption(limited, "key");
@@ -259,9 +261,9 @@ it("pays as the saved Pay with choice says: a Claude plan and a key, key only, C
 	await settle();
 	expect(runLine()).toBe("Claude Code on its default model, paid by your Anthropic key.");
 	expect(section("runs")?.textContent).toContain("You chose this agent.");
-	// The key pays, so the key is what Claude Code uses; the plan claims nothing.
+	// The key pays, so the key is what Claude Code uses; the plan, which key only rules out, claims nothing.
 	expect(uses("key-anthropic")).toEqual(["Used by Claude Code · 1 model", "Also runs Windlass, OpenCode"]);
-	expect(uses("plan-anthropic")).toEqual(["Runs Claude Code"]);
+	expect(uses("plan-anthropic")).toEqual([]);
 	// A machine's Claude Code that pays as Hosted says the key, not the plan.
 	const [mac] = await client.user(ada).machines();
 	await act(async () => button(row(`claude-${mac!.machineId}`), "Switch back to your key")!.click());
@@ -275,6 +277,30 @@ it("pays as the saved Pay with choice says: a Claude plan and a key, key only, C
 	expect(host.querySelector("#pay-claude .conn-pay-meaning")?.textContent).toBe(
 		"Only your Anthropic key pays. The plan is not used.",
 	);
+});
+
+it("keeps a saved Plan only in view once the plan is gone, says nothing pays, and lands Claude Code's link on it", async () => {
+	const base = createMockClient({ pace: 0, machine: "none" });
+	await base.user(ada).saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(28)}9f3e` });
+	await base.user(ada).saveAccountDefaults({ harness: "claude" });
+	await base.user(ada).savePayWith({ harness: "claude", payWith: "plan", whenLimited: null });
+	client = base;
+	render("/connections#claude-hosted");
+	await settle();
+	expect(runLine()).toBe(
+		"Claude Code on its default model. Right now it is set to plan only, and no Claude plan can pay.",
+	);
+	// The key does not claim Claude Code, which its saved choice rules out.
+	expect(uses("key-anthropic")).toEqual(["Runs Windlass, OpenCode · 1 model"]);
+	const card = host.querySelector<HTMLElement>("#pay-claude")!;
+	expect(card.className).toContain("conn-target");
+	expect(card.querySelector(".conn-pay-what")?.textContent).toContain("Not connected");
+	expect(card.querySelector(".conn-pay-meaning")?.textContent).toBe(
+		"It is set to plan only, but no Claude plan can pay, so nothing does. Choose your key.",
+	);
+	await chooseOption(card.querySelector<HTMLButtonElement>("#pay-claude-with")!, "plan-then-key");
+	await settle();
+	expect(runLine()).toBe("Claude Code on its default model, paid by your Anthropic key.");
 });
 
 it("names the machine and its own login for an account with only a machine", async () => {
@@ -346,8 +372,9 @@ it("says what could not be read, section by section", async () => {
 	render("/connections");
 	await settle();
 	expect(section("yours")?.textContent).toContain("Your connections could not be loaded");
-	// Until the connections are read, what runs waits for them rather than guessing.
-	expect(section("runs")?.querySelector('[aria-label="Loading what runs your work"]')).not.toBeNull();
+	// Without the connections, what runs says why it cannot tell rather than loading for ever.
+	expect(section("runs")?.querySelector('[aria-label="Loading what runs your work"]')).toBeNull();
+	expect(section("runs")?.querySelector(".callout")?.textContent).toContain("The server did not answer.");
 
 	// The deployment's own information: what runs says why it cannot tell, rather than loading for ever.
 	act(() => root.unmount());

@@ -405,11 +405,20 @@ export interface ChatgptSignIn {
 }
 
 /**
+ * Whether a plan of `provider` may pay at a place, given whether plans are on for the user (`WLP_PLAN_USERS`): where
+ * they are, any plan; on the user's own machine (`onMachine`) also the ChatGPT sign-in, whose requests leave from that
+ * machine, as Windlass's there always have. credentials/plans.ts `planAllowed` and `chatgptPays` ask this.
+ */
+export function planAllowedAt(provider: PlanProvider, plansAllowed: boolean, onMachine: boolean): boolean {
+	return plansAllowed || (onMachine && provider === "openai");
+}
+
+/**
  * Whether the ChatGPT sign-in pays for Windlass's own models at a place: on Hosted where plans are allowed, on the
- * user's own machine always (`planAllowed` with `onMachine`). The default, the launch check and the turn ask this.
+ * user's own machine always (`planAllowedAt`). The default, the launch check and the turn ask this.
  */
 export function chatgptPays(signIn: ChatgptSignIn, onMachine: boolean): boolean {
-	return signIn.connected && (signIn.plansAllowed || onMachine);
+	return signIn.connected && planAllowedAt("openai", signIn.plansAllowed, onMachine);
 }
 
 type KeyHarness = { id: AcpProfile["id"]; keyRelay?: true };

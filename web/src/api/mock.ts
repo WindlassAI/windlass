@@ -285,6 +285,8 @@ export interface MockOptions {
 	 * next hour, "invalid" refused twice. Default "ok".
 	 */
 	plans?: "ok" | "limited" | "invalid";
+	/** True plays an account plans are off for (`?plans=off`, `WLP_PLAN_USERS` not naming it): its ChatGPT sign-in pays only on its machines. */
+	plansOff?: boolean;
 	/** How the agent on the user's machine finds that machine when its page opens (`MockMachineSession`). Default "answering". */
 	machineSession?: MockMachineSession;
 	/** How the user's work items and API tokens stand when the page loads (mock-items.ts, `MockItemsState`). Default "all". */
@@ -1437,7 +1439,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	function hostedCredentialsOf(world: World): HostedCredential[] {
 		return [
 			...world.account.providers.values(),
-			...plansOf(world).map(p => ({
+			...(options.plansOff ? [] : plansOf(world)).map(p => ({
 				provider: p.provider,
 				plan: true as const,
 				checkedAt: p.checkedAt,
@@ -6615,7 +6617,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				machinesChanged(auth);
 			},
 			async modelPlans() {
-				return { allowed: true, plans: structuredClone(plansOf(world())) };
+				return { allowed: !options.plansOff, plans: structuredClone(plansOf(world())) };
 			},
 			// The mock has no terminal: approving a code connects the named plan a few seconds later, as the command would.
 			async approvePlanConnect(userCode, provider) {

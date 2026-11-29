@@ -17,7 +17,6 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { THIS_MACHINE_CLAUDE_COMMAND } from "../../../server/src/contract/machine-setup.js";
 import type { ResolvedRun } from "../../../server/src/factory/resolve-run";
-import { payWithFor } from "../../../server/src/pay-with.js";
 import { usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { ChatgptPlan } from "../components/ChatgptPlan";
 import { ClaudePlan } from "../components/ClaudePlan";
@@ -37,9 +36,9 @@ import {
 	connectionsOf,
 	connectionsTarget,
 	credentialRows,
-	hostedCell,
 	hostedCredentialsFrom,
 	type LimitRow,
+	limitMeaning,
 	limitRows,
 	machineCell,
 	anyAgentConnected,
@@ -157,13 +156,21 @@ type RunNow =
 	| { state: "none" }
 	| { state: "ready"; run: ResolvedRun; line: string; row: CredentialRowId | null };
 
-/** The agent, model and payer that run work with nothing chosen: the account's defaults over what it connected. */
-function useRunNow(inputs: ConnectionInputs | null, machines: readonly MachineSummary[] | null): RunNow {
+/**
+ * The agent, model and payer that run work with nothing chosen: the account's defaults over what it connected.
+ * `failed`: why the connections could not be read, which this cannot tell without.
+ */
+function useRunNow(
+	inputs: ConnectionInputs | null,
+	machines: readonly MachineSummary[] | null,
+	failed: { error: string; reload(): void } | null,
+): RunNow {
 	const { platform } = useApp();
 	const auth = useAuth();
 	const account = useAccount();
 	const models = useModels();
 	if (!platform.info && platform.error) return { state: "error", error: platform.error, reload: platform.reload };
+	if (!inputs && failed) return { state: "error", ...failed };
 	if (!inputs || !machines) return { state: "loading" };
 	if (!anyAgentConnected(inputs, machines)) return { state: "none" };
 	if (account.error) return { state: "error", error: account.error, reload: account.reload };
@@ -250,13 +257,10 @@ const TONES: Record<ConnectionCell["state"], StatusTone> = {
 function OwnLogin({
 	harness,
 	own,
-	hosted,
 	onMachines,
 }: {
 	harness: HarnessId;
 	own: NonNullable<ConnectionCell["ownLogin"]>;
-	/** What pays on Hosted, which the machine goes back to: named only where it is a plan or a key. */
-	hosted: ConnectionCell;
 	onMachines(list: MachineSummary[]): void;
 }) {
 	const { client, explain } = useApp();
@@ -268,7 +272,9 @@ function OwnLogin({
 		setChoosing(false);
 		setError(null);
 	}, [own.state]);
-	const paying = hosted.state === "plan" || hosted.state === "key";
+	// What pays there without the login, which the machine goes back to: named only where it is a plan or a key.
+	const otherwise = own.otherwise;
+	const paying = otherwise.state === "plan" || otherwise.state === "key";
 	if (own.state === "kept") {
 		const switchBack = () => {
 			setBusy(true);
@@ -289,12 +295,13 @@ function OwnLogin({
 				>
 					{busy
 						? "Switching back…"
-						: hosted.state === "plan"
+						: otherwise.state === "plan"
 							? "Switch back to your plan"
-							: hosted.state === "key"
+							: otherwise.state === "key"
 								? "Switch back to your key"
 								: "Stop using this machine's login"}
 				</button>
+				{paying ? null : <p className="field-note tone-warn">Nothing else pays for {HARNESS_NAMES[harness]} there.</p>}
 				{error ? (
 					<p className="field-note tone-bad" role="alert">
 						{error}
@@ -309,7 +316,7 @@ function OwnLogin({
 			<legend className="visually-hidden">How {HARNESS_NAMES[harness]} pays on this machine</legend>
 			<label className="conn-own-option">
 				<input type="radio" name={name} checked={!choosing} onChange={() => setChoosing(false)} />
-				{paying ? `Your ${hosted.label}, from Windlass` : "What pays on Hosted"}
+				{paying ? `Your ${otherwise.label}, from Windlass` : "What pays on Hosted"}
 			</label>
 			<label className="conn-own-option">
 				<input type="radio" name={name} checked={choosing} onChange={() => setChoosing(true)} />
@@ -332,27 +339,25 @@ function OwnLogin({
 /** One agent on one machine: how it pays there, and what to do there where something is needed. */
 function MachineAgent({
 	cell,
-	hosted,
 	harness,
 	selected,
 	target,
 	onMachines,
 }: {
 	cell: ConnectionCell;
-	hosted: ConnectionCell;
 	harness: HarnessId;
 	/** Whether this agent on this machine is what runs work with nothing chosen. */
 	selected: boolean;
 	target: boolean;
 	onMachines(list: MachineSummary[]): void;
 }) {
-	// An agent that pays there as on Hosted says so, with what pays on Hosted where something does.
-	const paying = hosted.state === "plan" || hosted.state === "key";
+	// An agent that pays there as on Hosted says so, with what pays where something does.
+	const paying = cell.state === "plan" || cell.state === "key";
 	// An agent not signed in there is only a quiet fact, unless it is the one that runs work.
 	const needed = selected && cell.state === "none" && !cell.followsHosted;
 	const tag = cell.followsHosted ? "Same as Hosted" : needed ? "Sign in needed" : cell.label;
 	const tone = cell.followsHosted ? (paying ? "good" : "quiet") : needed ? "warn" : TONES[cell.state];
-	const detail = cell.followsHosted ? (paying ? hosted.label : null) : cell.detail;
+	const detail = cell.followsHosted ? (paying ? cell.label : null) : cell.detail;
 	return (
 		<li
 			id={cell.id}
@@ -380,9 +385,7 @@ function MachineAgent({
 					</a>
 				) : null}
 			</span>
-			{cell.ownLogin ? (
-				<OwnLogin harness={harness} own={cell.ownLogin} hosted={hosted} onMachines={onMachines} />
-			) : null}
+			{cell.ownLogin ? <OwnLogin harness={harness} own={cell.ownLogin} onMachines={onMachines} /> : null}
 		</li>
 	);
 }
@@ -404,10 +407,7 @@ function MachineCard({
 	const here =
 		run !== null &&
 		(run.place === "any-machine" || (run.place !== "hosted" && run.place.machine === machine.machineId));
-	const cells = HARNESS_DISPLAY_ORDER.map(harness => {
-		const hosted = hostedCell(harness, inputs);
-		return { harness, hosted, cell: machineCell(harness, machine, hosted) };
-	});
+	const cells = HARNESS_DISPLAY_ORDER.map(harness => ({ harness, cell: machineCell(harness, machine, inputs) }));
 	const absent = cells.filter(one => one.cell.state === "absent");
 	return (
 		<div className="conn-machine" data-machine={machine.machineId}>
@@ -418,11 +418,10 @@ function MachineCard({
 			<ul className="conn-machine-agents">
 				{cells
 					.filter(one => one.cell.state !== "absent")
-					.map(({ harness, hosted, cell }) => (
+					.map(({ harness, cell }) => (
 						<MachineAgent
 							key={harness}
 							cell={cell}
-							hosted={hosted}
 							harness={harness}
 							selected={here && run?.agent === harness}
 							target={target === cell.id}
@@ -454,36 +453,6 @@ function MachineCard({
 
 // ---- when a plan hits its limit ------------------------------------------------------------------------------------
 
-/**
- * What a plan's limit does for `harness`'s turns, as the resolver will apply it (`payWithFor`), in a short sentence.
- * `who` names the agent where the card covers more than one.
- */
-function limitMeaning(choices: readonly PayWithChoice[], harness: HarnessId, row: LimitRow, who?: string): string {
-	const keyName = SOURCE_NAMES[row.provider];
-	const hasKey = row.key !== null;
-	const item = payWithFor(choices, harness, "item", hasKey);
-	const session = payWithFor(choices, harness, "interactive", hasKey);
-	const lead = who ? `When ${who} runs, ` : "";
-	const said = (sentence: string) => (lead ? lead + sentence : sentence[0]!.toUpperCase() + sentence.slice(1));
-	if (item.payWith === "key")
-		return hasKey
-			? said(`only your ${keyName} key pays. The plan is not used.`)
-			: said(`it is set to key only, but no ${keyName} key is saved, so nothing pays. Choose the plan again.`);
-	if (!hasKey) return said("at its limit, work waits for the reset.");
-	if (item.payWith === "plan" && !item.keyWhenLimited)
-		return said("only the plan pays. At its limit, work waits for the reset.");
-	const words = (rule: typeof item) =>
-		rule.whenLimited === "key"
-			? `switch to your ${keyName} key`
-			: rule.whenLimited === "ask"
-				? "ask you first"
-				: rule.keyWhenLimited
-					? "wait and offer your key"
-					: "wait for the reset";
-	if (words(item) === words(session)) return said(`at the plan's limit, items and sessions ${words(item)}.`);
-	return said(`at the plan's limit, items ${words(item)} and sessions ${words(session)}.`);
-}
-
 function LimitCard({
 	row,
 	choices,
@@ -494,7 +463,7 @@ function LimitCard({
 }: {
 	row: LimitRow;
 	choices: readonly PayWithChoice[];
-	/** Who the plan is connected as. */
+	/** Who the plan is connected as; null where no plan can pay (a choice saved earlier outlived it). */
 	account: string | null;
 	target: boolean;
 	saving: boolean;
@@ -521,7 +490,7 @@ function LimitCard({
 			<div className="conn-pay-who">
 				<h3 className="conn-limit-name">{PLAN_NAMES[provider]}</h3>
 				<p className="conn-pay-what">
-					<span>{account ?? "Connected"}</span>
+					<span>{row.plan ? (account ?? "Connected") : "Not connected"}</span>
 					{key ? <span>{`${SOURCE_NAMES[provider]} key …${key.last4}`}</span> : null}
 				</p>
 			</div>
@@ -610,7 +579,7 @@ export function Connections() {
 	// The demo user connects no plans: only keys. What pays follows the saved Pay with choices once they are read.
 	const unpriced = read && auth.profile.demo ? { ...read, plans: { allowed: false, plans: [] } } : read;
 	const inputs = unpriced && payWith.choices ? { ...unpriced, payWith: payWith.choices } : unpriced;
-	const now = useRunNow(inputs, machinesKnown ? list : null);
+	const now = useRunNow(inputs, machinesKnown ? list : null, error ? { error, reload } : null);
 	const using = now.state === "ready" && now.row ? { agent: now.run.agent, row: now.row } : null;
 	const limits = inputs && payWith.choices ? limitRows(inputs, payWith.choices) : null;
 	const cards = limits?.filter(row => row.choosable) ?? null;
@@ -683,6 +652,8 @@ export function Connections() {
 					>
 						{machines.list === null && machines.error ? (
 							<LoadError subject="Your machines" error={machines.error} reload={machines.reload} />
+						) : inputs === null && error ? (
+							<LoadError inline error={error} reload={reload} />
 						) : inputs === null ? (
 							<Loading label="Loading your machines" className="conn-runs">
 								<Skeleton width="40%" />

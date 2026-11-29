@@ -1,5 +1,5 @@
 import type { ModelPlans, ModelPlanStatus, PlanProvider } from "@contract";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useApp, useAuth } from "../state/app";
 import { planBadge } from "../lib/connections";
 import { PROVIDERS_CHANGED, useNow } from "../state/hooks";
@@ -32,6 +32,9 @@ export function usePlanConnect(provider: PlanProvider, plans?: ModelPlans) {
 	/** Set by `wait`: the plan's `addedAt` then. */
 	const [waiting, setWaiting] = useState<{ since: number | null } | null>(null);
 
+	/** The page's plans as they were when a poll last read past them: not taken again until the page reads anew. */
+	const passed = useRef<ModelPlans | undefined>(undefined);
+
 	useEffect(() => {
 		let live = true;
 		const take = (found: ModelPlans) => {
@@ -45,11 +48,16 @@ export function usePlanConnect(provider: PlanProvider, plans?: ModelPlans) {
 				.user(auth)
 				.modelPlans()
 				.then(
-					found => live && take(found),
+					found => {
+						if (!live) return;
+						passed.current = plans;
+						take(found);
+					},
 					(failure: unknown) => live && setError(explain(failure)),
 				);
-		if (plans) take(plans);
-		else void read();
+		// A wait that just ended has fresher plans than the page, which reads them again (`PROVIDERS_CHANGED`).
+		if (plans && plans !== passed.current) take(plans);
+		else if (!plans) void read();
 		if (!waiting) return () => void (live = false);
 		const timer = setInterval(read, POLL_MS);
 		return () => {

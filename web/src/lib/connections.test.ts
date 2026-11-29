@@ -12,8 +12,10 @@ import {
 	credentialRowFor,
 	credentialRows,
 	hostedCell,
+	limitMeaning,
 	limitRows,
 	machineCell,
+	paidBy,
 	paidByWords,
 	planBadge,
 	runLine,
@@ -50,6 +52,14 @@ const inputs = (over: Partial<ConnectionInputs> = {}): ConnectionInputs => ({
 	canConnectChatgpt: true,
 	...over,
 });
+/** The ChatGPT sign-in, which the server keeps as the ChatGPT plan's row; `allowed`: plans on for the account. */
+const signedIn = (allowed = true, over: Partial<ModelPlanStatus> = {}): Partial<ConnectionInputs> => ({
+	chatgpt: true,
+	plans: { allowed, plans: [plan("openai", over)] },
+});
+const choose = (harness: "claude" | "codex", payWith: "plan" | "key" | "plan-then-key") => [
+	{ harness, payWith, whenLimited: null, updatedAt: 1 },
+];
 
 describe("a hosted cell", () => {
 	it("is not connected, with nothing to do from the cell itself", () => {
@@ -59,6 +69,7 @@ describe("a hosted cell", () => {
 			label: "Not connected",
 			detail: null,
 			action: null,
+			why: "nothing connected pays for it",
 		});
 	});
 
@@ -86,11 +97,11 @@ describe("a hosted cell", () => {
 			payWith: [{ harness: "claude", payWith: "plan", whenLimited: null, updatedAt: 1 }],
 		});
 		expect(hostedCell("claude", planOnly)).toMatchObject({ state: "plan", detail: "a@b.com · Max" });
-		const planOnlyNoPlan = inputs({
-			keys: [key("anthropic")],
-			payWith: [{ harness: "claude", payWith: "plan", whenLimited: null, updatedAt: 1 }],
+		const planOnlyNoPlan = inputs({ keys: [key("anthropic")], payWith: choose("claude", "plan") });
+		expect(hostedCell("claude", planOnlyNoPlan)).toMatchObject({
+			state: "none",
+			why: "it is set to plan only, and no Claude plan can pay",
 		});
-		expect(hostedCell("claude", planOnlyNoPlan).state).not.toBe("key");
 	});
 
 	it("ignores a plan the account may not use, and says the key pays", () => {
@@ -107,7 +118,7 @@ describe("a hosted cell", () => {
 	});
 
 	it("runs Windlass on the ChatGPT sign-in, or on any key", () => {
-		expect(hostedCell("windlass", inputs({ chatgpt: true }))).toMatchObject({ state: "plan", label: "ChatGPT plan" });
+		expect(hostedCell("windlass", inputs(signedIn()))).toMatchObject({ state: "plan", label: "ChatGPT plan" });
 		expect(hostedCell("windlass", inputs({ keys: [key("google")] }))).toMatchObject({
 			state: "key",
 			detail: "Gemini",
@@ -120,14 +131,15 @@ const machine = (harnesses: NonNullable<MachineSummary["harnesses"]>): MachineSu
 	({ machineId: "m_mac", name: "mac", harnesses }) as MachineSummary;
 
 describe("a machine's cell", () => {
-	const hosted = hostedCell("windlass", inputs({ chatgpt: true }));
+	const hosted = inputs(signedIn());
 
 	it("follows Hosted for Windlass, and says when the agent is not there", () => {
 		expect(machineCell("windlass", machine([]), hosted)).toMatchObject({
 			id: "windlass-m_mac",
 			state: "plan",
-			detail: "Same as Hosted",
+			label: "ChatGPT plan",
 			action: null,
+			account: true,
 			followsHosted: true,
 		});
 		expect(machineCell("claude", machine([]), hosted)).toMatchObject({
@@ -157,32 +169,35 @@ describe("a machine's cell", () => {
 	});
 
 	it("follows Pay with as Hosted for an agent with no login of its own on the machine; a login kept there wins", () => {
-		const claudeHosted = hostedCell("claude", inputs({ plans: { allowed: true, plans: [plan("anthropic")] } }));
+		const claudeHosted = inputs({ plans: { allowed: true, plans: [plan("anthropic")] } });
 		const entry = { id: "claude" as const, adapter: "a", image: "i" };
 		for (const signIn of ["token", "none"] as const)
 			expect(machineCell("claude", machine([{ ...entry, signIn, paysWith: true }]), claudeHosted)).toMatchObject({
 				id: "claude-m_mac",
-				state: claudeHosted.state,
-				label: claudeHosted.label,
-				detail: "Same as Hosted",
+				state: "plan",
+				label: "Claude plan",
+				detail: "a@b.com · Max",
 				action: null,
 				followsHosted: true,
 				// The other way: a login kept on this machine only.
 				ownLogin: { state: "offered", machineId: "m_mac" },
 			});
-		// A Claude login kept on the machine wins there, and the cell offers the way back.
-		expect(machineCell("claude", machine([{ ...entry, signIn: "token" }]), claudeHosted)).toEqual({
+		// A Claude login kept on the machine wins there, and the cell offers the way back to the plan.
+		expect(machineCell("claude", machine([{ ...entry, signIn: "token" }]), claudeHosted)).toMatchObject({
 			id: "claude-m_mac",
 			state: "machine",
 			label: "This machine's own login",
 			detail: "Stays on this machine",
 			action: null,
-			ownLogin: { state: "kept", machineId: "m_mac" },
+			ownLogin: { state: "kept", machineId: "m_mac", otherwise: { state: "plan", label: "Claude plan" } },
 		});
+		// With nothing else connected, the way back leaves nothing paying there.
+		expect(machineCell("claude", machine([{ ...entry, signIn: "token" }]), inputs()).ownLogin?.otherwise.state).toBe(
+			"none",
+		);
 		// Codex keeps no login on a machine: nothing to offer.
-		const codexHosted = hostedCell("codex", inputs());
 		expect(
-			machineCell("codex", machine([{ ...entry, id: "codex", signIn: "none", paysWith: true }]), codexHosted).ownLogin,
+			machineCell("codex", machine([{ ...entry, id: "codex", signIn: "none", paysWith: true }]), inputs()).ownLogin,
 		).toBeUndefined();
 		// No plan pays for OpenCode: its machine logins, as before.
 		expect(
@@ -193,7 +208,7 @@ describe("a machine's cell", () => {
 
 it("counts any plan, key, ChatGPT sign-in or signed-in machine agent as an agent connected", () => {
 	expect(anyAgentConnected(inputs(), [])).toBe(false);
-	expect(anyAgentConnected(inputs({ chatgpt: true }), [])).toBe(true);
+	expect(anyAgentConnected(inputs(signedIn()), [])).toBe(true);
 	expect(anyAgentConnected(inputs({ keys: [key("openrouter")] }), [])).toBe(true);
 	expect(anyAgentConnected(inputs({ keys: [key("openrouter", false)] }), [])).toBe(false);
 	expect(anyAgentConnected(inputs(), [machine([{ id: "codex", adapter: "a", image: "i", signIn: "token" }])])).toBe(
@@ -222,12 +237,8 @@ describe("a plan's health in its cell", () => {
 	it("says a plan its provider refused twice stopped working", () => {
 		const invalid = plan("anthropic", { health: "invalid" });
 		const cell = hostedCell("claude", inputs({ plans: { allowed: true, plans: [invalid] } }), now);
-		expect(cell).toMatchObject({ state: "plan", badge: { tone: "bad", text: "Stopped working" } });
-		const chatgpt = hostedCell(
-			"windlass",
-			inputs({ chatgpt: true, plans: { allowed: true, plans: [plan("openai", { health: "invalid" })] } }),
-			now,
-		);
+		expect(cell).toMatchObject({ state: "bad", label: "Claude plan", badge: { tone: "bad", text: "Stopped working" } });
+		const chatgpt = hostedCell("windlass", inputs(signedIn(true, { health: "invalid" })), now);
 		expect(chatgpt.badge?.text).toBe("Stopped working");
 	});
 });
@@ -293,12 +304,13 @@ describe("the Connections rows: each plan and key, and what it is used for", () 
 		expect(words(credentialRows(chatgpt, { agent: "windlass", row: "plan-openai" }))).toEqual([
 			["plan-openai", { used: "Used by Windlass · 2 models", also: "Also runs Codex" }],
 		]);
-		// Before the run is known, or where plans are off (the sign-in runs Windlass alone).
+		// Before the run is known.
 		expect(words(credentialRows(chatgpt))).toEqual([
 			["plan-openai", { used: "Runs Windlass, Codex · 2 models", also: null }],
 		]);
-		expect(words(credentialRows(inputs({ chatgpt: true, plans: { allowed: false, plans: [] } })))).toEqual([
-			["plan-openai", { used: "Runs Windlass", also: null }],
+		// Plans off for the account: the sign-in pays nowhere but the user's own machines.
+		expect(words(credentialRows(inputs(signedIn(false))))).toEqual([
+			["plan-openai", { used: "Runs Windlass, Codex on your own machines only", also: null }],
 		]);
 		// A Claude plan and an Anthropic key: with nothing chosen Windlass runs, on the key; the plan claims nothing.
 		const both = inputs({ keys: [key("anthropic")], plans: { allowed: true, plans: [plan("anthropic")] } });
@@ -361,7 +373,7 @@ describe("what runs your work", () => {
 	const claudeBoth = { keys: [key("anthropic")], plans: { allowed: true, plans: [plan("anthropic")] } };
 
 	it("names Windlass's payer from its model: the ChatGPT plan, or the key a qualified model runs on", () => {
-		expect(line("windlass", "gpt-6.2-sol", "hosted", inputs({ chatgpt: true }), "GPT-6.2 Sol")).toBe(
+		expect(line("windlass", "gpt-6.2-sol", "hosted", inputs(signedIn()), "GPT-6.2 Sol")).toBe(
 			"Windlass on GPT-6.2 Sol, paid by your ChatGPT plan.",
 		);
 		expect(line("windlass", "anthropic/claude-sonnet-5-5", "hosted", inputs({ keys: [key("anthropic")] }))).toBe(
@@ -370,10 +382,10 @@ describe("what runs your work", () => {
 	});
 
 	it("never names a key that is not saved: a qualified model with no key of its provider is not paid for", () => {
-		expect(line("windlass", "anthropic/claude-sonnet-5-5", "hosted", inputs({ chatgpt: true }))).toBe(
+		expect(line("windlass", "anthropic/claude-sonnet-5-5", "hosted", inputs(signedIn()))).toBe(
 			"Windlass on the model. Right now nothing connected pays for it.",
 		);
-		expect(runPayer("windlass", "anthropic/claude-sonnet-5-5", "hosted", inputs({ chatgpt: true })).row).toBeNull();
+		expect(runPayer("windlass", "anthropic/claude-sonnet-5-5", "hosted", inputs(signedIn())).row).toBeNull();
 	});
 
 	it("follows the saved Pay with choice: key only pays with the key, and the plan is not named", () => {
@@ -437,11 +449,149 @@ describe("when a plan hits its limit", () => {
 		expect(limitRows(inputs({ plans: { allowed: true, plans: [plan("anthropic")] } }), saved)[0]?.choosable).toBe(true);
 	});
 
-	it("has nothing to choose for the ChatGPT sign-in where plans are off: only Windlass runs on it", () => {
-		const rows = limitRows(
-			inputs({ chatgpt: true, keys: [key("openai")], plans: { allowed: false, plans: [] } }),
-			choices,
+	it("has no limit for the ChatGPT sign-in where plans are off: it pays for no hosted turn", () => {
+		expect(limitRows(inputs({ ...signedIn(false), keys: [key("openai")] }), choices)).toEqual([]);
+	});
+});
+
+describe("what pays, as the turn's start decides it", () => {
+	const line = (
+		agent: "windlass" | "claude" | "codex",
+		given: ConnectionInputs,
+		place: "hosted" | MachineSummary = "hosted",
+		model: string | null = null,
+	) =>
+		runLine(
+			{ agent, model: "the model", place: place === "hosted" ? null : place.name },
+			runPayer(agent, model, place, given).paid,
 		);
-		expect(rows).toMatchObject([{ provider: "openai", choosable: false }]);
+	const invalid = plan("anthropic", { health: "invalid" });
+
+	it("pays with the key, Pay with letting it, once the plan stopped working; else nothing does", () => {
+		const withKey = inputs({ keys: [key("anthropic")], plans: { allowed: true, plans: [invalid] } });
+		expect(paidBy("claude", undefined, "hosted", withKey)).toEqual({ provider: "anthropic" });
+		expect(line("claude", withKey)).toBe("Claude Code on the model, paid by your Anthropic key.");
+		expect(credentialRowFor("claude", withKey)).toBe("key-anthropic");
+		const planOnly = { ...withKey, payWith: choose("claude", "plan") };
+		expect(line("claude", planOnly)).toBe("Claude Code on the model. Right now your Claude plan stopped working.");
+		const alone = inputs({ plans: { allowed: true, plans: [invalid] } });
+		expect(paidBy("claude", undefined, "hosted", alone)).toBeNull();
+		expect(line("claude", alone)).toBe("Claude Code on the model. Right now your Claude plan stopped working.");
+		expect(paidByWords("claude", "hosted", alone)).toEqual({
+			words: "your Claude plan stopped working",
+			paying: false,
+		});
+		expect(credentialRowFor("claude", alone)).toBe("plan-anthropic");
+		// Windlass on a ChatGPT plan that stopped working: its keys do not run the plan's models.
+		const windlass = inputs({ ...signedIn(true, { health: "invalid" }), keys: [key("google")] });
+		expect(line("windlass", windlass, "hosted", "gpt-6.2-sol")).toBe(
+			"Windlass on the model. Right now your ChatGPT plan stopped working.",
+		);
+	});
+
+	it("pays with the key at the plan's limit only where the choice switches to it", () => {
+		const now = new Date(2026, 10, 27, 13, 0).getTime();
+		const limited = plan("anthropic", { health: "limited", limitedUntil: now + 3_600_000, resetKnown: true });
+		const both = inputs({ keys: [key("anthropic")], plans: { allowed: true, plans: [limited] } });
+		expect(paidBy("claude", undefined, "hosted", both, now)).toEqual({
+			provider: "anthropic",
+			plan: true,
+			backup: "anthropic",
+		});
+		const switches = { ...both, payWith: [{ ...choose("claude", "plan-then-key")[0]!, whenLimited: "key" as const }] };
+		expect(paidBy("claude", undefined, "hosted", switches, now)).toEqual({ provider: "anthropic" });
+	});
+
+	it("never says the ChatGPT sign-in pays on Hosted with plans off, and says it does on a machine", () => {
+		const off = inputs(signedIn(false));
+		expect(line("windlass", off, "hosted", "gpt-6.2-sol")).toBe(
+			"Windlass on the model. Right now nothing connected pays for it.",
+		);
+		expect(paidBy("codex", undefined, "hosted", off)).toBeNull();
+		const mac = { ...machine([{ id: "codex", adapter: "", image: "", signIn: "none", paysWith: true }]), name: "mac" };
+		expect(line("windlass", off, mac, "gpt-6.2-sol")).toBe("Windlass on the model, on mac, paid by your ChatGPT plan.");
+		expect(line("codex", off, mac)).toBe("Codex on the model, on mac, paid by your ChatGPT plan.");
+		// Not the same as Hosted there, so the machine says so itself.
+		expect(machineCell("codex", mac, off)).toMatchObject({ state: "plan", label: "ChatGPT plan", account: true });
+		expect(machineCell("codex", mac, off).followsHosted).toBeUndefined();
+		// A sign-in whose check did not pass pays nowhere.
+		const unchecked = inputs(signedIn(true, { ok: false }));
+		expect(line("windlass", unchecked, "hosted", "gpt-6.2-sol")).toBe(
+			"Windlass on the model. Right now nothing connected pays for it.",
+		);
+		expect(line("windlass", unchecked, mac, "gpt-6.2-sol")).toBe(
+			"Windlass on the model, on mac. Right now nothing connected pays for it.",
+		);
+	});
+
+	it("keeps a saved Plan only that outlived the plan in view, with the way to change it", () => {
+		const gone = inputs({ keys: [key("anthropic")], payWith: choose("claude", "plan") });
+		expect(line("claude", gone)).toBe(
+			"Claude Code on the model. Right now it is set to plan only, and no Claude plan can pay.",
+		);
+		const limits = limitRows(gone, gone.payWith!);
+		expect(limits).toMatchObject([{ provider: "anthropic", harness: "claude", plan: null, choosable: true }]);
+		expect(limitMeaning(gone.payWith!, "claude", limits[0]!)).toBe(
+			"It is set to plan only, but no Claude plan can pay, so nothing does. Choose your key.",
+		);
+		// The composer's link lands on that card, not on the key, which cannot help.
+		expect(connectionsTarget("claude-hosted", gone, limits)).toBe("pay-claude");
+		// Plans turned off for the account since: the same.
+		const off = { ...gone, plans: { allowed: false, plans: [plan("anthropic")] } };
+		expect(line("claude", off)).toBe(
+			"Claude Code on the model. Right now it is set to plan only, and no Claude plan can pay.",
+		);
+	});
+});
+
+describe("what each row runs, under each Pay with choice", () => {
+	const both = { keys: [key("anthropic")], plans: { allowed: true, plans: [plan("anthropic")] } };
+	const said = (given: ConnectionInputs) =>
+		Object.fromEntries(
+			credentialRows(given)
+				.filter(row => row.state === "on")
+				.map(row => [row.id, usedByWords(row)?.used ?? null]),
+		);
+
+	it("drops an agent from the row its choice rules out", () => {
+		expect(said(inputs(both))).toEqual({
+			"plan-anthropic": "Runs Claude Code",
+			"key-anthropic": "Runs Windlass, Claude Code, OpenCode · 1 model",
+		});
+		expect(said(inputs({ ...both, payWith: choose("claude", "key") }))).toEqual({
+			"plan-anthropic": null,
+			"key-anthropic": "Runs Windlass, Claude Code, OpenCode · 1 model",
+		});
+		expect(said(inputs({ ...both, payWith: choose("claude", "plan") }))).toEqual({
+			"plan-anthropic": "Runs Claude Code",
+			"key-anthropic": "Runs Windlass, OpenCode · 1 model",
+		});
+	});
+});
+
+describe("what a plan's limit does, in the card's words", () => {
+	const now = new Date(2026, 10, 27, 13, 0).getTime();
+	const row = (given: ConnectionInputs) => limitRows(given, given.payWith ?? [])[0]!;
+
+	it("says an item waits and a session's prompt is turned away, or the key is offered, asked or used", () => {
+		const lone = inputs(signedIn());
+		expect(limitMeaning([], "windlass", row(lone), undefined, now)).toBe(
+			"At its limit, items wait for the reset and a session's prompt is turned away until then.",
+		);
+		const withKey = inputs({ ...signedIn(), keys: [key("openai")] });
+		expect(limitMeaning([], "windlass", row(withKey), "Windlass", now)).toBe(
+			"When Windlass runs, at the plan's limit, items wait and offer your key and sessions ask you first.",
+		);
+		expect(limitMeaning([], "codex", row(withKey), "Codex", now)).toBe(
+			"When Codex runs, at the plan's limit, items wait and offer your key and sessions ask you first.",
+		);
+		const planOnly = choose("codex", "plan");
+		expect(limitMeaning(planOnly, "codex", row({ ...withKey, payWith: planOnly }), undefined, now)).toBe(
+			"Only the plan pays. At its limit, items wait for the reset and a session's prompt is turned away until then.",
+		);
+		const switches = [{ ...choose("codex", "plan-then-key")[0]!, whenLimited: "key" as const }];
+		expect(limitMeaning(switches, "codex", row({ ...withKey, payWith: switches }), undefined, now)).toBe(
+			"At the plan's limit, items and sessions switch to your OpenAI key.",
+		);
 	});
 });

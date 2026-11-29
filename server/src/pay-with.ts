@@ -31,6 +31,13 @@ export const PAY_WITH_HARNESSES: readonly HarnessId[] = MACHINE_HARNESS_IDS.filt
 	id => (machineHarness(id)?.planProviders?.length ?? 0) > 0,
 );
 
+/**
+ * Whether a plan pays for `harness` with no Pay with choice of its own: Windlass, whose ChatGPT models run on the
+ * ChatGPT plan (`payWithFor` gives it the plan's own rule).
+ */
+export const planWithoutChoice = (harness: HarnessId): boolean =>
+	!PAY_WITH_HARNESSES.includes(harness) && planProviders(harness).length > 0;
+
 export class PayWithProblem extends Error {}
 
 const isPayWith = (value: unknown): value is PayWith => (PAY_WITH as readonly unknown[]).includes(value);
@@ -114,7 +121,7 @@ export function payWithFor(
 ): PayRule {
 	// Windlass has no Pay with choice: the plan pays its ChatGPT models, and when it is limited an item waits (its banner
 	// offers the key) and a person is asked, as the defaults by origin are; without a key both only wait.
-	if (!PAY_WITH_HARNESSES.includes(harness) && planProviders(harness).length > 0)
+	if (planWithoutChoice(harness))
 		return hasKey
 			? { payWith: "plan", whenLimited: WHEN_LIMITED_DEFAULTS[origin], keyWhenLimited: true }
 			: { payWith: "plan", whenLimited: "wait" };

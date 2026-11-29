@@ -38,7 +38,7 @@ import { itemOf } from "../lib/repositories";
 import { linkProps, navigate } from "../lib/router";
 import { submissionOf, type Submission } from "../lib/submission";
 import { useApp, useAuth } from "../state/app";
-import { useConnectionInputs } from "../state/connections";
+import { useConnectionInputs, usePayerInputs } from "../state/connections";
 import { useGithub } from "../state/github";
 import { PROVIDERS_CHANGED, useNow } from "../state/hooks";
 import {
@@ -83,7 +83,8 @@ export function OnboardingGate({
 	const { platform } = useApp();
 	const auth = useAuth();
 	const github = useGithub();
-	const { inputs } = useConnectionInputs();
+	// What pays follows the saved Pay with choices, as on Connections.
+	const inputs = usePayerInputs(useConnectionInputs());
 	const uid = auth.profile.uid;
 	const [saved, setSaved] = useState(() => loadOnboarding(uid));
 	// Once open, it stays open for this visit (connecting the last thing does not close it) until dismissed or done.

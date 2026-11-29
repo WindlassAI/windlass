@@ -119,7 +119,7 @@ it("adds, checks, replaces and removes a provider key", async () => {
 	}
 }, 30_000);
 
-it("connects the ChatGPT plan from a terminal, and names Codex as one it also runs only where plans are on", async () => {
+it("connects the ChatGPT plan from a terminal, and says it runs only on the user's machines where plans are off", async () => {
 	const base = createMockClient({ pace: 0, machine: "none" });
 	const auth = {
 		token: "mock:user:u_chatgpt:ada@example.com",
@@ -177,8 +177,9 @@ it("connects the ChatGPT plan from a terminal, and names Codex as one it also ru
 		await act(async () => again.render(createElement(AppProvider, { client, children: createElement(Rows) })));
 		await settle();
 		expect(row().textContent).toContain("Connected as ada@example.com · Plus");
-		expect(row().textContent).toContain("Used by Windlass");
-		expect(row().textContent).not.toContain("Codex");
+		// Plans off for the account: no hosted turn pays with the sign-in, a turn on the user's own machine does.
+		expect(row().textContent).toContain("Runs Windlass, Codex on your own machines only");
+		expect(row().textContent).not.toContain("Used by");
 		expect(row().textContent).not.toContain("Check again");
 		act(() => again.unmount());
 	} finally {
