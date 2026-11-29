@@ -533,31 +533,155 @@ and limits"), whose defaults are sized for a few agents by hand, not for many it
 
 ## The API
 
-A script files and reads items with an API token, sent as `Authorization: Bearer wlp_…`. A user
-makes one on their Settings page (`/settings`), under "API tokens", with one or both scopes,
-`items:create` and `items:read`; its value is shown once, the platform keeps only its SHA-256 digest
-(`server/src/api-tokens.ts`), and it works until it is revoked there. An account keeps at most 20.
+A script drives work items with an API token, sent as `Authorization: Bearer wlp_…`. A user makes one
+on their Settings page (`/settings`), under "API tokens", and chooses its scopes; its value is shown
+once, the platform keeps only its SHA-256 digest (`server/src/api-tokens.ts`), and it works until it is
+revoked there. An account keeps at most 20.
+
+| Scope | Allows |
+| --- | --- |
+| `items:create` | `POST /api/items` |
+| `items:read` | `GET /api/items`, `GET /api/items/<id>`, `GET /api/items/<id>/attachments/<aid>` |
+| `items:act` | `POST /api/items/<id>/actions`, every action but `merge` |
+| `items:merge` | `POST /api/items/<id>/actions` with `"action": "merge"` |
+
+A token has only the scopes it was made with: tokens made before `items:act` and `items:merge` existed
+file and read, and nothing more.
+
+`server/src/api-routes.ts` is the HTTP around `server/src/items-api.ts`, which holds the API as plain
+functions (`itemsApi(token).create`, `.list`, `.item`, `.act`, `.attachment`). Another integration on
+the server calls those functions directly and gets the same checks, limits and refusals (`ApiProblem`).
+Each call asks the token's `user` actor, which verifies and charges the token and then takes the code
+path the web's own action takes: `createItem`, `item`, `actOnItem`, `mergeGitlabItem`.
+
+### File an item: `POST /api/items`
 
 ```sh
-curl -X POST https://<name>.onrivet.dev/api/items \
+curl -X POST https://usewindlass.com/api/items \
   -H "Authorization: Bearer $API_TOKEN" -H "Idempotency-Key: $(uuidgen)" -H "content-type: application/json" \
   -d '{"repository":{"id":123456789},"title":"Fix the light","body":"...","acceptance":["The light turns off"],"start":true}'
-curl https://<name>.onrivet.dev/api/items/<id> -H "Authorization: Bearer $API_TOKEN"
 ```
 
-`POST /api/items` takes what the web app's form sends (`CreateItemInput`): `repository.id` is GitHub's id
-for a repository of the user's connection, `branch` beside it names the base (the default branch when left
+The body is what the web app's form sends (`CreateItemInput`): `repository.id` is GitHub's id for a
+repository of the user's connection, `branch` beside it names the base (the default branch when left
 out), and `start: true` starts the item at once; without it the item is a draft until it is started. It
-answers 201 with the item's summary. `GET /api/items/<id>` answers 200 with the item's page (`ItemView`).
+answers 201 with the item's summary (`ItemSummary`). GitLab projects cannot be filed through the API yet.
 Clients that previously omitted `mode` to launch one implementer must now send `"mode": "single"`.
 Omitting `mode` selects Plan first and waits for owner approval when orchestration is enabled.
 With `WLP_FACTORY_ORCHESTRATE=0`, omission selects Quick.
-The `Idempotency-Key` header is the creation's key, by the rules of [A message sent twice](architecture.md#a-message-sent-twice): the same key
-with the same body answers with the item the first attempt made, and with another body it is refused (409,
-`idempotency_key_reused`). Invalid or out-of-scope tokens receive 401, `invalid_token`, within the applicable rate limits.
-Rate limits return 429 with `Retry-After`. Every error carries `{ code, message }`.
-See [Public HTTP rate limits](operating.md#public-http-rate-limits). Without `WLP_ITEMS=1` both
-routes answer 404, `not_found` ("There is no such route."), whatever the token.
+
+### List items and poll for changes: `GET /api/items`
+
+```sh
+curl "https://usewindlass.com/api/items?state=review,waiting&limit=50" -H "Authorization: Bearer $API_TOKEN"
+# {"items":[…],"next":null,"changed":1764412345678}
+curl "https://usewindlass.com/api/items?since=1764412345678" -H "Authorization: Bearer $API_TOKEN"
+```
+
+It answers 200 with `{ items, next, changed }` (`ApiItemList`): the user's items as their list shows
+them, newest filed first.
+
+| Query | Meaning |
+| --- | --- |
+| `limit` | Items per page, 1 to 100; 25 when left out |
+| `cursor` | The `next` of the page before; `next` is null on the last page |
+| `repository` | Only this repository: GitHub's id for it, or `gitlab:<project id>` |
+| `state` | Only these states, separated by commas: `draft`, `queued`, `working`, `waiting`, `review`, `done`, `failed`, `cancelled` |
+| `since` | Only items that changed after this: the `changed` of an earlier answer, or a time as Unix milliseconds or ISO 8601 |
+
+To watch for changes, keep the `changed` of each answer and send it as `since` the next time: the
+answer then holds only what changed in between, which is usually nothing. `changed` is a time in
+milliseconds that only grows, stamped by the user's actor when it learns of a change
+(`markChanged`, `server/src/actors/user-items.ts`), so a change reported late is never behind a value
+already handed out. An item can come twice (it changed again); none is skipped. A deleted item is
+not reported.
+
+### Read an item: `GET /api/items/<id>`
+
+```sh
+curl https://usewindlass.com/api/items/<id> -H "Authorization: Bearer $API_TOKEN"
+```
+
+It answers 200 with the item's page (`ItemView`): the summary's fields and, among others, `question`
+(what the item asks, with its `id` and `choices`), `plan` (with its `version`), `head` (the commit
+under review), `verdict` and `pullRequest`. API clients with `items:read` can also GET
+`/api/items/<id>/attachments/<aid>` for a one-minute redirect to a screenshot.
+
+### Act on an item: `POST /api/items/<id>/actions`
+
+```sh
+curl -X POST https://usewindlass.com/api/items/<id>/actions \
+  -H "Authorization: Bearer $API_TOKEN" -H "Idempotency-Key: $(uuidgen)" -H "content-type: application/json" \
+  -d '{"action":"answer","question":"<question id>","choice":"revise","note":"Split the migration out."}'
+```
+
+The body names the action and its fields. Each is one of the item page's own actions (`ItemAction`),
+decided by the item as on its page: only the owner's token reaches it, a note is the person's text,
+and an action the item's state does not allow is refused with 409, `item_conflict`. It answers 200
+with the item's summary after the action.
+
+| `action` | Fields | What it does |
+| --- | --- | --- |
+| `start` | | Starts a draft |
+| `cancel` | | Cancels the item |
+| `retry` | | Starts a new run of a failed item |
+| `note` | `note` | Sends a note to the agent: into its work now, or with its next step |
+| `send_back` | `note` | Sends an item in review back to the agent with the note |
+| `answer` | `question`, `choice`, optional `note`, `budget`, `agents` | Answers the open question with one of its choices: for example `approve` or `revise` on a plan, `give_up` or `retry` after a failure, `reply` with a `note` to an agent's question |
+| `approve_plan` | `version`, optional `agents`, `bases` | Approves the plan of that version, as the page's Approve does; a plan that changed since is refused |
+| `edit_plan` | `version`, `plan` | Saves an edited plan (`FeaturePlanEdit`) |
+| `run_single` | | Runs a Plan-first item with one agent instead |
+| `update_feature` | | Updates the feature's branch from its base |
+| `cancel_subtask` | `key` | Cancels one part of a plan |
+| `set_subtask_agent` | `key`, `agent` | Chooses the agent of a part that has not started; `null` for Windlass |
+| `merge` | `head` | Merges the reviewed commit. Needs `items:merge`. `head` is the item's `head` as you read it: a commit pushed since is refused |
+
+```sh
+# Approve the plan you read.
+curl -X POST https://usewindlass.com/api/items/<id>/actions -H "Authorization: Bearer $API_TOKEN" \
+  -H "content-type: application/json" -d '{"action":"approve_plan","version":2}'
+# Merge the commit you reviewed.
+curl -X POST https://usewindlass.com/api/items/<id>/actions -H "Authorization: Bearer $API_TOKEN" \
+  -H "content-type: application/json" -d '{"action":"merge","head":"4f2a…"}'
+```
+
+`merge` is the item page's Merge and is offered where the page offers it: an item on GitLab, in
+review, whose pipeline passed for that commit. Anything else is refused with 409,
+`gitlab_merge_refused`; a pull request on GitHub is merged on GitHub. A value for a requested secret
+is set on the item's page only.
+
+### Sending a request twice
+
+On both POST routes the `Idempotency-Key` header is the request's key, by the rules of
+[A message sent twice](architecture.md#a-message-sent-twice). Filing: the same key with the same body
+answers with the item the first attempt made. Acting: the same key with the same item and body does
+not act again and answers with the item's summary as it is now; an action that was refused leaves its
+key unused. After an answer that never arrived, or a 500, send the same key again: the answer shows
+whether the action took, and a new key tries it again. Either way the same key with another body is
+refused (409, `idempotency_key_reused`). The key of an action is kept for a day.
+
+### Errors and limits
+
+Every error answers `{ code, message }`, and `field` where one input is at fault. Messages are
+written for the developer and name the field (`"start" must be true or false.`); the web keeps its
+own wording for the same refusals.
+
+| Status | `code` | When |
+| --- | --- | --- |
+| 400 | `bad_input`, `bad_effort`, `bad_idempotency_key` | The body, query or key cannot be taken; `field` names the input |
+| 401 | `invalid_token` | No token, or one that is unknown or revoked |
+| 403 | `missing_scope` | The token is good but lacks the scope; the message names the scope and where to make such a token |
+| 404 | `item_not_found`, `not_found` | No such item, or no such route |
+| 405 | `method_not_allowed` | The route does not take that method; `Allow` lists what it takes |
+| 409 | `item_conflict`, `idempotency_key_reused`, `gitlab_merge_refused`, `github_not_connected` | The item's state, the key or the connection does not allow it |
+| 413 | `body_too_large` | A body over 128 KiB |
+| 429 | `rate_limited`, `token_rate_limited` | Too many requests; `Retry-After` and the message say how many seconds to wait |
+| 503 | `github_unreachable`, `github_failed` | GitHub did not answer; try again after `Retry-After` |
+
+Every route counts against the same budgets: 60 requests a minute per token, whatever the route or
+scope, and 240 a minute per network address. See
+[Public HTTP rate limits](operating.md#public-http-rate-limits). Without `WLP_ITEMS=1` every route
+answers 404, `not_found` ("There is no such route."), whatever the token.
 
 ## Screenshots on work items
 

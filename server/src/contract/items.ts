@@ -28,6 +28,18 @@ export interface ItemListPage {
 	source?: ItemSource | null;
 }
 
+/** A page of `GET /api/items`: the user's list, newest filed first. */
+export interface ApiItemList {
+	items: ItemSummary[];
+	/** The `cursor` of the page after this one; null when this was the last. */
+	next: string | null;
+	/**
+	 * The mark of the latest change to any of the user's items: a time in milliseconds that only grows.
+	 * Sent back as `since`, the list holds the items that changed after it.
+	 */
+	changed: number;
+}
+
 /** How many ended work items the live feed carries (`ItemFeed.ended`): the first page of them. */
 export const ITEM_FEED_ENDED = 25;
 

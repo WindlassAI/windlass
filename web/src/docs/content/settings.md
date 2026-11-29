@@ -131,7 +131,14 @@ A sign-in's return works only for the Windlass account that started it, and a pr
 
 ### API tokens
 
-Where the platform offers work items, you can make up to 20 API tokens for scripts that file and read your work items. To file an item, send `POST /api/items` with the header `Authorization: Bearer <token>`. See [From the API](/docs/factory#from-the-api).
+Where the platform offers work items, you can make up to 20 API tokens for scripts that work with your work items. Choose what each token may do:
+
+- **File work items** files items on your repositories.
+- **Read work items** lists your items and reads where each one is.
+- **Act on work items** does what an item's page offers you: approve a plan, answer a question, send a note, retry or cancel.
+- **Merge work items** merges a reviewed item where its page offers **Merge…**.
+
+To file an item, send `POST /api/items` with the header `Authorization: Bearer <token>`. See [From the API](/docs/factory#from-the-api).
 
 A token works until you revoke it. Choose **Revoke token** to stop it at once. Work items it filed stay.
 

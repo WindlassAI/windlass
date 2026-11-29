@@ -197,8 +197,12 @@ export interface AccountSecrets {
 	profile: SandboxProfileId;
 }
 
-/** What an API token may do. */
-export type ApiTokenScope = "items:create" | "items:read";
+/**
+ * What an API token may do: file items, read them, act on them as their page's buttons do (approve a plan,
+ * answer, send a note, retry, cancel), and merge where the page offers Merge.
+ */
+export const API_TOKEN_SCOPES = ["items:create", "items:read", "items:act", "items:merge"] as const;
+export type ApiTokenScope = (typeof API_TOKEN_SCOPES)[number];
 
 /** The bearer value is shown once. Only its digest is retained until revocation. */
 export interface ApiToken {
