@@ -67,9 +67,11 @@ export function checkSummary(
 		else if (v.gate.state === "none_set") gate = noChecksSet();
 		else gate = "None of your checks ran on this commit.";
 	}
+	// A job reported by more than one check suite (a push and its pull request) is listed once.
+	const runs = [...new Map(v.ci.runs.map(r => [`${r.name}\n${r.conclusion}`, r])).values()];
 	function details(width: number) {
 		return [
-			...v.ci.runs.map(r => `- ${commentText(r.name, width)}: ${commentText(r.conclusion, 40)}`),
+			...runs.map(r => `- ${commentText(r.name, width)}: ${commentText(r.conclusion, 40)}`),
 			gate,
 			...v.gate.required.map(c => `- ${commentText(c.name, width)}: ${commentText(c.status, 40)}`),
 			...v.flags.map(f => `- ${flagWords(f.kind)}: ${f.where.map(p => commentText(p, width)).join(", ")}`),
@@ -82,7 +84,7 @@ export function checkSummary(
 			: unfinished
 				? "No code review finished for this commit; the last one did not approve."
 				: "No code review was filed for this commit.",
-		`${n} acceptance ${n === 1 ? "criterion is" : "criteria are"} left to you.`,
+		...(n === 0 ? [] : [`${n} acceptance ${n === 1 ? "criterion is" : "criteria are"} left to you.`]),
 		`Agent time: ${spellSeconds(spent.activeSeconds)}.`,
 		evidenceLine(itemUrl),
 	].join("\n\n");
