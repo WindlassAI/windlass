@@ -269,12 +269,15 @@ function AgentFields({
 	disabled,
 	onChange,
 	review,
+	inherited,
 }: {
 	run: ResolvedRun;
 	inputs: RunInputs;
 	disabled: boolean;
 	onChange(patch: AccountDefaultsPatch): void;
 	review?: Pick<AccountDefaultsPatch, "reviewModel" | "reviewEffort">;
+	/** The layer these fields save to, and the agent it runs when none is named on it. */
+	inherited?: { from: ResolvedRun["sources"]["agent"]; agent: HarnessId; words: "Automatic" | "Your default" };
 }) {
 	const id = useId();
 	const list = inputs.modelsOf(run);
@@ -282,31 +285,12 @@ function AgentFields({
 	const model = run.model ?? "";
 	const efforts = effortsOf(list, model || (list?.defaultModel ?? ""));
 	const problem = inputs.agentProblem(run.agent, run.place, run.profile, review?.reviewModel ?? run.model);
+	// An agent named on this page. Otherwise it is the one inherited: your default's on a repository, else the one
+	// the connections pay for.
+	const chosenAgent = !!inherited && run.sources.agent === inherited.from;
 	return (
 		<>
 			<div className="run-fields">
-				{!review ? (
-					<div className="field">
-						<label className="label" htmlFor={id}>
-							Agent
-						</label>
-						<Select<HarnessId>
-							id={id}
-							menuLabel="Agent"
-							value={run.agent}
-							disabled={disabled}
-							onChange={harness => onChange({ harness })}
-							options={HARNESS_DISPLAY_ORDER.map(agent => {
-								const profiles = run.place !== "hosted" && agent !== "windlass" ? itemProfiles(agent) : [];
-								return {
-									value: agent,
-									label: HARNESS_NAMES[agent],
-									description: profiles.length === 1 ? `Requires ${machineProfileName(profiles[0]!)}` : undefined,
-								};
-							})}
-						/>
-					</div>
-				) : null}
 				<div className="field">
 					<label className="label" htmlFor={id + "-model"}>
 						{review ? "Planning model" : "Model"}
@@ -356,6 +340,39 @@ function AgentFields({
 											: { harness: run.agent, machineEffort: effort },
 								);
 							}}
+						/>
+					</div>
+				) : null}
+				{!review ? (
+					// Last and optional: the agent follows from what is connected unless one is named here.
+					<div className="field">
+						<label className="label" htmlFor={id}>
+							Agent<span className="label-optional">optional</span>
+						</label>
+						<Select<HarnessId | "">
+							id={id}
+							menuLabel="Agent"
+							value={chosenAgent ? run.agent : ""}
+							disabled={disabled}
+							onChange={harness => onChange({ harness: harness || null })}
+							options={[
+								{
+									value: "" as const,
+									label: `${inherited?.words ?? "Automatic"} (${HARNESS_NAMES[chosenAgent && inherited ? inherited.agent : run.agent]})`,
+									description:
+										inherited?.words === "Your default"
+											? "The agent in Settings → Models"
+											: "The agent your plans and keys pay for",
+								},
+								...HARNESS_DISPLAY_ORDER.map(agent => {
+									const profiles = run.place !== "hosted" && agent !== "windlass" ? itemProfiles(agent) : [];
+									return {
+										value: agent,
+										label: HARNESS_NAMES[agent],
+										description: profiles.length === 1 ? `Requires ${machineProfileName(profiles[0]!)}` : undefined,
+									};
+								}),
+							]}
 						/>
 					</div>
 				) : null}
@@ -496,7 +513,7 @@ export function DefaultPlace({ account }: { account: AccountState }) {
 					: run.fallback === "wait"
 						? "When the machine is offline, items wait for it."
 						: "When the machine is offline, the item asks whether to wait or run on Hosted."}{" "}
-				The agent and model are in{" "}
+				The model and agent are in{" "}
 				<a className="link" {...linkProps({ name: "settings", section: "settings-models" })}>
 					Settings → Models
 				</a>
@@ -544,7 +561,13 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 	return (
 		<div className="run-default">
 			<h3 className="usage-title">Builds with</h3>
-			<AgentFields run={run} inputs={inputs} disabled={saving} onChange={change} />
+			<AgentFields
+				run={run}
+				inputs={inputs}
+				disabled={saving}
+				onChange={change}
+				inherited={{ from: "account", agent: inputs.connected?.harness ?? "windlass", words: "Automatic" }}
+			/>
 			<h3 className="usage-title">{planningTitle(run.agent)}</h3>
 			{run.agent !== "windlass" && <p className="field-note">{planningLine(run.agent, "")}</p>}
 			<AgentFields run={planning} inputs={inputs} disabled={saving} review={defaults} onChange={change} />
@@ -680,7 +703,17 @@ export function RepositoryOverrides({
 				onOpen={() => setOpen("agent")}
 				onReset={() => reset({ harness: null, machineModel: null, machineEffort: null, model: null, effort: null })}
 			>
-				<AgentFields run={run} inputs={inputs} disabled={saving} onChange={change} />
+				<AgentFields
+					run={run}
+					inputs={inputs}
+					disabled={saving}
+					onChange={change}
+					inherited={{
+						from: "repository",
+						agent: runOf({ ...layers, repository: { ...defaults, harness: null } }).agent,
+						words: account.settings.defaults.harness ? "Your default" : "Automatic",
+					}}
+				/>
 			</OverrideRow>
 			<OverrideRow
 				title={planningTitle(run.agent).replace(/ with$/, "")}
