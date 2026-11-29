@@ -1273,7 +1273,8 @@ describe("agents in a feature's plan", () => {
 		await show(`/items/${feature.id}`);
 		act(() => pill("Agent: Windlass", row("sender")).click());
 		// "nas" reports Claude Code only, signed in. Every agent is listed; the ones that cannot build a part there are
-		// disabled, each with why: the runner was not started with Codex or OpenCode.
+		// disabled, each with why: the runner was not started with Codex or OpenCode, and this account connected
+		// nothing that pays for Windlass.
 		const rows = [...document.querySelectorAll('[role="menuitemradio"]')];
 		expect(rows.map(one => one.querySelector(".ui-item-label")?.textContent)).toEqual([
 			"The default",
@@ -1282,7 +1283,8 @@ describe("agents in a feature's plan", () => {
 			"Codex",
 			"OpenCode",
 		]);
-		expect(rows.map(one => one.getAttribute("aria-disabled") === "true")).toEqual([false, false, false, true, true]);
+		expect(rows.map(one => one.getAttribute("aria-disabled") === "true")).toEqual([false, true, false, true, true]);
+		expect(rows[1]?.textContent).toContain("Nothing connected can pay for Windlass. Connect a plan or add a key");
 		expect(rows[3]?.textContent).toContain("was not started with Codex");
 		expect(rows[4]?.textContent).toContain("was not started with OpenCode");
 		act(() => menuRow("Claude Code")!.click());

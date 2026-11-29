@@ -3509,17 +3509,12 @@ async function main(server: Server | null): Promise<void> {
 					(await withoutUser.chatgpt()).connected === false,
 					"a user whose sign-in was forgotten is reported as connected",
 				);
-				const blocked = await withoutUser.createSession({ profile: availableProfile as never });
-				const blockedHandle = client.agentSession.get([without.profile.uid, blocked.id], {
-					params: { token: without.token },
-				});
-				const message = await refused(() => blockedHandle.prompt({ text: "hello" }), "chatgpt_required");
-				const snapshot = await blockedHandle.snapshot();
-				assert(
-					snapshot.timeline.length === 0 && snapshot.summary.status === "idle" && snapshot.summary.turns === 0,
-					"the refused prompt changed the session",
+				// Nothing else is connected either: Windlass is refused when the session is asked for, not at its first turn.
+				const message = await refused(
+					() => withoutUser.createSession({ profile: availableProfile as never }),
+					"harness_signed_out",
 				);
-				await withoutUser.deleteSession(blocked.id);
+				assert((await withoutUser.listSessions()).length === 0, "a session was made for a user nothing can pay for");
 
 				const bob = await connectPlan("bob");
 				const bobUser = client.user.getOrCreate([bob.profile.uid], { params: { token: bob.token } });
@@ -3651,13 +3646,10 @@ async function main(server: Server | null): Promise<void> {
 					);
 					if (server)
 						assert(linesOf("token.handed").length === 4, "a turn was handed a token of a sign-in that was forgotten");
-					// A session that asks is refused before a turn starts.
-					const late = await user.createSession({ profile: availableProfile as never });
-					sessions.push(late);
+					// A new session is refused when it is asked for: nothing else pays for Windlass.
 					const message = await refused(
-						() =>
-							client.agentSession.get([uidOfEve, late.id], { params: { token: eve.token } }).prompt({ text: "hello" }),
-						"chatgpt_required",
+						() => user.createSession({ profile: availableProfile as never }),
+						"harness_signed_out",
 					);
 
 					let stored = "the server's actor data is not at hand";

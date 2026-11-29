@@ -34,6 +34,8 @@ import {
 	type Role,
 	availability,
 	availableProfiles,
+	refusalText,
+	windlassRefusal,
 } from "./availability.js";
 import { reportedCodexModes } from "./codex-modes.js";
 import {
@@ -518,6 +520,43 @@ test("a refusal is one sentence and what to do about it", () => {
 
 	const critic = availability({ agent: "claude", role: "critic", place: hosted, credentials: everything });
 	assert.equal(!critic.ok && critic.message, "Windlass does the plan review for now, whatever agent builds.");
+});
+
+test("what pays for Windlass is judged against its model, wherever it runs, in one sentence that names a way to pay", () => {
+	const name = harnessName("windlass");
+	const ask = (credentials: Credentials, model?: string, place: Place = hosted): Ask => ({
+		agent: "windlass",
+		role: "quick",
+		place,
+		credentials,
+		...(model && { model }),
+	});
+	const said = (verdict: Availability) => (verdict.ok ? "yes" : refusalText(verdict));
+	// No model asked is the account's default, which anything connected pays for.
+	assert.equal(said(availability(ask(keysOnly))), "yes");
+	assert.equal(said(availability(ask(chatgptOnly))), "yes");
+	// Its own models run on the ChatGPT plan; a `provider/…` model on that provider's key.
+	assert.equal(said(availability(ask(chatgptOnly, "gpt-5.5"))), "yes");
+	assert.equal(said(availability(ask(keysOnly, "anthropic/claude-sonnet-5"))), "yes");
+	assert.equal(
+		said(availability(ask(keysOnly, "gpt-5.5"))),
+		`Nothing connected can pay for gpt-5.5 with ${name}. Connect your ChatGPT plan on Connections, or choose a model of one of your keys.`,
+	);
+	assert.equal(
+		said(availability(ask(chatgptOnly, "google/gemini-3-pro"))),
+		`Nothing connected can pay for google/gemini-3-pro with ${name}. Add a key for its provider on Connections, or choose another model.`,
+	);
+	// Nothing connected: any plan or key would do, whatever the model.
+	const nothing: Credentials = { chatgpt: false, keys: [] };
+	for (const model of [undefined, "gpt-5.5", "openai/gpt-5.5"]) {
+		const verdict = availability(ask(nothing, model, on(machines.ready)));
+		assert.equal(!verdict.ok && verdict.code, "windlass_not_connected");
+		assert.equal(said(verdict), `Nothing connected can pay for ${name}. Connect a plan or add a key on Connections.`);
+		assert.equal(windlassRefusal(nothing, model), said(verdict));
+	}
+	// Not judged where the caller does not say what the account connected (a machine's report, a demo).
+	assert.equal(said(availability(ask({ keys: [] }, "gpt-5.5", on(machines.ready)))), "yes");
+	assert.equal(windlassRefusal({ keys: [] }, "anthropic/claude-sonnet-5"), null);
 });
 
 test("without a profile it takes the agent's own default, else says why not", () => {

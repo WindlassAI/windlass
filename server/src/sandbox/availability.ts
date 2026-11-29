@@ -38,8 +38,8 @@ import {
 	machineHarness,
 	machineHarnesses,
 	machinePayerProblem,
-	selectedKey,
 	signInWords,
+	windlassProvider,
 	worksWithoutAsking,
 } from "./harnesses.js";
 
@@ -101,7 +101,7 @@ export interface Credentials {
 	keys: readonly ModelProvider[];
 	/** Connected plans the account may use. */
 	plans?: readonly PlanProvider[];
-	/** Whether the ChatGPT plan is connected (Windlass's own models). Absent: not judged. */
+	/** Whether the ChatGPT plan is connected (Windlass's own models). Absent: what pays for Windlass is not judged. */
 	chatgpt?: boolean;
 	/** Connections → Pay with. Absent: the defaults. */
 	payWith?: readonly PayWithChoice[];
@@ -231,8 +231,8 @@ const RULES: Record<Code, { says: (w: Words) => string; fix?: (w: Words) => Fix 
 		fix: () => connect,
 	},
 	windlass_not_connected: {
-		says: () => "Windlass needs your ChatGPT plan or a key to run.",
-		fix: () => connect,
+		says: w => windlassUnpaid(w.detail).says,
+		fix: w => windlassUnpaid(w.detail).fix,
 	},
 	runner_outdated: {
 		says: w => `The runner ${w.place} is too old for this platform.`,
@@ -310,11 +310,39 @@ function unattendedProfiles(acp: AcpProfile, role: Role): SandboxProfileId[] {
 	return itemProfiles(acp.id).filter(p => acp.profiles.includes(p) && !(part && acp.sandboxedOn.includes(p)));
 }
 
-/** Windlass, at any place: its own models run on the ChatGPT plan, a `provider/…` model on that provider's key. */
-function windlassPayer(credentials: Credentials, model: string | undefined): Code | null {
-	const qualified = model?.includes("/") ? selectedKey("windlass", model, keyProviders("windlass")) : undefined;
-	if (qualified) return credentials.keys.includes(qualified) ? null : "nothing_pays";
-	return credentials.chatgpt === false && credentials.keys.length === 0 ? "windlass_not_connected" : null;
+/**
+ * Windlass, at any place: its own models run on the ChatGPT plan, a `provider/…` model on that provider's key. No
+ * model named is the account's default (`windlassModels`), which anything connected pays for.
+ */
+function windlassPayer({ chatgpt, keys }: Credentials, model: string | undefined): Refusal | null {
+	if (chatgpt === undefined) return null;
+	if (!chatgpt && keys.length === 0) return { code: "windlass_not_connected" };
+	if (!model) return null;
+	const provider = windlassProvider(model);
+	if (provider ? keys.includes(provider) : chatgpt) return null;
+	return { code: "windlass_not_connected", detail: model };
+}
+
+/** The rule `windlass_not_connected` in words: the same wherever Windlass runs. */
+function windlassUnpaid(model: string | undefined): { says: string; fix: Fix } {
+	const name = harnessName("windlass");
+	if (!model) return { says: `Nothing connected can pay for ${name}.`, fix: connect };
+	const text = windlassProvider(model)
+		? "Add a key for its provider on Connections, or choose another model."
+		: "Connect your ChatGPT plan on Connections, or choose a model of one of your keys.";
+	return { says: `Nothing connected can pay for ${model} with ${name}.`, fix: { text, where: "connections" } };
+}
+
+/** The rule `windlass_not_connected` as one line, for a turn that finds the same (agent-session.ts). */
+export const windlassUnpaidText = (model?: string) => {
+	const { says, fix } = windlassUnpaid(model);
+	return `${says} ${fix.text}`;
+};
+
+/** Why what the account connected cannot pay for Windlass with `model` (absent: the account's default), wherever it runs; null when it can. */
+export function windlassRefusal(credentials: Credentials, model?: string): string | null {
+	const found = windlassPayer(credentials, model);
+	return found && windlassUnpaidText(found.detail);
 }
 
 function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {
@@ -383,7 +411,7 @@ function refusal(ask: Ask, profile: SandboxProfileId): Refusal | null {
 		if (acp && !offered.platformKeys) return { code: "no_relay" };
 		if (acp && !hostedPayer(acp.id, model, hostedCredentials(acp.id, credentials))) return { code: "nothing_pays" };
 		const payer = acp ? null : windlassPayer(credentials, model);
-		if (payer) return { code: payer };
+		if (payer) return payer;
 		return repo && place.egress === "none" ? { code: "no_network_for_repo" } : null;
 	}
 
@@ -422,7 +450,7 @@ function refusal(ask: Ask, profile: SandboxProfileId): Refusal | null {
 		}
 	} else {
 		const payer = windlassPayer(credentials, model);
-		if (payer) return { code: payer };
+		if (payer) return payer;
 	}
 	return repo && machine.egress === "none" ? { code: "no_network_for_repo" } : null;
 }

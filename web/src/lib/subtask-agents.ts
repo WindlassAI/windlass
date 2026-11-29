@@ -39,15 +39,17 @@ export interface AgentChoice {
 }
 
 /**
- * The agents a subtask may run at a place: Windlass everywhere, and every other agent, each with why it cannot
- * build a part there where it cannot (availability.ts). Null machine: this platform.
+ * The agents a subtask may run at a place: Windlass, unless nothing connected pays for it (`windlass`, the same
+ * everywhere), and every other agent, each with why it cannot build a part there where it cannot (availability.ts).
+ * Null machine: this platform.
  */
 export function agentChoices(
 	machine: MachineSummary | null,
 	keys: readonly import("../../../server/src/sandbox/harnesses.js").HostedCredential[] | null = [],
 	keyProfile = false,
+	windlass: string | null = null,
 ): AgentChoice[] {
-	const choices: AgentChoice[] = [{ id: "windlass", name: HARNESS_NAMES.windlass, problem: null }];
+	const choices: AgentChoice[] = [{ id: "windlass", name: HARNESS_NAMES.windlass, problem: windlass }];
 	// Every agent is listed. One that cannot build a part here says why, as the server will when the plan is checked.
 	for (const id of MACHINE_HARNESS_ORDER)
 		choices.push({

@@ -4,8 +4,10 @@ import {
 	availability,
 	credentialsOf,
 	refusalText,
+	windlassRefusal,
 } from "../../../server/src/sandbox/availability.js";
 import type { HostedCredential } from "../../../server/src/sandbox/harnesses.js";
+import { type ConnectionInputs, windlassCredentials } from "./connections";
 
 /**
  * Why this agent cannot do this work on the machine, as the server will say it when the work is started: the rule
@@ -59,3 +61,12 @@ export const partAgentProblem = (machine: MachineSummary, agent: HarnessId, prof
 /** For a session a person starts. */
 export const sessionAgentProblem = (machine: MachineSummary, agent: HarnessId, profile?: SandboxProfileId) =>
 	agentProblem("session", machine, agent, profile);
+
+/**
+ * Why Windlass cannot run `model` (absent: the account's default) on what the account connected, as the server says
+ * it when the work is started; null when it can, before the connections are read, and for the demo.
+ */
+export function windlassProblem(inputs: ConnectionInputs | null, model?: string | null): string | null {
+	const credentials = inputs && windlassCredentials(inputs);
+	return credentials ? windlassRefusal(credentials, model || undefined) : null;
+}

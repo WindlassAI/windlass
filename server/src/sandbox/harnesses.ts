@@ -1,5 +1,6 @@
 import {
 	MODEL_PROVIDERS,
+	PLAN_NAMES,
 	isModelProvider,
 	type CredentialRef,
 	type ModelProvider,
@@ -450,7 +451,7 @@ export function machinePayerProblem(
 			? itemSignInMessage(profile, itemMachine, entry.signIn)
 			: entry.paysWith
 				? `Nothing can pay for ${profile.name} yet. ${PAY_WITH_HINT}`
-				: `Sign in to ${profile.name} on the machine or add a Settings key.`;
+				: `Sign in to ${profile.name} on the machine or add a key on Connections.`;
 	if (
 		entry.id === "opencode" &&
 		model &&
@@ -460,7 +461,7 @@ export function machinePayerProblem(
 			model.startsWith((p === "free" ? "opencode" : p === "chatgpt" ? "openai" : p) + "/"),
 		)
 	)
-		return `The machine sign-in cannot run ${model}. Sign in to its provider or add a Settings key.`;
+		return `The machine sign-in cannot run ${model}. Sign in to its provider or add a key on Connections.`;
 	return null;
 }
 
@@ -545,12 +546,22 @@ export function hostedProvider(id: AcpProfile["id"], model: string | undefined, 
 	return selectedKey(id, model, keys);
 }
 
+const KEY_WORDS: Record<ModelProvider, string> = {
+	openai: "an OpenAI key",
+	anthropic: "an Anthropic key",
+	google: "a Google key",
+	openrouter: "an OpenRouter key",
+};
+
+/**
+ * What to connect when nothing pays for a hosted turn: the agent's plan or key where either would do, else the key
+ * its model needs. Windlass's own models run on the ChatGPT plan; a key pays for one of the key's models.
+ */
 export function hostedKeyMessage(id: HarnessId, model?: string): string {
 	const provider = selectedKey(id, model, MODEL_PROVIDERS);
-	const key = provider
-		? { openai: "an OpenAI", anthropic: "an Anthropic", google: "a Google", openrouter: "an OpenRouter" }[provider]
-		: "an OpenAI, Anthropic, Google or OpenRouter";
-	return `Add ${key} key on the Connections page to run ${harnessName(id)} here.`;
+	const plan = provider && usesAccountModels(id) ? undefined : planProviders(id).find(p => !provider || p === provider);
+	const key = provider ? KEY_WORDS[provider] : "a key";
+	return `${plan ? `Connect your ${PLAN_NAMES[plan]} or add ${key}` : `Add ${key}`} on Connections to run ${harnessName(id)} here.`;
 }
 
 export type CheckedProvider = Pick<ModelProviderStatus, "provider" | "checkedAt" | "models" | "windlassModels">;
@@ -644,7 +655,7 @@ export function hostedAgentProblem(
 	keyProfile: boolean,
 	model?: string,
 ) {
-	if (!credentials) return "Reading your Settings keys…";
+	if (!credentials) return "Reading your keys and plans…";
 	if (!hostedPayer(id, model, credentials)) return hostedKeyMessage(id, model);
 	return keyProfile ? null : "This deployment has no supported hosted profile.";
 }

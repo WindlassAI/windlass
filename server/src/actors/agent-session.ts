@@ -102,6 +102,7 @@ import { remoteLease, type RemoteLease } from "../sandbox/relay-leases.js";
 import { plansAllowed } from "../credentials/plans.js";
 import { AcpPromptRequired } from "../sandbox/acp-harness.js";
 import { initialSessionModes } from "../sandbox/profiles.js";
+import { windlassUnpaidText } from "../sandbox/availability.js";
 import { codexModes, innerModesReason } from "../sandbox/codex-modes.js";
 import {
 	windlassProvider,
@@ -319,9 +320,7 @@ function liveMeta(c: Ctx): SessionMeta {
 
 /** `WLP_PLAN_USERS` leaves this user out: hosted Windlass on the ChatGPT plan is refused. */
 export const CHATGPT_PLAN_OFF =
-	"Your ChatGPT plan isn't enabled for hosted runs on this account. Run this agent on your own machine, or choose a model of a Settings key (such as openai/…).";
-const CHATGPT_PLAN_MISSING =
-	"Connect your ChatGPT plan to run Windlass here: run npx @windlassai/cli connect codex, or choose a model of a Settings key (such as openai/…).";
+	"Your ChatGPT plan isn't enabled for hosted runs on this account. Run this agent on your own machine, or choose a model of one of your keys.";
 
 /**
  * Hosted Windlass's unqualified models run on the ChatGPT plan, pinned like any plan and behind the same kill switch
@@ -340,14 +339,17 @@ async function chatgptPlanCredential(
 	const answer = await userActor(c, meta.uid).internalTurnPayer({ sessionId: meta.sessionId, model, keyOnce });
 	// The key Pay with chose ("use my key" this once, or the rule) pays whether or not the plan could.
 	if (answer && "pay" in answer.decision && answer.ref && !answer.ref.plan) return payerCredential(meta, answer, model);
+	const ref = { provider: "openai", plan: true } as const;
 	if (!plansAllowed(meta.uid)) {
+		// Someone who never connected the plan hears what pays for this model, as at launch, not that the plan is off.
+		if (!(await modelKeyActor(c, meta.uid).internalCredentialGeneration(ref, true)))
+			throw new UserError(windlassUnpaidText(model), { code: "chatgpt_required" });
 		// The person sees CHATGPT_PLAN_OFF; the operator, the setting that decides it.
 		console.log(`[wlp] plan.off uid=${meta.uid} session=${meta.sessionId}: WLP_PLAN_USERS does not name this user`);
 		throw new UserError(CHATGPT_PLAN_OFF, { code: "harness_signed_out" });
 	}
-	const ref = { provider: "openai", plan: true } as const;
 	const generation = await modelKeyActor(c, meta.uid).internalCredentialGeneration(ref);
-	if (!generation) throw new UserError(CHATGPT_PLAN_MISSING, { code: "chatgpt_required" });
+	if (!generation) throw new UserError(windlassUnpaidText(model), { code: "chatgpt_required" });
 	if (answer) return payerCredential(meta, answer, model);
 	return { model, key: { ...ref, generation } };
 }
@@ -378,7 +380,7 @@ async function machineChatgptPlan(c: Ctx, meta: SessionMeta, model: string): Pro
 	if (meta.demo || meta.environmentBuild) return { model };
 	const ref = { provider: "openai", plan: true } as const;
 	const generation = await modelKeyActor(c, meta.uid).internalCredentialGeneration(ref, true);
-	if (!generation) throw new UserError(CHATGPT_PLAN_MISSING, { code: "chatgpt_required" });
+	if (!generation) throw new UserError(windlassUnpaidText(model), { code: "chatgpt_required" });
 	return { model, key: { ...ref, generation } };
 }
 

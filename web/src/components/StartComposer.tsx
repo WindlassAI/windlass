@@ -104,7 +104,7 @@ import { ProviderLogo } from "./AgentLogos";
 import { SplitButton } from "./ui/Button";
 import { Tooltip } from "./ui/Tooltip";
 import { useSurface } from "./ui/useMediaQuery";
-import { itemAgentProblem, sessionAgentProblem } from "../lib/availability";
+import { itemAgentProblem, sessionAgentProblem, windlassProblem } from "../lib/availability";
 import { machineLabel } from "../lib/machines";
 
 import { ITEM_MODE_WORDS, orchestrateProblem } from "../lib/feature";
@@ -615,6 +615,9 @@ export function StartComposer({
 	const wantedModel = modelChoice || (resolvedAgent.agent === harness ? (resolvedAgent.model ?? "") : "");
 	const model = other ? (harnessModel(wantedModel) ?? "") : startingModel(wantedModel, defaults, models.list);
 	const efforts = effortsOf(modelList, model === "" && reportedDefault !== null ? reportedDefault : model);
+	// Nothing connected pays for Windlass's model: the session is refused when started, the item when filed. A session
+	// sends the model shown; an item the one its defaults resolve to, unless one is chosen.
+	const windlassNote = other ? null : windlassProblem(payerInputs, item ? wantedModel : model);
 	const wantedEffort = effortChoice || (resolvedAgent.agent === harness ? (resolvedAgent.effort ?? "") : "");
 	const effort = efforts.includes(wantedEffort) ? wantedEffort : "";
 	const chosenProfile = placeProfiles.find(candidate => candidate.id === profile) ?? null;
@@ -1264,7 +1267,9 @@ export function StartComposer({
 	const machineName = chosenMachine ? machineLabel(chosenMachine) : null;
 	// The agent that runs is one the place can run, so it has no problem there (`harness`).
 	const machineProblem: string | null = null;
-	const agentButtons: { id: HarnessId; reason?: string | null }[] = [{ id: "windlass" }];
+	// Windlass is paid for the same way wherever it runs: it says so where nothing connected pays for it.
+	const windlassReason = windlassProblem(payerInputs);
+	const agentButtons: { id: HarnessId; reason?: string | null }[] = [{ id: "windlass", reason: windlassReason }];
 	if (chosenMachine) {
 		// Every agent is listed, in the screens' order. One this machine cannot run says where it can, or why not here.
 		for (const id of MACHINE_HARNESS_ORDER) {
@@ -1281,8 +1286,13 @@ export function StartComposer({
 		for (const id of MACHINE_HARNESS_ORDER) agentButtons.push({ id, reason: hostedProblem(id) });
 	}
 	// Hosted agents that nothing pays for: each says so and leads to its cell on the Connections page.
-	const unconnected =
-		chosenMachine || keys === null ? [] : MACHINE_HARNESS_ORDER.filter(id => !hostedPayer(id, undefined, keys));
+	const unconnected: HarnessId[] =
+		chosenMachine || keys === null
+			? []
+			: [
+					...(windlassReason ? (["windlass"] as const) : []),
+					...MACHINE_HARNESS_ORDER.filter(id => !hostedPayer(id, undefined, keys)),
+				];
 	const connectRoute = (id: HarnessId) => ({ name: "connections" as const, section: cellId(id, "hosted") });
 
 	const shownList = other && machineProblem ? null : modelList;
@@ -1452,7 +1462,7 @@ export function StartComposer({
 							</p>
 						),
 				)}
-				{[harnessProblem, isolationNote, quickNote].map(
+				{[harnessProblem, windlassNote, isolationNote, quickNote].map(
 					note =>
 						note && (
 							<p key={note} className="tone-warn" role="status">
@@ -1525,7 +1535,11 @@ export function StartComposer({
 			: null;
 	const agentValue = `${HARNESS_NAMES[harness]} · ${agentModel}`;
 	const agentWarn =
-		harnessProblem !== null || isolationNote !== null || quickNote !== null || (!other && ignored.model !== null);
+		harnessProblem !== null ||
+		windlassNote !== null ||
+		isolationNote !== null ||
+		quickNote !== null ||
+		(!other && ignored.model !== null);
 
 	const criteriaValue = acceptance.length === 0 ? "none" : count(acceptance.length);
 	const criteriaField = (
@@ -1931,9 +1945,11 @@ export function StartComposer({
 								dotLabel={
 									harnessProblem
 										? "the agent wanted cannot be used here"
-										: agentWarn
-											? "the saved default cannot be used"
-											: undefined
+										: windlassNote
+											? "nothing connected pays for this model"
+											: agentWarn
+												? "the saved default cannot be used"
+												: undefined
 								}
 								changed={modelChanged}
 								data-value={agentValue}

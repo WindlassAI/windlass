@@ -1311,14 +1311,25 @@ async function makeSession(
 		// A hosted agent's own model list comes from the checks of the plans and keys that can pay for it (`hostedCatalog`).
 		const credentials =
 			place.kind === "hosted" && caps.models === "harness" ? await hostedCredentials(c.db, c.key[0]!) : undefined;
+		// What pays for Windlass, wherever it runs: the ChatGPT sign-in for its own models, a checked key for a
+		// `provider/…` model. A demo calls no model and an environment build runs no agent: neither is judged.
+		const windlass =
+			caps.models === "account" && !profile.demo && !build
+				? {
+						...credentialsOf(await hostedCredentials(c.db, c.key[0]!)),
+						chatgpt: (await loadChatgptSignIn(c.db)) !== null,
+					}
+				: null;
 		// Whether this agent can do this work here, in this profile (availability.ts). A work item is not watched, so
-		// it also needs its agent paid for already. The repository's network is judged above, a model's payer below.
+		// it also needs its agent paid for already. The repository's network is judged above; an ACP agent's model's
+		// payer below, once its list is read; Windlass's model here, as asked (none asked is the account's default).
 		const verdict = availability({
 			agent: harness,
 			role: item ? "quick" : "session",
 			place: machine ? { kind: "machine", machine } : { kind: "hosted", profiles },
 			profile: input.profile,
-			credentials: credentialsOf(credentials ?? []),
+			credentials: windlass ?? credentialsOf(credentials ?? []),
+			...(windlass && typeof input.model === "string" && { model: input.model }),
 			repo: false,
 		});
 		if (!verdict.ok) throw new UserError(refusalText(verdict), { code: REFUSAL_CODES[verdict.code] });

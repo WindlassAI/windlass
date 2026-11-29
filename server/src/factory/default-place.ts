@@ -49,7 +49,7 @@ function itemAvailability(machine: MachineSummary, harness: HarnessId, profile?:
  */
 const NO_WAIT_CURES: readonly Code[] = ["agent_needs_isolation", "machine_lacks_agent", "profile_unknown"];
 
-/** A machine's report says what pays for its agents, and Windlass's payer is the turn's to judge. */
+/** A machine's report says what pays for its agents; Windlass's payer is judged when its session is made (user.ts). */
 const NO_CREDENTIALS = { keys: [] };
 
 /** The profiles of the machine a work item can run this agent in, the agent's own default first. */

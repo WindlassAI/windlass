@@ -16,7 +16,7 @@ import { profilesForItems } from "../../../server/src/factory/default-place";
 import { hostedAgentProblem, itemProfiles, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import type { ResolvedRun, RunSettings } from "../../../server/src/factory/resolve-run";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "../lib/acp";
-import { hostedItemAgentProblem, itemAgentProblem } from "../lib/availability";
+import { hostedItemAgentProblem, itemAgentProblem, windlassProblem } from "../lib/availability";
 import { machineLabel, machineProfileName } from "../lib/machines";
 import { effortsOf, harnessOptions } from "../lib/models";
 import {
@@ -33,7 +33,7 @@ import {
 import { sizeLabel, sizeName } from "../lib/sizes";
 import { linkProps } from "../lib/router";
 import { useMachines } from "../state/machines";
-import { usePayerInputs } from "../state/connections";
+import { useConnectionInputs, usePayerInputs } from "../state/connections";
 import { useApp, useAuth } from "../state/app";
 import { useCatalogs, useConnectedAgent, useHostedCredentials, useModels, type AccountState } from "../state/hooks";
 import { CloudIcon, MachineIcon } from "./Icons";
@@ -80,6 +80,7 @@ function useRunInputs() {
 	const machines = useMachines(!!info?.machines);
 	const models = useModels();
 	const keys = useHostedCredentials();
+	const { inputs: connections } = useConnectionInputs();
 	const connected = useConnectedAgent(keys);
 	const catalogs = useCatalogs(machines.list);
 	const list = machines.list ?? (info?.machines ? null : []);
@@ -99,8 +100,10 @@ function useRunInputs() {
 		agent: HarnessId,
 		place: ResolvedRun["place"],
 		profile: ResolvedRun["profile"],
+		model: ResolvedRun["model"],
 	): string | null => {
-		if (agent === "windlass") return null;
+		// What pays for Windlass is the same wherever it runs.
+		if (agent === "windlass") return windlassProblem(connections, model);
 		// The rule the server applies when an item is filed with these defaults, and what to do about it.
 		if (place === "hosted") {
 			if (!keys) return null;
@@ -278,7 +281,7 @@ function AgentFields({
 	const windlass = run.agent === "windlass";
 	const model = run.model ?? "";
 	const efforts = effortsOf(list, model || (list?.defaultModel ?? ""));
-	const problem = inputs.agentProblem(run.agent, run.place, run.profile);
+	const problem = inputs.agentProblem(run.agent, run.place, run.profile, review?.reviewModel ?? run.model);
 	return (
 		<>
 			<div className="run-fields">

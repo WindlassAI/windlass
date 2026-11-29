@@ -1425,7 +1425,7 @@ async function claudeChecks(
 							e => e.message,
 						);
 					// Pay with decides the next prompt: with no plan connected, a key would pay.
-					const payWith = "Add an Anthropic key on the Connections page to run Claude Code here.";
+					const payWith = "Connect your Claude plan or add an Anthropic key on Connections to run Claude Code here.";
 					assert(refused.includes(payWith), `signed-out prompt was not refused by Pay with: ${refused}`);
 				} finally {
 					entry.signIn = "token";

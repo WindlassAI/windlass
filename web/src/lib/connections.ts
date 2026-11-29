@@ -23,6 +23,7 @@ import {
 	WINDLASS_KEY_PROVIDERS,
 } from "../../../server/src/sandbox/harnesses.js";
 import { payWithFor } from "../../../server/src/pay-with.js";
+import type { Credentials } from "../../../server/src/sandbox/availability.js";
 import type { ReportedHarness } from "./acp";
 import { clockTime } from "./format";
 import { SOURCE_NAMES } from "./models";
@@ -110,6 +111,15 @@ export function planCredentials(plans: ModelPlans): HostedCredential[] {
 /** What hosted turns can pay with, as the server's `hostedCredentials` counts them: checked keys, and plans where allowed. */
 export function hostedCredentialsFrom(inputs: ConnectionInputs): HostedCredential[] {
 	return [...inputs.keys.filter(key => key.ok), ...planCredentials(inputs.plans)];
+}
+
+/**
+ * What pays for Windlass as the server judges it at launch (availability.ts): the checked keys and whether the
+ * ChatGPT plan is connected. Null for the demo, which calls no model and connects nothing.
+ */
+export function windlassCredentials(inputs: ConnectionInputs): Credentials | null {
+	if (!inputs.canConnectChatgpt) return null;
+	return { keys: inputs.keys.filter(key => key.ok).map(key => key.provider), chatgpt: inputs.chatgpt };
 }
 
 const planProvidersOf = (harness: HarnessId): readonly PlanProvider[] => machineHarness(harness)?.planProviders ?? [];
