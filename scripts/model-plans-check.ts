@@ -244,6 +244,17 @@ test("with nothing chosen an account runs the agent and model its one connection
 	assert.equal(only([google]).defaultModel, "google/gemini-3-pro");
 	assert.equal(only([openrouter]).defaultModel, "openrouter/c/d");
 	assert.equal(only([google, anthropic]).defaultModel, "google/gemini-3-pro");
+	// Today's families: OpenAI's Sol before Astra, the newest of each; Gemini 4's by name, before an older Pro.
+	const openaiNow = {
+		...openai,
+		models: ["gpt-6-luna", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra"],
+	};
+	assert.equal(only([openaiNow]).defaultModel, "openai/gpt-6.2-sol");
+	assert.equal(only([{ ...openai, models: ["gpt-6-luna", "gpt-6.2-astra"] }]).defaultModel, "openai/gpt-6.2-astra");
+	const gemini4 = ["gemini-3.1-pro", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon"];
+	assert.equal(only([{ ...google, models: gemini4, windlassModels: gemini4 }]).defaultModel, "google/gemini-4-argon");
+	const fable = { ...anthropic, models: ["claude-haiku-5-5", "claude-fable-5-2"] };
+	assert.equal(only([fable]).defaultModel, "anthropic/claude-fable-5-2");
 	// With the plan, or with no key, the list is as before.
 	assert.deepEqual(only([]), none);
 	const account = { ...none, source: "account" as const };

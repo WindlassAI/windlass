@@ -349,11 +349,21 @@ export function windlassKeyModel(model: string, keys: readonly CheckedProvider[]
 	return hostedCatalog("windlass", keys)?.models.some(m => m.id === keyModel) ? keyModel : null;
 }
 
-/** Which of a key's models Windlass starts on, best first: the provider's mid-size model, then its largest, then any. */
+/**
+ * Which of a key's models Windlass starts on, best first, by the family names each provider uses now: the family
+ * meant for coding agents (not the largest, not the smallest), then the next ones up. Providers rename families, so
+ * the last resort is the first model the key lists; a family added later is one pattern more here.
+ */
 const KEY_DEFAULTS: Partial<Record<ModelProvider, readonly RegExp[]>> = {
-	openai: [/^gpt-[\d.]+-sol$/, /^gpt-[\d.]+$/],
-	anthropic: [/^claude-sonnet-[\d-]+$/, /^claude-opus-[\d-]+$/],
-	google: [/^gemini-[\d.]+-pro/, /^gemini-/],
+	openai: [/^gpt-[\d.]+-sol$/, /^gpt-[\d.]+-astra$/, /^gpt-[\d.]+-terra$/, /^gpt-[\d.]+$/],
+	anthropic: [/^claude-sonnet-[\d-]+$/, /^claude-opus-[\d-]+$/, /^claude-fable-[\d-]+$/],
+	google: [
+		/^gemini-[\d.]+-argon$/,
+		/^gemini-[\d.]+-neon$/,
+		/^gemini-[\d.]+-carbon$/,
+		/^gemini-[\d.]+-pro$/,
+		/^gemini-/,
+	],
 };
 
 /** The model Windlass runs with nothing chosen on an account whose keys alone pay for it: the newest of the first key's preferred family. */
