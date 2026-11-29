@@ -887,7 +887,7 @@ export type Effect =
 			budget?: import("./budget.js").TurnBudget;
 	  }
 	/** The turn of `key` is not wanted any more: take it out of the inbox, or stop it. */
-	| { kind: "release_review"; key: string; run: number; to: "review" }
+	| { kind: "release_review"; key: string; run: number; to: "review" | "planner" }
 	| { kind: "withdraw"; key: string; to?: TurnSession }
 	/** Remove the session's sandbox (the person chose a fresh one); `sandbox_freed` with `plan` follows. */
 	| {

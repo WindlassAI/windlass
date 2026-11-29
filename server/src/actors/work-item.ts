@@ -991,6 +991,9 @@ async function take(
 	}
 	if (stored.meta.reviewerSessionId && handoff?.continuedIn)
 		effects.push({ kind: "release_review", key: String(handoff.verdict.run), run: handoff.verdict.run, to: "review" });
+	// One implementer was chosen: the item plans no more, so its planner's sandbox is given back before the build needs room.
+	if (stored.meta.plannerSessionId && before.mode === "orchestrate" && next.mode === "single")
+		effects.push({ kind: "release_review", key: `planner/${next.run?.n ?? 0}`, run: next.run?.n ?? 0, to: "planner" });
 	const updates = itemUpdates(before, next, fact, {
 		handoff: !!handoff,
 		...(slackUser && { by: { source: "slack", person: slackUser } }),
@@ -4091,7 +4094,8 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			return true;
 		}
 		case "release_review":
-			await session.internalFreeSandbox(effect.run).catch(onGone);
+			// The reviewer's is freed up to the run it reviewed; the planner's, whole: it has no later turn.
+			await session.internalFreeSandbox(effect.to === "planner" ? undefined : effect.run).catch(onGone);
 			return true;
 		case "fresh_sandbox": {
 			// The person chose a new sandbox for a step whose sandbox could not be prepared: the session's is removed, as "Free" does.

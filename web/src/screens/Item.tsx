@@ -1559,6 +1559,15 @@ export function Item({ page }: { page: ItemPage }) {
 							Builder
 						</a>
 					) : null}
+					{view.plannerSessionId ? (
+						<a
+							className="button button-outline button-small"
+							{...linkProps({ name: "session", id: view.plannerSessionId })}
+							title="How its plan was made, turn by turn"
+						>
+							Planner
+						</a>
+					) : null}
 					{view.reviewerSessionId ? (
 						<a
 							className="button button-outline button-small"
