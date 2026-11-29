@@ -25,6 +25,8 @@ export interface HostCaps {
 	planFirst: boolean;
 	/** What the host calls the change it reviews, its short form and the mark before its number: "pull request #12", "MR !12". */
 	request: { noun: "pull request" | "merge request"; short: "PR" | "MR"; mark: "#" | "!" };
+	/** What runs the change's CI, as a sentence names it: "CI kept failing", "the pipeline kept failing". */
+	ci: "CI" | "the pipeline";
 }
 
 const HOSTS: Record<HostId, HostCaps> = {
@@ -36,6 +38,7 @@ const HOSTS: Record<HostId, HostCaps> = {
 		hooks: "app",
 		planFirst: true,
 		request: { noun: "pull request", short: "PR", mark: "#" },
+		ci: "CI",
 	},
 	gitlab: {
 		actsAs: "user",
@@ -45,6 +48,7 @@ const HOSTS: Record<HostId, HostCaps> = {
 		hooks: "project",
 		planFirst: false,
 		request: { noun: "merge request", short: "MR", mark: "!" },
+		ci: "the pipeline",
 	},
 };
 

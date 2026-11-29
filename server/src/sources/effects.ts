@@ -10,14 +10,20 @@ import type { LinearWrite } from "../linear/app.js";
 import { resolvedText, type SlackEffect } from "../slack/thread.js";
 import { bindingsOf, type StoredBindings } from "./bindings.js";
 import type { BindingOf, SourceId } from "./types.js";
-import { isEndedState, type ItemUpdate } from "./updates.js";
+import type { EndNote, NoticeKind } from "./issue.js";
+import type { ItemUpdate } from "./updates.js";
 
 export type LinearEffect = { kind: "linear_write" } & LinearWrite;
 export type JiraEffect = { kind: "jira_comment" } & JiraCommentAction;
-/** A code-host issue: the 👀 on the trigger, the one marked comment, and registering an issue again when its failed item runs again. */
+/**
+ * A code-host issue (issue.ts): the 👀 on the trigger, the one status comment edited in place, a notice when someone
+ * must act (once per occurrence: the question, or the revision that handed over or failed), and registering an issue
+ * again when its failed item runs again. `note`: what the update that ended or reopened the item said.
+ */
 export type IssueEffect =
 	| { kind: "feedback_ack"; key: string }
-	| { kind: "issue_comment"; key: string; revision: number }
+	| { kind: "issue_comment"; key: "link"; revision: number; note?: EndNote }
+	| { kind: "issue_notice"; key: string; notice: NoticeKind; question?: string; note?: EndNote }
 	| { kind: "register_issue"; key: string };
 export type SourceEffect = LinearEffect | JiraEffect | SlackEffect | IssueEffect;
 
@@ -28,20 +34,41 @@ interface Rendering {
 	url: string;
 }
 
-/** Upserts the one comment on the issue whenever the pull request or whether the item has ended changes. */
-function issueEffects({ updates, next }: Rendering, reactionTarget: string | undefined, issueGone: boolean) {
+/**
+ * Upserts the status comment on every update, since each moves the status line, and posts a notice when the plan or a
+ * question waits for the item's person, when it is ready for review, and when it failed. `reactionTarget`: the trigger
+ * to put 👀 on (a host whose intake reacts itself has none); `registers`: the issue is registered again with the
+ * repository's directory when its failed item runs again (an App's webhook is routed by it).
+ */
+function issueEffects(
+	{ updates, next }: Rendering,
+	{ reactionTarget, registers }: { reactionTarget?: string; registers: boolean },
+	issueGone: boolean,
+) {
 	const effects: IssueEffect[] = [];
 	const filed = updates.some(update => update.kind === "filed");
 	if (filed && reactionTarget) effects.push({ kind: "feedback_ack", key: reactionTarget });
-	const changed = updates.some(
-		update =>
-			update.kind === "pr" ||
-			update.kind === "reopened" ||
-			((update.kind === "done" || update.kind === "failed" || update.kind === "cancelled") &&
-				!isEndedState(update.from ?? undefined)),
+	const ending = updates.find(
+		update => update.kind === "failed" || update.kind === "cancelled" || update.kind === "reopened",
 	);
-	if (filed || (changed && !issueGone)) effects.push({ kind: "issue_comment", key: "link", revision: next.revision });
-	if (updates.some(update => update.kind === "reopened" && update.from === "failed"))
+	const note = ending && "by" in ending ? { note: { kind: ending.kind, by: ending.by, why: ending.why } } : {};
+	if (filed || (updates.length && !issueGone))
+		effects.push({ kind: "issue_comment", key: "link", revision: next.revision, ...note });
+	if (!issueGone)
+		for (const update of updates) {
+			if (update.kind === "plan" || update.kind === "question")
+				effects.push({
+					kind: "issue_notice",
+					key: `${update.kind}:${update.question}`,
+					notice: update.kind,
+					question: update.question,
+				});
+			else if (update.kind === "handed_over")
+				effects.push({ kind: "issue_notice", key: `ready:${next.revision}`, notice: "ready" });
+			else if (update.kind === "failed")
+				effects.push({ kind: "issue_notice", key: `failed:${next.revision}`, notice: "failed", ...note });
+		}
+	if (registers && updates.some(update => update.kind === "reopened" && update.from === "failed"))
 		effects.push({ kind: "register_issue", key: String(next.revision) });
 	return effects;
 }
@@ -128,9 +155,10 @@ const render = <S extends SourceId>(source: S, rendering: Rendering, binding: Bi
 const RENDERERS: {
 	[S in SourceId]: (rendering: Rendering, binding: BindingOf<S>, issueGone: boolean) => SourceEffect[];
 } = {
-	github: (rendering, binding, issueGone) => issueEffects(rendering, binding.extra.reactionTarget, issueGone),
-	/** GitLab items post nothing back yet. */
-	gitlab: () => [],
+	github: (rendering, binding, issueGone) =>
+		issueEffects(rendering, { reactionTarget: binding.extra.reactionTarget, registers: true }, issueGone),
+	/** GitLab's intake puts its 👀 on the trigger itself; its project hook needs no registration. */
+	gitlab: (rendering, _binding, issueGone) => issueEffects(rendering, { registers: false }, issueGone),
 	linear: linearEffects,
 	jira: jiraEffects,
 	slack: slackEffects,

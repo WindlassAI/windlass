@@ -680,6 +680,11 @@ export class GitlabStandin {
 				return json(201, this.addIssueNote(issue, fields.body));
 			const note = notes.find(n => String(n.id) === subId);
 			if (action === "notes" && method === "GET" && note) return json(200, note);
+			if (action === "notes" && method === "PUT" && note && fields.body) {
+				note.body = fields.body;
+				note.updated_at = now();
+				return json(200, note);
+			}
 			return missing();
 		}
 		if (resource === "access_tokens") {

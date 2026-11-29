@@ -1,0 +1,228 @@
+/**
+ * Run from server with npx tsx --test src/sources/wording.test.ts.
+ *
+ * The sentences every source tells a person, and the code-host issue's status message and notices built from them.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { hostCaps } from "../codehost/capabilities.js";
+import type { FactoryItem } from "../factory/types.js";
+import { askerOn, issuePlace, noticeText, personOn, statusText, type IssueBinding } from "./issue.js";
+import { modeLine, refusals, statusLine, statusOf, stopWords, type Place, type Status } from "./wording.js";
+
+const github: Place = { host: hostCaps("github"), public: true, subject: "this issue", retry: "x", restart: "y" };
+const gitlab: Place = { ...github, host: hostCaps("gitlab") };
+
+const item = (fields: Partial<FactoryItem>) =>
+	({
+		id: "i_w",
+		revision: 1,
+		state: "working",
+		question: null,
+		pr: null,
+		run: null,
+		spent: { tokens: 0, hostedSeconds: 0, turns: 0, activeSeconds: 0, usd: 3.4 },
+		...fields,
+	}) as FactoryItem;
+
+test("each state has one status line, with the host's names for the change and its CI", () => {
+	const lines: [Status, string, string][] = [
+		[{ kind: "draft" }, "Draft. Waiting for @parth to start it in Windlass.", ""],
+		[{ kind: "working", planning: true }, "Writing a plan.", ""],
+		[{ kind: "working", planning: false }, "Working on it.", ""],
+		[{ kind: "plan_waiting" }, "Plan ready. Waiting for @parth to approve it in Windlass.", ""],
+		[{ kind: "question_waiting" }, "Waiting for @parth to answer a question in Windlass.", ""],
+		[
+			{ kind: "pull_request", pr: 42 },
+			"Pull request #42 is open; CI and review are running.",
+			"Merge request !42 is open; the pipeline and review are running.",
+		],
+		[
+			{ kind: "ready", pr: 42, cost: 3.1 },
+			"Pull request #42 is ready for review.",
+			"Merge request !42 is ready for review.",
+		],
+		[{ kind: "done", pr: 42, cost: 3.4 }, "Done: pull request #42 was merged.", "Done: merge request !42 was merged."],
+		[
+			{ kind: "failed", stop: "ci", by: "@parth" },
+			"Stopped: CI kept failing after fixes. To try again, x.",
+			"Stopped: the pipeline kept failing after fixes. To try again, x.",
+		],
+		[{ kind: "failed", stop: null, by: "@parth" }, "Stopped by @parth. To try again, x.", ""],
+		[
+			{ kind: "cancelled", by: "@ada", why: "@ada closed the issue" },
+			"Cancelled because @ada closed the issue. To start over, y.",
+			"",
+		],
+		[{ kind: "cancelled", by: "@parth", why: null }, "Cancelled by @parth. To start over, y.", ""],
+		[{ kind: "running_again", by: "@parth" }, "Running again (retried by @parth).", ""],
+		[
+			{ kind: "merging", pr: 42 },
+			"Pull request #42 passed its checks and review, and is being merged.",
+			"Merge request !42 passed its checks and review, and is being merged.",
+		],
+	];
+	for (const [status, onGithub, onGitlab] of lines) {
+		assert.equal(statusLine(status, github, "@parth"), onGithub);
+		assert.equal(statusLine(status, gitlab, "@parth"), onGitlab || onGithub);
+	}
+	// Cost only where the place is not public, and never in tokens.
+	assert.equal(
+		statusLine({ kind: "done", pr: 42, cost: 3.4 }, { ...github, public: false }, "Maya"),
+		"Done: pull request #42 was merged. Cost $3.40.",
+	);
+	assert.equal(
+		statusLine({ kind: "failed", stop: null, by: null }, { ...github, retry: null }, "Maya"),
+		"Stopped. It can be retried in Windlass.",
+	);
+});
+
+test("where an item stands, from the item and what its last ending said", () => {
+	assert.equal(statusOf(item({ state: "draft" })).kind, "draft");
+	assert.deepEqual(statusOf(item({ mode: "orchestrate" })), { kind: "working", planning: true });
+	assert.deepEqual(statusOf(item({ mode: "orchestrate", approvedPlan: {} as never })), {
+		kind: "working",
+		planning: false,
+	});
+	const pr = { number: 7, url: "u" };
+	assert.deepEqual(statusOf(item({ pr })), { kind: "pull_request", pr: 7 });
+	assert.deepEqual(statusOf(item({ pr, state: "review" })), { kind: "ready", pr: 7, cost: 3.4 });
+	const merging = { ci: { autoMergeKey: "k" } } as unknown as FactoryItem["run"];
+	assert.deepEqual(statusOf(item({ pr, state: "review", run: merging })), { kind: "merging", pr: 7 });
+	assert.equal(
+		statusOf(item({ pr, state: "waiting", question: { id: "q", kind: "rounds" } as never })).kind,
+		"question_waiting",
+	);
+	const reopened = { kind: "reopened" as const, by: "@ada", why: null };
+	assert.deepEqual(statusOf(item({}), reopened), { kind: "running_again", by: "@ada" });
+	// A note from an earlier state is not read into a later one.
+	assert.deepEqual(statusOf(item({ state: "cancelled" }), reopened), { kind: "cancelled", by: null, why: null });
+	const run = { stopReason: "review" } as FactoryItem["run"];
+	assert.deepEqual(statusOf(item({ state: "failed", run }), { kind: "failed", by: "@ada", why: null }), {
+		kind: "failed",
+		stop: "review",
+		by: "@ada",
+	});
+	assert.equal(statusOf(item({ state: "done", pr, spent: { usdUnknown: true } as never })).kind, "done");
+	assert.deepEqual(statusOf(item({ state: "done", pr, spent: { usd: 2, usdUnknown: true } as never })), {
+		kind: "done",
+		pr: 7,
+		cost: null,
+	});
+});
+
+test("every stop a run can end on is worded or left to the actor's name", () => {
+	for (const stop of ["repeated", "turns", "interruptions", "plan", "gate", "conflict", "review", "sandboxes"])
+		assert.ok(stopWords(stop, github.host), stop);
+	for (const stop of ["tokens", "usd", "hostedSeconds", "plan_approval", "machine_away", "publish_refused"])
+		assert.ok(stopWords(stop, github.host), stop);
+	assert.equal(stopWords("conflict", gitlab.host), "the merge request kept conflicting with its base branch");
+	assert.equal(stopWords(null, github.host), null);
+});
+
+test("refusals say what to do next, in the source's words, and never name the deployment", () => {
+	const label = askerOn("github", "ada", { via: "label", label: "windlass" });
+	const note = askerOn("gitlab", "ana", { via: "mention", label: "windlass" });
+	const at = Date.UTC(2026, 10, 29, 18, 0);
+	assert.equal(
+		refusals.daily(label, 20, at),
+		"@ada, Windlass didn't start this: you've filed 20 work items today, your daily limit (items from every source count). Remove the `windlass` label and add it back after 00:00 UTC, in about 6 hours.",
+	);
+	assert.equal(
+		refusals.unlinked(label),
+		"@ada, your GitHub account isn't linked to Windlass, so nothing was filed. Sign in to Windlass with GitHub, then remove the `windlass` label and add it back.",
+	);
+	assert.equal(
+		refusals.unlinked(note),
+		"@ana, your GitLab account isn't linked to Windlass, so nothing was filed. Connect GitLab in Windlass Settings, then comment `/windlass` again.",
+	);
+	assert.equal(
+		refusals.read(label),
+		"@ada, Windlass can't start this: you need write access to this repository. Ask someone with write access to add the `windlass` label.",
+	);
+	assert.equal(
+		refusals.running(note, { n: 3, host: hostCaps("gitlab") }),
+		"@ana, Windlass is already working on this issue. To change the work, comment on merge request !3.",
+	);
+	const all = [
+		refusals.off(label),
+		refusals.connection(label),
+		refusals.archived(label),
+		refusals.other(label),
+		refusals.planOff(label, "windlass:quick"),
+		refusals.feature(note),
+		refusals.running(label, null),
+	];
+	for (const sentence of all) {
+		assert.doesNotMatch(sentence, /deployment|installation|orchestrat|implementer/i, sentence);
+		assert.match(sentence, /^@(ada|ana), /);
+	}
+});
+
+test("the mode line is said in plain words, naming who approves the plan", () => {
+	assert.equal(
+		modeLine("plan_first", "@parth"),
+		"Plan first: Windlass writes a plan, and @parth approves it before any code is written.",
+	);
+	for (const reason of ["bug", "quick", "plan_off"] as const) assert.match(modeLine(reason, "@parth"), /^Quick: /);
+});
+
+const binding = (source: "github" | "gitlab", extra: object, modeReason?: string) =>
+	({
+		ref: { source, tenant: "1", scope: null, id: "42", display: "#42", url: null },
+		role: "origin",
+		generation: 1,
+		mappingGeneration: null,
+		origin: { author: "ana", sender: "parth", trusted: false },
+		trigger: null,
+		modeReason,
+		extra: { number: 42, ...extra },
+	}) as unknown as IssueBinding;
+
+test("the issue's status message: whose item, the status line, the mode line once", () => {
+	const filed = binding("github", { reactionTarget: "issue:42" }, "plan_first");
+	assert.equal(
+		statusText(item({ mode: "orchestrate" }), filed, "github", "https://w/items/i_w"),
+		[
+			"**Windlass is on this for @parth** · [Open in Windlass](https://w/items/i_w) (only @parth can open it)",
+			"**Status:** Writing a plan.",
+			"Plan first: Windlass writes a plan, and @parth approves it before any code is written.",
+		].join("\n\n"),
+	);
+	const mentioned = binding("gitlab", { via: "note" });
+	const failed = item({ state: "failed", run: { stopReason: null } as never });
+	assert.equal(
+		statusText(failed, mentioned, "gitlab", "u", { kind: "failed", by: "person:x", why: null }).split("\n\n")[1],
+		"**Status:** Stopped by @parth. To try again, comment `/windlass` again.",
+	);
+	assert.equal(issuePlace(filed, "github").retry, "remove the `windlass` label and add it back");
+	assert.equal(
+		issuePlace(binding("github", { triggerLabel: "windlass:quick" }), "github").restart,
+		"remove the `windlass:quick` label and add it back",
+	);
+	// The item's person is its owner; a code-host account is named by its login; the platform by no one.
+	assert.equal(personOn(filed, "person:abc"), "@parth");
+	assert.equal(personOn(filed, "github:ada"), "@ada");
+	assert.equal(personOn(filed, "platform"), null);
+	assert.equal(personOn(filed, null), null);
+});
+
+test("the notices: the item's person for a plan or question, the issue's author for a review, no question text", () => {
+	const filed = binding("gitlab", { via: "label" });
+	const plan = noticeText("plan", item({}), filed, "gitlab", "u");
+	assert.equal(
+		plan,
+		"@parth, the plan for this issue is ready for your approval: [Open in Windlass](u) (only @parth can open it).",
+	);
+	const asked = item({ question: { id: "q", kind: "agent_ask", text: "Secret?" } as never });
+	assert.doesNotMatch(noticeText("question", asked, filed, "gitlab", "u")!, /Secret/);
+	assert.equal(
+		noticeText("ready", item({ pr: { number: 9, url: "u" } }), filed, "gitlab", "u"),
+		"@ana, merge request !9 is ready for review.",
+	);
+	assert.equal(noticeText("ready", item({}), filed, "gitlab", "u"), null);
+	assert.equal(
+		noticeText("failed", item({ state: "failed", run: { stopReason: "ci" } as never }), filed, "gitlab", "u"),
+		"Windlass stopped on this issue: the pipeline kept failing after fixes. To try again, remove the `windlass` label and add it back.",
+	);
+});

@@ -1,7 +1,6 @@
 /** githubInbox[installationId] and githubHooks["app"]. Only service actions write or read rows.
  * A scheduled action must be fired by the engine. An empty actor has no work and arms no timer.
  */
-import type { GithubCommentHost } from "./github-item.js";
 import { resolveCodeHost } from "../codehost/index.js";
 import { recentSubject } from "../factory/intake.js";
 import { cleanFeedback } from "../factory/feedback.js";
@@ -14,7 +13,13 @@ import { db, type RawAccess } from "rivetkit/db";
 import { internalConnection, requireServiceFor, serviceParams } from "../auth.js";
 import { githubConfig } from "../config.js";
 import { githubApp, GithubError } from "../github/app.js";
-import { isAddressed, githubIdKey, type Delivery } from "../github/events.js";
+import { isAddressed } from "../codehost/address.js";
+import { marker } from "../codehost/issue-notes.js";
+import { askerOn } from "../sources/issue.js";
+import { refusals } from "../sources/wording.js";
+import { replyOnIssue, triggerWords } from "./github-intake.js";
+import { readIssue } from "../github/issues.js";
+import { githubIdKey, type Delivery } from "../github/events.js";
 import type { ActorClient } from "./internal.js";
 import { resolveFiler } from "./issue-intake.js";
 
@@ -436,7 +441,7 @@ async function prFeedback(d: Delivery, c: Ctx): Promise<"no item" | void> {
 			return;
 		}
 		if (!notice.addressed) return "no item";
-		const host: GithubCommentHost = resolveCodeHost("github")!;
+		const host = resolveCodeHost("github")!;
 		// This reply needs pull-request write access only; pull:write would also request contents.
 		await app.withToken(
 			target.installationId,
@@ -450,20 +455,45 @@ async function prFeedback(d: Delivery, c: Ctx): Promise<"no item" | void> {
 							comment.author.toLowerCase() === app.settings.slug.toLowerCase() + "[bot]" && comment.body === UNLINKED,
 					)
 				)
-					await host.createComment(
-						token,
-						repo.owner,
-						repo.name,
-						target.pr,
-						UNLINKED,
-						"explain the unlinked pull request",
-					);
+					await host.createComment(token, repo.owner, repo.name, target.pr, UNLINKED);
 			},
 		);
 	} catch (e) {
 		if (missingActor(e)) return "no item";
 		throw e;
 	}
+}
+
+/**
+ * Someone no Windlass account files for asked on an issue: told once per issue how to link their GitHub account, with
+ * no link to the platform, or, when it is linked but not through this installation, how to connect GitHub again.
+ */
+async function replyUnlinked(c: Ctx, d: Extract<Delivery, { event: "issues" | "issue_comment" }>) {
+	const { issue, sender } = d.data;
+	let linked = false;
+	try {
+		linked = !!(await c
+			.client()
+			.githubAccount.get([String(sender.id)], { params: serviceParams() })
+			.internalWho());
+	} catch (error) {
+		if (!missingActor(error)) throw error;
+	}
+	const found = await readIssue(d.installationId, d.repositoryId!, issue);
+	if (!found || found === "gone" || "movedIssueId" in found || found.issue.state !== "open") return;
+	const trigger = triggerWords(
+		d.event === "issue_comment"
+			? { via: "mention" }
+			: { via: "label", label: "label" in d.data ? d.data.label : undefined },
+	);
+	await replyOnIssue(
+		found.app,
+		d.installationId,
+		found.repo,
+		issue,
+		marker(`issue-${linked ? "unconnected" : "unlinked"}:${issue}:${sender.id}`),
+		(linked ? refusals.connection : refusals.unlinked)(askerOn("github", sender.login, trigger)),
+	);
 }
 
 async function issueDelivery(d: Delivery, c: Ctx): Promise<"no item" | void> {
@@ -476,6 +506,7 @@ async function issueDelivery(d: Delivery, c: Ctx): Promise<"no item" | void> {
 		const filer = await resolveFiler(c, "github", String(d.installationId), String(sender.id));
 		if (!filer) {
 			console.log(`github.intake.unlinked installation=${d.installationId} delivery=${d.guid}`);
+			await replyUnlinked(c, d);
 			return "no item";
 		}
 		await c

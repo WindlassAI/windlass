@@ -10,8 +10,8 @@ export const filingSource: Record<ItemSource, string> = {
 /** The issue an item was filed from, whichever tracker it is on: what a link and a note about its author need. */
 export interface OriginIssue {
 	/** The work source's id (sources/types.ts), which names its mark. */
-	provider: "github" | "linear" | "jira";
-	tracker: "GitHub" | "Linear" | "Jira";
+	provider: "github" | "gitlab" | "linear" | "jira";
+	tracker: "GitHub" | "GitLab" | "Linear" | "Jira";
 	url: string;
 	/** "#12" or "ENG-12". */
 	label: string;
@@ -30,6 +30,18 @@ export function originIssue(origin: ItemOrigin): OriginIssue {
 			tracker: "GitHub",
 			url: issue.url,
 			label: `#${issue.number}`,
+			author: "@" + issue.author,
+			trusted: issue.trusted,
+			sender: "@" + origin.sender,
+		};
+	}
+	if (origin.gitlab) {
+		const issue = origin.gitlab;
+		return {
+			provider: "gitlab",
+			tracker: "GitLab",
+			url: issue.url,
+			label: `#${issue.iid}`,
 			author: "@" + issue.author,
 			trusted: issue.trusted,
 			sender: "@" + origin.sender,

@@ -493,7 +493,7 @@ async function run() {
 					[linear.workspace.id, eng.id, 1, "label"],
 				);
 				assert.deepEqual(kept.linear?.origin, item.origin);
-				assert.match(String(kept.linear?.modeReason), /Plan first/);
+				assert.equal(kept.linear?.modeReason, "plan_first");
 				assert.deepEqual(kept.untrusted, [`Linear issue ${issueA.identifier} by Ada Owner`]);
 				// The same delivery again is a redelivery.
 				const again = await send(made.payload, { deliveryId: first.deliveryId });
@@ -622,7 +622,7 @@ async function run() {
 			assert.equal((await qualifying(unplaced.payload)).kind, "filed");
 			const [plain] = await itemsOf(unplaced.issue);
 			assert.equal(plain.mode, "single");
-			assert.match(String((await probe(plain.id).checkProvenance()).linear?.modeReason), /Quick was requested/);
+			assert.equal((await probe(plain.id).checkProvenance()).linear?.modeReason, "quick");
 			assert.equal((await owner.item(plain.id)).resolved?.sources.place, "deployment");
 			assert.deepEqual((await owner.item(plain.id)).place, { kind: "hosted" });
 			// A paired machine, and the account's saved placement on it.
@@ -640,7 +640,7 @@ async function run() {
 			const [fast] = await itemsOf(quick.issue);
 			assert.equal(fast.mode, "single");
 			const quickKept = (await probe(fast.id).checkProvenance()).linear!;
-			assert.match(String(quickKept.modeReason), /Quick was requested/);
+			assert.equal(quickKept.modeReason, "quick");
 
 			const quickView = await owner.item(fast.id);
 			assert.deepEqual(quickView.place, { kind: "machine", machineId: mac });
@@ -655,7 +655,7 @@ async function run() {
 				const [plan] = await itemsOf(issue);
 				assert.equal(plan.mode, "orchestrate");
 				const kept = (await probe(plan.id).checkProvenance()).linear!;
-				assert.match(String(kept.modeReason), /Plan first/);
+				assert.equal(kept.modeReason, "plan_first");
 
 				assert.equal((await owner.item(plan.id)).agent?.harness, "claude");
 			}
@@ -756,7 +756,8 @@ async function run() {
 					"GitHub's answer on issue " + issue.number,
 					async () => (await githubItems(issue)).length > 0 || bots(issue).length > 0,
 				);
-			const refusedOnGithub = (issue: GhIssue) => /work items from GitHub today/.test(bots(issue)[0]?.body ?? "");
+			const refusedOnGithub = (issue: GhIssue) =>
+				/you've filed \d+ work items today, your daily limit/.test(bots(issue)[0]?.body ?? "");
 			try {
 				// Round 1: the last place of the day is GitHub's, and then Linear's issue is refused.
 				const used = await total();

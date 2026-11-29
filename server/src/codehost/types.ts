@@ -112,6 +112,16 @@ export interface CodeHost<Connection, StoredRepo, Delivery> {
 	): Promise<Comment[]>;
 	createComment(token: string, owner: string, name: string, number: number, body: string): Promise<string | null>;
 	updateComment(token: string, owner: string, name: string, id: string, body: string): Promise<void>;
+	/** The same, on an issue rather than a pull or merge request: the item's status message, its notices and refusals. */
+	listIssueComments(
+		token: string,
+		owner: string,
+		name: string,
+		number: number,
+		requireComplete?: boolean,
+	): Promise<Comment[]>;
+	createIssueComment(token: string, owner: string, name: string, number: number, body: string): Promise<string | null>;
+	updateIssueComment(token: string, owner: string, name: string, id: string, body: string): Promise<void>;
 	react(
 		token: string,
 		repository: { owner: string; name: string },

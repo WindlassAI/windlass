@@ -3,17 +3,16 @@ import { contentDigest, readIssue, subjectRead } from "../github/issues.js";
 import { mayUse } from "../access.js";
 import { serviceParams } from "../auth.js";
 import { config } from "../config.js";
-import type { ItemSummary, UserProfile } from "../contract.js";
-import {
-	issueMode,
-	recentSubject,
-	refusals,
-	taskOfIssue,
-	type IntakeTrigger,
-	type IssueFiling,
-} from "../factory/intake.js";
+import type { GithubId, ItemSummary, UserProfile } from "../contract.js";
+import { hostCaps } from "../codehost/capabilities.js";
+import { githubCodeHost } from "../codehost/github.js";
+import { marker, postOnce } from "../codehost/issue-notes.js";
+import { issueMode, recentSubject, taskOfIssue, type IntakeTrigger, type IssueFiling } from "../factory/intake.js";
 import type { GithubApp, Repository } from "../github/app.js";
-import { isAddressed } from "../github/events.js";
+import { askerOn, type IssueTrigger } from "../sources/issue.js";
+import { sourceCaps } from "../sources/registry.js";
+import { refusals } from "../sources/wording.js";
+import { isAddressed } from "../codehost/address.js";
 import type { IssueClaim, IssueDecision } from "./github-repository.js";
 import { existingItem, intakeInput, quotaRefusal } from "./issue-intake.js";
 import type { ItemsCtx } from "./user-items.js";
@@ -29,27 +28,52 @@ async function command(app: GithubApp, token: string, repo: Repository, trigger:
 	return note === null ? null : { ...comment, note };
 }
 
-async function refusal(app: GithubApp, repo: Repository, t: IntakeTrigger, generation: number, reason: string) {
-	const marker = `<!-- windlass-issue-refusal:${t.issue}:${generation} -->`;
+/** Replies on the issue once under `mark`, as the App's bot. */
+export async function replyOnIssue(
+	app: GithubApp,
+	installationId: GithubId,
+	repo: Pick<Repository, "id" | "owner" | "name">,
+	issue: number,
+	mark: string,
+	body: string,
+) {
+	const bot = app.settings.slug.toLowerCase() + "[bot]";
 	await app.withToken(
-		t.installationId,
+		installationId,
 		{ repositoryId: repo.id, permissions: { metadata: "read", issues: "write" } },
-		async token => {
-			const comments = await app.issueComments(token, repo.owner, repo.name, t.issue, true);
-			if (
-				!comments.some(
-					c => c.author.toLowerCase() === app.settings.slug.toLowerCase() + "[bot]" && c.body.startsWith(marker + "\n"),
-				)
-			)
-				await app.createIssueComment(
-					token,
-					repo.owner,
-					repo.name,
-					t.issue,
-					marker + "\n" + reason,
-					"post the intake refusal",
-				);
-		},
+		token =>
+			postOnce(
+				{ host: githubCodeHost(app), token, repo, issue, isOwn: comment => comment.author.toLowerCase() === bot },
+				mark,
+				body,
+			),
+	);
+}
+
+/** The issue's trigger, as its replies tell the person how to ask again. */
+export const triggerWords = (t: Pick<IntakeTrigger, "via"> & { label?: string }): IssueTrigger => ({
+	via: t.via,
+	label: t.label ?? "windlass",
+});
+
+/**
+ * The linked person's GitHub connection does not reach this repository's installation now (or no longer receives its
+ * webhooks): the genuine trigger is answered once per issue, and nothing is filed.
+ */
+async function refuseUnconnected(t: IntakeTrigger) {
+	const found = await readIssue(t.installationId, t.repositoryId, t.issue);
+	if (!found || found === "gone" || "movedIssueId" in found || found.issue.state !== "open") return;
+	const { app, token, repo } = found;
+	const subject = await subjectRead(() => command(app, token, repo, t));
+	if (!subject || !recentSubject(subject.at) || subject.author.id !== t.senderId) return;
+	const asker = askerOn("github", subject.author.login, triggerWords(t));
+	await replyOnIssue(
+		app,
+		t.installationId,
+		repo,
+		t.issue,
+		marker(`issue-unconnected:${t.issue}:${t.senderId}`),
+		refusals.connection(asker),
 	);
 }
 
@@ -64,27 +88,31 @@ export async function githubIntake(
 		c.vars.github?.webhookLinked &&
 		c.vars.github.user.id === t.senderId &&
 		c.vars.github.installations.some(i => i.id === t.installationId);
-	if (!profile || !github || !connected() || !mayUse(profile, config.access)) return;
+	if (!profile || !mayUse(profile, config.access)) return;
+	if (!github || !connected()) return refuseUnconnected(t);
 	const params = { params: serviceParams() };
 	const directory = c.client().githubRepository.getOrCreate([String(t.repositoryId)], params);
 	let claim: IssueClaim | null = await directory.internalIssueClaim(t.issue);
 	if (claim && claim.installation !== String(t.installationId)) return;
 	const access = await directory.internalIssuePermission(t.installationId, github.user);
-	// A reader's command gets no reply and costs no subject or repository read.
-	if (access !== "write" && (t.via === "mention" || access !== "read")) return;
+	// A reader is told they need write access; someone who cannot even read the repository gets no reply.
+	if (access !== "write" && access !== "read") return;
 	const found = await readIssue(t.installationId, t.repositoryId, t.issue);
 	if (!found || found === "gone" || "movedIssueId" in found) return;
 	const { app, token, repo, issue } = found;
 	if (issue.state !== "open" || (t.via === "label" && !issue.labels.includes(t.label ?? "windlass"))) return;
 	const subject = await subjectRead(() => command(app, token, repo, t));
 	if (!subject || !recentSubject(subject.at) || subject.author.id !== t.senderId || !connected()) return;
+	const asker = askerOn("github", subject.author.login, triggerWords(t));
 	let reason = !config.items
-		? refusals.off
+		? refusals.off(asker)
 		: access === "read"
-			? refusals.read
+			? refusals.read(asker)
 			: repo.archived
-				? refusals.archived
+				? refusals.archived(asker)
 				: null;
+	// A trigger on an issue whose item still runs is answered once, pointing at where the work can be changed.
+	let running: ItemSummary | null = null;
 	const uid = profile.uid;
 	// A newer genuine trigger may arrive while an accepted filing is between actor calls.
 	// Complete its snapshot before deciding this trigger, including when the earlier label is gone.
@@ -113,21 +141,31 @@ export async function githubIntake(
 	const generation = (claim?.generation ?? 0) + 1;
 	let decision: IssueDecision = { kind: "ignore" };
 	let create = !claim;
-	if (!reason && claim?.pending && claim.uid !== uid) reason = refusals.other;
+	if (!reason && claim?.pending && claim.uid !== uid) reason = refusals.other(asker);
 	if (!reason && claim && !claim.pending) {
 		const current = await existingItem(c, claim.uid, claim.itemId);
 		create = !current || current.state === "done" || current.state === "cancelled";
-		if (!create && claim.uid !== uid) reason = refusals.other;
+		if (!create && claim.uid !== uid) reason = refusals.other(asker);
 		else if (current?.state === "failed") decision = { kind: "retry", itemId: claim.itemId };
+		else if (current && !create) running = current;
+	}
+	if (!reason && running) {
+		const pr = running.pullRequest && { n: running.pullRequest.number, host: hostCaps("github") };
+		reason = refusals.running(asker, pr);
 	}
 	if (!reason && create) {
 		const { task, trusted } = taskOfIssue({ ...issue, sender: subject.author, note: subject.note });
 		const {
 			mode,
 			reason: modeReason,
-			refusal,
+			refused,
 		} = issueMode(subject.note, issue.labels, process.env.WLP_FACTORY_ORCHESTRATE !== "0");
-		reason = refusal ?? (await quotaRefusal(c));
+		const limit = refused ? null : await quotaRefusal(c);
+		reason = refused
+			? refusals.planOff(asker, sourceCaps("github").quickLabels[0])
+			: limit !== null
+				? refusals.daily(asker, limit)
+				: null;
 		if (!reason) {
 			const key = `github:${repo.id}#${issue.number}:${generation}`;
 			const binding = {
@@ -152,7 +190,13 @@ export async function githubIntake(
 			};
 		}
 	}
-	if (reason) decision = { kind: "refuse", reason, generation: create ? generation : (claim?.generation ?? 1) };
+	if (reason)
+		decision = {
+			kind: "refuse",
+			reason,
+			generation: create ? generation : (claim?.generation ?? 1),
+			...(running && { running: true }),
+		};
 	const result: IssueDecision = await directory.internalDecideIssue({
 		issue: t.issue,
 		installation: t.installationId,
@@ -171,7 +215,25 @@ export async function githubIntake(
 			.client()
 			.workItem.get([uid, result.itemId], params)
 			.internalGithubRetry({ subject: subject.id, installationId: t.installationId, by: subject.author });
-	} else if (result.kind === "refuse") await refusal(app, repo, t, result.generation, result.reason);
-	else return;
+	} else if (result.kind === "refuse") {
+		const what = result.running ? "running" : "refusal";
+		// The 👀 is best effort: the reply below is what answers.
+		if (result.running && t.via === "mention")
+			await app
+				.withToken(
+					t.installationId,
+					{ repositoryId: repo.id, permissions: { metadata: "read", issues: "write" } },
+					write => app.react(write, repo, { kind: "issue_comment", id: t.commentId }, "eyes"),
+				)
+				.catch(() => undefined);
+		await replyOnIssue(
+			app,
+			t.installationId,
+			repo,
+			t.issue,
+			marker(`issue-${what}:${t.issue}:${result.generation}`),
+			result.reason,
+		);
+	} else return;
 	await directory.internalFinishIssue(t.issue, subject.id);
 }

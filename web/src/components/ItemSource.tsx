@@ -28,7 +28,7 @@ export function ItemSourceTag({
 }) {
 	if (origin) {
 		const issue = originIssue(origin);
-		const label = issue.provider === "github" ? `issue ${issue.label}` : issue.label;
+		const label = issue.label.startsWith("#") ? `issue ${issue.label}` : issue.label;
 		const inner = (
 			<>
 				<ProviderIcon id={issue.provider} size={11} />

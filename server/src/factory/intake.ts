@@ -12,7 +12,7 @@ import {
 } from "../contract.js";
 import type { SlackDelivery } from "../slack/webhook.js";
 import { sourceCaps } from "../sources/registry.js";
-import { commentText } from "./review.js";
+import type { ModeReason } from "../sources/types.js";
 
 /** Text without what a reader cannot see: control and direction characters, and HTML comments. */
 export const plain = (s: string) =>
@@ -115,51 +115,43 @@ export function taskOfTracker(
 	});
 }
 
-export const refusals = {
-	connection:
-		"Windlass couldn't start this issue because your GitHub account's Windlass connection does not include this repository's installation. Connect GitHub again in Windlass's Settings, then label the issue again.",
+/**
+ * The refusals Linear, Jira and Slack still word themselves. Code-host issues word theirs with sources/wording.ts
+ * (`refusals`), where these move with those sources.
+ */
+export const trackerRefusals = {
 	off: "Windlass couldn't start this issue because work items are off on this Windlass deployment.",
-	read: "Windlass couldn't start this issue because Windlass needs write access to this repository for you, and GitHub says you have read access.",
-	archived: "Windlass couldn't start this issue because this repository is archived.",
-	daily: (n: number, from = "GitHub") =>
+	daily: (n: number, from: string) =>
 		`Windlass couldn't start this issue because you have filed ${n} work items from ${from} today, this deployment's limit. It starts again at 00:00 UTC.`,
-	other: "Windlass couldn't start this issue because this issue already has a work item of another Windlass user.",
+	planOff: "Windlass couldn't start this issue because orchestrated work items are disabled on this deployment.",
 };
 
 const quickToken = /^quick(?:\s|$)/i;
 
+/**
+ * How an issue runs, from its labels and the words after the address, and why (`reason`, worded by
+ * sources/wording.ts `modeLine`). `refused`: Plan first was asked for where it is turned off.
+ */
 export function issueMode(
 	note: string,
 	labels: unknown[],
 	enabled = true,
 	quickLabels: readonly string[] = sourceCaps("github").quickLabels,
-) {
+): { mode: "single" | "orchestrate"; refused: boolean; reason: ModeReason } {
 	const quick = quickToken.test(note) || quickLabels.some(label => labels.includes(label));
 	const requested = /^orchestrate(?:\s|$)/i.test(note) || labels.includes("windlass:orchestrate");
 	const bug = labels.some(label => typeof label === "string" && label.toLowerCase() === "bug");
 	if (bug || quick || !enabled)
 		return {
-			mode: "single" as const,
-			refusal:
-				!enabled && requested && !bug && !quick
-					? "Windlass couldn't start this issue because orchestrated work items are disabled on this deployment."
-					: null,
-			reason: bug
-				? "This issue has the bug label, so it runs in Quick mode without a plan."
-				: quick
-					? "Quick was requested. One implementer runs without a plan."
-					: "Plan first is disabled on this deployment. One implementer runs without a plan.",
+			mode: "single",
+			refused: !enabled && requested && !bug && !quick,
+			reason: bug ? "bug" : quick ? "quick" : "plan_off",
 		};
-	return {
-		mode: "orchestrate" as const,
-		refusal: null,
-		reason:
-			"Filed in Plan first mode. The owner approves the plan on the item page before one implementer or the planned subtasks run.",
-	};
+	return { mode: "orchestrate", refused: false, reason: "plan_first" };
 }
 
 export interface IssueBinding {
-	modeReason?: string | null;
+	modeReason?: ModeReason | null;
 	triggerLabel?: string;
 	reactionTarget?: string;
 	origin: GithubIssueOrigin;
@@ -184,7 +176,7 @@ export interface LinearBinding {
 	via: "label" | "assignment";
 	triggeredAt: number;
 	senderId: string;
-	modeReason?: string | null;
+	modeReason?: ModeReason | null;
 }
 
 export interface SlackFiling {
@@ -235,6 +227,12 @@ export function taskOfSlack(raw: string) {
 export interface GitlabBinding {
 	project: import("../contract.js").SessionRepository;
 	iid: string;
+	/** The issue's page, its author's username, and the username of who labelled it or wrote the command. */
+	url: string;
+	author: string;
+	sender: string;
+	/** What asked Windlass: the label, or a `/windlass` note. */
+	via: "label" | "note";
 	/** The issue's nth filing: an ended item lets it be filed again. */
 	generation: number;
 	sources: string[];
@@ -323,23 +321,6 @@ export type IntakeTrigger = { repositoryId: GithubId; installationId: GithubId; 
 	| { via: "label"; label?: string }
 	| { via: "mention"; commentId: string }
 );
-
-export function issueComment(
-	itemId: string,
-	title: string,
-	origin: GithubIssueOrigin,
-	state: ItemState,
-	pr: number | undefined,
-	itemUrl: string,
-) {
-	const parts = [
-		`Windlass filed “${commentText(title, MAX_TITLE_CHARS)}” for @${origin.sender}. [View work item](${itemUrl}).`,
-	];
-	if (!origin.issue.trusted && state === "draft") parts.push("The draft is ready for you to start.");
-	if (pr) parts.push(`Pull request #${pr}.`);
-	if (state === "done" || state === "failed" || state === "cancelled") parts.push(`The work item is ${state}.`);
-	return `<!-- windlass-issue:${itemId} -->\n` + parts.join(" ");
-}
 
 export function recentSubject(at: number, now = Date.now()) {
 	return Number.isFinite(at) && at >= now - 3 * 86_400_000 && at <= now + 60_000;

@@ -5,6 +5,7 @@ import { SOURCE_IDS, type SourceCaps, type SourceId } from "./types.js";
 const SOURCES: Record<SourceId, SourceCaps> = {
 	github: {
 		displayName: "GitHub",
+		link: "sign in to Windlass with GitHub",
 		noun: "issue",
 		handle: "@",
 		quickLabels: ["windlass:quick"],
@@ -12,6 +13,7 @@ const SOURCES: Record<SourceId, SourceCaps> = {
 	},
 	gitlab: {
 		displayName: "GitLab",
+		link: "connect GitLab in Windlass Settings",
 		noun: "issue",
 		handle: "@",
 		quickLabels: [],
@@ -19,6 +21,7 @@ const SOURCES: Record<SourceId, SourceCaps> = {
 	},
 	linear: {
 		displayName: "Linear",
+		link: "link your Linear account in Windlass Settings",
 		noun: "issue",
 		handle: "",
 		quickLabels: ["windlass:quick", "windlass-quick"],
@@ -29,6 +32,7 @@ const SOURCES: Record<SourceId, SourceCaps> = {
 	},
 	jira: {
 		displayName: "Jira",
+		link: "link your Jira account in Windlass Settings",
 		noun: "issue",
 		handle: "",
 		quickLabels: ["windlass:quick", "windlass-quick"],
@@ -39,14 +43,16 @@ const SOURCES: Record<SourceId, SourceCaps> = {
 	},
 	slack: {
 		displayName: "Slack",
+		link: "link your Slack account in Windlass Settings",
 		noun: "message",
 		handle: "",
 		quickLabels: [],
 		untrusted: { words: () => "a Slack request", pattern: /^a Slack request$/ },
 	},
-	schedule: { displayName: "Schedules", noun: "run", handle: "", quickLabels: [], untrusted: null },
+	schedule: { displayName: "Schedules", link: "", noun: "run", handle: "", quickLabels: [], untrusted: null },
 	webhook: {
 		displayName: "Webhooks",
+		link: "",
 		noun: "message",
 		handle: "",
 		quickLabels: [],

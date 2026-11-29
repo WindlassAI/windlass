@@ -266,7 +266,7 @@ async function decide(
 	const previous = row.last_item === null ? undefined : c.vars.items.items.get(row.last_item);
 	if (previous && !isEnded(previous)) return { kind: "skipped", at, why: "previous_open", itemId: previous.id };
 	const resumed = begun && (await existingItem(c, profile.uid, begun.id));
-	if (!resumed && (await quotaRefusal(c, begun?.id))) return { kind: "skipped", at, why: "daily_limit" };
+	if (!resumed && (await quotaRefusal(c, begun?.id)) !== null) return { kind: "skipped", at, why: "daily_limit" };
 	const { id, branch } = spec.repository;
 	const input: CreateItemInput = {
 		title: spec.title,

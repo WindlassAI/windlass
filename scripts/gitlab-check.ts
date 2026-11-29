@@ -179,6 +179,9 @@ async function intakeChecks(
 		assert.deepEqual(await response.json(), { taken: true });
 		await pollUntil(30_000)("completed dispatch", () => inbox().checkSettled(guid));
 	};
+	/** What the platform wrote on the issue: notes by the owner's account (GitLab has it act as the owner). */
+	const written = (target: ReturnType<typeof issue>) =>
+		target.notes.filter(n => n.author.id === fixture.user.id && n.body.startsWith("<!-- windlass-"));
 	if (sections.includes("refuse")) {
 		const target = issue("Must not file"),
 			label = fixture.issueEvent(target);
@@ -188,15 +191,29 @@ async function intakeChecks(
 		assert.equal((await send("Issue Hook", { ...label, project: { id: 42 } })).status, 403);
 		const note = fixture.addIssueNote(target, "/windlass please", outsider);
 		await dispatch("Issue Hook", fixture.issueEvent(target, outsider));
+		await dispatch("Issue Hook", fixture.issueEvent(target, outsider));
+		// Someone linked to no Windlass account is told once how to link it, with no link to the platform.
+		const unlinked = written(target);
+		assert.equal(unlinked.length, 1);
+		assert.match(unlinked[0]!.body, /@other, your GitLab account isn't linked to Windlass, so nothing was filed\./);
+		assert.doesNotMatch(unlinked[0]!.body, /https?:/);
 		await dispatch("Note Hook", { ...fixture.noteEvent(target, note), user: fixture.user });
+		assert.equal(written(target).length, 1, "a forged note author is not answered");
 		const ignored = async (event: string, payload: unknown) => {
 			const response = await send(event, payload);
 			assert.equal(response.status, 202);
 			assert.deepEqual(await response.json(), { taken: false });
 		};
 		await ignored("Issue Hook", { ...label, changes: {} });
-		const feature = fixture.noteEvent(target, fixture.addIssueNote(target, "/windlass feature build everything"));
-		await ignored("Note Hook", feature);
+		const feature = fixture.noteEvent(target, fixture.addIssueNote(target, "/Windlass feature build everything"));
+		await dispatch("Note Hook", feature);
+		await dispatch("Note Hook", feature);
+		const features = written(target).filter(n => n.body.includes("can't plan features"));
+		assert.equal(features.length, 1, "a feature request is answered once");
+		assert.match(
+			features[0]!.body,
+			/^<!-- windlass-issue-refusal:\d+:1 -->\n@ada, Windlass can't plan features from GitLab issues yet\. Comment `\/windlass` to file it as one task\.$/,
+		);
 		await ignored("Note Hook", {
 			...feature,
 			object_attributes: { ...feature.object_attributes, note: "/windlass", noteable_type: "MergeRequest" },
@@ -207,14 +224,17 @@ async function intakeChecks(
 		// As on GitHub, the sender's linked account files: connecting GitLab linked the owner's GitLab user, nobody else.
 		assert.equal(await directory().internalWho(String(fixture.user.id)), uid);
 		assert.equal(await directory().internalWho(String(outsider.id)), null);
-		console.log("PASS refuse: wrong credentials, project, sender, stale label and forged note author file nothing");
+		console.log(
+			"PASS refuse: wrong credentials, project, sender, stale label and forged note author file nothing; unlinked and feature requests are answered once",
+		);
 	}
 	if (sections.includes("intake") || sections.includes("untrusted")) {
 		const { untrustedTurn } = await import("../server/src/factory/untrusted.js");
 		for (const via of ["label", "note"] as const) {
 			const target = issue(`Canonical ${via} issue`, via === "label" ? outsider : fixture.user);
+			// One trigger rule for both hosts: any case, after leading whitespace.
 			const label = fixture.issueEvent(target),
-				note = fixture.addIssueNote(target, "/windlass fix the build");
+				note = fixture.addIssueNote(target, "  /Windlass fix the build");
 			const event = via === "label" ? "Issue Hook" : "Note Hook";
 			const noteHook = fixture.noteEvent(target, note);
 			const body =
@@ -256,6 +276,25 @@ async function intakeChecks(
 					`/projects/${p.id}/issues/${target.iid}${via === "note" ? `/notes/${note.id}` : ""}/award_emoji:eyes`,
 				),
 			);
+			// The item page links back to the issue, naming its author and who filed it.
+			assert.deepEqual(row.origin, {
+				gitlab: { iid: String(target.iid), url: target.web_url, author: target.author.username, trusted: false },
+				sender: fixture.user.username,
+				filer: { surface: "gitlab", externalUserId: String(fixture.user.id), verified: true },
+			});
+			assert.equal(view.events[0]?.said.startsWith(`Filed from GitLab issue #${target.iid}`), true);
+			// One status note, the same renderer as GitHub's, edited in place.
+			const status = () => written(target).filter(n => n.body.startsWith(`<!-- windlass-issue:${row.id} -->`));
+			const first = await pollUntil(20_000)("the issue's status note", async () => status()[0]);
+			assert.match(
+				first.body,
+				/\*\*Windlass is on this for @ada\*\* · \[Open in Windlass\]\([^)]+\) \(only @ada can open it\)/,
+			);
+			if (via === "label")
+				assert.match(first.body, /\*\*Status:\*\* Draft\. Waiting for @ada to start it in Windlass\./);
+			// The redelivered trigger meets a running item: it is answered once, and files nothing.
+			const running = written(target).filter(n => n.body.includes("already working on this issue"));
+			assert.equal(running.length, 1);
 			if (sections.includes("untrusted") && via === "note") {
 				const session = client.agentSession.get([uid, row.sessionId], { params: { token: ownerAuth.token } });
 				const mark = await pollUntil(30_000)("GitLab issue and note markers on Windlass's prompt", async () => {
@@ -303,6 +342,15 @@ async function intakeChecks(
 				});
 				assert.equal(review.pullRequest?.number, mr.iid);
 				assert.equal(mr.state, "opened", "intake must not auto-merge untrusted text");
+				await until("the status note says the merge request is ready", async () =>
+					status()[0]?.body.includes(`**Status:** Merge request !${mr.iid} is ready for review.`),
+				);
+				// GitLab requests no reviewer, so the issue's author is told in a new note, once.
+				const ready = await until("the ready notice", async () =>
+					written(target).filter(n => n.body.includes("is ready for review.") && !n.body.includes("windlass-issue:")),
+				);
+				assert.equal(ready.length, 1);
+				assert.match(ready[0]!.body, new RegExp(`@other, merge request !${mr.iid} is ready for review\\.$`));
 				await assert.rejects(user.mergeGitlabItem(row.id, "f".repeat(40)));
 				await user.mergeGitlabItem(row.id, head);
 				assert.equal(mr.state, "merged");
@@ -312,6 +360,10 @@ async function intakeChecks(
 					object_attributes: { iid: mr.iid, action: "merge", last_commit: { id: head } },
 				});
 				await until("merged item", async () => (await user.item(row.id)).state === "done");
+				await until("the status note says it was merged", async () =>
+					status()[0]?.body.includes(`**Status:** Done: merge request !${mr.iid} was merged.`),
+				);
+				assert.equal(status().length, 1, "the status note is edited in place");
 				console.log("PASS intake: pushed branch, merge request, green CI and owner-authorized merge");
 				await sandboxCredentials(fixture, p, storage);
 				await refusedToken(fixture, p, user, issue);

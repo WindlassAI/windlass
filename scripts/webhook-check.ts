@@ -16,7 +16,8 @@ import { fileURLToPath } from "node:url";
 import { pollUntil, readProvenance } from "./issue-intake-fixture.js";
 import { GithubStandin } from "./github-standin.js";
 import { localListeners } from "./check-listeners.js";
-import { edge, isAddressed } from "../server/src/github/events.js";
+import { isAddressed } from "../server/src/codehost/address.js";
+import { edge } from "../server/src/github/events.js";
 
 const DAY = 86_400_000;
 const RETRY_INSTALLATION = 91919;
@@ -2256,7 +2257,7 @@ async function run() {
 			await mention(bug, fileBug.id, author.person);
 			assert.equal((await items(bug, author.account))[0]?.mode, "single");
 			await until("bug reply", async () => bots(bug).length > 0);
-			assert.match(bots(bug)[0]!.body, /bug label.*Quick.*without a plan/i);
+			assert.match(bots(bug)[0]!.body, /Quick: the `bug` label skips the plan, so work starts right away\./);
 
 			const defaults = make(178, reader);
 			await change(defaults, "labeled", author.person);
@@ -2267,7 +2268,9 @@ async function run() {
 			const note = standin.issueComment(quick, author.person, "/windlass quick fix the typo");
 			await mention(quick, note.id, author.person);
 			assert.equal((await items(quick, author.account))[0]?.mode, "single");
-			await until("quick reply", async () => bots(quick).some(c => /Quick.*without a plan/.test(c.body)));
+			await until("quick reply", async () =>
+				bots(quick).some(c => /Quick: no plan, work starts right away\./.test(c.body)),
+			);
 
 			const quickLabel = make(180, reader);
 			await applyLabel(quickLabel, "windlass:quick", author.person);
@@ -2284,7 +2287,9 @@ async function run() {
 				await change(issue, "labeled", author.person);
 				assert.equal((await items(issue, author.account))[0]?.mode, "single");
 				await until("deployment switch reply", async () =>
-					bots(issue).some(c => /disabled.*without a plan/.test(c.body)),
+					bots(issue).some(c =>
+						/Quick: Plan first is turned off on this Windlass server, so work starts without a plan\./.test(c.body),
+					),
 				);
 				const draft = await author.account.createItem({
 					repository: { id: projectG2.id },
@@ -2300,7 +2305,11 @@ async function run() {
 				);
 				assert.deepEqual(await items(explicit, author.account), []);
 				await until("explicit orchestration refusal", async () =>
-					bots(explicit).some(c => /couldn't start this issue because.*disabled/.test(c.body)),
+					bots(explicit).some(c =>
+						/Plan first is turned off on this Windlass server\. Use the `windlass:quick` label to start without a plan\./.test(
+							c.body,
+						),
+					),
 				);
 				await assert.rejects(
 					author.account.createItem({
@@ -2391,7 +2400,7 @@ async function run() {
 			assert.match(view.task.body, /written by @g3-reader/);
 			assert.equal(view.spent.turns, 0);
 			await until("draft comment", async () =>
-				bots(issue).some(c => c.body.includes("for @" + owner + ". [View work item]")),
+				bots(issue).some(c => c.body.includes(`**Windlass is on this for @${owner}** · [Open in Windlass]`)),
 			);
 			issue.body = "New words";
 			issue.updated_at = new Date().toISOString();
@@ -2536,40 +2545,38 @@ async function run() {
 				}
 			},
 		);
-		await check("G3 read-only command stops after permission, including a payload claiming OWNER", async () => {
-			// Fresh principal, so an uncached request shows the entire GitHub cost.
-			const other = standin.addUser("g3-comment-reader");
-			projectG2.access.set(other.login, "read");
-			const isolated = standin.addRepository({ owner, name: "permission-cost", installation });
-			isolated.access.set(other.login, "read");
-			const account = await connectUser(other.login);
-			const issue = standin.addIssue(isolated, 43, writer),
-				msg = standin.issueComment(issue, other, "@windlass-fk4w file this");
-			const start = standin.requests.length;
-			await delivered("issue_comment", {
-				...payload(issue, other),
-				repository: { id: isolated.id },
-				action: "created",
-				comment: { id: msg.id, body: "@windlass-fk4w", author_association: "OWNER" },
-			});
-			const requests = standin.requests
-				.slice(start)
-				.filter(
-					r =>
-						r.path.includes("permission-cost") ||
-						r.path.includes("/repositories/" + isolated.id) ||
-						(r.body as { repository_ids?: number[] })?.repository_ids?.includes(isolated.id),
+		await check(
+			"G3 read-only command is told once it needs write access, including a payload claiming OWNER",
+			async () => {
+				const other = standin.addUser("g3-comment-reader");
+				projectG2.access.set(other.login, "read");
+				const isolated = standin.addRepository({ owner, name: "permission-cost", installation });
+				isolated.access.set(other.login, "read");
+				const account = await connectUser(other.login);
+				const issue = standin.addIssue(isolated, 43, writer),
+					msg = standin.issueComment(issue, other, "@windlass-fk4w file this");
+				const start = standin.requests.length;
+				const command = {
+					...payload(issue, other),
+					repository: { id: isolated.id },
+					action: "created",
+					comment: { id: msg.id, body: "@windlass-fk4w", author_association: "OWNER" },
+				};
+				await delivered("issue_comment", command);
+				await delivered("issue_comment", command);
+				const writes = standin.requests
+					.slice(start)
+					.filter(r => r.method !== "GET" && !r.path.endsWith("/access_tokens"))
+					.map(r => r.method + " " + r.path);
+				assert.deepEqual(writes, [`POST /api/v3/repos/${owner}/permission-cost/issues/43/comments`]);
+				assert.equal((await account.user.listItems()).length, 0);
+				assert.equal(bots(issue).length, 1);
+				assert.match(
+					bots(issue)[0].body,
+					/^<!-- windlass-issue-refusal:43:1 -->\n@g3-comment-reader, Windlass can't start this: you need write access to this repository\. Ask someone with write access to comment `\/windlass`\.$/,
 				);
-			assert.deepEqual(
-				requests.map(r => r.method + " " + r.path),
-				[
-					`POST /api/v3/app/installations/${installation.id}/access_tokens`,
-					`GET /api/v3/repos/${owner}/permission-cost/collaborators/${other.login}/permission`,
-				],
-			);
-			assert.equal((await account.user.listItems()).length, 0);
-			assert.equal(bots(issue).length, 0);
-		});
+			},
+		);
 		await check(
 			"G3 forged sender, wrong thread, unaddressed fetched text and foreign installation are inert",
 			async () => {
@@ -2767,7 +2774,7 @@ async function run() {
 					await fixture.checkInterruptedFiling("i_0000000000000001", midnight);
 					const second = make(67, reader);
 					await change(second, "labeled", person);
-					assert.match(bots(second)[0]?.body ?? "", /from GitHub today/);
+					assert.match(bots(second)[0]?.body ?? "", /your daily limit \(items from every source count\)/);
 				} finally {
 					await settings.checkDailyLimit(20);
 				}
@@ -2799,6 +2806,13 @@ async function run() {
 				await until("eyes on the labelled issue", async () => standin.reactions.has("issue:" + issue.number));
 				const first = await items(issue);
 				assert.equal(first.length, 1);
+				// A label or command on an issue whose item still runs is answered once, and the command gets 👀.
+				const running = bots(issue).filter(c => c.body.includes("already working on this issue"));
+				assert.equal(running.length, 1);
+				assert.match(
+					running[0]!.body,
+					/^<!-- windlass-issue-running:47:1 -->\n@\S+, Windlass is already working on this issue\./,
+				);
 				await g2User.actOnItem({ id: first[0].id, action: { kind: "cancel" } });
 				await mention(issue, msg.id);
 				await notify(issue, "labeled");
@@ -2813,6 +2827,7 @@ async function run() {
 					reactions.map(r => [r.method, r.path, r.auth, r.body, r.status]),
 					[
 						["POST", `${base}/47/reactions`, "installation", { content: "eyes" }, 200],
+						["POST", `${base}/comments/${msg.id}/reactions`, "installation", { content: "eyes" }, 200],
 						["POST", `${base}/comments/${next.id}/reactions`, "installation", { content: "eyes" }, 200],
 					],
 				);
@@ -2837,38 +2852,63 @@ async function run() {
 				45_000,
 			);
 			assert.ok(pull.body.trimEnd().endsWith("Closes #48."));
-			await until("issue link updated with PR", async () =>
-				bots(issue).some(c => c.body.includes(`Pull request #${pull.number}.`)),
+			// One status comment, edited in place: whose item, the status line, the mode line once.
+			const status = () => bots(issue).filter(c => c.body.startsWith(`<!-- windlass-issue:${item.id} -->\n`));
+			await until("issue status updated with PR", async () =>
+				status().some(c =>
+					new RegExp(`\\*\\*Status:\\*\\* (Pull request #${pull.number} is|Done: pull request #${pull.number})`).test(
+						c.body,
+					),
+				),
 			);
-			assert.equal(bots(issue).length, 1);
-			const first = bots(issue)[0];
-			assert.ok(first.body.startsWith(`<!-- windlass-issue:${item.id} -->\n`));
-			assert.ok(first.body.includes(origin + "/items/" + item.id));
+			assert.equal(status().length, 1);
+			const first = status()[0];
+			assert.ok(first.body.includes(`(${origin}/items/${item.id})`));
+			assert.match(
+				first.body,
+				/^<!-- windlass-issue:\S+ -->\n\*\*Windlass is on this for @(\S+)\*\* · \[Open in Windlass\]\(\S+\) \(only @\1 can open it\)\n\n\*\*Status:\*\* /,
+			);
+			assert.match(first.body, /\n\nQuick: no plan, work starts right away\.$/);
 			await change(issue, "closed");
 			await until("filer close", async () => (await g2User.item(item.id)).state === "cancelled");
-			await until("updated to cancelled", async () => bots(issue)[0]?.body.includes("cancelled"));
+			await until("updated to cancelled", async () =>
+				/\*\*Status:\*\* Cancelled because @\S+ closed the issue\. To start over, remove the `windlass:quick` label and add it back\./.test(
+					status()[0]?.body ?? "",
+				),
+			);
 			assert.deepEqual(
-				bots(issue).map(c => c.id),
+				status().map(c => c.id),
 				[first.id],
 			);
 		});
 		await check("G3 unlinked writer, linked reader refusal once, competing owner and removed label", async () => {
 			const issue = make(49);
 			await change(issue, "labeled", stranger);
-			assert.equal(bots(issue).length, 0);
+			await change(issue, "labeled", stranger);
 			assert.ok(
 				logs.includes(`github.intake.unlinked installation=${installation.id} delivery=${standin.deliveries[0].guid}`),
 			);
-			await change(issue, "labeled", reader);
-			await change(issue, "labeled", reader);
+			// Someone linked to no Windlass account is told once how to link it, with no link to the platform.
 			assert.equal(bots(issue).length, 1);
-			assert.match(bots(issue)[0].body, /read access/);
+			assert.equal(
+				bots(issue)[0].body,
+				`<!-- windlass-issue-unlinked:49:${stranger.id} -->\n@${stranger.login}, your GitHub account isn't linked to Windlass, so nothing was filed. Sign in to Windlass with GitHub, then remove the \`windlass\` label and add it back.`,
+			);
+			await change(issue, "labeled", reader);
+			await change(issue, "labeled", reader);
+			assert.equal(bots(issue).length, 2);
+			assert.match(
+				bots(issue)[1].body,
+				/you need write access to this repository\. Ask someone with write access to add the `windlass` label\.$/,
+			);
 			assert.equal((await readerAccount.user.listItems()).length, 0);
 			assert.deepEqual(issueReactions(issue), []);
 			const second = make(50, stranger);
 			await change(second, "labeled");
 			await change(second, "labeled", peer);
-			assert.ok(bots(second).some(c => c.body.includes("another Windlass user")));
+			assert.ok(
+				bots(second).some(c => c.body.includes("another person's Windlass work item already covers this issue")),
+			);
 			assert.equal((await peerAccount.user.listItems()).length, 0);
 			const removed = make(51);
 			standin.issueEvent(removed, "labeled", writer);
@@ -2960,7 +3000,9 @@ async function run() {
 					pull_request: { number: published.pr, merged: true, head: { sha: published.head } },
 				});
 				await until("issue done", async () => (await account.item(item.id)).state === "done", 20_000);
-				await until("done comment", async () => bots(issue).some(c => c.body.includes("work item is done")));
+				await until("done comment", async () =>
+					bots(issue).some(c => c.body.includes(`**Status:** Done: pull request #${published.pr} was merged.`)),
+				);
 				await notify(issue, "labeled", person);
 				assert.equal((await items(issue, account)).length, 1);
 				await change(issue, "labeled", person);
@@ -3019,7 +3061,11 @@ async function run() {
 				await change(extra, "labeled", quotaUser);
 				assert.equal((await account.user.listItems()).length, 20);
 				assert.equal(bots(extra).length, 1);
-				assert.match(bots(extra)[0].body, /20 work items from GitHub today/);
+				assert.match(
+					bots(extra)[0].body,
+					/you've filed 20 work items today, your daily limit \(items from every source count\)\. Remove the `windlass` label and add it back after 00:00 UTC, in /,
+				);
+				assert.doesNotMatch(bots(extra)[0].body, /deployment/);
 				const settings = client.githubHooks.getOrCreate(["app"], service()) as unknown as {
 					checkDailyLimit(n: number): Promise<void>;
 				};
@@ -3028,7 +3074,7 @@ async function run() {
 					// Drafts are no cap of their own: the one daily limit holds them.
 					const another = make(121, stranger);
 					await change(another, "labeled", quotaUser);
-					assert.ok(!bots(another).some(c => /couldn't start this issue because/.test(c.body)));
+					assert.ok(!bots(another).some(c => /Windlass didn't start this/.test(c.body)));
 					assert.equal((await account.user.listItems()).length, 21);
 				} finally {
 					await settings.checkDailyLimit(20);
@@ -3138,7 +3184,7 @@ async function run() {
 						modeReason: undefined,
 					},
 				);
-				assert.match(String(kept.linear?.modeReason), /Plan first/);
+				assert.equal(kept.linear?.modeReason, "plan_first");
 				// Another qualifying event for the same active issue, and a redelivery, file nothing.
 				assert.deepEqual(await o.file({ ...f, trigger: { ...f.trigger, via: "assignment" } }), {
 					kind: "exists",
@@ -3193,7 +3239,7 @@ async function run() {
 				assert.equal(quick.mode, "single");
 				assert.deepEqual(quick.place, { kind: "machine", machineId: mac });
 				assert.equal(quick.agent?.harness, "claude");
-				assert.match(String((await o.probe(quick.id).checkProvenance()).linear?.modeReason), /Quick was requested/);
+				assert.equal((await o.probe(quick.id).checkProvenance()).linear?.modeReason, "quick");
 				// Plan first plans with the saved agent, the one that builds the item.
 				const plan = await o.user.item(
 					((await o.file(o.filing({ number: 22, via: "assignment" }))) as { itemId: string }).itemId,
@@ -3336,7 +3382,7 @@ async function run() {
 				const hubTwo = make(301, reader);
 				await applyLabel(hubTwo, "windlass", o.person);
 				assert.equal((await o.user.listItems()).filter(i => i.source === "github").length, 1);
-				assert.match(bots(hubTwo)[0]?.body ?? "", /3 work items from GitHub today/);
+				assert.match(bots(hubTwo)[0]?.body ?? "", /you've filed 3 work items today, your daily limit/);
 				assert.equal((await o.linear()).length, 1);
 				// A refused issue is not remembered: with room again, the same issue files.
 				await settings.checkDailyLimit(4);

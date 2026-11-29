@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { MAX_ITEM_BODY_CHARS, MAX_NOTE_CHARS, MAX_TITLE_CHARS } from "../contract.js";
+import { isAddressed } from "../codehost/address.js";
 import { record } from "./app.js";
 import { decimalId, gitlabId, parseGitlabJson } from "./ids.js";
 
@@ -28,6 +29,8 @@ export type GitlabDelivery = { guid: string; projectId: string } & (
 			iid: number | string;
 			action: "open" | "update";
 			senderId: string;
+			/** The sender's GitLab username, as the issue's replies name them; empty when GitLab sent none. */
+			senderLogin: string;
 			addedLabels: ["windlass"];
 	  })
 	| (IssueText & {
@@ -36,6 +39,7 @@ export type GitlabDelivery = { guid: string; projectId: string } & (
 			iid: number | string;
 			noteId: string;
 			senderId: string;
+			senderLogin: string;
 			body: string;
 	  })
 );
@@ -44,6 +48,9 @@ const id = decimalId;
 const iid = gitlabId;
 const sha = (v: unknown) => (typeof v === "string" && /^[a-f\d]{40}$/i.test(v) && !/^0+$/.test(v) ? v : null);
 const word = (v: unknown) => (typeof v === "string" && /^[a-z_]{1,64}$/.test(v) ? v : null);
+/** A GitLab username, kept only in a form that is safe to write after "@". */
+export const gitlabLogin = (v: unknown) =>
+	typeof v === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$/.test(v) ? v : "";
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 
 export async function readGitlabWebhookBody(request: Request): Promise<Uint8Array> {
@@ -131,6 +138,7 @@ export function parseGitlabWebhook(
 	}
 	const senderId = id(record(p.user).id);
 	if (!senderId) return null;
+	const senderLogin = gitlabLogin(record(p.user).username);
 	if (hook === "Issue Hook" && p.object_kind === "issue" && number && (action === "open" || action === "update")) {
 		const change = record(record(p.changes).labels);
 		const gained =
@@ -138,7 +146,16 @@ export function parseGitlabWebhook(
 				? hasWindlass(p.labels ?? attr.labels ?? change.current)
 				: Array.isArray(change.previous) && !hasWindlass(change.previous) && hasWindlass(change.current);
 		return gained
-			? { ...base, event: "issue", iid: number, action, senderId, addedLabels: ["windlass"], ...issueText(attr) }
+			? {
+					...base,
+					event: "issue",
+					iid: number,
+					action,
+					senderId,
+					senderLogin,
+					addedLabels: ["windlass"],
+					...issueText(attr),
+				}
 			: null;
 	}
 	if (
@@ -152,20 +169,15 @@ export function parseGitlabWebhook(
 			n = iid(issue.iid),
 			noteId = id(attr.id),
 			note = attr.note;
-		if (
-			!n ||
-			!noteId ||
-			typeof note !== "string" ||
-			!/^\/windlass(?:\s|$)/.test(note) ||
-			/^\/windlass\s+feature(?:\s|$)/i.test(note)
-		)
-			return null;
+		// `/windlass feature` reaches intake too, which says it can't be planned from GitLab yet.
+		if (!n || !noteId || typeof note !== "string" || isAddressed(note, null) === null) return null;
 		return {
 			...base,
 			event: "note",
 			target: "issue",
 			iid: n,
 			senderId,
+			senderLogin,
 			noteId,
 			body: bounded(note, MAX_NOTE_CHARS),
 			...issueText(issue),

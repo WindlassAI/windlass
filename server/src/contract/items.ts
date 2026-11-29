@@ -437,6 +437,7 @@ export interface ItemFiler {
 /** The PR closes this issue in the item's repository. The sender added the label or wrote the command. */
 export interface GithubIssueOrigin {
 	jira?: undefined;
+	gitlab?: undefined;
 	issue: { number: number; url: string; author: string; trusted: boolean };
 	sender: string;
 	linear?: undefined;
@@ -446,6 +447,7 @@ export interface GithubIssueOrigin {
 /** Linear provenance is separate from the GitHub PR binding. The event sender and issue author may differ. */
 export interface LinearIssueOrigin {
 	jira?: undefined;
+	gitlab?: undefined;
 	/** `trusted`: the issue creator's id matches the user who connected the workspace; whoever added the label does not make another person's text trusted. */
 	linear: { id: string; identifier: string; url: string; author: string; trusted: boolean };
 	sender: string;
@@ -459,10 +461,21 @@ export interface JiraIssueOrigin {
 	sender: string;
 	issue?: undefined;
 	linear?: undefined;
+	gitlab?: undefined;
 	filer?: ItemFiler;
 }
 
-export type ItemOrigin = GithubIssueOrigin | LinearIssueOrigin | JiraIssueOrigin;
+/** A GitLab issue: `iid` is its number in its project; author and sender are GitLab usernames. */
+export interface GitlabIssueOrigin {
+	gitlab: { iid: string; url: string; author: string; trusted: false };
+	sender: string;
+	issue?: undefined;
+	linear?: undefined;
+	jira?: undefined;
+	filer?: ItemFiler;
+}
+
+export type ItemOrigin = GithubIssueOrigin | LinearIssueOrigin | JiraIssueOrigin | GitlabIssueOrigin;
 
 export interface ItemSummary {
 	resolved?: import("../factory/resolve-run.js").ResolvedRun;

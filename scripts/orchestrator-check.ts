@@ -1126,11 +1126,11 @@ test("owner Send back on a feature starts a fix part with the note on the same P
 test("a disabled GitHub orchestration request is refused before claiming the issue", () => {
 	const ordinary = intake.issueMode("", [], false);
 	assert.equal(ordinary.mode, "single");
-	assert.equal(ordinary.refusal, null);
-	const asked = intake.issueMode("orchestrate", [], false);
-	assert.match(asked.refusal!, /disabled/i);
-	assert.match(intake.issueMode("", ["windlass:orchestrate"], false).refusal!, /disabled/i);
-	assert.equal(intake.issueMode("orchestrate", ["bug"], false).refusal, null);
+	assert.equal(ordinary.refused, false);
+	assert.equal(ordinary.reason, "plan_off");
+	assert.equal(intake.issueMode("orchestrate", [], false).refused, true);
+	assert.equal(intake.issueMode("", ["windlass:orchestrate"], false).refused, true);
+	assert.equal(intake.issueMode("orchestrate", ["bug"], false).refused, false);
 });
 
 const identity = { name: "ada", email: "42+ada@users.noreply.github.com" };

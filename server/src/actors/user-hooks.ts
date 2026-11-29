@@ -274,7 +274,7 @@ export async function receiveHook(c: ItemsCtx, input: HookDelivery): Promise<Hoo
 	}
 	if (found.ended && now - (found.ended.endedAt ?? found.ended.updatedAt) < HOOK_TIMING.quietMs)
 		return { status: "ignored", message: "The work item for this ended a short while ago, so nothing new was filed." };
-	if (!found.resuming && (await quotaRefusal(c, undefined, "webhooks", await waitingCount(c.db))))
+	if (!found.resuming && (await quotaRefusal(c, undefined, await waitingCount(c.db))) !== null)
 		throw new UserError(dailyCapWords(accountLimits(c.vars.items.limits).factory.githubItemsPerDay), {
 			code: "daily_cap",
 			metadata: { retryAfter: untilMidnight(now) },
@@ -313,7 +313,7 @@ async function fileDelivery(c: ItemsCtx, delivery: PendingDelivery, file: FileHo
 	const resumed = held && (await existingItem(c, profile.uid, held.id));
 	// Other intakes may have filed since this was taken: the cap is read again, without counting this delivery twice.
 	const waiting = (await waitingCount(c.db)) - 1;
-	if (!resumed && (await quotaRefusal(c, held?.id, "webhooks", waiting)))
+	if (!resumed && (await quotaRefusal(c, held?.id, waiting)) !== null)
 		return dailyCapWords(accountLimits(c.vars.items.limits).factory.githubItemsPerDay);
 	let bound: Bound;
 	try {

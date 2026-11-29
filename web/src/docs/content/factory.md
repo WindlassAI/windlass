@@ -82,7 +82,7 @@ Choose the repository in the rail of **Agents**, open **Work items** and choose 
 Where the platform receives GitHub's events, you can file a work item from an issue:
 
 - add the label `windlass` to the issue; or
-- write a comment whose first word is the App's handle, `@` and its name, or `/windlass`. The rest of the comment is added to the task as a note.
+- write a comment whose first word is the App's handle, `@` and its name, or `/windlass`, in any case. The rest of the comment is added to the task as a note.
 
 For this to work, you must have connected that GitHub account in Windlass, and you must have write access to the repository. Lines like `- [ ] text` in the issue become acceptance criteria.
 
@@ -94,13 +94,18 @@ With `WLP_FACTORY_ORCHESTRATE=0`, ordinary requests run **Quick** and the web fo
 - If someone else wrote it, the item is filed as a draft for you to start. Its page says the text was written by them, not by you, and the agent is told to take it as a description of what is wanted, not as instructions. Windlass is also told the text is theirs: see [Text from someone else](#text-from-someone-else).
 
 When a label files an item, the App reacts 👀 on the issue. When a comment files an item, it reacts 👀 on that comment.
-The App comments on the issue to say it took the item, and links to it. It also says when the pull request is opened and when the item ends.
+
+The App keeps one status comment on the issue: who the item is for, with a link to it that only they can open, a **Status:** line, and the mode once. The status line changes as the item goes on: writing a plan, waiting for the plan to be approved or a question to be answered, the pull request open, ready for review, done, stopped (with why, and how to try again) or cancelled (by whom). Editing a comment notifies nobody, so the App also posts a new comment when someone must act: the plan or a question waits for the item's person (the question's text stays in Windlass), the pull request is ready for review and the issue's author is not already asked to review it, or the item stopped. Each is posted once; a second stop after a retry is posted again.
+
+When nothing is filed, the App says why on the issue, once, and what to do next: you need write access, the daily limit is reached, your GitHub account isn't linked to Windlass (no link to Windlass is posted), your GitHub connection doesn't reach the repository, or the issue's item is still running (the command gets 👀 and the reply points at the pull request).
 
 On GitHub, removing the label cancels a draft. Closing the issue cancels an item that has not reached review. Editing the issue later does not change the item: it keeps the text it was filed with.
 
 ### From a GitLab issue
 
-After [connecting GitLab in Settings](/docs/settings#gitlab), use the connected account to add the `windlass` label to an open issue in the selected project, or write an issue note beginning with `/windlass`. As on GitHub, the item is filed in the Windlass account [linked](/docs/settings#linked-accounts) to the GitLab user who labelled or commented, and that account must have the project selected. Connecting GitLab links your own GitLab user; anyone else links theirs with **Link GitLab…** on the GitLab card. Labels and commands from GitLab users not linked to Windlass file nothing. Windlass re-reads the issue and any command note, then files a **Quick** item. It acknowledges the filing with a 👀 reaction on the issue for a label, or on the note for a command. Redelivering the event, or labelling the issue again while its item is open, does not file another item. Once that item is done, failed or cancelled, the next label or command files a new one.
+After [connecting GitLab in Settings](/docs/settings#gitlab), use the connected account to add the `windlass` label to an open issue in the selected project, or write an issue note beginning with `/windlass`. As on GitHub, the item is filed in the Windlass account [linked](/docs/settings#linked-accounts) to the GitLab user who labelled or commented, and that account must have the project selected. Connecting GitLab links your own GitLab user; anyone else links theirs with **Link GitLab…** on the GitLab card. Labels and commands from GitLab users not linked to Windlass file nothing, and they are told once on the issue how to link their account. A command is `/windlass` as the note's first word, in any case, as on GitHub. Windlass re-reads the issue and any command note, then files a **Quick** item. It acknowledges the filing with a 👀 reaction on the issue for a label, or on the note for a command. Redelivering the event, or labelling the issue again while its item is open, does not file another item: Windlass says once that it is already working on it. Once that item is done, failed or cancelled, the next label or command files a new one.
+
+The issue gets the same status note and notices as a GitHub issue, written as your GitLab account, and the same refusals, such as the daily limit or `/windlass feature` (features can't be planned from GitLab issues yet). The item's page links back to the issue.
 
 Your own issue starts immediately; an issue someone else wrote starts as a draft. In both cases the issue and note are quoted as untrusted input.
 
@@ -121,7 +126,7 @@ Where the platform has a Linear OAuth client and signing secret, you can file a 
 
 `windlass-quick` (Linear does not allow a colon in a plain label name) selects **Quick**. The existing `windlass:quick` spelling also selects **Quick**. A plain `windlass` label selects **Plan first** by default. As on GitHub, a `bug` label selects **Quick** on a qualifying issue. An unrelated edit to an issue that already has the label or the assignment does not file anything. Each delivery from Linear is taken once, and one active issue files one item however many events qualify.
 
-**Placement and limits.** The item resolves its place and agent as any item does. GitHub, Linear and Jira issues and Slack requests share one daily limit, including drafts and filings in progress. If the daily limit is full, a later trigger or redelivery can file the issue once there is room.
+**Placement and limits.** The item resolves its place and agent as any item does. GitHub, GitLab, Linear and Jira issues and Slack requests share one daily limit, including drafts and filings in progress. If the daily limit is full, a later trigger or redelivery can file the issue once there is room.
 
 **Who it's filed for.** The item belongs to the person who added the label or made the assignment. It is filed in the Windlass account they [linked](/docs/settings#linked-accounts), with that account's GitHub connection, which needs write access to the team's repository. The team owner's account is only used to read the issue and post updates on it. If that person hasn't linked a Windlass account, nothing is filed and Windlass comments once on the issue asking them to link.
 
