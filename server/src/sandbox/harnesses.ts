@@ -231,6 +231,24 @@ export interface AcpProfile {
 	 * the agent then answers nothing more: the turn is ended at once as a usage limit (acp-harness.ts).
 	 */
 	limitGiveUp?: RegExp;
+	/** How it names a model (`ModelSpelling`). */
+	modelSpelling: ModelSpelling;
+}
+
+/**
+ * How an agent names a model, against the one id the platform saves for it (`provider/model`, `canonicalModelId`).
+ * `agentModelId` and `canonicalModelId` translate by these facts alone.
+ */
+export interface ModelSpelling {
+	/** The provider whose models it names bare, without `provider/`: Windlass's and Codex's OpenAI, Claude Code's Anthropic. */
+	bare?: ModelProvider;
+	/** Whether it names other providers' models as `provider/model` (Windlass, OpenCode); otherwise it runs only `bare`'s. */
+	qualified: boolean;
+	/**
+	 * The families it names its `bare` provider's models by, in place of a full id (Claude Code's `sonnet`): a full id
+	 * of a family (`familyOf`) is named by the family, so the family's current model runs.
+	 */
+	families?: readonly string[];
 }
 
 /** The credential used by a machine agent for a turn. */
@@ -257,6 +275,7 @@ export const CLAUDE: AcpProfile = {
 	planProviders: ["anthropic"],
 	ownMachineLogin: true,
 	reportedCost: "turn",
+	modelSpelling: { bare: "anthropic", qualified: false, families: ["sonnet", "opus", "haiku", "fable"] },
 };
 
 export const OPENCODE: AcpProfile = {
@@ -280,6 +299,7 @@ export const OPENCODE: AcpProfile = {
 	// OpenCode 1.19.6 retries a 429 three times, logs this, and never answers the prompt (wlp-opencode-acp prints its errors).
 	limitGiveUp:
 		/AI_RetryError: Failed after \d+ attempts\. Last error: The provider's usage or rate limit was reached\./,
+	modelSpelling: { qualified: true },
 };
 
 export const CODEX: AcpProfile = {
@@ -304,6 +324,7 @@ export const CODEX: AcpProfile = {
 	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, planMode: true, modes: "profile", backups: true }),
 	keyProviders: ["openai"],
 	planProviders: ["openai"],
+	modelSpelling: { bare: "openai", qualified: false },
 };
 
 /** Windlass's counterpart of `AcpProfile.keyProviders`. */
@@ -316,6 +337,52 @@ export function keyProviders(harness: HarnessId | undefined): readonly ModelProv
 
 /** Windlass's counterpart of `AcpProfile.planProviders`: hosted, its unqualified models run on the ChatGPT plan. */
 export const WINDLASS_PLAN_PROVIDERS: readonly PlanProvider[] = ["openai"];
+
+/** Windlass's counterpart of `AcpProfile.modelSpelling`: its ChatGPT plan's models bare, every other model qualified. */
+export const WINDLASS_MODEL_SPELLING: ModelSpelling = { bare: "openai", qualified: true };
+
+/** How an agent names a model; Windlass's for none and for an id this build does not know. */
+const modelSpelling = (harness: HarnessId | undefined): ModelSpelling =>
+	machineHarness(harness)?.modelSpelling ?? WINDLASS_MODEL_SPELLING;
+
+/** The family a full model id belongs to (`claude-sonnet-4-5` is a `sonnet`), of those given; undefined for none. */
+function familyOf(id: string, families: readonly string[]): string | undefined {
+	return id.startsWith("claude-") ? families.find(family => id.split("-").includes(family)) : undefined;
+}
+
+/**
+ * The one id saved for a model, whichever agent runs it: `provider/model`, from an agent's own spelling of it
+ * (`ModelSpelling`). A bare id is its `bare` provider's (Windlass's `gpt-6-sol` is `openai/gpt-6-sol`, Claude
+ * Code's `sonnet` is `anthropic/sonnet`); an id already qualified is kept, OpenRouter's `openrouter/vendor/id`
+ * included. Null for the agent's default (`default`, or nothing). It needs no connections and never throws, so a
+ * stored row of any age reads through it: Windlass's `model`, the other agents' `machineModel`.
+ */
+export function canonicalModelId(harness: HarnessId | undefined, native: string | null | undefined): string | null {
+	if (!native || native === "default") return null;
+	const { bare } = modelSpelling(harness);
+	return native.includes("/") || !bare ? native : `${bare}/${native}`;
+}
+
+/**
+ * How an agent names a saved model (`canonicalModelId`): its `bare` provider's without the provider, by the family
+ * where it names families, other providers' as they are where it takes qualified ids. A family alias for an agent
+ * that takes full ids (`anthropic/sonnet` on Windlass) is kept, for the launch to resolve to the key's model. Null
+ * where the agent cannot name it; `default` for none.
+ *
+ * Round trip: for every id an agent offers, `agentModelId(agent, canonicalModelId(agent, id))` is that id, but for
+ * two normal forms: Windlass names an `openai/x` of its key catalog `x` (what pays is Pay with's answer, not the
+ * id's), and Claude Code names a full id of a family by the family.
+ */
+export function agentModelId(harness: HarnessId | undefined, canonical: string | null | undefined): string | null {
+	if (!canonical || canonical === "default") return "default";
+	const { bare, qualified, families = [] } = modelSpelling(harness);
+	const slash = canonical.indexOf("/");
+	if (slash <= 0 || slash === canonical.length - 1) return null;
+	const provider = canonical.slice(0, slash);
+	const model = canonical.slice(slash + 1);
+	if (provider === bare) return families.includes(model) ? model : (familyOf(model, families) ?? model);
+	return qualified ? canonical : null;
+}
 
 /** The providers whose subscription plan a hosted harness runs on; none without a harness. */
 export function planProviders(harness: HarnessId | undefined): readonly PlanProvider[] {
@@ -616,8 +683,8 @@ export function hostedCatalog(
 		if (!offered?.length) continue;
 		checkedAt = Math.max(checkedAt ?? at, at);
 		if (harness === "claude") {
-			for (const family of ["sonnet", "opus", "haiku", "fable"]) {
-				if (offered.some(id => id.startsWith("claude-") && id.split("-").includes(family))) ids.add(family);
+			for (const family of CLAUDE.modelSpelling.families ?? []) {
+				if (offered.some(id => familyOf(id, [family]))) ids.add(family);
 			}
 		} else if (harness === "codex") {
 			for (const model of codexModels(offered)) ids.add(model);
