@@ -419,6 +419,8 @@ export interface SessionSummary {
 		role?: "builder" | "reviewer";
 		subtaskScreenshots?: boolean;
 		planCritic?: true;
+		/** The planner's own session of a Plan-first item: it plans, and the item's own session builds. */
+		planner?: true;
 		reviewer?: { id: string; status: SessionStatus };
 		signIn?: "api-key" | "chatgpt" | "subscription";
 	};
@@ -432,7 +434,13 @@ export interface SessionSummary {
 }
 
 export function itemSessionRole(item: NonNullable<SessionSummary["item"]>): string {
-	return item.planCritic ? "Plan review" : item.role === "reviewer" ? "Code review" : "Builder";
+	return item.planCritic
+		? "Plan review"
+		: item.planner
+			? "Planner"
+			: item.role === "reviewer"
+				? "Code review"
+				: "Builder";
 }
 
 export function sessionTitle(session: Pick<SessionSummary, "title" | "item">): string {
@@ -447,7 +455,7 @@ export function listedSessions(sessions: SessionSummary[]): SessionSummary[] {
 		),
 	);
 	return sessions
-		.filter(s => s.item?.role !== "reviewer" && !s.environmentBuild && !s.readiness)
+		.filter(s => s.item?.role !== "reviewer" && !s.item?.planner && !s.environmentBuild && !s.readiness)
 		.map(session => {
 			const reviewer = session.item && reviewers.get(session.item.id);
 			return session.item && reviewer ? { ...session, item: { ...session.item, reviewer } } : session;

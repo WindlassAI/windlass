@@ -3101,6 +3101,8 @@ export const agentSession = actor({
 				!delivery ||
 				meta.origin?.itemId !== delivery.itemId ||
 				!!meta.origin.planCritic !== (delivery.agent === "critic") ||
+				// The planner's own session plans and does nothing else.
+				(!!meta.origin.planner && delivery.agent !== "planner") ||
 				(meta.origin.role === "reviewer") !== Boolean(delivery.checkout || delivery.agent === "critic") ||
 				(delivery.checkout && (delivery.agent || delivery.fetchBase))
 			)
@@ -3128,6 +3130,7 @@ export const agentSession = actor({
 				meta.origin.itemId !== input?.itemId ||
 				meta.origin.role === "reviewer" ||
 				meta.origin.planCritic ||
+				meta.origin.planner ||
 				typeof input.text !== "string"
 			)
 				throw new UserError("That note is not this session's.", { code: "bad_input" });

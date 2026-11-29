@@ -63,7 +63,7 @@ import type { ChildPlacement, HostedSize, HostedSplit, ItemFeed, PlanSubtask, Sp
 import { mergeUsage, modelUsageSince } from "../factory/cost.js";
 import { hostedCredentials } from "../credentials/index.js";
 import { itemHarnessProblem, knownHarness, subtaskHarnessProblem } from "../sandbox/harnesses.js";
-import { itemSessionId } from "../factory/feature-ids.js";
+import { itemSessionId, plannerSessionId } from "../factory/feature-ids.js";
 import { featureBranch, subtaskBranch } from "../github/feature.js";
 import { githubIntake } from "./github-intake.js";
 import {
@@ -423,6 +423,8 @@ export interface ItemSessionInput {
 	role: "builder" | "reviewer";
 	subtaskScreenshots?: boolean;
 	planCritic?: true;
+	/** The planner's own session of a Plan-first item. */
+	planner?: true;
 	size?: number;
 	hostedSize?: HostedSize;
 	owns?: string[];
@@ -989,10 +991,9 @@ async function defaultBuilder(
 	}
 	try {
 		if (!profile) throw new UserError("Choose an available sandbox profile.", { code: "bad_profile" });
-		// A one-implementer plan reuses the planner's workspace, its agent switching to the build model: the planner
-		// runs the item's agent, which is the one that builds.
-		const builder = job.role === "planner" ? resolveRun(job.context, "builder") : null;
-		const build = builder && builder.agent === run.agent ? builder : null;
+		// A Plan-first item's own session is its builder's from the start, on the build model: its planner has a
+		// session of its own (user.ts `internalPlanner`), made when it first plans.
+		const built = job.role === "planner" ? resolveRun(job.context, "builder") : run;
 		const session = await makeSession(
 			owner,
 			{
@@ -1001,7 +1002,7 @@ async function defaultBuilder(
 				place: destination.place,
 				profile,
 				harness: run.agent,
-				model: run.model ?? undefined,
+				model: built.model ?? undefined,
 				...(destination.place.kind === "hosted" &&
 					(run.sources.size !== "deployment" || job.context.deployment?.hostedSize) && { hostedSize: run.size }),
 			},
@@ -1009,11 +1010,10 @@ async function defaultBuilder(
 				sessionId,
 				itemId,
 				role: "builder",
-				payer: run.payer,
+				payer: built.payer,
 				issue: job.issue,
 				gitlab: job.gitlab,
-				effort: run.effort ?? undefined,
-				...(build && { afterPlanning: { model: build.model, effort: build.effort } }),
+				effort: built.effort ?? undefined,
 				...child,
 			},
 		);
@@ -1261,6 +1261,7 @@ async function makeItem(
 			...((!session || review?.wait) && { pendingBuilder: job }),
 			uid,
 			sessionId,
+			...(role === "planner" && { plannerSessionId: plannerSessionId(itemId) }),
 			reviewerSessionId: review?.reviewerSessionId ?? null,
 			reviewBase: null,
 			handoffReview: null,

@@ -972,7 +972,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 	const singleServer = new Server();
 	try {
 		await check(
-			"orchestrator single: Run as single item builds in a conversation of its own, with the builder's tools, and passes its saved check",
+			"orchestrator single: Run as single item builds in the item's own session, the planner in its own, and passes its saved check",
 			async () => {
 				const repo = standin.addRepository({
 					owner: "ada",
@@ -1015,13 +1015,21 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 					"the implementation result",
 					v => !!v.pullRequest || !!v.question,
 				);
-				const session = client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } });
-				const { timeline } = await session.snapshot();
-				const opens = timeline.flatMap(e =>
-					e.kind === "windlass" && e.event.type === "fake.session_open" ? [e.event] : [],
+				// The planner plans in a session of its own; the item's session is the builder's from its first turn.
+				assert(
+					result.plannerSessionId && result.plannerSessionId !== item.sessionId,
+					"The planner has no session of its own.",
 				);
-				const prompt = timeline.find(e => e.kind === "user" && e.turn === 2);
+				const timelineOf = async (id: string) =>
+					(await client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } }).snapshot())
+						.timeline;
+				const opened = (timeline: Awaited<ReturnType<typeof timelineOf>>) =>
+					timeline.flatMap(e => (e.kind === "windlass" && e.event.type === "fake.session_open" ? [e.event] : []));
+				const timeline = await timelineOf(item.sessionId);
+				const opens = [...opened(await timelineOf(result.plannerSessionId)), ...opened(timeline)];
+				const prompt = timeline.find(e => e.kind === "user" && e.turn === 1);
 				assert(prompt?.kind === "user", "The implementing turn has no prompt.");
+				assert(!prompt.text.includes("File a proposal"), "The item's own session planned.");
 				for (const line of [...spec.requirements, ...spec.acceptance, ...spec.outOfScope])
 					assert(prompt.text.includes(line), "The builder prompt omitted " + line);
 				// The builder does not go on from the planner's conversation: an agent keeps the instructions and the
@@ -1051,7 +1059,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 					standin.fileOn(repo, branch, "notes/turn-2.md") === null,
 					"The builder went on from the planner's turn.",
 				);
-				return "a conversation of the builder's own wrote a file on its second turn and passed build";
+				return "the planner filed in its own session; the item's session wrote a file on its first turn and passed build";
 			},
 		);
 	} finally {

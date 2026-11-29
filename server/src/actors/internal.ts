@@ -83,6 +83,8 @@ export interface SessionCreateInput {
 		itemId: string;
 		role?: "builder" | "reviewer";
 		planCritic?: true;
+		/** The planner's own session: it takes planning turns only. */
+		planner?: true;
 		afterPlanning?: { model: string; effort: string | null };
 		subtaskScreenshots?: boolean;
 		owns?: string[];
@@ -312,6 +314,7 @@ export interface UserInternal {
 	/** `key`: the repository's `repoKey` (GitHub's bare id still reads as its key). */
 	internalRepositoryAutonomy(key: string | GithubId): Promise<RepositoryAutonomy>;
 	internalPlanCritic(builderId: string, context: import("../factory/resolve-run.js").RunContext): Promise<void>;
+	internalPlanner(builderId: string, context: import("../factory/resolve-run.js").RunContext): Promise<void>;
 	internalPlacementInventory(
 		repositories: Record<string, GithubId>,
 		snapshot?: GithubId,

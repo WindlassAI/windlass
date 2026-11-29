@@ -645,6 +645,8 @@ export interface ItemView extends ItemSummary {
 	/** Last ten, oldest first. */
 	reviews: ItemReview[];
 	reviewerSessionId: string | null;
+	/** The planner's own session of a Plan-first item; absent where it planned in the item's session, or has no plan. */
+	plannerSessionId?: string;
 	reviewNone: string | null;
 	task: ItemTask;
 	/** The run it is in, or ended last, with the rounds a run allows; null before it was started. */

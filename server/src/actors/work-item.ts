@@ -44,7 +44,7 @@ import {
 	PlanError,
 	unattendedKeys,
 } from "../factory/feature-plan.js";
-import { criticSessionId } from "../factory/feature-ids.js";
+import { criticSessionId, plannerSessionId } from "../factory/feature-ids.js";
 import { contextAtPlace, partRun, resolveRun, runPlace, type RunSettings } from "../factory/resolve-run.js";
 import { limitApplies, type PlacementInventory } from "../factory/placement.js";
 import { hasPushCiAt, repositoryAdmission } from "../github/feature-ci.js";
@@ -225,6 +225,11 @@ export interface ItemMeta {
 	/** The webhook it was filed from: nothing is posted back, and its name is what the page shows. */
 	webhook?: WebhookBinding;
 	criticSessionId?: string;
+	/**
+	 * The planner's own session, for an item filed since planners have one: its planning turns go there, and the
+	 * item's own session only ever builds. Absent on an item whose planner already ran in the item's session.
+	 */
+	plannerSessionId?: string;
 	reviewerSessionId: string | null;
 	reviewBase: { head: string; sha: string } | null;
 	handoffReview: { recommendation: ItemReview["recommendation"]; reason: string | null } | null;
@@ -659,6 +664,7 @@ async function pageOf(c: Ctx, stored: Stored): Promise<ItemView> {
 		...(stored.item.replanWhy && { replanWhy: stored.item.replanWhy }),
 		canRetry: canRetry(stored.item),
 		reviewerSessionId: stored.meta.reviewerSessionId ?? null,
+		...(stored.meta.plannerSessionId && { plannerSessionId: stored.meta.plannerSessionId }),
 		reviewNone:
 			stored.meta.handoffReview?.reason ??
 			(stored.item.reviewer && "off" in stored.item.reviewer ? REVIEW_OFF_REASON[stored.item.reviewer.off] : null),
@@ -902,6 +908,9 @@ async function take(
 	}
 	if (outcome.item.run?.step.kind === "plan_review") stored.meta.criticSessionId = criticSessionId(outcome.item.id);
 	if (fact.kind === "default_place_ready") {
+		// The item's session was made just now, as its builder's: a planner it has plans in a session of its own.
+		if (stored.meta.pendingBuilder?.role === "planner")
+			stored.meta.plannerSessionId = plannerSessionId(outcome.item.id);
 		delete stored.meta.pendingBuilder;
 		stored.meta.reviewerSessionId = fact.reviewerSessionId;
 	}
@@ -2384,7 +2393,9 @@ function itemNetwork(meta: Pick<ItemMeta, "blockedSessions">) {
  * the stored meta, which the next write of the item stores.
  */
 function sessionsOf(meta: ItemMeta): string[] {
-	return [meta.sessionId, meta.reviewerSessionId, meta.criticSessionId].filter((id): id is string => !!id);
+	return [meta.sessionId, meta.reviewerSessionId, meta.criticSessionId, meta.plannerSessionId].filter(
+		(id): id is string => !!id,
+	);
 }
 
 const childSeconds = (item: FactoryItem) => (item.jobs ?? []).reduce((sum, j) => sum + j.spent.hostedSeconds, 0);
@@ -3407,7 +3418,9 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			? meta.criticSessionId
 			: "to" in effect && effect.to === "review"
 				? meta.reviewerSessionId
-				: meta.sessionId;
+				: "to" in effect && effect.to === "planner"
+					? (meta.plannerSessionId ?? meta.sessionId)
+					: meta.sessionId;
 	if (!sessionId) throw new Error("Review delivery has no reviewer session.");
 	const session = sessionActor(c, meta.uid, sessionId);
 	// Catch only the session RPC. A failure from GitHub or another actor still belongs to the retry queue.
@@ -3871,6 +3884,27 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			if (hostCaps(meta.repository.provider).hooks !== "app") return true; // The owner's index wakes these items.
 			return updateDirectory(c, meta, effect);
 		case "deliver": {
+			// A planner with a session of its own: made the first time it plans, at the item session's place.
+			if (effect.to === "planner" && meta.plannerSessionId) {
+				try {
+					await userActor(c, meta.uid).internalPlanner(meta.sessionId, item.context!);
+				} catch (error) {
+					await take(c, {
+						kind: "turn_ended",
+						key: effect.key,
+						at: Date.now(),
+						outcome: "error",
+						verified: null,
+						flags: [],
+						changes: false,
+						report: null,
+						refused: describeError(error),
+						spend: { tokens: 0, hostedSeconds: item.spent.hostedSeconds },
+					});
+					return true;
+				}
+				if (!c.vars.stored || !live(c.vars.stored.item, effect)) return false;
+			}
 			if (effect.to === "critic") {
 				try {
 					await userActor(c, meta.uid).internalPlanCritic(meta.sessionId, item.context!);
