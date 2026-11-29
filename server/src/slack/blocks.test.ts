@@ -3,7 +3,18 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChoiceId, FeaturePlan, ItemQuestion } from "../contract.js";
 import { CHOICES, choice } from "../factory/answered.js";
-import { cut, LIMITS, planPost, questionPost, slackChoices, withoutButtons, type Block } from "./blocks.js";
+import {
+	cut,
+	LIMITS,
+	planAnswerModal,
+	planPost,
+	questionPost,
+	revisionModal,
+	slackChoices,
+	withoutButtons,
+	type Block,
+} from "./blocks.js";
+import { parseInteraction } from "./interactions.js";
 import { hostCaps } from "../codehost/capabilities.js";
 import { postFor, resolvedLine, statusMessage, type SlackEffect, type SlackItem } from "./thread.js";
 
@@ -44,8 +55,38 @@ const plan = (over: Partial<FeaturePlan> = {}): FeaturePlan => ({
 	singleSuggested: null,
 	...over,
 });
-const elements = (blocks: Block[] | undefined) => (blocks?.find(b => b.type === "actions")?.elements ?? []) as Block[];
+const actionBlocks = (blocks: Block[] | undefined) => (blocks ?? []).filter(b => b.type === "actions");
+/** The message's own buttons: the row with "Open in Windlass". */
+const elements = (blocks: Block[] | undefined) =>
+	(actionBlocks(blocks).find(b => (b.elements as Block[]).some(e => e.action_id === "open"))?.elements ??
+		[]) as Block[];
 const texts = (blocks: Block[] | undefined) => JSON.stringify(blocks ?? []);
+type Inline = { type: string; text?: string; user_id?: string; style?: { bold?: boolean; italic?: boolean } };
+/** Every rich text element of the message, in order: what Slack shows of each rich text block. */
+const inlines = (blocks: Block[] | undefined): Inline[] =>
+	(blocks ?? []).filter(b => b.type === "rich_text").flatMap(b => (b.elements as Block[]).flatMap(walk));
+const walk = (node: Block): Inline[] =>
+	Array.isArray(node.elements) ? (node.elements as Block[]).flatMap(walk) : [node as unknown as Inline];
+/** A rich text block as Slack shows it: bold as *x*, italic as _x_, a member as <@U>, lists as • lines. */
+function shown(block: Block): string {
+	const inline = (e: Inline) =>
+		e.type === "user"
+			? `<@${e.user_id}>`
+			: e.style?.bold
+				? `*${e.text}*`
+				: e.style?.italic
+					? `_${e.text}_`
+					: (e.text ?? "");
+	return (block.elements as Block[])
+		.map(part =>
+			part.type === "rich_text_list"
+				? (part.elements as Block[]).map(item => "\n• " + walk(item).map(inline).join("")).join("")
+				: "\n" + walk(part).map(inline).join(""),
+		)
+		.join("")
+		.trim();
+}
+const richTexts = (blocks: Block[] | undefined) => (blocks ?? []).filter(b => b.type === "rich_text").map(shown);
 
 test("cut keeps the limit and never splits a surrogate pair", () => {
 	assert.equal(cut("short", 10), "short");
@@ -55,7 +96,7 @@ test("cut keeps the limit and never splits a surrogate pair", () => {
 	assert.equal(cut("ab😀cd", 4), "ab…");
 });
 
-test("plan post summarises the plan in plain words, cuts long lists and offers Approve, Request changes and Open", () => {
+test("plan post labels its sections, lists one item per line, cuts long lists and offers Approve, Request changes and Open", () => {
 	const ask = question({
 		id: "plan-q",
 		kind: "plan_approval",
@@ -66,33 +107,34 @@ test("plan post summarises the plan in plain words, cuts long lists and offers A
 			{ id: "give_up", label: "Give up" },
 		],
 	});
-	const post = planPost("i_1", ask, plan(), url, words);
-	const full = texts(post.full!.blocks);
-	assert.match(full, /Ship <!channel> search/);
+	const post = planPost("i_1", ask, plan(), url, words, "U1");
+	const full = post.full!.blocks!;
+	assert.equal(full[0]!.type, "header");
+	assert.match(texts(full), /Plan for Search work/);
+	assert.match(texts(full), /<@U1>, plan ready, waiting for approval here/);
+	const sections = richTexts(full);
+	assert.equal(sections[0], "*Goal*\nShip <!channel> search");
 	assert.ok(
-		post.full!.blocks!.every(
-			b =>
-				b.type !== "section" ||
-				(b.text as { type: string }).type === "plain_text" ||
-				!String((b.text as { text: string }).text).includes("<!"),
-		),
-		"builder text is plain_text only",
+		sections.includes("*Parts*\n" + [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `• Part ${n}`).join("\n") + "\nand 2 more"),
 	);
-	assert.match(full, /Plan for Search work/);
-	assert.match(full, /<@U1>, plan ready, waiting for approval here/);
-	assert.match(full, /Part 9/);
-	assert.doesNotMatch(full, /Part 10/);
-	assert.match(full, /and 2 more/);
-	assert.match(full, /Keep the old index\? \(recommended: No\)/);
-	assert.doesNotMatch(full, /Answered/);
+	assert.ok(sections.includes("*Checks*\n• pnpm test passes"));
+	assert.ok(sections.includes("*Questions*\nAnswer them here to approve the plan."));
+	assert.ok(sections.includes("Keep the old index?\nRecommended: No"));
+	assert.ok(sections.includes("Answered\nAnswered by <@U1>: yes"));
 	// Money in dollars, never tokens: a plan priced only in tokens shows no budget.
-	assert.doesNotMatch(full, /tokens|Budget|version/);
-	assert.doesNotMatch(full, /Full plan/, "one way to open the item: its button");
+	assert.doesNotMatch(texts(full), /tokens|Budget|version/);
+	assert.doesNotMatch(texts(full), /Full plan/, "one way to open the item: its button");
 	const priced = planPost("i_1", ask, plan({ budget: { tokens: 900_000, hostedSeconds: 3600, usd: 4.1 } }), url, words);
-	assert.match(texts(priced.full!.blocks), /Budget: up to about \$4\.10/);
+	assert.ok(richTexts(priced.full!.blocks).includes("*Budget*\nUp to about $4.10"));
+	// The short card first: the lead, the goal, the questions and the buttons; the details below.
+	const order = full.map(b => (b.type === "rich_text" ? shown(b).split("\n")[0] : b.type));
+	const main = full.indexOf(actionBlocks(full).at(-1)!);
+	assert.deepEqual(order.slice(0, 3), ["header", "section", "*Goal*"]);
+	assert.ok(order.indexOf("*Questions*") < main && main < order.indexOf("*Parts*"));
+	assert.ok(order.indexOf("*Parts*") < order.indexOf("*Checks*"));
 	// Approval waits for the open question.
 	assert.deepEqual(
-		elements(post.full!.blocks).map(b => b.action_id),
+		elements(full).map(b => b.action_id),
 		["revise", "open"],
 	);
 	const ready = planPost("i_1", ask, plan({ questions: [{ id: "p2", text: "Answered", answer: "yes" }] }), url, words);
@@ -103,18 +145,229 @@ test("plan post summarises the plan in plain words, cuts long lists and offers A
 	);
 	assert.equal(buttons[0]!.style, "primary");
 	assert.deepEqual(JSON.parse(String(buttons[0]!.value)), { i: "i_1", q: "plan-q", v: 2, c: "approve" });
+	assert.ok(!richTexts(ready.full!.blocks).some(text => text.startsWith("*Questions*\nAnswer")));
 	assert.doesNotMatch(post.brief.text, /Ship/);
-	assert.doesNotMatch(texts(post.brief.blocks), /Ship/);
+	assert.doesNotMatch(texts(post.brief.blocks), /Ship|Keep the old index/);
 	assert.match(texts(post.brief.blocks), /\*Search work\*\\n<@U1>, plan ready, waiting for approval/);
+	assert.match(texts(post.brief.blocks), /This plan has open questions\. Answer them in Windlass before approving\./);
 	assert.deepEqual(
 		elements(ready.brief.blocks).map(b => b.action_id),
 		["approve", "revise", "open"],
 	);
-	assert.ok(post.full!.blocks!.length <= 50);
-	for (const block of post.full!.blocks!) {
+	assert.doesNotMatch(texts(ready.brief.blocks), /open questions/);
+	assert.ok(full.length <= 50);
+	for (const block of full) {
 		const text = (block.text as { text?: string } | undefined)?.text;
 		if (text) assert.ok(text.length <= LIMITS.section);
 	}
+});
+
+test("what others wrote reaches a plan post only as plain text: no mrkdwn, links or mentions", () => {
+	const hostile = "*bold* <https://evil.test|click> <@U666> <!here> :fire:";
+	const ask = question({ id: "plan-q", kind: "plan_approval", choices: [choice("approve"), choice("revise")] });
+	const post = planPost(
+		"i_1",
+		ask,
+		plan({
+			spec: { goal: hostile, requirements: [], outOfScope: [], acceptance: [hostile] },
+			subtasks: [0, 1].map(n => ({
+				key: `s${n}`,
+				title: hostile,
+				brief: "",
+				acceptance: [],
+				dependsOn: [],
+				owns: [],
+				budget: { tokens: 1 },
+			})),
+			questions: [
+				{ id: "p1", text: hostile, why: hostile, options: [hostile, "b"], recommended: hostile },
+				{ id: "p2", text: hostile, answer: hostile },
+			],
+		}),
+		url,
+		words,
+		"U1",
+	);
+	for (const message of [post.brief, post.full!]) {
+		for (const block of message.blocks!) {
+			// Our own mrkdwn (the lead) never carries their words.
+			const mrkdwn = JSON.stringify(block).match(/"type":"mrkdwn","text":"[^"]*"/g) ?? [];
+			for (const text of mrkdwn) assert.ok(!text.includes("evil.test") && !text.includes("U666"), text);
+		}
+		// In rich text, their words are text elements; the only member named is the item's person.
+		for (const e of inlines(message.blocks)) {
+			assert.ok(e.type === "text" || (e.type === "user" && e.user_id === "U1"), JSON.stringify(e));
+		}
+	}
+	assert.ok(inlines(post.full!.blocks).some(e => e.text === hostile));
+	// Button labels are plain_text.
+	for (const block of actionBlocks(post.full!.blocks))
+		for (const e of block.elements as Block[])
+			if (e.text) assert.equal((e.text as { type: string }).type, "plain_text");
+});
+
+test("an open plan question offers its options, the recommended one marked, and a menu when there are many", () => {
+	const ask = question({ id: "plan-q", kind: "plan_approval", choices: [choice("revise")] });
+	const many = Array.from({ length: 7 }, (_, n) => `Option ${n}`);
+	const post = planPost(
+		"i_1",
+		ask,
+		plan({
+			subtasks: [],
+			questions: [
+				{ id: "few", text: "Which index?", options: ["Old", "New"], recommended: "New" },
+				{ id: "many", text: "Which shard?", options: many, recommended: "Option 3" },
+				{ id: "free", text: "What should it be called?", recommended: "search" },
+				{ id: "done", text: "Keep logs?", answer: "No", answeredBy: "critic" },
+			],
+		}),
+		url,
+		words,
+		null,
+	);
+	const rows = actionBlocks(post.full!.blocks);
+	const [few, menu, free, recommended, main] = rows;
+	assert.equal(rows.length, 5);
+	assert.deepEqual(
+		(few!.elements as Block[]).map(b => [b.action_id, (b.text as { text: string }).text, b.style ?? null]),
+		[
+			["plan_answer:few:0", "Old", null],
+			["plan_answer:few:1", "New (recommended)", "primary"],
+		],
+	);
+	assert.deepEqual(JSON.parse(String((few!.elements as Block[])[1]!.value)), {
+		i: "i_1",
+		q: "plan-q",
+		v: 2,
+		c: "plan_answer",
+		p: "few",
+		o: 1,
+	});
+	const select = (menu!.elements as Block[])[0]!;
+	assert.equal(select.type, "static_select");
+	assert.deepEqual(JSON.parse(String(menu!.block_id)), { i: "i_1", q: "plan-q", v: 2, c: "plan_answer", p: "many" });
+	const options = select.options as { text: { text: string }; value: string }[];
+	assert.equal(options.length, 7);
+	assert.deepEqual(options[3], {
+		text: { type: "plain_text", text: "Option 3 (recommended)", emoji: false },
+		value: "3",
+	});
+	// A question without options is answered in a dialog, as the web's text field.
+	assert.deepEqual(
+		(free!.elements as Block[]).map(b => [b.action_id, JSON.parse(String(b.value))]),
+		[["plan_write:free", { i: "i_1", q: "plan-q", v: 2, c: "plan_write", p: "free" }]],
+	);
+	assert.deepEqual(
+		(recommended!.elements as Block[]).map(b => [
+			b.action_id,
+			(b.text as { text: string }).text,
+			JSON.parse(String(b.value)),
+		]),
+		[["plan_recommended", "Use the recommended answers", { i: "i_1", q: "plan-q", v: 2, c: "plan_recommended" }]],
+	);
+	assert.deepEqual(
+		(main!.elements as Block[]).map(b => b.action_id),
+		["revise", "open"],
+	);
+	const sections = richTexts(post.full!.blocks);
+	assert.ok(sections.includes("What should it be called?\nRecommended: search"));
+	assert.ok(sections.includes("Keep logs?\nAnswered by the plan reviewer: No"));
+	// The item's person without a Slack member is named in words.
+	const unlinked = planPost("i_1", ask, plan({ questions: [{ id: "p", text: "Q?", answer: "A" }] }), url, words);
+	assert.ok(richTexts(unlinked.full!.blocks).includes("Q?\nAnswered by the person who asked: A"));
+	// One open question whose recommendation is a button needs no second button for it.
+	const one = planPost(
+		"i_1",
+		ask,
+		plan({ questions: [{ id: "few", text: "Which?", options: ["A", "B"], recommended: "B" }] }),
+		url,
+		words,
+	);
+	assert.ok(!actionBlocks(one.full!.blocks).some(b => (b.elements as Block[])[0]!.action_id === "plan_recommended"));
+	// Long labels are cut to Slack's button and option limits, keeping the mark.
+	const long = "x".repeat(200);
+	const cutPost = planPost(
+		"i_1",
+		ask,
+		plan({ questions: [{ id: "l", text: "Long?", options: [long, "y"], recommended: long }] }),
+		url,
+		words,
+	);
+	const label = ((actionBlocks(cutPost.full!.blocks)[0]!.elements as Block[])[0]!.text as { text: string }).text;
+	assert.ok(label.length <= LIMITS.button && label.endsWith("… (recommended)"), label);
+});
+
+test("presses and dialogs that answer a plan question are read back as the item's plan answers", () => {
+	const payload = (body: object) =>
+		new URLSearchParams({
+			payload: JSON.stringify({ team: { id: "T1" }, user: { id: "U1" }, trigger_id: "t", ...body }),
+		}).toString();
+	const message = { container: { channel_id: "C1", message_ts: "1.2" }, message: { ts: "1.2", text: "", blocks: [] } };
+	const value = { i: "i_1", q: "plan-q", v: 2, c: "plan_answer", p: "few", o: 1 };
+	const pressed = parseInteraction(
+		payload({
+			type: "block_actions",
+			...message,
+			actions: [{ action_id: "plan_answer:few:1", value: JSON.stringify(value) }],
+		}),
+	);
+	assert.deepEqual(pressed?.value, value);
+	assert.equal(pressed?.message?.ts, "1.2");
+	const base = { i: "i_1", q: "plan-q", v: 2, c: "plan_answer", p: "many" };
+	const chosen = parseInteraction(
+		payload({
+			type: "block_actions",
+			...message,
+			actions: [
+				{
+					type: "static_select",
+					action_id: "plan_option",
+					block_id: JSON.stringify(base),
+					selected_option: { value: "6" },
+				},
+			],
+		}),
+	);
+	assert.deepEqual(chosen?.value, { ...base, o: 6 });
+	for (const bad of ["12", "-1", "x"])
+		assert.equal(
+			parseInteraction(
+				payload({
+					type: "block_actions",
+					...message,
+					actions: [{ type: "static_select", block_id: JSON.stringify(base), selected_option: { value: bad } }],
+				}),
+			),
+			null,
+		);
+	assert.equal(
+		parseInteraction(
+			payload({ type: "block_actions", ...message, actions: [{ value: JSON.stringify({ ...value, p: "Bad key" }) }] }),
+		),
+		null,
+	);
+	// The dialog's text is the answer; its question rides in the dialog's metadata.
+	const modal = planAnswerModal({ i: "i_1", q: "plan-q", v: 2, c: "plan_write", p: "free", ch: "C1", th: "1.0" }, 4000);
+	assert.equal(modal.callback_id, "windlass_plan_answer");
+	assert.match(
+		JSON.stringify(modal.blocks),
+		/"type":"plain_text_input","action_id":"note","multiline":false,"max_length":4000/,
+	);
+	const submit = (view: Block, note: string) =>
+		parseInteraction(
+			payload({ type: "view_submission", view: { ...view, state: { values: { note: { note: { value: note } } } } } }),
+		);
+	const typed = submit(modal, "  search-v2 ");
+	assert.deepEqual(typed?.value, { i: "i_1", q: "plan-q", v: 2, c: "plan_answer", p: "free" });
+	assert.equal(typed?.note, "  search-v2 ");
+	assert.equal(typed?.channelId, "C1");
+	assert.equal(typed?.threadTs, "1.0");
+	assert.equal(submit(modal, "   "), null);
+	// Each dialog submits only its own choice.
+	const revise = revisionModal({ i: "i_1", q: "plan-q", v: 2, c: "revise", ch: "C1" }, 4000);
+	assert.equal(submit({ ...revise, private_metadata: modal.private_metadata }, "x"), null);
+	assert.equal(submit({ ...modal, callback_id: "__proto__" }, "x"), null);
+	assert.equal(submit(revise, "Split it")?.value.c, "revise");
 });
 
 test("plan post leaves Approve to Windlass when a part works without asking", () => {
@@ -231,10 +484,13 @@ test("resolution lines say who answered and where, without buttons", () => {
 
 test("a closed plan keeps what was approved: only its buttons become a line", () => {
 	const ask = question({ kind: "plan_approval", choices: [choice("approve"), choice("revise")] });
-	const post = planPost("i_1", ask, plan({ questions: [] }), url, words);
+	const post = planPost("i_1", ask, plan({ questions: [{ id: "p", text: "Q?", options: ["A", "B"] }] }), url, words);
 	const closed = withoutButtons(post.full!, "✓ Approved by <@U1>");
-	assert.deepEqual(elements(closed.blocks), []);
-	assert.deepEqual(closed.blocks!.slice(0, -1), post.full!.blocks!.slice(0, -1));
+	assert.deepEqual(actionBlocks(closed.blocks), [], "the questions' buttons go too");
+	assert.deepEqual(
+		closed.blocks!.slice(0, -1),
+		post.full!.blocks!.filter(b => b.type !== "actions"),
+	);
 	assert.deepEqual(closed.blocks!.at(-1), {
 		type: "context",
 		elements: [{ type: "mrkdwn", text: "✓ Approved by <@U1>" }],
@@ -261,6 +517,7 @@ const singleAsk = (over: Partial<ItemQuestion> = {}) =>
 		id: "single-q",
 		kind: "single_suggested",
 		text: "Automatic approval requires a plan based on trusted inputs.\nOne small docs edit to CONTRIBUTING.md.",
+		criticReason: "Automatic approval requires a plan based on trusted inputs.",
 		recommended: "run_single",
 		choices: [choice("run_single"), choice("orchestrate_anyway")],
 		...over,
@@ -280,16 +537,27 @@ test("a one-implementer plan is posted as a plan, listing its open questions and
 		slackChoices(ask, open).map(c => c.id),
 		["orchestrate_anyway"],
 	);
-	const post = planPost("i_1", ask, open, url, words);
+	const post = planPost("i_1", ask, open, url, words, "U1");
 	const full = texts(post.full!.blocks);
 	assert.match(full, /One agent can do this: Search work/);
 	assert.doesNotMatch(full, /version/);
-	assert.match(full, /Goal: Ship <!channel> search/);
-	assert.match(full, /One small docs edit to CONTRIBUTING\.md/);
-	assert.match(full, /Keep the old index\? \(recommended: No\)/);
-	assert.match(full, /Answer the open questions in Windlass before approving\./);
-	assert.match(full, /pnpm test passes/);
+	const sections = richTexts(post.full!.blocks);
+	assert.equal(sections[0], "*Goal*\nShip <!channel> search");
+	// The planner's case is labelled; why it was not approved automatically is a note of its own.
+	assert.ok(sections.includes("*Why one agent*\nOne small docs edit to CONTRIBUTING.md."));
+	assert.ok(!sections.some(text => text.includes("Automatic approval")));
+	assert.match(
+		full,
+		/"type":"context","elements":\[\{"type":"plain_text","text":"Automatic approval requires a plan based on trusted inputs\./,
+	);
+	assert.ok(sections.includes("Keep the old index?\nRecommended: No"));
+	assert.ok(sections.includes("*Checks*\n• pnpm test passes"));
 	assert.doesNotMatch(full, /Parts/, "no empty parts list");
+	assert.doesNotMatch(full, /in Windlass before approving/, "answered here");
+	assert.deepEqual(
+		actionBlocks(post.full!.blocks).flatMap(b => (b.elements as Block[]).map(e => e.action_id)),
+		["plan_write:p1", "plan_recommended", "choice:orchestrate_anyway", "open"],
+	);
 	for (const message of [post.brief, post.full!])
 		assert.deepEqual(labelled(message.blocks), [
 			["choice:orchestrate_anyway", "Plan it in parts", null],
@@ -360,7 +628,7 @@ test("every choice Slack can show has a short label that Slack does not cut", ()
 			b => b.action_id !== "open",
 		),
 	);
-	assert.equal(shown.length, ids.length - 3, "reply, raise and add_secret need input");
+	assert.equal(shown.length, ids.length - 2, "reply and add_secret need input");
 	for (const b of shown) {
 		const text = (b.text as { text: string }).text;
 		assert.ok(text.length <= 30 && text.length <= LIMITS.button && !text.endsWith("…"), text);
@@ -402,8 +670,12 @@ const slackItem = (over: object = {}): SlackItem => ({
 	modeReason: "quick",
 });
 const page = { title: "Add <dark> mode", question: null, plan: null, canRetry: true };
-const posted = (s: SlackItem, event: SlackEffect["event"], extra: Partial<SlackEffect> = {}, on = page) =>
-	postFor(s, on, { kind: "slack_write", key: "k", event, ...extra }, url);
+const posted = (
+	s: SlackItem,
+	event: SlackEffect["event"],
+	extra: Partial<SlackEffect> = {},
+	on: Parameters<typeof postFor>[1] = page,
+) => postFor(s, on, { kind: "slack_write", key: "k", event, ...extra }, url);
 const said = (post: ReturnType<typeof posted>) => texts(post?.brief.blocks);
 const prLink = (words: string) => `<${pull.url}|${words}>`;
 
@@ -467,4 +739,31 @@ test("the status message follows the item with one line, its mode and its link",
 	assert.match(shown, /Plan first: Windlass writes a plan and waits for approval/);
 	assert.ok(shown.includes(`<${url}|Open in Windlass>`));
 	assert.match(texts(statusMessage(slackItem({ state: "done" }), page, url).brief.blocks), /🟢/);
+});
+
+test("a plan its person edited is shown in its card again, without saying it changed after a note", () => {
+	const ask = question({ id: "q2", kind: "plan_approval", choices: [choice("approve"), choice("revise")] });
+	const on = { ...page, question: ask, plan: plan({ questions: [{ id: "p", text: "Q?", answer: "A" }] }) };
+	const s = slackItem({ state: "waiting", pr: null, mode: "orchestrate" });
+	const edited = posted(s, "plan", { question: "q2", replaces: "q1" }, on);
+	assert.doesNotMatch(texts(edited!.full!.blocks), /Changed after your note/);
+	assert.ok(richTexts(edited!.full!.blocks).includes("Q?\nAnswered by <@U1>: A"));
+	assert.deepEqual(
+		elements(edited!.full!.blocks).map(b => b.action_id),
+		["approve", "revise", "open"],
+	);
+	assert.match(texts(posted(s, "plan", { question: "q2" }, on)!.full!.blocks), /Changed after your note/);
+});
+
+test("a raise is pressed as on the web, said in dollars or without an amount", () => {
+	const ask = (label: string) => question({ kind: "budget", recommended: "raise", choices: [{ id: "raise", label }] });
+	const label = (post: ReturnType<typeof questionPost>) =>
+		(elements(post.full!.blocks)[0]!.text as { text: string }).text;
+	assert.equal(label(questionPost("i_1", ask("Give it $2 more"), url, words)), "Give it $2 more");
+	assert.equal(label(questionPost("i_1", ask("Give it 400K more tokens"), url, words)), "Go on");
+	assert.deepEqual(JSON.parse(String(elements(questionPost("i_1", ask("Go on"), url, words).full!.blocks)[0]!.value)), {
+		i: "i_1",
+		q: "q1",
+		c: "raise",
+	});
 });

@@ -168,13 +168,19 @@ function slackEffects({ updates, next }: Rendering): SlackEffect[] {
 	const effects: SlackEffect[] = [];
 	const add = (event: SlackEffect["event"], identity = "", extra: Partial<SlackEffect> = {}) =>
 		effects.push({ kind: "slack_write", event, key: [next.id, event, identity].join(":"), ...extra });
+	// A plan replaced by the person's edit of it is the same plan card, edited in place: no closing line, no new post.
+	const edited = new Set(updates.flatMap(update => (update.kind === "plan" && update.edited ? [update.edited] : [])));
 	for (const update of updates) {
 		if (update.kind === "filed") add("started");
+		else if (update.kind === "question_resolved" && edited.has(update.question)) continue;
 		else if (update.kind === "question_resolved") {
 			const asked = update.how !== "closed" && update.how.note ? { asked: update.how.note.slice(0, 200) } : {};
 			add("resolved", update.question, { question: update.question, line: resolvedText(update.how), ...asked });
 		} else if (update.kind === "question" || update.kind === "plan")
-			add(update.kind, update.question, { question: update.question });
+			add(update.kind, update.question, {
+				question: update.question,
+				...(update.kind === "plan" && update.edited && { replaces: update.edited }),
+			});
 		else if (update.kind === "pr" && update.pr) add("pr", String(update.pr.number));
 		else if (update.kind === "handed_over") add("ready", String(next.revision));
 		else if (update.kind === "done") add("done", String(next.revision));

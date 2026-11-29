@@ -1509,6 +1509,12 @@ export class FakeWindlass implements Windlass {
 														options: ["Yes", "No"],
 														...(text.includes("(recommend-newline)") && { recommended: "Yes" }),
 													},
+													...(text.includes("(free-question)")
+														? [
+																{ id: "heading", text: "What should the note's heading say?", recommended: "Checks" },
+																{ id: "audience", text: "Who reads the note?" },
+															]
+														: []),
 												]
 											: [],
 										singleSuggested: single ? "Only one file." : null,

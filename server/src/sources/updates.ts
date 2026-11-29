@@ -49,8 +49,11 @@ export type ItemUpdate =
 	/** A draft started. */
 	| { kind: "started" }
 	| { kind: "question_resolved"; question: string; how: Resolution }
-	/** A new question; `plan` when it asks to approve the feature plan its turn proposed (`PLAN_KINDS`). */
-	| { kind: "question" | "plan"; question: string }
+	/**
+	 * A new question; `plan` when it asks to approve the feature plan its turn proposed (`PLAN_KINDS`). `edited`: the
+	 * plan question it replaces, when the person's edit of the plan (its answers, budgets or places) closed that one.
+	 */
+	| { kind: "question" | "plan"; question: string; edited?: string }
 	/** The pull request changed; `first` when the item had none before. */
 	| { kind: "pr"; pr: { number: number; url: string } | null; first: boolean }
 	| { kind: "handed_over" }
@@ -114,8 +117,15 @@ export function itemUpdates(
 			question: closed.id,
 			how: fact ? resolution(closed, fact, by) : "closed",
 		});
-	if (next.question && next.question.id !== before?.question?.id)
-		updates.push({ kind: asksPlan(next) ? "plan" : "question", question: next.question.id });
+	if (next.question && next.question.id !== before?.question?.id) {
+		const plan = asksPlan(next);
+		const edited = plan && fact?.kind === "edit_plan" && closed && PLAN_KINDS.has(closed.kind as QuestionKind);
+		updates.push({
+			kind: plan ? "plan" : "question",
+			question: next.question.id,
+			...(edited && { edited: closed.id }),
+		});
+	}
 	if (before?.pr?.number !== next.pr?.number) updates.push({ kind: "pr", pr: next.pr, first: !before?.pr });
 	if (
 		(handoff && !next.run?.ci?.autoMergeKey) ||
