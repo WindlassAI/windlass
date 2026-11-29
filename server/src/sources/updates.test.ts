@@ -238,3 +238,26 @@ test("a Linear issue hears every status change, a notice when someone must act, 
 		],
 	);
 });
+
+test("a plan question that replaces one closed with no one's answer moves the status but posts no second notice", () => {
+	const id = "i_twice";
+	const run = { n: 1, step: { n: 1, attempt: 1, kind: "refine" }, ci: null };
+	const ask = (n: number, kind: string) => ({ id: `${id}:q${n}`, kind, choices: [{ id: "approve", label: "Approve" }] });
+	const base = { id, state: "waiting", pr: null, featurePlan: { status: "proposed" }, filedTurn: `${id}:1:1:1`, run };
+	const before = { ...base, revision: 5, question: ask(5, "plan_approval") };
+	const next = { ...base, revision: 6, question: ask(6, "single_suggested") };
+	const updates = itemUpdates(before as FactoryItem, next as FactoryItem, { kind: "turn_ended" });
+	assert.deepEqual(updates, [
+		{ kind: "question_resolved", question: `${id}:q5`, how: "closed" },
+		{ kind: "plan", question: `${id}:q6` },
+	]);
+	const meta = { meta: { linear: {}, jira: {}, slack: {} } } as Recorded;
+	const effects = rows(sourceEffects(bindingsOf(meta), updates, next as FactoryItem, { url: "u" }));
+	assert.equal(
+		effects.some(effect => "notice" in effect),
+		false,
+		"no notice for a plan that replaced an unanswered one",
+	);
+	// Slack posts the new card: it is where the question is answered.
+	assert.ok(effects.some(effect => effect.kind === "slack_write" && effect.event === "plan"));
+});
