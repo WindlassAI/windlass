@@ -46,7 +46,8 @@ import { feedCounts, type FeedFilters } from "../lib/repositories";
 import { navigate } from "../lib/router";
 import { submissionOf, type Submission } from "../lib/submission";
 import { useApp, useAuth } from "../state/app";
-import { useCatalogs, useConnectedDefault, useHostedCredentials, useModels, useNow } from "../state/hooks";
+import { useCatalogs, useHostedCredentials, useModels, useNow } from "../state/hooks";
+import { useConnectionInputs, useConnections } from "../state/connections";
 import { agentModelsOf } from "../lib/subtask-agents";
 import { DefaultsProblem, useFilingDefaults, useCatalog } from "../components/StartComposer";
 import { effortChoices, effortsOf, harnessOptions } from "../lib/models";
@@ -391,6 +392,7 @@ export function NewItemDialog({
 	const mine = machinesInfo === null ? [] : (machines.list ?? []);
 	const { saved, account, problem: defaultsProblem, retry } = useFilingDefaults(repositoryId);
 	const keys = useHostedCredentials();
+	const connection = useConnectionInputs();
 	const accountModels = useModels();
 	// What this item changes for itself; everything else comes from the repository, then your defaults.
 	const [changing, setChanging] = useState(false);
@@ -406,9 +408,9 @@ export function NewItemDialog({
 		account: account.settings?.defaults,
 		repository: saved.defaults,
 		sizes: platform.info?.hostedSizes,
-		connected: useConnectedDefault(
-			keys,
+		connections: useConnections(
 			machinesInfo !== null && machines.list === null && machines.error === null ? null : mine,
+			connection,
 		),
 	};
 	const placeLayer =
@@ -492,6 +494,7 @@ export function NewItemDialog({
 		!defaultsProblem &&
 		!defaultsLoading &&
 		!machinesLoading &&
+		!connection.reading &&
 		title.trim() !== "" &&
 		!tooMany &&
 		!tooLong &&

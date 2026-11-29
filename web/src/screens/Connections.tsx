@@ -18,7 +18,7 @@ import { useEffect, useRef, useState } from "react";
 import { THIS_MACHINE_CLAUDE_COMMAND } from "../../../server/src/contract/machine-setup.js";
 import type { ResolvedRun } from "../../../server/src/factory/resolve-run";
 import { payWithFor } from "../../../server/src/pay-with.js";
-import { connectedDefault, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
+import { usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { ChatgptPlan } from "../components/ChatgptPlan";
 import { ClaudePlan } from "../components/ClaudePlan";
 import { Command } from "../components/Command";
@@ -34,6 +34,7 @@ import {
 	type ConnectionInputs,
 	type CredentialRow,
 	type CredentialRowId,
+	connectionsOf,
 	connectionsTarget,
 	credentialRows,
 	hostedCell,
@@ -172,8 +173,8 @@ function useRunNow(inputs: ConnectionInputs | null, machines: readonly MachineSu
 	const run = runOf({
 		account: defaults,
 		sizes: platform.info.hostedSizes,
-		// As everywhere else (`useConnectedDefault`): the demo user starts on the deployment's agent.
-		connected: auth.profile.demo ? undefined : connectedDefault(credentials, inputs.chatgpt, machines),
+		// As everywhere else (`useConnections`): the demo user starts on the deployment's agent.
+		connections: auth.profile.demo ? undefined : connectionsOf(inputs, machines),
 	});
 	const list = usesAccountModels(run.agent)
 		? models.list

@@ -27,6 +27,7 @@ import {
 	usesAccountModels,
 } from "../../../server/src/sandbox/harnesses.js";
 import { PAY_WITH_HARNESSES, payWithFor, planPays } from "../../../server/src/pay-with.js";
+import type { Connections } from "../../../server/src/sandbox/connected-default.js";
 import type { ReportedHarness } from "./acp";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "./acp";
 import { clockTime } from "./format";
@@ -160,6 +161,18 @@ export function hostedPaidBy(
 	if (plan && rule.payWith !== "key")
 		return { provider: plan, plan: true, ...(rule.payWith === "plan-then-key" && key && { backup: key.provider }) };
 	return rule.payWith === "plan" ? null : key;
+}
+
+/**
+ * What the account connected, as the server's default agent and place read it (`connectedDefault`): what pays on
+ * Hosted, the ChatGPT sign-in with whether this user may pay with plans there, and the machines.
+ */
+export function connectionsOf(inputs: ConnectionInputs, machines: readonly MachineSummary[]): Connections {
+	return {
+		credentials: hostedCredentialsFrom(inputs),
+		chatgpt: { connected: inputs.chatgpt, plansAllowed: inputs.plans.allowed },
+		machines,
+	};
 }
 
 /** A payer in the words a run line uses: "Claude plan · key as backup", "Anthropic key". */

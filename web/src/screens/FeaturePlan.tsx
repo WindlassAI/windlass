@@ -27,7 +27,7 @@ import { showsSubtasks } from "../components/Subtasks";
 import { Menu, type MenuItem, type MenuSpec } from "../components/ui/Menu";
 import { AgentGlyph, Pill } from "../components/ui/Pill";
 import { machineLabel } from "../lib/machines";
-import { usePayerInputs } from "../state/connections";
+import { useConnectionInputs, usePayerInputs } from "../state/connections";
 import { HARNESS_NAMES } from "../lib/acp";
 import { SOURCE_WORDS, placeName, payerWords, runModelName, sourceOf } from "../lib/run";
 import { runAgent, type ResolvedRun } from "../../../server/src/factory/resolve-run";
@@ -1608,7 +1608,7 @@ function PlanRoutes({
 	refusal: string | null;
 }) {
 	const heading = useId();
-	const payerInputs = usePayerInputs();
+	const payerInputs = usePayerInputs(useConnectionInputs());
 	const parent = parentPlaceName(view.place, machines);
 	const done = new Set(view.completedSubtasks ?? []);
 	return (

@@ -1,6 +1,7 @@
 /** The run line's payer: what the Connections page says pays at the run's place, never a payer saved on the item. */
 import type { AccountDefaults, MachineSummary, ModelPlanStatus } from "@contract";
 import { describe, expect, it } from "vitest";
+import type { Connections } from "../../../server/src/sandbox/connected-default.js";
 import type { ConnectionInputs } from "./connections";
 import { payerWords, runOf } from "./run";
 
@@ -46,25 +47,53 @@ describe("payerWords", () => {
 	});
 });
 
+/** A machine as the Machines page lists it, its runner offering Claude Code and Codex, signed in to those named. */
+const machineOf = (name: string, signedIn: ("claude" | "codex")[]) =>
+	({
+		machineId: `m_${name}`,
+		name,
+		status: "online",
+		egress: "open",
+		warnings: [],
+		profiles: [{ id: "docker-hardened", available: true }],
+		harnesses: (["claude", "codex"] as const).map(id => ({
+			id,
+			signIn: signedIn.includes(id) ? "token" : "none",
+			method: id === "codex" ? "chatgpt" : "subscription",
+		})),
+	}) as unknown as MachineSummary;
+const connections = (credentials: Connections["credentials"], machines: MachineSummary[] = []): Connections => ({
+	credentials,
+	chatgpt: { connected: false, plansAllowed: true },
+	machines,
+});
+const claudePlan = { provider: "anthropic" as const, plan: true as const, checkedAt: 1 };
+
 describe("the agent with nothing saved or chosen", () => {
 	it("is the one the account's connections pay for, under any saved or chosen agent", () => {
 		expect(runOf({}).agent).toBe("windlass");
-		expect(runOf({ connected: { harness: "claude" } }).agent).toBe("claude");
-		expect(runOf({ connected: { harness: "claude" } }, "planner").agent).toBe("claude");
-		expect(runOf({ connected: { harness: "claude" }, item: { harness: "windlass" } }).agent).toBe("windlass");
-		expect(runOf({ connected: { harness: "claude" }, item: { machineModel: "opus" } }).model).toBe("opus");
+		const claude = connections([claudePlan]);
+		expect(runOf({ connections: claude }).agent).toBe("claude");
+		expect(runOf({ connections: claude }, "planner").agent).toBe("claude");
+		expect(runOf({ connections: claude, item: { harness: "windlass" } }).agent).toBe("windlass");
+		expect(runOf({ connections: claude, item: { machineModel: "opus" } }).model).toBe("opus");
 	});
 
-	it("runs on the machine it is signed in on, under any saved or chosen place", () => {
-		const connected = { harness: "claude" as const, place: { machine: "m_mac" } };
-		const run = runOf({ connected });
+	it("runs on a machine an agent is signed in on where nothing pays on Hosted, matching what is saved or chosen", () => {
+		const mac = machineOf("mac", ["claude"]);
+		const nas = machineOf("nas", ["codex"]);
+		const given = connections([], [mac, nas]);
+		const run = runOf({ connections: given });
 		expect([run.place, run.agent, run.payer]).toEqual([{ machine: "m_mac" }, "claude", "machine"]);
 		expect(run.sources).toMatchObject({ place: "deployment", agent: "deployment" });
-		expect(runOf({ connected }).place).toEqual(runOf({ connected }, "planner").place);
-		// A saved or chosen place wins, and so does an agent, each on its own.
-		expect(runOf({ connected, account: { place: "hosted" } as AccountDefaults }).place).toBe("hosted");
-		expect(runOf({ connected, item: { place: { machine: "m_nas" } } }).place).toEqual({ machine: "m_nas" });
-		const chosen = runOf({ connected, item: { harness: "codex" } });
-		expect([chosen.place, chosen.agent]).toEqual([{ machine: "m_mac" }, "codex"]);
+		expect(runOf({ connections: given }).place).toEqual(runOf({ connections: given }, "planner").place);
+		// A saved or chosen place wins, and the agent is one that runs there: none on Hosted pays, so Windlass.
+		const hosted = runOf({ connections: given, account: { place: "hosted" } as AccountDefaults });
+		expect([hosted.place, hosted.agent]).toEqual(["hosted", "windlass"]);
+		const onNas = runOf({ connections: given, item: { place: { machine: "m_nas" } } });
+		expect([onNas.place, onNas.agent]).toEqual([{ machine: "m_nas" }, "codex"]);
+		// A chosen agent runs where it is signed in, not on the machine another agent is.
+		const chosen = runOf({ connections: given, item: { harness: "codex" } });
+		expect([chosen.place, chosen.agent]).toEqual([{ machine: "m_nas" }, "codex"]);
 	});
 });

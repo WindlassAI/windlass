@@ -15,9 +15,10 @@ import {
 } from "@contract";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { PAY_WITH_HARNESSES } from "../../../server/src/pay-with.js";
-import { connectedDefault, keyProviders, machineHarness } from "../../../server/src/sandbox/harnesses.js";
+import { keyProviders, machineHarness } from "../../../server/src/sandbox/harnesses.js";
+import { connectedDefault } from "../../../server/src/sandbox/connected-default.js";
 import { HARNESS_NAMES } from "../lib/acp";
-import { type ConnectionInputs, anyAgentConnected, hostedCell, hostedCredentialsFrom } from "../lib/connections";
+import { type ConnectionInputs, anyAgentConnected, connectionsOf, hostedCell } from "../lib/connections";
 import { relativeTime } from "../lib/format";
 import { machineLabel } from "../lib/machines";
 import { SOURCE_NAMES } from "../lib/models";
@@ -761,9 +762,7 @@ function FirstItemStep({
 	}, [client, auth, repository.id]);
 	const tasks = starterTasks(issues ?? []);
 	// The agent the account's connections pay for, as the server decides it for anything filed with none chosen.
-	const agent = anyAgentConnected(inputs, [])
-		? connectedDefault(hostedCredentialsFrom(inputs), inputs.chatgpt, []).harness
-		: null;
+	const agent = anyAgentConnected(inputs, []) ? connectedDefault(connectionsOf(inputs, [])).harness : null;
 	const own = chosen === OWN ? itemOf(text) : null;
 	const task = own
 		? { title: own.title, body: own.body || text.trim() }
@@ -779,7 +778,8 @@ function FirstItemStep({
 			// A starter task is small: one agent, no plan first.
 			mode: "single" as const,
 			start: true,
-			...(agent && agent !== "windlass" && { harness: agent }),
+			// The agent the step names, by name: Windlass included.
+			...(agent && { harness: agent }),
 		};
 		asked.current = submissionOf(JSON.stringify(input), asked.current);
 		setBusy(true);

@@ -3,16 +3,25 @@
  * sign-in (`ConnectionInputs`, lib/connections.ts), read again whenever a key or plan changes (`PROVIDERS_CHANGED`),
  * and the Pay-with choices (server/src/pay-with.ts).
  */
-import type { PayWithChoice, PayWithPatch } from "@contract";
+import type { MachineSummary, PayWithChoice, PayWithPatch } from "@contract";
 import { useCallback, useEffect, useState } from "react";
-import type { ConnectionInputs } from "../lib/connections";
+import type { Connections } from "../../../server/src/sandbox/connected-default.js";
+import { type ConnectionInputs, connectionsOf } from "../lib/connections";
 import { useApp, useAuth } from "./app";
 import { PROVIDERS_CHANGED, readKeysAndPlans, useChatgpt, watchModelChanges } from "./hooks";
 
 /** Reads the keys and plans again, wherever they are shown. */
 const rereadProviders = () => window.dispatchEvent(new Event(PROVIDERS_CHANGED));
 
-export function useConnectionInputs(): { inputs: ConnectionInputs | null; error: string | null; reload(): void } {
+export function useConnectionInputs(): {
+	inputs: ConnectionInputs | null;
+	error: string | null;
+	/** The ChatGPT sign-in could not be read, and never was: `inputs.chatgpt` is a guess. */
+	chatgptUnknown: boolean;
+	/** A first read is still out: the keys and plans, or the ChatGPT sign-in. A failed read is not reading. */
+	reading: boolean;
+	reload(): void;
+} {
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const chatgpt = useChatgpt();
@@ -43,14 +52,36 @@ export function useConnectionInputs(): { inputs: ConnectionInputs | null; error:
 					chatgptAccount: chatgpt.status?.email ?? null,
 				}
 			: null;
-	return { inputs, error, reload: rereadProviders };
+	return {
+		inputs,
+		error,
+		chatgptUnknown: !demo && chatgpt.status === null,
+		reading: (read === null && error === null) || (!demo && chatgpt.status === null && chatgpt.error === null),
+		reload: rereadProviders,
+	};
 }
 
-/** What a run line says pays (lib/connections.ts `paidByWords`): the Connections inputs with the saved Pay with choices. */
-export function usePayerInputs(): ConnectionInputs | null {
-	const { inputs } = useConnectionInputs();
+/**
+ * What the account connected, as the server's default agent and place read it (`connectionsOf`), from one read of the
+ * connections. Undefined for the demo, and while the connections, the ChatGPT sign-in or the machines (null) are not
+ * known: a ChatGPT status that could not be read is not taken for "not connected".
+ */
+export function useConnections(
+	machines: readonly MachineSummary[] | null,
+	read: ReturnType<typeof useConnectionInputs>,
+): Connections | undefined {
+	const auth = useAuth();
+	if (auth.profile.demo || !read.inputs || read.chatgptUnknown || !machines) return undefined;
+	return connectionsOf(read.inputs, machines);
+}
+
+/**
+ * What a run line says pays (lib/connections.ts `paidByWords`): the Connections inputs with the saved Pay with
+ * choices. A page that reads the connections already passes its read, so they are read once.
+ */
+export function usePayerInputs(read: ReturnType<typeof useConnectionInputs>): ConnectionInputs | null {
 	const { choices } = usePayWith();
-	return inputs && choices ? { ...inputs, payWith: choices } : null;
+	return read.inputs && choices ? { ...read.inputs, payWith: choices } : null;
 }
 
 /** The Pay-with choices, and saving one agent's: the list comes back whole from the save. */

@@ -535,6 +535,8 @@ export type Fact =
 			at: number;
 			place: SandboxPlace;
 			agent: NonNullable<FactoryItem["agent"]>;
+			/** The settings' lowest layer the item started with: the account's default at that moment (`withConnectedDefault`). */
+			defaults?: import("./resolve-run.js").RunSettings;
 	  }
 	| { kind: "default_place_wait"; reviewer?: boolean; at: number; sentence: string }
 	| ({ kind: "github_feedback"; at: number } & FeedbackInput)

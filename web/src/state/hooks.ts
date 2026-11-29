@@ -1,4 +1,4 @@
-import { availableCatalog, connectedDefault, type HostedCredential } from "../../../server/src/sandbox/harnesses.js";
+import { availableCatalog, type HostedCredential } from "../../../server/src/sandbox/harnesses.js";
 import { planCredentials } from "../lib/connections";
 import { monthState } from "../lib/hosted";
 import type {
@@ -65,20 +65,6 @@ export function useHostedCredentials(enabled = true) {
 		});
 	}, [client, auth, enabled]);
 	return credentials;
-}
-
-/**
- * The agent a new session or item runs with nothing saved or chosen, and its place where that is a machine, as the
- * server decides them (`connectedDefault`); undefined until the connections and the machines (null) are read.
- */
-export function useConnectedDefault(
-	credentials: readonly HostedCredential[] | null,
-	machines: readonly MachineSummary[] | null,
-): ReturnType<typeof connectedDefault> | undefined {
-	const auth = useAuth();
-	const chatgpt = useChatgpt();
-	if (auth.profile.demo || !credentials || !machines || !(chatgpt.status || chatgpt.error)) return undefined;
-	return connectedDefault(credentials, Boolean(chatgpt.status?.connected), machines);
 }
 
 export function useNow(intervalMs: number, active = true): number {
