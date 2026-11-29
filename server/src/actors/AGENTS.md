@@ -9,6 +9,7 @@ Run one command from the repository root.
 - `cd server && npx tsx ../scripts/timeline-write-check.ts` checks session timeline writes.
 - `cd server && npx tsx ../scripts/idempotency-check.ts` checks retried requests.
 - `cd server && WLP_CHECK_SECTIONS=seal npx tsx ../scripts/signin-check.ts` checks sealing.
+- `cd server && npx tsx ../scripts/schedule-check.ts` checks schedules: filing on the timer, skips, and the timer after a lost firing.
 
 ## Key files
 
@@ -54,6 +55,7 @@ Helpers inside the `user` actor:
 - `./user-linear.ts` stores the Linear connection and team mappings and decides each verified delivery.
 - `./user-jira.ts` stores the Jira grant, site and project mappings, renews webhooks and writes item comments back.
 - `./user-slack.ts` holds the Slack settings actions.
+- `./user-schedules.ts` holds the schedule actions, the one timer at the earliest next run (`internalScheduleTick`) and each run's filing through the shared intake. Recurrences are parsed in `server/src/schedules/cron.ts`.
 - `./user-identity.ts` holds the linked-account settings actions (`linkAccountStart`, `linkAccount`, `linkOffer`, `unlinkAccount`) and the index of where this user is linked. Each surface's read-only sign-in lives with its connection: `beginSlackLink`, `beginLinearLink`, `beginJiraLink`, and `userGitlab`'s `internalLinkStart`.
 - `./issue-intake.ts` is what the intakes share: `resolveFiler`, the user's queue, daily cap and filing (`fileTrackerIssue` for Linear and Jira, `fileGitlabIssue`, `fileSlackRequest`). `./github-intake.ts` is GitHub's side.
 - `./gitlab-item.ts` resolves a work item's GitLab host, token and pipelines for `work-item` and `agentSession`.

@@ -1,7 +1,8 @@
 /**
  * Work sources: the places requests come from and progress is posted back to (GitHub and GitLab issues, Linear,
- * Jira, Slack). Each has one capability record (registry.ts), and shared flows decide by its flags, never by the
- * source's id, so a source added later is one record more (the `sandbox/harnesses.ts` rule).
+ * Jira, Slack), and the account's own schedules, which file on a timer and hear nothing back. Each has one
+ * capability record (registry.ts), and shared flows decide by its flags, never by the source's id, so a source added
+ * later is one record more (the `sandbox/harnesses.ts` rule).
  *
  * Browser-safe: the web generates its source words from the same records.
  */
@@ -9,33 +10,36 @@
 import { type GithubId, HOST_IDS } from "../contract/github.js";
 
 /** Every work source, in the order lists and filters show them: the code hosts' issues first. */
-export const SOURCE_IDS = [...HOST_IDS, "linear", "jira", "slack"] as const;
+export const SOURCE_IDS = [...HOST_IDS, "linear", "jira", "slack", "schedule"] as const;
 export type SourceId = (typeof SOURCE_IDS)[number];
 
 /** What a source can do. A field is only added once something reads it. */
 export interface SourceCaps {
 	/** The source's name in every UI string, refusal and log line. */
 	displayName: string;
-	/** What one filing is: an issue, or a message (which has no issue to re-read). */
-	noun: "issue" | "message";
+	/** What one filing is: an issue, a message (which has no issue to re-read), or a run of a schedule. */
+	noun: "issue" | "message" | "run";
 	/** How the source writes a person's name before it: "@" for a login (GitHub, GitLab), nothing for a full name. */
 	handle: "@" | "";
 	/** Labels that ask for Quick mode. */
 	quickLabels: readonly string[];
-	/** Someone else's filing as the agent's turn names it (`untrustedWords.source`), and the pattern that recognizes it as third-party text. */
-	untrusted: { words(display: string, author: string): string; pattern: RegExp };
+	/**
+	 * Someone else's filing as the agent's turn names it (`untrustedWords.source`), and the pattern that recognizes it
+	 * as third-party text. Null where a filing is always its owner's own text.
+	 */
+	untrusted: { words(display: string, author: string): string; pattern: RegExp } | null;
 }
 
 /** One filing in a source: the same shape for every source. */
 export interface SourceRef<S extends SourceId = SourceId> {
 	source: S;
-	/** The source's account the filing is in: GitHub installation, GitLab project, Linear workspace, Jira site, Slack team. */
+	/** The source's account the filing is in: GitHub installation, GitLab project, Linear workspace, Jira site, Slack team. Empty for a schedule. */
 	tenant: string;
 	/** What an owner mapped to the repository: Linear team, Jira project, Slack channel. Null for code-host issues. */
 	scope: string | null;
-	/** The issue's id; Slack: the thread the request was posted in, empty when it was in none. */
+	/** The issue's id; Slack: the thread the request was posted in, empty when it was in none; the schedule's id. */
 	id: string;
-	/** As the source shows it: "#12", "ENG-12"; empty for a Slack message. */
+	/** As the source shows it: "#12", "ENG-12"; empty for a Slack message; a schedule's name. */
 	display: string;
 	url: string | null;
 }

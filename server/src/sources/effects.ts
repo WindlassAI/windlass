@@ -134,4 +134,6 @@ const RENDERERS: {
 	linear: linearEffects,
 	jira: jiraEffects,
 	slack: slackEffects,
+	/** A schedule hears nothing back. */
+	schedule: () => [],
 };

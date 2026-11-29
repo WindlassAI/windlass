@@ -111,7 +111,7 @@ function Card({
 				</span>
 				{item.source !== "web" ? (
 					<span>
-						<ItemSourceTag source={item.source} origin={item.origin} />
+						<ItemSourceTag source={item.source} origin={item.origin} schedule={item.schedule} />
 					</span>
 				) : null}
 				<span>{place ? `${agent} · ${place}` : agent}</span>

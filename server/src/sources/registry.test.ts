@@ -8,15 +8,15 @@ import { isTriggerLabel } from "../linear/webhook.js";
 import { bySource, filterWord, sourceCaps, sourceNames } from "./registry.js";
 import { SOURCE_IDS } from "./types.js";
 
-test("the source list is the five work sources, in their order", () => {
-	assert.deepEqual(SOURCE_IDS, ["github", "gitlab", "linear", "jira", "slack"]);
-	assert.deepEqual([...INTAKE_SOURCES], ["github", "gitlab", "linear", "jira", "slack"]);
+test("the source list is the work sources and schedules, in their order", () => {
+	assert.deepEqual(SOURCE_IDS, ["github", "gitlab", "linear", "jira", "slack", "schedule"]);
+	assert.deepEqual([...INTAKE_SOURCES], ["github", "gitlab", "linear", "jira", "slack", "schedule"]);
 });
 
 test("the web's source words come out as before", () => {
 	assert.deepEqual(
 		bySource(caps => caps.displayName),
-		{ github: "GitHub", gitlab: "GitLab", linear: "Linear", jira: "Jira", slack: "Slack" },
+		{ github: "GitHub", gitlab: "GitLab", linear: "Linear", jira: "Jira", slack: "Slack", schedule: "Schedules" },
 	);
 	assert.deepEqual(bySource(filterWord), {
 		github: "GitHub issue",
@@ -24,8 +24,9 @@ test("the web's source words come out as before", () => {
 		linear: "Linear issue",
 		jira: "Jira issue",
 		slack: "Slack",
+		schedule: "Schedules",
 	});
-	assert.equal(sourceNames(), "GitHub, GitLab, Linear, Jira and Slack");
+	assert.equal(sourceNames(), "GitHub, GitLab, Linear, Jira, Slack and Schedules");
 });
 
 test("someone else's filing is named as before, and is third-party", () => {
@@ -50,6 +51,12 @@ test("someone else's filing is named as before, and is third-party", () => {
 		"GitHub feedback from @a",
 	]);
 	assert.deepEqual(thirdParty(["a Slack request, really", "GitLab issue #7 by x", "Linear issue ENG by x"]), []);
+});
+
+test("a schedule's text is its owner's own: it has no third-party form", () => {
+	assert.equal(sourceCaps("schedule").untrusted, null);
+	assert.equal(untrustedWords.source("schedule", "Update dependencies"), "");
+	assert.deepEqual(thirdParty(["the schedule “Update dependencies”", "Schedules", ""]), []);
 });
 
 test("Quick labels come from each source's record", () => {

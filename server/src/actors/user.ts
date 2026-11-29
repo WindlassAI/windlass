@@ -69,7 +69,7 @@ import {
 	isHostedSize,
 	type HostedSize,
 } from "../contract.js";
-import type { GithubId, CreateItemInput, ItemListPage, ItemSummary } from "../contract.js";
+import type { GithubId, CreateItemInput, ItemListPage, ItemSummary, Schedule } from "../contract.js";
 import { randomBytes } from "node:crypto";
 import { actor, event, UserError, type ActorCron } from "rivetkit";
 import { db, type RawAccess } from "rivetkit/db";
@@ -135,6 +135,7 @@ import * as jira from "./user-jira.js";
 import type { JiraItemWrite } from "./internal.js";
 import type { JiraDelivery } from "../jira/webhook.js";
 import { openUserGitlab } from "./user-gitlab.js";
+import { SCHEDULE_ACTION, SCHEDULE_TABLES, scheduleActions, wakeSchedules } from "./user-schedules.js";
 import { SLACK_TABLES, slackSettingsActions } from "./user-slack.js";
 import { IDENTITY_TABLES, linkedAccountActions } from "./user-identity.js";
 import {
@@ -2043,6 +2044,7 @@ export const user = actor({
 			);
 			// Before the column checks below: the API token table is one of them.
 			for (const table of ITEM_TABLES) await db.execute(table);
+			for (const table of SCHEDULE_TABLES) await db.execute(table);
 			await db.execute(READINESS_TABLE);
 			await db.execute(
 				"CREATE TABLE IF NOT EXISTS setup_offer(project TEXT, offer TEXT, earned INTEGER, off INTEGER, PRIMARY KEY(project,offer))",
@@ -2197,6 +2199,9 @@ export const user = actor({
 		queueChanged(c);
 		await notifyRemovedMachines(c);
 		await notifyProviderWaits(c, c.vars.items.items.values());
+		await wakeSchedules(c, itemSession(c)).catch(error =>
+			c.log.warn({ msg: "could not set the schedules' timer again", error: String(error) }),
+		);
 		// A try whose next schedule was set and not stored, because the server stopped in between, is set again.
 		try {
 			const late = await c.db.execute<{ session: string; tries: number; machine: string | null }>(
@@ -2536,6 +2541,14 @@ export const user = actor({
 		internalTurnDone: itemActions.internalTurnDone,
 		internalWithdrawTurn: itemActions.internalWithdrawTurn,
 		[QUEUE_ACTION]: (c): Promise<void> => itemActions.internalTurnQueue(c),
+		schedules: scheduleActions.schedules,
+		createSchedule: scheduleActions.createSchedule,
+		updateSchedule: scheduleActions.updateSchedule,
+		pauseSchedule: scheduleActions.pauseSchedule,
+		resumeSchedule: scheduleActions.resumeSchedule,
+		runScheduleNow: (c, id: string): Promise<Schedule> => scheduleActions.runScheduleNow(c, id, itemSession(c)),
+		deleteSchedule: scheduleActions.deleteSchedule,
+		[SCHEDULE_ACTION]: (c): Promise<void> => scheduleActions.internalScheduleTick(c, itemSession(c)),
 		me: (c): UserProfile => requireUser(c),
 		openGitlab: (c): Promise<boolean> => {
 			requireUser(c);

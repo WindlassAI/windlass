@@ -73,6 +73,10 @@
  *                              there either way, and an item that exists goes on with its steps, so
  *                              turning it off and on again loses nothing; while it is off, nobody can
  *                              file, read or act on an item
+ *   WLP_SCHEDULES=1            let users file work items on a timer (default off; actors/user-schedules.ts).
+ *                              Off, the user actor's schedule actions throw `schedules_off` and no schedule
+ *                              files anything; schedules made while it was on stay stored and keep their
+ *                              times, so they run again from the next one once it is back on. Needs WLP_ITEMS
  *   WLP_DAILY_TOKENS           model tokens per user per UTC day (default unlimited)
  *   WLP_MODEL_PRICES_URL       the public model catalog items' token costs are priced from (model-prices.ts;
  *                              default https://models.dev/api.json). `off`: none is read, and a turn's tokens
@@ -419,6 +423,8 @@ export interface Config {
 	factory: ReturnType<typeof readFactory>;
 	/** Whether users may file work items (WLP_ITEMS=1). */
 	items: boolean;
+	/** Whether users may file work items on a timer (WLP_SCHEDULES=1). */
+	schedules: boolean;
 }
 
 function readSandboxMode(): SandboxMode {
@@ -1182,6 +1188,7 @@ export const config: Config = {
 	},
 	factory: readFactory(),
 	items: process.env.WLP_ITEMS === "1",
+	schedules: process.env.WLP_SCHEDULES === "1",
 };
 
 /** Whether a Plan-first feature may be filed over two repositories (WLP_FACTORY_CROSS_REPO=1). Read when it is asked, as WLP_FACTORY_ORCHESTRATE is. */

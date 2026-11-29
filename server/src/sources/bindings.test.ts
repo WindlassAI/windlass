@@ -9,6 +9,7 @@ import {
 	filingNote,
 	issueBindingOf,
 	originOf,
+	scheduleOf,
 	submissionIdentity,
 	untrustedOf,
 	type StoredBindings,
@@ -241,4 +242,40 @@ test("a filing's submission identity hashes as before", () => {
 	assert.equal(sent(identity({ jira })), sent({ jira: "10001", siteId: "cloud-1", generation: 3 }));
 	assert.equal(sent(identity({ github })), sent({ asked, github }));
 	assert.equal(sent(identity({ github: githubOld })), sent({ asked, github: githubOld }));
+});
+
+test("a schedule's binding is its owner's own text, with the schedule's name", () => {
+	const schedule = {
+		scheduleId: "sch_0123456789abcdef",
+		name: "Update dependencies",
+		generation: 4,
+		at: 1_700_000_000_000,
+	};
+	const [binding] = bindingsOf({ schedule });
+	assert.deepEqual(binding, {
+		ref: {
+			source: "schedule",
+			tenant: "",
+			scope: null,
+			id: "sch_0123456789abcdef",
+			display: "Update dependencies",
+			url: null,
+		},
+		role: "origin",
+		generation: 4,
+		mappingGeneration: null,
+		origin: { author: "", sender: "", trusted: true },
+		trigger: { via: "timer", at: 1_700_000_000_000, senderId: "" },
+	});
+	assert.equal(bindingsOf({ schedule: { ...schedule, manual: true } })[0]!.trigger?.via, "manual");
+	assert.equal(filingNote(binding!), "Filed by the schedule “Update dependencies”.");
+	assert.deepEqual(untrustedOf(binding!), []);
+	assert.equal(originOf({ schedule }), null);
+	assert.deepEqual(scheduleOf({ schedule }), { id: "sch_0123456789abcdef", name: "Update dependencies" });
+	assert.equal(scheduleOf({}), undefined);
+	// A run tried again is the same filing whatever its text says by then.
+	assert.deepEqual(submissionIdentity(binding!, { title: "changed" }, "schedule:sch_0123456789abcdef:4"), {
+		schedule: "sch_0123456789abcdef",
+		generation: 4,
+	});
 });

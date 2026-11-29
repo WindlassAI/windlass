@@ -5,10 +5,10 @@
 import { performSlackWrite, SLACK_QUESTIONS, SLACK_RECEIPTS } from "../slack/thread.js";
 import { sourceEffects, type SourceEffect } from "../sources/effects.js";
 import { itemUpdates } from "../sources/updates.js";
-import { bindingTo, filingNote, issueBindingOf, originBinding, originOf } from "../sources/bindings.js";
+import { bindingTo, filingNote, issueBindingOf, originBinding, originOf, scheduleOf } from "../sources/bindings.js";
 import type { SourceBinding } from "../sources/types.js";
 import { slackMayAnswer } from "../slack/blocks.js";
-import type { SlackBinding } from "../factory/intake.js";
+import type { ScheduleBinding, SlackBinding } from "../factory/intake.js";
 import { finishedItem, mergeKindAllowed, type TaskKind } from "../factory/readiness-track.js";
 import { environmentFailure } from "../factory/check-environment.js";
 import { plannerReadiness } from "../factory/readiness.js";
@@ -209,6 +209,8 @@ export interface ItemMeta {
 	jira?: JiraBinding;
 	/** Only a generation captured at admission authorizes posting; never resolve a new mapping on retry. */
 	slack?: SlackBinding;
+	/** The schedule that filed it. */
+	schedule?: ScheduleBinding;
 	criticSessionId?: string;
 	reviewerSessionId: string | null;
 	reviewBase: { head: string; sha: string } | null;
@@ -375,6 +377,7 @@ function summaryOf({ item, meta }: Stored): ItemSummary {
 		...(item.placement && { placement: item.placement }),
 		source: meta.source,
 		origin: originOf(meta),
+		...(meta.schedule && { schedule: scheduleOf(meta) }),
 		state: item.state,
 		wait: item.wait,
 		question:

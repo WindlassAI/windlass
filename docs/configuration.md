@@ -236,9 +236,10 @@ Operators can set [per-user limits](#per-user-limits), including a daily token c
 | Variable | Effect |
 |---|---|
 | `WLP_ITEMS` | `1`: every user of the deployment may file work items ([work-items.md](work-items.md#turning-work-items-on)); default off. The `WLP_FACTORY_HOSTED_RUNNING` ceiling holds either way |
+| `WLP_SCHEDULES` | `1`: users may file work items on a timer ([work-items.md](work-items.md#schedules)); default off, and it needs `WLP_ITEMS=1`. Off, the schedule actions refuse with `schedules_off` and no schedule files anything; schedules made while it was on stay stored and run again from their next time once it is back on |
 | `WLP_FACTORY_HOSTED_RUNNING` | how many hosted sandboxes a user may have at work at once, their own agents and their work items' together (default 3, from 1 to 100). A work item's turn past it waits; a prompt of the user's own is refused with the reason. Sandboxes on the user's machines never count |
 | `WLP_FACTORY_ITEM_USD`, `WLP_FACTORY_ITEM_TOKENS`, `WLP_FACTORY_ITEM_HOSTED_SECONDS` | a new work item's budget: dollars of work, every turn at API prices whoever pays, a plan's turns at what the same tokens would cost on a key (default 5); cost-weighted tokens while a turn can't be priced, cached input counted at a tenth (default 2,000,000); and seconds of hosted sandbox time (default 7200). A feature's budget is its approved subtasks' and one item's for its own turns |
-| `WLP_FACTORY_GITHUB_ITEMS_PER_DAY` | how many items a user may file from GitHub, GitLab, Linear and Jira issues and Slack requests together in a UTC day, drafts among them (default 20) |
+| `WLP_FACTORY_GITHUB_ITEMS_PER_DAY` | how many items a user may file from GitHub, GitLab, Linear and Jira issues, Slack requests and schedules together in a UTC day, drafts among them (default 20) |
 | `WLP_FACTORY_ORCHESTRATE` | `0`: hide the Orchestrate control and refuse new orchestrated filings (default on) |
 | `WLP_FACTORY_REVIEWER` | `on`: give new top-level items a second review on their builder’s place, agent and profile. A feature is reviewed as a whole. Default off. |
 | `WLP_FACTORY_CROSS_REPO` | `1` enables Plan-first features spanning two connected repositories, subject to the account’s plan. Default off. |

@@ -485,6 +485,7 @@ function summaryFields(item: ItemSummary): ItemSummary {
 		mode: item.mode ?? "single",
 		parent: item.parent ?? null,
 		origin: item.origin ?? null,
+		...(item.schedule && { schedule: item.schedule }),
 		state,
 		wait,
 		question,
@@ -686,7 +687,7 @@ const githubItemId = (uid: string, key: string) => `i_${hex16(JSON.stringify(["g
 const hex16 = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
 /** The input of a new item, checked. */
-function cleanItemInput(raw: unknown) {
+export function cleanItemInput(raw: unknown) {
 	// `message` is the web form's wording. The API names the JSON field, in `api` when it words the refusal its own way.
 	const bad = (message: string, field: string, api?: string, code = "bad_input") =>
 		new UserError(message, { code, metadata: { field, ...(api && { api }) } });
@@ -1093,6 +1094,7 @@ async function makeItem(
 ): Promise<ItemSummary> {
 	const input = cleanItemInput(raw);
 	const { github, linear, gitlab, jira, slack } = intake ?? {};
+	const schedule = intake && "schedule" in intake ? intake.schedule : undefined;
 	// An issue proposes a feature in its own repository only: a sibling needs the owner's own filing.
 	if (intake && input.repositories)
 		throw new UserError("An issue files a feature in its own repository only.", { code: "bad_input" });
@@ -1212,6 +1214,7 @@ async function makeItem(
 			...(linear && { linear }),
 			...(jira && { jira }),
 			...(slack && { slack }),
+			...(schedule && { schedule }),
 			createdAt: now,
 			activityAt: now,
 			verdict: null,
@@ -1310,7 +1313,7 @@ async function makeItem(
 }
 
 /** `createItem`, keyed or not, as `createSession` is: the same key answers with the item it made. */
-async function fileItem(
+export async function fileItem(
 	c: ItemsCtx,
 	profile: UserProfile,
 	raw: unknown,

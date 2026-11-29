@@ -459,7 +459,7 @@ export function ItemRow({
 					) : null}
 					{item.source !== "web" ? (
 						<span>
-							<ItemSourceTag source={item.source} origin={item.origin} />
+							<ItemSourceTag source={item.source} origin={item.origin} schedule={item.schedule} />
 						</span>
 					) : null}
 					{origin && !origin.trusted ? <span>from an outside author</span> : null}
