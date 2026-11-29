@@ -1639,10 +1639,10 @@ async function assessRepository(
 				place: { kind: "hosted" as const, profiles: (await getLayer()).sandboxes.profiles() },
 				credentials: credentialsOf(hosted),
 			};
-			const usable = availableProfiles(ask);
-			profileId = run.profile && usable.includes(run.profile) ? run.profile : usable[0];
-			const verdict = profileId ? null : availability(ask);
-			if (verdict && !verdict.ok) throw new UserError(refusalText(verdict), { code: REFUSAL_CODES[verdict.code] });
+			// A saved isolation is kept or refused with its reason and fix, never swapped for a weaker one.
+			profileId = run.profile ?? availableProfiles(ask)[0];
+			const verdict = availability({ ...ask, ...(profileId && { profile: profileId }) });
+			if (!verdict.ok) throw new UserError(refusalText(verdict), { code: REFUSAL_CODES[verdict.code] });
 		}
 		if (!profileId) throw new UserError("The usual place for this repository is unavailable.", { code: "bad_profile" });
 		let draft: DraftRequest | undefined;
@@ -1683,8 +1683,12 @@ async function assessRepository(
 				project,
 				firstAnswer,
 			);
-			if (!pending?.drafter || !c.vars.sessions.has(pending.drafter))
+			const drafter = pending?.drafter ? c.vars.sessions.get(pending.drafter) : undefined;
+			if (!pending?.drafter || !drafter)
 				throw new UserError("The setup session has ended. Run setup again.", { code: "bad_input" });
+			// The model and effort were resolved for the agent setup runs now: the drafter's session keeps the agent it was made with.
+			if (drafter.harness !== agent)
+				throw new UserError("Setup now runs on another agent. Run setup again.", { code: "bad_input" });
 			await sessionActor(c, profile.uid, pending.drafter).internalAssessRepository(prompt, readiness);
 			return;
 		}
