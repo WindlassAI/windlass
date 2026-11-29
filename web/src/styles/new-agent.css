@@ -161,14 +161,6 @@
 .agent-switch-button[aria-disabled="true"]:hover {
 	background: none;
 }
-.picker-agent-name {
-	display: grid;
-	min-width: 0;
-	font-size: var(--text-13);
-	font-weight: var(--weight-medium);
-	line-height: 1.25;
-	color: var(--ink);
-}
 .picker-agent-where {
 	overflow: hidden;
 	font-size: 11.5px;

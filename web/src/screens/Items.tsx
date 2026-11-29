@@ -415,6 +415,7 @@ export function NewItemDialog({
 		mode === "orchestrate" ? "part" : "builder",
 	);
 	const windlassAgent = agentRun.agent === "windlass";
+	const automaticAgent = runOf({ ...layers, item: placeLayer }, mode === "orchestrate" ? "part" : "builder").agent;
 	const selectedLayers = {
 		...layers,
 		item: {
@@ -701,21 +702,29 @@ export function NewItemDialog({
 							<span className="label">
 								Agent<span className="label-optional">optional</span>
 							</span>
-							<Segmented
+							<Segmented<HarnessId | "">
 								aria-label="Agent"
-								value={agent}
+								value={agentChoice ?? ""}
 								disabled={busy}
 								onChange={id => {
-									setAgent(id);
+									setAgent(id || null);
 									setModel("");
 									setEffort("");
 								}}
-								options={[{ id: "windlass" as const, reason: null }, ...agents].map(({ id, reason }) => ({
-									value: id,
-									label: HARNESS_NAMES[id],
-									title: reason ?? undefined,
-									disabled: !!reason,
-								}))}
+								options={[
+									// Nothing named: the agent your defaults or your connections give, said by name.
+									{
+										value: "" as const,
+										label: "Automatic",
+										title: `${HARNESS_NAMES[automaticAgent]}, as your defaults say`,
+									},
+									...[{ id: "windlass" as const, reason: null }, ...agents].map(({ id, reason }) => ({
+										value: id,
+										label: HARNESS_NAMES[id],
+										title: reason ?? undefined,
+										disabled: !!reason,
+									})),
+								]}
 							/>
 							{partProblem && orchestrate && modeChoice === "orchestrate" ? (
 								<p className="field-note">{partProblem}</p>
