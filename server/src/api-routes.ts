@@ -58,6 +58,34 @@ async function readJson(request: Request): Promise<unknown> {
 	}
 }
 
+/**
+ * Runs a request that carries an API token within the per-address budgets, which every route that
+ * takes such a token shares (/api here, /mcp in mcp-route.ts): asking on one route leaves no more to
+ * ask or to guess on the other. `run` says whether the token turned out not to be valid.
+ */
+export async function withinApiBudgets(
+	request: Request,
+	run: () => Promise<{ response: Response; invalid: boolean }>,
+): Promise<Response> {
+	const address = clientAddress(request);
+	const admission = requests.take(address);
+	if (admission) return rateLimited(admission, `Too many requests from your network. ${wait(admission)}`);
+	// Reserve before looking up a user. Concurrent slow misses must fit in the same budget.
+	const lookup = await failures.lookup(address);
+	if (typeof lookup === "number")
+		return rateLimited(lookup, `Too many invalid API tokens from your network. ${wait(lookup)}`);
+	let invalid = false;
+	try {
+		const answer = await run();
+		invalid = answer.invalid;
+		// Without an address, charge only a known refusal, after checking the credential.
+		const retry = invalid && address === null ? failures.refusal(address) : 0;
+		return retry ? rateLimited(retry, `Too many invalid API tokens. ${wait(retry)}`) : answer.response;
+	} finally {
+		lookup(invalid);
+	}
+}
+
 /** The answer to a request under /api/, or null for any other path. */
 export async function apiRoute(request: Request): Promise<Response | null> {
 	const url = new URL(request.url);
@@ -68,15 +96,7 @@ export async function apiRoute(request: Request): Promise<Response | null> {
 	// Without work items on this deployment (WLP_ITEMS) these are unknown routes too, decided before any token is read.
 	if (!config.items || (pathname !== ITEMS_PATH && !one && !actions && !attachment))
 		return pathname.startsWith("/api/") ? json(404, { code: "not_found", message: "There is no such route." }) : null;
-	const address = clientAddress(request);
-	const admission = requests.take(address);
-	if (admission) return rateLimited(admission, `Too many requests from your network. ${wait(admission)}`);
-	// Reserve before looking up a user. Concurrent slow misses must fit in the same budget.
-	const lookup = await failures.lookup(address);
-	if (typeof lookup === "number")
-		return rateLimited(lookup, `Too many invalid API tokens from your network. ${wait(lookup)}`);
-	let invalid = false;
-	try {
+	const answer = async (): Promise<Response> => {
 		const api = itemsApi(bearerOf(request) ?? "");
 		const key = request.headers.get("idempotency-key");
 		const { method } = request;
@@ -97,19 +117,18 @@ export async function apiRoute(request: Request): Promise<Response | null> {
 			{ code: "method_not_allowed", message: ROUTES },
 			{ allow: pathname === ITEMS_PATH ? "GET, POST" : actions ? "POST" : "GET" },
 		);
-	} catch (error) {
-		// items-api.ts throws nothing else and has logged what it could not explain: anything else is a fault of this file.
-		if (!(error instanceof ApiProblem)) console.error(`[wlp] api.failed path=${pathname}: ${describeError(error)}`);
-		const refusal =
-			error instanceof ApiProblem
-				? error
-				: new ApiProblem(500, "internal_error", "The request could not be handled. Try again.");
-		invalid = refusal.code === "invalid_token";
-		// Without an address, charge only a known refusal, after checking the credential.
-		const retry = invalid && address === null ? failures.refusal(address) : 0;
-		if (retry) return rateLimited(retry, `Too many invalid API tokens. ${wait(retry)}`);
-		return problem(refusal);
-	} finally {
-		lookup(invalid);
-	}
+	};
+	return withinApiBudgets(request, async () => {
+		try {
+			return { response: await answer(), invalid: false };
+		} catch (error) {
+			// items-api.ts throws nothing else and has logged what it could not explain: anything else is a fault of this file.
+			if (!(error instanceof ApiProblem)) console.error(`[wlp] api.failed path=${pathname}: ${describeError(error)}`);
+			const refusal =
+				error instanceof ApiProblem
+					? error
+					: new ApiProblem(500, "internal_error", "The request could not be handled. Try again.");
+			return { response: problem(refusal), invalid: refusal.code === "invalid_token" };
+		}
+	});
 }

@@ -1,7 +1,16 @@
 /** Run from server with npx tsx --test src/api-input.test.ts. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ApiInputProblem, cursorText, readAction, readListQuery } from "./api-input.js";
+import {
+	ACTION_FIELD_SHAPES,
+	ACTION_FIELDS,
+	API_ACTIONS,
+	type ActionField,
+	ApiInputProblem,
+	cursorText,
+	readAction,
+	readListQuery,
+} from "./api-input.js";
 
 const field = (read: () => unknown) => {
 	try {
@@ -96,4 +105,47 @@ test("an action's body that cannot be read names its field", () => {
 			name,
 			JSON.stringify(body),
 		);
+});
+
+test("the table of each action's fields says what the reader takes", () => {
+	assert.deepEqual(Object.keys(ACTION_FIELDS).sort(), [...API_ACTIONS].sort());
+	const sample = (name: ActionField): unknown => {
+		const shape: { type: string | readonly string[] } = ACTION_FIELD_SHAPES[name];
+		const type = typeof shape.type === "string" ? shape.type : shape.type[0];
+		return { string: "x", integer: 1, array: ["x"], object: {} }[type as string];
+	};
+	for (const action of API_ACTIONS) {
+		const { required, optional } = ACTION_FIELDS[action];
+		const body = { action, ...Object.fromEntries(required.map(name => [name, sample(name)])) };
+		assert.ok(readAction(body), action);
+		// Each required field is one the reader refuses the body without, by its name.
+		for (const name of required) {
+			const { [name]: _, ...without } = body as Record<string, unknown>;
+			assert.equal(
+				field(() => readAction(without)),
+				name,
+				`${action} without ${name}`,
+			);
+		}
+		// Each optional field is read, and refused in another shape than its own.
+		for (const name of optional) {
+			assert.ok(readAction({ ...body, [name]: sample(name) }), `${action} with ${name}`);
+			assert.equal(
+				field(() => readAction({ ...body, [name]: 7 })),
+				name,
+				`${action} with a wrong ${name}`,
+			);
+		}
+		// Text is taken up to the length its shape gives, and no further.
+		for (const name of required) {
+			const shape = ACTION_FIELD_SHAPES[name];
+			if (!("maxLength" in shape)) continue;
+			assert.ok(readAction({ ...body, [name]: "x".repeat(shape.maxLength) }), `${action}: the longest ${name}`);
+			assert.equal(
+				field(() => readAction({ ...body, [name]: "x".repeat(shape.maxLength + 1) })),
+				name,
+				`${action}: a ${name} too long`,
+			);
+		}
+	}
 });

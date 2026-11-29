@@ -215,6 +215,53 @@ The item decides as it does on its page: an action it cannot take now is refused
 
 **Errors and limits.** Every error has a JSON `code` and `message`, and a `field` when one input is at fault. No token, or one that is unknown or revoked, gets `401` and `invalid_token`. A token without the scope gets `403` and `missing_scope`, with the scope to add. A token may make 60 requests a minute across all routes; a rate limit gets `429` with `Retry-After` and the seconds to wait in the message. If GitHub does not answer you get `503` with `Retry-After`. Where the platform does not offer work items, every route answers `404`.
 
+### From an MCP client
+
+Claude Code, Claude Desktop, Cursor and other MCP clients can file and follow work items for you. Make a token under **Settings** › **API tokens** with what the client may do, and add Windlass to the client with the token as its `Authorization` header.
+
+**Claude Code.**
+
+```sh
+export WINDLASS_TOKEN=wlp_…
+claude mcp add --transport http windlass https://usewindlass.com/mcp \
+  --header "Authorization: Bearer $WINDLASS_TOKEN"
+```
+
+**Claude Desktop and claude.ai.** Open **Settings** › **Connectors** › **Add custom connector**. Enter `https://usewindlass.com/mcp`, choose **No sign in**, and under **Request headers** add `Authorization` with the value `Bearer wlp_…`.
+
+**Cursor.** Add this to `~/.cursor/mcp.json`, with `WINDLASS_TOKEN` set in your shell profile.
+
+```json
+{
+  "mcpServers": {
+    "windlass": {
+      "url": "https://usewindlass.com/mcp",
+      "headers": { "Authorization": "Bearer ${env:WINDLASS_TOKEN}" }
+    }
+  }
+}
+```
+
+The client then has these tools. Each needs the token to allow it: a tool the token does not allow says which permission to add.
+
+| Tool | The token may | What it does |
+| --- | --- | --- |
+| `file_work_item` | **File work items** | Files an item on a repository, as a draft or started at once |
+| `list_work_items` | **Read work items** | Lists your items: where each is, what it waits on, its pull request and its page |
+| `get_work_item` | **Read work items** | Reads one item: its plan, its open question, its checks, its review and its cost |
+| `start_work_item` | **Act on work items** | Starts a draft |
+| `approve_plan` | **Act on work items** | Approves the plan you read |
+| `request_plan_changes` | **Act on work items** | Sends a plan back with what should change |
+| `answer_question` | **Act on work items** | Answers the question an item asks you |
+| `add_note` | **Act on work items** | Sends the agent a note |
+| `retry_work_item` | **Act on work items** | Starts a failed item again |
+| `cancel_work_item` | **Act on work items** | Cancels an item |
+| `merge_work_item` | **Merge work items** | Merges where the item's page has **Merge…** |
+
+Give a client only what you want it to do alone. A token with **Read work items** lets it report on your items and nothing else. Plans, agents' questions, reports and reviews are written by agents, and an item filed from an issue can hold another person's text: the client is told to treat all of it as information and to approve, merge or cancel only when you ask. `cancel_work_item` and `merge_work_item` are marked as destructive, so a client that asks before such a step asks before these.
+
+A client's requests count toward the token's 60 requests a minute, as a script's do. A token that is unknown or revoked is refused, and the client reports that it cannot connect. Signing in from the client without a token is not offered yet.
+
 ## Choose the agent
 
 An item's builder runs **Windlass** by default. For a hosted **Quick** item, you can choose Claude Code, Codex or OpenCode where a connected plan or Settings key can pay for it. Hosted subtasks can use Claude Code or OpenCode. On one of your machines, it can run **Claude Code**, **OpenCode** or **Codex** instead, where the machine's runner offers that agent and something can pay for it there: a connected plan or a key, or OpenCode's own login on the machine. The composer lists only those, and an item is refused where nothing can pay. If nothing can by the time a turn would start, the turn does not run and the item asks you. The agent's default model is used unless you choose another. Windlass items can choose any model of your account.

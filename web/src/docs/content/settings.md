@@ -138,7 +138,7 @@ Where the platform offers work items, you can make up to 20 API tokens for scrip
 - **Act on work items** does what an item's page offers you: approve a plan, answer a question, send a note, retry or cancel.
 - **Merge work items** merges a reviewed item where its page offers **Merge…**.
 
-To file an item, send `POST /api/items` with the header `Authorization: Bearer <token>`. See [From the API](/docs/factory#from-the-api).
+To file an item, send `POST /api/items` with the header `Authorization: Bearer <token>`. See [From the API](/docs/factory#from-the-api). To give a token to Claude Code, Claude Desktop or Cursor, see [From an MCP client](/docs/factory#from-an-mcp-client).
 
 A token works until you revoke it. Choose **Revoke token** to stop it at once. Work items it filed stay.
 

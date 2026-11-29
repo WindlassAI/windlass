@@ -65,6 +65,7 @@
         "server/src/factory/usage-summary.ts",
         "server/src/sources/**",
         "server/src/api-input*.ts",
+        "server/src/mcp-tools*.ts",
         "server/src/actors/session-inbox.ts",
         "sandbox/relay/**",
         "server/src/actors/agent-session/**",
@@ -115,6 +116,7 @@
         "untrusted": "tsx ../scripts/untrusted-check.ts",
         "sources": "tsx --test src/sources/registry.test.ts src/sources/updates.test.ts src/sources/bindings.test.ts",
         "api-input": "tsx --test src/api-input.test.ts",
+        "mcp-tools": "tsx --test src/mcp-tools.test.ts",
         "session-title": "tsx ../scripts/session-title-check.ts",
         "usage": "tsx ../scripts/usage-check.ts",
         "billing": "tsx ../scripts/billing-check.ts",
@@ -156,6 +158,8 @@
         "server/src/api-tokens.ts",
         "server/src/items-api.ts",
         "server/src/api-input.ts",
+        "server/src/mcp-route.ts",
+        "server/src/mcp-tools.ts",
         "server/src/http-limits.ts",
         "server/src/client.ts",
         "server/src/connection-tokens.ts",
@@ -174,7 +178,7 @@
         "web/src/components/{ChatgptPlan,LoginMethods}.tsx",
         "scripts/check-listeners.ts",
         "scripts/check-secret.ts",
-        "scripts/{idempotency,kept-sandbox,signin,http-limits}-check.ts",
+        "scripts/{idempotency,kept-sandbox,signin,http-limits,mcp-server}-check.ts",
         "server/src/usage.ts",
         "server/src/sandbox/e2b/**",
         "server/src/sandbox/hosted*.ts",
@@ -189,7 +193,8 @@
         "signin": "tsx ../scripts/signin-check.ts",
         "platform-login": "tsx --test ../scripts/platform-login-check.ts",
         "connection-e2e": "tsx ../scripts/connection-e2e.ts",
-        "http-limits": "tsx ../scripts/http-limits-check.ts"
+        "http-limits": "tsx ../scripts/http-limits-check.ts",
+        "mcp-server": "tsx ../scripts/mcp-server-check.ts"
       }
     },
     "machines": {

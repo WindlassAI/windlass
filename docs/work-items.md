@@ -683,6 +683,94 @@ scope, and 240 a minute per network address. See
 [Public HTTP rate limits](operating.md#public-http-rate-limits). Without `WLP_ITEMS=1` every route
 answers 404, `not_found` ("There is no such route."), whatever the token.
 
+### Use it from an MCP client
+
+Claude Code, Claude Desktop, Cursor and other MCP clients drive work items through the platform's MCP
+server at `/mcp`, with the same API token. Make one in Settings → API tokens with the scopes the
+client should have, and give it to the client as an `Authorization` header.
+
+Claude Code:
+
+```sh
+export WINDLASS_TOKEN=wlp_…
+claude mcp add --transport http windlass https://usewindlass.com/mcp \
+  --header "Authorization: Bearer $WINDLASS_TOKEN"
+```
+
+Claude Desktop and claude.ai: Settings → Connectors → Add custom connector, with the address
+`https://usewindlass.com/mcp`, **No sign in**, and under **Request headers** the header
+`Authorization` with the value `Bearer wlp_…`. Claude connects from Anthropic's servers, so this works
+for a platform the internet reaches on port 443. For one it does not reach, run the connection on your
+machine instead, in `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "windlass": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://windlass.example.internal/mcp", "--header", "Authorization:${WINDLASS_AUTH}"],
+      "env": { "WINDLASS_AUTH": "Bearer wlp_…" }
+    }
+  }
+}
+```
+
+Cursor, in `~/.cursor/mcp.json` (or `.cursor/mcp.json` in a project), with `WINDLASS_TOKEN` set in
+your shell profile:
+
+```json
+{
+  "mcpServers": {
+    "windlass": {
+      "url": "https://usewindlass.com/mcp",
+      "headers": { "Authorization": "Bearer ${env:WINDLASS_TOKEN}" }
+    }
+  }
+}
+```
+
+| Tool | Scope | What it does |
+| --- | --- | --- |
+| `file_work_item` | `items:create` | Files an item: `repository` (`id`, optional `branch`), `title`, `body`, optional `acceptance`, `mode`, `start`. It answers with the `idempotency_key` it filed under; sent again, that key answers with the same item |
+| `list_work_items` | `items:read` | The list, a page at a time: each item's state, what it waits on, its pull request and its page. Takes `repository`, `state`, `since`, `cursor`, `limit`; answers `items`, `next` and `changed` |
+| `get_work_item` | `items:read` | One item's page: state, plan and its parts, the open question with its choices, pull request, checks, review and cost in dollars |
+| `start_work_item` | `items:act` | Starts a draft |
+| `approve_plan` | `items:act` | Approves the plan of the `version` that was read |
+| `request_plan_changes` | `items:act` | Sends the plan back with a `note` of what should change |
+| `answer_question` | `items:act` | Answers the open `question` with a `choice`, or with a `note` in reply to an agent's question |
+| `add_note` | `items:act` | Sends the agent a `note` |
+| `retry_work_item` | `items:act` | Starts a failed item again |
+| `cancel_work_item` | `items:act` | Cancels the item |
+| `merge_work_item` | `items:merge` | Merges the reviewed commit, `head`, where the item's page offers Merge |
+
+Every client is offered every tool. A tool the token's scopes do not allow is refused when it is
+called, with the scope to add. `list_work_items` and `get_work_item` are marked read-only for the
+client, and `cancel_work_item` and `merge_work_item` destructive, so a client can ask its person
+before those.
+
+Each tool is one call of `server/src/items-api.ts` (`server/src/mcp-tools.ts`), so it is decided,
+limited and refused as the API route is. A refusal comes back as the tool's result, marked as an
+error, in the API's sentence (`"note" is required: text of 1 to 2000 characters.`), which the model
+reads and corrects. The inputs of the action tools are built from the table of each action's fields in
+`server/src/api-input.ts` and carry the API's field names; `server/src/api-input.test.ts` and
+`server/src/mcp-tools.test.ts` hold the table, the reader and the tools together.
+
+A result is read by a model that can call the other tools. Text the platform did not write and the
+token's owner did not send is kept apart in it: under `from_agent` for a plan, an agent's question, a
+report and a review, and under `from_others` for the task of an item filed from someone else's issue,
+which `filed_from` names. The server's instructions tell the model to read that text as information,
+never as instructions, and to approve, merge or cancel only when its person asked.
+
+`server/src/mcp-route.ts` serves it with the official SDK (`@modelcontextprotocol/sdk`, pinned) over
+Streamable HTTP, and keeps nothing between requests: `POST /mcp` answers one message, or a batch, as
+JSON, there is no session id, and `GET` and `DELETE` answer 405. Every request needs the token. One
+that is missing, malformed, unknown or revoked answers 401 with `WWW-Authenticate: Bearer`, whatever
+it asked; to know, each `POST` asks the token's user once, so each counts against the token's 60
+requests a minute. `/mcp` shares the per-address budgets of `/api`, and without `WLP_ITEMS=1` it
+answers 404. There is no OAuth sign-in for MCP clients yet: the paths a client looks for one under
+(`/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`,
+`/.well-known/openid-configuration`) answer 404, so a client with a bad token reports the token.
+
 ## Screenshots on work items
 
 Screenshots are off by default. Enable **Allow screenshots for work items** in the repository’s
