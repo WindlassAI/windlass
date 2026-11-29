@@ -241,7 +241,15 @@ import {
 	publishQuestionWords,
 	publishUnaskedNote,
 } from "../../../server/src/agent-publish.js";
-import { createMockItems, MOCK_FACTORY_LIMITS, MOCK_MODEL_PRICES, type MockItemsState } from "./mock-items";
+import {
+	createMockItems,
+	MOCK_FACTORY_LIMITS,
+	MOCK_MODEL_PRICES,
+	type MockItemsState,
+	mockSeededItemId,
+} from "./mock-items";
+import { createMockHooks } from "./mock-hooks";
+import { createMockSchedules } from "./mock-schedules";
 import { HOUR, MINUTE } from "./mock-time";
 import { addTurn, noUsage, turnMeter } from "../../../server/src/factory/cost.js";
 
@@ -335,6 +343,10 @@ export interface MockOptions {
 	items?: MockItemsState;
 	/** True writes the seeded features' texts as long as planners and agents write them (`?long=1`): long briefs, paths and questions, six subtasks, three of them at once. */
 	long?: boolean;
+	/** False plays a deployment without schedules (WLP_SCHEDULES unset): platform info says so and Settings shows none. Default true. */
+	schedules?: boolean;
+	/** False plays a deployment without webhooks (WLP_INBOUND_WEBHOOKS unset): platform info says so and Settings shows none. Default true. */
+	webhooks?: boolean;
 	/** False plays a deployment without the second review (WLP_FACTORY_REVIEWER unset): platform info says so. Default true. */
 	reviewer?: boolean;
 	/** True seeds blocked network requests (`?blocked=1`): in both turns of "Fix the failing add test", and on the item that has a report. */
@@ -1397,6 +1409,44 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		checks: (auth, repositoryId) => checksOf(worldOf(auth), repositoryId).checks.length,
 		machines: auth =>
 			machineState === "off" ? null : { list: machinesView(auth), minRunnerVersion: MOCK_MIN_RUNNER_VERSION },
+	});
+	// Schedules and webhooks (mock-schedules.ts, mock-hooks.ts) file on the GitHub repositories of the connection.
+	const connectedRepository = (auth: AuthResult, id: GithubId) => {
+		if (!githubOn || !worldOf(auth).github) return null;
+		return GITHUB_REPOSITORIES.find(repository => String(repository.id) === String(id)) ?? null;
+	};
+	const schedulesOn = options.items !== "off" && options.schedules !== false;
+	const webhooksOn = options.items !== "off" && options.webhooks !== false;
+	const schedules = createMockSchedules({
+		enabled: schedulesOn,
+		state: options.items ?? "all",
+		now: () => realNow(),
+		latency,
+		feeds: auth => worldOf(auth).feeds,
+		repository: connectedRepository,
+		seededItem: mockSeededItemId,
+		fileItem: (auth, input) => items.calls(auth).createItem(input),
+		itemState: (auth, id) =>
+			items
+				.calls(auth)
+				.item(id)
+				.then(
+					item => item.state,
+					() => null,
+				),
+	});
+	const hooks = createMockHooks({
+		enabled: webhooksOn,
+		state: options.items ?? "all",
+		origin,
+		now: () => realNow(),
+		latency,
+		feeds: auth => worldOf(auth).feeds,
+		repository: connectedRepository,
+		gitlabProject: auth => {
+			const status = gitlabStatus(worldOf(auth).profile.uid);
+			return status.state === "connected" ? status.project : null;
+		},
 	});
 
 	// ---- identity -------------------------------------------------------------------------------
@@ -6159,9 +6209,15 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			},
 			...machineCalls(auth),
 			...items.calls(auth),
+			...schedules.calls(auth),
+			...hooks.calls(auth),
 			async signOutEverywhere(options) {
 				const { uid } = world().profile;
-				if (options?.revokeApiTokens) items.revokeAllApiTokens(auth);
+				if (options?.revokeApiTokens) {
+					items.revokeAllApiTokens(auth);
+					hooks.revokeAll(auth);
+					schedules.pauseAll(auth);
+				}
 				const next = crypto.randomUUID();
 				revoked.set(uid, next);
 				keep("wlp.mock.tokenGen." + uid, next);
@@ -8004,6 +8060,8 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 								reviewer: options.reviewer !== false,
 								orchestrate: true,
 								screenshots: options.screenshots !== false,
+								...(schedulesOn && { schedules: true as const }),
+								...(webhooksOn && { webhooks: true as const }),
 							},
 						}),
 				...(options.repoSetup === false ? {} : { repoSetup: true as const }),

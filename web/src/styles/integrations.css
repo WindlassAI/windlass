@@ -634,3 +634,245 @@
 		grid-area: actions;
 	}
 }
+
+/* ---- schedules and webhooks (Schedules.tsx, Webhooks.tsx): the API tokens' card, with fuller rows ---------- */
+
+.automations .integration-mark {
+	color: var(--ink-dim);
+}
+.automation-empty {
+	display: grid;
+	gap: 4px;
+}
+.automation-empty .usage-empty {
+	margin-bottom: 0;
+}
+.automation-empty .field-note {
+	max-width: 68ch;
+	margin: 0;
+}
+.automation-line {
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: start;
+	gap: 6px 16px;
+}
+.automation-main {
+	display: grid;
+	gap: 3px;
+	min-width: 0;
+}
+.automation-title {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 10px;
+	min-width: 0;
+}
+.automation-meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px 12px;
+	font-size: var(--text-12);
+	color: var(--ink-dim);
+}
+.automation-repo {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	font-family: var(--font-mono);
+	color: var(--code);
+	overflow-wrap: anywhere;
+}
+.automation-repo > svg {
+	flex: none;
+	color: var(--ink-faint);
+}
+.automation-when-line {
+	font-size: var(--text-12);
+	color: var(--ink-dim);
+}
+.automation-zone,
+.automation-next {
+	font-family: var(--font-mono);
+	color: var(--ink-faint);
+}
+.automation-last {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 2px 10px;
+	font-size: var(--text-12);
+	color: var(--ink-faint);
+	overflow-wrap: anywhere;
+}
+.automation-last.tone-good {
+	color: var(--ink-dim);
+}
+.automation-last.tone-warn {
+	color: var(--warn);
+}
+.automation-last.tone-bad {
+	color: var(--bad);
+}
+.automation-last .link {
+	font-size: var(--text-12);
+}
+.automation-actions {
+	align-items: center;
+	gap: 4px;
+}
+.automation-actions .icon-button {
+	color: var(--ink-faint);
+}
+.automation-row > .callout {
+	margin: 6px 0 0;
+}
+
+/* The dialogs' forms. */
+.automation-form {
+	display: grid;
+	gap: 16px;
+}
+.automation-repository {
+	display: grid;
+	grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+	gap: 12px;
+}
+.automation-when {
+	display: grid;
+	gap: 8px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+.automation-when > legend,
+.automation-signers > legend {
+	padding: 0;
+}
+.automation-presets {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.automation-preset {
+	min-height: 26px;
+	padding: 0 10px;
+	border: 1px solid var(--line-strong);
+	border-radius: 999px;
+	background: var(--bg);
+	font: inherit;
+	font-size: var(--text-12);
+	color: var(--ink-dim);
+	cursor: pointer;
+}
+.automation-preset:hover:not(:disabled) {
+	border-color: var(--ink-faint);
+	color: var(--ink);
+}
+.automation-preset[aria-pressed="true"] {
+	border-color: var(--accent);
+	background: color-mix(in srgb, var(--accent) 8%, var(--bg));
+	color: var(--ink);
+}
+.automation-preset:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+.automation-when-fields {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	gap: 12px;
+}
+.automation-preview {
+	margin: 0;
+	padding: 8px 10px;
+	border-radius: var(--radius-m);
+	background: var(--bg-sunk);
+	font-size: var(--text-13);
+	color: var(--ink);
+}
+.automation-preview.tone-bad {
+	background: var(--bad-wash);
+	color: var(--bad);
+}
+.automation-when .field-note {
+	margin: 0;
+}
+.automation-signers {
+	display: grid;
+	gap: 8px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+.automation-warning {
+	margin: 0;
+}
+
+/* The webhook just made: its address, its secret, and what to do at the sender. */
+.automation-made {
+	display: grid;
+	gap: 14px;
+}
+.automation-made .label {
+	display: block;
+	margin-bottom: 4px;
+}
+.automation-sender {
+	display: grid;
+	gap: 8px;
+	padding-top: 12px;
+	border-top: 1px solid var(--line);
+}
+.automation-sender-title {
+	margin: 0;
+	font-size: var(--text-13);
+	font-weight: var(--weight-medium);
+	color: var(--ink);
+}
+.automation-sender .field-note {
+	margin: 0;
+}
+.automation-steps {
+	display: grid;
+	gap: 4px;
+	margin: 0;
+	padding-left: 20px;
+	list-style: decimal;
+	font-size: var(--text-13);
+	color: var(--ink-dim);
+}
+.automation-secret-form {
+	display: grid;
+	gap: 8px;
+	padding: 12px;
+	border: 1px dashed var(--line-strong);
+	border-radius: var(--r-control);
+}
+.automation-secret-form .field-note {
+	margin: 0;
+}
+.automation-saved {
+	margin: 0;
+	font-size: var(--text-13);
+}
+
+@container (max-width: 620px) {
+	/* Not the mappings' narrow areas: the actions go under the row's lines. */
+	.automation-line {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-areas: none;
+	}
+	.automation-line > .automation-actions {
+		grid-area: auto;
+		justify-content: flex-start;
+		margin-left: -8px;
+	}
+}
+@media (max-width: 560px) {
+	.automation-repository,
+	.automation-when-fields {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}

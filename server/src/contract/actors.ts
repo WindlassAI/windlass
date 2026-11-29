@@ -2,7 +2,7 @@
 
 import type { CreatedHook, CreateHookInput, Hook, HookSigningInput } from "./hooks.js";
 import type { LinkedAccountsActions } from "./identity.js";
-import type { ScheduleActions } from "./schedules.js";
+import type { Schedule, ScheduleActions } from "./schedules.js";
 import type { SlackSettingsActions } from "./slack.js";
 import type {
 	ChatgptStatus,
@@ -397,6 +397,10 @@ export interface UserEvents {
 	machineHost: MachineHostUpdate;
 	/** The user's open work items and the newest ended ones, with the counts (`ItemFeed`), after any of them changed. */
 	items: ItemFeed;
+	/** The user's schedules, oldest first, after one was made, changed, deleted or ran. */
+	schedules: Schedule[];
+	/** The user's webhooks, newest first, after one was made, revoked or re-signed, or a delivery was filed or refused. */
+	hooks: Hook[];
 }
 
 /** A model call that reported its tokens (`step.ended`, `step.failed`, `step.refused`). */

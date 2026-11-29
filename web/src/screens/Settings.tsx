@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "../components/Dialog";
 import { ApiTokens } from "../components/ApiTokens";
+import { Schedules } from "../components/Schedules";
+import { Webhooks } from "../components/Webhooks";
 import { SettingsSecrets } from "../components/Secrets";
 import { DefaultAgent } from "../components/RunSettings";
 import { CopyButton } from "../components/Copy";
@@ -140,6 +142,13 @@ export function Settings() {
 							{info?.items ? <SlackSettings key={auth.profile.uid} /> : null}
 						</LinksProvider>
 						{info?.items ? <ApiTokens /> : null}
+						{info?.items?.schedules ? <Schedules key={`schedules-${auth.profile.uid}`} /> : null}
+						{info?.items?.webhooks ? (
+							<Webhooks
+								key={`webhooks-${auth.profile.uid}`}
+								gitlabProject={gitlab.status?.state === "connected" ? gitlab.status.project : null}
+							/>
+						) : null}
 					</SettingsGroup>
 				) : null}
 			</SettingsLayout>

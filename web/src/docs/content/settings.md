@@ -168,6 +168,14 @@ To file an item, send `POST /api/items` with the header `Authorization: Bearer <
 
 A token works until you revoke it. Choose **Revoke token** to stop it at once. Work items it filed stay.
 
+### Schedules
+
+Where the platform offers schedules, **Schedules** files a work item on a timer, for example "Every Monday at 09:00, update dependencies in acme/web". Each row shows when it runs next and what its last run came to, with **Run now**, **Pause** or **Resume**, **Edit…** and **Delete…**. See [From a schedule](/docs/factory#from-a-schedule).
+
+### Webhooks
+
+Where the platform offers webhooks, **Webhooks** gives another tool an address to post alerts to, for example "Point Sentry's alert webhook here". Each delivery files a work item. The address, and a Windlass signing secret, are shown once. **Signing…** adds Sentry's or PagerDuty's secret later or makes a new Windlass secret, and **Revoke…** stops the address at once. See [From a webhook](/docs/factory#from-a-webhook).
+
 ### Plans and billing
 
 Where the platform has plans, **Plan** at the top of Settings shows your plan, the hosted minutes you've used since your last reset, and **Upgrade to Pro** or **Manage billing**.

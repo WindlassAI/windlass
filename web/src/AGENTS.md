@@ -21,7 +21,7 @@ Run one command from the repository root.
 ## Folder map
 
 - `./App.tsx` routes to a screen; `./main.tsx` mounts it.
-- `./api/` is the platform client: `./api/client.ts` (the interface), `./api/rivet.ts` (live actors), `./api/mock.ts` with `./api/mock-items.ts`, `./api/mock-environments.ts` and `./api/mock-scenarios.ts` (the in-memory backend), `./api/errors.ts` (error codes and refusal wording).
+- `./api/` is the platform client: `./api/client.ts` (the interface), `./api/rivet.ts` (live actors), `./api/mock.ts` with `./api/mock-items.ts`, `./api/mock-environments.ts`, `./api/mock-scenarios.ts`, `./api/mock-schedules.ts` and `./api/mock-hooks.ts` (the in-memory backend), `./api/errors.ts` (error codes and refusal wording).
 - `./state/` holds app-wide state and hooks: `./state/app.tsx` (auth and client context), `./state/items.ts` (`useItems`), `./state/machines.ts` (`useMachines`), `./state/hooks.ts` (catalogs and other shared hooks), `./state/sessionStore.ts` (one session's live view).
 - `./lib/` is pure logic with no React: formatting (`./lib/format.ts`), item labels (`./lib/items.ts`), the timeline reducer (`./lib/timeline.ts`), harness names and display order (`./lib/acp.ts`), models and modes (`./lib/models.ts`, `./lib/modes.ts`), placement and machines (`./lib/placement.ts`, `./lib/machines.ts`).
 - `./components/` holds reusable pieces; `./components/ui/` holds primitives (`Button`, `Menu`, `Popover`, `Sheet`, `Failure`), exported from `./components/ui/index.ts`.

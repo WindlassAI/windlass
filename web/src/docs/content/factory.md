@@ -277,6 +277,58 @@ Give a client only what you want it to do alone. A token with **Read work items*
 
 A client's requests count toward the token's 60 requests a minute, as a script's do. A token that is unknown or revoked is refused, and the client reports that it cannot connect. Signing in from the client without a token is not offered yet.
 
+### From a schedule
+
+A schedule files a work item on a timer, for work that comes round again: "Every Monday at 09:00, update dependencies in acme/web". Where the platform offers schedules, make one under **Settings** › **Schedules** › **New schedule…**. An account keeps up to 20.
+
+A schedule has a name, a GitHub repository you can push to, a base branch (or the repository's default branch at each run), **Quick** or **Plan first**, and the item's title and what to do. Each run files that item in your words and starts it, as if you filed it yourself.
+
+**When** is five cron fields, minute, hour, day of the month, month and day of the week, read in the time zone you choose: `0 9 * * 1` is every Monday at 09:00. **Hourly**, **Daily**, **Weekdays**, **Weekly** and **Monthly** fill them in for you, and the line under them says the time in words and when it runs next, for example "Every Monday at 09:00 Europe/London; next run Mon 1 Dec 09:00". A field takes `*`, a number, a range (`1-5`), a list (`1,15`) or a step (`*/2`), and months and days also take their names (`jan`, `mon`). A schedule names one minute, so it runs at most once an hour.
+
+Each row shows when the schedule runs next and what its last run came to:
+
+- **Filed a work item**, with **Open the item →**.
+- **Skipped: the item it filed before is still open.** A schedule has one open item at a time, so items don't pile up while one waits for you. A **Plan first** item waits for you to approve its plan.
+- **Skipped: today's limit on filed items was reached.** Scheduled items count toward the same daily limit as issues from GitHub, GitLab, Linear, Jira and Slack.
+- **Failed**, with the reason, for example a base branch that was deleted.
+
+**Run now** files what the next run would, by the same rules, and leaves the next run where it is. **Pause** stops it until you **Resume** it. Runs missed while it was paused aren't made up. **Edit…** changes it, and **Delete…** removes it. Items it filed stay.
+
+### From a webhook
+
+A webhook is an address another tool posts JSON to: Sentry, PagerDuty, Grafana, Alertmanager, or a script. Each delivery files a work item on the repository you choose. Where the platform offers webhooks, make one under **Settings** › **Webhooks** › **New webhook…**. An account keeps up to 20.
+
+A webhook files on a GitHub repository you can push to, or on the GitLab project chosen in Settings. GitLab projects take **Quick** items only. Copy its address when it is shown: it is not shown again. Anyone who has it can file items, so treat it as a password. **Revoke…** stops it at once. Items it filed stay.
+
+Choose who signs its deliveries:
+
+| Signing | The secret | Use it for |
+| --- | --- | --- |
+| **Windlass signature** | Made by Windlass, shown once with the address | Your own scripts and tools that can sign |
+| **Sentry** | Your Sentry integration's **Client Secret** | Sentry alerts |
+| **PagerDuty** | Your PagerDuty webhook subscription's secret | PagerDuty incidents |
+| **No signing** | None | Grafana, Alertmanager and other tools that can't sign |
+
+A signed webhook refuses a delivery without a good signature, and its items start at once. A webhook with **No signing** takes every delivery, but anyone who learns its address can file with it, so each delivery files a **draft** that waits for you to start it.
+
+**Sentry.** In Sentry, open Settings › Developer Settings › Custom Integrations and make an internal integration. Paste the address as its **Webhook URL** and turn on the `issue` resource, or add the integration as an action of an issue alert rule. Its **Client Secret** is under Credentials.
+
+**PagerDuty.** In PagerDuty, open Integrations › Generic Webhooks (v3) and add a subscription with the address as its URL and the `incident.triggered` event. PagerDuty shows the subscription's secret once, when you save it.
+
+Sentry's and PagerDuty's secrets often exist only after the address is set up there. Leave the secret empty when you make the webhook, then paste it in the dialog that shows the address, or later under **Signing…**. Until then the webhook refuses their deliveries. **Signing…** also changes who signs, or makes a new Windlass secret. Deliveries signed the old way are refused from then on.
+
+**Your own script.** With **Windlass signature**, send the Unix time in `X-Windlass-Timestamp` and, in `X-Windlass-Signature`, `sha256=` and the HMAC-SHA256 of the timestamp, a dot and the body, made with the secret. A timestamp more than 5 minutes off is refused.
+
+```sh
+body='{"title":"Nightly export failed","message":"Exit code 2 in export.sh"}'
+timestamp=$(date +%s)
+signature=$(printf '%s.%s' "$timestamp" "$body" | openssl dgst -sha256 -hmac "$WINDLASS_WEBHOOK_SECRET" -r | cut -d' ' -f1)
+curl -X POST "$WINDLASS_WEBHOOK_URL" -H "content-type: application/json" \
+  -H "X-Windlass-Timestamp: $timestamp" -H "X-Windlass-Signature: sha256=$signature" -d "$body"
+```
+
+The item's title comes from the alert: Sentry's issue title, PagerDuty's incident title, or the `title` of anything else. While an alert's item is open, the same alert sent again adds a line to that item instead of filing another; send `X-Windlass-Dedupe` to name an alert yourself. What a webhook is sent is another system's text, so it is treated like an issue someone else wrote: see [Text from someone else](#text-from-someone-else). Webhook items share the daily limit with issues from GitHub, GitLab, Linear, Jira and Slack. Each row shows when the webhook last took a delivery, and why its last delivery filed nothing, if it didn't.
+
 ## Choose the agent
 
 An item's builder runs **Windlass** by default. For a hosted **Quick** item, you can choose Claude Code, Codex or OpenCode where a connected plan or Settings key can pay for it. Hosted subtasks can use Claude Code or OpenCode. On one of your machines, it can run **Claude Code**, **OpenCode** or **Codex** instead, where the machine's runner offers that agent and something can pay for it there: a connected plan or a key, or OpenCode's own login on the machine. The composer lists only those, and an item is refused where nothing can pay. If nothing can by the time a turn would start, the turn does not run and the item asks you. The agent's default model is used unless you choose another. Windlass items can choose any model of your account.

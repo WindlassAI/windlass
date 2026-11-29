@@ -214,6 +214,8 @@ const hex = (seed: number, length = 40) => {
 	return out.slice(0, length);
 };
 const short = (sha: string) => sha.slice(0, 7);
+/** The id of the seeded item numbered `n`, as `viewOf` makes it: for the other mocks that point at a seeded item. */
+export const mockSeededItemId = (n: number) => `i_${hex(n, 16)}`;
 /** A new id or value, for what is made here rather than seeded. */
 const fresh = (length: number) => crypto.randomUUID().replace(/-/g, "").slice(0, length);
 const utc = (at: number) => new Date(at).toISOString().slice(11, 16);
@@ -2548,7 +2550,7 @@ function seededFeedback(
 }
 
 function viewOf(seed: Seed, at: number, uid: string): ItemView {
-	const id = `i_${hex(seed.n, 16)}`;
+	const id = mockSeededItemId(seed.n);
 	const ago = (minutes: number) => at - minutes * MINUTE;
 	const budget: ItemBudget = { ...MOCK_FACTORY_LIMITS.item, ...seed.budget };
 	// A seed's tokens are as reported unless it gives both: weighted, where an agent mostly rereads its context from the cache, they come to about a fifth.

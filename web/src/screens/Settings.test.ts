@@ -265,8 +265,9 @@ describe("Integrations in Settings", () => {
 				createElement(AppProvider, { client, children: createElement(StrictMode, null, createElement(Settings)) }),
 			),
 		);
+		// Settings loads every integration card at once (Schedules and Webhooks too): leave them time on a busy machine.
 		const settle = async () => {
-			for (let i = 0; i < 6; i++) await act(async () => void (await new Promise(r => setTimeout(r, 5))));
+			for (let i = 0; i < 10; i++) await act(async () => void (await new Promise(r => setTimeout(r, 5))));
 		};
 		await settle();
 		return {

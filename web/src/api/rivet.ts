@@ -126,6 +126,8 @@ const READS = new Set([
 	"costRates",
 	"finishedItems",
 	"apiTokens",
+	"schedules",
+	"hooks",
 	"gitlab",
 	"gitlabProjects",
 	"slack",
@@ -600,6 +602,17 @@ export function createRivetClient(
 			apiTokens: () => act("apiTokens"),
 			createApiToken: input => act("createApiToken", input),
 			revokeApiToken: id => act("revokeApiToken", id),
+			schedules: () => act("schedules"),
+			createSchedule: input => act("createSchedule", input),
+			updateSchedule: (id, change) => act("updateSchedule", id, change),
+			pauseSchedule: id => act("pauseSchedule", id),
+			resumeSchedule: id => act("resumeSchedule", id),
+			runScheduleNow: id => act("runScheduleNow", id),
+			deleteSchedule: id => act("deleteSchedule", id),
+			hooks: () => act("hooks"),
+			createHook: input => act("createHook", input),
+			setHookSigning: (id, input) => act("setHookSigning", id, input),
+			revokeHook: id => act("revokeHook", id),
 			watch(feed: UserFeed) {
 				let live = false;
 				const feedConn = feedConnection(
@@ -632,6 +645,12 @@ export function createRivetClient(
 						}),
 						conn.on("items" satisfies keyof UserEvents, (items: UserEvents["items"]) => {
 							if (live) feed.onItems?.(items);
+						}),
+						conn.on("schedules" satisfies keyof UserEvents, (schedules: UserEvents["schedules"]) => {
+							if (live) feed.onSchedules?.(schedules);
+						}),
+						conn.on("hooks" satisfies keyof UserEvents, (hooks: UserEvents["hooks"]) => {
+							if (live) feed.onHooks?.(hooks);
 						}),
 					],
 				);

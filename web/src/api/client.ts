@@ -25,6 +25,9 @@ import type {
 	FactoryLimits,
 	GitlabActions,
 	GithubId,
+	Hook,
+	Schedule,
+	ScheduleActions,
 	GithubBranchList,
 	GithubRepository,
 	GithubRepositoryList,
@@ -160,6 +163,10 @@ export interface UserFeed {
 	onMachines?(machines: MachineSummary[]): void;
 	/** The user's open work items and newest ended ones, with the counts (`ItemFeed`), whenever one of them changes. Not sent when the feed opens: `itemFeed` is. */
 	onItems?(feed: ItemFeed): void;
+	/** The user's schedules, oldest first, whenever one is made, changed, deleted or runs. */
+	onSchedules?(schedules: Schedule[]): void;
+	/** The user's webhooks, newest first, whenever one is made, revoked or re-signed, or a delivery was filed or refused. */
+	onHooks?(hooks: Hook[]): void;
 	onConnection?(state: ConnectionState, error?: PlatformError): void;
 }
 
@@ -181,8 +188,15 @@ export interface UserApi
 	extends GitlabActions,
 		SlackSettingsActions,
 		LinkedAccountsActions,
+		/** Settings' schedules; each throws with reason `schedules_off` where `PlatformInfo.items.schedules` is absent. */
+		ScheduleActions,
 		Pick<
 			UserActions,
+			/** Settings' webhooks; each throws with reason `hooks_off` where `PlatformInfo.items.webhooks` is absent. */
+			| "hooks"
+			| "createHook"
+			| "setHookSigning"
+			| "revokeHook"
 			| "signOutEverywhere"
 			| "modelProviders"
 			| "saveModelProvider"
