@@ -1,3 +1,4 @@
+import type { WindlassEvent } from "../contract.js";
 import { redact } from "../github/redact.js";
 import type { RunTurnInput, RunTurnResult, TurnPublishRequest } from "../sandbox/api.js";
 import { skillPath } from "./guide-check.js";
@@ -155,21 +156,24 @@ export class SetupPhase {
 			onHostTools: names => {
 				this.offered = names.includes(tool);
 			},
-			onEvent: event => {
-				const data = event.data;
-				if (event.type === "text.ended" && typeof data?.text === "string")
-					this.lastMessage = this.clean(data.text, 300);
-				if (data && typeof data.callId === "string") {
-					const id = data.messageId + "/" + data.callId;
-					if (event.type === "tool.called" && data.name === tool && !this.calls.has(id)) this.calls.set(id, null);
-					if (event.type === "tool.settled" && data.outcome !== "success" && this.calls.has(id))
-						this.calls.set(
-							id,
-							this.clean(typeof data.output === "string" ? data.output : "Windlass refused the call."),
-						);
-				}
-				input.onEvent?.(event);
-			},
+			// Windlass's events say what the agent wrote and called; another agent's calls are seen by `handle` alone.
+			...(input.onEvent && {
+				onEvent: (event: WindlassEvent) => {
+					const data = event.data;
+					if (event.type === "text.ended" && typeof data?.text === "string")
+						this.lastMessage = this.clean(data.text, 300);
+					if (data && typeof data.callId === "string") {
+						const id = data.messageId + "/" + data.callId;
+						if (event.type === "tool.called" && data.name === tool && !this.calls.has(id)) this.calls.set(id, null);
+						if (event.type === "tool.settled" && data.outcome !== "success" && this.calls.has(id))
+							this.calls.set(
+								id,
+								this.clean(typeof data.output === "string" ? data.output : "Windlass refused the call."),
+							);
+					}
+					input.onEvent?.(event);
+				},
+			}),
 			...(reviewing ? { onSetupReview: handle } : { onSetup: handle }),
 		});
 		const timeout = result.timedOut || input.signal?.reason?.name === "TimeoutError";

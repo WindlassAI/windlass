@@ -262,6 +262,39 @@ test("with nothing chosen an account runs the agent and model its one connection
 	assert.equal(windlassModels(account, [anthropic]).models.length, none.models.length + anthropic.models.length);
 });
 
+test("with one connection, repository setup runs on the agent it pays for, in an isolation that agent runs in", async () => {
+	const { connectedAgent } = await import("../server/src/sandbox/harnesses.js");
+	const { availableProfiles, credentialsOf } = await import("../server/src/sandbox/availability.js");
+	const { findProfile } = await import("../server/src/sandbox/profiles.js");
+	const profiles = (["e2b", "e2b-open", "daytona"] as const).map(id => ({
+		...findProfile(id),
+		available: true,
+		platformKeys: true,
+	}));
+	const setup = (credential: import("../server/src/sandbox/harnesses.js").HostedCredential | null, chatgpt = false) => {
+		const hosted = credential ? [credential] : [];
+		const agent = connectedAgent(hosted, chatgpt);
+		const place = { kind: "hosted" as const, profiles };
+		return { agent, profiles: availableProfiles({ agent, role: "setup", place, credentials: credentialsOf(hosted) }) };
+	};
+	// Windlass wherever it can be paid for, in any isolation.
+	assert.deepEqual(setup(null, true), { agent: "windlass", profiles: ["e2b", "e2b-open", "daytona"] });
+	assert.deepEqual(setup({ provider: "openai", checkedAt: 1 }), {
+		agent: "windlass",
+		profiles: ["e2b", "e2b-open", "daytona"],
+	});
+	// A Claude plan alone: Claude Code, in Open isolation only.
+	assert.deepEqual(setup({ provider: "anthropic", plan: true, checkedAt: 1 }), {
+		agent: "claude",
+		profiles: ["e2b-open", "daytona"],
+	});
+	// A ChatGPT plan connected for hosted Codex, with no Windlass sign-in: Codex.
+	assert.deepEqual(setup({ provider: "openai", plan: true, checkedAt: 1 }), {
+		agent: "codex",
+		profiles: ["e2b-open", "daytona"],
+	});
+});
+
 /**
  * The connect routes and the connect-codes actor with an in-memory stand-in for the actor client: users'
  * actors (credentials) and the requests table, each reached with the params the caller passes.

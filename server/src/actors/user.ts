@@ -194,7 +194,7 @@ import {
 } from "../github/state.js";
 import { getLayer } from "../layer.js";
 import { initialSessionModes } from "../sandbox/profiles.js";
-import { type Code, availability, credentialsOf, refusalText } from "../sandbox/availability.js";
+import { type Code, availability, availableProfiles, credentialsOf, refusalText } from "../sandbox/availability.js";
 import { codexModes } from "../sandbox/codex-modes.js";
 import {
 	capabilitiesOf,
@@ -1622,13 +1622,38 @@ async function assessRepository(
 		);
 		const repoDefaults = await readDefaults(c.db, project),
 			account = await readAccountDefaults(c.db);
-		const run = resolveRun({ account, repository: repoDefaults }, "setup");
+		// Setup runs the agent the account's connections pay for (`connectedAgent`), never a saved "Builds with" one:
+		// Windlass wherever a plan or key pays for it, with its saved model and isolation; else the agent one pays for,
+		// on that agent's own default model and isolation.
+		const hosted = await hostedCredentials(c.db, c.key[0]!);
+		const agent = profile.demo ? "windlass" : connectedAgent(hosted, (await loadChatgptSignIn(c.db)) !== null);
+		const windlass = resolveRun({ account, repository: repoDefaults }, "setup");
+		const run =
+			agent === "windlass"
+				? windlass
+				: {
+						...windlass,
+						agent,
+						model: null,
+						effort: null,
+						profile: null,
+						payer: windlass.place === "hosted" ? ("key" as const) : ("machine" as const),
+					};
 		const destination = checkRunPlace(run, itemMachines(c.vars.machines));
 		if (destination.wait) throw new UserError(destination.wait, { code: "place_unavailable" });
 		let profileId = destination.profile;
 		if (destination.place.kind === "hosted") {
-			const profiles = (await getLayer()).sandboxes.profiles().filter(p => p.available);
-			profileId = run.profile ?? profiles[0]?.id;
+			// An isolation the agent can set up in (availability.ts): Claude Code and OpenCode run only in Open ones.
+			const ask = {
+				agent,
+				role: "setup" as const,
+				place: { kind: "hosted" as const, profiles: (await getLayer()).sandboxes.profiles() },
+				credentials: credentialsOf(hosted),
+			};
+			const usable = availableProfiles(ask);
+			profileId = run.profile && usable.includes(run.profile) ? run.profile : usable[0];
+			const verdict = profileId ? null : availability(ask);
+			if (verdict && !verdict.ok) throw new UserError(refusalText(verdict), { code: REFUSAL_CODES[verdict.code] });
 		}
 		if (!profileId) throw new UserError("The usual place for this repository is unavailable.", { code: "bad_profile" });
 		let draft: DraftRequest | undefined;
@@ -1681,7 +1706,7 @@ async function assessRepository(
 				repository: { id },
 				place: destination.place,
 				profile: profileId,
-				// Setup's tools are the setup agent's alone: it is named, never the account's default.
+				// Named, so the session never takes a default of its own.
 				harness: run.agent,
 				model: run.model ?? undefined,
 				...(run.sources.size !== "deployment" && destination.place.kind === "hosted" && { hostedSize: run.size }),

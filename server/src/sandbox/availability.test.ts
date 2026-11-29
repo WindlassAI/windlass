@@ -219,7 +219,7 @@ const SECTIONS: [string, Place[], Credentials][] = [
 ];
 
 /** The roles with a table of their own: the other steps of a Plan-first item answer as the planner does. */
-const TABLE_ROLES: Role[] = ["session", "quick", "part", "planner"];
+const TABLE_ROLES: Role[] = ["session", "quick", "part", "planner", "setup"];
 
 function rendered(): string {
 	const lines = [
@@ -614,4 +614,15 @@ test("an agent that builds Plan-first parts plans the items it builds, where it 
 	);
 	// Nobody watches planning: the agent must be paid for there already.
 	assert.equal(plan("claude", machines.signedOut), "nothing_pays");
+});
+
+test("an agent that can file setup guides and their review sets up a repository, where it can run", () => {
+	const setup = (agent: HarnessId, machine: MachineSummary) =>
+		cell(availability({ agent, role: "setup", place: on(machine), credentials: everything }));
+	assert.deepEqual(
+		HARNESS_IDS.map(agent => setup(agent, machines.ready)),
+		HARNESS_IDS.map(() => "yes"),
+	);
+	// Nobody watches setup: the agent must be paid for there already.
+	assert.equal(setup("claude", machines.signedOut), "nothing_pays");
 });
