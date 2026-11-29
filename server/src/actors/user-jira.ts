@@ -12,13 +12,16 @@ import type {
 	JiraSite,
 	JiraStatus,
 } from "../contract.js";
-import type { TrackerFiled } from "../factory/intake.js";
+import type { TrackerFiled, TrackerRefusal } from "../factory/intake.js";
 import { githubApp } from "../github/app.js";
 import { GithubProblem, resolveRepository, type StoredConnection } from "../github/repos.js";
 import { JIRA_PERSON_SCOPES, jiraApp, JiraError, type JiraApp, type JiraToken } from "../jira/app.js";
 import { digest, jiraLinkSubject } from "../jira/connect.js";
 import { isTriggerLabel, JIRA_WEBHOOK_PATH, type JiraDelivery, type JiraDispatch } from "../jira/webhook.js";
 import { signedPayload } from "../signatures.js";
+import { jiraAsker, jiraRefusal } from "../sources/jira.js";
+import { sourceCaps } from "../sources/registry.js";
+import { refusals, type Asker } from "../sources/wording.js";
 import { openSecret, sealSecret } from "../repo-secrets.js";
 import { serverSealer } from "../signin/seal.js";
 import type { ActorClient, JiraItemWrite } from "./internal.js";
@@ -349,7 +352,16 @@ export function fileJiraDelivery(
 		const filer = await resolveFiler(c, "jira", JIRA_TENANT, d.actorId);
 		if (!filer) {
 			if ((assigned || labelled) && d.actorId)
-				await askToLink(c, app, token.accessToken, d.cloudId, issue.id, d.actorId);
+				await askToLink(
+					c,
+					app,
+					token.accessToken,
+					d.cloudId,
+					issue,
+					meta.user.id,
+					d.actorId,
+					assigned ? "assignment" : "label",
+				);
 			console.log(`jira.intake.unlinked site=${d.cloudId} delivery=${d.deliveryId}`);
 			return "ignored";
 		}
@@ -357,6 +369,7 @@ export function fileJiraDelivery(
 		const plan: JiraGeneration = await directoryActor.internalGeneration(filer.uid, issue.id, d.sentAt);
 		if (plan.kind === "exists") return "taken";
 		const sender = [issue.creator, issue.assignee, issue.reporter, meta.user].find(p => p && p.id === d.actorId);
+		const via = !assigned && d.label ? "label" : "assignment";
 		const decision = await file(
 			{
 				issue: { ...issue, url: `${meta.site.url}/browse/${issue.identifier}` },
@@ -364,7 +377,7 @@ export function fileJiraDelivery(
 				project: { id: issue.projectId, siteId: d.cloudId },
 				repository: row.mapping.repository,
 				trigger: {
-					via: !assigned && d.label ? "label" : "assignment",
+					via,
 					at: d.sentAt,
 					sender: sender ?? { id: d.actorId ?? "unknown", name: "a Jira user" },
 					...(!assigned && !labelled && { lapsed: true }),
@@ -375,24 +388,79 @@ export function fileJiraDelivery(
 		);
 		if (decision.kind === "filed" || decision.kind === "exists")
 			await directoryActor.internalFinishIssue(issue.id, decision.itemId);
-		if (decision.kind === "refused" && decision.dailyCap) throw new Error("jira_daily_cap");
+		if (decision.kind === "refused" && decision.refusal && d.actorId) {
+			const asker = jiraAsker(sender?.name || "Jira user", via);
+			await answer(c, app, token.accessToken, d.cloudId, issue.id, meta.user.id, {
+				key: `refusal:${plan.generation}:${decision.refusal.code}`,
+				text: refusalText(decision.refusal, asker),
+				asker,
+				accountId: d.actorId,
+			});
+		}
 		return decision.kind === "ignored" ? "ignored" : "taken";
 	});
 }
-/** Asks an unlinked person, once per issue, to link their Jira account. Best effort: the delivery is decided either way. */
-async function askToLink(c: Ctx, app: JiraApp, token: string, site: string, issue: string, person: string) {
+/** The shared refusal for a tracker issue, worded for Jira. The GitHub connection is the filer's own. */
+function refusalText(refusal: TrackerRefusal, asker: Asker): string {
+	switch (refusal.code) {
+		case "off":
+			return refusals.off(asker);
+		case "connection":
+			return refusals.connection({ ...asker, source: sourceCaps("github").displayName });
+		case "read":
+			return refusals.read(asker);
+		case "archived":
+			return refusals.archived(asker);
+		case "planOff":
+			return refusals.planOff(asker, sourceCaps("jira").quickLabels[0]!);
+		case "daily":
+			return refusals.daily(asker, refusal.limit);
+	}
+}
+/** Comments a refusal on the issue once per `key`. Best effort: the delivery is decided either way. */
+async function answer(
+	c: Ctx,
+	app: JiraApp,
+	token: string,
+	site: string,
+	issue: string,
+	author: string,
+	refusal: { key: string; text: string; asker: Asker; accountId: string | null; href?: string },
+) {
 	try {
-		if (!(await surfaceAccountsOf(c, "jira", JIRA_TENANT).internalPromptOnce(person, `${site}/${issue}`))) return;
-		await app.comment(
-			token,
-			site,
-			issue,
-			"Windlass files work in the Windlass account of the person who asks for it, and that person's Jira account isn't linked yet, so nothing was filed. Link your Jira account on the Jira card in Windlass Settings, then add the label or assignment again.",
-			linkedAccountsUrl(config.origins[0] ?? ""),
-		);
+		const message = jiraRefusal(refusal.text, refusal.asker, refusal.accountId, refusal.href);
+		await app.postOnce(token, site, issue, author, { item: null, key: refusal.key }, message);
+	} catch {
+		c.log.warn({ msg: "Could not tell a Jira user why nothing was filed" });
+	}
+}
+/** Asks an unlinked person, once per issue, to link their Jira account. */
+async function askToLink(
+	c: Ctx,
+	app: JiraApp,
+	token: string,
+	site: string,
+	issue: Awaited<ReturnType<JiraApp["issue"]>> & {},
+	author: string,
+	person: string,
+	via: "label" | "assignment",
+) {
+	try {
+		if (!(await surfaceAccountsOf(c, "jira", JIRA_TENANT).internalPromptOnce(person, `${site}/${issue.id}`))) return;
 	} catch {
 		c.log.warn({ msg: "Could not ask a Jira user to link their account" });
+		return;
 	}
+	// Jira shows a mention by the account's current name; the name here is only its fallback.
+	const known = [issue.creator, issue.assignee, issue.reporter].find(p => p?.id === person);
+	const asker = jiraAsker(known?.name || "Jira user", via);
+	await answer(c, app, token, site, issue.id, author, {
+		key: `unlinked:${person}`,
+		text: refusals.unlinked(asker),
+		asker,
+		accountId: person,
+		href: linkedAccountsUrl(config.origins[0] ?? ""),
+	});
 }
 const retry = new WeakMap<object, number>();
 export function writeJiraItem(c: Ctx, { siteId, projectId, issueId, itemId, action, filedBy }: JiraItemWrite) {
@@ -423,7 +491,24 @@ export function writeJiraItem(c: Ctx, { siteId, projectId, issueId, itemId, acti
 			const { app, token, meta } = await access(c);
 			const issue = await app.issue(token.accessToken, siteId, issueId);
 			if (issue?.id !== issueId || issue.projectId !== projectId) return false;
-			await app.progress(token.accessToken, siteId, issueId, meta.user.id, itemId, action);
+			const author = meta.user.id;
+			if (action.kind === "status") {
+				await app.upsert(token.accessToken, siteId, issueId, author, { item: itemId, key: "status" }, action.message);
+				// A site that turned remote links off still has the status comment.
+				await app.remoteLinks(token.accessToken, siteId, issueId, action.links).catch(error => {
+					if (!(error instanceof JiraError && error.status >= 400 && error.status < 500 && error.status !== 429))
+						throw error;
+				});
+			} else if (action.kind === "notice")
+				await app.postOnce(
+					token.accessToken,
+					siteId,
+					issueId,
+					author,
+					{ item: itemId, key: action.key },
+					action.message,
+				);
+			else await app.move(token.accessToken, siteId, issueId, action.to);
 			return true;
 		} catch (error) {
 			if (error instanceof JiraError && error.status === 429)

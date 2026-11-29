@@ -4,6 +4,7 @@ import { AddressBudget, clientAddress, rateLimited } from "../http-limits.js";
 import { isActorGone } from "../actor-errors.js";
 import { serviceParams } from "../auth.js";
 import { digest, jiraActors } from "./connect.js";
+import { sourceCaps } from "../sources/registry.js";
 import { isRecord } from "../util.js";
 
 export const JIRA_WEBHOOK_PATH = "/jira/webhook";
@@ -26,7 +27,7 @@ const account = (value: unknown): string | null =>
 const numericId = (v: unknown): v is string => typeof v === "string" && /^[1-9]\d{0,31}$/.test(v);
 const normalized = (label: string) => label.trim().toLowerCase();
 export function isTriggerLabel(label: string): boolean {
-	return ["windlass", "windlass-quick"].includes(normalized(label));
+	return normalized(label) === "windlass" || sourceCaps("jira").quickLabels.includes(normalized(label));
 }
 
 /** Changelog label values are space-separated names, unlike fields.labels (an array). */

@@ -5,7 +5,8 @@
  * before the update stream (the per-source blocks in work-item.ts): the item before and after (only the fields the
  * blocks read), the fact, and the source effects they make. The stream and its renderers must make the same rows.
  * The code-host issue rows were made again when the issue renderer (issue.ts) began to post notices and keep the
- * status line current; the GitLab rows are one of each GitHub transition kind, through the same renderer.
+ * status line current; the GitLab rows are one of each GitHub transition kind, through the same renderer. The Jira rows
+ * were made again when Jira moved to the same status comment and notices (jira.ts), with its status moves.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -94,7 +95,7 @@ test("a cross-repo feature is handed over when its run reaches merged, without t
 	assert.deepEqual(effects(next, { ...next, revision: 6 }), [], "already merged");
 });
 
-test("a planner's case for one implementer is a plan update: the plan post in Slack, the link-only notice elsewhere", () => {
+test("a planner's case for one implementer is a plan update: the plan post in Slack, a plan notice elsewhere", () => {
 	const id = "i_single";
 	const run = { n: 1, step: { n: 1, attempt: 1, kind: "refine" }, ci: null };
 	const before = {
@@ -121,6 +122,8 @@ test("a planner's case for one implementer is a plan update: the plan post in Sl
 	const meta = { meta: { linear: {}, jira: {}, slack: {} } } as Recorded;
 	assert.deepEqual(rows(sourceEffects(bindingsOf(meta), updates, next as FactoryItem, { url: "u" })), [
 		{ kind: "linear_write", key: "owner_needed", questionId: `${id}:q4`, commentId: "*", itemUrl: "u", plan: true },
+		{ kind: "jira_comment", write: "status", key: "status", revision: 4 },
+		{ kind: "jira_comment", write: "notice", key: `notice:plan:${id}:q4`, notice: "plan", question: `${id}:q4` },
 		{ kind: "slack_write", event: "plan", key: `${id}:plan:${id}:q4`, question: `${id}:q4` },
 	]);
 	// Any other question stays a question, and a plan from an earlier turn is not posted as this one.

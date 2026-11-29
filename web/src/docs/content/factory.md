@@ -142,11 +142,15 @@ Removing a label, unassigning, editing or closing the Linear issue leaves the it
 
 Connect Jira Cloud and map a project to a writable GitHub repository in [Settings](/docs/settings#jira-cloud). If Jira is missing, ask the operator to enable work items and [configure the Jira app](https://github.com/WindlassAI/windlass-platform/blob/main/docs/configuration.md#jira-cloud).
 
-To try it, add `windlass` to an open issue or assign it to the account that connected Jira. Creating an issue with either also files a draft. Use `windlass-quick` for Quick mode. A qualifying Bug or issue labelled `bug` also uses Quick. Windlass quotes the issue text for you to review before starting the draft.
+To try it, add `windlass` to an open issue or assign it to the account that connected Jira. Creating an issue with either also files a draft. Use `windlass-quick` or `windlass:quick` for Quick mode. A qualifying Bug or issue labelled `bug` also uses Quick. Windlass quotes the issue text for you to review before starting the draft.
+
+Jira has no account of its own for Windlass, so "assign it to Windlass" means assigning the issue to the Atlassian account that connected Jira. Every issue assigned to that account files a draft, whatever the reason the assignment was made, and the status comment says it was filed by assignment. If people assign their own work to that account, connect Jira with an Atlassian account kept for Windlass instead, for example one named "Windlass". Windlass's comments also appear under that account's name.
 
 The draft belongs to the person who added the label or made the assignment. It is filed in the Windlass account [linked](/docs/settings#linked-accounts) to their Jira account, with that account's GitHub connection. Connecting Jira links your own Jira account; anyone else links theirs with **Link Jira…** on the Jira card. If that person hasn't linked one, nothing is filed and Windlass comments once on the issue asking them to link. The project owner's connection still posts the comments below.
 
-Jira receives a comment linking to the draft, another when the PR opens, and a final outcome with the PR link when available. The issue keeps its Jira status. Only one item is active per site and issue, even after a project changes owners. A fresh trigger after it ends can file another.
+Windlass keeps one status comment on the issue, edited in place as the work moves on; once the pull request is ready it also shows the cost. Every comment starts with "Windlass:", since the connected account posts it. A new comment, mentioning the person whose item it is, comes only when someone must act: the plan is ready for approval, a question waits (quoted in the comment), the pull request is ready for review, or the work stopped, with why and how to try again. A second failure after a retry gets its own comment. The issue also links to the work item and, once there is one, the pull request.
+
+When the draft starts, an issue still in a To Do status moves to the first In Progress status (one named "In Progress" if the workflow has it), and when the pull request merges it moves to the first Done status. It never moves back: a stopped or cancelled item leaves the status as it is. If Windlass can't file the issue (work items are off, the daily limit is reached, or the person's GitHub connection can't write to the repository), it says why once on the issue. Only one item is active per site and issue, even after a project changes owners. A fresh trigger after it ends can file another.
 
 ### From Slack
 

@@ -146,20 +146,49 @@ async function run() {
 		assert.equal(quick.title, labelled.fields.summary);
 		assert.deepEqual([quick.mode, quick.state, quick.origin?.jira?.trusted], ["single", "draft", false]);
 		assert.match((await a.item(quick.id)).task.body, /> Print a greeting/);
-		const milestone = (item: string, key: string) =>
-			until(key, async () =>
-				jira.comments.find(c => c.body.content.some(p => p.content[0]?.text === `[windlass:${item}:${key}]`)),
-			);
-		await milestone(quick.id, "filed");
+		// One status comment per item, signed "Windlass:" and edited in place; no internal id in anything a person reads.
+		const status = (item: string, says: RegExp) =>
+			until(`status ${says}`, async () => {
+				const [comment, ...more] = jira.marked(item, "status");
+				assert.equal(more.length, 0, "one status comment");
+				return comment && says.test(jira.text(comment)) && comment;
+			});
+		const notice = (item: string, key: RegExp) => until(`notice ${key}`, async () => jira.marked(item, key)[0]);
+		const filedStatus = await status(
+			quick.id,
+			/^Windlass: on this for Ada · Open in Windlass \(only Ada can open it\)\nStatus: Draft\. Waiting for Ada to start it in Windlass\.\nQuick: no plan, work starts right away\.$/,
+		);
+		assert.ok(
+			filedStatus.body.content[0]!.content.some(n => n.marks?.[0]?.attrs?.href === `${origin}/items/${quick.id}`),
+		);
 		await until("reconcile lost comment reply", async () => jira.readAfterPost);
 		await a.actOnItem({ id: quick.id, action: { kind: "start" } });
 		const pr = await until("pull request", async () => (await a.item(quick.id)).pullRequest);
-		const link = (comment: (typeof jira.comments)[number]) =>
-			comment.body.content.flatMap(p => p.content).find(n => n.text === "Pull request")?.marks?.[0]?.attrs.href;
-		assert.equal(link(await milestone(quick.id, "opened")), pr.url);
+		const change = `pull request jira-check/factory#${pr.number} "Task 101"`;
+		await status(quick.id, new RegExp(`Status: P${change.slice(1)} (is open|is ready for review|passed)`));
+		await until(
+			"pull request link",
+			async () => jira.links.get("acme/101")?.get(`windlass:change:${quick.id}`)?.url === pr.url,
+		);
+		assert.equal(jira.links.get("acme/101")?.get(`windlass:item:${quick.id}`)?.url, `${origin}/items/${quick.id}`);
 		Object.assign(github.pulls.find(p => p.number === pr.number)!, { state: "closed", merged: true });
-		assert.equal(link(await milestone(quick.id, "done")), pr.url);
-		assert.equal(jira.comments.filter(c => c.issue === "acme/101").length, 3);
+		const merged = await status(quick.id, new RegExp(`Status: Done: ${change} was merged\\.`));
+		assert.ok(merged.edits >= 2, "edited in place");
+		await until("moved to Done", async () => jira.moves.filter(m => m.issue === "acme/101").length === 2);
+		assert.deepEqual(
+			jira.moves.filter(m => m.issue === "acme/101").map(m => m.to),
+			["In Progress", "Done"],
+			"forward to the first status of each category, preferring its usual name",
+		);
+		await until(
+			"pull request link struck through",
+			async () => jira.links.get("acme/101")?.get(`windlass:change:${quick.id}`)?.status.resolved,
+		);
+		for (const comment of jira.comments.filter(c => c.issue === "acme/101")) {
+			assert.match(jira.text(comment), /^Windlass:/);
+			assert.doesNotMatch(jira.text(comment), /i_[0-9a-f]{16}|\[windlass:/);
+			assert.match(String((comment.properties[0]?.value as { key: string }).key), /^(status|notice:ready:\d+)$/);
+		}
 
 		await a.saveRepositoryDefaults({ repositoryId: repo.id, profile: "docker-hardened" });
 		assigned.fields.issuetype.name = "Bug";
@@ -178,12 +207,28 @@ async function run() {
 			assert.equal(q.kind, "turn_refused");
 			await a.actOnItem({ id: failed.id, action: { kind: "answer", question: q.id, choice: "give_up" } });
 		};
+		const asked = await notice(failed.id, /^notice:question:/);
+		assert.match(
+			jira.text(asked),
+			/^Windlass: @Ada, there is a question about this issue for you: Open in Windlass \(only Ada can open it\)\.\n> /,
+		);
+		assert.ok(asked.body.content[0]!.content.some(n => n.type === "mention" && n.attrs?.id === jira.ada.accountId));
 		await giveUp();
-		await milestone(failed.id, "failed");
+		assert.match(jira.text(await notice(failed.id, /^notice:failed:/)), /^Windlass: Stopped on this issue/);
+		await status(failed.id, /Status: Stopped/);
+		assert.match(
+			jira.text(jira.marked(failed.id, "status")[0]!),
+			/\nFiled because the issue was assigned to the Jira account that connects Jira to Windlass\.$/,
+		);
+		assert.match(
+			jira.text(jira.marked(failed.id, "status")[0]!),
+			/Quick: the Bug issue type or bug label skips the plan/,
+		);
 		const site = client.jiraSite.get(["acme"], { params: serviceParams() });
 		const stale = await site.internalGeneration(uid, assigned.id, Date.now() + 1);
 		assert.ok(stale.kind === "file");
 		await a.actOnItem({ id: failed.id, action: { kind: "retry" } });
+		await status(failed.id, /Status: Running again \(retried by Ada\)\./);
 		await assert.rejects(site.internalReserveIssue(uid, assigned.id, "replacement", stale));
 		// Interrupt a separate filing after its reservation, before the work-item actor exists.
 		const interrupted = jira.issue("acme", "103", ["windlass"]);
@@ -199,6 +244,8 @@ async function run() {
 		assert.equal(await jira.post(url, current), true);
 		assert.deepEqual(await b.listItems(), []);
 		await giveUp();
+		// The second failure after a retry is told too, now through the project's new owner.
+		await until("second failure", async () => jira.marked(failed.id, /^notice:failed:/).length === 2);
 		assert.equal(await jira.post(url, current), true);
 		assert.deepEqual(await b.listItems(), []);
 		const fresh = jira.event(assigned, hook, jira.bob);
@@ -227,7 +274,9 @@ async function run() {
 
 		// The person who labels files in their own account: Ada labels on b's project and the item is a's.
 		const prompts = (key: string) =>
-			jira.comments.filter(c => c.issue === key && c.body.content[0]?.content[0]?.text.includes("isn't linked")).length;
+			jira.comments.filter(
+				c => c.issue === key && /^Windlass: @\w[\w ]*, your Jira account isn't linked to Windlass/.test(jira.text(c)),
+			).length;
 		const strangers = jira.issue("harbor", "104", ["windlass"]);
 		assert.equal(await jira.post(url, jira.event(strangers, hook, jira.sam)), false);
 		assert.equal(await jira.post(url, jira.event(strangers, hook, jira.sam)), false);
@@ -240,7 +289,7 @@ async function run() {
 		assert.deepEqual(filed.origin?.filer, { surface: "jira", externalUserId: "acct:ada", verified: true });
 		assert.equal((await b.listItems()).filter(i => i.origin?.jira?.id === "105").length, 0);
 		// Its comments are written by the project's owner, with b's connection.
-		assert.equal((await milestone(filed.id, "filed")).author.accountId, jira.bob.accountId);
+		assert.equal((await status(filed.id, /Status: Draft/)).author.accountId, jira.bob.accountId);
 		// Unlinking makes Ada unlinked again.
 		assert.deepEqual((await a.unlinkAccount({ surface: "jira", tenant: "atlassian" })).accounts, []);
 		const after = jira.issue("harbor", "106", ["windlass"]);
@@ -273,6 +322,27 @@ async function run() {
 		const samFiles = jira.issue("harbor", "107", ["windlass"]);
 		assert.equal(await jira.post(url, jira.event(samFiles, hook, jira.sam)), true);
 		assert.equal((await c.listItems()).filter(i => i.origin?.jira?.id === "107").length, 1);
+		// A refusal is the shared sentence, posted once per issue: Sam, now linked to an account with no GitHub connection.
+		assert.deepEqual((await c.unlinkAccount({ surface: "jira", tenant: "atlassian" })).accounts, []);
+		const { user: d } = await (async () => {
+			const auth = await loginHttp(api).demo();
+			return { user: client.user.getOrCreate([auth.profile.uid], { params: { token: auth.token } }) };
+		})();
+		await d.linkAccount(await signIn(d, jira.sam));
+		const refusedIssue = jira.issue("harbor", "108", ["windlass:quick"]);
+		refusedIssue.fields.creator = jira.sam;
+		assert.equal(await jira.post(url, jira.event(refusedIssue, hook, jira.sam)), true);
+		assert.equal(await jira.post(url, jira.event(refusedIssue, hook, jira.sam)), true);
+		const refused = jira.comments.filter(c => c.issue === "harbor/108");
+		assert.equal(refused.length, 1, "once per issue");
+		assert.equal(
+			jira.text(refused[0]!),
+			"Windlass: @Sam, Windlass can't reach this repository through your GitHub connection. Connect GitHub again in Windlass Settings, then remove the windlass label and add it back.",
+		);
+		assert.ok(
+			refused[0]!.body.content[0]!.content.some(n => n.type === "mention" && n.attrs?.id === jira.sam.accountId),
+		);
+		assert.deepEqual(await d.listItems(), []);
 		// The connector relinks the same way without touching the connection.
 		assert.equal((await a.linkAccount(await signIn(a, jira.ada))).linked.name, jira.ada.displayName);
 		assert.equal((await a.jira()).state, "connected");
@@ -281,7 +351,7 @@ async function run() {
 		assert.equal(jira.hooks.size, 0);
 		assert.equal(await jira.post(url, twin), false);
 		console.log(
-			"PASS Jira OAuth and account links, read-only link sign-in, signed intake as the person who asked, comments, retry, owner handoff, paging and disconnect",
+			"PASS Jira OAuth and account links, read-only link sign-in, signed intake as the person who asked, one status comment with notices, links and status moves, refusals, retry, owner handoff, paging and disconnect",
 		);
 	} finally {
 		child.kill("SIGTERM");

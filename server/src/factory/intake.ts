@@ -305,17 +305,21 @@ export type TrackerFiled =
 	| { kind: "filed"; itemId: string; state: ItemState }
 	| { kind: "exists"; itemId: string }
 	| { kind: "ignored"; why: string }
-	| { kind: "refused"; reason: string; dailyCap?: true };
+	| { kind: "refused"; reason: string; dailyCap?: true; refusal?: TrackerRefusal };
+
+/**
+ * Why a tracker issue was refused, for a source that words it with sources/wording.ts `refusals`: work items off, the
+ * filer's GitHub connection not reaching the repository, read access only, an archived repository, Plan first off, or
+ * the daily limit.
+ */
+export type TrackerRefusal =
+	| { code: "off" | "connection" | "read" | "archived" | "planOff" }
+	| { code: "daily"; limit: number };
 
 export interface JiraFiling extends Omit<LinearFiling, "team" | "owner"> {
 	issue: LinearFiling["issue"] & { issueType: string };
 	project: { id: string; siteId: string };
 }
-export type JiraCommentAction = {
-	key: "filed" | "opened" | "done" | "failed" | "cancelled";
-	itemUrl: string;
-	pr?: string | null;
-};
 
 export type IntakeTrigger = { repositoryId: GithubId; installationId: GithubId; issue: number; senderId: GithubId } & (
 	| { via: "label"; label?: string }

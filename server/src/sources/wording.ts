@@ -27,10 +27,29 @@ export interface Place {
 	retry: string | null;
 	/** How a person there starts a cancelled item over ("add the `windlass` label again"); null: only in Windlass. */
 	restart: string | null;
+	/**
+	 * A person's account writes it for Windlass (Jira): every message starts with "**Windlass:**", so nobody reads it as
+	 * that person's own words.
+	 */
+	relayed?: boolean;
+	/**
+	 * The place is outside the code host (a tracker): a change is named in full, with its repository ("owner/name") and
+	 * title, since a bare number means nothing there.
+	 */
+	change?: { repo: string; title: string };
 }
 
 /** "pull request #42", "merge request !42". */
 export const requestName = (host: Place["host"], n: number) => `${host.request.noun} ${host.request.mark}${n}`;
+
+/** The change as the place names it: "pull request #42", or outside the code host `pull request acme/web#42 "Title"`. */
+const changeName = (place: Place, n: number) =>
+	place.change
+		? `${place.host.request.noun} ${place.change.repo}${place.host.request.mark}${n} "${place.change.title}"`
+		: requestName(place.host, n);
+
+/** Marks a message as Windlass's where a person's account posts it (`Place.relayed`). */
+export const signed = (place: Pick<Place, "relayed">, text: string) => (place.relayed ? `**Windlass:** ${text}` : text);
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -149,15 +168,13 @@ export function statusLine(status: Status, place: Place, owner: string): string 
 		case "question_waiting":
 			return `Waiting for ${owner} to answer a question in Windlass.`;
 		case "pull_request":
-			return `${capital(requestName(place.host, status.pr))} is open; ${place.host.ci.named} and review are running.`;
+			return `${capital(changeName(place, status.pr))} is open; ${place.host.ci.named} and review are running.`;
 		case "ready":
-			return `${capital(requestName(place.host, status.pr))} is ready for review.${cost(status.cost)}`;
+			return `${capital(changeName(place, status.pr))} is ready for review.${cost(status.cost)}`;
 		case "merging":
-			return `${capital(requestName(place.host, status.pr))} passed its checks and review, and is being merged.`;
+			return `${capital(changeName(place, status.pr))} passed its checks and review, and is being merged.`;
 		case "done":
-			return (
-				(status.pr === null ? "Done." : `Done: ${requestName(place.host, status.pr)} was merged.`) + cost(status.cost)
-			);
+			return (status.pr === null ? "Done." : `Done: ${changeName(place, status.pr)} was merged.`) + cost(status.cost);
 		case "failed":
 			return stopped(status, place, "Stopped");
 		case "cancelled": {
@@ -181,16 +198,25 @@ function stopped(status: Extract<Status, { kind: "failed" }>, place: Place, lead
 }
 
 /** The status message's heading: whose item it is, and that only they can open its page. */
-export const heading = (owner: string, url: string) =>
-	`**Windlass is on this for ${owner}** · [Open in Windlass](${url}) (only ${owner} can open it)`;
+export const heading = (owner: string, url: string, place?: Place) =>
+	place?.relayed
+		? `**Windlass:** on this for ${owner} · [Open in Windlass](${url}) (only ${owner} can open it)`
+		: `**Windlass is on this for ${owner}** · [Open in Windlass](${url}) (only ${owner} can open it)`;
 
-/** The mode line, said once under the status. */
-export function modeLine(reason: ModeReason, owner: string): string {
+/**
+ * Why an issue assigned to a person was filed: on a tracker with no app user, assigning the issue to the account that
+ * connected it to Windlass files it, so the status says so for everyone who reads it.
+ */
+export const assignedLine = (source: string) =>
+	`Filed because the issue was assigned to the ${source} account that connects ${source} to Windlass.`;
+
+/** The mode line, said once under the status. `bug`: what made it a bug there. */
+export function modeLine(reason: ModeReason, owner: string, bug = "the `bug` label"): string {
 	switch (reason) {
 		case "plan_first":
 			return `Plan first: Windlass writes a plan, and ${owner} approves it before any code is written.`;
 		case "bug":
-			return "Quick: the `bug` label skips the plan, so work starts right away.";
+			return `Quick: ${bug} skips the plan, so work starts right away.`;
 		case "quick":
 			return "Quick: no plan, work starts right away.";
 		case "plan_off":
@@ -201,13 +227,27 @@ export function modeLine(reason: ModeReason, owner: string): string {
 /** The new messages that notify someone who must act; the status line says the same quietly. */
 export const notices = {
 	plan: (owner: string, url: string, place: Place) =>
-		`${owner}, the plan for ${place.subject} is ready for your approval: [Open in Windlass](${url}) (only ${owner} can open it).`,
-	/** The question's own text stays in Windlass. */
+		signed(
+			place,
+			`${owner}, the plan for ${place.subject} is ready for your approval: [Open in Windlass](${url}) (only ${owner} can open it).`,
+		),
+	/** The question's own text stays in Windlass; a place that is not public quotes it under this line. */
 	question: (owner: string, url: string, place: Place) =>
-		`${owner}, Windlass has a question about ${place.subject}: [Open in Windlass](${url}) (only ${owner} can open it).`,
-	ready: (who: string, pr: number, place: Place) => `${who}, ${requestName(place.host, pr)} is ready for review.`,
+		signed(
+			place,
+			`${owner}, ${place.relayed ? "there is" : "Windlass has"} a question about ${place.subject}${place.public ? "" : " for you"}: [Open in Windlass](${url}) (only ${owner} can open it).`,
+		),
+	ready: (who: string, pr: number, place: Place) =>
+		signed(place, `${who}, ${changeName(place, pr)} is ready for review.`),
 	failed: (stop: string | null, by: string | null, place: Place) =>
-		stopped({ kind: "failed", stop, by }, place, `Windlass stopped on ${place.subject}`),
+		signed(
+			place,
+			stopped(
+				{ kind: "failed", stop, by },
+				place,
+				place.relayed ? `Stopped on ${place.subject}` : `Windlass stopped on ${place.subject}`,
+			),
+		),
 };
 
 /** Who asked, and how they ask again there: what every refusal is worded from. */
