@@ -1215,6 +1215,7 @@ async function makeItem(
 			repository,
 			source,
 			github,
+			...(gitlab && { gitlab }),
 			...(linear && { linear }),
 			...(jira && { jira }),
 			...(slack && { slack }),

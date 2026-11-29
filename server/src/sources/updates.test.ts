@@ -3,7 +3,9 @@
  *
  * updates.golden.json holds transitions recorded from the Linear, Jira, Slack and webhook checks with the effect code
  * before the update stream (the per-source blocks in work-item.ts): the item before and after (only the fields the
- * blocks read), the fact, and the source effects they made. The stream and its renderers must make the same rows.
+ * blocks read), the fact, and the source effects they make. The stream and its renderers must make the same rows.
+ * The code-host issue rows were made again when the issue renderer (issue.ts) began to post notices and keep the
+ * status line current; the GitLab rows are one of each GitHub transition kind, through the same renderer.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -16,7 +18,7 @@ import { itemUpdates } from "./updates.js";
 interface Recorded {
 	where: "take" | "create";
 	/** Which legacy field the item had, and GitHub's reaction target: all the renderers read of the binding. */
-	meta: { github?: { reactionTarget?: string }; linear?: object; jira?: object; slack?: object };
+	meta: { github?: { reactionTarget?: string }; gitlab?: object; linear?: object; jira?: object; slack?: object };
 	before: FactoryItem;
 	next: FactoryItem;
 	fact?: { kind: string };
@@ -56,9 +58,9 @@ function effectsOf(r: Recorded) {
 
 test("the golden transitions cover every source that posts back", () => {
 	const kinds = new Set(recorded.flatMap(r => r.effects.map(e => (e as { kind: string }).kind)));
-	for (const kind of ["issue_comment", "feedback_ack", "linear_write", "jira_comment", "slack_write"])
+	for (const kind of ["issue_comment", "issue_notice", "feedback_ack", "linear_write", "jira_comment", "slack_write"])
 		assert.ok(kinds.has(kind), kind);
-	for (const source of ["github", "linear", "jira", "slack"] as const)
+	for (const source of ["github", "gitlab", "linear", "jira", "slack"] as const)
 		assert.ok(recorded.filter(r => r.meta[source] && r.effects.length).length >= 3, source);
 });
 
@@ -126,4 +128,54 @@ test("a planner's case for one implementer is a plan update: the plan post in Sl
 	assert.equal(itemUpdates(before as FactoryItem, other as FactoryItem)[0]?.kind, "question");
 	const stale = { ...next, filedTurn: `${id}:1:0:1` };
 	assert.equal(itemUpdates(before as FactoryItem, stale as FactoryItem)[0]?.kind, "question");
+});
+
+test("a code-host issue hears every status change, and a notice when someone must act, once per occurrence", () => {
+	const github = { meta: { github: { reactionTarget: "issue:7" } } } as Recorded;
+	const gitlab = { meta: { gitlab: {} } } as Recorded;
+	const base = { id: "i_n", revision: 4, state: "working", question: null, pr: null, run: { n: 1, stopReason: null } };
+	const failed = { ...base, revision: 5, state: "failed", run: { n: 1, stopReason: "ci" } };
+	const effects = (r: Recorded, before: object, next: object, by = "person:u") =>
+		rows(
+			sourceEffects(
+				bindingsOf(r),
+				itemUpdates(before as FactoryItem, next as FactoryItem, { kind: "answer", by } as { kind: string }),
+				next as FactoryItem,
+				{ url: "u" },
+			),
+		);
+	const note = { kind: "failed", by: "person:u", why: null };
+	for (const r of [github, gitlab])
+		assert.deepEqual(effects(r, base, failed), [
+			{ kind: "issue_comment", key: "link", revision: 5, note },
+			{ kind: "issue_notice", key: "failed:5", notice: "failed", note },
+		]);
+	// Run again by a person on GitHub: the status says so, and only GitHub registers the issue again.
+	const retried = { ...base, revision: 6, state: "queued", run: { n: 2, stopReason: null } };
+	const reopened = { kind: "reopened", by: "github:ada", why: null };
+	assert.deepEqual(effects(github, failed, retried, "github:ada"), [
+		{ kind: "issue_comment", key: "link", revision: 6, note: reopened },
+		{ kind: "register_issue", key: "6" },
+	]);
+	assert.deepEqual(effects(gitlab, failed, retried, "github:ada"), [
+		{ kind: "issue_comment", key: "link", revision: 6, note: reopened },
+	]);
+	// A second failure after the retry is a notice of its own.
+	const again = { ...retried, revision: 9, state: "failed", run: { n: 2, stopReason: "review" } };
+	assert.equal((effects(gitlab, retried, again)[1] as { key?: string })?.key, "failed:9");
+	// A deleted issue hears nothing more.
+	assert.deepEqual(
+		rows(
+			sourceEffects(
+				bindingsOf(github),
+				itemUpdates(base as FactoryItem, failed as FactoryItem),
+				failed as FactoryItem,
+				{
+					url: "u",
+					issueGone: true,
+				},
+			),
+		),
+		[],
+	);
 });

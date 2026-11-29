@@ -13,6 +13,9 @@ import { type GithubId, HOST_IDS } from "../contract/github.js";
 export const SOURCE_IDS = [...HOST_IDS, "linear", "jira", "slack", "schedule", "webhook"] as const;
 export type SourceId = (typeof SOURCE_IDS)[number];
 
+/** Why an item filed from a source runs as it does: kept on its binding (`modeReason`), worded by wording.ts `modeLine`. */
+export type ModeReason = "plan_first" | "bug" | "quick" | "plan_off";
+
 /** What a source can do. A field is only added once something reads it. */
 export interface SourceCaps {
 	/** The source's name in every UI string, refusal and log line. */
@@ -21,6 +24,8 @@ export interface SourceCaps {
 	noun: "issue" | "message" | "run";
 	/** How the source writes a person's name before it: "@" for a login (GitHub, GitLab), nothing for a full name. */
 	handle: "@" | "";
+	/** How a person links their account there to Windlass, as an instruction: "sign in to Windlass with GitHub". Empty for a schedule and a webhook, which have no accounts. */
+	link: string;
 	/** Labels that ask for Quick mode. */
 	quickLabels: readonly string[];
 	/**
@@ -55,7 +60,8 @@ interface SourceExtra {
 		triggerLabel?: string;
 		reactionTarget?: string;
 	};
-	gitlab: { projectId: GithubId };
+	/** The project, and whether a label or a `/windlass` note asked. */
+	gitlab: { projectId: GithubId; via: "label" | "note" };
 }
 
 /** An item's tie to a source: where it was filed from (`origin`), or later also posts to (`follower`). */
@@ -71,7 +77,7 @@ export type SourceBinding = {
 		/** `filer`: the linked person on the surface who filed it (contract `ItemFiler`). */
 		origin: { author: string; sender: string; trusted: boolean; filer?: import("../contract.js").ItemFiler };
 		trigger: { via: string | null; at: number; senderId: string } | null;
-		modeReason?: string | null;
+		modeReason?: ModeReason | null;
 	} & (S extends keyof SourceExtra ? { extra: SourceExtra[S] } : { extra?: undefined });
 }[SourceId];
 

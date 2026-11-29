@@ -15,7 +15,7 @@ import {
 } from "../gitlab/webhook.js";
 import type { Registry } from "../registry.js";
 import type { HasClient } from "./internal.js";
-import { resolveFiler } from "./issue-intake.js";
+import { replyGitlabUnlinked, resolveFiler } from "./issue-intake.js";
 
 const refusals = new AddressBudget(config.httpLimits.webhookRefusals);
 const refuse = (request: Request, status: number) => {
@@ -127,7 +127,10 @@ async function dispatch(c: Ctx, binding: string, d: GitlabDelivery) {
 		// As on GitHub: the sender's linked account files it, with its own GitLab access; an unlinked sender files nothing.
 		const app = gitlabApp();
 		const filer = app && (await resolveFiler(c as unknown as HasClient, "gitlab", gitlabTenant(app), d.senderId));
-		if (!filer) return console.log(`gitlab.intake.unlinked project=${d.projectId} delivery=${d.guid}`);
+		if (!filer) {
+			console.log(`gitlab.intake.unlinked project=${d.projectId} delivery=${d.guid}`);
+			return replyGitlabUnlinked(c as unknown as HasClient, c.key[0]!, d);
+		}
 		await client.user.get([filer.uid], opts).internalGitlabIntake(d);
 	} else await client.user.get(key, opts).internalGitlabWake(d);
 }

@@ -12,7 +12,7 @@ import { GitCredentialRefused } from "../codehost/credential.js";
 import type { CodeHost, GitAccess, GitCredential, Pull } from "../codehost/types.js";
 import { redact } from "../github/redact.js";
 import { verifiedWords } from "../verified.js";
-import { GitlabApp, GitlabError, projectAccess, record as obj, text } from "./app.js";
+import { GitlabApp, GitlabError, projectAccess, record as obj, text, type NoteParent } from "./app.js";
 import { decimalId, gitlabId } from "./ids.js";
 import { gitlabWebhookRoute, parseGitlabWebhook, type GitlabDelivery, type GitlabWebhookBinding } from "./webhook.js";
 
@@ -307,6 +307,37 @@ export function gitlabCodeHost(app: GitlabApp, connection: GitlabConnection, hoo
 		if (project.owner !== owner || project.name !== name) throw new Error("GitLab project does not match.");
 		return id(project.id);
 	}
+	/** The notes of a merge request or an issue, with ids `<iid>:<note id>`. */
+	const notesOf = (kind: NoteParent) => ({
+		async list(token: string, owner: string, name: string, n: number, requireComplete?: boolean, since?: number) {
+			const list = await app.notes(token, projectKey(owner, name), kind, n);
+			if (requireComplete && list.truncated) throw new Error("Incomplete GitLab note listing.");
+			return list.items
+				.map(obj)
+				.filter(note => !note.system && (!since || Date.parse(text(note.updated_at)) >= since))
+				.map(note => {
+					const author = obj(note.author),
+						personId = gitlabId(author.id),
+						login = text(author.username);
+					return {
+						id: `${n}:${id(note.id)}`,
+						body: text(note.body),
+						author: login,
+						person: personId && login ? { id: personId, login } : null,
+						association: "NONE",
+					};
+				});
+		},
+		async create(token: string, owner: string, name: string, n: number, body: string) {
+			const note = await app.createNote(token, projectKey(owner, name), kind, n, body);
+			return `${n}:${id(obj(note).id)}`;
+		},
+		async update(token: string, owner: string, name: string, key: string, body: string) {
+			await app.updateNote(token, projectKey(owner, name), kind, ...noteIds(key), body);
+		},
+	});
+	const requestNotes = notesOf("merge_requests"),
+		issueNotes = notesOf("issues");
 	function checkConnection(key: GithubId) {
 		if (id(key) !== id(connection.id)) throw new Error("GitLab connection does not match.");
 	}
@@ -462,32 +493,12 @@ export function gitlabCodeHost(app: GitlabApp, connection: GitlabConnection, hoo
 			const list = await app.projects(await connection.accessToken(), query);
 			return { repositories: list.items.map(repository), more: list.truncated, incomplete: false };
 		},
-		async listComments(token, owner, name, n, requireComplete, since) {
-			const list = await app.notes(token, projectKey(owner, name), "merge_requests", n);
-			if (requireComplete && list.truncated) throw new Error("Incomplete GitLab note listing.");
-			return list.items
-				.map(obj)
-				.filter(note => !note.system && (!since || Date.parse(text(note.updated_at)) >= since))
-				.map(note => {
-					const author = obj(note.author),
-						personId = gitlabId(author.id),
-						login = text(author.username);
-					return {
-						id: `${n}:${id(note.id)}`,
-						body: text(note.body),
-						author: login,
-						person: personId && login ? { id: personId, login } : null,
-						association: "NONE",
-					};
-				});
-		},
-		async createComment(token, owner, name, n, body) {
-			const note = await app.createNote(token, projectKey(owner, name), "merge_requests", n, body);
-			return `${n}:${id(obj(note).id)}`;
-		},
-		async updateComment(token, owner, name, key, body) {
-			await app.updateNote(token, projectKey(owner, name), "merge_requests", ...noteIds(key), body);
-		},
+		listComments: requestNotes.list,
+		createComment: requestNotes.create,
+		updateComment: requestNotes.update,
+		listIssueComments: issueNotes.list,
+		createIssueComment: issueNotes.create,
+		updateIssueComment: issueNotes.update,
 		async react(token, repo, target) {
 			const project = projectKey(repo.owner, repo.name);
 			if (target.kind === "issue") await app.eyes(token, project, "issues", id(target.id));

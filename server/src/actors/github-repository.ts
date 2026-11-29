@@ -43,7 +43,8 @@ export type IssueClaim = {
 export type IssueDecision =
 	| { kind: "file"; filing: IssueFiling; itemId: string }
 	| { kind: "retry"; itemId: string }
-	| { kind: "refuse"; reason: string; generation: number }
+	/** `running`: the issue's item is still running, so the reply says where to change the work. */
+	| { kind: "refuse"; reason: string; generation: number; running?: true }
 	| { kind: "ignore" };
 type Receipt = { uid: string; generation: number; decision: string | null };
 

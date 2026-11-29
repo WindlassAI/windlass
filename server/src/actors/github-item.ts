@@ -1,8 +1,6 @@
-import type { resolveCodeHost } from "../codehost/index.js";
-import { config } from "../config.js";
-import type { GithubId, ItemState } from "../contract.js";
-import { issueComment, recentSubject, type IssueBinding } from "../factory/intake.js";
-import { type GithubApp, type GithubUser } from "../github/app.js";
+import type { GithubId } from "../contract.js";
+import { recentSubject, type IssueBinding } from "../factory/intake.js";
+import type { GithubUser } from "../github/app.js";
 import { contentDigest, readIssue, subjectRead } from "../github/issues.js";
 
 export interface IssueNotice {
@@ -16,6 +14,8 @@ export interface ObservedIssue {
 	subject: string;
 	by: string;
 	said: string;
+	/** What ended the item, as "Cancelled because …" ends, where the observation cancels it. */
+	why?: string;
 	cancel: "draft" | "before_review" | null;
 }
 
@@ -37,7 +37,13 @@ export async function observeIssue(
 	if (found === "gone" || "movedIssueId" in found) {
 		if (found !== "gone" && found.movedIssueId !== binding.issueId) return [];
 		return [
-			{ subject: "gone", by: "platform", said: "The issue was deleted (or moved) on GitHub.", cancel: "before_review" },
+			{
+				subject: "gone",
+				by: "platform",
+				said: "The issue was deleted (or moved) on GitHub.",
+				why: "the issue was deleted or moved",
+				cancel: "before_review",
+			},
 		];
 	}
 	const { app, token, repo, issue } = found;
@@ -71,6 +77,7 @@ export async function observeIssue(
 			subject: transition.id,
 			by,
 			said: `@${actor.login} removed the windlass label on GitHub.`,
+			why: `@${actor.login} removed the \`${binding.triggerLabel ?? "windlass"}\` label`,
 			cancel: "draft",
 		});
 	else {
@@ -79,54 +86,9 @@ export async function observeIssue(
 			subject: writer ? transition.id : "stranger-close",
 			by,
 			said: `The issue was closed on GitHub by @${actor.login}.`,
+			why: `@${actor.login} closed the issue`,
 			cancel: writer ? "before_review" : null,
 		});
 	}
 	return observations;
-}
-
-// The GitHub adapter accepts an optional operation label for its error messages.
-export type GithubCommentHost = Pick<NonNullable<ReturnType<typeof resolveCodeHost>>, "withToken" | "listComments"> & {
-	createComment: GithubApp["createIssueComment"];
-	updateComment: GithubApp["updateIssueComment"];
-};
-
-export async function writeIssueComment(
-	host: GithubCommentHost,
-	slug: string,
-	repo: { id: GithubId; owner: string; name: string },
-	binding: IssueBinding,
-	itemId: string,
-	title: string,
-	state: ItemState,
-	pr: number | undefined,
-	commentId?: string,
-) {
-	const number = binding.origin.issue.number;
-	const body =
-		issueComment(itemId, title, binding.origin, state, pr, `${config.origins[0]}/items/${itemId}`) +
-		(binding.modeReason ? " " + binding.modeReason : "");
-	const marker = body.split("\n", 1)[0];
-	return host.withToken(
-		{ installationId: binding.installationId, repositoryId: repo.id },
-		"comment:write",
-		async token => {
-			if (!commentId) {
-				const comments = await host.listComments(token, repo.owner, repo.name, number, true);
-				const own = comments.find(
-					one => one.author.toLowerCase() === slug.toLowerCase() + "[bot]" && one.body.startsWith(marker + "\n"),
-				);
-				if (own && !own.id) throw new Error("GitHub returned no issue comment id");
-				if (own?.body === body) return own.id!;
-				commentId = own?.id ?? undefined;
-			}
-			if (commentId) {
-				await host.updateComment(token, repo.owner, repo.name, commentId, body, "update the work item link");
-				return commentId;
-			}
-			const id = await host.createComment(token, repo.owner, repo.name, number, body, "post the work item link");
-			if (!id) throw new Error("GitHub returned no issue comment id");
-			return id;
-		},
-	);
 }

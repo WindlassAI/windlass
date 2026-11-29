@@ -8,7 +8,12 @@ import { gitlabApp } from "../gitlab/connect.js";
 import { GitlabError, record, text } from "../gitlab/app.js";
 import { gitlabCodeHost } from "../gitlab/host.js";
 import { decimalId } from "../gitlab/ids.js";
-import type { GitlabDelivery } from "../gitlab/webhook.js";
+import { gitlabLogin, type GitlabDelivery } from "../gitlab/webhook.js";
+import { hostCaps } from "../codehost/capabilities.js";
+import { isAddressed } from "../codehost/address.js";
+import { marker, postOnce, type IssueWriter } from "../codehost/issue-notes.js";
+import { askerOn } from "../sources/issue.js";
+import { refusals } from "../sources/wording.js";
 import { serviceParams } from "../auth.js";
 import type { JiraReservation } from "./jira-site.js";
 import { mayUse } from "../access.js";
@@ -19,7 +24,7 @@ import {
 	linearIdentifier,
 	trackerId,
 	trackerName,
-	refusals,
+	trackerRefusals,
 	taskOfText,
 	taskOfTracker,
 	taskOfSlack,
@@ -105,8 +110,9 @@ export async function existingItem(c: Pick<ItemsCtx, "client">, uid: string, id:
  * labelled issues stops here. A filing interrupted after its key was reserved counts as filed (`github_item_keys` rows the
  * index does not have yet), and `resuming` is the id of one that is being finished, which the cap does not refuse again.
  * `waiting`: filings already accepted that have reserved no key yet (a webhook's deliveries), which count too.
+ * Returns the limit when it is reached.
  */
-export async function quotaRefusal(c: ItemsCtx, resuming?: string, from = "GitHub", waiting = 0) {
+export async function quotaRefusal(c: ItemsCtx, resuming?: string, waiting = 0): Promise<number | null> {
 	const filed = [...c.vars.items.items.values()].filter(i => INTAKE_SOURCES.has(i.source) && !i.parent);
 	const midnight = Math.floor(Date.now() / 86_400_000) * 86_400_000;
 	const { githubItemsPerDay } = accountLimits(c.vars.items.limits).factory;
@@ -124,7 +130,7 @@ export async function quotaRefusal(c: ItemsCtx, resuming?: string, from = "GitHu
 			waiting >=
 			githubItemsPerDay
 	)
-		return refusals.daily(githubItemsPerDay, from);
+		return githubItemsPerDay;
 	return null;
 }
 
@@ -226,7 +232,7 @@ export async function fileTrackerIssue(
 	if (indexed) return { kind: "exists", itemId: indexed.id };
 	if (trigger.lapsed && !resuming) return { kind: "ignored", why: "The issue no longer has what qualified it." };
 
-	if (!config.items) return { kind: "refused", reason: refusals.off };
+	if (!config.items) return { kind: "refused", reason: trackerRefusals.off };
 	const app = githubApp(),
 		connection = c.vars.github;
 	if (!app || !connection)
@@ -252,12 +258,12 @@ export async function fileTrackerIssue(
 	const {
 		mode,
 		reason: modeReason,
-		refusal,
+		refused,
 	} = issueMode("", labels, process.env.WLP_FACTORY_ORCHESTRATE !== "0", sourceCaps(sourceId).quickLabels);
 	const resumed = resuming && (await existingItem(c, uid, resuming.id));
-	if (refusal) return { kind: "refused", reason: refusal };
-	const cap = resumed ? null : await quotaRefusal(c, resuming?.id, tracker);
-	if (cap) return { kind: "refused", reason: cap, dailyCap: true };
+	if (refused) return { kind: "refused", reason: trackerRefusals.planOff };
+	const cap = resumed ? null : await quotaRefusal(c, resuming?.id);
+	if (cap !== null) return { kind: "refused", reason: trackerRefusals.daily(cap, tracker), dailyCap: true };
 
 	const key = keyPrefix + generation;
 	const trusted = "owner" in f && issue.creator?.id === f.owner.linearUserId;
@@ -266,7 +272,7 @@ export async function fileTrackerIssue(
 	const { task } = taskOfTracker({ ...issue, body: issue.description, author, trusted }, tracker);
 	const source = { id: issue.id, identifier: issue.identifier, url: issue.url, author };
 	const fields = {
-		modeReason: bugType ? "This is a Jira bug, so it runs in Quick mode without a plan." : modeReason,
+		modeReason: bugType ? ("bug" as const) : modeReason,
 		generation,
 		via: trigger.via,
 		triggeredAt: trigger.at,
@@ -304,7 +310,31 @@ export const linearSources = (origin: { linear: { identifier: string; author: st
 
 export type GitlabTrigger = Extract<GitlabDelivery, { event: "issue" | "note" }>;
 
-/** A hook identifies the subject; only the selected project's current issue and note supply task text. */
+/** Writes on a GitLab issue as the person whose grant `access` holds: GitLab has the platform act as them. */
+function gitlabWriter(
+	app: NonNullable<ReturnType<typeof gitlabApp>>,
+	{ project, token, viewer }: Awaited<ReturnType<typeof gitlabAccess>>,
+	iid: string,
+) {
+	const host = gitlabCodeHost(app, { id: viewer, project, accessToken: async () => token });
+	return {
+		host,
+		token,
+		repo: project,
+		issue: Number(iid),
+		isOwn: comment => comment.person !== null && String(comment.person.id) === viewer,
+	} satisfies IssueWriter;
+}
+
+const gitlabTrigger = (d: GitlabTrigger) => ({
+	via: d.event === "note" ? ("mention" as const) : ("label" as const),
+	label: "windlass",
+});
+
+/**
+ * A hook identifies the subject; only the selected project's current issue and note supply task text. Once the trigger
+ * is known to be the filer's own, every refusal is a note on the issue, written once, as for GitHub (sources/wording.ts).
+ */
 export async function fileGitlabIssue(
 	c: ItemsCtx,
 	delivery: GitlabTrigger,
@@ -312,7 +342,7 @@ export async function fileGitlabIssue(
 ): Promise<string | null> {
 	const profile = c.vars.profile,
 		app = gitlabApp();
-	if (!profile || !mayUse(profile, config.access) || !config.items || !app) return null;
+	if (!profile || !mayUse(profile, config.access) || !app) return null;
 	const projectId = decimalId(delivery.projectId),
 		iid = decimalId(delivery.iid);
 	if (!projectId || !iid) return null;
@@ -320,7 +350,7 @@ export async function fileGitlabIssue(
 	try {
 		access = await gitlabAccess(c, profile.uid, projectId);
 	} catch (error) {
-		// A linked filer whose own GitLab connection does not hold this project files nothing.
+		// A linked filer whose own GitLab connection does not hold this project files nothing, and has no grant to reply with.
 		if (
 			(error as { code?: string })?.code === "gitlab_project" ||
 			(error as { code?: string })?.code === "gitlab_not_connected"
@@ -344,31 +374,72 @@ export async function fileGitlabIssue(
 	const issue = await get(path);
 	if (!issue || issue.state !== "opened" || decimalId(issue.iid) !== iid || decimalId(issue.project_id) !== projectId)
 		return null;
-	const { open, resuming, generation } = filings(c, gitlabBase(projectId, iid));
-	if (open) return open;
-	const key = gitlabBase(projectId, iid) + generation;
 	const sources = [untrustedWords.source("gitlab", `#${iid}`)];
-	let body = text(issue.description);
+	let body = text(issue.description),
+		words = "",
+		login = delivery.senderLogin,
+		noteId: string | null = null;
 	if (delivery.event === "note") {
-		const noteId = decimalId(delivery.noteId);
+		noteId = decimalId(delivery.noteId);
 		if (!noteId) return null;
 		const note = await get(`${path}/notes/${noteId}`);
+		const said = note && isAddressed(text(note.body), null);
 		if (
 			!note ||
 			decimalId(note.id) !== noteId ||
 			note.system ||
 			decimalId(record(note.author).id) !== viewer ||
-			!/^\/windlass(?:\s|$)/.test(text(note.body))
+			said == null
 		)
 			return null;
-		const words = text(note.body).slice("/windlass".length).trim();
-		if (/^feature(?:\s|$)/i.test(words)) return null;
-		if (words) {
-			body += `\n\nGitLab note:\n${words}`;
-			sources.push(untrustedWords.gitlabNote(noteId));
-		}
+		words = said.trim();
+		login = gitlabLogin(record(note.author).username) || login;
 	} else if (!Array.isArray(issue.labels) || !issue.labels.includes("windlass")) return null;
-	if (await quotaRefusal(c, resuming?.id, "GitLab")) return null;
+
+	// The trigger is the filer's own from here: what is not filed is said on the issue.
+	const writer = gitlabWriter(app, access, iid),
+		host = writer.host;
+	const trigger = gitlabTrigger(delivery);
+	const asker = askerOn("gitlab", login, trigger);
+	const { open, resuming, generation } = filings(c, gitlabBase(projectId, iid));
+	const reply = (what: string, text: string) => postOnce(writer, marker(`issue-${what}:${iid}:${generation}`), text);
+	const acknowledge = () =>
+		host
+			.react(
+				token,
+				project,
+				delivery.event === "note"
+					? { kind: "issue_comment", id: `${iid}:${delivery.noteId}` }
+					: { kind: "issue", id: iid },
+				"eyes",
+			)
+			// Acknowledgement is best effort: failure to react must never undo a successful filing.
+			.catch(() => undefined);
+	if (/^feature(?:\s|$)/i.test(words)) {
+		await reply("refusal", refusals.feature(asker));
+		return null;
+	}
+	if (!config.items) {
+		await reply("refusal", refusals.off(asker));
+		return null;
+	}
+	if (open) {
+		await acknowledge();
+		const item = c.vars.items.items.get(open);
+		const pr = item?.pullRequest ? { n: item.pullRequest.number, host: hostCaps("gitlab") } : null;
+		await postOnce(writer, marker(`issue-running:${iid}:${open}`), refusals.running(asker, pr));
+		return open;
+	}
+	if (words && noteId) {
+		body += `\n\nGitLab note:\n${words}`;
+		sources.push(untrustedWords.gitlabNote(noteId));
+	}
+	const limit = await quotaRefusal(c, resuming?.id);
+	if (limit !== null) {
+		await reply("refusal", refusals.daily(asker, limit));
+		return null;
+	}
+	const key = gitlabBase(projectId, iid) + generation;
 	const author = record(issue.author);
 	const { task } = taskOfText({
 		title: text(issue.title),
@@ -383,20 +454,42 @@ export async function fileGitlabIssue(
 	const input = intakeInput(task, "single", project, decimalId(author.id) === viewer, key);
 	// The sender is this account's own GitLab user (checked above), linked by connecting GitLab.
 	const filer = { surface: "gitlab", externalUserId: viewer, verified: true };
-	const item = await file(profile, input, { project, iid, generation, sources, filer });
-	// Acknowledgement is best effort: failure to react must never undo a successful filing.
-	const host = gitlabCodeHost(app, { id: viewer, project, accessToken: async () => token });
-	await host
-		.react(
-			token,
-			project,
-			delivery.event === "note"
-				? { kind: "issue_comment", id: `${iid}:${delivery.noteId}` }
-				: { kind: "issue", id: iid },
-			"eyes",
-		)
-		.catch(() => undefined);
+	const item = await file(profile, input, {
+		project,
+		iid,
+		url: `${project.url}/-/issues/${iid}`,
+		author: gitlabLogin(author.username),
+		sender: login,
+		via: delivery.event === "note" ? "note" : "label",
+		generation,
+		sources,
+		filer,
+	});
+	await acknowledge();
 	return item.id;
+}
+
+/**
+ * A GitLab user linked to no Windlass account asked on the issue: told once per issue how to link it, by the hook's
+ * owner (whom the platform acts as on GitLab), with no link to the platform.
+ */
+export async function replyGitlabUnlinked(c: HasClient, ownerUid: string, d: GitlabTrigger) {
+	const app = gitlabApp(),
+		iid = decimalId(d.iid);
+	if (!app || !iid || !d.senderLogin) return;
+	let access;
+	try {
+		access = await gitlabAccess(c, ownerUid, d.projectId);
+	} catch (error) {
+		const code = (error as { code?: string })?.code;
+		if (code === "gitlab_project" || code === "gitlab_not_connected") return;
+		throw error;
+	}
+	await postOnce(
+		gitlabWriter(app, access, iid),
+		marker(`issue-unlinked:${iid}:${d.senderId}`),
+		refusals.unlinked(askerOn("gitlab", d.senderLogin, gitlabTrigger(d))),
+	);
 }
 
 /** A signed request is one filing forever, even after the item ends. Called in the linked user's intake queue. */
@@ -408,7 +501,7 @@ export async function fileSlackRequest(
 	const { profile, github: connection } = c.vars;
 	if (!profile || !mayUse(profile, config.access))
 		return { kind: "refused", reason: "This account cannot file work items here." };
-	if (!config.items) return { kind: "refused", reason: refusals.off };
+	if (!config.items) return { kind: "refused", reason: trackerRefusals.off };
 	const d = f.delivery;
 	const parsed = taskOfSlack(d.text);
 	if (!parsed) return { kind: "refused", reason: "Include a description of the work to file." };
@@ -428,8 +521,8 @@ export async function fileSlackRequest(
 	const held = c.vars.items.created.get(intakeScope(key));
 	if (held && c.vars.items.items.has(held.id)) return { kind: "exists", itemId: held.id };
 	const resumed = held && (await existingItem(c, profile.uid, held.id));
-	const cap = !resumed && (await quotaRefusal(c, held?.id, "Slack"));
-	if (cap) return { kind: "refused", reason: cap, dailyCap: true };
+	const cap = resumed ? null : await quotaRefusal(c, held?.id);
+	if (cap !== null) return { kind: "refused", reason: trackerRefusals.daily(cap, "Slack"), dailyCap: true };
 	const mode = issueMode(parsed.quick ? "quick" : "", [], process.env.WLP_FACTORY_ORCHESTRATE !== "0");
 	const input = intakeInput(parsed.task, mode.mode, { id: repository.id, branch: repository.defaultBranch }, true, key);
 	const binding = {

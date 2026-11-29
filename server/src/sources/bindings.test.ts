@@ -19,7 +19,7 @@ import type { SourceBinding } from "./types.js";
 
 // One `meta` per stored shape, as items keep them today.
 const github: IssueBinding = {
-	modeReason: "Quick was requested. One implementer runs without a plan.",
+	modeReason: "quick",
 	triggerLabel: "windlass",
 	reactionTarget: "issue:12",
 	origin: {
@@ -79,7 +79,7 @@ const jira: JiraBinding = {
 	via: "assignment",
 	triggeredAt: 1_700_000_000_002,
 	senderId: "acct-1",
-	modeReason: "This is a Jira bug, so it runs in Quick mode without a plan.",
+	modeReason: "bug",
 };
 const slack: SlackBinding = { teamId: "T1", channelId: "C1", threadTs: "1712345.000100", generation: "gen-4" };
 const gitlab: GitlabBinding = {
@@ -93,6 +93,10 @@ const gitlab: GitlabBinding = {
 		url: "https://gitlab.example/g/p",
 	} as GitlabBinding["project"],
 	iid: "5",
+	url: "https://gitlab.example/g/p/-/issues/5",
+	author: "mallory",
+	sender: "ada",
+	via: "label",
 	generation: 1,
 	sources: ["GitLab issue #5"],
 };
@@ -116,7 +120,7 @@ test("each stored shape reads as one origin binding", () => {
 			mappingGeneration: null,
 			origin: { author: "mallory", sender: "ada", trusted: false },
 			trigger: { via: null, at: 1_700_000_000_000, senderId: "501" },
-			modeReason: "Quick was requested. One implementer runs without a plan.",
+			modeReason: "quick",
 			extra: {
 				installationId: 77,
 				senderId: 501,
@@ -156,7 +160,7 @@ test("each stored shape reads as one origin binding", () => {
 			mappingGeneration: null,
 			origin: { author: "Ada", sender: "Ada", trusted: false },
 			trigger: { via: "assignment", at: 1_700_000_000_002, senderId: "acct-1" },
-			modeReason: "This is a Jira bug, so it runs in Quick mode without a plan.",
+			modeReason: "bug",
 		},
 		slack: {
 			ref: { source: "slack", tenant: "T1", scope: "C1", id: "1712345.000100", display: "", url: null },
@@ -167,13 +171,20 @@ test("each stored shape reads as one origin binding", () => {
 			trigger: null,
 		},
 		gitlab: {
-			ref: { source: "gitlab", tenant: "9", scope: null, id: "5", display: "#5", url: null },
+			ref: {
+				source: "gitlab",
+				tenant: "9",
+				scope: null,
+				id: "5",
+				display: "#5",
+				url: "https://gitlab.example/g/p/-/issues/5",
+			},
 			role: "origin",
 			generation: 1,
 			mappingGeneration: null,
-			origin: { author: "", sender: "", trusted: false },
+			origin: { author: "mallory", sender: "ada", trusted: false },
 			trigger: null,
-			extra: { projectId: "9" },
+			extra: { projectId: "9", via: "label" },
 		},
 	};
 	assert.deepEqual(bindingsOf({ github }), [expected.github]);
@@ -224,15 +235,22 @@ test("a webhook's item names its webhook, and what it was sent is someone else's
 
 test("the first log line leaves out names the source keeps none of", () => {
 	const [binding] = bindingsOf({ gitlab });
-	assert.equal(filingNote(binding!), "Filed from GitLab issue #5.");
+	assert.equal(filingNote(binding!), "Filed from GitLab issue #5, written by @mallory. Filed by @ada.");
 	assert.equal(
-		filingNote({ ...binding!, origin: { ...binding!.origin, sender: "ada" } }),
+		filingNote({ ...binding!, origin: { ...binding!.origin, author: "" } }),
 		"Filed from GitLab issue #5. Filed by @ada.",
 	);
 	assert.equal(
-		filingNote({ ...binding!, origin: { ...binding!.origin, author: "mallory" } }),
+		filingNote({ ...binding!, origin: { ...binding!.origin, sender: "" } }),
 		"Filed from GitLab issue #5, written by @mallory.",
 	);
+});
+
+test("a GitLab item's origin links its issue, with the GitLab usernames", () => {
+	assert.deepEqual(originOf({ gitlab }), {
+		gitlab: { iid: "5", url: "https://gitlab.example/g/p/-/issues/5", author: "mallory", trusted: false },
+		sender: "ada",
+	});
 });
 
 test("someone else's filing is the same untrusted source", () => {

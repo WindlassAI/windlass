@@ -1,0 +1,255 @@
+/**
+ * What a work source tells a person about a work item, in one set of sentences every renderer reads: the status line
+ * for each state, the notices that ask someone to act, the mode line, and the refusals. A renderer picks the sentence
+ * and passes its `Place`: what its code host calls a pull request, whether anyone can read it, and how a person runs the
+ * item again there. People are passed as the source writes them ("@parth" on a code host, "Maya" on Linear).
+ *
+ * Nothing here is outside text: titles, questions and comments never enter these sentences, so they need no escaping.
+ */
+
+import type { HostCaps } from "../codehost/capabilities.js";
+import { spellUsd } from "../factory/budget.js";
+import type { FactoryItem } from "../factory/types.js";
+import type { ModeReason } from "./types.js";
+import { asksPlan } from "./updates.js";
+
+export type { ModeReason };
+
+/** Where a sentence is written. */
+export interface Place {
+	/** Its repository's code host: what it calls the change it reviews, and what runs its CI. */
+	host: Pick<HostCaps, "request" | "ci">;
+	/** Anyone may read it (a code host's issue): no question text and no cost. */
+	public: boolean;
+	/** What the item was filed from, as "on this …" names it: "this issue". */
+	subject: string;
+	/** How a person there runs a failed item again, as an instruction ("remove the `windlass` label and add it back"); null: only in Windlass. */
+	retry: string | null;
+	/** How a person there starts a cancelled item over ("add the `windlass` label again"); null: only in Windlass. */
+	restart: string | null;
+}
+
+/** "pull request #42", "merge request !42". */
+export const requestName = (host: Place["host"], n: number) => `${host.request.noun} ${host.request.mark}${n}`;
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** Where an item stands, as a person reads it. `by`: the person as the place writes them. */
+export type Status =
+	| { kind: "draft" }
+	| { kind: "working"; planning: boolean }
+	| { kind: "plan_waiting" }
+	| { kind: "question_waiting" }
+	| { kind: "pull_request"; pr: number }
+	| { kind: "ready"; pr: number; cost: number | null }
+	/** Handed over to merge itself (auto-merge): nobody needs to review it. */
+	| { kind: "merging"; pr: number }
+	| { kind: "done"; pr: number | null; cost: number | null }
+	| { kind: "failed"; stop: string | null; by: string | null }
+	| { kind: "cancelled"; by: string | null; why: string | null }
+	| { kind: "running_again"; by: string | null };
+
+/** What the update that ended or reopened the item said of who and why (updates.ts `EndCause`), with the person as the place writes them. */
+export type StatusNote = { kind: "failed" | "cancelled" | "reopened"; by: string | null; why: string | null };
+
+/** The item's dollars so far, when every part of it could be priced. */
+const costOf = (item: FactoryItem) => (item.spent.usdUnknown || item.spent.usd === undefined ? null : item.spent.usd);
+
+/** Where `item` stands. `note`: what its last ending or reopening said, taken while the item is still in that state. */
+export function statusOf(item: FactoryItem, note: StatusNote | null = null): Status {
+	const pr = item.pr?.number ?? null;
+	switch (item.state) {
+		case "draft":
+			return { kind: "draft" };
+		case "done":
+			return { kind: "done", pr, cost: costOf(item) };
+		case "failed":
+			return { kind: "failed", stop: item.run?.stopReason ?? null, by: note?.kind === "failed" ? note.by : null };
+		case "cancelled":
+			return note?.kind === "cancelled"
+				? { kind: "cancelled", by: note.by, why: note.why }
+				: { kind: "cancelled", by: null, why: null };
+	}
+	if (item.question) return { kind: asksPlan(item) ? "plan_waiting" : "question_waiting" };
+	if (item.state === "review" && pr)
+		return item.run?.ci?.autoMergeKey ? { kind: "merging", pr } : { kind: "ready", pr, cost: costOf(item) };
+	if (note?.kind === "reopened") return { kind: "running_again", by: note.by };
+	if (pr) return { kind: "pull_request", pr };
+	return { kind: "working", planning: item.mode === "orchestrate" && !item.approvedPlan };
+}
+
+/** Why a run stopped (`Run.stopReason`: a round cap, a budget, or the question given up), as "Stopped: …" ends. */
+export function stopWords(stop: string | null, host: Place["host"]): string | null {
+	const request = host.request.noun;
+	switch (stop) {
+		case "repeated":
+			return "the same failure came back after a fix";
+		case "ci":
+			return `${host.ci} kept failing after fixes`;
+		case "gate":
+			return "the repository's own checks kept failing after fixes";
+		case "conflict":
+		case "feature_update":
+			return `the ${request} kept conflicting with its base branch`;
+		case "review":
+			return "the code review kept asking for changes";
+		case "turns":
+			return "the agent kept going without finishing";
+		case "interruptions":
+			return "the agent was cut off too many times";
+		case "plan":
+		case "plan_approval":
+		case "replan_approval":
+		case "single_suggested":
+			return "the plan was not approved";
+		case "tokens":
+		case "usd":
+		case "budget":
+			return "it used up its budget";
+		case "hostedSeconds":
+			return "it used up its hosted sandbox time";
+		case "sandboxes":
+		case "sandbox_failed":
+			return "its sandbox could not be started";
+		case "out_of_memory":
+			return "its sandbox ran out of memory";
+		case "ci_timeout":
+			return `${host.ci} did not finish in time`;
+		case "publish_refused":
+		case "integration":
+			return "the changes could not be pushed";
+		case "no_change":
+			return "the agent made no changes";
+		case "turn_refused":
+			return "the model provider refused to run the agent";
+		case "machine_removed":
+		case "machine_away":
+			return "the machine it ran on went away";
+		case "secret_needed":
+			return "it needed a secret that was not given";
+		case "check_environment":
+			return "the repository's checks could not run in its sandbox";
+		case "branch_push":
+			return "someone else pushed to its branch";
+		default:
+			return null;
+	}
+}
+
+/** The one line that says where the item stands. `owner`: the item's person, who acts on it in Windlass. */
+export function statusLine(status: Status, place: Place, owner: string): string {
+	const cost = (usd: number | null) => (usd !== null && !place.public ? ` Cost ${spellUsd(usd)}.` : "");
+	switch (status.kind) {
+		case "draft":
+			return `Draft. Waiting for ${owner} to start it in Windlass.`;
+		case "working":
+			return status.planning ? "Writing a plan." : "Working on it.";
+		case "plan_waiting":
+			return `Plan ready. Waiting for ${owner} to approve it in Windlass.`;
+		case "question_waiting":
+			return `Waiting for ${owner} to answer a question in Windlass.`;
+		case "pull_request":
+			return `${capital(requestName(place.host, status.pr))} is open; ${place.host.ci} and review are running.`;
+		case "ready":
+			return `${capital(requestName(place.host, status.pr))} is ready for review.${cost(status.cost)}`;
+		case "merging":
+			return `${capital(requestName(place.host, status.pr))} passed its checks and review, and is being merged.`;
+		case "done":
+			return (
+				(status.pr === null ? "Done." : `Done: ${requestName(place.host, status.pr)} was merged.`) + cost(status.cost)
+			);
+		case "failed":
+			return stopped(status, place, "Stopped");
+		case "cancelled": {
+			const said = status.why
+				? `Cancelled because ${status.why}.`
+				: status.by
+					? `Cancelled by ${status.by}.`
+					: "Cancelled.";
+			return said + (place.restart ? ` To start over, ${place.restart}.` : " It can be started over in Windlass.");
+		}
+		case "running_again":
+			return status.by ? `Running again (retried by ${status.by}).` : "Running again.";
+	}
+}
+
+/** "Stopped: <why>. To try again, <how>." */
+function stopped(status: Extract<Status, { kind: "failed" }>, place: Place, lead: string): string {
+	const why = stopWords(status.stop, place.host);
+	const said = why ? `${lead}: ${why}.` : status.by ? `${lead} by ${status.by}.` : `${lead}.`;
+	return said + (place.retry ? ` To try again, ${place.retry}.` : " It can be retried in Windlass.");
+}
+
+/** The status message's heading: whose item it is, and that only they can open its page. */
+export const heading = (owner: string, url: string) =>
+	`**Windlass is on this for ${owner}** · [Open in Windlass](${url}) (only ${owner} can open it)`;
+
+/** The mode line, said once under the status. */
+export function modeLine(reason: ModeReason, owner: string): string {
+	switch (reason) {
+		case "plan_first":
+			return `Plan first: Windlass writes a plan, and ${owner} approves it before any code is written.`;
+		case "bug":
+			return "Quick: the `bug` label skips the plan, so work starts right away.";
+		case "quick":
+			return "Quick: no plan, work starts right away.";
+		case "plan_off":
+			return "Quick: Plan first is turned off on this Windlass server, so work starts without a plan.";
+	}
+}
+
+/** The new messages that notify someone who must act; the status line says the same quietly. */
+export const notices = {
+	plan: (owner: string, url: string, place: Place) =>
+		`${owner}, the plan for ${place.subject} is ready for your approval: [Open in Windlass](${url}) (only ${owner} can open it).`,
+	/** The question's own text stays in Windlass. */
+	question: (owner: string, url: string, place: Place) =>
+		`${owner}, Windlass has a question about ${place.subject}: [Open in Windlass](${url}) (only ${owner} can open it).`,
+	ready: (who: string, pr: number, place: Place) => `${who}, ${requestName(place.host, pr)} is ready for review.`,
+	failed: (stop: string | null, by: string | null, place: Place) =>
+		stopped({ kind: "failed", stop, by }, place, `Windlass stopped on ${place.subject}`),
+};
+
+/** Who asked, and how they ask again there: what every refusal is worded from. */
+export interface Asker {
+	/** The person, as the place writes them: "@x". */
+	who: string;
+	/** The source's name: "GitHub". */
+	source: string;
+	/** What they did, as an instruction: "add the `windlass` label", "comment `/windlass`". */
+	ask: string;
+	/** How they do it again: "remove the `windlass` label and add it back", "comment `/windlass` again". */
+	again: string;
+	/** How they link their account there (sources/registry.ts `link`). */
+	link: string;
+}
+
+/** How long until the daily limit starts again at 00:00 UTC. */
+function untilMidnight(now: number): string {
+	const hours = Math.round((Math.floor(now / 86_400_000) * 86_400_000 + 86_400_000 - now) / 3_600_000);
+	if (hours < 1) return "in less than an hour";
+	return hours === 1 ? "in about an hour" : `in about ${hours} hours`;
+}
+
+/** Why nothing was filed, and what to do next. */
+export const refusals = {
+	off: (a: Asker) => `${a.who}, Windlass didn't start this: work items are turned off on this Windlass server.`,
+	connection: (a: Asker) =>
+		`${a.who}, Windlass can't reach this repository through your ${a.source} connection. Connect ${a.source} again in Windlass Settings, then ${a.again}.`,
+	read: (a: Asker) =>
+		`${a.who}, Windlass can't start this: you need write access to this repository. Ask someone with write access to ${a.ask}.`,
+	archived: (a: Asker) => `${a.who}, Windlass can't work on an archived repository. Unarchive it, then ${a.again}.`,
+	daily: (a: Asker, limit: number, now = Date.now()) =>
+		`${a.who}, Windlass didn't start this: you've filed ${limit} work items today, your daily limit (items from every source count). ${capital(a.again)} after 00:00 UTC, ${untilMidnight(now)}.`,
+	other: (a: Asker) =>
+		`${a.who}, another person's Windlass work item already covers this issue. A new one can start once that one ends.`,
+	planOff: (a: Asker, quickLabel: string) =>
+		`${a.who}, Plan first is turned off on this Windlass server. Use the \`${quickLabel}\` label to start without a plan.`,
+	unlinked: (a: Asker) =>
+		`${a.who}, your ${a.source} account isn't linked to Windlass, so nothing was filed. ${capital(a.link)}, then ${a.again}.`,
+	running: (a: Asker, pr: { n: number; host: Place["host"] } | null) =>
+		`${a.who}, Windlass is already working on this issue. ` +
+		(pr ? `To change the work, comment on ${requestName(pr.host, pr.n)}.` : "It posts here when someone needs to act."),
+	feature: (a: Asker) =>
+		`${a.who}, Windlass can't plan features from ${a.source} issues yet. Comment \`/windlass\` to file it as one task.`,
+};

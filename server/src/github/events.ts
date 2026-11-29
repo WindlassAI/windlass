@@ -1,3 +1,4 @@
+import { isAddressed } from "../codehost/address.js";
 import { VERIFIED_NAME } from "./checks.js";
 import type { GithubId } from "../contract.js";
 import { decimalId, githubId, ownApp } from "./ids.js";
@@ -46,13 +47,6 @@ const cut = (s: string) => (s.length > 16_000 ? s.slice(0, 15_999) + "…" : s);
 /** Actor keys use the canonical decimal spelling of a positive GitHub id. */
 export function githubIdKey(key: string[]): boolean {
 	return key.length === 1 && githubId(key[0]) !== null;
-}
-
-/** null means unaddressed; an address by itself has an empty note. */
-export function isAddressed(body: string, slug: string): string | null {
-	const words = /^(\S+)(?:\s+([\s\S]*))?$/.exec(body.trimStart());
-	const address = words?.[1].toLowerCase();
-	return address === "@" + slug.toLowerCase() || address === "/windlass" ? (words?.[2] ?? "") : null;
 }
 
 export function edge(

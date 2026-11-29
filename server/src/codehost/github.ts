@@ -64,6 +64,10 @@ export function githubCodeHost(app: GithubApp): CodeHost<StoredConnection, Store
 		listComments: app.issueComments.bind(app),
 		createComment: app.createIssueComment.bind(app),
 		updateComment: app.updateIssueComment.bind(app),
+		// A pull request is an issue on GitHub: the same comments.
+		listIssueComments: app.issueComments.bind(app),
+		createIssueComment: app.createIssueComment.bind(app),
+		updateIssueComment: app.updateIssueComment.bind(app),
 		react: app.react.bind(app),
 		listRepositories: (connection, query) => listRepositories(app, connection, query),
 

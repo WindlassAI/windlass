@@ -28,7 +28,7 @@ import {
 	QUIET_MS,
 	MOST_MS,
 } from "../factory/feedback.js";
-import { isAddressed } from "../github/events.js";
+import { isAddressed } from "../codehost/address.js";
 import type { FeedbackBatch, FeedbackEntry, HostedSplit } from "../contract.js";
 import { GithubProblem } from "../github/repos.js";
 import { verdictWords } from "../factory/verdict.js";
@@ -81,14 +81,16 @@ import { hostCaps } from "../codehost/capabilities.js";
 import { hostFor, type BoundHost, type GithubBinding } from "../codehost/item.js";
 import { keyOf } from "../codehost/ref.js";
 import { GitlabError } from "../gitlab/app.js";
+import { observeIssue, type IssueChanges, type IssueNotice, type ObservedIssue } from "./github-item.js";
+import { upsertMarked, postOnce, type IssueWriter } from "../codehost/issue-notes.js";
+import { codeHostIssue, issueNumber, noticeMarker, noticeText, statusMarker, statusText } from "../sources/issue.js";
 import {
-	observeIssue,
-	writeIssueComment,
-	type IssueChanges,
-	type IssueNotice,
-	type ObservedIssue,
-} from "./github-item.js";
-import { recentSubject, type IssueBinding, type JiraBinding, type LinearBinding } from "../factory/intake.js";
+	recentSubject,
+	type GitlabBinding,
+	type IssueBinding,
+	type JiraBinding,
+	type LinearBinding,
+} from "../factory/intake.js";
 import { CHECK_DENIED, checkConclusion, checkSummary, checkTitle, evidenceLine } from "../factory/verified-check.js";
 import type { CheckRunUpdate } from "../github/checks.js";
 import type { GithubUser } from "../github/app.js";
@@ -204,6 +206,8 @@ export interface ItemMeta {
 	bindings?: SourceBinding[];
 	/** The GitHub issue the item was filed from: what its polling, issue comment and "Closes #n" are made from. Only set for a GitHub item. */
 	github?: IssueBinding;
+	/** The GitLab issue it was filed from: its status note, notices and the item page's link back. */
+	gitlab?: GitlabBinding;
 	/** The Linear issue it was filed from: the destination for its progress updates. */
 	linear?: LinearBinding;
 	jira?: JiraBinding;
@@ -849,7 +853,7 @@ async function take(
 		overflow?: string[];
 		baseSha?: string | null;
 		nudged?: boolean;
-		issue?: Pick<ObservedIssue, "subject" | "by" | "said">;
+		issue?: Pick<ObservedIssue, "subject" | "by" | "said" | "why">;
 		slackUser?: string;
 	} = {},
 ): Promise<boolean> {
@@ -967,6 +971,7 @@ async function take(
 	const updates = itemUpdates(before, next, fact, {
 		handoff: !!handoff,
 		...(slackUser && { by: { source: "slack", person: slackUser } }),
+		why: issue?.why ?? null,
 	});
 	effects.push(
 		...sourceEffects(stored.meta, updates, next, { url: itemUrl(next.id), issueGone: issue?.subject === "gone" }),
@@ -1684,6 +1689,20 @@ function hostOf(c: Ctx, meta: ItemMeta, access: "read" | "write" = "read", repo?
 	return hostFor(c, meta, { access, repo, installation: () => binding(c) });
 }
 
+/** Runs `write` on the code-host issue the item was filed from, with a token that may comment there. */
+async function onIssue<T>(
+	c: Ctx,
+	meta: ItemMeta,
+	write: (writer: IssueWriter) => Promise<T>,
+	hub?: BoundHost,
+): Promise<T> {
+	const bound = hub ?? (await hostOf(c, meta));
+	const issue = issueNumber(codeHostIssue(meta)!);
+	return bound.withToken({ issues: "write" }, token =>
+		write({ host: bound.host, token, repo: bound, issue, isOwn: bound.isOwn }),
+	);
+}
+
 /** A bound host with the GitHub App behind it at hand, for the flows that still call the App directly. */
 type AppHost = BoundHost & GithubBinding;
 
@@ -2355,6 +2374,11 @@ export function live(item: FactoryItem, effect: Effect): boolean {
 	)
 		return true;
 	if (effect.kind === "check_issue" || effect.kind === "register_issue") return !ENDED.has(item.state);
+	// A notice is for its occurrence only: the question still open, the item still ready or still failed.
+	if (effect.kind === "issue_notice")
+		return effect.question !== undefined
+			? item.question?.id === effect.question
+			: item.state === (effect.notice === "ready" ? "review" : "failed");
 	if (effect.kind === "forget") return ENDED.has(item.state) || !item.run?.ci;
 	if (effect.kind === "register" && effect.repo) {
 		const repo = item.repos?.find(r => r.alias === effect.repo);
@@ -3665,22 +3689,28 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			await checkIssue(c, meta, effect);
 			return true;
 		case "issue_comment": {
-			const binding = issueBindingOf(bindingTo(meta, "github")!);
-			const hub = await appHost(c, meta);
+			const binding = codeHostIssue(meta)!;
 			const [old] = await c.db.execute<{ id: string }>("SELECT id FROM issue_comment");
 			const latest = c.vars.stored!.item;
-			const id = await writeIssueComment(
-				hub.host,
-				hub.app.settings.slug,
-				hub.repository,
-				binding,
-				item.id,
-				latest.task.title,
-				latest.state,
-				latest.pr?.number,
-				old?.id,
-			);
+			// What the ending update said is shown while the item is still in that state (wording.ts `statusOf`).
+			const body = statusText(latest, binding, meta.repository.provider, itemUrl(item.id), effect.note);
+			const id = await onIssue(c, meta, writer => upsertMarked(writer, statusMarker(item.id), body, old?.id));
 			await c.db.execute("INSERT OR REPLACE INTO issue_comment VALUES(1,?)", id);
+			return true;
+		}
+		case "issue_notice": {
+			const binding = codeHostIssue(meta)!;
+			const latest = c.vars.stored!.item;
+			const body = noticeText(effect.notice, latest, binding, meta.repository.provider, itemUrl(item.id), effect.note);
+			if (!body) return true;
+			const hub = await hostOf(c, meta);
+			// A host's own review request already told the issue's author.
+			if (effect.notice === "ready") {
+				const author = binding.origin.author.toLowerCase();
+				const pull = await hub.pull(latest.pr!.number);
+				if (pull.requestedReviewers.some(login => login.toLowerCase() === author)) return true;
+			}
+			await onIssue(c, meta, writer => postOnce(writer, noticeMarker(item.id, effect.key), body), hub);
 			return true;
 		}
 		case "register_issue":

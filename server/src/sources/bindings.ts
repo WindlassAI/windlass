@@ -83,14 +83,19 @@ export function legacyBindings(meta: StoredBindings): SourceBinding[] {
 				scope: null,
 				id: gitlab.iid,
 				display: `#${gitlab.iid}`,
-				url: null,
+				url: gitlab.url,
 			},
 			role: "origin",
 			generation: gitlab.generation,
 			mappingGeneration: null,
-			origin: { author: "", sender: "", trusted: false, ...(gitlab.filer && { filer: gitlab.filer }) },
+			origin: {
+				author: gitlab.author,
+				sender: gitlab.sender,
+				trusted: false,
+				...(gitlab.filer && { filer: gitlab.filer }),
+			},
 			trigger: null,
-			extra: { projectId: gitlab.project.id },
+			extra: { projectId: gitlab.project.id, via: gitlab.via },
 		});
 	const tracker = (t: Tracker) => ({
 		ref: { tenant: t.tenant, scope: t.scope, id: t.issue.id, display: t.issue.identifier, url: t.issue.url },
@@ -224,7 +229,11 @@ const LEGACY: {
 		identity: (binding, asked) => ({ asked, github: issueBindingOf(binding) }),
 	},
 	gitlab: {
-		origin: () => null,
+		origin: binding => ({
+			gitlab: { iid: binding.ref.id, url: binding.ref.url ?? "", author: binding.origin.author, trusted: false },
+			sender: binding.origin.sender,
+			...filerOf(binding),
+		}),
 		identity: binding => ({ gitlab: binding.extra.projectId, iid: binding.ref.id, generation: binding.generation }),
 	},
 	linear: {
@@ -279,7 +288,7 @@ export function submissionIdentity(binding: SourceBinding, asked: unknown, key: 
 const legacyIdentity = <S extends SourceId>(source: S, binding: BindingOf<S>, asked: unknown, key: unknown) =>
 	LEGACY[source].identity(binding, asked, key);
 
-/** The item's first log line about where it came from. A name the source keeps none of (GitLab's) is left out. */
+/** The item's first log line about where it came from. A name the source keeps none of (Slack's) is left out. */
 export function filingNote(binding: SourceBinding): string {
 	const caps = sourceCaps(binding.ref.source);
 	// A message with a name of its own (a webhook's) is named as the turn names it.
