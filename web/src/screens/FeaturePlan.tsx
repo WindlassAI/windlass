@@ -641,6 +641,7 @@ function PlanBody({
 			machine,
 			hostedCredentials: review.hostedCredentials,
 			keyProfile: review.keyProfile,
+			windlass: review.windlass,
 			list: usesAccountModels(harness)
 				? review.accountModels
 				: harnessOptions(
@@ -1308,6 +1309,8 @@ interface AgentRow {
 	inherited: ResolvedRun | undefined;
 	hostedCredentials: ReturnType<typeof useHostedCredentials>;
 	keyProfile: boolean;
+	/** Why nothing connected pays for Windlass (`windlassProblem`). */
+	windlass: string | null;
 	draft: SubtaskAgent | undefined;
 	changed: boolean;
 	editable: boolean;
@@ -1351,7 +1354,7 @@ function agentMenu(row: AgentRow, title: string): MenuSpec {
 			},
 			{
 				id: "agents",
-				items: agentChoices(row.machine, row.hostedCredentials, row.keyProfile).map(choice => ({
+				items: agentChoices(row.machine, row.hostedCredentials, row.keyProfile, row.windlass).map(choice => ({
 					id: choice.id,
 					label: choice.name,
 					description:

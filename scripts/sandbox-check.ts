@@ -2540,7 +2540,7 @@ PYTHON`);
 			const refusedMs = Date.now() - started;
 			expect(
 				"an unscripted turn with no key or plan is refused before Windlass starts, with the Connections sentence",
-				/key on the Connections page to run Windlass here/.test(refusal) && refusedMs < 5000,
+				/on Connections to run Windlass here/.test(refusal) && refusedMs < 5000,
 				`${refusal} (${refusedMs} ms)`,
 			);
 			expect(

@@ -13,7 +13,7 @@ import {
 } from "@contract";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import type { SessionApi, UserApi } from "../api/client";
 import { createMockClient, type MockClient } from "../api/mock";
 import { withChatgpt } from "../test/connected";
@@ -377,6 +377,9 @@ describe("the start composer's one-line tray", () => {
 	});
 
 	it("says the isolation at rest in one plain word, and puts isolation and size with Hosted", async () => {
+		// With the ChatGPT plan connected nothing warns; with nothing connected, the agent would (Windlass's own test).
+		localStorage.setItem("wlp.mock.plan.u_ada", "1");
+		onTestFinished(() => localStorage.removeItem("wlp.mock.plan.u_ada"));
 		await show();
 		const chip = pill("isolation") as HTMLButtonElement;
 		// acme/harbor's saved default is Open: said in plain ink, never amber, as nothing needs doing.
@@ -480,12 +483,20 @@ describe("each picker of the start composer", () => {
 		expect(connect.textContent).toContain("not connected for Hosted");
 		const link = [...connect.querySelectorAll("a")].find(a => a.textContent === "Connect Claude Code");
 		expect(link?.getAttribute("href")).toMatch(/^\/connections(\?mock=[^#]*)?#claude-hosted$/);
+		// Nothing connected pays for Windlass either, and it says so the same way, until a key is saved.
+		const windlass = [...connect.querySelectorAll("a")].find(a => a.textContent === "Connect Windlass");
+		expect(windlass?.getAttribute("href")).toMatch(/#windlass-hosted$/);
+		expect(pop().textContent).toContain(
+			"Nothing connected can pay for Windlass. Connect a plan or add a key on Connections.",
+		);
 		const user = client.user(ada);
 		const save = () => user.saveModelProvider({ provider: "anthropic", key: "sk-ant-api03-" + "x".repeat(32) });
 		await save();
 		await act(async () => void window.dispatchEvent(new Event(PROVIDERS_CHANGED)));
 		expect(claudeDisabled()).toBe(false);
 		expect(pop().querySelector('[data-value="windlass:anthropic/claude-sonnet-4"]')).toBeTruthy();
+		expect(pop().querySelector(".picker-connect")?.textContent).not.toContain("Windlass");
+		expect(pop().textContent).not.toContain("Nothing connected can pay for Windlass");
 		await user.removeModelProvider("anthropic");
 		await act(async () => void window.dispatchEvent(new Event("focus")));
 		expect(claudeDisabled()).toBe(true);
@@ -951,7 +962,7 @@ it("opens an item's repository placement in the composer and honors an explicit 
 	await launchMenu("File as a draft");
 	await settle();
 	expect(host.querySelector(".start-item")?.textContent).toContain(
-		"Add an Anthropic key on the Connections page to run Claude Code here.",
+		"Connect your Claude plan or add an Anthropic key on Connections to run Claude Code here.",
 	);
 	expect((await user.listItems()).find(i => i.title === "Check  hosted placement")).toBeUndefined();
 	await user.saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(32)}` });

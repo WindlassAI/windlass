@@ -4,7 +4,9 @@ import { openPlanQuestions } from "../../../server/src/factory/feature-plan.js";
 import { budgetProblems, featureTotal, parseTokenInput, sumBudgets, tokenInput } from "../lib/feature";
 import { placeChanged, placeDraftOf, withPlace, type PlaceDraft } from "../lib/placement";
 import { agentChanged, cleanAgent, withAgent } from "../lib/subtask-agents";
+import { windlassProblem } from "../lib/availability";
 import { useApp } from "../state/app";
+import { useConnectionInputs } from "../state/connections";
 import { useCatalogs, useHostedCredentials, useModels } from "../state/hooks";
 import { useMachines } from "../state/machines";
 
@@ -65,6 +67,8 @@ export function usePlanReview(view: ItemView | null, acting: PlanActing) {
 	).list;
 	const accountModels = useModels().list;
 	const hostedCredentials = useHostedCredentials();
+	// Why nothing connected pays for Windlass; null where something does (availability.ts).
+	const windlass = windlassProblem(useConnectionInputs().inputs);
 	const keyProfile = platform.info?.profiles.some(p => p.available && p.platformKeys) === true;
 	const catalogs = useCatalogs(open || plan?.status === "approved" ? machines : null);
 
@@ -133,6 +137,7 @@ export function usePlanReview(view: ItemView | null, acting: PlanActing) {
 		catalogs,
 		hostedCredentials,
 		keyProfile,
+		windlass,
 		accountModels,
 		unattended,
 		refusal: acting.failed?.kind === "approve_plan" && acting.failed.reason === "bad_input" ? acting.error : null,

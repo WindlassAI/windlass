@@ -35,7 +35,7 @@ import { hasReason } from "../api/client";
 import { MACHINE_REFUSALS } from "../api/errors";
 import { Dialog } from "../components/Dialog";
 import { PlaceChoice, machineUnusable } from "../components/PlaceChoice";
-import { itemAgentProblem } from "../lib/availability";
+import { itemAgentProblem, windlassProblem } from "../lib/availability";
 import { RunLine } from "../components/RunSettings";
 import { planningLine, runModelName, runOf } from "../lib/run";
 import { hostedAgentProblem, subtaskHarnessProblem } from "../../../server/src/sandbox/harnesses.js";
@@ -51,6 +51,7 @@ import { agentModelsOf } from "../lib/subtask-agents";
 import { DefaultsProblem, useFilingDefaults, useCatalog } from "../components/StartComposer";
 import { effortChoices, effortsOf, harnessOptions } from "../lib/models";
 import { EffortSelect, ModelSelect, agentDefaultLabel, modelDisplay } from "../components/ModelPicker";
+import { useConnectionInputs } from "../state/connections";
 import { useMachines } from "../state/machines";
 import { hardenedItemNote, machineLabel } from "../lib/machines";
 import { ItemModeCost, ItemModePicker } from "../components/ItemModePicker";
@@ -446,6 +447,10 @@ export function NewItemDialog({
 		id,
 		reason: chosenMachine ? itemAgentProblem(chosenMachine, id) : hostedAgentProblem(id, keys, !!hostedProfile),
 	}));
+	// Windlass too, where nothing connected pays for it; and the model it would run, as the server judges it at filing.
+	const { inputs: connections } = useConnectionInputs();
+	const windlassReason = windlassProblem(connections);
+	const payProblem = agent === "windlass" ? windlassProblem(connections, run.model) : null;
 	// On a machine the reasons differ by agent, so they are written out; on Hosted they are one, and stay a tooltip.
 	const unavailable = chosenMachine ? agents.filter(({ reason }) => reason) : [];
 	const catalog = useCatalog(agent === "windlass" ? null : chosenMachine, agent === "windlass" ? "claude" : agent);
@@ -644,6 +649,7 @@ export function NewItemDialog({
 									{destination.wait} The item waits and asks before it runs anywhere else.
 								</p>
 							) : null}
+							{payProblem ? <p className="field-note tone-warn">{payProblem}</p> : null}
 						</>
 					)}
 				</div>
@@ -672,7 +678,7 @@ export function NewItemDialog({
 									setModel("");
 									setEffort("");
 								}}
-								options={[{ id: "windlass" as const, reason: null }, ...agents].map(({ id, reason }) => ({
+								options={[{ id: "windlass" as const, reason: windlassReason }, ...agents].map(({ id, reason }) => ({
 									value: id,
 									label: HARNESS_NAMES[id],
 									title: reason ?? undefined,

@@ -205,7 +205,7 @@ test("hosted pickers take a plan first, then a key, and a plan only for its own 
 	assert.equal(hostedCatalog("windlass", [chatgpt]), undefined);
 	assert.equal(hostedAgentProblem("claude", [plan], true), null);
 	assert.equal(hostedAgentProblem("codex", [chatgpt], true), null);
-	assert.match(hostedAgentProblem("opencode", [plan], true) ?? "", /key on the Connections page/);
+	assert.match(hostedAgentProblem("opencode", [plan], true) ?? "", /key on Connections/);
 });
 
 test("with nothing chosen an account runs the agent and model its one connection pays for, Windlass wherever it can", async () => {
@@ -927,9 +927,16 @@ test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN
 		/The plan for this turn changed or was removed/,
 	);
 
+	// Off for an account that never connected the plan: it hears what pays for the model, as at launch, not that a plan is off.
+	const offTurn = resolver(off, "plan-check-off");
+	await assert.rejects(
+		offTurn("gpt-5.5"),
+		(error: Error & { code?: string }) =>
+			/^Nothing connected can pay for gpt-5\.5 with Windlass\. Connect your ChatGPT plan/.test(error.message) &&
+			error.code === "chatgpt_required",
+	);
 	// Off for an account: its sign-in is still there, but no hosted Windlass turn pays with it; its key still does.
 	await writeChatgptSignIn(off.context.db, { sealed: "sealed-off", generation: "g1", shortNoted: false });
-	const offTurn = resolver(off, "plan-check-off");
 	await assert.rejects(offTurn("gpt-5.5"), (error: Error & { code?: string }) => {
 		assert.equal(error.message, CHATGPT_PLAN_OFF);
 		assert.equal(error.code, "harness_signed_out");
