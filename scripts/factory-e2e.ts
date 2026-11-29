@@ -339,6 +339,7 @@ await check("repo-setup: draft guides with imported notes and delete them on clo
 			WLP_FEATURE_TEST_GIT: join(server.storage, "git"),
 			WLP_GITHUB_WEBHOOK_SECRET: server.secret,
 			// Skills are off by default; this case covers their whole path, so it turns them on.
+			WLP_REPO_SETUP: "1",
 			WLP_REPO_SETUP_SKILLS: "1",
 		});
 		await user.saveRepositorySetup({ repositoryId: repo.id, command: "make prepare" });
@@ -555,6 +556,7 @@ await check("repo-setup: keep the failed phase on the owner's run", async () => 
 				WLP_FEATURE_TEST_GIT: join(server.storage, "git"),
 				WLP_TEST_SETUP_MODEL: "1",
 				WLP_ALLOWED_EMAILS: "ada@example.invalid",
+				WLP_REPO_SETUP: "1",
 				WLP_REPO_SETUP_SKILLS: "1",
 			},
 			"routing",

@@ -38,6 +38,9 @@
  *                              ends the turn so the sandbox can pause (default 5 minutes, at most
  *                              WLP_QUESTION_TIMEOUT_MS)
  *   WLP_TURN_TIMEOUT_MS        how long one turn may run (default 45 minutes)
+ *   WLP_REPO_SETUP=1           offer Repo setup: the onboarding card, Finish setup, setup notes, weekly runs
+ *                              and the pull request guide check. Default off: the pages leave it out and
+ *                              its actions are refused
  *   WLP_REPO_SETUP_WIRING=0    Finish setup skips its read-only wiring pass (git co-change history and
  *                              change recipes) and drafts the guides straight away. Default on
  *   WLP_REPO_SETUP_SKILLS=1    Finish setup also drafts skills (.agents/skills) beside the guides. Default
@@ -425,6 +428,8 @@ export interface Config {
 	setupTimeoutMs: number;
 	/** How long one turn may run before the platform stops it (WLP_TURN_TIMEOUT_MS). */
 	turnTimeoutMs: number;
+	/** Whether Repo setup is offered at all (WLP_REPO_SETUP=1, default off). */
+	repoSetup: boolean;
 	/** Whether Finish setup runs its read-only wiring pass before the draft (WLP_REPO_SETUP_WIRING, default on). */
 	repoSetupWiring: boolean;
 	/** Whether Finish setup drafts skills beside the guides (WLP_REPO_SETUP_SKILLS=1, default off). */
@@ -1194,6 +1199,7 @@ export const config: Config = {
 	storeLimits: readStoreLimits(),
 	setupTimeoutMs: readDuration("WLP_SETUP_TIMEOUT_MS", 10 * 60 * 1000, 1_000),
 	turnTimeoutMs: readDuration("WLP_TURN_TIMEOUT_MS", 45 * 60 * 1000, 1_000),
+	repoSetup: process.env.WLP_REPO_SETUP === "1",
 	repoSetupWiring: process.env.WLP_REPO_SETUP_WIRING !== "0",
 	repoSetupSkills: process.env.WLP_REPO_SETUP_SKILLS === "1",
 	turnResume: {

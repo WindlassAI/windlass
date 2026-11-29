@@ -1687,6 +1687,11 @@ async function foreignSetupBranch(c: CreateCtx, id: GithubId, previous: SetupPub
 	}
 }
 
+/** Repo setup's actions are refused where the deployment does not offer it (WLP_REPO_SETUP). */
+function requireRepoSetup() {
+	if (!config.repoSetup) throw new UserError("Repo setup is not offered on this deployment.", { code: "forbidden" });
+}
+
 async function assessRepository(
 	c: CreateCtx,
 	profile: UserProfile,
@@ -1695,6 +1700,7 @@ async function assessRepository(
 	selected?: string[],
 	answers?: Record<string, "keep" | "drop">,
 ) {
+	requireRepoSetup();
 	const project = setupKeyOf(id);
 	if (!(await claimAssessment(c.db, project, session, Date.now()))) return;
 	try {
@@ -3655,11 +3661,14 @@ export const user = actor({
 		[READINESS_TICK]: async (c, id: GithubId): Promise<void> => {
 			const fire = c.scheduledFire;
 			if (fire?.name !== scheduleName(id)) throw new UserError("This action is internal.", { code: "forbidden" });
+			// A weekly run saved while Repo setup was offered stops quietly once the deployment turns it off.
+			if (!config.repoSetup) return;
 			if (!c.vars.profile || !(await weeklySetupOn(c.cron, c.db, id))) return;
 			const session = "s_" + digest(["readiness", id, fire.scheduledAt]).slice(0, 16);
 			await assessRepository(c, c.vars.profile, id, session);
 		},
 		setGuideCheck: async (c, id: GithubId, enabled: boolean) => {
+			requireRepoSetup();
 			requireUser(c);
 			if (typeof enabled !== "boolean") throw new UserError("Choose whether to check guides.", { code: "bad_input" });
 			await resolveRepository(requireGithub(), requireConnection(c), id, "write");
@@ -3667,6 +3676,7 @@ export const user = actor({
 			return repositoryView(c, id, setupKeyOf(id));
 		},
 		setSetupWeekly: async (c, id: GithubId, enabled: boolean): Promise<void> => {
+			if (enabled) requireRepoSetup();
 			requireUser(c);
 			setupKeyOf(id);
 			if (typeof enabled !== "boolean") throw new UserError("Choose whether to run weekly.", { code: "bad_input" });
@@ -3674,6 +3684,7 @@ export const user = actor({
 			await setWeeklySetup(c.cron, c.db, id, enabled);
 		},
 		addSetupNotes: async (c, id: GithubId, files: NoteInput[]) => {
+			requireRepoSetup();
 			const user = requireUser(c),
 				project = setupKeyOf(id);
 			await resolveRepository(requireGithub(), requireConnection(c), id, "write");
