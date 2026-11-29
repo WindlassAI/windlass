@@ -919,7 +919,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 					"Missing push-branch guidance before approval.",
 				);
 				assert(
-					q.choices.some(c => c.id === "run_single" && c.label.includes("Windlass")) &&
+					q.choices.some(c => c.id === "run_single" && c.label.includes("current session")) &&
 						!q.choices.some(c => c.id === "approve"),
 					"Wrong choices for a blocked plan.",
 				);
@@ -5273,8 +5273,8 @@ async function machineChecks(): Promise<void> {
 				);
 				const planFirst = await user.createItem({ ...task, mode: "orchestrate", harness: "claude", start: false });
 				assert(
-					planFirst.mode === "orchestrate" && planFirst.agent?.harness === "windlass",
-					"An explicit part agent changed the planner",
+					planFirst.mode === "orchestrate" && planFirst.agent?.harness === "claude",
+					"A Plan-first item was not planned by the agent that builds it",
 				);
 				await user.actOnItem({ id: planFirst.id, action: { kind: "cancel" } });
 				const unknown = await refused(() => user.createItem({ ...task, harness: "nonesuch" as never }), "bad_input");

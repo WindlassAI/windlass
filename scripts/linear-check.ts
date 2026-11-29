@@ -645,7 +645,7 @@ async function run() {
 			const quickView = await owner.item(fast.id);
 			assert.deepEqual(quickView.place, { kind: "machine", machineId: mac });
 			assert.equal(quickView.agent?.harness, "claude");
-			// Plan first, by the label alone and by the assignment: the plan is on Windlass, and the saved placement is kept for the builder.
+			// Plan first, by the label alone and by the assignment: the saved agent plans, as it builds.
 			const labelled = created(eng, { labels: ["Windlass"] });
 			assert.equal((await qualifying(labelled.payload)).kind, "filed");
 			const assigned = created(eng, {});
@@ -657,7 +657,7 @@ async function run() {
 				const kept = (await probe(plan.id).checkProvenance()).linear!;
 				assert.match(String(kept.modeReason), /Plan first/);
 
-				assert.equal((await owner.item(plan.id)).agent?.harness ?? "windlass", "windlass");
+				assert.equal((await owner.item(plan.id)).agent?.harness, "claude");
 			}
 			await owner.saveAccountDefaults({ place: "hosted", harness: "windlass" });
 		});
