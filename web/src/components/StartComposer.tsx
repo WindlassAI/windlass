@@ -781,9 +781,9 @@ export function StartComposer({
 			...(placeChoice !== undefined && {
 				place: placeChoice === null ? { kind: "hosted" } : { kind: "machine", machineId: placeChoice },
 			}),
-			// The agent shown where it was chosen or is not the one the item's settings resolve to (the wanted agent
-			// cannot run here); otherwise none, so the item keeps following its defaults until it starts.
-			...((harnessChoice || harness !== itemRun?.agent) && { harness }),
+			// The agent chosen, Windlass included. Otherwise none: the server resolves the agent the run line shows, from
+			// the item's defaults when it is placed, and refuses a saved one that cannot run rather than replace it.
+			...(harnessChoice && { harness: harnessChoice }),
 			...(profileChoice && { profile: profileChoice }),
 			...(modelChoice && { model: modelChoice }),
 			...(effortChoice && effortChoice !== "default" && { effort: effortChoice }),
