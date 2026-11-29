@@ -394,6 +394,9 @@ export function windlassModels(account: ModelList, keys: readonly CheckedProvide
 	return { ...account, models: [...account.models, ...checked] };
 }
 
+/** The platform's own agent: what a session that records no agent ran, and what runs where nothing else is decided. */
+export const DEFAULT_AGENT = "windlass" satisfies HarnessId;
+
 /**
  * What an account runs with nothing saved or chosen: Windlass wherever a plan or key of the account pays for it, else
  * the first agent one of them pays for (a Claude plan pays for Claude Code alone), on Hosted. Where nothing connected
@@ -406,7 +409,7 @@ export function connectedDefault(
 	chatgpt: boolean,
 	machines: readonly MachineSummary[],
 ): { harness: HarnessId; place?: { machine: string } } {
-	if (chatgpt || hostedProviders("windlass", credentials).length) return { harness: "windlass" };
+	if (chatgpt || hostedProviders(DEFAULT_AGENT, credentials).length) return { harness: DEFAULT_AGENT };
 	const agents = Object.values(machineHarnesses);
 	const paid = agents.find(profile => hostedProviders(profile.id, credentials).length);
 	if (paid) return { harness: paid.id };
@@ -420,7 +423,7 @@ export function connectedDefault(
 				a.name.localeCompare(b.name, "en") ||
 				a.machineId.localeCompare(b.machineId),
 		);
-	return machine ? { harness: signedIn(machine)!.id, place: { machine: machine.machineId } } : { harness: "windlass" };
+	return machine ? { harness: signedIn(machine)!.id, place: { machine: machine.machineId } } : { harness: DEFAULT_AGENT };
 }
 
 type KeyHarness = { id: AcpProfile["id"]; keyRelay?: true };

@@ -197,6 +197,7 @@ import { initialSessionModes } from "../sandbox/profiles.js";
 import { type Code, availability, credentialsOf, refusalText } from "../sandbox/availability.js";
 import { codexModes } from "../sandbox/codex-modes.js";
 import {
+	DEFAULT_AGENT,
 	capabilitiesOf,
 	connectedDefault,
 	hostedCatalog,
@@ -1238,7 +1239,7 @@ async function makeSession(
 			? { kind: "machine", machineId: connected.place.machine }
 			: input.place,
 	);
-	const harness = input.harness ?? connected?.harness ?? "windlass";
+	const harness = input.harness ?? connected?.harness ?? DEFAULT_AGENT;
 	if (knownHarness(harness) === null) throw new UserError("Choose an available harness.", { code: "bad_input" });
 	// The ACP agent's record; null for Windlass.
 	const acp = machineHarness(harness);

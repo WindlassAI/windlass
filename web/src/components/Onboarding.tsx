@@ -779,7 +779,8 @@ function FirstItemStep({
 			// A starter task is small: one agent, no plan first.
 			mode: "single" as const,
 			start: true,
-			...(agent && agent !== "windlass" && { harness: agent }),
+			// The agent the step names, by name: Windlass included.
+			...(agent && { harness: agent }),
 		};
 		asked.current = submissionOf(JSON.stringify(input), asked.current);
 		setBusy(true);

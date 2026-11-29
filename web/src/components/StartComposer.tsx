@@ -738,7 +738,8 @@ export function StartComposer({
 				place: chosenMachine
 					? { kind: "machine" as const, machineId: chosenMachine.machineId }
 					: { kind: "hosted" as const },
-				...(other ? { harness } : {}),
+				// The agent shown, by name: with none named the server runs the account's default, which may be another.
+				harness,
 				profile,
 				mode: mode?.id,
 				model: model || undefined,
@@ -785,7 +786,9 @@ export function StartComposer({
 			...(placeChoice !== undefined && {
 				place: placeChoice === null ? { kind: "hosted" } : { kind: "machine", machineId: placeChoice },
 			}),
-			...(harnessChoice && { harness: harnessChoice }),
+			// The agent shown where it was chosen or is not the one the item's settings resolve to (the wanted agent
+			// cannot run here); otherwise none, so the item keeps following its defaults until it starts.
+			...((harnessChoice || harness !== itemRun?.agent) && { harness }),
 			...(profileChoice && { profile: profileChoice }),
 			...(modelChoice && { model: modelChoice }),
 			...(effortChoice && effortChoice !== "default" && { effort: effortChoice }),
