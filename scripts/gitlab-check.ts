@@ -344,6 +344,55 @@ async function intakeChecks(
 		}
 		console.log("PASS intake/untrusted: canonical label and note tasks file once with GitLab sources");
 	}
+	if (sections.includes("webhook")) {
+		// A webhook bound to the selected project files on it as an issue does, with no issue to close.
+		await assert.rejects(
+			user.createHook({ name: "Plans", repository: { provider: "gitlab", id: String(p.id) }, mode: "orchestrate" }),
+			{
+				code: "bad_input",
+				message: "GitLab repositories take Quick items only. Choose Quick for this webhook.",
+			},
+		);
+		await assert.rejects(user.createHook({ name: "Elsewhere", repository: { provider: "gitlab", id: 12345 } }), {
+			code: "bad_input",
+			message: "Select this project in your GitLab connection in Settings to file on it.",
+		});
+		const made = await user.createHook({ name: "Grafana", repository: { provider: "gitlab", id: String(p.id) } });
+		assert.equal(made.hook.repository.provider, "gitlab");
+		assert.equal(String(made.hook.repository.id), String(p.id));
+		assert.equal(made.hook.repository.name, p.name);
+		const title = "Checkout latency alert";
+		const posted = await fetch(made.url, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ title, message: "p95 over 2 s for ten minutes (report)" }),
+		});
+		assert.equal(posted.status, 202);
+		const row = await pollUntil(20_000)("item filed by a webhook", async () =>
+			(await user.listItems({ source: "webhook" })).find(i => i.title === title),
+		);
+		assert.equal(row.repository.provider, "gitlab");
+		assert.equal(String(row.repository.id), String(p.id));
+		assert.deepEqual(row.hook, { name: "Grafana" });
+		assert.notEqual(row.state, "draft");
+		const probe = client.workItem.get([uid, row.id], { params: serviceParams() }) as unknown as {
+			checkProvenance(): ReturnType<typeof readProvenance>;
+		};
+		assert.deepEqual((await probe.checkProvenance()).untrusted, ["the webhook “Grafana”"]);
+		// Its merge request is opened as any GitLab item's is, and closes no issue.
+		const mr = await pollUntil(60_000)("the webhook item's merge request", async () => {
+			const current = await user.item(row.id);
+			assert.ok(
+				!current.question && current.state !== "failed",
+				`builder stopped: ${current.question?.kind ?? current.state}; ${current.events.at(-1)?.said}`,
+			);
+			return current.pullRequest && p.mergeRequests.find(m => m.iid === current.pullRequest!.number);
+		});
+		assert.equal(mr.target_branch, p.defaultBranch);
+		assert.ok(!/Closes #/.test(mr.description), "a webhook's item closes no issue");
+		assert.equal((await user.hooks())[0]!.problem, null);
+		console.log("PASS webhook: a webhook bound to the selected project files a Quick item on it");
+	}
 	if (sections.includes("refuse")) {
 		const prior = await user.listItems();
 		await owner.gitlabDisconnect();
@@ -374,6 +423,7 @@ async function checkGitlab(sections: string[]) {
 			WLP_SECRET: secret,
 			WLP_FAKE_DELAY_MS: "10",
 			WLP_ITEMS: "1",
+			WLP_INBOUND_WEBHOOKS: "1",
 			WLP_DEMO: "1",
 			WLP_SANDBOX: "fake",
 			WLP_WEB_ORIGINS: origin,
@@ -620,11 +670,11 @@ async function checkGitlab(sections: string[]) {
 
 if (process.argv[2] === "--node") await startCheckNode();
 else {
-	const names = ["connect", "intake", "refuse", "untrusted"];
+	const names = ["connect", "intake", "webhook", "refuse", "untrusted"];
 	const sections = process.argv.length > 2 ? process.argv.slice(2) : names.filter(matchesSection);
 	assert.ok(
 		sections.length && sections.every(s => names.includes(s)),
-		"usage: gitlab-check.ts [connect|intake|refuse|untrusted ...]",
+		"usage: gitlab-check.ts [connect|intake|webhook|refuse|untrusted ...]",
 	);
 	try {
 		if (sections.includes("connect")) await checkGitlab(["connect"]);

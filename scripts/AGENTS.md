@@ -51,6 +51,7 @@ Each check parses its own filter, so the semantics differ. Copy the exact case n
 | Variable | Read by | Match |
 | --- | --- | --- |
 | `WLP_CHECK_SECTIONS` | `./connection-check.ts`, `./github-check.ts`, `./sandbox-check.ts`, `./signin-check.ts`, `./e2b-provider-test.ts`, `./e2b-snapshot-check.ts` via `./check-sections.ts` | Comma-separated, trimmed name prefixes. The connection `output` and sandbox `cleanup` sections always run. |
+| `WLP_CHECK_SECTIONS` | `./inbound-hook-check.ts` via `./check-sections.ts` | `presets` (no server) or `delivery` (one server; its cases share state and all run). |
 | `WLP_CHECK_SECTIONS` | `./billing-check.ts` | Exact value `exempt`. Exits after the exempt-account cases. |
 | `FACTORY_ONLY` | `./factory-e2e.ts` via `./check-sections.ts` | Comma-separated, trimmed prefixes. `memory` selects the in-memory cases, which need no server. |
 | `FACTORY_ONLY` | `./factory-check.ts` | Exact value `hosted-size`. Exits after the hosted-size cases, which run after the earlier ones. |

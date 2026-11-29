@@ -56,6 +56,7 @@ Helpers inside the `user` actor:
 - `./user-jira.ts` stores the Jira grant, site and project mappings, renews webhooks and writes item comments back.
 - `./user-slack.ts` holds the Slack settings actions.
 - `./user-schedules.ts` holds the schedule actions, the one timer at the earliest next run (`internalScheduleTick`) and each run's filing through the shared intake. Recurrences are parsed in `server/src/schedules/cron.ts`.
+- `./user-hooks.ts` holds webhooks (`server/src/hooks/`): the settings actions, taking a delivery from the route (signature, repeats of an alert, the daily cap) and filing what was taken on the actor's schedule.
 - `./user-identity.ts` holds the linked-account settings actions (`linkAccountStart`, `linkAccount`, `linkOffer`, `unlinkAccount`) and the index of where this user is linked. Each surface's read-only sign-in lives with its connection: `beginSlackLink`, `beginLinearLink`, `beginJiraLink`, and `userGitlab`'s `internalLinkStart`.
 - `./issue-intake.ts` is what the intakes share: `resolveFiler`, the user's queue, daily cap and filing (`fileTrackerIssue` for Linear and Jira, `fileGitlabIssue`, `fileSlackRequest`). `./github-intake.ts` is GitHub's side.
 - `./gitlab-item.ts` resolves a work item's GitLab host, token and pipelines for `work-item` and `agentSession`.

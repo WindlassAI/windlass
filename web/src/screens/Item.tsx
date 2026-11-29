@@ -1333,16 +1333,16 @@ function Scheduled({ name }: { name: string }) {
 	);
 }
 
-/** An item filed without an issue to link: "from the web", "from the API", or the source's mark and name. */
-function FiledFrom({ source }: { source: ItemView["source"] }) {
+/** An item filed without an issue to link: "from the web", "from the API", the source's mark and name, or its webhook's name. */
+function FiledFrom({ source, hook }: Pick<ItemView, "source" | "hook">) {
 	const provider = providerOf(source);
 	return (
 		<span className="item-filed-from">
-			from{" "}
+			from{hook ? " the webhook " : " "}
 			{provider ? (
 				<span className="item-origin-issue">
 					<ProviderIcon id={provider} size={12} />
-					{filingSource[source]}
+					{hook ? `“${hook.name}”` : filingSource[source]}
 				</span>
 			) : (
 				filingSource[source]
@@ -1646,7 +1646,7 @@ export function Item({ page }: { page: ItemPage }) {
 					) : view.schedule ? (
 						<Scheduled name={view.schedule.name} />
 					) : (
-						<FiledFrom source={view.source} />
+						<FiledFrom source={view.source} hook={view.hook} />
 					)}
 					<time dateTime={new Date(view.createdAt).toISOString()} title={absoluteTime(view.createdAt)}>
 						filed {relativeTime(view.createdAt, now)}

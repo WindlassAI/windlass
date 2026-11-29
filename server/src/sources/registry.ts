@@ -45,6 +45,14 @@ const SOURCES: Record<SourceId, SourceCaps> = {
 		untrusted: { words: () => "a Slack request", pattern: /^a Slack request$/ },
 	},
 	schedule: { displayName: "Schedules", noun: "run", handle: "", quickLabels: [], untrusted: null },
+	webhook: {
+		displayName: "Webhooks",
+		noun: "message",
+		handle: "",
+		quickLabels: [],
+		// `display` is the webhook's name as its owner wrote it, in quotation marks (bindings.ts).
+		untrusted: { words: display => `the webhook ${display}`, pattern: /^the webhook “/ },
+	},
 };
 
 export const sourceCaps = (id: SourceId): SourceCaps => SOURCES[id];
@@ -58,7 +66,7 @@ export function bySource<T>(of: (caps: SourceCaps) => T): Record<SourceId, T> {
 export const filterWord = (caps: SourceCaps) =>
 	caps.noun === "issue" ? `${caps.displayName} issue` : caps.displayName;
 
-/** Every source by name, as a sentence lists them: "GitHub, GitLab, Linear, Jira, Slack and Schedules". */
+/** Every source by name, as a sentence lists them: "GitHub, GitLab, Linear, Jira, Slack, Schedules and Webhooks". */
 export function sourceNames(): string {
 	const names = SOURCE_IDS.map(id => SOURCES[id].displayName);
 	return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;

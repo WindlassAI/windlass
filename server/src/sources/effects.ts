@@ -136,4 +136,6 @@ const RENDERERS: {
 	slack: slackEffects,
 	/** A schedule hears nothing back. */
 	schedule: () => [],
+	/** A webhook only takes deliveries: nothing is posted back. */
+	webhook: () => [],
 };

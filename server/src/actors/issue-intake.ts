@@ -1,5 +1,5 @@
 /**
- * GitHub, GitLab, Linear, Jira and Slack share one user queue, daily cap and reservation table.
+ * GitHub, GitLab, Linear, Jira, Slack and webhooks (user-hooks.ts) share one user queue, daily cap and reservation table.
  * Each intake keeps its permission checks, delivery identity and item binding separate.
  */
 
@@ -104,8 +104,9 @@ export async function existingItem(c: Pick<ItemsCtx, "client">, uid: string, id:
  * The one cap on items filed from an issue: how many a day, all external intakes together, drafts among them. A flood of
  * labelled issues stops here. A filing interrupted after its key was reserved counts as filed (`github_item_keys` rows the
  * index does not have yet), and `resuming` is the id of one that is being finished, which the cap does not refuse again.
+ * `waiting`: filings already accepted that have reserved no key yet (a webhook's deliveries), which count too.
  */
-export async function quotaRefusal(c: ItemsCtx, resuming?: string, from = "GitHub") {
+export async function quotaRefusal(c: ItemsCtx, resuming?: string, from = "GitHub", waiting = 0) {
 	const filed = [...c.vars.items.items.values()].filter(i => INTAKE_SOURCES.has(i.source) && !i.parent);
 	const midnight = Math.floor(Date.now() / 86_400_000) * 86_400_000;
 	const { githubItemsPerDay } = accountLimits(c.vars.items.limits).factory;
@@ -118,7 +119,9 @@ export async function quotaRefusal(c: ItemsCtx, resuming?: string, from = "GitHu
 	);
 	if (
 		!pending.reserved &&
-		filed.filter(i => i.createdAt >= midnight && i.createdAt < midnight + 86_400_000).length + pending.count >=
+		filed.filter(i => i.createdAt >= midnight && i.createdAt < midnight + 86_400_000).length +
+			pending.count +
+			waiting >=
 			githubItemsPerDay
 	)
 		return refusals.daily(githubItemsPerDay, from);
@@ -143,10 +146,10 @@ const gitlabBase = (projectId: string, iid: string) => `gitlab:${projectId}:${ii
 
 /**
  * An issue's filings from the keys `<base><generation>`: those the index holds, and one the index does not yet (an
- * interrupted filing). `open` is the item still running, `resuming` an interrupted filing to finish, and `generation`
- * the one this filing takes: an ended item lets the issue be filed again.
+ * interrupted filing). `open` is the item still running, `resuming` an interrupted filing to finish, `ended` the
+ * latest item once it ended, and `generation` the one this filing takes: an ended item lets the issue be filed again.
  */
-function filings(c: ItemsCtx, base: string) {
+export function filings(c: Pick<ItemsCtx, "vars">, base: string) {
 	const prefix = intakeScope(base);
 	const made = [...c.vars.items.created].flatMap(([key, entry]) =>
 		key.startsWith(prefix) && /^\d+$/.test(key.slice(prefix.length))
@@ -158,6 +161,7 @@ function filings(c: ItemsCtx, base: string) {
 	const resuming = last && !held ? last : undefined;
 	return {
 		open: last && held && !isEnded(held) ? last.id : undefined,
+		ended: held && isEnded(held) ? held : undefined,
 		resuming,
 		generation: resuming?.generation ?? (last?.generation ?? 0) + 1,
 	};

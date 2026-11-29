@@ -77,6 +77,11 @@
  *                              Off, the user actor's schedule actions throw `schedules_off` and no schedule
  *                              files anything; schedules made while it was on stay stored and keep their
  *                              times, so they run again from the next one once it is back on. Needs WLP_ITEMS
+ *   WLP_INBOUND_WEBHOOKS=1     let users make webhooks: addresses other systems post JSON to, which file
+ *                              work items (docs/work-items.md, "Webhooks"; default off; needs WLP_ITEMS=1).
+ *                              Off, `/hooks/…` answers as an unknown route does and the user actor's webhook
+ *                              actions throw `hooks_off`. WLP_HOOK_ADDRESS_PER_MINUTE (240) and
+ *                              WLP_HOOK_PER_MINUTE (60) are its request limits per address and per webhook
  *   WLP_DAILY_TOKENS           model tokens per user per UTC day (default unlimited)
  *   WLP_MODEL_PRICES_URL       the public model catalog items' token costs are priced from (model-prices.ts;
  *                              default https://models.dev/api.json). `off`: none is read, and a turn's tokens
@@ -425,6 +430,8 @@ export interface Config {
 	items: boolean;
 	/** Whether users may file work items on a timer (WLP_SCHEDULES=1). */
 	schedules: boolean;
+	/** Whether users may make webhooks that file work items (WLP_INBOUND_WEBHOOKS=1, with WLP_ITEMS=1). */
+	inboundHooks: boolean;
 }
 
 function readSandboxMode(): SandboxMode {
@@ -999,6 +1006,8 @@ function readHttpLimits() {
 		apiToken: perMinute("WLP_API_TOKEN_PER_MINUTE", 60),
 		apiFailures: perMinute("WLP_API_FAILURES_PER_MINUTE", 12),
 		webhookRefusals: perMinute("WLP_WEBHOOK_REFUSALS_PER_MINUTE", 30),
+		hookAddress: perMinute("WLP_HOOK_ADDRESS_PER_MINUTE", 240),
+		hookRequests: perMinute("WLP_HOOK_PER_MINUTE", 60),
 		loginAddress: perMinute("WLP_LOGIN_ADDRESS_PER_MINUTE", 120),
 		loginTotal: perMinute("WLP_LOGIN_TOTAL_PER_MINUTE", 600),
 		runnerPoll: perMinute("WLP_RUNNER_POLLS_PER_MINUTE", 240),
@@ -1189,6 +1198,7 @@ export const config: Config = {
 	factory: readFactory(),
 	items: process.env.WLP_ITEMS === "1",
 	schedules: process.env.WLP_SCHEDULES === "1",
+	inboundHooks: process.env.WLP_INBOUND_WEBHOOKS === "1",
 };
 
 /** Whether a Plan-first feature may be filed over two repositories (WLP_FACTORY_CROSS_REPO=1). Read when it is asked, as WLP_FACTORY_ORCHESTRATE is. */

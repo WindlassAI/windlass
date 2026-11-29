@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { GitlabBinding, IssueBinding, JiraBinding, LinearBinding, SlackBinding } from "../factory/intake.js";
+import { thirdParty } from "../factory/untrusted.js";
 import { submissionOf } from "../submissions.js";
 import {
 	bindingTo,
@@ -202,6 +203,23 @@ test("the first log line is the same", () => {
 	assert.equal(note({ linear }), "Filed from Linear issue ENG-12, written by Mallory Smith. Filed by Ada Lovelace.");
 	assert.equal(note({ jira }), "Filed from Jira issue PROJ-7, written and filed by Ada.");
 	assert.equal(note({ slack }), "Filed from Slack.");
+});
+
+test("a webhook's item names its webhook, and what it was sent is someone else's text", () => {
+	const webhook = { hookId: "hook_1", hookName: "Sentry prod", alert: "a1b2", generation: 2 };
+	const [binding] = bindingsOf({ webhook });
+	assert.deepEqual(binding?.ref, {
+		source: "webhook",
+		tenant: "hook_1",
+		scope: null,
+		id: "a1b2",
+		display: "“Sentry prod”",
+		url: null,
+	});
+	assert.equal(filingNote(binding!), "Filed from the webhook “Sentry prod”.");
+	assert.deepEqual(untrustedOf(binding!), ["the webhook “Sentry prod”"]);
+	assert.deepEqual(thirdParty(untrustedOf(binding!)), ["the webhook “Sentry prod”"]);
+	assert.equal(originOf({ webhook }), null);
 });
 
 test("the first log line leaves out names the source keeps none of", () => {

@@ -14,7 +14,8 @@ import type { SlackDelivery } from "../slack/webhook.js";
 import { sourceCaps } from "../sources/registry.js";
 import { commentText } from "./review.js";
 
-const plain = (s: string) =>
+/** Text without what a reader cannot see: control and direction characters, and HTML comments. */
+export const plain = (s: string) =>
 	s
 		.replace(
 			/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,
@@ -22,7 +23,7 @@ const plain = (s: string) =>
 		)
 		.replace(/<!--[\s\S]*?(?:-->|$)/g, "")
 		.trim();
-const cut = (s: string, limit: number, mark = "…") =>
+export const cut = (s: string, limit: number, mark = "…") =>
 	s.length <= limit ? s : s.slice(0, limit - mark.length).trimEnd() + mark;
 
 /** What issue intakes make a task of: an issue's text as its tracker has it, and who wrote it. */
@@ -202,6 +203,17 @@ export interface SlackBinding {
 	filer?: import("../contract.js").ItemFiler;
 }
 
+/** The webhook an item was filed from (hooks/store.ts), and which filing of which of its alerts it is. */
+export interface WebhookBinding {
+	hookId: string;
+	hookName: string;
+	/** The alert's key within the webhook (hooks/task.ts `dedupe`). */
+	alert: string;
+	generation: number;
+	/** The GitLab project the webhook files on; a GitHub repository is resolved from the item's input, as the web's is. */
+	project?: import("../contract.js").SessionRepository;
+}
+
 export function taskOfSlack(raw: string) {
 	const text = plain(raw).replace(/\r\n?|[\u2028\u2029]/g, "\n");
 	const description = text.replace(quickToken, "").trim();
@@ -246,20 +258,18 @@ export interface ScheduleBinding {
 	manual?: true;
 }
 /** How an item was filed from an issue: one of the intakes. The item's source is the tracker's name. */
-export type Intake =
-	| { github: IssueBinding; linear?: undefined; gitlab?: undefined; jira?: undefined; slack?: undefined }
-	| { linear: LinearBinding; github?: undefined; gitlab?: undefined; jira?: undefined; slack?: undefined }
-	| { gitlab: GitlabBinding; github?: undefined; linear?: undefined; jira?: undefined; slack?: undefined }
-	| { jira: JiraBinding; github?: undefined; linear?: undefined; gitlab?: undefined; slack?: undefined }
-	| { slack: SlackBinding; github?: undefined; linear?: undefined; gitlab?: undefined; jira?: undefined }
-	| {
-			schedule: ScheduleBinding;
-			github?: undefined;
-			linear?: undefined;
-			gitlab?: undefined;
-			jira?: undefined;
-			slack?: undefined;
-	  };
+type IntakeBindings = {
+	github: IssueBinding;
+	linear: LinearBinding;
+	gitlab: GitlabBinding;
+	jira: JiraBinding;
+	slack: SlackBinding;
+	schedule: ScheduleBinding;
+	webhook: WebhookBinding;
+};
+export type Intake = {
+	[S in keyof IntakeBindings]: Pick<IntakeBindings, S> & { [O in Exclude<keyof IntakeBindings, S>]?: undefined };
+}[keyof IntakeBindings];
 
 /** Verified Linear trigger, issue snapshot and repository mapping. */
 export interface LinearFiling {

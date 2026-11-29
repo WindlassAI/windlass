@@ -8,7 +8,7 @@ import { itemUpdates } from "../sources/updates.js";
 import { bindingTo, filingNote, issueBindingOf, originBinding, originOf, scheduleOf } from "../sources/bindings.js";
 import type { SourceBinding } from "../sources/types.js";
 import { slackMayAnswer } from "../slack/blocks.js";
-import type { ScheduleBinding, SlackBinding } from "../factory/intake.js";
+import type { ScheduleBinding, SlackBinding, WebhookBinding } from "../factory/intake.js";
 import { finishedItem, mergeKindAllowed, type TaskKind } from "../factory/readiness-track.js";
 import { environmentFailure } from "../factory/check-environment.js";
 import { plannerReadiness } from "../factory/readiness.js";
@@ -211,6 +211,8 @@ export interface ItemMeta {
 	slack?: SlackBinding;
 	/** The schedule that filed it. */
 	schedule?: ScheduleBinding;
+	/** The webhook it was filed from: nothing is posted back, and its name is what the page shows. */
+	webhook?: WebhookBinding;
 	criticSessionId?: string;
 	reviewerSessionId: string | null;
 	reviewBase: { head: string; sha: string } | null;
@@ -378,6 +380,7 @@ function summaryOf({ item, meta }: Stored): ItemSummary {
 		source: meta.source,
 		origin: originOf(meta),
 		...(meta.schedule && { schedule: scheduleOf(meta) }),
+		...(meta.webhook && { hook: { name: meta.webhook.hookName } }),
 		state: item.state,
 		wait: item.wait,
 		question:
@@ -4792,6 +4795,20 @@ export const workItem = actor({
 			} catch (error) {
 				return describeError(error);
 			}
+		},
+		/**
+		 * The item's webhook sent its alert again while the item is open (user-hooks.ts): one line of the platform's
+		 * own in the log. Nothing of the payload is in it, and the agent is told nothing.
+		 */
+		internalHookRepeat: async (c, times: number): Promise<void> => {
+			requireServiceFor(c, "call");
+			const hook = c.vars.stored?.meta.webhook;
+			if (!hook || !Number.isSafeInteger(times) || times < 1) return;
+			const said = `The webhook “${hook.hookName}” reported this again: ${times === 1 ? "once" : `${times} times`} since this item was filed.`;
+			const event: ItemEvent = { at: Date.now(), by: "platform", step: null, said };
+			await queued(c, () =>
+				c.db.execute("INSERT INTO events (at, data) VALUES (?, ?)", event.at, JSON.stringify(event)),
+			);
 		},
 		internalSummary: async (c): Promise<ItemSummary> => {
 			requireService(c);
