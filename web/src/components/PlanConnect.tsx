@@ -1,4 +1,4 @@
-import type { ModelPlanStatus, PlanProvider } from "@contract";
+import type { ModelPlans, ModelPlanStatus, PlanProvider } from "@contract";
 import { type ReactNode, useEffect, useState } from "react";
 import { useApp, useAuth } from "../state/app";
 import { planBadge } from "../lib/connections";
@@ -18,9 +18,9 @@ const POLL_MS = 2_000;
 /**
  * One plan as `modelPlans` has it, and whether the account may connect plans. `wait` starts watching for the plan to
  * arrive from the command: a new or replaced plan (its `addedAt` changed) ends the wait and lets the pickers know.
- * `refresh` reads the plans again when it changes.
+ * `plans`: the plans as the page read them, used instead of a read of its own except while waiting.
  */
-export function usePlanConnect(provider: PlanProvider, refresh?: unknown) {
+export function usePlanConnect(provider: PlanProvider, plans?: ModelPlans) {
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const [allowed, setAllowed] = useState(false);
@@ -34,28 +34,29 @@ export function usePlanConnect(provider: PlanProvider, refresh?: unknown) {
 
 	useEffect(() => {
 		let live = true;
+		const take = (found: ModelPlans) => {
+			setAllowed(found.allowed);
+			setPlan(found.plans.find(p => p.provider === provider) ?? null);
+			setLoaded(true);
+			setError(null);
+		};
 		const read = () =>
 			client
 				.user(auth)
 				.modelPlans()
 				.then(
-					found => {
-						if (!live) return;
-						setAllowed(found.allowed);
-						setPlan(found.plans.find(p => p.provider === provider) ?? null);
-						setLoaded(true);
-						setError(null);
-					},
+					found => live && take(found),
 					(failure: unknown) => live && setError(explain(failure)),
 				);
-		void read();
+		if (plans) take(plans);
+		else void read();
 		if (!waiting) return () => void (live = false);
 		const timer = setInterval(read, POLL_MS);
 		return () => {
 			live = false;
 			clearInterval(timer);
 		};
-	}, [client, auth, explain, provider, waiting, refresh]);
+	}, [client, auth, explain, provider, waiting, plans]);
 
 	useEffect(() => {
 		if (waiting && plan && plan.addedAt !== waiting.since) {

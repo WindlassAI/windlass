@@ -2,8 +2,8 @@
  * Connections: what the account connected and what each connection is used for (lib/connections.ts
  * `credentialRows`), then the agent and model that run work with nothing chosen, what each paired machine runs on,
  * and, for a provider with both a plan and a key, what happens at the plan's limit (Pay with, saved per agent in the
- * user's actor: server/src/pay-with.ts). One connection is enough: the agent follows from it (`connectedAgent`), and
- * Settings → Models overrides it. A link names a row as the fragment (`/connections#plan-openai`); an agent's Hosted
+ * user's actor: server/src/pay-with.ts). One connection is enough: the agent follows from it (`connectedDefault`),
+ * and Settings → Models overrides it. A link names a row as the fragment (`/connections#plan-openai`); an agent's Hosted
  * anchor (`#codex-hosted`) lands on the plan or key that pays or would pay for it.
  */
 import {
@@ -14,10 +14,11 @@ import {
 	type PayWithChoice,
 	type WhenLimited,
 } from "@contract";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { THIS_MACHINE_CLAUDE_COMMAND } from "../../../server/src/contract/machine-setup.js";
+import type { ResolvedRun } from "../../../server/src/factory/resolve-run";
 import { payWithFor } from "../../../server/src/pay-with.js";
-import { connectedAgent, machineHarness, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
+import { connectedDefault, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { ChatgptPlan } from "../components/ChatgptPlan";
 import { ClaudePlan } from "../components/ClaudePlan";
 import { Command } from "../components/Command";
@@ -32,6 +33,7 @@ import {
 	type ConnectionCell,
 	type ConnectionInputs,
 	type CredentialRow,
+	type CredentialRowId,
 	connectionsTarget,
 	credentialRows,
 	hostedCell,
@@ -41,12 +43,13 @@ import {
 	machineCell,
 	anyAgentConnected,
 	runLine,
+	runPayer,
 	usedByWords,
 } from "../lib/connections";
 import { machineLabel, settingsKeyUpgrade } from "../lib/machines";
 import { harnessOptions, SOURCE_NAMES } from "../lib/models";
 import { linkProps, useHash } from "../lib/router";
-import { payerWords, placeName, runModelName, runOf } from "../lib/run";
+import { placeName, runModelName, runOf } from "../lib/run";
 import { useApp, useAuth } from "../state/app";
 import { useConnectionInputs, usePayWith } from "../state/connections";
 import { useAccount, useModels } from "../state/hooks";
@@ -79,22 +82,43 @@ function UsedBy({ row }: { row: CredentialRow }) {
 	);
 }
 
-function ConnectionList({ inputs, target }: { inputs: ConnectionInputs; target: string | null }) {
+function ConnectionList({
+	inputs,
+	using,
+	limits,
+	target,
+}: {
+	inputs: ConnectionInputs;
+	/** The row behind the run line and the agent that runs on it, once the run is known. */
+	using: { agent: HarnessId; row: CredentialRowId } | null;
+	limits: readonly LimitRow[] | null;
+	target: string | null;
+}) {
 	return (
 		<ul className="settings-list conn-list" aria-label="Your plans and keys">
-			{credentialRows(inputs).map(row => {
-				const uses = <UsedBy row={row} />;
+			{credentialRows(inputs, using).map(row => {
 				const marked = target === row.id;
-				if (row.id === "plan-openai")
-					return <ChatgptPlan key={row.id} uses={uses} target={marked} refresh={inputs.plans} />;
-				if (row.id === "plan-anthropic")
-					return <ClaudePlan key={row.id} uses={uses} target={marked} refresh={inputs.plans} />;
+				if (row.kind === "plan") {
+					const limit = limits?.find(one => one.provider === row.provider && !one.choosable);
+					const uses = (
+						<>
+							<UsedBy row={row} />
+							{limit ? (
+								<p className="field-note conn-limit-note">
+									{limitMeaning(inputs.payWith ?? [], limit.fixed[0] ?? limit.harness, limit)}
+								</p>
+							) : null}
+						</>
+					);
+					const Row = row.id === "plan-openai" ? ChatgptPlan : ClaudePlan;
+					return <Row key={row.id} uses={uses} target={marked} plans={inputs.plans} />;
+				}
 				return (
 					<KeyRow
 						key={row.id}
 						provider={row.provider}
 						saved={inputs.keys.find(one => one.provider === row.provider)}
-						uses={uses}
+						uses={<UsedBy row={row} />}
 						target={marked}
 					/>
 				);
@@ -125,57 +149,77 @@ function ListSkeleton() {
 
 // ---- what runs your work ------------------------------------------------------------------------------------------
 
+/** What runs work with nothing chosen, once it can be told: the run, its line, and the row that pays for it. */
+type RunNow =
+	| { state: "loading" }
+	| { state: "error"; error: string; reload(): void }
+	| { state: "none" }
+	| { state: "ready"; run: ResolvedRun; line: string; row: CredentialRowId | null };
+
 /** The agent, model and payer that run work with nothing chosen: the account's defaults over what it connected. */
-function RunsYourWork({ inputs, machines }: { inputs: ConnectionInputs; machines: readonly MachineSummary[] }) {
+function useRunNow(inputs: ConnectionInputs | null, machines: readonly MachineSummary[] | null): RunNow {
 	const { platform } = useApp();
+	const auth = useAuth();
 	const account = useAccount();
 	const models = useModels();
+	if (!platform.info && platform.error) return { state: "error", error: platform.error, reload: platform.reload };
+	if (!inputs || !machines) return { state: "loading" };
+	if (!anyAgentConnected(inputs, machines)) return { state: "none" };
+	if (account.error) return { state: "error", error: account.error, reload: account.reload };
 	const defaults = account.settings?.defaults ?? null;
-	const settingsLink = (
-		<a className="link" {...linkProps({ name: "settings", section: "settings-models" })}>
-			Settings → Models
-		</a>
-	);
-	if (!anyAgentConnected(inputs, machines))
-		return (
-			<p className="conn-runs" data-state="none">
-				Connect a plan or add a key above, and your work runs on it. To pick an agent yourself, use {settingsLink}.
-			</p>
-		);
-	if (!defaults || !platform.info || (models.list === null && models.reading))
-		return account.error ? (
-			<LoadError inline error={account.error} reload={account.reload} />
-		) : (
-			<Loading label="Loading what runs your work" className="conn-runs">
-				<Skeleton width="55%" />
-			</Loading>
-		);
+	if (!defaults || !platform.info || (models.list === null && models.reading)) return { state: "loading" };
 	const credentials = hostedCredentialsFrom(inputs);
 	const run = runOf({
 		account: defaults,
 		sizes: platform.info.hostedSizes,
-		connected: connectedAgent(credentials, inputs.chatgpt),
+		// As everywhere else (`useConnectedDefault`): the demo user starts on the deployment's agent.
+		connected: auth.profile.demo ? undefined : connectedDefault(credentials, inputs.chatgpt, machines),
 	});
 	const list = usesAccountModels(run.agent)
 		? models.list
 		: harnessOptions(null, run.agent, undefined, credentials).models;
 	const modelId = run.model ?? (usesAccountModels(run.agent) ? (list?.defaultModel ?? null) : null);
+	const machine =
+		run.place === "hosted" || run.place === "any-machine"
+			? null
+			: (machines.find(one => one.machineId === (run.place as { machine: string }).machine) ?? null);
+	const payer = runPayer(run.agent, modelId, run.place === "hosted" ? "hosted" : machine, inputs);
 	const line = runLine(
 		{
 			agent: run.agent,
-			modelId,
 			model: runModelName(run, list),
 			place: run.place === "hosted" ? null : placeName(run.place, machines),
 		},
-		inputs,
-		payerWords(run, machines, inputs),
+		payer.paid,
 	);
-	const chosen = run.sources.agent !== "deployment";
+	return { state: "ready", run, line, row: payer.row };
+}
+
+function RunsYourWork({ now }: { now: RunNow }) {
+	const settingsLink = (
+		<a className="link" {...linkProps({ name: "settings", section: "settings-models" })}>
+			Settings → Models
+		</a>
+	);
+	if (now.state === "none")
+		return (
+			<p className="conn-runs" data-state="none">
+				Connect a plan or add a key above, and your work runs on it. To pick an agent yourself, use {settingsLink}.
+			</p>
+		);
+	if (now.state === "error") return <LoadError inline error={now.error} reload={now.reload} />;
+	if (now.state === "loading")
+		return (
+			<Loading label="Loading what runs your work" className="conn-runs">
+				<Skeleton width="55%" />
+			</Loading>
+		);
+	const chosen = now.run.sources.agent !== "deployment";
 	return (
-		<div className="conn-runs" data-agent={run.agent}>
+		<div className="conn-runs" data-agent={now.run.agent}>
 			<p className="conn-runs-line">
-				<AgentGlyph harness={run.agent} size={14} />
-				<span>{line}</span>
+				<AgentGlyph harness={now.run.agent} size={14} />
+				<span>{now.line}</span>
 			</p>
 			<p className="conn-runs-note">
 				{chosen ? "You chose this agent." : "Picked from what you connected."} Change it in {settingsLink}, or for one
@@ -192,7 +236,7 @@ const TONES: Record<ConnectionCell["state"], StatusTone> = {
 	key: "good",
 	machine: "good",
 	bad: "bad",
-	none: "off",
+	none: "quiet",
 	unknown: "warn",
 	absent: "quiet",
 };
@@ -205,10 +249,13 @@ const TONES: Record<ConnectionCell["state"], StatusTone> = {
 function OwnLogin({
 	harness,
 	own,
+	hosted,
 	onMachines,
 }: {
 	harness: HarnessId;
 	own: NonNullable<ConnectionCell["ownLogin"]>;
+	/** What pays on Hosted, which the machine goes back to: named only where it is a plan or a key. */
+	hosted: ConnectionCell;
 	onMachines(list: MachineSummary[]): void;
 }) {
 	const { client, explain } = useApp();
@@ -220,7 +267,7 @@ function OwnLogin({
 		setChoosing(false);
 		setError(null);
 	}, [own.state]);
-	const plan = machineHarness(harness)?.planProviders[0];
+	const paying = hosted.state === "plan" || hosted.state === "key";
 	if (own.state === "kept") {
 		const switchBack = () => {
 			setBusy(true);
@@ -239,7 +286,13 @@ function OwnLogin({
 					disabled={busy}
 					onClick={switchBack}
 				>
-					{busy ? "Switching back…" : "Switch back to your plan"}
+					{busy
+						? "Switching back…"
+						: hosted.state === "plan"
+							? "Switch back to your plan"
+							: hosted.state === "key"
+								? "Switch back to your key"
+								: "Stop using this machine's login"}
 				</button>
 				{error ? (
 					<p className="field-note tone-bad" role="alert">
@@ -255,7 +308,7 @@ function OwnLogin({
 			<legend className="visually-hidden">How {HARNESS_NAMES[harness]} pays on this machine</legend>
 			<label className="conn-own-option">
 				<input type="radio" name={name} checked={!choosing} onChange={() => setChoosing(false)} />
-				Your {plan ? PLAN_NAMES[plan] : "plan"}, from Windlass
+				{paying ? `Your ${hosted.label}, from Windlass` : "What pays on Hosted"}
 			</label>
 			<label className="conn-own-option">
 				<input type="radio" name={name} checked={choosing} onChange={() => setChoosing(true)} />
@@ -280,19 +333,24 @@ function MachineAgent({
 	cell,
 	hosted,
 	harness,
+	selected,
 	target,
 	onMachines,
 }: {
 	cell: ConnectionCell;
 	hosted: ConnectionCell;
 	harness: HarnessId;
+	/** Whether this agent on this machine is what runs work with nothing chosen. */
+	selected: boolean;
 	target: boolean;
 	onMachines(list: MachineSummary[]): void;
 }) {
 	// An agent that pays there as on Hosted says so, with what pays on Hosted where something does.
 	const paying = hosted.state === "plan" || hosted.state === "key";
-	const tag = cell.followsHosted ? "Same as Hosted" : cell.label;
-	const tone = cell.followsHosted ? (paying ? "good" : "quiet") : TONES[cell.state];
+	// An agent not signed in there is only a quiet fact, unless it is the one that runs work.
+	const needed = selected && cell.state === "none" && !cell.followsHosted;
+	const tag = cell.followsHosted ? "Same as Hosted" : needed ? "Sign in needed" : cell.label;
+	const tone = cell.followsHosted ? (paying ? "good" : "quiet") : needed ? "warn" : TONES[cell.state];
 	const detail = cell.followsHosted ? (paying ? hosted.label : null) : cell.detail;
 	return (
 		<li
@@ -315,13 +373,15 @@ function MachineAgent({
 					</StatusTag>
 				) : null}
 				{detail ? <span className="conn-detail">{detail}</span> : null}
-				{cell.action?.kind === "machines" ? (
+				{cell.action?.kind === "machines" || needed ? (
 					<a className="link conn-link" {...linkProps({ name: "machines" })}>
 						Open Machines
 					</a>
 				) : null}
 			</span>
-			{cell.ownLogin ? <OwnLogin harness={harness} own={cell.ownLogin} onMachines={onMachines} /> : null}
+			{cell.ownLogin ? (
+				<OwnLogin harness={harness} own={cell.ownLogin} hosted={hosted} onMachines={onMachines} />
+			) : null}
 		</li>
 	);
 }
@@ -329,14 +389,20 @@ function MachineAgent({
 function MachineCard({
 	machine,
 	inputs,
+	run,
 	target,
 	onMachines,
 }: {
 	machine: MachineSummary;
 	inputs: ConnectionInputs;
+	/** What runs work with nothing chosen, once known. */
+	run: ResolvedRun | null;
 	target: string | null;
 	onMachines(list: MachineSummary[]): void;
 }) {
+	const here =
+		run !== null &&
+		(run.place === "any-machine" || (run.place !== "hosted" && run.place.machine === machine.machineId));
 	const cells = HARNESS_DISPLAY_ORDER.map(harness => {
 		const hosted = hostedCell(harness, inputs);
 		return { harness, hosted, cell: machineCell(harness, machine, hosted) };
@@ -357,6 +423,7 @@ function MachineCard({
 							cell={cell}
 							hosted={hosted}
 							harness={harness}
+							selected={here && run?.agent === harness}
 							target={target === cell.id}
 							onMachines={onMachines}
 						/>
@@ -365,7 +432,12 @@ function MachineCard({
 			{absent.length ? (
 				<p className="conn-machine-absent">
 					{absent.map(({ harness, cell }) => (
-						<span key={harness} id={cell.id} className="conn-machine-absent-agent">
+						<span
+							key={harness}
+							id={cell.id}
+							className={`conn-machine-absent-agent${target === cell.id ? " conn-target" : ""}`}
+							aria-current={target === cell.id || undefined}
+						>
 							{HARNESS_NAMES[harness]}
 						</span>
 					))}
@@ -381,51 +453,53 @@ function MachineCard({
 
 // ---- when a plan hits its limit ------------------------------------------------------------------------------------
 
-/** What the choice means for each kind of turn, in a short sentence (`payWithFor`, the rule the resolver will apply). */
-function payWithMeaning(choices: readonly PayWithChoice[], harness: HarnessId, keyName: string, hasKey: boolean) {
+/**
+ * What a plan's limit does for `harness`'s turns, as the resolver will apply it (`payWithFor`), in a short sentence.
+ * `who` names the agent where the card covers more than one.
+ */
+function limitMeaning(choices: readonly PayWithChoice[], harness: HarnessId, row: LimitRow, who?: string): string {
+	const keyName = SOURCE_NAMES[row.provider];
+	const hasKey = row.key !== null;
 	const item = payWithFor(choices, harness, "item", hasKey);
 	const session = payWithFor(choices, harness, "interactive", hasKey);
+	const lead = who ? `When ${who} runs, ` : "";
+	const said = (sentence: string) => (lead ? lead + sentence : sentence[0]!.toUpperCase() + sentence.slice(1));
 	if (item.payWith === "key")
 		return hasKey
-			? `Only your ${keyName} key pays. The plan is not used.`
-			: `Set to key only, but no ${keyName} key is saved, so nothing pays. Choose the plan again.`;
-	if (!hasKey) return `No ${keyName} key saved, so a limited plan waits for its reset.`;
-	if (item.payWith === "plan") return "Only the plan pays. At its limit, work waits for the reset.";
-	const words: Record<WhenLimited, string> = {
-		wait: "wait for the reset",
-		key: `switch to your ${keyName} key`,
-		ask: "ask you first",
-	};
-	if (item.whenLimited === session.whenLimited)
-		return `At the plan's limit, items and sessions ${words[item.whenLimited]}.`;
-	return `At the plan's limit, items ${words[item.whenLimited]} and sessions ${words[session.whenLimited]}.`;
-}
-
-/** Windlass on the ChatGPT plan has no choice of its own (pay-with.ts): what it does at the limit, in a sentence. */
-function windlassLimitWords(choices: readonly PayWithChoice[], hasKey: boolean): string {
-	if (!hasKey) return "No OpenAI key saved, so a limited plan waits for its reset.";
-	const item = payWithFor(choices, "windlass", "item", true);
-	const session = payWithFor(choices, "windlass", "interactive", true);
-	const words = (limited: WhenLimited) =>
-		limited === "ask" ? "ask you first" : limited === "key" ? "switch to your OpenAI key" : "wait and offer your key";
-	return item.whenLimited === session.whenLimited
-		? `At the plan's limit, Windlass's items and sessions ${words(item.whenLimited)}.`
-		: `At the plan's limit, Windlass's items ${words(item.whenLimited)} and its sessions ${words(session.whenLimited)}.`;
+			? said(`only your ${keyName} key pays. The plan is not used.`)
+			: said(`it is set to key only, but no ${keyName} key is saved, so nothing pays. Choose the plan again.`);
+	if (!hasKey) return said("at its limit, work waits for the reset.");
+	if (item.payWith === "plan" && !item.keyWhenLimited)
+		return said("only the plan pays. At its limit, work waits for the reset.");
+	const words = (rule: typeof item) =>
+		rule.whenLimited === "key"
+			? `switch to your ${keyName} key`
+			: rule.whenLimited === "ask"
+				? "ask you first"
+				: rule.keyWhenLimited
+					? "wait and offer your key"
+					: "wait for the reset";
+	if (words(item) === words(session)) return said(`at the plan's limit, items and sessions ${words(item)}.`);
+	return said(`at the plan's limit, items ${words(item)} and sessions ${words(session)}.`);
 }
 
 function LimitCard({
 	row,
 	choices,
+	account,
+	target,
 	saving,
 	onSave,
 }: {
 	row: LimitRow;
 	choices: readonly PayWithChoice[];
+	/** Who the plan is connected as. */
+	account: string | null;
+	target: boolean;
 	saving: boolean;
 	onSave(patch: Pick<PayWithChoice, "harness" | "payWith" | "whenLimited">): void;
 }) {
-	const { harness, provider, plan, key } = row;
-	const keyName = SOURCE_NAMES[provider];
+	const { harness, provider, key, fixed } = row;
 	const choice = choices.find(one => one.harness === harness) ?? {
 		harness,
 		payWith: "plan-then-key" as const,
@@ -434,33 +508,30 @@ function LimitCard({
 	};
 	const limitedApplies = choice.payWith === "plan-then-key" && key !== null;
 	const ids = { pay: `pay-${harness}-with`, limited: `pay-${harness}-limited` };
-	// The ChatGPT plan runs Windlass first; its stored choice is Codex's, which Windlass does not follow.
-	const windlass = provider === "openai";
-	const who = (
-		<div className="conn-pay-who">
-			<h3 className="conn-limit-name">{PLAN_NAMES[provider]}</h3>
-			<p className="conn-pay-what">
-				<span>{plan?.account ?? "Connected"}</span>
-				{key ? <span>{`${keyName} key …${key.last4}`}</span> : null}
-			</p>
-		</div>
-	);
-	if (!row.choosable)
-		return (
-			<div className="conn-pay conn-pay-plain" id={`pay-${harness}`}>
-				{who}
-				<p className="conn-pay-meaning" role="status">
-					{windlass ? windlassLimitWords(choices, key !== null) : payWithMeaning(choices, harness, keyName, false)}
+	// Agents that run on the plan with no choice of their own (Windlass on the ChatGPT plan) follow their own rule:
+	// the choice below is the plan agent's, named where the card covers more than one.
+	const name = fixed.length ? HARNESS_NAMES[harness] : undefined;
+	return (
+		<div
+			className={`conn-pay${fixed.length ? " conn-pay-windlass-first" : ""}${target ? " conn-target" : ""}`}
+			id={`pay-${harness}`}
+			aria-current={target || undefined}
+		>
+			<div className="conn-pay-who">
+				<h3 className="conn-limit-name">{PLAN_NAMES[provider]}</h3>
+				<p className="conn-pay-what">
+					<span>{account ?? "Connected"}</span>
+					{key ? <span>{`${SOURCE_NAMES[provider]} key …${key.last4}`}</span> : null}
 				</p>
 			</div>
-		);
-	return (
-		<div className={`conn-pay${windlass ? " conn-pay-windlass-first" : ""}`} id={`pay-${harness}`}>
-			{who}
-			{windlass ? <p className="conn-pay-windlass">{windlassLimitWords(choices, key !== null)}</p> : null}
+			{fixed.map(agent => (
+				<p key={agent} className="conn-pay-windlass">
+					{limitMeaning(choices, agent, row, HARNESS_NAMES[agent])}
+				</p>
+			))}
 			<div className="conn-pay-field conn-pay-with">
 				<label className="label" htmlFor={ids.pay}>
-					{windlass ? "When Codex runs: pay with" : "Pay with"}
+					{name ? `When ${name} runs: pay with` : "Pay with"}
 				</label>
 				<Select<PayWith>
 					id={ids.pay}
@@ -491,7 +562,7 @@ function LimitCard({
 				/>
 			</div>
 			<p className="conn-pay-meaning" role="status">
-				{payWithMeaning(choices, harness, keyName, key !== null)}
+				{limitMeaning(choices, harness, row, name)}
 			</p>
 		</div>
 	);
@@ -513,23 +584,39 @@ function LimitsSkeleton() {
 
 // ---- the page -----------------------------------------------------------------------------------------------------
 
+/** Brings the element a link names into view once, when it is first there; later changes to the page leave it be. */
+function useScrollTo(fragment: string, target: string | null) {
+	const done = useRef<string | null>(null);
+	useEffect(() => {
+		if (!target || done.current === fragment) return;
+		const element = document.getElementById(target);
+		if (!element) return;
+		done.current = fragment;
+		element.scrollIntoView({ block: "center" });
+	});
+}
+
 export function Connections() {
 	const { platform } = useApp();
 	const auth = useAuth();
-	const { inputs, error, reload } = useConnectionInputs();
+	const { inputs: read, error, reload } = useConnectionInputs();
 	const machinesOffered = Boolean(platform.info?.machines);
 	const machines = useMachines(machinesOffered);
 	const list = machinesOffered ? (machines.list ?? []) : [];
+	const machinesKnown =
+		platform.info !== null && (!machinesOffered || machines.list !== null || machines.error !== null);
 	const payWith = usePayWith();
-	const fragment = decodeURIComponent(useHash().slice(1));
-	const target = inputs ? connectionsTarget(fragment, inputs) : null;
-	const ready = inputs !== null && (!machinesOffered || machines.list !== null);
-	// The row a link names may arrive after the page: once it is there, it is brought into view.
-	useEffect(() => {
-		if (!ready || !target) return;
-		document.getElementById(target)?.scrollIntoView({ block: "center" });
-	}, [ready, target]);
+	// The demo user connects no plans: only keys. What pays follows the saved Pay with choices once they are read.
+	const unpriced = read && auth.profile.demo ? { ...read, plans: { allowed: false, plans: [] } } : read;
+	const inputs = unpriced && payWith.choices ? { ...unpriced, payWith: payWith.choices } : unpriced;
+	const now = useRunNow(inputs, machinesKnown ? list : null);
+	const using = now.state === "ready" && now.row ? { agent: now.run.agent, row: now.row } : null;
 	const limits = inputs && payWith.choices ? limitRows(inputs, payWith.choices) : null;
+	const cards = limits?.filter(row => row.choosable) ?? null;
+	const fragment = decodeURIComponent(useHash().slice(1));
+	const ready = inputs !== null && (payWith.choices !== null || payWith.error !== null) && machinesKnown;
+	const target = inputs && ready ? connectionsTarget(fragment, inputs, limits ?? []) : null;
+	useScrollTo(fragment, target);
 	const upgrades = list.flatMap(machine => {
 		const note = settingsKeyUpgrade(machine);
 		return note ? [{ machine, note }] : [];
@@ -567,11 +654,9 @@ export function Connections() {
 						)
 					) : (
 						<>
-							<ConnectionList
-								// The demo user connects no plans: only keys.
-								inputs={auth.profile.demo ? { ...inputs, plans: { allowed: false, plans: [] } } : inputs}
-								target={target}
-							/>
+							{/* Read before, and shown as it was: a key just saved may not be in it yet. */}
+							{error ? <LoadError inline stale error={error} reload={reload} /> : null}
+							<ConnectionList inputs={inputs} using={using} limits={limits} target={target} />
 							{upgrades.length > 0 ? (
 								<div className="settings-row settings-row-notes">
 									{upgrades.map(({ machine, note }) => (
@@ -586,13 +671,7 @@ export function Connections() {
 				</SettingsGroup>
 
 				<SettingsGroup id="connections-runs" title="What runs your work">
-					{inputs === null || (machinesOffered && machines.list === null && !machines.error) ? (
-						<Loading label="Loading what runs your work" className="conn-runs">
-							<Skeleton width="55%" />
-						</Loading>
-					) : (
-						<RunsYourWork inputs={inputs} machines={list} />
-					)}
+					<RunsYourWork now={now} />
 				</SettingsGroup>
 
 				{list.length > 0 || (machinesOffered && machines.list === null && machines.error) ? (
@@ -614,6 +693,7 @@ export function Connections() {
 										key={machine.machineId}
 										machine={machine}
 										inputs={inputs}
+										run={now.state === "ready" ? now.run : null}
 										target={target}
 										onMachines={machines.replace}
 									/>
@@ -623,40 +703,38 @@ export function Connections() {
 					</SettingsGroup>
 				) : null}
 
-				{limits === null || limits.length > 0 ? (
+				{payWith.error && payWith.choices === null ? (
+					<SettingsGroup id="connections-pay" title="When a plan hits its limit">
+						<LoadError subject="What pays at a plan's limit" error={payWith.error} reload={payWith.reload} />
+					</SettingsGroup>
+				) : cards === null && inputs !== null && limitRows(inputs, []).some(row => row.choosable) ? (
+					<SettingsGroup id="connections-pay" title="When a plan hits its limit">
+						<LimitsSkeleton />
+					</SettingsGroup>
+				) : cards?.length ? (
 					<SettingsGroup
 						id="connections-pay"
 						title="When a plan hits its limit"
 						lede="With a plan and a key from the same provider, choose what pays and what happens at the plan's limit."
 					>
-						{limits === null || payWith.choices === null ? (
-							payWith.error || error ? (
-								<LoadError
-									subject="Who pays"
-									error={payWith.error ?? error}
-									reload={payWith.error ? payWith.reload : reload}
+						<div className="conn-pays">
+							{cards.map(row => (
+								<LimitCard
+									key={row.provider}
+									row={row}
+									choices={payWith.choices ?? []}
+									account={row.plan?.account ?? (row.provider === "openai" ? (inputs?.chatgptAccount ?? null) : null)}
+									target={target === `pay-${row.harness}`}
+									saving={payWith.saving === row.harness}
+									onSave={patch => void payWith.save(patch)}
 								/>
-							) : (
-								<LimitsSkeleton />
-							)
-						) : (
-							<div className="conn-pays">
-								{limits.map(row => (
-									<LimitCard
-										key={row.provider}
-										row={row}
-										choices={payWith.choices ?? []}
-										saving={payWith.saving === row.harness}
-										onSave={patch => void payWith.save(patch)}
-									/>
-								))}
-								{payWith.error ? (
-									<p className="field-note tone-bad" role="alert">
-										{payWith.error}
-									</p>
-								) : null}
-							</div>
-						)}
+							))}
+							{payWith.error ? (
+								<p className="field-note tone-bad" role="alert">
+									{payWith.error}
+								</p>
+							) : null}
+						</div>
 					</SettingsGroup>
 				) : null}
 			</SettingsLayout>

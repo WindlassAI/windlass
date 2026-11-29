@@ -1,4 +1,5 @@
-import { type ReactNode, useMemo, useState } from "react";
+import type { ModelPlans } from "@contract";
+import { type ReactNode, useState } from "react";
 import { useApp, useAuth } from "../state/app";
 import { PROVIDERS_CHANGED, useChatgpt } from "../state/hooks";
 import { PlanRow, usePlanConnect } from "./PlanConnect";
@@ -7,15 +8,13 @@ import { PlanRow, usePlanConnect } from "./PlanConnect";
  * The ChatGPT plan row, for any signed-in user: the command that, on the user's own computer, asks them to approve its
  * code here and then signs in with ChatGPT through Windlass, handing the sign-in to the platform. Where plans are on
  * (`allowed`, WLP_PLAN_USERS) the sign-in also pays for hosted Codex. `uses` says what it is used for once connected
- * (lib/connections.ts `usedByWords`); `refresh` reads the plan again when it changes.
+ * (lib/connections.ts `usedByWords`); `plans` are the page's, read again whenever the sign-in or a plan changes.
  */
-export function ChatgptPlan({ uses, target, refresh }: { uses?: ReactNode; target?: boolean; refresh?: unknown } = {}) {
+export function ChatgptPlan({ uses, target, plans }: { uses?: ReactNode; target?: boolean; plans?: ModelPlans } = {}) {
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const { status, error: statusError } = useChatgpt();
-	// Read again when the sign-in or the page's plans change.
-	const reread = useMemo(() => ({ status, refresh }), [status, refresh]);
-	const { allowed, loaded, error: plansError, plan, setPlan, waiting, wait, cancel } = usePlanConnect("openai", reread);
+	const { allowed, loaded, error: plansError, plan, setPlan, waiting, wait, cancel } = usePlanConnect("openai", plans);
 	const [busy, setBusy] = useState(false);
 	const [checking, setChecking] = useState(false);
 	const [error, setError] = useState<string | null>(null);

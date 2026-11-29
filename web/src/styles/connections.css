@@ -16,6 +16,12 @@
 .chatgpt-plan-codex .conn-uses {
 	margin-top: 0;
 }
+/* Below the line with Check again, on a line of its own. */
+.chatgpt-plan-codex .conn-limit-note {
+	order: 1;
+	flex-basis: 100%;
+	margin-top: 0;
+}
 .provider-kind {
 	color: var(--ink-faint);
 }
@@ -27,6 +33,11 @@
 }
 .connections .provider-row.conn-target:hover {
 	background: var(--accent-wash);
+}
+/* A lone plan's limit, said in its own row: no choice to make. */
+.conn-limit-note {
+	margin-top: 2px;
+	color: var(--ink-faint);
 }
 
 /* ---- what runs your work: one line, and where to change it ---------------------------------------- */
@@ -134,6 +145,12 @@
 	margin-top: 6px;
 	font-size: var(--text-12);
 	color: var(--ink-faint);
+}
+.conn-machine-absent-agent.conn-target {
+	box-shadow: none;
+	border-radius: 3px;
+	padding: 0 4px;
+	color: var(--ink);
 }
 .conn-machine-absent-agent:has(+ .conn-machine-absent-agent)::after {
 	content: ",";

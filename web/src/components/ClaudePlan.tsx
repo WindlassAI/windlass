@@ -1,3 +1,4 @@
+import type { ModelPlans } from "@contract";
 import { type ReactNode, useState } from "react";
 import { useApp, useAuth } from "../state/app";
 import { PROVIDERS_CHANGED } from "../state/hooks";
@@ -6,9 +7,9 @@ import { PlanRow, usePlanConnect } from "./PlanConnect";
 /**
  * The Claude plan row: the command that, on the user's own computer, asks them to approve its code here and then
  * hands the token `claude setup-token` prints to the platform. After Connect the row watches for the plan to arrive.
- * `uses` says what it is used for once connected; `refresh` reads the plan again when it changes.
+ * `uses` says what it is used for once connected; `plans` are the page's, read again whenever a plan changes.
  */
-export function ClaudePlan({ uses, target, refresh }: { uses?: ReactNode; target?: boolean; refresh?: unknown } = {}) {
+export function ClaudePlan({ uses, target, plans }: { uses?: ReactNode; target?: boolean; plans?: ModelPlans } = {}) {
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const {
@@ -20,7 +21,7 @@ export function ClaudePlan({ uses, target, refresh }: { uses?: ReactNode; target
 		waiting,
 		wait,
 		cancel,
-	} = usePlanConnect("anthropic", refresh);
+	} = usePlanConnect("anthropic", plans);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 

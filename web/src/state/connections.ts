@@ -36,7 +36,12 @@ export function useConnectionInputs(): { inputs: ConnectionInputs | null; error:
 	// The demo user has no ChatGPT sign-in to wait for.
 	const inputs =
 		read && (demo || chatgpt.status || chatgpt.error)
-			? { ...read, chatgpt: Boolean(chatgpt.status?.connected), canConnectChatgpt: !demo }
+			? {
+					...read,
+					chatgpt: Boolean(chatgpt.status?.connected),
+					canConnectChatgpt: !demo,
+					chatgptAccount: chatgpt.status?.email ?? null,
+				}
 			: null;
 	return { inputs, error, reload: rereadProviders };
 }
