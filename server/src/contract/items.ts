@@ -408,6 +408,29 @@ export interface ItemAgent {
 	fiveHour: { first: number; latest: number } | null;
 }
 
+export interface ItemHookInput {
+	name: string;
+	repository: RepoAddress;
+	/** Empty or omitted uses the repository's current default branch. */
+	branch?: string;
+	mode: ItemMode;
+	/** Require a second, server-generated key to sign the exact request bytes. */
+	signed?: boolean;
+}
+
+export interface ItemHook extends ItemHookInput {
+	branch: string;
+	signed: boolean;
+	id: string;
+	createdAt: number;
+}
+
+export interface CreatedItemHook {
+	hook: ItemHook;
+	url: string;
+	signingSecret?: string;
+}
+
 /** How a work item was filed: on the web, through the API, or from a work source (sources/types.ts). */
 export type ItemSource = "web" | "api" | SourceId;
 

@@ -50,6 +50,9 @@ import type {
 } from "./github.js";
 import type {
 	CreateItemInput,
+	CreatedItemHook,
+	ItemHook,
+	ItemHookInput,
 	FactoryLimits,
 	ItemAction,
 	ItemFeed,
@@ -375,6 +378,9 @@ export interface UserActions extends SlackSettingsActions, LinkedAccountsActions
 	costRates(): Promise<import("./cost.js").CostRates>;
 	/** The items that ended in the last 7, 30 or 90 days, with what each used, for the Usage summary. Throws a UserError with code `bad_input` for another period. */
 	finishedItems(days: import("./cost.js").SummaryDays): Promise<import("./cost.js").FinishedItems>;
+	itemHooks(): Promise<ItemHook[]>;
+	createItemHook(input: ItemHookInput): Promise<CreatedItemHook>;
+	revokeItemHook(id: string): Promise<ItemHook[]>;
 	/** The user's API tokens, the newest first; never a token's value. */
 	apiTokens(): Promise<ApiToken[]>;
 	/** Makes an API token: `secret` is its value, shown this once. Throws a UserError with code `bad_input` for a name or scopes that cannot be taken, `too_many_tokens` at MAX_API_TOKENS. */

@@ -1,4 +1,4 @@
-import type { GithubId, SessionRepository } from "../contract.js";
+import type { GithubId, RepoAddress, SessionRepository } from "../contract.js";
 import { githubConfig } from "../config.js";
 import type { FeatureRepoState } from "../factory/types.js";
 import { githubApp, type GithubApp } from "../github/app.js";
@@ -84,6 +84,26 @@ export interface HostOptions {
 }
 
 type HasClient = Parameters<typeof userActor>[0];
+
+/** Recheck a hook owner's write access and resolve an empty base branch at each filing. */
+export async function filingTarget(
+	c: HasClient,
+	uid: string,
+	connection: StoredConnection | null | undefined,
+	address: RepoAddress,
+	branch?: string,
+) {
+	if (typeof address === "string" && address.startsWith("gitlab:")) {
+		const { project } = await gitlabAccess(c, uid, address.slice(7), true);
+		const gitlabProject = { ...project, branch: branch || project.branch };
+		return { id: project.id, branch: gitlabProject.branch, gitlabProject };
+	}
+	const app = githubApp();
+	if (!app || !connection) throw new GithubProblem("github_gone", "Connect GitHub to use this repository.");
+	const { installation } = await resolveRepository(app, connection, address, "read");
+	const { repository } = await resolveBoundRepository(app, connection, address, installation.id, "write");
+	return { id: repository.id, branch: branch || repository.defaultBranch };
+}
 
 /**
  * The one resolver for a repository's code host: the owner's connection to it now, in the shape every host shares.

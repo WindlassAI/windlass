@@ -1,6 +1,6 @@
 /**
  * An item's bindings to its work sources, read one way for every source. Items store them as `meta.bindings`, or
- * (every item so far) as one field per source, which `legacyBindings` reads as the same list. Nothing here writes.
+ * as one field per source, which `legacyBindings` reads as the same list. Nothing here writes.
  */
 
 import type { ItemOrigin } from "../contract.js";
@@ -213,6 +213,10 @@ const LEGACY: {
 		}),
 		identity: binding => ({ jira: binding.ref.id, siteId: binding.ref.tenant, generation: binding.generation }),
 	},
+	webhook: {
+		origin: () => null,
+		identity: (_binding, _asked, key) => ({ webhook: key }),
+	},
 	slack: {
 		origin: () => null,
 		identity: (_binding, _asked, key) => ({ slack: key }),
@@ -238,7 +242,8 @@ const legacyIdentity = <S extends SourceId>(source: S, binding: BindingOf<S>, as
 /** The item's first log line about where it came from. A name the source keeps none of (GitLab's) is left out. */
 export function filingNote(binding: SourceBinding): string {
 	const caps = sourceCaps(binding.ref.source);
-	if (caps.noun === "message") return `Filed from ${caps.displayName}.`;
+	if (caps.noun === "message")
+		return `Filed from ${caps.displayName}${binding.ref.display ? " “" + binding.ref.display + "”" : ""}.`;
 	const what = `${caps.displayName} ${caps.noun} ${binding.ref.display}`;
 	const author = binding.origin.author && caps.handle + binding.origin.author,
 		sender = binding.origin.sender && caps.handle + binding.origin.sender;

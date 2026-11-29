@@ -28,6 +28,63 @@ either way, since `WLP_FACTORY_HOSTED_RUNNING` is also the ceiling on a person's
 with its steps while the switch is off, and turning it off and on again loses nothing. While it is off,
 nobody can file, read or act on an item.
 
+## File alerts through a webhook
+
+Set `WLP_ITEMS=1`, `WLP_ITEM_WEBHOOKS=1` and `WLP_PUBLIC_URL` to the public HTTPS origin that receives alerts.
+On your authenticated user actor, call `createItemHook({name, repository, branch, mode, signed})`.
+Use the GitHub repository ID or `gitlab:<project ID>` for a connected GitLab project. Choose
+`single` for Quick or `orchestrate` for Plan first. An empty or omitted branch follows the current default.
+The hook files drafts under your account. Open the item to check the alert and start it.
+The item names the hook in its activity. Alert text is quoted as outside text and needs owner approval to merge.
+
+Save the returned `url` in the sender's secret settings. A signed hook also returns `signingSecret`.
+Both are shown once. The user actor's `itemHooks()` lists the settings. Call `revokeItemHook(id)` to stop a
+sender or replace a lost URL. Each account can keep up to 20 hooks. Exclude `/hooks/` URLs from proxy access logs.
+
+**Sentry.** Put the hook URL in an internal integration's Webhook URL. Enable issue webhooks for issue changes,
+or enable the alert rule action and choose the integration on the issue alert rule. Use an unsigned Windlass
+hook for direct deliveries. Sentry's own signature uses a different header. Test with a sample issue.
+[Sentry alert webhook setup](https://github.com/getsentry/integration-platform-example/blob/main/docs/webhooks/alert-webhooks.md)
+
+```sh
+curl --json '{"action":"created","data":{"issue":{"id":"720","title":"Checkout timed out","culprit":"orders"}}}' \
+  -H 'Sentry-Hook-Resource: issue' "$HOOK_URL"
+```
+
+**PagerDuty.** Create a V3 generic webhook subscription. Set its URL to an unsigned Windlass hook,
+select the service, and subscribe to the incident events you want filed. Updates for the same incident share an item.
+[PagerDuty webhook subscriptions](https://docs.pagerduty.com/integrations/webhooks)
+
+```sh
+curl --json '{"event":{"event_type":"incident.triggered","data":{"id":"P123456","type":"incident","title":"Queue stalled"}}}' \
+  "$HOOK_URL"
+```
+
+**Other senders.** Set a Grafana webhook contact point or an Alertmanager webhook receiver to the hook URL.
+For Datadog, Vercel, Zapier or n8n, send a JSON POST. A generic payload can use `title`, `summary` or `message`.
+For a stable identity across title changes, send `X-Windlass-Dedupe`. Otherwise Windlass groups generic requests by title.
+
+```sh
+curl --json '{"title":"Backlog above threshold","description":"Queue age exceeded five minutes"}' \
+  -H 'X-Windlass-Dedupe: orders-backlog' "$HOOK_URL"
+```
+
+For a signed hook, export its signing secret as `HOOK_SIGNING_SECRET`. Sign the exact bytes you send, including
+any trailing newline.
+
+```sh
+printf '%s' '{"title":"Queue stalled"}' > alert.json
+sig=$(python3 -c 'import hmac, os, pathlib; print(hmac.digest(os.environ["HOOK_SIGNING_SECRET"].encode(), pathlib.Path("alert.json").read_bytes(), "sha256").hex())')
+curl -H "X-Windlass-Signature: sha256=$sig" -H 'Content-Type: application/json' \
+  --data-binary @alert.json "$HOOK_URL"
+```
+
+The limit is 64 KiB per request. A successful delivery returns 202. The same Sentry issue, PagerDuty incident,
+Alertmanager group or fingerprint, or generic key on that hook adds an activity note at most once a minute
+while the item is open. Repeats are ignored for one hour after it ends. The next delivery can then file a new draft.
+New drafts count toward the shared daily limit for outside filings. A 429 includes `Retry-After` in seconds.
+The daily limit resets at 00:00 UTC. Address and hook request limits use the items API minute budgets.
+
 ## The list, and its pages
 
 The `user` actor keeps every item's summary and sends the whole list to `listItems` without arguments,

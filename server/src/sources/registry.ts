@@ -37,6 +37,13 @@ const SOURCES: Record<SourceId, SourceCaps> = {
 			pattern: /^Jira issue [A-Za-z0-9_]+-\d+ by /,
 		},
 	},
+	webhook: {
+		displayName: "Webhook",
+		noun: "message",
+		handle: "",
+		quickLabels: [],
+		untrusted: { words: () => "a webhook payload", pattern: /^a webhook payload$/ },
+	},
 	slack: {
 		displayName: "Slack",
 		noun: "message",

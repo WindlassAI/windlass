@@ -8,15 +8,15 @@ import { isTriggerLabel } from "../linear/webhook.js";
 import { bySource, filterWord, sourceCaps, sourceNames } from "./registry.js";
 import { SOURCE_IDS } from "./types.js";
 
-test("the source list is the five work sources, in their order", () => {
-	assert.deepEqual(SOURCE_IDS, ["github", "gitlab", "linear", "jira", "slack"]);
-	assert.deepEqual([...INTAKE_SOURCES], ["github", "gitlab", "linear", "jira", "slack"]);
+test("the source list is the work sources, in their order", () => {
+	assert.deepEqual(SOURCE_IDS, ["github", "gitlab", "linear", "jira", "slack", "webhook"]);
+	assert.deepEqual([...INTAKE_SOURCES], ["github", "gitlab", "linear", "jira", "slack", "webhook"]);
 });
 
 test("the web's source words come out as before", () => {
 	assert.deepEqual(
 		bySource(caps => caps.displayName),
-		{ github: "GitHub", gitlab: "GitLab", linear: "Linear", jira: "Jira", slack: "Slack" },
+		{ github: "GitHub", gitlab: "GitLab", linear: "Linear", jira: "Jira", slack: "Slack", webhook: "Webhook" },
 	);
 	assert.deepEqual(bySource(filterWord), {
 		github: "GitHub issue",
@@ -24,8 +24,9 @@ test("the web's source words come out as before", () => {
 		linear: "Linear issue",
 		jira: "Jira issue",
 		slack: "Slack",
+		webhook: "Webhook",
 	});
-	assert.equal(sourceNames(), "GitHub, GitLab, Linear, Jira and Slack");
+	assert.equal(sourceNames(), "GitHub, GitLab, Linear, Jira, Slack and Webhook");
 });
 
 test("someone else's filing is named as before, and is third-party", () => {
@@ -35,6 +36,7 @@ test("someone else's filing is named as before, and is third-party", () => {
 		untrustedWords.source("linear", "ENG-12", "Mallory Smith"),
 		untrustedWords.source("jira", "PROJ_X-7", "Ada"),
 		untrustedWords.source("slack"),
+		untrustedWords.source("webhook"),
 		untrustedWords.gitlabNote("99"),
 	];
 	assert.deepEqual(words, [
@@ -43,6 +45,7 @@ test("someone else's filing is named as before, and is third-party", () => {
 		"Linear issue ENG-12 by Mallory Smith",
 		"Jira issue PROJ_X-7 by Ada",
 		"a Slack request",
+		"a webhook payload",
 		"GitLab note 99",
 	]);
 	assert.deepEqual(thirdParty([...words, " a Slack request ", "GitHub feedback from @a", "CI logs of abc1234"]), [

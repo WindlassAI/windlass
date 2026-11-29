@@ -1,6 +1,7 @@
 // One actor per uid owns the account, session index and turn admission.
 // Keep launch and submission claims synchronous. Service-only actions check their caller before reading account data.
 
+import { hookActions, type HookDelivery } from "./user-item-hooks.js";
 import {
 	addNotes,
 	closeSetupPull,
@@ -2459,6 +2460,8 @@ export const user = actor({
 			c,
 			filing: import("../factory/intake.js").LinearFiling | import("./issue-intake.js").SiteJiraFiling,
 		) => itemActions.internalTrackerIntake(c, filing, itemSession(c)),
+		...hookActions,
+		internalItemHook: (c, delivery: HookDelivery) => itemActions.internalItemHook(c, delivery, itemSession(c)),
 		...slackSettingsActions,
 		...linkedAccountActions,
 		internalSlackIntake: (c, filing: import("../factory/intake.js").SlackFiling) =>

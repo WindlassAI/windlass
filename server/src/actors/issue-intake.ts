@@ -146,17 +146,18 @@ const gitlabBase = (projectId: string, iid: string) => `gitlab:${projectId}:${ii
  * interrupted filing). `open` is the item still running, `resuming` an interrupted filing to finish, and `generation`
  * the one this filing takes: an ended item lets the issue be filed again.
  */
-function filings(c: ItemsCtx, base: string) {
+export function filings(c: ItemsCtx, base: string) {
 	const prefix = intakeScope(base);
 	const made = [...c.vars.items.created].flatMap(([key, entry]) =>
 		key.startsWith(prefix) && /^\d+$/.test(key.slice(prefix.length))
 			? [{ generation: Number(key.slice(prefix.length)), id: entry.id }]
 			: [],
 	);
-	const last = made.sort((a, b) => a.generation - b.generation).at(-1);
+	const [last] = made.sort((a, b) => b.generation - a.generation);
 	const held = last && c.vars.items.items.get(last.id);
 	const resuming = last && !held ? last : undefined;
 	return {
+		history: made,
 		open: last && held && !isEnded(held) ? last.id : undefined,
 		resuming,
 		generation: resuming?.generation ?? (last?.generation ?? 0) + 1,

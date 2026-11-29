@@ -20,6 +20,8 @@
  * a slot is given back, when a session of the person's goes idle, and at its wait's time on the actor's schedule.
  */
 
+import { ITEM_HOOK_TABLE } from "../item-hooks.js";
+import { receiveItemHook, type HookDelivery } from "./user-item-hooks.js";
 import {
 	deploymentSize,
 	filedAgentSettings,
@@ -217,6 +219,7 @@ export const ITEM_TABLES = [
 	"CREATE TABLE IF NOT EXISTS turn_grant (slot TEXT PRIMARY KEY)",
 	// The schedule that tries the waiting requests again: one, at the earliest wait's time.
 	"CREATE TABLE IF NOT EXISTS turn_queue (id INTEGER PRIMARY KEY CHECK (id = 1), schedule TEXT NOT NULL, at INTEGER NOT NULL)",
+	ITEM_HOOK_TABLE,
 	API_TOKENS_TABLE,
 ];
 
@@ -400,7 +403,7 @@ export interface ItemSessionInput {
 	owns?: string[];
 	childBranch?: { name: string; start: string };
 	issue?: { number: number; installationId: GithubId };
-	gitlab?: { project: SessionRepository; iid: string };
+	gitlab?: { project: SessionRepository; iid?: string };
 	effort?: string;
 }
 export interface MakeSession {
@@ -728,7 +731,7 @@ export interface DefaultBuilder {
 	repository: CreateItemInput["repository"];
 	title: string;
 	issue?: { number: number; installationId: GithubId };
-	gitlab?: { project: SessionRepository; iid: string };
+	gitlab?: { project: SessionRepository; iid?: string };
 }
 
 const availabilityErrors = new Set([
@@ -942,7 +945,7 @@ async function makeItem(
 	},
 ): Promise<ItemSummary> {
 	const input = cleanItemInput(raw);
-	const { github, linear, gitlab, jira, slack } = intake ?? {};
+	const { github, linear, gitlab, jira, slack, webhook } = intake ?? {};
 	// An issue proposes a feature in its own repository only: a sibling needs the owner's own filing.
 	if (intake && input.repositories)
 		throw new UserError("An issue files a feature in its own repository only.", { code: "bad_input" });
@@ -960,9 +963,12 @@ async function makeItem(
 			: `i_${submission ? hex16(`${uid}\n${submission.key}`) : randomBytes(8).toString("hex")}`);
 	const sessionId = itemSessionId(itemId);
 	const issue = github && { number: github.origin.issue.number, installationId: github.installationId };
+	const gitlabTarget = gitlab
+		? { project: gitlab.project, iid: gitlab.iid }
+		: webhook?.gitlabProject && { project: webhook.gitlabProject };
 	const context: RunContext =
 		child?.context ??
-		(await savedContext(c, profile, `${gitlab ? "gitlab" : "github"}:${input.repository.id}`, makeSession));
+		(await savedContext(c, profile, `${gitlabTarget ? "gitlab" : "github"}:${input.repository.id}`, makeSession));
 	const role = child?.role ?? (input.mode === "orchestrate" ? "planner" : "builder");
 	if (!child) {
 		const offered = hostedSizesForPlan(
@@ -987,7 +993,7 @@ async function makeItem(
 		repository: input.repository,
 		title: input.title,
 		issue,
-		...(gitlab && { gitlab: { project: gitlab.project, iid: gitlab.iid } }),
+		...(gitlabTarget && { gitlab: gitlabTarget }),
 	};
 	let summary: ItemSummary;
 	// Set just before the session is made: a refusal before that made nothing, and leaves the key unused.
@@ -1062,6 +1068,7 @@ async function makeItem(
 			...(linear && { linear }),
 			...(jira && { jira }),
 			...(slack && { slack }),
+			...(webhook && { bindings: [webhook.binding] }),
 			createdAt: now,
 			activityAt: now,
 			verdict: null,
@@ -1171,7 +1178,7 @@ async function fileItem(
 	try {
 		const { idempotencyKey, ...asked } = raw as CreateItemInput;
 		// Retrying a tracker reservation finishes the same generation even after the issue text changes.
-		const [binding] = legacyBindings(intake ?? {});
+		const binding = intake?.webhook?.binding ?? legacyBindings(intake ?? {})[0];
 		const identity = binding ? submissionIdentity(binding, asked, idempotencyKey) : asked;
 		const submission = submissionOf(idempotencyKey, identity);
 		if (submission === null) return await makeItem(c, profile, asked, source, null, makeSession);
@@ -2156,6 +2163,11 @@ export const itemActions = {
 			fileTrackerIssue(c, filing, githubItemId, (profile, input, source, intake) =>
 				fileItem(c, profile, input, source, makeSession, intake),
 			),
+		);
+	},
+	internalItemHook(c: ItemsCtx, delivery: HookDelivery, makeSession: MakeSession) {
+		return receiveItemHook(c, delivery, (profile, input, intake) =>
+			fileItem(c, profile, input, "webhook", makeSession, intake),
 		);
 	},
 	internalSlackIntake(c: ItemsCtx, filing: SlackFiling, makeSession: MakeSession) {

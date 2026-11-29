@@ -134,4 +134,5 @@ const RENDERERS: {
 	linear: linearEffects,
 	jira: jiraEffects,
 	slack: slackEffects,
+	webhook: () => [],
 };

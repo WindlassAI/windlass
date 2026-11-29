@@ -236,6 +236,7 @@ Operators can set [per-user limits](#per-user-limits), including a daily token c
 | Variable | Effect |
 |---|---|
 | `WLP_ITEMS` | `1`: every user of the deployment may file work items ([work-items.md](work-items.md#turning-work-items-on)); default off. The `WLP_FACTORY_HOSTED_RUNNING` ceiling holds either way |
+| `WLP_ITEM_WEBHOOKS` | Set to `1` with `WLP_ITEMS=1` to accept alerts at `/hooks/`. Defaults to off. Set `WLP_PUBLIC_URL` to the public HTTPS origin. See [File alerts through a webhook](work-items.md#file-alerts-through-a-webhook). |
 | `WLP_FACTORY_HOSTED_RUNNING` | how many hosted sandboxes a user may have at work at once, their own agents and their work items' together (default 3, from 1 to 100). A work item's turn past it waits; a prompt of the user's own is refused with the reason. Sandboxes on the user's machines never count |
 | `WLP_FACTORY_ITEM_USD`, `WLP_FACTORY_ITEM_TOKENS`, `WLP_FACTORY_ITEM_HOSTED_SECONDS` | a new work item's budget: dollars of work, every turn at API prices whoever pays, a plan's turns at what the same tokens would cost on a key (default 5); cost-weighted tokens while a turn can't be priced, cached input counted at a tenth (default 2,000,000); and seconds of hosted sandbox time (default 7200). A feature's budget is its approved subtasks' and one item's for its own turns |
 | `WLP_FACTORY_GITHUB_ITEMS_PER_DAY` | how many items a user may file from GitHub, GitLab, Linear and Jira issues and Slack requests together in a UTC day, drafts among them (default 20) |

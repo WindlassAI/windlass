@@ -194,8 +194,8 @@ export interface ItemMeta {
 	/** Latest cumulative receipt for each session. A retry or an older receipt adds nothing. */
 	blockedSessions?: Record<string, NetworkReceipt>;
 	/**
-	 * Its bindings to work sources (sources/bindings.ts); items so far keep a field per source instead, read by
-	 * `bindingsOf`. Never write it yet: these still read the per-source fields directly and would lose an item stored
+	 * Webhook filings store their source here. Older sources keep fields read by `bindingsOf`.
+	 * Keep those fields for their existing writers: these callers would lose an item stored
 	 * with only `bindings` until they go through `bindingTo`: `updateDirectory` (register/forget, `github_binding`),
 	 * `queueIssueCheck` and `checkIssue`, the "Closes #n" lines in `crossOpenOrDescribe`, `dispatchFeature` and the
 	 * `publish` effect, `onCreate` (Jira activation, `github_binding`), the Jira retry in `internalAct`, and
@@ -4643,6 +4643,12 @@ export const workItem = actor({
 		internalFinishJoin: async (c, child: string, result: JoinResult) => {
 			requireServiceFor(c, "call");
 			await take(c, { kind: "finish_join", at: Date.now(), child, result });
+		},
+		internalWebhookRepeat: async (c): Promise<number | null> => {
+			requireServiceFor(c, "call");
+			await take(c, { kind: "webhook_repeat", at: Date.now() });
+			const item = c.vars.stored!.item;
+			return ENDED.has(item.state) ? item.endedAt! : null;
 		},
 		internalChildNotice: async (
 			c,

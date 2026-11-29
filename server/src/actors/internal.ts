@@ -565,6 +565,7 @@ export interface ItemInternal {
 		}[];
 	} | null>;
 	internalFilePlan(input: { key: string; plan: unknown }): Promise<string>;
+	internalWebhookRepeat(): Promise<number | null>;
 	internalSummary(): Promise<ItemSummary>;
 	internalView(): Promise<ItemView>;
 	/** Each report and review that filed screenshots, the newest first: what its feature's page gathers. */
@@ -648,8 +649,9 @@ export function gitlabAccess(
 	c: HasClient,
 	uid: string,
 	projectId: string,
+	verifyWrite = false,
 ): Promise<{ project: import("../contract.js").SessionRepository; viewer: string; token: string }> {
-	return c.client().userGitlab.get([uid], { params: serviceParams() }).internalGitlabAccess(projectId);
+	return c.client().userGitlab.get([uid], { params: serviceParams() }).internalGitlabAccess(projectId, verifyWrite);
 }
 
 export function userActor(c: HasClient, uid: string): UserInternal {

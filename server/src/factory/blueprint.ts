@@ -694,6 +694,12 @@ function apply(c: Change, fact: Fact): boolean {
 			return true;
 		case "send_back":
 			return sendBack(c, fact.note);
+		case "webhook_repeat":
+			if (item.state === "failed" || (item.webhookRepeatAt !== undefined && fact.at - item.webhookRepeatAt < 60_000))
+				return false;
+			item.webhookRepeatAt = fact.at;
+			c.sayOfItem("The webhook received this alert again.");
+			return true;
 		case "note":
 			if (item.mode === "orchestrate") return false;
 			c.sayOfItem(fact.steered ? `Note to the running turn: ${fact.note}` : `Note for the next turn: ${fact.note}`);

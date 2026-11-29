@@ -9,7 +9,7 @@
 import { type GithubId, HOST_IDS } from "../contract/github.js";
 
 /** Every work source, in the order lists and filters show them: the code hosts' issues first. */
-export const SOURCE_IDS = [...HOST_IDS, "linear", "jira", "slack"] as const;
+export const SOURCE_IDS = [...HOST_IDS, "linear", "jira", "slack", "webhook"] as const;
 export type SourceId = (typeof SOURCE_IDS)[number];
 
 /** What a source can do. A field is only added once something reads it. */

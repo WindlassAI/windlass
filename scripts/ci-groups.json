@@ -276,13 +276,19 @@
         "server/src/actors/{issue-intake,github-item,github-intake,github-inbox,github-repository,github-account,user-github,work-item,user-items}.ts",
         "server/src/index.ts",
         "server/src/registry.ts",
-        "scripts/github-standin.ts",
+        "scripts/{github,gitlab}-standin.ts",
         "scripts/login-http.ts",
         "scripts/webhook-check.ts",
+        "scripts/item-hook-check.ts",
+        "server/src/item-hook*.ts",
+        "server/src/actors/user-item-hooks.ts",
+        "server/src/codehost/item.ts",
+        "server/src/actors/user-gitlab.ts",
         "server/src/sources/**"
       ],
       "checks": {
-        "webhook": "tsx ../scripts/webhook-check.ts"
+        "webhook": "tsx ../scripts/webhook-check.ts",
+        "item-hook": "tsx ../scripts/item-hook-check.ts"
       }
     },
     "gitlab": {

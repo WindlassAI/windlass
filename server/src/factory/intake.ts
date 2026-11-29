@@ -235,12 +235,20 @@ export interface JiraBinding extends Omit<LinearBinding, "origin" | "teamId" | "
 	projectId: string;
 }
 /** How an item was filed from an issue: one of the intakes. The item's source is the tracker's name. */
-export type Intake =
-	| { github: IssueBinding; linear?: undefined; gitlab?: undefined; jira?: undefined; slack?: undefined }
-	| { linear: LinearBinding; github?: undefined; gitlab?: undefined; jira?: undefined; slack?: undefined }
-	| { gitlab: GitlabBinding; github?: undefined; linear?: undefined; jira?: undefined; slack?: undefined }
-	| { jira: JiraBinding; github?: undefined; linear?: undefined; gitlab?: undefined; slack?: undefined }
-	| { slack: SlackBinding; github?: undefined; linear?: undefined; gitlab?: undefined; jira?: undefined };
+interface IntakeFields {
+	github: IssueBinding;
+	gitlab: GitlabBinding;
+	linear: LinearBinding;
+	jira: JiraBinding;
+	slack: SlackBinding;
+	webhook: {
+		binding: import("../sources/types.js").BindingOf<"webhook">;
+		gitlabProject?: import("../contract.js").SessionRepository;
+	};
+}
+export type Intake = {
+	[K in keyof IntakeFields]: Pick<IntakeFields, K> & Partial<Record<Exclude<keyof IntakeFields, K>, undefined>>;
+}[keyof IntakeFields];
 
 /** Verified Linear trigger, issue snapshot and repository mapping. */
 export interface LinearFiling {

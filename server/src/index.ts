@@ -22,6 +22,7 @@ import { runnerResponse } from "./runner-routes.js";
 import { CONNECT_ROUTE_PATHS, connectResponse } from "./connect-route.js";
 import { INSTALL_SCRIPT_PATH, installScriptResponse } from "./install-script.js";
 import { modelRelayRoute } from "./model-relay-route.js";
+import { itemHookRoute } from "./item-hook-route.js";
 import { apiRoute } from "./api-routes.js";
 import { BILLING_WEBHOOK_PATH, billingWebhookRoute } from "./billing/route.js";
 import { billing } from "./billing/config.js";
@@ -272,6 +273,7 @@ async function route(request: Request): Promise<Response> {
 	if (CONNECT_ROUTE_PATHS.includes(pathname)) return connectResponse(request);
 	if (pathname === PLATFORM_INFO_PATH) return platformInfoResponse(request);
 	if (pathname === INSTALL_SCRIPT_PATH) return installScriptResponse(request);
+	if (pathname.startsWith("/hooks/")) return itemHookRoute(request, pathname);
 	const api = await apiRoute(request);
 	if (api) return api;
 	if (pathname === PLATFORM_CONNECTION_PATH) return platformConnectionResponse(request);

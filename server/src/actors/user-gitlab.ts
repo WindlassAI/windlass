@@ -264,14 +264,20 @@ export const userGitlab = actor({
 		internalGitlabAccess: async (
 			c,
 			projectId: string,
+			verifyWrite = false,
 		): Promise<{ project: SessionRepository; viewer: string; token: string }> => {
 			requireServiceFor(c, "call");
 			const app = configured();
 			return serialized(c, async () => {
 				const saved = await grant(c, app);
-				const project: SessionRepository | null = saved?.project ? JSON.parse(saved.project) : null;
-				if (!saved || !project || String(project.id) !== projectId) throw badProject();
-				return { project, viewer: saved.viewer, token: await tokenInQueue(c, app) };
+				let selected: SessionRepository | null = saved?.project ? JSON.parse(saved.project) : null;
+				if (!saved || !selected || String(selected.id) !== projectId) throw badProject();
+				const token = await tokenInQueue(c, app);
+				if (verifyWrite) {
+					selected = project(app, (await app.call({ path: `/projects/${projectId}`, token })).body);
+					if (!selected || String(selected.id) !== projectId) throw badProject();
+				}
+				return { project: selected, viewer: saved.viewer, token };
 			});
 		},
 		internalGitlabHook: async c => {

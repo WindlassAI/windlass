@@ -113,7 +113,7 @@ const noStore = (status: number, body: unknown) =>
 	Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
 /** RivetKit has already bounded and buffered the HTTP body. Apply a route's smaller limit before parsing it. */
-export async function readJsonBody(request: Request, maxBytes: number): Promise<{ value: unknown } | Response> {
+export async function readBodyBytes(request: Request, maxBytes: number): Promise<Buffer | Response> {
 	if (Number(request.headers.get("content-length")) > maxBytes) return noStore(413, { code: "body_too_large" });
 	const reader = request.body?.getReader();
 	if (!reader) return noStore(400, { code: "bad_input" });
@@ -127,12 +127,18 @@ export async function readJsonBody(request: Request, maxBytes: number): Promise<
 			if (size > maxBytes) return noStore(413, { code: "body_too_large" });
 			chunks.push(value);
 		}
-		try {
-			return { value: JSON.parse(Buffer.concat(chunks).toString()) };
-		} catch {
-			return noStore(400, { code: "bad_input" });
-		}
+		return Buffer.concat(chunks);
 	} finally {
 		reader.releaseLock();
+	}
+}
+
+export async function readJsonBody(request: Request, maxBytes: number): Promise<{ value: unknown } | Response> {
+	const bytes = await readBodyBytes(request, maxBytes);
+	if (bytes instanceof Response) return bytes;
+	try {
+		return { value: JSON.parse(bytes.toString()) };
+	} catch {
+		return noStore(400, { code: "bad_input" });
 	}
 }
