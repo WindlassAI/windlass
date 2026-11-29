@@ -172,8 +172,14 @@ export function resolveRun(
 	const placeLayer = priority.find(([, settings]) => settings.place != null);
 	const planning = role === "planner" || role === "reviewer" || role === "critic" || role === "summary";
 	const implementation = role === "builder" || role === "part" || role === "repair";
-	// The planner and the reviewer run the item's agent, the one that builds. The plan's critic and the summary are Windlass's.
-	const agentLayer = implementation || role === "reviewer" || role === "planner" ? agentLayerOf(layers) : undefined;
+	// The planner and the reviewer run the item's agent, the one that builds. Setup runs the agent the account's
+	// connections pay for (the deployment layer's), never a saved one. The plan's critic and the summary are Windlass's.
+	const agentLayer =
+		implementation || role === "reviewer" || role === "planner"
+			? agentLayerOf(layers)
+			: role === "setup"
+				? agentLayerOf(layers.slice(0, 1))
+				: undefined;
 	const place = placeLayer?.[1].place ?? "hosted";
 	const agent = agentLayer?.[1].harness ?? "windlass";
 	const values: RunValues = {

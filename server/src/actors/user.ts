@@ -1623,22 +1623,11 @@ async function assessRepository(
 		const repoDefaults = await readDefaults(c.db, project),
 			account = await readAccountDefaults(c.db);
 		// Setup runs the agent the account's connections pay for (`connectedAgent`), never a saved "Builds with" one:
-		// Windlass wherever a plan or key pays for it, with its saved model and isolation; else the agent one pays for,
-		// on that agent's own default model and isolation.
+		// Windlass wherever a plan or key pays for it, else the agent one pays for (resolve-run.ts, role "setup").
 		const hosted = await hostedCredentials(c.db, c.key[0]!);
-		const agent = profile.demo ? "windlass" : connectedAgent(hosted, (await loadChatgptSignIn(c.db)) !== null);
-		const windlass = resolveRun({ account, repository: repoDefaults }, "setup");
-		const run =
-			agent === "windlass"
-				? windlass
-				: {
-						...windlass,
-						agent,
-						model: null,
-						effort: null,
-						profile: null,
-						payer: windlass.place === "hosted" ? ("key" as const) : ("machine" as const),
-					};
+		const connected = profile.demo ? undefined : connectedAgent(hosted, (await loadChatgptSignIn(c.db)) !== null);
+		const run = resolveRun({ deployment: { harness: connected }, account, repository: repoDefaults }, "setup");
+		const agent = run.agent;
 		const destination = checkRunPlace(run, itemMachines(c.vars.machines));
 		if (destination.wait) throw new UserError(destination.wait, { code: "place_unavailable" });
 		let profileId = destination.profile;

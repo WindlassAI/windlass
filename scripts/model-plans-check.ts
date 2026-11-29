@@ -269,7 +269,7 @@ test("with one connection, repository setup runs on the agent it pays for, in an
 	const profiles = (["e2b", "e2b-open", "daytona"] as const).map(id => ({
 		...findProfile(id),
 		available: true,
-		platformKeys: true,
+		platformKeys: true as const,
 	}));
 	const setup = (credential: import("../server/src/sandbox/harnesses.js").HostedCredential | null, chatgpt = false) => {
 		const hosted = credential ? [credential] : [];
