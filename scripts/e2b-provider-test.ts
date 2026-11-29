@@ -433,18 +433,34 @@ await section("hosted agents", async () => {
 		);
 		await sandboxes.destroy(id);
 	}
-	const shots = await sandboxes.create({
+	// Without WLP_HOSTED_AGENT_SCREENSHOTS naming it, an agent's screenshots template is not assumed to exist.
+	const shotsInput = {
 		uid: "u1",
 		sessionId: "shots",
 		profile: "e2b-open",
 		harness: "claude",
 		screenshots: true,
-	});
+	} as const;
+	const listed = process.env.WLP_HOSTED_AGENT_SCREENSHOTS;
+	delete process.env.WLP_HOSTED_AGENT_SCREENSHOTS;
+	const base = await sandboxes.create(shotsInput);
 	expect(
-		"an agent with screenshots uses its shots template",
-		fake.sandboxes.get(shots)!.template === SETTINGS.templates.small.shotsTemplate + "-claude",
+		"an agent the deployment lists no screenshots template for gets its base template",
+		fake.sandboxes.get(base)!.template === SETTINGS.templates.small.template + "-claude",
 	);
-	await sandboxes.destroy(shots);
+	await sandboxes.destroy(base);
+	process.env.WLP_HOSTED_AGENT_SCREENSHOTS = "codex,claude";
+	try {
+		const shots = await sandboxes.create(shotsInput);
+		expect(
+			"an agent the deployment lists uses its shots template",
+			fake.sandboxes.get(shots)!.template === SETTINGS.templates.small.shotsTemplate + "-claude",
+		);
+		await sandboxes.destroy(shots);
+	} finally {
+		if (listed === undefined) delete process.env.WLP_HOSTED_AGENT_SCREENSHOTS;
+		else process.env.WLP_HOSTED_AGENT_SCREENSHOTS = listed;
+	}
 });
 
 await section("a profile per session", async () => {

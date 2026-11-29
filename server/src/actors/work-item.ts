@@ -4039,6 +4039,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						parent: parentName,
 						screenshotsEnabled: inventory.screenshotsEnabled,
 						repositoryScreenshots: inventory.repositoryScreenshots,
+						hostedAgentScreenshots: inventory.hostedAgentScreenshots,
 						hostedCredentials: inventory.hostedCredentials?.map(k => (k.plan ? `${k.provider} plan` : k.provider)),
 						hostedModels,
 						keyProfiles: inventory.keyProfiles,

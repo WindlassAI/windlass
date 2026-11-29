@@ -474,7 +474,7 @@ On E2B, with a Settings key, the guest receives the platform placeholder directl
 
 Set `WLP_MODEL_RELAY_URL` to the dedicated relay hostname. E2B also requires `WLP_E2B_OPEN_PROFILE=1` and the template’s Windlass version as described above. Agent commands run directly as the guest’s non-root user.
 
-Build one image per agent from the normal base sandbox image, and, for work items that file screenshots, one more from the screenshots sandbox image (`windlass-platform-<agent>-shots`). Hosted Docker defaults to the local tags produced by these commands. Set `WLP_CLAUDE_IMAGE`, `WLP_CODEX_IMAGE` or `WLP_OPENCODE_IMAGE` (and `WLP_CLAUDE_SHOTS_IMAGE`, `WLP_CODEX_SHOTS_IMAGE` or `WLP_OPENCODE_SHOTS_IMAGE`) to use a preloaded image by digest.
+Build one image per agent from the normal base sandbox image, and, for work items that file screenshots, one more from the screenshots sandbox image (`windlass-platform-<agent>-shots`). Hosted Docker defaults to the local tags produced by these commands. Set `WLP_CLAUDE_IMAGE`, `WLP_CODEX_IMAGE` or `WLP_OPENCODE_IMAGE` (and `WLP_CLAUDE_SHOTS_IMAGE`, `WLP_CODEX_SHOTS_IMAGE` or `WLP_OPENCODE_SHOTS_IMAGE`) to use a preloaded image by digest. List the agents whose screenshots image is built in `WLP_HOSTED_AGENT_SCREENSHOTS` ([operating.md](operating.md)); until then they run without screenshots.
 
 ```sh
 sandbox/build.sh
@@ -493,4 +493,4 @@ For E2B, publish the corresponding amd64 harness image through the normal image 
 WLP_E2B_HARNESS=claude WLP_E2B_HARNESS_IMAGE="$CLAUDE_IMAGE_DIGEST" sandbox/e2b/build.sh --print
 ```
 
-To build, set `E2B_API_KEY` and omit `--print`. Repeat for codex and opencode and for each offered `WLP_E2B_SIZE`. Templates use that size's configured base template name with `-claude`, `-codex` or `-opencode` appended. For screenshots, build each agent's template again from its `-shots` image with `WLP_SANDBOX_VARIANT=shots`: its name is the size's screenshots template name with the agent appended (`windlass-platform-sandbox-shots-claude`). ACP sessions use these templates directly and skip Windlass setup snapshots.
+To build, set `E2B_API_KEY` and omit `--print`. Repeat for codex and opencode and for each offered `WLP_E2B_SIZE`. Templates use that size's configured base template name with `-claude`, `-codex` or `-opencode` appended. For screenshots, build each agent's template again from its `-shots` image with `WLP_SANDBOX_VARIANT=shots`: its name is the size's screenshots template name with the agent appended (`windlass-platform-sandbox-shots-claude`). Name the agents whose screenshots templates are built in `WLP_HOSTED_AGENT_SCREENSHOTS`. ACP sessions use these templates directly and skip Windlass setup snapshots.

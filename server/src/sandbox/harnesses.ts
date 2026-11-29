@@ -737,6 +737,19 @@ export function reportsScreenshots(id: HarnessId | undefined, profile: SandboxPr
 	return capabilitiesOf(id).reportScreenshots && !machineHarness(id)?.sandboxedOn.includes(profile);
 }
 
+/**
+ * Whether a machine makes this agent's sandboxes with screenshots: its runner started with --screenshots, and for
+ * an agent other than Windlass, says it has that agent's screenshots image (runner `harness-screenshots`). A
+ * runner that does not say so, as one released before it, has none.
+ */
+export function machineScreenshots(
+	machine: { screenshots?: boolean; harnesses?: readonly { id: string; screenshots?: true }[] } | undefined,
+	harness: HarnessId | undefined,
+): boolean {
+	if (machine?.screenshots !== true) return false;
+	return !machineHarness(harness) || !!machine.harnesses?.some(h => h.id === harness && h.screenshots);
+}
+
 /** The part of an agent's record the screens read (`SessionSummary.capabilities`). */
 export function sessionCapabilities(id: HarnessId | undefined): SessionCapabilities {
 	const caps = capabilitiesOf(id);

@@ -183,6 +183,21 @@ expect(
 		);
 	})(),
 );
+// A harness entry's `screenshots`: the runner has that agent's screenshots image. A server that does not read it never gets it.
+const shotsReport = {
+	...mirrorReport,
+	harnesses: [{ id: "claude", adapter: "fixture", image: "fixture", signIn: "none", screenshots: true }],
+};
+expect(
+	"a harness entry says screenshots only to a server that named harness-screenshots",
+	parseRunnerFrame(JSON.stringify(shotsReport))?.kind === "report" &&
+		welcomeCapabilities(CAPABILITIES_RUNNER_VERSION).capabilities?.includes("harness-screenshots") === true &&
+		reportFor(shotsReport as unknown as Report, ["harness-screenshots"]).harnesses?.[0]?.screenshots === true &&
+		!("screenshots" in reportFor(shotsReport as unknown as Report, []).harnesses![0]!) &&
+		parseRunnerFrame(
+			JSON.stringify({ ...shotsReport, harnesses: [{ ...shotsReport.harnesses[0], screenshots: false }] }),
+		) === null,
+);
 // Every supported runner has the machine's model relay and the plan relay: neither is negotiated any more.
 const relayReport = { ...mirrorReport, modelRelay: true };
 expect(

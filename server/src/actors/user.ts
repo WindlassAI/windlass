@@ -206,8 +206,10 @@ import {
 	machineHarness,
 	machineHarnesses,
 	initialHarnessModels,
+	machineScreenshots,
 	sessionCapabilities,
 } from "../sandbox/harnesses.js";
+import { hostedAgentScreenshots } from "../sandbox/hosted-settings.js";
 import { AccountModels, MODELS_TABLE, checkItemEffort, chosenModel, standInModels } from "../account-models.js";
 import { modelProviderActions } from "../credentials/keys.js";
 import { CREDENTIAL_TABLES, credentialActions, hostedCredentials } from "../credentials/index.js";
@@ -3454,7 +3456,9 @@ export const user = actor({
 			const screenshots = (await readDefaults(c.db, project)).screenshots && config.factory.screenshots;
 			const browserImage =
 				itemScreenshots(session.item, session.harness, session.profile, screenshots) &&
-				(session.place.kind === "hosted" || c.vars.machines.get(session.place.machineId)?.screenshots === true);
+				(session.place.kind === "hosted"
+					? hostedAgentScreenshots(session.harness)
+					: machineScreenshots(c.vars.machines.get(session.place.machineId), session.harness));
 			const environment = snapshotSetup?.command
 				? await sessionEnvironment(
 						c,

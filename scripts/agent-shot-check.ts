@@ -10,7 +10,8 @@
  * no network and takes no screenshots (`reportsScreenshots`).
  *
  * The image of each agent comes from WLP_CI_<AGENT>_SHOTS_IMAGE (scripts/ci-heavy.mjs builds it), or else
- * from what hosted Docker reads: WLP_<AGENT>_SHOTS_IMAGE or windlass-platform-<agent>-shots:dev.
+ * from what hosted Docker reads: WLP_<AGENT>_SHOTS_IMAGE or windlass-platform-<agent>-shots:dev. The check
+ * lists every agent in WLP_HOSTED_AGENT_SCREENSHOTS, as a deployment that built those images does.
  */
 import assert from "node:assert/strict";
 import { pngHeader } from "../server/src/factory/attachments.js";
@@ -31,6 +32,7 @@ wlp-shot --serve "node /tmp/serve.cjs" --url http://127.0.0.1:4173/ --out agent.
 test -f .wlp-shots/agent.png && ! test -L .wlp-shots/agent.png
 head -c 64 .wlp-shots/agent.png | base64 -w0`;
 
+process.env.WLP_HOSTED_AGENT_SCREENSHOTS = Object.keys(machineHarnesses).join(",");
 const uid = "u_" + "c".repeat(16);
 const sandboxes = new DockerSandboxes({
 	machine: null,

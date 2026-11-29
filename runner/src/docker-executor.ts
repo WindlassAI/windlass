@@ -1136,7 +1136,15 @@ export class Executor extends MachineDocker {
 			docker: this.egressError ? { ok: false, reason: this.egressError } : this.dockerHealth,
 			...(this.claudePin && { claudeRelay: true as const }),
 			...(this.network.policy.domains && { egressDomains: this.network.domains()!.length }),
-			...(harnesses.length ? { harnesses: harnesses.map(h => ({ ...h, keyRelay: true as const })) } : {}),
+			...(harnesses.length
+				? {
+						harnesses: harnesses.map(h => ({
+							...h,
+							keyRelay: true as const,
+							...(this.agentScreenshots(h.id, true) && { screenshots: true as const }),
+						})),
+					}
+				: {}),
 			...(this.screenshots ? { screenshots: true } : {}),
 			commandSandbox: this.commandSandbox,
 			freeDiskBytes: this.freeDiskBytes,

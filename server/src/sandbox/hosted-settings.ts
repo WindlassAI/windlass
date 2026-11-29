@@ -1,5 +1,12 @@
 import { readFileSync } from "node:fs";
-import { HOSTED_SIZES, type HostedSize, isHostedSize } from "../contract.js";
+import {
+	HOSTED_SIZES,
+	type HostedSize,
+	isHostedSize,
+	MACHINE_HARNESS_IDS,
+	type MachineHarnessId,
+} from "../contract.js";
+import { machineHarness } from "./harnesses.js";
 
 const warned = new Set<string>();
 
@@ -69,6 +76,36 @@ function enabledSizes(env: NodeJS.ProcessEnv, name: string): HostedSize[] {
 	if (wrong !== undefined)
 		throw new Error(`${name} must list sizes among ${HOSTED_SIZES.join(", ")}, separated by commas; got "${wrong}"`);
 	return HOSTED_SIZES.filter(size => size === "small" || named.includes(size));
+}
+
+/**
+ * `WLP_HOSTED_AGENT_SCREENSHOTS`: the agents whose screenshots image is built for this deployment's hosted
+ * provider (hosted Docker `WLP_<AGENT>_SHOTS_IMAGE`, the E2B template `<shotsTemplate>-<agent>`, the Daytona
+ * snapshot `<snapshot>[-size]-shots-<agent>`), as comma-separated ids. Absent: none. An agent not listed makes
+ * its hosted sandbox from its base image, without screenshots, so a server upgraded before those images are
+ * built keeps making the sandboxes it made before.
+ */
+export function readAgentScreenshots(env: NodeJS.ProcessEnv): readonly MachineHarnessId[] {
+	const name = "WLP_HOSTED_AGENT_SCREENSHOTS";
+	const named = (env[name] ?? "")
+		.split(",")
+		.map(part => part.trim())
+		.filter(Boolean);
+	const wrong = named.find(part => !MACHINE_HARNESS_IDS.some(id => id === part));
+	if (wrong !== undefined)
+		throw new Error(
+			`${name} must list agents among ${MACHINE_HARNESS_IDS.join(", ")}, separated by commas; got "${wrong}"`,
+		);
+	return MACHINE_HARNESS_IDS.filter(id => named.includes(id));
+}
+
+/**
+ * Whether a hosted sandbox for this agent asking for screenshots gets the agent's screenshots image: Windlass
+ * always (the screenshots sandbox image), another agent where `WLP_HOSTED_AGENT_SCREENSHOTS` lists it. Every
+ * hosted provider, the turn and placement ask this one question.
+ */
+export function hostedAgentScreenshots(harness: string | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
+	return !machineHarness(harness) || readAgentScreenshots(env).some(id => id === harness);
 }
 
 export function offeredSize(settings: { sizes: readonly HostedSize[] }, wanted: HostedSize = "small"): HostedSize {

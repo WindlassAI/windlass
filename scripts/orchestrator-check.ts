@@ -2443,21 +2443,45 @@ test("the planner's proposal cannot pick an agent the place does not offer, has 
 	);
 	const withModel = task({ harness: "claude", model: "sonnet" });
 	assert.match(String(choosePlacement(withModel, hostedRoute, inventory).refused), /model is not offered/);
-	// Claude Code files screenshots too: hosted, and on a machine started with --screenshots.
+	// Claude Code files screenshots where its screenshots image is: hosted where the deployment lists it, on a
+	// machine whose runner says it has it. Elsewhere the part is refused up front, saying what is missing.
 	const withScreenshots = { ...task({ harness: "claude" }), needs: { screenshots: true } };
-	assert.equal(choosePlacement(withScreenshots, hostedRoute, inventory).decision?.place.kind, "hosted");
+	assert.match(
+		String(choosePlacement(withScreenshots, hostedRoute, inventory).refused),
+		/no Claude Code screenshots image/,
+	);
+	assert.equal(
+		choosePlacement(withScreenshots, hostedRoute, { ...inventory, hostedAgentScreenshots: ["claude"] }).decision?.place
+			.kind,
+		"hosted",
+	);
+	const machineOnly = { preferred: route.preferred, alternatives: [] };
+	const withShots = signedIn.map(h => ({ ...h, screenshots: true as const }));
+	assert.equal(
+		choosePlacement(withScreenshots, machineOnly, {
+			...inventory,
+			machines: plannerMachines([agentMac({ harnesses: withShots })]),
+		}).decision?.name,
+		"Mac",
+	);
+	// A runner that does not say it has the agent's screenshots image, as one released before it, has none.
+	assert.match(
+		String(choosePlacement(withScreenshots, machineOnly, inventory).refused),
+		/update its runner to one with the Claude Code screenshots image/,
+	);
+	const noShots = {
+		...inventory,
+		machines: plannerMachines([agentMac({ screenshots: false, harnesses: withShots })]),
+	};
+	assert.match(String(choosePlacement(withScreenshots, machineOnly, noShots).refused), /--screenshots/);
+	// Hosted without the image, the machine that has it takes the part.
 	assert.equal(
 		choosePlacement(
 			withScreenshots,
-			{ preferred: route.preferred, alternatives: [] },
-			{ ...inventory, machines: plannerMachines([agentMac()]) },
+			{ ...hostedRoute, alternatives: [route.preferred] },
+			{ ...inventory, machines: plannerMachines([agentMac({ harnesses: withShots })]) },
 		).decision?.name,
 		"Mac",
-	);
-	const noShots = { ...inventory, machines: plannerMachines([agentMac({ screenshots: false })]) };
-	assert.match(
-		String(choosePlacement(withScreenshots, { preferred: route.preferred, alternatives: [] }, noShots).refused),
-		/--screenshots/,
 	);
 	assert.equal(
 		choosePlacement(withModel, { ...hostedRoute, alternatives: [route.preferred] }, inventory).decision?.name,

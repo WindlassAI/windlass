@@ -106,13 +106,22 @@ async function check() {
 		assert.ok(!args.includes("-v") && !args.some(arg => /API_KEY|BEARER|OAUTH/.test(arg)));
 	}
 	ok("Hosted Docker provisions each harness image without credentials or shared volumes.");
-	for (const harness of ["claude", "codex", "opencode"] as const) {
-		await acp.create({ uid, sessionId, profile: "docker-hardened", harness, screenshots: true });
-		const [args] = started();
-		const variable = `WLP_${harness.toUpperCase()}_SHOTS_IMAGE`;
-		assert.equal(args.at(-1), process.env[variable] || `windlass-platform-${harness}-shots:dev`);
+	const listed = process.env.WLP_HOSTED_AGENT_SCREENSHOTS;
+	for (const named of [false, true]) {
+		if (named) process.env.WLP_HOSTED_AGENT_SCREENSHOTS = "claude,codex,opencode";
+		else delete process.env.WLP_HOSTED_AGENT_SCREENSHOTS;
+		for (const harness of ["claude", "codex", "opencode"] as const) {
+			await acp.create({ uid, sessionId, profile: "docker-hardened", harness, screenshots: true });
+			const [args] = started();
+			const variable = `WLP_${harness.toUpperCase()}${named ? "_SHOTS" : ""}_IMAGE`;
+			assert.equal(args.at(-1), process.env[variable] || `windlass-platform-${harness}${named ? "-shots" : ""}:dev`);
+		}
 	}
-	ok("Hosted Docker gives a harness session that takes screenshots the agent's screenshots image.");
+	if (listed === undefined) delete process.env.WLP_HOSTED_AGENT_SCREENSHOTS;
+	else process.env.WLP_HOSTED_AGENT_SCREENSHOTS = listed;
+	ok(
+		"Hosted Docker gives a harness session that takes screenshots the agent's screenshots image only where WLP_HOSTED_AGENT_SCREENSHOTS lists it.",
+	);
 	if (process.argv.includes("--hosted")) return;
 
 	const machine = "m_" + "b".repeat(16);
@@ -141,9 +150,10 @@ async function check() {
 	assert.equal(relaySessions.length, 1);
 	assert.deepEqual(logOptions(relaySessions[0]), NO_LOGS);
 	ok("A runner's relayed Claude session container names the none driver once.");
+	// The runner decides (Executor.agentScreenshots); asked anyway, the provider refuses before starting anything.
 	await assert.rejects(
 		relayed.create({ uid, sessionId, profile: "docker-hardened", harness: "claude", screenshots: true }),
-		/This runner has no Claude Code screenshots image/,
+		/without its image/,
 	);
 	assert.equal(started().length, 0);
 	const withShots = new DockerSandboxes({

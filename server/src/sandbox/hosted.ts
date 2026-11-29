@@ -11,6 +11,7 @@ import {
 	type SandboxPrice,
 } from "./api.js";
 import type { TurnSandbox } from "./provider.js";
+import { hostedAgentScreenshots } from "./hosted-settings.js";
 
 type SnapshotOperations = Required<
 	Pick<Sandboxes, "hasSnapshot" | "saveSnapshot" | "dropSnapshots" | "sweepSnapshots">
@@ -98,7 +99,11 @@ export class HostedSandboxes implements Sandboxes {
 	async create(input: CreateSandboxInput) {
 		if (!this.provider.supportsAllowList && input.profile !== this.provider.openProfileId)
 			throw new SandboxUserError(ALLOW_LIST_UNAVAILABLE);
-		return this.provider.provision(input);
+		// An agent whose screenshots template or snapshot the deployment does not list gets its base one (hosted-settings.ts).
+		return this.provider.provision({
+			...input,
+			screenshots: !!input.screenshots && hostedAgentScreenshots(input.harness),
+		});
 	}
 
 	list(uid: string) {

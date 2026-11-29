@@ -69,7 +69,7 @@ import { REPORT_TAKEN, askPerson, requestSecret, secretRequestNotice } from "../
 import { RULES } from "../../factory/blueprint.js";
 import { DATA_DIR } from "../../sandbox/provider.js";
 import { planReviewOf } from "../../factory/autonomy.js";
-import { reviewerTask } from "../../factory/reviewer-task.js";
+import { WLP_SHOT_USAGE, reviewerTask } from "../../factory/reviewer-task.js";
 import { accountKey, accountLocation, type AccountLocation } from "../provider-accounts.js";
 import { resetTime, type LimitEvent, type UsageObservation } from "../../provider-usage.js";
 import {
@@ -132,6 +132,7 @@ import {
 import { BudgetWatch, budgetStopNote } from "./budget-watch.js";
 import { readSecrets } from "./secrets.js";
 import { usesScreenshotImage } from "./setup.js";
+import { hostedAgentScreenshots } from "../../sandbox/hosted-settings.js";
 import { metered, takeHold, removeSandbox, noteSandbox, closeMeter, useOf, meterAfterTurn, armIdle } from "./meter.js";
 import { openSandbox, destroySessionSandboxes, copyWorkspace, refreshSandbox } from "./sandbox.js";
 import { agentPush, agentFetchBase, agentPublish, unpushedWork } from "./publish.js";
@@ -1095,8 +1096,11 @@ export async function turnTools(c: Ctx, t: TurnScope, opened: OpenedTurn): Promi
 				? "Enable screenshots for this repository and deployment, then retry."
 				: !store
 					? "Configure screenshot storage, then retry."
-					: "The sandbox lacks a working screenshot tool. Check the pinned image and the runner’s --screenshots flag.",
+					: missingScreenshots(meta, sandbox),
 		);
+	// Windlass's own prompt says how to use wlp-shot; another agent is told here, as the reviewer is.
+	if (browser && !reviewer && !planning && machineHarness(meta.harness))
+		t.text += `\n\nYou can file screenshots with your report. ${WLP_SHOT_USAGE} File the ones that show your change with the report's \`screenshots\`.`;
 	const unavailable = held.screenshots
 		? "Screenshots are unavailable in this sandbox. File without screenshots."
 		: NO_REPO_SHOTS;
@@ -2398,4 +2402,16 @@ export async function settleAfterTurn(c: Ctx, t: TurnScope, release: () => void)
 		const next = (await waitingRows(c.db)).find(row => row.key !== active.item?.row.key);
 		if (next) void c.keepAwake(t.hooks.askForSlot(c, meta, next));
 	}
+}
+
+/** Why a part that needs screenshots got a sandbox without a working `wlp-shot`, naming what is missing. */
+function missingScreenshots(meta: SessionMeta, sandbox: SandboxHandle): string {
+	const name = harnessName(meta.harness);
+	if (meta.place.kind === "hosted")
+		return hostedAgentScreenshots(meta.harness)
+			? "The hosted sandbox lacks a working screenshot tool. Check its screenshots image."
+			: `Hosted sandboxes on this deployment have no ${name} screenshots image. Run this part on a machine that has one, or choose Windlass.`;
+	return sandbox.runnerScreenshots === true
+		? "The sandbox lacks a working screenshot tool. Check the runner’s pinned screenshots image."
+		: `This machine’s runner made the sandbox without screenshots. Start it with --screenshots, and update it if it has no ${name} screenshots image.`;
 }

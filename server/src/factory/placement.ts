@@ -22,6 +22,8 @@ import { retryAt, slotWait } from "./budget.js";
 import {
 	type HostedCredential,
 	capabilitiesOf,
+	machineScreenshots,
+	reportsScreenshots,
 	usesAccountModels,
 	windlassProvider,
 	hostedCatalog,
@@ -60,6 +62,8 @@ export interface PlacementInventory {
 	defaults?: RunContext;
 	screenshotsEnabled?: boolean;
 	screenshotStorage?: boolean;
+	/** The agents other than Windlass whose screenshots image hosted sandboxes have (`hostedAgentScreenshots`). Absent: none. */
+	hostedAgentScreenshots?: readonly HarnessId[];
 	repositoryScreenshots?: Record<string, boolean>;
 	dailyTokenWait?: string | null;
 	machines: Machine[];
@@ -293,8 +297,9 @@ function capabilityFit(
 	const needs = task.needs ?? {};
 	const runner = runnerProblem(machine.warnings);
 	if (runner) return { text: runner };
-	// A part never runs where its agent's commands are in its own sandbox (availability.ts), so its record decides.
-	const screenshots = machine.screenshots && capabilitiesOf(subtaskHarness(task)).reportScreenshots;
+	const harness = subtaskHarness(task);
+	// Whether the profile lets the agent take them is judged once the profile is chosen (`candidate`).
+	const screenshots = capabilitiesOf(harness).reportScreenshots && machineScreenshots(machine, harness);
 	const tags = new Set([
 		...machine.tags,
 		machine.os,
@@ -308,7 +313,11 @@ function capabilityFit(
 	const missing = needs.tags?.find(t => !tags.has(t));
 	if (missing) return { text: `missing tag ‘${missing}’` };
 	if (needs.screenshots && !screenshots)
-		return { text: "start this runner with --screenshots and a pinned screenshot image" };
+		return {
+			text: machine.screenshots
+				? `update its runner to one with the ${harnessName(harness)} screenshots image`
+				: "start this runner with --screenshots and a pinned screenshot image",
+		};
 	if (machine.egress === "none" || (needs.egress && needs.egress !== machine.egress))
 		return { text: "the egress policy does not support this repository task" };
 	const agent = agentFit(machine, task, inventory, verdict);
@@ -478,6 +487,16 @@ function candidate(
 		if (limited) return waiting(limited, "hosted");
 		if (tokenWait) return { wait: tokenWait, dailyCap: true };
 		const profile = needs.profile ?? profiles.find(p => p === inventory.defaultProfile) ?? profiles[0];
+		if (needs.screenshots && machineHarness(harness) && !inventory.hostedAgentScreenshots?.includes(harness))
+			return {
+				refused: `Hosted sandboxes on this deployment have no ${harnessName(harness)} screenshots image. Run this part on a machine that has one, or choose Windlass.`,
+				permanent: true,
+			};
+		if (needs.screenshots && profile && !reportsScreenshots(harness, profile))
+			return {
+				refused: `${harnessName(harness)} takes no screenshots on the ${isolationName(profile)} profile.`,
+				permanent: true,
+			};
 		return {
 			decision: {
 				...destination,
@@ -537,6 +556,8 @@ function candidate(
 		return wanted
 			? never(`the selected profile ${wanted} is unavailable. Choose an available profile`)
 			: notNow("no available owner-allowed profile matches");
+	if (needs.screenshots && !reportsScreenshots(harness, profile))
+		return never(`${harnessName(harness)} takes no screenshots on the ${isolationName(profile)} profile`);
 	const free = freeMachineSlots(slots);
 	if (m.sandboxes.running >= (m.sandboxes.maxRunning ?? Infinity))
 		return { wait: `‘${m.name}’ is at its running sandbox limit.` };

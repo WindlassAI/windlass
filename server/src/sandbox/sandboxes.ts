@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { sandboxSlots, type MachineSlotCapacity, type SandboxProfile, type SandboxProfileId } from "../contract.js";
 import { CLAUDE, machineHarness } from "./harnesses.js";
+import { hostedAgentScreenshots } from "./hosted-settings.js";
 import {
 	type ConnectOptions,
 	type CreateSandboxInput,
@@ -729,14 +730,12 @@ export class DockerSandboxes implements Sandboxes {
 		const supported =
 			this.options.machine === null ? input.profile === "docker-hardened" : agent.profiles.includes(input.profile);
 		if (harness && !supported) throw new SandboxUserError(`${agent.name} requires the hardened ${agent.name} image.`);
-		const base = harness
-			? this.harnessImage(harness, !!input.screenshots, agent.name)
-			: input.screenshots
-				? this.shotsImage
-				: this.image;
+		// Hosted, an agent whose screenshots image the deployment does not list gets its base image (hosted-settings.ts).
+		const screenshots = !!input.screenshots && (this.options.machine !== null || hostedAgentScreenshots(harness));
+		const base = harness ? this.harnessImage(harness, screenshots) : screenshots ? this.shotsImage : this.image;
 		const selected =
 			input.fromSnapshot && !harness
-				? await this.snapshots(base, !!input.screenshots)
+				? await this.snapshots(base, screenshots)
 						.select(input.fromSnapshot, input.uid, input.profile)
 						.catch(() => null)
 				: null;
@@ -802,7 +801,7 @@ export class DockerSandboxes implements Sandboxes {
 							"--label",
 							candidateLabel + "=" + (input.fromSnapshot.writer ? selected.key : ""),
 							"--label",
-							variantLabel + "=" + (input.screenshots ? "shots" : "base"),
+							variantLabel + "=" + (screenshots ? "shots" : "base"),
 							"--label",
 							attemptLabel + "=" + input.fromSnapshot.attempt,
 						]
@@ -846,11 +845,11 @@ export class DockerSandboxes implements Sandboxes {
 				return this.create({ ...input, fromSnapshot: undefined });
 			if (harness && /No such image|pull access denied|not found/i.test(message))
 				throw new Error(
-					`Missing harness image ${image}. Build it with ${input.screenshots ? "WLP_SANDBOX_VARIANT=shots " : ""}sandbox/harness/build.sh ${harness} or preload the configured image.`,
+					`Missing harness image ${image}. Build it with ${screenshots ? "WLP_SANDBOX_VARIANT=shots " : ""}sandbox/harness/build.sh ${harness} or preload the configured image.`,
 				);
 			if (/No such image|pull access denied|not found/i.test(message))
 				throw new Error(
-					`the sandbox image ${image} is missing; run ${input.screenshots ? "WLP_SANDBOX_VARIANT=shots " : ""}sandbox/build.sh (${message})`,
+					`the sandbox image ${image} is missing; run ${screenshots ? "WLP_SANDBOX_VARIANT=shots " : ""}sandbox/build.sh (${message})`,
 				);
 			throw new Error(`could not create the sandbox: ${message}`);
 		}
@@ -867,9 +866,9 @@ export class DockerSandboxes implements Sandboxes {
 	/**
 	 * A harness sandbox's image: hosted, `WLP_<HARNESS>_IMAGE` or the local build, and for screenshots
 	 * `WLP_<HARNESS>_SHOTS_IMAGE` or `windlass-platform-<harness>-shots` (sandbox/harness/build.sh); on a machine,
-	 * the runner's pins, with no screenshots where it pinned no screenshots image for this agent.
+	 * the runner's pins.
 	 */
-	private harnessImage(harness: string, shots: boolean, name: string): string {
+	private harnessImage(harness: string, shots: boolean): string {
 		const suffix = shots ? "-shots" : "";
 		if (this.options.machine === null)
 			return (
@@ -877,10 +876,9 @@ export class DockerSandboxes implements Sandboxes {
 				`windlass-platform-${harness}${suffix}:dev`
 			);
 		if (!shots) return this.image;
+		// A guard: the runner asks for screenshots only where it pinned this agent's screenshots image (Executor.agentScreenshots).
 		if (!this.options.harnessShotsImage)
-			throw new SandboxUserError(
-				`This runner has no ${name} screenshots image; update it to take screenshots with ${name}.`,
-			);
+			throw new Error("A screenshots sandbox was asked of a runner without its image.");
 		return this.options.harnessShotsImage;
 	}
 

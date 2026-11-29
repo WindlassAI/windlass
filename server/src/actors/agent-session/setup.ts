@@ -15,6 +15,7 @@ import { type StoredRepository, sessionRepository, cloneRepository, putOnWork } 
 import { type StoredConnection, GithubProblem } from "../../github/repos.js";
 import { type SandboxHandle, type SandboxLayer, sandboxConnectionLost } from "../../sandbox/api.js";
 import { runSetupCommand } from "../../sandbox/setup.js";
+import { hostedAgentScreenshots } from "../../sandbox/hosted-settings.js";
 import { setupEnvironment } from "../../repo-secrets.js";
 import { setupProjectOf, OutputTail, lastLines } from "../../setup-command.js";
 import { judgeChecks } from "../../environments.js";
@@ -68,7 +69,7 @@ export async function setupRevision(
 export function usesScreenshotImage(meta: SessionMeta, sandbox: SandboxHandle, allowed = false): boolean {
 	return (
 		sessionSandboxInput(meta, allowed).screenshots === true &&
-		(meta.place.kind === "hosted" || sandbox.runnerScreenshots === true)
+		(meta.place.kind === "hosted" ? hostedAgentScreenshots(meta.harness) : sandbox.runnerScreenshots === true)
 	);
 }
 
