@@ -1,6 +1,6 @@
 /**
- * The settings page's API tokens: for a script that files work items and reads them over the
- * platform's HTTP API. The list is the user's actor's (`apiTokens`), read when the page opens; every
+ * The settings page's API tokens: for a script that files work items, reads them and acts on them
+ * over the platform's HTTP API. The list is the user's actor's (`apiTokens`), read when the page opens; every
  * change answers with the list as it is then. A token's value is shown once, in the dialog that made
  * it, and never again: the platform keeps only a digest of it.
  */
@@ -18,20 +18,37 @@ import { Failure } from "./ui/Failure";
 import { LoadError } from "./ui/LoadError";
 import { Loading, SkeletonLines } from "./ui/Skeleton";
 
-const SCOPES: Array<{ scope: ApiTokenScope; name: string; means: string }> = [
+const SCOPES: Array<{ scope: ApiTokenScope; name: string; means: string; does: string }> = [
 	{
 		scope: "items:create",
 		name: "File work items",
 		means: "POST /api/items: on your repositories, as you would from a repository's page.",
+		does: "files items",
 	},
 	{
 		scope: "items:read",
 		name: "Read work items",
-		means: "GET /api/items/<id>: where an item is, its verdict and its cost.",
+		means: "GET /api/items and /api/items/<id>: your items, where each one is and what it cost.",
+		does: "reads items",
+	},
+	{
+		scope: "items:act",
+		name: "Act on work items",
+		means:
+			"POST /api/items/<id>/actions: what an item's page offers you, such as approving a plan, answering a question, retrying or cancelling.",
+		does: "acts on items",
+	},
+	{
+		scope: "items:merge",
+		name: "Merge work items",
+		means: "The merge action: merges a reviewed item where its page offers Merge.",
+		does: "merges items",
 	},
 ];
 const scopeWords = (scopes: ApiTokenScope[]) =>
-	scopes.map(scope => (scope === "items:create" ? "files items" : "reads items")).join(", ");
+	SCOPES.filter(({ scope }) => scopes.includes(scope))
+		.map(({ does }) => does)
+		.join(", ");
 
 /** Making a token: its name and what it may do; then its value, this once. */
 function NewTokenDialog({ onClose, onMade }: { onClose(): void; onMade(token: ApiToken): void }) {
@@ -235,7 +252,7 @@ export function ApiTokens() {
 				badge={
 					list && list.length > 0 ? <span className="usage-count">{`${list.length} of ${MAX_API_TOKENS}`}</span> : null
 				}
-				what="For scripts that file work items."
+				what="For scripts that file work items and act on them."
 				action={
 					<button
 						type="button"

@@ -2000,7 +2000,7 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 		log: { error() {}, warn() {} },
 		vars: {
 			usage: { modelTokens: () => 0 },
-			items: { items: itemIndex, limits: { id: 0, overrides: {} } },
+			items: { items: itemIndex, limits: { id: 0, overrides: {} }, changed: new Map(), mark: 0 },
 			profile: { uid: owner },
 			sessions: new Map([
 				[sessionId, { profile: "docker-hardened", place: { kind: "hosted" }, model: options.featureModel }],

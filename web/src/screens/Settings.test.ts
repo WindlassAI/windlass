@@ -289,6 +289,41 @@ describe("Integrations in Settings", () => {
 		history.replaceState(null, "", "/");
 	});
 
+	it("offers each API token scope with what it allows, and makes a token with the chosen ones", async () => {
+		const client = createMockClient({ pace: 0 });
+		const screen = await open(client);
+		try {
+			await press(screen.host.querySelector<HTMLElement>(".api-tokens")!, "New token…");
+			const dialog = document.querySelector<HTMLElement>("dialog")!;
+			const options = [...dialog.querySelectorAll<HTMLElement>(".item-scopes .check")];
+			expect(options.map(option => option.querySelector(".check-name")?.textContent)).toEqual([
+				"File work items",
+				"Read work items",
+				"Act on work items",
+				"Merge work items",
+			]);
+			for (const option of options) expect(option.querySelector(".check-means")?.textContent).toMatch(/\w.*\.$/);
+			const boxes = options.map(option => option.querySelector<HTMLInputElement>("input")!);
+			// A new token files and reads, as before: acting and merging are chosen on purpose.
+			expect(boxes.map(box => box.checked)).toEqual([true, true, false, false]);
+			await act(async () => boxes[2]!.click());
+			const name = dialog.querySelector<HTMLInputElement>("input.input")!;
+			await act(async () => {
+				Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Approver");
+				name.dispatchEvent(new Event("input", { bubbles: true }));
+			});
+			await press(dialog, "Make token");
+			await screen.settle();
+			const [made] = await client.user(screen.auth).apiTokens();
+			expect(made).toMatchObject({ name: "Approver", scopes: ["items:create", "items:read", "items:act"] });
+			expect(screen.host.querySelector(".api-tokens .token-meta")?.textContent).toContain(
+				"files items, reads items, acts on items",
+			);
+		} finally {
+			screen.close();
+		}
+	});
+
 	it("connects GitLab independently, saves a project by its full ID, and disconnects", async () => {
 		const mock = () => createMockClient({ pace: 0, github: false, items: "off" });
 		const firstClient = mock();

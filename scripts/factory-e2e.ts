@@ -6126,6 +6126,21 @@ try {
 
 	let token = "";
 	let first: ItemSummary | null = null;
+	// A token that may act on items and nothing else, made when a check first acts through the API.
+	let acting: Promise<string> | null = null;
+	const actThroughApi = async (id: string, action: Record<string, unknown>): Promise<ItemSummary> => {
+		acting ??= user.createApiToken({ name: "acts", scopes: ["items:act"] }).then(made => made.secret);
+		const answer = await api(`/api/items/${id}/actions`, {
+			method: "POST",
+			body: JSON.stringify(action),
+			token: await acting,
+		});
+		assert(
+			answer.status === 200 && answer.body.id === id,
+			`the action answered ${answer.status} ${JSON.stringify(answer.body)}`,
+		);
+		return answer.body as unknown as ItemSummary;
+	};
 	await check(
 		"api: a token is shown once and kept as a digest; items filed with it are one per Idempotency-Key, and the key with another body is refused",
 		async () => {
@@ -6189,10 +6204,19 @@ try {
 			const read = await api(`/api/items/${first.id}`, { token });
 			assert(read.status === 200 && read.body.id === first.id, `reading it answered ${read.status}`);
 			const narrow = (await user.createApiToken({ name: "read only", scopes: ["items:read"] })).secret;
+			const unscoped = await api("/api/items", {
+				method: "POST",
+				body: JSON.stringify(body),
+				token: narrow,
+				key: "k-2",
+			});
 			assert(
-				(await api("/api/items", { method: "POST", body: JSON.stringify(body), token: narrow, key: "k-2" })).status ===
-					401,
-				"a token without items:create filed an item",
+				unscoped.status === 403 &&
+					unscoped.body.code === "missing_scope" &&
+					unscoped.body.message ===
+						"This token can't file items. Make one with items:create in Settings → API tokens." &&
+					(await user.listItems()).length === 1,
+				`a token without items:create answered ${unscoped.status} ${JSON.stringify(unscoped.body)}`,
 			);
 			const sessions = await user.listSessions();
 			const session = sessions.find(one => one.item?.id === first?.id);
@@ -6210,6 +6234,145 @@ try {
 			const kept = await refused(() => user.deleteSession(session.id), "item_session");
 			assert(kept.includes("“Write a short program”"), `the refusal says: ${kept}`);
 			return `${first.id}, session ${first.sessionId}; two tokens, the list holds no value`;
+		},
+	);
+
+	await check(
+		"api: a token lists items and what changed, acts on an item once per Idempotency-Key, and is told the scope or field at fault",
+		async () => {
+			const post = (path: string, body: unknown, bearer: string, key?: string) =>
+				api(path, { method: "POST", body: JSON.stringify(body), token: bearer, key });
+			const draft = {
+				mode: "single",
+				repository: { id: harbor.id },
+				title: "A draft to act on",
+				body: "Wait to be started.",
+			};
+			const filed = await post("/api/items", draft, token, "act-draft");
+			assert(filed.status === 201 && filed.body.state === "draft", `filing answered ${JSON.stringify(filed.body)}`);
+			const id = String(filed.body.id);
+			const actions = `/api/items/${id}/actions`;
+			type List = { items: ItemSummary[]; next: string | null; changed: number };
+			const list = async (query: string, bearer = token) => {
+				const answer = await api("/api/items" + query, { token: bearer });
+				assert(
+					answer.status === 200,
+					`GET /api/items${query} answered ${answer.status} ${JSON.stringify(answer.body)}`,
+				);
+				return answer.body as unknown as List;
+			};
+
+			// The list: newest filed first, a page at a time, and by repository and state.
+			const all = await list("");
+			assert(
+				all.items[0]?.id === id && all.items.some(item => item.id === first?.id) && all.next === null,
+				`the list holds ${all.items.map(item => item.id).join(", ")}, next ${all.next}`,
+			);
+			const page = await list("?limit=1");
+			assert(
+				page.items.length === 1 && page.items[0]?.id === id && page.next !== null,
+				"the first page is not the newest",
+			);
+			const rest = await list(`?limit=1&cursor=${page.next}`);
+			assert(rest.items.length === 1 && rest.items[0]?.id !== id, "the cursor did not move past the first page");
+			const drafts = await list(`?state=draft&repository=${harbor.id}`);
+			assert(drafts.items.length === 1 && drafts.items[0]?.id === id, `drafts: ${drafts.items.length}`);
+			assert((await list("?repository=999999999")).items.length === 0, "another repository's list is not empty");
+			const unchanged = await list(`?state=draft&since=${drafts.changed}`);
+			assert(unchanged.items.length === 0, "an item that did not change is listed as changed");
+
+			// Refusals name the field, in the API's words; the web keeps its own.
+			const badState = await api("/api/items?state=nope", { token });
+			assert(
+				badState.status === 400 &&
+					badState.body.field === "state" &&
+					String(badState.body.message).startsWith('"state" must be'),
+				JSON.stringify(badState.body),
+			);
+			const badStart = await post("/api/items", { ...draft, start: "yes" }, token);
+			assert(
+				badStart.status === 400 &&
+					badStart.body.code === "bad_input" &&
+					badStart.body.field === "start" &&
+					badStart.body.message === '"start" must be true or false.',
+				JSON.stringify(badStart.body),
+			);
+			const web = await refused(() => user.createItem({ ...draft, start: "yes" } as never), "bad_input");
+			assert(web === "Say yes or no to starting the item at once.", `the web is told: ${web}`);
+
+			// Each scope is its own: a token is told which one it lacks, and where to get it.
+			const reader = (await user.createApiToken({ name: "reads", scopes: ["items:read"] })).secret;
+			const actor = (await user.createApiToken({ name: "acts once", scopes: ["items:act"] })).secret;
+			const merger = (await user.createApiToken({ name: "merges", scopes: ["items:merge"] })).secret;
+			const lacks = async (answer: Promise<{ status: number; body: Record<string, unknown> }>, scope: string) => {
+				const { status, body } = await answer;
+				assert(
+					status === 403 &&
+						body.code === "missing_scope" &&
+						String(body.message).includes(`Make one with ${scope} in Settings → API tokens.`),
+					`without ${scope}: ${status} ${JSON.stringify(body)}`,
+				);
+			};
+			await lacks(post(actions, { action: "start" }, reader), "items:act");
+			await lacks(post(actions, { action: "merge", head: "0".repeat(40) }, actor), "items:merge");
+			await lacks(post(actions, { action: "start" }, merger), "items:act");
+			await lacks(api("/api/items", { token: actor }), "items:read");
+			await lacks(api(`/api/items/${id}`, { token: merger }), "items:read");
+			assert((await user.item(id)).state === "draft", "a token without the scope acted");
+
+			// An action's body, checked before the item is asked.
+			const noNote = await post(actions, { action: "note" }, actor);
+			assert(noNote.status === 400 && noNote.body.field === "note", JSON.stringify(noNote.body));
+			const unknown = await post(actions, { action: "explode" }, actor);
+			assert(unknown.status === 400 && unknown.body.field === "action", JSON.stringify(unknown.body));
+			const nowhere = await post("/api/items/i_0123456789abcdef/actions", { action: "start" }, actor);
+			assert(nowhere.status === 404 && nowhere.body.code === "item_not_found", JSON.stringify(nowhere.body));
+
+			// The item's state decides, as on its page: a draft cannot be retried. A refusal leaves its key unused.
+			const early = await post(actions, { action: "retry" }, actor, "act-1");
+			assert(early.status === 409 && early.body.code === "item_conflict", JSON.stringify(early.body));
+			const started = await post(actions, { action: "start" }, actor, "act-1");
+			assert(
+				started.status === 200 && started.body.id === id && started.body.state !== "draft",
+				`start answered ${started.status} ${JSON.stringify(started.body)}`,
+			);
+			// The same key again answers with the item and does not start it twice: without the key, a second start is refused.
+			const again = await post(actions, { action: "start" }, actor, "act-1");
+			assert(again.status === 200 && again.body.id === id, `the repeat answered ${again.status}`);
+			const bare = await post(actions, { action: "start" }, actor);
+			assert(bare.status === 409 && bare.body.code === "item_conflict", JSON.stringify(bare.body));
+			const other = await post(actions, { action: "cancel" }, actor, "act-1");
+			assert(
+				other.status === 409 && other.body.code === "idempotency_key_reused",
+				`another action with the key answered ${other.status} ${JSON.stringify(other.body)}`,
+			);
+			const changed = await list(`?since=${all.changed}`, reader);
+			assert(
+				changed.items.some(item => item.id === id) && changed.changed > all.changed,
+				`since ${all.changed}: ${changed.items.map(item => item.id).join(", ")} at ${changed.changed}`,
+			);
+
+			const noted = await post(actions, { action: "note", note: "Keep it short." }, actor);
+			assert(
+				noted.status === 200 && noted.body.id === id,
+				`the note answered ${noted.status} ${JSON.stringify(noted.body)}`,
+			);
+			const cancelled = await post(actions, { action: "cancel" }, actor, "act-2");
+			assert(cancelled.status === 200 && cancelled.body.state === "cancelled", JSON.stringify(cancelled.body));
+			assert(
+				(await list("?state=cancelled,failed")).items.some(item => item.id === id),
+				"the cancelled item is not in its state's list",
+			);
+
+			// Merge is the page's Merge: an item on GitHub has none, and is refused by the item itself.
+			const merge = await post(actions, { action: "merge", head: "0".repeat(40) }, merger);
+			assert(merge.status === 409 && merge.body.code === "gitlab_merge_refused", JSON.stringify(merge.body));
+			const method = await api(actions, { token: actor });
+			assert(
+				method.status === 405 && String(method.body.message).includes("POST /api/items/<id>/actions"),
+				JSON.stringify(method.body),
+			);
+			return `${id}: listed, started once under one key, noted, cancelled; ${changed.items.length} changed since ${all.changed}`;
 		},
 	);
 
@@ -6771,9 +6934,12 @@ try {
 					}),
 				"bad_input",
 			);
-			await user.actOnItem({
-				id: item.id,
-				action: { kind: "answer", question: question.id, choice: "reply", note: "Postgres, please." },
+			// Through the API, as a script answers: the same path as the page's own answer.
+			await actThroughApi(item.id, {
+				action: "answer",
+				question: question.id,
+				choice: "reply",
+				note: "Postgres, please.",
 			});
 			const pushed = await untilItem(
 				user,
@@ -6920,7 +7086,7 @@ try {
 			const ci = harbor.ci.get(pull.head)!;
 			ci.statuses = [{ context: "lint", state: "success" }];
 			const firstTitle = pull.title;
-			await user.actOnItem({ id: item.id, action: { kind: "send_back", note: "Write a second short program." } });
+			await actThroughApi(item.id, { action: "send_back", note: "Write a second short program." });
 			const second = await untilItem(
 				user,
 				item.id,

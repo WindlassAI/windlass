@@ -2053,6 +2053,7 @@ export const user = actor({
 				["token_generation", "disconnect_job", "TEXT"],
 				["sessions", "disconnect_pending", "INTEGER NOT NULL DEFAULT 0"],
 				["api_token", "window_count", "INTEGER NOT NULL DEFAULT 0"],
+				["items", "changed", "INTEGER NOT NULL DEFAULT 0"],
 				["sessions", "launch_claim", "INTEGER"],
 				["setup_command", "snapshot_connection", "INTEGER"],
 				["model_provider", "windlass_models", "TEXT"],
@@ -2524,6 +2525,8 @@ export const user = actor({
 		internalApiCreateItem: (c, input: { token: string; item: CreateItemInput }): Promise<ItemSummary> =>
 			itemActions.internalApiCreateItem(c, input, itemSession(c)),
 		internalApiItem: itemActions.internalApiItem,
+		internalApiItems: itemActions.internalApiItems,
+		internalApiAct: itemActions.internalApiAct,
 		internalFeatureChild: (c, input: { parent: string; child: string; cancel?: boolean }) =>
 			itemActions.internalFeatureChild(c, input, itemSession(c), () => agentModels(c)),
 		internalItemChanged: itemActions.internalItemChanged,

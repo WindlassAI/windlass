@@ -145,6 +145,35 @@ await test("public HTTP limits on two listeners sharing one engine", async t => 
 			await limited(responses.find(r => r.status === 429)!, "token_rate_limited");
 			assert.equal((await api(await token(), "192.0.2.3")).status, 200);
 		});
+		await t.test(
+			"list, actions and a refused scope spend the same token allowance; the limit says how long to wait",
+			async () => {
+				if (Date.now() % 60_000 > 50_000) await wait(60_000 - (Date.now() % 60_000));
+				const made = await user.createApiToken({ name: "acts", scopes: ["items:read", "items:act"] });
+				const call = (path: string, ip: string, body?: unknown) =>
+					fetch(primary + path, {
+						method: body ? "POST" : "GET",
+						body: body ? JSON.stringify(body) : undefined,
+						headers: { authorization: "Bearer " + made.secret, "x-ingress-ip": ip },
+					});
+				const actions = "/api/items/" + item.id + "/actions";
+				assert.equal((await call("/api/items?limit=1", "192.0.2.20")).status, 200);
+				// A draft cannot be retried: the item refuses, and the request is spent all the same.
+				assert.equal((await call(actions, "192.0.2.21", { action: "retry" })).status, 409);
+				const unscoped = await call(actions, "192.0.2.22", { action: "merge", head: "0".repeat(40) });
+				assert.equal(unscoped.status, 403);
+				assert.equal((await unscoped.json()).code, "missing_scope");
+				const over = await call(actions, "192.0.2.23", { action: "start" });
+				const retry = over.headers.get("retry-after");
+				const said = (await over.clone().json()).message;
+				await limited(over, "token_rate_limited");
+				assert.equal(
+					said,
+					`This token has made 3 requests this minute, its limit. Try again in ${retry} ${retry === "1" ? "second" : "seconds"}.`,
+				);
+				assert.equal((await user.item(item.id)).state, "draft");
+			},
+		);
 		await t.test("an address shares the API budget across tokens, canonical IPv6 spellings and methods", async () => {
 			const keys = [await token(), await token()];
 			for (let i = 0; i < 5; i++) assert.equal((await api(keys[i % 2]!, "2001:db8::1")).status, 200);

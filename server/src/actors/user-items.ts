@@ -92,7 +92,16 @@ import type { RawAccess } from "rivetkit/db";
 import { mayUse } from "../access.js";
 import { shortLabel } from "../factory/answered.js";
 import { slackChoices } from "../slack/blocks.js";
-import { type CleanPage, ItemPageProblem, cleanItemPage, itemFeed, itemPage, listedItems } from "../item-pages.js";
+import {
+	type CleanPage,
+	ItemPageProblem,
+	cleanItemPage,
+	itemFeed,
+	itemPage,
+	listedItems,
+	nextCursor,
+} from "../item-pages.js";
+import { type ApiAction, ApiInputProblem, cursorText, readAction, readListQuery } from "../api-input.js";
 import {
 	API_TOKEN_WINDOW_MS,
 	API_TOKENS_TABLE,
@@ -118,6 +127,7 @@ import {
 	type GithubId,
 	type ApiToken,
 	type ModelList,
+	type ApiItemList,
 	type ApiTokenScope,
 	type CreateItemInput,
 	type CreateSessionInput,
@@ -142,6 +152,7 @@ import {
 	type UserProfile,
 	type Wait,
 	isHostedSize,
+	HOSTED_SIZES,
 } from "../contract.js";
 import { createItem, RULES } from "../factory/blueprint.js";
 import { finishedItems } from "../factory/usage-summary.js";
@@ -200,7 +211,10 @@ export const ITEM_TABLES = [
 	"CREATE INDEX IF NOT EXISTS attachments_active_digest ON attachments(item, step_key, sha256) WHERE state IN ('reserved','kept')",
 	"CREATE INDEX IF NOT EXISTS attachments_item ON attachments(item, state)",
 	"CREATE TABLE IF NOT EXISTS attachment_sweep (id INTEGER PRIMARY KEY CHECK(id=1), schedule TEXT NOT NULL, at INTEGER NOT NULL)",
-	"CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, summary TEXT NOT NULL, key TEXT, sent TEXT)",
+	// `changed`: the item's change mark (`markChanged`), what the API's `since` is compared with.
+	"CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, summary TEXT NOT NULL, key TEXT, sent TEXT, changed INTEGER NOT NULL DEFAULT 0)",
+	// An API action's key and the digest of what it asked for, kept for a day: the key again does not act again.
+	"CREATE TABLE IF NOT EXISTS api_action_keys (key TEXT PRIMARY KEY, sent TEXT NOT NULL, at INTEGER NOT NULL)",
 	// Work items' model turns of the UTC day (`modelsToday`): what an item's usage grew by, one row per change.
 	"CREATE TABLE IF NOT EXISTS models_day (id INTEGER PRIMARY KEY, day INTEGER NOT NULL, usage TEXT NOT NULL)",
 	// A creation's key and the digest of what it asked for, written before either of its actors is made: a creation tried
@@ -253,6 +267,11 @@ export interface ItemsState {
 	/** The items created with a key, by that key: what was asked for, and the item. */
 	created: Map<string, Submission & { id: string }>;
 	creating: Attempts<ItemSummary>;
+	/** API actions sent with a key that are being decided now. */
+	acting: Attempts<ItemSummary>;
+	/** Each item's change mark, and the latest of them (`markChanged`). */
+	changed: Map<string, number>;
+	mark: number;
 	requests: Map<string, Request>;
 	slots: Map<string, Slot>;
 	queueAt: { id: string; at: number } | null;
@@ -265,6 +284,9 @@ const SLOT_LEASE_MS = config.turnTimeoutMs + 5 * 60_000;
 /** What the sandbox layer said of the deployment's cap is believed this long. */
 const FULL_FOR_MS = 5 * 60_000;
 const KEYED = "work item";
+const ACTED = "action on a work item";
+/** How long an API action's key is kept. */
+const ACTION_KEY_MS = 24 * 3600_000;
 /** The action the turn queue's schedule fires (factory-e2e.ts checks it is registered under this name). */
 export const QUEUE_ACTION = "internalTurnQueue";
 
@@ -274,10 +296,12 @@ const scopedKey = (intake: boolean, key: string) => (intake ? intakeScope(key) :
 export async function loadItems(db: RawAccess): Promise<ItemsState> {
 	const items = new Map<string, ItemSummary>();
 	const created = new Map<string, Submission & { id: string }>();
-	for (const row of await db.execute<{ summary: string; key: string | null; sent: string | null }>(
-		"SELECT summary, key, sent FROM items",
+	const changed = new Map<string, number>();
+	for (const row of await db.execute<{ summary: string; key: string | null; sent: string | null; changed: number }>(
+		"SELECT summary, key, sent, changed FROM items",
 	)) {
 		const summary = JSON.parse(row.summary) as ItemSummary;
+		changed.set(summary.id, row.changed);
 		summary.origin ??= null;
 		summary.mode ??= "single";
 		summary.parent ??= null;
@@ -345,6 +369,9 @@ export async function loadItems(db: RawAccess): Promise<ItemsState> {
 		items,
 		created,
 		creating: new Attempts(),
+		acting: new Attempts(),
+		changed,
+		mark: Math.max(0, ...changed.values()),
 		requests,
 		slots,
 		queueAt: queue ? { id: queue.schedule, at: queue.at } : null,
@@ -478,13 +505,33 @@ function summaryFields(item: ItemSummary): ItemSummary {
 	};
 }
 
+/**
+ * Marks an item as changed, for a script that asks what changed since its last look (`ApiItemList.changed`).
+ * The mark is the time, pushed past the last one: it only grows across the user's items, in the order this
+ * actor learned of the changes, so a report that arrives late is not behind a mark already handed out.
+ */
+function markChanged(state: ItemsState, id: string): number {
+	state.mark = Math.max(Date.now(), state.mark + 1);
+	state.changed.set(id, state.mark);
+	return state.mark;
+}
+
 /** Takes a summary the item reported when it is newer than the one held: reports can arrive out of order. */
 async function noteItem(c: ItemsCtx, given: ItemSummary): Promise<void> {
 	const summary = summaryFields(given);
 	const held = c.vars.items.items.get(summary.id);
 	if (!held || held.revision > summary.revision) return;
 	c.vars.items.items.set(summary.id, summary);
-	await c.db.execute("UPDATE items SET summary = ? WHERE id = ?", JSON.stringify(summary), summary.id);
+	const mark =
+		held.revision < summary.revision
+			? markChanged(c.vars.items, summary.id)
+			: (c.vars.items.changed.get(summary.id) ?? 0);
+	await c.db.execute(
+		"UPDATE items SET summary = ?, changed = ? WHERE id = ?",
+		JSON.stringify(summary),
+		mark,
+		summary.id,
+	);
 	await noteModelsToday(c.db, modelUsageSince(summary.spent.usage, held.spent.usage));
 	if (ended(summary))
 		await c.db.execute(
@@ -511,6 +558,73 @@ async function act(
 	const view = await itemActor(c, uid, id).internalAct({ action, by: `person:${uid}`, ...(slack && { slack }) });
 	await noteItem(c, view);
 	return view;
+}
+
+// The page's Merge, from the web or the API: the item decides whether the reviewed commit may be merged.
+async function mergeItem(c: ItemsCtx, uid: string, id: string, reviewedHead: string): Promise<ItemView> {
+	enabled();
+	knownItem(c, id);
+	const view = await itemActor(c, uid, id).internalMergeGitlab(reviewedHead);
+	await noteItem(c, view);
+	return view;
+}
+
+/** Whether a call was refused in words for the person (a `UserError`, of this actor or another), so nothing was done. */
+function refused(error: unknown): boolean {
+	const { group, code } = (typeof error === "object" && error !== null ? error : {}) as Record<string, unknown>;
+	return group === "user" && code !== "internal_error";
+}
+
+/**
+ * An API action, once per key. The key is kept before the item is asked, since the item is another
+ * actor: an attempt whose outcome never came back may have acted, so its key answers with the item as
+ * it is and does not act again. A refusal did nothing, and leaves the key unused.
+ */
+async function apiAct(c: ItemsCtx, uid: string, id: string, asked: ApiAction, key: unknown): Promise<ItemSummary> {
+	const run = async () =>
+		summaryFields(
+			asked.kind === "merge" ? await mergeItem(c, uid, id, asked.head) : await act(c, uid, id, asked.action),
+		);
+	try {
+		const submission = submissionOf(key, { id, asked });
+		if (submission === null) return await run();
+		return await c.vars.items.acting.run(submission, ACTED, async () => {
+			const [kept] = await c.db.execute<{ sent: string }>(
+				"SELECT sent FROM api_action_keys WHERE key = ?",
+				submission.key,
+			);
+			if (isRepeat(kept && { key: submission.key, sent: kept.sent }, submission, ACTED)) return knownItem(c, id);
+			const now = Date.now();
+			await c.db.execute("DELETE FROM api_action_keys WHERE at < ?", now - ACTION_KEY_MS);
+			await c.db.execute(
+				"INSERT INTO api_action_keys (key, sent, at) VALUES (?, ?, ?)",
+				submission.key,
+				submission.sent,
+				now,
+			);
+			try {
+				return await run();
+			} catch (error) {
+				if (refused(error))
+					await c.db.execute("DELETE FROM api_action_keys WHERE key = ?", submission.key).catch(() => undefined);
+				throw error;
+			}
+		});
+	} catch (error) {
+		if (error instanceof SubmissionProblem) throw new UserError(error.message, { code: error.code });
+		throw error;
+	}
+}
+
+/** What the API reads as input, with the field at fault beside the refusal. */
+function apiInput<T>(read: () => T): T {
+	try {
+		return read();
+	} catch (error) {
+		if (error instanceof ApiInputProblem)
+			throw new UserError(error.message, { code: "bad_input", metadata: { field: error.field } });
+		throw error;
+	}
 }
 
 /** A Slack button or reply. `version`: the plan the Approve button was posted with. */
@@ -573,22 +687,37 @@ const hex16 = (text: string) => createHash("sha256").update(text).digest("hex").
 
 /** The input of a new item, checked. */
 function cleanItemInput(raw: unknown) {
-	const bad = (message: string) => new UserError(message, { code: "bad_input" });
+	// `message` is the web form's wording. The API names the JSON field, in `api` when it words the refusal its own way.
+	const bad = (message: string, field: string, api?: string, code = "bad_input") =>
+		new UserError(message, { code, metadata: { field, ...(api && { api }) } });
 	const input = (typeof raw === "object" && raw !== null ? raw : {}) as Partial<Record<keyof CreateItemInput, unknown>>;
 	if (input.mode !== undefined && input.mode !== "single" && input.mode !== "orchestrate")
-		throw bad("Choose single or orchestrate for the work item.");
+		throw bad("Choose single or orchestrate for the work item.", "mode", '"mode" must be "single" or "orchestrate".');
 	if (input.mode === "orchestrate" && process.env.WLP_FACTORY_ORCHESTRATE === "0")
-		throw bad("Orchestrated work items are disabled.");
+		throw bad("Orchestrated work items are disabled.", "mode");
 	const harness = knownHarness(input.harness ?? "windlass");
-	if (harness === null) throw bad("Choose an agent this platform runs: windlass, or one of your machine's.");
+	if (harness === null)
+		throw bad(
+			"Choose an agent this platform runs: windlass, or one of your machine's.",
+			"harness",
+			'"harness" must be an agent this platform runs: windlass, or one of your machine\'s.',
+		);
 	const notForItems = itemHarnessProblem(harness);
-	if (notForItems) throw bad(notForItems);
+	if (notForItems) throw bad(notForItems, "harness");
 	const title = typeof input.title === "string" ? input.title.replace(/\s+/g, " ").trim() : "";
 	if (title === "" || title.length > MAX_TITLE_CHARS)
-		throw bad(`Give the item a title of at most ${MAX_TITLE_CHARS} characters.`);
+		throw bad(
+			`Give the item a title of at most ${MAX_TITLE_CHARS} characters.`,
+			"title",
+			`"title" is required: 1 to ${MAX_TITLE_CHARS} characters.`,
+		);
 	const body = typeof input.body === "string" ? input.body.trim() : "";
 	if (body === "" || body.length > MAX_ITEM_BODY_CHARS)
-		throw bad(`Say what is to be done, in at most ${MAX_ITEM_BODY_CHARS} characters.`);
+		throw bad(
+			`Say what is to be done, in at most ${MAX_ITEM_BODY_CHARS} characters.`,
+			"body",
+			`"body" is required: 1 to ${MAX_ITEM_BODY_CHARS} characters.`,
+		);
 	const acceptance = input.acceptance === undefined || input.acceptance === null ? [] : input.acceptance;
 	if (
 		!Array.isArray(acceptance) ||
@@ -597,29 +726,50 @@ function cleanItemInput(raw: unknown) {
 	) {
 		throw bad(
 			`The acceptance criteria are at most ${MAX_ACCEPTANCE_CRITERIA} lines of text, each at most ${MAX_NOTE_CHARS} characters.`,
+			"acceptance",
+			`"acceptance" must be a list of at most ${MAX_ACCEPTANCE_CRITERIA} lines of text, each 1 to ${MAX_NOTE_CHARS} characters.`,
 		);
 	}
 	const place = launchPlace(input.place ?? undefined);
 	const repository = input.repository as { id?: unknown; branch?: unknown } | undefined;
 	if (typeof repository !== "object" || repository === null || !isGithubId(repository.id))
-		throw bad("Choose a repository of your GitHub connection for the item.");
+		throw bad(
+			"Choose a repository of your GitHub connection for the item.",
+			"repository.id",
+			'"repository.id" must be the GitHub id of a repository your GitHub connection can reach (GitLab projects can\'t be filed through the API yet).',
+		);
 	if (input.start !== undefined && input.start !== null && typeof input.start !== "boolean")
-		throw bad("Say yes or no to starting the item at once.");
+		throw bad("Say yes or no to starting the item at once.", "start", '"start" must be true or false.');
 	const mode: ItemMode = input.mode ?? (process.env.WLP_FACTORY_ORCHESTRATE === "0" ? "single" : "orchestrate");
 	const partProblem = mode === "orchestrate" && subtaskHarnessProblem(harness);
-	if (partProblem) throw bad(partProblem);
-	const repositories = cleanRepositories(input.repositories, repository.id, mode, bad);
+	if (partProblem) throw bad(partProblem, "harness");
+	const repositories = cleanRepositories(input.repositories, repository.id, mode, message =>
+		bad(message, "repositories"),
+	);
 	const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
 	if (
 		input.effort !== undefined &&
 		input.effort !== null &&
 		(typeof input.effort !== "string" || input.effort.length > 64)
 	)
-		throw new UserError("Choose one of the efforts the item's agent offers.", { code: "bad_effort" });
+		throw bad(
+			"Choose one of the efforts the item's agent offers.",
+			"effort",
+			'"effort" must be one of the efforts the item\'s agent offers.',
+			"bad_effort",
+		);
 	if (input.hostedSize !== undefined && input.hostedSize !== null && !isHostedSize(input.hostedSize))
-		throw bad("Choose a hosted size: Small, Medium or Large.");
+		throw bad(
+			"Choose a hosted size: Small, Medium or Large.",
+			"hostedSize",
+			`"hostedSize" must be one of ${HOSTED_SIZES.join(", ")}.`,
+		);
 	if (isHostedSize(input.hostedSize) && place.kind !== "hosted")
-		throw bad("A hosted size is for an item that runs hosted.");
+		throw bad(
+			"A hosted size is for an item that runs hosted.",
+			"hostedSize",
+			'"hostedSize" is only for an item whose "place" is hosted.',
+		);
 	return {
 		mode,
 		place: input.place == null ? input.place : runPlace(place),
@@ -1127,15 +1277,17 @@ async function makeItem(
 	}
 	// In one step with the item: from here a creation with this key answers with it.
 	c.vars.items.items.set(summary.id, summary);
+	const mark = markChanged(c.vars.items, summary.id);
 	if (submission) c.vars.items.created.set(scopedKey(!!intake, submission.key), { ...submission, id: summary.id });
 	const index = (db: Pick<RawAccess, "execute">) =>
 		db.execute(
-			"INSERT INTO items (id, created_at, summary, key, sent) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET summary = excluded.summary",
+			"INSERT INTO items (id, created_at, summary, key, sent, changed) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET summary = excluded.summary, changed = excluded.changed",
 			summary.id,
 			summary.createdAt,
 			JSON.stringify(summary),
 			submission?.key ?? null,
 			submission?.sent ?? null,
+			mark,
 		);
 	if (intake && submission) {
 		try {
@@ -1166,7 +1318,11 @@ async function fileItem(
 	makeSession: MakeSession,
 	intake?: Intake,
 ): Promise<ItemSummary> {
-	if (typeof raw !== "object" || raw === null) throw new UserError("Say what the item is.", { code: "bad_input" });
+	if (typeof raw !== "object" || raw === null)
+		throw new UserError("Say what the item is.", {
+			code: "bad_input",
+			metadata: { api: "The body must be a JSON object." },
+		});
 	let attempt: Promise<ItemSummary>;
 	try {
 		const { idempotencyKey, ...asked } = raw as CreateItemInput;
@@ -1665,31 +1821,36 @@ function tokenInput<T>(step: () => Promise<T>): Promise<T> {
 	});
 }
 
+/** What a token without the scope is told it cannot do. */
+const SCOPE_DOES: Record<ApiTokenScope, string> = {
+	"items:create": "file items",
+	"items:read": "read items",
+	"items:act": "act on items",
+	"items:merge": "merge items",
+};
+
 /** The profile of the user an API token names, when the token is good for `scope` here. */
-async function apiCaller(
-	c: ItemsCtx,
-	token: unknown,
-	scope: ApiTokenScope,
-	distinguishScope = false,
-): Promise<UserProfile> {
+async function apiCaller(c: ItemsCtx, token: unknown, scope: ApiTokenScope): Promise<UserProfile> {
 	const owner = tokenOwner(token);
 	const profile = c.vars.profile;
-	const refused = new UserError("That API token is not valid, or may not do this.", { code: "invalid_token" });
 	// The access rules hold for a token as for a sign-in: someone taken off the list, or a demo user once the demo is off, is locked out at once.
-	if (!owner || owner.uid !== c.key[0] || !profile || !mayUse(profile, config.access)) throw refused;
+	if (!owner || owner.uid !== c.key[0] || !profile || !mayUse(profile, config.access))
+		throw new UserError("That API token is not valid.", { code: "invalid_token" });
 	const now = Date.now();
-	const admission = await useApiToken(c.db, owner.digest, scope, now, config.httpLimits.apiToken);
-	if (admission === "invalid") {
-		if (distinguishScope && (await c.db.execute("SELECT 1 FROM api_token WHERE digest=?", owner.digest)).length)
-			throw new UserError("Use a token with items:read to read a screenshot.", { code: "missing_scope" });
-		throw refused;
-	}
+	const limit = config.httpLimits.apiToken;
+	const admission = await useApiToken(c.db, owner.digest, scope, now, limit);
+	if (admission === "invalid") throw new UserError("That API token is not valid.", { code: "invalid_token" });
+	if (admission === "missing_scope")
+		throw new UserError(`This token can't ${SCOPE_DOES[scope]}. Make one with ${scope} in Settings → API tokens.`, {
+			code: "missing_scope",
+			metadata: { scope },
+		});
 	if (admission === "limited") {
 		const retryAfter = Math.ceil((API_TOKEN_WINDOW_MS - (now % API_TOKEN_WINDOW_MS)) / 1000);
-		throw new UserError("This API token has reached its request limit. Try again next minute.", {
-			code: "token_rate_limited",
-			metadata: { retryAfter },
-		});
+		throw new UserError(
+			`This token has made ${limit} requests this minute, its limit. Try again in ${retryAfter} ${retryAfter === 1 ? "second" : "seconds"}.`,
+			{ code: "token_rate_limited", metadata: { retryAfter } },
+		);
 	}
 	return profile;
 }
@@ -2230,6 +2391,7 @@ export const itemActions = {
 				{ name: "attachments.deleteItem" },
 			);
 			c.vars.items.items.delete(itemId);
+			c.vars.items.changed.delete(itemId);
 			await removeRows(c, rows, false);
 		});
 	},
@@ -2256,7 +2418,7 @@ export const itemActions = {
 	},
 	async internalApiItemAttachment(c: ItemsCtx, input: { token: string; id: string; attachment: string }) {
 		requireServiceFor(c, "api");
-		await apiCaller(c, input.token, "items:read", true);
+		await apiCaller(c, input.token, "items:read");
 		const [link] = c.vars.items.items.has(input.id) ? await links(c, input.id, 60_000, input.attachment) : [];
 		if (!link) throw new UserError("That item or attachment does not exist.", { code: "item_not_found" });
 		return link.url;
@@ -2308,11 +2470,7 @@ export const itemActions = {
 
 	mergeGitlabItem: async (c: ItemsCtx, itemId: string, reviewedHead: string): Promise<ItemView> => {
 		const profile = requireUser(c);
-		enabled();
-		knownItem(c, itemId);
-		const view = await itemActor(c, profile.uid, itemId).internalMergeGitlab(reviewedHead);
-		await noteItem(c, view);
-		return attachmentStates(c, view);
+		return attachmentStates(c, await mergeItem(c, profile.uid, itemId, reviewedHead));
 	},
 
 	actOnItem: async (c: ItemsCtx, input: { id: string; action: ItemAction }): Promise<ItemView> => {
@@ -2406,6 +2564,41 @@ export const itemActions = {
 		await apiCaller(c, input?.token, "items:read");
 		knownItem(c, input?.id);
 		return await itemView(c, input.id);
+	},
+
+	/** The user's list as the web shows it, a page at a time; with `since`, only what changed after that mark. */
+	internalApiItems: async (c: ItemsCtx, input: { token: string; query: unknown }): Promise<ApiItemList> => {
+		requireServiceFor(c, "api");
+		await apiCaller(c, input?.token, "items:read");
+		const query = apiInput(() => readListQuery(input.query));
+		const { items: state } = c.vars;
+		const list = itemList(state).filter(
+			item =>
+				(query.states === null || query.states.includes(item.state)) &&
+				(query.since === null || (state.changed.get(item.id) ?? 0) > query.since),
+		);
+		const page = itemPage(list, {
+			before: query.before,
+			limit: query.limit,
+			ended: null,
+			repository: query.repository,
+			source: null,
+		});
+		const next = nextCursor(page, query.limit);
+		return { items: page, next: next && cursorText(next), changed: state.mark };
+	},
+
+	/** One of the web's item actions or its Merge, by the same path and with the same checks, for the item's owner. */
+	internalApiAct: async (
+		c: ItemsCtx,
+		input: { token: string; id: string; body: unknown; idempotencyKey?: string },
+	): Promise<ItemSummary> => {
+		requireServiceFor(c, "api");
+		const merge = (input?.body as { action?: unknown } | null)?.action === "merge";
+		const profile = await apiCaller(c, input?.token, merge ? "items:merge" : "items:act");
+		knownItem(c, input.id);
+		const asked = apiInput(() => readAction(input.body));
+		return apiAct(c, profile.uid, input.id, asked, input.idempotencyKey);
 	},
 
 	// --- called by `workItem` and by item sessions ------------------------------------------------

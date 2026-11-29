@@ -9,12 +9,13 @@
  * token whose id names another user is simply unknown there. The value is shown once, when it is
  * made; a token works until it is revoked, which deletes its row.
  *
- * Each token has scopes (`ApiTokenScope`): `items:create` files items, `items:read` reads them.
+ * Each token has scopes (`ApiTokenScope`): `items:create` files items, `items:read` reads them,
+ * `items:act` does what an item's page offers its owner, and `items:merge` merges where the page does.
  */
 
 import { createHash, randomBytes } from "node:crypto";
 import type { RawAccess } from "rivetkit/db";
-import { type ApiToken, type ApiTokenScope, MAX_API_TOKENS, MAX_TITLE_CHARS } from "./contract.js";
+import { API_TOKEN_SCOPES, type ApiToken, type ApiTokenScope, MAX_API_TOKENS, MAX_TITLE_CHARS } from "./contract.js";
 
 export const API_TOKENS_TABLE = `
 	CREATE TABLE IF NOT EXISTS api_token (
@@ -29,7 +30,7 @@ export const API_TOKENS_TABLE = `
 `;
 
 const PREFIX = "wlp_";
-const SCOPES: readonly ApiTokenScope[] = ["items:create", "items:read"];
+const SCOPES: readonly ApiTokenScope[] = API_TOKEN_SCOPES;
 /** A user id as the platform makes them (signin/material.ts): letters, digits, `_` and `-`. */
 const UID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
@@ -132,28 +133,29 @@ export async function revokeApiToken(db: RawAccess, id: unknown): Promise<void> 
 	if (typeof id === "string") await db.execute("DELETE FROM api_token WHERE id = ?", id);
 }
 
-/** Authorize and charge in one write on the owning actor, even for simultaneous GET and POST. */
+/**
+ * Authorize and charge in one write on the owning actor, even for simultaneous GET and POST. A known
+ * token is charged whatever it asks for: one without the scope is told so, within the same budget.
+ */
 export async function useApiToken(
 	db: RawAccess,
 	digest: string,
 	scope: ApiTokenScope,
 	now: number,
 	limit: number,
-): Promise<"accepted" | "limited" | "invalid"> {
+): Promise<"accepted" | "limited" | "invalid" | "missing_scope"> {
 	const minute = Math.floor(now / API_TOKEN_WINDOW_MS) * API_TOKEN_WINDOW_MS;
-	const authorized = "digest = ? AND EXISTS (SELECT 1 FROM json_each(scopes) WHERE value = ?)";
-	const rows = await db.execute(
+	const [row] = await db.execute<{ scopes: string }>(
 		`UPDATE api_token SET used_at = ?,
 		window_count = CASE WHEN used_at = ? THEN window_count + 1 ELSE 1 END
-		WHERE ${authorized} AND (used_at IS NOT ? OR window_count < ?) RETURNING id`,
+		WHERE digest = ? AND (used_at IS NOT ? OR window_count < ?) RETURNING scopes`,
 		minute,
 		minute,
 		digest,
-		scope,
 		minute,
 		limit,
 	);
-	if (rows.length) return "accepted";
-	const valid = await db.execute(`SELECT id FROM api_token WHERE ${authorized}`, digest, scope);
-	return valid.length ? "limited" : "invalid";
+	if (row) return (JSON.parse(row.scopes) as ApiTokenScope[]).includes(scope) ? "accepted" : "missing_scope";
+	const known = await db.execute("SELECT id FROM api_token WHERE digest = ?", digest);
+	return known.length ? "limited" : "invalid";
 }

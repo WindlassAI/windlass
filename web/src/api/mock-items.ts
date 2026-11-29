@@ -58,7 +58,7 @@ import {
 	MAX_NOTE_CHARS,
 	MAX_TITLE_CHARS,
 	type ApiToken,
-	type ApiTokenScope,
+	API_TOKEN_SCOPES,
 	type AuthResult,
 	type CostRates,
 	type FinishedItem,
@@ -5639,13 +5639,11 @@ export function createMockItems(deps: MockItemsDeps) {
 				await answer(320);
 				const mine = keptOf(auth);
 				const clean = name.trim();
-				const wanted = [...new Set(scopes)].filter(
-					(scope): scope is ApiTokenScope => scope === "items:create" || scope === "items:read",
-				);
+				const wanted = API_TOKEN_SCOPES.filter(scope => scopes.includes(scope));
 				if (clean === "" || clean.length > 64)
 					throw new PlatformError("user", "A token needs a name of at most 64 characters.", { reason: "bad_input" });
 				if (wanted.length === 0)
-					throw new PlatformError("user", "A token needs at least one of its two scopes.", { reason: "bad_input" });
+					throw new PlatformError("user", "A token needs at least one scope.", { reason: "bad_input" });
 				if (mine.tokens.length >= MAX_API_TOKENS)
 					throw new PlatformError("user", `An account can keep ${MAX_API_TOKENS} tokens. Revoke one first.`, {
 						reason: "too_many_tokens",

@@ -157,14 +157,63 @@ A mention in an item’s thread files nothing. If a question is open, its owner 
 
 ### From the API
 
-Make a token under **Settings** › **API tokens** › **New token…**. Give it **File work items**, **Read work items** or both. Copy its value when it is shown: it is not shown again.
+Make a token under **Settings** › **API tokens** › **New token…** and choose what it may do. Copy its value when it is shown: it is not shown again. Send it with every request as `Authorization: Bearer <token>`.
 
-- `POST /api/items` files a work item. Send `Authorization: Bearer <token>` and an `Idempotency-Key` header.
-- `GET /api/items/<id>` reads where an item is, its verdict and its cost.
+| The token may | Scope | Routes |
+| --- | --- | --- |
+| **File work items** | `items:create` | `POST /api/items` |
+| **Read work items** | `items:read` | `GET /api/items`, `GET /api/items/<id>` |
+| **Act on work items** | `items:act` | `POST /api/items/<id>/actions` |
+| **Merge work items** | `items:merge` | `POST /api/items/<id>/actions` with `"action": "merge"` |
+
+A token made before **Act on work items** and **Merge work items** existed still only files and reads.
+
+**File an item.** The body names the repository, the title, the body and, optionally, the acceptance criteria, sandbox, model, effort, place, whether to start it and `"mode"`: `"orchestrate"` for Plan first (the default when enabled), or `"single"` for Quick. A title can be 80 characters long and a body 20,000. An item can have 20 criteria of up to 2,000 characters each.
+
+```sh
+curl -X POST https://usewindlass.com/api/items \
+  -H "Authorization: Bearer $API_TOKEN" -H "Idempotency-Key: $(uuidgen)" -H "content-type: application/json" \
+  -d '{"repository":{"id":123456789},"title":"Fix the light","body":"...","start":true}'
+```
 
 **API default change.** Clients that previously omitted `mode` to launch one implementer must now send `"mode": "single"`. Omitting `mode` selects Plan first and waits for owner approval when orchestration is enabled.
 
-The body names the repository, the title, the body and, optionally, the acceptance criteria, sandbox, model, effort, place, whether to start it and `"mode"`: `"orchestrate"` for Plan first (the default when enabled), or `"single"` for Quick. A token cannot approve a plan: you approve it on the item's page. A title can be 80 characters long and a body 20,000. An item can have 20 criteria of up to 2,000 characters each. A token may make 60 requests a minute. The same `Idempotency-Key` with the same body answers with the item the first attempt made; with another body it is refused with `409` and `idempotency_key_reused`. A missing, invalid or out-of-scope token gets `401` and `invalid_token`. A rate limit gets `429` with `Retry-After`. Every error has a JSON `code` and `message`. Where the platform does not offer work items, both routes answer `404`.
+**List your items.** `GET /api/items` answers with `items` (newest first), `next` and `changed`. Narrow it with `repository`, `state` (for example `state=review,waiting`) and `limit`; pass `next` as `cursor` for the following page. To watch for changes, send the `changed` of your last answer as `since`: you get only the items that changed after it.
+
+```sh
+curl "https://usewindlass.com/api/items?since=1764412345678" -H "Authorization: Bearer $API_TOKEN"
+```
+
+**Read an item.** `GET /api/items/<id>` reads where an item is, its question, its plan, what its checks came to and its cost.
+
+```sh
+curl https://usewindlass.com/api/items/<id> -H "Authorization: Bearer $API_TOKEN"
+```
+
+**Act on an item.** `POST /api/items/<id>/actions` does what the item's page offers you. The body names the action and its fields, and the answer is the item after it.
+
+| `action` | Fields | Same as |
+| --- | --- | --- |
+| `start` | | **Start** on a draft |
+| `approve_plan` | `version` | **Approve** on the plan you read (`plan.version`) |
+| `answer` | `question`, `choice`, optional `note` | Choosing an answer to the open question: its `id` and one of its `choices`, such as `revise` with what should change, or `give_up` |
+| `note` | `note` | Sending the agent a note |
+| `send_back` | `note` | Sending an item in review back with a note |
+| `retry` | | **Retry** on a failed item |
+| `cancel` | | **Cancel** |
+| `merge` | `head` | **Merge…** where the page has it: a GitLab merge request in review whose pipeline passed. `head` is the commit you reviewed |
+
+```sh
+curl -X POST https://usewindlass.com/api/items/<id>/actions \
+  -H "Authorization: Bearer $API_TOKEN" -H "Idempotency-Key: $(uuidgen)" -H "content-type: application/json" \
+  -d '{"action":"approve_plan","version":2}'
+```
+
+The item decides as it does on its page: an action it cannot take now is refused with `409` and `item_conflict`. The value of a secret an item asks for is set on its page only.
+
+**Sending a request twice.** Send an `Idempotency-Key` header with each `POST`. The same key with the same body is not done twice: filing answers with the item the first attempt made, and an action answers with the item as it is now. The same key with another body is refused with `409` and `idempotency_key_reused`.
+
+**Errors and limits.** Every error has a JSON `code` and `message`, and a `field` when one input is at fault. No token, or one that is unknown or revoked, gets `401` and `invalid_token`. A token without the scope gets `403` and `missing_scope`, with the scope to add. A token may make 60 requests a minute across all routes; a rate limit gets `429` with `Retry-After` and the seconds to wait in the message. If GitHub does not answer you get `503` with `Retry-After`. Where the platform does not offer work items, every route answers `404`.
 
 ## Choose the agent
 
