@@ -38,7 +38,9 @@ import { linkProps } from "../lib/router";
 import { filterCount, type Filters } from "../lib/workspace";
 import { useApp, useAuth } from "../state/app";
 import { asking } from "../lib/items";
-import { allowanceState, useChatgpt, useFactoryLimits, useNow, type SessionsState } from "../state/hooks";
+import { anyAgentConnected } from "../lib/connections";
+import { useConnectionInputs } from "../state/connections";
+import { allowanceState, useFactoryLimits, useNow, type SessionsState } from "../state/hooks";
 import { LoadError, SkeletonRows } from "../components/ui";
 
 /** The repositories something is saved for: asked when the screen opens and when a session is added or deleted. Empty until they arrive, or where they could not be read. */
@@ -67,7 +69,8 @@ export function useSavedRepositories(sessions: readonly SessionSummary[] | null)
 
 function AccountLine() {
 	const auth = useAuth();
-	const { status } = useChatgpt();
+	// What matters is that something is connected, whichever plan or key it is: no one of them is asked for by name.
+	const { inputs } = useConnectionInputs();
 	const identity = useIdentity();
 	if (auth.profile.demo) {
 		return (
@@ -80,14 +83,14 @@ function AccountLine() {
 	return (
 		<p className="home-account">
 			<span className="home-account-who">{identity.name}</span>
-			{status === null ? (
-				<span className="tone-faint">checking ChatGPT…</span>
-			) : status.connected ? (
-				<span className="home-account-ok">ChatGPT connected</span>
+			{inputs === null ? (
+				<span className="tone-faint">checking connections…</span>
+			) : anyAgentConnected(inputs, []) ? (
+				<span className="home-account-ok">Agent connected</span>
 			) : (
 				<span className="tone-faint">
-					ChatGPT not connected ·{" "}
-					<a className="link" {...linkProps({ name: "connections", section: "plan-openai" })}>
+					No plan or key connected ·{" "}
+					<a className="link" {...linkProps({ name: "connections" })}>
 						Connect
 					</a>
 				</span>

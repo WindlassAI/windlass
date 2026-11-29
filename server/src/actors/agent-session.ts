@@ -319,9 +319,9 @@ function liveMeta(c: Ctx): SessionMeta {
 
 /** `WLP_PLAN_USERS` leaves this user out: hosted Windlass on the ChatGPT plan is refused. */
 export const CHATGPT_PLAN_OFF =
-	"Your ChatGPT plan isn't enabled for hosted runs on this account. Run this agent on your own machine, or choose a model of a Settings key (such as openai/…).";
+	"Your ChatGPT plan isn't enabled for hosted runs on this account. Run this agent on your own machine, or choose a model of one of your API keys.";
 const CHATGPT_PLAN_MISSING =
-	"Connect your ChatGPT plan to run Windlass here: run npx @windlassai/cli connect codex, or choose a model of a Settings key (such as openai/…).";
+	"Connect your ChatGPT plan to run Windlass here: run npx @windlassai/cli connect codex, or choose a model of one of your API keys.";
 
 /**
  * Hosted Windlass's unqualified models run on the ChatGPT plan, pinned like any plan and behind the same kill switch
