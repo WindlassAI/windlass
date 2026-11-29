@@ -46,7 +46,8 @@ mkdir -p "$history" "$logs"
 
 say() { echo "release: $*"; }
 die() { echo "release FAILED: $*" >&2; exit 1; }
-setting() { grep -E "^$1=" "$env_file" | tail -1 | cut -d= -f2-; }
+# Prints nothing for a name the file does not set: the checks below then say which one is missing.
+setting() { grep -E "^$1=" "$env_file" | tail -1 | cut -d= -f2- || true; }
 dc() { docker compose --env-file "$1" -f "$kit/compose.yaml" "${@:2}"; }
 
 rel=$(git rev-parse --short=7 HEAD)
@@ -55,6 +56,7 @@ cur=$(setting SELFHOST_RELEASE)
 node=$(setting RIVET_NODE_VERSION)
 etag=$(setting SELFHOST_ENGINE_TAG)
 [[ -n $project ]] || die "COMPOSE_PROJECT_NAME is not set in $env_file"
+grep -q '^SELFHOST_RELEASE=' "$env_file" || die "SELFHOST_RELEASE is not set in $env_file; the release is recorded on that line"
 [[ -n $etag ]] || die "SELFHOST_ENGINE_TAG is not set in $env_file; tag the engine image once and set it (README: Engine readiness)"
 [[ $node =~ ^[0-9]+$ ]] || die "RIVET_NODE_VERSION is not a number in $env_file"
 [[ -z $image || $image =~ ^[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}$ ]] || die "SELFHOST_RELEASE_IMAGE must be <name>@sha256:<digest>"

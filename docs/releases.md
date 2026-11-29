@@ -84,6 +84,33 @@ from the new image (its `capabilities` command lists `session-backups`), and aft
 machine session: a turn logs `[wlp] backup.saved`, `docker volume ls` shows the backups volume, and
 removing the session's container then sending a prompt logs `[wlp] backup.restored`.
 
+## Cut a platform release
+
+A platform release is what people self-host ([self-hosting.md](self-hosting.md)): the server and engine images for
+amd64 and arm64 under one version, and a bundle with a Compose file that runs them by digest. The hosted deployment
+does not use it; it releases commits of `main` ([CI deploys](../deploy/selfhost/README.md#ci-deploys)).
+
+1. Dispatch a dry build from reviewed `main`. It builds both images for both architectures and publishes nothing.
+
+   ```sh
+   gh workflow run platform-release.yml --repo WindlassAI/windlass-platform --ref main -f version=<version> -f push=false
+   ```
+
+2. Tag that commit `platform-v<version>` and push the tag. [Platform release](../.github/workflows/platform-release.yml)
+   pushes `windlass-platform-server:<version>` and `windlass-platform-engine:<version>`, signs both indexes, builds
+   the bundle with `scripts/selfhost-bundle.mjs`, signs the bundle and `release.json`, checks every signature and
+   drafts the GitHub release.
+3. A new GHCR package starts private. Make `windlass-platform-engine` and `windlass-platform-server` public in the
+   organisation's package settings, then check an anonymous pull of both digests in `release.json`.
+4. Install the bundle on a clean host as [self-hosting.md](self-hosting.md) says, or upgrade a test stack to it.
+   Write the release notes: say whether the engine changed and whether the release is a required stop.
+5. Publish the reviewed draft in GitHub Releases.
+
+`scripts/selfhost-bundle.mjs` makes the bundle's Compose file from `deploy/selfhost/compose.yaml` by named edits and
+fails when one no longer applies. After changing that Compose file, run `node --test scripts/selfhost-bundle-check.mjs`
+and update the edit it names. A file the stack reads from the checkout must also be copied into its image, and a
+script the bundle needs added to `kitFiles`.
+
 ## Publish the CLI
 
 `@windlassai/cli` (`cli/`) is the `npx @windlassai/cli connect …` command the web shows for plans and machines. It

@@ -7,19 +7,30 @@ case "$stack" in
   live) http=26440; gateway=26420; demo=0; target=production; signin=local ;;
   *) exit 2 ;;
 esac
-root=$(git rev-parse --show-toplevel)
+kit=$(cd -- "$(dirname -- "$0")" && pwd)
+# A release bundle (release.json beside this script) runs published images: there is no checkout, the env files go
+# to a private directory of their own, and the release's Compose file names the images and the node version.
+bundle=0
+[[ ! -f $kit/release.json ]] || bundle=1
 # SELFHOST_ENV_DIR keeps the stack and server env files outside every checkout (mode 700).
-dir=${SELFHOST_ENV_DIR:-$root/.data/selfhost}
+if (( bundle )); then
+  dir=${SELFHOST_ENV_DIR:-$HOME/.config/windlass-platform/$stack}
+  private=1
+else
+  root=$(git rev-parse --show-toplevel)
+  dir=${SELFHOST_ENV_DIR:-$root/.data/selfhost}
+  private=0
+  [[ -z ${SELFHOST_ENV_DIR:-} ]] || private=1
+fi
 mkdir -p -- "$dir"
 dir=$(cd -- "$dir" && pwd)
-[[ -z ${SELFHOST_ENV_DIR:-} ]] || chmod 700 -- "$dir"
+(( ! private )) || chmod 700 -- "$dir"
 if [[ $stack == live ]] && git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   echo "Warning: $dir is inside a Git checkout. Set SELFHOST_ENV_DIR to a private directory outside every checkout." >&2
 fi
 file="$dir/$stack.env"
 admin_token=$(openssl rand -hex 32)
 signing_secret=$(openssl rand -hex 32)
-release=$(git rev-parse --short HEAD)
 tmp=$(mktemp "$dir/init.XXXXXXXX")
 trap 'rm -f -- "$tmp"' EXIT
 {
@@ -39,12 +50,19 @@ trap 'rm -f -- "$tmp"' EXIT
   echo "WLP_REQUIRE_SIGNED_RUNNER=0"
   echo "WLP_SANDBOX=fake"
   echo "WLP_DEMO=$demo"
-  echo "SELFHOST_SERVER_TARGET=$target"
   echo "WLP_SIGNIN_RUNNER=$signin"
-  echo "SELFHOST_RELEASE=$release"
-  echo "RIVET_NODE_VERSION=1"
+  if (( ! bundle )); then
+    echo "SELFHOST_SERVER_TARGET=$target"
+    echo "SELFHOST_RELEASE=$(git rev-parse --short HEAD)"
+    echo "RIVET_NODE_VERSION=1"
+  fi
   echo "SELFHOST_ISSUER_GENERATION=1"
-  if [[ -n ${SELFHOST_ENV_DIR:-} ]]; then echo "SELFHOST_SERVER_ENV_FILE=$dir/wlp-$stack.server.env"; fi
+  if (( private )); then echo "SELFHOST_SERVER_ENV_FILE=$dir/wlp-$stack.server.env"; fi
 } > "$tmp"
 ln -- "$tmp" "$file"
 echo "Created $file"
+# The server env file the stack env file names: application settings such as the sign-in allowlist go here.
+if (( private )) && [[ ! -e $dir/wlp-$stack.server.env ]]; then
+  echo "# Server settings for wlp-$stack, one NAME=value per line (docs/configuration.md)." > "$dir/wlp-$stack.server.env"
+  echo "Created $dir/wlp-$stack.server.env"
+fi

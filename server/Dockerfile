@@ -65,6 +65,8 @@ COPY sandbox/relay sandbox/relay
 COPY runner/src/egress-proxy.mjs runner/src/
 # The fake layer replays these; config.ts names the directory.
 COPY fixtures fixtures
+# The self-host stack runs this before the server: it creates the engine's namespace and pool on a new install.
+COPY deploy/selfhost/bootstrap.mjs server/bootstrap.mjs
 
 # The web app, served by this server on its own port: the platform has one address.
 COPY --from=web /app/web/dist /app/web/dist

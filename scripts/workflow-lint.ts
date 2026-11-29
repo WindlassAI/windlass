@@ -14,7 +14,17 @@ requireRule(
 	"Only contents: read is allowed at workflow scope",
 );
 requireRule(!("pull_request_target" in workflow.on), "Unexpected privileged trigger");
-const pushJobs = ["sandbox", "sandbox-index", "harness", "harness-index", "runner", "sign", "daytona", "server-image"];
+const pushJobs = [
+	"sandbox",
+	"sandbox-index",
+	"harness",
+	"harness-index",
+	"runner",
+	"sign",
+	"daytona",
+	"server-image",
+	"platform-image",
+];
 // Jobs that sign images or assume a cloud role with a GitHub OIDC token.
 const tokenJobs = ["sign", "release", "daytona", "server-image", "deploy"];
 for (const [name, job] of Object.entries(workflow.jobs) as [string, Job][]) {
