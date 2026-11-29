@@ -163,16 +163,16 @@ it("moves from the repository to the agents to a first item, filed through the e
 	}));
 	await click("Start item");
 	await settle(30);
-	// Codex is the agent something pays for on Hosted.
+	// An OpenAI key pays for Windlass, which is preferred wherever it can run: no other agent is named.
 	expect(filed).toMatchObject([
 		{
 			repository: { id: 7101 },
 			title: "Fix #142: Tide table shows yesterday after midnight UTC",
-			harness: "codex",
 			mode: "single",
 			start: true,
 		},
 	]);
+	expect(filed[0]?.harness).toBeUndefined();
 	const [item] = await client.user(newbie).listItems();
 	expect(item?.title).toBe("Fix #142: Tide table shows yesterday after midnight UTC");
 	expect(location.pathname).toBe(`/items/${item!.id}`);
