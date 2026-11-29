@@ -1,0 +1,104 @@
+name: Deploy
+
+# Releases a commit of main to the production host after the owner approves the `production` environment: GitHub
+# OIDC -> an AWS role that may only run AWS-RunShellScript on that one instance -> SSM Run Command, which runs
+# deploy/selfhost/pull-release.sh there as the stack's user with the signed server image server-image.yml built for
+# the commit. No SSH, no stored AWS keys; the host's secrets never leave it. Roll back by deploying an earlier commit.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        type: string
+        default: ''
+        description: 'Commit of main to deploy (full or short SHA; blank = main HEAD)'
+      dry_run:
+        type: boolean
+        default: true
+        description: 'Dry run: pull and verify the image and print the plan, change nothing'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+      # Resolves the image digest also while the package is still private.
+      packages: read
+    env:
+      IMAGE: ghcr.io/windlassai/windlass-platform-server
+      DEPLOY_USER: ${{ vars.DEPLOY_USER || 'ubuntu' }}
+      DEPLOY_CHECKOUT: ${{ vars.DEPLOY_CHECKOUT || '/home/ubuntu/projects/wlp-deploy' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the commit and its signed image
+        id: plan
+        env:
+          REF_INPUT: ${{ inputs.ref }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ref=${REF_INPUT:-main}
+          [[ "$ref" == main || "$ref" =~ ^[0-9a-f]{7,40}$ ]] || { echo "::error::ref must be main or a commit SHA"; exit 1; }
+          [[ "$ref" == main ]] && ref=origin/main
+          sha=$(git rev-parse --verify --quiet "$ref^{commit}") || { echo "::error::no commit $REF_INPUT"; exit 1; }
+          git merge-base --is-ancestor "$sha" origin/main || { echo "::error::$sha is not on main"; exit 1; }
+          tag="sha-${sha:0:12}"
+          repo=${IMAGE#ghcr.io/}
+          token=$(curl -fsS -u "$GITHUB_ACTOR:$GH_TOKEN" "https://ghcr.io/token?scope=repository:$repo:pull&service=ghcr.io" | jq -er .token)
+          accept='application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json'
+          code=$(curl -sS -o /dev/null -D "$RUNNER_TEMP/headers" -w '%{http_code}' -I -H "Authorization: Bearer $token" -H "Accept: $accept" "https://ghcr.io/v2/$repo/manifests/$tag")
+          if [[ "$code" != 200 ]]; then
+            echo "::error::no image $IMAGE:$tag (HTTP $code): wait for or run the Server image workflow for $sha"
+            exit 1
+          fi
+          digest=$(tr -d '\r' < "$RUNNER_TEMP/headers" | awk -F': ' 'tolower($1) == "docker-content-digest" {print $2}')
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "::error::no digest for $IMAGE:$tag"; exit 1; }
+          printf '%s\n' "sha=$sha" "image=$IMAGE@$digest" >> "$GITHUB_OUTPUT"
+          printf 'Deploying `%s` (%s) as `%s@%s`, dry run: %s\n' "$sha" "$(git log -1 --format=%s "$sha")" "$IMAGE" "$digest" "$DRY_RUN" >> "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: deploy-${{ github.run_id }}
+      - name: Run the release on the host and wait for it
+        env:
+          INSTANCE: ${{ vars.EC2_INSTANCE_ID }}
+          SHA: ${{ steps.plan.outputs.sha }}
+          REF_IMAGE: ${{ steps.plan.outputs.image }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          [[ "$INSTANCE" =~ ^i-[0-9a-f]{8,17}$ ]] || { echo "::error::EC2_INSTANCE_ID is not an instance ID"; exit 1; }
+          script=$(deploy/selfhost/deploy-command.sh "$DEPLOY_USER" "$DEPLOY_CHECKOUT" "$SHA" "$REF_IMAGE" "$DRY_RUN")
+          echo "::group::Command sent to the host (as root, base64-wrapped)"; echo "$script"; echo "::endgroup::"
+          # Base64 keeps the script intact through the document's shell; it holds no secrets.
+          params=$(jq -cn --arg c "bash -c \"\$(echo $(base64 -w0 <<< "$script") | base64 -d)\"" '{commands: [$c], executionTimeout: ["3300"]}')
+          id=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name AWS-RunShellScript \
+            --comment "deploy ${SHA:0:12} dry=$DRY_RUN run $GITHUB_RUN_ID" --timeout-seconds 600 \
+            --parameters "$params" --query Command.CommandId --output text)
+          echo "SSM command $id"
+          status=Pending
+          for _ in $(seq 1 345); do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Pending|InProgress|Delayed|Cancelling) continue ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" > "$RUNNER_TEMP/result.json" || true
+          echo "::group::Host output"; jq -r '.StandardOutputContent // ""' "$RUNNER_TEMP/result.json"; echo "::endgroup::"
+          echo "::group::Host errors"; jq -r '.StandardErrorContent // ""' "$RUNNER_TEMP/result.json"; echo "::endgroup::"
+          jq -r '"status: \(.Status // "unknown"), exit code: \(.ResponseCode // "none")"' "$RUNNER_TEMP/result.json"
+          [[ "$status" == Success ]] || { echo "::error::the release on the host ended $status"; exit 1; }
+        shell: bash
