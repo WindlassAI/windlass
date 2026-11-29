@@ -311,7 +311,7 @@ describe("the mock's work items", () => {
 		expect(
 			[...said].some(line =>
 				line.startsWith(
-					"CI was not read: GitHub does not let the platform see this repository's checks (“Resource not accessible by integration”).",
+					"CI was not read: GitHub did not let Windlass read CI for this repository (“Resource not accessible by integration”).",
 				),
 			),
 		).toBe(true);
@@ -337,7 +337,7 @@ describe("the mock's work items", () => {
 			{
 				state: "unread",
 				runs,
-				said: "GitHub listed more checks than the platform reads, and none of those it read failed",
+				said: "GitHub listed more checks than Windlass reads, and none of those it read failed",
 			},
 			{ state: "not_permitted", runs: [], said: null },
 			{ state: "not_permitted", runs: [], said: "Resource not accessible by integration" },
@@ -369,22 +369,22 @@ describe("the mock's work items", () => {
 		// The cases CI decides, each seeded: no checks and CI passed is ready; checks that passed stand in for CI not read; neither is not verified.
 		const words = seeded.map(verdictSaid);
 		expect(words).toContain(
-			"Ready for review. No checks are set for this repository; CI decides. CI passed (3 checks).",
+			"Ready for review. You haven't set any checks for this repository; CI is the test. CI passed (3 checks).",
 		);
 		expect(words).toContain(
-			"Your checks passed; CI has not been read. The 2 checks that applied passed when the agent's turn 1 ended. CI could not be read: GitHub did not answer while the platform waited for it. The pull request's own page shows its CI.",
+			"Your checks passed; CI has not been read. 2 checks passed on the latest change. CI could not be read: GitHub did not answer while Windlass waited for it. The pull request's own page shows its CI.",
 		);
 		expect(words).toContain(
-			"Not verified. No checks are set for this repository; CI decides. CI could not be read: GitHub did not answer while the platform waited for it. The pull request's own page shows its CI.",
+			"Not verified. You haven't set any checks for this repository; CI is the test. CI could not be read: GitHub did not answer while Windlass waited for it. The pull request's own page shows its CI.",
 		);
 		expect(words).toContain(
-			"Not verified. No checks are set for this repository; CI decides. CI could not be read in full: GitHub listed more checks than the platform reads, and none of those it read failed. The pull request's own page shows its CI.",
+			"Not verified. You haven't set any checks for this repository; CI is the test. CI could not be read: GitHub listed more checks than Windlass reads, and none of those it read failed. The pull request's own page shows its CI.",
 		);
 		expect(words).toContain(
-			"Ready for review. The check that applied passed when the agent's turn 1 ended. CI ran, and nothing in it passed: its 2 checks were skipped, cancelled or neutral.",
+			"Ready for review. The check that applied passed on the latest change. CI ran, and nothing in it passed: its 2 checks were skipped, cancelled or neutral.",
 		);
 		expect(words).toContain(
-			"Needs a look. No checks are set for this repository; CI decides. CI passed (3 checks). Test files were deleted or renamed away: test/export-csv.test.ts.",
+			"Needs a look. You haven't set any checks for this repository; CI is the test. CI passed (3 checks). Test files were deleted or renamed away: test/export-csv.test.ts.",
 		);
 	});
 

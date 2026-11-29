@@ -496,11 +496,11 @@ try {
 	const prepare = (expected: string, kinds?: Parameters<typeof prepareGitlabMerge>[6]) =>
 		prepareGitlabMerge(hub, mr.number, expected, mr.base, observed.baseTip, "i_protocol", kinds);
 	const merge = async (expected: string) => (await prepare(expected))();
-	await assert.rejects(merge("1".repeat(40)), /reviewed head and base/);
-	await assert.rejects(merge(head), /feedback/); // The earlier unhandled human note.
+	await assert.rejects(merge("1".repeat(40)), /GitLab can't merge this as reviewed/);
+	await assert.rejects(merge(head), /Someone commented on the merge request/); // The earlier unhandled human note.
 	await host.updateComment(token, owner, name, note, "<!-- windlass-item:i_protocol -->\nVerdict");
 	detached.status = "failed";
-	await assert.rejects(merge(head), /CI no longer passes/);
+	await assert.rejects(merge(head), /The pipeline no longer passes/);
 	detached.status = "success";
 	const changed = await app.changedPaths(token, projectId, observed.baseTip!, head);
 	assert.ok(
@@ -511,7 +511,7 @@ try {
 	const ready = await prepare(head, [...kinds]);
 	// The head moves between the reads and the merge: the recheck refuses, and nothing is merged.
 	const late = fixture.commit(project, branch, { "late.md": "late" }, "Late push");
-	await assert.rejects(ready(), /changed before merge/);
+	await assert.rejects(ready(), /changed while Windlass was merging it/);
 	assert.equal((await host.readPull(token, owner, name, mr.number)).state, "open");
 	execFileSync("git", ["update-ref", `refs/heads/${branch}`, head, late], { cwd: project.path });
 	await (await prepare(head, [...kinds]))();

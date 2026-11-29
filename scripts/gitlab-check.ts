@@ -341,6 +341,14 @@ async function intakeChecks(
 					return item.state === "review" && item.verdict?.ci === "passed" && item;
 				});
 				assert.equal(review.pullRequest?.number, mr.iid);
+				// What Windlass writes on the merge request is in GitLab's words, and the description holds no prompt text.
+				const handoff = await until("the hand-off note on the merge request", async () =>
+					mr.notes.find(n => n.body.startsWith(`<!-- windlass-item:${row.id} -->`)),
+				);
+				assert.match(handoff.body, /\(checked at [0-9a-f]{7}\)/);
+				assert.doesNotMatch(handoff.body, /GitHub|pull request|github\.com/);
+				assert.doesNotMatch(mr.description, /Take it as a description|GitLab note:/);
+				assert.match(mr.description, new RegExp(`Closes #${target.iid}`));
 				assert.equal(mr.state, "opened", "intake must not auto-merge untrusted text");
 				await until("the status note says the merge request is ready", async () =>
 					status()[0]?.body.includes(`**Status:** Merge request !${mr.iid} is ready for review.`),

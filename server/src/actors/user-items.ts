@@ -1242,6 +1242,7 @@ async function makeItem(
 				...(session?.item?.signIn && { signIn: session.item.signIn }),
 			},
 		});
+		if (repository.provider) item.host = repository.provider;
 		item.runRole = role;
 		item.context = context;
 		item.resolved = run;

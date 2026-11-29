@@ -151,27 +151,43 @@ export function integrationWords(run: IntegrationView | undefined): string {
 	}
 }
 
+/** Where the combined run stands, as a line in each PR's section; nothing before it has run. */
+function integrationLine(run: IntegrationView | undefined): string | null {
+	if (!run || run.state === "not_run") return null;
+	const at = run.url ? ` (${run.url})` : "";
+	switch (run.state) {
+		case "queued":
+		case "running":
+			return `The combined test run of all of them is running${at}.`;
+		case "stale":
+			return "The combined test run is out of date: a branch changed after it ran.";
+		case "unavailable":
+			return `The combined test run could not run${run.said ? `: ${commentText(run.said, 300)}` : ""}.`;
+		default:
+			return `The combined test run of all of them ${run.state.replace("_", " ")}${at}.`;
+	}
+}
+
 /**
- * The managed section of `alias`'s PR: the full address of every other PR of the feature, its role, the
- * merge order and the combined run's result. No closing keyword: the origin issue is not closed by the
- * first of several merges.
+ * The managed section of `alias`'s PR: the full address of every other PR of the feature, the merge order and the
+ * combined run's result. No closing keyword: the origin issue is not closed by the first of several merges.
  */
 export function linkSection(item: FactoryItem, alias: string, plan = item.approvedPlan): string {
 	const own = repoOf(item, alias);
 	const order =
 		plan?.mergeOrder ??
 		item.repos!.map(r => ({ repo: r.alias, prerequisite: [] }) as Pick<MergeStep, "repo" | "prerequisite">);
-	const role = (r: FeatureRepoState) => (isPrimary(item, r) ? "primary" : "sibling");
 	const others = item
 		.repos!.filter(r => r !== own)
-		.map(r => `- ${role(r)} ${r.alias}: ${r.pr ? r.pr.url : fullName(r) + " (not opened yet)"}`);
+		.map(r => `- ${r.alias}: ${r.pr ? r.pr.url : fullName(r) + " (not opened yet)"}`);
+	const integration = integrationLine(item.integration);
 	return [
 		SECTION_START,
-		`**Cross-repo feature** “${commentText(item.task.title, MAX_TITLE_CHARS)}” (this pull request: ${role(own)}, ${own.alias}, ${fullName(own)}).`,
+		`Part of “${commentText(item.task.title, MAX_TITLE_CHARS)}”, which changes ${item.repos!.length} repositories. This is the ${own.alias} pull request (${fullName(own)}). The others:`,
 		...others,
-		`Merge order: ${order.map((m, i) => `${i + 1}. ${m.repo}${m.prerequisite.length ? ` after ${m.prerequisite.join(", ")}` : ""}`).join(" ")}`,
-		integrationWords(item.integration) + ".",
-		"These pull requests stay drafts until the set is reviewed. Merge them in this order.",
+		`Merge in this order: ${order.map((m, i) => `${i + 1}. ${m.repo}${m.prerequisite.length ? ` after ${m.prerequisite.join(", ")}` : ""}`).join(" ")}`,
+		...(integration ? [integration] : []),
+		"All of these pull requests stay drafts until the set is reviewed.",
 		SECTION_END,
 	].join("\n");
 }

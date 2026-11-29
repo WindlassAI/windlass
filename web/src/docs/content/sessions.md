@@ -163,7 +163,7 @@ The agent can also push its work to the session's branch, and fetch the branch i
 
 ### What was verified
 
-Every pull request the platform opens ends its description with a section, **What was verified**. The platform writes it from what Windlass recorded of the checks, not from what the agent wrote, and writes it again with every push. Text you add elsewhere in the description stays.
+Every pull request the platform opens ends its description with a section, **What was verified**. The platform writes it from what Windlass recorded of the checks, not from what the agent wrote, and writes it again with every push. A Plan-first feature's pull request gets it at handoff, from the checks and CI on the assembled work. The agent's own text sits in a block of its own at the top, which a later push writes again. Text you add outside that block and the section stays.
 
 The section says:
 

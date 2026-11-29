@@ -14,6 +14,8 @@ import { environmentFailure } from "../factory/check-environment.js";
 import { plannerReadiness } from "../factory/readiness.js";
 import { newAgent } from "../factory/budget.js";
 import { networkBody, unionNetwork } from "../blocked-network.js";
+import { descriptionBlock, withDescription } from "../codehost/description.js";
+import { withVerifiedSection } from "../verified.js";
 import type { NetworkReceipt, ActorClient } from "./internal.js";
 import { HIDDEN } from "../agent-publish.js";
 import { readFeedback, feedbackId, type FeedbackNotice, type FeedbackSubject } from "./github-inbox.js";
@@ -21,6 +23,7 @@ import { sources, untrustedWords } from "../factory/untrusted.js";
 import {
 	batchText,
 	cleanFeedback,
+	declinedReply,
 	feedbackWords,
 	fingerprint,
 	fits,
@@ -31,7 +34,6 @@ import {
 import { isAddressed } from "../codehost/address.js";
 import type { FeedbackBatch, FeedbackEntry, HostedSplit } from "../contract.js";
 import { GithubProblem } from "../github/repos.js";
-import { verdictWords } from "../factory/verdict.js";
 import { mergeCandidate, requiredCiBranches } from "../factory/autonomy.js";
 import {
 	APPROVALS,
@@ -151,9 +153,11 @@ import {
 	upgradeSubtaskQuestion,
 } from "../factory/blueprint.js";
 import {
+	commentText,
 	feedbackComment,
 	itemComment,
-	reviewRoundComment,
+	reviewRunComment,
+	verdictSection,
 	requestedReviewBody,
 	reportBlocks,
 	REVIEW_OFF_REASON,
@@ -312,7 +316,8 @@ const ISSUE_CHANGE_WINDOW_MS = 15_000;
 type FeedbackEffect =
 	| { kind: "feedback_ready"; key: "pending"; at: number }
 	| { kind: "feedback_ack"; key: string }
-	| { kind: "feedback_comment"; key: string; run: number; who: string };
+	| { kind: "feedback_comment"; key: string; run: number; who: string }
+	| { kind: "feedback_declined"; key: string; pr: number; who: string; reason: string };
 /** `register`'s `repo`: a cross-repo feature's other repository, by alias, registered with that repository's directory. */
 type Effect =
 	| { kind: "review_comment"; key: string; pr: number; parts?: { id: string; label: string }[] }
@@ -1064,6 +1069,19 @@ async function take(
 							decision.ids[0],
 							ids,
 						);
+						if (decision.state === "declined" && next.pr) {
+							const authors = await tx.execute<{ author: string }>(
+								"SELECT DISTINCT json_extract(data,'$.author') AS author FROM feedback WHERE id IN (SELECT value FROM json_each(?))",
+								ids,
+							);
+							effects.push({
+								kind: "feedback_declined",
+								key: decision.ids[0]!,
+								pr: next.pr.number,
+								who: authors.map(row => "@" + row.author).join(", "),
+								reason: decision.reason,
+							});
+						}
 						if (decision.state !== "taken") continue;
 						await tx.execute("INSERT OR IGNORE INTO issue_actions SELECT value FROM json_each(?)", ids);
 						const writers = new Set<string>();
@@ -1540,6 +1558,16 @@ async function receiveFeedback(c: Ctx, notice: FeedbackNotice) {
 					oversized ? feedbackWords.oversized : feedbackWords.waiting,
 				);
 				added ||= !!rows.length;
+				if (oversized && rows.length && item.pr) {
+					const reply: FeedbackEffect = {
+						kind: "feedback_declined",
+						key: e.id,
+						pr: item.pr.number,
+						who: "@" + e.author,
+						reason: feedbackWords.oversized,
+					};
+					await tx.execute("INSERT OR IGNORE INTO effects VALUES(?,?,?,0)", rowId(reply), JSON.stringify(reply), now);
+				}
 				// A line delivery can beat its review; the review collects the still-pending line.
 				if (review && !rows.length)
 					await tx.execute(
@@ -2109,15 +2137,7 @@ async function prepareCompletedCheck(
 	const unfinished = handoff.unfinished === true;
 	effect.title = checkTitle(handoff.verdict, assessment, unfinished);
 	effect.conclusion = checkConclusion(handoff.verdict, assessment, unfinished);
-	effect.summary = checkSummary(
-		handoff.verdict,
-		assessment,
-		item.spent,
-		item.budget,
-		itemUrl(item.id),
-		itemAgent(item),
-		unfinished,
-	);
+	effect.summary = checkSummary(handoff.verdict, assessment, item.spent, itemUrl(item.id), itemAgent(item), unfinished);
 }
 
 /** Only the token request and the write treat a permission refusal as a finished effect. */
@@ -2279,12 +2299,13 @@ async function handoffOnGithub(c: Ctx, meta: ItemMeta, number: number, effect: H
 				const [reviewRow] = effect.review
 					? await c.db.execute<{ data: string }>("SELECT data FROM reviews WHERE id = ?", effect.review)
 					: [];
-				const body = itemComment(verdict, effect.words, await latestReport(c.db, verdict.run), {
+				const body = itemComment(verdict, await latestReport(c.db, verdict.run), {
 					filed: reviewRow ? (JSON.parse(reviewRow.data) as ItemReview) : null,
 					reason: effect.reviewNone,
 					unfinished: effect.unfinished,
 					owner,
 					name,
+					webUrl: hub.webUrl,
 				});
 				await writeMarkedComment(c, hub, token, owner, name, number, body);
 			},
@@ -2294,6 +2315,32 @@ async function handoffOnGithub(c: Ctx, meta: ItemMeta, number: number, effect: H
 		await handoffProblem(c, effect, `Could not ${action}${status}. The platform will try again.`);
 		throw error;
 	}
+}
+
+/**
+ * A feature's pull request gets its "What was verified" section at handoff, as a single item's gets it at each push. Only
+ * that section is written: the rest of the description stays. A failure leaves the description as it was and is logged.
+ */
+async function describeFeatureChecks(c: Ctx, meta: ItemMeta, pr: number, verdict: Verdict): Promise<void> {
+	try {
+		const hub = await hostOf(c, meta, "write");
+		await hub.withToken({ pull_requests: "write" }, async token => {
+			const pull = await hub.host.readPull(token, hub.owner, hub.name, pr);
+			const body = withVerifiedSection(pull.body, verdictSection(verdict));
+			if (body !== pull.body.trim())
+				await hub.host.updatePull(token, hub.owner, hub.name, pr, { title: pull.title, body });
+		});
+	} catch (error) {
+		c.log.warn({
+			msg: "could not write what was verified into the feature's description",
+			error: describeError(error),
+		});
+	}
+}
+
+/** A feature's draft description until its parts are in: what is going on, then the plan's goal. */
+function featureDraftText(item: FactoryItem): string {
+	return `Windlass is still building this in parts. It asks for your review when every part is in.\n\n${item.featurePlan!.spec.goal}`;
 }
 
 function itemNetwork(meta: Pick<ItemMeta, "blockedSessions">) {
@@ -2355,7 +2402,8 @@ export function live(item: FactoryItem, effect: Effect): boolean {
 		return !!item.awaitingPlace && item.state === "waiting" && item.wait?.retryAt === effect.at;
 	if (effect.kind === "requested_review") return !ENDED.has(item.state) && item.requestedReview?.key === effect.key;
 	if (effect.kind === "post_requested_review") return !ENDED.has(item.state);
-	if (effect.kind === "feedback_ready" || effect.kind === "feedback_ack") return true;
+	if (effect.kind === "feedback_ready" || effect.kind === "feedback_ack" || effect.kind === "feedback_declined")
+		return true;
 	if (effect.kind === "feedback_comment")
 		return item.run?.n === effect.run && item.state !== "review" && !ENDED.has(item.state);
 	if (effect.kind === "merge_feature_target")
@@ -2612,10 +2660,9 @@ async function crossOpenOrDescribe(
 						seed: repo.seed!,
 						author,
 						created: meta.createdAt,
-						body: networkBody(
-							withSection(item.featurePlan!.spec.goal, linkSection(item, repo.alias)),
-							itemNetwork(meta),
-							false,
+						body: withSection(
+							descriptionBlock(networkBody(featureDraftText(item), itemNetwork(meta), false)),
+							linkSection(item, repo.alias),
 						),
 						draftOnly: true,
 					});
@@ -2644,11 +2691,15 @@ async function crossOpenOrDescribe(
 			await tokenStep(
 				await appHost(c, meta, "write", repo),
 				{ pull_requests: "write" },
-				({ host, token, owner, name }) =>
-					host.updatePull(token, owner, name, pr, {
+				async ({ host, token, owner, name }) => {
+					// Only Windlass's block and the link section are written again: a person's own text stays.
+					const pull = await host.readPull(token, owner, name, pr);
+					const own = withDescription(pull.body, networkBody(text, itemNetwork(meta), false));
+					await host.updatePull(token, owner, name, pr, {
 						title: item.task.title,
-						body: networkBody(withSection(text, linkSection(item, repo.alias)), itemNetwork(meta), false),
-					}),
+						body: withSection(own, linkSection(item, repo.alias)),
+					});
+				},
 			);
 		}
 		await take(c, {
@@ -2868,16 +2919,18 @@ async function dispatchFeature(
 				const { app, host, owner, name } = hub;
 				if (effect.kind === "describe_feature") {
 					const report = await latestReport(c.db, item.run!.n);
-					const body = [
+					const text = [
 						report?.title,
 						...(report?.blocks.map(b => ("text" in b ? b.text : "")) ?? []),
 						meta.github && "Closes #" + meta.github.origin.issue.number + ".",
 					]
 						.filter(Boolean)
 						.join("\n\n");
+					// Only Windlass's block is written again: what a person added to the description stays.
+					const pull = await host.readPull(token, owner, name, item.pr!.number);
 					await host.updatePull(token, owner, name, item.pr!.number, {
 						title: item.task.title,
-						body: networkBody(body, itemNetwork(meta), hub.repository.private),
+						body: withDescription(pull.body, networkBody(text, itemNetwork(meta), hub.repository.private)),
 					});
 					await take(c, {
 						kind: "published",
@@ -2900,7 +2953,7 @@ async function dispatchFeature(
 						seed: item.seed,
 						author: hub.author,
 						created: meta.createdAt,
-						body: networkBody(item.featurePlan!.spec.goal, itemNetwork(meta), hub.repository.private),
+						body: descriptionBlock(networkBody(featureDraftText(item), itemNetwork(meta), hub.repository.private)),
 					});
 					await take(c, { kind: "feature_ready", key, ...opened, waitForCiOnEachPart, at: Date.now() });
 				}
@@ -3036,7 +3089,7 @@ async function pollCi(
 		const snapshot = await hostOf(c, meta)
 			.then(hub => gitlabCi(gitlabOf(hub), effect.head, number, item.task.base, autoMergeSingles))
 			.catch(() => ({
-				reading: { kind: "failed" as const, said: "GitLab CI could not be read." },
+				reading: { kind: "failed" as const, said: "GitLab did not answer" },
 				mergeable: null,
 				prHead: null,
 				baseSha: null,
@@ -3379,7 +3432,18 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 					count: reviews.reduce((n, r) => n + r.screenshots.length, report?.screenshots.length ?? 0),
 				});
 			}
-			const body = reviewRoundComment(item.id, review, hub, screenshots);
+			// One comment per run, written again after each of its reviews (requested reviews are GitHub reviews of their own).
+			const rounds = await c.db.execute<{ data: string }>(
+				"SELECT data FROM reviews WHERE run=? AND at<=? AND json_extract(data,'$.requestedPull') IS NULL ORDER BY at, rowid",
+				review.run,
+				review.at,
+			);
+			const body = reviewRunComment(
+				item.id,
+				rounds.map(row => JSON.parse(row.data) as ItemReview),
+				{ owner: hub.owner, name: hub.name, webUrl: hub.webUrl },
+				screenshots,
+			);
 			await hub.withToken({ pull_requests: "write" }, token =>
 				upsertMarkedComment(hub, token, hub.owner, hub.name, effect.pr, body),
 			);
@@ -3406,7 +3470,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 							base,
 							head,
 							key,
-							requestedReviewBody(item.id, review, repository),
+							requestedReviewBody(item.id, review, { ...repository, webUrl: undefined }),
 						),
 				);
 				said += " posted on GitHub.";
@@ -3435,6 +3499,17 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			await (await hostOf(c, meta)).acknowledge(effect.key);
 			return true;
 		}
+		case "feedback_declined": {
+			const hub = await hostOf(c, meta);
+			if (!hub.caps.feedback) return true;
+			// Marked, so a retry after a lost reply finds the comment instead of posting it twice.
+			const marker = `<!-- windlass-feedback:${item.id}:${effect.key.replace(/[^\w:-]/g, "")} -->`;
+			const body = `${marker}\n\n${commentText(declinedReply(effect.who, effect.reason), 2000)}`;
+			await hub.withToken({ pull_requests: "write" }, token =>
+				upsertMarkedComment(hub, token, hub.owner, hub.name, effect.pr, body),
+			);
+			return true;
+		}
 		case "feedback_comment": {
 			const update = c.vars.handoff.then(async () => {
 				if (!live(c.vars.stored!.item, effect)) return;
@@ -3455,14 +3530,13 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						);
 						body = itemComment(
 							verdict,
-							verdictWords(verdict, null),
 							await latestReport(c.db, verdict.run),
 							{
 								filed: filed ? JSON.parse(filed.data) : null,
 								reason: null,
 								owner: hub.owner,
 								name: hub.name,
-								gitlabUrl: hub.webUrl,
+								webUrl: hub.webUrl,
 							},
 							effect,
 						);
@@ -3960,7 +4034,9 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			// Asked again after the lookup: a cancel stored while it was answered pushes nothing.
 			const now = c.vars.stored;
 			if (!now || !live(now.item, effect)) return false;
-			const body = meta.github ? `${item.task.body}\n\nCloses #${meta.github.origin.issue.number}.` : item.task.body;
+			// Used only where the agent filed no report: the task's text is written for the agent, never for the description.
+			const issue = meta.github?.origin.issue.number;
+			const body = issue ? `${item.task.title}\n\nCloses #${issue}.` : item.task.title;
 			const gitlab = meta.repository.provider === "gitlab";
 			let answer = await session
 				.internalPublish({
@@ -3977,9 +4053,11 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 				if (!c.vars.stored || !live(c.vars.stored.item, effect)) return false;
 				const pull = await session
 					.internalOpenFromPushed({
+						key: effect.key,
 						title: item.task.title.slice(0, MAX_PUBLISH_TITLE_CHARS),
-						body: networkBody(body, itemNetwork(meta), false).slice(0, MAX_PUBLISH_BODY_CHARS),
+						body: body.slice(0, MAX_PUBLISH_BODY_CHARS),
 						head: answer.head,
+						blockedNetwork: itemNetwork(meta),
 					})
 					.catch(onGone);
 				if (pull === gone) return true;
@@ -4225,18 +4303,19 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						}
 					}
 				}
+				if (latest.mode === "orchestrate") await describeFeatureChecks(c, meta, latest.pr.number, effect.verdict);
 				if (meta.repository.provider === "gitlab") {
 					const hub = await hostOf(c, meta);
 					const [filed] = effect.review
 						? await c.db.execute<{ data: string }>("SELECT data FROM reviews WHERE id=?", effect.review)
 						: [];
-					const body = itemComment(effect.verdict, effect.words, await latestReport(c.db, effect.verdict.run), {
+					const body = itemComment(effect.verdict, await latestReport(c.db, effect.verdict.run), {
 						filed: filed ? JSON.parse(filed.data) : null,
 						reason: effect.reviewNone,
 						unfinished: effect.unfinished,
 						owner: hub.owner,
 						name: hub.name,
-						gitlabUrl: hub.webUrl,
+						webUrl: hub.webUrl,
 					});
 					await hub.withToken({ pull_requests: "write" }, token =>
 						writeMarkedComment(c, hub, token, hub.owner, hub.name, latest.pr!.number, body),
@@ -5078,7 +5157,7 @@ export const workItem = actor({
 				if (stored?.meta.repository.provider !== "gitlab") throw refused("This item has no GitLab merge request.");
 				const { item, meta } = stored;
 				if (!reviewedHead || item.head !== reviewedHead)
-					throw refused("The head changed. Review the current commit before merging.");
+					throw refused("The merge request has a newer commit. Review it before merging.");
 				if (item.state === "done") return null;
 				const head = item.head,
 					pr = item.pr?.number,
@@ -5099,7 +5178,9 @@ export const workItem = actor({
 					!base ||
 					base.head !== head
 				)
-					throw refused("Merge requires a handed-over item with a passing verdict and pipeline for this head.");
+					throw refused(
+						"This can be merged once the latest commit has passed its checks and the pipeline, and the item is ready for your review.",
+					);
 				const key = prPollKey(item);
 				if (!key) throw refused("The item is not waiting for a merge.");
 				return { meta, head, pr, target: item.task.base, base: base.sha, key, itemId: item.id };
@@ -5132,7 +5213,9 @@ export const workItem = actor({
 				return { key: now.key, head: now.head };
 			});
 			if (receipt && !matches(await hub.pull(ready.pr)))
-				throw refused(failure ? describeError(failure) : "GitLab has not confirmed a merge at this head and base.");
+				throw refused(
+					failure ? describeError(failure) : "GitLab hasn't confirmed the merge yet. Refresh the item in a moment.",
+				);
 			if (receipt)
 				await take(c, {
 					kind: "pr_read",

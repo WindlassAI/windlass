@@ -49,6 +49,8 @@ import {
 } from "../contract.js";
 import { billing } from "../billing/config.js";
 import type { BlockedNetwork, NetworkBlockedItem, PullRequestInfo } from "../contract.js";
+import { MAX_PUBLISH_BODY_CHARS } from "../contract/limits.js";
+import { networkBody } from "../blocked-network.js";
 import { githubApp } from "../github/app.js";
 import { materializeInput, removeInputs } from "../github/git.js";
 import { INPUTS_DIRECTORY } from "../factory/cross-repo.js";
@@ -579,6 +581,16 @@ async function executeTurn(
 	heartbeat(c, false);
 	await closeTurn(c, t, segment.segmentUsage, segment.modelKey);
 	await settleAfterTurn(c, t, release);
+}
+
+/** What an item's push says on its pull or merge request: the report its agent filed in this run, or what the item gave. */
+function reportMessage(meta: SessionMeta, input: { key: string; title: string; body: string }) {
+	const report = meta.report?.run === Number(String(input.key ?? "").split(":")[1]) ? meta.report : null;
+	if (!report) return { title: String(input.title ?? meta.title), body: String(input.body ?? "") };
+	const body = [report.description, report.concerns ? `**What the agent is unsure of:** ${report.concerns}` : ""]
+		.filter(part => part !== "")
+		.join("\n\n");
+	return { title: report.title || String(input.title ?? meta.title), body };
 }
 
 const TURN_HOOKS: TurnHooks = {
@@ -3236,10 +3248,16 @@ export const agentSession = actor({
 
 		internalOpenFromPushed: async (
 			c,
-			input: { title: string; body: string; head: string },
+			input: { key: string; title: string; body: string; head: string; blockedNetwork?: BlockedNetwork },
 		): Promise<PullRequestInfo> => {
 			requireServiceFor(c, "call");
-			return openGitlabItemPull(c, liveMeta(c), input);
+			const meta = liveMeta(c);
+			const { title, body } = reportMessage(meta, input);
+			return openGitlabItemPull(c, meta, {
+				head: input.head,
+				title,
+				body: networkBody(body, input.blockedNetwork, false).slice(0, MAX_PUBLISH_BODY_CHARS),
+			});
 		},
 
 		internalPublish: async (
@@ -3267,18 +3285,12 @@ export const agentSession = actor({
 			c.vars.publishing = true;
 			const release = takeSandbox(c);
 			try {
-				const report = meta.report?.run === Number(input.key.split(":")[1]) ? meta.report : null;
-				const body = report
-					? [report.description, report.concerns ? `**What the agent is unsure of:** ${report.concerns}` : ""]
-							.filter(part => part !== "")
-							.join("\n\n")
-					: String(input?.body ?? "");
 				const result = await c.keepAwake(
 					publishSession(
 						c,
 						meta,
 						repo,
-						{ title: report?.title || String(input?.title ?? meta.title), body },
+						reportMessage(meta, input),
 						true,
 						input.branchOnly,
 						input.blockedNetwork,

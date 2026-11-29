@@ -1,5 +1,6 @@
 // Publishing the branch and deciding what an item's CI reading means.
 import { mergeCandidate } from "./autonomy.js";
+import { hostCaps } from "../codehost/capabilities.js";
 import { CI_POLLING, type CiReading, ciPollEvery, workflowOverdue } from "../codehost/ci.js";
 import { spellSeconds } from "../usage.js";
 import { choice } from "./answered.js";
@@ -10,6 +11,7 @@ import { ciFingerprint, ciSentence, gateResult, verdictCi } from "./verdict.js";
 import {
 	ask,
 	askRemoved,
+	CHECK_TITLES,
 	automatic,
 	type Change,
 	checkTiming,
@@ -47,7 +49,7 @@ export function publish(c: Change): void {
 
 export function stopPendingChecks(c: Change): void {
 	for (const { sha, existingOnly } of c.item.pendingChecks ?? []) {
-		const title = "Stopped before it was verified";
+		const title = "Stopped before it was checked";
 		c.effects.push({
 			kind: "verified_check",
 			key: sha,
@@ -83,7 +85,7 @@ export function published(c: Change, fact: Extract<Fact, { kind: "published" }>)
 	c.enter("ci");
 	// The gate this commit rests on is kept with it: a later turn's gate is not about it until it is pushed.
 	run.ci = ciProgress(fact.head, c.at, run.gate, fact.webhooks);
-	if (fact.pr && !item.parent) pendingCheck(c, fact.head, `Waiting for CI on ${shortSha(fact.head)}`);
+	if (fact.pr && !item.parent) pendingCheck(c, fact.head, CHECK_TITLES.ci);
 	if (item.machineRemoved) return askRemoved(c);
 	if (item.parent && item.joinOnGate) {
 		const ci = run.ci;
@@ -404,7 +406,7 @@ export function decideCi(c: Change, fact: Extract<Fact, { kind: "ci_read" }>): v
 		const interrupted = reading.runs.filter(check => check.state === "cancelled" || check.environment);
 		const sentence =
 			state === "cancelled"
-				? ciSentence(verdictCi(ci))
+				? ciSentence(verdictCi(ci, c.item.host), c.item.host)
 				: "CI reported an environment failure in " + interrupted.map(check => check.name).join(", ") + ".";
 		if (
 			rerun?.some(
@@ -422,14 +424,14 @@ export function decideCi(c: Change, fact: Extract<Fact, { kind: "ci_read" }>): v
 			c.say("CI passed.");
 			return afterCi(c, ci);
 		case "not_permitted":
-			c.say("CI could not be read: GitHub does not let the platform see it.");
+			c.say(`CI could not be read: ${hostCaps(c.item.host).name} does not let Windlass see it.`);
 			if (canUpdateSubtask) return question("CI could not be read on this subtask.");
 			return afterCi(c, ci);
 		case "incomplete":
 			c.say(
 				reading.kind === "read" && reading.runs.length === 0
-					? "GitHub reported CI but supplied no readable check results."
-					: "CI has more checks than the platform reads; none of those it read failed.",
+					? `${hostCaps(c.item.host).name} reported CI but gave no results Windlass could read.`
+					: "CI has more checks than Windlass reads; none of those it read failed.",
 			);
 			if (canUpdateSubtask) return question("CI could not be read in full on this subtask.");
 			return afterCi(c, ci);
@@ -449,7 +451,7 @@ export function decideCi(c: Change, fact: Extract<Fact, { kind: "ci_read" }>): v
 				fingerprint: ciFingerprint(fixes),
 				...marked([untrustedWords.ci(ci.head)]),
 			};
-			const sentence = ciSentence(verdictCi(ci));
+			const sentence = ciSentence(verdictCi(ci, c.item.host), c.item.host);
 			if (!ci.fixInherited && (canUpdate || fact.featureTarget)) return question(sentence, plan);
 			c.say(sentence);
 			return nextTurn(c, plan);
@@ -472,7 +474,7 @@ export function decideCi(c: Change, fact: Extract<Fact, { kind: "ci_read" }>): v
 			}
 			break;
 		case "not_run": {
-			const sentence = ciSentence(verdictCi(ci));
+			const sentence = ciSentence(verdictCi(ci, c.item.host), c.item.host);
 			return pollCi(c, fact.openItems, null, sentence);
 		}
 		case "pending":

@@ -341,13 +341,13 @@ What happens next depends on its recommendation:
 
 The item stops and asks you when the second agent asks again for the same changes after a round of fixes. **Try it once more** runs one more round of fixes: if the second agent asks for the same changes after it, the item stops and asks you again. **Hand it over as it is** keeps the review filed for the commit it hands over: it shows on the item's page, the pull request comment and the check on GitHub.
 
-Sometimes the commit handed over has no review of its own after a review asked for changes: you chose **Hand it over as it is** on a budget or CI question after the agent pushed its fixes, or the next review was refused or filed nothing the platform could read. Then the pull request comment says there was no second review of that commit, every review of the run stays on the item's page, and the check on GitHub says **Second review did not finish after it asked for changes**, with Action required.
+Sometimes the commit handed over has no review of its own after a review asked for changes: you chose **Hand it over as it is** on a budget or CI question after the agent pushed its fixes, or the next review was refused or filed nothing the platform could read. Then the pull request comment says there was no second review of that commit, every review of the run stays on the item's page, and the check on GitHub says **Code review is incomplete after requesting changes**, with Action required.
 
 If you or another repository writer pushes while the item is working or waiting, the item shows the commit and asks what to do. Choose **Continue from your push** to resume from that commit and check the resulting work, **Take it over** for the usual handover, or **Give up**. A feature branch push asks on the feature, and a part branch push asks on that part. Other or unidentified pushes follow the usual handover rules.
 
 On a feature, blocking findings start a fix part on the feature branch. After it joins, CI and the whole-feature review run again. Repeated findings or two completed review fixes bring the choice to you: try another fix, hand over with changes requested, or give up.
 
-Each filed review round gets one PR comment with its verdict, findings and links to the reviewed lines. Retries edit that round’s comment. When screenshots were filed, the comment lists their counts and links to the item page, where the owner can view them.
+Each run of fixes gets one review comment on the pull request, edited after each review: the latest review on top, with its findings and links to the reviewed lines, and the earlier reviews of the run folded beneath it. When screenshots were filed, the comment lists their counts and links to the item page, where the owner can view them.
 
 Windlass files through its host tool. Other agents can call `file_review` once per turn over MCP. A process in the sandbox can make that call. Findings and requests for changes take the same path for every agent. An MCP approval leaves the merge decision with you. Auto-merge requires a host-filed Windlass approval from a reviewer whose commands ran in the Windlass command sandbox. An issue written by someone else or feedback taken from another writer keeps the merge with you.
 
@@ -379,7 +379,7 @@ Below the Checks panel, a **Network** block appears when the sandboxes of the it
 
 ### The check on GitHub
 
-Look for **windlass/verified** on the pull request. It starts in progress when the item publishes its commit. A feature gets one check on its assembled work after its subtasks finish. **Details** opens the evidence for the item's owner. Anyone who can read the repository can read the check summary. It contains platform observations, including check names, flagged paths, the second review's recommendation, counts and spending. The task, builder's report and reviewer's findings stay out of the check summary.
+Look for **windlass/verified** on the pull request. It starts in progress when the item publishes its commit. A feature gets one check on its assembled work after its subtasks finish. **Details** opens the evidence for the item's owner. Anyone who can read the repository can read the check summary. It contains platform observations, including check names, flagged paths, the code review's outcome, counts and the agent's working time. It never shows cost or tokens. The task, the agent's report and the reviewer's findings stay out of the check summary.
 
 | Factory outcome | GitHub conclusion |
 |---|---|
@@ -390,7 +390,7 @@ Look for **windlass/verified** on the pull request. It starts in progress when t
 | Failing or Incomplete | Failure |
 | You give up or cancel during verification | Cancelled |
 
-During each round of the second review, the check on the reviewed commit stays in progress. When the second review asks for changes, the check says that the next round is being worked on. When a later commit is handed over, the reviewed commit's check is completed as **Cancelled** and names the commit that replaced it.
+During each round of the second review, the check on the reviewed commit stays in progress. When the second review asks for changes, the check says **Fixing what the review found**. When a later commit is handed over, the reviewed commit's check is completed as **Cancelled**, **Replaced by a newer commit**, and names that commit.
 
 After someone else pushes, the earlier verdict belongs to the old commit. Windlass marks the new head **Action required** when it sees the move. Sending the item back puts its check in progress during rework. In review, choose **Re-run** on the GitHub check to have Windlass read CI again. For example, CI that has finished since handover can now earn a pass. Windlass accepts one such request per minute per item.
 
@@ -542,7 +542,7 @@ You can ask for changes on the item's pull request at GitHub instead of on its p
 
 **Not taken.** Feedback is not taken on a failed, done or cancelled item, on a subtask's own work, or after its machine was removed.
 
-**On GitHub**, a taken comment gets a 👀 reaction. Reviews cannot take reactions. The item's comment on the pull request says which run works on the changes. At the next handoff, Windlass asks each writer whose change request it took to review again. Windlass never replies to people who do not count. If GitHub refuses the 👀 reaction for lack of permission, the factory logs the refusal once and continues.
+**On GitHub**, a taken comment gets a 👀 reaction. Reviews cannot take reactions. The item's comment on the pull request says the feedback is being worked on and a new commit will follow. When Windlass does not pass a batch to the agent, for example a comment longer than 8,000 characters, it replies once on the pull request with the reason. At the next handoff, Windlass asks each writer whose change request it took to review again. Windlass never replies to people who do not count. If GitHub refuses the 👀 reaction for lack of permission, the factory logs the refusal once and continues.
 
 **On the item's page**, the Checks panel lists the open comments, and **Show all batches** under them lists each batch: who wrote it and when, the file and line, a link to it on GitHub, and what happened to it. A batch is **Taken** into a run, **Held** while a run works, **Waiting** while comments collect, **Needs you** when it asks first, or **Not taken** with the reason. Feedback from people without write access shows as **Counted only**.
 
@@ -731,7 +731,7 @@ Changing any of these after approval counts as a change of scope. The combined r
 
 **Approval** checks each repository through its own installation before any branch is made, and names every problem at once. Each repository needs saved checks and push CI on its feature branch. Repositories with **Wait for CI on each part** enabled also need push CI on their subtask branches. The repository the combined run starts from needs `.github/workflows/windlass-integration.yml`, enabled, on its base (this repository has one). That workflow must run on `workflow_dispatch` only (no `pull_request_target`, push or other trigger), set top-level permissions of at most `contents: read`, give no job more, and reference no secret. Approval names the rule it breaks. The other repository must be public, as GitHub says it at approval, since the run checks it out without a token. If a base moved since the planner read it, approval names the move. Revise the plan, or approve with `bases: {"<alias>": "<new commit>"}` to reconfirm it. Approval takes that commit only if it is where the base is when approval reads it.
 
-**Pull requests.** Each repository gets its own branch, `windlass/feature-<id>`, and a draft pull request. Both can be #1. A repository without draft pull requests stops the feature before any subtask runs; the pull request already opened in the other one is kept, and **Try the remaining repository again** retries only the one that failed. Each pull request carries a section, kept up to date, that links the other by its full address, says which is primary, the merge order and the combined result. Anything you write around it is kept. Neither says `Closes #n`, so the issue is not closed by the first of the two merges.
+**Pull requests.** Each repository gets its own branch, `windlass/feature-<id>`, and a draft pull request. Both can be #1. A repository without draft pull requests stops the feature before any subtask runs; the pull request already opened in the other one is kept, and **Try the remaining repository again** retries only the one that failed. Each pull request carries a section, kept up to date, that links the other by its full address and gives the merge order and the combined test run's result. Anything you write around it is kept. Neither says `Closes #n`, so the issue is not closed by the first of the two merges.
 
 **Subtasks** share the same three active places across both repositories. Each is made in its subtask's repository, starts from that repository's feature branch, and can push only there. It joins its repository's feature branch under the same rules as any subtask.
 

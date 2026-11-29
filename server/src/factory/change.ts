@@ -365,7 +365,7 @@ export function resetRun(c: Change, kind: StepKind): void {
 		review: null,
 	};
 	if (item.state === "review" && item.head && !item.parent) {
-		pendingCheck(c, before?.ci?.moved ?? item.head, `Sent back: being reworked in run ${c.run.n}`, true);
+		pendingCheck(c, before?.ci?.moved ?? item.head, CHECK_TITLES.reworked, true);
 	}
 	item.question = null;
 	c.state("queued");
@@ -880,6 +880,16 @@ export function checkTiming(c: Change) {
 	return { run: c.run.n, step: { run: c.run.n, n, kind, attempt }, startedAt: c.run.startedAt, changedAt: c.at };
 }
 
+/** The windlass/verified titles while an item works: plain, and without commit ids or counts. */
+export const CHECK_TITLES = {
+	ci: "Waiting for CI",
+	review: "Reviewing the change",
+	question: "Code review needs your input",
+	fixing: "Fixing what the review found",
+	reworked: "Being reworked; a new commit is coming",
+	replaced: (head: string) => `Replaced by a newer commit (${shortSha(head)})`,
+} as const;
+
 export function pendingCheck(c: Change, head: string, title: string, existingOnly = false): void {
 	if (!isSha(head)) return;
 	const pending = (c.item.pendingChecks ??= []);
@@ -962,10 +972,11 @@ export function verdictAt(c: Change, ci: CiProgress, review?: HandoffReview, unf
 		at: c.at,
 		place: item.place,
 		gate: ci.gate,
-		ci: verdictCi(ci),
+		ci: verdictCi(ci, item.host),
 		acceptance: item.task.acceptance,
 		mergeable: ci.mergeable,
 		moved: ci.moved,
+		host: item.host,
 	});
 	const words = verdictWords(verdict, ci.gate, review?.review ? review.assessment?.recommendation : null, unfinished);
 	return { key, verdict, words };

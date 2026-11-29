@@ -4,6 +4,7 @@ import { mirrorOwner } from "../sandbox/git-mirrors.js";
 import type { GithubId, PublishMessage, PullRequestInfo, SessionRepository, Verified } from "../contract.js";
 import type { SandboxHandle } from "../sandbox/api.js";
 import { type WorkDiff, verifiedSection, verifiedWords, withVerifiedSection, workFlags } from "../verified.js";
+import { descriptionBlock, withDescription } from "../codehost/description.js";
 import { type GithubApp, GithubError, type Pull, type Repository } from "./app.js";
 import {
 	CLONE_MINUTES,
@@ -57,21 +58,38 @@ export function sessionRepository(
 		: resolveRepository(app, connection, repo.id, need);
 }
 
+/** What an issue's pull request ends with, so that merging it closes the issue. */
+const footerOf = (repo: StoredRepository) => (repo.closesIssue ? `\n\nCloses #${repo.closesIssue}.` : "");
+
+function withoutFooter(body: string, footer: string): string {
+	const text = body.trimEnd();
+	return footer && text.endsWith(footer) ? text.slice(0, -footer.length) : text;
+}
+
+/** A description as it stands on GitHub, where a person may have edited it, with only the verified section written again. */
+function keptBody(repo: StoredRepository, current: string, section: string | null): string {
+	const footer = footerOf(repo);
+	const text = withoutFooter(current, footer);
+	return (section === null ? text : withVerifiedSection(text, section)) + footer;
+}
+
+/**
+ * The description Windlass writes: the agent's text in the block Windlass manages, then the verified section. Given the
+ * pull request's `current` description, only that block and the section are written again: a person's text stays.
+ */
 function pullBody(
 	repo: StoredRepository,
 	body: string,
 	section: string | null,
 	blocked?: BlockedNetwork,
 	showHosts = false,
+	current?: string,
 ) {
-	const describe = (text: string) => {
-		const description = networkBody(text, blocked, showHosts);
-		return section === null ? description : withVerifiedSection(description, section);
-	};
-	if (!repo.closesIssue) return describe(body);
-	const footer = `\n\nCloses #${repo.closesIssue}.`;
-	const text = body.trimEnd();
-	return describe(text.endsWith(footer) ? text.slice(0, -footer.length) : text) + footer;
+	const footer = footerOf(repo);
+	const own = networkBody(withoutFooter(body, footer), blocked, showHosts);
+	const described =
+		current === undefined ? descriptionBlock(own) : withDescription(withoutFooter(current, footer), own);
+	return (section === null ? described : withVerifiedSection(described, section)) + footer;
 }
 
 const fullName = (repository: { owner: string; name: string }) => `${repository.owner}/${repository.name}`;
@@ -697,26 +715,28 @@ export async function publishWork(input: PublishInput): Promise<Published> {
 				const isPrivate =
 					(!!input.privateBody || !!input.blockedNetwork?.hosts.length) &&
 					(await app.repositoryById(token, repository.id)).private;
-				const body = pullBody(
-					repository,
-					(isPrivate && input.privateBody) || input.message.body,
-					said.section,
-					input.blockedNetwork,
-					isPrivate,
-				);
+				const text = (isPrivate && input.privateBody) || input.message.body;
+				const body = pullBody(repository, text, said.section, input.blockedNetwork, isPrivate);
+				// What the agent writes again over an open pull request replaces only Windlass's own block and section.
+				const redescribed = (current: string) =>
+					pullBody(repository, text, said.section, input.blockedNetwork, isPrivate, current);
 				if (open) {
 					// It may have been merged or closed at GitHub since: then the push went to a branch with no pull request.
 					const current = await app.pull(token, owner, repo, open.number).catch(() => null);
 					if (current && (current.state === "open" || current.state === "draft")) {
 						const at = pushed ? now : open.pushedAt;
 						const titled = input.keepTitle ? current.title : title;
-						if (input.retitle && (current.title !== titled || current.body.trim() !== body)) {
-							const updated = await app.updatePull(token, owner, repo, current.number, { title: titled, body });
+						const rewritten = redescribed(current.body);
+						if (input.retitle && (current.title !== titled || current.body.trim() !== rewritten)) {
+							const updated = await app.updatePull(token, owner, repo, current.number, {
+								title: titled,
+								body: rewritten,
+							});
 							return published(updated, at, "retitled");
 						}
 						if (!pushed && !input.shownIsEnough) throw nothingToPush();
 						// A push from the panel leaves the description as it is at GitHub, where its user may have edited it, but for the section.
-						const described = pullBody(repository, current.body, said.section);
+						const described = keptBody(repository, current.body, said.section);
 						const kept =
 							input.retitle || current.body.trim() === described
 								? current
@@ -740,8 +760,8 @@ export async function publishWork(input: PublishInput): Promise<Published> {
 						if (existing) {
 							const described =
 								input.shownIsEnough && input.retitle
-									? { title: input.keepTitle ? existing.title : title, body }
-									: { title: existing.title, body: pullBody(repository, existing.body, said.section) };
+									? { title: input.keepTitle ? existing.title : title, body: redescribed(existing.body) }
+									: { title: existing.title, body: keptBody(repository, existing.body, said.section) };
 							const kept =
 								existing.title === described.title && existing.body.trim() === described.body
 									? existing
@@ -900,7 +920,7 @@ export async function describePull(input: {
 			async token => {
 				const current = await app.pull(token, owner, name, pull.number);
 				if (current.state !== "open" && current.state !== "draft") return null;
-				const described = pullBody(repository, current.body, said.section);
+				const described = keptBody(repository, current.body, said.section);
 				const kept =
 					current.body.trim() === described
 						? current

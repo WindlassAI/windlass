@@ -490,9 +490,11 @@ export interface SessionInternal {
 		tests: import("../factory/base-tests.js").NamedTests;
 	}): Promise<import("../factory/base-tests.js").BaseTestResult | "pending">;
 	internalOpenFromPushed(input: {
+		key: string;
 		title: string;
 		body: string;
 		head: string;
+		blockedNetwork?: import("../contract.js").BlockedNetwork;
 	}): Promise<import("../contract.js").PullRequestInfo>;
 	internalPublish(input: {
 		key: string;

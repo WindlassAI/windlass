@@ -6417,7 +6417,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				if (guideCheck.enabled)
 					world().guideChecks.set(repositoryId, {
 						enabled: true,
-						result: { conclusion: "success", title: "No new broken guide references", url: pull.url + "/checks" },
+						result: {
+							conclusion: "success",
+							title: "No new broken references in the contributor guides",
+							url: pull.url + "/checks",
+						},
 					});
 				world().knowledge.set(repositoryId, {
 					publication: { pull, files: ["AGENTS.md", "src/services/AGENTS.md"] },

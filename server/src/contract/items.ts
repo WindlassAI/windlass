@@ -1,7 +1,7 @@
 /** Work items: lists, runs, budgets, questions, verdicts, plans and actions. */
 
 import type { HarnessId, IdempotencyKey, SandboxPlace, SandboxProfileId } from "../contract.js";
-import type { GithubId, RepoAddress, SessionRepository } from "./github.js";
+import type { GithubId, HostId, RepoAddress, SessionRepository } from "./github.js";
 import type { HostedSize } from "./hosted-sizes.js";
 import type { CredentialSource } from "./machines.js";
 import type { CheckStatus, Verified, VerifiedFlag } from "./repository.js";
@@ -394,6 +394,8 @@ export interface Verdict {
 	mergeable: boolean | null;
 	/** A different PR head has no verification from this verdict and cannot pass. */
 	moved: string | null;
+	/** The code host the verdict's words name. Absent: GitHub. */
+	host?: HostId;
 	/** CI, and each of `flags` (in the same order), in a sentence as the server words them for the item's log and the pull request. */
 	said: { ci: string; flags: string[] };
 }

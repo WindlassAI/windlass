@@ -502,11 +502,12 @@ async function cases() {
 				flags: [],
 				acceptance: [],
 				ci: { state: "none" },
+				gate: { state: null, required: [] },
 				said: { ci: "", flags: [] },
 			} as unknown as import("../server/src/contract.js").Verdict;
 			const blocks = reportBlocks({ title: "Report", lookAt: "", concerns: "", description: "Done", screenshots });
 			assert.deepEqual(blocks[1], { kind: "screenshot", attachment: screenshots[0].id });
-			const comment = itemComment(verdict, "Ready", {
+			const comment = itemComment(verdict, {
 				by: "builder",
 				key,
 				run: 1,
@@ -519,8 +520,8 @@ async function cases() {
 				records: [],
 			});
 			assert.ok(
-				comment.endsWith(
-					`[View 1 screenshot on the work item](${config.origins[0]}/items/${itemId}) (opens for the item's owner only)`,
+				comment.includes(
+					`[Open in Windlass](${config.origins[0]}/items/${itemId}) for 1 screenshot (only the item's owner can open it).`,
 				) && !/!\[|wlp-stand-in|X-Amz-/.test(comment),
 			);
 		} finally {

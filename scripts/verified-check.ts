@@ -537,9 +537,9 @@ expect(
 	"the section says which state the work is back on and which run verified it, gives the failed run one sentence, and lists the earlier run's checks under the turn they ran in, with no flag and no output of the failed run",
 	backSection.split("\n\n").slice(2, -2).join("|") ===
 		[
-			"No check was run again when the agent's turn 2 ended: the files the checks cover are again as they were when the checks last passed, at the end of turn 1.",
-			"A run of checks earlier in turn 2 did not pass (**test** failed with exit code 1 after 4.2 s, and the agent was sent back once). The agent then changed the files back, so that run says nothing about the work as it is now.",
-			"The checks as they passed when turn 1 ended:",
+			"No check was run again when the agent finished: the files the checks cover are again as they were when the checks last passed.",
+			"An earlier run of checks did not pass (**test** failed with exit code 1 after 4.2 s, and the agent was sent back once). The agent then changed the files back, so that run says nothing about the work as it is now.",
+			"The checks as they passed:",
 			"- **test** (`npm test`), ada's required check: passed in 4.2 s.",
 		].join("|") && verifiedWords(back, [], null) === "no check was needed",
 	backSection,
@@ -563,7 +563,7 @@ expect(
 		toStart.unrun.length === 0 &&
 		!toStart.changedAfter &&
 		toStartSection.split("\n\n").slice(2, -2).join("|") ===
-			"No check was run again when the agent's turn 1 ended: the files the checks cover are again as they were when the session started, a state no check has verified.|A run of checks earlier in turn 1 did not pass (**test** failed with exit code 1 after 4.2 s, and the agent was sent back once). The agent then changed the files back, so that run says nothing about the work as it is now.",
+			"No check was run again when the agent finished: the files the checks cover are again as they were when the agent started, a state no check has passed on.|An earlier run of checks did not pass (**test** failed with exit code 1 after 4.2 s, and the agent was sent back once). The agent then changed the files back, so that run says nothing about the work as it is now.",
 	toStartSection,
 );
 const elsewhere = log(
@@ -580,7 +580,7 @@ expect(
 		elsewhere.run === null &&
 		elsewhere.putBack?.length === 1 &&
 		verifiedSection({ verified: elsewhere, flags: [], during: null, login: "ada" }).includes(
-			"No check was run again when the agent's turn 2 ended: the turn changed files and left them as they were before.",
+			"No check was run again when the agent finished: the agent changed files and left them as they were before.",
 		),
 	plain(elsewhere),
 );
@@ -607,14 +607,14 @@ expect(
 		uncovered.changedAfter &&
 		uncovered.putBack === undefined &&
 		verifiedSection({ verified: uncovered, flags: [], during: null, login: "ada" }).includes(
-			"No check ran in the agent's turn 2: no check covers the files that differ from the state the checks last passed on, at the end of turn 1.\n\nChecks last ran when turn 1 ended:",
+			"No check ran on the latest change: no check covers the files that differ from the state the checks last passed on.\n\nThe checks as they last ran:",
 		) &&
 		verifiedWords(uncovered, [], null) === "no check covers what changed, 1 thing to look at" &&
 		plain(answeredOnly.unneeded) === plain({ reason: "turn_unchanged", on: null }) &&
 		answeredOnly.run?.turn === 1 &&
 		!answeredOnly.changedAfter &&
 		verifiedSection({ verified: answeredOnly, flags: [], during: null, login: "ada" }).includes(
-			"No check ran in the agent's turn 2: the turn changed no file.",
+			"No check ran on the latest change: the agent changed no file.",
 		) &&
 		verifiedWords(answeredOnly, [], null) === "no check was needed",
 	`${plain(uncovered)} ${plain(answeredOnly)}`,
@@ -628,7 +628,7 @@ expect(
 			.split("\n\n")
 			.slice(2, -2)
 			.join("|") ===
-			"No check ran in the agent's turn 1: no check covers the files that differ from the state the session started from, which no check has verified.|Did not run: **types** (`npm run typecheck`).",
+			"No check ran on the latest change: no check covers the files that differ from the state the agent started from, which no check has passed on.|Did not run: **types** (`npm run typecheck`).",
 	plain(uncoveredFirst),
 );
 
@@ -662,7 +662,7 @@ expect(
 		plain(unstarted.run?.checks.map(check => [check.status, check.sentBack, check.startError])) ===
 			plain([["could_not_start", 0, WHY]]) &&
 		unstartedSection.split("\n\n").slice(2, -2).join("|") ===
-			`Nothing was verified in the agent's turn 1: the check that applied was not started. That says nothing about the code, so the agent was not sent back to change anything: what there is to fix is the reason given with the check below.|- **test** (\`npm test\`), ada's required check: was not started: ${WHY}.` &&
+			`Nothing checked: the check that applied was not started. That says nothing about the code, so the agent was not sent back to change anything: what there is to fix is the reason given with the check below.|- **test** (\`npm test\`), ada's required check: was not started: ${WHY}.` &&
 		verifiedWords(unstarted, [], null) === "nothing verified, 1 check not started",
 	unstartedSection,
 );
@@ -707,7 +707,7 @@ expect(
 			["docs", 0, null],
 		]) &&
 		mixedSection.includes(
-			"The agent's turn 1 ended with a check still failing: the agent had been sent back as often as a turn allows. Another check was not started, which says nothing about the code: the agent was not asked to change anything for it, and what there is to fix is the reason given with it below.",
+			"The agent finished with a check still failing: the agent had been sent back as many times as allowed. Another check was not started, which says nothing about the code: the agent was not asked to change anything for it, and what there is to fix is the reason given with it below.",
 		) &&
 		mixedSection.includes(
 			"- **test** (`npm test`), ada's required check: failed with exit code 1 after 4.2 s, and the agent was sent back 3 times.",
@@ -734,7 +734,7 @@ expect(
 	"beside a check that passed, it is not said that nothing was verified",
 	someStarted.run?.checks[0]?.sentBack === 0 &&
 		verifiedSection({ verified: someStarted, flags: [], during: null, login: "ada" }).includes(
-			"The agent's turn 1 ended with a check that was not started. That says nothing about the code",
+			"The agent finished with a check that was not started. That says nothing about the code",
 		) &&
 		verifiedWords(someStarted, [], null) === "1 of 2 checks not started",
 	plain(someStarted),
@@ -766,7 +766,7 @@ expect(
 		plain(environment.unresolved) === plain({ reason: "environment", said: null }) &&
 		environment.run?.checks[0]?.sentBack === 0 &&
 		verifiedSection({ verified: environment, flags: [], during: null, login: "ada" }).includes(
-			"The agent's turn 1 ended with a check still failing: the sandbox could not run its command, which says nothing about the code, so the agent was not sent back.",
+			"The agent finished with a check still failing: the sandbox could not run its command, which says nothing about the code, so the agent was not sent back.",
 		),
 	verifiedSection({ verified: environment, flags: [], during: null, login: "ada" }),
 );
@@ -1043,7 +1043,7 @@ const told = withOutputs(twice, new Map([["test", "ok 1 - adds\n# pass 1"]]));
 	);
 	expect(
 		"a hosted session goes straight to the evidence",
-		firstParagraph(null)?.startsWith("This was pushed while") === true,
+		firstParagraph(null)?.startsWith("Pushed while the agent was still working") === true,
 	);
 }
 const section = verifiedSection({
@@ -1075,7 +1075,7 @@ expect(
 );
 expect(
 	"nothing in it reads as approval: no tick, no badge, no image",
-	!/[✓✔✅☑]|!\[|shields\.io|badge/i.test(section) && section.includes("It says what ran; it is not a review."),
+	!/[✓✔✅☑]|!\[|shields\.io|badge/i.test(section) && section.includes("It lists what ran; it isn't a code review."),
 );
 const nothing = verifiedSection({
 	verified: log([succeeded({ status: "not_configured" })]).verified(1, [], REQUIRED, null),
@@ -1085,7 +1085,7 @@ const nothing = verifiedSection({
 });
 expect(
 	"when nothing was verified it says so in one plain sentence",
-	nothing.split("\n\n").slice(2, -2).join("|") === "Nothing was verified: no checks are set for this repository.",
+	nothing.split("\n\n").slice(2, -2).join("|") === "Nothing checked: no checks are set for this repository.",
 	nothing,
 );
 const mineSection = verifiedSection({ verified: mineAlone, flags: [], during: null, login: "ada" });
@@ -1098,7 +1098,7 @@ expect(
 const bothSection = verifiedSection({ verified: both, flags: [], during: null, login: "ada" });
 expect(
 	"with required checks a user's check and the repository's own both ran, each labelled, and the section says whom the repository's settings held for and no longer that the user's did not run",
-	bothSection.includes("The 2 checks that applied passed") &&
+	bothSection.includes("2 checks passed on the latest change.") &&
 		bothSection.includes("- **test** (`npm test`), ada's required check: passed in 4.2 s.") &&
 		bothSection.includes("- **smoke** (`true`), from the repository's `.windlass/config.json`: passed in 4.2 s.") &&
 		bothSection.includes(
@@ -1122,8 +1122,8 @@ expect(
 const early = verifiedSection({ verified: before, flags: null, during: 2, login: "ada" });
 expect(
 	"a push made while a turn runs says that the turn's changes were not checked, and one whose changes could not be read says that",
-	early.includes("This was pushed while the agent's turn 2 was still running") &&
-		early.includes("Before it: The check that applied passed") &&
+	early.includes("Pushed while the agent was still working, so the newest changes aren't checked yet.") &&
+		early.includes("Before that: The check that applied passed") &&
 		early.includes("could not read the changes"),
 );
 expect(
@@ -1455,9 +1455,7 @@ if (process.argv.includes("--docker")) {
 							(check.startError ?? "").includes("the sandbox is unavailable"),
 						]),
 					) === plain([["user", true, "could_not_start", 0, true]]) &&
-					section(noSandbox.verified).includes(
-						"Nothing was verified in the agent's turn 1: the check that applied was not started.",
-					) &&
+					section(noSandbox.verified).includes("Nothing checked: the check that applied was not started.") &&
 					section(noSandbox.verified).includes(
 						"ada's required check: was not started: the checks run only in the sandbox in this mode",
 					) &&
@@ -1488,10 +1486,10 @@ if (process.argv.includes("--docker")) {
 					!back.verified.changedAfter &&
 					back.verified.unrun.length === 0 &&
 					section(back.verified).includes(
-						"No check was run again when the agent's turn 2 ended: the files the checks cover are again as they were when the checks last passed, at the end of turn 1.",
+						"No check was run again when the agent finished: the files the checks cover are again as they were when the checks last passed.",
 					) &&
 					section(back.verified).includes(
-						"The checks as they passed when turn 1 ended:\n\n- **test** (`sh test.sh`), ada's required check: passed in",
+						"The checks as they passed:\n\n- **test** (`sh test.sh`), ada's required check: passed in",
 					),
 				plain(back.verified),
 			);
@@ -1511,7 +1509,7 @@ if (process.argv.includes("--docker")) {
 					toStart.verified.unrun.length === 0 &&
 					!toStart.verified.changedAfter &&
 					section(toStart.verified).includes(
-						"the files the checks cover are again as they were when the session started, a state no check has verified.",
+						"the files the checks cover are again as they were when the agent started, a state no check has passed on.",
 					),
 				plain(toStart.verified),
 			);
@@ -1531,12 +1529,12 @@ if (process.argv.includes("--docker")) {
 			expect(
 				"a turn that changed no file and one that changed a file no check covers are told apart, and where no run has passed the platform says that no check has verified the state",
 				plain(answered.verified.unneeded) === plain({ reason: "turn_unchanged", on: null }) &&
-					section(answered.verified).includes("No check ran in the agent's turn 1: the turn changed no file.") &&
+					section(answered.verified).includes("No check ran on the latest change: the agent changed no file.") &&
 					plain(beside.verified.unneeded) === plain({ reason: "not_covered", on: "start" }) &&
 					beside.verified.run === null &&
 					plain(beside.verified.unrun.map(check => check.name)) === plain(["test"]) &&
 					section(beside.verified).includes(
-						"No check ran in the agent's turn 2: no check covers the files that differ from the state the session started from, which no check has verified.",
+						"No check ran on the latest change: no check covers the files that differ from the state the agent started from, which no check has passed on.",
 					) &&
 					verifiedWords(beside.verified, [], null) === "no check covers what changed",
 				`${plain(answered.verified)} ${plain(beside.verified)}`,
@@ -1575,7 +1573,7 @@ if (process.argv.includes("--docker")) {
 						]) &&
 					(lint?.startError ?? "").includes("/usr/bin/env") &&
 					section(mixed.verified).includes(
-						"The agent's turn 1 ended with a check still failing: the agent had been sent back as often as a turn allows. Another check was not started, which says nothing about the code",
+						"The agent finished with a check still failing: the agent had been sent back as many times as allowed. Another check was not started, which says nothing about the code",
 					) &&
 					verifiedWords(mixed.verified, [], null) === "1 of 2 checks failing, 1 not started",
 				plain(mixed.verified),

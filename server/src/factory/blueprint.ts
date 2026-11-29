@@ -77,6 +77,7 @@ import { runAnywayWords, sources, thirdParty, untrustedWords } from "./untrusted
 import { harnessName, worksWithoutAsking } from "../sandbox/harnesses.js";
 import { gateFingerprint, gateResult } from "./verdict.js";
 import {
+	CHECK_TITLES,
 	activeJob,
 	ask,
 	ASKING,
@@ -485,7 +486,7 @@ function apply(c: Change, fact: Fact): boolean {
 			} else if ("head" in fact.result && c.run.step.kind === "ci") {
 				c.run.ci = ciProgress(fact.result.head, c.at, null, c.run.ci?.webhooks ?? false);
 				readUpdatedCi(c);
-				pendingCheck(c, fact.result.head, "Waiting for CI on " + shortSha(fact.result.head));
+				pendingCheck(c, fact.result.head, CHECK_TITLES.ci);
 			} else {
 				if ("conflicts" in fact.result) {
 					if (c.run.step.kind !== "subtasks") c.enter("subtasks");
