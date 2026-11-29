@@ -443,15 +443,9 @@ test("builder text, check output and secret requests never reach a post", () => 
 		url,
 		words,
 	);
-	// A secret request says a secret is needed and that its value goes in Windlass only; only the full form names it.
+	// The lead says a secret is needed (thread.ts); only the full form names it.
 	assert.ok(!JSON.stringify(secret).includes("SECRET-WHY") && !JSON.stringify(secret.brief).includes("TOKEN"));
-	assert.match(
-		texts(secret.brief.blocks),
-		/needs a secret value to go on\. Its value is entered in Windlass only, never in Slack\./,
-	);
-	assert.deepEqual(richTexts(secret.full!.blocks), [
-		"The agent needs a secret value to go on. A secret's value is entered in Windlass only, never here.\n*Secret: *TOKEN",
-	]);
+	assert.deepEqual(richTexts(secret.full!.blocks), ["*Secret: *TOKEN"]);
 	for (const message of [secret.brief, secret.full!])
 		assert.deepEqual(
 			elements(message.blocks).map(b => [b.action_id, (b.text as { text: string }).text]),
@@ -471,9 +465,8 @@ test("a question post says what is needed in plain words, not the item page's te
 		url,
 		words,
 	);
-	assert.deepEqual(richTexts(review.full!.blocks), [
-		"The code review has questions only you can answer. Read them in the review on the pull request, then decide in Windlass.\n*Also in Windlass:*\n• Answer the agent",
-	]);
+	// The lead says what is needed (thread.ts); the full form adds only what it leaves out.
+	assert.deepEqual(richTexts(review.full!.blocks), ["*Also in Windlass:*\n• Answer the agent"]);
 	assert.doesNotMatch(texts(review.full!.blocks), /below/);
 	// Outside text is plain text in rich text: never mrkdwn.
 	assert.ok(inlines(review.full!.blocks).every(e => e.type === "text"));
@@ -483,7 +476,18 @@ test("a question post says what is needed in plain words, not the item page's te
 		url,
 		words,
 	);
-	assert.match(richTexts(agent.full!.blocks)[0]!, /^The agent stopped to ask you something before it goes on\./);
+	assert.doesNotMatch(texts(agent.full!.blocks), /stopped to ask/);
+	// The specifics the lead leaves out, such as who pushed, follow in the full form as plain text.
+	const pushed = questionPost(
+		"i_1",
+		question({ kind: "branch_push", push: { author: "<!here> Ann" } as never, choices: [choice("give_up")] }),
+		url,
+		words,
+	);
+	assert.deepEqual(richTexts(pushed.full!.blocks), [
+		"<!here> Ann pushed to the branch Windlass works on. Decide how the work goes on.",
+	]);
+	assert.ok(!JSON.stringify(pushed.brief).includes("Ann"));
 });
 
 test("resolution lines say who answered and where, without buttons", () => {
@@ -755,12 +759,14 @@ test("a stopped item says why and offers Retry only where the web does", () => {
 	assert.doesNotMatch(said(final), /press Retry/);
 });
 
-test("cancelled and running again say who", () => {
-	const by = { by: "person:u", why: null };
+test("cancelled and running again say who, without pinging the person for their own press", () => {
+	const by = { by: "github:ada", why: null };
 	const cancelled = posted(slackItem({ state: "cancelled" }), "cancelled", { note: { kind: "cancelled", ...by } });
-	assert.match(said(cancelled), /Cancelled by <@U1>\./);
-	const again = posted(slackItem({ state: "working" }), "reopened", { note: { kind: "reopened", ...by } });
-	assert.match(said(again), /Running again \(retried by <@U1>\)\./);
+	assert.match(said(cancelled), /Cancelled by @ada on GitHub\./);
+	const again = posted(slackItem({ state: "working" }), "reopened", {
+		note: { kind: "reopened", by: "person:u", why: null },
+	});
+	assert.match(said(again), /Running again\. ·/);
 });
 
 test("the status message follows the item with one line, its mode and its link", () => {

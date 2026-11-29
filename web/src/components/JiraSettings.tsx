@@ -250,7 +250,9 @@ function JiraProjects({
 				to file a draft. Use <code>windlass-quick</code> or <code>windlass:quick</code> to file in Quick mode.
 				Qualifying bugs also use Quick. Jira has no account of its own for Windlass, so every issue assigned to the
 				account shown above files a draft, whatever the reason, and Windlass's comments appear under its name. Connect
-				Jira with an Atlassian account kept for Windlass if people assign their own work to yours.
+				Jira with an Atlassian account kept for Windlass if people assign their own work to yours. Jira doesn't notify
+				you of comments posted with your own account, so if you connect with your own account, Windlass's comments on
+				your items won't alert you: check Needs you in Windlass, or connect with an account kept for Windlass.
 			</details>
 			{projectError ? (
 				<LoadError inline error={projectError} />

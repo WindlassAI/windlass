@@ -8,7 +8,7 @@ import type { CodeHost } from "./types.js";
 
 type IssueComments = Pick<
 	CodeHost<unknown, unknown, unknown>,
-	"listIssueComments" | "createIssueComment" | "updateIssueComment"
+	"listIssueComments" | "createIssueComment" | "updateIssueComment" | "addTodo"
 >;
 
 /** One issue, with a token for it and the test for the platform's own comments. */
@@ -28,9 +28,14 @@ async function ownMarked(w: IssueWriter, mark: string) {
 	return comments.find(comment => w.isOwn(comment) && comment.body.startsWith(mark + "\n"));
 }
 
-/** Posts `body` under `mark`, unless the platform's comment with that marker is already there. */
-export async function postOnce(w: IssueWriter, mark: string, body: string): Promise<void> {
+/**
+ * Posts `body` under `mark`, unless the platform's comment with that marker is already there. `alert`: the comment asks
+ * the person whose account writes it to act; where the host has a to-do list (`addTodo`) the issue goes on it first,
+ * once with the comment, since a comment by their own account notifies them of nothing.
+ */
+export async function postOnce(w: IssueWriter, mark: string, body: string, alert = false): Promise<void> {
 	if (await ownMarked(w, mark)) return;
+	if (alert) await w.host.addTodo?.(w.token, w.repo.owner, w.repo.name, w.issue);
 	await w.host.createIssueComment(w.token, w.repo.owner, w.repo.name, w.issue, `${mark}\n${body}`);
 }
 

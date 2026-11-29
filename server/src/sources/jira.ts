@@ -16,6 +16,7 @@ import type { BindingOf } from "./types.js";
 import {
 	assignedLine,
 	changeName,
+	heading,
 	modeLine,
 	notices,
 	signed,
@@ -99,10 +100,6 @@ function personOn(binding: JiraIssueBinding, by: string | null): string | null {
 const noteOn = (binding: JiraIssueBinding, note: EndNote | null | undefined): StatusNote | null =>
 	note ? { ...note, by: personOn(binding, note.by) } : null;
 
-/** The status comment's heading, signed: whose item it is, and that only they can open its page. */
-const jiraHeading = (owner: string, url: string) =>
-	`**Windlass:** working on this for ${owner} · [Open in Windlass](${url}) (only they can open it)`;
-
 /** The status comment: whose item it is, the status line, the mode line, and why an assigned issue was filed. */
 export function jiraStatus(
 	item: FactoryItem,
@@ -115,7 +112,7 @@ export function jiraStatus(
 	const owner = ownerOn(binding),
 		place = jiraPlace(binding, item, repo, title);
 	const lines = [
-		jiraHeading(owner, url),
+		heading(owner, url, place),
 		`**Status:** ${statusLine(statusOf(item, noteOn(binding, note)), place, owner)}`,
 	];
 	if (binding.modeReason) lines.push(modeLine(binding.modeReason, owner, "the Bug issue type or `bug` label"));

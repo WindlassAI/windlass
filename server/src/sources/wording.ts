@@ -230,7 +230,7 @@ function stopped(status: Extract<Status, { kind: "failed" }>, place: Place, lead
 /** The status message's heading: whose item it is, and that only they can open its page. */
 export const heading = (owner: string, url: string, place?: Place) =>
 	place?.relayed
-		? `**Windlass:** on this for ${owner} · [Open in Windlass](${url}) (only they can open it)`
+		? `**Windlass:** working on this for ${owner} · [Open in Windlass](${url}) (only they can open it)`
 		: `**Windlass is on this for ${owner}** · [Open in Windlass](${url}) (only they can open it)`;
 
 /**

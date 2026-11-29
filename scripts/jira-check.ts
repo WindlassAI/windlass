@@ -212,9 +212,11 @@ async function run() {
 		const asked = await notice(failed.id, /^notice:question:/);
 		assert.match(
 			jira.text(asked),
-			/^Windlass: @Ada, there is a question about this issue for you: Open in Windlass\.\nThe agent could not run\. .+\nIn Windlass you can:\n/,
+			/^Windlass: Ada, there is a question about this issue for you: Open in Windlass\.\nThe agent could not run\. .+\nIn Windlass you can:\n/,
 		);
-		assert.ok(asked.body.content[0]!.content.some(n => n.type === "mention" && n.attrs?.id === jira.ada.accountId));
+		// Ada's own connection posts it, and Jira notifies nobody of a mention of themselves: named, not mentioned.
+		assert.equal(asked.author.accountId, jira.ada.accountId);
+		assert.ok(!asked.body.content[0]!.content.some(n => n.type === "mention"));
 		await giveUp();
 		assert.match(jira.text(await notice(failed.id, /^notice:failed:/)), /^Windlass: Stopped on this issue/);
 		await status(failed.id, /Status: Stopped/);

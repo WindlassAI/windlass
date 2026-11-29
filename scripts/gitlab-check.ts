@@ -212,7 +212,7 @@ async function intakeChecks(
 		assert.equal(features.length, 1, "a feature request is answered once");
 		assert.match(
 			features[0]!.body,
-			/^<!-- windlass-issue-refusal:\d+:1 -->\n@ada, Windlass can't plan features from GitLab issues yet\. Comment `\/windlass` to file it as one task\.$/,
+			/^<!-- windlass-issue-refusal:\d+:1 -->\n\*\*Windlass:\*\* ada, Windlass can't plan features from GitLab issues yet\. Comment `\/windlass` to file it as one task\.$/,
 		);
 		await ignored("Note Hook", {
 			...feature,
@@ -283,15 +283,15 @@ async function intakeChecks(
 				filer: { surface: "gitlab", externalUserId: String(fixture.user.id), verified: true },
 			});
 			assert.equal(view.events[0]?.said.startsWith(`Filed from GitLab issue #${target.iid}`), true);
-			// One status note, the same renderer as GitHub's, edited in place.
+			// One status note, the same renderer as GitHub's, edited in place. The owner's own account writes it: signed as
+			// Windlass, naming them without a mention.
 			const status = () => written(target).filter(n => n.body.startsWith(`<!-- windlass-issue:${row.id} -->`));
 			const first = await pollUntil(20_000)("the issue's status note", async () => status()[0]);
 			assert.match(
 				first.body,
-				/\*\*Windlass is on this for @ada\*\* · \[Open in Windlass\]\([^)]+\) \(only @ada can open it\)/,
+				/^<!-- windlass-issue:[^>]+ -->\n\*\*Windlass:\*\* working on this for ada · \[Open in Windlass\]\([^)]+\) \(only they can open it\)/,
 			);
-			if (via === "label")
-				assert.match(first.body, /\*\*Status:\*\* Draft\. Waiting for @ada to start it in Windlass\./);
+			if (via === "label") assert.match(first.body, /\*\*Status:\*\* Draft\. Waiting to be started in Windlass\./);
 			// The redelivered trigger meets a running item: it is answered once, and files nothing.
 			const running = written(target).filter(n => n.body.includes("already working on this issue"));
 			assert.equal(running.length, 1);
@@ -354,11 +354,20 @@ async function intakeChecks(
 					status()[0]?.body.includes(`**Status:** Merge request !${mr.iid} is ready for review.`),
 				);
 				// GitLab requests no reviewer, so the issue's author is told in a new note, once.
-				const ready = await until("the ready notice", async () =>
-					written(target).filter(n => n.body.includes("is ready for review.") && !n.body.includes("windlass-issue:")),
-				);
+				const ready = await until("the ready notice", async () => {
+					const notes = written(target).filter(
+						n => n.body.includes("is ready for review.") && !n.body.includes("windlass-issue:"),
+					);
+					return notes.length > 0 && notes;
+				});
 				assert.equal(ready.length, 1);
-				assert.match(ready[0]!.body, new RegExp(`@other, merge request !${mr.iid} is ready for review\\.$`));
+				assert.match(
+					ready[0]!.body,
+					new RegExp(`\\*\\*Windlass:\\*\\* @other, merge request !${mr.iid} is ready for review\\.$`),
+				);
+				// The owner wrote that note with their own account, which GitLab tells them nothing of: a To-Do does.
+				const issuePath = `/projects/${p.id}/issues/${target.iid}`;
+				assert.equal(fixture.todos.filter(todo => todo === issuePath).length, 1);
 				await assert.rejects(user.mergeGitlabItem(row.id, "f".repeat(40)));
 				await user.mergeGitlabItem(row.id, head);
 				assert.equal(mr.state, "merged");

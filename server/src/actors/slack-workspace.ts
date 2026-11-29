@@ -30,6 +30,7 @@ import {
 	type SlackPost,
 } from "../slack/blocks.js";
 import type { SlackInteraction } from "../slack/interactions.js";
+import { closed } from "../slack/thread.js";
 import type { SlackDelivery } from "../slack/webhook.js";
 import { asksHelp, slackAsker, slackReplies } from "../slack/words.js";
 import { type ActorClient, userActor } from "./internal.js";
@@ -195,7 +196,7 @@ async function interact(c: Ctx, a: SlackInteraction) {
 		const { code, message } = error as { code?: string; message?: string };
 		if (pressed) {
 			await c.db.execute("DELETE FROM pressed WHERE ts=?", pressed.ts);
-			await show(code === "question_closed" ? withoutButtons(pressed, message ?? "") : pressed);
+			await show(code === "question_closed" ? closed(pressed, message ?? "") : pressed);
 		}
 		// Refusals carry our own wording. Anything else is retried by the inbox.
 		if (!code || !["item_conflict", "question_closed", "bad_input", "item_not_found", "items_off"].includes(code))

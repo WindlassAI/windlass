@@ -2,8 +2,10 @@ import type { RawAccess } from "rivetkit/db";
 import { config } from "../config.js";
 import type { ChoiceId, ItemQuestion, ItemView } from "../contract.js";
 import type { SlackBinding } from "../factory/intake.js";
+import { APPROVALS, openPlanQuestions } from "../factory/feature-plan.js";
 import type { FactoryItem } from "../factory/types.js";
 import type { EndNote } from "../sources/issue.js";
+import { askWords } from "../sources/asking.js";
 import { sourceCaps } from "../sources/registry.js";
 import { type ModeReason, SOURCE_IDS, type SourceId } from "../sources/types.js";
 import { resolution, type Resolution } from "../sources/updates.js";
@@ -19,8 +21,10 @@ import {
 	statusOf,
 } from "../sources/wording.js";
 import {
+	cut,
 	escapeText,
 	link,
+	noLongerAsking,
 	openButton,
 	planPost,
 	progressPost,
@@ -29,9 +33,9 @@ import {
 	slackChoices,
 	type Block,
 	type PostWords,
+	type SlackMessage,
 	type SlackPost,
 	statusPost,
-	withoutButtons,
 } from "./blocks.js";
 
 type Event =
@@ -126,18 +130,21 @@ const placeOf = (s: SlackItem, page: Page, answers = "in this thread"): Place =>
 	answers,
 });
 
-/** Who a fact names (updates.ts `EndCause.by`), as Slack writes them: the item's person is mentioned. */
-function personIn(s: SlackItem, by: string | null): string | null {
+/**
+ * Who a fact names (updates.ts `EndCause.by`), as Slack writes them: the item's person is mentioned where an edit names
+ * them (`mention`), and not named in a new post, which would notify them of what they just did themselves.
+ */
+function personIn(s: SlackItem, by: string | null, mention = true): string | null {
 	if (!by) return null;
-	if (by.startsWith("person:")) return ownerOf(s);
+	if (by.startsWith("person:")) return mention ? ownerOf(s) : null;
 	const at = by.indexOf(":");
 	const source = by.slice(0, at) as SourceId;
 	if (!SOURCE_IDS.includes(source)) return null;
 	const caps = sourceCaps(source);
 	return `${escapeText(caps.handle + by.slice(at + 1))} on ${caps.displayName}`;
 }
-const noteIn = (s: SlackItem, note: EndNote | null | undefined): StatusNote | null =>
-	note ? { ...note, by: personIn(s, note.by) } : null;
+const noteIn = (s: SlackItem, note: EndNote | null | undefined, mention = true): StatusNote | null =>
+	note ? { ...note, by: personIn(s, note.by, mention) } : null;
 
 /** `line` with the item's pull request named in it linked to the pull request. */
 function linked(s: SlackItem, line: string): string {
@@ -146,6 +153,9 @@ function linked(s: SlackItem, line: string): string {
 	const name = requestName(s.host, pr.number).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	return line.replace(new RegExp(name, "i"), said => link(pr.url, said));
 }
+
+/** `line` to follow a name and a comma: its first letter lowercased, unless it starts a word in capitals ("CI"). */
+const uncapital = (line: string) => line.replace(/^[A-Z](?![A-Z])/, first => first.toLowerCase());
 
 const EMOJI: Record<Status["kind"], string> = {
 	draft: "⚪",
@@ -165,10 +175,22 @@ const EMOJI: Record<Status["kind"], string> = {
 const answersHere = (question: ItemQuestion, page: Page) =>
 	!question.secret && question.kind !== "secret_needed" && slackChoices(question, page.plan).length > 0;
 
+/**
+ * Whether the plan `question` is approved with a button here: not while the plan's open questions hold its approval
+ * (the status line says so, wording.ts `questionsFirst`), nor where its parts are confirmed in Windlass.
+ */
+function approvesHere(question: ItemQuestion, page: Page): boolean {
+	if (!page.plan) return answersHere(question, page);
+	return slackChoices(question, page.plan).some(choice => APPROVALS.has(choice.id));
+}
+
 /** The status message: where the item stands now, its mode, and its page. */
 export function statusMessage(s: SlackItem, page: Page, url: string, note?: EndNote | null): SlackPost {
 	const status = statusOf(s.item, noteIn(s, note));
-	const place = placeOf(s, page, page.question && !answersHere(page.question, page) ? "in Windlass" : undefined);
+	const question = page.question;
+	const here =
+		question && (status.kind === "plan_waiting" ? approvesHere(question, page) : answersHere(question, page));
+	const place = placeOf(s, page, question && !here ? "in Windlass" : undefined);
 	const lead = linked(s, statusLine(status, place, ownerOf(s)));
 	const footer = [s.modeReason && modeLine(s.modeReason, ownerOf(s)), link(url, "Open in Windlass")].filter(Boolean);
 	return statusPost(EMOJI[status.kind], { title: page.title, lead }, footer.join(" · "));
@@ -178,7 +200,7 @@ export function statusMessage(s: SlackItem, page: Page, url: string, note?: EndN
 function eventStatus(s: SlackItem, effect: SlackEffect): Status | null {
 	const pr = s.item.pr?.number ?? null,
 		cost = costOf(s.item),
-		note = noteIn(s, effect.note);
+		note = noteIn(s, effect.note, false);
 	switch (effect.event) {
 		case "pr":
 			return pr === null ? null : { kind: "pull_request", pr };
@@ -210,12 +232,20 @@ export function postFor(s: SlackItem, page: Page, effect: SlackEffect, url: stri
 			// A plan the person edited (answered its questions, say) is shown in its card again: their note changed nothing.
 			const changed = page.plan.version > 1 && !effect.replaces ? " Changed after your note." : "";
 			// The post that notifies: it names the person once, the status line does not.
-			const lead = `${owner}, ${statusLine({ kind: "plan_waiting" }, placeOf(s, page, "here"), owner).replace(/^P/, "p")}${changed}`;
+			// Its open questions, answered on the card or in Windlass, hold the approval: said as the status line says it.
+			const waiting = statusLine(
+				{ kind: "plan_waiting", questions: openPlanQuestions(page.plan).length },
+				placeOf(s, page, approvesHere(question, page) ? "here" : "in Windlass"),
+				owner,
+			);
+			const lead = `${owner}, ${uncapital(waiting)}${changed}`;
 			return planPost(s.item.id, question, page.plan, url, words(lead), s.owner);
 		}
-		const place = placeOf(s, page, answersHere(question, page) ? "here" : "in Windlass");
-		const lead = `${owner}, ${statusLine({ kind: "question_waiting" }, place, owner).replace(/^W/, "w")}`;
-		return questionPost(s.item.id, question, url, words(lead), page.plan);
+		// What is needed, in asking.ts's plain words with nothing from outside: a post without details shows the lead too.
+		const needed = askWords(question, s.host, null, null).lead;
+		const where = answersHere(question, page) || /\bin Windlass\b/.test(needed) ? "" : " Answer it in Windlass.";
+		const lead = `${owner}, ${escapeText(uncapital(needed))}${where}`;
+		return questionPost(s.item.id, question, url, words(lead), page.plan, s.host);
 	}
 	const status = eventStatus(s, effect);
 	if (!status) return null;
@@ -232,14 +262,37 @@ export function postFor(s: SlackItem, page: Page, effect: SlackEffect, url: stri
 	return progressPost(words(`${line} · ${open}`));
 }
 
-/** A closed question's message: its content kept, its buttons replaced by how it closed. */
-function resolvedPost(posted: SlackPost, effect: SlackEffect): SlackPost {
+/**
+ * A closed question's message: its content kept, and what asked the person to act replaced by how it closed. The lead
+ * line ("@U1, waiting for …") becomes `line`, said once; the buttons go, and so do the hints under them (answer the
+ * plan's questions first, confirm parts in Windlass), which no longer ask anything.
+ */
+export function resolvedPost(posted: SlackPost, effect: SlackEffect, title: string): SlackPost {
 	const line = effect.line ?? "This question is no longer open.";
 	const said = effect.asked ? `${line}: “${escapeText(effect.asked)}”` : line;
 	return {
-		brief: withoutButtons(posted.brief, line),
-		...(posted.full && { full: withoutButtons(posted.full, said) }),
+		brief: closed(posted.brief, line, title),
+		...(posted.full && { full: closed(posted.full, said, title) }),
 	};
+}
+
+/**
+ * `message` closed (`resolvedPost`): its lead says `line`, and nothing in it asks for a press or an answer. `title`: the
+ * item's, for the fallback text notifications show; without it the text is kept.
+ */
+export function closed(message: SlackMessage, line: string, title?: string): SlackMessage {
+	const blocks = (message.blocks ?? []).flatMap((block): Block[] => {
+		if (block.type === "actions" || block.type === "context") return [];
+		const text = block.text as { type?: string; text?: string } | undefined;
+		// The lead is our own mrkdwn section: under the title in one ("*Title*\nlead"), or a plan's own line.
+		if (block.type === "section" && text?.type === "mrkdwn") {
+			const at = text.text?.startsWith("*") ? text.text.indexOf("\n") : -1;
+			return [{ ...block, text: { ...text, text: at < 0 ? line : `${text.text!.slice(0, at)}\n${line}` } }];
+		}
+		const kept = noLongerAsking(block);
+		return kept ? [kept] : [];
+	});
+	return { text: title === undefined ? message.text : `${escapeText(cut(title, 300))}: ${line}`, blocks };
 }
 
 export async function performSlackWrite(
@@ -266,7 +319,7 @@ export async function performSlackWrite(
 	try {
 		if (effect.event === "resolved") {
 			const [posted] = await kept(effect.question!);
-			if (posted) await io.update(posted.ts, resolvedPost(JSON.parse(posted.post), effect));
+			if (posted) await io.update(posted.ts, resolvedPost(JSON.parse(posted.post), effect, page.title));
 		} else {
 			const post = postFor(s, page, effect, url);
 			const [replaced] = post && effect.replaces ? await kept(effect.replaces) : [];
