@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
- * The Connections page: the grid's cells as the mock's keys, plans and machines stand, the cell a link names,
- * a cell's connect, the Pay-with choices saved and read back, and Settings' pointer here.
+ * The Connections page: the plans and keys as the mock has them, connected first and each saying what it is used for;
+ * the row a link names, an agent's Hosted link landing on its plan or key; what runs work; each machine's agents; the
+ * limit choices saved and read back where a plan and a key meet; and Settings' pointer here.
  */
 import type { AuthResult } from "@contract";
 import { act, createElement } from "react";
@@ -69,100 +70,145 @@ function render(path: string) {
 	act(() => root.render(createElement(AppProvider, { client, children: createElement(App) })));
 }
 
-const cell = (id: string) => host.querySelector<HTMLElement>(`#${id}`);
-const state = (id: string) => cell(id)?.querySelector(".conn-state")?.textContent;
+const row = (id: string) => host.querySelector<HTMLElement>(`#${id}`);
+const tag = (id: string) => row(id)?.querySelector(".provider-state, .conn-state")?.textContent ?? "";
+const listIds = () => [...host.querySelectorAll<HTMLElement>(".conn-list > li")].map(li => li.id);
+const section = (id: string) => host.querySelector<HTMLElement>(`#connections-${id}`);
+const button = (scope: ParentNode | null, label: string) =>
+	[...(scope?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(b => b.textContent?.startsWith(label));
 
-it("shows each agent at each place, and marks the cell a link names", async () => {
-	client = createMockClient({ pace: 0, machine: "sources" });
+async function enterKey(key: string) {
+	const input = document.querySelector<HTMLInputElement>("dialog input")!;
+	await act(async () => {
+		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, key);
+		input.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+	await act(async () => button(document.querySelector("dialog"), "Save key")!.click());
+	await settle();
+}
+
+it("lists what is connected first, says what it is used for, and lands an agent's link on the row that would pay", async () => {
+	client = createMockClient({ pace: 0, machine: "none" });
 	await client.user(ada).saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(32)}` });
 	render("/connections#codex-hosted");
 	await settle();
-	const [mac] = await client.user(ada).machines();
-	const headers = [...host.querySelectorAll(".conn-grid thead th")].map(th => th.textContent);
-	expect(headers.slice(0, 2)).toEqual(["Agent", "Hosted"]);
-	expect(headers).toHaveLength(2 + (await client.user(ada).machines()).length);
-	expect(state("claude-hosted")).toBe("Anthropic key");
-	expect(cell("claude-hosted")?.textContent).toContain("…xxxx");
-	expect(state("codex-hosted")).toBe("Not connected");
-	expect(cell("codex-hosted")?.getAttribute("aria-current")).toBe("true");
-	expect(cell("codex-hosted")?.className).toContain("conn-cell-target");
-	expect(state("windlass-hosted")).toBe("Your keys");
-	expect(state(`claude-${mac!.machineId}`)).toBe("This machine's own login");
-	expect(cell(`windlass-${mac!.machineId}`)?.textContent).toContain("Same as Hosted");
+	expect(listIds()).toEqual([
+		"key-anthropic",
+		"plan-openai",
+		"plan-anthropic",
+		"key-openai",
+		"key-google",
+		"key-openrouter",
+	]);
+	expect(tag("key-anthropic")).toBe("Connected");
+	expect(row("key-anthropic")?.querySelector(".conn-uses")?.textContent).toBe(
+		"Used by Windlass · 1 modelAlso runs Claude Code, OpenCode",
+	);
+	// Nothing else reads as missing: the rest are plain actions, with no state of their own.
+	expect(section("yours")?.textContent).not.toMatch(/not connected|no key/i);
+	expect(tag("plan-anthropic")).toBe("");
+	expect(button(row("key-openai"), "Add key")).toBeDefined();
+	expect(button(row("plan-anthropic"), "Connect")).toBeDefined();
+	// Codex has nothing that pays for it: its link lands on the ChatGPT plan, the one to connect for it.
+	expect(row("plan-openai")?.getAttribute("aria-current")).toBe("true");
+	expect(row("plan-openai")?.className).toContain("conn-target");
+	expect(section("runs")?.textContent).toContain("Windlass on");
+	expect(section("runs")?.textContent).toContain("Picked from what you connected.");
+	expect(section("runs")?.querySelector('a[href="/settings#settings-models"]')).not.toBeNull();
+	// A key alone has no plan limit to choose for; no machines, no machine section.
+	expect(section("pay")).toBeNull();
+	expect(section("machines")).toBeNull();
 	expect(document.title).toBe("Connections · Windlass");
 	expect(host.querySelector('.topbar-tab[aria-current="page"]')?.textContent).toBe("Connections");
-	// The plans and keys moved here from Settings.
-	expect(host.querySelector("#plan-openai")).not.toBeNull();
-	expect(host.querySelector("#key-google")).not.toBeNull();
+
+	// An agent that a connection pays for lands on that connection.
+	act(() => root.unmount());
+	render("/connections#claude-hosted");
+	await settle();
+	expect(row("key-anthropic")?.getAttribute("aria-current")).toBe("true");
 });
 
-it("connects from a cell: a key's entry opens over the page, and the cell turns green", async () => {
+it("adds a key from its row, which moves up and says what it is for; a plan's row shows its connect command", async () => {
 	client = createMockClient({ pace: 0, machine: "none" });
 	render("/connections");
 	await settle();
-	const add = [...(cell("opencode-hosted")?.querySelectorAll("button") ?? [])].find(b =>
-		b.textContent?.startsWith("Add"),
-	);
-	expect(add?.textContent).toBe("Add OpenAI key");
-	await act(async () => add!.click());
-	const input = document.querySelector<HTMLInputElement>("dialog input")!;
-	await act(async () => {
-		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
-			input,
-			"sk-proj-abcdefghijklmnop1234",
-		);
-		input.dispatchEvent(new Event("input", { bubbles: true }));
-	});
-	const save = [...document.querySelectorAll<HTMLButtonElement>("dialog button")].find(
-		b => b.textContent === "Save key",
-	);
-	await act(async () => save!.click());
-	await settle();
+	expect(section("runs")?.textContent).toContain("Connect a plan or add a key above");
+	await act(async () => button(row("key-openai"), "Add key")!.click());
+	await enterKey("sk-proj-abcdefghijklmnop1234");
 	expect(document.querySelector("dialog")).toBeNull();
-	expect(state("opencode-hosted")).toBe("OpenAI key");
-	expect(state("codex-hosted")).toBe("OpenAI key");
-	expect(host.querySelector("#key-openai")?.textContent).toContain("…1234");
+	expect(listIds()[0]).toBe("key-openai");
+	expect(tag("key-openai")).toBe("Connected");
+	expect(row("key-openai")?.textContent).toContain("…1234");
+	expect(row("key-openai")?.textContent).toContain("Used by Windlass");
+	expect(row("key-openai")?.textContent).toContain("Also runs Codex, OpenCode");
+	expect(section("runs")?.textContent).toContain("paid by your OpenAI key");
 
-	// A plan's cell opens its connect command.
-	const connect = [...(cell("claude-hosted")?.querySelectorAll("button") ?? [])].find(b =>
-		b.textContent?.startsWith("Connect"),
-	);
-	expect(connect?.textContent).toBe("Connect Claude plan");
-	await act(async () => connect!.click());
+	await act(async () => button(row("plan-anthropic"), "Connect")!.click());
 	await settle();
-	expect(document.querySelector("dialog .plan-connect pre")?.textContent).toBe("npx @windlassai/cli connect claude");
+	expect(row("plan-anthropic")?.querySelector(".plan-connect pre")?.textContent).toBe(
+		"npx @windlassai/cli connect claude",
+	);
 });
 
-it("saves who pays per agent and reads it back", async () => {
+it("shows a key whose check failed as such, and says what runs is not paid for", async () => {
+	const base = createMockClient({ pace: 0, machine: "none" });
+	await base.user(ada).saveModelProvider({ provider: "google", key: `AIza${"x".repeat(35)}` });
+	client = {
+		...base,
+		user: (a: AuthResult) => ({
+			...base.user(a),
+			modelProviders: async () => (await base.user(a).modelProviders()).map(one => ({ ...one, ok: false })),
+		}),
+	} as MockClient;
+	render("/connections#windlass-hosted");
+	await settle();
+	expect(listIds()[0]).toBe("key-google");
+	expect(tag("key-google")).toBe("Check failed");
+	expect(row("key-google")?.textContent).toContain("The last check failed.");
+	expect(row("key-google")?.querySelector(".conn-uses")).toBeNull();
+	// Windlass's link lands on the failed key, the one to replace.
+	expect(row("key-google")?.getAttribute("aria-current")).toBe("true");
+	expect(section("runs")?.textContent).toContain("Connect a plan or add a key above");
+});
+
+it("chooses what pays at a plan's limit only where a plan and a key meet, and reads it back", async () => {
+	localStorage.setItem("wlp.mock.plan.u_conn", "1");
 	client = createMockClient({ pace: 0, machine: "none" });
-	await client.user(ada).saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(32)}` });
 	render("/connections");
 	await settle();
-	expect(await client.user(ada).payWith()).toEqual([
-		{ harness: "claude", payWith: "plan-then-key", whenLimited: null, updatedAt: null },
-		{ harness: "codex", payWith: "plan-then-key", whenLimited: null, updatedAt: null },
-	]);
-	const card = host.querySelector<HTMLElement>("#pay-claude")!;
+	// The ChatGPT plan alone: nothing to choose, one sentence.
+	const plain = host.querySelector<HTMLElement>("#pay-codex")!;
+	expect(plain.textContent).toContain("No OpenAI key saved, so a limited plan waits for its reset.");
+	expect(plain.querySelector("button")).toBeNull();
+	expect(row("plan-openai")?.textContent).toContain("Used by Windlass · 2 models");
+	expect(row("plan-openai")?.textContent).toContain("Also runs Codex");
+	expect(section("runs")?.textContent).toContain("paid by your ChatGPT plan");
+
+	await act(async () => button(row("key-openai"), "Add key")!.click());
+	await enterKey("sk-proj-abcdefghijklmnop1234");
+	const card = host.querySelector<HTMLElement>("#pay-codex")!;
+	// Windlass, which the plan runs first, follows its own rule; the stored choice is Codex's.
+	expect(card.textContent).toContain("Windlass's items wait and offer your key and its sessions ask you first");
+	expect(card.textContent).toContain("When Codex runs: pay with");
 	expect(card.textContent).toContain("items wait for the reset and sessions ask you first");
-	const limited = card.querySelector<HTMLButtonElement>("#pay-claude-limited")!;
+	const limited = card.querySelector<HTMLButtonElement>("#pay-codex-limited")!;
 	expect(limited.disabled).toBe(false);
 	await chooseOption(limited, "key");
 	await settle();
-	expect(card.textContent).toContain("items and sessions switch to your Anthropic key");
-	await chooseOption(card.querySelector<HTMLButtonElement>("#pay-claude-with")!, "plan");
+	expect(card.textContent).toContain("items and sessions switch to your OpenAI key");
+	await chooseOption(card.querySelector<HTMLButtonElement>("#pay-codex-with")!, "plan");
 	await settle();
-	expect(limited.disabled).toBe(true);
+	expect(card.querySelector<HTMLButtonElement>("#pay-codex-limited")!.disabled).toBe(true);
 	const saved = await client.user(ada).payWith();
-	expect(saved[0]).toMatchObject({ harness: "claude", payWith: "plan", whenLimited: "key" });
-	expect(saved[0]?.updatedAt).toEqual(expect.any(Number));
+	expect(saved[1]).toMatchObject({ harness: "codex", payWith: "plan", whenLimited: "key" });
+	expect(saved[1]?.updatedAt).toEqual(expect.any(Number));
 
-	// Read back on a new visit.
+	// Read back on a new visit; the Claude plan is not connected, so it has no row here.
 	act(() => root.unmount());
-	render("/connections");
+	render("/connections#pay-codex");
 	await settle();
-	expect(host.querySelector<HTMLElement>("#pay-claude-with")?.dataset.value).toBe("plan");
-	// Without a saved key a limited plan always waits, whatever was chosen.
-	expect(host.querySelector("#pay-codex")?.textContent).toContain("No OpenAI key saved");
+	expect(host.querySelector<HTMLElement>("#pay-codex-with")?.dataset.value).toBe("plan");
+	expect(host.querySelector("#pay-claude")).toBeNull();
 	await expect(
 		client.user(ada).savePayWith({ harness: "opencode", payWith: "plan", whenLimited: null }),
 	).rejects.toMatchObject({ reason: "bad_input" });
@@ -184,56 +230,88 @@ it("badges a limited plan with its reset, and offers to reconnect one that stopp
 	client = createMockClient({ pace: 0, machine: "none", plans: "limited" });
 	render("/connections");
 	await settle();
-	const limited = cell("codex-hosted")?.querySelector(".conn-badge");
+	const limited = row("plan-openai")?.querySelector(".provider-state");
 	expect(limited?.textContent).toMatch(/^Limited until \d\d:\d\d$/);
 	expect(limited?.className).toContain("ui-status-warn");
-	expect(cell("windlass-hosted")?.querySelector(".conn-badge")?.textContent).toMatch(/^Limited until/);
-	// The intro no longer says Pay with waits for a release.
-	expect(host.querySelector("#connections-pay")?.textContent).not.toContain("upcoming release");
 
 	act(() => root.unmount());
 	client.dispose();
 	client = createMockClient({ pace: 0, machine: "none", plans: "invalid" });
 	render("/connections");
 	await settle();
-	expect(cell("codex-hosted")?.querySelector(".conn-badge")?.textContent).toBe("Stopped working");
-	const reconnect = [...(cell("codex-hosted")?.querySelectorAll("button") ?? [])].find(
-		b => b.textContent === "Reconnect",
-	);
-	expect(reconnect).toBeDefined();
-	await act(async () => reconnect!.click());
+	expect(tag("plan-openai")).toBe("Stopped working");
+	await act(async () => button(row("plan-openai"), "Reconnect")!.click());
 	await settle();
-	expect(document.querySelector("dialog")?.textContent).toContain("ChatGPT plan");
+	expect(row("plan-openai")?.querySelector(".plan-connect pre")?.textContent).toBe("npx @windlassai/cli connect codex");
+});
+
+it("shows each machine's agents: same as Hosted, its own sign-in, and what is not there", async () => {
+	client = createMockClient({ pace: 0, machine: "sources" });
+	await client.user(ada).saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(32)}` });
+	render("/connections");
+	await settle();
+	const [mac, nas] = await client.user(ada).machines();
+	const names = [...host.querySelectorAll(".conn-machine-name")].map(h => h.textContent);
+	expect(names).toEqual(["mac-mini", "nas"]);
+	expect(tag(`windlass-${mac!.machineId}`)).toBe("Same as Hosted");
+	expect(row(`windlass-${mac!.machineId}`)?.textContent).toContain("Your keys");
+	expect(tag(`opencode-${mac!.machineId}`)).toBe("Own sign-in");
+	expect(row(`codex-${nas!.machineId}`)?.closest(".conn-machine-absent")?.textContent).toContain("not on this machine");
+	expect(section("machines")?.textContent).not.toContain("Not connected");
+});
+
+it("tells a sign-in to do and a check that failed on a machine apart", async () => {
+	const base = createMockClient({ pace: 0, machine: "claude-signed-out" });
+	client = {
+		...base,
+		user: (a: AuthResult) => ({
+			...base.user(a),
+			machines: async () =>
+				(await base.user(a).machines()).map(machine => ({
+					...machine,
+					harnesses: machine.harnesses?.flatMap(entry => [
+						{ ...entry, id: "opencode" as const, signIn: "none" as const, paysWith: undefined },
+						{
+							...entry,
+							id: "codex" as const,
+							signIn: "unknown" as const,
+							signInReason: "timed out",
+							paysWith: undefined,
+						},
+					]),
+				})),
+		}),
+	} as MockClient;
+	render("/connections");
+	await settle();
+	const [nas] = await client.user(ada).machines();
+	expect(tag(`opencode-${nas!.machineId}`)).toBe("Sign in needed");
+	expect(row(`opencode-${nas!.machineId}`)?.querySelector('a[href="/machines"]')?.textContent).toBe("Open Machines");
+	expect(tag(`codex-${nas!.machineId}`)).toBe("Couldn't check");
+	expect(row(`codex-${nas!.machineId}`)?.textContent).toContain("timed out");
+	expect(row(`claude-${nas!.machineId}`)?.closest(".conn-machine-absent")).not.toBeNull();
 });
 
 it("a machine's own Claude login: kept and stays there, with the way back; then the two ways and the command", async () => {
 	client = createMockClient({ pace: 0, machine: "sources" });
-	render("/connections");
+	render(`/connections`);
 	await settle();
 	const [mac] = await client.user(ada).machines();
 	const id = `claude-${mac!.machineId}`;
-	// Nothing on Windlass pays for Claude Code: Hosted says so plainly, beside the machine's login.
-	expect(state("claude-hosted")).toBe("Not connected");
-	expect(cell("claude-hosted")?.textContent).toContain("Hosted Claude Code needs your plan or a key on Windlass.");
-	expect(state(id)).toBe("This machine's own login");
-	expect(cell(id)?.textContent).toContain("Stays on this machine");
-	const back = [...(cell(id)?.querySelectorAll("button") ?? [])].find(
-		b => b.textContent === "Switch back to your plan",
-	);
-	expect(back).toBeDefined();
-	await act(async () => back!.click());
+	expect(tag(id)).toBe("This machine's own login");
+	expect(row(id)?.textContent).toContain("Stays on this machine");
+	await act(async () => button(row(id), "Switch back to your plan")!.click());
 	await settle(60);
-	// The other machine of the mock still keeps its own login: Hosted still says it needs one on Windlass.
-	expect(cell("claude-hosted")?.textContent).toContain("needs your plan or a key on Windlass");
-	expect(state(id)).toBe("Not connected");
-	const options = [...(cell(id)?.querySelectorAll<HTMLLabelElement>(".conn-own-option") ?? [])];
+	// Nothing on Windlass pays for Claude Code: the machine says it pays as Hosted, quietly, not that it is missing.
+	expect(tag(id)).toBe("Same as Hosted");
+	const options = [...(row(id)?.querySelectorAll<HTMLLabelElement>(".conn-own-option") ?? [])];
 	expect(options.map(option => option.textContent)).toEqual([
 		"Your Claude plan, from Windlass",
 		"This machine's own login — it never leaves this machine",
 	]);
 	expect(options[0]!.querySelector("input")!.checked).toBe(true);
-	expect(cell(id)?.querySelector("pre")).toBeNull();
+	expect(row(id)?.querySelector("pre")).toBeNull();
 	await act(async () => options[1]!.querySelector("input")!.click());
-	expect(cell(id)?.querySelector("pre")?.textContent).toBe("npx @windlassai/cli connect claude --this-machine");
-	expect(cell(id)?.textContent).toContain("Waiting for the machine to report the login");
+	expect(row(id)?.querySelector("pre")?.textContent).toBe("npx @windlassai/cli connect claude --this-machine");
+	expect(row(id)?.textContent).toContain("Waiting for the machine to report the login");
 });

@@ -88,7 +88,7 @@ export const CONNECT_NOTES: Record<PlanProvider, ReactNode> = {
 };
 
 /**
- * A plan's connect on its own, outside its row (a Connections cell's dialog, the first-run setup): the command,
+ * A plan's connect on its own, outside its row (the first-run setup): the command,
  * waiting for the plan from the moment it is shown. `onConnected` is told once a new or replaced plan arrives.
  */
 export function PlanWait({ provider, onConnected }: { provider: PlanProvider; onConnected?(): void }) {
@@ -117,10 +117,14 @@ export function PlanCommand({ provider, children }: { provider: PlanProvider; ch
 	);
 }
 
-/** A plan's state in a tag: its health where the relays saw a problem, else connected or not. */
+/**
+ * A connected plan's state in a tag: its health where the relays saw a problem, else connected. A plan not connected
+ * shows no tag: it is something the account may add, not something missing.
+ */
 export function PlanState({ connected, plan }: { connected: boolean; plan: ModelPlanStatus | null }) {
 	const now = useNow(60_000);
-	const badge = connected ? planBadge(plan ?? undefined, now) : null;
+	if (!connected) return <span className="provider-state" />;
+	const badge = planBadge(plan ?? undefined, now);
 	if (badge)
 		return (
 			<StatusTag tone={badge.tone} pill className="provider-state">
@@ -128,8 +132,8 @@ export function PlanState({ connected, plan }: { connected: boolean; plan: Model
 			</StatusTag>
 		);
 	return (
-		<StatusTag tone={connected ? "good" : "off"} className="provider-state">
-			{connected ? "Connected" : "Not connected"}
+		<StatusTag tone="good" className="provider-state">
+			Connected
 		</StatusTag>
 	);
 }
@@ -145,6 +149,7 @@ export function PlanRow({
 	title,
 	line,
 	extra,
+	target = false,
 	connected,
 	plan,
 	waiting,
@@ -162,6 +167,8 @@ export function PlanRow({
 	title: string;
 	line: string;
 	extra?: ReactNode;
+	/** Whether a link names this row (`/connections#plan-openai`): it is marked. */
+	target?: boolean;
 	connected: boolean;
 	plan: ModelPlanStatus | null;
 	waiting: boolean;
@@ -175,9 +182,11 @@ export function PlanRow({
 }) {
 	return (
 		<li
-			className={`usage-kept-row provider-row plan-row ${className}`}
+			className={`usage-kept-row provider-row plan-row ${className}${target ? " conn-target" : ""}`}
 			id={`plan-${provider}`}
 			data-provider={dataProvider}
+			data-state={loading ? undefined : connected ? "on" : "off"}
+			aria-current={target || undefined}
 			aria-busy={loading || undefined}
 		>
 			<div className="usage-kept-main">

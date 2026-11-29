@@ -1365,7 +1365,7 @@ export function StartComposer({
 		setModel("");
 		setProviderTab(null);
 	};
-	// The agent follows from what is connected (`connectedAgent`), so choosing one is the exception: it sits below the
+	// The agent follows from what is connected (`connectedDefault`), so choosing one is the exception: it sits below the
 	// models, shut, and opens by itself only when the agent in use is one the person chose or one with a problem.
 	const agentSwitch = (
 		<details

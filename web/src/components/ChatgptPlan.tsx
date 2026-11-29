@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { useApp, useAuth } from "../state/app";
 import { PROVIDERS_CHANGED, useChatgpt } from "../state/hooks";
 import { PlanRow, usePlanConnect } from "./PlanConnect";
@@ -6,13 +6,16 @@ import { PlanRow, usePlanConnect } from "./PlanConnect";
 /**
  * The ChatGPT plan row, for any signed-in user: the command that, on the user's own computer, asks them to approve its
  * code here and then signs in with ChatGPT through Windlass, handing the sign-in to the platform. Where plans are on
- * (`allowed`, WLP_PLAN_USERS) the sign-in also pays for hosted Codex.
+ * (`allowed`, WLP_PLAN_USERS) the sign-in also pays for hosted Codex. `uses` says what it is used for once connected
+ * (lib/connections.ts `usedByWords`); `refresh` reads the plan again when it changes.
  */
-export function ChatgptPlan() {
+export function ChatgptPlan({ uses, target, refresh }: { uses?: ReactNode; target?: boolean; refresh?: unknown } = {}) {
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const { status, error: statusError } = useChatgpt();
-	const { allowed, loaded, error: plansError, plan, setPlan, waiting, wait, cancel } = usePlanConnect("openai", status);
+	// Read again when the sign-in or the page's plans change.
+	const reread = useMemo(() => ({ status, refresh }), [status, refresh]);
+	const { allowed, loaded, error: plansError, plan, setPlan, waiting, wait, cancel } = usePlanConnect("openai", reread);
 	const [busy, setBusy] = useState(false);
 	const [checking, setChecking] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -61,23 +64,23 @@ export function ChatgptPlan() {
 				connected ? (account ? `Connected as ${account}` : "Connected") : "Use your ChatGPT Plus, Pro or Business plan"
 			}
 			extra={
-				connected && allowed ? (
-					<p className="plan-row-line chatgpt-plan-codex">
-						<span>
-							Also pays for hosted Codex
-							{plan?.models?.length ? ` · ${plan.models.length} models` : " · agent default until its models are read"}
-						</span>
-						<button
-							type="button"
-							className="button button-quiet button-small"
-							disabled={checking}
-							onClick={() => void checkAgain()}
-						>
-							{checking ? "Checking…" : "Check again"}
-						</button>
-					</p>
+				connected ? (
+					<div className="plan-row-line chatgpt-plan-codex">
+						{uses}
+						{allowed ? (
+							<button
+								type="button"
+								className="button button-quiet button-small"
+								disabled={checking}
+								onClick={() => void checkAgain()}
+							>
+								{checking ? "Checking…" : "Check again"}
+							</button>
+						) : null}
+					</div>
 				) : null
 			}
+			target={target}
 			connected={connected}
 			plan={plan}
 			waiting={waiting}

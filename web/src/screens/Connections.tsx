@@ -1,50 +1,55 @@
 /**
- * Connections: each agent and every place it runs (Hosted, each paired machine), what pays for it there, and the one
- * action that connects it (lib/connections.ts). Under the grid, who pays for each plan agent (Pay with, saved in the
- * user's actor: server/src/pay-with.ts), the plans' connect commands and the API keys, which moved here from
- * Settings → Models. A link names one cell as the fragment (`/connections#claude-hosted`): the page scrolls to it
- * and marks it.
+ * Connections: what the account connected and what each connection is used for (lib/connections.ts
+ * `credentialRows`), then the agent and model that run work with nothing chosen, what each paired machine runs on,
+ * and, for a provider with both a plan and a key, what happens at the plan's limit (Pay with, saved per agent in the
+ * user's actor: server/src/pay-with.ts). One connection is enough: the agent follows from it (`connectedDefault`), and
+ * Settings → Models overrides it. A link names a row as the fragment (`/connections#plan-openai`); an agent's Hosted
+ * anchor (`#codex-hosted`) lands on the plan or key that pays or would pay for it.
  */
 import {
 	type HarnessId,
 	type MachineSummary,
-	type ModelProvider,
 	PLAN_NAMES,
 	type PayWith,
 	type PayWithChoice,
-	type PlanProvider,
 	type WhenLimited,
 } from "@contract";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { THIS_MACHINE_CLAUDE_COMMAND } from "../../../server/src/contract/machine-setup.js";
-import { PAY_WITH_HARNESSES, payWithFor } from "../../../server/src/pay-with.js";
-import { keyProviders, machineHarness } from "../../../server/src/sandbox/harnesses.js";
+import { payWithFor } from "../../../server/src/pay-with.js";
+import { connectedDefault, machineHarness, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { ChatgptPlan } from "../components/ChatgptPlan";
 import { ClaudePlan } from "../components/ClaudePlan";
 import { Command } from "../components/Command";
-import { Dialog } from "../components/Dialog";
-import { CloudIcon, MachineIcon } from "../components/Icons";
-import { KeyDialog, ModelProviders } from "../components/ModelProviders";
-import { PlanWait } from "../components/PlanConnect";
+import { MachineIcon } from "../components/Icons";
+import { KeyRow } from "../components/ModelProviders";
 import { SettingsGroup, SettingsLayout } from "../components/SettingsGroups";
 import { LoadError, Loading, Select, Skeleton, SkeletonButton, SkeletonField } from "../components/ui";
 import { AgentGlyph } from "../components/ui/Pill";
 import { StatusTag, type StatusTone, Waiting } from "../components/ui/StatusTag";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "../lib/acp";
 import {
-	type CellAction,
 	type ConnectionCell,
 	type ConnectionInputs,
+	type CredentialRow,
+	connectionsTarget,
+	credentialRows,
 	hostedCell,
+	hostedCredentialsFrom,
+	type LimitRow,
+	limitRows,
 	machineCell,
-	withMachineLoginNote,
+	anyAgentConnected,
+	runLine,
+	usedByWords,
 } from "../lib/connections";
 import { machineLabel, settingsKeyUpgrade } from "../lib/machines";
-import { SOURCE_NAMES } from "../lib/models";
+import { harnessOptions, SOURCE_NAMES } from "../lib/models";
 import { linkProps, useHash } from "../lib/router";
+import { payerWords, placeName, runModelName, runOf } from "../lib/run";
 import { useApp, useAuth } from "../state/app";
 import { useConnectionInputs, usePayWith } from "../state/connections";
-import { PROVIDERS_CHANGED } from "../state/hooks";
+import { useAccount, useModels } from "../state/hooks";
 import { useMachines } from "../state/machines";
 
 const PAY_WITH_WORDS: Record<PayWith, string> = {
@@ -60,12 +65,127 @@ const WHEN_LIMITED_WORDS: Record<WhenLimited, string> = {
 /** The select's value for "no choice saved": the defaults by origin. */
 const DEFAULT_LIMITED = "default";
 
-/** What a cell's action button says. */
-function actionWords(action: CellAction, state: ConnectionCell["state"]): string {
-	if (action.kind === "plan") return action.reconnect ? "Reconnect" : `Connect ${PLAN_NAMES[action.provider]}`;
-	if (action.kind === "key") return `${state === "bad" ? "Replace" : "Add"} ${SOURCE_NAMES[action.provider]} key`;
-	return state === "absent" ? "Set up on Machines" : "Open Machines";
+// ---- your connections ---------------------------------------------------------------------------------------------
+
+/** What a connected row is used for: the agent that runs on it, and quietly the others it could run. */
+function UsedBy({ row }: { row: CredentialRow }) {
+	const words = usedByWords(row);
+	if (!words) return null;
+	return (
+		<p className="conn-uses">
+			<span>{words.used}</span>
+			{words.also ? <span className="conn-uses-also">{words.also}</span> : null}
+		</p>
+	);
 }
+
+function ConnectionList({ inputs, target }: { inputs: ConnectionInputs; target: string | null }) {
+	return (
+		<ul className="settings-list conn-list" aria-label="Your plans and keys">
+			{credentialRows(inputs).map(row => {
+				const uses = <UsedBy row={row} />;
+				const marked = target === row.id;
+				if (row.id === "plan-openai")
+					return <ChatgptPlan key={row.id} uses={uses} target={marked} refresh={inputs.plans} />;
+				if (row.id === "plan-anthropic")
+					return <ClaudePlan key={row.id} uses={uses} target={marked} refresh={inputs.plans} />;
+				return (
+					<KeyRow
+						key={row.id}
+						provider={row.provider}
+						saved={inputs.keys.find(one => one.provider === row.provider)}
+						uses={uses}
+						target={marked}
+					/>
+				);
+			})}
+		</ul>
+	);
+}
+
+function ListSkeleton() {
+	return (
+		<Loading label="Loading your connections">
+			<ul className="settings-list" aria-hidden="true">
+				{[60, 48, 40, 52].map(width => (
+					<li key={width} className="usage-kept-row provider-row">
+						<div className="usage-kept-main">
+							<Skeleton width={`${width}%`} />
+						</div>
+						<span />
+						<div className="provider-actions">
+							<SkeletonButton />
+						</div>
+					</li>
+				))}
+			</ul>
+		</Loading>
+	);
+}
+
+// ---- what runs your work ------------------------------------------------------------------------------------------
+
+/** The agent, model and payer that run work with nothing chosen: the account's defaults over what it connected. */
+function RunsYourWork({ inputs, machines }: { inputs: ConnectionInputs; machines: readonly MachineSummary[] }) {
+	const { platform } = useApp();
+	const account = useAccount();
+	const models = useModels();
+	const defaults = account.settings?.defaults ?? null;
+	const settingsLink = (
+		<a className="link" {...linkProps({ name: "settings", section: "settings-models" })}>
+			Settings → Models
+		</a>
+	);
+	if (!anyAgentConnected(inputs, machines))
+		return (
+			<p className="conn-runs" data-state="none">
+				Connect a plan or add a key above, and your work runs on it. To pick an agent yourself, use {settingsLink}.
+			</p>
+		);
+	if (!defaults || !platform.info || (models.list === null && models.reading))
+		return account.error ? (
+			<LoadError inline error={account.error} reload={account.reload} />
+		) : (
+			<Loading label="Loading what runs your work" className="conn-runs">
+				<Skeleton width="55%" />
+			</Loading>
+		);
+	const credentials = hostedCredentialsFrom(inputs);
+	const run = runOf({
+		account: defaults,
+		sizes: platform.info.hostedSizes,
+		connected: connectedDefault(credentials, inputs.chatgpt, machines),
+	});
+	const list = usesAccountModels(run.agent)
+		? models.list
+		: harnessOptions(null, run.agent, undefined, credentials).models;
+	const modelId = run.model ?? (usesAccountModels(run.agent) ? (list?.defaultModel ?? null) : null);
+	const line = runLine(
+		{
+			agent: run.agent,
+			modelId,
+			model: runModelName(run, list),
+			place: run.place === "hosted" ? null : placeName(run.place, machines),
+		},
+		inputs,
+		payerWords(run, machines, inputs),
+	);
+	const chosen = run.sources.agent !== "deployment";
+	return (
+		<div className="conn-runs" data-agent={run.agent}>
+			<p className="conn-runs-line">
+				<AgentGlyph harness={run.agent} size={14} />
+				<span>{line}</span>
+			</p>
+			<p className="conn-runs-note">
+				{chosen ? "You chose this agent." : "Picked from what you connected."} Change it in {settingsLink}, or for one
+				item when you start it.
+			</p>
+		</div>
+	);
+}
+
+// ---- machines -----------------------------------------------------------------------------------------------------
 
 const TONES: Record<ConnectionCell["state"], StatusTone> = {
 	plan: "good",
@@ -77,12 +197,9 @@ const TONES: Record<ConnectionCell["state"], StatusTone> = {
 	absent: "quiet",
 };
 
-/** What the page opens over itself from a cell: a plan's connect command, or a key's entry. */
-type Opened = { kind: "plan"; provider: PlanProvider } | { kind: "key"; provider: ModelProvider; replacing: boolean };
-
 /**
  * A machine's agent that can keep a login of its own there (Claude Code): the plan from Windlass, or that login.
- * Choosing the login shows the command to run on the machine; its runner's report turns the cell over to "kept" by
+ * Choosing the login shows the command to run on the machine; its runner's report turns the row over to "kept" by
  * itself. A kept login offers the way back, which the runner carries out (`removeMachineClaudeLogin`).
  */
 function OwnLogin({
@@ -158,211 +275,120 @@ function OwnLogin({
 	);
 }
 
-function Cell({
+/** One agent on one machine: how it pays there, and what to do there where something is needed. */
+function MachineAgent({
 	cell,
+	hosted,
 	harness,
 	target,
-	onAct,
 	onMachines,
 }: {
 	cell: ConnectionCell;
+	hosted: ConnectionCell;
 	harness: HarnessId;
 	target: boolean;
-	onAct(action: CellAction, state: ConnectionCell["state"]): void;
 	onMachines(list: MachineSummary[]): void;
 }) {
-	const { action } = cell;
+	// An agent that pays there as on Hosted says so, with what pays on Hosted where something does.
+	const paying = hosted.state === "plan" || hosted.state === "key";
+	const tag = cell.followsHosted ? "Same as Hosted" : cell.label;
+	const tone = cell.followsHosted ? (paying ? "good" : "quiet") : TONES[cell.state];
+	const detail = cell.followsHosted ? (paying ? hosted.label : null) : cell.detail;
 	return (
-		<div
+		<li
 			id={cell.id}
-			className={`conn-cell${target ? " conn-cell-target" : ""}`}
+			className={`conn-machine-agent${target ? " conn-target" : ""}`}
 			data-state={cell.state}
 			aria-current={target || undefined}
 		>
-			<StatusTag tone={TONES[cell.state]} className="conn-state">
-				{cell.label}
-			</StatusTag>
-			{cell.badge ? (
-				<StatusTag tone={cell.badge.tone} pill className="conn-badge">
-					{cell.badge.text}
+			<span className="conn-agent">
+				<AgentGlyph harness={harness} size={14} />
+				{HARNESS_NAMES[harness]}
+			</span>
+			<span className="conn-machine-state">
+				<StatusTag tone={tone} className="conn-state">
+					{tag}
 				</StatusTag>
-			) : null}
-			{cell.detail ? <span className="conn-detail">{cell.detail}</span> : null}
-			{action?.kind === "machines" ? (
-				<a className="link conn-link" {...linkProps({ name: "machines" })}>
-					{actionWords(action, cell.state)}
-				</a>
-			) : action ? (
-				<button
-					type="button"
-					className="button button-outline button-small conn-action"
-					onClick={() => onAct(action, cell.state)}
-				>
-					{actionWords(action, cell.state)}
-				</button>
-			) : null}
+				{cell.badge && cell.followsHosted ? (
+					<StatusTag tone={cell.badge.tone} pill className="conn-badge">
+						{cell.badge.text}
+					</StatusTag>
+				) : null}
+				{detail ? <span className="conn-detail">{detail}</span> : null}
+				{cell.action?.kind === "machines" ? (
+					<a className="link conn-link" {...linkProps({ name: "machines" })}>
+						Open Machines
+					</a>
+				) : null}
+			</span>
 			{cell.ownLogin ? <OwnLogin harness={harness} own={cell.ownLogin} onMachines={onMachines} /> : null}
-		</div>
+		</li>
 	);
 }
 
-function Grid({
+function MachineCard({
+	machine,
 	inputs,
-	machines,
-	onAct,
+	target,
 	onMachines,
 }: {
+	machine: MachineSummary;
 	inputs: ConnectionInputs;
-	machines: readonly MachineSummary[];
-	onAct(action: CellAction, state: ConnectionCell["state"]): void;
+	target: string | null;
 	onMachines(list: MachineSummary[]): void;
 }) {
-	const hash = decodeURIComponent(useHash().slice(1));
+	const cells = HARNESS_DISPLAY_ORDER.map(harness => {
+		const hosted = hostedCell(harness, inputs);
+		return { harness, hosted, cell: machineCell(harness, machine, hosted) };
+	});
+	const absent = cells.filter(one => one.cell.state === "absent");
 	return (
-		<div className="conn-scroll">
-			<table className="conn-grid">
-				<thead>
-					<tr>
-						<th scope="col">Agent</th>
-						<th scope="col">
-							<span className="conn-place">
-								<CloudIcon size={13} />
-								Hosted
-							</span>
-						</th>
-						{machines.map(machine => (
-							<th scope="col" key={machine.machineId}>
-								<span className="conn-place">
-									<MachineIcon size={13} />
-									{machineLabel(machine)}
-								</span>
-							</th>
-						))}
-					</tr>
-				</thead>
-				<tbody>
-					{HARNESS_DISPLAY_ORDER.map(harness => {
-						const hosted = withMachineLoginNote(hostedCell(harness, inputs), harness, machines);
-						return (
-							<tr key={harness} data-agent={harness}>
-								<th scope="row">
-									<span className="conn-agent">
-										<AgentGlyph harness={harness} size={14} />
-										{HARNESS_NAMES[harness]}
-									</span>
-								</th>
-								<td data-place="Hosted">
-									<Cell
-										cell={hosted}
-										harness={harness}
-										target={hash === hosted.id}
-										onAct={onAct}
-										onMachines={onMachines}
-									/>
-								</td>
-								{machines.map(machine => {
-									const cell = machineCell(harness, machine, hosted);
-									return (
-										<td key={machine.machineId} data-place={machineLabel(machine)}>
-											<Cell
-												cell={cell}
-												harness={harness}
-												target={hash === cell.id}
-												onAct={onAct}
-												onMachines={onMachines}
-											/>
-										</td>
-									);
-								})}
-							</tr>
-						);
-					})}
-				</tbody>
-			</table>
+		<div className="conn-machine" data-machine={machine.machineId}>
+			<h3 className="conn-machine-name">
+				<MachineIcon size={14} />
+				{machineLabel(machine)}
+			</h3>
+			<ul className="conn-machine-agents">
+				{cells
+					.filter(one => one.cell.state !== "absent")
+					.map(({ harness, hosted, cell }) => (
+						<MachineAgent
+							key={harness}
+							cell={cell}
+							hosted={hosted}
+							harness={harness}
+							target={target === cell.id}
+							onMachines={onMachines}
+						/>
+					))}
+			</ul>
+			{absent.length ? (
+				<p className="conn-machine-absent">
+					{absent.map(({ harness, cell }) => (
+						<span key={harness} id={cell.id} className="conn-machine-absent-agent">
+							{HARNESS_NAMES[harness]}
+						</span>
+					))}
+					<span className="conn-machine-absent-what">not on this machine</span>
+					<a className="link" {...linkProps({ name: "machines" })}>
+						Set up on Machines
+					</a>
+				</p>
+			) : null}
 		</div>
 	);
 }
 
-/** The grid while what it is computed from loads: its real head and agents, a shape where each cell will be. */
-function GridSkeleton({ machines }: { machines: readonly MachineSummary[] }) {
-	return (
-		<Loading label="Loading your connections" className="conn-scroll">
-			<table className="conn-grid" aria-hidden="true">
-				<thead>
-					<tr>
-						<th scope="col">Agent</th>
-						<th scope="col">
-							<span className="conn-place">
-								<CloudIcon size={13} />
-								Hosted
-							</span>
-						</th>
-						{machines.map(machine => (
-							<th scope="col" key={machine.machineId}>
-								<span className="conn-place">
-									<MachineIcon size={13} />
-									{machineLabel(machine)}
-								</span>
-							</th>
-						))}
-					</tr>
-				</thead>
-				<tbody>
-					{HARNESS_DISPLAY_ORDER.map(harness => (
-						<tr key={harness}>
-							<th scope="row">
-								<span className="conn-agent">
-									<AgentGlyph harness={harness} size={14} />
-									{HARNESS_NAMES[harness]}
-								</span>
-							</th>
-							{[null, ...machines].map((machine, column) => (
-								<td key={machine?.machineId ?? "hosted"}>
-									<div className="conn-cell">
-										<Skeleton width={column === 0 ? 96 : 72} height={20} radius="var(--radius-pill)" />
-										<SkeletonButton />
-									</div>
-								</td>
-							))}
-						</tr>
-					))}
-				</tbody>
-			</table>
-		</Loading>
-	);
-}
-
-/** Who pays while the choices load: a row per plan agent, its two choices as shapes. */
-function PaysSkeleton() {
-	return (
-		<Loading label="Loading who pays" className="conn-pays">
-			{PAY_WITH_HARNESSES.map(harness => (
-				<div className="conn-pay" key={harness} aria-hidden="true">
-					<div className="conn-pay-who">
-						<h3 className="conn-agent">
-							<AgentGlyph harness={harness} size={14} />
-							{HARNESS_NAMES[harness]}
-						</h3>
-						<p className="conn-pay-what">
-							<Skeleton width={140} />
-						</p>
-					</div>
-					<SkeletonField className="conn-pay-with" />
-					<SkeletonField className="conn-pay-limited" />
-					<p className="conn-pay-meaning">
-						<Skeleton width="60%" />
-					</p>
-				</div>
-			))}
-		</Loading>
-	);
-}
+// ---- when a plan hits its limit ------------------------------------------------------------------------------------
 
 /** What the choice means for each kind of turn, in a short sentence (`payWithFor`, the rule the resolver will apply). */
 function payWithMeaning(choices: readonly PayWithChoice[], harness: HarnessId, keyName: string, hasKey: boolean) {
 	const item = payWithFor(choices, harness, "item", hasKey);
 	const session = payWithFor(choices, harness, "interactive", hasKey);
-	if (item.payWith === "key") return `Only your ${keyName} key pays. The plan is not used.`;
+	if (item.payWith === "key")
+		return hasKey
+			? `Only your ${keyName} key pays. The plan is not used.`
+			: `Set to key only, but no ${keyName} key is saved, so nothing pays. Choose the plan again.`;
 	if (!hasKey) return `No ${keyName} key saved, so a limited plan waits for its reset.`;
 	if (item.payWith === "plan") return "Only the plan pays. At its limit, work waits for the reset.";
 	const words: Record<WhenLimited, string> = {
@@ -375,42 +401,66 @@ function payWithMeaning(choices: readonly PayWithChoice[], harness: HarnessId, k
 	return `At the plan's limit, items ${words[item.whenLimited]} and sessions ${words[session.whenLimited]}.`;
 }
 
-function PayWithCard({
-	choice,
+/** Windlass on the ChatGPT plan has no choice of its own (pay-with.ts): what it does at the limit, in a sentence. */
+function windlassLimitWords(choices: readonly PayWithChoice[], hasKey: boolean): string {
+	if (!hasKey) return "No OpenAI key saved, so a limited plan waits for its reset.";
+	const item = payWithFor(choices, "windlass", "item", true);
+	const session = payWithFor(choices, "windlass", "interactive", true);
+	const words = (limited: WhenLimited) =>
+		limited === "ask" ? "ask you first" : limited === "key" ? "switch to your OpenAI key" : "wait and offer your key";
+	return item.whenLimited === session.whenLimited
+		? `At the plan's limit, Windlass's items and sessions ${words(item.whenLimited)}.`
+		: `At the plan's limit, Windlass's items ${words(item.whenLimited)} and its sessions ${words(session.whenLimited)}.`;
+}
+
+function LimitCard({
+	row,
 	choices,
-	inputs,
 	saving,
 	onSave,
 }: {
-	choice: PayWithChoice;
+	row: LimitRow;
 	choices: readonly PayWithChoice[];
-	inputs: ConnectionInputs;
 	saving: boolean;
 	onSave(patch: Pick<PayWithChoice, "harness" | "payWith" | "whenLimited">): void;
 }) {
-	const { harness } = choice;
-	const keyProvider = keyProviders(harness)[0] ?? "openai";
-	const keyName = SOURCE_NAMES[keyProvider];
-	const key = inputs.keys.find(one => one.ok && keyProviders(harness).includes(one.provider));
-	const planProviders: readonly string[] = machineHarness(harness)?.planProviders ?? [];
-	const plan = inputs.plans.plans.find(one => one.ok && planProviders.includes(one.provider));
-	const limitedApplies = choice.payWith === "plan-then-key" && key !== undefined;
+	const { harness, provider, plan, key } = row;
+	const keyName = SOURCE_NAMES[provider];
+	const choice = choices.find(one => one.harness === harness) ?? {
+		harness,
+		payWith: "plan-then-key" as const,
+		whenLimited: null,
+		updatedAt: null,
+	};
+	const limitedApplies = choice.payWith === "plan-then-key" && key !== null;
 	const ids = { pay: `pay-${harness}-with`, limited: `pay-${harness}-limited` };
-	return (
-		<div className="conn-pay" id={`pay-${harness}`}>
-			<div className="conn-pay-who">
-				<h3 className="conn-agent">
-					<AgentGlyph harness={harness} size={14} />
-					{HARNESS_NAMES[harness]}
-				</h3>
-				<p className="conn-pay-what">
-					<span>{plan ? (plan.account ?? PLAN_NAMES[plan.provider]) : "No plan"}</span>
-					<span>{key ? `${keyName} key …${key.last4}` : `No ${keyName} key`}</span>
+	// The ChatGPT plan runs Windlass first; its stored choice is Codex's, which Windlass does not follow.
+	const windlass = provider === "openai";
+	const who = (
+		<div className="conn-pay-who">
+			<h3 className="conn-limit-name">{PLAN_NAMES[provider]}</h3>
+			<p className="conn-pay-what">
+				<span>{plan?.account ?? "Connected"}</span>
+				{key ? <span>{`${keyName} key …${key.last4}`}</span> : null}
+			</p>
+		</div>
+	);
+	if (!row.choosable)
+		return (
+			<div className="conn-pay conn-pay-plain" id={`pay-${harness}`}>
+				{who}
+				<p className="conn-pay-meaning" role="status">
+					{windlass ? windlassLimitWords(choices, key !== null) : payWithMeaning(choices, harness, keyName, false)}
 				</p>
 			</div>
+		);
+	return (
+		<div className={`conn-pay${windlass ? " conn-pay-windlass-first" : ""}`} id={`pay-${harness}`}>
+			{who}
+			{windlass ? <p className="conn-pay-windlass">{windlassLimitWords(choices, key !== null)}</p> : null}
 			<div className="conn-pay-field conn-pay-with">
 				<label className="label" htmlFor={ids.pay}>
-					Pay with
+					{windlass ? "When Codex runs: pay with" : "Pay with"}
 				</label>
 				<Select<PayWith>
 					id={ids.pay}
@@ -441,11 +491,27 @@ function PayWithCard({
 				/>
 			</div>
 			<p className="conn-pay-meaning" role="status">
-				{payWithMeaning(choices, harness, keyName, key !== undefined)}
+				{payWithMeaning(choices, harness, keyName, key !== null)}
 			</p>
 		</div>
 	);
 }
+
+function LimitsSkeleton() {
+	return (
+		<Loading label="Loading what happens at a plan's limit" className="conn-pays">
+			<div className="conn-pay" aria-hidden="true">
+				<div className="conn-pay-who">
+					<Skeleton width={120} />
+				</div>
+				<SkeletonField className="conn-pay-with" />
+				<SkeletonField className="conn-pay-limited" />
+			</div>
+		</Loading>
+	);
+}
+
+// ---- the page -----------------------------------------------------------------------------------------------------
 
 export function Connections() {
 	const { platform } = useApp();
@@ -455,23 +521,15 @@ export function Connections() {
 	const machines = useMachines(machinesOffered);
 	const list = machinesOffered ? (machines.list ?? []) : [];
 	const payWith = usePayWith();
-	// The grid waits for everything its cells are computed from, so no cell shows a default that then changes and no
-	// machine's column arrives late. Machines that cannot be read leave the grid with Hosted only, under the error.
-	const machinesFailed = machinesOffered && machines.list === null && machines.error !== null;
-	const machinesKnown = platform.info !== null && (!machinesOffered || machines.list !== null || machinesFailed);
-	const gridError =
-		error ?? (payWith.choices === null ? payWith.error : null) ?? (platform.info === null ? platform.error : null);
-	const reloadGrid = () => {
-		if (error) reload();
-		if (payWith.choices === null && payWith.error) payWith.reload();
-		if (platform.info === null) platform.reload();
-	};
-	const [opened, setOpened] = useState<Opened | null>(null);
-	const close = useCallback(() => setOpened(null), []);
-	const act = (action: CellAction, state: ConnectionCell["state"]) => {
-		if (action.kind === "plan") setOpened({ kind: "plan", provider: action.provider });
-		else if (action.kind === "key") setOpened({ kind: "key", provider: action.provider, replacing: state === "bad" });
-	};
+	const fragment = decodeURIComponent(useHash().slice(1));
+	const target = inputs ? connectionsTarget(fragment, inputs) : null;
+	const ready = inputs !== null && (!machinesOffered || machines.list !== null);
+	// The row a link names may arrive after the page: once it is there, it is brought into view.
+	useEffect(() => {
+		if (!ready || !target) return;
+		document.getElementById(target)?.scrollIntoView({ block: "center" });
+	}, [ready, target]);
+	const limits = inputs && payWith.choices ? limitRows(inputs, payWith.choices) : null;
 	const upgrades = list.flatMap(machine => {
 		const note = settingsKeyUpgrade(machine);
 		return note ? [{ machine, note }] : [];
@@ -483,129 +541,125 @@ export function Connections() {
 				<div className="repo-head">
 					<h1 className="display display-small">Connections</h1>
 					<p className="home-account">
-						What each agent runs on, wherever it runs. Connect it once and every item and session you start uses it.
+						The plans and keys your agents run on. Connect one and every item and session you start uses it.
 					</p>
 				</div>
 			</header>
 
 			<SettingsLayout label="Connections sections">
 				<SettingsGroup
-					id="connections-agents"
-					title="Agents"
-					lede="Your plans and keys pay for each agent, hosted and on your machines, as Who pays below says. An agent signed in on a machine uses that sign-in there."
-				>
-					{inputs === null || payWith.choices === null || !machinesKnown ? (
-						gridError ? (
-							<LoadError subject="Your connections" error={gridError} reload={reloadGrid} />
-						) : (
-							<GridSkeleton machines={machines.list ?? []} />
-						)
-					) : (
-						<>
-							{machinesFailed ? (
-								<LoadError
-									inline
-									error={`Your machines could not be loaded: ${machines.error}`}
-									reload={machines.reload}
-								/>
-							) : null}
-							<Grid
-								inputs={{ ...inputs, payWith: payWith.choices }}
-								machines={list}
-								onAct={act}
-								onMachines={machines.replace}
-							/>
-						</>
-					)}
-				</SettingsGroup>
-
-				<SettingsGroup
-					id="connections-pay"
-					title="Who pays"
-					lede="For agents with a plan: what pays, and what happens when the plan hits its limit."
-				>
-					{payWith.choices === null || inputs === null ? (
-						payWith.error || error ? (
-							<LoadError
-								subject="Who pays"
-								error={payWith.error ?? error}
-								reload={payWith.error ? payWith.reload : reload}
-							/>
-						) : (
-							<PaysSkeleton />
-						)
-					) : (
-						<div className="conn-pays">
-							{payWith.choices.map(choice => (
-								<PayWithCard
-									key={choice.harness}
-									choice={choice}
-									choices={payWith.choices ?? []}
-									inputs={inputs}
-									saving={payWith.saving === choice.harness}
-									onSave={patch => void payWith.save(patch)}
-								/>
-							))}
-							{payWith.error ? (
-								<p className="field-note tone-bad" role="alert">
-									{payWith.error}
-								</p>
-							) : null}
-						</div>
-					)}
-				</SettingsGroup>
-
-				{!auth.profile.demo ? (
-					<SettingsGroup
-						id="connections-plans"
-						title="Plans"
-						lede="Connect with one command on your computer. The token stays on Windlass; agents never see it."
-					>
-						<ul className="settings-list" aria-label="Your plans">
-							<ChatgptPlan />
-							<ClaudePlan />
-						</ul>
-					</SettingsGroup>
-				) : null}
-
-				<SettingsGroup
-					id="connections-keys"
-					title="API keys"
+					id="connections-yours"
+					title="Your connections"
 					lede={
 						<>
-							Each key serves every agent that can use it, hosted and on your machines.{" "}
+							One plan or key is enough: Windlass picks the agent that can use it. More are optional.{" "}
 							<a className="link" href="/docs/settings#model-providers">
 								How keys are used →
 							</a>
 						</>
 					}
 				>
-					<ModelProviders />
-					{upgrades.length > 0 ? (
-						<div className="settings-row settings-row-notes">
-							{upgrades.map(({ machine, note }) => (
-								<p className="field-note" key={machine.machineId}>
-									{machineLabel(machine)}: {note}
-								</p>
-							))}
-						</div>
-					) : null}
+					{inputs === null ? (
+						error ? (
+							<LoadError subject="Your connections" error={error} reload={reload} />
+						) : (
+							<ListSkeleton />
+						)
+					) : (
+						<>
+							<ConnectionList
+								// The demo user connects no plans: only keys.
+								inputs={auth.profile.demo ? { ...inputs, plans: { allowed: false, plans: [] } } : inputs}
+								target={target}
+							/>
+							{upgrades.length > 0 ? (
+								<div className="settings-row settings-row-notes">
+									{upgrades.map(({ machine, note }) => (
+										<p className="field-note" key={machine.machineId}>
+											{machineLabel(machine)}: {note}
+										</p>
+									))}
+								</div>
+							) : null}
+						</>
+					)}
 				</SettingsGroup>
-			</SettingsLayout>
 
-			{opened?.kind === "plan" ? (
-				<Dialog title={`Connect your ${PLAN_NAMES[opened.provider]}`} onClose={close}>
-					<PlanWait provider={opened.provider} onConnected={close} />
-				</Dialog>
-			) : null}
-			{opened?.kind === "key" ? (
-				<KeyDialog
-					provider={opened.provider}
-					replacing={opened.replacing}
-					onClose={close}
-					onSaved={() => window.dispatchEvent(new Event(PROVIDERS_CHANGED))}
-				/>
-			) : null}
+				<SettingsGroup id="connections-runs" title="What runs your work">
+					{inputs === null || (machinesOffered && machines.list === null && !machines.error) ? (
+						<Loading label="Loading what runs your work" className="conn-runs">
+							<Skeleton width="55%" />
+						</Loading>
+					) : (
+						<RunsYourWork inputs={inputs} machines={list} />
+					)}
+				</SettingsGroup>
+
+				{list.length > 0 || (machinesOffered && machines.list === null && machines.error) ? (
+					<SettingsGroup
+						id="connections-machines"
+						title="Machines"
+						lede="On your own machines an agent can also use a login of its own, kept on that machine."
+					>
+						{machines.list === null && machines.error ? (
+							<LoadError subject="Your machines" error={machines.error} reload={machines.reload} />
+						) : inputs === null ? (
+							<Loading label="Loading your machines" className="conn-runs">
+								<Skeleton width="40%" />
+							</Loading>
+						) : (
+							<div className="conn-machines">
+								{list.map(machine => (
+									<MachineCard
+										key={machine.machineId}
+										machine={machine}
+										inputs={inputs}
+										target={target}
+										onMachines={machines.replace}
+									/>
+								))}
+							</div>
+						)}
+					</SettingsGroup>
+				) : null}
+
+				{limits === null || limits.length > 0 ? (
+					<SettingsGroup
+						id="connections-pay"
+						title="When a plan hits its limit"
+						lede="With a plan and a key from the same provider, choose what pays and what happens at the plan's limit."
+					>
+						{limits === null || payWith.choices === null ? (
+							payWith.error || error ? (
+								<LoadError
+									subject="Who pays"
+									error={payWith.error ?? error}
+									reload={payWith.error ? payWith.reload : reload}
+								/>
+							) : (
+								<LimitsSkeleton />
+							)
+						) : (
+							<div className="conn-pays">
+								{limits.map(row => (
+									<LimitCard
+										key={row.provider}
+										row={row}
+										choices={payWith.choices ?? []}
+										saving={payWith.saving === row.harness}
+										onSave={patch => void payWith.save(patch)}
+									/>
+								))}
+								{payWith.error ? (
+									<p className="field-note tone-bad" role="alert">
+										{payWith.error}
+									</p>
+								) : null}
+							</div>
+						)}
+					</SettingsGroup>
+				) : null}
+			</SettingsLayout>
 		</main>
 	);
 }
