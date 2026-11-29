@@ -5,7 +5,7 @@ import { boundedCodexOptions, validHarnessOptions } from "../../server/src/runne
 import { AcpConnection, LineSplitter, MethodNotFound } from "../../server/src/sandbox/acp.js";
 import { configChoices, modeSelection, objects, optionsOf, type Fields } from "../../server/src/sandbox/acp-options.js";
 import { LABEL_ARG, NO_LOGS, docker, tmpName } from "../../server/src/sandbox/docker.js";
-import { PROFILE_RUN_FLAGS } from "../../server/src/sandbox/docker-flags.js";
+import { launchFlags, PROFILE_RUN_FLAGS } from "../../server/src/sandbox/docker-flags.js";
 import { commonRunFlags } from "../../server/src/sandbox/profiles.js";
 import { WORKSPACE } from "../../server/src/sandbox/provider.js";
 import { cleanClaudeOutput } from "./claude-output.js";
@@ -75,6 +75,8 @@ export async function probeHarnessOptions(
 				? flags
 				: ["-e", "ANTHROPIC_BASE_URL=" + relayUrl, "-e", "CLAUDE_CODE_OAUTH_TOKEN=options-only"]),
 			...PROFILE_RUN_FLAGS["docker-hardened"]!,
+			// As a session on this profile starts (harnesses.ts `launchEnv`): Claude Code reads Open's policy.
+			...launchFlags(codex ? "codex" : provider ? "opencode" : "claude", "docker-hardened"),
 			pin,
 			...(codex ? ["wlp-codex-acp"] : [provider ? "wlp-opencode-acp" : "wlp-claude-acp"]),
 		],

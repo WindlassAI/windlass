@@ -14,7 +14,7 @@ import { digest, type SnapshotSelection, type SnapshotSource } from "../../serve
 import { availableParallelism, freemem, loadavg, totalmem } from "node:os";
 import { MODEL_PROVIDERS, type HarnessOptions, type ModelProvider } from "../../server/src/contract.js";
 import { innerModesReason, reportedCodexModes } from "../../server/src/sandbox/codex-modes.js";
-import { PROFILE_RUN_FLAGS } from "../../server/src/sandbox/docker-flags.js";
+import { launchFlags, PROFILE_RUN_FLAGS } from "../../server/src/sandbox/docker-flags.js";
 import { commonRunFlags } from "../../server/src/sandbox/profiles.js";
 import { tmpName } from "../../server/src/sandbox/docker.js";
 import { currentProvider, installedProvider } from "./opencode-login.js";
@@ -483,6 +483,8 @@ export class Executor extends MachineDocker {
 	private nextCodexProbe = 0;
 	/** Whether each harness's own command sandbox passed its check here (`probeInner`); absent until it ran. */
 	private innerProbed: Partial<Record<MachineHarness, boolean>> = {};
+	/** The failed checks in a row of each harness's own sandbox, and when to try again. */
+	private innerFailures: Partial<Record<MachineHarness, { count: number; retryAt: number }>> = {};
 	private readonly opencodePin?: string;
 	private readonly opencodeProvider?: DockerSandboxes;
 	private opencodeLogin?: ReturnType<typeof currentProvider>;
@@ -724,14 +726,16 @@ export class Executor extends MachineDocker {
 			if ((await loginFileState(this)) === "token") await ensureRelay(this);
 		});
 	}
-	/** Runs a harness's checks of its own command sandbox once (`MachineHarnessRecord.innerProbe`), where the owner allows Strict. */
+	/**
+	 * Runs a harness's checks of its own command sandbox (`MachineHarnessRecord.innerProbe`), where the owner allows
+	 * Strict: once when they pass, and again after a failure (a busy Docker can time one out), each retry waiting
+	 * twice as long as the last, up to the inventory's own refresh.
+	 */
 	private async probeInner(harness: MachineHarness, pin: string) {
 		const probe = MACHINE_HARNESSES[harness].innerProbe;
-		if (!probe || this.innerProbed[harness] !== undefined || !this.allowedProfiles.includes(bubblewrap)) return;
-		const env = Object.entries(machineHarness(harness)?.sandboxEnv?.[bubblewrap] ?? {}).flatMap(([k, v]) => [
-			"-e",
-			k + "=" + v,
-		]);
+		if (!probe || this.innerProbed[harness] || !this.allowedProfiles.includes(bubblewrap)) return;
+		const failed = this.innerFailures[harness];
+		if (failed && Date.now() < failed.retryAt) return;
 		let passed = true;
 		for (const command of probe) {
 			const result = await docker(
@@ -747,7 +751,7 @@ export class Executor extends MachineDocker {
 					...this.pairingLabelFlags,
 					...commonRunFlags(1, "none"),
 					...PROFILE_RUN_FLAGS[bubblewrap]!,
-					...env,
+					...launchFlags(harness, bubblewrap),
 					pin,
 					...command,
 				],
@@ -759,8 +763,19 @@ export class Executor extends MachineDocker {
 			}
 		}
 		this.innerProbed[harness] = passed;
-		if (!passed)
-			console.log(`${machineHarness(harness)?.name}'s own sandbox check failed: Strict is not offered for it.`);
+		if (passed) {
+			delete this.innerFailures[harness];
+			return;
+		}
+		const count = (failed?.count ?? 0) + 1;
+		const delay = Math.min(INVENTORY_RETRY_MS * 2 ** (count - 1), INVENTORY_TTL_MS);
+		this.innerFailures[harness] = { count, retryAt: Date.now() + delay };
+		console.log(`${machineHarness(harness)?.name}'s own sandbox check failed: Strict is not offered for it for now.`);
+	}
+	/** When an inventory read again: soon while a sandbox check is waiting to be retried. */
+	private nextInventory(harness: MachineHarness) {
+		const failed = this.innerFailures[harness];
+		return failed ? Math.min(failed.retryAt, Date.now() + INVENTORY_TTL_MS) : Date.now() + INVENTORY_TTL_MS;
 	}
 	private async refreshCodexOptions(force = false) {
 		const pin = this.codexPin;
@@ -775,7 +790,7 @@ export class Executor extends MachineDocker {
 		} catch {}
 		if (options) {
 			this.codexOptions = options;
-			this.nextCodexProbe = Date.now() + INVENTORY_TTL_MS;
+			this.nextCodexProbe = this.nextInventory("codex");
 		} else console.log("Could not read Codex model options.");
 	}
 	async openCodeDefault(keys: ModelProvider[]) {
@@ -832,7 +847,7 @@ export class Executor extends MachineDocker {
 			await this.probeInner("claude", pin);
 			// Read the pinned adapter with a dummy token, even before login.
 			this.claudeOptions = await probeHarnessOptions(this, pin);
-			this.nextClaudeProbe = Date.now() + INVENTORY_TTL_MS;
+			this.nextClaudeProbe = this.nextInventory("claude");
 		} catch {
 			console.log("Could not read Claude Code model options.");
 		}

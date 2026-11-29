@@ -33,8 +33,7 @@ import {
 	docker,
 	randomId,
 } from "./docker.js";
-import { PROFILE_RUN_FLAGS } from "./docker-flags.js";
-import { codexDefaultMode } from "./codex-modes.js";
+import { envFlags, launchFlags, PROFILE_RUN_FLAGS } from "./docker-flags.js";
 import { SESSION_VOLUME_PROFILES, commonRunFlags, resourceFlags, findProfile, profilesFor } from "./profiles.js";
 import {
 	type Answer,
@@ -811,24 +810,15 @@ export class DockerSandboxes implements Sandboxes {
 				...NO_LOGS,
 				...commonRunFlags(limits.cpus, this.options.network?.name, limits.memoryBytes, limits.pids),
 				...(this.options.network
-					? [
-							"--label",
-							`${LABEL}.egress=${this.options.network.mode}`,
-							...Object.entries(this.options.network.env).flatMap(([k, v]) => ["-e", k + "=" + v]),
-						]
+					? ["--label", `${LABEL}.egress=${this.options.network.mode}`, ...envFlags(this.options.network.env)]
 					: []),
 				...flags,
 				// Windlass reads its handed-in token in this container's /dev/shm.
 				...(!harness ? ["--ipc", "private"] : []),
 				...(harness ? ["--label", `${LABEL}.harness=${harness}`] : []),
 				...(relay ? ["--label", `${LABEL}.relay-session=${relay.nonce}`, ...relay.env] : []),
-				// The Codex image starts in Container access; on the Windlass sandbox profile it starts inside its own sandbox.
-				...(harness === "codex" ? ["-e", "INITIAL_AGENT_MODE=" + codexDefaultMode(input.profile)] : []),
-				// What turns the agent's own command sandbox on for this profile (harnesses.ts `sandboxEnv`).
-				...Object.entries(machineHarness(harness)?.sandboxEnv?.[input.profile] ?? {}).flatMap(([k, v]) => [
-					"-e",
-					k + "=" + v,
-				]),
+				// The agent's own variables for this profile (harnesses.ts `launchEnv`): Codex's starting mode, Claude Code's Open policy.
+				...launchFlags(harness, input.profile),
 				...(mirror ? ["--mount", mirror] : []),
 				...(volume ? ["-v", `${volume}:${DATA_DIR}`] : []),
 				image,

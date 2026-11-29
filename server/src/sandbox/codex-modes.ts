@@ -28,23 +28,16 @@ const inner: SessionMode[] = [
  * in Codex's own sandbox, so Container access is offered only on docker-hardened. Codex's Auto review
  * mode is not offered at all: its reviewer model approves a request to run outside the sandbox, so a
  * prompt injection could reach that looser container. The other two modes ask the client before
- * anything outside the sandbox, and on this profile every such request is refused
- * (`refusesSandboxEscape`, and the image's PermissionRequest hook in sandbox/harness/codex/config.toml).
+ * anything outside the sandbox, and on this profile every such request is refused (harnesses.ts `sandboxEscape`
+ * "ends-step", acp-harness.ts, and the image's PermissionRequest hook in sandbox/harness/codex/config.toml).
  */
 export function codexModes(profile: SandboxProfileId, probed?: readonly string[]) {
 	const modes = profile === "docker-windlass-sandbox" ? inner : [container];
 	return modes.filter(mode => !probed || probed.includes(mode.id));
 }
-/** Whether a Codex permission request must be refused without asking: on this profile each one leaves Codex's sandbox. */
-export const refusesSandboxEscape = (profile: SandboxProfileId) => profile === "docker-windlass-sandbox";
-/** The timeline note for a refused request. An edit Codex asks about is one outside its sandbox's writable paths. */
-export const sandboxEscapeNote = (kind: unknown) =>
-	kind === "edit"
-		? `${name} asked to edit files outside its sandbox; refused on this profile.`
-		: `${name} asked to run a command outside its sandbox; refused on this profile.`;
 /**
- * A work item's turn in which Codex asked to leave its sandbox on this profile fails with this reason
- * (`RunTurnResult.failure`), its message the note above: the request is refused and the turn is stopped,
+ * A work item's turn in which an agent asked to leave its sandbox on this profile fails with this reason
+ * (`RunTurnResult.failure`), its message acp-harness.ts `escapeNote`: the request is refused and the turn is stopped,
  * and the item asks its person to file the work again on "Docker, hardened" or to give up.
  */
 export const SANDBOX_ESCAPE_REFUSED = "sandbox_escape_refused";

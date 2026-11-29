@@ -84,6 +84,7 @@ import {
 	hostedAgentProblem,
 	hostedPayer,
 	capabilitiesOf,
+	machineHarness,
 	subtaskHarnessProblem,
 	usesAccountModels,
 } from "../../../server/src/sandbox/harnesses.js";
@@ -603,6 +604,12 @@ export function StartComposer({
 	const isolationNote =
 		other && chosenMachine && launchProfile && profile && launchProfile !== profile
 			? `This one runs in ${isolationName(profile)} isolation. ${isolationProblem(chosenMachine, launchProfile) ?? ""}`.trim()
+			: null;
+	// Strict as saved or chosen, for an agent that runs its commands in its own sandbox there: said, since its commands
+	// then have no network, where Open's have the machine's.
+	const sandboxNote =
+		other && !item && profile && machineHarness(harness)?.sandboxedOn.includes(profile)
+			? `In Strict isolation ${other} runs its commands in its own sandbox: they have no network, and write only the workspace and temporary folders. Choose Open isolation for commands that need the network.`
 			: null;
 	const modelList = other ? options.models : models.list;
 	const offers = (id: string) => modelList?.models.some(candidate => candidate.id === id) === true;
@@ -1450,7 +1457,7 @@ export function StartComposer({
 							</p>
 						),
 				)}
-				{[harnessProblem, isolationNote, quickNote].map(
+				{[harnessProblem, isolationNote, quickNote, sandboxNote].map(
 					note =>
 						note && (
 							<p key={note} className="tone-warn" role="status">
@@ -1523,7 +1530,11 @@ export function StartComposer({
 			: null;
 	const agentValue = `${HARNESS_NAMES[harness]} · ${agentModel}`;
 	const agentWarn =
-		harnessProblem !== null || isolationNote !== null || quickNote !== null || (!other && ignored.model !== null);
+		harnessProblem !== null ||
+		isolationNote !== null ||
+		quickNote !== null ||
+		sandboxNote !== null ||
+		(!other && ignored.model !== null);
 
 	const criteriaValue = acceptance.length === 0 ? "none" : count(acceptance.length);
 	const criteriaField = (

@@ -23,9 +23,7 @@ import {
 	codexDefaultMode,
 	codexModes,
 	innerModesReason,
-	refusesSandboxEscape,
 	SANDBOX_ESCAPE_REFUSED,
-	sandboxEscapeNote,
 } from "./codex-modes.js";
 import { errorText } from "../util.js";
 
@@ -310,8 +308,6 @@ interface AcpQuirks {
 	 */
 	mcpNeedsBridge: boolean;
 	profileModes?: ProfileModes;
-	/** Permission requests refused without asking where each would leave the agent's own sandbox, with the timeline's note. */
-	escape?: { refuses: (profile: SandboxProfileId) => boolean; note: (kind: unknown) => string };
 	/** A model error that ended the prompt, read from a `session_info_update`: the agent shows it only as text and answers `end_turn`. */
 	modelError?: (update: Fields) => { status?: number; final: boolean } | null;
 	/** The provider's rate-limit window, read from a `usage_update`'s `_meta`. */
@@ -328,6 +324,26 @@ interface AcpQuirks {
 	 */
 	titleWaitMs?: number;
 }
+
+/** The timeline note for a refused request to leave the agent's sandbox. An edit it asks about is one outside its writable paths. */
+export const escapeNote = (name: string, kind: unknown) =>
+	kind === "edit"
+		? `${name} asked to edit files outside its sandbox; refused on this profile.`
+		: `${name} asked to run a command outside its sandbox; refused on this profile.`;
+
+/** The secrets whose names start with none of `prefixes` (in any case of letters), and the names of the others. */
+export function withoutReserved(env: Readonly<Record<string, string>> | undefined, prefixes: readonly string[]) {
+	const kept: Record<string, string> = {};
+	const withheld: string[] = [];
+	for (const [name, value] of Object.entries(env ?? {}))
+		if (prefixes.some(prefix => name.toUpperCase().startsWith(prefix))) withheld.push(name);
+		else kept[name] = value;
+	return { kept, withheld };
+}
+
+/** The timeline note for the secrets `withoutReserved` kept from the agent. */
+export const withheldNote = (name: string, withheld: readonly string[], prefixes: readonly string[]) =>
+	`${withheld.join(", ")} ${withheld.length === 1 ? "was" : "were"} not given to ${name}: names starting with ${prefixes.join(" or ")} would change how ${name} itself runs.`;
 
 const QUIRKS: Record<AcpProfile["id"], AcpQuirks> = {
 	claude: {
@@ -353,7 +369,6 @@ const QUIRKS: Record<AcpProfile["id"], AcpQuirks> = {
 			all: allCodexModes,
 			refusal: innerModesReason,
 		},
-		escape: { refuses: refusesSandboxEscape, note: sandboxEscapeNote },
 		modelError: codexModelError,
 		errorInfo: true,
 		wrapsProviderErrors: false,
@@ -639,8 +654,10 @@ export class AcpHarness implements Harness {
 					if (method !== "session/request_permission") throw new MethodNotFound(method);
 					if (phase !== "running" || params.sessionId !== result.windlassSessionId)
 						return { outcome: { outcome: "cancelled" } };
-					if (quirks.escape?.refuses(handle.profile)) {
-						const note = quirks.escape.note(object(params.toolCall).kind);
+					// Where a request to leave its own sandbox ends the step (harnesses.ts `sandboxEscape`), each one is
+					// refused without asking: on such a profile every permission request is one.
+					if (profile.sandboxEscape === "ends-step" && profile.sandboxedOn.includes(handle.profile)) {
+						const note = escapeNote(profile.name, object(params.toolCall).kind);
 						input.onAcpNote?.(note);
 						// A work item's turn ends at the first one: the step fails with the platform's note, never the agent's words.
 						if (input.unattended) endForEscape(note);
@@ -720,7 +737,10 @@ export class AcpHarness implements Harness {
 				rpc.receive(line);
 			});
 			mark("process");
-			const secretEnv = { ...input.secrets?.env, ...relayEnv };
+			// A secret named like a variable the agent itself reads is not handed to it (harnesses.ts `reservedEnvPrefixes`).
+			const { kept, withheld } = withoutReserved(input.secrets?.env, profile.reservedEnvPrefixes);
+			if (withheld.length) input.onAcpNote?.(withheldNote(profile.name, withheld, profile.reservedEnvPrefixes));
+			const secretEnv = { ...kept, ...relayEnv };
 			run = handle.start(profile.command, {
 				cwd: input.reviewDirectory ?? handle.cwd,
 				env: turnEnv(profile, input),
@@ -759,7 +779,13 @@ export class AcpHarness implements Harness {
 				input.onAcpNote?.(
 					`${profile.name} here cannot take the platform's tools, so this turn has no ${[...tools.keys()].join(" or ")}. A newer harness image on the machine has them.`,
 				);
-			const settings = { cwd: input.reviewDirectory ?? handle.cwd, mcpServers: served ? [PLATFORM_MCP_SERVER] : [] };
+			// The record's session options for this profile (harnesses.ts `sessionMeta`), on a new, resumed or loaded session alike.
+			const meta = profile.sessionMeta?.[handle.profile];
+			const settings = {
+				cwd: input.reviewDirectory ?? handle.cwd,
+				mcpServers: served ? [PLATFORM_MCP_SERVER] : [],
+				...(meta && { _meta: meta }),
+			};
 			const prior = input.windlassSessionId;
 			// Enable updates synchronously at the open reply. Replay preceding a load reply is
 			// ignored, while updates in the very same stdout read after that reply are live.

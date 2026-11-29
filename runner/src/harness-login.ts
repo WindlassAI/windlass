@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { LABEL_ARG, NO_LOGS, docker, helperFlags, runHelper, tmpName } from "../../server/src/sandbox/docker.js";
 import { COMMON_RUN_FLAGS } from "../../server/src/sandbox/profiles.js";
+import { launchFlags } from "../../server/src/sandbox/docker-flags.js";
 import { removeRelay, stopLegacyClaude } from "./claude-relay.js";
 import { image, harnessImage, type MachineDocker } from "./policy.js";
 import { directory, loadPair, read, save, RunnerError } from "./state.js";
@@ -196,7 +197,18 @@ export async function changeClaudeLogin(machine: MachineDocker, login: boolean, 
 			// The CLI prints its token in the owner's attached terminal. Disable Docker log capture.
 			const setup = spawnSync(
 				"docker",
-				["run", "--rm", "-it", ...setupFlags(machine), pin, setupCli, "--cli", "setup-token"],
+				[
+					"run",
+					"--rm",
+					"-it",
+					...setupFlags(machine),
+					// Its Open policy, as an Open session's container (harnesses.ts `launchEnv`): no command sandbox to start.
+					...launchFlags("claude", "docker-hardened"),
+					pin,
+					setupCli,
+					"--cli",
+					"setup-token",
+				],
 				{ stdio: "inherit" },
 			);
 			if (setup.status !== 0) console.log("Setup did not finish. You can paste a token made on another computer.");

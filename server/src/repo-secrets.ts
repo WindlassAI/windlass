@@ -47,6 +47,7 @@ import {
 	type SecretReach,
 	type SecretScope,
 } from "./contract.js";
+import { machineHarnesses } from "./sandbox/harnesses.js";
 import type { DefaultsDb } from "./repository-defaults.js";
 import type { Sealer } from "./signin/seal.js";
 
@@ -144,8 +145,6 @@ const RESERVED_NAMES = [
 	"PAGER",
 	"GIT_PAGER",
 	"GIT_TERMINAL_PROMPT",
-	// Points Claude Code at its Strict policy (harnesses.ts `sandboxEnv`): a secret of this name would turn its sandbox off.
-	"CLAUDE_CODE_MANAGED_SETTINGS_PATH",
 ];
 
 /** Whether the platform, Windlass or the sandbox relies on a variable of this name, in any case of letters. */
@@ -221,7 +220,9 @@ export function validRequestedSecretName(name: unknown): name is string {
 		!isReservedName(name) &&
 		!name.endsWith("_PROXY") &&
 		!REQUEST_RESERVED_NAMES.includes(name) &&
-		!REQUEST_RESERVED_PREFIXES.some(prefix => name.startsWith(prefix))
+		!REQUEST_RESERVED_PREFIXES.some(prefix => name.startsWith(prefix)) &&
+		// Names an agent reads itself, which its sessions never get (harnesses.ts `reservedEnvPrefixes`).
+		!Object.values(machineHarnesses).some(agent => agent.reservedEnvPrefixes.some(prefix => name.startsWith(prefix)))
 	);
 }
 

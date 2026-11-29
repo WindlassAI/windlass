@@ -192,16 +192,36 @@ export interface AcpProfile {
 	 */
 	sandboxedOn: SandboxProfileId[];
 	/**
-	 * Variables its container is started with on a profile of `sandboxedOn`, which turn its own sandbox on there:
-	 * Claude Code reads its policy from another root-owned folder of the image (sandbox/harness/claude/Dockerfile).
+	 * How the runner's check of its own sandbox is reported where `sandboxedOn` is not empty: "modes", by the modes
+	 * that passed (Codex's `modes`, each checked on its own); "whole", by one flag for the sandbox as a whole
+	 * (`sandboxChecked`, Claude Code). A runner's report is read only in the form its record names (runner/control.ts).
 	 */
-	sandboxEnv?: Partial<Record<SandboxProfileId, Record<string, string>>>;
+	sandboxCheck?: "modes" | "whole";
+	/**
+	 * Variables its container is started with on each profile (sandboxes.ts `create`, and the runner's checks of
+	 * the image). Codex: the mode it starts in. Claude Code: on Open only, the folder of Open's policy; Strict's
+	 * policy is the image's default, so a CLI that stopped reading the variable would run Open sandboxed rather
+	 * than Strict without its sandbox (sandbox/harness/claude/Dockerfile).
+	 */
+	launchEnv?: Partial<Record<SandboxProfileId, Record<string, string>>>;
+	/**
+	 * `_meta` of its `session/new`, `session/resume` and `session/load` on each profile (acp-harness.ts). Claude
+	 * Code on Strict: its SDK options read the managed policy only (no user, project or local settings, so no
+	 * CLAUDE.md either) and only the platform's MCP server. Its image enforces the first again (wlp-claude-cli).
+	 */
+	sessionMeta?: Partial<Record<SandboxProfileId, Record<string, unknown>>>;
 	/**
 	 * What happens when it asks to run a command outside its sandbox on a profile of `sandboxedOn`: the request is
-	 * refused and the step ends (Codex: acp-harness.ts, codex-modes.ts), or its policy ignores the request and the
-	 * command runs in the sandbox anyway (Claude Code's `allowUnsandboxedCommands: false`).
+	 * refused and the step ends (Codex: acp-harness.ts), or its policy ignores the request and the command runs in
+	 * the sandbox anyway (Claude Code's `allowUnsandboxedCommands: false`).
 	 */
 	sandboxEscape?: "ends-step" | "ignored";
+	/**
+	 * Prefixes of the variables the agent itself reads (its own settings, its provider's address and keys): a
+	 * repository secret with such a name is not handed to its process, whatever the profile (acp-harness.ts), and
+	 * an agent may not request one (repo-secrets.ts `validRequestedSecretName`).
+	 */
+	reservedEnvPrefixes: readonly string[];
 	/**
 	 * How a work item counts the tokens this agent reports. "budget": against the item's token budget (an
 	 * API key, billed by token). "subscription": shown, never counted, since a subscription is not billed by
@@ -258,8 +278,13 @@ export const CLAUDE: AcpProfile = {
 	// On Strict its policy keeps every command in its sandbox and denies its own edits outside the workspace, in any mode.
 	itemModes: { "docker-hardened": "bypassPermissions", "docker-windlass-sandbox": "bypassPermissions" },
 	sandboxedOn: ["docker-windlass-sandbox"],
-	sandboxEnv: { "docker-windlass-sandbox": { CLAUDE_CODE_MANAGED_SETTINGS_PATH: "/etc/claude-code-strict" } },
+	sandboxCheck: "whole",
+	launchEnv: { "docker-hardened": { CLAUDE_CODE_MANAGED_SETTINGS_PATH: "/etc/claude-code-open" } },
+	sessionMeta: {
+		"docker-windlass-sandbox": { claudeCode: { options: { settingSources: [], strictMcpConfig: true } } },
+	},
 	sandboxEscape: "ignored",
+	reservedEnvPrefixes: ["CLAUDE_", "ANTHROPIC_"],
 	itemTokens: "sign-in",
 	itemSignIns: ["subscription", "api-key"],
 	items: true,
@@ -283,6 +308,8 @@ export const OPENCODE: AcpProfile = {
 	// Its permission config asks before edits and commands; an item's turn answers those itself (acp-harness.ts, `unattended`).
 	itemModes: { "docker-hardened": "build" },
 	sandboxedOn: [],
+	// OPENCODE_CONFIG and OPENCODE_CONFIG_CONTENT would replace its permission config.
+	reservedEnvPrefixes: ["OPENCODE_"],
 	itemTokens: "budget",
 	items: true,
 	subtasks: true,
@@ -307,7 +334,14 @@ export const CODEX: AcpProfile = {
 	// refused (codex-modes.ts); Container access asks nothing, the container being the boundary.
 	itemModes: { "docker-windlass-sandbox": "workspace-write", "docker-hardened": "agent-full-access" },
 	sandboxedOn: ["docker-windlass-sandbox"],
+	sandboxCheck: "modes",
+	// The image starts in Container access; on the Windlass sandbox profile, inside its own sandbox (codex-modes.ts).
+	launchEnv: {
+		"docker-windlass-sandbox": { INITIAL_AGENT_MODE: "workspace-write" },
+		"docker-hardened": { INITIAL_AGENT_MODE: "agent-full-access" },
+	},
 	sandboxEscape: "ends-step",
+	reservedEnvPrefixes: ["CODEX_", "OPENAI_"],
 	itemTokens: "sign-in",
 	itemSignIns: ["chatgpt", "api-key"],
 	items: true,

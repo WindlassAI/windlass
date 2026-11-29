@@ -72,6 +72,7 @@ import {
 	plain,
 	text,
 } from "./check.js";
+import { machineHarness } from "../sandbox/harnesses.js";
 import { MAX_STORE_BYTES, type StoreCaps } from "../sandbox/store-limits.js";
 
 export { MIN_RUNNER_VERSION, outdatedRunner } from "./protocol.js";
@@ -418,6 +419,8 @@ const harnesses = list(
 	is<Of<typeof harnessEntry>>(
 		v =>
 			harnessEntry(v) &&
+			// Only an agent whose record reports its sandbox check as one flag may send it (harnesses.ts `sandboxCheck`).
+			(v.sandboxChecked === undefined || machineHarness(v.id)?.sandboxCheck === "whole") &&
 			(v.id === "codex"
 				? !v.options || boundedCodexOptions(v.options)
 				: v.modes === undefined && v.modeReason === undefined),

@@ -19,7 +19,7 @@ export interface MachineHarnessRecord {
 	notEnabled: string;
 	/**
 	 * Commands that check its own command sandbox, each run in a throwaway container of its image on the Windlass sandbox
-	 * profile, with the variables its record gives that profile (`sandboxEnv`). Where all pass it may also run there (Codex,
+	 * profile, with the variables its record gives that profile (`launchEnv`). Where all pass it may also run there (Codex,
 	 * Claude Code); without any, docker-hardened only.
 	 */
 	innerProbe?: readonly (readonly string[])[];
@@ -54,11 +54,20 @@ export interface MachineHarnessRecord {
 }
 
 /**
- * Claude Code's Strict policy is the one its container is pointed at, it turns the sandbox on and fails rather than run a
- * command unsandboxed, socat is there for its network bridge, and bubblewrap starts (the arguments after the script).
+ * On Strict: no variable points Claude Code at Open's policy, so it reads the image's default, which turns its sandbox
+ * on and fails rather than run a command unsandboxed; the CLI every program starts is the image's wrapper, which
+ * reads that policy only (sandbox/harness/claude/wlp-claude-cli); socat is there for its network bridge; and
+ * bubblewrap starts (the arguments after the script).
  */
-const CLAUDE_SANDBOX_PROBE =
-	'command -v socat >/dev/null && jq -e ".sandbox.enabled == true and .sandbox.failIfUnavailable == true and .sandbox.allowUnsandboxedCommands == false" "$CLAUDE_CODE_MANAGED_SETTINGS_PATH/managed-settings.json" >/dev/null && exec "$@"';
+const CLAUDE_SANDBOX_PROBE = [
+	'test -z "${CLAUDE_CODE_MANAGED_SETTINGS_PATH:-}"',
+	"command -v socat >/dev/null",
+	'jq -e ".sandbox.enabled == true and .sandbox.failIfUnavailable == true and .sandbox.allowUnsandboxedCommands == false and .strictKnownMarketplaces == []" /etc/claude-code/managed-settings.json >/dev/null',
+	"cli=$(echo /opt/wlp-claude/node_modules/@anthropic-ai/claude-agent-sdk-linux-*/claude)",
+	'test "$(stat -c %u "$cli" /etc/claude-code/managed-settings.json | sort -u)" = 0',
+	'grep -q -- "--setting-sources=" "$cli"',
+	'exec "$@"',
+].join(" && ");
 
 /** The model relay's forwarder in the sandbox, where a plan turn's forwarder listens too (egress-proxy.mjs `wlp-model-forward`). */
 const PLAN_RELAY_ORIGIN = new URL(MODEL_RELAY_URL).origin;

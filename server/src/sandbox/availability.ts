@@ -411,10 +411,12 @@ function refusal(ask: Ask, profile: SandboxProfileId): Refusal | null {
 	if (!offered) return { code: "profile_unknown" };
 	if (!offered.available) return { code: "profile_unavailable", detail: offered.unavailableReason };
 	if (acp && entry) {
-		// Where its commands run in its own sandbox, the runner must have checked it: Codex's by the mode it starts in.
+		// Where its commands run in its own sandbox, the runner must have checked it, as its record says the check is
+		// reported (`sandboxCheck`): Codex's by the mode it starts in, Claude Code's as a whole.
 		const mode = itemModeOf(agent, profile);
-		if (acp.sandboxedOn.includes(profile) && !entry.sandboxChecked && !(mode && entry.modes?.includes(mode)))
-			return { code: "sandbox_check_missing" };
+		const checked =
+			acp.sandboxCheck === "whole" ? entry.sandboxChecked === true : !!mode && !!entry.modes?.includes(mode);
+		if (acp.sandboxedOn.includes(profile) && !checked) return { code: "sandbox_check_missing" };
 		if (unattended(role)) {
 			// An agent a plan pays for is connected on Connections; the others sign in on the machine.
 			if (entry.signIn === "none") return { code: acp.planProviders.length ? "nothing_pays" : "not_signed_in" };
