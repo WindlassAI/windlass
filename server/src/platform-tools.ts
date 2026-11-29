@@ -43,6 +43,15 @@
  *               the person (`reach` "asked"): never unasked, never "for this session" (agent-session.ts,
  *               `agentPublish`). A rogue call reaches a question the person answers, which says the call
  *               may not be the agent's.
+ *   file_repo_setup, file_repo_setup_review
+ *               a repository setup's draft guides and skills, and its reviewer's verdicts on them. A filing is
+ *               checked against the repository tree at the commit setup scanned (repo-setup/publish.ts,
+ *               `checkSetupFiling`): every path, link and command it names must exist there, a line with a
+ *               saved secret or private details is refused (`privateLine`), and no command it submits is run
+ *               but a single `test -f` or `ls --` path check. What is accepted goes only into a pull request on
+ *               the dated setup branch, which the owner reads and merges. A rogue call files a wrong draft or
+ *               verdict that is checked the same way and lands in that pull request; nothing trusts a filing
+ *               more for having come through Windlass, so it is not labelled; a few tries a turn.
  *
  * The tool replies carry no credentials and are sent only while the turn runs. The timeline says of every push, fetch and
  * publish that came over MCP that any process in the sandbox may have made it (agent-publish.ts,
@@ -108,8 +117,8 @@ export type PlatformToolHandler = (call: TurnPublishRequest, signal: AbortSignal
  * `considerCritic`). A plan only becomes work once the owner approves it.
  */
 export const TOOL_REACH: Readonly<Record<PlatformTool, "sandbox" | "asked" | "host">> = Object.freeze({
-	file_repo_setup: "host",
-	file_repo_setup_review: "host",
+	file_repo_setup: "sandbox",
+	file_repo_setup_review: "sandbox",
 	[REPORT_TOOL]: "sandbox",
 	[ASK_TOOL]: "sandbox",
 	[SECRET_TOOL]: "sandbox",
@@ -134,8 +143,10 @@ export const MCP_TOOLS = Object.freeze(
 export const MCP_LIMITS: Readonly<Partial<Record<PlatformTool, number>>> = Object.freeze({
 	[PUSH_TOOL]: 5,
 	[FETCH_BASE_TOOL]: 3,
-	// A plan the platform refuses is answered with why, so the planner files again: a few tries a turn.
+	// A plan or setup filing the platform refuses is answered with why, so the agent files again: a few tries a turn.
 	[PLAN_TOOL]: 3,
+	file_repo_setup: 3,
+	file_repo_setup_review: 3,
 	[REVIEW_TOOL]: 1,
 });
 

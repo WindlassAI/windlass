@@ -874,11 +874,10 @@ export async function checkHarness(
 	}
 	if (
 		meta.readiness &&
-		(!caps.restrictedReview ||
-			!platformTool(meta.readiness.draft ? "file_repo_setup" : "report") ||
+		(!platformTool(meta.readiness.draft ? "file_repo_setup" : "report") ||
 			(meta.readiness.draft && !platformTool("file_repo_setup_review")))
 	)
-		throw new TurnProblem("The read-only setup tools are unavailable.");
+		throw new TurnProblem("The setup tools are unavailable.");
 	if (meta.demo && !caps.demo) throw new TurnProblem("This agent's harness has no demo mode.");
 	if (active.item) await t.hooks.itemTurnStarted(c, meta, active.item, sandbox, turn, credential, effort);
 	return { harness, caps, profile, platformTool };
@@ -1544,13 +1543,13 @@ function launchInput(t: TurnScope, l: TurnLaunch): RunTurnInput {
 	};
 }
 
-/** Runs an ACP agent's prompt. */
+/** Runs an ACP agent's prompt (or the repo setup phases over it), then publishes accepted setup guides. */
 export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<void> {
 	const { meta, active, turn, reviewer } = t;
-	const { harness, sandbox, item, repoTools, platformTool, held, notes } = l;
+	const { sandbox, item, repoTools, platformTool, held, notes } = l;
 	// These agents take no marker: the text is labelled in the prompt, and the timeline says so once.
 	if (t.handling.kind === "labelled") unmarked(c, t, t.handling.note);
-	const result = (t.result = await harness.runTurn(sandbox, {
+	const result = await runOrSetUp(t, l, {
 		...launchInput(t, l),
 		...(item && { unattended: true }),
 		// Over MCP a publish is always put to the person, never "for this session": any process in the container may have asked.
@@ -1560,7 +1559,7 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 				: undefined,
 		secrets: {
 			env: Object.fromEntries(
-				(reviewer ? [] : meta.repo ? held.opened : held.account)
+				(reviewer || meta.readiness ? [] : meta.repo ? held.opened : held.account)
 					.filter(s => s.scope === "agent" && held.requestedNames?.includes(s.name))
 					.map(s => [s.name, s.value]),
 			),
@@ -1603,15 +1602,59 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 			publish(c);
 			void persist(c);
 		},
-	}));
+	});
 	// The agent took the prompt once it answered it.
 	if (result.acp?.stopReason) notes.told();
+	await publishSetupGuides(c, t, l);
+}
+
+/** Runs the agent's turn, or for a setup draft the draft, review and revision turns over it (repo-setup/review.ts). */
+async function runOrSetUp(t: TurnScope, l: TurnLaunch, input: RunTurnInput): Promise<RunTurnResult> {
+	const { harness, sandbox, setup, setupTurn } = l;
+	const { setupPhase } = t;
+	if (!setupTurn || !setupPhase) return (t.result = await harness.runTurn(sandbox, input));
+	const reviewed = await reviewSetup(
+		setupTurn,
+		input,
+		input => harness.runTurn(sandbox, input),
+		t.turnEndsAt,
+		setupPhase,
+	);
+	t.setupStage = "record";
+	l.accepted = reviewed.filed;
+	if (setup) setup.diagnosis = setupPhase.diagnosis();
+	return (t.result = reviewed.result);
+}
+
+/** Publishes the guides a setup draft's review accepted, as a pull request on the setup branch, and records it. */
+async function publishSetupGuides(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<void> {
+	const { meta, signal } = t;
+	const { setup, setupTurn, accepted } = l;
+	if (!setup || !setupTurn || !accepted) return;
+	const { noteIds } = setupTurn.request;
+	if (noteIds.length) await secretsActor(c, meta.uid, meta.sessionId).internalSetupNoteFiles(meta.sessionId, noteIds);
+	t.setupStage = "publish";
+	const publication = await publishSetup(
+		setupTurn,
+		accepted,
+		AbortSignal.any([signal, AbortSignal.timeout(PUBLISH_MS)]),
+	);
+	t.setupStage = "record";
+	await userActor(c, meta.uid).internalSetupPublished(
+		meta.sessionId,
+		publication,
+		accepted.decisions,
+		meta.repo!.installationId,
+		setupTurn.commit,
+	);
+	setup.result = accepted.score;
+	await persist(c);
 }
 
 /** Runs Windlass (or the repo setup phases over it), then the checks a checks-only delivery forces, then publishes accepted setup guides. */
 export async function runWindlassAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<void> {
-	const { meta, active, turn, signal, reviewer, setupPhase } = t;
-	const { harness, sandbox, layer, profile, item, planner, held, setup, notes } = l;
+	const { meta, active, turn, signal, reviewer } = t;
+	const { sandbox, layer, profile, item, planner, held, notes } = l;
 	// Resume keeps a named agent until explicitly switched. The inbox also records planners from before this handoff was supported.
 	const clearPlanner = !!(
 		t.resumed &&
@@ -1636,21 +1679,7 @@ export async function runWindlassAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Pro
 	meta.accountSecrets = accountSecretsNote(profile);
 	// Told of no source (above): the timeline says once that the text went labelled only.
 	if (t.handling.kind === "labelled") unmarked(c, t, t.handling.note);
-	const windlassInput = windlassInputOf(c, t, l, servers, clearPlanner);
-	if (l.setupTurn && setupPhase) {
-		const reviewed = await reviewSetup(
-			l.setupTurn,
-			windlassInput,
-			input => harness.runTurn(sandbox, input),
-			t.turnEndsAt,
-			setupPhase,
-		);
-		t.setupStage = "record";
-		t.result = reviewed.result;
-		l.accepted = reviewed.filed;
-		if (setup) setup.diagnosis = setupPhase.diagnosis();
-	} else t.result = await harness.runTurn(sandbox, windlassInput);
-	const result = t.result;
+	const result = await runOrSetUp(t, l, windlassInputOf(c, t, l, servers, clearPlanner));
 	// On a checks-only delivery run every saved command the native diff-based gate omitted.
 	if (
 		item?.row.agent === "run_checks" &&
@@ -1681,27 +1710,7 @@ export async function runWindlassAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Pro
 	}
 	// Windlass took the prompt if it said anything at all; a turn that never reached it is told again.
 	if (t.events > 0) notes.told();
-	const { setupTurn, accepted } = l;
-	if (setup && setupTurn && accepted) {
-		const { noteIds } = setupTurn.request;
-		if (noteIds.length) await secretsActor(c, meta.uid, meta.sessionId).internalSetupNoteFiles(meta.sessionId, noteIds);
-		t.setupStage = "publish";
-		const publication = await publishSetup(
-			setupTurn,
-			accepted,
-			AbortSignal.any([signal, AbortSignal.timeout(PUBLISH_MS)]),
-		);
-		t.setupStage = "record";
-		await userActor(c, meta.uid).internalSetupPublished(
-			meta.sessionId,
-			publication,
-			accepted.decisions,
-			meta.repo!.installationId,
-			setupTurn.commit,
-		);
-		setup.result = accepted.score;
-		await persist(c);
-	}
+	await publishSetupGuides(c, t, l);
 }
 
 function windlassInputOf(

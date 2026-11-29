@@ -103,6 +103,8 @@ const MCP_PLATFORM_TOOLS = tools(
 	"fetch_base",
 	"file_plan",
 	"file_review",
+	"file_repo_setup",
+	"file_repo_setup_review",
 );
 
 export const WINDLASS_CAPABILITIES: HarnessCapabilities = Object.freeze({
