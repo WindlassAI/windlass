@@ -2166,9 +2166,18 @@ async function prepareCompletedCheck(
 			};
 	}
 	const unfinished = handoff.unfinished === true;
-	effect.title = checkTitle(handoff.verdict, assessment, unfinished);
+	const merging = handoff.merging === true;
+	effect.title = checkTitle(handoff.verdict, assessment, unfinished, merging);
 	effect.conclusion = checkConclusion(handoff.verdict, assessment, unfinished);
-	effect.summary = checkSummary(handoff.verdict, assessment, item.spent, itemUrl(item.id), itemAgent(item), unfinished);
+	effect.summary = checkSummary(
+		handoff.verdict,
+		assessment,
+		item.spent,
+		itemUrl(item.id),
+		itemAgent(item),
+		unfinished,
+		merging,
+	);
 }
 
 /** Only the token request and the write treat a permission refusal as a finished effect. */
@@ -2334,6 +2343,7 @@ async function handoffOnGithub(c: Ctx, meta: ItemMeta, number: number, effect: H
 					filed: reviewRow ? (JSON.parse(reviewRow.data) as ItemReview) : null,
 					reason: effect.reviewNone,
 					unfinished: effect.unfinished,
+					merging: effect.merging,
 					owner,
 					name,
 					webUrl: hub.webUrl,
@@ -4379,6 +4389,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						filed: filed ? JSON.parse(filed.data) : null,
 						reason: effect.reviewNone,
 						unfinished: effect.unfinished,
+						merging: effect.merging,
 						owner: hub.owner,
 						name: hub.name,
 						webUrl: hub.webUrl,

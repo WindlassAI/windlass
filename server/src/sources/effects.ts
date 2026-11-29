@@ -49,6 +49,19 @@ const replacesUnanswered = (updates: readonly ItemUpdate[], index: number) =>
 	updates.slice(0, index).some(update => update.kind === "question_resolved" && update.how === "closed");
 
 /**
+ * Whether the question resolved at `index` closed with no one's answer and a plan or question replaces it later in the
+ * same updates (`replacesUnanswered`): its notice stays as it is, still true, since something waits for the person.
+ */
+const replacedUnanswered = (updates: readonly ItemUpdate[], index: number) => {
+	const update = updates[index];
+	return (
+		update?.kind === "question_resolved" &&
+		update.how === "closed" &&
+		updates.slice(index + 1).some(later => later.kind === "plan" || later.kind === "question")
+	);
+};
+
+/**
  * Upserts the status comment on every update, since each moves the status line, and posts a notice when the plan or a
  * question waits for the item's person, when it is ready for review, and when it failed. `reactionTarget`: the trigger
  * to put 👀 on (a host whose intake reacts itself has none); `registers`: the issue is registered again with the
@@ -94,8 +107,9 @@ function endNote(updates: readonly ItemUpdate[]): { note?: EndNote } {
 
 /**
  * The status comment on every update, a notice when the plan or a question waits, when the item is ready for review and
- * when it failed, that question's notice edited once it is answered, the pull request's card whenever it changes or the
- * item ends, and status moves (performed in linear/app.ts, never backwards).
+ * when it failed, that question's notice edited once it is answered (not when another replaces it unanswered), the pull
+ * request's card whenever it or where the item stands changes, and status moves (performed in linear/app.ts, never
+ * backwards).
  */
 function linearEffects({ updates, next }: Rendering): LinearEffect[] {
 	const writes: LinearChange[] = [];
@@ -104,9 +118,10 @@ function linearEffects({ updates, next }: Rendering): LinearEffect[] {
 	let card = false;
 	for (const [index, update] of updates.entries()) {
 		if (update.kind === "started") writes.push({ key: "start" });
-		else if (update.kind === "question_resolved")
-			writes.push({ key: "answered", question: update.question, how: update.how });
-		else if ((update.kind === "question" || update.kind === "plan") && !replacesUnanswered(updates, index))
+		else if (update.kind === "question_resolved") {
+			if (!replacedUnanswered(updates, index))
+				writes.push({ key: "answered", question: update.question, how: update.how });
+		} else if ((update.kind === "question" || update.kind === "plan") && !replacesUnanswered(updates, index))
 			writes.push({
 				key: "notice",
 				id: `${update.kind}:${update.question}`,
@@ -125,7 +140,7 @@ function linearEffects({ updates, next }: Rendering): LinearEffect[] {
 		} else if (update.kind === "failed") {
 			card = true;
 			writes.push({ key: "notice", id: `failed:${next.revision}`, notice: "failed", ...note });
-		} else if (update.kind === "cancelled") card = true;
+		} else if (update.kind === "cancelled" || update.kind === "merging" || update.kind === "reworking") card = true;
 	}
 	if (card && next.pr) writes.push({ key: "card", revision: next.revision });
 	return writes.map(write => ({ kind: "linear_write", ...write }));
@@ -161,8 +176,9 @@ function jiraEffects(rendering: Rendering): JiraEffect[] {
 }
 
 /**
- * Posts in the item's thread: its status message (edited as the item moves), plans and questions (their buttons
- * replaced once they close), the pull request, the hand-off for review, the end, and running again.
+ * Posts in the item's thread: its status message (edited as the item moves, alone when only the status moved), plans
+ * and questions (their buttons replaced once they close), the pull request, the hand-off for review, the end, and
+ * running again.
  */
 function slackEffects({ updates, next }: Rendering): SlackEffect[] {
 	const effects: SlackEffect[] = [];
@@ -183,6 +199,7 @@ function slackEffects({ updates, next }: Rendering): SlackEffect[] {
 			});
 		else if (update.kind === "pr" && update.pr) add("pr", String(update.pr.number));
 		else if (update.kind === "handed_over") add("ready", String(next.revision));
+		else if (update.kind === "merging" || update.kind === "reworking") add("status", String(next.revision));
 		else if (update.kind === "done") add("done", String(next.revision));
 		else if (update.kind === "failed" || update.kind === "cancelled" || update.kind === "reopened")
 			add(update.kind, String(next.revision), { note: { kind: update.kind, by: update.by, why: update.why } });

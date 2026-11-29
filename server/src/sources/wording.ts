@@ -10,6 +10,7 @@
 
 import type { HostCaps } from "../codehost/capabilities.js";
 import { spellUsd } from "../factory/budget.js";
+import { openPlanQuestions } from "../factory/feature-plan.js";
 import type { FactoryItem } from "../factory/types.js";
 import type { ModeReason } from "./types.js";
 import { asksPlan, type Resolution } from "./updates.js";
@@ -66,7 +67,8 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export type Status =
 	| { kind: "draft" }
 	| { kind: "working"; planning: boolean }
-	| { kind: "plan_waiting" }
+	/** `questions`: the plan's questions still to answer, which hold its approval (`openPlanQuestions`). */
+	| { kind: "plan_waiting"; questions?: number }
 	| { kind: "question_waiting" }
 	| { kind: "pull_request"; pr: number }
 	| { kind: "ready"; pr: number; cost: number | null }
@@ -84,6 +86,17 @@ export type StatusNote = { kind: "failed" | "cancelled" | "reopened"; by: string
 export const costOf = (item: FactoryItem) =>
 	item.spent.usdUnknown || item.spent.usd === undefined ? null : item.spent.usd;
 
+/** How many of the item's plan questions are still to answer: none can approve the plan until they are. */
+export const planQuestionsOpen = (item: FactoryItem) =>
+	item.featurePlan ? openPlanQuestions(item.featurePlan).length : 0;
+
+/**
+ * What holds a plan's approval, in the one clause every place says it in (status line, notices, Slack): "2 questions to
+ * answer before it can be approved".
+ */
+export const questionsFirst = (n: number) =>
+	`${n === 1 ? "1 question" : `${n} questions`} to answer before it can be approved`;
+
 /** Where `item` stands. `note`: what its last ending or reopening said, taken while the item is still in that state. */
 export function statusOf(item: FactoryItem, note: StatusNote | null = null): Status {
 	const pr = item.pr?.number ?? null;
@@ -99,7 +112,8 @@ export function statusOf(item: FactoryItem, note: StatusNote | null = null): Sta
 				? { kind: "cancelled", by: note.by, why: note.why }
 				: { kind: "cancelled", by: null, why: null };
 	}
-	if (item.question) return { kind: asksPlan(item) ? "plan_waiting" : "question_waiting" };
+	if (item.question)
+		return asksPlan(item) ? { kind: "plan_waiting", questions: planQuestionsOpen(item) } : { kind: "question_waiting" };
 	if (item.state === "review" && pr)
 		return item.run?.ci?.autoMergeKey ? { kind: "merging", pr } : { kind: "ready", pr, cost: costOf(item) };
 	if (note?.kind === "reopened") return { kind: "running_again", by: note.by };
@@ -178,7 +192,9 @@ export function statusLine(status: Status, place: Place, _owner: string): string
 		case "working":
 			return status.planning ? "Writing a plan." : "Working on it.";
 		case "plan_waiting":
-			return `Plan ready, waiting for approval ${place.answers ?? "in Windlass"}.`;
+			return status.questions
+				? `Plan ready; ${questionsFirst(status.questions)}.`
+				: `Plan ready, waiting for approval ${place.answers ?? "in Windlass"}.`;
 		case "question_waiting":
 			return `Waiting for an answer to a question ${place.answers ?? "in Windlass"}.`;
 		case "pull_request":
@@ -240,8 +256,12 @@ export function modeLine(reason: ModeReason, _owner: string, bug = "the `bug` la
 
 /** The new messages that notify someone who must act; the status line says the same quietly. */
 export const notices = {
-	plan: (owner: string, url: string, place: Place) =>
-		signed(place, `${owner}, the plan for ${place.subject} is ready for your approval: [Open in Windlass](${url}).`),
+	/** The plan for `item`: ready for approval, or first its open questions (`planQuestionsOpen`) to answer. */
+	plan: (owner: string, url: string, place: Place, item: FactoryItem) => {
+		const questions = planQuestionsOpen(item);
+		const ready = questions ? `is ready; ${questionsFirst(questions)}` : "is ready for your approval";
+		return signed(place, `${owner}, the plan for ${place.subject} ${ready}: [Open in Windlass](${url}).`);
+	},
 	/** The question's own text stays in Windlass; a place that is not public quotes it under this line. */
 	question: (owner: string, url: string, place: Place) =>
 		signed(

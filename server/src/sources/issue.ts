@@ -129,7 +129,7 @@ export function noticeText(
 		owner = ownerOn(binding);
 	switch (kind) {
 		case "plan":
-			return notices.plan(owner, url, place);
+			return notices.plan(owner, url, place, item);
 		case "question":
 			return notices.question(owner, url, place);
 		case "ready":

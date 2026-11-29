@@ -32,6 +32,8 @@ test("each state has one status line, with the host's names for the change and i
 		[{ kind: "working", planning: true }, "Writing a plan.", ""],
 		[{ kind: "working", planning: false }, "Working on it.", ""],
 		[{ kind: "plan_waiting" }, "Plan ready, waiting for approval in Windlass.", ""],
+		[{ kind: "plan_waiting", questions: 1 }, "Plan ready; 1 question to answer before it can be approved.", ""],
+		[{ kind: "plan_waiting", questions: 2 }, "Plan ready; 2 questions to answer before it can be approved.", ""],
 		[{ kind: "question_waiting" }, "Waiting for an answer to a question in Windlass.", ""],
 		[
 			{ kind: "pull_request", pr: 42 },
@@ -212,6 +214,12 @@ test("the notices: the item's person for a plan or question, the issue's author 
 	const filed = binding("gitlab", { via: "label" });
 	const plan = noticeText("plan", item({}), filed, "gitlab", "u");
 	assert.equal(plan, "@parth, the plan for this issue is ready for your approval: [Open in Windlass](u).");
+	// Open plan questions hold the approval, so the notice does not ask for it yet.
+	const asking = item({ featurePlan: { questions: [{ id: "a" }, { id: "b", answer: "x" }] } as never });
+	assert.equal(
+		noticeText("plan", asking, filed, "gitlab", "u"),
+		"@parth, the plan for this issue is ready; 1 question to answer before it can be approved: [Open in Windlass](u).",
+	);
 	const asked = item({ question: { id: "q", kind: "agent_ask", text: "Secret?" } as never });
 	assert.doesNotMatch(noticeText("question", asked, filed, "gitlab", "u")!, /Secret/);
 	assert.equal(

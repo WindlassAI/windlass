@@ -106,11 +106,23 @@ test("the notices: the plan's parts and budget, the question itself, ready for r
 	const featurePlan = {
 		subtasks: [{ title: "API" }, { title: "UI" }, { title: "Tests" }],
 		budget: { tokens: 1, hostedSeconds: 1, usd: 5 },
+		questions: [{ id: "pq1", answer: "Per IP" }],
 	} as unknown as FactoryItem["featurePlan"];
 	assert.equal(
 		body(linearWrite({ key: "notice", id: "plan:q2", notice: "plan", question: "q2" }, scene({ featurePlan }))),
 		`Maya, the plan for this issue is ready for your approval: [Open in Windlass](${url}).\n\n` +
 			"3 parts, with a budget of $5:\n- API\n- UI\n- Tests",
+	);
+	// Its open questions hold the approval: the notice says they come first.
+	const asking = {
+		...featurePlan!,
+		questions: [{ id: "pq1" }, { id: "pq2" }],
+	} as unknown as FactoryItem["featurePlan"];
+	assert.match(
+		body(
+			linearWrite({ key: "notice", id: "plan:q2", notice: "plan", question: "q2" }, scene({ featurePlan: asking })),
+		) ?? "",
+		/^Maya, the plan for this issue is ready; 2 questions to answer before it can be approved: \[Open in Windlass\]/,
 	);
 	assert.equal(
 		body(linearWrite({ key: "notice", id: "ready:5", notice: "ready" }, scene({ state: "review", pr }))),

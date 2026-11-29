@@ -264,6 +264,51 @@ test("a plan question that replaces one closed with no one's answer moves the st
 	);
 	// Slack posts the new card: it is where the question is answered.
 	assert.ok(effects.some(effect => effect.kind === "slack_write" && effect.event === "plan"));
+	// Linear leaves the first notice as it is: a plan still waits, so it is not "no longer open".
+	assert.ok(!effects.some(effect => effect.kind === "linear_write" && effect.key === "answered"));
+});
+
+test("going back to work after review, and a hand-off to merge itself, move every status and notify no one", () => {
+	const pr = { number: 7, url: "https://github.com/o/a/pull/7" };
+	const run = (autoMergeKey?: string) => ({ n: 1, step: { n: 9, attempt: 1, kind: "merged" }, ci: { autoMergeKey } });
+	const ready = { id: "i_m", revision: 8, state: "review", question: null, pr, run: run() };
+	const meta = { meta: { github: {}, gitlab: {}, linear: {}, jira: {}, slack: {} } } as Recorded;
+	const effects = (before: object, next: object, fact: string, handoff = false) =>
+		rows(
+			sourceEffects(
+				bindingsOf(meta),
+				itemUpdates(before as FactoryItem, next as FactoryItem, { kind: fact }, { handoff }),
+				next as FactoryItem,
+				{ url: "u" },
+			),
+		);
+	const statusOnly = (revision: number) => [
+		{ kind: "issue_comment", key: "link", revision },
+		{ kind: "issue_comment", key: "link", revision },
+		{ kind: "linear_write", key: "status", revision },
+		{ kind: "linear_write", key: "card", revision },
+		{ kind: "jira_comment", write: "status", key: "status", revision },
+		{ kind: "slack_write", event: "status", key: `i_m:status:${revision}` },
+	];
+	// Changes asked for on the pull request: the item works again, so "ready for review" is no longer said.
+	const working = {
+		...ready,
+		revision: 9,
+		state: "working",
+		run: { ...run(), step: { n: 10, attempt: 1, kind: "turn" } },
+	};
+	assert.deepEqual(itemUpdates(ready as FactoryItem, working as FactoryItem, { kind: "github_feedback" }), [
+		{ kind: "reworking" },
+	]);
+	assert.deepEqual(effects(ready, working, "github_feedback"), statusOnly(9));
+	// Handed over with auto-merge: "being merged", and no "ready for review" notice or post.
+	const checking = { ...working, revision: 10, state: "waiting" };
+	const merging = { ...ready, revision: 11, run: run("k") };
+	assert.deepEqual(
+		itemUpdates(checking as FactoryItem, merging as FactoryItem, { kind: "ci_read" }, { handoff: true }),
+		[{ kind: "merging" }],
+	);
+	assert.deepEqual(effects(checking, merging, "ci_read", true), statusOnly(11));
 });
 
 test("a plan its person edited (answers saved, say) is shown in its Slack card again, with no closing line", () => {

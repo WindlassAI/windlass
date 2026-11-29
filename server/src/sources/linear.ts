@@ -157,7 +157,7 @@ export function noticeText(
 		case "plan": {
 			const plan = item.featurePlan;
 			return withDetail(
-				notices.plan(owner, url, place),
+				notices.plan(owner, url, place, item),
 				plan
 					? noticeDetail.plan(
 							plan.subtasks.map(part => inline(part.title)),

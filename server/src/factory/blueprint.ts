@@ -138,7 +138,6 @@ import {
 	takeHeld,
 	taskText,
 	turnBudgetStop,
-	verdictAt,
 	withNote,
 } from "./change.js";
 import { ciProgress, conflictPlan, featureCiBranch, rerunKey } from "./ci-reading.js";
@@ -164,6 +163,7 @@ import {
 	watchingParts,
 } from "./feature-flow.js";
 import {
+	autoMergeHandedOver,
 	fixAfterReview,
 	keptReview,
 	MOVED,
@@ -916,8 +916,7 @@ function stepFact(c: Change, fact: StepFact): boolean {
 			if (fact.reason !== null) {
 				delete run.ci.autoMergeKey;
 				c.say("Automatic merge handed over: " + fact.reason);
-				const review = run.ci.secondReview ?? skippedReview(PERSON_HANDOVER);
-				c.effects.push({ kind: "handoff", ...verdictAt(c, run.ci), ...review });
+				autoMergeHandedOver(c, run.ci, run.ci.secondReview ?? skippedReview(PERSON_HANDOVER));
 			} else {
 				prRead(c, {
 					mergedByApp: true,
