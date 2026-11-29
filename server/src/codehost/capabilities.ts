@@ -25,8 +25,15 @@ export interface HostCaps {
 	planFirst: boolean;
 	/** What the host calls the change it reviews, its short form and the mark before its number: "pull request #12", "MR !12". */
 	request: { noun: "pull request" | "merge request"; short: "PR" | "MR"; mark: "#" | "!" };
-	/** What runs the change's CI, as a sentence names it: "CI kept failing", "the pipeline kept failing". */
-	ci: "CI" | "the pipeline";
+	/** The host's name in what the platform writes, and what it calls a repository. */
+	name: "GitHub" | "GitLab";
+	repository: "repository" | "project";
+	/**
+	 * CI in the host's words: what a request's page shows ("its CI", "its pipeline"), how a sentence names it ("CI kept
+	 * failing", "the pipeline kept failing"), what starts ("the CI jobs"), and what lets the platform read it again when
+	 * the host refuses.
+	 */
+	ci: { noun: "CI" | "pipeline"; named: "CI" | "the pipeline"; run: "the CI jobs" | "the pipeline"; readFix: string };
 }
 
 const HOSTS: Record<HostId, HostCaps> = {
@@ -38,7 +45,14 @@ const HOSTS: Record<HostId, HostCaps> = {
 		hooks: "app",
 		planFirst: true,
 		request: { noun: "pull request", short: "PR", mark: "#" },
-		ci: "CI",
+		name: "GitHub",
+		repository: "repository",
+		ci: {
+			noun: "CI",
+			named: "CI",
+			run: "the CI jobs",
+			readFix: "The GitHub App needs read access to Checks, Commit statuses and Actions, accepted on the installation.",
+		},
 	},
 	gitlab: {
 		actsAs: "user",
@@ -48,7 +62,14 @@ const HOSTS: Record<HostId, HostCaps> = {
 		hooks: "project",
 		planFirst: false,
 		request: { noun: "merge request", short: "MR", mark: "!" },
-		ci: "the pipeline",
+		name: "GitLab",
+		repository: "project",
+		ci: {
+			noun: "pipeline",
+			named: "the pipeline",
+			run: "the pipeline",
+			readFix: "Reconnect GitLab in Settings with an account that has at least the Developer role on the project.",
+		},
 	},
 };
 

@@ -217,11 +217,7 @@ export async function openFeature(
 					`draft pull requests are not supported in ${owner}/${repo}, and a cross-repo feature's pull requests must be drafts`,
 					"open the feature PR",
 				);
-			pull = await app.createPull(token, owner, repo, {
-				...fields,
-				draft: false,
-				body: fields.body + "\n\nFeature in progress.",
-			});
+			pull = await app.createPull(token, owner, repo, { ...fields, draft: false });
 		}
 	}
 	if (pull.headSha !== head || pull.base !== input.base) throw new Error("The feature PR changed during creation.");

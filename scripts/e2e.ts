@@ -6376,7 +6376,7 @@ async function githubChecks(
 			assert(
 				made?.title === "Fix the harbor light" &&
 					made.body.startsWith("It was dark.\n\n<!-- windlass-platform:verified -->") &&
-					made.body.includes("\n\nNothing was verified: no checks are set for this repository.\n\n") &&
+					made.body.includes("\n\nNothing checked: no checks are set for this repository.\n\n") &&
 					made.head === branch &&
 					made.base === "main",
 				`GitHub has ${plain(made)}`,
@@ -6587,13 +6587,13 @@ async function githubChecks(
 				`the pull request says "${pushed.state.pullRequest?.verified}"`,
 			);
 			assert(
-				described.includes(`The 2 checks that applied passed when the agent's turn ${first.turn} ended.`) &&
+				described.includes("2 checks passed on the latest change.") &&
 					described.includes("- **test** (`npm test`), ada's required check: passed in 40 ms.") &&
 					described.includes("- **lint** (`npm run lint`), ada's required check: passed in 40 ms."),
 				`the description is ${plain(described)}`,
 			);
 			assert(
-				!described.includes("Nothing was verified") && described.split("### What was verified").length === 2,
+				!described.includes("Nothing checked") && described.split("### What was verified").length === 2,
 				"the description kept the section of the push before it",
 			);
 

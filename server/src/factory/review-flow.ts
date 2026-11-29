@@ -20,6 +20,7 @@ import { untrustedWords } from "./untrusted.js";
 import { REVIEW_OFF_REASON, openFindings, openFingerprint, reviewAlsoText, reviewFixText } from "./review.js";
 import { gateResult } from "./verdict.js";
 import {
+	CHECK_TITLES,
 	ask,
 	askProviderRefusal,
 	authors,
@@ -241,7 +242,7 @@ export function startReview(c: Change, ci: CiProgress): void {
 	};
 	const { verdict, words } = verdictAt(c, ci);
 	c.storeVerdict = { kind: "verdict", verdict, words };
-	if (!item.parent) pendingCheck(c, ci.head, `Code review in progress · round ${round} · ${shortSha(ci.head)}`);
+	if (!item.parent) pendingCheck(c, ci.head, CHECK_TITLES.review);
 	nextTurn(c, reviewPlan(c));
 	c.effects.push(nextPrPoll(item, c.at));
 }
@@ -360,7 +361,7 @@ export function reviewEnded(c: Change, fact: Extract<Fact, { kind: "review_ended
 	if (ci.moved) return readForHandoff(c, ci, { review: filed.id, reviewNone: null, assessment });
 	if (!feature && personFirst(c, ci, filed)) return;
 	if (filed.recommendation === "needs_person") {
-		pendingCheck(c, pending.head, "Code review needs your input");
+		pendingCheck(c, pending.head, CHECK_TITLES.question);
 		const text = `The second agent reviewed ${shortSha(pending.head)} and has questions only you can answer. Read them in its review below; then have the agent change the work, with your note, or hand it over as it is.`;
 		return ask(
 			c,
@@ -412,7 +413,7 @@ export function fixAfterReview(c: Change, plan: TurnPlan): void {
 function sendBackForReview(c: Change, round: number): void {
 	const head = c.run.review?.head;
 	if (!head || c.item.parent) return;
-	pendingCheck(c, head, `Addressing code review feedback · round ${round + 1}`);
+	pendingCheck(c, head, CHECK_TITLES.fixing);
 	const check = c.item.pendingChecks?.find(one => one.sha === head);
 	if (check) check.reviewRound = round;
 }
@@ -497,15 +498,9 @@ function handVerdict(c: Change, ci: CiProgress, review: HandoffReview, reviewDon
 			summary: title,
 		});
 		// A feedback fix, or a fix of a second review, may have a different SHA. Its evidence belongs to the new head.
-		const reviewed = c.run.review;
 		for (const check of c.item.pendingChecks ?? [])
 			if ((check.feedback || check.reviewRound !== undefined) && check.sha !== key) {
-				// A later round of this run's review names itself; a reviewed head an earlier run left behind is rework like any other.
-				const round = reviewed?.round ?? 1;
-				const title =
-					check.reviewRound === undefined || round <= check.reviewRound
-						? "Rework handed over on " + shortSha(key)
-						: `${assessment?.recommendation === "approve" ? "Fixed" : "Reworked"} in round ${round} on ${shortSha(key)}`;
+				const title = CHECK_TITLES.replaced(key);
 				c.effects.push({
 					kind: "verified_check",
 					key: check.sha,

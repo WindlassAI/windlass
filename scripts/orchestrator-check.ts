@@ -1175,7 +1175,7 @@ test("only an unsupported draft retries as an in-progress ordinary PR", async ()
 	const message = "Draft pull requests are not supported in this repository.";
 	const { pulls } = await opening(refused(422, "Validation Failed: " + message));
 	assert.equal(pulls.length, 2);
-	assert.deepEqual(pulls[1], { ...pulls[0], draft: false, body: "Original goal\n\nFeature in progress." });
+	assert.deepEqual(pulls[1], { ...pulls[0], draft: false });
 	for (const error of [refused(403, message), refused(422, "Invalid head")])
 		await assert.rejects(opening(error), error);
 });
@@ -3990,10 +3990,10 @@ test("cross-repo: the managed PR section links the counterpart by full URL, keep
 	const { item } = crossOpened();
 	const section = linkSection(item, "cli");
 	assert.ok(section.includes(item.task.title) && !section.includes(item.id));
-	assert.match(section, /this pull request: sibling, cli, ada\/cli/);
-	assert.match(section, /primary platform: https:\/\/github.com\/ada\/platform\/pull\/1/);
-	assert.match(section, /Merge order: 1\. cli 2\. platform after cli/);
-	assert.match(section, /combined integration: not run/);
+	assert.match(section, /which changes 2 repositories\. This is the cli pull request \(ada\/cli\)\./);
+	assert.match(section, /^- platform: https:\/\/github.com\/ada\/platform\/pull\/1$/m);
+	assert.match(section, /Merge in this order: 1\. cli 2\. platform after cli/);
+	assert.doesNotMatch(section, /primary|sibling|combined test run/);
 	assert.doesNotMatch(section, /\b(Closes|Fixes|Resolves) #/i);
 	const body = withSection("The person's own notes.", section);
 	assert.equal(withSection(body, section), body, "writing the section twice changed the body");

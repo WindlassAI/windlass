@@ -503,7 +503,8 @@ await check("repo-setup: draft guides with imported notes and delete them on clo
 		const first = await checkHead("unrelated", { "extra.txt": "Another file" });
 		const passed = await waitFor("an unrelated PR check", () => standin.checks.find(r => r.head_sha === first), 30_000);
 		assert(
-			passed.conclusion === "success" && passed.output.summary.includes("1 older finding"),
+			passed.conclusion === "success" &&
+				passed.output.summary.includes("1 finding was already there before this change."),
 			"An earlier finding should pass.",
 		);
 		const broken = await checkHead("broken", { "README.md": null });
@@ -1948,7 +1949,7 @@ if (!only.length || only.some(name => name.startsWith("cross-repo"))) {
 					},
 				});
 				const countsOnly = (body: string) =>
-					body.split("\n").includes("Blocked network requests during this work: 3.") && !body.includes(blockedName);
+					body.split("\n").includes("The agent's sandbox blocked 3 network requests.") && !body.includes(blockedName);
 				await approve({ cli: moved });
 				const children = new Set<string>();
 				const integrating = await untilItem(
@@ -2047,7 +2048,8 @@ if (!only.length || only.some(name => name.startsWith("cross-repo"))) {
 					const body = linked(repo);
 					assert(countsOnly(body), "The updated cross-repository PR did not show just the refusal count");
 					assert(
-						body.includes("combined integration: passed") && !/\b(Closes|Fixes|Resolves) #\d/i.test(body),
+						body.includes("The combined test run of all of them passed") &&
+							!/\b(Closes|Fixes|Resolves) #\d/i.test(body),
 						`${repo.name}'s PR body: ` + body,
 					);
 				}
@@ -2547,7 +2549,10 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 					!privateWords.some(words => words && check.output.summary.includes(words)),
 					"Private task or filing text reached the public check",
 				);
-				assert(check.output.summary.includes("0 blocking findings"), "The public check omitted the review counts");
+				assert(
+					check.output.summary.includes("Code review: approved, nothing blocking."),
+					"The public check omitted the review outcome",
+				);
 				const [shot] = r.screenshots;
 				assert(
 					r.head === head &&
@@ -2575,11 +2580,11 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 				const pull = standin.pulls.find(p => p.repository === harbor.id && p.number === view.pullRequest?.number)!;
 				const round = await waitFor(
 					"filed review round",
-					() => pull.comments.find(c => c.body.startsWith("<!-- windlass-review:" + item.id + ":1:1 -->"))?.body,
+					() => pull.comments.find(c => c.body.startsWith("<!-- windlass-review:" + item.id + ":1 -->"))?.body,
 					30000,
 				);
 				assert(
-					round.includes("Code review approved · aaaaaaa") &&
+					round.includes("**Code review: approved** (aaaaaaa)") &&
 						round.includes("**Screenshots**") &&
 						/screenshots? →\]\(/.test(round),
 					"the review round is missing its verdict or screenshot link",
@@ -2590,10 +2595,10 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 					30000,
 				);
 				assert(
-					comment.includes("Code review approved · aaaaaaa") &&
-						comment.indexOf("Builder's report") > comment.indexOf("Code review approved") &&
+					comment.includes("- Code review: approved, nothing blocking.") &&
+						!comment.includes("**Code review: approved**") &&
 						comment.includes("1 screenshot"),
-					"comment order or review text incorrect",
+					"the handoff comment repeats the review or misses its line",
 				);
 				const own = (await user.listSessions()).filter(s => s.item?.id === item.id);
 				assert(
@@ -5039,6 +5044,11 @@ async function memoryChecks(): Promise<void> {
 	});
 }
 
+/** What Windlass wrote in a description's own block, without its markers. */
+function ownText(body: string): string {
+	return body.replace(/<!-- \/?windlass-platform:description -->/g, "").trim();
+}
+
 function checkHandoff(pull: StandinPull, view: ItemView) {
 	const verdict = view.verdicts.at(-1)!;
 	const posts = standin.requests.filter(
@@ -5051,9 +5061,12 @@ function checkHandoff(pull: StandinPull, view: ItemView) {
 	const own = pull.comments.filter(one => one.user.login === `${standin.slug}[bot]`);
 	assert(own.length === 1, `expected one platform comment, got ${own.length}`);
 	const comment = own[0]!;
+	const headline = verdictWords(verdict, null)
+		.split(".", 1)[0]!
+		.replace(/^Ready for review$/, "Ready for your review");
 	assert(
 		comment.body.startsWith(
-			`<!-- windlass-item:${view.id} -->\n\n**${verdictWords(verdict, null).split(".", 1)[0]} · ${verdict.head.slice(0, 7)}**`,
+			`<!-- windlass-item:${view.id} -->\n\n**${headline}** (checked at ${verdict.head.slice(0, 7)})`,
 		),
 		"the comment is missing the marker or the current verdict",
 	);
@@ -7026,7 +7039,7 @@ try {
 				"the agent was not told the report was filed without screenshots",
 			);
 			assert(
-				pull.body.startsWith("What the fake agent did.") && !pull.body.includes("notes/turn-1.md"),
+				ownText(pull.body).startsWith("What the fake agent did.") && !pull.body.includes("notes/turn-1.md"),
 				"the first publish must use the description and omit look_at",
 			);
 			await main.stop();
@@ -7066,9 +7079,9 @@ try {
 				"the reviewed page lost the filed blocks after restart",
 			);
 			assert(
-				original.body.includes("### What it did\n\nWhat the fake agent did.") &&
-					original.body.includes("### Where to look\n\nnotes/turn-1.md"),
-				"the marked comment is missing the builder’s report",
+				!original.body.includes("What the fake agent did.") &&
+					original.body.includes("What changed is in the description above."),
+				"the marked comment repeats the agent's report from the description",
 			);
 			const edits = () =>
 				standin.requests.filter(
@@ -7100,10 +7113,11 @@ try {
 				second.report === null && !updated.body.includes("What the fake agent did"),
 				"the second run shows the first report",
 			);
-			// The pull request keeps the title its first publish gave it; the description is the new run's.
+			// The pull request keeps the title its first publish gave it; the description is the new run's, and without a report it is the title, never the task's text.
 			assert(
 				pull.title === firstTitle &&
-					pull.body.startsWith("Add a small program to the repository. (report)") &&
+					ownText(pull.body).startsWith("Across a restart") &&
+					!pull.body.includes("Add a small program") &&
 					!pull.body.includes("What the fake agent did"),
 				`the second publish retitled the pull request (${JSON.stringify(pull.title)}) or kept the previous report’s description`,
 			);

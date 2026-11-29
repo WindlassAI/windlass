@@ -446,14 +446,14 @@ export function gitlabCodeHost(app: GitlabApp, connection: GitlabConnection, hoo
 				);
 			} catch (error) {
 				if (error instanceof GitlabError && [401, 403].includes(error.status))
-					return { kind: "not_permitted", said: "GitLab did not allow reading CI." };
+					return { kind: "not_permitted", said: `GitLab answered ${error.status}` };
 				if (error instanceof GitlabError && error.status === 429)
 					return {
 						kind: "rate_limited",
 						retryAt: error.retryAt || Date.now() + 60_000,
 						said: "GitLab CI reads are rate limited.",
 					};
-				return { kind: "failed", said: "GitLab CI could not be read." };
+				return { kind: "failed", said: "GitLab did not answer" };
 			}
 		},
 		jobLog: (token, owner, name, jobId) => app.jobTrace(token, projectKey(owner, name), jobId),

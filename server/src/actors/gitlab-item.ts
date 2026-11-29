@@ -53,10 +53,12 @@ export async function prepareGitlabMerge(
 		mr.mergeBaseSha !== reviewedBase ||
 		(await hub.gitlab.baseTip(base)) !== reviewedBase
 	)
-		throw new Error("The merge request is not mergeable at the reviewed head and base.");
+		throw new Error(
+			"GitLab can't merge this as reviewed: the branch or its target changed, or it has conflicts. Refresh the item to review the new state.",
+		);
 	const ci: CiReading = await hub.gitlab.pipeline(head, number);
 	if (ci.kind !== "read" || ci.head !== head || ci.truncated || ciState(ci) !== "passed")
-		throw new Error("CI no longer passes on the reviewed head.");
+		throw new Error("The pipeline no longer passes on the commit you reviewed.");
 	const notes = await hub.host.listComments(hub.gitlab.token, hub.owner, hub.name, number, true);
 	if (
 		notes.some(
@@ -68,7 +70,9 @@ export async function prepareGitlabMerge(
 				),
 		)
 	)
-		throw new Error("Merge request feedback requires handover.");
+		throw new Error(
+			"Someone commented on the merge request, so Windlass won't merge it by itself. Read the comments, then merge it on GitLab.",
+		);
 	if (kinds) {
 		// As on GitHub: the kind comes from the change itself, and a partial list cannot authorize a merge.
 		const paths = await hub.gitlab.app.changedPaths(hub.gitlab.token, hub.gitlab.project.id, reviewedBase!, head);
@@ -76,7 +80,8 @@ export async function prepareGitlabMerge(
 			throw new Error("Automatic merge is off for this kind of change.");
 	}
 	return async () => {
-		if (!reviewed(await hub.pull(number))) throw new Error("The merge request changed before merge.");
+		if (!reviewed(await hub.pull(number)))
+			throw new Error("The merge request changed while Windlass was merging it. Refresh the item and review it again.");
 		await hub.host.mergePull(hub.gitlab.token, hub.owner, hub.name, number, head, mr.title);
 	};
 }

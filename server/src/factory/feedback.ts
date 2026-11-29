@@ -156,5 +156,21 @@ export const feedbackWords = {
 	afterReview: (head: string, who: string) =>
 		`The second review of ${head} asks for more work, and feedback from ${who} arrived while it ran. The feedback goes first, with the reviewer's points beside it.`,
 	approved: (who: string) => `Approved by @${who} on GitHub.`,
-	working: (who: string) => `The agent is addressing ${who}'s feedback.`,
+	working: (who: string) => `Working on ${who}'s feedback; a new commit will follow.`,
 };
+
+/**
+ * The one reply on the pull request when Windlass does not pass a batch of feedback to the agent: why, in the page's
+ * words where they read well in public, and what to do where there is something to do.
+ */
+export function declinedReply(who: string, reason: string): string {
+	const why =
+		reason === feedbackWords.left
+			? "The item's owner chose to leave it as it is."
+			: reason === feedbackWords.oversized
+				? "It is longer than 8,000 characters, the most Windlass sends at once. Split it into shorter comments."
+				: /^The same feedback was taken in run \d+\.$/.test(reason)
+					? "The agent already had the same feedback."
+					: reason;
+	return `Windlass didn't pass ${who}'s feedback to the agent. ${why}`;
+}

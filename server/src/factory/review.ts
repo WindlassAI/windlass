@@ -24,9 +24,11 @@ import { shotRequest, textOf, type TextRedactor, type ShotRequest } from "./atta
 import { commandSandbox } from "../repo-secrets.js";
 import { config } from "../config.js";
 import { createHash } from "node:crypto";
-import { verdictHeadline } from "./verdict.js";
+import { NO_CHECKS_RAN, noChecksSet, verdictHeadline } from "./verdict.js";
 import { data, fence } from "./reviewer-task.js";
-import type { EarlierFinding } from "./types.js";
+import type { CheckReview, EarlierFinding } from "./types.js";
+import { hostCaps } from "../codehost/capabilities.js";
+import { flagWords, sectionOf } from "../verified.js";
 
 export function criticAllowed(place: SandboxPlace, profile: SandboxProfile): boolean {
 	return place.kind === "hosted" && commandSandbox(profile) === "windlass";
@@ -636,23 +638,47 @@ function agentMarkdown(value: string, max: number): string {
 		.join("\n");
 }
 
-type CommentReview = {
-	filed: ItemReview | null;
-	reason: string | null;
+type CommentRepo = {
 	owner: string;
 	name: string;
-	gitlabUrl?: string;
+	/**
+	 * The project's web address where the host is not GitHub (`BoundHost.webUrl`): file links go there. Required, so that
+	 * no caller can leave it out and send a GitLab merge request's links to github.com.
+	 */
+	webUrl: string | undefined;
+};
+
+type CommentReview = CommentRepo & {
+	filed: ItemReview | null;
+	reason: string | null;
 	unfinished?: boolean;
 };
 
-function reviewParagraphs(item: string, review: CommentReview, roundComment = false): string[] {
-	const r = review.filed;
-	if (!r?.recommendation)
-		return review.reason ? [`No second review: ${commentText(review.reason.replace(/\.$/, ""), 500)}.`] : [];
-	const words = { approve: "approved", changes_requested: "requested changes", needs_person: "needs your input" };
+/** Where a link to the item's page goes, and who can open it. */
+const itemLink = (item: string) => `${config.origins[0]}/items/${item}`;
+const OWNER_ONLY = "(only the item's owner can open it)";
+
+const RECOMMENDATION_WORDS = {
+	approve: "approved",
+	changes_requested: "changes requested",
+	needs_person: "needs your input",
+};
+
+/** A code review's outcome in a few words: "approved, nothing blocking", "changes requested, 2 blocking". */
+export function reviewWords(review: CheckReview): string {
+	const blocking = review.blocking === 0 ? "nothing blocking" : `${review.blocking} blocking`;
+	return `${RECOMMENDATION_WORDS[review.recommendation]}, ${blocking}`;
+}
+
+const blockingCount = (r: ItemReview) =>
+	r.blocks.filter(block => block.kind === "finding" && block.severity === "blocking").length;
+
+/** A review's heading, summary and findings, for the review comment and a requested review. `compact` lists earlier reviews' findings by title only. */
+function reviewParagraphs(r: ItemReview, repo: CommentRepo, how: "round" | "requested" | "compact"): string[] {
+	if (!r.recommendation) return [];
 	const summary = r.blocks.find(block => block.kind === "summary");
-	const paragraphs = [`Code review ${words[r.recommendation]} · ${r.head.slice(0, 7)}`];
-	if (summary?.text) paragraphs.push(agentMarkdown(summary.text, limit.summaryChars));
+	const paragraphs = [`**Code review: ${RECOMMENDATION_WORDS[r.recommendation]}** (${r.head.slice(0, 7)})`];
+	if (summary?.text && how !== "compact") paragraphs.push(agentMarkdown(summary.text, limit.summaryChars));
 	const rank = { blocking: 0, should_fix: 1, note: 2 };
 	const labels = { blocking: "Blocking", should_fix: "Should fix", note: "Note" };
 	const findings = r.blocks
@@ -660,59 +686,80 @@ function reviewParagraphs(item: string, review: CommentReview, roundComment = fa
 		.sort((a, b) => rank[a.severity] - rank[b.severity]);
 	const component = (s: string) =>
 		encodeURIComponent(s).replace(/[!'()*]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase());
-	const lines = (roundComment || r.requestedPull ? findings : findings.slice(0, 15)).map(f => {
+	const literal = (value: string, max: number) => commentText(value.replaceAll("@", "@\u200b"), max);
+	const lines = (how === "compact" ? findings.slice(0, 15) : findings).map(f => {
 		const at = f.at.find(l => l.side === "head") ?? f.at[0];
 		let location = "";
 		if (at) {
 			const sha = at.side === "base" ? r.base : r.head;
 			const path = at.path.split("/").map(component).join("/");
 			const anchor = at.lines ? `#L${at.lines.start}-L${at.lines.end}` : "";
-			const blob = review.gitlabUrl
-				? `${review.gitlabUrl}/-/blob`
-				: `https://github.com/${component(review.owner)}/${component(review.name)}/blob`;
+			const blob = repo.webUrl
+				? `${repo.webUrl}/-/blob`
+				: `https://github.com/${component(repo.owner)}/${component(repo.name)}/blob`;
 			location = `[${commentText(at.path, 300)}${at.lines ? ":" + at.lines.start : ""}](${blob}/${sha}/${path}${anchor}) · `;
 		}
-		if (roundComment) {
-			const literal = (value: string, max: number) => commentText(value.replaceAll("@", "@\u200b"), max);
+		if (how === "round")
 			return `- ${labels[f.severity]} · ${location}${literal(f.title, limit.findingTitleChars)} — ${literal(f.text, 240)}`;
-		}
-		const detail = r.requestedPull ? "\n  " + agentMarkdown(f.text, limit.findingChars).replaceAll("\n", "\n  ") : "";
+		if (how === "compact") return `- ${labels[f.severity]} · ${location}${literal(f.title, limit.findingTitleChars)}`;
+		const detail = "\n  " + agentMarkdown(f.text, limit.findingChars).replaceAll("\n", "\n  ");
 		return `- ${labels[f.severity]} · ${location}${agentMarkdown(f.title, limit.findingTitleChars).replaceAll("\n", "\n  ")}${detail}`;
 	});
 	if (findings.length > lines.length) lines.push(`and ${findings.length - lines.length} more on the item's page`);
 	if (lines.length) paragraphs.push(lines.join("\n"));
-	const n = roundComment ? 0 : r.screenshots.length;
-	paragraphs.push(
-		`[View the full review${n ? ` and ${n} screenshot${n === 1 ? "" : "s"}` : ""}](${config.origins[0]}/items/${item}) (opens for the item's owner only)`,
-	);
 	return paragraphs;
 }
 
-export function reviewRoundComment(
+/** How many earlier reviews of a run the review comment keeps, folded under the latest. */
+const EARLIER_REVIEWS_SHOWN = 5;
+
+/**
+ * The run's one review comment, written again after each review: the latest on top, the earlier ones of the run folded
+ * beneath it. `reviews` are the run's reviews, oldest first.
+ */
+export function reviewRunComment(
 	item: string,
-	filed: ItemReview,
-	repo: { owner: string; name: string },
+	reviews: readonly ItemReview[],
+	repo: CommentRepo,
 	screenshots: readonly { label: string; count: number }[],
 ): string {
-	const marker = `<!-- windlass-review:${item}:${filed.run}:${filed.round} -->`;
-	const paragraphs = reviewParagraphs(item, { filed, reason: null, ...repo }, true);
-	const url = config.origins[0] + "/items/" + item;
+	const latest = reviews[reviews.length - 1];
+	if (!latest) throw new Error("A review comment needs a review.");
+	const marker = `<!-- windlass-review:${item}:${latest.run} -->`;
+	const url = itemLink(item);
+	const paragraphs = [
+		marker,
+		...reviewParagraphs(latest, repo, "round"),
+		`[Open the full review in Windlass](${url}) ${OWNER_ONLY}`,
+	];
 	const lines = screenshots
 		.filter(row => row.count > 0)
 		.map(({ label, count }) => {
 			const prefix = label ? commentText(label.replaceAll("@", "@\u200b"), 300) + ", " : "";
 			return "- [" + prefix + count + (count === 1 ? " screenshot" : " screenshots") + " →](" + url + ")";
 		});
-	const section = lines.length ? "\n\n**Screenshots**\n\n" + lines.join("\n") : "";
-	return boundedComment([marker, ...paragraphs], section);
+	if (lines.length) paragraphs.push("**Screenshots**\n\n" + lines.join("\n"));
+	const earlier = reviews
+		.slice(0, -1)
+		.filter(r => r.recommendation)
+		.slice(-EARLIER_REVIEWS_SHOWN)
+		.reverse();
+	for (const r of earlier) {
+		const [, ...body] = reviewParagraphs(r, repo, "compact");
+		const blocking = blockingCount(r);
+		const summary = `Earlier review of ${r.head.slice(0, 7)}: ${RECOMMENDATION_WORDS[r.recommendation!]}${blocking ? `, ${blocking} blocking` : ""}`;
+		paragraphs.push(`<details>\n<summary>${summary}</summary>\n\n${body.join("\n\n") || "No findings."}\n\n</details>`);
+	}
+	return boundedComment(paragraphs, "");
 }
 
 /** Requested reviews are comments on the pinned commit. GitHub approval and change-request events
  * would affect branch protection and feed back into the item. */
-export function requestedReviewBody(item: string, review: ItemReview, repo: { owner: string; name: string }) {
-	const paragraphs = reviewParagraphs(item, { filed: review, reason: null, ...repo });
-	const link = paragraphs.pop();
-	const body = boundedComment(paragraphs, link ? "\n\n" + link : "");
+export function requestedReviewBody(item: string, review: ItemReview, repo: CommentRepo) {
+	const paragraphs = reviewParagraphs(review, repo, "requested");
+	const n = review.screenshots.length;
+	const link = `\n\n[Open the full review${n ? ` and ${n} screenshot${n === 1 ? "" : "s"}` : ""} in Windlass](${itemLink(item)}) ${OWNER_ONLY}`;
+	const body = boundedComment(paragraphs, link);
 	const comments = review.blocks.flatMap(block =>
 		block.kind === "finding"
 			? block.at.flatMap(at =>
@@ -739,9 +786,45 @@ export function feedbackComment(who: string) {
 	return commentText(feedbackWords.working(who), 2000);
 }
 
+/** The person's checks in the verdict, in a few words: "test and lint passed; e2e failed". */
+function checksBullet(verdict: Verdict, repository: string): string {
+	const required = verdict.gate.required;
+	if (!required.length) {
+		if (verdict.gate.state === null) return NO_CHECKS_RAN;
+		if (verdict.gate.state === "none_set") return noChecksSet(repository);
+		return "None of your checks ran on this commit.";
+	}
+	const byStatus = new Map<string, string[]>();
+	for (const check of required) byStatus.set(check.status, [...(byStatus.get(check.status) ?? []), check.name]);
+	const status = (s: string) => s.replace(/_/g, " ");
+	const names = (list: string[]) =>
+		list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
+	return `Your checks: ${[...byStatus].map(([s, list]) => `${names(list.map(n => commentText(n, 100)))} ${status(s)}`).join("; ")}.`;
+}
+
+/**
+ * A feature's "What was verified" section, from its verdict at handoff: CI on the assembled work, the person's checks
+ * where a run of them stands behind it, and what to look at. Each part's own checks are on the item's page.
+ */
+export function verdictSection(verdict: Verdict): string {
+	const caps = hostCaps(verdict.host);
+	const parts = [commentText(verdict.said.ci, MAX_NOTE_CHARS)];
+	if (verdict.gate.required.length) parts.push(checksBullet(verdict, caps.repository));
+	parts.push("Each part's own checks are listed on the work item's page.");
+	const looks = verdict.flags.map(
+		(flag, index) =>
+			`- ${commentText(verdict.said.flags[index] ?? flagWords(flag.kind), 300)}: ${flag.where.map(p => commentText(p, 300)).join(", ")}.`,
+	);
+	if (looks.length) parts.push(["To look at:", "", ...looks].join("\n"));
+	return sectionOf(parts);
+}
+
+/**
+ * The item's one marked comment on its pull or merge request, written at each handoff: a short summary of what the
+ * work rests on. The agent's report is in the description and the review in its own comment, so neither is repeated.
+ */
 export function itemComment(
 	verdict: Verdict,
-	words: string,
 	report: ItemReport | null,
 	review?: CommentReview,
 	feedback?: { who: string; run: number },
@@ -749,32 +832,57 @@ export function itemComment(
 	// The marker is an HTML comment GitHub must find byte for byte. Only a platform id belongs there.
 	if (!/^[\w-]{1,128}$/.test(verdict.item) || verdict.item.includes("--"))
 		throw new Error("Invalid item id for the verdict comment.");
-	const headline = verdictHeadline(verdict, review?.filed?.recommendation, review?.unfinished).replace(/\.$/, "");
+	const caps = hostCaps(verdict.host);
+	let headline = verdictHeadline(verdict, review?.filed?.recommendation, review?.unfinished).replace(/\.$/, "");
+	if (headline === "Ready for review") headline = "Ready for your review";
 	const paragraphs = [`<!-- windlass-item:${verdict.item} -->`];
 	if (feedback) paragraphs.push(feedbackComment(feedback.who));
-	paragraphs.push(`**${headline} · ${commentText(verdict.head.slice(0, 7), 7)}**`, commentText(words, MAX_NOTE_CHARS));
-	const criteria = verdict.acceptance.slice(0, MAX_ACCEPTANCE_CRITERIA).map(one => `- ${commentText(one, 1000)}`);
-	if (criteria.length) paragraphs.push(`Acceptance criteria left to you:\n\n${criteria.join("\n")}`);
-	if (review) paragraphs.push(...reviewParagraphs(verdict.item, review));
-	if (report) {
-		paragraphs.push("## Builder's report", agentMarkdown(report.title, MAX_PUBLISH_TITLE_CHARS));
-		for (const block of report.blocks) {
-			if (block.kind === "text") {
-				const where = block.heading === "Where to look";
-				paragraphs.push(
-					where ? "### Where to look" : "### What it did",
-					agentMarkdown(block.text, where ? limit.lookAtChars : MAX_PUBLISH_BODY_CHARS),
-				);
-			}
-			if (block.kind === "risk")
-				paragraphs.push("### What the builder is unsure of", agentMarkdown(block.text, MAX_PUBLISH_BODY_CHARS));
-		}
+	paragraphs.push(`**${headline}** (checked at ${commentText(verdict.head.slice(0, 7), 7)})`);
+	const bullets = [commentText(verdict.said.ci, MAX_NOTE_CHARS), checksBullet(verdict, caps.repository)];
+	if (review) {
+		const filed = review.filed;
+		bullets.push(
+			filed?.recommendation
+				? `Code review: ${reviewWords({ recommendation: filed.recommendation, blocking: blockingCount(filed) })}.`
+				: review.unfinished
+					? "Code review: did not finish after asking for changes."
+					: review.reason
+						? `No code review: ${commentText(review.reason.replace(/\.$/, ""), 500)}.`
+						: "No code review.",
+		);
 	}
-	const count = report?.blocks.filter(block => block.kind === "screenshot").length ?? 0;
-	const link = count
-		? `\n\n[View ${count} screenshot${count === 1 ? "" : "s"} on the work item](${config.origins[0]}/items/${verdict.item}) (opens for the item's owner only)`
-		: "";
-	return boundedComment(paragraphs, link);
+	verdict.flags.forEach((flag, index) => {
+		const what = verdict.said.flags[index] ?? flagWords(flag.kind);
+		bullets.push(`To look at: ${commentText(what, 300)}: ${flag.where.map(p => commentText(p, 300)).join(", ")}.`);
+	});
+	if (verdict.mergeable === false)
+		bullets.push(`${caps.name} says the ${caps.request.noun} conflicts with its base branch.`);
+	const criteria = verdict.acceptance.slice(0, MAX_ACCEPTANCE_CRITERIA).map(one => `- ${commentText(one, 1000)}`);
+	const n = verdict.acceptance.length;
+	if (n) bullets.push(`Left to you: ${n} acceptance ${n === 1 ? "criterion" : "criteria"} (below).`);
+	paragraphs.push(
+		bullets
+			.filter(line => line !== "")
+			.map(line => `- ${line}`)
+			.join("\n"),
+	);
+	const shots =
+		(report?.blocks.filter(block => block.kind === "screenshot").length ?? 0) +
+		(review?.filed?.screenshots.length ?? 0);
+	const extras = [
+		review?.filed?.recommendation ? "the full review" : "",
+		shots ? `${shots} screenshot${shots === 1 ? "" : "s"}` : "",
+	]
+		.filter(Boolean)
+		.join(" and ");
+	paragraphs.push(
+		`What changed is in the description above. [Open in Windlass](${itemLink(verdict.item)})${extras ? ` for ${extras}` : ""} ${OWNER_ONLY}.`,
+	);
+	if (criteria.length)
+		paragraphs.push(
+			`<details>\n<summary>${n} acceptance ${n === 1 ? "criterion" : "criteria"} left to you</summary>\n\n${criteria.join("\n")}\n\n</details>`,
+		);
+	return boundedComment(paragraphs, "");
 }
 
 function boundedComment(paragraphs: string[], link: string): string {

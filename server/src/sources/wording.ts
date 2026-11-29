@@ -85,7 +85,7 @@ export function stopWords(stop: string | null, host: Place["host"]): string | nu
 		case "repeated":
 			return "the same failure came back after a fix";
 		case "ci":
-			return `${host.ci} kept failing after fixes`;
+			return `${host.ci.named} kept failing after fixes`;
 		case "gate":
 			return "the repository's own checks kept failing after fixes";
 		case "conflict":
@@ -114,7 +114,7 @@ export function stopWords(stop: string | null, host: Place["host"]): string | nu
 		case "out_of_memory":
 			return "its sandbox ran out of memory";
 		case "ci_timeout":
-			return `${host.ci} did not finish in time`;
+			return `${host.ci.named} did not finish in time`;
 		case "publish_refused":
 		case "integration":
 			return "the changes could not be pushed";
@@ -149,7 +149,7 @@ export function statusLine(status: Status, place: Place, owner: string): string 
 		case "question_waiting":
 			return `Waiting for ${owner} to answer a question in Windlass.`;
 		case "pull_request":
-			return `${capital(requestName(place.host, status.pr))} is open; ${place.host.ci} and review are running.`;
+			return `${capital(requestName(place.host, status.pr))} is open; ${place.host.ci.named} and review are running.`;
 		case "ready":
 			return `${capital(requestName(place.host, status.pr))} is ready for review.${cost(status.cost)}`;
 		case "merging":

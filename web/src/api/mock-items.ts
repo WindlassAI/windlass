@@ -315,7 +315,7 @@ const ci = {
 	unreadPartly: (): Verdict["ci"] => ({
 		state: "unread",
 		runs: ciRuns(3, "success"),
-		said: "GitHub listed more checks than the platform reads, and none of those it read failed",
+		said: "GitHub listed more checks than Windlass reads, and none of those it read failed",
 	}),
 	/** CI finished without a failure, but some of its checks were cancelled (a newer push or a person stopped them). */
 	cancelled: (): Verdict["ci"] => ({
@@ -2050,7 +2050,7 @@ export function ciSentence(ci: Verdict["ci"]): string {
 			return `CI failed: ${[...new Set(failing.map(run => run.name))].join(", ")}.`;
 		}
 		case "not_run":
-			return ci.said ? `GitHub did not start the CI jobs: ${ci.said}` : "GitHub did not start the CI jobs.";
+			return `GitHub did not start the CI jobs${ci.said ? `: ${ci.said.trim().replace(/[.\s]+$/, "")}.` : "."}`;
 		case "none":
 			return "No CI ran on this commit.";
 		case "skipped":
@@ -2058,9 +2058,9 @@ export function ciSentence(ci: Verdict["ci"]): string {
 		case "timed_out":
 			return "CI had not finished when this was handed over.";
 		case "unread":
-			return `CI could not be read${ci.said ? ` in full: ${ci.said}` : ": GitHub did not answer while the platform waited for it"}. The pull request's own page shows its CI.`;
+			return `CI could not be read: ${ci.said ? `${ci.said.trim().replace(/[.\s]+$/, "")}.` : "GitHub did not answer while Windlass waited for it."} The pull request's own page shows its CI.`;
 		case "not_permitted":
-			return `CI was not read: GitHub does not let the platform see this repository's checks${ci.said ? ` (“${ci.said}”)` : ""}. The GitHub App needs read access to Checks, Commit statuses and Actions, accepted on the installation. The pull request's own page shows them.`;
+			return `CI was not read: GitHub did not let Windlass read CI for this repository${ci.said ? ` (“${ci.said.trim().replace(/\.$/, "")}”)` : ""}. The GitHub App needs read access to Checks, Commit statuses and Actions, accepted on the installation. The pull request's own page shows its CI.`;
 	}
 }
 
@@ -2093,7 +2093,7 @@ function gateSaid(gate: Verdict["gate"]): string {
 
 /**
  * The verdict's sentence as the log has it (verdict.ts, `verdictWords`), for the seeds' gates: the checks
- * that applied are the user's and the repository's own, in the agent's turn 1.
+ * that applied are the user's and the repository's own, on the latest change.
  */
 export function verdictSaid(
 	verdict: Pick<Verdict, "result" | "gate" | "ci" | "flags" | "mergeable"> & { repositoryChecks?: number },
@@ -2112,17 +2112,17 @@ export function verdictSaid(
 			: verdict.result === "fail"
 				? "Failing."
 				: verdict.result === "incomplete"
-					? "Incomplete: the last turn did not finish."
+					? "Incomplete: the agent did not finish."
 					: "Not verified.";
 	const applied = verdict.gate.required.length + (verdict.repositoryChecks ?? 0);
 	const gate =
 		verdict.gate.state === null
-			? "The turn left no record of its checks; CI decides."
+			? "No checks of yours ran; CI is the test."
 			: verdict.gate.state === "none_set"
-				? "No checks are set for this repository; CI decides."
+				? "You haven't set any checks for this repository; CI is the test."
 				: verdict.gate.state === "stopped"
-					? "The agent's turn 1 was stopped before its checks had run."
-					: `${applied === 1 ? "The check that applied" : `The ${applied} checks that applied`} passed when the agent's turn 1 ended.`;
+					? "The agent was stopped before its checks ran."
+					: `${applied === 1 ? "The check that applied" : `${applied} checks`} passed on the latest change.`;
 	const said = saidOf(verdict);
 	const flags = verdict.flags.map((flag, index) => `${said.flags[index]}: ${flag.where.join(", ")}.`);
 	return [
@@ -2130,7 +2130,7 @@ export function verdictSaid(
 		gate,
 		said.ci,
 		...flags,
-		...(verdict.mergeable === false ? ["GitHub says the pull request conflicts with its base."] : []),
+		...(verdict.mergeable === false ? ["GitHub says the pull request conflicts with its base branch."] : []),
 	].join(" ");
 }
 
@@ -4623,7 +4623,7 @@ export function createMockItems(deps: MockItemsDeps) {
 				...item.verifiedCheck,
 				state: "in_progress",
 				conclusion: null,
-				said: `Sent back: being reworked in run ${run.n}`,
+				said: "Being reworked; a new commit is coming",
 			};
 		if (item.mode === "orchestrate") {
 			run.step.kind = "refine";

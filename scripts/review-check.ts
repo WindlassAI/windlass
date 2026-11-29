@@ -9,7 +9,8 @@ import {
 	ReviewCommands,
 	checkReview,
 	itemComment,
-	reviewRoundComment,
+	requestedReviewBody,
+	reviewRunComment,
 	openFindings,
 	openFingerprint,
 	reportBlocks,
@@ -489,64 +490,63 @@ for (const recommendation of ["approve", "changes_requested", "needs_person"] as
 		});
 		assert.equal(checked.recommendation, recommendation);
 		assert.equal(
-			itemComment(verdict, "Ready for review. CI passed.", null),
-			"<!-- windlass-item:i_test -->\n\n**Ready for review · abc1234**\n\nReady for review\\. CI passed\\.\n\nAcceptance criteria left to you:\n\n- a criterion",
+			itemComment({ ...verdict, said: { ci: "CI passed (1 check).", flags: [] } }, null),
+			[
+				"<!-- windlass-item:i_test -->",
+				"**Ready for your review** (checked at abc1234)",
+				"- CI passed \\(1 check\\)\\.\n- No checks of yours ran; CI is the test.\n- Left to you: 1 acceptance criterion (below).",
+				`What changed is in the description above. [Open in Windlass](${config.origins[0]}/items/i_test) (only the item's owner can open it).`,
+				"<details>\n<summary>1 acceptance criterion left to you</summary>\n\n- a criterion\n\n</details>",
+			].join("\n\n"),
 		);
 	});
 for (const [result, head] of [
-	["pass", "Ready for review"],
+	["pass", "Ready for your review"],
 	["fail", "Failing"],
-	["incomplete", "Incomplete: the last turn did not finish"],
+	["incomplete", "Incomplete: the agent did not finish"],
 	["unverified", "Not verified"],
 ] as const)
 	test(`comment headline from ${result}`, () => {
-		const body = itemComment({ ...verdict, result, acceptance: [] }, "untrusted headline. more words", null);
-		assert.equal(body.split("\n")[2], `**${head} · abc1234**`);
-		assert.ok(!body.includes("Acceptance criteria"));
+		const body = itemComment({ ...verdict, result, acceptance: [] }, null);
+		assert.equal(body.split("\n")[2], `**${head}** (checked at abc1234)`);
+		assert.ok(!body.includes("acceptance"));
 	});
-test("comment headline follows a moved pull request", () => {
+test("comment headline follows a moved pull or merge request", () => {
 	const moved = { ...verdict, result: "unverified" as const, moved: "def98765" };
 	assert.equal(
-		itemComment(moved, verdictWords(moved, null), itemReport).split("\n")[2],
-		"**Not verified: the pull request has a newer commit · abc1234**",
+		itemComment(moved, itemReport).split("\n")[2],
+		"**Not verified: the pull request has a newer commit** (checked at abc1234)",
+	);
+	assert.equal(
+		itemComment({ ...moved, host: "gitlab" }, itemReport).split("\n")[2],
+		"**Not verified: the merge request has a newer commit** (checked at abc1234)",
 	);
 });
-test("comment escapes mentions, links, images, HTML and headings in words and criteria", () => {
-	const body = itemComment({ ...verdict, acceptance: [markup] }, `\u0001${markup}\r\nend`, itemReport);
+test("comment says the headline and commit once and leaves the report to the description", () => {
+	const body = itemComment(verdict, itemReport);
+	assert.equal(body.split("abc1234").length - 1, 1);
+	assert.ok(!body.includes(itemReport.title) && !/report|builder/i.test(body));
+});
+test("comment escapes mentions, links, images, HTML and headings in CI words and criteria", () => {
+	const body = itemComment(
+		{ ...verdict, acceptance: [markup], said: { ci: `\u0001${markup}\r\nend`, flags: [] } },
+		itemReport,
+	);
 	const escaped =
 		"\\@octocat \\[x\\]\\(https\\://e\\.example\\) \\!\\[\\]\\(https\\://e\\.example/a\\.png\\) \\<script\\>alert\\(1\\)\\</script\\> \\# Heading";
 	assert.equal(body.split(escaped).length, 3);
-	assert.ok(!body.includes("](") && !body.includes("\u0001"));
-	assert.ok(!/(?<!\\)</.test(body.split("\n").slice(1).join("\n")));
-	assert.throws(() => itemComment({ ...verdict, item: "id -->\nspoof" }, "", null), /item id/);
+	assert.ok(!body.includes("](h") || body.split("](").length === 2);
+	assert.ok(!body.includes("\u0001"));
+	assert.throws(() => itemComment({ ...verdict, item: "id -->\nspoof" }, null), /item id/);
 });
 test("comment with 70,000 punctuation characters and twenty 1,000-character criteria", () => {
 	const body = itemComment(
-		{ ...verdict, acceptance: repeat(20, () => "#".repeat(1000)) },
-		"@".repeat(70_000),
+		{ ...verdict, acceptance: repeat(20, () => "#".repeat(1000)), said: { ci: "@".repeat(70_000), flags: [] } },
 		itemReport,
 	);
 	assert.ok(body.length < 60_000);
 	assert.equal(body.split("\n")[0], "<!-- windlass-item:i_test -->");
-	assert.equal(body.split("\\@").length - 1, 2000);
 	assert.equal(body.split("\\#").length - 1, 20_000);
-});
-
-test("a maximum-size report shares the comment budget without changing one verdict line", () => {
-	const large = reportOf(
-		{ title: "*".repeat(120), description: "#".repeat(4000), look_at: "@".repeat(1000), concerns: "!".repeat(4000) },
-		redactor,
-	);
-	assert.ok(large.ok);
-	const withCriteria = { ...verdict, acceptance: repeat(20, () => "#".repeat(1000)) };
-	const words = "@".repeat(2000);
-	const body = itemComment(withCriteria, words, {
-		...itemReport,
-		title: large.report.title,
-		blocks: reportBlocks(large.report),
-	});
-	assert.ok(body.startsWith(itemComment(withCriteria, words, null) + "\n\n"));
-	assert.ok(body.includes("### What the builder is unsure of") && body.length <= 60_000 && body.endsWith("…"));
 });
 
 // Inspect the rendered GFM with the same parser used by the web workspace.
@@ -571,64 +571,84 @@ const reviewer: ItemReview = {
 	screenshots: [],
 	notes: [],
 };
-test("both builder sections keep headings, list items, blank lines and inline code", () => {
-	const report = {
-		...itemReport,
-		blocks: reportBlocks({ ...builder.report, description: formatted, lookAt: formatted }),
-	};
-	const body = itemComment(verdict, "Ready", report);
-	assert.equal(body.split(formatted).length - 1, 2);
+const repo = { owner: "org", name: "repo", webUrl: undefined };
+test("the reviewer summary keeps headings, list items, blank lines and inline code", () => {
+	const body = reviewRunComment("i_test", [reviewer], repo, []);
+	assert.ok(body.includes("\n\n" + formatted + "\n\n"));
 	const html = renderGfm(body);
 	assert.match(html, /<h2>Changes<\/h2>/);
 	assert.match(html, /<li>Run <code>npm test<\/code><\/li>/);
 });
 test("code spans keep literal brackets, angle brackets and backticks", () => {
-	const report = {
-		...itemReport,
-		blocks: reportBlocks({ ...builder.report, description: "Inspect `a[0]` and ``<b> ` x``." }),
-	};
-	const html = renderGfm(itemComment(verdict, "", report));
+	const summary = { ...reviewer, blocks: [{ kind: "summary" as const, text: "Inspect `a[0]` and ``<b> ` x``." }] };
+	const html = renderGfm(reviewRunComment("i_test", [summary], repo, []));
 	assert.ok(html.includes("<code>a[0]</code>") && html.includes("<code>&lt;b&gt; ` x</code>"));
 });
-test("each review round has its own stable PR marker, escaped findings and pinned line links", () => {
-	const filed: ItemReview = {
-		...reviewer,
-		recommendation: "changes_requested",
-		blocks: Array.from({ length: 20 }, (_, i) => ({
-			kind: "finding",
-			id: String(i),
-			root: String(i),
-			severity: "blocking",
-			title: "Missing " + i + " @owner",
-			text: "Do [this](https://evil.example)\n<!-- forged -->",
-			at: [{ side: "head", path: "src/a (1).ts", lines: { start: 3, end: 4 } }],
-			refs: [],
-		})),
-	};
-	const body = (review: ItemReview) => reviewRoundComment("i_test", review, { owner: "org", name: "repo" }, []);
-	const rendered = body(filed),
+const findingsReview = (n: number, head = verdict.head): ItemReview => ({
+	...reviewer,
+	head,
+	recommendation: "changes_requested",
+	blocks: Array.from({ length: n }, (_, i) => ({
+		kind: "finding",
+		id: String(i),
+		root: String(i),
+		severity: "blocking",
+		title: "Missing " + i + " @owner",
+		text: "Do [this](https://evil.example)\n<!-- forged -->",
+		at: [{ side: "head", path: "src/a (1).ts", lines: { start: 3, end: 4 } }],
+		refs: [],
+	})),
+});
+test("a run has one review comment, with escaped findings and pinned line links", () => {
+	const filed = findingsReview(20);
+	const body = (reviews: ItemReview[]) => reviewRunComment("i_test", reviews, repo, []);
+	const rendered = body([filed]),
 		marker = rendered.split("\n", 1)[0];
-	assert.equal(marker, "<!-- windlass-review:i_test:1:1 -->");
-	assert.equal(body({ ...filed, id: "replayed" }).split("\n", 1)[0], marker);
-	assert.notEqual(body({ ...filed, round: 2 }).split("\n", 1)[0], marker);
-	assert.match(rendered, /Code review requested changes/);
+	assert.equal(marker, "<!-- windlass-review:i_test:1 -->");
+	assert.equal(body([{ ...filed, id: "replayed" }]).split("\n", 1)[0], marker);
+	assert.equal(body([filed, { ...filed, round: 2 }]).split("\n", 1)[0], marker);
+	assert.match(rendered, /\*\*Code review: changes requested\*\* \(abc1234\)/);
 	assert.equal(rendered.match(/^- Blocking/gm)?.length, 20);
-	assert.ok(rendered.includes("/blob/" + filed.head + "/src/a%20%281%29.ts#L3-L4"));
+	assert.ok(rendered.includes("https://github.com/org/repo/blob/" + filed.head + "/src/a%20%281%29.ts#L3-L4"));
 	assert.ok(rendered.includes("Missing 19") && rendered.includes("Do "));
 	assert.doesNotMatch(rendered, /@owner|<!-- forged|\]\(https:\/\/evil/);
-	const handover = itemComment(verdict, verdictWords(verdict, null, filed.recommendation), null, {
-		filed,
-		reason: null,
-		owner: "org",
-		name: "repo",
-	});
-	assert.match(handover, /\*\*Code review requested changes/);
-	assert.doesNotMatch(handover, /Ready for review/);
+});
+test("the latest review leads its run's comment and the earlier ones are folded beneath it", () => {
+	const first = findingsReview(2, "1111111aaaa");
+	const second = { ...reviewer, round: 2, head: "2222222bbbb" };
+	const body = reviewRunComment("i_test", [first, second], repo, []);
+	assert.ok(body.indexOf("**Code review: approved** (2222222)") < body.indexOf("<details>"));
+	assert.match(body, /<summary>Earlier review of 1111111: changes requested, 2 blocking<\/summary>/);
+	assert.equal(body.match(/<details>/g)?.length, 1);
+	assert.doesNotMatch(body, /Do \\\[this/);
+});
+test("a GitLab review comment links files to the project, not to github.com", () => {
+	const body = reviewRunComment(
+		"i_test",
+		[findingsReview(1)],
+		{ ...repo, webUrl: "https://gitlab.example/acme/lamp" },
+		[],
+	);
+	assert.ok(body.includes("](https://gitlab.example/acme/lamp/-/blob/" + verdict.head + "/src/a%20%281%29.ts#L3-L4)"));
+	assert.doesNotMatch(body, /github\.com/);
+});
+test("the handoff comment names the review in a line and does not repeat it", () => {
+	const filed = findingsReview(3);
+	const handover = itemComment(verdict, null, { filed, reason: null, ...repo });
+	assert.match(handover, /^- Code review: changes requested, 3 blocking\.$/m);
+	assert.match(handover, /^\*\*Code review requested changes\*\*/m);
+	assert.doesNotMatch(handover, /Missing 0|Ready for/);
+	assert.match(handover, /for the full review/);
+});
+test("a requested review keeps every finding in full with the link to Windlass", () => {
+	const { body, comments } = requestedReviewBody("i_test", findingsReview(20), repo);
+	assert.equal(body.match(/^- Blocking/gm)?.length, 20);
+	assert.equal(comments.length, 20);
+	assert.ok(body.endsWith("(only the item's owner can open it)"));
 });
 
-test("screenshot links on a review round expose only names and counts on the parent item URL", () => {
-	const render = (rows: { label: string; count: number }[]) =>
-		reviewRoundComment("i_test", reviewer, { owner: "org", name: "repo" }, rows);
+test("screenshot links on a review comment expose only names and counts on the parent item URL", () => {
+	const render = (rows: { label: string; count: number }[]) => reviewRunComment("i_test", [reviewer], repo, rows);
 	const rows = [
 		{ label: "Part 2: Render the table as a PDF", count: 2 },
 		{ label: "Part 3: [Preview] @team", count: 1 },
@@ -644,32 +664,23 @@ test("screenshot links on a review round expose only names and counts on the par
 	assert.doesNotMatch(render([{ label: "No pictures", count: 0 }]), /\*\*Screenshots\*\*/);
 });
 
-test("the reviewer summary keeps its Markdown on its own lines", () => {
-	const body = itemComment(verdict, "Ready", null, { filed: reviewer, reason: null, owner: "u", name: "r" });
-	assert.ok(body.includes("\n\n" + formatted + "\n\n"));
-});
 test("agent prose neutralises mentions, HTML, images, links and autolinks", () => {
 	const hostile =
 		"@someone <img src=x onerror=alert(1)> ![x](https://images.test/x) [x](https://evil) <https://evil> www.evil.test a@evil.test\n\n[see][ref]\n\n[ref]: https://evil";
-	const body = itemComment(verdict, "", {
-		...itemReport,
-		blocks: reportBlocks({ ...builder.report, description: hostile }),
-	});
-	assert.doesNotMatch(renderGfm(body), /<(?:img|a)\b/i);
-	assert.doesNotMatch(body, /@someone|(?<!\\)<img|(?<!\\)!\[|(?<!\\)\[x\]\(|<https:|https:\/\/evil|www\.evil|a@evil/);
+	const body = reviewRunComment("i_test", [{ ...reviewer, blocks: [{ kind: "summary", text: hostile }] }], repo, []);
+	const prose = body.slice(
+		body.indexOf("\n\n", body.indexOf("**Code review")) + 2,
+		body.lastIndexOf("[Open the full review"),
+	);
+	assert.doesNotMatch(renderGfm(prose), /<(?:img|a)\b/i);
+	assert.doesNotMatch(prose, /@someone|(?<!\\)<img|(?<!\\)!\[|(?<!\\)\[x\]\(|<https:|https:\/\/evil|www\.evil|a@evil/);
 });
-test("multibyte report and criteria share the 60,000-byte cap with the screenshot footer", () => {
+test("multibyte criteria share the 60,000-byte cap", () => {
 	const text = "界".repeat(4000);
-	const report = {
-		...itemReport,
-		blocks: [
-			...reportBlocks({ ...builder.report, description: text, concerns: text }),
-			{ kind: "screenshot" as const, attachment: "a_1" },
-		],
-	};
-	const body = itemComment({ ...verdict, acceptance: repeat(20, () => text.slice(0, 1000)) }, "", report);
+	const report = { ...itemReport, blocks: [{ kind: "screenshot" as const, attachment: "a_1" }] };
+	const body = itemComment({ ...verdict, acceptance: repeat(20, () => text.slice(0, 1000)) }, report);
 	assert.ok(Buffer.byteLength(body) <= 60_000, `${Buffer.byteLength(body)} UTF-8 bytes`);
-	assert.ok(body.endsWith("(opens for the item's owner only)") && !body.includes("�"));
+	assert.ok(body.includes("1 screenshot (only the item's owner can open it)") && !body.includes("�"));
 });
 
 const diff: WorkDiff = {
@@ -733,10 +744,9 @@ test("the flag appears in a person's verified section and turns a pass into Need
 	assert.ok(verifiedSection({ verified: null, flags, during: null, login: "person" }).includes(words));
 	const flagged = { ...verdict, flags };
 	assert.ok(verdictWords(flagged, null).startsWith("Needs a look."));
-	assert.equal(
-		itemComment(flagged, verdictWords(flagged, null), itemReport).split("\n")[2],
-		"**Needs a look · abc1234**",
-	);
+	const body = itemComment(flagged, itemReport);
+	assert.equal(body.split("\n")[2], "**Needs a look** (checked at abc1234)");
+	assert.match(body, /^- To look at: Instructions for agents were changed in this work: AGENTS\\\.md\.$/m);
 });
 test("command refs require this turn's settled shell event pair and retain redacted evidence", () => {
 	const commands = new ReviewCommands(redactor);

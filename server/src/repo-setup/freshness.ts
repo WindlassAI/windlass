@@ -1,6 +1,8 @@
 import { record, type GithubApp, type Repository } from "../github/app.js";
 import { checkGuide, guideTree, isGuide } from "./guide-check.js";
 
+const NO_NEW = "No new broken references in the contributor guides.";
+
 export const GUIDE_CHECK = "windlass/guides";
 
 async function findings(app: GithubApp, token: string, repo: Repository, sha: string) {
@@ -58,10 +60,14 @@ export async function postGuideCheck(
 		return false;
 	});
 	const older = after.length - added.length;
-	const summary = [
-		`${older} older finding${older === 1 ? "" : "s"}.`,
-		...added.slice(0, 20).map(f => `${f.path}:${f.line} — ${f.message}`),
-	]
+	const already = older
+		? `${older} ${older === 1 ? "finding was" : "findings were"} already there before this change.`
+		: "";
+	const summary = (
+		added.length
+			? [...added.slice(0, 20).map(f => `${f.path}:${f.line} — ${f.message}`), ...(already ? ["", already] : [])]
+			: [NO_NEW, ...(already ? [already] : [])]
+	)
 		.join("\n")
 		.slice(0, 3900);
 	const at = new Date().toISOString(),
@@ -74,7 +80,7 @@ export async function postGuideCheck(
 		completed_at: at,
 		external_id: "guides:" + head,
 		details_url: url + "/commit/" + head,
-		output: { title: added.length ? "New broken guide references" : "No new broken guide references", summary },
+		output: { title: added.length ? "New broken references in the contributor guides" : NO_NEW.slice(0, -1), summary },
 	} as const;
 	if (!(await enabled())) return null;
 	const runId = id ?? (await app.createCheckRun(token, repo.owner, repo.name, head, update, GUIDE_CHECK));

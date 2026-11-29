@@ -387,7 +387,7 @@ async function sessionForPull(
 	return null;
 }
 
-const UNLINKED = "This pull request is not linked to a Windlass agent.";
+const UNLINKED = "Windlass didn't open this pull request, so it can't act on comments here.";
 
 async function prFeedback(d: Delivery, c: Ctx): Promise<"no item" | void> {
 	if (

@@ -999,7 +999,7 @@ async function run() {
 						r =>
 							r.method === "PATCH" &&
 							r.path.endsWith("/check-runs/" + pending.id) &&
-							(r.body as { output?: { title: string } }).output?.title === "Sent back: being reworked in run 2",
+							(r.body as { output?: { title: string } }).output?.title === "Being reworked; a new commit is coming",
 					),
 				);
 				await stop(item.id);
@@ -1647,7 +1647,7 @@ async function run() {
 			await prComment(pull, 66103, peer, "@windlass-fk4w second");
 			assert.deepEqual(
 				replies().map(c => c.body),
-				["This pull request is not linked to a Windlass agent."],
+				["Windlass didn't open this pull request, so it can't act on comments here."],
 			);
 
 			// A reply could be past the last page the App reads.
@@ -1731,7 +1731,7 @@ async function run() {
 								q.method === "PATCH" &&
 								q.path.endsWith("/check-runs/" + check.id) &&
 								(q.body as { status: string; output?: { title?: string } }).status === "in_progress" &&
-								(q.body as { output?: { title?: string } }).output?.title === "Sent back: being reworked in run 2",
+								(q.body as { output?: { title?: string } }).output?.title === "Being reworked; a new commit is coming",
 						),
 					);
 					await until("second push", async () => (await item.view()).run?.step.kind === "ci");
@@ -2056,7 +2056,9 @@ async function run() {
 				assert.equal(v.feedback.batches[0].entries[0].id, "review:" + r.review.id);
 				assert.equal(v.feedback.batches[0].entries[0].access, "write");
 				await until("feedback status in marked comment", async () =>
-					item.pull.comments.some(c => c.body.includes("The agent is addressing \\@" + peer.login + "'s feedback\\.")),
+					item.pull.comments.some(c =>
+						c.body.includes("Working on \\@" + peer.login + "'s feedback; a new commit will follow\\."),
+					),
 				);
 				await until("reworked PR awaiting CI", async () => (await item.view()).run?.step.kind === "ci");
 				await item.clock().checkAdvance("poll", 0);

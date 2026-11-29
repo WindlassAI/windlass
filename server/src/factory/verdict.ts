@@ -34,7 +34,8 @@
  */
 
 import { createHash } from "node:crypto";
-import type { ReviewRecommendation, SandboxPlace, TurnOutcome, Verified } from "../contract.js";
+import type { HostId, ReviewRecommendation, SandboxPlace, TurnOutcome, Verified } from "../contract.js";
+import { hostCaps } from "../codehost/capabilities.js";
 import type { CiReading } from "../codehost/ci.js";
 import { flagWords, verifiedHeadline } from "../verified.js";
 import { environmentFailure } from "./check-environment.js";
@@ -89,18 +90,19 @@ export function gateResult(outcome: TurnOutcome, verified: Verified | null, forc
 }
 
 /** What the verdict says of CI, from the item's last reading. CI still running when the person had the work handed over is "timed_out". */
-export function verdictCi(progress: CiProgress | null): Verdict["ci"] {
+export function verdictCi(progress: CiProgress | null, host?: HostId): Verdict["ci"] {
 	const last = progress?.last ?? null;
-	// Never read at all (GitHub did not answer): unknown, which is not "no CI".
+	// Never read at all (the host did not answer): unknown, which is not "no CI".
 	if (last === null) return { state: "unread", runs: [], said: null };
+	const { name } = hostCaps(host);
 	if (last.state === "incomplete")
 		return {
 			state: "unread",
 			runs: last.runs,
 			said:
 				last.runs.length === 0
-					? "GitHub reported CI but supplied no readable check results"
-					: "GitHub listed more checks than the platform reads, and none of those it read failed",
+					? `${name} reported CI but gave no results Windlass could read`
+					: `${name} listed more checks than Windlass reads, and none of those it read failed`,
 		};
 	return { state: last.state === "pending" ? "timed_out" : last.state, runs: last.runs, said: last.said };
 }
@@ -118,11 +120,12 @@ export interface VerdictInput {
 	mergeable: boolean | null;
 	/** The pull request's commit, when it has moved past `head`. */
 	moved?: string | null;
+	host?: HostId;
 }
 
 /** What a verdict says of a pull request that holds a commit after the one verified. */
-export const movedSentence = (head: string, moved: string) =>
-	`The pull request is now at ${moved.slice(0, 7)}, a commit pushed after ${head.slice(0, 7)}: nothing verified it.`;
+export const movedSentence = (head: string, moved: string, host?: HostId) =>
+	`The ${hostCaps(host).request.noun} is now at ${moved.slice(0, 7)}, a commit pushed after ${head.slice(0, 7)}: nothing checked it.`;
 
 export function verdictOf(input: VerdictInput): Verdict {
 	const verified = input.gate?.verified ?? null;
@@ -163,8 +166,12 @@ export function verdictOf(input: VerdictInput): Verdict {
 		acceptance: input.acceptance,
 		mergeable: input.mergeable,
 		moved,
+		...(input.host && { host: input.host }),
 		said: {
-			ci: moved === null ? ciSentence(input.ci) : `${ciSentence(input.ci)} ${movedSentence(input.head, moved)}`,
+			ci:
+				moved === null
+					? ciSentence(input.ci, input.host)
+					: `${ciSentence(input.ci, input.host)} ${movedSentence(input.head, moved, input.host)}`,
 			flags: (input.gate?.flags ?? []).map(flag => flagWords(flag.kind)),
 		},
 	};
@@ -172,8 +179,13 @@ export function verdictOf(input: VerdictInput): Verdict {
 
 const FAILING_CONCLUSIONS = ["failure", "timed_out", "startup_failure", "action_required", "error"];
 
-/** What the verdict says of CI, in a sentence: for the log, the pull request and the item's page alike. */
-export function ciSentence(ci: Verdict["ci"]): string {
+/** A host's words, or an API's, as a clause that ends in one full stop. */
+const clause = (said: string) => said.trim().replace(/[.\s]+$/, "") + ".";
+
+/** What the verdict says of CI, in a sentence: for the log, the pull or merge request and the item's page alike. */
+export function ciSentence(ci: Verdict["ci"], host?: HostId): string {
+	const caps = hostCaps(host);
+	const page = `The ${caps.request.noun}'s own page shows its ${caps.ci.noun}.`;
 	const count = new Set(ci.runs.map(run => run.name)).size;
 	switch (ci.state) {
 		case "passed": {
@@ -205,7 +217,7 @@ export function ciSentence(ci: Verdict["ci"]): string {
 			return `CI failed: ${[...new Set(failing.map(run => run.name))].join(", ")}.`;
 		}
 		case "not_run":
-			return ci.said ? `GitHub did not start the CI jobs: ${ci.said}` : "GitHub did not start the CI jobs.";
+			return `${caps.name} did not start ${caps.ci.run}${ci.said ? `: ${clause(ci.said)}` : "."}`;
 		case "none":
 			return "No CI ran on this commit.";
 		case "skipped":
@@ -213,9 +225,9 @@ export function ciSentence(ci: Verdict["ci"]): string {
 		case "timed_out":
 			return "CI had not finished when this was handed over.";
 		case "unread":
-			return `CI could not be read${ci.said ? ` in full: ${ci.said}` : ": GitHub did not answer while the platform waited for it"}. The pull request's own page shows its CI.`;
+			return `CI could not be read: ${ci.said ? clause(ci.said) : `${caps.name} did not answer while Windlass waited for it.`} ${page}`;
 		case "not_permitted":
-			return `CI was not read: GitHub does not let the platform see this repository's checks${ci.said ? ` (“${ci.said}”)` : ""}. The GitHub App needs read access to Checks, Commit statuses and Actions, accepted on the installation. The pull request's own page shows them.`;
+			return `CI was not read: ${caps.name} did not let Windlass read CI for this ${caps.repository}${ci.said ? ` (“${ci.said.trim().replace(/\.$/, "")}”)` : ""}. ${caps.ci.readFix} ${page}`;
 	}
 }
 
@@ -225,9 +237,11 @@ export function verdictHeadline(verdict: Verdict, review?: ReviewRecommendation 
 		case "fail":
 			return "Failing.";
 		case "incomplete":
-			return "Incomplete: the last turn did not finish.";
+			return "Incomplete: the agent did not finish.";
 		case "unverified":
-			return verdict.moved ? "Not verified: the pull request has a newer commit." : "Not verified.";
+			return verdict.moved
+				? `Not verified: the ${hostCaps(verdict.host).request.noun} has a newer commit.`
+				: "Not verified.";
 		case "pass":
 			if (verdict.flags.length) return "Needs a look.";
 			switch (verdict.ci.state) {
@@ -246,6 +260,11 @@ export function verdictHeadline(verdict: Verdict, review?: ReviewRecommendation 
 	}
 }
 
+/** The gate's sentence where no record of the person's checks stands behind the work. */
+export const NO_CHECKS_RAN = "No checks of yours ran; CI is the test.";
+export const noChecksSet = (repository = "repository") =>
+	`You haven't set any checks for this ${repository}; CI is the test.`;
+
 export function verdictWords(
 	verdict: Verdict,
 	gate: GateEvidence | null,
@@ -253,17 +272,19 @@ export function verdictWords(
 	unfinished = false,
 ): string {
 	const head = verdictHeadline(verdict, review, unfinished);
-	// No checks set is no shortcoming: checks are the person's choice, and CI decides without them.
+	const caps = hostCaps(verdict.host);
+	// No checks set is no shortcoming: checks are the person's choice, and CI is the test without them.
 	const gateSaid = !gate?.verified
-		? "The turn left no record of its checks; CI decides."
+		? NO_CHECKS_RAN
 		: gate.verified.state === "none_set"
-			? "No checks are set for this repository; CI decides."
+			? noChecksSet(caps.repository)
 			: verifiedHeadline(gate.verified);
 	const ci = verdict.said.ci;
 	const flags = verdict.flags.map(
 		(flag, index) => `${verdict.said.flags[index] ?? flagWords(flag.kind)}: ${flag.where.join(", ")}.`,
 	);
-	const merge = verdict.mergeable === false ? ["GitHub says the pull request conflicts with its base."] : [];
+	const merge =
+		verdict.mergeable === false ? [`${caps.name} says the ${caps.request.noun} conflicts with its base branch.`] : [];
 	return [head, gateSaid, ci, ...flags, ...merge].join(" ");
 }
 

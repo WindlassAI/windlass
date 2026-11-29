@@ -657,7 +657,7 @@ export function checkWords(check: VerifiedCheck): string {
 						: check.exitCode === null
 							? "failed"
 							: `failed with exit code ${check.exitCode}`;
-	if (check.carried) return `${how} earlier in the session and was not run again: no file it covers changed since`;
+	if (check.carried) return `${how} earlier and was not run again: no file it covers changed since`;
 	return `${how} ${check.status === "passed" ? "in" : "after"} ${took(check.durationMs)}${check.sentBack > 0 ? `${check.status === "passed" ? " after" : ", and"} the agent was sent back ${times(check.sentBack)}` : ""}`;
 }
 
@@ -665,7 +665,6 @@ export function checkWords(check: VerifiedCheck): string {
  * How the turn's gate ended, in one sentence.
  */
 export function verifiedHeadline(verified: Verified): string {
-	const turn = `turn ${verified.turn}`;
 	const here = verified.run !== null && verified.run.turn === verified.turn ? verified.run.checks : [];
 	// Report a check that could not start separately from one that ran and failed.
 	const unstarted = here.filter(check => check.startError !== undefined);
@@ -674,13 +673,13 @@ export function verifiedHeadline(verified: Verified): string {
 	const one = unstarted.length === 1;
 	switch (verified.state) {
 		case "passed":
-			return `${here.length === 1 ? "The check that applied" : `The ${here.length} checks that applied`} passed when the agent's ${turn} ended.`;
+			return `${here.length === 1 ? "The check that applied" : `${here.length} checks`} passed on the latest change.`;
 		case "unresolved": {
 			if (failing.length === 0 && unstarted.length > 0) {
 				const fix = `That says nothing about the code, so the agent was not sent back to change anything: what there is to fix is the reason given with ${one ? "the check" : "each"} below.`;
 				if (unstarted.length < here.length)
-					return `The agent's ${turn} ended with ${one ? "a check" : `${unstarted.length} checks`} that ${one ? "was" : "were"} not started. ${fix}`;
-				return `Nothing was verified in the agent's ${turn}: ${one ? "the check that applied was" : `the ${unstarted.length} checks that applied were`} not started. ${fix}`;
+					return `The agent finished with ${one ? "a check" : `${unstarted.length} checks`} that ${one ? "was" : "were"} not started. ${fix}`;
+				return `Nothing checked: ${one ? "the check that applied was" : `the ${unstarted.length} checks that applied were`} not started. ${fix}`;
 			}
 			const why =
 				verified.unresolved?.reason === "acknowledged"
@@ -689,43 +688,43 @@ export function verifiedHeadline(verified: Verified): string {
 						? `${file} sets verification to report only, so the agent was not sent back`
 						: verified.unresolved?.reason === "environment"
 							? `the sandbox could not run ${failing.length === 1 ? "its command" : "their commands"}, which says nothing about the code, so the agent was not sent back`
-							: "the agent had been sent back as often as a turn allows";
+							: "the agent had been sent back as many times as allowed";
 			const besides =
 				unstarted.length === 0
 					? ""
 					: ` ${one ? "Another check was" : `${unstarted.length} other checks were`} not started, which says nothing about the code: the agent was not asked to change anything for ${one ? "it" : "them"}, and what there is to fix is the reason given with ${one ? "it" : "each"} below.`;
-			return `The agent's ${turn} ended with ${failing.length === 1 ? "a check" : `${failing.length} checks`} still failing: ${why}.${besides}`;
+			return `The agent finished with ${failing.length === 1 ? "a check" : `${failing.length} checks`} still failing: ${why}.${besides}`;
 		}
 		case "not_needed": {
 			const { unneeded, run } = verified;
 			const none = verified.putBack
-				? `No check was run again when the agent's ${turn} ended`
-				: `No check ran in the agent's ${turn}`;
-			const passed = unneeded.on === "run" && run !== null ? `, at the end of turn ${run.turn}` : null;
-			if (unneeded.reason === "turn_unchanged") return `${none}: the turn changed no file.`;
+				? "No check was run again when the agent finished"
+				: "No check ran on the latest change";
+			const passed = unneeded.on === "run" && run !== null;
+			if (unneeded.reason === "turn_unchanged") return `${none}: the agent changed no file.`;
 			if (unneeded.reason === "state_unchanged")
-				return `${none}: ${passed !== null ? `the files the checks cover are again as they were when the checks last passed${passed}` : unneeded.on === "start" ? "the files the checks cover are again as they were when the session started, a state no check has verified" : "the turn changed files and left them as they were before"}.`;
-			return `${none}: no check covers the files that ${passed !== null ? `differ from the state the checks last passed on${passed}` : unneeded.on === "start" ? "differ from the state the session started from, which no check has verified" : "changed"}.`;
+				return `${none}: ${passed ? "the files the checks cover are again as they were when the checks last passed" : unneeded.on === "start" ? "the files the checks cover are again as they were when the agent started, a state no check has passed on" : "the agent changed files and left them as they were before"}.`;
+			return `${none}: no check covers the files that ${passed ? "differ from the state the checks last passed on" : unneeded.on === "start" ? "differ from the state the agent started from, which no check has passed on" : "changed"}.`;
 		}
 		case "none_set":
-			return "Nothing was verified: no checks are set for this repository.";
+			return "Nothing checked: no checks are set for this repository.";
 		case "off":
-			return `Nothing was verified in the agent's ${turn}: ${file} turns verification off.`;
+			return `Nothing checked: ${file} turns checks off.`;
 		case "no_sandbox":
-			return `Nothing was verified in the agent's ${turn}: Windlass could not run checks in this session's sandbox.`;
+			return "Nothing checked: Windlass could not run checks in the agent's sandbox.";
 		case "not_in_force":
-			return `Nothing was verified in the agent's ${turn}: Windlass reported no checks in force, though ${plural(verified.unrun.length, "is", "are")} saved for this repository.`;
+			return `Nothing checked: Windlass reported no checks in force, though ${plural(verified.unrun.length, "is", "are")} saved for this repository.`;
 		case "stopped":
-			return `The agent's ${turn} was stopped before its checks had run.`;
+			return "The agent was stopped before its checks ran.";
 		case "failed":
-			return `The agent's ${turn} failed before its checks had run.`;
+			return "The agent's work failed before its checks ran.";
 	}
 }
 
 /** For a turn in which a run of checks did not pass and the agent then put the files back (`Verified.putBack`): what that run was, and that it does not stand. "" where there was none. */
 export function putBackWords(verified: Verified, name: (check: VerifiedCheck) => string): string {
 	if (!verified.putBack) return "";
-	return `A run of checks earlier in turn ${verified.turn} did not pass (${verified.putBack.map(check => `${name(check)} ${checkWords(check)}`).join("; ")}). The agent then changed the files back, so that run says nothing about the work as it is now.`;
+	return `An earlier run of checks did not pass (${verified.putBack.map(check => `${name(check)} ${checkWords(check)}`).join("; ")}). The agent then changed the files back, so that run says nothing about the work as it is now.`;
 }
 
 /** For a turn whose user's checks were required ones while the repository's file had a say about checks: whom that held for, in a sentence. */
@@ -852,15 +851,13 @@ export function verifiedSection(input: SectionInput): string {
 		);
 	}
 	if (during !== null)
-		parts.push(
-			`This was pushed while the agent's turn ${during} was still running: what that turn changed had not been checked yet.`,
-		);
+		parts.push("Pushed while the agent was still working, so the newest changes aren't checked yet.");
 	if (verified === null) {
-		if (during === null) parts.push("Nothing was verified: no turn of the agent's has ended in this session.");
+		if (during === null) parts.push("Nothing checked yet: the agent is still working.");
 	} else {
 		const run = verified.run;
 		const earlier = run !== null && run.turn !== verified.turn;
-		parts.push(during !== null ? `Before it: ${verifiedHeadline(verified)}` : verifiedHeadline(verified));
+		parts.push(during !== null ? `Before that: ${verifiedHeadline(verified)}` : verifiedHeadline(verified));
 		if (verified.putBack) parts.push(inert(putBackWords(verified, check => `**${check.name}**`)));
 		if (run !== null && run.checks.length > 0) {
 			const list = run.checks
@@ -871,7 +868,7 @@ export function verifiedSection(input: SectionInput): string {
 				.join("\n");
 			parts.push(
 				earlier
-					? `${verified.putBack ? "The checks as they passed" : "Checks last ran"} when turn ${run.turn} ended:\n\n${list}`
+					? `${verified.putBack ? "The checks as they passed" : "The checks as they last ran"}:\n\n${list}`
 					: list,
 			);
 		}
@@ -894,7 +891,7 @@ export function verifiedSection(input: SectionInput): string {
 	];
 	if (seen.length > 0) parts.push(["To look at:", "", ...seen].join("\n"));
 	if (flags === null)
-		parts.push("The platform could not read the changes from the session's sandbox, so it looked for nothing in them.");
+		parts.push("Windlass could not read the changes from the agent's sandbox, so it looked for nothing in them.");
 	for (const check of verified?.run?.checks ?? []) {
 		if (!check.output) continue;
 		const body = inert(check.output);
@@ -903,10 +900,14 @@ export function verifiedSection(input: SectionInput): string {
 			`<details>\n<summary>The end of what ${inert(check.name)} printed</summary>\n\n${fence}text\n${body}\n${fence}\n\n</details>`,
 		);
 	}
-	parts.push(
-		"<sub>Written by Windlass Platform from what Windlass recorded of the session's checks, and replaced each time the platform pushes. It says what ran; it is not a review.</sub>",
-	);
-	return [SECTION_START, "### What was verified", ...parts, SECTION_END].join("\n\n");
+	return sectionOf(parts);
+}
+
+/** The section around its paragraphs: the heading, then a footnote saying who writes it. */
+export function sectionOf(parts: readonly string[]): string {
+	const footnote =
+		"<sub>Windlass rewrites this section on every push. It lists what ran; it isn't a code review.</sub>";
+	return [SECTION_START, "### What was verified", ...parts, footnote, SECTION_END].join("\n\n");
 }
 
 /**

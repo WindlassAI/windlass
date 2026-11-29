@@ -50,11 +50,11 @@ export function limitNetwork(previous: BlockedNetwork, turn: BlockedNetwork): Bl
  * cross-repository sessions share one roll-up with no per-repository host attribution. */
 export function networkBody(body: string, network: BlockedNetwork | undefined, showHosts: boolean): string {
 	if (!network || (!network.hosts.length && !network.overflow)) return body;
-	const prefix = body + "\n\nBlocked network requests during this work: ";
 	if (!showHosts) {
 		const total = network.hosts.reduce((n, host) => n + host.count, network.overflow);
-		return prefix + total + ".";
+		return `${body}\n\nThe agent's sandbox blocked ${total} network request${total === 1 ? "" : "s"}.`;
 	}
+	const prefix = body + "\n\nThe agent's sandbox blocked these network requests: ";
 	const names: string[] = [];
 	let rest = network.overflow;
 	for (const entry of network.hosts) {
@@ -67,7 +67,7 @@ export function networkBody(body: string, network: BlockedNetwork | undefined, s
 	}
 	if (rest) names.push(rest + " other request" + (rest === 1 ? "" : "s"));
 	const settings = network.hosts.some(entry => entry.allow === "repository")
-		? " Eligible hosts can be allowed in repository network settings."
+		? " You can allow eligible hosts in the repository's network settings."
 		: "";
 	return prefix + names.join(", ") + "." + settings;
 }

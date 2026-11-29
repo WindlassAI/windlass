@@ -216,7 +216,11 @@ const NOTHING_VERIFIED: import("../server/src/github/publish.js").PublishEvidenc
 	redact: (text: string) => text,
 };
 /** A description without the section the platform keeps at its end. */
-const own = (body: string | undefined) => (body ?? "").split("<!-- windlass-platform:verified -->")[0]?.trim();
+/** The agent's text in a description: what stands between Windlass's description markers, before the verified section. */
+const own = (body: string | undefined) =>
+	((body ?? "").split("<!-- windlass-platform:verified -->")[0] ?? "")
+		.replace(/<!-- \/?windlass-platform:description -->/g, "")
+		.trim();
 
 // Who is at "GitHub": ada with a repository of her own, an organization with two, and two of its members.
 const ada = standin.addUser("ada");
@@ -2366,7 +2370,7 @@ await section(
 		expect(
 			"an item PR includes the blocked destination and count once, without offering a repository fix for machine policy",
 			description.split(
-				"Blocked network requests during this work: `www.gh-123.deadbeef.example:443` (3), 2 other requests.",
+				"The agent's sandbox blocked these network requests: `www.gh-123.deadbeef.example:443` (3), 2 other requests.",
 			).length === 2 && !description.includes("repository network settings"),
 		);
 		// A repository can go public after the session and its cached installation listing were made.
@@ -2384,7 +2388,7 @@ await section(
 			const publicBody = standin.pulls.find(p => p.repository === harbor.id && p.number === opened.pull.number)!.body;
 			expect(
 				"a public PR renders only the total, including overflow",
-				publicBody.split("\n").includes("Blocked network requests during this work: 5.") &&
+				publicBody.split("\n").includes("The agent's sandbox blocked 5 network requests.") &&
 					!publicBody.includes(network.hosts[0].host!),
 			);
 		} finally {
@@ -2439,13 +2443,35 @@ await section(
 			later.pushed && later.pull.title === "The item" && pull.title === "The item" && own(pull.body) === "Round three.",
 			`${pull.title} | ${own(pull.body)}`,
 		);
-		pull.title = "Add an add() helper";
-		writeFileSync(join(sandbox.cwd, "ITEM.md"), "- one\n- two\n- three\n- four\n");
-		const edited = await publish.publishWork({
+		// A person's own words in the description stay when the agent's next report is written into it.
+		pull.body = pull.body.replace("<!-- /windlass-platform:description -->", "$&\n\nA note from the person at GitHub.");
+		writeFileSync(join(sandbox.cwd, "ITEM.md"), "- one\n- two\n- three\n- four\n- five\n");
+		const fourth = await publish.publishWork({
 			...base,
 			pull: later.pull,
 			pushed: later.head,
 			lease: later.head,
+			shownIsEnough: true,
+			retitle: true,
+			keepTitle: true,
+			message: { title: "unused", body: "Round four." },
+		});
+		expect(
+			"an item's later push replaces only Windlass's own text: what the person added to the description stays",
+			fourth.pushed &&
+				pull.body.includes("Round four.") &&
+				!pull.body.includes("Round three.") &&
+				pull.body.split("A note from the person at GitHub.").length === 2 &&
+				pull.body.indexOf("A note from the person") < pull.body.indexOf("<!-- windlass-platform:verified -->"),
+			pull.body,
+		);
+		pull.title = "Add an add() helper";
+		writeFileSync(join(sandbox.cwd, "ITEM.md"), "- one\n- two\n- three\n- four\n");
+		const edited = await publish.publishWork({
+			...base,
+			pull: fourth.pull,
+			pushed: fourth.head,
+			lease: fourth.head,
 			shownIsEnough: true,
 			retitle: true,
 			keepTitle: true,

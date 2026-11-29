@@ -1637,7 +1637,7 @@ print("\n== R4: the second review sends the builder back");
 			return holds(
 				check?.key === reviewHead &&
 					check.state === "in_progress" &&
-					check.title === "Addressing code review feedback · round 2" &&
+					check.title === "Fixing what the review found" &&
 					o.item.pendingChecks?.find(p => p.sha === reviewHead)?.reviewRound === 1,
 				"H(1)'s check does not say round 2 is being worked on",
 			);
@@ -1663,10 +1663,8 @@ print("\n== R4: the second review sends the builder back");
 			)
 				return `earlier ${JSON.stringify(input.earlier)}`;
 			return holds(
-				check?.key === head &&
-					check.state === "in_progress" &&
-					check.title === `Code review in progress · round ${round} · ${head.slice(0, 7)}`,
-				"the new head's check does not name its review round",
+				check?.key === head && check.state === "in_progress" && check.title === "Reviewing the change",
+				"the new head's check does not say it is being reviewed",
 			);
 		},
 	});
@@ -1694,7 +1692,7 @@ print("\n== R4: the second review sends the builder back");
 					a?.key !== reviewHead ||
 					a.state !== "completed" ||
 					a.conclusion !== "cancelled" ||
-					a.title !== "Fixed in round 2 on 3333333"
+					a.title !== "Replaced by a newer commit (3333333)"
 				)
 					return `A completed ${a?.conclusion} ${JSON.stringify(a?.title)}`;
 				return holds(!o.item.pendingChecks?.length && o.item.run?.rounds.review === 1, "pending checks are left over");
@@ -1732,7 +1730,7 @@ print("\n== R4: the second review sends the builder back");
 				holds(
 					o.item.run?.rounds.review === 2 &&
 						deliverIs(o, t => t.includes("r2.f1")) &&
-						effect(o, "verified_check")?.title === "Addressing code review feedback · round 3",
+						effect(o, "verified_check")?.title === "Fixing what the review found",
 					"round 2's new finding did not get its fix",
 				),
 		},
@@ -1788,7 +1786,7 @@ print("\n== R4: the second review sends the builder back");
 					return `head's check ${c4?.conclusion} ${c4?.title}`;
 				return holds(
 					older.map(c => `${c.key.slice(0, 1)}:${c.conclusion}:${c.title}`).join() ===
-						"1:cancelled:Reworked in round 3 on 4444444,3:cancelled:Reworked in round 3 on 4444444",
+						"1:cancelled:Replaced by a newer commit (4444444),3:cancelled:Replaced by a newer commit (4444444)",
 					`older checks ${older.map(c => c.title).join()}`,
 				);
 			},
@@ -2147,8 +2145,8 @@ print("\n== R4: the second review sends the builder back");
 					return `delivered ${JSON.stringify(input && { round: input.round, head: input.head })}`;
 				return holds(
 					effect(o, "verified_check")?.key === reviewHead &&
-						effect(o, "verified_check")?.title === "Code review in progress · round 2 · 1111111",
-					"the head's check does not name round 2",
+						effect(o, "verified_check")?.title === "Reviewing the change",
+					"the head's check does not say it is being reviewed again",
 				);
 			},
 		},
@@ -2734,16 +2732,15 @@ print("\n== blueprint (continued)");
 		at: T0 + MINUTE,
 	} as Fact);
 	const handoff = effect(done, "handoff")!;
-	const platform = itemComment(handoff.verdict, handoff.words, null);
-	const comment = itemComment(handoff.verdict, handoff.words, report);
+	const platform = itemComment(handoff.verdict, null);
+	const comment = itemComment(handoff.verdict, report);
 	expect(
-		"the marked comment preserves the verdict and labels the agent's formatted prose",
-		comment.startsWith(platform + "\n\n## Builder's report\n\n") &&
-			comment.includes("\\*\\*Failing\\*\\*") &&
-			comment.includes("### What it did\n\nAdjusted add.\n\n\\*\\*Windlass at ") &&
-			comment.includes("### Where to look\n\n\\<") &&
+		"the marked comment is the platform's summary and leaves the agent's report to the description",
+		comment === platform &&
+			comment.startsWith(`<!-- windlass-item:${handoff.verdict.item} -->\n\n**`) &&
+			!comment.includes("Adjusted add") &&
 			!comment.includes("<!-- windlass-item:fake") &&
-			comment.includes("### What the builder is unsure of\n\n@\u200Bowner"),
+			!comment.includes("@owner"),
 	);
 	sql.close();
 }
@@ -4333,8 +4330,8 @@ expect(
 					const check = effect(o, "verified_check");
 					return holds(
 						check?.conclusion === "success" &&
-							/The turn left no record of its checks; CI decides\./.test(effect(o, "handoff")?.words ?? ""),
-						"CI green hands it over with the CI-decides gate sentence",
+							/No checks of yours ran; CI is the test\./.test(effect(o, "handoff")?.words ?? ""),
+						"CI green hands it over with the CI-is-the-test gate sentence",
 					);
 				},
 			},
@@ -4347,23 +4344,23 @@ expect(
 					handoff.verdict,
 					null,
 					(claudeOutcome as Outcome).item.spent,
-					(claudeOutcome as Outcome).item.budget,
 					"https://wlp.invalid/items/i",
 					itemAgent((claudeOutcome as Outcome).item),
 				)
 			: "";
 	expect(
-		"the windlass/verified summary says CI decides and the tokens Claude Code reported, not 0 of a budget",
-		/The turn left no record of its checks; CI decides\./.test(posted) &&
-			/Spent: 33,500 tokens reported by Claude Code, not counted \(subscription\), 1 turn/.test(posted),
+		"the windlass/verified summary says CI is the test and shows agent time, never tokens or cost",
+		/No checks of yours ran; CI is the test\./.test(posted) &&
+			/^Agent time: .+\.$/m.test(posted) &&
+			!/token|\$|turn/i.test(posted),
 		posted
 			.split("\n")
-			.filter(l => /Spent|CI decides/.test(l))
+			.filter(l => /Agent time|CI is the test|token/.test(l))
 			.join(" | "),
 	);
 	expect(
 		"the windlass/verified summary names the agent that built the commit",
-		posted.startsWith(`Claude Code at ${H(1).slice(0, 7)}: Ready for review.`),
+		posted.startsWith("Built by Claude Code. Ready for review."),
 		posted.split("\n", 1)[0],
 	);
 	const windlassPosted =
@@ -4372,7 +4369,6 @@ expect(
 					handoff.verdict,
 					null,
 					(claudeOutcome as Outcome).item.spent,
-					(claudeOutcome as Outcome).item.budget,
 					"https://wlp.invalid/items/i",
 					itemAgent(agentItem("windlass")),
 				)
@@ -4383,14 +4379,13 @@ expect(
 					handoff.verdict,
 					null,
 					(claudeOutcome as Outcome).item.spent,
-					(claudeOutcome as Outcome).item.budget,
 					"https://wlp.invalid/items/i",
 					itemAgent(agentItem("opencode")),
 				)
 			: "";
 	expect(
 		"a Windlass or OpenCode item's summary names that agent",
-		windlassPosted.startsWith("Windlass at ") && openCodePosted.startsWith("OpenCode at "),
+		windlassPosted.startsWith("Built by Windlass.") && openCodePosted.startsWith("Built by OpenCode."),
 		[windlassPosted, openCodePosted].map(p => p.split("\n", 1)[0]).join(" | "),
 	);
 	// The platform runs the repository's saved checks for Claude Code (sandbox/platform-checks.ts) and records them as Windlass's gate is:
@@ -4415,7 +4410,7 @@ expect(
 				also: o => {
 					const words = effect(o, "handoff")?.words ?? "";
 					return holds(
-						/The 2 checks that applied passed when the agent's turn/.test(words) &&
+						/2 checks passed on the latest change/.test(words) &&
 							!/CI decides/.test(words) &&
 							effect(o, "handoff")?.verdict.result === "pass",
 						words,
@@ -4836,7 +4831,7 @@ const unread = verdict(PASSED, "not_permitted");
 					: {
 							pass: "Ready for review.",
 							fail: "Failing.",
-							incomplete: "Incomplete: the last turn did not finish.",
+							incomplete: "Incomplete: the agent did not finish.",
 							unverified: "Not verified.",
 						}[result];
 	const wrong: string[] = [];
@@ -4890,7 +4885,7 @@ const unread = verdict(PASSED, "not_permitted");
 	expect(
 		"verdict: no checks set is said plainly, with CI deciding",
 		verdictWords(unset, { outcome: "succeeded", verified: checksOf.none, flags: [] }) ===
-			"Ready for review. No checks are set for this repository; CI decides. CI passed (1 check).",
+			"Ready for review. You haven't set any checks for this repository; CI is the test. CI passed (1 check).",
 		verdictWords(unset, { outcome: "succeeded", verified: checksOf.none, flags: [] }),
 	);
 	const flagged = verdictOf({
@@ -7288,7 +7283,7 @@ const pushedRun = (head: string) => [
 	expect(
 		"the verdict too: no record of the checks is not 'none set'",
 		verdictWords(noRecord, { outcome: "succeeded", verified: null, flags: [] }) ===
-			"Ready for review. The turn left no record of its checks; CI decides. CI passed (1 check).",
+			"Ready for review. No checks of yours ran; CI is the test. CI passed (1 check).",
 		verdictWords(noRecord, { outcome: "succeeded", verified: null, flags: [] }),
 	);
 
@@ -8011,26 +8006,13 @@ const { checkConclusion, checkSummary } = await import("../server/src/factory/ve
 	);
 	expect(
 		"its summary says why",
-		checkSummary(
-			v,
-			null,
-			newItem().spent,
-			newItem().budget,
-			"https://windlass.invalid/items/i",
-			undefined,
-			true,
-		).includes("Code review is incomplete after requesting changes.") &&
-			checkSummary(
-				v,
-				null,
-				newItem().spent,
-				newItem().budget,
-				"https://windlass.invalid/items/i",
-				undefined,
-				true,
-			).includes("the last one filed did not approve"),
+		checkSummary(v, null, newItem().spent, "https://windlass.invalid/items/i", undefined, true).includes(
+			"Code review is incomplete after requesting changes.",
+		) &&
+			checkSummary(v, null, newItem().spent, "https://windlass.invalid/items/i", undefined, true).includes(
+				"No code review finished for this commit; the last one did not approve.",
+			),
 	);
-	const budget = newItem().budget;
 	const url = "https://windlass.invalid/items/i";
 	const summary = checkSummary(
 		{
@@ -8048,13 +8030,12 @@ const { checkConclusion, checkSummary } = await import("../server/src/factory/ve
 		},
 		review,
 		newItem().spent,
-		budget,
 		url,
 	);
 	expect(
 		"public summary admits only platform facts and escapes run names",
 		summary.includes("\\*\\*x\\*\\*") &&
-			summary.includes("1 blocking finding") &&
+			summary.includes("Code review: changes requested, 1 blocking.") &&
 			!["@someone", "private.invalid", "<!--", "private -->"].some(text => summary.includes(text)),
 	);
 	expect(
@@ -8736,7 +8717,7 @@ try {
 			]).item;
 			const waiting = walk(item, [ciFact(only, HEAD)]);
 			const later = walk(waiting.item, [{ ...ciFact(only, HEAD), at: T0 + 8 * 60 * MINUTE }]);
-			const reason = `GitHub did not start the CI jobs: ${billing}`;
+			const reason = `GitHub did not start the CI jobs: ${billing.replace(/\.$/, "")}.`;
 			expect(
 				"two blocked jobs: one annotation lookup, no logs, keep waiting with GitHub's words",
 				ciState(only) === "not_run" &&
@@ -8975,7 +8956,7 @@ try {
 	expect(
 		"handed over, it says CI was not read in full, and claims no pass of it",
 		said?.ci.state === "unread" &&
-			/not read in full|could not be read in full/.test(said.said.ci) &&
+			/CI could not be read: GitHub listed more checks than Windlass reads/.test(said.said.ci) &&
 			!/CI passed/.test(said.said.ci),
 		`${said?.ci.state}: ${said?.said.ci}`,
 	);
