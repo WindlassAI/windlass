@@ -793,8 +793,9 @@ try {
 			};
 			assert.ok(validSpec(base));
 			assert.ok(validSpec({ ...base, args: { ...base.args, profile: "docker-windlass-sandbox" } }));
+			// An agent's spare may take screenshots: its screenshots image, where the runner has one.
+			assert.ok(validSpec({ ...base, args: { ...base.args, harness: "claude", screenshots: true } }));
 			for (const args of [
-				{ harness: "claude", screenshots: true },
 				{ profile: "docker-windlass-sandbox", harness: "claude" },
 				{ spare: { url: "https://secret@example.org/r" } },
 				{ spare: { ...base.args.spare, prompt: "anything" } },

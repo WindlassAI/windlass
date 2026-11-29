@@ -258,24 +258,24 @@ no repository; every other kind of work has one.
 | windlass | part | machine Strict | none |
 | claude | session | Hosted Open | publish_asks_every_time, own_mcp_servers_not_passed |
 | claude | session | machine Open | publish_asks_every_time, own_mcp_servers_not_passed |
-| claude | quick | Hosted Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| claude | quick | machine Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| claude | part | Hosted Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| claude | part | machine Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| claude | quick | Hosted Open | works_without_asking, publish_asks_every_time, own_mcp_servers_not_passed |
+| claude | quick | machine Open | works_without_asking, publish_asks_every_time, own_mcp_servers_not_passed |
+| claude | part | Hosted Open | works_without_asking (confirm), publish_asks_every_time, own_mcp_servers_not_passed |
+| claude | part | machine Open | works_without_asking (confirm), publish_asks_every_time, own_mcp_servers_not_passed |
 | opencode | session | Hosted Open | publish_asks_every_time, own_mcp_servers_not_passed |
 | opencode | session | machine Open | publish_asks_every_time, own_mcp_servers_not_passed |
-| opencode | quick | Hosted Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| opencode | quick | machine Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| opencode | part | Hosted Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| opencode | part | machine Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| opencode | quick | Hosted Open | works_without_asking, publish_asks_every_time, own_mcp_servers_not_passed |
+| opencode | quick | machine Open | works_without_asking, publish_asks_every_time, own_mcp_servers_not_passed |
+| opencode | part | Hosted Open | works_without_asking (confirm), publish_asks_every_time, own_mcp_servers_not_passed |
+| opencode | part | machine Open | works_without_asking (confirm), publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | session | Hosted Open | publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | session | machine Open | publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | session | machine Strict | publish_asks_every_time, checks_left_to_ci, own_mcp_servers_not_passed |
-| codex | quick | Hosted Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | quick | machine Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| codex | quick | Hosted Open | works_without_asking, publish_asks_every_time, own_mcp_servers_not_passed |
+| codex | quick | machine Open | works_without_asking, publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | quick | machine Strict | leaving_sandbox_ends_step, no_screenshots, publish_asks_every_time, checks_left_to_ci, own_mcp_servers_not_passed |
-| codex | part | Hosted Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | part | machine Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| codex | part | Hosted Open | works_without_asking (confirm), publish_asks_every_time, own_mcp_servers_not_passed |
+| codex | part | machine Open | works_without_asking (confirm), publish_asks_every_time, own_mcp_servers_not_passed |
 
 ## Profiles when none is named, the one taken first
 

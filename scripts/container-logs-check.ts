@@ -106,6 +106,13 @@ async function check() {
 		assert.ok(!args.includes("-v") && !args.some(arg => /API_KEY|BEARER|OAUTH/.test(arg)));
 	}
 	ok("Hosted Docker provisions each harness image without credentials or shared volumes.");
+	for (const harness of ["claude", "codex", "opencode"] as const) {
+		await acp.create({ uid, sessionId, profile: "docker-hardened", harness, screenshots: true });
+		const [args] = started();
+		const variable = `WLP_${harness.toUpperCase()}_SHOTS_IMAGE`;
+		assert.equal(args.at(-1), process.env[variable] || `windlass-platform-${harness}-shots:dev`);
+	}
+	ok("Hosted Docker gives a harness session that takes screenshots the agent's screenshots image.");
 	if (process.argv.includes("--hosted")) return;
 
 	const machine = "m_" + "b".repeat(16);
@@ -134,6 +141,21 @@ async function check() {
 	assert.equal(relaySessions.length, 1);
 	assert.deepEqual(logOptions(relaySessions[0]), NO_LOGS);
 	ok("A runner's relayed Claude session container names the none driver once.");
+	await assert.rejects(
+		relayed.create({ uid, sessionId, profile: "docker-hardened", harness: "claude", screenshots: true }),
+		/This runner has no Claude Code screenshots image/,
+	);
+	assert.equal(started().length, 0);
+	const withShots = new DockerSandboxes({
+		machine,
+		image: "windlass-platform-claude:check",
+		harnessShotsImage: "windlass-platform-claude-shots:check",
+		harness: "claude",
+		sessionRelay: async () => ({ env: [], nonce: "n".repeat(16) }),
+	});
+	await withShots.create({ uid, sessionId, profile: "docker-hardened", harness: "claude", screenshots: true });
+	assert.equal(started()[0]?.at(-1), "windlass-platform-claude-shots:check");
+	ok("A runner gives an agent's screenshots session its pinned screenshots image, and refuses one it has none of.");
 
 	const snapshots = new DockerSnapshots(machine, "windlass-platform-sandbox:check") as unknown as {
 		locked<T>(image: string, work: () => Promise<T>, busy: T): Promise<T>;

@@ -38,6 +38,7 @@ import {
 	machineHarness,
 	machineHarnesses,
 	machinePayerProblem,
+	reportsScreenshots,
 	selectedKey,
 	signInWords,
 	worksWithoutAsking,
@@ -332,7 +333,7 @@ function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {
 		});
 	if (unattended(role) && sandboxed)
 		notes.push({ code: "leaving_sandbox_ends_step", message: `If ${name} asks to leave its sandbox, the step ends.` });
-	if (unattended(role) && !caps.reportScreenshots)
+	if (unattended(role) && !reportsScreenshots(agent, profile))
 		notes.push({ code: "no_screenshots", message: `${name} files no screenshots with its report.` });
 	if (acp && caps.platformTools.includes("publish"))
 		notes.push({ code: "publish_asks_every_time", message: `${name} asks you every time it wants to publish.` });

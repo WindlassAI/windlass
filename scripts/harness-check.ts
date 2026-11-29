@@ -419,7 +419,7 @@ assert.equal(
 			"file_plan",
 			"file_review",
 		],
-		reportScreenshots: false,
+		reportScreenshots: true,
 		models: "harness",
 		planMode: false,
 		projectServerApproval: false,
@@ -1145,7 +1145,6 @@ async function clientCheck(state: string) {
 		{ secrets: { ...secrets, withholdEnv: ["FIXTURE"] } },
 		{ secrets: { ...secrets, passEnv: ["FIXTURE"] } },
 		{ script: { responses: [] } },
-		{ reportScreenshots: true },
 		{ onEvent() {} },
 		{ onUnasked() {} },
 		{ onServerApproved() {} },
@@ -1839,7 +1838,7 @@ async function platformToolsCheck(state: string) {
 		"file_plan is served over MCP only because a plan filed that way always goes to the owner",
 	);
 	assert.equal(tools.TOOL_REACH.file_plan_review, "host", "file_plan_review stays a host tool");
-	assert.deepEqual({ ...tools.MCP_LIMITS }, { push: 5, fetch_base: 3, file_plan: 3, file_review: 1 });
+	assert.deepEqual({ ...tools.MCP_LIMITS }, { report: 3, push: 5, fetch_base: 3, file_plan: 3, file_review: 1 });
 
 	// The Claude image's managed policy allows exactly the endpoint its adapter makes for this server, and OpenCode's runs the bridge.
 	const route = `mcp-${Buffer.from(tools.PLATFORM_MCP_SERVER_ID, "utf8").toString("base64url")}`;

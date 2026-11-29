@@ -21,6 +21,7 @@ import { PlanError, subtaskHarness } from "./feature-plan.js";
 import { retryAt, slotWait } from "./budget.js";
 import {
 	type HostedCredential,
+	capabilitiesOf,
 	usesAccountModels,
 	windlassProvider,
 	hostedCatalog,
@@ -292,7 +293,8 @@ function capabilityFit(
 	const needs = task.needs ?? {};
 	const runner = runnerProblem(machine.warnings);
 	if (runner) return { text: runner };
-	const screenshots = machine.screenshots && subtaskHarness(task) === "windlass";
+	// A part never runs where its agent's commands are in its own sandbox (availability.ts), so its record decides.
+	const screenshots = machine.screenshots && capabilitiesOf(subtaskHarness(task)).reportScreenshots;
 	const tags = new Set([
 		...machine.tags,
 		machine.os,
@@ -349,7 +351,7 @@ function candidate(
 					? "Enable screenshots for this repository or remove the screenshot requirement."
 					: inventory.screenshotStorage === false
 						? "Screenshot storage is unavailable on this deployment."
-						: harness !== "windlass"
+						: !capabilitiesOf(harness).reportScreenshots
 							? `${harnessName(harness)} cannot file screenshots. Choose Windlass.`
 							: null;
 		if (problem) return { refused: problem, permanent: true };

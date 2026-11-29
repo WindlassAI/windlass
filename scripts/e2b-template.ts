@@ -33,8 +33,10 @@ async function main(): Promise<number> {
 	const shots = variant === "shots";
 	const harness = machineHarness(process.env.WLP_E2B_HARNESS);
 	const image = process.env.WLP_E2B_HARNESS_IMAGE;
-	if (process.env.WLP_E2B_HARNESS && (!harness || !image || shots))
-		throw new Error("Choose a harness and set WLP_E2B_HARNESS_IMAGE to its published amd64 image.");
+	if (process.env.WLP_E2B_HARNESS && (!harness || !image))
+		throw new Error(
+			"Choose a harness and set WLP_E2B_HARNESS_IMAGE to its published amd64 image (its screenshots image with WLP_SANDBOX_VARIANT=shots).",
+		);
 	if (
 		!harness &&
 		(context === undefined ||

@@ -208,14 +208,14 @@ export class DaytonaProvider implements HostedSandboxProvider {
 			throw new SandboxUserError("Daytona requires the Open profile.");
 		if (!NAME.test(input.uid) || !input.sessionId) throw new Error("Missing session or invalid owner");
 		if (input.environmentBuild) throw new SandboxUserError("Daytona prepared environments are unavailable.");
-		if (input.harness && input.screenshots)
-			throw new SandboxUserError("Hosted harness images do not include screenshots.");
 		await this.checkCapacity();
 		const size = offeredSize(this.settings, input.hostedSize);
+		// An agent's screenshots snapshot is the screenshots one's name and `-<harness>`, as E2B's templates (e2b/config.ts).
 		const snapshot = [
 			this.settings.snapshot,
 			size === "small" ? undefined : size,
-			input.harness ?? (input.screenshots ? "shots" : undefined),
+			input.screenshots ? "shots" : undefined,
+			input.harness,
 		]
 			.filter(Boolean)
 			.join("-");

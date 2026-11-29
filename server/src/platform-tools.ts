@@ -25,7 +25,9 @@
  *
  *   report      text for the person, taken as a claim and never as the verdict (whether the work is
  *               ready is decided from the checks and CI). A rogue call can file a wrong report, which the
- *               agent's own later call replaces, and which the person reads labelled as the agent's.
+ *               agent's own later call replaces, and which the person reads labelled as the agent's. Its
+ *               screenshots are PNGs a sandbox process made in `.wlp-shots/`, at most 4 of 2 MiB a report and
+ *               `MCP_LIMITS.report` reports a turn, read and checked by the provider (sandbox/attach.ts).
  *   ask_person  one question, with the limits Windlass's has (one per turn, its length and options,
  *               the same cleaning), the answer coming from the person as the next turn's message.
  *   request_secret asks the person to supply a missing variable. The request names the sandbox as its
@@ -132,6 +134,8 @@ export const MCP_TOOLS = Object.freeze(
  * pushes after each piece of work, and bounds what a rogue process can make the platform do.
  */
 export const MCP_LIMITS: Readonly<Partial<Record<PlatformTool, number>>> = Object.freeze({
+	// Each report may carry screenshots the platform reads out of the sandbox and stores: a few a turn.
+	[REPORT_TOOL]: 3,
 	[PUSH_TOOL]: 5,
 	[FETCH_BASE_TOOL]: 3,
 	// A plan the platform refuses is answered with why, so the planner files again: a few tries a turn.

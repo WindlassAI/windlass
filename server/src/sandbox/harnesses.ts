@@ -37,7 +37,11 @@ export interface HarnessCapabilities {
 	 * Without `publish`, the person publishes from the side panel.
 	 */
 	platformTools: readonly PlatformToolName[];
-	/** Screenshots with a builder's report (`RunTurnInput.reportScreenshots`, `wlp-shot`). */
+	/**
+	 * Screenshots with a builder's report (`RunTurnInput.reportScreenshots`, `wlp-shot`): the agent has an image
+	 * built on the screenshots sandbox image. Never on a profile where its commands run in its own sandbox
+	 * (`AcpProfile.sandboxedOn`), which has no network, so no loopback server for `wlp-shot`.
+	 */
 	reportScreenshots: boolean;
 	/** The reviewer's restricted session: no subagents, an agent profile of the platform's, required checks, host tools. */
 	restrictedReview: boolean;
@@ -251,7 +255,12 @@ export const CLAUDE: AcpProfile = {
 	items: true,
 	subtasks: true,
 	// Its adapter takes the platform's MCP server itself (platform-tools.ts).
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, modes: "launch", backups: true }),
+	capabilities: acpCapabilities({
+		platformTools: MCP_PLATFORM_TOOLS,
+		modes: "launch",
+		backups: true,
+		reportScreenshots: true,
+	}),
 	keyProviders: ["anthropic"],
 	planProviders: ["anthropic"],
 	ownMachineLogin: true,
@@ -273,7 +282,7 @@ export const OPENCODE: AcpProfile = {
 	items: true,
 	subtasks: true,
 	// Its image's wlp-acp-mcp serves it the platform's MCP server.
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, backups: true }),
+	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, backups: true, reportScreenshots: true }),
 	keyProviders: MODEL_PROVIDERS,
 	planProviders: [],
 	// OpenCode 1.19.6 retries a 429 three times, logs this, and never answers the prompt (wlp-opencode-acp prints its errors).
@@ -300,7 +309,13 @@ export const CODEX: AcpProfile = {
 	// Its image's wlp-acp-mcp serves the platform's MCP server on the one URL its requirements.toml allows; an older
 	// image without it says so, and the turn runs without the tools (acp-harness.ts). Its collaboration plan mode is
 	// chosen per prompt. Its modes are the profile's (codex-modes.ts).
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, planMode: true, modes: "profile", backups: true }),
+	capabilities: acpCapabilities({
+		platformTools: MCP_PLATFORM_TOOLS,
+		planMode: true,
+		modes: "profile",
+		backups: true,
+		reportScreenshots: true,
+	}),
 	keyProviders: ["openai"],
 	planProviders: ["openai"],
 };
@@ -715,6 +730,11 @@ export function harnessName(id: HarnessId | undefined): string {
 /** What an agent can do, by its id; Windlass's for none. Launch and admission decisions precede the sandbox: no capability probe runs. */
 export function capabilitiesOf(id: HarnessId | undefined = "windlass"): HarnessCapabilities {
 	return machineHarness(id)?.capabilities ?? WINDLASS_CAPABILITIES;
+}
+
+/** Whether the agent files screenshots with its report on this profile (`HarnessCapabilities.reportScreenshots`). */
+export function reportsScreenshots(id: HarnessId | undefined, profile: SandboxProfileId): boolean {
+	return capabilitiesOf(id).reportScreenshots && !machineHarness(id)?.sandboxedOn.includes(profile);
 }
 
 /** The part of an agent's record the screens read (`SessionSummary.capabilities`). */

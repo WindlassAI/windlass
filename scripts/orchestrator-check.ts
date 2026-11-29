@@ -2443,17 +2443,21 @@ test("the planner's proposal cannot pick an agent the place does not offer, has 
 	);
 	const withModel = task({ harness: "claude", model: "sonnet" });
 	assert.match(String(choosePlacement(withModel, hostedRoute, inventory).refused), /model is not offered/);
+	// Claude Code files screenshots too: hosted, and on a machine started with --screenshots.
 	const withScreenshots = { ...task({ harness: "claude" }), needs: { screenshots: true } };
-	assert.match(String(choosePlacement(withScreenshots, hostedRoute, inventory).refused), /cannot file screenshots/);
-	assert.ok(
+	assert.equal(choosePlacement(withScreenshots, hostedRoute, inventory).decision?.place.kind, "hosted");
+	assert.equal(
 		choosePlacement(
 			withScreenshots,
-			{ ...hostedRoute, alternatives: [route.preferred] },
-			{
-				...inventory,
-				machines: plannerMachines([agentMac({ screenshots: true })]),
-			},
-		).refused,
+			{ preferred: route.preferred, alternatives: [] },
+			{ ...inventory, machines: plannerMachines([agentMac()]) },
+		).decision?.name,
+		"Mac",
+	);
+	const noShots = { ...inventory, machines: plannerMachines([agentMac({ screenshots: false })]) };
+	assert.match(
+		String(choosePlacement(withScreenshots, { preferred: route.preferred, alternatives: [] }, noShots).refused),
+		/--screenshots/,
 	);
 	assert.equal(
 		choosePlacement(withModel, { ...hostedRoute, alternatives: [route.preferred] }, inventory).decision?.name,

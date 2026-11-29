@@ -433,6 +433,18 @@ await section("hosted agents", async () => {
 		);
 		await sandboxes.destroy(id);
 	}
+	const shots = await sandboxes.create({
+		uid: "u1",
+		sessionId: "shots",
+		profile: "e2b-open",
+		harness: "claude",
+		screenshots: true,
+	});
+	expect(
+		"an agent with screenshots uses its shots template",
+		fake.sandboxes.get(shots)!.template === SETTINGS.templates.small.shotsTemplate + "-claude",
+	);
+	await sandboxes.destroy(shots);
 });
 
 await section("a profile per session", async () => {

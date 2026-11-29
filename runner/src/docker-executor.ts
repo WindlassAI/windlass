@@ -55,6 +55,7 @@ import {
 	checkBubblewrap,
 	externalId,
 	harnessImage,
+	harnessShotsImage,
 	image,
 	shotsImage,
 	MachineDocker,
@@ -212,6 +213,7 @@ export class Executor extends MachineDocker {
 			this.claudePin,
 			this.codexPin,
 			this.opencodePin,
+			this.screenshots && [harnessShotsImage("claude"), harnessShotsImage("codex"), harnessShotsImage("opencode")],
 			this.network.policy,
 			this.network.domains(),
 			this.slots,
@@ -330,6 +332,10 @@ export class Executor extends MachineDocker {
 	}
 	private providerFor(harness?: MachineHarness) {
 		return harness ? this.installed(harness).provider! : this.provider;
+	}
+	/** Whether a sandbox asking for screenshots gets them: the runner started with --screenshots and, for an agent, bundled with its screenshots image. */
+	agentScreenshots(harness: MachineHarness | undefined, asked: boolean) {
+		return this.screenshots && asked && (!harness || !!harnessShotsImage(harness));
 	}
 	private relayNonce(raw: string) {
 		return dockerOutput([
@@ -593,6 +599,7 @@ export class Executor extends MachineDocker {
 				network,
 				machine: identity.machineId,
 				image: this.codexPin,
+				harnessShotsImage: harnessShotsImage("codex"),
 				harness: "codex",
 				storeLimits,
 				sessionRelay: () => this.sessionSocket("codex"),
@@ -606,6 +613,7 @@ export class Executor extends MachineDocker {
 				network,
 				machine: identity.machineId,
 				image: this.opencodePin,
+				harnessShotsImage: harnessShotsImage("opencode"),
 				helperImage: image,
 				storeLimits,
 				harness: "opencode",
@@ -620,6 +628,7 @@ export class Executor extends MachineDocker {
 				network,
 				machine: identity.machineId,
 				image: this.claudePin,
+				harnessShotsImage: harnessShotsImage("claude"),
 				helperImage: image,
 				storeLimits,
 				sessionRelay: () => this.sessionSocket("claude"),
@@ -1243,7 +1252,13 @@ export class Executor extends MachineDocker {
 		const raw =
 			claimed ??
 			(harness
-				? await withLoginVolume(this, () => this.providerFor(harness).create({ ...input, harness }))
+				? await withLoginVolume(this, () =>
+						this.providerFor(harness).create({
+							...input,
+							harness,
+							screenshots: this.agentScreenshots(harness, screenshots),
+						}),
+					)
 				: await this.provider.create({
 						...input,
 						fromSnapshot: prepared,
@@ -1316,7 +1331,7 @@ export class Executor extends MachineDocker {
 				profile: box.profile,
 				harness: box.harness,
 				size: box.size ?? 1,
-				screenshots: !box.harness && this.screenshots && screenshots,
+				screenshots: this.agentScreenshots(box.harness, screenshots),
 				mirrorRepo: spare.connected?.repo,
 				spare,
 			},
@@ -1454,7 +1469,7 @@ export class Executor extends MachineDocker {
 						...(this.spareSetupTimes && box.claim.setup && { readySetup: box.claim.setup }),
 					}),
 				...(box.harness ? { harness: box.harness } : {}),
-				...(this.screenshots && !box.harness ? { screenshots: true } : {}),
+				...(this.agentScreenshots(box.harness, true) ? { screenshots: true } : {}),
 				...(this.canReseed && { needsSpareSeed: true as const }),
 				...(handle.ownData && this.sessionVolumes ? { ownData: true as const } : {}),
 				// A harness uses its credential relay for forwarded platform leases.

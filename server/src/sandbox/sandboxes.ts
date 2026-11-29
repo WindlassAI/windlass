@@ -532,12 +532,15 @@ export type DockerSandboxOptions = {
 			ownVolumeName?(uid: string, sandbox: string): string;
 			sessionRelay?: never;
 			harness?: never;
+			harnessShotsImage?: never;
 	  }
 	| {
 			/** Runner-issued placeholder and immutable helper identity for a new Claude session. */
 			machine: string;
 			image: string;
 			harness?: "claude" | "opencode" | "codex";
+			/** The runner's pin of this agent's screenshots image (sandbox/harness/build.sh, shots); none on an older runner. */
+			harnessShotsImage?: string;
 			sessionRelay(): Promise<{ env: string[]; nonce: string }>;
 			ownVolumeName?: never;
 	  }
@@ -725,14 +728,12 @@ export class DockerSandboxes implements Sandboxes {
 			throw new SandboxUserError("Hosted agents need a configured platform model relay.");
 		const supported =
 			this.options.machine === null ? input.profile === "docker-hardened" : agent.profiles.includes(input.profile);
-		if (harness && (!supported || input.screenshots))
-			throw new SandboxUserError(`${agent.name} requires the hardened ${agent.name} image.`);
-		const base =
-			harness && this.options.machine === null
-				? process.env[`WLP_${harness.toUpperCase()}_IMAGE`] || `windlass-platform-${harness}:dev`
-				: input.screenshots
-					? this.shotsImage
-					: this.image;
+		if (harness && !supported) throw new SandboxUserError(`${agent.name} requires the hardened ${agent.name} image.`);
+		const base = harness
+			? this.harnessImage(harness, !!input.screenshots, agent.name)
+			: input.screenshots
+				? this.shotsImage
+				: this.image;
 		const selected =
 			input.fromSnapshot && !harness
 				? await this.snapshots(base, !!input.screenshots)
@@ -845,7 +846,7 @@ export class DockerSandboxes implements Sandboxes {
 				return this.create({ ...input, fromSnapshot: undefined });
 			if (harness && /No such image|pull access denied|not found/i.test(message))
 				throw new Error(
-					`Missing harness image ${image}. Build it with sandbox/harness/build.sh ${harness} or preload the configured image.`,
+					`Missing harness image ${image}. Build it with ${input.screenshots ? "WLP_SANDBOX_VARIANT=shots " : ""}sandbox/harness/build.sh ${harness} or preload the configured image.`,
 				);
 			if (/No such image|pull access denied|not found/i.test(message))
 				throw new Error(
@@ -861,6 +862,26 @@ export class DockerSandboxes implements Sandboxes {
 			throw new Error(`could not set up the workspace: ${init.stderr.trim()}`);
 		}
 		return id;
+	}
+
+	/**
+	 * A harness sandbox's image: hosted, `WLP_<HARNESS>_IMAGE` or the local build, and for screenshots
+	 * `WLP_<HARNESS>_SHOTS_IMAGE` or `windlass-platform-<harness>-shots` (sandbox/harness/build.sh); on a machine,
+	 * the runner's pins, with no screenshots where it pinned no screenshots image for this agent.
+	 */
+	private harnessImage(harness: string, shots: boolean, name: string): string {
+		const suffix = shots ? "-shots" : "";
+		if (this.options.machine === null)
+			return (
+				process.env[`WLP_${harness.toUpperCase()}${shots ? "_SHOTS" : ""}_IMAGE`] ||
+				`windlass-platform-${harness}${suffix}:dev`
+			);
+		if (!shots) return this.image;
+		if (!this.options.harnessShotsImage)
+			throw new SandboxUserError(
+				`This runner has no ${name} screenshots image; update it to take screenshots with ${name}.`,
+			);
+		return this.options.harnessShotsImage;
 	}
 
 	private async dropOwnVolume(uid: string, id: string) {
