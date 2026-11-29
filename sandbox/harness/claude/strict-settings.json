@@ -1,12 +1,27 @@
 {
+  "strictKnownMarketplaces": [],
+  "env": {
+    "CLAUDE_CODE_USE_BEDROCK": "0",
+    "CLAUDE_CODE_USE_VERTEX": "0",
+    "CLAUDE_CODE_USE_FOUNDRY": "0",
+    "CLAUDE_CODE_ENABLE_TELEMETRY": "0"
+  },
   "sandbox": {
     "enabled": true,
     "failIfUnavailable": true,
     "autoAllowBashIfSandboxed": true,
     "allowUnsandboxedCommands": false,
-    "network": { "allowedDomains": [], "allowManagedDomainsOnly": true }
+    "network": { "allowedDomains": [], "allowManagedDomainsOnly": true, "allowLocalBinding": false }
   },
   "permissions": {
-    "deny": ["Edit(//home/agent/**)", "Edit(//etc/**)", "WebFetch", "WebSearch"]
+    "deny": [
+      "Edit(//home/agent/**)",
+      "Edit(//etc/**)",
+      "Edit(//**/.claude/**)",
+      "Edit(//**/.claude.json)",
+      "Edit(//**/.mcp.json)",
+      "WebFetch",
+      "WebSearch"
+    ]
   }
 }

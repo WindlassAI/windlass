@@ -20,33 +20,54 @@ COPY package.json package-lock.json /opt/wlp-claude/
 RUN cd /opt/wlp-claude \
  && npm ci --omit=dev --ignore-scripts --no-fund --no-audit --cache=/tmp/wlp-claude-npm \
  && rm -rf /tmp/wlp-claude-npm
-COPY --chmod=0644 managed-settings.json /etc/claude-code/managed-settings.json
-# Strict's policy: the same, with the command sandbox on and no way out of it. A Strict container names this folder
-# in CLAUDE_CODE_MANAGED_SETTINGS_PATH (server/src/sandbox/harnesses.ts, `sandboxEnv`); root owns both.
-COPY --chmod=0644 strict-settings.json /tmp/wlp-claude-strict.json
-RUN mkdir -p /etc/claude-code-strict \
- && jq -s '.[0] * .[1]' /etc/claude-code/managed-settings.json /tmp/wlp-claude-strict.json > /etc/claude-code-strict/managed-settings.json \
- && rm /tmp/wlp-claude-strict.json \
- && chmod 0755 /etc/claude-code-strict && chmod 0644 /etc/claude-code-strict/managed-settings.json
-COPY --chmod=0755 wlp-claude-acp /usr/local/bin/wlp-claude-acp
-RUN chmod 0755 /etc/claude-code
-USER agent
-# User-scope defaults let a repository supply its own Claude settings.
-RUN mkdir -p /home/agent/.claude
-COPY --chown=agent:agent --chmod=0644 settings.json /home/agent/.claude/settings.json
 # SHA-256 from https://downloads.claude.ai/claude-code-releases/2.1.328/manifest.json
-# These also match package/claude in the corresponding npm archives.
+# These also match package/claude in the corresponding npm archives. The checked executable moves to
+# /opt/wlp-claude/claude-cli and wlp-claude-cli takes its place, so every program here starts the CLI through it
+# (the adapter's sessions, its `auth status` probe, `--cli`); the script says what it does on Strict.
+COPY --chmod=0755 wlp-claude-cli /tmp/wlp-claude-cli
 RUN --network=none set -eu; \
-    test -r /etc/claude-code/managed-settings.json; \
-    jq -e '.sandbox.enabled and .allowManagedMcpServersOnly' /etc/claude-code-strict/managed-settings.json >/dev/null; \
-    command -v socat >/dev/null; \
     arch=$(node -p 'process.arch'); \
     case "$arch" in \
       arm64) sha=307f8bada27b37db7553fac75e86004e3dbff5a931ffc611b54fe710ce1eb521 ;; \
       x64) sha=a982d38030b97e750848add2cbb2df6d9a70d5544a22ca9b216a349ba25865e8 ;; \
       *) echo "Unsupported Claude CLI architecture: $arch" >&2; exit 1 ;; \
     esac; \
-    printf '%s  %s\n' "$sha" "/opt/wlp-claude/node_modules/@anthropic-ai/claude-agent-sdk-linux-$arch/claude" | sha256sum -c -; \
-    test "$(wlp-claude-acp --version)" = '0.109.0' \
- && test "$(wlp-claude-acp --cli --version)" = '2.1.328 (Claude Code)'
+    cli="/opt/wlp-claude/node_modules/@anthropic-ai/claude-agent-sdk-linux-$arch/claude"; \
+    printf '%s  %s\n' "$sha" "$cli" | sha256sum -c -; \
+    mv "$cli" /opt/wlp-claude/claude-cli; \
+    mv /tmp/wlp-claude-cli "$cli"; \
+    chown root:root /opt/wlp-claude/claude-cli "$cli"; \
+    chmod 0755 /opt/wlp-claude/claude-cli "$cli"
+# Two policies, both root-owned. Strict's is in the CLI's default folder, so a CLI that ignored the variable naming
+# Open's would run Open sandboxed, never Strict without its sandbox. An Open container names its folder in
+# CLAUDE_CODE_MANAGED_SETTINGS_PATH (server/src/sandbox/harnesses.ts, `launchEnv`). Strict's is Open's, the image's
+# user-scope defaults (Strict reads no user settings) and strict-settings.json, with their deny lists joined.
+COPY --chmod=0644 managed-settings.json /etc/claude-code-open/managed-settings.json
+COPY --chmod=0644 settings.json /tmp/wlp-claude-user.json
+COPY --chmod=0644 strict-settings.json /tmp/wlp-claude-strict.json
+RUN mkdir -p /etc/claude-code \
+ && jq -s '. as $all | (.[0] * .[1] * .[2]) | .permissions.deny = ([$all[].permissions.deny // []] | add | unique)' \
+      /etc/claude-code-open/managed-settings.json /tmp/wlp-claude-user.json /tmp/wlp-claude-strict.json \
+      > /etc/claude-code/managed-settings.json \
+ && rm /tmp/wlp-claude-user.json /tmp/wlp-claude-strict.json \
+ && chmod 0755 /etc/claude-code /etc/claude-code-open \
+ && chmod 0644 /etc/claude-code/managed-settings.json
+# The agent's shell startup files as the image made them, which wlp-claude-cli puts back on Strict.
+RUN mkdir -p /opt/wlp-claude/home \
+ && for f in .bashrc .bash_profile .bash_login .bash_logout .bash_aliases .profile .zshenv .zprofile .zshrc .zlogin .zlogout .envrc; do \
+      if [ -f "/home/agent/$f" ]; then cp "/home/agent/$f" "/opt/wlp-claude/home/$f"; fi; \
+    done \
+ && chmod 0755 /opt/wlp-claude/home && chmod -R a+r,go-w /opt/wlp-claude/home
+COPY --chmod=0755 wlp-claude-acp /usr/local/bin/wlp-claude-acp
+USER agent
+# User-scope defaults; on Open a repository can supply its own Claude settings beside them.
+RUN mkdir -p /home/agent/.claude
+COPY --chown=agent:agent --chmod=0644 settings.json /home/agent/.claude/settings.json
+RUN --network=none set -eu; \
+    jq -e '.sandbox.enabled and .sandbox.failIfUnavailable and .sandbox.allowUnsandboxedCommands == false and .allowManagedMcpServersOnly and .strictKnownMarketplaces == [] and .disableBundledSkills and (.permissions.deny | index("ReportFindings")) and (.permissions.deny | index("WebFetch"))' /etc/claude-code/managed-settings.json >/dev/null; \
+    jq -e '.sandbox == null and .allowManagedMcpServersOnly' /etc/claude-code-open/managed-settings.json >/dev/null; \
+    command -v socat >/dev/null; \
+    test "$(wlp-claude-acp --version)" = '0.109.0'; \
+    test "$(CLAUDE_CODE_MANAGED_SETTINGS_PATH=/etc/claude-code-open wlp-claude-acp --cli --version)" = '2.1.328 (Claude Code)'; \
+    test "$(wlp-claude-acp --cli --version)" = '2.1.328 (Claude Code)'
 LABEL dev.windlass-platform=1 dev.windlass-platform.harness=claude dev.windlass-platform.adapter="claude-agent-acp 0.109.0"

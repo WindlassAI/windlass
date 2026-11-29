@@ -1,0 +1,49 @@
+#!/bin/sh
+# Claude Code's CLI as every program in this image starts it: the adapter's sessions, its `auth status` probe and
+# `wlp-claude-acp --cli`. The Dockerfile moved the checked executable to /opt/wlp-claude/claude-cli and put this
+# script, root-owned, where the adapter looks for it.
+#
+# Open names its own policy folder in CLAUDE_CODE_MANAGED_SETTINGS_PATH (server/src/sandbox/harnesses.ts,
+# `launchEnv`). Everything else is Strict, whose policy is the CLI's default, /etc/claude-code. On Strict:
+#   - the CLI reads that managed policy only, never user, project or local settings, whatever its caller asks:
+#     the repository, its setup command and the agent's own tools can write those, and some of their keys start
+#     programs outside the command sandbox (apiKeyHelper, otelHeadersHelper, plugins) or loosen it;
+#   - variables that would point it elsewhere are dropped;
+#   - the shell startup files in the agent's home, which it sources outside its sandbox for its shell snapshot,
+#     are put back as the image made them, and it does not start if one cannot be.
+set -eu
+cli=/opt/wlp-claude/claude-cli
+if [ "${CLAUDE_CODE_MANAGED_SETTINGS_PATH:-}" = /etc/claude-code-open ]; then
+	exec "$cli" "$@"
+fi
+unset CLAUDE_CODE_MANAGED_SETTINGS_PATH CLAUDE_CONFIG_DIR CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX \
+	CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY CLAUDE_CODE_ENABLE_TELEMETRY \
+	CLAUDE_CODE_EXECUTABLE CLAUDE_MODEL_CONFIG ZDOTDIR BASH_ENV ENV
+export HOME=/home/agent
+for name in .bashrc .bash_profile .bash_login .bash_logout .bash_aliases .profile \
+	.zshenv .zprofile .zshrc .zlogin .zlogout .envrc; do
+	kept="/opt/wlp-claude/home/$name"
+	rm -rf "$HOME/$name" 2>/dev/null || true
+	if [ -f "$kept" ]; then cp "$kept" "$HOME/$name" 2>/dev/null || true; fi
+	if [ -f "$kept" ]; then
+		cmp -s "$kept" "$HOME/$name" || { echo "wlp-claude-cli: could not restore ~/$name" >&2; exit 1; }
+	elif [ -e "$HOME/$name" ] || [ -L "$HOME/$name" ]; then
+		echo "wlp-claude-cli: could not remove ~/$name" >&2
+		exit 1
+	fi
+done
+# Its caller's --setting-sources are dropped, and the CLI is told to read none.
+skip=0
+for arg do
+	shift
+	if [ "$skip" = 1 ]; then
+		skip=0
+		continue
+	fi
+	case "$arg" in
+	--setting-sources) skip=1 ;;
+	--setting-sources=*) ;;
+	*) set -- "$@" "$arg" ;;
+	esac
+done
+exec "$cli" --setting-sources= "$@"
