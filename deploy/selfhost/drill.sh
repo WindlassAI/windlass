@@ -13,6 +13,10 @@ drill_project=${SELFHOST_DRILL_PROJECT:-wlp-drill}
 http_port=${SELFHOST_DRILL_HTTP_PORT:-36440}
 gateway_port=${SELFHOST_DRILL_GATEWAY_PORT:-36420}
 max_load=${SELFHOST_DRILL_MAX_LOAD:-3}
+# CPUs for the drill engine. Its start-up clean-up on a long-lived deployment needs about two; on one it may not
+# finish within the engine's start period.
+engine_cpus=${SELFHOST_DRILL_ENGINE_CPUS:-2}
+[[ $engine_cpus =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "SELFHOST_DRILL_ENGINE_CPUS must be a number" >&2; exit 2; }
 min_users=${SELFHOST_DRILL_MIN_USERS:-1}
 min_sessions=${SELFHOST_DRILL_MIN_SESSIONS:-0}
 known_uid=${SELFHOST_DRILL_UID:-}
@@ -122,7 +126,7 @@ cat > "$run/drill.compose.yaml" <<YAML
 services:
   engine:
     cpu_shares: 256
-    cpus: 1.0
+    cpus: $engine_cpus
     restart: "no"
     volumes: [{ type: bind, source: $(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$kit/engine.json"), target: /etc/rivet/engine.json, read_only: true }]
   server: { cpu_shares: 256, cpus: 0.75, restart: "no" }
