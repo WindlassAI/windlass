@@ -22,7 +22,7 @@ import type {
 } from "../contract.js";
 import { digest, snapshotGeneration } from "../sandbox/snapshot-key.js";
 import { placementInventory } from "./user-items.js";
-import type { AgentModels } from "../factory/placement.js";
+import { type AgentModels, placeKey } from "../factory/placement.js";
 import { mayUse } from "../access.js";
 import { githubId, isGithubId } from "../github/ids.js";
 import type { MachineUpdate } from "./machine.js";
@@ -1689,6 +1689,9 @@ async function assessRepository(
 			// The model and effort were resolved for the agent setup runs now: the drafter's session keeps the agent it was made with.
 			if (drafter.harness !== agent)
 				throw new UserError("Setup now runs on another agent. Run setup again.", { code: "bad_input" });
+			// The answer runs in the drafter's session, which starts a sandbox of its own isolation in its own place.
+			if (drafter.profile !== profileId || placeKey(drafter.place) !== placeKey(destination.place))
+				throw new UserError("Setup now runs in another isolation or place. Run setup again.", { code: "bad_input" });
 			await sessionActor(c, profile.uid, pending.drafter).internalAssessRepository(prompt, readiness);
 			return;
 		}
