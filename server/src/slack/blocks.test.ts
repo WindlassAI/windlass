@@ -755,12 +755,14 @@ test("a stopped item says why and offers Retry only where the web does", () => {
 	assert.doesNotMatch(said(final), /press Retry/);
 });
 
-test("cancelled and running again say who", () => {
-	const by = { by: "person:u", why: null };
+test("cancelled and running again say who, without pinging the person for their own press", () => {
+	const by = { by: "github:ada", why: null };
 	const cancelled = posted(slackItem({ state: "cancelled" }), "cancelled", { note: { kind: "cancelled", ...by } });
-	assert.match(said(cancelled), /Cancelled by <@U1>\./);
-	const again = posted(slackItem({ state: "working" }), "reopened", { note: { kind: "reopened", ...by } });
-	assert.match(said(again), /Running again \(retried by <@U1>\)\./);
+	assert.match(said(cancelled), /Cancelled by @ada on GitHub\./);
+	const again = posted(slackItem({ state: "working" }), "reopened", {
+		note: { kind: "reopened", by: "person:u", why: null },
+	});
+	assert.match(said(again), /Running again\. ·/);
 });
 
 test("the status message follows the item with one line, its mode and its link", () => {

@@ -175,6 +175,9 @@ export class GitlabStandin {
 	readonly requests: { method: string; status: number }[] = [];
 	readonly retries: string[] = [];
 	readonly reactions = new Set<string>();
+	/** Every To-Do the token's user was given (`/projects/:id/issues/:iid`), and those still pending, which GitLab answers 304 for. */
+	readonly todos: string[] = [];
+	readonly pendingTodos = new Set<string>();
 	readonly root = mkdtempSync(join(tmpdir(), "wlp-gitlab-"));
 	readonly sessions = new Map<string, Session>();
 	/** Every OAuth access and refresh token this stand-in has issued, including rotated ones. */
@@ -675,6 +678,17 @@ export class GitlabStandin {
 			if (!issue) return missing();
 			const { notes, ...data } = issue;
 			if (!action && method === "GET") return json(200, data);
+			if (action === "todo" && !subId && method === "POST") {
+				const target = `/projects/${p.id}/issues/${issue.iid}`;
+				if (this.pendingTodos.has(target)) {
+					res.writeHead(304);
+					res.end();
+					return;
+				}
+				this.todos.push(target);
+				this.pendingTodos.add(target);
+				return json(201, { id: ++this.nextId, action_name: "marked", target_type: "Issue", state: "pending" });
+			}
 			if (action === "notes" && !subId && method === "GET") return page(notes);
 			if (action === "notes" && !subId && method === "POST" && fields.body)
 				return json(201, this.addIssueNote(issue, fields.body));

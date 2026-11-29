@@ -499,6 +499,7 @@ export function gitlabCodeHost(app: GitlabApp, connection: GitlabConnection, hoo
 		listIssueComments: issueNotes.list,
 		createIssueComment: issueNotes.create,
 		updateIssueComment: issueNotes.update,
+		addTodo: (token, owner, name, n) => app.addTodo(token, projectKey(owner, name), n),
 		async react(token, repo, target) {
 			const project = projectKey(repo.owner, repo.name);
 			if (target.kind === "issue") await app.eyes(token, project, "issues", id(target.id));

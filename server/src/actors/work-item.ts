@@ -3867,7 +3867,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 				const pull = await hub.pull(latest.pr!.number);
 				if (pull.requestedReviewers.some(login => login.toLowerCase() === author)) return true;
 			}
-			await onIssue(c, meta, writer => postOnce(writer, noticeMarker(item.id, effect.key), body), hub);
+			await onIssue(c, meta, writer => postOnce(writer, noticeMarker(item.id, effect.key), body, true), hub);
 			return true;
 		}
 		case "register_issue":

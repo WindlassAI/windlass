@@ -190,10 +190,17 @@ async function run() {
 					.slice(1)
 					.find(m => m.text.includes(says)),
 			);
-		/** The line a closed question's buttons were replaced with. */
+		/**
+		 * How a closed question's message says it closed: the line under it while a press is taken, or, once closed, its
+		 * lead line (which asked for the press until then). Undefined while it still has buttons.
+		 */
 		const closedWith = (message: { blocks: Record<string, unknown>[] }) => {
+			if (message.blocks.some(b => b.type === "actions")) return undefined;
 			const last = message.blocks.at(-1) as { type: string; elements?: { text: string }[] } | undefined;
-			return last?.type === "context" ? last.elements?.[0]?.text : undefined;
+			if (last?.type === "context") return last.elements?.[0]?.text;
+			const lead = message.blocks.find(b => b.type === "section" && (b.text as { type: string }).type === "mrkdwn");
+			const text = (lead?.text as { text: string } | undefined)?.text ?? "";
+			return text.startsWith("*") ? text.slice(text.indexOf("\n") + 1) : text;
 		};
 		const plan = await until("mention item", async () => (await items())[0]);
 		assert.equal(plan.mode, "orchestrate");
@@ -278,7 +285,8 @@ async function run() {
 		assert.equal((await member.item(plan.id)).plan!.status, "approved");
 		assert.equal((await items()).length, 1);
 		await member.actOnItem({ id: plan.id, action: { kind: "cancel" } });
-		await receipt(plan.id, `Cancelled by <@${slack.member}>.`);
+		// Cancelled by its own person in Windlass: said without pinging them.
+		assert.doesNotMatch((await receipt(plan.id, "Cancelled.")).text, /<@/);
 
 		// A planner's case for one implementer is posted as a plan: its questions, answered here, and no approval until
 		// they are. Answers are saved as the item page saves them, and the card shows them in place.
@@ -288,11 +296,13 @@ async function run() {
 		await ack(send(singleAsk));
 		const single = await until("one-implementer item", async () => (await items()).find(i => i.id !== plan.id));
 		const plansIn = (thread: string, id: string) =>
-			about(id).filter(m => m.thread === thread && m.text.includes("waiting for approval here"));
+			about(id).filter(m => m.thread === thread && m.text.includes(", plan ready"));
 		const suggestion = await until(
 			"one-implementer plan",
 			async () => plansIn(singleAsk.event.thread_ts, single.id)[0],
 		);
+		// Its open questions hold the approval: the card says so, as the status line does, not that it waits for approval here.
+		assert.match(suggestion.text, /plan ready; \d+ questions? to answer before it can be approved\./);
 		const suggested = await member.item(single.id);
 		assert.equal(suggested.question?.kind, "single_suggested");
 		const suggestionText = JSON.stringify(suggestion.blocks);
@@ -405,7 +415,7 @@ async function run() {
 		);
 		assert.equal((await member.item(single.id)).mode, "single");
 		await member.actOnItem({ id: single.id, action: { kind: "cancel" } });
-		await receipt(single.id, "Cancelled by");
+		await receipt(single.id, "Cancelled.");
 		// The quick item below finishes without CI.
 		await member.saveRepositoryChecks({ repositoryId: repo.id, checks: [] });
 		github.commit(repo, "main", { ".github/workflows/build.yml": null }, "Drop CI");
@@ -550,7 +560,8 @@ async function run() {
 		assert.equal(stopped.thread, answered.mention.event.thread_ts);
 		// Retry runs the item again through the same path as the web's Retry.
 		await ack(slack.press(interactions, stopped, "retry"));
-		await receipt(answered.item.id, `Running again (retried by <@${slack.member}>).`);
+		// Said once: the stopped post, edited, names who retried it; the new post doesn't ping them for their own press.
+		assert.doesNotMatch((await receipt(answered.item.id, "Running again.")).text, /<@/);
 		await until("retry shown on the stopped post", async () => closedWith(stopped) === `Retried by <@${slack.member}>`);
 		await member.actOnItem({ id: answered.item.id, action: { kind: "cancel" } });
 		const posted = slack.payloads.join("\n");

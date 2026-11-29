@@ -211,12 +211,12 @@ export class JiraApp {
 	 */
 	async postOnce(token: string, site: string, issue: string, author: string, mark: CommentMark, message: JiraMessage) {
 		if (await this.marked(token, site, issue, author, mark)) return;
-		await this.post(token, site, issue, mark, message);
+		await this.post(token, site, issue, mark, unmentioned(message, author));
 	}
 	/** Creates the comment marked `mark`, or edits it in place without notifying anyone again. */
 	async upsert(token: string, site: string, issue: string, author: string, mark: CommentMark, message: JiraMessage) {
 		const found = await this.marked(token, site, issue, author, mark);
-		if (!found) await this.post(token, site, issue, mark, message);
+		if (!found) await this.post(token, site, issue, mark, unmentioned(message, author));
 		else if (!/^\d{1,32}$/.test(found.id)) throw new JiraError(502);
 		else
 			await this.rest(token, site, `issue/${issue}/comment/${found.id}?notifyUsers=false`, "PUT", {
@@ -281,6 +281,17 @@ export class JiraApp {
 		return this.rest(token, site, "webhook", "DELETE", { webhookIds: [id] });
 	}
 }
+/**
+ * The message without its mention when it would mention `author`, the account posting it: Jira notifies nobody of their
+ * own comment or of a mention of themselves, so the mention would only read as the person addressing themselves. The
+ * name stays, as plain text.
+ */
+function unmentioned(message: JiraMessage, author: string): JiraMessage {
+	if (message.mention?.id !== author) return message;
+	const { mention: _, ...rest } = message;
+	return rest;
+}
+
 export function jiraApp() {
 	const { app } = jiraConfig();
 	return app && new JiraApp(app);
