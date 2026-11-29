@@ -149,7 +149,7 @@ Open **Settings → Model providers** and add an Anthropic key. Codex uses OpenA
 
 **"Codex runs only in Open isolation on “…”."**
 
-In **Plan first**, the item's agent plans the work and its subtasks can run with Windlass, Claude Code, OpenCode or Codex. A Codex subtask runs in Open isolation: in Strict its commands run in Codex's own sandbox, where the platform does not check a subtask's work. A Quick item with Codex can still run in Strict.
+In **Plan first**, the item's agent plans the work and its subtasks can run with Windlass, Claude Code, OpenCode or Codex. A Codex subtask runs wherever a Quick item with Codex can, in Strict too.
 
 **"… asks you every time it wants to publish …"**\
 Claude Code, OpenCode and Codex can't publish without asking: they reach the publish tool from inside the sandbox, where another program could call it in the agent's name. Answer each request, or publish from the session panel.

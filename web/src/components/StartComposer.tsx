@@ -1470,9 +1470,7 @@ export function StartComposer({
 							`Windlass plans the work. ${other} can build approved parts without asking.`}
 						{capabilitiesOf(harness).checks === "platform"
 							? " The platform runs this repository's saved checks when it ends a turn."
-							: capabilitiesOf(harness).checks === "none"
-								? " It does not run this repository's checks, so CI decides."
-								: ""}
+							: ""}
 					</p>
 				) : null}
 				{other && !chosenMachine ? (

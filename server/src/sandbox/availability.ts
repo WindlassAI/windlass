@@ -147,7 +147,6 @@ export type NoteCode =
 	| "leaving_sandbox_ends_step"
 	| "no_screenshots"
 	| "publish_asks_every_time"
-	| "checks_left_to_ci"
 	| "own_mcp_servers_not_passed"
 	| "first_prompt_refused";
 
@@ -300,14 +299,9 @@ function hostedCredentials(agent: AcpProfile["id"], credentials: Credentials): H
 	return [...(rule === "plan" ? [] : keys), ...(rule === "key" ? [] : plans)];
 }
 
-/**
- * The machine profiles an agent does unattended work in, its own default first. A part of a Plan-first item, or a
- * repair, does not run where the agent's commands are in its own sandbox (Codex in Strict): the platform runs no
- * checks on what it changed there, and a request to leave the sandbox would end the part.
- */
-function unattendedProfiles(acp: AcpProfile, role: Role): SandboxProfileId[] {
-	const part = role === "part" || role === "repair";
-	return itemProfiles(acp.id).filter(p => acp.profiles.includes(p) && !(part && acp.sandboxedOn.includes(p)));
+/** The machine profiles an agent does unattended work in, its own default first. */
+function unattendedProfiles(acp: AcpProfile): SandboxProfileId[] {
+	return itemProfiles(acp.id).filter(p => acp.profiles.includes(p));
 }
 
 /** Windlass, at any place: its own models run on the ChatGPT plan, a `provider/…` model on that provider's key. */
@@ -336,8 +330,6 @@ function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {
 		notes.push({ code: "no_screenshots", message: `${name} files no screenshots with its report.` });
 	if (acp && caps.platformTools.includes("publish"))
 		notes.push({ code: "publish_asks_every_time", message: `${name} asks you every time it wants to publish.` });
-	if (caps.checks === "none" || (caps.checks === "platform" && sandboxed))
-		notes.push({ code: "checks_left_to_ci", message: "Your repository's saved checks are not run here: CI decides." });
 	if (caps.userServers === "none")
 		notes.push({ code: "own_mcp_servers_not_passed", message: `Your own MCP servers are not passed to ${name}.` });
 	const entry = place.kind === "machine" ? place.machine.harnesses?.find(h => h.id === agent) : undefined;
@@ -394,7 +386,7 @@ function refusal(ask: Ask, profile: SandboxProfileId): Refusal | null {
 	const entry = acp ? machine.harnesses?.find(h => h.id === acp.id) : undefined;
 	if (acp && !entry) return { code: "machine_lacks_agent" };
 	if (acp) {
-		const profiles = unattended(role) ? unattendedProfiles(acp, role) : acp.profiles;
+		const profiles = unattended(role) ? unattendedProfiles(acp) : acp.profiles;
 		if (!profiles.includes(profile)) return { code: "agent_needs_isolation", allowed: isolationsOf(profiles) };
 	}
 	if (machine.allowedProfiles && !machine.allowedProfiles.some(id => id === profile))
@@ -450,7 +442,7 @@ function judge(ask: Ask, profile: SandboxProfileId): Availability {
 function candidates(ask: Omit<Ask, "profile">): SandboxProfileId[] {
 	const listed = (ask.place.kind === "hosted" ? ask.place.profiles : ask.place.machine.profiles).map(p => p.id);
 	const acp = machineHarness(ask.agent);
-	const first = acp && unattended(ask.role) && ask.place.kind === "machine" ? unattendedProfiles(acp, ask.role) : [];
+	const first = acp && unattended(ask.role) && ask.place.kind === "machine" ? unattendedProfiles(acp) : [];
 	return [...first.filter(id => listed.includes(id)), ...listed.filter(id => !first.includes(id))];
 }
 

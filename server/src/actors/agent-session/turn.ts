@@ -2275,8 +2275,7 @@ export async function closeTurn(
 
 		// What the session's work rests on now, from what Windlass recorded of this turn's checks; a turn the platform could not run failed before any.
 		const saved = reviewer ? [] : (active.secrets?.checks ?? []);
-		let verified =
-			caps.checks === "none" ? null : active.checks.verified(turn, saved, result?.checks, meta.verified ?? null);
+		let verified: Verified | null = active.checks.verified(turn, saved, result?.checks, meta.verified ?? null);
 		if (outcome === "error" && verified?.state === "stopped") verified = { ...verified, state: "failed" };
 		meta.verified = verified;
 

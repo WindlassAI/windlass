@@ -45,8 +45,8 @@ export interface HarnessCapabilities {
 	userServers: "config-file" | "session-new" | "none";
 	/** Whether a project's own MCP servers wait for the person's approval before they start. */
 	projectServerApproval: boolean;
-	/** The user's saved checks, run before the turn is called done: by Windlass as required checks, by the platform between the agent's prompts (platform-checks.ts), or not at all. */
-	checks: "required" | "platform" | "none";
+	/** The user's saved checks, run before the turn is called done: by Windlass as required checks, or by the platform between the agent's prompts (platform-checks.ts). */
+	checks: "required" | "platform";
 	/** Named variables withheld from commands, and credential-looking ones passed to them (`withholdEnv`, `passEnv`). */
 	envLists: boolean;
 	/** A home of the session's own for its commands. */
@@ -188,7 +188,7 @@ export interface AcpProfile {
 	/**
 	 * The profiles where the agent's commands run in its own sandbox and every request to leave it is refused
 	 * (Codex on the Windlass sandbox profile). An item there does not "work without asking": a request ends
-	 * the step (acp-harness.ts).
+	 * the step (acp-harness.ts). The platform runs its checks there in its own command sandbox (platform-checks.ts).
 	 */
 	sandboxedOn: SandboxProfileId[];
 	/**
@@ -789,14 +789,10 @@ export function worksWithoutAsking(id: HarnessId | undefined, profile: SandboxPr
 
 /**
  * What the platform does with the repository's saved checks for this agent, in one sentence after a line about
- * it (`HarnessCapabilities.checks`); "" where its engine runs them. `sandboxed`: its commands run in its own
- * sandbox on this profile (`sandboxedOn`), where the platform does not run them either (platform-checks.ts).
+ * it (`HarnessCapabilities.checks`); "" where its engine runs them.
  */
-export function checksSentence(id: HarnessId, sandboxed = false): string {
-	const checks = capabilitiesOf(id).checks;
-	if (checks === "none" || (checks === "platform" && sandboxed))
-		return "It does not run your repository's checks: CI decides.";
-	return checks === "platform"
+export function checksSentence(id: HarnessId): string {
+	return capabilitiesOf(id).checks === "platform"
 		? "The platform runs your repository's saved checks when it ends a turn, and sends it back with what fails."
 		: "";
 }

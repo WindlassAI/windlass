@@ -510,9 +510,8 @@ export class AcpHarness implements Harness {
 			redactor,
 			signal: input.signal,
 			force: input.forceChecks,
-			unavailable: profile.sandboxedOn.includes(handle.profile)
-				? `${profile.name} runs its commands in its own sandbox without network here, and the platform does not run what the agent changed outside it. CI decides.`
-				: undefined,
+			// Where the agent's own commands are confined (`sandboxedOn`), its checks are too: no network, no environment.
+			isolated: profile.sandboxedOn.includes(handle.profile),
 		});
 		let configs = optionsOf([]);
 		let modes = modeSelection(null, []);

@@ -19,9 +19,9 @@
  * checks failed, the turn ends at once (`environment`), and the factory asks the person.
  *
  * Where the agent's own commands run in a sandbox of its own (Codex on "Docker + Windlass sandbox",
- * harnesses.ts `sandboxedOn`), a check would run what the agent wrote outside that sandbox, with the network
- * it is denied there. So no check is run: each that applies is recorded as not started, with the reason
- * (`unavailable`), as Windlass records a required check where no sandbox can run it.
+ * harnesses.ts `sandboxedOn`), each check runs in the platform's command sandbox instead (`isolated`,
+ * `isolatedCommand`): the workspace and the image's toolchain, no network, no inherited environment. Where that
+ * sandbox cannot start, each check that applies is recorded as not started, with the reason.
  *
  * What changed is read from git: the workspace's state is a tree written from a private index (the real one
  * is not touched), when the turn starts and at each run. Where git cannot say (no repository), every check
@@ -260,14 +260,13 @@ export class PlatformChecks {
 		private readonly handle: Pick<SandboxHandle, "run" | "cwd">,
 		private readonly checks: readonly RepositoryCheck[],
 		private readonly emit: (event: WindlassEvent, note?: ChecksNote) => void,
-		/** `unavailable`: why no check may run in this sandbox (above); each is then recorded as not started, with it. */
+		/** `isolated`: each check runs in the platform's command sandbox (`isolatedCommand`). */
 		private readonly options: {
 			agent: string;
 			redactor?: Redactor;
 			signal?: AbortSignal;
 			force?: boolean;
 			isolated?: boolean;
-			unavailable?: string;
 		},
 	) {}
 
@@ -409,7 +408,7 @@ export class PlatformChecks {
 				{ status: "not_needed", reason: "not_covered" },
 				{ level: "info", text: "No saved check covers the files this turn changed, so the platform ran none." },
 			);
-		let unavailable = this.options.unavailable;
+		let unavailable: string | undefined;
 		if (this.options.isolated) {
 			try {
 				const probe = await this.handle.run(isolatedCommand(this.handle.cwd, "true"), {

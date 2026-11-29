@@ -291,8 +291,8 @@ export interface SessionCapabilities {
 	cancelCall: boolean;
 	/** What its turns report of their use: token counts per model call ("tokens"), or how full the context is and each turn's tokens where it reports them ("context"). */
 	usage: "tokens" | "context" | "none";
-	/** Whether the user's saved checks run before a turn is called done: by the agent's engine ("required"), by the platform between the agent's prompts ("platform"), or not ("none": CI decides). */
-	checks: "required" | "platform" | "none";
+	/** Who runs the user's saved checks before a turn is called done: the agent's engine ("required"), or the platform between the agent's prompts ("platform"). */
+	checks: "required" | "platform";
 	/** Whether saved secrets are handed to the agent, with named variables withheld from commands or passed to them. */
 	envLists: boolean;
 	/** The platform's tools it can be given. Without "publish", the person publishes from the side panel. */

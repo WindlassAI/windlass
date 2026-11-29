@@ -283,9 +283,9 @@ as well as an item's:
   (`max_rounds`). A check that could not start is not sent back; when only such checks did not pass the
   turn ends `unresolved` (`not_started`). Steering is refused while checks run (the message waits for the
   next prompt), and stopping the turn stops the running check.
-- **Codex on `docker-windlass-sandbox`** runs no check: a check would run what Codex changed outside its
-  sandbox, with the container's network. Each check that applies is recorded as not started, with that
-  reason (`unavailable`), as Windlass records a required check where no sandbox can run it.
+- **Codex on `docker-windlass-sandbox`** runs each check in the platform's command sandbox (`isolated`,
+  `isolatedCommand`): the workspace and the image's toolchain, no network, no inherited environment, as Codex's
+  own commands there. Where that sandbox cannot start, each check that applies is recorded as not started.
 - **The record.** What happened is handed to the session as the events Windlass records of its gate
   (`snapshot.taken`, `checks.finished` with `evidence`, `synthetic.appended` of origin `check_report`,
   `step.started`, `execution.succeeded` with `verification`; `RunTurnInput.onChecks`), which the turn's

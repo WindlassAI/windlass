@@ -14,7 +14,7 @@ The **Plan mode** control selects the collaboration mode independently (`planMod
 
 ## Work items
 
-A Codex builder runs Quick items, and Plan-first subtasks on the hardened profile only: on the Windlass sandbox profile its commands run in Codex's own sandbox, where the platform runs no checks on a subtask's work and a request to leave the sandbox would end it (`unattendedProfiles` in `server/src/sandbox/availability.ts`). Its profile picks its mode (`itemModes`):
+A Codex builder runs Quick items, and Plan-first subtasks, on either profile. On the Windlass sandbox profile the platform runs the repository's checks in its own command sandbox (`isolatedCommand` in `server/src/sandbox/platform-checks.ts`), and a request to leave Codex's sandbox ends the step. Its profile picks its mode (`itemModes`):
 
 - **Windlass sandbox profile (the default): Workspace access.** Filing it needs the runner to report `workspace-write`. Every request to leave Codex's sandbox is refused, as above. One that reaches the platform during an item's turn also stops the turn (`session/cancel`), which fails with `sandbox_escape_refused` and the platform's note, never the agent's words. The item asks the person to file the work again on the hardened profile or to give up. A refusal by the image's hook never reaches the platform: Codex reports no tool call for it, so there is nothing to note, and the turn goes on.
 - **Hardened Docker profile: Container access.** Codex asks for nothing, and a request that still arrives is allowed once, as for the other agents.

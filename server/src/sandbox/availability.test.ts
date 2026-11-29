@@ -567,7 +567,7 @@ test("a work item's place says the rule and what to do, not a list of things to 
 	assert.equal(placeProblem({ place: "any-machine", harness: "claude" }, [machines.noClaude, machines.ready]), null);
 });
 
-test("a part of an agent with a sandbox of its own is placed in Open, and refused in Strict, where its Quick item may run", () => {
+test("a part of an agent with a sandbox of its own runs wherever its Quick item may: in its sandbox first, or in Open", () => {
 	const place = (id?: SandboxProfileId) =>
 		choosePlacement(
 			{
@@ -577,14 +577,13 @@ test("a part of an agent with a sandbox of its own is placed in Open, and refuse
 			{ preferred: { kind: "machine", machineId: machines.ready.machineId }, alternatives: [] },
 			{ machines: plannerMachines([machines.ready]), hostedProfiles: [], hostedCredentials: [] },
 		);
-	const open = place();
+	// The platform runs its checks in its own command sandbox there (platform-checks.ts), so Strict is no reason to refuse.
+	const first = place();
+	assert.equal("decision" in first && first.decision?.profile, "docker-windlass-sandbox");
+	const open = place("docker-hardened");
 	assert.equal("decision" in open && open.decision?.profile, "docker-hardened");
 	const strict = place("docker-windlass-sandbox");
-	assert.equal(
-		"refused" in strict && strict.refused,
-		`${harnessName("codex")} runs only in Open isolation on “ready”. Choose Open isolation.`,
-	);
-	// A Quick item of Codex's still takes its sandbox, in Strict, first.
+	assert.equal("decision" in strict && strict.decision?.profile, "docker-windlass-sandbox");
 	const quick = availability({ agent: "codex", role: "quick", place: on(machines.ready), credentials: everything });
 	assert.equal(quick.ok && quick.profile, "docker-windlass-sandbox");
 });
