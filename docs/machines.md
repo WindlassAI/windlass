@@ -385,8 +385,14 @@ this machine", `ownMachineLogin` in `server/src/sandbox/harnesses.ts`), and `npx
 at its end (interactive terminal only; `--local-claude` chooses it, and no terminal means the plan). A user's own Claude
 login on their own machine is always allowed, also with plans off for the account. When present it wins for that
 machine's Claude Code: Pay with is not asked (`machinePaysWith` in `server/src/actors/agent-session.ts`), and the
-machine's listing has no `paysWith` for it. Build the runner with `WLP_RUNNER_HARNESSES=claude scripts/runner-build.sh`;
-only the hardened Docker profile offers Claude Code.
+machine's listing has no `paysWith` for it. Build the runner with `WLP_RUNNER_HARNESSES=claude scripts/runner-build.sh`.
+The hardened Docker profile offers Claude Code; the Windlass sandbox profile does too once the runner's check of Claude
+Code's own sandbox passed (`innerProbe` in `runner/src/machine-harnesses.ts`, reported as `sandboxChecked`). There the
+container is started with `CLAUDE_CODE_MANAGED_SETTINGS_PATH=/etc/claude-code-strict` (`sandboxEnv` in
+`server/src/sandbox/harnesses.ts`): the image's policy plus `sandbox/harness/claude/strict-settings.json`, which turns
+the command sandbox on, fails a command rather than run it unsandboxed, ignores requests to leave it, allows no network
+host and denies Claude Code's own edits outside the workspace and its web tools. `scripts/claude-sandbox-escape-check.mjs`
+holds it to that in CI (`claude-docker`).
 
 Three ways make the login, each storing it the same way:
 

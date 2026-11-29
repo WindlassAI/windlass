@@ -612,6 +612,27 @@
         "codex-docker": "tsx ../scripts/codex-docker-check.mjs \"$WLP_CI_CODEX_IMAGE\"",
         "codex-escape-docker": "tsx ../scripts/codex-sandbox-escape-check.mjs \"$WLP_CI_CODEX_IMAGE\""
       }
+    },
+    "claude-docker": {
+      "timeout": 30,
+      "images": ["base", "claude"],
+      "paths": [
+        "sandbox/Dockerfile",
+        "sandbox/seccomp-bwrap.json",
+        "sandbox/harness/build.sh",
+        "sandbox/harness/claude/**",
+        "server/src/sandbox/harnesses.ts",
+        "server/src/sandbox/acp-harness.ts",
+        "server/src/sandbox/acp.ts",
+        "server/src/sandbox/docker-flags.ts",
+        "server/src/sandbox/profiles.ts",
+        "server/src/platform-tools.ts",
+        "fixtures/claude-sandbox/**",
+        "scripts/claude-sandbox-escape-check.mjs"
+      ],
+      "checks": {
+        "claude-escape-docker": "tsx ../scripts/claude-sandbox-escape-check.mjs \"$WLP_CI_CLAUDE_IMAGE\""
+      }
     }
   }
 }

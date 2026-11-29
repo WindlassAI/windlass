@@ -115,6 +115,8 @@ export interface MachineSummary extends Partial<MachineDetails> {
 		method?: "api-key" | "chatgpt" | "subscription";
 		modes?: string[];
 		modeReason?: string;
+		/** The agent's own command sandbox passed the runner's check on the profiles of its record's `sandboxedOn` (Claude Code). */
+		sandboxChecked?: true;
 		signIn: "token" | "none" | "unknown";
 		signInReason?: string;
 		optionsDigest?: string;

@@ -28,7 +28,7 @@ describe("itemAgentProblem", () => {
 
 	it("names the rule and what to do about it", () => {
 		expect(itemAgentProblem(machine(), "claude", "docker-windlass-sandbox")).toBe(
-			"Claude Code runs only in Open isolation on “Bench”. Choose Open isolation.",
+			"Claude Code can't use Strict isolation on “Bench”: the runner's check of Claude Code's own sandbox has not passed there. Restart the runner to check again, or choose Open.",
 		);
 		expect(itemAgentProblem(machine(), "opencode")).toBe(
 			"The runner on “Bench” was not started with OpenCode. Restart it with --harness opencode added.",

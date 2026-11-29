@@ -2317,8 +2317,8 @@ test("plan proposals preserve an explicit agent for the approval check", () => {
 		assert.throws(() => proposed(p));
 	}
 	const profile = proposal();
-	Object.assign(profile.subtasks[0], { agent: { harness: "claude" }, needs: { profile: "docker-windlass-sandbox" } });
-	assert.throws(() => proposed(profile), /Claude Code runs only in Open isolation/);
+	Object.assign(profile.subtasks[0], { agent: { harness: "opencode" }, needs: { profile: "docker-windlass-sandbox" } });
+	assert.throws(() => proposed(profile), /OpenCode runs only in Open isolation/);
 });
 
 test("approval names each agent that works without asking, and needs the person's confirmation of every one", () => {

@@ -65,6 +65,7 @@ import {
 } from "./policy.js";
 import { localSizing } from "./sizing.js";
 import { harnessOfRaw, MACHINE_HARNESSES, SESSION_NAME } from "./machine-harnesses.js";
+import { machineHarness } from "../../server/src/sandbox/harnesses.js";
 import { isMachineHarness } from "./setup-choices.js";
 const legacyLoginLabel = LABEL + ".claude-login=1";
 import { cleanClaudeOutput } from "./claude-output.js";
@@ -480,7 +481,8 @@ export class Executor extends MachineDocker {
 	private readonly codexProvider?: DockerSandboxes;
 	private codexOptions?: HarnessOptions;
 	private nextCodexProbe = 0;
-	private codexInner?: boolean;
+	/** Whether each harness's own command sandbox passed its check here (`probeInner`); absent until it ran. */
+	private innerProbed: Partial<Record<MachineHarness, boolean>> = {};
 	private readonly opencodePin?: string;
 	private readonly opencodeProvider?: DockerSandboxes;
 	private opencodeLogin?: ReturnType<typeof currentProvider>;
@@ -638,7 +640,7 @@ export class Executor extends MachineDocker {
 		const record = MACHINE_HARNESSES[harness];
 		// The pin and the provider are set together (constructor).
 		if (!this.installed(harness).provider) throw new Refusal(record.notEnabled);
-		if (profile !== "docker-hardened" && !(record.innerProfile && profile === bubblewrap && this.codexInner))
+		if (profile !== "docker-hardened" && !(profile === bubblewrap && this.innerProbed[harness]))
 			throw new Refusal(record.profileRefusal);
 	}
 	async prepareHarness(profile: Profile, harness: MachineHarness = "claude") {
@@ -722,6 +724,44 @@ export class Executor extends MachineDocker {
 			if ((await loginFileState(this)) === "token") await ensureRelay(this);
 		});
 	}
+	/** Runs a harness's checks of its own command sandbox once (`MachineHarnessRecord.innerProbe`), where the owner allows Strict. */
+	private async probeInner(harness: MachineHarness, pin: string) {
+		const probe = MACHINE_HARNESSES[harness].innerProbe;
+		if (!probe || this.innerProbed[harness] !== undefined || !this.allowedProfiles.includes(bubblewrap)) return;
+		const env = Object.entries(machineHarness(harness)?.sandboxEnv?.[bubblewrap] ?? {}).flatMap(([k, v]) => [
+			"-e",
+			k + "=" + v,
+		]);
+		let passed = true;
+		for (const command of probe) {
+			const result = await docker(
+				[
+					"run",
+					"--rm",
+					"--name",
+					tmpName(),
+					"--pull",
+					"never",
+					"--log-driver",
+					"none",
+					...this.pairingLabelFlags,
+					...commonRunFlags(1, "none"),
+					...PROFILE_RUN_FLAGS[bubblewrap]!,
+					...env,
+					pin,
+					...command,
+				],
+				{ timeoutMs: 30_000 },
+			);
+			if (result.code !== 0) {
+				passed = false;
+				break;
+			}
+		}
+		this.innerProbed[harness] = passed;
+		if (!passed)
+			console.log(`${machineHarness(harness)?.name}'s own sandbox check failed: Strict is not offered for it.`);
+	}
 	private async refreshCodexOptions(force = false) {
 		const pin = this.codexPin;
 		if (!pin || (!force && Date.now() < this.nextCodexProbe)) return;
@@ -729,39 +769,7 @@ export class Executor extends MachineDocker {
 		let options: HarnessOptions | undefined;
 		try {
 			await this.ensureImage(pin);
-			if (this.codexInner === undefined && this.allowedProfiles.includes(bubblewrap)) {
-				let passed = true;
-				for (const mode of ["read-only", "workspace-write"]) {
-					const result = await docker(
-						[
-							"run",
-							"--rm",
-							"--name",
-							tmpName(),
-							"--pull",
-							"never",
-							"--log-driver",
-							"none",
-							...this.pairingLabelFlags,
-							...commonRunFlags(1, "none"),
-							...PROFILE_RUN_FLAGS[bubblewrap]!,
-							pin,
-							"codex",
-							"-c",
-							`sandbox_mode="${mode}"`,
-							"sandbox",
-							"--",
-							"/bin/true",
-						],
-						{ timeoutMs: 30_000 },
-					);
-					if (result.code !== 0) {
-						passed = false;
-						break;
-					}
-				}
-				this.codexInner = passed;
-			}
+			await this.probeInner("codex", pin);
 			// Codex has no login here: the signed-out native catalog, read offline.
 			options = await probeHarnessOptions(this, pin, undefined, true);
 		} catch {}
@@ -821,6 +829,7 @@ export class Executor extends MachineDocker {
 		this.nextClaudeProbe = Date.now() + INVENTORY_RETRY_MS;
 		try {
 			await this.ensureImage(pin);
+			await this.probeInner("claude", pin);
 			// Read the pinned adapter with a dummy token, even before login.
 			this.claudeOptions = await probeHarnessOptions(this, pin);
 			this.nextClaudeProbe = Date.now() + INVENTORY_TTL_MS;
@@ -1080,6 +1089,7 @@ export class Executor extends MachineDocker {
 				signIn: this.signIn,
 				loginGeneration: this.claudeGeneration,
 				...(this.signIn === "unknown" && this.signInReason && { signInReason: this.signInReason.slice(0, 300) }),
+				...(this.innerProbed.claude && { sandboxChecked: true as const }),
 				...(this.claudeOptions && { options: this.claudeOptions }),
 			});
 		if (this.codexPin)
@@ -1089,8 +1099,8 @@ export class Executor extends MachineDocker {
 				image: this.codexPin.split("@").at(-1)!,
 				// No login of its own here: a plan or a Settings key pays for its turns.
 				signIn: !this.dockerHealth.ok ? "unknown" : "none",
-				modes: reportedCodexModes(!!this.codexInner),
-				...(!this.codexInner && { modeReason: innerModesReason }),
+				modes: reportedCodexModes(!!this.innerProbed.codex),
+				...(!this.innerProbed.codex && { modeReason: innerModesReason }),
 				...(this.codexOptions && { options: this.codexOptions }),
 			});
 		if (this.opencodePin)

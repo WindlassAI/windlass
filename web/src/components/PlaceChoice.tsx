@@ -215,9 +215,13 @@ export const itemHarnesses = (machine: MachineSummary | null): ReportedHarness[]
 
 export function itemAgentLine(harness: Exclude<HarnessId, "windlass">, profile: SandboxProfileId): string {
 	const name = HARNESS_NAMES[harness];
+	const leaving =
+		machineHarness(harness)?.sandboxEscape === "ends-step"
+			? "A request to leave the sandbox ends the step."
+			: "A request to leave the sandbox is ignored: the command runs in it.";
 	const how = worksWithoutAsking(harness, profile)
 		? `${name} works in Open isolation, without asking, and runs Quick.`
-		: `${name} works in its own sandbox, without network, and runs Quick. A request to leave the sandbox ends the step.`;
+		: `${name} works in its own sandbox, without network, and runs Quick. ${leaving}`;
 	const sentence = checksSentence(harness, machineHarness(harness)?.sandboxedOn.includes(profile));
 	return sentence ? `${how} ${sentence}` : how;
 }

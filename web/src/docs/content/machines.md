@@ -16,7 +16,7 @@ If you have no spare computer, you can [run agents on a cheap cloud VM](/docs/ch
 
 **Name the machine.** The runner names the machine after the host it sees. Under Docker Desktop that is Docker's VM, so every such machine is called `docker-desktop`. Give it a name of your own with `--name`, for example `--name "my-mac"`, in the setup command.
 
-**Allow Windlass's command sandbox.** A new machine offers only **Hardened Docker on your machine**: the agent's commands run directly in the session's container, with the container's network. Setup allows it unless you choose otherwise at its **Profile** step; with the Docker commands, add `--allow-profile docker-windlass-sandbox` to also offer **Docker + Windlass sandbox on your machine**, which puts a second wall around each command: Windlass (or Codex, with its own sandbox) runs every command in a sandbox without network that cannot read the session's token file. To let that sandbox run, the session's container is started with AppArmor and system paths unconfined, and with user namespaces and mounts allowed; the command sandbox inside is the boundary. It is recommended for Windlass and Codex, which use it. Claude Code and OpenCode run only on the hardened profile. See [Allowed profiles](/docs/runner#allowed-profiles).
+**Allow Windlass's command sandbox.** A new machine offers only **Hardened Docker on your machine**: the agent's commands run directly in the session's container, with the container's network. Setup allows it unless you choose otherwise at its **Profile** step; with the Docker commands, add `--allow-profile docker-windlass-sandbox` to also offer **Docker + Windlass sandbox on your machine**, which puts a second wall around each command: Windlass (or Codex or Claude Code, each with its own sandbox) runs every command in a sandbox without network that cannot read the session's token file. To let that sandbox run, the session's container is started with AppArmor and system paths unconfined, and with user namespaces and mounts allowed; the command sandbox inside is the boundary. It is recommended for Windlass, Codex and Claude Code, which use it. OpenCode runs only on the hardened profile. See [Allowed profiles](/docs/runner#allowed-profiles).
 
 An account can connect up to 3 machines by default, or 10 on Pro where plans are offered.
 
@@ -323,7 +323,12 @@ An agent runs only on a machine whose runner was started with its flag: `--harne
 
 The runner does not save `--harness`. Give it each time you start the runner, or the agent is no longer offered.
 
-Claude Code and OpenCode run only in the hardened profile, **Hardened Docker on your machine "…"**. Either can run a Quick item or an approved Plan-first subtask on this machine, without asking (see [Choose the agent](/docs/factory#choose-the-agent)).
+OpenCode runs only in the hardened profile, **Hardened Docker on your machine "…"**. It can run a Quick item or an approved Plan-first subtask on this machine, without asking (see [Choose the agent](/docs/factory#choose-the-agent)).
+
+Claude Code runs in both profiles:
+
+- **Hardened Docker (the default).** Commands run as `agent` in the session's container, under the machine's egress setting. A Quick item or an approved Plan-first subtask runs without asking.
+- **Windlass sandbox.** Every command runs in Claude Code's own sandbox, without network and unable to reach anything listening in the container, such as the platform's tools; it can change files in the workspace only. Claude Code's own edits outside the workspace and its web tools are refused. A request to run a command outside the sandbox is ignored: the command runs in it anyway, and a repository's `.claude/settings.json` cannot change that. Claude Code is offered here only once the runner has checked that its sandbox works on this machine. A Quick item can run here; a Plan-first subtask runs in the hardened profile, and the platform leaves your repository's checks to CI here, as for Codex.
 
 Codex runs in both profiles, with different modes:
 

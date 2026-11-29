@@ -202,6 +202,8 @@ const probe = either(object({ ok: oneOf(true) }), object({ ok: oneOf(false), rea
  *   memory-events    a connect's `memoryEvents`: the session can read its container's memory limit and OOM kills
  *   blocked-network  restricted proxy observation on the session socket (report and connect flags)
  *   sign-in-reason   a harness entry's `signInReason`: why its sign-in could not be checked ("unknown")
+ *   sandbox-checked  a harness entry's `sandboxChecked`: the agent's own command sandbox passed the runner's check on
+ *                    the Windlass sandbox profile (Claude Code; Codex reports its checked modes in `modes`)
  *   environment-image  a connect's `image`: the Docker image id the sandbox was made from, which a prepared
  *                    environment records (docs/github-and-repositories.md, "A repository's prepared environment")
  *   resumable-conversation  the report's `resumableConversation`: the runner keeps a session's processes,
@@ -225,6 +227,7 @@ export const SERVER_CAPABILITIES = [
 	"start-times",
 	"store-limits",
 	"sign-in-reason",
+	"sandbox-checked",
 	"blocked-network",
 	"environment-image",
 	"resumable-conversation",
@@ -402,6 +405,7 @@ const harnessEntry = object({
 	loginGeneration: optional(is<string>(v => typeof v === "string" && /^[0-9a-f]{32}$/.test(v))),
 	modes: optional(list(line(64), 16)),
 	modeReason: optional(line(500)),
+	sandboxChecked: optional(oneOf(true)),
 	optionsDigest: optional(digest),
 	optionsCheckedAt: optional(time),
 	adapter: line(64),
@@ -527,6 +531,8 @@ export function reportFor<R extends Report>(report: R, named: readonly string[] 
 	// A field inside each harness entry: taken out of every entry for a server that does not read it.
 	if (!named?.includes("sign-in-reason") && kept.harnesses)
 		kept.harnesses = kept.harnesses.map(({ signInReason: _, ...entry }) => entry);
+	if (!named?.includes("sandbox-checked") && kept.harnesses)
+		kept.harnesses = kept.harnesses.map(({ sandboxChecked: _, ...entry }) => entry);
 	if (!named?.includes("harness-key-relay") && kept.harnesses)
 		kept.harnesses = kept.harnesses.map(({ keyRelay: _, machineProviders: __, ...entry }) => entry);
 	return kept as R;

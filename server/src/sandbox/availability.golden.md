@@ -98,14 +98,14 @@ no repository; every other kind of work has one.
 | session | ready Strict | ready Open | strict-denied Strict | strict-denied Open |
 | --- | --- | --- | --- | --- |
 | windlass | yes | yes | profile_not_allowed | yes |
-| claude | agent_needs_isolation | yes | agent_needs_isolation | yes |
+| claude | yes | yes | profile_not_allowed | yes |
 | opencode | agent_needs_isolation | yes | agent_needs_isolation | yes |
 | codex | yes | yes | profile_not_allowed | yes |
 
 | quick | ready Strict | ready Open | strict-denied Strict | strict-denied Open |
 | --- | --- | --- | --- | --- |
 | windlass | yes | yes | profile_not_allowed | yes |
-| claude | agent_needs_isolation | yes | agent_needs_isolation | yes |
+| claude | yes | yes | profile_not_allowed | yes |
 | opencode | agent_needs_isolation | yes | agent_needs_isolation | yes |
 | codex | yes | yes | profile_not_allowed | yes |
 
@@ -119,7 +119,7 @@ no repository; every other kind of work has one.
 | planner | ready Strict | ready Open | strict-denied Strict | strict-denied Open |
 | --- | --- | --- | --- | --- |
 | windlass | yes | yes | profile_not_allowed | yes |
-| claude | agent_needs_isolation | yes | agent_needs_isolation | yes |
+| claude | yes | yes | profile_not_allowed | yes |
 | opencode | agent_needs_isolation | yes | agent_needs_isolation | yes |
 | codex | yes | yes | profile_not_allowed | yes |
 
@@ -128,14 +128,14 @@ no repository; every other kind of work has one.
 | session | codex-unchecked Strict | codex-unchecked Open | no-command-sandbox Strict | no-command-sandbox Open | no-claude Strict | no-claude Open |
 | --- | --- | --- | --- | --- | --- | --- |
 | windlass | yes | yes | profile_unavailable | yes | yes | yes |
-| claude | agent_needs_isolation | yes | agent_needs_isolation | yes | machine_lacks_agent | machine_lacks_agent |
+| claude | yes | yes | profile_unavailable | yes | machine_lacks_agent | machine_lacks_agent |
 | opencode | agent_needs_isolation | yes | agent_needs_isolation | yes | agent_needs_isolation | yes |
 | codex | sandbox_check_missing | yes | profile_unavailable | yes | yes | yes |
 
 | quick | codex-unchecked Strict | codex-unchecked Open | no-command-sandbox Strict | no-command-sandbox Open | no-claude Strict | no-claude Open |
 | --- | --- | --- | --- | --- | --- | --- |
 | windlass | yes | yes | profile_unavailable | yes | yes | yes |
-| claude | agent_needs_isolation | yes | agent_needs_isolation | yes | machine_lacks_agent | machine_lacks_agent |
+| claude | yes | yes | profile_unavailable | yes | machine_lacks_agent | machine_lacks_agent |
 | opencode | agent_needs_isolation | yes | agent_needs_isolation | yes | agent_needs_isolation | yes |
 | codex | sandbox_check_missing | yes | profile_unavailable | yes | yes | yes |
 
@@ -149,7 +149,7 @@ no repository; every other kind of work has one.
 | planner | codex-unchecked Strict | codex-unchecked Open | no-command-sandbox Strict | no-command-sandbox Open | no-claude Strict | no-claude Open |
 | --- | --- | --- | --- | --- | --- | --- |
 | windlass | yes | yes | profile_unavailable | yes | yes | yes |
-| claude | agent_needs_isolation | yes | agent_needs_isolation | yes | machine_lacks_agent | machine_lacks_agent |
+| claude | yes | yes | profile_unavailable | yes | machine_lacks_agent | machine_lacks_agent |
 | opencode | agent_needs_isolation | yes | agent_needs_isolation | yes | agent_needs_isolation | yes |
 | codex | sandbox_check_missing | yes | profile_unavailable | yes | yes | yes |
 
@@ -158,14 +158,14 @@ no repository; every other kind of work has one.
 | session | signed-out Strict | signed-out Open | signed-out-keys Strict | signed-out-keys Open | signed-out-plans Strict | signed-out-plans Open |
 | --- | --- | --- | --- | --- | --- | --- |
 | windlass | yes | yes | yes | yes | yes | yes |
-| claude | agent_needs_isolation | yes | agent_needs_isolation | yes | agent_needs_isolation | yes |
+| claude | yes | yes | yes | yes | yes | yes |
 | opencode | agent_needs_isolation | yes | agent_needs_isolation | yes | agent_needs_isolation | yes |
 | codex | yes | yes | yes | yes | yes | yes |
 
 | quick | signed-out Strict | signed-out Open | signed-out-keys Strict | signed-out-keys Open | signed-out-plans Strict | signed-out-plans Open |
 | --- | --- | --- | --- | --- | --- | --- |
 | windlass | yes | yes | yes | yes | yes | yes |
-| claude | agent_needs_isolation | nothing_pays | agent_needs_isolation | yes | agent_needs_isolation | yes |
+| claude | nothing_pays | nothing_pays | yes | yes | yes | yes |
 | opencode | agent_needs_isolation | not_signed_in | agent_needs_isolation | yes | agent_needs_isolation | not_signed_in |
 | codex | nothing_pays | nothing_pays | yes | yes | yes | yes |
 
@@ -179,7 +179,7 @@ no repository; every other kind of work has one.
 | planner | signed-out Strict | signed-out Open | signed-out-keys Strict | signed-out-keys Open | signed-out-plans Strict | signed-out-plans Open |
 | --- | --- | --- | --- | --- | --- | --- |
 | windlass | yes | yes | yes | yes | yes | yes |
-| claude | agent_needs_isolation | nothing_pays | agent_needs_isolation | yes | agent_needs_isolation | yes |
+| claude | nothing_pays | nothing_pays | yes | yes | yes | yes |
 | opencode | agent_needs_isolation | not_signed_in | agent_needs_isolation | yes | agent_needs_isolation | not_signed_in |
 | codex | nothing_pays | nothing_pays | yes | yes | yes | yes |
 
@@ -188,14 +188,14 @@ no repository; every other kind of work has one.
 | session | sign-in-unknown Strict | sign-in-unknown Open | codex-method-unknown Strict | codex-method-unknown Open |
 | --- | --- | --- | --- | --- |
 | windlass | yes | yes | yes | yes |
-| claude | agent_needs_isolation | yes | agent_needs_isolation | yes |
+| claude | yes | yes | yes | yes |
 | opencode | agent_needs_isolation | yes | agent_needs_isolation | yes |
 | codex | yes | yes | yes | yes |
 
 | quick | sign-in-unknown Strict | sign-in-unknown Open | codex-method-unknown Strict | codex-method-unknown Open |
 | --- | --- | --- | --- | --- |
 | windlass | yes | yes | yes | yes |
-| claude | agent_needs_isolation | sign_in_unknown | agent_needs_isolation | yes |
+| claude | sign_in_unknown | sign_in_unknown | yes | yes |
 | opencode | agent_needs_isolation | sign_in_unknown | agent_needs_isolation | yes |
 | codex | sign_in_unknown | sign_in_unknown | sign_in_method | sign_in_method |
 
@@ -209,7 +209,7 @@ no repository; every other kind of work has one.
 | planner | sign-in-unknown Strict | sign-in-unknown Open | codex-method-unknown Strict | codex-method-unknown Open |
 | --- | --- | --- | --- | --- |
 | windlass | yes | yes | yes | yes |
-| claude | agent_needs_isolation | sign_in_unknown | agent_needs_isolation | yes |
+| claude | sign_in_unknown | sign_in_unknown | yes | yes |
 | opencode | agent_needs_isolation | sign_in_unknown | agent_needs_isolation | yes |
 | codex | sign_in_unknown | sign_in_unknown | sign_in_method | sign_in_method |
 
@@ -218,14 +218,14 @@ no repository; every other kind of work has one.
 | session | no-network Strict | no-network Open | outdated Strict | outdated Open |
 | --- | --- | --- | --- | --- |
 | windlass | yes | yes | runner_outdated | runner_outdated |
-| claude | agent_needs_isolation | yes | runner_outdated | runner_outdated |
+| claude | yes | yes | runner_outdated | runner_outdated |
 | opencode | agent_needs_isolation | yes | runner_outdated | runner_outdated |
 | codex | yes | yes | runner_outdated | runner_outdated |
 
 | quick | no-network Strict | no-network Open | outdated Strict | outdated Open |
 | --- | --- | --- | --- | --- |
 | windlass | no_network_for_repo | no_network_for_repo | runner_outdated | runner_outdated |
-| claude | agent_needs_isolation | no_network_for_repo | runner_outdated | runner_outdated |
+| claude | no_network_for_repo | no_network_for_repo | runner_outdated | runner_outdated |
 | opencode | agent_needs_isolation | no_network_for_repo | runner_outdated | runner_outdated |
 | codex | no_network_for_repo | no_network_for_repo | runner_outdated | runner_outdated |
 
@@ -239,7 +239,7 @@ no repository; every other kind of work has one.
 | planner | no-network Strict | no-network Open | outdated Strict | outdated Open |
 | --- | --- | --- | --- | --- |
 | windlass | no_network_for_repo | no_network_for_repo | runner_outdated | runner_outdated |
-| claude | agent_needs_isolation | no_network_for_repo | runner_outdated | runner_outdated |
+| claude | no_network_for_repo | no_network_for_repo | runner_outdated | runner_outdated |
 | opencode | agent_needs_isolation | no_network_for_repo | runner_outdated | runner_outdated |
 | codex | no_network_for_repo | no_network_for_repo | runner_outdated | runner_outdated |
 
@@ -258,8 +258,10 @@ no repository; every other kind of work has one.
 | windlass | part | machine Strict | none |
 | claude | session | Hosted Open | publish_asks_every_time, own_mcp_servers_not_passed |
 | claude | session | machine Open | publish_asks_every_time, own_mcp_servers_not_passed |
+| claude | session | machine Strict | publish_asks_every_time, checks_left_to_ci, own_mcp_servers_not_passed |
 | claude | quick | Hosted Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
 | claude | quick | machine Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| claude | quick | machine Strict | no_screenshots, publish_asks_every_time, checks_left_to_ci, own_mcp_servers_not_passed |
 | claude | part | Hosted Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
 | claude | part | machine Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
 | opencode | session | Hosted Open | publish_asks_every_time, own_mcp_servers_not_passed |
@@ -283,8 +285,8 @@ no repository; every other kind of work has one.
 | --- | --- | --- | --- | --- | --- |
 | windlass | session | e2b, e2b-open, daytona | docker-windlass-sandbox, docker-hardened | docker-hardened | docker-windlass-sandbox, docker-hardened |
 | windlass | quick | e2b, e2b-open, daytona | docker-windlass-sandbox, docker-hardened | docker-hardened | docker-windlass-sandbox, docker-hardened |
-| claude | session | e2b-open, daytona | docker-hardened | docker-hardened | docker-hardened |
-| claude | quick | e2b-open, daytona | docker-hardened | docker-hardened | docker-hardened |
+| claude | session | e2b-open, daytona | docker-windlass-sandbox, docker-hardened | docker-hardened | docker-windlass-sandbox, docker-hardened |
+| claude | quick | e2b-open, daytona | docker-hardened, docker-windlass-sandbox | docker-hardened | docker-hardened, docker-windlass-sandbox |
 | opencode | session | e2b-open, daytona | docker-hardened | docker-hardened | docker-hardened |
 | opencode | quick | e2b-open, daytona | docker-hardened | docker-hardened | docker-hardened |
 | codex | session | e2b-open, daytona | docker-windlass-sandbox, docker-hardened | docker-hardened | docker-hardened |

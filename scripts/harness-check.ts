@@ -1569,8 +1569,15 @@ async function clientCheck(state: string) {
 		assert.equal(initialSessionModes("docker-hardened", "claude", false).mode, "auto");
 		assert.deepEqual(
 			[CLAUDE.itemModes, OPENCODE.itemModes],
-			[{ "docker-hardened": "bypassPermissions" }, { "docker-hardened": "build" }],
+			[
+				{ "docker-hardened": "bypassPermissions", "docker-windlass-sandbox": "bypassPermissions" },
+				{ "docker-hardened": "build" },
+			],
 		);
+		// On Strict Claude Code's own sandbox holds the commands, whatever its mode; Open stays its default.
+		assert.equal(initialSessionModes("docker-windlass-sandbox", "claude", true).mode, "bypassPermissions");
+		assert.deepEqual(CLAUDE.sandboxedOn, ["docker-windlass-sandbox"]);
+		assert.equal(Object.keys(CLAUDE.itemModes)[0], "docker-hardened");
 		answers.length = 0;
 		methods.length = 0;
 		const chosen: string[] = [];

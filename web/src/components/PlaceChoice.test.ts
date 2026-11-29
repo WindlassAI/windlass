@@ -6,7 +6,7 @@ import { agentChoices } from "../lib/subtask-agents";
 import { itemAgentLine, itemHarnesses, itemProfilesHere, offeredHarnesses, onPullRequest } from "./PlaceChoice";
 
 const machine = (
-	harnesses: { id: string; signIn: string; modes?: string[] }[],
+	harnesses: { id: string; signIn: string; modes?: string[]; sandboxChecked?: true }[],
 	profiles = ["docker-hardened", "docker-windlass-sandbox"],
 ) =>
 	({
@@ -77,11 +77,15 @@ describe("itemProfilesHere", () => {
 		).toEqual(["docker-hardened"]);
 	});
 
-	it("runs Claude Code and OpenCode items only on Docker, hardened", () => {
+	it("runs Claude Code items on Strict only where the runner checked its sandbox, and OpenCode's only on Docker, hardened", () => {
 		const bench = machine([{ id: "claude", signIn: "token" }]);
 		expect(itemProfilesHere(bench, "claude")).toEqual(["docker-hardened"]);
+		expect(itemProfilesHere(machine([{ id: "claude", signIn: "token", sandboxChecked: true }]), "claude")).toEqual([
+			"docker-hardened",
+			"docker-windlass-sandbox",
+		]);
 		expect(
-			itemProfilesHere(machine([{ id: "claude", signIn: "token" }], ["docker-windlass-sandbox"]), "claude"),
+			itemProfilesHere(machine([{ id: "opencode", signIn: "token" }], ["docker-windlass-sandbox"]), "opencode"),
 		).toEqual([]);
 	});
 });
@@ -95,6 +99,9 @@ describe("itemAgentLine", () => {
 			/^Codex works in its own sandbox, without network, and runs Quick\. A request to leave the sandbox ends the step\./,
 		);
 		expect(itemAgentLine("claude", "docker-hardened")).toMatch(/^Claude Code works in Open isolation, without asking/);
+		expect(itemAgentLine("claude", "docker-windlass-sandbox")).toMatch(
+			/^Claude Code works in its own sandbox, without network, and runs Quick\. A request to leave the sandbox is ignored/,
+		);
 	});
 	it("says the platform runs the repository's saved checks for every machine agent", () => {
 		for (const harness of ["claude", "opencode", "codex"] as const)

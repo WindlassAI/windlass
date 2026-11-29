@@ -81,6 +81,7 @@ interface MachineOptions {
 	signedIn?: boolean;
 	strictAllowed?: boolean;
 	codexChecked?: boolean;
+	claudeChecked?: boolean;
 	codexMethod?: boolean;
 	unknown?: boolean;
 	commandSandbox?: boolean;
@@ -97,6 +98,7 @@ function machineOf(name: string, options: MachineOptions = {}): MachineSummary {
 		signedIn = true,
 		strictAllowed = true,
 		codexChecked = true,
+		claudeChecked = true,
 		codexMethod = true,
 		unknown = false,
 		commandSandbox = true,
@@ -108,7 +110,7 @@ function machineOf(name: string, options: MachineOptions = {}): MachineSummary {
 	const signIn = unknown ? ("unknown" as const) : signedIn ? ("token" as const) : ("none" as const);
 	const base = { adapter: "a", image: "i", keyRelay: true as const, signIn };
 	const raw = {
-		claude: { ...base, id: "claude" as const },
+		claude: { ...base, id: "claude" as const, ...(claudeChecked && { sandboxChecked: true as const }) },
 		opencode: { ...base, id: "opencode" as const, machineProviders: signedIn ? ["anthropic"] : [] },
 		codex: {
 			...base,
@@ -155,7 +157,12 @@ const machines = {
 	ready: machineOf("ready"),
 	strictDenied: machineOf("strict-denied", { strictAllowed: false }),
 	codexUnchecked: machineOf("codex-unchecked", { codexChecked: false }),
-	noCommandSandbox: machineOf("no-command-sandbox", { commandSandbox: false, codexChecked: false }),
+	noCommandSandbox: machineOf("no-command-sandbox", {
+		commandSandbox: false,
+		codexChecked: false,
+		claudeChecked: false,
+	}),
+	claudeUnchecked: machineOf("claude-unchecked", { claudeChecked: false }),
 	noClaude: machineOf("no-claude", { agents: ["opencode", "codex"] }),
 	signedOut: machineOf("signed-out", { signedIn: false }),
 	signedOutKeys: machineOf("signed-out-keys", { signedIn: false, keys: ["openai", "anthropic"] }),
@@ -460,7 +467,7 @@ test("it decides as today's rules do", () => {
 
 test("a refusal is one sentence and what to do about it", () => {
 	const strict = availability({
-		agent: "claude",
+		agent: "opencode",
 		role: "quick",
 		place: on(machines.ready),
 		profile: "docker-windlass-sandbox",
@@ -469,7 +476,7 @@ test("a refusal is one sentence and what to do about it", () => {
 	assert.deepEqual(strict, {
 		ok: false,
 		code: "agent_needs_isolation",
-		message: `${harnessName("claude")} runs only in Open isolation on “ready”.`,
+		message: `${harnessName("opencode")} runs only in Open isolation on “ready”.`,
 		fix: { text: "Choose Open isolation.", where: "here" },
 	});
 
@@ -527,15 +534,42 @@ test("without a profile it takes the agent's own default, else says why not", ()
 	assert.equal(codex.ok && codex.profile, "docker-windlass-sandbox");
 	const unchecked = quick("codex", machines.codexUnchecked);
 	assert.equal(unchecked.ok && unchecked.profile, "docker-hardened");
+	// Claude Code keeps Open as its default; Strict is chosen, and only where the runner checked its sandbox.
+	const claude = quick("claude", machines.ready);
+	assert.equal(claude.ok && claude.profile, "docker-hardened");
+	const strictClaude = availability({
+		agent: "claude",
+		role: "quick",
+		place: on(machines.ready),
+		profile: "docker-windlass-sandbox",
+		credentials: everything,
+	});
+	assert.ok(strictClaude.ok, JSON.stringify(strictClaude));
+	assert.deepEqual(
+		strictClaude.notes.map(n => n.code),
+		["no_screenshots", "publish_asks_every_time", "checks_left_to_ci", "own_mcp_servers_not_passed"],
+	);
+	assert.equal(
+		cell(
+			availability({
+				agent: "claude",
+				role: "quick",
+				place: on(machines.claudeUnchecked),
+				profile: "docker-windlass-sandbox",
+				credentials: everything,
+			}),
+		),
+		"sandbox_check_missing",
+	);
 	// "It needs Open" says nothing when Open is what cannot be used.
 	assert.equal(cell(quick("claude", machines.signedOut)), "nothing_pays");
 });
 
 test("a work item's place says the rule and what to do, not a list of things to check", () => {
 	const claude = harnessName("claude");
-	const strict = `${claude} runs only in Open isolation on “ready”. Choose Open isolation.`;
+	const strict = `${harnessName("opencode")} runs only in Open isolation on “ready”. Choose Open isolation.`;
 	const run = resolveRun(
-		{ item: { place: { machine: "ready" }, harness: "claude", machineProfile: "docker-windlass-sandbox" } },
+		{ item: { place: { machine: "ready" }, harness: "opencode", machineProfile: "docker-windlass-sandbox" } },
 		"builder",
 	);
 	const refusedStrict = checkRunPlace(run, [machines.ready]);
@@ -549,7 +583,7 @@ test("a work item's place says the rule and what to do, not a list of things to 
 	);
 	assert.equal(checkRunPlace(denied, [machines.strictDenied]).refusal, undefined);
 	assert.equal(
-		placeProblem({ place: { machine: "ready" }, harness: "claude", machineProfile: "docker-windlass-sandbox" }, [
+		placeProblem({ place: { machine: "ready" }, harness: "opencode", machineProfile: "docker-windlass-sandbox" }, [
 			machines.ready,
 		]),
 		strict,
@@ -614,4 +648,22 @@ test("an agent that builds Plan-first parts plans the items it builds, where it 
 	);
 	// Nobody watches planning: the agent must be paid for there already.
 	assert.equal(plan("claude", machines.signedOut), "nothing_pays");
+});
+
+test("a runner reports an agent's own sandbox check only to a server that reads it", async () => {
+	const { parseRunnerFrame, reportFor } = await import("../runner/control.js");
+	const report = {
+		kind: "report" as const,
+		commandSandbox: { ok: true as const },
+		docker: { ok: true as const },
+		freeDiskBytes: null,
+		sandboxes: [],
+		harnesses: [
+			{ id: "claude" as const, signIn: "token" as const, adapter: "a", image: "i", sandboxChecked: true as const },
+		],
+	};
+	assert.deepEqual(parseRunnerFrame(JSON.stringify(reportFor(report, ["sandbox-checked"]))), report);
+	const older = reportFor(report, []);
+	assert.ok(!("sandboxChecked" in older.harnesses[0]!));
+	assert.deepEqual(parseRunnerFrame(JSON.stringify(older)), older);
 });

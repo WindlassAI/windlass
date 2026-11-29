@@ -84,7 +84,15 @@ export type ListedProfile = Pick<SandboxProfile, "id" | "available" | "platformK
 /** An agent as a machine's runner last reported it, with the account's keys and plans applied. */
 export type ReportedAgent = Pick<
 	NonNullable<MachineSummary["harnesses"]>[number],
-	"id" | "signIn" | "method" | "modes" | "platformKeys" | "machineProviders" | "keyRelay" | "paysWith"
+	| "id"
+	| "signIn"
+	| "method"
+	| "modes"
+	| "sandboxChecked"
+	| "platformKeys"
+	| "machineProviders"
+	| "keyRelay"
+	| "paysWith"
 >;
 export type MachineFacts = Pick<MachineSummary, "name" | "os" | "arch" | "allowedProfiles" | "egress" | "warnings"> & {
 	profiles: readonly ListedProfile[];
@@ -330,7 +338,7 @@ function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {
 			message: `${name} runs every command and edit without asking you.`,
 			...((role === "part" || role === "repair") && { confirm: true as const }),
 		});
-	if (unattended(role) && sandboxed)
+	if (unattended(role) && sandboxed && acp?.sandboxEscape === "ends-step")
 		notes.push({ code: "leaving_sandbox_ends_step", message: `If ${name} asks to leave its sandbox, the step ends.` });
 	if (unattended(role) && !caps.reportScreenshots)
 		notes.push({ code: "no_screenshots", message: `${name} files no screenshots with its report.` });
@@ -403,9 +411,9 @@ function refusal(ask: Ask, profile: SandboxProfileId): Refusal | null {
 	if (!offered) return { code: "profile_unknown" };
 	if (!offered.available) return { code: "profile_unavailable", detail: offered.unavailableReason };
 	if (acp && entry) {
-		// Where its commands run in its own sandbox, the runner must have checked the mode it starts in.
+		// Where its commands run in its own sandbox, the runner must have checked it: Codex's by the mode it starts in.
 		const mode = itemModeOf(agent, profile);
-		if (acp.sandboxedOn.includes(profile) && !(mode && entry.modes?.includes(mode)))
+		if (acp.sandboxedOn.includes(profile) && !entry.sandboxChecked && !(mode && entry.modes?.includes(mode)))
 			return { code: "sandbox_check_missing" };
 		if (unattended(role)) {
 			// An agent a plan pays for is connected on Connections; the others sign in on the machine.

@@ -1,6 +1,7 @@
 // What the runner does differently per machine harness, one record each, so callers read a field instead of comparing ids.
 import type { ModelProvider } from "../../server/src/contract.js";
 import { innerModesReason } from "../../server/src/sandbox/codex-modes.js";
+import { DOCKER_BWRAP_PROBE } from "../../server/src/sandbox/docker-flags.js";
 import { keyRelayUrl, openCodeCredentials, prepareRelay, type ProviderLogin } from "./claude-relay.js";
 import { changeClaudeLogin, claudeLoginFromStdin } from "./harness-login.js";
 import { changeProviderLogin, currentProvider } from "./opencode-login.js";
@@ -16,8 +17,12 @@ type Credentials = { env: Record<string, string>; close?: () => Promise<void> };
 export interface MachineHarnessRecord {
 	/** Refusal when the runner was started without this harness. */
 	notEnabled: string;
-	/** Whether it may also run on the Windlass sandbox profile once its inner sandbox probe passed (Codex); otherwise docker-hardened only. */
-	innerProfile: boolean;
+	/**
+	 * Commands that check its own command sandbox, each run in a throwaway container of its image on the Windlass sandbox
+	 * profile, with the variables its record gives that profile (`sandboxEnv`). Where all pass it may also run there (Codex,
+	 * Claude Code); without any, docker-hardened only.
+	 */
+	innerProbe?: readonly (readonly string[])[];
 	/** Refusal for a profile it cannot run on. */
 	profileRefusal: string;
 	/** Refusal replacing a missing pinned image's error; without one, the image error is passed on. */
@@ -48,6 +53,13 @@ export interface MachineHarnessRecord {
 	signedOut: string;
 }
 
+/**
+ * Claude Code's Strict policy is the one its container is pointed at, it turns the sandbox on and fails rather than run a
+ * command unsandboxed, socat is there for its network bridge, and bubblewrap starts (the arguments after the script).
+ */
+const CLAUDE_SANDBOX_PROBE =
+	'command -v socat >/dev/null && jq -e ".sandbox.enabled == true and .sandbox.failIfUnavailable == true and .sandbox.allowUnsandboxedCommands == false" "$CLAUDE_CODE_MANAGED_SETTINGS_PATH/managed-settings.json" >/dev/null && exec "$@"';
+
 /** The model relay's forwarder in the sandbox, where a plan turn's forwarder listens too (egress-proxy.mjs `wlp-model-forward`). */
 const PLAN_RELAY_ORIGIN = new URL(MODEL_RELAY_URL).origin;
 
@@ -56,8 +68,10 @@ const relayCredentials = (m: MachineDocker, nonce: string) => prepareRelay(m, no
 export const MACHINE_HARNESSES: Record<MachineHarness, MachineHarnessRecord> = {
 	claude: {
 		notEnabled: "Claude Code is not turned on on this machine: start the runner with --harness claude.",
-		innerProfile: false,
-		profileRefusal: "Claude Code requires the docker-hardened profile.",
+		// Its sandbox needs socat beside bubblewrap, and refuses to run a command when it cannot start (`failIfUnavailable`).
+		innerProbe: [["sh", "-c", CLAUDE_SANDBOX_PROBE, "probe", ...DOCKER_BWRAP_PROBE]],
+		profileRefusal:
+			"Claude Code runs on docker-windlass-sandbox only where the runner's check of its own sandbox passed; use docker-hardened.",
 		missingImage:
 			"The pinned Claude Code image is missing on this machine. Update the runner and start it with --harness claude.",
 		unprefixedNames: true,
@@ -75,7 +89,14 @@ export const MACHINE_HARNESSES: Record<MachineHarness, MachineHarnessRecord> = {
 	},
 	codex: {
 		notEnabled: "Start the runner with --harness codex.",
-		innerProfile: true,
+		innerProbe: ["read-only", "workspace-write"].map(mode => [
+			"codex",
+			"-c",
+			`sandbox_mode="${mode}"`,
+			"sandbox",
+			"--",
+			"/bin/true",
+		]),
 		profileRefusal: innerModesReason,
 		unprefixedNames: false,
 		deniedHosts: () => ["api.openai.com", "auth.openai.com", "chatgpt.com"],
@@ -100,7 +121,6 @@ export const MACHINE_HARNESSES: Record<MachineHarness, MachineHarnessRecord> = {
 	},
 	opencode: {
 		notEnabled: "Start the runner with --harness opencode.",
-		innerProfile: false,
 		profileRefusal: "OpenCode requires the docker-hardened profile.",
 		unprefixedNames: false,
 		deniedHosts: () => providerHosts,

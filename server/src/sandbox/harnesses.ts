@@ -186,11 +186,22 @@ export interface AcpProfile {
 	 */
 	itemModes: Partial<Record<SandboxProfileId, string>>;
 	/**
-	 * The profiles where the agent's commands run in its own sandbox and every request to leave it is refused
-	 * (Codex on the Windlass sandbox profile). An item there does not "work without asking": a request ends
-	 * the step (acp-harness.ts).
+	 * The profiles where the agent's commands run in its own sandbox and no request to leave it is granted (Codex
+	 * and Claude Code on the Windlass sandbox profile; `sandboxEscape` says what becomes of one). The runner offers
+	 * such a profile only once its check of that sandbox passed (availability.ts `sandbox_check_missing`).
 	 */
 	sandboxedOn: SandboxProfileId[];
+	/**
+	 * Variables its container is started with on a profile of `sandboxedOn`, which turn its own sandbox on there:
+	 * Claude Code reads its policy from another root-owned folder of the image (sandbox/harness/claude/Dockerfile).
+	 */
+	sandboxEnv?: Partial<Record<SandboxProfileId, Record<string, string>>>;
+	/**
+	 * What happens when it asks to run a command outside its sandbox on a profile of `sandboxedOn`: the request is
+	 * refused and the step ends (Codex: acp-harness.ts, codex-modes.ts), or its policy ignores the request and the
+	 * command runs in the sandbox anyway (Claude Code's `allowUnsandboxedCommands: false`).
+	 */
+	sandboxEscape?: "ends-step" | "ignored";
 	/**
 	 * How a work item counts the tokens this agent reports. "budget": against the item's token budget (an
 	 * API key, billed by token). "subscription": shown, never counted, since a subscription is not billed by
@@ -240,12 +251,15 @@ export const CLAUDE: AcpProfile = {
 	name: "Claude Code",
 	command: ["wlp-claude-acp"],
 	leftovers: "claude-agent-acp",
-	profiles: ["docker-hardened"],
+	profiles: ["docker-hardened", "docker-windlass-sandbox"],
 	steering: "_session/steering",
 	signedOutCodes: [-32000],
 	// Offered where the adapter is not root (the container's agent user is uid 1000) and the managed settings do not disable it.
-	itemModes: { "docker-hardened": "bypassPermissions" },
-	sandboxedOn: [],
+	// On Strict its policy keeps every command in its sandbox and denies its own edits outside the workspace, in any mode.
+	itemModes: { "docker-hardened": "bypassPermissions", "docker-windlass-sandbox": "bypassPermissions" },
+	sandboxedOn: ["docker-windlass-sandbox"],
+	sandboxEnv: { "docker-windlass-sandbox": { CLAUDE_CODE_MANAGED_SETTINGS_PATH: "/etc/claude-code-strict" } },
+	sandboxEscape: "ignored",
 	itemTokens: "sign-in",
 	itemSignIns: ["subscription", "api-key"],
 	items: true,
@@ -293,6 +307,7 @@ export const CODEX: AcpProfile = {
 	// refused (codex-modes.ts); Container access asks nothing, the container being the boundary.
 	itemModes: { "docker-windlass-sandbox": "workspace-write", "docker-hardened": "agent-full-access" },
 	sandboxedOn: ["docker-windlass-sandbox"],
+	sandboxEscape: "ends-step",
 	itemTokens: "sign-in",
 	itemSignIns: ["chatgpt", "api-key"],
 	items: true,

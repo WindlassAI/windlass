@@ -182,7 +182,7 @@ export const hardenedRefusal = (agent: HarnessId, list: readonly string[]) => {
 	const what = marker
 		? `On “Open” ${name} cannot sandbox commands once it is told of such text, so the text would go to the agent labelled only, and its commands would run outside Windlass's sandbox, with the container's network and the session's access token.`
 		: `On “Open” ${name} cannot be told which text is not yours, so the text would go to it labelled only, and its commands would run without asking, with the container's network and the session's access.`;
-	// Codex runs its commands in its own sandbox there (`sandboxedOn`): it is filed again as itself. Any other agent is filed with Windlass.
+	// An agent that runs its commands in its own sandbox there (`sandboxedOn`) is filed again as itself. Any other is filed with Windlass.
 	const own = machineHarness(agent)?.sandboxedOn.includes("docker-windlass-sandbox") ?? false;
 	const elsewhere =
 		marker || own
@@ -207,8 +207,8 @@ export const unmarkedNote = (list: readonly string[]) =>
 
 /**
  * Once per session, for an agent that has no marker at all (Claude Code, OpenCode, Codex). `sandboxed`: its
- * commands run in its own sandbox without network, and a request to leave it ends the step (Codex on
- * "Docker + Windlass sandbox", harnesses.ts `sandboxedOn`). Whether such a turn runs at all on "Docker,
+ * commands run in its own sandbox without network (Codex and Claude Code on "Docker + Windlass sandbox",
+ * harnesses.ts `sandboxedOn`). Whether such a turn runs at all on "Docker,
  * hardened" is decided by `untrustedTurn`, the same for every agent.
  */
 export const agentUnmarkedNote = (agent: string, list: readonly string[], sandboxed = false) =>

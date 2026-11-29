@@ -824,6 +824,11 @@ export class DockerSandboxes implements Sandboxes {
 				...(relay ? ["--label", `${LABEL}.relay-session=${relay.nonce}`, ...relay.env] : []),
 				// The Codex image starts in Container access; on the Windlass sandbox profile it starts inside its own sandbox.
 				...(harness === "codex" ? ["-e", "INITIAL_AGENT_MODE=" + codexDefaultMode(input.profile)] : []),
+				// What turns the agent's own command sandbox on for this profile (harnesses.ts `sandboxEnv`).
+				...Object.entries(machineHarness(harness)?.sandboxEnv?.[input.profile] ?? {}).flatMap(([k, v]) => [
+					"-e",
+					k + "=" + v,
+				]),
 				...(mirror ? ["--mount", mirror] : []),
 				...(volume ? ["-v", `${volume}:${DATA_DIR}`] : []),
 				image,

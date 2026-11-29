@@ -70,6 +70,7 @@ const TITLES = {
 	"runner-docker/suites": "Runner: focused suites and OpenCode",
 	"runner-docker/harness": "Runner: Claude relay and egress",
 	"codex-docker": "Codex image: sandbox, refusals and platform tools",
+	"claude-docker": "Claude Code image: its sandbox on Strict and platform tools",
 };
 const harnessImages = ["claude", "opencode", "codex"];
 const titleOf = job => TITLES[job] ?? job;

@@ -328,13 +328,14 @@ const CURRENT = ["windlass/maxSteps", MARKER];
 				stop.reason.includes(ISSUE),
 			JSON.stringify(stop),
 		);
-		// Codex runs its commands in its own sandbox on "Docker + Windlass sandbox": it is filed again there as itself, not with Windlass.
+		// Codex and Claude Code run their commands in their own sandbox on "Docker + Windlass sandbox": each is filed again there as itself, not with Windlass.
 		if (stop.kind === "stop")
 			expect(
 				`${name}, docker-hardened: the refusal names where to file it again`,
-				agent === "codex"
-					? stop.reason.includes("file the work again on “Strict”, where Codex runs its commands in its own sandbox") &&
-							!stop.reason.includes("with Windlass on")
+				agent === "codex" || agent === "claude"
+					? stop.reason.includes(
+							`file the work again on “Strict”, where ${name} runs its commands in its own sandbox`,
+						) && !stop.reason.includes("with Windlass on")
 					: agent === "windlass" || stop.reason.includes("file the work again with Windlass on “Strict”"),
 				stop.reason,
 			);

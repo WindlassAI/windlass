@@ -144,6 +144,8 @@ const RESERVED_NAMES = [
 	"PAGER",
 	"GIT_PAGER",
 	"GIT_TERMINAL_PROMPT",
+	// Points Claude Code at its Strict policy (harnesses.ts `sandboxEnv`): a secret of this name would turn its sandbox off.
+	"CLAUDE_CODE_MANAGED_SETTINGS_PATH",
 ];
 
 /** Whether the platform, Windlass or the sandbox relies on a variable of this name, in any case of letters. */
