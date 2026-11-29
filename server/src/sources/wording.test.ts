@@ -218,7 +218,7 @@ test("the notices: the item's person for a plan or question, the issue's author 
 	const asking = item({ featurePlan: { questions: [{ id: "a" }, { id: "b", answer: "x" }] } as never });
 	assert.equal(
 		noticeText("plan", asking, filed, "gitlab", "u"),
-		"@parth, the plan for this issue is ready, with 1 question to answer before it can be approved: [Open in Windlass](u).",
+		"@parth, the plan for this issue is ready; 1 question to answer before it can be approved: [Open in Windlass](u).",
 	);
 	const asked = item({ question: { id: "q", kind: "agent_ask", text: "Secret?" } as never });
 	assert.doesNotMatch(noticeText("question", asked, filed, "gitlab", "u")!, /Secret/);

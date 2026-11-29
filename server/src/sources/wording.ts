@@ -90,8 +90,12 @@ export const costOf = (item: FactoryItem) =>
 export const planQuestionsOpen = (item: FactoryItem) =>
 	item.featurePlan ? openPlanQuestions(item.featurePlan).length : 0;
 
-/** "1 question", "2 questions". */
-const questionCount = (n: number) => (n === 1 ? "1 question" : `${n} questions`);
+/**
+ * What holds a plan's approval, in the one clause every place says it in (status line, notices, Slack): "2 questions to
+ * answer before it can be approved".
+ */
+export const questionsFirst = (n: number) =>
+	`${n === 1 ? "1 question" : `${n} questions`} to answer before it can be approved`;
 
 /** Where `item` stands. `note`: what its last ending or reopening said, taken while the item is still in that state. */
 export function statusOf(item: FactoryItem, note: StatusNote | null = null): Status {
@@ -189,7 +193,7 @@ export function statusLine(status: Status, place: Place, _owner: string): string
 			return status.planning ? "Writing a plan." : "Working on it.";
 		case "plan_waiting":
 			return status.questions
-				? `Plan ready; ${questionCount(status.questions)} to answer before it can be approved.`
+				? `Plan ready; ${questionsFirst(status.questions)}.`
 				: `Plan ready, waiting for approval ${place.answers ?? "in Windlass"}.`;
 		case "question_waiting":
 			return `Waiting for an answer to a question ${place.answers ?? "in Windlass"}.`;
@@ -255,9 +259,7 @@ export const notices = {
 	/** The plan for `item`: ready for approval, or first its open questions (`planQuestionsOpen`) to answer. */
 	plan: (owner: string, url: string, place: Place, item: FactoryItem) => {
 		const questions = planQuestionsOpen(item);
-		const ready = questions
-			? `is ready, with ${questionCount(questions)} to answer before it can be approved`
-			: "is ready for your approval";
+		const ready = questions ? `is ready; ${questionsFirst(questions)}` : "is ready for your approval";
 		return signed(place, `${owner}, the plan for ${place.subject} ${ready}: [Open in Windlass](${url}).`);
 	},
 	/** The question's own text stays in Windlass; a place that is not public quotes it under this line. */

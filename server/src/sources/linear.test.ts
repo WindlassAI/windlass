@@ -122,7 +122,7 @@ test("the notices: the plan's parts and budget, the question itself, ready for r
 		body(
 			linearWrite({ key: "notice", id: "plan:q2", notice: "plan", question: "q2" }, scene({ featurePlan: asking })),
 		) ?? "",
-		/^Maya, the plan for this issue is ready, with 2 questions to answer before it can be approved: \[Open in Windlass\]/,
+		/^Maya, the plan for this issue is ready; 2 questions to answer before it can be approved: \[Open in Windlass\]/,
 	);
 	assert.equal(
 		body(linearWrite({ key: "notice", id: "ready:5", notice: "ready" }, scene({ state: "review", pr }))),
