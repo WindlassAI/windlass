@@ -81,7 +81,6 @@ import { ArrowUpIcon, CheckIcon, CloudIcon, MachineIcon, PlusIcon, RepoIcon, Sli
 import { modeMenu } from "./Modes";
 import { codexModes } from "../../../server/src/sandbox/codex-modes.js";
 import {
-	anyOf,
 	hostedAgentProblem,
 	hostedPayer,
 	capabilitiesOf,
@@ -1351,59 +1350,61 @@ export function StartComposer({
 		setModel("");
 		setProviderTab(null);
 	};
+	// The agent follows from what is connected (`connectedAgent`), so choosing one is the exception: it sits below the
+	// models, shut, and opens by itself only when the agent in use is one the person chose or one with a problem.
 	const agentSwitch = (
-		<div className="picker-agents">
-			<div className="agent-switch" role="group" aria-label="Switch agent">
-				{agentButtons.map(({ id, reason }) => {
-					const chosen = harness === id;
-					return (
-						<Tooltip
-							key={id}
-							content={
-								reason
-									? `${HARNESS_NAMES[id]}: ${reason}${unconnected.some(one => one === id) ? " Select it to connect." : ""}`
-									: HARNESS_NAMES[id]
-							}
-						>
-							<button
-								type="button"
-								className={`agent-switch-button${chosen ? " agent-switch-chosen" : ""}`}
-								aria-pressed={chosen}
-								aria-label={HARNESS_NAMES[id]}
-								aria-disabled={!!reason || undefined}
-								onPointerDown={event => event.preventDefault()}
-								onClick={() => {
-									if (!reason) chooseAgent(id);
-									else if (unconnected.some(one => one === id)) navigate(connectRoute(id));
-								}}
-							>
-								<AgentLogo id={id} size={17} />
-							</button>
-						</Tooltip>
-					);
-				})}
-			</div>
-			<span className="picker-agent-name">
-				{HARNESS_NAMES[harness]}
-				<span className="picker-agent-where">
-					{chosenMachine ? `on ${machineName}` : harness === "windlass" ? "hosted or any machine" : "hosted"}
+		<details className="picker-agent-change" open={other !== null || harnessProblem !== null || undefined}>
+			<summary>
+				<span className="picker-agent-summary">
+					Runs with <strong>{HARNESS_NAMES[harness]}</strong>
+					<span className="picker-agent-where">
+						{chosenMachine ? `on ${machineName}` : harness === "windlass" ? "hosted or any machine" : "hosted"}
+					</span>
 				</span>
-			</span>
-			{unconnected.length > 0 ? (
-				<p className="picker-connect" role="note">
-					{anyOf(unconnected.map(id => HARNESS_NAMES[id]))} {unconnected.length === 1 ? "is" : "are"} not connected for
-					Hosted:{" "}
-					{unconnected.map((id, index) => (
-						<span key={id}>
-							{index > 0 ? " · " : null}
-							<a className="link" {...linkProps(connectRoute(id))}>
-								Connect {HARNESS_NAMES[id]}
-							</a>
-						</span>
-					))}
-				</p>
-			) : null}
-		</div>
+				<span className="picker-agent-action">Change</span>
+			</summary>
+			<div className="picker-agents">
+				<div className="agent-switch" role="group" aria-label="Switch agent">
+					{agentButtons.map(({ id, reason }) => {
+						const chosen = harness === id;
+						return (
+							<Tooltip
+								key={id}
+								content={
+									reason
+										? `${HARNESS_NAMES[id]}: ${reason}${unconnected.some(one => one === id) ? " Select it to connect." : ""}`
+										: HARNESS_NAMES[id]
+								}
+							>
+								<button
+									type="button"
+									className={`agent-switch-button${chosen ? " agent-switch-chosen" : ""}`}
+									aria-pressed={chosen}
+									aria-label={HARNESS_NAMES[id]}
+									aria-disabled={!!reason || undefined}
+									onPointerDown={event => event.preventDefault()}
+									onClick={() => {
+										if (!reason) chooseAgent(id);
+										else if (unconnected.some(one => one === id)) navigate(connectRoute(id));
+									}}
+								>
+									<AgentLogo id={id} size={17} />
+								</button>
+							</Tooltip>
+						);
+					})}
+				</div>
+				{unconnected.length > 0 ? (
+					<p className="picker-connect" role="note">
+						Optional: another agent runs on its own plan or key, added on{" "}
+						<a className="link" {...linkProps({ name: "connections" })}>
+							Connections
+						</a>
+						.
+					</p>
+				) : null}
+			</div>
+		</details>
 	);
 	const providerTabs =
 		tabs.length > 1 ? (
@@ -1432,14 +1433,12 @@ export function StartComposer({
 	const reportedName =
 		other && displayModel ? (model ? modelName(modelList, model) : modelLabel(modelList, displayModel)) : null;
 	const agentModel = displayModel ? cleanModelName(displayModel, reportedName) : "default model";
-	const agentSpec: MenuSpec = {
-		label: "Agent and model",
-		width: 340,
-		maxHeight: 540,
-		filter: bySource.size && (modelList?.models.length ?? 0) > 7 ? { placeholder: "Filter models…" } : undefined,
-		header: (
+	const catalogErrors = MACHINE_HARNESS_IDS.some(id => catalogs[id].error);
+	const headerNotes = [harnessProblem, isolationNote, quickNote].some(Boolean) || (!other && !!ignored.model);
+	// Nothing to say above the models: no header, so no empty band.
+	const agentHeader =
+		providerTabs || catalogErrors || headerNotes ? (
 			<>
-				{agentSwitch}
 				{providerTabs}
 				{MACHINE_HARNESS_IDS.map(
 					id =>
@@ -1462,10 +1461,17 @@ export function StartComposer({
 				)}
 				{!other && ignored.model ? <p className="tone-warn">{ignored.model}</p> : null}
 			</>
-		),
+		) : undefined;
+	const agentSpec: MenuSpec = {
+		label: "Agent and model",
+		width: 340,
+		maxHeight: 540,
+		filter: bySource.size && (modelList?.models.length ?? 0) > 7 ? { placeholder: "Filter models…" } : undefined,
+		header: agentHeader,
 		groups: modelGroups,
 		footer: (
 			<>
+				{agentSwitch}
 				{item && other ? (
 					<p className="ui-menu-note">
 						{subtaskHarnessProblem(harness) ??

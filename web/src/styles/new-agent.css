@@ -83,7 +83,47 @@
 	gap: 10px;
 	min-width: 0;
 }
-/* Hosted agents nothing pays for, each with the way to its Connections cell. */
+/* The agent choice, below the models and shut: one line saying which agent runs, with the way to change it. */
+.picker-agent-change {
+	padding: 6px 8px;
+}
+.picker-agent-change > summary {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 10px;
+	cursor: pointer;
+	list-style: none;
+	font-size: 12px;
+	color: var(--ink-dim);
+}
+.picker-agent-change > summary::-webkit-details-marker {
+	display: none;
+}
+.picker-agent-summary {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 6px;
+	min-width: 0;
+}
+.picker-agent-summary strong {
+	font-weight: var(--weight-medium);
+	color: var(--ink);
+}
+.picker-agent-action {
+	flex: none;
+	color: var(--ink-dim);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+.picker-agent-change[open] .picker-agent-action {
+	display: none;
+}
+.picker-agent-change[open] > .picker-agents {
+	margin-top: 8px;
+}
+/* Agents nothing pays for yet: one quiet line to Connections, never a list of things to connect. */
 .picker-connect {
 	flex-basis: 100%;
 	margin: 0;

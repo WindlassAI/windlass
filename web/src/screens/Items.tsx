@@ -658,33 +658,6 @@ export function NewItemDialog({
 								{chosenMachine ? <p className="field-note place-note">{hardenedItemNote(chosenMachine)}</p> : null}
 							</PlaceChoice>
 						) : null}
-						<div className="harness-pick">
-							<span className="label">Agent</span>
-							<Segmented
-								aria-label="Agent"
-								value={agent}
-								disabled={busy}
-								onChange={id => {
-									setAgent(id);
-									setModel("");
-									setEffort("");
-								}}
-								options={[{ id: "windlass" as const, reason: null }, ...agents].map(({ id, reason }) => ({
-									value: id,
-									label: HARNESS_NAMES[id],
-									title: reason ?? undefined,
-									disabled: !!reason,
-								}))}
-							/>
-							{partProblem && orchestrate && modeChoice === "orchestrate" ? (
-								<p className="field-note">{partProblem}</p>
-							) : null}
-							{unavailable.map(({ id, reason }) => (
-								<p key={id} className="field-note">
-									{HARNESS_NAMES[id]}: {reason}
-								</p>
-							))}
-						</div>
 						{modelList && modelList.models.length > 0 ? (
 							<div className="item-agent-fields">
 								<div>
@@ -723,6 +696,36 @@ export function NewItemDialog({
 								) : null}
 							</div>
 						) : null}
+						{/* Last and optional: the agent follows from what is connected unless one is named here. */}
+						<div className="harness-pick">
+							<span className="label">
+								Agent<span className="label-optional">optional</span>
+							</span>
+							<Segmented
+								aria-label="Agent"
+								value={agent}
+								disabled={busy}
+								onChange={id => {
+									setAgent(id);
+									setModel("");
+									setEffort("");
+								}}
+								options={[{ id: "windlass" as const, reason: null }, ...agents].map(({ id, reason }) => ({
+									value: id,
+									label: HARNESS_NAMES[id],
+									title: reason ?? undefined,
+									disabled: !!reason,
+								}))}
+							/>
+							{partProblem && orchestrate && modeChoice === "orchestrate" ? (
+								<p className="field-note">{partProblem}</p>
+							) : null}
+							{unavailable.map(({ id, reason }) => (
+								<p key={id} className="field-note">
+									{HARNESS_NAMES[id]}: {reason}
+								</p>
+							))}
+						</div>
 						<p className="field-note">
 							These choices are for this item only. Your defaults are on Machines and in Settings → Models.
 						</p>

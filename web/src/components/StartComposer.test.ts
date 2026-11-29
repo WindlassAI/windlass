@@ -474,11 +474,21 @@ describe("each picker of the start composer", () => {
 			pop().querySelector('[aria-label="Switch agent"] [aria-label="Claude Code"]')?.getAttribute("aria-disabled") ===
 			"true";
 		expect(claudeDisabled()).toBe(true);
-		// A disabled agent says why and leads straight to its Connections cell.
-		const connect = pop().querySelector<HTMLElement>(".picker-connect")!;
-		expect(connect.textContent).toContain("not connected for Hosted");
-		const link = [...connect.querySelectorAll("a")].find(a => a.textContent === "Connect Claude Code");
-		expect(link?.getAttribute("href")).toMatch(/^\/connections(\?mock=[^#]*)?#claude-hosted$/);
+		// The models come first. The agent is one shut line below them, with one quiet line to Connections inside:
+		// nothing asks for the other agents to be connected.
+		const change = () => pop().querySelector<HTMLDetailsElement>("details.picker-agent-change")!;
+		expect(change().open).toBe(false);
+		expect(change().querySelector("summary")?.textContent).toContain("Runs with Windlass");
+		expect(change().querySelector("summary")?.textContent).toContain("Change");
+		expect(
+			change().compareDocumentPosition(pop().querySelector('[role="menuitemradio"]')!) &
+				Node.DOCUMENT_POSITION_PRECEDING,
+		).toBeTruthy();
+		const connect = change().querySelector<HTMLElement>(".picker-connect")!;
+		expect(connect.textContent).toBe("Optional: another agent runs on its own plan or key, added on Connections.");
+		expect(pop().textContent).not.toContain("not connected for Hosted");
+		expect([...pop().querySelectorAll("a")].some(a => a.textContent?.startsWith("Connect "))).toBe(false);
+		expect(connect.querySelector("a")?.getAttribute("href")).toMatch(/^\/connections(\?mock=[^#]*)?$/);
 		const user = client.user(ada);
 		const save = () => user.saveModelProvider({ provider: "anthropic", key: "sk-ant-api03-" + "x".repeat(32) });
 		await save();
@@ -494,6 +504,9 @@ describe("each picker of the start composer", () => {
 		const codex = pop().querySelector('[aria-label="Switch agent"] [aria-label="Codex"]') as HTMLElement;
 		expect(codex.getAttribute("aria-disabled")).toBe("true");
 		switchAgent("OpenCode");
+		// An agent the person chose keeps its row open.
+		expect(change().open).toBe(true);
+		expect(change().querySelector("summary")?.textContent).toContain("Runs with OpenCode");
 		expect(pop().querySelector('[data-value="opencode:default"]')).toBeTruthy();
 		expect(pop().querySelector('[data-value="opencode:anthropic/claude-sonnet-4"]')).toBeTruthy();
 		expect(pop().textContent).toContain("Hosted agents use the plans and keys on Connections.");
@@ -529,7 +542,7 @@ describe("each picker of the start composer", () => {
 		expect(created[0]?.model).toBeUndefined();
 	});
 
-	it("switches agent in one press from the logo row at the top of the agent's menu", async () => {
+	it("switches agent in one press from the logo row below the models in the agent's menu", async () => {
 		await show();
 		open("on");
 		pick("m_nas");

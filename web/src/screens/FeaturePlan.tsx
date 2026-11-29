@@ -1359,7 +1359,7 @@ function agentMenu(row: AgentRow, title: string): MenuSpec {
 						(worksWithoutAsking(choice.id)
 							? row.machine
 								? `Runs on ${machineLabel(row.machine)} without asking.`
-								: `Uses your ${choice.id === "claude" ? "Anthropic" : "API"} key.`
+								: "Runs on your connected plan or key."
 							: undefined),
 					disabled: choice.problem !== null,
 					wrap: true,

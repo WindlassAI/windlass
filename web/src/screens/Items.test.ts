@@ -137,6 +137,11 @@ describe("filing a work item", () => {
 		expect(legend()).toBeNull();
 		change();
 		expect(host.querySelector(".sandbox-chosen-name")?.textContent).toBe("Hosted");
+		// The model and effort come first; the agent is the last choice, and optional.
+		const choices = [...host.querySelectorAll(".item-run-change .label")].map(label => label.textContent);
+		expect(choices.indexOf("Model")).toBeGreaterThan(-1);
+		expect(choices.indexOf("Model")).toBeLessThan(choices.indexOf("Agentoptional"));
+		expect(choices.at(-1)).toBe("Agentoptional");
 		// The usable machines can be chosen, an offline one too.
 		expect(radio("m_nas")?.disabled).toBe(false);
 		expect(radio("m_workshop")?.disabled).toBe(false);

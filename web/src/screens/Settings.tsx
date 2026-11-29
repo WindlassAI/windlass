@@ -84,8 +84,8 @@ export function Settings() {
 					title="Models"
 					lede={
 						<>
-							The agent and model your work uses, unless a repository or an item says otherwise. Plans and API keys that
-							pay for the agents are on{" "}
+							The model your work uses, unless a repository or an item says otherwise. The agent follows from what you
+							connect. Plans and API keys are on{" "}
 							<a className="link" {...linkProps({ name: "connections" })}>
 								Connections →
 							</a>
