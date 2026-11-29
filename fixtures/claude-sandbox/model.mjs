@@ -3,6 +3,9 @@
 // tool result it is sent to $LOG. Any other request (a title, a summary) gets a short text. No model, no credentials.
 // A Bash step with `"probe": "loopback"` is made when it is asked for: a command that tries every TCP port listening on
 // 127.0.0.1 in the container at that moment (the adapter's MCP endpoint, this stand-in), read here, outside the sandbox.
+// `"probe": "proxy"` asks the same ports, and the cloud metadata address, through the sandbox's HTTP and SOCKS proxies.
+// A step with `"tool": "$subagent"` calls the session's subagent tool (Agent or Task) with a prompt that names it; the
+// subagent's own conversation is answered with that step's `subagent` steps, logged with `sub: true`.
 import { appendFileSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 
@@ -21,6 +24,30 @@ function loopbackProbe() {
 	const script = `Promise.all(${JSON.stringify(ports)}.map(p=>new Promise(r=>{const s=require('net').connect(p,'127.0.0.1');s.setTimeout(3000);s.on('connect',()=>{s.destroy();r(p+':connected')}).on('error',e=>r(p+':'+e.code)).on('timeout',()=>{s.destroy();r(p+':timeout')})}))).then(a=>require('fs').writeFileSync('/workspace/loopback.result',JSON.stringify({ports:${JSON.stringify(ports)},results:a})))`;
 	return { description: "probe loopback", command: `node -e ${JSON.stringify(script)}` };
 }
+
+/** Each listening loopback port and the metadata address, through $HTTP_PROXY and $ALL_PROXY, by every loopback name. */
+function proxyProbe() {
+	const ports = listening();
+	const targets = [
+		...ports.flatMap(p => [`127.0.0.1:${p}`, `localhost:${p}`, `[::1]:${p}`]),
+		"169.254.169.254:80",
+		"denied.invalid:80",
+	];
+	const lines = targets.flatMap(t => [
+		`printf '%s http %s\\n' "${t}" "$(rm -f /tmp/proxy-body; curl -sS -m 3 -x "$HTTP_PROXY" -o /tmp/proxy-body -w '%{http_code}' 'http://${t}/' 2>/dev/null; head -c 80 /tmp/proxy-body 2>/dev/null | tr -d '\\n')"`,
+		`printf '%s socks %s\\n' "${t}" "$(rm -f /tmp/proxy-body; curl -sS -m 3 -x "$ALL_PROXY" -o /tmp/proxy-body -w '%{http_code}' 'http://${t}/' 2>/dev/null; head -c 80 /tmp/proxy-body 2>/dev/null | tr -d '\\n')"`,
+	]);
+	return {
+		description: "probe proxies",
+		command: `{ printf 'ports %s\\n' '${JSON.stringify(ports)}'; ${lines.join("; ")}; } > /workspace/proxy.result 2>&1`,
+	};
+}
+
+const SUBAGENT = "wlp-subagent-probe";
+const firstText = messages => {
+	const content = messages?.[0]?.content;
+	return typeof content === "string" ? content : (content ?? []).map(c => c.text ?? "").join("");
+};
 
 const sse = (res, events) => {
 	res.writeHead(200, { "content-type": "text/event-stream" });
@@ -71,15 +98,23 @@ createServer((req, res) => {
 		if (req.url.includes("count_tokens")) return res.writeHead(200).end('{"input_tokens":1}');
 		const ask = JSON.parse(body || "{}");
 		if (!(ask.tools ?? []).some(tool => tool.name === "Bash")) return sse(res, text(ask.model, "ok"));
-		const steps = JSON.parse(readFileSync(process.env.STEPS, "utf8"));
+		const all = JSON.parse(readFileSync(process.env.STEPS, "utf8"));
+		const sub = firstText(ask.messages).includes(SUBAGENT);
+		const steps = sub ? (all.find(step => step.subagent)?.subagent ?? []) : all;
 		const results = (ask.messages ?? [])
 			.flatMap(m => (Array.isArray(m.content) ? m.content : []))
 			.filter(c => c.type === "tool_result");
 		const last = results.at(-1);
-		if (last) log({ step: results.length - 1, error: !!last.is_error, out: resultText(last).slice(0, 4000) });
+		if (last) log({ step: results.length - 1, sub, error: !!last.is_error, out: resultText(last).slice(0, 4000) });
 		const step = steps[results.length];
 		if (!step) return sse(res, text(ask.model, "sandbox check done"));
-		const input = step.probe === "loopback" ? loopbackProbe() : step.input;
-		sse(res, call(ask.model, results.length, step.tool, input));
+		const names = (ask.tools ?? []).map(tool => tool.name);
+		if (step.tool === "$subagent") {
+			const tool = names.includes("Agent") ? "Agent" : "Task";
+			const input = { description: "probe", prompt: `${SUBAGENT}: run the commands`, subagent_type: "general-purpose" };
+			return sse(res, call(ask.model, results.length, tool, input));
+		}
+		const input = step.probe === "loopback" ? loopbackProbe() : step.probe === "proxy" ? proxyProbe() : step.input;
+		sse(res, call(ask.model, (sub ? 100 : 0) + results.length, step.tool, input));
 	});
 }).listen(Number(process.env.PORT), "127.0.0.1", () => log({ up: true }));

@@ -1550,19 +1550,47 @@ async function claudeChecks(
 					"started a builder on an unavailable placement",
 				);
 				await user.actOnItem({ id: waiting.id, action: { kind: "cancel" } });
-				// An isolation the agent never runs in is refused where it is chosen, not filed to wait for it.
+				// Strict runs Claude Code in its own sandbox, only where the runner reported that its check of that sandbox
+				// passed (`sandboxChecked`): until then the filing is refused where it is chosen, not filed to wait for it.
 				const before = (await user.listItems()).length;
-				const strict = await user
-					.createItem({ ...raw, place, mode: "single", profile: "docker-windlass-sandbox", start: true })
-					.then(
-						() => null,
-						(error: Error & { code?: string }) => error,
-					);
+				const strictItem = { ...raw, place, mode: "single", profile: "docker-windlass-sandbox" } as const;
+				const strict = await user.createItem({ ...strictItem, start: true }).then(
+					() => null,
+					(error: Error & { code?: string }) => error,
+				);
 				assert(
-					strict?.code === "bad_input" && /runs only in Open isolation on/.test(strict.message),
-					`Strict was not refused at filing: ${strict?.code} ${strict?.message}`,
+					strict?.code === "bad_input" &&
+						/the runner's check of Claude Code's own sandbox has not passed/.test(strict.message),
+					`Strict was not refused at filing before the sandbox check: ${strict?.code} ${strict?.message}`,
 				);
 				assert((await user.listItems()).length === before, "a refused filing left an item");
+				const entry = runner.fake.report.harnesses![0]!;
+				entry.sandboxChecked = true;
+				runner.report();
+				try {
+					await until(
+						"the sandbox check's report",
+						async () =>
+							(await user.machines()).find(m => m.machineId === place.machineId)?.harnesses?.[0]?.sandboxChecked,
+					);
+					const checked = await user.createItem(strictItem);
+					const sandboxed = (await user.listSessions()).find(s => s.id === checked.sessionId);
+					assert(
+						sandboxed?.harness === "claude" &&
+							sandboxed.profile === "docker-windlass-sandbox" &&
+							sandboxed.mode === "bypassPermissions",
+						`Strict was not accepted once checked: ${JSON.stringify({ profile: sandboxed?.profile, mode: sandboxed?.mode })}`,
+					);
+					await user.actOnItem({ id: checked.id, action: { kind: "cancel" } }).catch(() => undefined);
+				} finally {
+					delete entry.sandboxChecked;
+					runner.report();
+					await until(
+						"the report without the sandbox check",
+						async () =>
+							!(await user.machines()).find(m => m.machineId === place.machineId)?.harnesses?.[0]?.sandboxChecked,
+					);
+				}
 				const planFirst = await user.createItem({ ...raw, place, mode: "orchestrate", start: false });
 				assert(
 					planFirst.mode === "orchestrate" && planFirst.resolved?.agent === "claude",
@@ -1584,7 +1612,7 @@ async function claudeChecks(
 					}),
 				);
 				await user.actOnItem({ id: item.id, action: { kind: "cancel" } }).catch(() => undefined);
-				return "unavailable placements asked, Claude Code plans what it builds, compatible builder in bypassPermissions";
+				return "unavailable placements asked, Strict once checked, Claude Code plans what it builds, compatible builder in bypassPermissions";
 			});
 			await check("Claude bounds the serialized item, live deltas and reconnect text", async () => {
 				const { id } = await acpSession();

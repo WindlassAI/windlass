@@ -1861,10 +1861,12 @@ async function platformToolsCheck(state: string) {
 	);
 
 	const opened: unknown[] = [];
+	const openedMeta: unknown[] = [];
+	const handed: Array<Record<string, string> | undefined> = [];
 	const lateReplies: unknown[] = [];
 	let variant: { acp: boolean; late: boolean } = { acp: true, late: false };
 	const sandbox = {
-		profile: "docker-hardened",
+		profile: "docker-hardened" as "docker-hardened" | "docker-windlass-sandbox",
 		cwd: "/workspace",
 		async stopLeftovers() {
 			return 0;
@@ -1878,6 +1880,7 @@ async function platformToolsCheck(state: string) {
 				finish = resolve;
 			});
 			const emit = (frame: unknown) => opts.onStdout!(JSON.stringify(frame) + "\n");
+			handed.push(opts.secretEnv);
 			const agent = new FakeAcpAgent(line => {
 				const frame = JSON.parse(line);
 				if (frame.result?.agentCapabilities && !variant.acp) delete frame.result.agentCapabilities.mcpCapabilities.acp;
@@ -1909,7 +1912,10 @@ async function platformToolsCheck(state: string) {
 				hasEnded: false,
 				write(line: string) {
 					const frame = JSON.parse(line);
-					if (frame.method === "session/new" || frame.method === "session/resume") opened.push(frame.params.mcpServers);
+					if (frame.method === "session/new" || frame.method === "session/resume") {
+						opened.push(frame.params.mcpServers);
+						openedMeta.push(frame.params._meta);
+					}
 					if (frame.id === "late") {
 						lateReplies.push(frame);
 						return true;
@@ -2054,6 +2060,37 @@ async function platformToolsCheck(state: string) {
 	assert.deepEqual(await callReport(), { result: { content: [{ type: "text", text: "taken" }], isError: false } });
 	assert.equal(ran, 1);
 	ok("the server refuses calls outside the running prompt and lists its tools to load at once");
+
+	// On Strict Claude Code's session reads the managed policy only and the platform's MCP server only, and a secret
+	// named like one of its own variables is not handed to it (harnesses.ts `sessionMeta`, `reservedEnvPrefixes`).
+	{
+		variant = { acp: true, late: false };
+		const strictNotes: string[] = [];
+		const env = {
+			CLAUDE_CODE_SHELL_PREFIX: "/workspace/p.sh",
+			anthropic_base_url: "http://x",
+			STORE_TOKEN: "s3cr3t-value-123",
+		};
+		const secrets = { env, withholdEnv: [], passEnv: [], redactor };
+		sandbox.profile = "docker-windlass-sandbox";
+		const strict = await harness.runTurn(handle, { prompt: "plain", secrets, onAcpNote: n => strictNotes.push(n) });
+		sandbox.profile = "docker-hardened";
+		assert.equal(strict.failure, null, JSON.stringify(strict.failure));
+		assert.deepEqual(openedMeta.at(-1), { claudeCode: { options: { settingSources: [], strictMcpConfig: true } } });
+		assert.deepEqual(Object.keys(handed.at(-1) ?? {}), ["STORE_TOKEN"]);
+		assert.ok(
+			strictNotes.some(n => n.startsWith("CLAUDE_CODE_SHELL_PREFIX, anthropic_base_url were not given to Claude Code")),
+			JSON.stringify(strictNotes),
+		);
+		await harness.runTurn(handle, {
+			prompt: "plain",
+			secrets: { ...secrets, env: { STORE_TOKEN: "s3cr3t-value-123" } },
+		});
+		assert.equal(openedMeta.at(-1), undefined, "Open's session keeps the agent's own settings");
+		ok(
+			"Claude Code on Strict reads only its managed policy and only the platform's MCP server, and no secret named like its own variables",
+		);
+	}
 
 	// A person's session, and an adapter that takes no `acp` server: no server, and the latter says so.
 	variant = { acp: true, late: false };

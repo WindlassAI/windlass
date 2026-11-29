@@ -793,9 +793,11 @@ try {
 			};
 			assert.ok(validSpec(base));
 			assert.ok(validSpec({ ...base, args: { ...base.args, profile: "docker-windlass-sandbox" } }));
+			// An agent gets a spare in the profiles of its record: Claude Code's include Strict, OpenCode's do not.
+			assert.ok(validSpec({ ...base, args: { ...base.args, profile: "docker-windlass-sandbox", harness: "claude" } }));
 			for (const args of [
 				{ harness: "claude", screenshots: true },
-				{ profile: "docker-windlass-sandbox", harness: "claude" },
+				{ profile: "docker-windlass-sandbox", harness: "opencode" },
 				{ spare: { url: "https://secret@example.org/r" } },
 				{ spare: { ...base.args.spare, prompt: "anything" } },
 			])

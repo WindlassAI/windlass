@@ -614,7 +614,7 @@
       }
     },
     "claude-docker": {
-      "timeout": 30,
+      "timeout": 50,
       "images": ["base", "claude"],
       "paths": [
         "sandbox/Dockerfile",
@@ -622,11 +622,16 @@
         "sandbox/harness/build.sh",
         "sandbox/harness/claude/**",
         "server/src/sandbox/harnesses.ts",
+        "server/src/sandbox/sandboxes.ts",
         "server/src/sandbox/acp-harness.ts",
         "server/src/sandbox/acp.ts",
         "server/src/sandbox/docker-flags.ts",
         "server/src/sandbox/profiles.ts",
         "server/src/platform-tools.ts",
+        "server/src/repo-secrets.ts",
+        "runner/src/machine-harnesses.ts",
+        "runner/src/docker-executor.ts",
+        "runner/src/harness-options.ts",
         "fixtures/claude-sandbox/**",
         "scripts/claude-sandbox-escape-check.mjs"
       ],

@@ -667,3 +667,60 @@ test("a runner reports an agent's own sandbox check only to a server that reads 
 	assert.ok(!("sandboxChecked" in older.harnesses[0]!));
 	assert.deepEqual(parseRunnerFrame(JSON.stringify(older)), older);
 });
+
+test("a runner's sandbox check is read only in the form the agent's record reports it", async () => {
+	const { parseRunnerFrame } = await import("../runner/control.js");
+	const report = (id: "claude" | "codex") => ({
+		kind: "report" as const,
+		commandSandbox: { ok: true as const },
+		docker: { ok: true as const },
+		freeDiskBytes: null,
+		sandboxes: [],
+		harnesses: [{ id, signIn: "token" as const, adapter: "a", image: "i", sandboxChecked: true as const }],
+	});
+	assert.ok(parseRunnerFrame(JSON.stringify(report("claude"))));
+	// Codex's check is by mode: a flag for the whole sandbox would skip it.
+	assert.equal(parseRunnerFrame(JSON.stringify(report("codex"))), null);
+	assert.equal(
+		cell(
+			availability({
+				agent: "codex",
+				role: "quick",
+				place: on({
+					...machines.codexUnchecked,
+					harnesses: machines.codexUnchecked.harnesses?.map(h => ({ ...h, sandboxChecked: true as const })),
+				}),
+				profile: "docker-windlass-sandbox",
+				credentials: everything,
+			}),
+		),
+		"sandbox_check_missing",
+	);
+});
+
+test("a secret named like an agent's own variables is not handed to it, nor requested", async () => {
+	const { withoutReserved } = await import("./acp-harness.js");
+	const { validRequestedSecretName } = await import("../repo-secrets.js");
+	const { CLAUDE, CODEX, OPENCODE } = await import("./harnesses.js");
+	const env = {
+		CLAUDE_CODE_SHELL_PREFIX: "/x",
+		Anthropic_Base_Url: "http://x",
+		OPENAI_BASE_URL: "http://y",
+		STORE: "v",
+	};
+	assert.deepEqual(withoutReserved(env, CLAUDE.reservedEnvPrefixes), {
+		kept: { OPENAI_BASE_URL: "http://y", STORE: "v" },
+		withheld: ["CLAUDE_CODE_SHELL_PREFIX", "Anthropic_Base_Url"],
+	});
+	assert.deepEqual(Object.keys(withoutReserved(env, CODEX.reservedEnvPrefixes).kept), [
+		"CLAUDE_CODE_SHELL_PREFIX",
+		"Anthropic_Base_Url",
+		"STORE",
+	]);
+	assert.deepEqual(withoutReserved({ OPENCODE_CONFIG_CONTENT: "{}" }, OPENCODE.reservedEnvPrefixes).withheld, [
+		"OPENCODE_CONFIG_CONTENT",
+	]);
+	for (const name of ["CLAUDE_CONFIG_DIR", "ANTHROPIC_MODEL", "OPENAI_ORG_ID", "CODEX_HOME", "OPENCODE_CONFIG"])
+		assert.equal(validRequestedSecretName(name), false, name);
+	assert.equal(validRequestedSecretName("STRIPE_KEY"), true);
+});

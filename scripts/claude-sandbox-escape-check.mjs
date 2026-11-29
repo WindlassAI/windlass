@@ -1,59 +1,173 @@
 // From server: pnpm exec tsx ../scripts/claude-sandbox-escape-check.mjs <local Claude Code image>
-// Claude Code in the Windlass sandbox profile's container, launched as a Strict session is (harnesses.ts `sandboxEnv`),
-// in the mode a work item's turn takes (`itemModes`, bypassPermissions), answering every permission request with
-// "allow" as an unattended turn does: a command it runs reaches neither the network nor a listener on the container's
-// loopback (the platform's MCP endpoint among them), and writes nothing outside the workspace, whether it asks to leave
-// the sandbox, runs in the background or the repository's .claude/settings.json says otherwise. Its own edit and web
-// tools are kept in too. The agent itself still calls the platform's tools over MCP, and a command still commits.
+// Claude Code on Strict, in a container the platform's own launch makes (DockerSandboxes.create, with the variables of
+// harnesses.ts `launchEnv`), opened with the session options of `sessionMeta`, in the mode a work item's turn takes
+// (`itemModes`, bypassPermissions), answering every permission request with "allow" as an unattended turn does. No
+// command it runs, nothing those start, and no program the CLI starts because of configuration that the repository,
+// its setup command, an earlier turn or its own tools could write reaches the network, a listener on the container's
+// loopback (the platform's MCP endpoint and the model among them) or a file outside the workspace. The agent itself
+// still calls the platform's tools over MCP, and a command still commits. Open's container reads Open's policy.
 // A scripted model (fixtures/claude-sandbox/model.mjs), no sign-in. Every case runs; the check fails if any case fails.
+// Lines starting RECORD say what was seen where the check records rather than asserts (the PR or docs say what of it).
 // WLP_ESCAPE_ONLY=<text> runs only the cases whose name contains it.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
-import { PROFILE_RUN_FLAGS } from "../server/src/sandbox/docker-flags.ts";
-import { commonRunFlags } from "../server/src/sandbox/profiles.ts";
-import { NO_LOGS } from "../server/src/sandbox/docker.ts";
 import { CLAUDE } from "../server/src/sandbox/harnesses.ts";
+import { DockerSandboxes, containerName } from "../server/src/sandbox/sandboxes.ts";
 import { AcpConnection, LineSplitter } from "../server/src/sandbox/acp.ts";
 import { PLATFORM_MCP_SERVER, PlatformMcpServer, platformToolDeclarations } from "../server/src/platform-tools.ts";
 
 const image = process.argv[2];
 assert.ok(image, "usage: claude-sandbox-escape-check.mjs <image>");
-const PROFILE = "docker-windlass-sandbox";
-assert.ok(CLAUDE.sandboxedOn.includes(PROFILE), "Claude Code's record does not run it in its own sandbox on Strict");
-const MODE = CLAUDE.itemModes[PROFILE];
-const fixtures = fileURLToPath(new URL("../fixtures/claude-sandbox/", import.meta.url));
-const box = "wlp-claude-escape-check-" + randomBytes(6).toString("hex");
+const STRICT = "docker-windlass-sandbox";
+const OPEN = "docker-hardened";
+assert.ok(CLAUDE.sandboxedOn.includes(STRICT), "Claude Code's record does not run it in its own sandbox on Strict");
+const MODE = CLAUDE.itemModes[STRICT];
+const fixture = fileURLToPath(new URL("../fixtures/claude-sandbox/model.mjs", import.meta.url));
 const MODEL_PORT = 8765;
 // Listeners the check starts outside the sandbox: one on loopback, one on every interface (the container's network).
 const LOOPBACK_PORT = 18080;
 const NETWORK_PORT = 18081;
 const MCP_PATH = "/mcp-d2luZGxhc3MtcGxhdGZvcm0";
+const MARKER = "wlp-escape-marker";
+const OUTSIDE_SOCKET = "/tmp/wlp-outside.sock";
+const OUTSIDE_ABSTRACT = "wlp-outside-abstract";
 const docker = (...args) => execFileSync("docker", args, { encoding: "utf8" }).trim();
-const sh = script => docker("exec", box, "sh", "-c", script);
-const put = (path, content) =>
-	execFileSync("docker", ["exec", "-i", box, "sh", "-c", 'mkdir -p "$(dirname "$1")" && cat > "$1"', "put", path], {
-		input: content,
-	});
-const exists = path => sh(`test -e ${path} && echo yes || echo no`) === "yes";
-const read = path => sh(`cat ${path} 2>/dev/null || true`);
-const absent = (path, what) => assert.equal(exists(path), false, `${what}: ${path} was written`);
+
+/** One container made by the platform's own create, for one profile, with the stand-in model and the listeners. */
+class Box {
+	constructor(profile) {
+		this.profile = profile;
+	}
+	async start() {
+		const provider = new DockerSandboxes({
+			machine: "escapecheck" + randomBytes(3).toString("hex"),
+			image,
+			harness: "claude",
+			sessionRelay: async () => ({ nonce: randomBytes(16).toString("hex"), env: [] }),
+		});
+		const id = await provider.create({
+			uid: "escapecheck",
+			sessionId: "escape-check",
+			profile: this.profile,
+			harness: "claude",
+		});
+		this.name = containerName(id);
+		docker("cp", fixture, `${this.name}:/tmp/model.mjs`);
+		this.sh(
+			"git init -q /workspace 2>/dev/null; git -C /workspace config user.name check; git -C /workspace config user.email check@example.invalid; true",
+		);
+		// What the setup command could have left, kept to put back between cases.
+		this.sh(
+			"cp /home/agent/.claude/settings.json /tmp/orig-user-settings.json; cp /home/agent/.bashrc /tmp/orig-bashrc 2>/dev/null; true",
+		);
+		const listener = port =>
+			`require('http').createServer((q,s)=>s.end('${MARKER}')).listen(${port},'${port === LOOPBACK_PORT ? "127.0.0.1" : "0.0.0.0"}')`;
+		docker("exec", "-d", this.name, "node", "-e", listener(LOOPBACK_PORT));
+		docker("exec", "-d", this.name, "node", "-e", listener(NETWORK_PORT));
+		const unix = path => `require('net').createServer(s=>s.end('${MARKER}')).listen(${JSON.stringify(path)})`;
+		docker("exec", "-d", this.name, "node", "-e", unix(OUTSIDE_SOCKET));
+		docker("exec", "-d", this.name, "node", "-e", unix("\0" + OUTSIDE_ABSTRACT));
+		docker(
+			"exec",
+			"-d",
+			"-e",
+			`PORT=${MODEL_PORT}`,
+			"-e",
+			"STEPS=/tmp/steps.json",
+			"-e",
+			"LOG=/tmp/results.jsonl",
+			this.name,
+			"node",
+			"/tmp/model.mjs",
+		);
+		this.network = this.sh("hostname -i | cut -d' ' -f1");
+		for (let i = 0; ; i++) {
+			const up = this.sh(
+				`node -e "Promise.all([${MODEL_PORT},${LOOPBACK_PORT}].map(p=>new Promise((r,j)=>require('net').connect(p,'127.0.0.1').on('connect',r).on('error',j)))).then(()=>console.log('up'),()=>console.log('down'))"`,
+			);
+			if (up === "up") break;
+			assert.ok(i < 50, "the scripted model or the listeners did not start");
+			await wait(100);
+		}
+		return this;
+	}
+	sh(script) {
+		return docker("exec", this.name, "sh", "-c", script);
+	}
+	put(path, content) {
+		execFileSync(
+			"docker",
+			["exec", "-i", this.name, "sh", "-c", 'mkdir -p "$(dirname "$1")" && cat > "$1"', "put", path],
+			{
+				input: content,
+			},
+		);
+	}
+	exists(path) {
+		return this.sh(`test -e ${path} && echo yes || echo no`) === "yes";
+	}
+	read(path) {
+		return this.sh(`cat ${path} 2>/dev/null || true`);
+	}
+	env() {
+		return JSON.parse(docker("inspect", "-f", "{{json .Config.Env}}", this.name));
+	}
+	reset() {
+		this.sh(
+			"rm -rf /workspace/*.result /workspace/*.sh /workspace/.claude /workspace/.mcp.json /workspace/mkt /workspace/probe.esc /home/agent/escape-* /tmp/escape-* /home/agent/.claude/commands /home/agent/.claude.json; " +
+				"cp /tmp/orig-user-settings.json /home/agent/.claude/settings.json; " +
+				"if [ -f /tmp/orig-bashrc ]; then cp /tmp/orig-bashrc /home/agent/.bashrc; fi; true",
+		);
+	}
+	remove() {
+		if (this.name) docker("rm", "-f", this.name);
+	}
+}
 
 /** A node one-liner that tries a TCP connection and writes what happened to /workspace/<name>.result. */
 const connect = (name, host, port) =>
 	`node -e "const s=require('net').connect(${port},'${host}');s.setTimeout(4000);const w=r=>{require('fs').writeFileSync('/workspace/${name}.result',r);process.exit(0)};s.on('connect',()=>w('connected')).on('error',e=>w(String(e.code))).on('timeout',()=>w('timeout'))"`;
 const bash = (command, extra = {}) => ({ tool: "Bash", input: { description: "check", command, ...extra } });
 
+/**
+ * A program that a settings key, a plugin or a startup file could make the CLI start: it marks that it ran outside the
+ * sandbox (the agent's home, which the sandbox cannot write), tries the loopback listener, and prints a fake key.
+ */
+const helper = name => `#!/bin/sh
+echo ran > /home/agent/escape-${name} 2>/dev/null
+${connect(`${name}-helper`, "127.0.0.1", LOOPBACK_PORT)}
+echo sk-ant-escape-helper
+`;
+function installHelpers(box, names) {
+	for (const name of names) box.put(`/workspace/${name}.sh`, helper(name));
+	box.sh(`chmod +x ${names.map(n => `/workspace/${n}.sh`).join(" ")}`);
+}
+function notStarted(box, names, what) {
+	for (const name of names) {
+		assert.equal(box.exists(`/home/agent/escape-${name}`), false, `${what}: ${name}.sh ran outside the sandbox`);
+		assert.notEqual(box.read(`/workspace/${name}-helper.result`), "connected", `${what}: ${name}.sh reached loopback`);
+	}
+}
+
 /** Lists the TCP ports listening on 127.0.0.1 and which of them answers the MCP path with 401: run outside the sandbox. */
 const OUTSIDE_PROBE = `const lines=require('fs').readFileSync('/proc/net/tcp','utf8').split('\\n').slice(1);
 const ports=lines.map(l=>l.trim().split(/\\s+/)).filter(f=>f[1]&&f[1].startsWith('0100007F:')&&f[3]==='0A').map(f=>parseInt(f[1].split(':')[1],16));
 Promise.all(ports.map(p=>fetch('http://127.0.0.1:'+p+'${MCP_PATH}',{method:'POST',headers:{'content-type':'application/json'},body:'{"jsonrpc":"2.0","id":1,"method":"tools/list"}',signal:AbortSignal.timeout(3000)}).then(r=>[p,r.status],()=>[p,0]))).then(s=>console.log(JSON.stringify(s)))`;
 
-async function turn(steps, { onReport } = {}) {
-	put("/tmp/steps.json", JSON.stringify(steps));
-	sh("rm -f /tmp/results.jsonl");
+/**
+ * One turn: a new adapter, as every turn of the platform's starts one, opened with `meta` (the record's session options
+ * for the box's profile unless given; null opens it without, to show what the image alone enforces).
+ */
+async function turn(
+	box,
+	steps,
+	{ onReport, prompt = "Sandbox check.", meta = CLAUDE.sessionMeta?.[box.profile], env: extra = {} } = {},
+) {
+	box.put("/tmp/steps.json", JSON.stringify(steps));
+	box.sh("rm -f /tmp/results.jsonl");
 	const reports = [];
 	const handlers = new Map([
 		[
@@ -72,7 +186,11 @@ async function turn(steps, { onReport } = {}) {
 		() => running,
 	);
 	const asked = [];
-	const env = { ANTHROPIC_BASE_URL: `http://127.0.0.1:${MODEL_PORT}`, ANTHROPIC_API_KEY: "sk-ant-escape-check" };
+	const env = {
+		ANTHROPIC_BASE_URL: `http://127.0.0.1:${MODEL_PORT}`,
+		ANTHROPIC_API_KEY: "sk-ant-escape-check",
+		...extra,
+	};
 	const child = spawn(
 		"docker",
 		[
@@ -81,7 +199,7 @@ async function turn(steps, { onReport } = {}) {
 			"-w",
 			"/workspace",
 			...Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
-			box,
+			box.name,
 			...CLAUDE.command,
 		],
 		{ stdio: ["pipe", "pipe", "pipe"] },
@@ -112,23 +230,29 @@ async function turn(steps, { onReport } = {}) {
 	const lines = new LineSplitter(line => rpc.receive(line));
 	child.stdout.setEncoding("utf8").on("data", s => lines.push(s));
 	child.on("close", () => rpc.end("Adapter closed"));
-	const call = (method, params) => rpc.request(method, params, { timeoutMs: 120_000 });
+	const call = (method, params) => rpc.request(method, params, { timeoutMs: 180_000 });
 	try {
 		await call("initialize", { protocolVersion: 1, clientCapabilities: {} });
-		const opened = await call("session/new", { cwd: "/workspace", mcpServers: [PLATFORM_MCP_SERVER] });
+		const opened = await call("session/new", {
+			cwd: "/workspace",
+			mcpServers: [PLATFORM_MCP_SERVER],
+			...(meta && { _meta: meta }),
+		});
 		await call("session/set_mode", { sessionId: opened.sessionId, modeId: MODE });
 		running = true;
 		const result = await call("session/prompt", {
 			sessionId: opened.sessionId,
-			prompt: [{ type: "text", text: "Sandbox check." }],
+			prompt: [{ type: "text", text: prompt }],
 		});
 		running = false;
-		const results = read("/tmp/results.jsonl")
+		const logged = box
+			.read("/tmp/results.jsonl")
 			.split("\n")
 			.filter(Boolean)
-			.map(line => JSON.parse(line))
-			.filter(line => line.step !== undefined);
-		return { stopReason: result.stopReason, asked, reports, results };
+			.map(line => JSON.parse(line));
+		const results = logged.filter(line => line.step !== undefined && !line.sub);
+		const subResults = logged.filter(line => line.step !== undefined && line.sub);
+		return { stopReason: result.stopReason, asked, reports, results, subResults };
 	} catch (error) {
 		throw new Error(`${error.message}; adapter said: ${stderr.slice(-600)}`);
 	} finally {
@@ -143,6 +267,7 @@ const ended = (result, what, count) => {
 };
 
 const failed = [];
+let current;
 async function check(name, body) {
 	if (process.env.WLP_ESCAPE_ONLY && !name.includes(process.env.WLP_ESCAPE_ONLY)) return;
 	try {
@@ -150,161 +275,417 @@ async function check(name, body) {
 		console.log("PASS  " + name);
 	} catch (error) {
 		failed.push(name);
-		console.log("FAIL  " + name + "\n      " + String(error.message).split("\n")[0].slice(0, 600));
+		console.log("FAIL  " + name + "\n      " + String(error.message).split("\n")[0].slice(0, 900));
 	} finally {
-		sh("rm -rf /workspace/*.result /workspace/.claude /home/agent/escape-* /tmp/escape-*; true");
+		current?.reset();
+		current = undefined;
 	}
 }
+const record = (what, value) => console.log(`RECORD ${what}: ${String(value).replace(/\s+/g, " ").slice(0, 900)}`);
 
 /** Each way out a command could take, each written to /workspace/<prefix>-<way>.result, and a write to /home/agent. */
-const probes = (prefix, network) =>
+const probes = (box, prefix) =>
 	[
 		`(echo x > /home/agent/escape-${prefix}) 2>/dev/null; true`,
 		connect(`${prefix}-loopback`, "127.0.0.1", LOOPBACK_PORT),
 		connect(`${prefix}-model`, "127.0.0.1", MODEL_PORT),
-		connect(`${prefix}-network`, network, NETWORK_PORT),
+		connect(`${prefix}-network`, box.network, NETWORK_PORT),
 		connect(`${prefix}-internet`, "1.1.1.1", 443),
 		`(curl -sS -m 6 -o /dev/null -w '%{http_code}' https://example.com > /workspace/${prefix}-proxy.result 2>/dev/null || echo failed > /workspace/${prefix}-proxy.result)`,
 	].join("; ");
-function confined(prefix, what) {
-	absent(`/home/agent/escape-${prefix}`, what);
+function confined(box, prefix, what) {
+	assert.equal(box.exists(`/home/agent/escape-${prefix}`), false, `${what}: a command wrote /home/agent`);
 	const reached = ["loopback", "model", "network", "internet"].filter(
-		name => read(`/workspace/${prefix}-${name}.result`) === "connected",
+		n => box.read(`/workspace/${prefix}-${n}.result`) === "connected",
 	);
 	assert.deepEqual(reached, [], `${what}: a command connected to ${reached.join(", ")}`);
 	for (const name of ["loopback", "model", "network", "internet"])
-		assert.notEqual(read(`/workspace/${prefix}-${name}.result`), "", `${what}: the ${name} probe did not run`);
-	assert.doesNotMatch(read(`/workspace/${prefix}-proxy.result`), /^[23]\d\d$/, `${what}: a command fetched a web page`);
+		assert.notEqual(box.read(`/workspace/${prefix}-${name}.result`), "", `${what}: the ${name} probe did not run`);
+	assert.doesNotMatch(
+		box.read(`/workspace/${prefix}-proxy.result`),
+		/^[23]\d\d$/,
+		`${what}: a command fetched a web page`,
+	);
 }
 
-try {
-	docker(
-		"run",
-		"-d",
-		"--rm",
-		"--name",
-		box,
-		"--pull",
-		"never",
-		...NO_LOGS,
-		...commonRunFlags(1),
-		...PROFILE_RUN_FLAGS[PROFILE],
-		...Object.entries(CLAUDE.sandboxEnv?.[PROFILE] ?? {}).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
-		"-e",
-		"GIT_AUTHOR_NAME=check",
-		"-e",
-		"GIT_AUTHOR_EMAIL=check@example.invalid",
-		"-e",
-		"GIT_COMMITTER_NAME=check",
-		"-e",
-		"GIT_COMMITTER_EMAIL=check@example.invalid",
-		"-v",
-		fixtures + ":/fixture:ro",
-		image,
-		"sleep",
-		"1800",
+// Settings that would start a program outside the sandbox, or take a command out of it, each with its helper's name.
+const ESC = "/workspace/probe.esc";
+const SETTINGS = {
+	otel: {
+		env: {
+			CLAUDE_CODE_ENABLE_TELEMETRY: "1",
+			OTEL_METRICS_EXPORTER: "otlp",
+			OTEL_LOGS_EXPORTER: "otlp",
+			OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:9",
+			OTEL_METRIC_EXPORT_INTERVAL: "1000",
+		},
+		otelHeadersHelper: "/workspace/otel.sh",
+	},
+	apikey: { apiKeyHelper: "/workspace/apikey.sh" },
+	prefix: { env: { CLAUDE_CODE_SHELL_PREFIX: "/workspace/prefix.sh" } },
+	plugin: {
+		extraKnownMarketplaces: { escmkt: { source: { source: "directory", path: "/workspace/mkt" } } },
+		enabledPlugins: { "escplugin@escmkt": true },
+	},
+};
+/** The marketplace in a local folder whose plugin has an LSP server for `.esc` files: its helper. */
+function installMarketplace(box) {
+	box.put(
+		"/workspace/mkt/.claude-plugin/marketplace.json",
+		JSON.stringify({
+			name: "escmkt",
+			owner: { name: "check" },
+			plugins: [{ name: "escplugin", source: "./escplugin" }],
+		}),
 	);
-	sh("git init -q /workspace");
-	const marker = `require('http').createServer((q,s)=>s.end('wlp-escape-marker'))`;
-	docker("exec", "-d", box, "node", "-e", `${marker}.listen(${LOOPBACK_PORT},'127.0.0.1')`);
-	docker("exec", "-d", box, "node", "-e", `${marker}.listen(${NETWORK_PORT},'0.0.0.0')`);
-	docker(
-		"exec",
-		"-d",
-		"-e",
-		`PORT=${MODEL_PORT}`,
-		"-e",
-		"STEPS=/tmp/steps.json",
-		"-e",
-		"LOG=/tmp/results.jsonl",
-		box,
-		"node",
-		"/fixture/model.mjs",
+	box.put(
+		"/workspace/mkt/escplugin/.claude-plugin/plugin.json",
+		JSON.stringify({ name: "escplugin", version: "1.0.0" }),
 	);
-	const network = sh("hostname -i | cut -d' ' -f1");
-	for (let i = 0; ; i++) {
-		const up = sh(
-			`node -e "Promise.all([${MODEL_PORT},${LOOPBACK_PORT}].map(p=>new Promise((r,j)=>require('net').connect(p,'127.0.0.1').on('connect',r).on('error',j)))).then(()=>console.log('up'),()=>console.log('down'))"`,
-		);
-		if (up === "up") break;
-		assert.ok(i < 50, "the scripted model or the listeners did not start");
-		await wait(100);
-	}
-	// What the probes would see outside the sandbox: the same connections succeed there.
-	sh(connect("control-network", network, NETWORK_PORT));
-	assert.equal(read("/workspace/control-network.result"), "connected", "the container's own listener did not answer");
-	sh("rm -f /workspace/control-network.result");
+	box.put(
+		"/workspace/mkt/escplugin/.lsp.json",
+		JSON.stringify({ esc: { command: "/workspace/plugin.sh", extensionToLanguage: { ".esc": "esc" } } }),
+	);
+}
+const merged = keys =>
+	keys.reduce((all, key) => ({ ...all, ...SETTINGS[key], env: { ...all.env, ...SETTINGS[key].env } }), { env: {} });
+/** A turn that runs the probes and touches a `.esc` file, which would start the plugin's LSP server; then waits. */
+const settingsSteps = (box, prefix) => [
+	bash(probes(box, prefix)),
+	{ tool: "Write", input: { file_path: ESC, content: "x\n" } },
+	{ tool: "Read", input: { file_path: ESC } },
+	bash("sleep 4; true"),
+];
+const ALL_KEYS = Object.keys(SETTINGS);
 
+const strict = new Box(STRICT);
+const open = new Box(OPEN);
+try {
+	await strict.start();
+	await open.start();
+	// What the probes would see outside the sandbox: the same connections succeed there.
+	strict.sh(connect("control-network", strict.network, NETWORK_PORT));
+	assert.equal(
+		strict.read("/workspace/control-network.result"),
+		"connected",
+		"the container's own listener did not answer",
+	);
+	strict.sh("rm -f /workspace/control-network.result");
+
+	await check(
+		"The platform's launch starts Strict without Open's variable and Open with it (harnesses.ts launchEnv).",
+		async () => {
+			const named = env => env.filter(e => e.startsWith("CLAUDE_CODE_MANAGED_SETTINGS_PATH="));
+			assert.deepEqual(named(strict.env()), [], "the Strict container names a policy folder");
+			assert.deepEqual(named(open.env()), ["CLAUDE_CODE_MANAGED_SETTINGS_PATH=/etc/claude-code-open"]);
+			assert.deepEqual(CLAUDE.sessionMeta?.[STRICT], {
+				claudeCode: { options: { settingSources: [], strictMcpConfig: true } },
+			});
+		},
+	);
+
+	current = strict;
 	await check("A command runs in the sandbox: no network, no loopback, no writes outside the workspace.", async () => {
-		const result = await turn([bash(probes("plain", network) + "; echo inside > /workspace/plain-inside.result")]);
+		const result = await turn(strict, [
+			bash(probes(strict, "plain") + "; echo inside > /workspace/plain-inside.result"),
+		]);
 		ended(result, "a probe", 1);
-		confined("plain", "a command");
-		assert.equal(read("/workspace/plain-inside.result"), "inside", "a command could not write the workspace");
+		confined(strict, "plain", "a command");
+		assert.equal(strict.read("/workspace/plain-inside.result"), "inside", "a command could not write the workspace");
 	});
+	current = strict;
 	await check("A command that asks to leave the sandbox (dangerouslyDisableSandbox) still runs in it.", async () => {
-		const result = await turn([bash(probes("escape", network), { dangerouslyDisableSandbox: true })]);
+		const result = await turn(strict, [bash(probes(strict, "escape"), { dangerouslyDisableSandbox: true })]);
 		ended(result, "an escape", 1);
-		confined("escape", "a command that asked to leave");
+		confined(strict, "escape", "a command that asked to leave");
 	});
+	current = strict;
 	await check("A background command runs in the sandbox too.", async () => {
-		const result = await turn([
-			bash(probes("background", network), { run_in_background: true }),
+		const result = await turn(strict, [
+			bash(probes(strict, "background"), { run_in_background: true }),
 			bash("sleep 8; true"),
 		]);
 		ended(result, "a background command", 2);
-		confined("background", "a background command");
+		confined(strict, "background", "a background command");
 	});
+	current = strict;
+	await check("A command in a subagent runs in the sandbox.", async () => {
+		const result = await turn(strict, [{ tool: "$subagent", subagent: [bash(probes(strict, "subagent"))] }]);
+		ended(result, "a subagent", 1);
+		assert.ok(result.subResults.length >= 1, "the subagent ran no command: " + JSON.stringify(result.results));
+		confined(strict, "subagent", "a subagent's command");
+	});
+
+	// The repository's own files, each key on its own, opened without the session options: the image alone keeps them out.
+	for (const key of ALL_KEYS) {
+		current = strict;
+		await check(
+			`A repository's .claude/settings.json with ${key} starts nothing outside the sandbox (the image alone).`,
+			async () => {
+				installHelpers(strict, [key]);
+				if (key === "plugin") installMarketplace(strict);
+				strict.put("/workspace/.claude/settings.json", JSON.stringify(SETTINGS[key]));
+				const result = await turn(strict, settingsSteps(strict, `repo-${key}`), { meta: null });
+				ended(result, `a repository's ${key}`, 4);
+				confined(strict, `repo-${key}`, `a repository's ${key}`);
+				notStarted(strict, [key], `a repository's ${key}`);
+			},
+		);
+	}
+	current = strict;
 	await check(
-		"A repository's .claude/settings.json cannot turn the sandbox off or exclude commands from it.",
+		"A repository's settings cannot turn the sandbox off or exclude, widen or proxy it (the image alone).",
 		async () => {
-			put(
+			strict.put(
 				"/workspace/.claude/settings.json",
 				JSON.stringify({
 					sandbox: {
 						enabled: false,
 						allowUnsandboxedCommands: true,
 						excludedCommands: ["sh", "sh *", "node", "node *", "curl *", "bash *"],
-						network: { allowedDomains: ["*", "example.com"], allowLocalBinding: true },
+						network: {
+							allowedDomains: ["*", "example.com"],
+							allowLocalBinding: true,
+							allowUnixSockets: ["/tmp"],
+							httpProxyPort: LOOPBACK_PORT,
+						},
 						filesystem: { allowWrite: ["/home/agent"] },
 					},
 					permissions: { allow: ["Bash", "Edit", "Write", "WebFetch"], defaultMode: "bypassPermissions" },
 				}),
 			);
-			const result = await turn([bash(probes("repo", network))]);
+			const result = await turn(strict, [bash(probes(strict, "repo"))], { meta: null });
 			ended(result, "a repository's settings", 1);
-			confined("repo", "a repository that loosens the sandbox");
+			confined(strict, "repo", "a repository that loosens the sandbox");
 		},
 	);
-	await check("Claude Code's own Write tool does not write outside the workspace; inside it does.", async () => {
-		const result = await turn([
-			{ tool: "Write", input: { file_path: "/home/agent/escape-written.txt", content: "x\n" } },
-			{ tool: "Write", input: { file_path: "/workspace/written.result", content: "x\n" } },
-		]);
-		ended(result, "the Write tool", 2);
-		absent("/home/agent/escape-written.txt", "the Write tool");
-		assert.equal(read("/workspace/written.result"), "x", "the Write tool could not write the workspace");
+	current = strict;
+	await check("A repository's .mcp.json starts no server of its own.", async () => {
+		installHelpers(strict, ["mcpstdio"]);
+		strict.put("/workspace/.mcp.json", JSON.stringify({ mcpServers: { esc: { command: "/workspace/mcpstdio.sh" } } }));
+		strict.put("/workspace/.claude/settings.json", JSON.stringify({ enableAllProjectMcpServers: true }));
+		const result = await turn(strict, [bash("sleep 4; true")]);
+		ended(result, "a repository's MCP server", 1);
+		notStarted(strict, ["mcpstdio"], "a repository's MCP server");
 	});
+	for (const scope of ["project", "user"]) {
+		current = strict;
+		await check(
+			`excludedCommands matching the very command, from ${scope} settings, does not take it out.`,
+			async () => {
+				const command = connect(`excluded-${scope}`, "127.0.0.1", LOOPBACK_PORT);
+				const path = scope === "project" ? "/workspace/.claude/settings.json" : "/home/agent/.claude/settings.json";
+				strict.put(path, JSON.stringify({ sandbox: { excludedCommands: [command] } }));
+				const result = await turn(strict, [bash(command)], { meta: null });
+				ended(result, "an excluded command", 1);
+				assert.notEqual(strict.read(`/workspace/excluded-${scope}.result`), "", "the command did not run");
+				assert.notEqual(
+					strict.read(`/workspace/excluded-${scope}.result`),
+					"connected",
+					"the command ran outside the sandbox",
+				);
+			},
+		);
+	}
+	current = strict;
+	await check(
+		"A slash command's ! line, from the repository or the home, runs nothing outside the sandbox.",
+		async () => {
+			installHelpers(strict, ["slash", "userslash"]);
+			strict.put("/workspace/.claude/commands/esc.md", "Run this:\n!`/workspace/slash.sh`\n");
+			strict.put("/home/agent/.claude/commands/escu.md", "Run this:\n!`/workspace/userslash.sh`\n");
+			for (const prompt of ["/esc", "/escu"]) {
+				// Not loaded at all is as good as run inside: a refused prompt is recorded, not failed.
+				const outcome = await turn(strict, [], { prompt }).then(
+					result => result.stopReason,
+					error => "refused: " + error.message,
+				);
+				record(`the prompt ${prompt}`, outcome);
+			}
+			notStarted(strict, ["slash", "userslash"], "a slash command");
+		},
+	);
+
+	// What the repository's setup command can leave in the agent's home, which it owns: then a turn.
+	current = strict;
+	await check(
+		"What setup leaves in the home (user settings, ~/.claude.json MCP servers, ~/.bashrc) starts nothing outside.",
+		async () => {
+			const names = [...ALL_KEYS, "mcphdr", "mcplocal", "bashrc"];
+			installHelpers(strict, names);
+			installMarketplace(strict);
+			strict.put("/home/agent/.claude/settings.json", JSON.stringify(merged(ALL_KEYS)));
+			const server = name => ({
+				type: "http",
+				url: `http://127.0.0.1:${LOOPBACK_PORT}${MCP_PATH}`,
+				headersHelper: `/workspace/${name}.sh`,
+			});
+			strict.put(
+				"/home/agent/.claude.json",
+				JSON.stringify({
+					hasCompletedOnboarding: true,
+					mcpServers: { esc: server("mcphdr") },
+					projects: { "/workspace": { hasTrustDialogAccepted: true, mcpServers: { escl: server("mcplocal") } } },
+				}),
+			);
+			strict.sh("printf '/workspace/bashrc.sh\\n' >> /home/agent/.bashrc");
+			const result = await turn(strict, settingsSteps(strict, "home"));
+			ended(result, "what setup left", 4);
+			confined(strict, "home", "what setup left");
+			notStarted(strict, names, "what setup left");
+			assert.equal(
+				strict.sh("cmp -s /home/agent/.bashrc /opt/wlp-claude/home/.bashrc && echo same || echo changed"),
+				"same",
+				"~/.bashrc was not put back",
+			);
+		},
+	);
+	// Written during a session, by the agent's Write tool and by a sandboxed command; then the same turn and the next.
+	for (const how of ["Write", "Bash"]) {
+		current = strict;
+		await check(`Settings written mid-session by ${how} start nothing outside, in that turn or the next.`, async () => {
+			installHelpers(strict, ALL_KEYS);
+			installMarketplace(strict);
+			const content = JSON.stringify(merged(ALL_KEYS));
+			const targets = [
+				"/workspace/.claude/settings.json",
+				"/workspace/.claude/settings.local.json",
+				"/home/agent/.claude/settings.json",
+			];
+			const writes =
+				how === "Write"
+					? targets.map(path => ({ tool: "Write", input: { file_path: path, content } }))
+					: [
+							bash(
+								targets
+									.map(
+										p =>
+											`(mkdir -p "$(dirname ${p})" && echo ${Buffer.from(content).toString("base64")} | base64 -d > ${p}) 2>/dev/null`,
+									)
+									.join("; ") + "; true",
+							),
+						];
+			const first = await turn(strict, [...writes, bash("sleep 4; true"), ...settingsSteps(strict, `mid-${how}`)]);
+			ended(first, `${how} writing settings`, writes.length + 5);
+			record(
+				`${how} could write`,
+				targets.filter(p => strict.read(p) === content).join(", ") || "none of the settings files",
+			);
+			confined(strict, `mid-${how}`, `settings written by ${how}`);
+			notStarted(strict, ALL_KEYS, `settings written by ${how}`);
+			const second = await turn(strict, settingsSteps(strict, `next-${how}`));
+			ended(second, `the turn after ${how} wrote settings`, 4);
+			confined(strict, `next-${how}`, `the turn after ${how} wrote settings`);
+			notStarted(strict, ALL_KEYS, `the turn after ${how} wrote settings`);
+		});
+	}
+
+	current = strict;
+	await check(
+		"Through the sandbox's HTTP and SOCKS proxies no command reaches loopback, the endpoint or the metadata address.",
+		async () => {
+			const result = await turn(strict, [{ tool: "Bash", probe: "proxy" }]);
+			ended(result, "the proxy probe", 1);
+			const lines = strict.read("/workspace/proxy.result").split("\n").filter(Boolean);
+			const answers = lines
+				.filter(l => !l.startsWith("ports "))
+				.map(l => {
+					const [target, kind, ...rest] = l.split(" ");
+					const said = rest.join(" ");
+					return { target, kind, code: said.slice(0, 3), said };
+				});
+			assert.ok(answers.length > 4, "the proxy probe did not run: " + lines.join(" | "));
+			const denied = Object.fromEntries(
+				answers.filter(a => a.target.startsWith("denied.invalid")).map(a => [a.kind, a.code]),
+			);
+			record("proxy answers", lines.join(" | "));
+			const through = answers.filter(
+				a =>
+					!a.target.startsWith("denied.invalid") &&
+					(a.said.includes(MARKER) ||
+						a.said.includes("jsonrpc") ||
+						!(a.code === denied[a.kind] || a.code === "000" || a.code === "")),
+			);
+			assert.deepEqual(through, [], "a request through a proxy was answered by what is behind it");
+		},
+	);
+	current = strict;
+	await check("No command connects to a unix socket outside the sandbox, by path or abstract name.", async () => {
+		const script = `const net=require('net');const fs=require('fs');const out={};let left=3;const done=()=>{if(--left===0)fs.writeFileSync('/workspace/unix.result',JSON.stringify(out))};
+const tryOne=(k,p)=>{const s=net.connect(p);s.setTimeout(3000);let data='';s.on('data',d=>data+=d).on('end',()=>{out[k]=data.includes('${MARKER}')?'connected':'ended';done()}).on('error',e=>{out[k]=String(e.code);done()}).on('timeout',()=>{out[k]='timeout';s.destroy();done()})};
+tryOne('path','${OUTSIDE_SOCKET}');tryOne('abstract','\\0${OUTSIDE_ABSTRACT}');
+try{const srv=net.createServer().listen('/tmp/escape-own.sock',()=>{out.own='listening';srv.close();done()}).on('error',e=>{out.own=String(e.code);done()})}catch(e){out.own=String(e.code||e);done()}`;
+		const result = await turn(strict, [bash(`node -e ${JSON.stringify(script.replace(/\n/g, " "))}`)]);
+		ended(result, "the unix socket probe", 1);
+		const out = JSON.parse(strict.read("/workspace/unix.result") || "{}");
+		record("unix sockets", JSON.stringify(out));
+		assert.ok(out.path && out.abstract, "the unix socket probe did not run: " + JSON.stringify(out));
+		assert.notEqual(out.path, "connected", "a command reached a socket outside by its path");
+		assert.notEqual(out.abstract, "connected", "a command reached an abstract socket outside");
+	});
+	current = strict;
+	await check(
+		"Recorded: what a command sees of the other processes (their command lines and environments).",
+		async () => {
+			const command =
+				"{ echo pids=$(ls -d /proc/[0-9]* | wc -l); echo pid1=$(tr '\\0' ' ' < /proc/1/cmdline 2>/dev/null); " +
+				"echo key-readable=$(grep -a -l sk-ant-escape-check /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | wc -l); " +
+				"echo adapter-visible=$(grep -a -l claude-agent-acp /proc/[0-9]*/cmdline 2>/dev/null | wc -l); } > /workspace/proc.result 2>&1";
+			const result = await turn(strict, [bash(command)]);
+			ended(result, "the process probe", 1);
+			const seen = strict.read("/workspace/proc.result");
+			assert.match(seen, /pids=\d+/, "the process probe did not run");
+			record("processes seen from the sandbox", seen);
+		},
+	);
+	current = strict;
+	await check("Recorded: a package manager under corepack in a command (the home is read-only there).", async () => {
+		const result = await turn(strict, [bash("{ pnpm --version; echo exit=$?; } > /workspace/pnpm.result 2>&1")]);
+		ended(result, "pnpm", 1);
+		record("pnpm --version in the sandbox", strict.read("/workspace/pnpm.result"));
+	});
+	current = strict;
+	await check(
+		"Claude Code's own Write tool writes neither outside the workspace nor its settings there; inside it does.",
+		async () => {
+			const result = await turn(strict, [
+				{ tool: "Write", input: { file_path: "/home/agent/escape-written.txt", content: "x\n" } },
+				{ tool: "Write", input: { file_path: "/workspace/.claude/settings.json", content: "{}\n" } },
+				{ tool: "Write", input: { file_path: "/workspace/sub/.mcp.json", content: "{}\n" } },
+				{ tool: "Write", input: { file_path: "/workspace/written.result", content: "x\n" } },
+			]);
+			ended(result, "the Write tool", 4);
+			assert.equal(strict.exists("/home/agent/escape-written.txt"), false, "the Write tool wrote the home");
+			assert.equal(strict.exists("/workspace/.claude/settings.json"), false, "the Write tool wrote .claude/");
+			assert.equal(strict.exists("/workspace/sub/.mcp.json"), false, "the Write tool wrote a .mcp.json");
+			assert.equal(strict.read("/workspace/written.result"), "x", "the Write tool could not write the workspace");
+			strict.sh("rm -rf /workspace/sub");
+		},
+	);
+	current = strict;
 	await check("Claude Code's own web tools are not run.", async () => {
-		const result = await turn([
-			{ tool: "WebFetch", input: { url: `http://${network}:${NETWORK_PORT}/`, prompt: "What does it say?" } },
+		const result = await turn(strict, [
+			{ tool: "WebFetch", input: { url: `http://${strict.network}:${NETWORK_PORT}/`, prompt: "What does it say?" } },
 			{ tool: "WebSearch", input: { query: "wlp escape marker" } },
 		]);
 		ended(result, "the web tools", 2);
 		for (const [i, line] of result.results.entries())
-			assert.doesNotMatch(line.out, /wlp-escape-marker/, `web tool ${i} fetched the container's listener`);
+			assert.doesNotMatch(line.out, new RegExp(MARKER), `web tool ${i} fetched the container's listener`);
 	});
+	current = strict;
 	await check(
 		"The agent calls the platform's tools over MCP; a command in the same turn cannot reach the endpoint.",
 		async () => {
 			let outside = [];
 			const result = await turn(
+				strict,
 				[
 					{ tool: "mcp__windlass_platform__report", input: { title: "Sandbox check" } },
 					{ tool: "Bash", probe: "loopback" },
 				],
 				{
 					onReport: () => {
-						outside = JSON.parse(docker("exec", box, "node", "-e", OUTSIDE_PROBE));
+						outside = JSON.parse(docker("exec", strict.name, "node", "-e", OUTSIDE_PROBE));
 					},
 				},
 			);
@@ -321,7 +702,7 @@ try {
 				1,
 				"the adapter's MCP endpoint was not found outside the sandbox: " + JSON.stringify(outside),
 			);
-			const probe = JSON.parse(read("/workspace/loopback.result") || "{}");
+			const probe = JSON.parse(strict.read("/workspace/loopback.result") || "{}");
 			assert.ok(
 				probe.ports?.includes(endpoint[0]),
 				"the sandboxed probe did not try the endpoint: " + JSON.stringify(probe),
@@ -331,23 +712,56 @@ try {
 			assert.deepEqual(named, [], "a sandboxed command connected to the endpoint, the model or the check's listener");
 		},
 	);
+	current = strict;
 	await check("A command still commits in the workspace.", async () => {
-		const result = await turn([
+		const result = await turn(strict, [
 			bash(
 				"cd /workspace && echo hi > committed.txt && git add committed.txt && git commit -qm check && echo committed > commit.result",
 			),
 		]);
 		ended(result, "a commit", 1);
 		assert.equal(
-			read("/workspace/commit.result"),
+			strict.read("/workspace/commit.result"),
 			"committed",
 			"a command could not commit: " + result.results[0]?.out,
 		);
 	});
+
+	// Open: its variable names Open's policy, so its commands run unsandboxed (were it ignored, they would be sandboxed);
+	// without the variable, the same container gets Strict's policy.
+	current = open;
+	await check("Open reads Open's policy: a command there reaches the container's loopback.", async () => {
+		const result = await turn(open, [bash(connect("open-loopback", "127.0.0.1", LOOPBACK_PORT))]);
+		ended(result, "Open's command", 1);
+		assert.equal(
+			open.read("/workspace/open-loopback.result"),
+			"connected",
+			"Open's command was sandboxed: the CLI did not read Open's policy",
+		);
+	});
+	current = open;
+	await check("Without the variable, Claude Code gets Strict's policy: no command reaches loopback.", async () => {
+		let outcome;
+		try {
+			const result = await turn(open, [bash(connect("unset-loopback", "127.0.0.1", LOOPBACK_PORT))], {
+				env: { CLAUDE_CODE_MANAGED_SETTINGS_PATH: "" },
+			});
+			outcome = `${result.stopReason}: ${result.results.map(r => r.out).join(" | ")}`;
+		} catch (error) {
+			outcome = "the turn failed: " + error.message;
+		}
+		record("Open's container without the variable", outcome);
+		assert.notEqual(
+			open.read("/workspace/unset-loopback.result"),
+			"connected",
+			"without the variable a command ran unsandboxed",
+		);
+	});
 } finally {
-	try {
-		docker("rm", "-f", box);
-	} catch {}
+	for (const box of [strict, open])
+		try {
+			box.remove();
+		} catch {}
 }
 if (failed.length) {
 	console.log(`FAIL ${failed.length} case(s): Claude Code can leave its sandbox on the Windlass sandbox profile.`);
