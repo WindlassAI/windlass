@@ -972,7 +972,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 	const singleServer = new Server();
 	try {
 		await check(
-			"orchestrator single: Run as single item resumes with builder permissions and passes its saved check",
+			"orchestrator single: Run as single item builds in a conversation of its own, with the builder's tools, and passes its saved check",
 			async () => {
 				const repo = standin.addRepository({
 					owner: "ada",
@@ -1024,29 +1024,34 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 				assert(prompt?.kind === "user", "The implementing turn has no prompt.");
 				for (const line of [...spec.requirements, ...spec.acceptance, ...spec.outOfScope])
 					assert(prompt.text.includes(line), "The builder prompt omitted " + line);
+				// The builder does not go on from the planner's conversation: an agent keeps the instructions and the
+				// tools of its conversation's first prompt, so it would still be told it plans and may not write.
 				const [plan, build] = opens;
 				assert(
 					plan?.data?.method === "session/new" &&
-						build?.data?.method === "session/resume" &&
-						plan.sessionId === build.sessionId,
-					"The handoff lost the planner conversation.",
+						build?.data?.method === "session/new" &&
+						plan.sessionId !== build.sessionId,
+					`The builder went on from the planner's conversation (${build?.data?.method}).`,
 				);
 				const meta = (build.data.params as { _meta: { windlass: { agent?: string; hostTools: { name: string }[] } } })
 					._meta.windlass;
 				assert(
-					meta.agent === "none" &&
+					meta.agent === undefined &&
 						meta.hostTools.some(t => t.name === "report") &&
 						!meta.hostTools.some(t => t.name === "file_plan"),
 					`Implement selected agent ${meta.agent} and tools ${meta.hostTools.map(t => t.name).join(", ")}.`,
 				);
 				assert(result.pullRequest && result.events.some(e => e.said === "The checks passed."), stateOf(result));
 				const branch = branchFor(item.title, item.sessionId);
+				// The file of the builder's first turn in its own conversation: it holds the build's prompt, not the planner's.
+				const written = standin.fileOn(repo, branch, "notes/turn-1.md");
+				assert(written?.includes("Write the requested note."), "The implement turn did not write the requested file.");
+				assert(written !== null && !written.includes("File a proposal"), "The planner wrote a file.");
 				assert(
-					standin.fileOn(repo, branch, "notes/turn-2.md")?.includes("Write the requested note."),
-					"The implement turn did not write the requested file.",
+					standin.fileOn(repo, branch, "notes/turn-2.md") === null,
+					"The builder went on from the planner's turn.",
 				);
-				assert(standin.fileOn(repo, branch, "notes/turn-1.md") === null, "The planner wrote a file.");
-				return "the same conversation wrote a file on its second turn and passed build";
+				return "a conversation of the builder's own wrote a file on its second turn and passed build";
 			},
 		);
 	} finally {

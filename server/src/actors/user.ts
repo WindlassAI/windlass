@@ -2878,8 +2878,9 @@ export const user = actor({
 				!builder.repository ||
 				!criticAllowed(builder.place, (await getLayer()).sandboxes.profile(builder.profile))
 			)
+				// The second check of a plan runs only where Windlass's own command sandbox holds it: hosted, in Strict.
 				throw new UserError(
-					"The plan critic requires a hosted Windlass command-sandboxed session. Review this plan yourself.",
+					`Windlass couldn't double-check this plan automatically ${builder?.place.kind === "machine" ? "on your machine" : "in this sandbox"}. Review it yourself, then approve or ask for changes.`,
 					{ code: "bad_profile" },
 				);
 			const sessionId = criticSessionId(builder.item.id);
