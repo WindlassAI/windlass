@@ -12,13 +12,24 @@ import {
 	openView,
 	postMessage,
 	postPrivate,
+	respond,
 	revoke,
 	updateMessage,
 } from "../slack/app.js";
 import { APPROVALS } from "../factory/feature-plan.js";
-import { escapeText, revisionModal, type SlackMessage, type SlackPost } from "../slack/blocks.js";
+import { refusals } from "../sources/wording.js";
+import {
+	escapeText,
+	link,
+	revisionModal,
+	withoutButtons,
+	type ButtonValue,
+	type SlackMessage,
+	type SlackPost,
+} from "../slack/blocks.js";
 import type { SlackInteraction } from "../slack/interactions.js";
 import type { SlackDelivery } from "../slack/webhook.js";
+import { asksHelp, slackAsker, slackReplies } from "../slack/words.js";
 import { type ActorClient, userActor } from "./internal.js";
 import { resolveFiler } from "./issue-intake.js";
 import { surfaceAccountsOf } from "./surface-accounts.js";
@@ -49,28 +60,49 @@ type Route = { generation: string; repository: string };
 /** The Windlass user a Slack member linked (surface-accounts.ts), or null. */
 const memberOf = async (c: Ctx, userId: string) => (await resolveFiler(c, "slack", c.key[0]!, userId))?.uid ?? null;
 const itemUrl = (item: string) => `${config.origins[0]}/items/${item}`;
+const openItem = (item: string) => link(itemUrl(item), "Open in Windlass");
+
+/**
+ * A private reply to whoever sent `d`, in the thread they wrote in. A slash command is answered at its reply address,
+ * which also reaches a channel Windlass is not in.
+ */
+async function tell(bearer: string, d: SlackDelivery, text: string) {
+	if (d.responseUrl) {
+		try {
+			return await respond(d.responseUrl, text);
+		} catch {
+			// The address expires after half an hour: reply in the channel instead.
+		}
+	}
+	await postPrivate(bearer, d.channelId, d.userId, text, d.threadTs);
+}
 
 // A mention in an item's thread never files new work. Its owner may answer the open question by a choice's label.
 async function reply(c: Ctx, bearer: string, d: SlackDelivery, thread: Thread, uid: string | null) {
-	const say = (text: string) => postPrivate(bearer, d.channelId, d.userId, text, d.threadTs);
+	const say = (text: string) => tell(bearer, d, text);
 	if (uid === thread.uid) {
 		const answer = await userActor(c, uid).internalSlackReply({ id: thread.item, text: d.text, slackUser: d.userId });
 		if (answer.kind === "answered") return;
 		if (answer.kind === "choices")
 			return say(
-				`Reply with one of: ${answer.labels.map(escapeText).join(", ")}. Or answer in Windlass: ${itemUrl(thread.item)}`,
+				`Reply with one of: ${answer.labels.map(escapeText).join(", ")}. Or answer in ${link(itemUrl(thread.item), "Windlass")}.`,
 			);
 	}
-	await say(`Replies in this thread don't file new work. Open the item: ${itemUrl(thread.item)}`);
+	await say(`Replies in this thread don't file new work. ${openItem(thread.item)}`);
 }
 
-async function deliver(c: Ctx, d: SlackDelivery, generation: string, uid: string | null) {
-	const [current] = await c.db.execute<Route>(route, d.channelId, d.userId);
-	if (!current || current.generation !== generation || (await memberOf(c, d.userId)) !== uid) return;
+/** `generation`: the channel's mapping when the request arrived; null when the channel was not connected. */
+async function deliver(c: Ctx, d: SlackDelivery, generation: string | null, uid: string | null) {
 	const row = await install(c);
 	const bearer = token(c, row);
+	const say = (text: string) => tell(bearer, d, text);
+	if (!generation) return say(slackReplies.unpaired());
+	const [current] = await c.db.execute<Route>(route, d.channelId, d.userId);
+	if (!current || current.generation !== generation || (await memberOf(c, d.userId)) !== uid)
+		return say(slackReplies.changed);
 	// Slash commands also reach channels the bot has left since the mapping was saved.
-	if (d.deliveryId.startsWith("command:") && !(await isJoinedChannel(bearer, d.channelId))) return;
+	if (d.deliveryId.startsWith("command:") && !(await isJoinedChannel(bearer, d.channelId)))
+		return say(slackReplies.notJoined(row.bot));
 	const [thread] = d.threadTs
 		? await c.db.execute<Thread>(
 				"SELECT uid, item, generation FROM thread WHERE channel=? AND ts=?",
@@ -82,19 +114,24 @@ async function deliver(c: Ctx, d: SlackDelivery, generation: string, uid: string
 	if (!uid) {
 		// Sent privately: only this member can open it, which is what proves the Slack account is theirs.
 		const proof = await surfaceAccountsOf(c, "slack", c.key[0]!).internalOffer(d.userId, "", row.name);
-		await postPrivate(
-			bearer,
-			d.channelId,
-			d.userId,
-			`Link your Windlass account, then try again: ${config.origins[0]}/settings#link=slack.${c.key[0]}.${proof}`,
-		);
-		return;
+		const linkUrl = `${config.origins[0]}/settings#link=slack.${c.key[0]}.${proof}`;
+		return say(refusals.unlinked(slackAsker(d.userId, undefined, linkUrl)));
 	}
+	if (asksHelp(d.text)) return say(slackReplies.usage);
 	const repository: SlackMapping["repository"] = JSON.parse(current.repository);
 	const filer = { surface: "slack", externalUserId: d.userId, verified: true };
 	const result = await userActor(c, uid).internalSlackIntake({ delivery: d, repository, generation, filer });
-	if (result.kind === "refused") await postPrivate(bearer, d.channelId, d.userId, result.reason);
+	if (result.kind === "refused") await say(result.reason);
 }
+
+/** What a pressed button shows until the press is taken. */
+function pending(value: ButtonValue): string {
+	if (value.q === "") return "Retrying…";
+	if (APPROVALS.has(value.c)) return "Approving…";
+	if (value.c === "orchestrate_anyway") return "Asking for a plan in parts…";
+	return "Sending your answer…";
+}
+const verb = (value: ButtonValue) => (value.q === "" ? "retry" : APPROVALS.has(value.c) ? "approve" : "answer");
 
 /**
  * Who may act on an item's buttons: the Slack member linked to the item's owner, while the mapping that filed it stands.
@@ -115,18 +152,30 @@ async function authorize(
 		return {
 			bearer,
 			owner: null,
-			refusal: `This item no longer posts to this channel. Open it in Windlass: ${itemUrl(a.value.i)}`,
+			refusal: `This item no longer posts to this channel. ${openItem(a.value.i)}`,
 		};
 	if ((await memberOf(c, a.userId)) === thread.uid) return { bearer, owner: thread.uid, refusal: null };
 	const owner = await surfaceAccountsOf(c, "slack", c.key[0]!).internalLinkOf(thread.uid);
-	const who = owner ? `<@${owner.externalUserId}>` : "the person who filed this item";
-	return { bearer, owner: null, refusal: `Only ${who} can ${APPROVALS.has(a.value.c) ? "approve" : "answer"} this.` };
+	const refusal = owner
+		? `Only <@${owner.externalUserId}>, who asked for this, can ${verb(a.value)} it.`
+		: `Only the person who asked for this can ${verb(a.value)} it.`;
+	return { bearer, owner: null, refusal };
 }
 
 async function interact(c: Ctx, a: SlackInteraction) {
 	const { bearer, owner, refusal } = await authorize(c, a);
-	const say = (text: string) => postPrivate(bearer, a.channelId, a.userId, text);
+	const say = (text: string) => postPrivate(bearer, a.channelId, a.userId, text, a.threadTs);
 	if (!owner) return say(refusal!);
+	// The press shows at once and is taken once per message; the item's own edit then says how its question closed.
+	const pressed = a.message;
+	const show = async (message: SlackMessage) => {
+		if (pressed) await updateMessage(bearer, a.channelId, pressed.ts, message).catch(() => {});
+	};
+	if (pressed) {
+		const fresh = await c.db.execute("INSERT OR IGNORE INTO pressed VALUES(?,?) RETURNING ts", pressed.ts, Date.now());
+		if (!fresh.length) return say("That button was already pressed.");
+		await show(withoutButtons(pressed, pending(a.value)));
+	}
 	try {
 		await userActor(c, owner).internalSlackAct({
 			id: a.value.i,
@@ -137,11 +186,32 @@ async function interact(c: Ctx, a: SlackInteraction) {
 			slackUser: a.userId,
 		});
 	} catch (error) {
-		// Refusals carry our own wording. Anything else is retried by the inbox.
+		// A question closed meanwhile says so; anything else is pressable again.
 		const { code, message } = error as { code?: string; message?: string };
-		if (!code || !["item_conflict", "bad_input", "item_not_found", "items_off"].includes(code)) throw error;
-		await say(`${message} Open the item: ${itemUrl(a.value.i)}`);
+		if (pressed) {
+			await c.db.execute("DELETE FROM pressed WHERE ts=?", pressed.ts);
+			await show(code === "question_closed" ? withoutButtons(pressed, message ?? "") : pressed);
+		}
+		// Refusals carry our own wording. Anything else is retried by the inbox.
+		if (!code || !["item_conflict", "question_closed", "bad_input", "item_not_found", "items_off"].includes(code))
+			throw error;
+		if (code === "item_not_found" && message?.includes("does not exist")) return say(slackReplies.deleted);
+		return say(`${message} ${openItem(a.value.i)}`);
 	}
+	if (pressed && a.value.q === "") await show(withoutButtons(pressed, `Retried by <@${a.userId}>`));
+}
+
+/** Tells the person a request or press that kept failing did not go through. */
+async function toldNotDone(c: Ctx, payload: SlackDelivery | SlackInteraction) {
+	const bearer = token(c, await install(c));
+	if ("deliveryId" in payload) return tell(bearer, payload, slackReplies.notFiled());
+	await postPrivate(
+		bearer,
+		payload.channelId,
+		payload.userId,
+		slackReplies.notDone(itemUrl(payload.value.i)),
+		payload.threadTs,
+	);
 }
 
 export const slackWorkspace = actor({
@@ -160,6 +230,8 @@ export const slackWorkspace = actor({
 			await db.execute(
 				"CREATE TABLE IF NOT EXISTS inbox (id TEXT PRIMARY KEY, received INTEGER, payload TEXT, generation TEXT, uid TEXT, attempts INTEGER DEFAULT 0)",
 			);
+			// Messages whose buttons a press was taken from.
+			await db.execute("CREATE TABLE IF NOT EXISTS pressed (ts TEXT PRIMARY KEY, at INTEGER NOT NULL)");
 		},
 	}),
 	createVars: () => ({ queue: Promise.resolve() as Promise<unknown> }),
@@ -242,7 +314,13 @@ export const slackWorkspace = actor({
 			const uid = await memberOf(c, d.userId);
 			await c.db.transaction(async tx => {
 				const [current] = await tx.execute<Route>(route, d.channelId, d.userId);
-				const payload = current ? JSON.stringify(uid ? d : { ...d, text: "" }) : null;
+				// A channel not connected is told so, without the request's words.
+				const [bot] = await tx.execute<{ bot: string }>("SELECT bot FROM install");
+				const payload = current
+					? JSON.stringify(uid ? d : { ...d, text: "" })
+					: bot && bot.bot !== d.userId
+						? JSON.stringify({ ...d, text: "" })
+						: null;
 				await tx.execute(
 					"INSERT OR IGNORE INTO inbox(id,received,payload,generation,uid) VALUES(?,?,?,?,?)",
 					d.deliveryId,
@@ -258,10 +336,12 @@ export const slackWorkspace = actor({
 		async internalDeliver(c, id: string) {
 			if (!c.scheduledFire) throw unavailable();
 			await serial(c, async () => {
-				const [row] = await c.db.execute<{ payload: string; generation: string; uid: string | null; attempts: number }>(
-					"UPDATE inbox SET attempts=attempts+1 WHERE id=? AND payload IS NOT NULL RETURNING *",
-					id,
-				);
+				const [row] = await c.db.execute<{
+					payload: string;
+					generation: string | null;
+					uid: string | null;
+					attempts: number;
+				}>("UPDATE inbox SET attempts=attempts+1 WHERE id=? AND payload IS NOT NULL RETURNING *", id);
 				if (!row) return;
 				// Arm the retry before contacting another actor. Its idempotency key survives a lost reply.
 				const retry = await c.schedule.after(
@@ -273,8 +353,11 @@ export const slackWorkspace = actor({
 				try {
 					await ("deliveryId" in payload ? deliver(c, payload, row.generation, row.uid) : interact(c, payload));
 				} catch (error) {
-					if (row.attempts < 8 && (error as { code?: string }).code !== "slack_unavailable") return;
+					const unavailable = (error as { code?: string }).code === "slack_unavailable";
+					if (row.attempts < 8 && !unavailable) return;
 					c.log.warn({ msg: "Slack filing could not be delivered", attempts: row.attempts });
+					// Nothing is dropped unsaid: the person hears it did not go through, where they asked.
+					if (!unavailable) await toldNotDone(c, payload).catch(() => {});
 				}
 				await c.db.execute("UPDATE inbox SET payload=NULL,uid=NULL WHERE id=?", id);
 				await c.schedule.cancel(retry);
@@ -285,11 +368,13 @@ export const slackWorkspace = actor({
 			if (a.value.c === "revise" && a.note === undefined) {
 				// The modal must open within three seconds of the press. Opening it changes nothing.
 				const { bearer, owner, refusal } = await authorize(c, a);
-				if (!owner) await postPrivate(bearer, a.channelId, a.userId, refusal!);
-				else await openView(bearer, a.trigger, revisionModal({ ...a.value, ch: a.channelId }, MAX_NOTE_CHARS));
+				const where = { ...a.value, ch: a.channelId, ...(a.threadTs && { th: a.threadTs }) };
+				if (!owner) await postPrivate(bearer, a.channelId, a.userId, refusal!, a.threadTs);
+				else await openView(bearer, a.trigger, revisionModal(where, MAX_NOTE_CHARS));
 				return;
 			}
 			await c.db.execute("DELETE FROM inbox WHERE received<?", Date.now() - 7 * 86_400_000);
+			await c.db.execute("DELETE FROM pressed WHERE at<?", Date.now() - 7 * 86_400_000);
 			const saved = await c.db.execute(
 				"INSERT OR IGNORE INTO inbox(id,received,payload) VALUES(?,?,?) RETURNING id",
 				a.id,
@@ -333,13 +418,17 @@ export const slackWorkspace = actor({
 				return ts;
 			});
 		},
-		async internalUpdate(c, channel: string, generation: string, ts: string, message: SlackMessage) {
+		async internalUpdate(c, channel: string, generation: string, ts: string, post: SlackPost) {
 			requireServiceFor(c, "call");
 			await serial(c, async () => {
 				const row = await install(c);
-				if (!(await c.db.execute("SELECT 1 FROM mapping WHERE id=? AND generation=?", channel, generation)).length)
-					throw unavailable();
-				await updateMessage(token(c, row), channel, ts, message);
+				const [mapping] = await c.db.execute<{ details: number }>(
+					"SELECT details FROM mapping WHERE id=? AND generation=?",
+					channel,
+					generation,
+				);
+				if (!mapping) throw unavailable();
+				await updateMessage(token(c, row), channel, ts, mapping.details === 1 && post.full ? post.full : post.brief);
 			});
 		},
 	},

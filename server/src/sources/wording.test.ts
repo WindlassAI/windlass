@@ -8,7 +8,8 @@ import { test } from "node:test";
 import { hostCaps } from "../codehost/capabilities.js";
 import type { FactoryItem } from "../factory/types.js";
 import { askerOn, issuePlace, noticeText, personOn, statusText, type IssueBinding } from "./issue.js";
-import { modeLine, refusals, statusLine, statusOf, stopWords, type Place, type Status } from "./wording.js";
+import { slackAsker } from "../slack/words.js";
+import { modeLine, notices, refusals, statusLine, statusOf, stopWords, type Place, type Status } from "./wording.js";
 
 const github: Place = { host: hostCaps("github"), public: true, subject: "this issue", retry: "x", restart: "y" };
 const gitlab: Place = { ...github, host: hostCaps("gitlab") };
@@ -225,4 +226,45 @@ test("the notices: the item's person for a plan or question, the issue's author 
 		noticeText("failed", item({ state: "failed", run: { stopReason: "ci" } as never }), filed, "gitlab", "u"),
 		"Windlass stopped on this issue: the pipeline kept failing after fixes. To try again, remove the `windlass` label and add it back.",
 	);
+});
+
+test("Slack's refusals name the repository, link Settings and give the reset in the reader's own time", () => {
+	const asker = slackAsker("U1", { owner: "acme", name: "web" });
+	const settings = /<http[^|>]+\/settings\|Windlass Settings>/;
+	assert.match(refusals.codeHost(asker, "GitHub"), settings);
+	assert.equal(
+		refusals.read(asker),
+		"<@U1>, Windlass can't start this: you need write access to acme/web on GitHub. Ask someone with write access to file it.",
+	);
+	const now = Date.UTC(2026, 10, 29, 18);
+	const at = Date.UTC(2026, 10, 30) / 1000;
+	assert.match(
+		refusals.daily(asker, 20, now),
+		new RegExp(`Send it again after <!date\\^${at}\\^\\{time\\} \\{date_short_pretty\\}\\|00:00 UTC>\\.$`),
+	);
+	const linking = refusals.unlinked(slackAsker("U1", undefined, "https://w.test/settings#link=x"));
+	assert.equal(
+		linking,
+		"<@U1>, your Slack account isn't linked to Windlass, so nothing was filed. Open <https://w.test/settings#link=x|this link> to link it, then send it again.",
+	);
+	for (const said of [refusals.off(asker), refusals.access(asker), refusals.read(asker), linking])
+		assert.doesNotMatch(said, /issue|deployment|mapped|UTC\./);
+	// A code host's issue keeps its words.
+	const issue = askerOn("github", "parth", { via: "label", label: "windlass" });
+	assert.match(refusals.read(issue), /write access to this repository\./);
+	assert.match(refusals.daily(issue, 20, now), /after 00:00 UTC, in about 6 hours\.$/);
+});
+
+test("a place whose person answers there says so, and the owner's review notice says the cost", () => {
+	const slack: Place = { ...github, public: false, answers: "here" };
+	assert.equal(
+		statusLine({ kind: "plan_waiting" }, slack, "<@U1>"),
+		"Plan ready. Waiting for <@U1> to approve it here.",
+	);
+	assert.match(statusLine({ kind: "plan_waiting" }, github, "@x"), /approve it in Windlass\.$/);
+	assert.equal(
+		notices.readyForYou("<@U1>", 42, 1.2, slack),
+		"<@U1>, pull request #42 is ready for your review. Cost $1.20.",
+	);
+	assert.equal(notices.readyForYou("@x", 42, 1.2, github), "@x, pull request #42 is ready for your review.");
 });

@@ -127,6 +127,28 @@ export async function listChannels(token: string): Promise<SlackChannel[]> {
 }
 
 export const revoke = (token: string) => call("auth.revoke", {}, token);
+/** A slash command's reply address: Slack's own (or the configured Slack's, for a stand-in). */
+export function isResponseUrl(raw: string | null): raw is string {
+	if (!raw || raw.length > 500) return false;
+	try {
+		const url = new URL(raw);
+		return url.origin === "https://hooks.slack.com" || url.origin === new URL(settings().url).origin;
+	} catch {
+		return false;
+	}
+}
+/** A private reply to a slash command at its reply address. */
+export async function respond(responseUrl: string, text: string): Promise<void> {
+	if (!isResponseUrl(responseUrl)) throw new Error("Not a Slack reply address.");
+	const response = await fetch(responseUrl, {
+		method: "POST",
+		body: JSON.stringify({ response_type: "ephemeral", replace_original: false, text }),
+		headers: { "content-type": "application/json" },
+		redirect: "error",
+		signal: AbortSignal.timeout(15_000),
+	});
+	if (!response.ok) throw new Error("Slack could not take the reply.");
+}
 export function postPrivate(token: string, channel: string, user: string, text: string, threadTs?: string | null) {
 	return call("chat.postEphemeral", { channel, user, text, ...(threadTs && { thread_ts: threadTs }) }, token);
 }

@@ -2,7 +2,7 @@
 // Commit the revision, events and keyed effects together before any I/O. Wake retries pending effects under the same keys.
 // Creation requires the user actor’s grant for this item.
 
-import { performSlackWrite, SLACK_QUESTIONS, SLACK_RECEIPTS } from "../slack/thread.js";
+import { performSlackWrite, SLACK_MESSAGES, SLACK_RECEIPTS } from "../slack/thread.js";
 import { sourceEffects, type JiraEffect, type SourceEffect } from "../sources/effects.js";
 import type { JiraAction } from "../jira/adf.js";
 import { jiraLinks, jiraNotice, jiraStatus } from "../sources/jira.js";
@@ -3313,11 +3313,17 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 	if (!stored || !live(stored.item, effect)) return false;
 	const { item, meta } = stored;
 	if (effect.kind === "slack_write") {
-		const { ref, mappingGeneration } = bindingTo(meta, "slack")!;
+		const { ref, mappingGeneration, origin, modeReason } = bindingTo(meta, "slack")!;
 		const channel = ref.scope ?? "",
 			generation = mappingGeneration ?? "";
 		const workspace = c.client().slackWorkspace.get([ref.tenant], { params: serviceParams() });
-		await performSlackWrite(c.db, { threadTs: ref.id || null }, item.id, effect, {
+		const slackItem = {
+			item,
+			owner: origin.filer?.externalUserId ?? null,
+			host: hostCaps(meta.repository.provider),
+			modeReason: modeReason ?? null,
+		};
+		await performSlackWrite(c.db, { threadTs: ref.id || null }, slackItem, effect, {
 			read: () => viewOf(c),
 			post: (message, thread) =>
 				workspace.internalPost(channel, generation, message, thread, { uid: meta.uid, id: item.id }),
@@ -4522,10 +4528,11 @@ function factOf(action: ItemAction, by: string, at: number): Fact {
 	}
 }
 
-/** A Slack button answers only the question it was posted for, with a choice Slack may offer. */
+/** A Slack button answers only the question it was posted for, with a choice Slack may offer, or retries a failed item. */
 function slackRefusal(item: FactoryItem, fact: Fact, question: string) {
+	if (fact.kind === "retry" && question === "") return;
 	const open = item.question;
-	if (open?.id !== question) throw new UserError("This question is no longer open.", { code: "item_conflict" });
+	if (open?.id !== question) throw new UserError("This question is no longer open.", { code: "question_closed" });
 	const choice = fact.kind === "approve_plan" ? "approve" : fact.kind === "answer" ? fact.choice : null;
 	if (!choice || !slackMayAnswer(open, choice))
 		throw new UserError("Answer this question in Windlass.", { code: "item_conflict" });
@@ -4567,7 +4574,7 @@ export const workItem = actor({
 			await db.execute(FEATURE_CI_CACHE);
 			await db.execute(CHECKS_TABLE);
 			await db.execute(SLACK_RECEIPTS);
-			await db.execute(SLACK_QUESTIONS);
+			await db.execute(SLACK_MESSAGES);
 			await db.execute(REPORTS_TABLE);
 			await db.execute(REVIEWS_TABLE);
 			await db.execute(FEEDBACK_TABLE);

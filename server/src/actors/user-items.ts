@@ -654,13 +654,16 @@ function slackOwner(c: ItemsCtx): UserProfile {
 	return profile;
 }
 
-// Approve is the web's version-bound approval. Every other choice is the web's answer to that question.
+// Approve is the web's version-bound approval, and Retry with no question the web's retry of a failed item. Every
+// other choice is the web's answer to that question.
 function slackAct(c: ItemsCtx, input: SlackAnswer) {
 	const { uid } = slackOwner(c);
 	const action: ItemAction =
 		input.choice === "approve" && input.version !== undefined
 			? { kind: "approve_plan", version: input.version }
-			: { kind: "answer", question: input.question, choice: input.choice, ...(input.note && { note: input.note }) };
+			: input.choice === "retry" && input.question === ""
+				? { kind: "retry" }
+				: { kind: "answer", question: input.question, choice: input.choice, ...(input.note && { note: input.note }) };
 	return act(c, uid, input.id, action, { user: input.slackUser, question: input.question });
 }
 

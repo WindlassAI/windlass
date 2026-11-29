@@ -37,6 +37,8 @@ export interface Place {
 	 * title, since a bare number means nothing there.
 	 */
 	change?: { repo: string; title: string };
+	/** Where the item's person approves a plan or answers a question: "in Windlass" (the default), "here" (Slack's buttons). */
+	answers?: string;
 }
 
 /** "pull request #42", "merge request !42". */
@@ -72,7 +74,8 @@ export type Status =
 export type StatusNote = { kind: "failed" | "cancelled" | "reopened"; by: string | null; why: string | null };
 
 /** The item's dollars so far, when every part of it could be priced. */
-const costOf = (item: FactoryItem) => (item.spent.usdUnknown || item.spent.usd === undefined ? null : item.spent.usd);
+export const costOf = (item: FactoryItem) =>
+	item.spent.usdUnknown || item.spent.usd === undefined ? null : item.spent.usd;
 
 /** Where `item` stands. `note`: what its last ending or reopening said, taken while the item is still in that state. */
 export function statusOf(item: FactoryItem, note: StatusNote | null = null): Status {
@@ -156,17 +159,21 @@ export function stopWords(stop: string | null, host: Place["host"]): string | nu
 }
 
 /** The one line that says where the item stands. `owner`: the item's person, who acts on it in Windlass. */
+/** " Cost $1.20." where the place may show it. */
+const costWords = (usd: number | null, place: Place) =>
+	usd !== null && !place.public ? ` Cost ${spellUsd(usd)}.` : "";
+
 export function statusLine(status: Status, place: Place, owner: string): string {
-	const cost = (usd: number | null) => (usd !== null && !place.public ? ` Cost ${spellUsd(usd)}.` : "");
+	const cost = (usd: number | null) => costWords(usd, place);
 	switch (status.kind) {
 		case "draft":
 			return `Draft. Waiting for ${owner} to start it in Windlass.`;
 		case "working":
 			return status.planning ? "Writing a plan." : "Working on it.";
 		case "plan_waiting":
-			return `Plan ready. Waiting for ${owner} to approve it in Windlass.`;
+			return `Plan ready. Waiting for ${owner} to approve it ${place.answers ?? "in Windlass"}.`;
 		case "question_waiting":
-			return `Waiting for ${owner} to answer a question in Windlass.`;
+			return `Waiting for ${owner} to answer a question ${place.answers ?? "in Windlass"}.`;
 		case "pull_request":
 			return `${capital(changeName(place, status.pr))} is open; ${place.host.ci.named} and review are running.`;
 		case "ready":
@@ -239,6 +246,9 @@ export const notices = {
 		),
 	ready: (who: string, pr: number, place: Place) =>
 		signed(place, `${who}, ${changeName(place, pr)} is ready for review.`),
+	/** Told to the item's own person, where the place shows cost. */
+	readyForYou: (owner: string, pr: number, cost: number | null, place: Place) =>
+		`${owner}, ${requestName(place.host, pr)} is ready for your review.${costWords(cost, place)}`,
 	failed: (stop: string | null, by: string | null, place: Place) =>
 		signed(
 			place,
@@ -262,25 +272,39 @@ export interface Asker {
 	again: string;
 	/** How they link their account there (sources/registry.ts `link`). */
 	link: string;
+	/** The repository as the place names it; default "this repository". */
+	repo?: string;
+	/** Windlass Settings as the place writes it, a link where it can; default "Windlass Settings". */
+	settings?: string;
+	/** When the daily limit starts again (00:00 UTC, `at`), as the place writes a time; default `utcReset`. */
+	resetAt?: (at: number, now: number) => string;
 }
 
-/** How long until the daily limit starts again at 00:00 UTC. */
-function untilMidnight(now: number): string {
-	const hours = Math.round((Math.floor(now / 86_400_000) * 86_400_000 + 86_400_000 - now) / 3_600_000);
-	if (hours < 1) return "in less than an hour";
-	return hours === 1 ? "in about an hour" : `in about ${hours} hours`;
+/** The next 00:00 UTC after `now`. */
+export const nextUtcMidnight = (now: number) => Math.floor(now / 86_400_000) * 86_400_000 + 86_400_000;
+
+/** "after 00:00 UTC, in about 5 hours". */
+function utcReset(at: number, now: number): string {
+	const hours = Math.round((at - now) / 3_600_000);
+	const until = hours < 1 ? "in less than an hour" : hours === 1 ? "in about an hour" : `in about ${hours} hours`;
+	return `after 00:00 UTC, ${until}`;
 }
 
 /** Why nothing was filed, and what to do next. */
 export const refusals = {
 	off: (a: Asker) => `${a.who}, Windlass didn't start this: work items are turned off on this Windlass server.`,
 	connection: (a: Asker) =>
-		`${a.who}, Windlass can't reach this repository through your ${a.source} connection. Connect ${a.source} again in Windlass Settings, then ${a.again}.`,
+		`${a.who}, Windlass can't reach this repository through your ${a.source} connection. Connect ${a.source} again in ${a.settings ?? "Windlass Settings"}, then ${a.again}.`,
+	/** The person has no connection to the repository's code host (`host`: "GitHub"). */
+	codeHost: (a: Asker, host: string) =>
+		`${a.who}, Windlass didn't file this: connect ${host} in ${a.settings ?? "Windlass Settings"}, then ${a.again}.`,
+	/** The person's Windlass account may not use work items on this server. */
+	access: (a: Asker) => `${a.who}, your Windlass account can't file work items on this Windlass server.`,
 	read: (a: Asker) =>
-		`${a.who}, Windlass can't start this: you need write access to this repository. Ask someone with write access to ${a.ask}.`,
+		`${a.who}, Windlass can't start this: you need write access to ${a.repo ?? "this repository"}. Ask someone with write access to ${a.ask}.`,
 	archived: (a: Asker) => `${a.who}, Windlass can't work on an archived repository. Unarchive it, then ${a.again}.`,
 	daily: (a: Asker, limit: number, now = Date.now()) =>
-		`${a.who}, Windlass didn't start this: you've filed ${limit} work items today, your daily limit (items from every source count). ${capital(a.again)} after 00:00 UTC, ${untilMidnight(now)}.`,
+		`${a.who}, Windlass didn't start this: you've filed ${limit} work items today, your daily limit (items from every source count). ${capital(a.again)} ${(a.resetAt ?? utcReset)(nextUtcMidnight(now), now)}.`,
 	other: (a: Asker) =>
 		`${a.who}, another person's Windlass work item already covers this issue. A new one can start once that one ends.`,
 	planOff: (a: Asker, quickLabel: string) =>

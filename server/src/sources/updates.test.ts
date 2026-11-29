@@ -6,7 +6,8 @@
  * blocks read), the fact, and the source effects they make. The stream and its renderers must make the same rows.
  * The code-host issue rows were made again when the issue renderer (issue.ts) began to post notices and keep the
  * status line current; the GitLab rows are one of each GitHub transition kind, through the same renderer. The Jira rows
- * were made again when Jira moved to the same status comment and notices (jira.ts), with its status moves.
+ * were made again when Jira moved to the same status comment and notices (jira.ts), with its status moves. The Slack
+ * rows were made again when Slack began to post the hand-off and say who ended an item, with its new resolution words.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

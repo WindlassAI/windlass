@@ -130,7 +130,9 @@ async function run() {
 		await ack(send(slack.mention()));
 		const prompt = await until("link prompt", async () => slack.privateReplies[0]);
 		assert.equal(prompt.user, slack.member);
-		const ticket = prompt.text.split("#link=")[1]!;
+		assert.match(prompt.text, /isn't linked to Windlass, so nothing was filed\. Open <[^|]+\|this link> to link it/);
+		const linkTicket = (text: string) => /#link=([^|>]+)/.exec(text)![1]!;
+		const ticket = linkTicket(prompt.text);
 		assert.ok(ticket?.startsWith(`slack.${slack.team.id}.`));
 		await assert.rejects(member.linkAccount(`slack.${slack.team.id}.00000000-0000-0000-0000-000000000000`), {
 			code: "link_ticket",
@@ -179,20 +181,39 @@ async function run() {
 		assert.ok(performance.now() - start < 3000, "admission waited for filing");
 		await Promise.all([ack(send(request)), ack(send(request, 2))]);
 		const items = () => member.listItems({ source: "slack" });
-		const receipt = (id: string, label: string) =>
-			until(label, async () => slack.messages.find(m => m.text === `${label}: ${origin}/items/${id}`));
+		// Every post links its item with a label; the first is the status message, edited as the item moves.
+		const about = (id: string) => slack.messages.filter(m => JSON.stringify(m.blocks).includes(`/items/${id}`));
+		const statusMessage = (id: string) => until(`status message of ${id}`, async () => about(id)[0]);
+		const receipt = (id: string, says: string) =>
+			until(says, async () =>
+				about(id)
+					.slice(1)
+					.find(m => m.text.includes(says)),
+			);
+		/** The line a closed question's buttons were replaced with. */
+		const closedWith = (message: { blocks: Record<string, unknown>[] }) => {
+			const last = message.blocks.at(-1) as { type: string; elements?: { text: string }[] } | undefined;
+			return last?.type === "context" ? last.elements?.[0]?.text : undefined;
+		};
 		const plan = await until("mention item", async () => (await items())[0]);
 		assert.equal(plan.mode, "orchestrate");
 		assert.equal(plan.repository.id, repo.id);
-		assert.equal((await receipt(plan.id, "Work item filed")).thread, request.event.thread_ts);
-		const proposal = await receipt(plan.id, "Plan ready for approval");
+		const planStatus = await statusMessage(plan.id);
+		assert.equal(planStatus.thread, request.event.thread_ts);
+		assert.ok(planStatus.text.startsWith("Slow filing: "), "the status message names the item");
+		const proposal = await receipt(plan.id, "approve it here");
 		assert.equal(proposal.thread, request.event.thread_ts);
+		assert.ok(proposal.text.includes(`Waiting for <@${slack.member}> to approve it here.`), "the plan asks its owner");
 		const shown = JSON.stringify(proposal.blocks);
 		const firstPlan = (await member.item(plan.id)).plan!;
 		assert.ok(
-			shown.includes("Goal: ") && shown.includes(firstPlan.spec.goal.slice(0, 40)) && shown.includes("Full plan"),
+			shown.includes("Goal: ") &&
+				shown.includes(firstPlan.spec.goal.slice(0, 40)) &&
+				shown.includes("Plan for Slow filing"),
 			"rich plan post",
 		);
+		assert.ok(!/tokens|Full plan|version/.test(shown), "plain plan words");
+		await until("status waits for approval", async () => planStatus.text.includes("approve it in this thread"));
 		assert.deepEqual(
 			slack.buttons(proposal).map(b => b.action_id),
 			["approve", "revise", "open"],
@@ -213,9 +234,10 @@ async function run() {
 
 		const firstQuestion = (await member.item(plan.id)).question!;
 		await ack(slack.press(interactions, proposal, "approve", stranger));
-		await privately(stranger, `Only <@${slack.member}> can approve this.`);
+		const onlyOwner = await privately(stranger, `Only <@${slack.member}>, who asked for this, can approve it.`);
+		assert.equal(onlyOwner.thread, request.event.thread_ts, "private replies go in the thread");
 		await ack(slack.press(interactions, proposal, "revise", stranger));
-		await privately(stranger, `Only <@${slack.member}> can answer this.`);
+		await privately(stranger, `Only <@${slack.member}>, who asked for this, can answer it.`);
 		assert.equal(slack.views.length, 0);
 		assert.equal((await member.item(plan.id)).question?.id, firstQuestion.id);
 
@@ -224,23 +246,33 @@ async function run() {
 		const modal = await until("revision modal", async () => slack.views[0]);
 		await ack(slack.submit(interactions, modal.view, "Split the parser into its own part"));
 		const revised = await until("revised plan", async () =>
-			slack.messages.find(
-				m => m.text === `Plan ready for approval: ${origin}/items/${plan.id}` && m.ts !== proposal.ts,
-			),
+			about(plan.id).find(m => m.text.includes("approve it here") && m.ts !== proposal.ts),
 		);
-		const reviseLabel = firstQuestion.choices.find(choice => choice.id === "revise")!.label;
-		assert.equal(proposal.text, `Answered by <@${slack.member}> in Slack: ${reviseLabel}`);
+		assert.ok(JSON.stringify(revised.blocks).includes("Changed after your note."));
+		await until(
+			"the note shown on the first plan",
+			async () => closedWith(proposal) === `<@${slack.member}> asked for changes: “Split the parser into its own part”`,
+		);
+		assert.ok(JSON.stringify(proposal.blocks).includes("Goal: "), "the closed plan keeps its content");
 		assert.deepEqual(slack.buttons(proposal), []);
 		assert.ok((await member.item(plan.id)).plan!.version > firstPlan.version);
 
 		await ack(slack.press(interactions, { ...proposal, blocks: JSON.parse(shown) }, "approve"));
 		await privately(slack.member, "This question is no longer open.");
+		await until("a stale press says the question closed", async () =>
+			closedWith(proposal)?.startsWith("This question is no longer open."),
+		);
 		await ack(slack.press(interactions, revised, "approve"));
-		await until("Slack approval", async () => revised.text === `Approved by <@${slack.member}> in Slack`);
+		await until("Slack approval", async () => closedWith(revised) === `✓ Approved by <@${slack.member}>`);
+		assert.ok(
+			slack.updates.some(u => u.ts === revised.ts && JSON.stringify(u.blocks).includes("Approving…")),
+			"the press shows at once",
+		);
+		assert.ok(JSON.stringify(revised.blocks).includes("Goal: "), "the approved plan stays");
 		assert.equal((await member.item(plan.id)).plan!.status, "approved");
 		assert.equal((await items()).length, 1);
 		await member.actOnItem({ id: plan.id, action: { kind: "cancel" } });
-		await receipt(plan.id, "Work item cancelled");
+		await receipt(plan.id, `Cancelled by <@${slack.member}>.`);
 
 		// A planner's case for one implementer is posted as a plan: its questions, and no approval until they are answered.
 		const singleAsk = slack.mention(
@@ -249,18 +281,15 @@ async function run() {
 		await ack(send(singleAsk));
 		const single = await until("one-implementer item", async () => (await items()).find(i => i.id !== plan.id));
 		const planIn = (thread: string, id: string, not?: string) =>
-			slack.messages.find(
-				m => m.thread === thread && m.text === `Plan ready for approval: ${origin}/items/${id}` && m.ts !== not,
-			);
+			about(id).find(m => m.thread === thread && m.text.includes("approve it here") && m.ts !== not);
 		const suggestion = await until("one-implementer plan", async () => planIn(singleAsk.event.thread_ts, single.id));
 		const suggested = await member.item(single.id);
 		assert.equal(suggested.question?.kind, "single_suggested");
 		const suggestionText = JSON.stringify(suggestion.blocks);
 		for (const words of [
-			"One implementer suggested",
+			"One agent can do this",
 			"Should each file end with a trailing newline? (recommended: Yes)",
 			"Answer the open questions in Windlass before approving.",
-			"Full plan",
 		])
 			assert.ok(suggestionText.includes(words), words);
 		assert.deepEqual(
@@ -294,13 +323,13 @@ async function run() {
 		);
 		await until(
 			"first one-implementer message closed",
-			async () => suggestion.text === "This question is no longer open.",
+			async () => closedWith(suggestion) === "This question is no longer open.",
 		);
 		assert.deepEqual(
 			slack.buttons(answeredPlan).map(b => [b.action_id, (b.text as { text: string }).text]),
 			[
-				["choice:run_single", "Approve as one implementer"],
-				["choice:orchestrate_anyway", "Split into parts"],
+				["choice:run_single", "Approve: one agent"],
+				["choice:orchestrate_anyway", "Plan it in parts"],
 				["open", "Open in Windlass"],
 			],
 		);
@@ -308,11 +337,11 @@ async function run() {
 		await ack(slack.press(interactions, answeredPlan, "choice:run_single"));
 		await until(
 			"approved as one implementer",
-			async () => answeredPlan.text === `Approved as one implementer by <@${slack.member}> in Slack`,
+			async () => closedWith(answeredPlan) === `✓ Approved for one agent by <@${slack.member}>`,
 		);
 		assert.equal((await member.item(single.id)).mode, "single");
 		await member.actOnItem({ id: single.id, action: { kind: "cancel" } });
-		await receipt(single.id, "Work item cancelled");
+		await receipt(single.id, "Cancelled by");
 		// The quick item below finishes without CI.
 		await member.saveRepositoryChecks({ repositoryId: repo.id, checks: [] });
 		github.commit(repo, "main", { ".github/workflows/build.yml": null }, "Drop CI");
@@ -323,7 +352,24 @@ async function run() {
 			command: "/windlass",
 			trigger_id: randomUUID(),
 			text: "quick Fix café",
+			response_url: slack.responseUrl(),
 		});
+		// Help, or nothing at all, is answered with how to ask; nothing is filed.
+		for (const text of ["help", ""]) {
+			const help = new URLSearchParams(form);
+			help.set("trigger_id", randomUUID());
+			help.set("text", text);
+			const asked = slack.privateReplies.length;
+			await ack(slack.send(commands, help.toString(), { command: true }));
+			const usage = await until("usage reply", async () => slack.privateReplies[asked]);
+			assert.ok(usage.text.startsWith("Say what to build, for example `/windlass"), usage.text);
+		}
+		// A channel not connected to a repository says so, privately, in the thread the person wrote in.
+		const unpaired = slack.mention("Build a thing");
+		unpaired.event.channel = "COTHER";
+		await ack(send(unpaired));
+		const notConnected = await privately(slack.member, "This channel isn't connected to a repository");
+		assert.equal(notConnected.thread, unpaired.event.thread_ts);
 		const listsBeforeCommands = slack.channelListCalls;
 		for (const state of [
 			{ isMember: false, archived: false },
@@ -334,8 +380,14 @@ async function run() {
 			rejected.set("trigger_id", randomUUID());
 			rejected.set("text", "quick This should not file");
 			const prior = slack.channelInfoCalls;
+			const repliesBefore: number = slack.privateReplies.length;
 			await ack(slack.send(commands, rejected.toString(), { command: true }));
 			await until("command channel lookup", async () => slack.channelInfoCalls > prior);
+			const told = await until("not in the channel", async () => slack.privateReplies[repliesBefore]);
+			assert.equal(
+				told.text,
+				`<@${slack.bot}> isn't in this channel, so nothing was filed. Invite it to the channel, then send it again.`,
+			);
 		}
 		slack.archived = false;
 		await ack(slack.send(commands, form.toString(), { command: true }));
@@ -345,17 +397,33 @@ async function run() {
 		);
 		assert.equal(quick.mode, "single");
 		assert.equal(quick.title, "Fix café");
-		assert.equal(slack.channelInfoCalls, 3);
+		assert.equal(slack.channelInfoCalls, 5, "two help commands, two refused and one filed");
 		assert.equal(slack.channelListCalls, listsBeforeCommands);
-		const root = await receipt(quick.id, "Work item filed");
+		const root = await statusMessage(quick.id);
 		assert.equal(root.thread, null);
-		assert.equal((await receipt(quick.id, "Pull request opened")).thread, root.ts);
+		assert.ok(root.text.startsWith("Fix café: "), "the channel sees what was asked");
+		const opened = await receipt(quick.id, "is open;");
+		assert.equal(opened.thread, root.ts);
 		// The cancelled plan item may have opened its feature PR first: merge the quick item's own PR.
-		const number = (await member.item(quick.id)).pullRequest!.number;
+		const { number, url: prUrl } = (await member.item(quick.id)).pullRequest!;
+		assert.ok(JSON.stringify(opened.blocks).includes(`<${prUrl}|Pull request #${number}>`), "links the pull request");
+		const handedOver = await receipt(quick.id, "is ready for your review.");
+		assert.ok(handedOver.text.includes(`<@${slack.member}>, `), "the hand-off asks the owner");
+		assert.deepEqual(
+			slack.buttons(handedOver).map(b => [b.action_id, b.url]),
+			[
+				["open_pr", prUrl],
+				["open", `${origin}/items/${quick.id}`],
+			],
+		);
 		const pull = github.pulls.find(pr => pr.repository === repo.id && pr.number === number)!;
 		pull.state = "closed";
 		pull.merged = true;
-		assert.equal((await receipt(quick.id, "Work item finished")).thread, root.ts);
+		assert.equal((await receipt(quick.id, "Done: ")).thread, root.ts);
+		await until(
+			"status message merged",
+			async () => root.text.includes("Done: ") && JSON.stringify(root.blocks).includes("🟢"),
+		);
 		await member.saveRepositoryDefaults({ repositoryId: repo.id, profile: "docker-hardened" });
 		// Link-only mode: no question text in the channel, but the choice buttons stay.
 		assert.equal(
@@ -373,7 +441,7 @@ async function run() {
 			const item = await until(`gate for ${text}`, async () =>
 				(await items()).find(i => i.title === text.replace(/^quick /, "")),
 			);
-			const message = await receipt(item.id, "Question ready");
+			const message = await receipt(item.id, "to answer a question here.");
 			assert.equal(message.thread, mention.event.thread_ts);
 			const question = (await member.item(item.id)).question!;
 			assert.equal(question.kind, "turn_refused");
@@ -386,12 +454,17 @@ async function run() {
 			slack.buttons(asking).map(b => b.action_id),
 			[...gate.choices.map(choice => "choice:" + choice.id), "open"],
 		);
-		assert.equal(slack.buttons(asking).find(b => b.action_id === "choice:" + gate.recommended)!.style, "primary");
+		// Giving up is confirmed first and never highlighted, even where it is the recommended choice.
+		const giveUpButton = slack.buttons(asking).find(b => b.action_id === "choice:give_up")!;
+		assert.equal(giveUpButton.style, undefined);
+		assert.ok(giveUpButton.confirm, "giving up asks to confirm");
+		if (gate.recommended && gate.recommended !== "give_up")
+			assert.equal(slack.buttons(asking).find(b => b.action_id === "choice:" + gate.recommended)!.style, "primary");
 		const giveUp = gate.choices.find(choice => choice.id === "give_up")!.label;
 		await ack(slack.press(interactions, asking, "choice:give_up"));
-		await until("Slack answer", async () => asking.text === `Answered by <@${slack.member}> in Slack: ${giveUp}`);
+		await until("Slack answer", async () => closedWith(asking) === `Answered by <@${slack.member}>: ${giveUp}`);
 		assert.deepEqual(slack.buttons(asking), []);
-		assert.equal((await receipt(pressed.item.id, "Work item failed")).thread, pressed.mention.event.thread_ts);
+		assert.equal((await receipt(pressed.item.id, "Stopped")).thread, pressed.mention.event.thread_ts);
 
 		const answered = await gated("quick Check another change");
 		const staleButtons = structuredClone(answered.message.blocks);
@@ -399,14 +472,23 @@ async function run() {
 			id: answered.item.id,
 			action: { kind: "answer", question: answered.question.id, choice: "give_up" },
 		});
-		await until("web answer shown in Slack", async () => answered.message.text === `Answered on the web: ${giveUp}`);
+		await until(
+			"web answer shown in Slack",
+			async () => closedWith(answered.message) === `Answered in Windlass: ${giveUp}`,
+		);
 		assert.deepEqual(slack.buttons(answered.message), []);
 		await ack(slack.press(interactions, { ...answered.message, blocks: staleButtons }, "choice:give_up"));
 		await until(
 			"stale press refused",
 			async () => slack.privateReplies.filter(r => r.text.includes("This question is no longer open.")).length === 2,
 		);
-		assert.equal((await receipt(answered.item.id, "Work item failed")).thread, answered.mention.event.thread_ts);
+		const stopped = await receipt(answered.item.id, "Stopped");
+		assert.equal(stopped.thread, answered.mention.event.thread_ts);
+		// Retry runs the item again through the same path as the web's Retry.
+		await ack(slack.press(interactions, stopped, "retry"));
+		await receipt(answered.item.id, `Running again (retried by <@${slack.member}>).`);
+		await until("retry shown on the stopped post", async () => closedWith(stopped) === `Retried by <@${slack.member}>`);
+		await member.actOnItem({ id: answered.item.id, action: { kind: "cancel" } });
 		const posted = slack.payloads.join("\n");
 		for (const hidden of [gate, answered.question].flatMap(q => [
 			q.asked?.text,
@@ -417,7 +499,10 @@ async function run() {
 			if (hidden) assert.ok(!posted.includes(hidden.slice(0, 40)), "builder text posted to Slack");
 		assert.equal((await items()).length, 5);
 		assert.equal((await owner.listItems()).length, 0);
-		assert.equal(slack.messages.filter(m => m.text.startsWith("Work item filed")).length, 5);
+		for (const item of await items()) {
+			const first = (await statusMessage(item.id)).blocks[0] as { text: { text: string } };
+			assert.match(first.text.text, /^(⚪|🔵|🟡|🟢|🔴) \*/u, "each item has its status message");
+		}
 		// Revoking the link makes the member unlinked again: a request files nothing and asks them to link.
 		assert.deepEqual((await member.unlinkAccount({ surface: "slack", tenant: slack.team.id })).accounts, []);
 		const asked = slack.privateReplies.length;
@@ -425,7 +510,7 @@ async function run() {
 		const again = await until("link prompt after unlinking", async () => slack.privateReplies[asked]);
 		assert.ok(again.user === slack.member && again.text.includes("#link=slack."));
 		assert.equal((await items()).length, 5);
-		await member.linkAccount(again.text.split("#link=")[1]!);
+		await member.linkAccount(linkTicket(again.text));
 		const remapped = (await owner.saveSlackMapping({ channelId: slack.channel.id, repositoryId: hidden.id })) as {
 			mappings: { details: boolean }[];
 		};
@@ -451,7 +536,7 @@ async function run() {
 			"reinstalling links the installer again",
 		);
 		console.log(
-			"PASS signed requests, named channel discovery, installer link, private links named before use, Sign in with Slack, member links and revocation, member access, asynchronous filing, retries, thread replies, plan approval and answers from Slack, a one-implementer plan held for its questions, and disconnect",
+			"PASS signed requests, named channel discovery, installer link, private links named before use, Sign in with Slack, member links and revocation, member access, asynchronous filing, retries, thread replies, plan approval and answers from Slack, a one-implementer plan held for its questions, help and replies for channels not connected, the hand-off, Retry, the status message, and disconnect",
 		);
 	} finally {
 		child.kill("SIGTERM");

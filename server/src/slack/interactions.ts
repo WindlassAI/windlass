@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
 import { MAX_NOTE_CHARS } from "../contract.js";
-import type { ButtonValue } from "./blocks.js";
+import type { Block, ButtonValue } from "./blocks.js";
 import { admit, readSigned } from "./webhook.js";
 
 export const SLACK_INTERACTIONS_PATH = "/slack/interactions";
-/** A button press, or the submitted "Request changes" modal (`note`). */
+/**
+ * A button press, or the submitted "Request changes" modal (`note`). `threadTs`: the thread it was in, where private
+ * replies go; `message`: the pressed message as Slack sent it, whose buttons are replaced at once.
+ */
 export interface SlackInteraction {
 	id: string;
 	teamId: string;
@@ -13,7 +16,10 @@ export interface SlackInteraction {
 	trigger: string;
 	value: ButtonValue;
 	note?: string;
+	threadTs?: string;
+	message?: { ts: string; text: string; blocks: Block[] };
 }
+const isTs = (value: unknown): value is string => isId(value, /^\d{1,12}\.\d{1,12}$/);
 
 const isId = (value: unknown, form: RegExp): value is string => typeof value === "string" && form.test(value);
 function buttonValue(raw: unknown): ButtonValue | null {
@@ -44,10 +50,25 @@ export function parseInteraction(raw: string): SlackInteraction | null {
 	if (payload.type === "block_actions") {
 		const action = payload.actions?.[0],
 			channelId = payload.container?.channel_id ?? payload.channel?.id;
-		// "Open in Windlass" is a link: Slack still reports the press.
-		if (!action || action.action_id === "open" || !isId(channelId, /^[CG][A-Z0-9]+$/)) return null;
+		// "Open in Windlass" and "Open pull request" are links: Slack still reports the press.
+		if (!action || /^open/.test(String(action.action_id)) || !isId(channelId, /^[CG][A-Z0-9]+$/)) return null;
 		const value = buttonValue(action.value);
-		return value && { id, teamId, userId, channelId, trigger, value };
+		if (!value) return null;
+		const threadTs = payload.container?.thread_ts ?? payload.message?.thread_ts,
+			ts = payload.container?.message_ts,
+			blocks = payload.message?.blocks;
+		const message =
+			isTs(ts) && Array.isArray(blocks) ? { ts, text: String(payload.message.text ?? ""), blocks } : undefined;
+		return {
+			id,
+			teamId,
+			userId,
+			channelId,
+			trigger,
+			value,
+			...(isTs(threadTs) && { threadTs }),
+			...(message && { message }),
+		};
 	}
 	if (payload.type === "view_submission" && payload.view?.callback_id === "windlass_revise") {
 		const meta = JSON.parse(payload.view.private_metadata ?? "null"),
@@ -55,7 +76,8 @@ export function parseInteraction(raw: string): SlackInteraction | null {
 		const note = payload.view.state?.values?.note?.note?.value;
 		if (!value || value.c !== "revise" || !isId(meta.ch, /^[CG][A-Z0-9]+$/) || typeof note !== "string" || !note.trim())
 			return null;
-		return { id, teamId, userId, channelId: meta.ch, trigger, value, note: note.slice(0, MAX_NOTE_CHARS) };
+		const threadTs = isTs(meta.th) ? { threadTs: meta.th } : {};
+		return { id, teamId, userId, channelId: meta.ch, trigger, value, note: note.slice(0, MAX_NOTE_CHARS), ...threadTs };
 	}
 	return null;
 }
