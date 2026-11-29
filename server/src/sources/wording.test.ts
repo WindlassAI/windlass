@@ -28,11 +28,11 @@ const item = (fields: Partial<FactoryItem>) =>
 
 test("each state has one status line, with the host's names for the change and its CI", () => {
 	const lines: [Status, string, string][] = [
-		[{ kind: "draft" }, "Draft. Waiting for @parth to start it in Windlass.", ""],
+		[{ kind: "draft" }, "Draft. Waiting to be started in Windlass.", ""],
 		[{ kind: "working", planning: true }, "Writing a plan.", ""],
 		[{ kind: "working", planning: false }, "Working on it.", ""],
-		[{ kind: "plan_waiting" }, "Plan ready. Waiting for @parth to approve it in Windlass.", ""],
-		[{ kind: "question_waiting" }, "Waiting for @parth to answer a question in Windlass.", ""],
+		[{ kind: "plan_waiting" }, "Plan ready, waiting for approval in Windlass.", ""],
+		[{ kind: "question_waiting" }, "Waiting for an answer to a question in Windlass.", ""],
 		[
 			{ kind: "pull_request", pr: 42 },
 			"Pull request #42 is open; CI and review are running.",
@@ -163,7 +163,7 @@ test("refusals say what to do next, in the source's words, and never name the de
 test("the mode line is said in plain words, naming who approves the plan", () => {
 	assert.equal(
 		modeLine("plan_first", "@parth"),
-		"Plan first: Windlass writes a plan, and @parth approves it before any code is written.",
+		"Plan first: Windlass writes a plan and waits for approval before any code is written.",
 	);
 	for (const reason of ["bug", "quick", "plan_off"] as const) assert.match(modeLine(reason, "@parth"), /^Quick: /);
 });
@@ -185,9 +185,9 @@ test("the issue's status message: whose item, the status line, the mode line onc
 	assert.equal(
 		statusText(item({ mode: "orchestrate" }), filed, "github", "https://w/items/i_w"),
 		[
-			"**Windlass is on this for @parth** · [Open in Windlass](https://w/items/i_w) (only @parth can open it)",
+			"**Windlass is on this for @parth** · [Open in Windlass](https://w/items/i_w) (only they can open it)",
 			"**Status:** Writing a plan.",
-			"Plan first: Windlass writes a plan, and @parth approves it before any code is written.",
+			"Plan first: Windlass writes a plan and waits for approval before any code is written.",
 		].join("\n\n"),
 	);
 	const mentioned = binding("gitlab", { via: "note" });
@@ -211,10 +211,7 @@ test("the issue's status message: whose item, the status line, the mode line onc
 test("the notices: the item's person for a plan or question, the issue's author for a review, no question text", () => {
 	const filed = binding("gitlab", { via: "label" });
 	const plan = noticeText("plan", item({}), filed, "gitlab", "u");
-	assert.equal(
-		plan,
-		"@parth, the plan for this issue is ready for your approval: [Open in Windlass](u) (only @parth can open it).",
-	);
+	assert.equal(plan, "@parth, the plan for this issue is ready for your approval: [Open in Windlass](u).");
 	const asked = item({ question: { id: "q", kind: "agent_ask", text: "Secret?" } as never });
 	assert.doesNotMatch(noticeText("question", asked, filed, "gitlab", "u")!, /Secret/);
 	assert.equal(
@@ -259,11 +256,8 @@ test("Slack's refusals name the repository, link Settings and give the reset in 
 
 test("a place whose person answers there says so, and the owner's review notice says the cost", () => {
 	const slack: Place = { ...github, public: false, answers: "here" };
-	assert.equal(
-		statusLine({ kind: "plan_waiting" }, slack, "<@U1>"),
-		"Plan ready. Waiting for <@U1> to approve it here.",
-	);
-	assert.match(statusLine({ kind: "plan_waiting" }, github, "@x"), /approve it in Windlass\.$/);
+	assert.equal(statusLine({ kind: "plan_waiting" }, slack, "<@U1>"), "Plan ready, waiting for approval here.");
+	assert.match(statusLine({ kind: "plan_waiting" }, github, "@x"), /approval in Windlass\.$/);
 	assert.equal(
 		notices.readyForYou("<@U1>", 42, 1.2, slack),
 		"<@U1>, pull request #42 is ready for your review. Cost $1.20.",

@@ -9,7 +9,7 @@ import { jiraLinks, jiraNotice, jiraStatus } from "../sources/jira.js";
 import { itemUpdates } from "../sources/updates.js";
 import { bindingTo, filingNote, issueBindingOf, originBinding, originOf, scheduleOf } from "../sources/bindings.js";
 import type { SourceBinding } from "../sources/types.js";
-import { slackMayAnswer } from "../slack/blocks.js";
+import { slackMayAnswer, slackMayAnswerPlan } from "../slack/blocks.js";
 import type { ScheduleBinding, SlackBinding, WebhookBinding } from "../factory/intake.js";
 import { finishedItem, mergeKindAllowed, type TaskKind } from "../factory/readiness-track.js";
 import { environmentFailure } from "../factory/check-environment.js";
@@ -4559,17 +4559,24 @@ function factOf(action: ItemAction, by: string, at: number): Fact {
 	}
 }
 
-/** A Slack button answers only the question it was posted for, with a choice Slack may offer, or retries a failed item. */
+/**
+ * A Slack button answers only the question it was posted for, with a choice Slack may offer, or saves answers to the
+ * plan's questions from the plan it was posted with, or retries a failed item.
+ */
 function slackRefusal(item: FactoryItem, fact: Fact, question: string) {
 	if (fact.kind === "retry" && question === "") return;
 	const open = item.question;
 	if (open?.id !== question) throw new UserError("This question is no longer open.", { code: "question_closed" });
+	if (fact.kind === "edit_plan") {
+		if (!slackMayAnswerPlan(open)) throw new UserError("Answer this question in Windlass.", { code: "item_conflict" });
+		return;
+	}
 	const choice = fact.kind === "approve_plan" ? "approve" : fact.kind === "answer" ? fact.choice : null;
 	if (!choice || !slackMayAnswer(open, choice))
 		throw new UserError("Answer this question in Windlass.", { code: "item_conflict" });
 	// A button posted before the plan changed: Slack offers no approval while its questions are open.
 	if (APPROVALS.has(choice) && item.featurePlan && openPlanQuestions(item.featurePlan).length)
-		throw new UserError("Answer the plan’s open questions in Windlass before approving.", { code: "item_conflict" });
+		throw new UserError("Answer the plan’s open questions before approving.", { code: "item_conflict" });
 }
 
 const CONFLICT: Record<ItemAction["kind"], string> = {

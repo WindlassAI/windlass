@@ -170,17 +170,17 @@ export function stopWords(stop: string | null, host: Place["host"]): string | nu
 const costWords = (usd: number | null, place: Place) =>
 	usd !== null && !place.public ? ` Cost ${spellUsd(usd)}.` : "";
 
-export function statusLine(status: Status, place: Place, owner: string): string {
+export function statusLine(status: Status, place: Place, _owner: string): string {
 	const cost = (usd: number | null) => costWords(usd, place);
 	switch (status.kind) {
 		case "draft":
-			return `Draft. Waiting for ${owner} to start it in Windlass.`;
+			return "Draft. Waiting to be started in Windlass.";
 		case "working":
 			return status.planning ? "Writing a plan." : "Working on it.";
 		case "plan_waiting":
-			return `Plan ready. Waiting for ${owner} to approve it ${place.answers ?? "in Windlass"}.`;
+			return `Plan ready, waiting for approval ${place.answers ?? "in Windlass"}.`;
 		case "question_waiting":
-			return `Waiting for ${owner} to answer a question ${place.answers ?? "in Windlass"}.`;
+			return `Waiting for an answer to a question ${place.answers ?? "in Windlass"}.`;
 		case "pull_request":
 			return `${capital(changeName(place, status.pr))} is open; ${place.host.ci.named} and review are running.`;
 		case "ready":
@@ -214,8 +214,8 @@ function stopped(status: Extract<Status, { kind: "failed" }>, place: Place, lead
 /** The status message's heading: whose item it is, and that only they can open its page. */
 export const heading = (owner: string, url: string, place?: Place) =>
 	place?.relayed
-		? `**Windlass:** on this for ${owner} · [Open in Windlass](${url}) (only ${owner} can open it)`
-		: `**Windlass is on this for ${owner}** · [Open in Windlass](${url}) (only ${owner} can open it)`;
+		? `**Windlass:** on this for ${owner} · [Open in Windlass](${url}) (only they can open it)`
+		: `**Windlass is on this for ${owner}** · [Open in Windlass](${url}) (only they can open it)`;
 
 /**
  * Why an issue assigned to a person was filed: on a tracker with no app user, assigning the issue to the account that
@@ -225,10 +225,10 @@ export const assignedLine = (source: string) =>
 	`Filed because the issue was assigned to the ${source} account that connects ${source} to Windlass.`;
 
 /** The mode line, said once under the status. `bug`: what made it a bug there. */
-export function modeLine(reason: ModeReason, owner: string, bug = "the `bug` label"): string {
+export function modeLine(reason: ModeReason, _owner: string, bug = "the `bug` label"): string {
 	switch (reason) {
 		case "plan_first":
-			return `Plan first: Windlass writes a plan, and ${owner} approves it before any code is written.`;
+			return "Plan first: Windlass writes a plan and waits for approval before any code is written.";
 		case "bug":
 			return `Quick: ${bug} skips the plan, so work starts right away.`;
 		case "quick":
@@ -241,15 +241,12 @@ export function modeLine(reason: ModeReason, owner: string, bug = "the `bug` lab
 /** The new messages that notify someone who must act; the status line says the same quietly. */
 export const notices = {
 	plan: (owner: string, url: string, place: Place) =>
-		signed(
-			place,
-			`${owner}, the plan for ${place.subject} is ready for your approval: [Open in Windlass](${url}) (only ${owner} can open it).`,
-		),
+		signed(place, `${owner}, the plan for ${place.subject} is ready for your approval: [Open in Windlass](${url}).`),
 	/** The question's own text stays in Windlass; a place that is not public quotes it under this line. */
 	question: (owner: string, url: string, place: Place) =>
 		signed(
 			place,
-			`${owner}, ${place.relayed ? "there is" : "Windlass has"} a question about ${place.subject}${place.public ? "" : " for you"}: [Open in Windlass](${url}) (only ${owner} can open it).`,
+			`${owner}, ${place.relayed ? "there is" : "Windlass has"} a question about ${place.subject}${place.public ? "" : " for you"}: [Open in Windlass](${url}).`,
 		),
 	ready: (who: string, pr: number, place: Place) =>
 		signed(place, `${who}, ${changeName(place, pr)} is ready for review.`),

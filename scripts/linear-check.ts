@@ -496,9 +496,9 @@ async function run() {
 				await until("the status comment on the issue", async () => statusOf(issueA, item.id).includes("Draft."));
 				assert.equal(
 					statusOf(issueA, item.id),
-					`**Windlass is on this for Ada Owner** · [Open in Windlass](${ORIGIN}/items/${item.id}) (only Ada Owner can open it)\n\n` +
-						"**Status:** Draft. Waiting for Ada Owner to start it in Windlass.\n\n" +
-						"Plan first: Windlass writes a plan, and Ada Owner approves it before any code is written.",
+					`**Windlass is on this for Ada Owner** · [Open in Windlass](${ORIGIN}/items/${item.id}) (only they can open it)\n\n` +
+						"**Status:** Draft. Waiting to be started in Windlass.\n\n" +
+						"Plan first: Windlass writes a plan and waits for approval before any code is written.",
 				);
 				const kept = await probe(item.id).checkProvenance();
 				assert.equal(kept.github, null);
@@ -1002,7 +1002,7 @@ async function run() {
 						const comment = await until("the question on the issue", async () => linear.comments.get(asked));
 						assert.ok(
 							comment.body.startsWith(
-								`Ada Owner, Windlass has a question about this issue for you: [Open in Windlass](${ORIGIN}/items/${id}) (only Ada Owner can open it).\n\n> `,
+								`Ada Owner, Windlass has a question about this issue for you: [Open in Windlass](${ORIGIN}/items/${id}).\n\n> `,
 							),
 							comment.body,
 						);
@@ -1049,7 +1049,7 @@ async function run() {
 				linear.comments
 					.get(second)!
 					.body.startsWith(
-						`Ada Owner, the plan for this issue is ready for your approval: [Open in Windlass](${ORIGIN}/items/${id}) (only Ada Owner can open it).`,
+						`Ada Owner, the plan for this issue is ready for your approval: [Open in Windlass](${ORIGIN}/items/${id}).`,
 					),
 			);
 			const revise = plan.choices.find(choice => choice.id === "revise")!.label;

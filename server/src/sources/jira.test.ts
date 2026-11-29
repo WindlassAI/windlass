@@ -42,9 +42,9 @@ const pr = { number: 42, url: "https://github.com/acme/web/pull/42" };
 test("the status comment is signed, names the change in full with its cost, and never shows an internal id", () => {
 	const draft = jiraStatus(item({ state: "draft" }), binding(), repo, url);
 	assert.deepEqual(draft.lines, [
-		`**Windlass:** on this for Maya x(https://evil.example) · [Open in Windlass](${url}) (only Maya x(https://evil.example) can open it)`,
-		"**Status:** Draft. Waiting for Maya x(https://evil.example) to start it in Windlass.",
-		"Plan first: Windlass writes a plan, and Maya x(https://evil.example) approves it before any code is written.",
+		`**Windlass:** on this for Maya x(https://evil.example) · [Open in Windlass](${url}) (only they can open it)`,
+		"**Status:** Draft. Waiting to be started in Windlass.",
+		"Plan first: Windlass writes a plan and waits for approval before any code is written.",
 	]);
 	const done = jiraStatus(item({ state: "done", pr }), binding(), repo, url);
 	assert.equal(

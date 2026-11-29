@@ -91,7 +91,7 @@ import { UserError } from "rivetkit";
 import type { RawAccess } from "rivetkit/db";
 import { mayUse } from "../access.js";
 import { shortLabel } from "../factory/answered.js";
-import { slackChoices } from "../slack/blocks.js";
+import { isPlanPress, type PlanPress, slackChoices } from "../slack/blocks.js";
 import { drainHooks } from "./user-hooks.js";
 import {
 	type CleanPage,
@@ -629,14 +629,19 @@ function apiInput<T>(read: () => T): T {
 	}
 }
 
-/** A Slack button or reply. `version`: the plan the Approve button was posted with. */
+/**
+ * A Slack button or reply. `version`: the plan the button was posted with. A plan press answers the plan's question
+ * `planQuestion` with its option `option`, or with `note` typed in the dialog.
+ */
 export interface SlackAnswer {
 	id: string;
 	question: string;
-	choice: ChoiceId;
+	choice: ChoiceId | PlanPress;
 	version?: number;
 	note?: string;
 	slackUser: string;
+	planQuestion?: string;
+	option?: number;
 }
 export type SlackReply = { kind: "answered" } | { kind: "choices"; labels: string[] } | { kind: "none" };
 const words = (text: string) =>
@@ -654,16 +659,60 @@ function slackOwner(c: ItemsCtx): UserProfile {
 	return profile;
 }
 
-// Approve is the web's version-bound approval, and Retry with no question the web's retry of a failed item. Every
-// other choice is the web's answer to that question.
+/**
+ * Answers to the plan's questions, saved as the item page saves them: the plan as the page reads it with those answers
+ * added, at the version the buttons were posted with. One press answers an open question with one of its options, or
+ * (one without options, as the page's text field) with the typed words; "plan_recommended" answers every open question
+ * that has a recommended answer with it.
+ */
+async function slackPlanAnswer(c: ItemsCtx, uid: string, input: SlackAnswer & { choice: PlanPress }) {
+	knownItem(c, input.id);
+	const bad = (message: string, code = "bad_input") => new UserError(message, { code });
+	const view = await itemView(c, input.id);
+	const plan = view.plan;
+	if (!plan || view.question?.id !== input.question)
+		throw new UserError("This question is no longer open.", { code: "question_closed" });
+	if (input.version === undefined || plan.version !== input.version)
+		throw bad("That plan has changed. Read the latest version.", "item_conflict");
+	const answers = new Map<string, string>();
+	if (input.choice === "plan_recommended") {
+		for (const ask of plan.questions) if (!ask.answer && ask.recommended) answers.set(ask.id, ask.recommended);
+		if (!answers.size) throw bad("No open question has a recommended answer.", "item_conflict");
+	} else if (input.choice === "plan_answer") {
+		const ask = plan.questions.find(q => q.id === input.planQuestion);
+		if (!ask) throw bad("That question is not in the plan.");
+		if (ask.answer) throw bad("That question has an answer already.", "item_conflict");
+		const answer = ask.options?.length
+			? input.option !== undefined
+				? ask.options[input.option]
+				: undefined
+			: input.option === undefined
+				? input.note?.trim()
+				: undefined;
+		if (!answer) throw bad(ask.options?.length ? "Choose one of the question's answers." : "Write your answer.");
+		answers.set(ask.id, answer);
+	} else throw bad("Write your answer.");
+	const questions = plan.questions.map(ask => (answers.has(ask.id) ? { ...ask, answer: answers.get(ask.id)! } : ask));
+	const action: ItemAction = {
+		kind: "edit_plan",
+		version: input.version,
+		plan: { ...plan, questions, overflow: plan.overflow ?? false },
+	};
+	return act(c, uid, input.id, action, { user: input.slackUser, question: input.question });
+}
+
+// Approve is the web's version-bound approval, and Retry with no question the web's retry of a failed item. A plan
+// press saves answers to the plan's questions as the page does. Every other choice is the web's answer to that question.
 function slackAct(c: ItemsCtx, input: SlackAnswer) {
 	const { uid } = slackOwner(c);
+	if (isPlanPress(input.choice)) return slackPlanAnswer(c, uid, input as SlackAnswer & { choice: PlanPress });
+	const choice = input.choice;
 	const action: ItemAction =
-		input.choice === "approve" && input.version !== undefined
+		choice === "approve" && input.version !== undefined
 			? { kind: "approve_plan", version: input.version }
-			: input.choice === "retry" && input.question === ""
+			: choice === "retry" && input.question === ""
 				? { kind: "retry" }
-				: { kind: "answer", question: input.question, choice: input.choice, ...(input.note && { note: input.note }) };
+				: { kind: "answer", question: input.question, choice, ...(input.note && { note: input.note }) };
 	return act(c, uid, input.id, action, { user: input.slackUser, question: input.question });
 }
 

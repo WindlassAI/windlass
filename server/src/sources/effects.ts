@@ -42,6 +42,13 @@ interface Rendering {
 }
 
 /**
+ * Whether the plan or question at `index` replaces one that closed with no one's answer earlier in the same updates (the
+ * plan critic giving way to the owner's review, say). Its person was told already, so the new one only moves the status.
+ */
+const replacesUnanswered = (updates: readonly ItemUpdate[], index: number) =>
+	updates.slice(0, index).some(update => update.kind === "question_resolved" && update.how === "closed");
+
+/**
  * Upserts the status comment on every update, since each moves the status line, and posts a notice when the plan or a
  * question waits for the item's person, when it is ready for review, and when it failed. `reactionTarget`: the trigger
  * to put 👀 on (a host whose intake reacts itself has none); `registers`: the issue is registered again with the
@@ -59,8 +66,8 @@ function issueEffects(
 	if (filed || (updates.length && !issueGone))
 		effects.push({ kind: "issue_comment", key: "link", revision: next.revision, ...note });
 	if (!issueGone)
-		for (const update of updates) {
-			if (update.kind === "plan" || update.kind === "question")
+		for (const [index, update] of updates.entries()) {
+			if ((update.kind === "plan" || update.kind === "question") && !replacesUnanswered(updates, index))
 				effects.push({
 					kind: "issue_notice",
 					key: `${update.kind}:${update.question}`,
@@ -95,11 +102,11 @@ function linearEffects({ updates, next }: Rendering): LinearEffect[] {
 	const note = endNote(updates);
 	if (updates.length) writes.push({ key: "status", revision: next.revision, ...note });
 	let card = false;
-	for (const update of updates) {
+	for (const [index, update] of updates.entries()) {
 		if (update.kind === "started") writes.push({ key: "start" });
 		else if (update.kind === "question_resolved")
 			writes.push({ key: "answered", question: update.question, how: update.how });
-		else if (update.kind === "question" || update.kind === "plan")
+		else if ((update.kind === "question" || update.kind === "plan") && !replacesUnanswered(updates, index))
 			writes.push({
 				key: "notice",
 				id: `${update.kind}:${update.question}`,
@@ -161,13 +168,19 @@ function slackEffects({ updates, next }: Rendering): SlackEffect[] {
 	const effects: SlackEffect[] = [];
 	const add = (event: SlackEffect["event"], identity = "", extra: Partial<SlackEffect> = {}) =>
 		effects.push({ kind: "slack_write", event, key: [next.id, event, identity].join(":"), ...extra });
+	// A plan replaced by the person's edit of it is the same plan card, edited in place: no closing line, no new post.
+	const edited = new Set(updates.flatMap(update => (update.kind === "plan" && update.edited ? [update.edited] : [])));
 	for (const update of updates) {
 		if (update.kind === "filed") add("started");
+		else if (update.kind === "question_resolved" && edited.has(update.question)) continue;
 		else if (update.kind === "question_resolved") {
 			const asked = update.how !== "closed" && update.how.note ? { asked: update.how.note.slice(0, 200) } : {};
 			add("resolved", update.question, { question: update.question, line: resolvedText(update.how), ...asked });
 		} else if (update.kind === "question" || update.kind === "plan")
-			add(update.kind, update.question, { question: update.question });
+			add(update.kind, update.question, {
+				question: update.question,
+				...(update.kind === "plan" && update.edited && { replaces: update.edited }),
+			});
 		else if (update.kind === "pr" && update.pr) add("pr", String(update.pr.number));
 		else if (update.kind === "handed_over") add("ready", String(next.revision));
 		else if (update.kind === "done") add("done", String(next.revision));
