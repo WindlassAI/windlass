@@ -46,6 +46,7 @@ import type {
 	StopCause,
 	Task,
 	TurnPlan,
+	TurnSession,
 	TurnStepKind,
 	Wait,
 	Effect,
@@ -683,6 +684,7 @@ export function nextTurn(c: Change, plan: TurnPlan): void {
 			text: withNote(delivery.text, note),
 			agent:
 				plan.kind === "run_checks" || plan.kind === "summary" ? plan.kind : plan.kind === "refine" ? "planner" : null,
+			...(plan.kind === "refine" && { to: "planner" as const }),
 			maxSteps: RULES.maxSteps,
 			...asking,
 			...untrusted,
@@ -707,9 +709,24 @@ export function turnCheckEffect(turn: string, step: Run["step"], at: number): Ex
 		key: `${turn}/check${step.checks}`,
 		turn,
 		at,
-		...(step.kind === "plan_review" ? { to: "critic" } : step.kind === "review" && { to: "review" }),
+		...turnSession(step),
 	};
 }
+
+/** The session a step's turn runs in, for an effect about that turn; nothing for the item's own session. */
+export function turnSession(step: Pick<Run["step"], "kind">): { to?: TurnSession } {
+	return step.kind === "plan_review"
+		? { to: "critic" }
+		: step.kind === "review"
+			? { to: "review" }
+			: step.kind === "refine"
+				? { to: "planner" }
+				: {};
+}
+
+/** The same for a turn that is about to start again from its plan. */
+export const planSession = (plan: TurnPlan): { to?: TurnSession } =>
+	plan.to === "review" ? { to: "review" } : plan.kind === "refine" ? { to: "planner" } : {};
 
 /** Sandbox preparation failures do not count as interrupted agent turns. */
 export function sandboxFailed(c: Change, said: string, resume: TurnPlan): void {
@@ -1252,7 +1269,7 @@ export function ask(
 			});
 			c.effects.push(
 				picked === "fresh_sandbox"
-					? { kind: "fresh_sandbox", key: c.key, at, plan: resume, ...(resume.to === "review" && { to: "review" }) }
+					? { kind: "fresh_sandbox", key: c.key, at, plan: resume, ...planSession(resume) }
 					: { kind: "sandbox_retry", key: c.key, at, plan: resume },
 			);
 			return;
