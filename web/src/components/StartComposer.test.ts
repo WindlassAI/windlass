@@ -483,12 +483,8 @@ describe("each picker of the start composer", () => {
 		expect(connect.textContent).toContain("not connected for Hosted");
 		const link = [...connect.querySelectorAll("a")].find(a => a.textContent === "Connect Claude Code");
 		expect(link?.getAttribute("href")).toMatch(/^\/connections(\?mock=[^#]*)?#claude-hosted$/);
-		// Nothing connected pays for Windlass either, and it says so the same way, until a key is saved.
-		const windlass = [...connect.querySelectorAll("a")].find(a => a.textContent === "Connect Windlass");
-		expect(windlass?.getAttribute("href")).toMatch(/#windlass-hosted$/);
-		expect(pop().textContent).toContain(
-			"Nothing connected can pay for Windlass. Connect a plan or add a key on Connections.",
-		);
+		// This account is signed in to ChatGPT, which pays for Windlass: it is not among the agents to connect.
+		expect([...connect.querySelectorAll("a")].some(a => a.textContent === "Connect Windlass")).toBe(false);
 		const user = client.user(ada);
 		const save = () => user.saveModelProvider({ provider: "anthropic", key: "sk-ant-api03-" + "x".repeat(32) });
 		await save();
