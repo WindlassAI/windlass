@@ -25,7 +25,6 @@ import {
 	linearIdentifier,
 	trackerId,
 	trackerName,
-	trackerRefusals,
 	taskOfText,
 	taskOfTracker,
 	taskOfSlack,
@@ -36,6 +35,7 @@ import {
 	type SlackBinding,
 	type LinearFiling,
 	type TrackerFiled,
+	type TrackerRefusal,
 } from "../factory/intake.js";
 import { untrustedWords } from "../factory/untrusted.js";
 import { githubApp } from "../github/app.js";
@@ -176,15 +176,6 @@ export function filings(c: Pick<ItemsCtx, "vars">, base: string) {
 
 export type SiteJiraFiling = JiraFiling & { plan: JiraReservation };
 
-/** Why the filer may not write to the repository: it is archived, or they can only read it. */
-async function deniedWhy(
-	app: NonNullable<ReturnType<typeof githubApp>>,
-	connection: NonNullable<ItemsCtx["vars"]["github"]>,
-	f: LinearFiling | SiteJiraFiling,
-): Promise<"archived" | "read"> {
-	const found = await resolveRepository(app, connection, f.repository.id, "read").catch(() => null);
-	return found?.repository.archived ? "archived" : "read";
-}
 export async function fileTrackerIssue(
 	c: ItemsCtx,
 	f: LinearFiling | SiteJiraFiling,
@@ -197,19 +188,17 @@ export async function fileTrackerIssue(
 		sourceId: SourceId = jira ? "jira" : "linear",
 		tracker = jira ? "Jira" : "Linear";
 	if ("team" in f) {
-		const { team, owner } = f;
+		const { team } = f;
 		if (
 			!(
 				issue &&
 				trigger &&
 				team &&
 				f.repository &&
-				owner &&
 				trackerId(issue.id) &&
 				linearIdentifier(issue.identifier) &&
 				trackerId(team.id) &&
 				trackerId(team.workspaceId) &&
-				trackerId(owner.linearUserId) &&
 				isGithubId(f.repository.id) &&
 				(trigger.via === "label" || trigger.via === "assignment") &&
 				Number.isFinite(trigger.at) &&
@@ -243,26 +232,34 @@ export async function fileTrackerIssue(
 	if (indexed) return { kind: "exists", itemId: indexed.id };
 	if (trigger.lapsed && !resuming) return { kind: "ignored", why: "The issue no longer has what qualified it." };
 
-	if (!config.items) return { kind: "refused", reason: trackerRefusals.off, refusal: { code: "off" } };
+	const refuse = (reason: string, refusal: TrackerRefusal): TrackerFiled => ({
+		kind: "refused",
+		reason,
+		refusal,
+		generation,
+		...(refusal.code === "daily" && { dailyCap: true as const }),
+	});
+	if (!config.items) return refuse("Not taken: work items are off.", { code: "off" });
 	const app = githubApp(),
 		connection = c.vars.github;
 	if (!app || !connection)
-		return {
-			kind: "refused",
-			reason: "Not taken: GitHub is not connected, so there is no repository to file this on.",
-			refusal: { code: "connection" },
-		};
+		return refuse("Not taken: GitHub is not connected, so there is no repository to file this on.", {
+			code: "connection",
+		});
 	let repository;
 	try {
-		repository = (await resolveRepository(app, connection, f.repository.id, "write")).repository;
+		const resolved = await resolveRepository(app, connection, f.repository.id, "read");
+		repository = resolved.repository;
+		if (repository.archived)
+			return refuse(`Not taken: ${repository.owner}/${repository.name} is archived on GitHub.`, { code: "archived" });
+		if (!resolved.described.canPush)
+			return refuse(`Not taken: ${connection.user.login} cannot write to ${repository.owner}/${repository.name}.`, {
+				code: "read",
+			});
 	} catch (error) {
 		// A GitHub that cannot answer is no refusal: the delivery fails and the tracker redelivers it.
 		if (error instanceof GithubProblem && error.code !== "github_unreachable" && error.code !== "github_failed")
-			return {
-				kind: "refused",
-				reason: "Not taken: " + error.message,
-				refusal: { code: error.code === "github_gone" ? "connection" : await deniedWhy(app, connection, f) },
-			};
+			return refuse("Not taken: " + error.message, { code: "connection" });
 		throw error;
 	}
 
@@ -277,18 +274,14 @@ export async function fileTrackerIssue(
 		refused,
 	} = issueMode("", labels, process.env.WLP_FACTORY_ORCHESTRATE !== "0", sourceCaps(sourceId).quickLabels);
 	const resumed = resuming && (await existingItem(c, uid, resuming.id));
-	if (refused) return { kind: "refused", reason: trackerRefusals.planOff, refusal: { code: "planOff" } };
+	if (refused) return refuse("Not taken: Plan first is off.", { code: "planOff" });
 	const cap = resumed ? null : await quotaRefusal(c, resuming?.id);
-	if (cap !== null)
-		return {
-			kind: "refused",
-			reason: trackerRefusals.daily(cap, tracker),
-			dailyCap: true,
-			refusal: { code: "daily", limit: cap },
-		};
+	if (cap !== null) return refuse(`Not taken: the daily limit of ${cap} is reached.`, { code: "daily", limit: cap });
 
 	const key = keyPrefix + generation;
-	const trusted = "owner" in f && issue.creator?.id === f.owner.linearUserId;
+	// The person who asked wrote the issue themselves: their own text, which starts at once (GitHub's rule). Linear names the
+	// issue's creator and the signed delivery the sender, the linked person this files for (user-linear.ts `decide`).
+	const trusted = !jira && issue.creator !== null && issue.creator.id === trigger.sender.id;
 	const author = trackerName(issue.creator?.name),
 		sender = trackerName(trigger.sender.name);
 	const { task } = taskOfTracker({ ...issue, body: issue.description, author, trusted }, tracker);

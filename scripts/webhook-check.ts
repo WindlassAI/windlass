@@ -3121,7 +3121,6 @@ async function run() {
 					},
 					team: { id: "lin_team_1", workspaceId: "lin_workspace_1" },
 					repository: { id: more.repository ?? projectG2.id },
-					owner: { linearUserId: ownerId },
 					trigger: { via: more.via ?? "label", at: Date.now(), sender: { id: ownerId, name: "Ada Owner" } },
 				};
 			};

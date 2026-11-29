@@ -112,7 +112,10 @@ export class LinearStandin {
 	readonly issues = new Map<string, StandinIssue>();
 	readonly comments = new Map<string, { issueId: string; body: string }>();
 	readonly commentReads: string[] = [];
-	readonly attachments = new Map<string, string>();
+	/** The ids of the issues read, by every query that names one. */
+	readonly issueReads: string[] = [];
+	/** The pull request's card on each issue: its address, title and subtitle. */
+	readonly attachments = new Map<string, { url: string; title: string; subtitle: string }>();
 	readonly workflowStates = new Map<string, Array<{ id: string; type: string; name: string; position: number }>>();
 	graphqlFailure: 503 | "RATELIMITED" | null = null;
 	denyStateChange = false;
@@ -507,18 +510,27 @@ export class LinearStandin {
 			return send(this.graphqlFailure, { errors: [{ message: "private Linear outage details" }] });
 		const variables = parsed.variables ?? {};
 		if (/^\s*mutation\b/.test(query)) {
-			const operation = /\b(commentCreate|attachmentCreate|issueUpdate)\(/.exec(query)?.[1] ?? "unknown";
+			const operation = /\b(commentCreate|commentUpdate|attachmentCreate|issueUpdate)\(/.exec(query)?.[1] ?? "unknown";
 			this.writes.push(operation);
 			const refuse = (message: string) => send(200, { errors: [{ message }] });
 			if (!session.scopes.includes("write")) return refuse("Missing write scope");
-			const input = variables.input as { id: string; issueId: string; body: string; url: string } | undefined;
+			const input = variables.input as
+				| { id: string; issueId: string; body: string; url: string; title: string; subtitle?: string }
+				| undefined;
+			if (operation === "commentUpdate") {
+				const comment = this.comments.get(String(variables.id));
+				if (!comment) return refuse("Entity not found: Comment");
+				if (!input?.body) return refuse("Mutation declined");
+				comment.body = input.body;
+				return send(200, { data: { commentUpdate: { success: true } } });
+			}
 			const issue = this.issues.get(input?.issueId ?? String(variables.id));
 			if (!issue) return refuse("Issue not found");
 			if (operation === "commentCreate" && input?.body && input.id) {
 				if (this.comments.has(input.id)) return refuse("Comment ID already exists");
 				this.comments.set(input.id, { issueId: issue.id, body: input.body });
 			} else if (operation === "attachmentCreate" && input?.url) {
-				this.attachments.set(issue.id, input.url);
+				this.attachments.set(issue.id, { url: input.url, title: input.title, subtitle: input.subtitle ?? "" });
 			} else if (operation === "issueUpdate" && !this.denyStateChange && variables.stateId) {
 				const state = this.workflowStates.get(issue.teamId)?.find(s => s.id === variables.stateId);
 				if (!state) return refuse("Unknown state");
@@ -556,6 +568,7 @@ export class LinearStandin {
 			});
 		}
 		if (/\bissue\s*\(/.test(query)) {
+			this.issueReads.push(String(variables.id));
 			const issue = this.issues.get(String(variables.id));
 			if (!issue)
 				return send(200, {

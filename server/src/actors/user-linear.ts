@@ -14,8 +14,9 @@
  * Which user a delivery goes to is `linearWorkspace`'s claim of the team, made when a mapping is saved and given up when it ends.
  * That user reads the issue; the item is filed in the account of the person who triggered it (`resolveFiler`), or not at all.
  *
- * An app token cannot say which person authorized it (linear/app.ts), so no Linear person is the owner's own: every issue is filed
- * as third-party text (a draft, quoted), as GitHub's issues of other people are.
+ * An app token cannot say which person authorized it (linear/app.ts), so the connection names nobody. The person who asked is
+ * known from their linked account instead: an issue they wrote themselves is their own text and starts at once, and anyone
+ * else's is filed as third-party text (a draft, quoted), as on GitHub. What is not filed is said once on the issue.
  */
 
 import { UserError } from "rivetkit";
@@ -23,7 +24,7 @@ import type { RawAccess } from "rivetkit/db";
 import { clientError, serviceParams } from "../auth.js";
 import { config, linearConfig, ownEngineEndpoint } from "../config.js";
 import type { GithubId, LinearMapping, LinearStatus, LinearTeam, LinearTeamList } from "../contract.js";
-import type { TrackerFiled, LinearFiling } from "../factory/intake.js";
+import { trackerName, type LinearFiling, type TrackerFiled, type TrackerRefusal } from "../factory/intake.js";
 import { githubApp } from "../github/app.js";
 import { githubId, isGithubId } from "../github/ids.js";
 import { GithubProblem, resolveRepository, type StoredConnection } from "../github/repos.js";
@@ -34,6 +35,7 @@ import {
 	newVerifier,
 	challengeOf,
 	redactLinear,
+	stableId,
 	type LinearApp,
 	type LinearToken,
 	type LinearWrite,
@@ -50,10 +52,12 @@ import { isTriggerLabel, type LinearDelivery, type LinearDispatch } from "../lin
 import { openSecret, sealSecret } from "../repo-secrets.js";
 import { readSignedPayload, signedPayload } from "../signatures.js";
 import { serverSealer } from "../signin/seal.js";
-import { createHash } from "node:crypto";
 import { createClient } from "rivetkit/client";
 import { resolveFiler } from "./issue-intake.js";
-import { linkedAccountsUrl, surfaceAccountsOf } from "./surface-accounts.js";
+import { linearAsker } from "../sources/linear.js";
+import { sourceCaps } from "../sources/registry.js";
+import { refusals, type Asker } from "../sources/wording.js";
+import { linkedAccountsUrl, type SurfaceAccounts, surfaceAccountsOf } from "./surface-accounts.js";
 import { isActorGone, type ActorClient } from "./internal.js";
 import type { ItemsState } from "./user-items.js";
 
@@ -94,8 +98,6 @@ const MAX_PENDING = 20;
 const DELIVERIES_KEPT_MS = 7 * 86_400_000;
 /** A token this close to its end is refreshed before it is used. */
 const REFRESH_MARGIN_MS = 60_000;
-/** What no Linear person's id can be: nobody is the owner's own author (see the top of this file). */
-const NOBODY = "unknown";
 const PROJECT = (workspaceId: string) => `linear:${workspaceId}`;
 const TOKEN_NAME = "oauth-token";
 
@@ -323,7 +325,7 @@ export async function writeLinearItem(c: LinearCtx, input: LinearItemWrite): Pro
 			const { stored, token } = await tokenInQueue(c, app);
 			if (stored.workspace.id !== input.workspaceId) throw notConnected();
 			if (!(await c.db.execute("SELECT 1 FROM linear_mapping WHERE team_id=?", input.teamId)).length) return false;
-			await app.writeIssue(token, input.issueId, input.teamId, input.itemId, input.write);
+			await app.writeIssue(token, input.issueId, input.teamId, input.write);
 			return true;
 		} catch (error) {
 			if (error instanceof LinearError && error.rateLimited) {
@@ -793,12 +795,16 @@ async function decide(
 	// The item is the sender's, in their own account: never the owner's on their behalf.
 	const sender = delivery.actorId && lower(delivery.actorId);
 	const filer = await resolveFiler(c, "linear", stored.workspace.id, sender);
+	const accounts = surfaceAccountsOf(c, "linear", stored.workspace.id);
+	const asker = (name: string) => linearAsker(name, via ?? reasons[0]!, linkedAccountsUrl(config.origins[0] ?? ""));
 	if (!filer) {
-		if (via && sender) await askToLink(c, app, token, stored.workspace.id, issue.id, sender);
+		if (via && sender) await askToLink(c, app, token, accounts, issue.id, sender, asker(delivery.actorName ?? "Hello"));
 		console.log(`linear.intake.unlinked workspace=${stored.workspace.id} delivery=${lower(delivery.deliveryId)}`);
 		return { kind: "ignored", why: "The person who asked has not linked a Windlass account." };
 	}
-	return file(
+	// How the issue names them: by their name in Linear now, else the one they linked with.
+	const name = trackerName(delivery.actorName ?? (await accounts.internalLinkOf(filer.uid))?.name);
+	const result = await file(
 		{
 			issue: {
 				id: lower(issue.id),
@@ -812,17 +818,49 @@ async function decide(
 			},
 			team: { id: teamId, workspaceId: stored.workspace.id },
 			repository: { id: repositoryId },
-			owner: { linearUserId: NOBODY },
 			trigger: {
 				via: via ?? reasons[0]!,
 				at: delivery.sentAt,
-				sender: { id: sender || NOBODY, name: "a Linear user" },
+				sender: { id: sender!, name },
 				...(via ? {} : { lapsed: true as const }),
 			},
 			filer: filer.filer,
 		},
 		filer.uid,
 	);
+	if (result.kind === "refused" && result.refusal && via)
+		await sayRefused(c, app, token, issue.id, result.refusal, result.generation ?? 1, asker(name));
+	return result;
+}
+
+/** Says once on the issue, for this filing of it, why nothing was filed and what to do next. Best effort, like the link prompt. */
+async function sayRefused(
+	c: LinearCtx,
+	app: LinearApp,
+	token: string,
+	issueId: string,
+	refusal: TrackerRefusal,
+	generation: number,
+	asker: Asker,
+) {
+	const body =
+		refusal.code === "daily"
+			? refusals.daily(asker, refusal.limit)
+			: refusal.code === "planOff"
+				? // Linear allows no colon in a plain label's name.
+					refusals.planOff(
+						asker,
+						sourceCaps("linear").quickLabels.find(label => !label.includes(":")) ?? "windlass-quick",
+					)
+				: refusals[refusal.code](asker);
+	try {
+		await app.comment(token, issueId, stableId(`refusal:${issueId}:${generation}:${refusal.code}`), body);
+	} catch (error) {
+		c.log.warn({
+			msg: "Could not say on a Linear issue why nothing was filed",
+			status: error instanceof LinearError ? error.status : undefined,
+		});
+	}
 }
 
 /** Asks an unlinked person, once per issue, to link their Linear account. Best effort: the delivery is decided either way. */
@@ -830,19 +868,14 @@ async function askToLink(
 	c: LinearCtx,
 	app: LinearApp,
 	token: string,
-	workspaceId: string,
+	accounts: SurfaceAccounts,
 	issueId: string,
 	person: string,
+	asker: Asker,
 ) {
 	try {
-		if (!(await surfaceAccountsOf(c, "linear", workspaceId).internalPromptOnce(person, issueId))) return;
-		const id = createHash("sha256").update(`link-prompt:${issueId}:${person}`).digest("hex");
-		await app.comment(
-			token,
-			issueId,
-			`${id.slice(0, 8)}-${id.slice(8, 12)}-4${id.slice(13, 16)}-8${id.slice(17, 20)}-${id.slice(20, 32)}`,
-			`Windlass files work in the Windlass account of the person who asks for it, and that person's Linear account isn't linked yet, so nothing was filed. Link your Linear account in Windlass, then add the label or assignment again: ${linkedAccountsUrl(config.origins[0] ?? "")}`,
-		);
+		if (!(await accounts.internalPromptOnce(person, issueId))) return;
+		await app.comment(token, issueId, stableId(`link-prompt:${issueId}:${person}`), refusals.unlinked(asker));
 	} catch (error) {
 		c.log.warn({
 			msg: "Could not ask a Linear user to link their account",

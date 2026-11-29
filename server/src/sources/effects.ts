@@ -3,16 +3,15 @@
  * performs, with the same kinds, keys and row ids each source has always had.
  */
 
-import { randomUUID } from "node:crypto";
 import type { FactoryItem } from "../factory/types.js";
-import type { LinearWrite } from "../linear/app.js";
 import { resolvedText, type SlackEffect } from "../slack/thread.js";
 import { bindingsOf, type StoredBindings } from "./bindings.js";
 import type { BindingOf, SourceId } from "./types.js";
 import type { EndNote, NoticeKind } from "./issue.js";
+import type { LinearChange } from "./linear.js";
 import type { ItemUpdate } from "./updates.js";
 
-export type LinearEffect = { kind: "linear_write" } & LinearWrite;
+export type LinearEffect = { kind: "linear_write" } & LinearChange;
 /**
  * A Jira issue (jira.ts): the one status comment edited in place on every update (its row replaced), a notice when
  * someone must act (once per occurrence, as on a code-host issue), and a forward status move when the work starts and
@@ -56,10 +55,7 @@ function issueEffects(
 	const effects: IssueEffect[] = [];
 	const filed = updates.some(update => update.kind === "filed");
 	if (filed && reactionTarget) effects.push({ kind: "feedback_ack", key: reactionTarget });
-	const ending = updates.find(
-		update => update.kind === "failed" || update.kind === "cancelled" || update.kind === "reopened",
-	);
-	const note = ending && "by" in ending ? { note: { kind: ending.kind, by: ending.by, why: ending.why } } : {};
+	const note = endNote(updates);
 	if (filed || (updates.length && !issueGone))
 		effects.push({ kind: "issue_comment", key: "link", revision: next.revision, ...note });
 	if (!issueGone)
@@ -81,33 +77,50 @@ function issueEffects(
 	return effects;
 }
 
-/** Comments, the pull request's attachment and status moves (performed in linear/app.ts, never backwards). */
-function linearEffects({ updates, next, url }: Rendering): LinearEffect[] {
-	const writes: LinearWrite[] = [];
-	const pr = next.pr?.url ?? null;
-	const comment = (key: Extract<LinearWrite, { pr: string | null; commentId: string }>["key"]) =>
-		writes.push({ key, commentId: randomUUID(), pr });
+/** What the update that ended or reopened the item said, as an effect keeps it. */
+function endNote(updates: readonly ItemUpdate[]): { note?: EndNote } {
+	const ending = updates.find(
+		update => update.kind === "failed" || update.kind === "cancelled" || update.kind === "reopened",
+	);
+	return ending && "by" in ending ? { note: { kind: ending.kind, by: ending.by, why: ending.why } } : {};
+}
+
+/**
+ * The status comment on every update, a notice when the plan or a question waits, when the item is ready for review and
+ * when it failed, that question's notice edited once it is answered, the pull request's card whenever it changes or the
+ * item ends, and status moves (performed in linear/app.ts, never backwards).
+ */
+function linearEffects({ updates, next }: Rendering): LinearEffect[] {
+	const writes: LinearChange[] = [];
+	const note = endNote(updates);
+	if (updates.length) writes.push({ key: "status", revision: next.revision, ...note });
+	let card = false;
 	for (const update of updates) {
 		if (update.kind === "started") writes.push({ key: "start" });
+		else if (update.kind === "question_resolved")
+			writes.push({ key: "answered", question: update.question, how: update.how });
 		else if (update.kind === "question" || update.kind === "plan")
 			writes.push({
-				key: "owner_needed",
-				questionId: update.question,
-				commentId: randomUUID(),
-				itemUrl: url,
-				plan: update.kind === "plan",
+				key: "notice",
+				id: `${update.kind}:${update.question}`,
+				notice: update.kind,
+				question: update.question,
 			});
-		else if (update.kind === "pr" && update.first && pr) {
-			comment("opened");
-			writes.push({ key: "attachment", pr }, { key: "review_opened" });
+		else if (update.kind === "pr") {
+			card = true;
+			if (update.first && update.pr) writes.push({ key: "review_opened" });
 		} else if (update.kind === "handed_over") {
-			comment("handed over");
-			writes.push({ key: "review_handover" });
+			card = true;
+			writes.push({ key: "notice", id: `ready:${next.revision}`, notice: "ready" }, { key: "review_handover" });
 		} else if (update.kind === "done") {
-			comment("merged");
+			card = true;
 			writes.push({ key: "complete" });
-		} else if (update.kind === "failed" || update.kind === "cancelled") comment(update.kind);
+		} else if (update.kind === "failed") {
+			card = true;
+			writes.push({ key: "notice", id: `failed:${next.revision}`, notice: "failed", ...note });
+		} else if (update.kind === "cancelled") card = true;
 	}
+	if (card && next.pr) writes.push({ key: "card", revision: next.revision });
 	return writes.map(write => ({ kind: "linear_write", ...write }));
 }
 

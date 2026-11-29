@@ -88,6 +88,7 @@ import { GitlabError } from "../gitlab/app.js";
 import { observeIssue, type IssueChanges, type IssueNotice, type ObservedIssue } from "./github-item.js";
 import { upsertMarked, postOnce, type IssueWriter } from "../codehost/issue-notes.js";
 import { codeHostIssue, issueNumber, noticeMarker, noticeText, statusMarker, statusText } from "../sources/issue.js";
+import { linearWrite, namesPullRequest } from "../sources/linear.js";
 import {
 	recentSubject,
 	type GitlabBinding,
@@ -339,10 +340,14 @@ type GithubNudge = { installationId: GithubId; repositoryId: GithubId } & (
 type EffectRow = { id: string; effect: string; due_at: number; attempts: number };
 
 function rowId(effect: Effect): string {
-	if (effect.kind === "linear_write" && effect.key === "owner_needed")
-		return `linear_write:owner_needed:${effect.questionId}`;
+	if (effect.kind === "linear_write" && effect.key === "notice") return `linear_write:notice:${effect.id}`;
+	if (effect.kind === "linear_write" && effect.key === "answered") return `linear_write:answered:${effect.question}`;
 	return `${effect.kind}:${effect.kind === "ask" ? effect.question.id : effect.key}`;
 }
+
+/** A Linear write that is worded again on each update (the status comment, the card): the newest replaces one not yet written. */
+const rewritten = (effect: Extract<Effect, { kind: "linear_write" }>) =>
+	effect.key === "status" || effect.key === "card";
 
 /** Whether the turn of a `deliver` key is the first of its run (`<item>:<run>:<step>:<attempt>`, blueprint.ts `stepKey`). */
 function startsRun(key: string): boolean {
@@ -1129,7 +1134,7 @@ async function take(
 						if (effect.kind === "verified_check" && effect.state === "completed" && handoff && effect.verdictId)
 							await prepareCompletedCheck(tx, next, effect, handoff);
 						await tx.execute(
-							`INSERT OR ${effect.kind === "requested_review" || effect.kind === "linear_write" || (effect.kind === "jira_comment" && effect.write !== "status") || effect.kind === "slack_write" ? "IGNORE" : "REPLACE"} INTO effects (id, effect, due_at, attempts) VALUES (?, ?, ?, 0)`,
+							`INSERT OR ${effect.kind === "requested_review" || (effect.kind === "linear_write" && !rewritten(effect)) || (effect.kind === "jira_comment" && effect.write !== "status") || effect.kind === "slack_write" ? "IGNORE" : "REPLACE"} INTO effects (id, effect, due_at, attempts) VALUES (?, ?, ?, 0)`,
 							rowId(effect),
 							JSON.stringify(effect),
 							"at" in effect && effect.at !== undefined ? effect.at : 0,
@@ -2441,14 +2446,18 @@ export function live(item: FactoryItem, effect: Effect): boolean {
 	if (
 		effect.kind === "review_comment" ||
 		effect.kind === "issue_comment" ||
-		effect.kind === "linear_write" ||
+		(effect.kind === "linear_write" && effect.key !== "notice") ||
 		(effect.kind === "jira_comment" && effect.write === "status") ||
 		effect.kind === "slack_write"
 	)
 		return true;
 	if (effect.kind === "check_issue" || effect.kind === "register_issue") return !ENDED.has(item.state);
 	// A notice is for its occurrence only: the question still open, the item still ready or still failed.
-	if (effect.kind === "issue_notice" || (effect.kind === "jira_comment" && effect.write === "notice"))
+	if (
+		effect.kind === "issue_notice" ||
+		(effect.kind === "jira_comment" && effect.write === "notice") ||
+		(effect.kind === "linear_write" && effect.key === "notice")
+	)
 		return effect.question !== undefined
 			? item.question?.id === effect.question
 			: item.state === (effect.notice === "ready" ? "review" : "failed");
@@ -3332,8 +3341,8 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 		return true;
 	}
 	if (effect.kind === "jira_comment" || effect.kind === "linear_write") {
-		// The status comment is edited on every update; anything else is written once.
-		const once = effect.kind === "linear_write" || effect.write !== "status";
+		// A status comment and Linear's card are written again on every update; anything else is written once.
+		const once = effect.kind === "linear_write" ? !rewritten(effect) : effect.write !== "status";
 		if (once && (await c.db.execute("SELECT 1 FROM issue_actions WHERE subject=?", row.id)).length) return true;
 		// The mapping's owner writes to the issue with their connection, also for an item a teammate filed.
 		const params = { params: serviceParams() };
@@ -3354,18 +3363,38 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 				filedBy: { uid: meta.uid, repositoryId: meta.repository.id },
 			});
 		} else {
-			const { ref } = bindingTo(meta, "linear")!;
+			const binding = bindingTo(meta, "linear")!;
+			const { ref } = binding;
 			const mapper: string | null = await c
 				.client()
 				.linearWorkspace.get([ref.tenant], params)
 				.internalOwner(ref.scope ?? "");
 			if (!mapper) return true;
+			// Worded from the item as it is now: the status comment and the card say where it stands when they are written.
+			const latest = c.vars.stored!.item;
+			const title =
+				latest.pr && namesPullRequest(effect)
+					? await hostOf(c, meta)
+							.then(hub => hub.pull(latest.pr!.number))
+							.then(
+								pull => pull.title,
+								() => null,
+							)
+					: null;
+			const write = linearWrite(effect, {
+				item: latest,
+				binding,
+				repository: meta.repository,
+				url: itemUrl(item.id),
+				title,
+			});
+			if (!write) return true;
 			posted = await userActor(c, mapper).internalLinearWrite({
 				workspaceId: ref.tenant,
 				teamId: ref.scope ?? "",
 				issueId: ref.id,
 				itemId: item.id,
-				write: effect,
+				write,
 			});
 		}
 		if (posted && once) await c.db.execute("INSERT OR IGNORE INTO issue_actions VALUES(?)", row.id);
