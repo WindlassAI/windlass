@@ -2264,7 +2264,7 @@ async function run() {
 			const defaults = make(178, reader);
 			await change(defaults, "labeled", author.person);
 			assert.equal((await items(defaults, author.account))[0]?.mode, "orchestrate");
-			await until("plan-first reply", async () => bots(defaults).some(c => /Plan first.*approve/.test(c.body)));
+			await until("plan-first reply", async () => bots(defaults).some(c => /Plan first.*approval/.test(c.body)));
 
 			const quick = make(179, reader);
 			const note = standin.issueComment(quick, author.person, "/windlass quick fix the typo");
