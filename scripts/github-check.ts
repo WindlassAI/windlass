@@ -1461,7 +1461,7 @@ await section(
 				described !== null &&
 				atGithub?.title === "The person's title" &&
 				own(atGithub.body) === "The person's words." &&
-				atGithub.body.includes("was still running") &&
+				atGithub.body.includes("Pushed while the agent was still working") &&
 				standin.pulls.length === pullsBefore + 1,
 			atGithub?.body.slice(-300),
 		);

@@ -19,7 +19,7 @@ import { Report } from "./check-report.js";
 import { matchesSection } from "./check-sections.js";
 import { sleep, waitFor } from "./check-wait.js";
 import { GithubStandin } from "./github-standin.js";
-import { readProvenance } from "./issue-intake-fixture.js";
+import { readProvenance, windlassSigned } from "./issue-intake-fixture.js";
 import { loginHttp } from "./login-http.js";
 
 const origin = "http://127.0.0.1:5173";
@@ -28,14 +28,9 @@ const QUIET_MS = 3_000;
 /** The daily cap of the account under test: the cases before the cap's file seven items. */
 const DAILY_CAP = 8;
 /** A Sentry integration's client secret and a PagerDuty subscription's secret, as their owners paste them. */
-const SENTRY_SECRET = "5b1f3c0e9a7d4e2f8c6b0a9d7e5f3c1b2a4d6e8f0c2b4a6d8e0f2c4b6a8d0e2f";
-const PAGERDUTY_SECRET = "pd_whsec_Q2hlY2tvdXQgbGF0ZW5jeSBvdmVyIDIgcw";
+const SENTRY_SECRET = "test-sentry-client-secret";
+const PAGERDUTY_SECRET = "test-pagerduty-subscription-secret";
 
-/** Windlass's own signature headers for `body`, at `at` (Unix seconds). */
-const windlassSigned = (key: string, body: string, at = Math.floor(Date.now() / 1000)) => ({
-	"x-windlass-timestamp": String(at),
-	"x-windlass-signature": "sha256=" + createHmac("sha256", key).update(`${at}.${body}`).digest("hex"),
-});
 const hmacHex = (key: string, body: string) => createHmac("sha256", key).update(body).digest("hex");
 /** A PagerDuty v3 incident event, occurring at `at` (ms). */
 const pagerdutyIncident = (type: string, at = Date.now()) => ({

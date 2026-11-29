@@ -3172,7 +3172,10 @@ async function run() {
 						title: more.title ?? `Linear issue ${number}`,
 						description: more.description ?? "Add a short program.\n- [ ] It prints hello",
 						labels: more.labels ?? ["windlass"],
-						creator: more.creator === undefined ? { id: ownerId, name: "Ada Owner" } : more.creator,
+						// The filer reads the issue's history (user-linear.ts): here the owner's own issue is all the owner's text.
+						...(more.creator === undefined
+							? { creator: { id: ownerId, name: "Ada Owner" }, soleAuthor: true as const }
+							: { creator: more.creator }),
 						...(more.closed && { closed: true }),
 					},
 					team: { id: "lin_team_1", workspaceId: "lin_workspace_1" },
@@ -3433,7 +3436,7 @@ async function run() {
 				await fixture.checkInterruptedFiling("i_00000000000000a1", midnight);
 				const refused = await o.file(o.filing({ number: 41 }));
 				assert.ok(
-					refused.kind === "refused" && /3 work items from Linear today/.test(refused.reason),
+					refused.kind === "refused" && refused.reason === "Not taken: the daily limit of 3 is reached.",
 					JSON.stringify(refused),
 				);
 				const hubTwo = make(301, reader);
