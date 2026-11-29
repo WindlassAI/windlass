@@ -120,6 +120,13 @@ grep -q "was built from $first, not $second" "$tmp/out" || { cat "$tmp/out"; fai
 on_first
 pass "refuses an image built from another commit"
 
+sed -i '/^SELFHOST_SERVER_TARGET=/d' "$tmp/live/stack.env"
+if deploy "$second" "$good" SELFHOST_RELEASE_TEST_SKIP_VERIFY=1; then fail "used a production image for a demo stack"; fi
+grep -q "is the production target, this stack runs demo" "$tmp/out" || { cat "$tmp/out"; fail "wrong refusal for another target"; }
+echo SELFHOST_SERVER_TARGET=production >> "$tmp/live/stack.env"
+on_first
+pass "refuses an image built for another target than the stack's"
+
 if deploy "$second" "$good"; then fail "used an unsigned image"; fi
 grep -q 'signature check failed' "$tmp/out" || { cat "$tmp/out"; fail "wrong refusal for an unsigned image"; }
 [[ -x $(ls "$tmp/tools"/cosign-v3.1.4-linux-*) ]] || fail "the pinned cosign was not fetched"

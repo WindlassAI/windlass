@@ -125,7 +125,7 @@ use_image() {
   docker pull -q "$image" > "$logs/pull-$rel.log" 2>&1 || die "pull failed, see $logs/pull-$rel.log"
   label=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
   [[ $label == "$head" ]] || die "$image was built from ${label:-an unknown commit}, not $head"
-  want=$(setting SELFHOST_SERVER_TARGET)
+  want=$(setting SELFHOST_SERVER_TARGET || true)
   target=$(docker image inspect -f '{{index .Config.Labels "dev.windlass-platform.server-target"}}' "$image")
   [[ $target == "${want:-demo}" ]] || die "$image is the ${target:-unknown} target, this stack runs ${want:-demo}"
   docker tag "$image" "$project-server:$rel"
