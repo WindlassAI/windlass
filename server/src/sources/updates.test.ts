@@ -16,7 +16,7 @@ import { test } from "node:test";
 import type { FactoryItem } from "../factory/types.js";
 import { sourceEffects } from "./effects.js";
 import { SOURCE_IDS, type SourceBinding } from "./types.js";
-import { itemUpdates } from "./updates.js";
+import { itemUpdates, resolution } from "./updates.js";
 
 interface Recorded {
 	where: "take" | "create";
@@ -293,4 +293,15 @@ test("a plan its person edited (answers saved, say) is shown in its Slack card a
 	// Anything else that replaces a plan question posts a new card.
 	const replanned = itemUpdates(before as FactoryItem, next as FactoryItem, { kind: "turn_ended" });
 	assert.deepEqual(replanned.at(-1), { kind: "plan", question: `${id}:q6` });
+});
+
+test("approving one implementer by its own action closes the plan question as the person's choice, not as closed", () => {
+	const question = { id: "i_x:q6", choices: [{ id: "orchestrate_anyway", label: "Ask for subtasks" }] };
+	assert.deepEqual(resolution(question, { kind: "run_single", by: "person:u_1" } as { kind: string }), {
+		approved: false,
+		choice: "Approve the current session as one implementer",
+		picked: "run_single",
+		by: "web",
+	});
+	assert.equal(resolution(question, { kind: "run_single", by: "platform" } as { kind: string }), "closed");
 });

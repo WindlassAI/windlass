@@ -85,7 +85,13 @@ export function resolution(
 ): Resolution {
 	const f = fact as { kind: string; by?: unknown; choice?: unknown; question?: unknown; note?: unknown };
 	const approved = f.kind === "approve_plan" || (f.kind === "answer" && f.choice === "approve");
-	const picked = f.kind === "answer" && f.question === question.id ? (f.choice as ChoiceId) : undefined;
+	// "Use the current session as one implementer" pressed as its own action (not as an answer) is that choice too.
+	const picked =
+		f.kind === "run_single"
+			? "run_single"
+			: f.kind === "answer" && f.question === question.id
+				? (f.choice as ChoiceId)
+				: undefined;
 	// One implementer is also accepted where the question did not list it (`singlePlanAlternative`).
 	const choice =
 		picked &&
