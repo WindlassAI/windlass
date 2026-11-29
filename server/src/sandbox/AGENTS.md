@@ -79,7 +79,7 @@ Credentials, network and data
 - Decide by `HarnessCapabilities` flags (`capabilitiesOf(id)`), `keyProviders(id)` and `usesAccountModels(id)`, never by comparing a harness id to a literal. A new agent should be one more `AcpProfile`.
 - ACP agents start from `ACP_BASE` and override with `acpCapabilities`; `WINDLASS_CAPABILITIES` is Windlass's record.
 - `MCP_PLATFORM_TOOLS` must stay equal to the tools `server/src/platform-tools.ts` lets the sandbox serve; `scripts/harness-check.ts` holds them equal.
-- Web imports `./harnesses.ts`, `./codex-modes.ts` and `./profiles.ts` at runtime, so keep them and `./availability.ts` browser-safe: import only contract modules, each other, `./hosted-network.ts` and `../pay-with.ts`, never Node built-ins.
+- Web imports `./harnesses.ts`, `./codex-modes.ts` and `./profiles.ts` at runtime, so keep them and `./availability.ts` browser-safe: import only contract modules, each other, `./hosted-network.ts`, `../pay-with.ts` and `../start-place.ts`, never Node built-ins.
 
 ## Non-obvious patterns
 

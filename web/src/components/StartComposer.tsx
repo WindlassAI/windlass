@@ -67,7 +67,7 @@ import { useApp, useAuth } from "../state/app";
 import { takeLaunchDraft, useGithub } from "../state/github";
 import { handOver } from "../state/handover";
 import {
-	useConnectedAgent,
+	useConnectedDefault,
 	useHostedCredentials,
 	allowanceState,
 	useAccount,
@@ -463,6 +463,8 @@ export function StartComposer({
 	const why = (machine: MachineSummary) =>
 		machineUnusable(machine, machinesInfo?.minRunnerVersion ?? "", item ? "item" : "agent");
 	const machinesReading = machinesInfo !== null && machines.list === null && machines.error === null;
+	const keys = useHostedCredentials();
+	const connectedRun = useConnectedDefault(keys, machinesReading ? null : mine);
 	const startPlace = !item
 		? resolveStartPlace({
 				launch:
@@ -473,16 +475,16 @@ export function StartComposer({
 							: { kind: "machine", machineId: placeChoice },
 				repository: saved.defaults?.startPlace,
 				account: account.settings?.defaults.startPlace,
+				connected: connectedRun?.place,
 				machines: machinesReading ? null : mine,
 			})
 		: null;
 	// A work item runs what the server's resolver gives: its own choices, then the repository's, then yours.
-	const keys = useHostedCredentials();
 	const itemLayers = {
 		account: account.settings?.defaults,
 		repository: saved.defaults,
 		sizes: info?.hostedSizes,
-		connected: useConnectedAgent(keys),
+		connected: connectedRun,
 	};
 	const itemPlace =
 		placeChoice === undefined ? {} : { place: placeChoice === null ? ("hosted" as const) : { machine: placeChoice } };
@@ -735,7 +737,10 @@ export function StartComposer({
 		try {
 			const repository = chosen ? { id: chosen.repository.id, branch: chosen.branch } : undefined;
 			const input = {
-				place: chosenMachine ? { kind: "machine" as const, machineId: chosenMachine.machineId } : undefined,
+				// Hosted is named too: with no place named, the server starts where the account's connections pay.
+				place: chosenMachine
+					? { kind: "machine" as const, machineId: chosenMachine.machineId }
+					: { kind: "hosted" as const },
 				...(other ? { harness } : {}),
 				profile,
 				mode: mode?.id,

@@ -198,7 +198,7 @@ import { type Code, availability, credentialsOf, refusalText } from "../sandbox/
 import { codexModes } from "../sandbox/codex-modes.js";
 import {
 	capabilitiesOf,
-	connectedAgent,
+	connectedDefault,
 	hostedCatalog,
 	hostedKeyMessage,
 	hostedPayer,
@@ -1220,16 +1220,25 @@ async function makeSession(
 		continued,
 	}: { build?: EnvironmentBuildOrigin; readiness?: SessionCreateInput["readiness"]; continued?: ContinuedSession } = {},
 ): Promise<SessionSummary> {
-	const place = launchPlace(input.place);
 	if (input.size !== undefined && ![1, 2, 4].includes(input.size))
 		throw new UserError("Choose a sandbox size of 1, 2 or 4 slots.", { code: "bad_input" });
 	const size = item?.size ?? input.size ?? 1;
-	// With no agent named, the one the account's connections pay for (`connectedAgent`): Windlass wherever it can be.
-	const harness =
-		input.harness ??
-		(profile.demo
-			? "windlass"
-			: connectedAgent(await hostedCredentials(c.db, c.key[0]!), (await loadChatgptSignIn(c.db)) !== null));
+	// With no agent or no place named, what the account's connections pay for (`connectedDefault`): Windlass on Hosted
+	// wherever it can be, and a machine's signed-in agent, on that machine, where nothing pays for one on Hosted.
+	const connected =
+		profile.demo || (input.harness !== undefined && input.place !== undefined)
+			? null
+			: connectedDefault(
+					await hostedCredentials(c.db, c.key[0]!),
+					(await loadChatgptSignIn(c.db)) !== null,
+					itemMachines(c.vars.machines),
+				);
+	const place = launchPlace(
+		input.place === undefined && connected?.place
+			? { kind: "machine", machineId: connected.place.machine }
+			: input.place,
+	);
+	const harness = input.harness ?? connected?.harness ?? "windlass";
 	if (knownHarness(harness) === null) throw new UserError("Choose an available harness.", { code: "bad_input" });
 	// The ACP agent's record; null for Windlass.
 	const acp = machineHarness(harness);

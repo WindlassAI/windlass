@@ -34,8 +34,8 @@ export function runOf(
 		repository?: RepositoryDefaults | null;
 		item?: RunSettings;
 		sizes?: readonly HostedSizeOption[];
-		/** The agent the account's connections pay for, used where none is saved or chosen (`connectedAgent`). */
-		connected?: HarnessId;
+		/** The agent the account's connections pay for, and its machine if not Hosted, where none is saved or chosen (`connectedDefault`). */
+		connected?: { harness: HarnessId; place?: { machine: string } };
 	},
 	role: RunRole = "builder",
 ): ResolvedRun {
@@ -44,7 +44,7 @@ export function runOf(
 		{
 			deployment: {
 				...(sizes.length && { hostedSize: deploymentSize(sizes) }),
-				...(layers.connected && { harness: layers.connected }),
+				...layers.connected,
 			},
 			account: layers.account ?? undefined,
 			repository: layers.repository ?? undefined,

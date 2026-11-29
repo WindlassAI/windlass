@@ -10,12 +10,14 @@ import {
 import type {
 	HarnessOptions,
 	HarnessId,
+	MachineSummary,
 	ModelChoice,
 	ModelList,
 	PlatformToolName,
 	SandboxProfileId,
 	SessionCapabilities,
 } from "../contract.js";
+import { startProfiles } from "../start-place.js";
 
 /**
  * What an agent can do: one record per agent (Windlass's below, each ACP agent's on its `AcpProfile`). The
@@ -394,14 +396,32 @@ export function windlassModels(account: ModelList, keys: readonly CheckedProvide
 }
 
 /**
- * The agent an account runs with nothing chosen: Windlass wherever a plan or key of the account pays for it, else the
- * first agent one of them pays for (a Claude plan pays for Claude Code alone). Windlass too when nothing is connected.
+ * What an account runs with nothing saved or chosen: Windlass wherever a plan or key of the account pays for it, else
+ * the first agent one of them pays for (a Claude plan pays for Claude Code alone), on Hosted. Where nothing connected
+ * pays for any agent on Hosted, a machine of the account with an agent signed in there, and that agent: an online
+ * machine before the others, then by name, then by id; on it, the first signed-in agent in `machineHarnesses`' order.
+ * Windlass on Hosted when there is no such machine either.
  */
-export function connectedAgent(credentials: readonly HostedCredential[], chatgpt: boolean): HarnessId {
-	if (chatgpt || hostedProviders("windlass", credentials).length) return "windlass";
-	return (
-		Object.values(machineHarnesses).find(profile => hostedProviders(profile.id, credentials).length)?.id ?? "windlass"
-	);
+export function connectedDefault(
+	credentials: readonly HostedCredential[],
+	chatgpt: boolean,
+	machines: readonly MachineSummary[],
+): { harness: HarnessId; place?: { machine: string } } {
+	if (chatgpt || hostedProviders("windlass", credentials).length) return { harness: "windlass" };
+	const agents = Object.values(machineHarnesses);
+	const paid = agents.find(profile => hostedProviders(profile.id, credentials).length);
+	if (paid) return { harness: paid.id };
+	const signedIn = (machine: MachineSummary) =>
+		agents.find(profile => machine.harnesses?.some(entry => entry.id === profile.id && entry.signIn === "token"));
+	const [machine] = machines
+		.filter(candidate => startProfiles(candidate).length && signedIn(candidate))
+		.sort(
+			(a, b) =>
+				Number(b.status === "online") - Number(a.status === "online") ||
+				a.name.localeCompare(b.name, "en") ||
+				a.machineId.localeCompare(b.machineId),
+		);
+	return machine ? { harness: signedIn(machine)!.id, place: { machine: machine.machineId } } : { harness: "windlass" };
 }
 
 type KeyHarness = { id: AcpProfile["id"]; keyRelay?: true };
