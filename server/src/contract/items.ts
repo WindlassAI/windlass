@@ -420,7 +420,7 @@ export interface ItemAgent {
 	fiveHour: { first: number; latest: number } | null;
 }
 
-/** How a work item was filed: on the web, through the API, or from a work source (sources/types.ts). */
+/** How a work item was filed: on the web, through the API, or from a work source (sources/types.ts), a schedule among them. */
 export type ItemSource = "web" | "api" | SourceId;
 
 /**
@@ -488,6 +488,8 @@ export interface ItemSummary {
 	source: ItemSource;
 	/** The source issue; null for items not filed through issue intake. */
 	origin: ItemOrigin | null;
+	/** The schedule that filed it, by the name it had then (contract/schedules.ts). */
+	schedule?: { id: string; name: string };
 	state: ItemState;
 	/** Set exactly when `state` is "waiting". */
 	wait: Waiting | null;

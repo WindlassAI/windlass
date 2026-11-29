@@ -109,6 +109,7 @@ The area links lead to copyable commands. For other checks, look up the changed 
 | [GitLab](server/src/gitlab/AGENTS.md) | `scripts/gitlab-protocol-check.ts` for the API adapter, `scripts/gitlab-check.ts` for connection and filing | The filing check takes section names as arguments, e.g. `connect`. |
 | [Linear](server/src/linear/AGENTS.md) | `scripts/linear-protocol-check.ts` for HTTP and OAuth, `scripts/linear-check.ts` for filing | Only the filing check takes `LINEAR_ONLY`, e.g. `LINEAR_ONLY=OAuth`. |
 | Jira and Slack | `scripts/jira-check.ts`, `scripts/slack-check.ts`, `server/src/slack/blocks.test.ts` (under `tsx --test`) | Each check runs as one case. |
+| Schedules | `server/src/schedules/cron.test.ts` (under `tsx --test`) for recurrences, `scripts/schedule-check.ts` for the actor | Narrow the test with `--test-name-pattern`; the check runs as one case. |
 | [Sign-in](server/src/signin/AGENTS.md) | `scripts/signin-check.ts` for sealing and refresh | `WLP_CHECK_SECTIONS=seal`. |
 | [E2B](server/src/sandbox/e2b/AGENTS.md) | `scripts/e2b-provider-test.ts` against the fake client | See the guide for its section names. |
 | [Billing](server/src/billing/AGENTS.md) | `scripts/billing-check.ts` against the payment fake | `WLP_CHECK_SECTIONS=exempt` (exact match here). |

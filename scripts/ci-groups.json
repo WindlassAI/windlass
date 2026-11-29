@@ -378,6 +378,23 @@
         "slack": "tsx ../scripts/slack-check.ts"
       }
     },
+    "schedules": {
+      "timeout": 15,
+      "paths": [
+        "server/src/schedules/**",
+        "server/src/sources/**",
+        "server/src/contract{,/schedules,/items}.ts",
+        "server/src/{access,actor-errors,auth,config,index,registry,submissions,user-limits}.ts",
+        "server/src/actors/{internal,user,user-schedules,user-items,issue-intake,work-item}.ts",
+        "server/src/factory/**",
+        "server/src/github/**",
+        "scripts/{schedule-check,github-standin,login-http,issue-intake-fixture,check-listeners,check-wait}.ts"
+      ],
+      "checks": {
+        "schedule-cron": "tsx --test src/schedules/cron.test.ts",
+        "schedules": "tsx ../scripts/schedule-check.ts"
+      }
+    },
     "sandbox-docker": {
       "timeout": 25,
       "images": ["base"],

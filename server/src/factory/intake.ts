@@ -234,13 +234,32 @@ export interface JiraBinding extends Omit<LinearBinding, "origin" | "teamId" | "
 	siteId: string;
 	projectId: string;
 }
+/** The schedule that filed an item (actors/user-schedules.ts). Its text is its owner's own. */
+export interface ScheduleBinding {
+	scheduleId: string;
+	/** The schedule's name when it ran. */
+	name: string;
+	/** Which of the schedule's runs it is. */
+	generation: number;
+	/** When it ran: on its timer, or because its owner asked (`manual`). */
+	at: number;
+	manual?: true;
+}
 /** How an item was filed from an issue: one of the intakes. The item's source is the tracker's name. */
 export type Intake =
 	| { github: IssueBinding; linear?: undefined; gitlab?: undefined; jira?: undefined; slack?: undefined }
 	| { linear: LinearBinding; github?: undefined; gitlab?: undefined; jira?: undefined; slack?: undefined }
 	| { gitlab: GitlabBinding; github?: undefined; linear?: undefined; jira?: undefined; slack?: undefined }
 	| { jira: JiraBinding; github?: undefined; linear?: undefined; gitlab?: undefined; slack?: undefined }
-	| { slack: SlackBinding; github?: undefined; linear?: undefined; gitlab?: undefined; jira?: undefined };
+	| { slack: SlackBinding; github?: undefined; linear?: undefined; gitlab?: undefined; jira?: undefined }
+	| {
+			schedule: ScheduleBinding;
+			github?: undefined;
+			linear?: undefined;
+			gitlab?: undefined;
+			jira?: undefined;
+			slack?: undefined;
+	  };
 
 /** Verified Linear trigger, issue snapshot and repository mapping. */
 export interface LinearFiling {

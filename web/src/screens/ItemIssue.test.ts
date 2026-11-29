@@ -288,3 +288,35 @@ describe("an item filed from Slack", () => {
 		expect(host.querySelector(".agent-meta a[aria-label^='Issue']")).toBeNull();
 	});
 });
+
+describe("an item a schedule filed", () => {
+	const schedule = { id: "sch_0123456789abcdef", name: "Update dependencies" };
+
+	it("names its schedule in the header, as its owner's own text", async () => {
+		await render(
+			itemPage(() => fromIssue(false)),
+			view => ({ ...view, source: "schedule", origin: null, schedule }),
+		);
+		expect(host.querySelector(".item-meta")?.textContent).toContain("Scheduled: Update dependencies");
+		expect(host.querySelector(".item-origin")).toBeNull();
+		expect(host.querySelector("section[aria-labelledby='item-task'] .callout")).toBeNull();
+	});
+
+	it("names its schedule in its row, and the Factory address filters on schedules", async () => {
+		const url = new URL(href({ name: "factory", from: "schedule" }), location.origin);
+		const route = parseRoute(url.pathname, url.search);
+		expect(route).toEqual({ name: "factory", from: "schedule" });
+		if (route.name !== "factory") throw new Error("Expected the Factory route");
+		await render(() => {
+			const scheduled: ItemSummary = { ...fromIssue(false), source: "schedule", origin: null, schedule };
+			const matches = filterItems([fromIssue(true), scheduled], route);
+			return createElement(
+				"ul",
+				null,
+				matches.map(item => createElement(ItemRow, { key: item.id, item, now: Date.now() })),
+			);
+		});
+		expect(host.querySelectorAll(".item-row")).toHaveLength(1);
+		expect(host.querySelector(".agent-meta")?.textContent).toContain("Scheduled: Update dependencies");
+	});
+});

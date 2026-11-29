@@ -1321,6 +1321,18 @@ function IssueOrigin({ origin }: { origin: NonNullable<ItemView["origin"]> }) {
 	);
 }
 
+/** An item a schedule filed: the schedule by the name it had then. */
+function Scheduled({ name }: { name: string }) {
+	return (
+		<span className="item-filed-from">
+			<span className="item-origin-issue">
+				<ProviderIcon id="schedule" size={12} />
+				Scheduled: {name}
+			</span>
+		</span>
+	);
+}
+
 /** An item filed without an issue to link: "from the web", "from the API", or the source's mark and name. */
 function FiledFrom({ source }: { source: ItemView["source"] }) {
 	const provider = providerOf(source);
@@ -1629,7 +1641,13 @@ export function Item({ page }: { page: ItemPage }) {
 						</a>{" "}
 						→ <BranchName branch={view.task.base} />
 					</span>
-					{view.origin ? <IssueOrigin origin={view.origin} /> : <FiledFrom source={view.source} />}
+					{view.origin ? (
+						<IssueOrigin origin={view.origin} />
+					) : view.schedule ? (
+						<Scheduled name={view.schedule.name} />
+					) : (
+						<FiledFrom source={view.source} />
+					)}
 					<time dateTime={new Date(view.createdAt).toISOString()} title={absoluteTime(view.createdAt)}>
 						filed {relativeTime(view.createdAt, now)}
 					</time>

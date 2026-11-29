@@ -10,6 +10,7 @@ import {
 	type IssueBinding,
 	type JiraBinding,
 	type LinearBinding,
+	type ScheduleBinding,
 	type SlackBinding,
 } from "../factory/intake.js";
 import { untrustedWords } from "../factory/untrusted.js";
@@ -24,6 +25,7 @@ export interface StoredBindings {
 	linear?: LinearBinding;
 	jira?: JiraBinding;
 	slack?: SlackBinding;
+	schedule?: ScheduleBinding;
 }
 
 export const bindingsOf = (meta: StoredBindings): SourceBinding[] => meta.bindings ?? legacyBindings(meta);
@@ -38,7 +40,7 @@ type Tracker = (LinearBinding | JiraBinding) & {
 /** The bindings a field per source stands for, losing nothing a reader needs. */
 export function legacyBindings(meta: StoredBindings): SourceBinding[] {
 	const list: SourceBinding[] = [];
-	const { github, gitlab, linear, jira, slack } = meta;
+	const { github, gitlab, linear, jira, slack, schedule } = meta;
 	if (github) {
 		const { issue, sender } = github.origin;
 		list.push({
@@ -131,6 +133,15 @@ export function legacyBindings(meta: StoredBindings): SourceBinding[] {
 			origin: { author: "", sender: "", trusted: false, ...(slack.filer && { filer: slack.filer }) },
 			trigger: null,
 		});
+	if (schedule)
+		list.push({
+			ref: { source: "schedule", tenant: "", scope: null, id: schedule.scheduleId, display: schedule.name, url: null },
+			role: "origin",
+			generation: schedule.generation,
+			mappingGeneration: null,
+			origin: { author: "", sender: "", trusted: true },
+			trigger: { via: schedule.manual ? "manual" : "timer", at: schedule.at, senderId: "" },
+		});
 	return list;
 }
 
@@ -217,7 +228,17 @@ const LEGACY: {
 		origin: () => null,
 		identity: (_binding, _asked, key) => ({ slack: key }),
 	},
+	schedule: {
+		origin: () => null,
+		identity: binding => ({ schedule: binding.ref.id, generation: binding.generation }),
+	},
 };
+
+/** The schedule that filed an item, as `ItemSummary.schedule` carries it. */
+export function scheduleOf(meta: StoredBindings): { id: string; name: string } | undefined {
+	const binding = bindingTo(meta, "schedule");
+	return binding && { id: binding.ref.id, name: binding.ref.display };
+}
 
 /** The issue an item was filed from, as `ItemSummary.origin` has always carried it. */
 export function originOf(meta: StoredBindings): ItemOrigin | null {
@@ -239,6 +260,7 @@ const legacyIdentity = <S extends SourceId>(source: S, binding: BindingOf<S>, as
 export function filingNote(binding: SourceBinding): string {
 	const caps = sourceCaps(binding.ref.source);
 	if (caps.noun === "message") return `Filed from ${caps.displayName}.`;
+	if (caps.noun === "run") return `Filed by the schedule “${binding.ref.display}”.`;
 	const what = `${caps.displayName} ${caps.noun} ${binding.ref.display}`;
 	const author = binding.origin.author && caps.handle + binding.origin.author,
 		sender = binding.origin.sender && caps.handle + binding.origin.sender;

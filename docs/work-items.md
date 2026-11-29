@@ -11,7 +11,8 @@ user's other agents, that only the item's steps send prompts to ("This agent wor
 steps send its prompts. Answer the item, or send its work back with a note.") and that cannot be deleted
 while the item has it; the item is cancelled instead, and the agent and what it did stay readable. An
 item is filed from the Factory page, on its repository's Work view ("New work item…"), from a GitHub issue
-(where the deployment has a webhook), from a mapped Linear issue or through the API below, and has a page
+(where the deployment has a webhook), from a mapped Linear issue, by a [schedule](#schedules) or through the API
+below, and has a page
 of its own (`/items/<id>`) with its step, its log, its verdicts and its cost. The home screen lists, under
 "Needs you", every item that asks its person something.
 
@@ -58,6 +59,56 @@ Issue intake deduplicates deliveries and shares the daily filing limit with GitH
 the PR link and the handover or terminal outcome, and requests the team's completed state only on
 merge. A failed write is logged. Disconnect removes mappings and stops future intake; filed items stay.
 See [configuration.md](configuration.md#linear).
+
+### Schedules
+
+A schedule files a work item on a timer: "every Monday at 09:00, update dependencies in acme/web". Schedules
+are off unless the deployment sets `WLP_SCHEDULES=1` beside `WLP_ITEMS=1`; off, the `user` actor's schedule
+actions refuse with `schedules_off` and no schedule files anything, while the schedules made before stay
+stored and keep their times, so they run again from their next time once the setting is back. This release
+has the actions only (`ScheduleActions` in `server/src/contract/schedules.ts`: `schedules`, `createSchedule`,
+`updateSchedule`, `pauseSchedule`, `resumeSchedule`, `runScheduleNow`, `deleteSchedule`); the Settings screen
+for them follows.
+
+A schedule belongs to one account, which keeps at most 20. It holds a name, a repository of the account's
+GitHub connection with a base branch (left out: the repository's default branch at each run), Quick or Plan
+first, the item's title and text, and when it runs. The title and text are the owner's own words, so the
+item starts at once, as one filed on the web with "Start" does, and nothing in it is marked as untrusted.
+
+When it runs is five cron fields (minute, hour, day of the month, month, day of the week) read in an IANA
+time zone, UTC unless the schedule names one: `0 9 * * 1` is every Monday at 09:00. A field takes `*`, a
+number, a range (`1-5`), a list (`1,15`) and a step (`*/2`, `8-18/2`); months and days of the week also take
+their English names (`jan`, `mon`), and 0 and 7 are both Sunday. When both day fields are restricted, a day
+matching either runs. The minute field names one minute, so a schedule runs at most once an hour. Where the
+clocks go forward, a time they skip runs as much later (02:30 runs at 03:30); where they go back, a time
+they read twice runs once.
+
+Each run goes through the intake every work source shares (`server/src/actors/user-schedules.ts`), and the
+schedule shows what its latest run came to:
+
+- **Filed**, with the item. Its source is `schedule`, its page and its first log line name the schedule
+  ("Filed by the schedule “Update dependencies”."), and the item list filters on it.
+- **Skipped: the earlier item is still open.** A schedule has one open item at a time, so items do not pile
+  up while one waits for its owner. A Plan-first item waits for its plan to be approved, and its schedule
+  skips until that item is done, failed or cancelled.
+- **Skipped: daily limit.** Scheduled items count toward `WLP_FACTORY_GITHUB_ITEMS_PER_DAY` with the items
+  filed from GitHub, GitLab, Linear, Jira and Slack.
+- **Failed**, with the reason a filing on the web would have been refused for (the repository is no longer
+  covered by the GitHub connection, for example).
+
+"Run now" files what the next run would, by the same rules, and leaves the next run where it is. A paused
+schedule has no next run; resuming it sets the next one from then, and runs missed while it was paused are
+not made up.
+
+The user actor keeps one timer, at the earliest next run of all its schedules. A RivetKit schedule fires at
+most once, so when the timer fires, each due schedule first gets its next time and the timer is set again,
+and only then is anything filed: a filing that fails never stops the runs after it. A firing that itself
+fails sets a timer for another try a minute later. When the actor wakes, and when its schedules are read,
+it sets the timer again if its time has passed or it is missing; a wake also finishes a run a stopped server
+left half done, under the same key, which files the same item and not a second one. A schedule whose times
+passed while no server ran runs once, not once for each time it missed. Each firing is one log line
+(`[wlp] schedule.fired action=internalScheduleTick … late_ms=…`) and each run another
+(`[wlp] schedule.run … result=filed|previous_open|daily_limit|failed`).
 
 ## Where an item runs
 
@@ -526,7 +577,8 @@ setting that is not a whole number in its range stops the server when it starts.
 |---|---|---|
 | A user's hosted sandboxes at work at once, their own agents and their items' together | `WLP_FACTORY_HOSTED_RUNNING` | 3 (at most 100) |
 | A new item's budget: dollars of work at API prices, whoever pays; cost-weighted tokens while a turn can't be priced; hosted sandbox seconds | `WLP_FACTORY_ITEM_USD`, `WLP_FACTORY_ITEM_TOKENS`, `WLP_FACTORY_ITEM_HOSTED_SECONDS` | $5, 2,000,000 tokens, 7200 (2 hours) |
-| Items a user files from GitHub and Linear together in a UTC day, drafts among them | `WLP_FACTORY_GITHUB_ITEMS_PER_DAY` | 20 |
+| Items a user files from GitHub, GitLab, Linear, Jira, Slack and schedules together in a UTC day, drafts among them | `WLP_FACTORY_GITHUB_ITEMS_PER_DAY` | 20 |
+| Schedules an account keeps, and how often one runs | not a setting | 20, at most once an hour |
 
 An item's hosted sandbox counts against the user's daily allowance and kept sandboxes as any other ("Usage
 and limits"), whose defaults are sized for a few agents by hand, not for many items a day.

@@ -2,7 +2,7 @@
  * The marks of the code hosts and work sources Windlass connects to, keyed by the ids the source registry
  * (server/src/sources/types.ts) and the code hosts (`HostId`) use. Each path is the brand's own mark as Simple Icons
  * publishes it (https://simpleicons.org, v13.21.0, CC0-1.0), copied unchanged; each mark stays its owner's trademark
- * and is used only to name that service.
+ * and is used only to name that service. A schedule is a source too and belongs to nobody: its mark is a plain clock.
  *
  * Two looks. `tone="mono"` (the default) draws the mark in the current text colour, for rows, menus and meta lines
  * where colour would be noise. `tone="brand"` draws it in the brand's own colour, for the place a service is named
@@ -27,6 +27,8 @@ const PATHS: Record<Exclude<ProviderId, "slack">, string> = {
 		"m23.6004 9.5927-.0337-.0862L20.3.9814a.851.851 0 0 0-.3362-.405.8748.8748 0 0 0-.9997.0539.8748.8748 0 0 0-.29.4399l-2.2055 6.748H7.5375l-2.2057-6.748a.8573.8573 0 0 0-.29-.4412.8748.8748 0 0 0-.9997-.0537.8585.8585 0 0 0-.3362.4049L.4332 9.5015l-.0325.0862a6.0657 6.0657 0 0 0 2.0119 7.0105l.0113.0087.03.0213 4.976 3.7264 2.462 1.8633 1.4995 1.1321a1.0085 1.0085 0 0 0 1.2197 0l1.4995-1.1321 2.4619-1.8633 5.006-3.7489.0125-.01a6.0682 6.0682 0 0 0 2.0094-7.003z",
 	linear:
 		"M2.886 4.18A11.982 11.982 0 0 1 11.99 0C18.624 0 24 5.376 24 12.009c0 3.64-1.62 6.903-4.18 9.105L2.887 4.18ZM1.817 5.626l16.556 16.556c-.524.33-1.075.62-1.65.866L.951 7.277c.247-.575.537-1.126.866-1.65ZM.322 9.163l14.515 14.515c-.71.172-1.443.282-2.195.322L0 11.358a12 12 0 0 1 .322-2.195Zm-.17 4.862 9.823 9.824a12.02 12.02 0 0 1-9.824-9.824Z",
+	schedule:
+		"M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22Zm0 2a9 9 0 1 1 0 18 9 9 0 0 1 0-18Zm-1 4h2v4.59l3.2 3.2-1.42 1.42L11 12.41V7Z",
 	jira: "M11.571 11.513H0a5.218 5.218 0 0 0 5.232 5.215h2.13v2.057A5.215 5.215 0 0 0 12.575 24V12.518a1.005 1.005 0 0 0-1.005-1.005zm5.723-5.756H5.736a5.215 5.215 0 0 0 5.215 5.214h2.129v2.058a5.218 5.218 0 0 0 5.215 5.214V6.758a1.001 1.001 0 0 0-1.001-1.001zM23.013 0H11.455a5.215 5.215 0 0 0 5.215 5.215h2.129v2.057A5.215 5.215 0 0 0 24 12.483V1.005A1.001 1.001 0 0 0 23.013 0Z",
 };
 
@@ -92,7 +94,7 @@ export function providerOf(source: string): ProviderId | null {
 	return source in PROVIDER_NAMES ? (source as ProviderId) : null;
 }
 
-/** Every work source by name, each with its mark, as a sentence lists them: "GitHub, GitLab, Linear, Jira or Slack". */
+/** Every work source by name, each with its mark, as a sentence lists them: "GitHub, GitLab, Linear, Jira, Slack or Schedules". */
 export function SourceNames({ join = "and" }: { join?: "and" | "or" }) {
 	return (
 		<span className="source-names">

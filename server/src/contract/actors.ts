@@ -1,6 +1,7 @@
 /** The user and agentSession actors' actions, events and snapshot shapes. */
 
 import type { LinkedAccountsActions } from "./identity.js";
+import type { ScheduleActions } from "./schedules.js";
 import type { SlackSettingsActions } from "./slack.js";
 import type {
 	ChatgptStatus,
@@ -80,7 +81,7 @@ import type {
 import type { LiveDelta, NetworkBlockedItem, TimelineItem } from "./timeline.js";
 import type { BillingPeriod, BillingView, UsageNumbers, UsageView } from "./usage.js";
 
-export interface UserActions extends SlackSettingsActions, LinkedAccountsActions {
+export interface UserActions extends SlackSettingsActions, LinkedAccountsActions, ScheduleActions {
 	signOutEverywhere(options?: { revokeApiTokens: boolean }): Promise<void>;
 	me(): Promise<UserProfile>;
 	/**

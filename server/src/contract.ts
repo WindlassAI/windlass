@@ -6,8 +6,8 @@
  * machines.ts, machine-setup.ts (the setup container install.sh and `connect --machine` run), items.ts (work items), reviews.ts,
  * timeline.ts (Windlass/ACP events, timeline), questions.ts (questions, MCP servers), actors.ts (actor
  * actions/events, snapshot), limits.ts (endpoints, paths, size limits), slack.ts (Slack settings), identity.ts
- * (linked accounts on other surfaces), usage.ts, hosted-sizes.ts, isolation.ts, cost.ts (what an item used, its
- * prices, the Usage summary's items).
+ * (linked accounts on other surfaces), schedules.ts (work items filed on a timer), usage.ts, hosted-sizes.ts,
+ * isolation.ts, cost.ts (what an item used, its prices, the Usage summary's items).
  */
 
 import type { GithubId, PullRequestInfo, SessionRepository } from "./contract/github.js";
@@ -56,6 +56,7 @@ export * from "./contract/limits.js";
 export * from "./contract/cost.js";
 export * from "./contract/slack.js";
 export * from "./contract/identity.js";
+export * from "./contract/schedules.js";
 
 // Sandboxes
 
