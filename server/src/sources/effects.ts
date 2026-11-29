@@ -4,7 +4,6 @@
  */
 
 import { randomUUID } from "node:crypto";
-import type { JiraCommentAction } from "../factory/intake.js";
 import type { FactoryItem } from "../factory/types.js";
 import type { LinearWrite } from "../linear/app.js";
 import { resolvedText, type SlackEffect } from "../slack/thread.js";
@@ -14,7 +13,16 @@ import type { EndNote, NoticeKind } from "./issue.js";
 import type { ItemUpdate } from "./updates.js";
 
 export type LinearEffect = { kind: "linear_write" } & LinearWrite;
-export type JiraEffect = { kind: "jira_comment" } & JiraCommentAction;
+/**
+ * A Jira issue (jira.ts): the one status comment edited in place on every update (its row replaced), a notice when
+ * someone must act (once per occurrence, as on a code-host issue), and a forward status move when the work starts and
+ * when it is merged (once each).
+ */
+export type JiraEffect = { kind: "jira_comment" } & (
+	| { write: "status"; key: "status"; revision: number; note?: EndNote }
+	| { write: "notice"; key: string; notice: NoticeKind; question?: string; note?: EndNote }
+	| { write: "move"; key: "move:started" | "move:done"; to: "started" | "done" }
+);
 /**
  * A code-host issue (issue.ts): the 👀 on the trigger, the one status comment edited in place, a notice when someone
  * must act (once per occurrence: the question, or the revision that handed over or failed), and registering an issue
@@ -103,17 +111,32 @@ function linearEffects({ updates, next, url }: Rendering): LinearEffect[] {
 	return writes.map(write => ({ kind: "linear_write", ...write }));
 }
 
-/** One comment for filing, the first pull request and the end. */
-function jiraEffects({ updates, next, url }: Rendering): JiraEffect[] {
-	const pr = next.pr?.url;
-	const effects: JiraEffect[] = [];
-	for (const update of updates) {
-		if (update.kind === "filed") effects.push({ kind: "jira_comment", key: "filed", itemUrl: url });
-		else if (update.kind === "pr" && update.first && pr)
-			effects.push({ kind: "jira_comment", key: "opened", itemUrl: url, pr });
-		else if (update.kind === "done" || update.kind === "failed" || update.kind === "cancelled")
-			effects.push({ kind: "jira_comment", key: update.kind, itemUrl: url, pr });
-	}
+/** The code-host issue's status and notices (`issueEffects`) as Jira comments, and the issue's status moves. */
+function jiraEffects(rendering: Rendering): JiraEffect[] {
+	const effects: JiraEffect[] = issueEffects(rendering, { registers: false }, false).flatMap((effect): JiraEffect[] => {
+		const note = effect.kind !== "feedback_ack" &&
+			effect.kind !== "register_issue" &&
+			effect.note && { note: effect.note };
+		if (effect.kind === "issue_comment")
+			return [{ kind: "jira_comment", write: "status", key: "status", revision: effect.revision, ...note }];
+		if (effect.kind === "issue_notice")
+			return [
+				{
+					kind: "jira_comment",
+					write: "notice",
+					key: `notice:${effect.key}`,
+					notice: effect.notice,
+					...(effect.question !== undefined && { question: effect.question }),
+					...note,
+				},
+			];
+		return [];
+	});
+	for (const update of rendering.updates)
+		if (update.kind === "started" || update.kind === "done") {
+			const to = update.kind === "started" ? "started" : "done";
+			effects.push({ kind: "jira_comment", write: "move", key: `move:${to}`, to });
+		}
 	return effects;
 }
 

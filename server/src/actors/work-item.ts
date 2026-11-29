@@ -3,7 +3,9 @@
 // Creation requires the user actor’s grant for this item.
 
 import { performSlackWrite, SLACK_QUESTIONS, SLACK_RECEIPTS } from "../slack/thread.js";
-import { sourceEffects, type SourceEffect } from "../sources/effects.js";
+import { sourceEffects, type JiraEffect, type SourceEffect } from "../sources/effects.js";
+import type { JiraAction } from "../jira/adf.js";
+import { jiraLinks, jiraNotice, jiraStatus } from "../sources/jira.js";
 import { itemUpdates } from "../sources/updates.js";
 import { bindingTo, filingNote, issueBindingOf, originBinding, originOf, scheduleOf } from "../sources/bindings.js";
 import type { SourceBinding } from "../sources/types.js";
@@ -1127,7 +1129,7 @@ async function take(
 						if (effect.kind === "verified_check" && effect.state === "completed" && handoff && effect.verdictId)
 							await prepareCompletedCheck(tx, next, effect, handoff);
 						await tx.execute(
-							`INSERT OR ${effect.kind === "requested_review" || effect.kind === "linear_write" || effect.kind === "jira_comment" || effect.kind === "slack_write" ? "IGNORE" : "REPLACE"} INTO effects (id, effect, due_at, attempts) VALUES (?, ?, ?, 0)`,
+							`INSERT OR ${effect.kind === "requested_review" || effect.kind === "linear_write" || (effect.kind === "jira_comment" && effect.write !== "status") || effect.kind === "slack_write" ? "IGNORE" : "REPLACE"} INTO effects (id, effect, due_at, attempts) VALUES (?, ?, ?, 0)`,
 							rowId(effect),
 							JSON.stringify(effect),
 							"at" in effect && effect.at !== undefined ? effect.at : 0,
@@ -2084,6 +2086,28 @@ async function updateDirectory(
 
 const itemUrl = (id: string) => `${config.origins[0]}/items/${encodeURIComponent(id)}`;
 
+/** What a Jira effect asks the project owner's connection to write, from the item as it is now; null: nothing to say. */
+function jiraAction(effect: JiraEffect, latest: FactoryItem, meta: ItemMeta): JiraAction | null {
+	const binding = bindingTo(meta, "jira")!;
+	const repo = { host: meta.repository.provider, fullName: `${meta.repository.owner}/${meta.repository.name}` };
+	const url = itemUrl(latest.id);
+	switch (effect.write) {
+		case "status":
+			// What the ending update said is shown while the item is still in that state (wording.ts `statusOf`).
+			return {
+				kind: "status",
+				message: jiraStatus(latest, binding, repo, url, effect.note),
+				links: jiraLinks(latest, binding, repo, url),
+			};
+		case "notice": {
+			const message = jiraNotice(effect.notice, latest, binding, repo, url, effect.note);
+			return message && { kind: "notice", key: effect.key, message };
+		}
+		case "move":
+			return { kind: "move", to: effect.to };
+	}
+}
+
 async function storeCheckReceipt(
 	tx: Pick<RawAccess, "execute">,
 	itemId: string,
@@ -2413,17 +2437,18 @@ export function live(item: FactoryItem, effect: Effect): boolean {
 	if (effect.kind === "cancel_children" || effect.kind === "verified_check") return true;
 	if (effect.kind === "linear_write" && ["start", "review_opened", "review_handover"].includes(effect.key))
 		return !ENDED.has(item.state);
+	if (effect.kind === "jira_comment" && effect.write === "move") return effect.to === "done" || !ENDED.has(item.state);
 	if (
 		effect.kind === "review_comment" ||
 		effect.kind === "issue_comment" ||
 		effect.kind === "linear_write" ||
-		effect.kind === "jira_comment" ||
+		(effect.kind === "jira_comment" && effect.write === "status") ||
 		effect.kind === "slack_write"
 	)
 		return true;
 	if (effect.kind === "check_issue" || effect.kind === "register_issue") return !ENDED.has(item.state);
 	// A notice is for its occurrence only: the question still open, the item still ready or still failed.
-	if (effect.kind === "issue_notice")
+	if (effect.kind === "issue_notice" || (effect.kind === "jira_comment" && effect.write === "notice"))
 		return effect.question !== undefined
 			? item.question?.id === effect.question
 			: item.state === (effect.notice === "ready" ? "review" : "failed");
@@ -3301,7 +3326,9 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 		return true;
 	}
 	if (effect.kind === "jira_comment" || effect.kind === "linear_write") {
-		if ((await c.db.execute("SELECT 1 FROM issue_actions WHERE subject=?", row.id)).length) return true;
+		// The status comment is edited on every update; anything else is written once.
+		const once = effect.kind === "linear_write" || effect.write !== "status";
+		if (once && (await c.db.execute("SELECT 1 FROM issue_actions WHERE subject=?", row.id)).length) return true;
 		// The mapping's owner writes to the issue with their connection, also for an item a teammate filed.
 		const params = { params: serviceParams() };
 		let posted: boolean;
@@ -3310,12 +3337,14 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			const projectId = ref.scope ?? "";
 			const mapper: string | null = await c.client().jiraSite.get([ref.tenant], params).internalProjectOwner(projectId);
 			if (!mapper) return true;
+			const action = jiraAction(effect, c.vars.stored!.item, meta);
+			if (!action) return true;
 			posted = await userActor(c, mapper).internalJiraWrite({
 				siteId: ref.tenant,
 				projectId,
 				issueId: ref.id,
 				itemId: item.id,
-				action: effect,
+				action,
 				filedBy: { uid: meta.uid, repositoryId: meta.repository.id },
 			});
 		} else {
@@ -3333,7 +3362,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 				write: effect,
 			});
 		}
-		if (posted) await c.db.execute("INSERT OR IGNORE INTO issue_actions VALUES(?)", row.id);
+		if (posted && once) await c.db.execute("INSERT OR IGNORE INTO issue_actions VALUES(?)", row.id);
 		return true;
 	}
 	const sessionId =

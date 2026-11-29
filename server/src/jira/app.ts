@@ -1,6 +1,6 @@
 import { jiraClientSecret, jiraConfig } from "../config.js";
 import type { JiraSite } from "../contract.js";
-import type { JiraCommentAction } from "../factory/intake.js";
+import { adf, safeHref, type JiraMessage, type JiraRemoteLink } from "./adf.js";
 
 export const JIRA_SCOPES = ["read:jira-user", "read:jira-work", "write:jira-work", "manage:jira-webhook"];
 /** A sign-in that only proves which Atlassian account someone is (a linked account): reading their own user, nothing else. */
@@ -19,6 +19,17 @@ export class JiraError extends Error {
 	}
 }
 type Person = { accountId: string; displayName: string };
+/** The comment property that marks what Windlass wrote: an item's status or notice, or a refusal on the issue (no item). */
+const MARK = "windlass";
+export interface CommentMark {
+	item: string | null;
+	key: string;
+}
+const isMark = (value: unknown): value is CommentMark =>
+	typeof value === "object" &&
+	value !== null &&
+	typeof (value as CommentMark).key === "string" &&
+	((value as CommentMark).item === null || typeof (value as CommentMark).item === "string");
 type Node = { type: string; text?: string; attrs?: { text?: string }; content?: Node[] };
 function visible(node?: Node, depth = 0): string {
 	if (!node || depth > 64) return "";
@@ -127,7 +138,7 @@ export class JiraApp {
 		const result: T[] = [];
 		for (let page = 0; page < 100; page++) {
 			const start = result.length,
-				row = await this.rest(token, site, `${path}?startAt=${start}&maxResults=100`);
+				row = await this.rest(token, site, `${path}${path.includes("?") ? "&" : "?"}startAt=${start}&maxResults=100`);
 			const values: T[] = row[field];
 			if (!Array.isArray(values) || (row.startAt !== undefined && row.startAt !== start)) throw new JiraError(502);
 			result.push(...values);
@@ -175,43 +186,78 @@ export class JiraApp {
 			closed: f.status?.statusCategory?.key === "done",
 		};
 	}
-	async progress(token: string, site: string, issue: string, author: string, item: string, action: JiraCommentAction) {
-		const path = `issue/${issue}/comment`,
-			marker = `[windlass:${item}:${action.key}]`;
-		const comments = await this.pages<{ author?: Person; body: Node }>(token, site, path, "comments");
-		if (comments.some(c => c.author?.accountId === author && visible(c.body).split("\n").includes(marker))) return;
-		const wording = {
-			filed: "Filed as a Windlass draft.",
-			opened: "Windlass opened a pull request.",
-			done: "The Windlass work item is done.",
-			failed: "The Windlass work item failed.",
-			cancelled: "The Windlass work item was cancelled.",
-		};
-		const paragraph = (text: string, href?: string) => {
-			const url = href === undefined ? null : URL.parse(href);
-			if (href !== undefined && (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password))
-				throw new Error("Invalid Jira comment link");
-			return {
-				type: "paragraph",
-				content: [{ type: "text", text, ...(url && { marks: [{ type: "link", attrs: { href: url.href } }] }) }],
-			};
-		};
-		const content = [paragraph(wording[action.key]), paragraph(marker), paragraph("Work item", action.itemUrl)];
-		if (action.pr) content.push(paragraph("Pull request", action.pr));
-		await this.rest(token, site, path, "POST", { body: { type: "doc", version: 1, content } });
+	/** The comment `author` wrote on the issue with this mark (its `windlass` property), if any. */
+	private async marked(token: string, site: string, issue: string, author: string, mark: CommentMark) {
+		const comments = await this.pages<{ id: string; author?: Person; properties?: { key: string; value: unknown }[] }>(
+			token,
+			site,
+			`issue/${issue}/comment?expand=properties`,
+			"comments",
+		);
+		return comments.find(c => {
+			const value = c.author?.accountId === author && c.properties?.find(p => p.key === MARK)?.value;
+			return isMark(value) && value.item === mark.item && value.key === mark.key;
+		});
 	}
-	/** A plain comment: one paragraph, then a link. */
-	async comment(token: string, site: string, issue: string, text: string, href: string) {
-		const url = URL.parse(href);
-		if (!url || !["http:", "https:"].includes(url.protocol)) throw new Error("Invalid Jira comment link");
-		const content = [
-			{ type: "paragraph", content: [{ type: "text", text }] },
-			{
-				type: "paragraph",
-				content: [{ type: "text", text: "Link your account", marks: [{ type: "link", attrs: { href: url.href } }] }],
-			},
-		];
-		await this.rest(token, site, `issue/${issue}/comment`, "POST", { body: { type: "doc", version: 1, content } });
+	private post(token: string, site: string, issue: string, mark: CommentMark, message: JiraMessage) {
+		return this.rest(token, site, `issue/${issue}/comment`, "POST", {
+			body: adf(message),
+			properties: [{ key: MARK, value: mark }],
+		});
+	}
+	/**
+	 * Writes the comment marked `mark` once: a reply lost after Jira saved it is found again by its mark, which is a
+	 * comment property, never text a person sees.
+	 */
+	async postOnce(token: string, site: string, issue: string, author: string, mark: CommentMark, message: JiraMessage) {
+		if (await this.marked(token, site, issue, author, mark)) return;
+		await this.post(token, site, issue, mark, message);
+	}
+	/** Creates the comment marked `mark`, or edits it in place without notifying anyone again. */
+	async upsert(token: string, site: string, issue: string, author: string, mark: CommentMark, message: JiraMessage) {
+		const found = await this.marked(token, site, issue, author, mark);
+		if (!found) await this.post(token, site, issue, mark, message);
+		else if (!/^\d{1,32}$/.test(found.id)) throw new JiraError(502);
+		else
+			await this.rest(token, site, `issue/${issue}/comment/${found.id}?notifyUsers=false`, "PUT", {
+				body: adf(message),
+			});
+	}
+	/** Adds or updates the issue's links; each `globalId` is one link. */
+	async remoteLinks(token: string, site: string, issue: string, links: JiraRemoteLink[]) {
+		for (const link of links)
+			await this.rest(token, site, `issue/${issue}/remotelink`, "POST", {
+				globalId: link.globalId,
+				application: { type: "com.usewindlass", name: "Windlass" },
+				relationship: "Windlass",
+				object: {
+					url: safeHref(link.url),
+					title: link.title.slice(0, 255),
+					summary: link.summary.slice(0, 255),
+					status: { resolved: link.resolved },
+				},
+			});
+	}
+	/**
+	 * Moves the issue forward to the first status of the category, the way Linear's states move: "started" only from a
+	 * to-do status, "done" from anything not done yet. Prefers a status named "In Progress" or "Done". False when the
+	 * issue is already there or its workflow offers no such move.
+	 */
+	async move(token: string, site: string, issue: string, to: "started" | "done") {
+		const category = to === "started" ? "indeterminate" : "done";
+		const row = await this.rest(token, site, `issue/${issue}?fields=status`);
+		const now = String(row?.fields?.status?.statusCategory?.key ?? "");
+		if (now === "done" || (to === "started" && now !== "new")) return false;
+		const { transitions } = (await this.rest(token, site, `issue/${issue}/transitions`)) ?? {};
+		const moves = (Array.isArray(transitions) ? transitions : []).filter(
+			(t: { id?: unknown; to?: { statusCategory?: { key?: unknown } } }) =>
+				typeof t.id === "string" && /^\d{1,32}$/.test(t.id) && t.to?.statusCategory?.key === category,
+		) as { id: string; to: { name?: unknown } }[];
+		const named = to === "started" ? "in progress" : "done";
+		const move = moves.find(t => String(t.to.name ?? "").toLowerCase() === named) ?? moves[0];
+		if (!move) return false;
+		await this.rest(token, site, `issue/${issue}/transitions`, "POST", { transition: { id: move.id } });
+		return true;
 	}
 	async registerWebhook(token: string, site: string, url: string, jqlFilter: string) {
 		const row = await this.rest(token, site, "webhook", "POST", {

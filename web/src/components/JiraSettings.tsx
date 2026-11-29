@@ -142,6 +142,8 @@ export function JiraSettings() {
 						"Map a Jira project to a repository.",
 						<>
 							Label an issue <code>windlass</code> or assign it to the connected account: it is filed here as a draft.
+							Every issue assigned to that account files a draft, so connect with an Atlassian account kept for
+							Windlass.
 						</>,
 					]}
 				/>
@@ -245,7 +247,10 @@ function JiraProjects({
 		<>
 			<details className="integration-details">
 				<summary>How filing works</summary>Add <code>windlass</code> or assign the issue to the Jira account shown above
-				to file a draft. Use <code>windlass-quick</code> to file in Quick mode. Qualifying bugs also use Quick.
+				to file a draft. Use <code>windlass-quick</code> or <code>windlass:quick</code> to file in Quick mode.
+				Qualifying bugs also use Quick. Jira has no account of its own for Windlass, so every issue assigned to the
+				account shown above files a draft, whatever the reason, and Windlass's comments appear under its name. Connect
+				Jira with an Atlassian account kept for Windlass if people assign their own work to yours.
 			</details>
 			{projectError ? (
 				<LoadError inline error={projectError} />

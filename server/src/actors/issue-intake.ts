@@ -174,6 +174,16 @@ export function filings(c: Pick<ItemsCtx, "vars">, base: string) {
 }
 
 export type SiteJiraFiling = JiraFiling & { plan: JiraReservation };
+
+/** Why the filer may not write to the repository: it is archived, or they can only read it. */
+async function deniedWhy(
+	app: NonNullable<ReturnType<typeof githubApp>>,
+	connection: NonNullable<ItemsCtx["vars"]["github"]>,
+	f: LinearFiling | SiteJiraFiling,
+): Promise<"archived" | "read"> {
+	const found = await resolveRepository(app, connection, f.repository.id, "read").catch(() => null);
+	return found?.repository.archived ? "archived" : "read";
+}
 export async function fileTrackerIssue(
 	c: ItemsCtx,
 	f: LinearFiling | SiteJiraFiling,
@@ -232,13 +242,14 @@ export async function fileTrackerIssue(
 	if (indexed) return { kind: "exists", itemId: indexed.id };
 	if (trigger.lapsed && !resuming) return { kind: "ignored", why: "The issue no longer has what qualified it." };
 
-	if (!config.items) return { kind: "refused", reason: trackerRefusals.off };
+	if (!config.items) return { kind: "refused", reason: trackerRefusals.off, refusal: { code: "off" } };
 	const app = githubApp(),
 		connection = c.vars.github;
 	if (!app || !connection)
 		return {
 			kind: "refused",
 			reason: "Not taken: GitHub is not connected, so there is no repository to file this on.",
+			refusal: { code: "connection" },
 		};
 	let repository;
 	try {
@@ -246,7 +257,11 @@ export async function fileTrackerIssue(
 	} catch (error) {
 		// A GitHub that cannot answer is no refusal: the delivery fails and the tracker redelivers it.
 		if (error instanceof GithubProblem && error.code !== "github_unreachable" && error.code !== "github_failed")
-			return { kind: "refused", reason: "Not taken: " + error.message };
+			return {
+				kind: "refused",
+				reason: "Not taken: " + error.message,
+				refusal: { code: error.code === "github_gone" ? "connection" : await deniedWhy(app, connection, f) },
+			};
 		throw error;
 	}
 
@@ -261,9 +276,15 @@ export async function fileTrackerIssue(
 		refused,
 	} = issueMode("", labels, process.env.WLP_FACTORY_ORCHESTRATE !== "0", sourceCaps(sourceId).quickLabels);
 	const resumed = resuming && (await existingItem(c, uid, resuming.id));
-	if (refused) return { kind: "refused", reason: trackerRefusals.planOff };
+	if (refused) return { kind: "refused", reason: trackerRefusals.planOff, refusal: { code: "planOff" } };
 	const cap = resumed ? null : await quotaRefusal(c, resuming?.id);
-	if (cap !== null) return { kind: "refused", reason: trackerRefusals.daily(cap, tracker), dailyCap: true };
+	if (cap !== null)
+		return {
+			kind: "refused",
+			reason: trackerRefusals.daily(cap, tracker),
+			dailyCap: true,
+			refusal: { code: "daily", limit: cap },
+		};
 
 	const key = keyPrefix + generation;
 	const trusted = "owner" in f && issue.creator?.id === f.owner.linearUserId;

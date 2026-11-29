@@ -21,9 +21,22 @@ function issue(id: string, labels: string[], assigned: boolean) {
 				content: [{ type: "paragraph", content: [{ type: "text", text: "Print a greeting." }] }],
 			},
 			issuetype: { name: "Story" },
+			status: { name: "To Do", statusCategory: { key: "new" } },
 		},
 	};
 }
+/** The workflow every issue has: a done status that is not "Done" comes first, so a move must prefer "Done". */
+const transitions = [
+	{ id: "11", to: { name: "In Progress", statusCategory: { key: "indeterminate" } } },
+	{ id: "21", to: { name: "Won't Do", statusCategory: { key: "done" } } },
+	{ id: "31", to: { name: "Done", statusCategory: { key: "done" } } },
+];
+type Inline = {
+	type: string;
+	text?: string;
+	attrs?: { id?: string; text?: string };
+	marks?: { type: string; attrs?: { href: string } }[];
+};
 export class JiraStandin {
 	readonly secret = randomUUID();
 	readonly sites = ["acme", "harbor"].map(id => ({
@@ -34,10 +47,17 @@ export class JiraStandin {
 	}));
 	readonly hooks = new Map<number, string>();
 	readonly comments: {
+		id: string;
 		issue: string;
-		body: { content: { content: { text: string; marks?: { attrs: { href: string } }[] }[] }[] };
+		body: { content: { type: string; content: Inline[] }[] };
 		author: Person;
+		properties: { key: string; value: unknown }[];
+		edits: number;
 	}[] = [];
+	/** Remote links by issue, then by global id. */
+	readonly links = new Map<string, Map<string, { url: string; title: string; status: { resolved: boolean } }>>();
+	/** Status moves by issue, in order. */
+	readonly moves: { issue: string; to: string }[] = [];
 	readonly issues = new Map<string, ReturnType<typeof issue>>();
 	readonly ada = author;
 	readonly bob: Person = { accountId: "acct:bob", displayName: "Bob" };
@@ -76,6 +96,28 @@ export class JiraStandin {
 		const row = issue(id, labels, assigned);
 		this.issues.set(site + "/" + id, row);
 		return row;
+	}
+	/** A comment's text as a person reads it: a paragraph a line, a mention as its name. */
+	text(comment: (typeof this.comments)[number]) {
+		const line = (nodes: Inline[]): string => nodes.map(n => n.text ?? n.attrs?.text ?? "").join("");
+		return comment.body.content
+			.map(block =>
+				block.type === "blockquote"
+					? (block.content as unknown as { content: Inline[] }[]).map(p => "> " + line(p.content)).join("\n")
+					: line(block.content),
+			)
+			.join("\n");
+	}
+	/** The comment Windlass marked `key` for `item` (null: an issue's refusal). */
+	marked(item: string | null, key: string | RegExp) {
+		return this.comments.filter(c =>
+			c.properties.some(p => {
+				const v = p.value as { item?: unknown; key?: unknown };
+				return (
+					p.key === "windlass" && v.item === item && (typeof key === "string" ? v.key === key : key.test(String(v.key)))
+				);
+			}),
+		);
 	}
 	event(issue: ReturnType<typeof this.issue>, hook: number, user: Person = author) {
 		return {
@@ -137,19 +179,54 @@ export class JiraStandin {
 			this.hooks.delete(body.webhookIds[0]);
 			return res.end();
 		}
-		const [, id, comment] = /^issue\/(\d+)(\/comment)?$/.exec(path)!;
+		const [, id, sub, subId] = /^issue\/(\d+)(?:\/(comment|remotelink|transitions)(?:\/(\d+))?)?$/.exec(path)!;
 		const key = site + "/" + id;
-		if (!this.issues.has(key)) return res.writeHead(404).end();
-		if (!comment) return reply(this.issues.get(key));
+		const row = this.issues.get(key);
+		if (!row) return res.writeHead(404).end();
+		if (!sub) return reply(row);
+		if (sub === "remotelink") {
+			assert.equal(req.method, "POST");
+			assert.ok(body.globalId && body.object.url && body.object.title);
+			if (!this.links.has(key)) this.links.set(key, new Map());
+			this.links.get(key)!.set(body.globalId, body.object);
+			return reply({ id: 1 });
+		}
+		if (sub === "transitions") {
+			if (req.method === "GET") return reply({ transitions });
+			const move = transitions.find(t => t.id === body.transition.id)!;
+			row.fields.status = { name: move.to.name, statusCategory: move.to.statusCategory };
+			this.moves.push({ issue: key, to: move.to.name });
+			return res.writeHead(204).end();
+		}
+		if (subId) {
+			const comment = this.comments.find(c => c.id === subId && c.issue === key);
+			if (!comment || req.method !== "PUT") return res.writeHead(404).end();
+			if (comment.author.accountId !== caller.accountId) return res.writeHead(403).end();
+			assert.equal(searchParams.get("notifyUsers"), "false");
+			Object.assign(comment, { body: body.body, edits: comment.edits + 1 });
+			return reply({ id: subId });
+		}
 		if (req.method === "POST") {
-			this.comments.push({ issue: key, body: body.body, author: caller });
+			const id = String(this.comments.length + 1);
+			this.comments.push({
+				id,
+				issue: key,
+				body: body.body,
+				author: caller,
+				properties: body.properties ?? [],
+				edits: 0,
+			});
 			// The first successful write loses its reply. The outbox must reconcile its marker.
 			if (this.comments.length === 1) return res.destroy();
-			return reply({ id: String(this.comments.length) });
+			return reply({ id });
 		}
 		const all = this.comments.filter(c => c.issue === key),
 			startAt = Number(searchParams.get("startAt"));
 		if (all.length) this.readAfterPost = true;
-		return reply({ startAt, total: all.length, comments: all.slice(startAt, startAt + 1) });
+		const expand = searchParams.get("expand") === "properties";
+		const page = all
+			.slice(startAt, startAt + 1)
+			.map(({ properties, ...c }) => ({ ...c, ...(expand && { properties }) }));
+		return reply({ startAt, total: all.length, comments: page });
 	}
 }

@@ -239,7 +239,7 @@ export interface JiraItemWrite {
 	projectId: string;
 	issueId: string;
 	itemId: string;
-	action: import("../factory/intake.js").JiraCommentAction;
+	action: import("../jira/adf.js").JiraAction;
 	/** The item's owner, when that is not the project's (the person who filed it); its repository then. */
 	filedBy?: { uid: string; repositoryId: import("../contract.js").GithubId };
 }
