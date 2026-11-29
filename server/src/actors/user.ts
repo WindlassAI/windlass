@@ -1681,6 +1681,8 @@ async function assessRepository(
 				repository: { id },
 				place: destination.place,
 				profile: profileId,
+				// Setup's tools are the setup agent's alone: it is named, never the account's default.
+				harness: run.agent,
 				model: run.model ?? undefined,
 				...(run.sources.size !== "deployment" && destination.place.kind === "hosted" && { hostedSize: run.size }),
 			},
@@ -1769,6 +1771,8 @@ function environmentHost(c: EnvironmentCtx): EnvironmentHost {
 					{
 						place,
 						profile: request.profile,
+						// An environment build runs no agent: its session is the build's own, whatever the account connects.
+						harness: resolveRun({}, "environment").agent,
 						hostedSize: request.hostedSize,
 						repository: { id: githubId(request.repositoryId) ?? request.repositoryId },
 					},
@@ -2903,7 +2907,14 @@ export const user = actor({
 			await makeSession(
 				c,
 				profile,
-				{ title: builder.title, place: builder.place, profile: builder.profile, model, repository: { id, branch } },
+				{
+					title: builder.title,
+					place: builder.place,
+					profile: builder.profile,
+					harness: run.agent,
+					model,
+					repository: { id, branch },
+				},
 				null,
 				{
 					sessionId,

@@ -14,7 +14,8 @@ import type { Continuation, ForkSource } from "./internal.js";
 /** What `makeSession` is asked for: the earlier session's settings, on its repository's default branch or, stacked, on its pushed branch. */
 export function continuedInput(source: ForkSource, stacked: boolean): CreateSessionInput {
 	return {
-		harness: source.harness,
+		// The earlier session's agent, by name: a session that records none is Windlass's, never the account's default.
+		harness: source.harness ?? "windlass",
 		place: source.place,
 		profile: source.profile,
 		model: source.model,
