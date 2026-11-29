@@ -105,7 +105,7 @@ async function wiring(
 		run,
 	);
 	observation.wiring = diagnosis;
-	return turn.redact(wiringDraftLines(notes));
+	return turn.redact(wiringDraftLines(notes, turn.request.skills !== false));
 }
 
 export async function reviewSetup(

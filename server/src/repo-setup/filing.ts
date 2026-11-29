@@ -294,6 +294,10 @@ export function validateDraft(args: unknown, ctx: DraftContext, stats?: SkillFil
 		seen.add(f.path);
 		const skill = skillPath.exec(f.path)?.[1];
 		const rejectSkill = (reason: string) => dropSkill(stats, "staticallyRejected", String(f.path), reason);
+		if ((skill || f.kind === "skill") && ctx.request.skills === false) {
+			rejectSkill("Skills are turned off on this server.");
+			continue;
+		}
 		if (skill || f.kind === "skill") {
 			if (++skillCount > 5) throw Error("Use at most five skill files.");
 			if (!skill || f.kind !== "skill") {

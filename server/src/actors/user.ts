@@ -1756,7 +1756,14 @@ async function assessRepository(
 				)
 			)
 				throw new UserError("Choose an answer for a current question.", { code: "bad_input" });
-			draft = { areas: scan.areas, later: scan.later, noteIds: selected, previous: publication, answers };
+			draft = {
+				areas: scan.areas,
+				later: scan.later,
+				noteIds: selected,
+				previous: publication,
+				answers,
+				skills: config.repoSetupSkills,
+			};
 			const refused = await foreignSetupBranch(c, id, publication);
 			if (refused) throw new UserError(refused, { code: "bad_input" });
 		}

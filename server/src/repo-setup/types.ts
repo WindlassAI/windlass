@@ -81,4 +81,6 @@ export interface DraftRequest {
 	noteIds: string[];
 	previous: SetupPublication | null;
 	answers?: Record<string, "keep" | "drop">;
+	/** False when this server drafts no skills (WLP_REPO_SETUP_SKILLS); absent means skills are drafted. */
+	skills?: boolean;
 }

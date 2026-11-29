@@ -16,7 +16,9 @@ export function readinessPrompt(evidence: unknown, draft?: DraftRequest): string
 					"For each <folder>/AGENTS.md the minimum ranges from 8 to 12 verified nonblank lines (40 total lines max). List three to five key files. Prefer fewer complete folder guides and omit folders you cannot cover well. Candidate folders: " +
 						JSON.stringify(draft.areas),
 					"In all guides and skills, paths start at the repository root. Use ./ or ../ for paths relative to the guide or skill file. Write Markdown links with explicit relative paths so they also work on GitHub. Start commands at the repository root and show any change of working directory.",
-					"Draft up to five shared skills for multi-step changes repeated in the repository. Use .agents/skills/<kebab-name>/SKILL.md, at most 60 lines. Start with YAML frontmatter (name matching folder, description), between --- lines, then ## When to use, ## Steps, ## Check. Cite each new instruction by its one-based line number. Put a single read-only path check under Check (test -f, test -d, test -e or ls -- with a repository path, such as a file the skill edits). The platform runs it in the pinned checkout and keeps the skill only when it passes; a skill with any other check is dropped.",
+					draft.skills === false
+						? "Draft no skills: file only the requested guides."
+						: "Draft up to five shared skills for multi-step changes repeated in the repository. Use .agents/skills/<kebab-name>/SKILL.md, at most 60 lines. Start with YAML frontmatter (name matching folder, description), between --- lines, then ## When to use, ## Steps, ## Check. Cite each new instruction by its one-based line number. Put a single read-only path check under Check (test -f, test -d, test -e or ls -- with a repository path, such as a file the skill edits). The platform runs it in the pinned checkout and keeps the skill only when it passes; a skill with any other check is dropped.",
 					draft.noteIds.length
 						? "Notes are what the owner pasted on the Repo setup page, not files in the repository. Read .windlass-inputs/notes/<id>.md for each selected id: " +
 							JSON.stringify(draft.noteIds) +

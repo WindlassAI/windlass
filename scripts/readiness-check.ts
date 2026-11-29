@@ -59,7 +59,7 @@ import {
 	weeklySetupOn,
 } from "../server/src/actors/user-readiness.js";
 import type { AcpUpdate, EnvironmentBuild, ItemView } from "../server/src/contract.js";
-import { fileReadiness } from "../server/src/factory/readiness-filing.js";
+import { fileReadiness, readinessPrompt } from "../server/src/factory/readiness-filing.js";
 import {
 	plannerReadiness,
 	readinessCriteria,
@@ -1959,6 +1959,39 @@ test("skills are kept only with a runnable check, and every drop records its rea
 	);
 	assert.equal(smokeFailure("test -f src", { ...exec, exitCode: 1 }), "Smoke check `test -f src` exited 1.");
 	assert.equal(smokeFailure("test -f src", { ...exec, timedOut: true }), "Smoke check `test -f src` timed out.");
+	// With skills turned off on the server, the draft is asked for none and any skill filed anyway is dropped with that reason.
+	const off = new SetupPhase("model", s => s);
+	const offStats = off.startSkillFiling([files[0]!], true);
+	const offDraft = validateDraft(
+		{ score: answers().slice(0, 3), notes: [], files: [files[0]!] },
+		{
+			request: { areas: [], later: 0, noteIds: [], previous: null, skills: false },
+			notes: [],
+			owner: "team",
+			host: "github.com",
+			paths: [...read.keys()],
+			read,
+			redact: (s: string) => s,
+			revision: true,
+		},
+		offStats,
+	);
+	assert.equal(offDraft.skills.size, 0);
+	assert.deepEqual(offStats.staticallyRejected, [
+		{ path: ".agents/skills/add-rule/SKILL.md", reason: "Skills are turned off on this server." },
+	]);
+	const request = { areas: [], later: 0, noteIds: [], previous: null };
+	assert.match(readinessPrompt({}, { ...request, skills: false }), /Draft no skills: file only the requested guides\./);
+	assert.doesNotMatch(readinessPrompt({}, { ...request, skills: false }), /Draft up to five shared skills/);
+	assert.match(readinessPrompt({}, request), /Draft up to five shared skills/);
+	const note = {
+		kind: "recipe" as const,
+		title: "Add a rule",
+		note: "Add it to the list.",
+		evidence: [{ file: "src/rules.js", line: 1 }],
+	};
+	assert.doesNotMatch(wiringDraftLines([note], false), /Base each skill/);
+	assert.match(wiringDraftLines([note]), /Base each skill/);
 });
 
 test("a running setup shows its latest step, and a late earlier step does not move it back", async () => {

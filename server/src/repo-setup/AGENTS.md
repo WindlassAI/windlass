@@ -1,6 +1,6 @@
 # Repository setup
 
-A setup turn first runs a read-only wiring pass over the code and its git history, then drafts `AGENTS.md` guides and skills for a user's repository. This code validates that filing against the repository tree, has a second turn review it and publishes it as a pull request. It also hosts the guide checker that this repository's own guides use.
+A setup turn first runs a read-only wiring pass over the code and its git history, then drafts `AGENTS.md` guides (and skills, when the server sets `WLP_REPO_SETUP_SKILLS=1`) for a user's repository. This code validates that filing against the repository tree, has a second turn review it and publishes it as a pull request. It also hosts the guide checker that this repository's own guides use.
 
 ## Quick commands
 
@@ -36,6 +36,7 @@ Callers: `server/src/actors/agent-session.ts` (the setup turn), `server/src/acto
 
 - Changing `./guide-check.ts` changes two things: customer setup filings and the documentation check in this repository's CI. Run both quick commands above.
 - Submitted commands are never executed during validation. Only path-existence checks replay against the trusted tree. A skill's smoke check is the single `test -f|-e|-d <path>` or `ls -- <path>` line under its `## Check` heading (`smokeCommand`), run in the sandbox with a 3-second timeout.
+- Skills are off unless `WLP_REPO_SETUP_SKILLS=1`: the draft request carries `skills: false`, the prompt asks for none and filing drops any skill filed anyway with that reason.
 - A guide with an unsupported line is refused whole, and the agent must file it again. Skills are dropped instead: without a runnable check, on a failed smoke check or on the reviewer's verdict. Each drop writes its reason on the skill's preview (`dropSkill`).
 - The wiring pass never fails setup. `WLP_REPO_SETUP_WIRING=0`, an "Apply answers" run or too little draft time skips it, and the diagnosis says why.
 - A filing is pinned to the scanned commit. If the repository moved, `checkSetupFiling` fails rather than validating against a different tree.
