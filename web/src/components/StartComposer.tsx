@@ -1,5 +1,6 @@
 import { availableCatalog } from "../../../server/src/sandbox/harnesses.js";
 import { resolveStartPlace } from "../../../server/src/start-place";
+import { connectedDefault } from "../../../server/src/sandbox/connected-default.js";
 import { checkRunPlace } from "../../../server/src/factory/default-place";
 import { isolationName } from "../../../server/src/contract/isolation";
 import { planningLine, runModelName, runOf } from "../lib/run";
@@ -23,6 +24,7 @@ import {
 	type HarnessOptions,
 	type MachineSummary,
 	type RepositoryDefaults,
+	type SandboxPlace,
 	type SandboxProfile,
 	type SandboxProfileId,
 	type SessionMode,
@@ -62,12 +64,11 @@ import { cellId, paidByWords } from "../lib/connections";
 import { submissionOf, type Submission } from "../lib/submission";
 import { perHour, sizeName, sizeSpec, startingSize } from "../lib/sizes";
 import { useMachines } from "../state/machines";
-import { usePayerInputs } from "../state/connections";
+import { useConnectionInputs, useConnections, usePayerInputs } from "../state/connections";
 import { useApp, useAuth } from "../state/app";
 import { takeLaunchDraft, useGithub } from "../state/github";
 import { handOver } from "../state/handover";
 import {
-	useConnectedDefault,
 	useHostedCredentials,
 	allowanceState,
 	useAccount,
@@ -464,28 +465,46 @@ export function StartComposer({
 		machineUnusable(machine, machinesInfo?.minRunnerVersion ?? "", item ? "item" : "agent");
 	const machinesReading = machinesInfo !== null && machines.list === null && machines.error === null;
 	const keys = useHostedCredentials();
-	const connectedRun = useConnectedDefault(keys, machinesReading ? null : mine);
-	const startPlace = !item
-		? resolveStartPlace({
-				launch:
-					placeChoice === undefined
-						? undefined
-						: placeChoice === null
-							? { kind: "hosted" }
-							: { kind: "machine", machineId: placeChoice },
-				repository: saved.defaults?.startPlace,
-				account: account.settings?.defaults.startPlace,
-				connected: connectedRun?.place,
-				machines: machinesReading ? null : mine,
-			})
-		: null;
+	// One read of the connections for the default, the payer words and the notes.
+	const connectionRead = useConnectionInputs();
+	const connections = useConnections(machinesReading ? null : mine, connectionRead);
+	const launchPlace: SandboxPlace | undefined =
+		placeChoice === undefined
+			? undefined
+			: placeChoice === null
+				? { kind: "hosted" }
+				: { kind: "machine", machineId: placeChoice };
 	// A work item runs what the server's resolver gives: its own choices, then the repository's, then yours.
 	const itemLayers = {
 		account: account.settings?.defaults,
 		repository: saved.defaults,
 		sizes: info?.hostedSizes,
-		connected: connectedRun,
+		connections,
 	};
+	// A session's agent and place, each chosen or saved, fix their half of the default; the other half is what runs
+	// with it (`connectedDefault`), and with neither, what the account's connections pay for.
+	const savedRun = runOf({ ...itemLayers, connections: undefined });
+	const sessionStart = launchPlace ?? saved.defaults?.startPlace ?? account.settings?.defaults.startPlace;
+	const sessionDefault =
+		!item && connections
+			? connectedDefault(
+					connections,
+					{
+						harness: harnessChoice ?? (savedRun.sources.agent === "deployment" ? null : savedRun.agent),
+						place: sessionStart && (sessionStart.kind === "hosted" ? "hosted" : { machine: sessionStart.machineId }),
+					},
+					"session",
+				)
+			: undefined;
+	const startPlace = !item
+		? resolveStartPlace({
+				launch: launchPlace,
+				repository: saved.defaults?.startPlace,
+				account: account.settings?.defaults.startPlace,
+				connected: sessionDefault?.place,
+				machines: machinesReading ? null : mine,
+			})
+		: null;
 	const itemPlace =
 		placeChoice === undefined ? {} : { place: placeChoice === null ? ("hosted" as const) : { machine: placeChoice } };
 	const partProblem = harnessChoice && subtaskHarnessProblem(harnessChoice);
@@ -528,7 +547,8 @@ export function StartComposer({
 				? "The machine chosen can no longer be used, so this work item runs hosted."
 				: null));
 	const placeProfiles = chosenMachine ? chosenMachine.profiles : (info?.profiles ?? []);
-	const wantedHarness = harnessChoice ?? (item ? (destination?.harness ?? "windlass") : defaultRun.agent);
+	const wantedHarness =
+		harnessChoice ?? (item ? (destination?.harness ?? "windlass") : (sessionDefault?.harness ?? defaultRun.agent));
 	const hostedProfile = placeProfiles.find(p => p.available && p.platformKeys);
 	const hostedProblem = (id: Exclude<HarnessId, "windlass">) => hostedAgentProblem(id, keys, !!hostedProfile);
 	/** Why an agent cannot do this work on a machine, in the isolation named or in any, as the server would say it. */
@@ -540,7 +560,7 @@ export function StartComposer({
 		wantedHarness !== "windlass" && agentProblemHere(wantedHarness) === null ? wantedHarness : "windlass";
 	const other = harness === "windlass" ? null : HARNESS_NAMES[harness];
 	// What pays for the agent here, as Connections says it: Pay with's answer, or a login kept on the machine.
-	const payerInputs = usePayerInputs();
+	const payerInputs = usePayerInputs(connectionRead);
 	const paidBy = other && payerInputs ? paidByWords(harness, chosenMachine ?? "hosted", payerInputs) : null;
 	const sizes =
 		chosenMachine === null
@@ -667,6 +687,8 @@ export function StartComposer({
 	const checkingKeys = !chosenMachine && wantedHarness !== "windlass" && keys === null;
 	const reading =
 		checkingKeys ||
+		// The default follows what the account connected: wait for the first read of it.
+		connectionRead.reading ||
 		(item
 			? info === null ||
 				(items === null && repositoryId === undefined) ||
@@ -786,9 +808,9 @@ export function StartComposer({
 			...(placeChoice !== undefined && {
 				place: placeChoice === null ? { kind: "hosted" } : { kind: "machine", machineId: placeChoice },
 			}),
-			// The agent shown where it was chosen or is not the one the item's settings resolve to (the wanted agent
-			// cannot run here); otherwise none, so the item keeps following its defaults until it starts.
-			...((harnessChoice || harness !== itemRun?.agent) && { harness }),
+			// The agent chosen, Windlass included. Otherwise none: the server resolves the agent the run line shows, from
+			// the item's defaults when it is placed, and refuses a saved one that cannot run rather than replace it.
+			...(harnessChoice && { harness: harnessChoice }),
 			...(profileChoice && { profile: profileChoice }),
 			...(modelChoice && { model: modelChoice }),
 			...(effortChoice && effortChoice !== "default" && { effort: effortChoice }),

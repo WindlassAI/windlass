@@ -23,6 +23,7 @@ import {
 	WINDLASS_KEY_PROVIDERS,
 } from "../../../server/src/sandbox/harnesses.js";
 import { payWithFor } from "../../../server/src/pay-with.js";
+import type { Connections } from "../../../server/src/sandbox/connected-default.js";
 import type { ReportedHarness } from "./acp";
 import { clockTime } from "./format";
 import { SOURCE_NAMES } from "./models";
@@ -110,6 +111,18 @@ export function planCredentials(plans: ModelPlans): HostedCredential[] {
 /** What hosted turns can pay with, as the server's `hostedCredentials` counts them: checked keys, and plans where allowed. */
 export function hostedCredentialsFrom(inputs: ConnectionInputs): HostedCredential[] {
 	return [...inputs.keys.filter(key => key.ok), ...planCredentials(inputs.plans)];
+}
+
+/**
+ * What the account connected, as the server's default agent and place read it (`connectedDefault`): what pays on
+ * Hosted, the ChatGPT sign-in with whether this user may pay with plans there, and the machines.
+ */
+export function connectionsOf(inputs: ConnectionInputs, machines: readonly MachineSummary[]): Connections {
+	return {
+		credentials: hostedCredentialsFrom(inputs),
+		chatgpt: { connected: inputs.chatgpt, plansAllowed: inputs.plans.allowed },
+		machines,
+	};
 }
 
 const planProvidersOf = (harness: HarnessId): readonly PlanProvider[] => machineHarness(harness)?.planProviders ?? [];
