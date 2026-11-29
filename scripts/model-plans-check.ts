@@ -209,7 +209,7 @@ test("hosted pickers take a plan first, then a key, and a plan only for its own 
 });
 
 test("with nothing chosen an account runs the agent and model its one connection pays for, Windlass wherever it can", async () => {
-	const { connectedAgent, windlassModels } = await import("../server/src/sandbox/harnesses.js");
+	const { connectedDefault, windlassModels } = await import("../server/src/sandbox/harnesses.js");
 	const { standInModels } = await import("../server/src/account-models.js");
 	const claudePlan = { provider: "anthropic" as const, plan: true as const, checkedAt: 2 };
 	const chatgptPlan = { provider: "openai" as const, plan: true as const, checkedAt: 2, models: ["gpt-5.5-codex"] };
@@ -227,6 +227,11 @@ test("with nothing chosen an account runs the agent and model its one connection
 	};
 	const openrouter = { provider: "openrouter" as const, checkedAt: 1, models: ["a/b", "c/d"], windlassModels: ["c/d"] };
 	// A ChatGPT plan, or any key, pays for Windlass; a Claude plan pays for Claude Code alone.
+	const connectedAgent = (...given: [Parameters<typeof connectedDefault>[0], boolean]) => {
+		const { harness, place } = connectedDefault(...given, []);
+		assert.equal(place, undefined);
+		return harness;
+	};
 	assert.equal(connectedAgent([], true), "windlass");
 	assert.equal(connectedAgent([], false), "windlass");
 	for (const key of [anthropic, openai, google, openrouter]) assert.equal(connectedAgent([key], false), "windlass");
@@ -235,6 +240,43 @@ test("with nothing chosen an account runs the agent and model its one connection
 	assert.equal(connectedAgent([claudePlan, anthropic], false), "windlass");
 	// A ChatGPT plan connected for hosted Codex with no Windlass sign-in runs Codex.
 	assert.equal(connectedAgent([chatgptPlan], false), "codex");
+	// With nothing paying on Hosted, a machine with an agent signed in there is the place, and that agent runs.
+	type Machine = Parameters<typeof connectedDefault>[2][number];
+	const machine = (name: string, signedIn: string[], status = "online", more: Partial<Machine> = {}) =>
+		({
+			machineId: `m_${name}`,
+			name,
+			status,
+			warnings: [],
+			profiles: [{ id: "docker-hardened", available: true }],
+			harnesses: ["claude", "codex"].map(id => ({ id, signIn: signedIn.includes(id) ? "token" : "none" })),
+			...more,
+		}) as Machine;
+	const mac = machine("mac", ["claude"]);
+	assert.deepEqual(connectedDefault([], false, [mac]), { harness: "claude", place: { machine: "m_mac" } });
+	assert.deepEqual(connectedDefault([], false, [machine("mac", ["codex"])]).harness, "codex");
+	// Among several: an online machine first, then by name, whatever order they are listed in.
+	const nas = machine("nas", ["codex"]);
+	assert.deepEqual(connectedDefault([], false, [nas, mac]), { harness: "claude", place: { machine: "m_mac" } });
+	assert.deepEqual(connectedDefault([], false, [machine("mac", ["claude"], "offline"), nas]), {
+		harness: "codex",
+		place: { machine: "m_nas" },
+	});
+	// An offline machine is still the place when it is the only one: the work waits for it.
+	assert.deepEqual(connectedDefault([], false, [machine("mac", ["claude"], "offline")]).place, { machine: "m_mac" });
+	// A machine with no agent signed in, or that nothing can start on, is not one: Windlass on Hosted, as before.
+	assert.deepEqual(connectedDefault([], false, [machine("mac", [])]), { harness: "windlass" });
+	assert.deepEqual(connectedDefault([], false, [machine("mac", ["claude"], "online", { harnesses: undefined })]), {
+		harness: "windlass",
+	});
+	const outdated = machine("mac", ["claude"], "online", { warnings: [{ kind: "outdated" }] });
+	assert.deepEqual(connectedDefault([], false, [outdated]), { harness: "windlass" });
+	assert.deepEqual(connectedDefault([], false, [outdated, nas]).place, { machine: "m_nas" });
+	// Anything that pays on Hosted still wins over a machine's login.
+	assert.deepEqual(connectedDefault([], true, [mac]), { harness: "windlass" });
+	assert.deepEqual(connectedDefault([anthropic], false, [mac]), { harness: "windlass" });
+	assert.deepEqual(connectedDefault([claudePlan], false, [nas]), { harness: "claude" });
+	assert.deepEqual(connectedDefault([chatgptPlan], false, [mac]), { harness: "codex" });
 	// Without a ChatGPT plan, Windlass offers the keys' models alone and starts on one of them.
 	const none = standInModels("signed-out");
 	const only = (keys: Parameters<typeof windlassModels>[1]) => windlassModels(none, keys);

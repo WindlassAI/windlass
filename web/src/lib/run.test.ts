@@ -1,5 +1,5 @@
 /** The run line's payer: what the Connections page says pays at the run's place, never a payer saved on the item. */
-import type { MachineSummary, ModelPlanStatus } from "@contract";
+import type { AccountDefaults, MachineSummary, ModelPlanStatus } from "@contract";
 import { describe, expect, it } from "vitest";
 import type { ConnectionInputs } from "./connections";
 import { payerWords, runOf } from "./run";
@@ -49,9 +49,22 @@ describe("payerWords", () => {
 describe("the agent with nothing saved or chosen", () => {
 	it("is the one the account's connections pay for, under any saved or chosen agent", () => {
 		expect(runOf({}).agent).toBe("windlass");
-		expect(runOf({ connected: "claude" }).agent).toBe("claude");
-		expect(runOf({ connected: "claude" }, "planner").agent).toBe("claude");
-		expect(runOf({ connected: "claude", item: { harness: "windlass" } }).agent).toBe("windlass");
-		expect(runOf({ connected: "claude", item: { machineModel: "opus" } }).model).toBe("opus");
+		expect(runOf({ connected: { harness: "claude" } }).agent).toBe("claude");
+		expect(runOf({ connected: { harness: "claude" } }, "planner").agent).toBe("claude");
+		expect(runOf({ connected: { harness: "claude" }, item: { harness: "windlass" } }).agent).toBe("windlass");
+		expect(runOf({ connected: { harness: "claude" }, item: { machineModel: "opus" } }).model).toBe("opus");
+	});
+
+	it("runs on the machine it is signed in on, under any saved or chosen place", () => {
+		const connected = { harness: "claude" as const, place: { machine: "m_mac" } };
+		const run = runOf({ connected });
+		expect([run.place, run.agent, run.payer]).toEqual([{ machine: "m_mac" }, "claude", "machine"]);
+		expect(run.sources).toMatchObject({ place: "deployment", agent: "deployment" });
+		expect(runOf({ connected }).place).toEqual(runOf({ connected }, "planner").place);
+		// A saved or chosen place wins, and so does an agent, each on its own.
+		expect(runOf({ connected, account: { place: "hosted" } as AccountDefaults }).place).toBe("hosted");
+		expect(runOf({ connected, item: { place: { machine: "m_nas" } } }).place).toEqual({ machine: "m_nas" });
+		const chosen = runOf({ connected, item: { harness: "codex" } });
+		expect([chosen.place, chosen.agent]).toEqual([{ machine: "m_mac" }, "codex"]);
 	});
 });

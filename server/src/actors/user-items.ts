@@ -63,7 +63,7 @@ import type { ChildPlacement, HostedSize, HostedSplit, ItemFeed, PlanSubtask, Sp
 import { mergeUsage, modelUsageSince } from "../factory/cost.js";
 import { hostedCredentials } from "../credentials/index.js";
 import { loadChatgptSignIn } from "../credentials/plans.js";
-import { connectedAgent, itemHarnessProblem, knownHarness, subtaskHarnessProblem } from "../sandbox/harnesses.js";
+import { connectedDefault, itemHarnessProblem, knownHarness, subtaskHarnessProblem } from "../sandbox/harnesses.js";
 import { itemSessionId } from "../factory/feature-ids.js";
 import { featureBranch, subtaskBranch } from "../github/feature.js";
 import { githubIntake } from "./github-intake.js";
@@ -1178,14 +1178,15 @@ async function makeItem(
 			(await getLayer()).sandboxes.sizes?.() ?? [],
 			accountLimits(c.vars.items.limits).plan,
 		);
-		// With no agent saved or chosen, the one the account's connections pay for (`connectedAgent`).
+		// With nothing saved or chosen, the agent the account's connections pay for and where it runs (`connectedDefault`).
 		const connected = profile.demo
 			? null
-			: connectedAgent(await hostedCredentials(c.db, uid), (await loadChatgptSignIn(c.db)) !== null);
-		context.deployment = {
-			hostedSize: deploymentSize(offered.map(s => s.id)),
-			...(connected && { harness: connected }),
-		};
+			: connectedDefault(
+					await hostedCredentials(c.db, uid),
+					(await loadChatgptSignIn(c.db)) !== null,
+					itemMachines(c.vars.machines),
+				);
+		context.deployment = { hostedSize: deploymentSize(offered.map(s => s.id)), ...connected };
 		context.item = {
 			place: input.place,
 			reviewModel: input.reviewModel,

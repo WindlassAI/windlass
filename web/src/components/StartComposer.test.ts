@@ -16,6 +16,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { SessionApi, UserApi } from "../api/client";
 import { createMockClient, type MockClient } from "../api/mock";
+import { withChatgpt } from "../test/connected";
 import { saveAuth } from "../lib/authStore";
 import { PROVIDERS_CHANGED } from "../state/hooks";
 import { StartComposer } from "./StartComposer";
@@ -66,7 +67,7 @@ async function settle(steps = 12): Promise<void> {
  * once runners report their models: it leaves the model out of what it hands on.
  */
 function mock(machines?: (list: MachineSummary[]) => MachineSummary[]): MockClient {
-	const made = createMockClient({ pace: 0, origin: "http://localhost:5173" });
+	const made = withChatgpt(createMockClient({ pace: 0, origin: "http://localhost:5173" }));
 	const user = made.user.bind(made);
 	const session = made.session.bind(made);
 	(made as { user: (auth: AuthResult) => UserApi }).user = who => {
@@ -251,7 +252,7 @@ describe("the start composer", () => {
 			model: "gpt-6-luna",
 			mode: "full",
 		});
-		expect(created[0]?.place).toBeUndefined();
+		expect(created[0]?.place).toEqual({ kind: "hosted" });
 		expect(created[0]?.harness).toBeUndefined();
 		expect(prompted).toEqual([expect.objectContaining({ text: "Run the tests and fix what fails" })]);
 		expect(prompted[0]?.effort).toBeUndefined();
@@ -503,7 +504,7 @@ describe("each picker of the start composer", () => {
 		write("Run the hosted task");
 		await enter();
 		expect(created[0]).toMatchObject({ harness: "claude", model: "sonnet", profile: "docker-hardened" });
-		expect(created[0]?.place).toBeUndefined();
+		expect(created[0]?.place).toEqual({ kind: "hosted" });
 		expect(prompted).toHaveLength(1);
 	});
 
@@ -719,7 +720,7 @@ describe("what the start composer starts on", () => {
 		expect(value("repo")).toBe("none");
 		write("Look around");
 		await enter();
-		expect(created[0]?.place).toBeUndefined();
+		expect(created[0]?.place).toEqual({ kind: "hosted" });
 		expect(created[0]).toMatchObject({ model: "gpt-6.1-sol", mode: "auto" });
 	});
 
@@ -733,7 +734,7 @@ describe("what the start composer starts on", () => {
 		created = [];
 		write("Look around");
 		await enter();
-		expect(created[0]?.place).toBeUndefined();
+		expect(created[0]?.place).toEqual({ kind: "hosted" });
 		expect(created[0]).toMatchObject({ profile: "docker-windlass-sandbox", model: "gpt-6.1-sol" });
 		act(() => root?.unmount());
 		root = null;
