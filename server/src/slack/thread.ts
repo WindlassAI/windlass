@@ -5,6 +5,7 @@ import type { SlackBinding } from "../factory/intake.js";
 import { APPROVALS, openPlanQuestions } from "../factory/feature-plan.js";
 import type { FactoryItem } from "../factory/types.js";
 import type { EndNote } from "../sources/issue.js";
+import { askWords } from "../sources/asking.js";
 import { sourceCaps } from "../sources/registry.js";
 import { type ModeReason, SOURCE_IDS, type SourceId } from "../sources/types.js";
 import { resolution, type Resolution } from "../sources/updates.js";
@@ -23,6 +24,7 @@ import {
 	cut,
 	escapeText,
 	link,
+	noLongerAsking,
 	openButton,
 	planPost,
 	progressPost,
@@ -152,7 +154,8 @@ function linked(s: SlackItem, line: string): string {
 	return line.replace(new RegExp(name, "i"), said => link(pr.url, said));
 }
 
-const uncapital = (line: string) => line.charAt(0).toLowerCase() + line.slice(1);
+/** `line` to follow a name and a comma: its first letter lowercased, unless it starts a word in capitals ("CI"). */
+const uncapital = (line: string) => line.replace(/^[A-Z](?![A-Z])/, first => first.toLowerCase());
 
 const EMOJI: Record<Status["kind"], string> = {
 	draft: "⚪",
@@ -238,9 +241,11 @@ export function postFor(s: SlackItem, page: Page, effect: SlackEffect, url: stri
 			const lead = `${owner}, ${uncapital(waiting)}${changed}`;
 			return planPost(s.item.id, question, page.plan, url, words(lead), s.owner);
 		}
-		const place = placeOf(s, page, answersHere(question, page) ? "here" : "in Windlass");
-		const lead = `${owner}, ${uncapital(statusLine({ kind: "question_waiting" }, place, owner))}`;
-		return questionPost(s.item.id, question, url, words(lead), page.plan);
+		// What is needed, in asking.ts's plain words with nothing from outside: a post without details shows the lead too.
+		const needed = askWords(question, s.host, null, null).lead;
+		const where = answersHere(question, page) || /\bin Windlass\b/.test(needed) ? "" : " Answer it in Windlass.";
+		const lead = `${owner}, ${escapeText(uncapital(needed))}${where}`;
+		return questionPost(s.item.id, question, url, words(lead), page.plan, s.host);
 	}
 	const status = eventStatus(s, effect);
 	if (!status) return null;
@@ -284,20 +289,10 @@ export function closed(message: SlackMessage, line: string, title?: string): Sla
 			const at = text.text?.startsWith("*") ? text.text.indexOf("\n") : -1;
 			return [{ ...block, text: { ...text, text: at < 0 ? line : `${text.text!.slice(0, at)}\n${line}` } }];
 		}
-		return [stillAsks(block)];
+		const kept = noLongerAsking(block);
+		return kept ? [kept] : [];
 	});
 	return { text: title === undefined ? message.text : `${escapeText(cut(title, 300))}: ${line}`, blocks };
-}
-
-/** A plan card's questions without the line that asks for their answers ("Answer them here to approve the plan."). */
-function stillAsks(block: Block): Block {
-	if (block.type !== "rich_text") return block;
-	const elements = (block.elements as Block[]).map(section => {
-		const inline = section.elements as { type?: string; text?: string }[] | undefined;
-		if (!inline?.some(element => element.text?.startsWith("\nAnswer them "))) return section;
-		return { ...section, elements: inline.filter(element => !element.text?.startsWith("\nAnswer them ")) };
-	});
-	return { ...block, elements };
 }
 
 export async function performSlackWrite(

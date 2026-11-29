@@ -64,13 +64,14 @@ const specifics = (text: string) => PAGE_ONLY.reduce((said, words) => said.repla
 /**
  * What is needed for `question`, said for a place outside Windlass. `host`: the repository's code host, for what it
  * calls CI. `change`: how the place names the item's pull request, when it has one. `safe`: makes outside words safe
- * for the place (escapes them where the place reads marks).
+ * for the place (escapes them where the place reads marks); null leaves them out (who pushed, a check's name, the page's
+ * specifics), for a post that shows no details.
  */
 export function askWords(
 	question: Asked,
 	host: Pick<HostCaps, "request" | "ci">,
 	change: string | null,
-	safe: (outside: string) => string = outside => outside,
+	safe: ((outside: string) => string) | null = outside => outside,
 ): AskWords {
 	const ci = host.ci.named;
 	const request = change ?? `the ${host.request.noun}`;
@@ -80,8 +81,8 @@ export function askWords(
 	const words = (lead: string, quote: AskWords["quote"] = null): AskWords => ({ lead, secret: null, quote, choices });
 	// The page's text follows where it holds the specifics (amounts, a host's reason), without the page's own terms.
 	const detail = (lead: string) => {
-		const text = specifics(question.text);
-		return words(text ? `${lead} ${safe(text)}` : lead);
+		const text = safe ? specifics(question.text) : "";
+		return words(text && safe ? `${lead} ${safe(text)}` : lead);
 	};
 	switch (question.kind) {
 		case "agent_ask": {
@@ -104,7 +105,7 @@ export function askWords(
 				`The code review has questions only you can answer. Read them in the review on ${request}, then decide in Windlass.`,
 			);
 		case "budget":
-			return specifics(question.text)
+			return safe && specifics(question.text)
 				? detail("The work is paused.")
 				: words("The work is paused: it used up its budget.");
 		case "rounds": {
@@ -113,7 +114,7 @@ export function askWords(
 		}
 		case "branch_push":
 			return words(
-				`${question.push?.author ? `${safe(question.push.author)} pushed` : "Someone pushed"} to the branch Windlass works on. Decide how the work goes on.`,
+				`${safe && question.push?.author ? `${safe(question.push.author)} pushed` : "Someone pushed"} to the branch Windlass works on. Decide how the work goes on.`,
 			);
 		case "push_ci":
 			return words(`${capital(ci)} failed after a push to ${request}. Decide whether the agent fixes it.`);
@@ -146,7 +147,7 @@ export function askWords(
 			return words("The agent finished without changing anything.");
 		case "check_environment":
 			return words(
-				`${question.check ? `The check "${safe(question.check.name)}"` : "A check"} could not run in the agent's sandbox: the sandbox is at fault, not the change.`,
+				`${safe && question.check ? `The check "${safe(question.check.name)}"` : "A check"} could not run in the agent's sandbox: the sandbox is at fault, not the change.`,
 			);
 		case "sandbox_failed":
 			return words("The agent's sandbox stopped working.");

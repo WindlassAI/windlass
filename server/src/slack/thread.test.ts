@@ -130,3 +130,50 @@ test("a closed card says how it closed in place of its call to action, once", ()
 	assert.match(texts(answered.full!.blocks), /\*Search work\*\\nAnswered by <@U1>: Try again"/);
 	assert.doesNotMatch(texts(answered.full!.blocks), /waiting for an answer/);
 });
+
+test("a question's lead says what is needed in plain words, in the code host's names, with nothing from outside", () => {
+	const gitlab = { ...slackItem(), host: hostCaps("gitlab") };
+	const ci = ask({ kind: "push_ci", choices: [{ id: "fix", label: "Fix it" }], recommended: undefined });
+	const failed = posted(gitlab, "question", { question: "q1" }, { ...page, question: ci })!;
+	assert.match(
+		texts(failed.brief.blocks),
+		/\*Search work\*\\n<@U1>, the pipeline failed after a push to the merge request\. Decide whether the agent fixes it\."/,
+	);
+	// Who pushed is outside text: a post without details leaves it out of the lead; the full form shows it, as text.
+	const push = ask({
+		kind: "branch_push",
+		push: { author: "<!channel>" } as never,
+		choices: [{ id: "give_up", label: "Give up" }],
+		recommended: undefined,
+	});
+	const pushed = posted(slackItem(), "question", { question: "q1" }, { ...page, question: push })!;
+	assert.match(texts(pushed.brief.blocks), /<@U1>, someone pushed to the branch Windlass works on\./);
+	assert.doesNotMatch(texts(pushed.brief.blocks), /channel/);
+	// Answered only in Windlass: the lead says so. A secret's lead already says where its value goes.
+	const agent = ask({
+		kind: "agent_ask",
+		asked: { text: "Which?", options: [] },
+		choices: [{ id: "reply", label: "Reply" }],
+	});
+	assert.match(
+		texts(posted(slackItem(), "question", { question: "q1" }, { ...page, question: agent })!.brief.blocks),
+		/<@U1>, the agent stopped to ask you something before it goes on\. Answer it in Windlass\."/,
+	);
+	const secret = ask({ kind: "secret_needed", secret: { name: "TOKEN", why: "" } as never, choices: [] });
+	assert.match(
+		texts(posted(slackItem(), "question", { question: "q1" }, { ...page, question: secret })!.brief.blocks),
+		/<@U1>, the agent needs a secret value to go on\. A secret's value is entered in Windlass only, never here\."/,
+	);
+	// Closed, the choices only Windlass takes go with the buttons.
+	const review = ask({
+		kind: "review_question",
+		choices: [
+			{ id: "fix", label: "Fix" },
+			{ id: "reply", label: "Reply" },
+		],
+	});
+	const card = posted(slackItem(), "question", { question: "q1" }, { ...page, question: review })!;
+	assert.match(texts(card.full!.blocks), /Also in Windlass:/);
+	const closed = resolvedPost(card, { kind: "slack_write", key: "r", event: "resolved", line: "Done" }, "Search work");
+	assert.doesNotMatch(texts(closed.full!.blocks), /Also in Windlass|Answer the agent/);
+});

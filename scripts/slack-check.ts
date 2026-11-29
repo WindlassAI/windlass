@@ -515,7 +515,7 @@ async function run() {
 			const item = await until(`gate for ${text}`, async () =>
 				(await items()).find(i => i.title === text.replace(/^quick /, "")),
 			);
-			const message = await receipt(item.id, "waiting for an answer to a question here.");
+			const message = await receipt(item.id, "the agent could not run.");
 			assert.equal(message.thread, mention.event.thread_ts);
 			const question = (await member.item(item.id)).question!;
 			assert.equal(question.kind, "turn_refused");

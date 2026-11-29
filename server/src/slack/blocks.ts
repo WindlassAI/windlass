@@ -335,16 +335,15 @@ export function planPost(
 	return { brief, full: { text, blocks } };
 }
 
-/** Said in place of a secret request's content where only links are posted. */
-export const SECRET_NEEDED =
-	"Windlass needs a secret value to go on. Its value is entered in Windlass only, never in Slack.";
+/** The headings over a question's choices that only Windlass takes: a closed question drops them with the list. */
+const ELSEWHERE = { also: "Also in Windlass:", only: planHeadings.choices } as const;
 
 /**
- * A question: the brief form names the item and offers the buttons; the full form also says what is needed in plain
- * words (sources/asking.ts) and lists the choices only Windlass takes. Builder text never reaches a post. A secret request
- * is answered in Windlass only: the brief form says one is needed, the full form also names it (never a value).
- * `plan`: the item's plan, which holds back approving it from a question that is not posted as a plan. `host`: the
- * repository's code host, for what it calls CI and a pull request.
+ * A question: the brief form names the item, says in its lead what is needed (with nothing from outside, sources/asking.ts
+ * with no `safe`) and offers the buttons; the full form also gives the specifics the lead leaves out, names a secret
+ * (never a value) and lists the choices only Windlass takes. Builder text never reaches a post. A secret request is
+ * answered in Windlass only. `plan`: the item's plan, which holds back approving it from a question that is not posted
+ * as a plan. `host`: the repository's code host, for what it calls CI and a pull request.
  */
 export function questionPost(
 	itemId: string,
@@ -363,9 +362,11 @@ export function questionPost(
 		),
 		secret ? openButton(url, "Add it in Windlass", true) : openButton(url),
 	]);
-	const brief = { text, blocks: [titled(words), ...(secret ? [note(SECRET_NEEDED)] : []), buttons] };
+	const brief = { text, blocks: [titled(words), buttons] };
 	const asked = askWords(question, host, null);
-	const lines: Block[] = [paragraph(said(asked.lead, 600))];
+	const lines: Block[] = [];
+	// The lead says what is needed; the specifics it leaves out (a host's reason, who pushed) follow here.
+	if (asked.lead !== askWords(question, host, null, null).lead) lines.push(paragraph(said(asked.lead, 600)));
 	if (asked.secret) lines.push(paragraph(bold("Secret: "), { ...said(asked.secret, 150), style: { code: true } }));
 	// The agent's own words stay off Slack (`slackMayAnswer`): the lead says it asked, Windlass shows what.
 	// The choices no button here takes, listed: the person picks them in Windlass.
@@ -373,10 +374,35 @@ export function questionPost(
 		choices.some(offered => offered.id === choice.id) ? [] : [asked.choices[n]!],
 	);
 	if (elsewhere.length && !secret) {
-		lines.push(paragraph(bold(choices.length ? "Also in Windlass:" : planHeadings.choices)));
+		lines.push(paragraph(bold(choices.length ? ELSEWHERE.also : ELSEWHERE.only)));
 		lines.push(...bullets(elsewhere, LIMITS.actions));
 	}
-	return { brief, full: { text, blocks: [titled(words), rich(...lines), buttons] } };
+	return { brief, full: { text, blocks: [titled(words), ...(lines.length ? [rich(...lines)] : []), buttons] } };
+}
+
+/**
+ * A closed question's rich text without what still asks the person to act: the choices only Windlass takes, under
+ * their heading (`questionPost`), and the line that asks for a plan's questions' answers (`askBlocks`). Null when
+ * nothing is left.
+ */
+export function noLongerAsking(block: Block): Block | null {
+	if (block.type !== "rich_text") return block;
+	const headings: string[] = [ELSEWHERE.also, ELSEWHERE.only];
+	const kept: Block[] = [];
+	let dropping = false;
+	for (const element of block.elements as Block[]) {
+		const inline = (element.elements as { text?: string }[] | undefined) ?? [];
+		if (element.type === "rich_text_section" && inline.length === 1 && headings.includes(inline[0]!.text ?? "")) {
+			dropping = true;
+			continue;
+		}
+		// The list under such a heading, and the "and N more" line after it.
+		if (dropping && (element.type === "rich_text_list" || /^and \d+ more$/.test(inline[0]?.text ?? ""))) continue;
+		dropping = false;
+		const asks = (text?: string) => text?.startsWith("\nAnswer them ");
+		kept.push(inline.some(e => asks(e.text)) ? { ...element, elements: inline.filter(e => !asks(e.text)) } : element);
+	}
+	return kept.length ? { ...block, elements: kept } : null;
 }
 
 /** A post for the item's progress: its title, our line, and buttons when there is something to press. */
