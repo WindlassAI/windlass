@@ -20,6 +20,7 @@ import { partRun, runAgent, type RunContext } from "./resolve-run.js";
 import { PlanError, subtaskHarness } from "./feature-plan.js";
 import { retryAt, slotWait } from "./budget.js";
 import {
+	type ChatgptSignIn,
 	type HostedCredential,
 	usesAccountModels,
 	windlassProvider,
@@ -38,6 +39,8 @@ import {
 	availability,
 	credentialsOf,
 	refusalText,
+	windlassCredentials,
+	windlassRefusal,
 } from "../sandbox/availability.js";
 import { checkItemEffort, chosenModel, ModelProblem } from "../account-models.js";
 
@@ -66,6 +69,8 @@ export interface PlacementInventory {
 	keyProfiles?: SandboxProfileId[];
 	/** What hosted turns can pay with: checked Settings keys and connected plans. */
 	hostedCredentials?: readonly HostedCredential[];
+	/** The ChatGPT sign-in: with `hostedCredentials`, what pays for a Windlass part (`windlassPartProblem`). Absent: not judged. */
+	chatgpt?: ChatgptSignIn;
 	/** The hosted sizes the deployment offers (`Sandboxes.sizes`), smallest first. Absent: one size, which takes no `cpus` or `memoryGiB`. */
 	hostedSizes?: HostedSize[];
 	hostedRates?: Partial<Record<HostedSize, number | null>>;
@@ -248,6 +253,16 @@ const machineFacts = (m: Machine): MachineFacts => ({
 	harnesses: m.harnesses,
 });
 
+/**
+ * Why nothing the account connected pays for a Windlass part's model at a place, as its session would be refused
+ * (`windlassRefusal`); null where something does, for another agent, and where the inventory does not say.
+ */
+function windlassPartProblem(task: PlanSubtask, inventory: PlacementInventory, onMachine: boolean): string | null {
+	if (!usesAccountModels(subtaskHarness(task)) || !inventory.chatgpt) return null;
+	const paying = { credentials: inventory.hostedCredentials ?? [], chatgpt: inventory.chatgpt };
+	return windlassRefusal(windlassCredentials(paying, onMachine), task.agent?.model ?? inventory.featureModel);
+}
+
 /** Whether the machine can run the subtask's agent as a part, in the profile it needs or the agent's own (availability.ts). */
 function agentOnMachine(m: Machine, task: PlanSubtask): Availability {
 	const needs = task.needs?.profile;
@@ -275,6 +290,8 @@ function agentFit(
 ): Unfit | null {
 	const harness = subtaskHarness(task);
 	if (verdict && !verdict.ok) return { text: refusalText(verdict), whole: true };
+	const unpaid = windlassPartProblem(task, inventory, true);
+	if (unpaid) return { text: unpaid, whole: true };
 	const list = usesAccountModels(harness)
 		? inventory.models?.windlass
 		: inventory.models?.machines?.[machine.machineId]?.[harness];
@@ -422,6 +439,8 @@ function candidate(
 			});
 			if (!verdict.ok) return { refused: refusalText(verdict), permanent: true };
 		}
+		const unpaid = windlassPartProblem(task, inventory, false);
+		if (unpaid) return { refused: unpaid, permanent: true };
 		const modelProblem = agentModelProblem(
 			task.agent,
 			usesAccountModels(harness)

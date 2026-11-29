@@ -35,6 +35,7 @@ import {
 	availability,
 	availableProfiles,
 	refusalText,
+	windlassCredentials,
 	windlassRefusal,
 } from "./availability.js";
 import { reportedCodexModes } from "./codex-modes.js";
@@ -557,6 +558,84 @@ test("what pays for Windlass is judged against its model, wherever it runs, in o
 	// Not judged where the caller does not say what the account connected (a machine's report, a demo).
 	assert.equal(said(availability(ask({ keys: [] }, "gpt-5.5", on(machines.ready)))), "yes");
 	assert.equal(windlassRefusal({ keys: [] }, "anthropic/claude-sonnet-5"), null);
+});
+
+test("the ChatGPT sign-in pays for Windlass where the user may pay with it: launch, turn and plan approval say the same", () => {
+	const name = harnessName("windlass");
+	const signIn = (connected: boolean, plansAllowed = true) => ({ connected, plansAllowed });
+	const said = (verdict: Availability) => (verdict.ok ? "yes" : refusalText(verdict));
+	const launch = (
+		paying: Parameters<typeof windlassCredentials>[0],
+		role: Role,
+		model?: string,
+		place: Place = hosted,
+	) =>
+		availability({
+			agent: "windlass",
+			role,
+			place,
+			credentials: windlassCredentials(paying, place.kind === "machine"),
+			...(model && { model }),
+		});
+	// `WLP_PLAN_USERS` leaves this user out: their sign-in pays on their machine, not on Hosted, and they hear why.
+	const excluded = { credentials: [], chatgpt: signIn(true, false) };
+	const off = launch(excluded, "session");
+	assert.equal(!off.ok && off.code, "chatgpt_plan_off");
+	assert.equal(
+		said(off),
+		`Your ChatGPT plan isn't enabled for hosted runs on this account. Run ${name} on your own machine, or add a key on Connections.`,
+	);
+	assert.equal(said(launch(excluded, "session", "gpt-5.5", on(machines.ready))), "yes");
+	// With a key, its models would do on Hosted.
+	const withKey = { credentials: [{ provider: "openai" as const, checkedAt: 1 }], chatgpt: signIn(true, false) };
+	assert.match(said(launch(withKey, "session", "gpt-5.5")), /or choose a model of one of your keys\.$/);
+	assert.equal(said(launch(withKey, "session", "openai/gpt-5.5")), "yes");
+	// The turn says what launch says, from the same credentials (agent-session.ts asks `windlassRefusal`).
+	assert.equal(
+		windlassRefusal(windlassCredentials(excluded, false), "gpt-5.5"),
+		said(launch(excluded, "session", "gpt-5.5")),
+	);
+
+	// Windlass named on an account whose only connection is a Claude plan: Windlass is refused, never swapped.
+	const claudeOnly = {
+		credentials: [{ provider: "anthropic" as const, plan: true as const, checkedAt: 1 }],
+		chatgpt: signIn(false),
+	};
+	assert.equal(
+		said(launch(claudeOnly, "quick")),
+		`Nothing connected can pay for ${name}. Connect a plan or add a key on Connections.`,
+	);
+
+	// A Plan-first item's planner is the session made when it is filed: its model is judged then.
+	const keyOnly = { credentials: [{ provider: "anthropic" as const, checkedAt: 1 }], chatgpt: signIn(false) };
+	assert.equal(
+		said(launch(keyOnly, "planner", "gpt-5.5")),
+		`Nothing connected can pay for gpt-5.5 with ${name}. Connect your ChatGPT plan on Connections, or choose a model of one of your keys.`,
+	);
+
+	// A Windlass part on a machine with a model nothing pays for is refused when the plan is approved.
+	const windlassPart = {
+		...(part("windlass", "docker-hardened") as object),
+		agent: { harness: "windlass", model: "google/gemini-3-pro" },
+	};
+	const approve = (chatgpt?: ReturnType<typeof signIn>) =>
+		choosePlacement(
+			windlassPart as never,
+			{ preferred: { kind: "machine", machineId: machines.ready.machineId }, alternatives: [] },
+			{
+				machines: plannerMachines([machines.ready]),
+				hostedProfiles: [],
+				hostedCredentials: [],
+				...(chatgpt && { chatgpt }),
+			},
+		);
+	const refused = approve(signIn(true));
+	assert.equal(
+		"refused" in refused && refused.refused,
+		`Nothing connected can pay for google/gemini-3-pro with ${name}. Add a key for its provider on Connections, or choose another model.`,
+	);
+	// Not judged where the inventory does not say what the account connected (the web's plan view).
+	assert.ok("decision" in approve());
 });
 
 test("without a profile it takes the agent's own default, else says why not", () => {

@@ -717,8 +717,10 @@ test("a ChatGPT plan is the sign-in: generation kept across refreshes, the curre
 });
 
 test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN_USERS; a prefixed model still takes its key", async t => {
-	const { turnCredential, CHATGPT_PLAN_OFF } = await import("../server/src/actors/agent-session.js");
+	const { turnCredential } = await import("../server/src/actors/agent-session.js");
 	const { writeChatgptSignIn } = await import("../server/src/credentials/plans.js");
+	const { readConnections } = await import("../server/src/credentials/index.js");
+	const { windlassCredentials, windlassRefusal } = await import("../server/src/sandbox/availability.js");
 	const a = account("plan-check-a"),
 		off = account("plan-check-off");
 	t.after(() => {
@@ -743,6 +745,12 @@ test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN
 				asked.push(input);
 				return payer;
 			},
+			// As the user actor answers it: the launch check's sentence, from what the account connects now.
+			internalWindlassRefusal: async (input: { model: string; onMachine: boolean }) =>
+				windlassRefusal(
+					windlassCredentials(await readConnections(who.context.db, uid, []), input.onMachine),
+					input.model,
+				),
 		};
 		const ctx = { client: () => ({ user: { get: () => actor } }), vars: {} };
 		return (model: string, extra: object = {}, pinned?: object, keyOnce?: boolean) =>
@@ -760,7 +768,9 @@ test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN
 	await assert.rejects(
 		turn("gpt-5.5"),
 		(error: Error & { code?: string }) =>
-			/Connect your ChatGPT plan/.test(error.message) && error.code === "chatgpt_required",
+			error.message ===
+				"Nothing connected can pay for gpt-5.5 with Windlass. Connect your ChatGPT plan on Connections, or choose a model of one of your keys." &&
+			error.code === "harness_signed_out",
 		"no plan connected",
 	);
 	// "Use my key" this once pays with the OpenAI key's version of the model, where no plan is connected or allowed.
@@ -847,16 +857,19 @@ test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN
 		offTurn("gpt-5.5"),
 		(error: Error & { code?: string }) =>
 			/^Nothing connected can pay for gpt-5\.5 with Windlass\. Connect your ChatGPT plan/.test(error.message) &&
-			error.code === "chatgpt_required",
+			error.code === "harness_signed_out",
 	);
 	// Off for an account: its sign-in is still there, but no hosted Windlass turn pays with it; its key still does.
 	await writeChatgptSignIn(off.context.db, { sealed: "sealed-off", generation: "g1", shortNoted: false });
+	// It hears what the launch check says to the same account: the plan is off here, and its key's models would do.
 	await assert.rejects(offTurn("gpt-5.5"), (error: Error & { code?: string }) => {
-		assert.equal(error.message, CHATGPT_PLAN_OFF);
+		assert.equal(
+			error.message,
+			"Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or choose a model of one of your keys.",
+		);
 		assert.equal(error.code, "harness_signed_out");
 		return true;
 	});
-	assert.match(CHATGPT_PLAN_OFF, /ChatGPT plan isn't enabled for hosted runs on this account/);
 	await assert.rejects(offTurn("gpt-5.5", {}, { model: "gpt-5.5" }), /isn't enabled for hosted runs/);
 	assert.deepEqual(await offTurn("openai/gpt-5.5"), {
 		model: "openai/gpt-5.5",

@@ -1,6 +1,8 @@
 import {
+	HARNESS_IDS,
 	MODEL_PROVIDERS,
 	PLAN_NAMES,
+	PROVIDER_NAMES,
 	isModelProvider,
 	type CredentialRef,
 	type ModelProvider,
@@ -555,21 +557,24 @@ export function hostedProvider(id: AcpProfile["id"], model: string | undefined, 
 	return selectedKey(id, model, keys);
 }
 
-const KEY_WORDS: Record<ModelProvider, string> = {
-	openai: "an OpenAI key",
-	anthropic: "an Anthropic key",
-	google: "a Google key",
-	openrouter: "an OpenRouter key",
+/** "an OpenAI key", "a Google key". */
+const keyWords = (provider: ModelProvider) => {
+	const name = PROVIDER_NAMES[provider];
+	return `${/^[AEIOU]/.test(name) ? "an" : "a"} ${name} key`;
 };
 
 /**
  * What to connect when nothing pays for a hosted turn: the agent's plan or key where either would do, else the key
- * its model needs. Windlass's own models run on the ChatGPT plan; a key pays for one of the key's models.
+ * its model needs. Windlass's own models run on the ChatGPT plan; a key pays for one of the key's models. A plan is
+ * offered only where the user may pay with plans (`plansAllowed`).
  */
-export function hostedKeyMessage(id: HarnessId, model?: string): string {
+export function hostedKeyMessage(id: HarnessId, model?: string, plansAllowed = true): string {
 	const provider = selectedKey(id, model, MODEL_PROVIDERS);
-	const plan = provider && usesAccountModels(id) ? undefined : planProviders(id).find(p => !provider || p === provider);
-	const key = provider ? KEY_WORDS[provider] : "a key";
+	const plan =
+		!plansAllowed || (provider && usesAccountModels(id))
+			? undefined
+			: planProviders(id).find(p => !provider || p === provider);
+	const key = provider ? keyWords(provider) : "a key";
 	return `${plan ? `Connect your ${PLAN_NAMES[plan]} or add ${key}` : `Add ${key}`} on Connections to run ${harnessName(id)} here.`;
 }
 
@@ -663,9 +668,10 @@ export function hostedAgentProblem(
 	credentials: readonly HostedCredential[] | null,
 	keyProfile: boolean,
 	model?: string,
+	plansAllowed = true,
 ) {
 	if (!credentials) return "Reading your keys and plans…";
-	if (!hostedPayer(id, model, credentials)) return hostedKeyMessage(id, model);
+	if (!hostedPayer(id, model, credentials)) return hostedKeyMessage(id, model, plansAllowed);
 	return keyProfile ? null : "This deployment has no supported hosted profile.";
 }
 
@@ -870,3 +876,6 @@ export function checksSentence(id: HarnessId, sandboxed = false): string {
 		? "The platform runs your repository's saved checks when it ends a turn, and sends it back with what fails."
 		: "";
 }
+
+/** The agents the account's own plans and keys pay for, wherever they run (`usesAccountModels`): Windlass. */
+export const ACCOUNT_AGENTS: readonly HarnessId[] = HARNESS_IDS.filter(usesAccountModels);

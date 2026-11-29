@@ -63,7 +63,7 @@ import {
 import { plannerMachines } from "../machines/details.js";
 import type { ChildPlacement, HostedSize, HostedSplit, ItemFeed, PlanSubtask, SpendUsage } from "../contract.js";
 import { mergeUsage, modelUsageSince } from "../factory/cost.js";
-import { hostedCredentials, readConnections } from "../credentials/index.js";
+import { chatgptSignIn, hostedCredentials, readConnections } from "../credentials/index.js";
 import { itemHarnessProblem, knownHarness, subtaskHarnessProblem } from "../sandbox/harnesses.js";
 import { itemSessionId } from "../factory/feature-ids.js";
 import { featureBranch, subtaskBranch } from "../github/feature.js";
@@ -2083,9 +2083,10 @@ export async function placementInventory(
 	const personal = [...c.vars.sessions.values()].filter(s => !s.item && s.status !== "idle");
 	for (const m of machines)
 		m.personalRunning = personal.filter(s => s.place.kind === "machine" && s.place.machineId === m.machineId).length;
-	const [catalogs, hosted, accounts, defaults, fresh] = await Promise.all([
+	const [catalogs, hosted, chatgpt, accounts, defaults, fresh] = await Promise.all([
 		models(),
 		hostedCredentials(c.db, c.key[0]!),
+		chatgptSignIn(c.db, c.key[0]!),
 		providerAccounts(c.db, Date.now()),
 		partDefaults(c, repositories),
 		snapshotRepository === undefined
@@ -2103,6 +2104,7 @@ export async function placementInventory(
 		machines,
 		models: catalogs,
 		hostedCredentials: hosted,
+		chatgpt,
 		limited: limitedAccounts(accounts),
 		dailyTokenWait: accountTokenWait(c),
 		snapshotPlaces: fresh,

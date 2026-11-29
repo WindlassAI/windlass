@@ -24,6 +24,7 @@ import { isolationName } from "../contract/isolation.js";
 import { payWithFor } from "../pay-with.js";
 import {
 	PAY_WITH_HINT,
+	DEFAULT_AGENT,
 	type AcpProfile,
 	type ChatgptSignIn,
 	type HostedCredential,
@@ -103,8 +104,10 @@ export interface Credentials {
 	keys: readonly ModelProvider[];
 	/** Connected plans the account may use. */
 	plans?: readonly PlanProvider[];
-	/** Whether the ChatGPT plan is connected (Windlass's own models). Absent: what pays for Windlass is not judged. */
+	/** Whether the ChatGPT plan pays for Windlass's own models here (`chatgptPays`). Absent: what pays for Windlass is not judged. */
 	chatgpt?: boolean;
+	/** The ChatGPT plan is connected but may not pay here: `WLP_PLAN_USERS` leaves this user out of hosted plan runs. */
+	chatgptOff?: boolean;
 	/** Connections → Pay with. Absent: the defaults. */
 	payWith?: readonly PayWithChoice[];
 }
@@ -132,6 +135,7 @@ export type Code =
 	| "no_relay"
 	| "nothing_pays"
 	| "windlass_not_connected"
+	| "chatgpt_plan_off"
 	| "runner_outdated"
 	| "runner_signing_disabled"
 	| "machine_not_connected"
@@ -233,8 +237,12 @@ const RULES: Record<Code, { says: (w: Words) => string; fix?: (w: Words) => Fix 
 		fix: () => connect,
 	},
 	windlass_not_connected: {
-		says: w => windlassUnpaid(w.detail).says,
-		fix: w => windlassUnpaid(w.detail).fix,
+		says: w => windlassUnpaid(w.agent, w.detail).says,
+		fix: w => windlassUnpaid(w.agent, w.detail).fix,
+	},
+	chatgpt_plan_off: {
+		says: () => PLAN_OFF,
+		fix: w => planOffFix(w.agent, w.detail === WITH_KEYS),
 	},
 	runner_outdated: {
 		says: w => `The runner ${w.place} is too old for this platform.`,
@@ -313,38 +321,53 @@ function unattendedProfiles(acp: AcpProfile, role: Role): SandboxProfileId[] {
 }
 
 /**
- * Windlass, at any place: its own models run on the ChatGPT plan, a `provider/…` model on that provider's key. No
- * model named is the account's default (`windlassModels`), which anything connected pays for.
+ * Windlass, at any place: its own models run on the ChatGPT plan where it may pay there, a `provider/…` model on that
+ * provider's key. No model named is the account's default (`windlassModels`), which anything that pays here pays for.
  */
-function windlassPayer({ chatgpt, keys }: Credentials, model: string | undefined): Refusal | null {
+function windlassPayer({ chatgpt, chatgptOff, keys }: Credentials, model: string | undefined): Refusal | null {
 	if (chatgpt === undefined) return null;
-	if (!chatgpt && keys.length === 0) return { code: "windlass_not_connected" };
-	if (!model) return null;
 	const provider = windlassProvider(model);
-	if (provider ? keys.includes(provider) : chatgpt) return null;
+	if (provider ? keys.includes(provider) : chatgpt || (!model && keys.length > 0)) return null;
+	if (!provider && chatgptOff) return { code: "chatgpt_plan_off", ...(keys.length > 0 && { detail: WITH_KEYS }) };
+	if (!chatgpt && !chatgptOff && keys.length === 0) return { code: "windlass_not_connected" };
 	return { code: "windlass_not_connected", detail: model };
 }
 
-/** The rule `windlass_not_connected` in words: the same wherever Windlass runs. */
-function windlassUnpaid(model: string | undefined): { says: string; fix: Fix } {
-	const name = harnessName("windlass");
-	if (!model) return { says: `Nothing connected can pay for ${name}.`, fix: connect };
+/** `WLP_PLAN_USERS` leaves this user out: the ChatGPT plan pays for no hosted turn of theirs. */
+const PLAN_OFF = "Your ChatGPT plan isn't enabled for hosted runs on this account.";
+
+/** `chatgpt_plan_off`'s detail where the account has a key whose models it could choose. */
+const WITH_KEYS = "keys";
+
+const planOffFix = (agent: string, withKeys: boolean): Fix => ({
+	text: withKeys
+		? `Run ${agent} on your own machine, or choose a model of one of your keys.`
+		: `Run ${agent} on your own machine, or add a key on Connections.`,
+	where: "connections",
+});
+
+/** The rule `windlass_not_connected` in words, the same wherever Windlass runs: a fix for a way to pay that exists. */
+function windlassUnpaid(agent: string, model: string | undefined): { says: string; fix: Fix } {
+	if (!model) return { says: `Nothing connected can pay for ${agent}.`, fix: connect };
 	const text = windlassProvider(model)
 		? "Add a key for its provider on Connections, or choose another model."
 		: "Connect your ChatGPT plan on Connections, or choose a model of one of your keys.";
-	return { says: `Nothing connected can pay for ${model} with ${name}.`, fix: { text, where: "connections" } };
+	return { says: `Nothing connected can pay for ${model} with ${agent}.`, fix: { text, where: "connections" } };
 }
 
-/** The rule `windlass_not_connected` as one line, for a turn that finds the same (agent-session.ts). */
-export const windlassUnpaidText = (model?: string) => {
-	const { says, fix } = windlassUnpaid(model);
-	return `${says} ${fix.text}`;
-};
-
-/** Why what the account connected cannot pay for Windlass with `model` (absent: the account's default), wherever it runs; null when it can. */
+/**
+ * Why what the account connected cannot pay for Windlass with `model` (absent: the account's default), in the launch
+ * check's one line; null when it can. A turn that finds the same says this (agent-session.ts).
+ */
 export function windlassRefusal(credentials: Credentials, model?: string): string | null {
 	const found = windlassPayer(credentials, model);
-	return found && windlassUnpaidText(found.detail);
+	if (!found) return null;
+	const agent = harnessName(DEFAULT_AGENT);
+	const { says, fix } =
+		found.code === "chatgpt_plan_off"
+			? { says: PLAN_OFF, fix: planOffFix(agent, found.detail === WITH_KEYS) }
+			: windlassUnpaid(agent, found.detail);
+	return `${says} ${fix.text}`;
 }
 
 function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {
@@ -393,7 +416,8 @@ export function windlassCredentials(
 	given: { credentials: readonly HostedCredential[]; chatgpt: ChatgptSignIn },
 	onMachine: boolean,
 ): Credentials {
-	return { keys: credentialsOf(given.credentials).keys, chatgpt: chatgptPays(given.chatgpt, onMachine) };
+	const chatgpt = chatgptPays(given.chatgpt, onMachine);
+	return { keys: credentialsOf(given.credentials).keys, chatgpt, chatgptOff: given.chatgpt.connected && !chatgpt };
 }
 
 /** A refusal as one line: the rule, then what to do about it. */

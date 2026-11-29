@@ -3642,7 +3642,7 @@ async function main(server: Server | null): Promise<void> {
 					await user.forgetChatgpt();
 					assert((await user.chatgpt()).connected === false, "a forgotten sign-in is still reported");
 					// Each prompt pins the ChatGPT plan: a session that ran a moment ago is refused before a turn starts too.
-					const unsigned = await refused(() => watches[1]!.conn.prompt({ text: "hello again" }), "chatgpt_required");
+					const unsigned = await refused(() => watches[1]!.conn.prompt({ text: "hello again" }), "harness_signed_out");
 					assert(
 						watches[1]!.items.filter(item => item.kind === "windlass" && item.turn === 2).length === 0,
 						"a turn started after the sign-in was forgotten",
@@ -3654,6 +3654,8 @@ async function main(server: Server | null): Promise<void> {
 						() => user.createSession({ profile: availableProfile as never }),
 						"harness_signed_out",
 					);
+					// One situation, one sentence: the running session's turn says what the launch check says.
+					assert(unsigned === message, `the turn said "${unsigned}", the launch "${message}"`);
 
 					let stored = "the server's actor data is not at hand";
 					if (server) {

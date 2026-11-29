@@ -194,7 +194,14 @@ import {
 } from "../github/state.js";
 import { getLayer } from "../layer.js";
 import { initialSessionModes } from "../sandbox/profiles.js";
-import { type Code, availability, credentialsOf, refusalText, windlassCredentials } from "../sandbox/availability.js";
+import {
+	type Code,
+	availability,
+	credentialsOf,
+	refusalText,
+	windlassCredentials,
+	windlassRefusal,
+} from "../sandbox/availability.js";
 import { codexModes } from "../sandbox/codex-modes.js";
 import {
 	DEFAULT_AGENT,
@@ -1191,6 +1198,7 @@ const REFUSAL_CODES: Record<Code, string> = {
 	no_relay: "profile_unavailable",
 	nothing_pays: "harness_signed_out",
 	windlass_not_connected: "harness_signed_out",
+	chatgpt_plan_off: "harness_signed_out",
 	runner_outdated: "runner_outdated",
 	runner_signing_disabled: "runner_signing_disabled",
 	machine_not_connected: "machine_not_connected",
@@ -1374,7 +1382,9 @@ async function makeSession(
 					: await modelsOf(c, profile.demo);
 		const model = modelInput(() => chosenModel(models, input.model), options && machine ? "bad_input" : undefined);
 		if (credentials && acp && !hostedPayer(acp.id, model, credentials))
-			throw new UserError(hostedKeyMessage(harness, model), { code: "harness_signed_out" });
+			throw new UserError(hostedKeyMessage(harness, model, (await connections()).chatgpt.plansAllowed), {
+				code: "harness_signed_out",
+			});
 		// An item's effort runs every turn, unwatched: only one its agent reported is taken.
 		if (item?.effort !== undefined)
 			modelInput(() => checkItemEffort(models, model, item.effort, caps.models === "harness"));
@@ -3987,6 +3997,15 @@ export const user = actor({
 		): Promise<PayerAnswer | null> => {
 			requireServiceFor(c, "call");
 			return turnPayer(c, input.sessionId, input.model, input.keyOnce === true, input.machine === true);
+		},
+		/**
+		 * Why nothing the account connects now pays for Windlass's `model` at a place, in the launch check's words
+		 * (`windlassRefusal`), for a turn that finds no credential; null when something does.
+		 */
+		internalWindlassRefusal: async (c, input: { model: string; onMachine: boolean }): Promise<string | null> => {
+			requireServiceFor(c, "call");
+			const connections = await readConnections(c.db, c.key[0]!, []);
+			return windlassRefusal(windlassCredentials(connections, input.onMachine === true), String(input.model));
 		},
 		/** What a plan's relay saw the provider say of it (credentials/plan-health.ts), while it is at `generation`. */
 		internalObservePlan: async (c, provider: PlanProvider, generation: string, seen: RelaySeen): Promise<void> => {
