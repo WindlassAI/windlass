@@ -60,9 +60,9 @@ test("the status comment: posted on filing and edited after, naming the pull req
 		commentId: stableId("i_6481744dae9cecef:status"),
 		edit: true,
 		body:
-			`**Windlass is on this for Maya** · [Open in Windlass](${url}) (only Maya can open it)\n\n` +
-			"**Status:** Draft. Waiting for Maya to start it in Windlass.\n\n" +
-			"Plan first: Windlass writes a plan, and Maya approves it before any code is written.",
+			`**Windlass is on this for Maya** · [Open in Windlass](${url}) (only they can open it)\n\n` +
+			"**Status:** Draft. Waiting to be started in Windlass.\n\n" +
+			"Plan first: Windlass writes a plan and waits for approval before any code is written.",
 	});
 	assert.match(
 		body(linearWrite({ key: "status", revision: 3 }, scene({ state: "working", pr })))!,
@@ -101,7 +101,7 @@ test("the notices: the plan's parts and budget, the question itself, ready for r
 	assert.deepEqual(asked, {
 		key: "comment",
 		commentId: stableId("i_6481744dae9cecef:ask:q1"),
-		body: `Maya, Windlass has a question about this issue for you: [Open in Windlass](${url}) (only Maya can open it).\n\n> Keep the old endpoint\n> for a release?`,
+		body: `Maya, Windlass has a question about this issue for you: [Open in Windlass](${url}).\n\n> Keep the old endpoint\n> for a release?`,
 	});
 	const featurePlan = {
 		subtasks: [{ title: "API" }, { title: "UI" }, { title: "Tests" }],
@@ -109,7 +109,7 @@ test("the notices: the plan's parts and budget, the question itself, ready for r
 	} as unknown as FactoryItem["featurePlan"];
 	assert.equal(
 		body(linearWrite({ key: "notice", id: "plan:q2", notice: "plan", question: "q2" }, scene({ featurePlan }))),
-		`Maya, the plan for this issue is ready for your approval: [Open in Windlass](${url}) (only Maya can open it).\n\n` +
+		`Maya, the plan for this issue is ready for your approval: [Open in Windlass](${url}).\n\n` +
 			"3 parts, with a budget of $5:\n- API\n- UI\n- Tests",
 	);
 	assert.equal(

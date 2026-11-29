@@ -8,7 +8,7 @@ import { hostCaps } from "../codehost/capabilities.js";
 import { postFor, resolvedLine, statusMessage, type SlackEffect, type SlackItem } from "./thread.js";
 
 const url = "https://windlass.test/items/i_1";
-const words = { title: "Search work", lead: "Plan ready. Waiting for <@U1> to approve it here." };
+const words = { title: "Search work", lead: "<@U1>, plan ready, waiting for approval here." };
 const question = (over: Partial<ItemQuestion> = {}): ItemQuestion => ({
 	id: "q1",
 	kind: "turn_refused",
@@ -79,7 +79,7 @@ test("plan post summarises the plan in plain words, cuts long lists and offers A
 		"builder text is plain_text only",
 	);
 	assert.match(full, /Plan for Search work/);
-	assert.match(full, /Waiting for <@U1> to approve it here/);
+	assert.match(full, /<@U1>, plan ready, waiting for approval here/);
 	assert.match(full, /Part 9/);
 	assert.doesNotMatch(full, /Part 10/);
 	assert.match(full, /and 2 more/);
@@ -105,7 +105,7 @@ test("plan post summarises the plan in plain words, cuts long lists and offers A
 	assert.deepEqual(JSON.parse(String(buttons[0]!.value)), { i: "i_1", q: "plan-q", v: 2, c: "approve" });
 	assert.doesNotMatch(post.brief.text, /Ship/);
 	assert.doesNotMatch(texts(post.brief.blocks), /Ship/);
-	assert.match(texts(post.brief.blocks), /\*Search work\*\\nPlan ready\. Waiting for <@U1>/);
+	assert.match(texts(post.brief.blocks), /\*Search work\*\\n<@U1>, plan ready, waiting for approval/);
 	assert.deepEqual(
 		elements(ready.brief.blocks).map(b => b.action_id),
 		["approve", "revise", "open"],
@@ -464,7 +464,7 @@ test("the status message follows the item with one line, its mode and its link",
 	);
 	const shown = texts(planning.brief.blocks);
 	assert.match(shown, /🔵 \*Add &lt;dark&gt; mode\*\\nWriting a plan\./);
-	assert.match(shown, /Plan first: Windlass writes a plan, and <@U1> approves it/);
+	assert.match(shown, /Plan first: Windlass writes a plan and waits for approval/);
 	assert.ok(shown.includes(`<${url}|Open in Windlass>`));
 	assert.match(texts(statusMessage(slackItem({ state: "done" }), page, url).brief.blocks), /🟢/);
 });

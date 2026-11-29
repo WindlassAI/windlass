@@ -205,11 +205,12 @@ export function postFor(s: SlackItem, page: Page, effect: SlackEffect, url: stri
 		if (!question || question.id !== effect.question) return null;
 		if (effect.event === "plan" && page.plan) {
 			const changed = page.plan.version > 1 ? " Changed after your note." : "";
-			const lead = statusLine({ kind: "plan_waiting" }, placeOf(s, page, "here"), owner) + changed;
+			// The post that notifies: it names the person once, the status line does not.
+			const lead = `${owner}, ${statusLine({ kind: "plan_waiting" }, placeOf(s, page, "here"), owner).replace(/^P/, "p")}${changed}`;
 			return planPost(s.item.id, question, page.plan, url, words(lead));
 		}
 		const place = placeOf(s, page, answersHere(question, page) ? "here" : "in Windlass");
-		const lead = statusLine({ kind: "question_waiting" }, place, owner);
+		const lead = `${owner}, ${statusLine({ kind: "question_waiting" }, place, owner).replace(/^W/, "w")}`;
 		return questionPost(s.item.id, question, url, words(lead), page.plan);
 	}
 	const status = eventStatus(s, effect);
