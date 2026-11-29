@@ -1565,8 +1565,8 @@ async function claudeChecks(
 				assert((await user.listItems()).length === before, "a refused filing left an item");
 				const planFirst = await user.createItem({ ...raw, place, mode: "orchestrate", start: false });
 				assert(
-					planFirst.mode === "orchestrate" && planFirst.resolved?.agent === "windlass",
-					"Choosing Claude Code changed the planning role",
+					planFirst.mode === "orchestrate" && planFirst.resolved?.agent === "claude",
+					"A Plan-first item was not planned by the agent that builds it",
 				);
 				await user.actOnItem({ id: planFirst.id, action: { kind: "cancel" } });
 				const item = await user.createItem({ ...raw, place, mode: "single", profile });
@@ -1584,7 +1584,7 @@ async function claudeChecks(
 					}),
 				);
 				await user.actOnItem({ id: item.id, action: { kind: "cancel" } }).catch(() => undefined);
-				return "unavailable placements asked, Windlass plans, compatible Claude Code builder in bypassPermissions";
+				return "unavailable placements asked, Claude Code plans what it builds, compatible builder in bypassPermissions";
 			});
 			await check("Claude bounds the serialized item, live deltas and reconnect text", async () => {
 				const { id } = await acpSession();

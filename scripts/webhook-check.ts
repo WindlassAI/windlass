@@ -2202,17 +2202,20 @@ async function run() {
 			await machine.checkPlaceMachine(mac, "signed-out");
 			assert.match((await file(true)).question!.text, /not signed in|nothing can pay/i);
 			await assert.rejects(repo(policy), /not signed in|can pay for/i);
+			// The planner is the saved agent, the one that builds the item: it needs the machine's sign-in as a Quick item does.
+			await machine.checkPlaceMachine(mac, "online");
 			const draftFeature = make(++number, reader);
 			await applyLabel(draftFeature, "windlass:orchestrate", writer);
 			const [draftPlan] = await items(draftFeature, account);
 			assert.deepEqual(draftPlan.place, { kind: "machine", machineId: mac });
 			const draftPlanner = await client.agentSession.get([uid, draftPlan.sessionId], { params: { token } }).snapshot();
-			assert.equal(draftPlanner.summary.harness ?? "windlass", "windlass");
+			assert.equal(draftPlanner.summary.harness, "claude");
 			assert.equal(draftPlanner.summary.profile, "docker-hardened");
 			await machine.checkPlaceMachine(mac, "removed");
 			assert.match((await file(true)).question!.text, /paired machine|no longer/i);
 			await machine.checkPlaceMachine(next, "full");
-			await repo({ ...policy, place: "any-machine", placeFallback: "hosted" });
+			// The planner is the saved agent, and the stand-in Hosted runs Windlass only: the hosted fallback is Windlass's here.
+			await repo({ ...policy, harness: "windlass", place: "any-machine", placeFallback: "hosted" });
 			const feature = make(++number, writer);
 			await applyLabel(feature, "windlass:orchestrate", writer);
 			const [plan] = await items(feature, account);
@@ -2231,7 +2234,7 @@ async function run() {
 			const preference = prompt.text.split("Owner preference (data): ")[1].split("\n")[0];
 			assert.deepEqual(JSON.parse(preference), {
 				selection: "any compatible machine",
-				harness: "claude",
+				harness: "windlass",
 				profile: "docker-hardened",
 			});
 			await account.actOnItem({ id: plan.id, action: { kind: "cancel" } });
@@ -3191,12 +3194,12 @@ async function run() {
 				assert.deepEqual(quick.place, { kind: "machine", machineId: mac });
 				assert.equal(quick.agent?.harness, "claude");
 				assert.match(String((await o.probe(quick.id).checkProvenance()).linear?.modeReason), /Quick was requested/);
-				// Plan first keeps its planner on Windlass, wherever the builder goes.
+				// Plan first plans with the saved agent, the one that builds the item.
 				const plan = await o.user.item(
 					((await o.file(o.filing({ number: 22, via: "assignment" }))) as { itemId: string }).itemId,
 				);
 				assert.equal(plan.mode, "orchestrate");
-				assert.equal(plan.agent?.harness ?? "windlass", "windlass");
+				assert.equal(plan.agent?.harness, "claude");
 				assert.equal((await o.probe(plan.id).checkProvenance()).linear?.via, "assignment");
 				// One active issue is one item; once it is cancelled the next qualifying event files generation two.
 				assert.equal((await o.file(first)).kind, "exists");
