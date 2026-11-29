@@ -16,7 +16,7 @@ import { test } from "node:test";
 import type { FactoryItem } from "../factory/types.js";
 import { sourceEffects } from "./effects.js";
 import { SOURCE_IDS, type SourceBinding } from "./types.js";
-import { itemUpdates } from "./updates.js";
+import { itemUpdates, resolution } from "./updates.js";
 
 interface Recorded {
 	where: "take" | "create";
@@ -242,7 +242,11 @@ test("a Linear issue hears every status change, a notice when someone must act, 
 test("a plan question that replaces one closed with no one's answer moves the status but posts no second notice", () => {
 	const id = "i_twice";
 	const run = { n: 1, step: { n: 1, attempt: 1, kind: "refine" }, ci: null };
-	const ask = (n: number, kind: string) => ({ id: `${id}:q${n}`, kind, choices: [{ id: "approve", label: "Approve" }] });
+	const ask = (n: number, kind: string) => ({
+		id: `${id}:q${n}`,
+		kind,
+		choices: [{ id: "approve", label: "Approve" }],
+	});
 	const base = { id, state: "waiting", pr: null, featurePlan: { status: "proposed" }, filedTurn: `${id}:1:1:1`, run };
 	const before = { ...base, revision: 5, question: ask(5, "plan_approval") };
 	const next = { ...base, revision: 6, question: ask(6, "single_suggested") };
@@ -252,7 +256,7 @@ test("a plan question that replaces one closed with no one's answer moves the st
 		{ kind: "plan", question: `${id}:q6` },
 	]);
 	const meta = { meta: { linear: {}, jira: {}, slack: {} } } as Recorded;
-	const effects = rows(sourceEffects(bindingsOf(meta), updates, next as FactoryItem, { url: "u" }));
+	const effects = sourceEffects(bindingsOf(meta), updates, next as FactoryItem, { url: "u" });
 	assert.equal(
 		effects.some(effect => "notice" in effect),
 		false,
@@ -260,4 +264,44 @@ test("a plan question that replaces one closed with no one's answer moves the st
 	);
 	// Slack posts the new card: it is where the question is answered.
 	assert.ok(effects.some(effect => effect.kind === "slack_write" && effect.event === "plan"));
+});
+
+test("a plan its person edited (answers saved, say) is shown in its Slack card again, with no closing line", () => {
+	const id = "i_edited";
+	const run = { n: 1, step: { n: 1, attempt: 1, kind: "refine" }, ci: null };
+	const ask = (n: number) => ({
+		id: `${id}:q${n}`,
+		kind: "plan_approval",
+		choices: [{ id: "revise", label: "Revise" }],
+	});
+	const base = { id, state: "waiting", pr: null, featurePlan: { status: "proposed" }, filedTurn: `${id}:1:1:1`, run };
+	const before = { ...base, revision: 5, question: ask(5) };
+	const next = { ...base, revision: 6, question: ask(6) };
+	const updates = itemUpdates(
+		before as FactoryItem,
+		next as FactoryItem,
+		{ kind: "edit_plan", by: "person:u" } as { kind: string },
+	);
+	assert.deepEqual(updates, [
+		{ kind: "question_resolved", question: `${id}:q5`, how: "closed" },
+		{ kind: "plan", question: `${id}:q6`, edited: `${id}:q5` },
+	]);
+	const meta = { meta: { slack: {} } } as Recorded;
+	assert.deepEqual(rows(sourceEffects(bindingsOf(meta), updates, next as FactoryItem, { url: "u" })), [
+		{ kind: "slack_write", event: "plan", key: `${id}:plan:${id}:q6`, question: `${id}:q6`, replaces: `${id}:q5` },
+	]);
+	// Anything else that replaces a plan question posts a new card.
+	const replanned = itemUpdates(before as FactoryItem, next as FactoryItem, { kind: "turn_ended" });
+	assert.deepEqual(replanned.at(-1), { kind: "plan", question: `${id}:q6` });
+});
+
+test("approving one implementer by its own action closes the plan question as the person's choice, not as closed", () => {
+	const question = { id: "i_x:q6", choices: [{ id: "orchestrate_anyway", label: "Ask for subtasks" }] };
+	assert.deepEqual(resolution(question, { kind: "run_single", by: "person:u_1" } as { kind: string }), {
+		approved: false,
+		choice: "Approve the current session as one implementer",
+		picked: "run_single",
+		by: "web",
+	});
+	assert.equal(resolution(question, { kind: "run_single", by: "platform" } as { kind: string }), "closed");
 });

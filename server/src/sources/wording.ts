@@ -241,10 +241,7 @@ export function modeLine(reason: ModeReason, _owner: string, bug = "the `bug` la
 /** The new messages that notify someone who must act; the status line says the same quietly. */
 export const notices = {
 	plan: (owner: string, url: string, place: Place) =>
-		signed(
-			place,
-			`${owner}, the plan for ${place.subject} is ready for your approval: [Open in Windlass](${url}).`,
-		),
+		signed(place, `${owner}, the plan for ${place.subject} is ready for your approval: [Open in Windlass](${url}).`),
 	/** The question's own text stays in Windlass; a place that is not public quotes it under this line. */
 	question: (owner: string, url: string, place: Place) =>
 		signed(

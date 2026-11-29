@@ -20,7 +20,9 @@ import { APPROVALS } from "../factory/feature-plan.js";
 import { refusals } from "../sources/wording.js";
 import {
 	escapeText,
+	isPlanPress,
 	link,
+	planAnswerModal,
 	revisionModal,
 	withoutButtons,
 	type ButtonValue,
@@ -127,6 +129,7 @@ async function deliver(c: Ctx, d: SlackDelivery, generation: string | null, uid:
 /** What a pressed button shows until the press is taken. */
 function pending(value: ButtonValue): string {
 	if (value.q === "") return "Retrying…";
+	if (isPlanPress(value.c)) return "Saving…";
 	if (APPROVALS.has(value.c)) return "Approving…";
 	if (value.c === "orchestrate_anyway") return "Asking for a plan in parts…";
 	return "Sending your answer…";
@@ -184,6 +187,8 @@ async function interact(c: Ctx, a: SlackInteraction) {
 			version: a.value.v,
 			note: a.note,
 			slackUser: a.userId,
+			...(a.value.p !== undefined && { planQuestion: a.value.p }),
+			...(a.value.o !== undefined && { option: a.value.o }),
 		});
 	} catch (error) {
 		// A question closed meanwhile says so; anything else is pressable again.
@@ -365,12 +370,13 @@ export const slackWorkspace = actor({
 		},
 		async internalInteract(c, a: SlackInteraction) {
 			requireServiceFor(c, "call");
-			if (a.value.c === "revise" && a.note === undefined) {
+			if ((a.value.c === "revise" || a.value.c === "plan_write") && a.note === undefined) {
 				// The modal must open within three seconds of the press. Opening it changes nothing.
 				const { bearer, owner, refusal } = await authorize(c, a);
 				const where = { ...a.value, ch: a.channelId, ...(a.threadTs && { th: a.threadTs }) };
+				const modal = a.value.c === "revise" ? revisionModal : planAnswerModal;
 				if (!owner) await postPrivate(bearer, a.channelId, a.userId, refusal!, a.threadTs);
-				else await openView(bearer, a.trigger, revisionModal(where, MAX_NOTE_CHARS));
+				else await openView(bearer, a.trigger, modal(where, MAX_NOTE_CHARS));
 				return;
 			}
 			await c.db.execute("DELETE FROM inbox WHERE received<?", Date.now() - 7 * 86_400_000);
@@ -428,7 +434,10 @@ export const slackWorkspace = actor({
 					generation,
 				);
 				if (!mapping) throw unavailable();
-				await updateMessage(token(c, row), channel, ts, mapping.details === 1 && post.full ? post.full : post.brief);
+				const message = mapping.details === 1 && post.full ? post.full : post.brief;
+				await updateMessage(token(c, row), channel, ts, message);
+				// A message edited in place with fresh buttons (a plan whose answers were saved) takes a press again.
+				if (message.blocks?.some(b => b.type === "actions")) await c.db.execute("DELETE FROM pressed WHERE ts=?", ts);
 			});
 		},
 	},

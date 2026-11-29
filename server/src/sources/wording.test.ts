@@ -211,10 +211,7 @@ test("the issue's status message: whose item, the status line, the mode line onc
 test("the notices: the item's person for a plan or question, the issue's author for a review, no question text", () => {
 	const filed = binding("gitlab", { via: "label" });
 	const plan = noticeText("plan", item({}), filed, "gitlab", "u");
-	assert.equal(
-		plan,
-		"@parth, the plan for this issue is ready for your approval: [Open in Windlass](u).",
-	);
+	assert.equal(plan, "@parth, the plan for this issue is ready for your approval: [Open in Windlass](u).");
 	const asked = item({ question: { id: "q", kind: "agent_ask", text: "Secret?" } as never });
 	assert.doesNotMatch(noticeText("question", asked, filed, "gitlab", "u")!, /Secret/);
 	assert.equal(
@@ -259,10 +256,7 @@ test("Slack's refusals name the repository, link Settings and give the reset in 
 
 test("a place whose person answers there says so, and the owner's review notice says the cost", () => {
 	const slack: Place = { ...github, public: false, answers: "here" };
-	assert.equal(
-		statusLine({ kind: "plan_waiting" }, slack, "<@U1>"),
-		"Plan ready, waiting for approval here.",
-	);
+	assert.equal(statusLine({ kind: "plan_waiting" }, slack, "<@U1>"), "Plan ready, waiting for approval here.");
 	assert.match(statusLine({ kind: "plan_waiting" }, github, "@x"), /approval in Windlass\.$/);
 	assert.equal(
 		notices.readyForYou("<@U1>", 42, 1.2, slack),

@@ -47,7 +47,8 @@ type Event =
 	| "reopened";
 /**
  * One write to the item's thread. `line`: how a question closed (our mrkdwn); `asked`: the change its person asked for
- * (their own words, shown only where details are); `note`: who and why for an ending or running again.
+ * (their own words, shown only where details are); `note`: who and why for an ending or running again; `replaces`: the
+ * plan question whose card a plan edited by its person is shown in, in place.
  */
 export type SlackEffect = {
 	kind: "slack_write";
@@ -57,6 +58,7 @@ export type SlackEffect = {
 	line?: string;
 	asked?: string;
 	note?: EndNote;
+	replaces?: string;
 };
 
 // Answers said as what was done, like an approval.
@@ -204,10 +206,11 @@ export function postFor(s: SlackItem, page: Page, effect: SlackEffect, url: stri
 		const question = page.question;
 		if (!question || question.id !== effect.question) return null;
 		if (effect.event === "plan" && page.plan) {
-			const changed = page.plan.version > 1 ? " Changed after your note." : "";
+			// A plan the person edited (answered its questions, say) is shown in its card again: their note changed nothing.
+			const changed = page.plan.version > 1 && !effect.replaces ? " Changed after your note." : "";
 			// The post that notifies: it names the person once, the status line does not.
 			const lead = `${owner}, ${statusLine({ kind: "plan_waiting" }, placeOf(s, page, "here"), owner).replace(/^P/, "p")}${changed}`;
-			return planPost(s.item.id, question, page.plan, url, words(lead));
+			return planPost(s.item.id, question, page.plan, url, words(lead), s.owner);
 		}
 		const place = placeOf(s, page, answersHere(question, page) ? "here" : "in Windlass");
 		const lead = `${owner}, ${statusLine({ kind: "question_waiting" }, place, owner).replace(/^W/, "w")}`;
@@ -265,7 +268,16 @@ export async function performSlackWrite(
 			if (posted) await io.update(posted.ts, resolvedPost(JSON.parse(posted.post), effect));
 		} else {
 			const post = postFor(s, page, effect, url);
-			if (post) {
+			const [replaced] = post && effect.replaces ? await kept(effect.replaces) : [];
+			if (post && replaced) {
+				await io.update(replaced.ts, post);
+				await db.execute(
+					"INSERT OR IGNORE INTO slack_messages VALUES(?,?,?)",
+					effect.question,
+					replaced.ts,
+					JSON.stringify(post),
+				);
+			} else if (post) {
 				const ts = await io.post(post, threadTs);
 				const name = effect.event === "started" ? "status" : effect.question;
 				if (name)
