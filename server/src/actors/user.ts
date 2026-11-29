@@ -198,6 +198,7 @@ import { type Code, availability, credentialsOf, refusalText } from "../sandbox/
 import { codexModes } from "../sandbox/codex-modes.js";
 import {
 	capabilitiesOf,
+	connectedAgent,
 	hostedCatalog,
 	hostedKeyMessage,
 	hostedPayer,
@@ -214,7 +215,13 @@ import { CREDENTIAL_TABLES, credentialActions, hostedCredentials } from "../cred
 import { PAY_WITH_TABLE, PayWithProblem, payWithPatchOf, readPayWith, savePayWith } from "../pay-with.js";
 import { PAY_ONCE_TABLE, type PayerAnswer, turnPayer, useKeyOnce } from "./user-payer.js";
 import { planReading, relaySeenOf } from "../credentials/plan-health.js";
-import { MODEL_PLAN_COLUMNS, moveSignInToPlan, observePlan, planStatuses } from "../credentials/plans.js";
+import {
+	MODEL_PLAN_COLUMNS,
+	loadChatgptSignIn,
+	moveSignInToPlan,
+	observePlan,
+	planStatuses,
+} from "../credentials/plans.js";
 import {
 	ACCOUNT_SECRETS_TABLE,
 	ACCOUNT_SECRET_PROJECT,
@@ -1217,7 +1224,12 @@ async function makeSession(
 	if (input.size !== undefined && ![1, 2, 4].includes(input.size))
 		throw new UserError("Choose a sandbox size of 1, 2 or 4 slots.", { code: "bad_input" });
 	const size = item?.size ?? input.size ?? 1;
-	const harness = input.harness === undefined ? "windlass" : input.harness;
+	// With no agent named, the one the account's connections pay for (`connectedAgent`): Windlass wherever it can be.
+	const harness =
+		input.harness ??
+		(profile.demo
+			? "windlass"
+			: connectedAgent(await hostedCredentials(c.db, c.key[0]!), (await loadChatgptSignIn(c.db)) !== null));
 	if (knownHarness(harness) === null) throw new UserError("Choose an available harness.", { code: "bad_input" });
 	// The ACP agent's record; null for Windlass.
 	const acp = machineHarness(harness);

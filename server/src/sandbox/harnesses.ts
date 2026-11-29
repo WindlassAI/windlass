@@ -9,6 +9,7 @@ import {
 import type {
 	HarnessOptions,
 	HarnessId,
+	ModelChoice,
 	ModelList,
 	PlatformToolName,
 	SandboxProfileId,
@@ -348,9 +349,48 @@ export function windlassKeyModel(model: string, keys: readonly CheckedProvider[]
 	return hostedCatalog("windlass", keys)?.models.some(m => m.id === keyModel) ? keyModel : null;
 }
 
+/** Which of a key's models Windlass starts on, best first: the provider's mid-size model, then its largest, then any. */
+const KEY_DEFAULTS: Partial<Record<ModelProvider, readonly RegExp[]>> = {
+	openai: [/^gpt-[\d.]+-sol$/, /^gpt-[\d.]+$/],
+	anthropic: [/^claude-sonnet-[\d-]+$/, /^claude-opus-[\d-]+$/],
+	google: [/^gemini-[\d.]+-pro/, /^gemini-/],
+};
+
+/** The model Windlass runs with nothing chosen on an account whose keys alone pay for it: the newest of the first key's preferred family. */
+function keyDefault(models: readonly ModelChoice[]): string | undefined {
+	const first = windlassProvider(models[0]?.id);
+	if (!first) return models[0]?.id;
+	const own = models.map(m => m.id).filter(id => windlassProvider(id) === first);
+	const bare = (id: string) => id.slice(first.length + 1);
+	for (const family of KEY_DEFAULTS[first] ?? []) {
+		const [newest] = own
+			.filter(id => family.test(bare(id)))
+			.sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+		if (newest) return newest;
+	}
+	return own[0];
+}
+
+/**
+ * Windlass's models for an account: its ChatGPT plan's, then its keys'. With no ChatGPT plan the keys' models are the
+ * whole list and one of them is the default: a model only a plan pays for is not offered to someone without the plan.
+ */
 export function windlassModels(account: ModelList, keys: readonly CheckedProvider[]): ModelList {
 	const checked = hostedCatalog("windlass", keys)?.models.filter(m => m.id !== "default") ?? [];
+	const fallback = account.source === "signed-out" ? keyDefault(checked) : undefined;
+	if (fallback) return { ...account, models: checked, defaultModel: fallback };
 	return { ...account, models: [...account.models, ...checked] };
+}
+
+/**
+ * The agent an account runs with nothing chosen: Windlass wherever a plan or key of the account pays for it, else the
+ * first agent one of them pays for (a Claude plan pays for Claude Code alone). Windlass too when nothing is connected.
+ */
+export function connectedAgent(credentials: readonly HostedCredential[], chatgpt: boolean): HarnessId {
+	if (chatgpt || hostedProviders("windlass", credentials).length) return "windlass";
+	return (
+		Object.values(machineHarnesses).find(profile => hostedProviders(profile.id, credentials).length)?.id ?? "windlass"
+	);
 }
 
 type KeyHarness = { id: AcpProfile["id"]; keyRelay?: true };

@@ -2,7 +2,7 @@
 import type { MachineSummary, ModelPlanStatus } from "@contract";
 import { describe, expect, it } from "vitest";
 import type { ConnectionInputs } from "./connections";
-import { payerWords } from "./run";
+import { payerWords, runOf } from "./run";
 
 const plan: ModelPlanStatus = {
 	provider: "openai",
@@ -43,5 +43,15 @@ describe("payerWords", () => {
 		expect(payerWords({ agent: "codex", payer: "machine", place: "hosted" }, [], null)).toBeNull();
 		expect(payerWords({ agent: "windlass", payer: "windlass", place: "hosted" }, [], inputs)).toBeNull();
 		expect(payerWords({ agent: "windlass", payer: "key", place: "hosted" }, [], inputs)).toBe("your key");
+	});
+});
+
+describe("the agent with nothing saved or chosen", () => {
+	it("is the one the account's connections pay for, under any saved or chosen agent", () => {
+		expect(runOf({}).agent).toBe("windlass");
+		expect(runOf({ connected: "claude" }).agent).toBe("claude");
+		expect(runOf({ connected: "claude" }, "planner").agent).toBe("claude");
+		expect(runOf({ connected: "claude", item: { harness: "windlass" } }).agent).toBe("windlass");
+		expect(runOf({ connected: "claude", item: { machineModel: "opus" } }).model).toBe("opus");
 	});
 });

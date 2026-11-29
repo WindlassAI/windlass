@@ -35,7 +35,7 @@ import { linkProps } from "../lib/router";
 import { useMachines } from "../state/machines";
 import { usePayerInputs } from "../state/connections";
 import { useApp, useAuth } from "../state/app";
-import { useCatalogs, useHostedCredentials, useModels, type AccountState } from "../state/hooks";
+import { useCatalogs, useConnectedAgent, useHostedCredentials, useModels, type AccountState } from "../state/hooks";
 import { CloudIcon, MachineIcon } from "./Icons";
 import { EffortSelect, ModelSelect } from "./ModelPicker";
 import { AgentGlyph } from "./ui/Pill";
@@ -80,6 +80,7 @@ function useRunInputs() {
 	const machines = useMachines(!!info?.machines);
 	const models = useModels();
 	const keys = useHostedCredentials();
+	const connected = useConnectedAgent(keys);
 	const catalogs = useCatalogs(machines.list);
 	const list = machines.list ?? (info?.machines ? null : []);
 	const keyProfile = !!info?.profiles.some(p => p.available && p.platformKeys);
@@ -111,7 +112,7 @@ function useRunInputs() {
 		const machine = typeof place === "object" ? list?.find(m => m.machineId === place.machine) : null;
 		return machine ? itemAgentProblem(machine, agent, profile ?? undefined) : null;
 	};
-	return { info, machines, list, models, sizes, modelsOf, agentProblem };
+	return { info, machines, list, models, sizes, connected, modelsOf, agentProblem };
 }
 type RunInputs = ReturnType<typeof useRunInputs>;
 
@@ -468,8 +469,13 @@ export function DefaultPlace({ account }: { account: AccountState }) {
 	const { saving, save, status } = useSave();
 	const defaults = account.settings?.defaults ?? null;
 	if (!defaults || !inputs.info) return <DefaultPlaceSkeleton />;
-	const run = runOf({ account: defaults, sizes: inputs.sizes });
-	const hosted = runOf({ account: defaults, item: { place: "hosted" }, sizes: inputs.sizes });
+	const run = runOf({ account: defaults, sizes: inputs.sizes, connected: inputs.connected });
+	const hosted = runOf({
+		account: defaults,
+		item: { place: "hosted" },
+		sizes: inputs.sizes,
+		connected: inputs.connected,
+	});
 	const change = (patch: AccountDefaultsPatch) =>
 		save(async () => {
 			const next = await client.user(auth).saveAccountDefaults(patch);
@@ -523,10 +529,10 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 				</div>
 			</Loading>
 		);
-	const run = runOf({ account: defaults, sizes: inputs.sizes });
+	const run = runOf({ account: defaults, sizes: inputs.sizes, connected: inputs.connected });
 	// Windlass's planning model: it plans and reviews what Windlass builds, and checks plans and writes summaries for
 	// every agent. Another agent plans and reviews what it builds itself, on the model it builds with.
-	const planning = runOf({ account: defaults, sizes: inputs.sizes }, "critic");
+	const planning = runOf({ account: defaults, sizes: inputs.sizes, connected: inputs.connected }, "critic");
 	const change = (patch: AccountDefaultsPatch) =>
 		save(async () => {
 			const next = await client.user(auth).saveAccountDefaults(patch);
@@ -623,6 +629,7 @@ export function RepositoryOverrides({
 		repository: defaults,
 		machines: inputs.list,
 		sizes: inputs.sizes,
+		connected: inputs.connected,
 	};
 	const run = runOf(layers);
 	const planning = runOf(layers, "critic");

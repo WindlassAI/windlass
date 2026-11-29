@@ -67,6 +67,7 @@ import { useApp, useAuth } from "../state/app";
 import { takeLaunchDraft, useGithub } from "../state/github";
 import { handOver } from "../state/handover";
 import {
+	useConnectedAgent,
 	useHostedCredentials,
 	allowanceState,
 	useAccount,
@@ -476,10 +477,12 @@ export function StartComposer({
 			})
 		: null;
 	// A work item runs what the server's resolver gives: its own choices, then the repository's, then yours.
+	const keys = useHostedCredentials();
 	const itemLayers = {
 		account: account.settings?.defaults,
 		repository: saved.defaults,
 		sizes: info?.hostedSizes,
+		connected: useConnectedAgent(keys),
 	};
 	const itemPlace =
 		placeChoice === undefined ? {} : { place: placeChoice === null ? ("hosted" as const) : { machine: placeChoice } };
@@ -522,7 +525,6 @@ export function StartComposer({
 			(itemMachineId && !chosenMachine && !machinesReading
 				? "The machine chosen can no longer be used, so this work item runs hosted."
 				: null));
-	const keys = useHostedCredentials();
 	const placeProfiles = chosenMachine ? chosenMachine.profiles : (info?.profiles ?? []);
 	const wantedHarness = harnessChoice ?? (item ? (destination?.harness ?? "windlass") : defaultRun.agent);
 	const hostedProfile = placeProfiles.find(p => p.available && p.platformKeys);

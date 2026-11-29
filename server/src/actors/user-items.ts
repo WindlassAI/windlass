@@ -62,7 +62,8 @@ import { plannerMachines } from "../machines/details.js";
 import type { ChildPlacement, HostedSize, HostedSplit, ItemFeed, PlanSubtask, SpendUsage } from "../contract.js";
 import { mergeUsage, modelUsageSince } from "../factory/cost.js";
 import { hostedCredentials } from "../credentials/index.js";
-import { itemHarnessProblem, knownHarness, subtaskHarnessProblem } from "../sandbox/harnesses.js";
+import { loadChatgptSignIn } from "../credentials/plans.js";
+import { connectedAgent, itemHarnessProblem, knownHarness, subtaskHarnessProblem } from "../sandbox/harnesses.js";
 import { itemSessionId } from "../factory/feature-ids.js";
 import { featureBranch, subtaskBranch } from "../github/feature.js";
 import { githubIntake } from "./github-intake.js";
@@ -1177,7 +1178,14 @@ async function makeItem(
 			(await getLayer()).sandboxes.sizes?.() ?? [],
 			accountLimits(c.vars.items.limits).plan,
 		);
-		context.deployment = { hostedSize: deploymentSize(offered.map(s => s.id)) };
+		// With no agent saved or chosen, the one the account's connections pay for (`connectedAgent`).
+		const connected = profile.demo
+			? null
+			: connectedAgent(await hostedCredentials(c.db, uid), (await loadChatgptSignIn(c.db)) !== null);
+		context.deployment = {
+			hostedSize: deploymentSize(offered.map(s => s.id)),
+			...(connected && { harness: connected }),
+		};
 		context.item = {
 			place: input.place,
 			reviewModel: input.reviewModel,
