@@ -4,6 +4,8 @@ The server serves the built web app and platform HTTP routes. A separate Rivet 3
 
 The arm64 staging run includes per-probe timings and a restore of the measured timeline. [Validation results](VALIDATION.md)
 
+To run a published release, with no checkout and nothing built on the host, follow [Self-hosting from a release](../../docs/self-hosting.md). This guide runs the stack from a checkout and is the reference for operating either.
+
 ## Bring up staging
 
 Use Docker Engine, Compose v2.24 or later, Bash, Git and OpenSSL. Run these commands from the repository root.
@@ -36,6 +38,8 @@ The engine's healthcheck, [`engine-ready.sh`](engine-ready.sh), reports healthy 
 [`engine.json`](engine.json) raises `storage.command_timeout_ms` to 10 minutes. With the default 5 s deadline, each step of a large index's clean-up is cut off and the clean-up starts over, indefinitely, so the engine never reports healthy and the server never starts. The cost is that a stuck storage command can hold its caller for up to 10 minutes.
 
 The engine image is tagged `SELFHOST_ENGINE_TAG` (default `3.1.1`), apart from the server's `SELFHOST_RELEASE`, so a server release leaves the running engine and its index alone. `dc up --build` rebuilds the engine under the same tag, and Compose replaces the engine only when the image or its service definition changed.
+
+The check reads the engine's counts by the metric names of Rivet 3.1.1. Absent series read as zero, which would pass for an idle engine, so `engine-ready.sh` reports any other engine release as not ready. When moving to another release, confirm the names in its `/metrics` output and add the release to the `validated` list in the script.
 
 ### Routing and a future live stack
 

@@ -17,7 +17,9 @@ at `/docs`, for example at <https://usewindlass.com/docs>.
 | [development.md](development.md) | Running from a checkout, the repository layout, every check, and the public pages' build |
 | [known-limitations.md](known-limitations.md) | What the platform does not do, or does only in part, and why |
 
-The Docker Compose kit for one Linux host has its own guide: [`deploy/selfhost/README.md`](../deploy/selfhost/README.md).
+To self-host from a published release, with no checkout and nothing built on the host, follow
+[self-hosting.md](self-hosting.md). The Docker Compose kit it is made from has the operator's guide:
+[`deploy/selfhost/README.md`](../deploy/selfhost/README.md).
 How to contribute is in [CONTRIBUTING.md](../CONTRIBUTING.md), and how to report a vulnerability in
 [SECURITY.md](../SECURITY.md).
 

@@ -25,7 +25,8 @@ setting() { sed -n "s/^$1=//p" -- "$stack" | tail -n 1; }
 private "$stack"
 project=$(setting COMPOSE_PROJECT_NAME)
 server=${SELFHOST_SERVER_ENV_FILE:-$(setting SELFHOST_SERVER_ENV_FILE)}
-server=${server:-../../.data/selfhost/$project.server.env}
+# The default of the Compose file beside this script: a release bundle's, or a checkout's.
+if [[ -f $kit/release.json ]]; then server=${server:-./$project.server.env}; else server=${server:-../../.data/selfhost/$project.server.env}; fi
 [[ $server == /* ]] || server="$kit/$server"
 private "$server"
 

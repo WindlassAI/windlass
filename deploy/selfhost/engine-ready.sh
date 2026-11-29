@@ -46,6 +46,16 @@ read -r boot </proc/sys/kernel/random/boot_id
 state=/tmp/windlass-engine-ready.${boot}.${fields[19]}
 if [[ -e $state.ready ]]; then echo "ready"; exit 0; fi
 
+# The counts below are read by the metric names of the engine releases listed here. Another release may name them
+# differently, and absent series read as zero, which would pass for an idle engine: refuse it until its names are
+# checked and it is added here.
+validated=' 3.1.1 '
+version=$(rivet-engine --version 2>/dev/null | awk 'NR == 1 { print $NF }')
+if [[ $validated != *" $version "* ]]; then
+  echo "engine ${version:-of an unknown version}: readiness is checked for$validated only (engine-ready.sh)"
+  exit 1
+fi
+
 metrics=$(get 6430 /metrics) || { echo "metrics: no answer"; exit 1; }
 # Absent series have never counted, so they add nothing.
 read -r stalled listed active inflight < <(awk '
