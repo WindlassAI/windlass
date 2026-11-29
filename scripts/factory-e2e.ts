@@ -382,7 +382,7 @@ await check("repo-setup: draft guides with imported notes and delete them on clo
 						"A skill's filed text was stored while notes were selected.",
 					);
 					const reason = proposal.path.includes("/bad-read/")
-						? "Smoke check exited 1."
+						? "Smoke check `test -f src` exited 1."
 						: proposal.path.includes("/bad-reference/")
 							? "a path it names is missing"
 							: proposal.path.includes("/unreviewed/")
@@ -400,7 +400,8 @@ await check("repo-setup: draft guides with imported notes and delete them on clo
 					"Missing static drop reason.",
 				);
 				assert(
-					filing.droppedBySmoke.length === 1 && filing.droppedBySmoke[0].reason === "Smoke check exited 1.",
+					filing.droppedBySmoke.length === 1 &&
+						filing.droppedBySmoke[0].reason === "Smoke check `test -f src` exited 1.",
 					"Missing smoke failure.",
 				);
 			}
@@ -410,6 +411,13 @@ await check("repo-setup: draft guides with imported notes and delete them on clo
 				"Skill preview appeared in the pull request body.",
 			);
 			assert(skills.droppedByReview.length === (repeat ? 0 : 1), "Missing review drop reason.");
+			const wiring = view.readiness.diagnosis?.wiring;
+			assert(
+				repeat
+					? wiring?.outcome === "skipped"
+					: wiring?.outcome === "ran" && wiring.notes.kept === 1 && wiring.notes.dropped === 1,
+				"Wrong wiring pass result: " + JSON.stringify(wiring),
+			);
 			assert(
 				!pull.body.includes("windlass-platform:verified") && !pull.body.includes("What was verified"),
 				"Setup PR contains session verification.",

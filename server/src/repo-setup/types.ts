@@ -12,8 +12,18 @@ export interface SkillFiling {
 	refusedLines?: { path: string; line: number; text: string; reason: string }[];
 }
 
+/** The read-only wiring pass before the draft: what it found, or why it did not run. */
+export interface WiringDiagnosis {
+	outcome: "ran" | "skipped" | "failed" | "timed_out";
+	reason?: string;
+	/** Notes the agent returned, kept with resolving evidence, and dropped. */
+	notes: { returned: number; kept: number; dropped: number };
+	ms: number;
+}
+
 export interface SetupDiagnosis {
 	skills: { filings: SkillFiling[]; kept: number; droppedByReview: { path: string; reason: string }[] };
+	wiring?: WiringDiagnosis;
 	leftOut?: string[];
 	phase: "draft" | "review" | "revision";
 	model: string;

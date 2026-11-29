@@ -38,6 +38,8 @@
  *                              ends the turn so the sandbox can pause (default 5 minutes, at most
  *                              WLP_QUESTION_TIMEOUT_MS)
  *   WLP_TURN_TIMEOUT_MS        how long one turn may run (default 45 minutes)
+ *   WLP_REPO_SETUP_WIRING=0    Finish setup skips its read-only wiring pass (git co-change history and
+ *                              change recipes) and drafts the guides straight away. Default on
  *   WLP_TURN_RESUME=1          a turn running when its server stops, or whose machine goes away, is
  *                              paused and resumes by itself (the agent's saved session and a short
  *                              resume prompt) instead of being cut short. Default off
@@ -421,6 +423,8 @@ export interface Config {
 	setupTimeoutMs: number;
 	/** How long one turn may run before the platform stops it (WLP_TURN_TIMEOUT_MS). */
 	turnTimeoutMs: number;
+	/** Whether Finish setup runs its read-only wiring pass before the draft (WLP_REPO_SETUP_WIRING, default on). */
+	repoSetupWiring: boolean;
 	/** WLP_TURN_RESUME=1, with its test overrides: a turn pauses and resumes across a restart or a machine away. */
 	turnResume: { enabled: boolean; floorMs: number; delayMs: number; heartbeatMs: number; machineAskMs: number };
 	/** A user's daily allowance of sandbox time, the cap on the sandboxes they keep, and the size of a hold (usage.ts). */
@@ -1186,6 +1190,7 @@ export const config: Config = {
 	storeLimits: readStoreLimits(),
 	setupTimeoutMs: readDuration("WLP_SETUP_TIMEOUT_MS", 10 * 60 * 1000, 1_000),
 	turnTimeoutMs: readDuration("WLP_TURN_TIMEOUT_MS", 45 * 60 * 1000, 1_000),
+	repoSetupWiring: process.env.WLP_REPO_SETUP_WIRING !== "0",
 	turnResume: {
 		enabled: process.env.WLP_TURN_RESUME === "1",
 		floorMs: readDuration("WLP_TURN_RESUME_FLOOR_MS", 5 * 60 * 1000, 1_000),

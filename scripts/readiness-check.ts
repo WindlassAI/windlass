@@ -1,11 +1,32 @@
 import "./check-secret.js";
-import { FilingRefusal, privateLine, validateDraft } from "../server/src/repo-setup/filing.js";
+import { FilingRefusal, privateLine, UNRUNNABLE_CHECK, validateDraft } from "../server/src/repo-setup/filing.js";
 import { checkGuide, guideTree } from "../server/src/repo-setup/guide-check.js";
-import { DRAFT_OVER_MCP, scanSetupRepository, setupBodies, type SetupScan } from "../server/src/repo-setup/publish.js";
+import {
+	DRAFT_OVER_MCP,
+	scanSetupRepository,
+	setupBodies,
+	smokeFailure,
+	type SetupScan,
+} from "../server/src/repo-setup/publish.js";
 import { commitObjectRefusal, setupCommitRefusal } from "../server/src/repo-setup/commit-check.js";
 import { setupCommitShape } from "../server/src/repo-setup/own-head.js";
 import { blobOid } from "../server/src/github/git.js";
-import { FILED_TEXT_WITHHELD, SETUP_FILINGS, SetupPhase, setupAccounting } from "../server/src/repo-setup/phase.js";
+import {
+	FILED_TEXT_WITHHELD,
+	PENDING_REVIEW,
+	SETUP_FILINGS,
+	SetupPhase,
+	setupAccounting,
+} from "../server/src/repo-setup/phase.js";
+import {
+	historyEvidence,
+	parseCommitLog,
+	parseWiringReply,
+	resolveNotes,
+	runWiring,
+	wiringDraftLines,
+	wiringPrompt,
+} from "../server/src/repo-setup/wiring.js";
 import type { RunTurnInput, RunTurnResult } from "../server/src/sandbox/api.js";
 import { setupGuide } from "./setup-guide-fixture.js";
 import { emptyRow, environmentInputs, ENVIRONMENT_TABLE, writeEnvironment } from "../server/src/environments.js";
@@ -27,6 +48,7 @@ import {
 	saveSetupScan,
 	claimAssessment,
 	finishAssessment,
+	recordSetupProgress,
 	READINESS_TABLE,
 	readWeeklyCrons,
 	repositoryReadiness,
@@ -1631,4 +1653,326 @@ test("a setup turn reads existing guides before cited files, and says when the f
 	assert.equal(scan.links.get("AGENTS.md"), "a symbolic link to CLAUDE.md");
 	assert.equal(scan.links.get("vendor/lib"), "a submodule");
 	assert.ok(!scan.read.has("AGENTS.md") && !scan.paths.includes("AGENTS.md"));
+});
+
+test("the wiring history pairs files changed together and skips bulk commits", () => {
+	const log = [
+		["a1", "2026-11-03", "Add the csv writer", "src/csv.ts", "src/index.ts", "test/csv.test.ts", "README.md"],
+		["a2", "2026-11-02", "Fix the csv writer", "src/csv.ts", "test/csv.test.ts", "src/removed.ts"],
+		["a3", "2026-11-01", "Add the json writer", "src/json.ts", "src/index.ts", "test/csv.test.ts", "src/csv.ts"],
+		["a4", "2026-10-30", "Reformat", ...Array.from({ length: 13 }, (_, i) => "lib/f" + i + ".ts")],
+	]
+		.map(([sha, date, subject, ...files]) => "\x1e" + sha + "\x1f" + date + "\x1f" + subject + "\n" + files.join("\n"))
+		.join("\n");
+	const commits = parseCommitLog(log);
+	assert.deepEqual(commits[1], {
+		sha: "a2",
+		date: "2026-11-02",
+		subject: "Fix the csv writer",
+		files: ["src/csv.ts", "test/csv.test.ts", "src/removed.ts"],
+	});
+	const tracked = new Set([
+		"src/csv.ts",
+		"src/index.ts",
+		"src/json.ts",
+		"test/csv.test.ts",
+		"README.md",
+		...Array.from({ length: 13 }, (_, i) => "lib/f" + i + ".ts"),
+	]);
+	const history = historyEvidence(commits, tracked, ["src", "lib"]);
+	assert.equal(history.bulkCommitsSkipped, 1);
+	assert.deepEqual(history.coChangePairs[0], {
+		files: ["src/csv.ts", "test/csv.test.ts"],
+		count: 3,
+		examples: ["Add the csv writer", "Fix the csv writer", "Add the json writer"],
+	});
+	// Untracked and non-source files never pair.
+	assert.ok(history.coChangePairs.every(p => !p.files.includes("src/removed.ts") && !p.files.includes("README.md")));
+	// The csv, index and test group changed together twice: groups need three.
+	assert.deepEqual(history.coChangeGroups, []);
+	assert.deepEqual(history.mostChanged[0], { file: "src/csv.ts", commits: 3 });
+	assert.deepEqual(
+		history.recentByFolder.src.map(c => c.commit),
+		["a1", "a2", "a3"],
+	);
+	assert.deepEqual(
+		history.recentByFolder.lib.map(c => c.commit),
+		["a4"],
+	);
+	const prompt = wiringPrompt(history, { name: "team/project", commit: "c".repeat(40) });
+	assert.match(prompt, /recipe: to add or change X/);
+	assert.ok(prompt.includes(JSON.stringify(history)));
+});
+
+test("wiring notes keep only evidence that resolves to a nonblank tracked line", () => {
+	const tracked = new Set(["src/index.ts", "src/csv.ts"]);
+	const reply =
+		"I read the code.\n```json\n" +
+		JSON.stringify([
+			{
+				kind: "registration",
+				title: "Writers are listed in the index",
+				note: "Export a new writer from src/index.ts.",
+				evidence: [
+					{ file: "repo/src/index.ts", line: 2 },
+					{ file: "src/missing.ts", line: 1 },
+					{ file: "../etc/passwd", line: 1 },
+					{ file: "src/csv.ts", line: 0 },
+				],
+			},
+			{ kind: "trap", title: "Blank", note: "Points at a blank line.", evidence: [{ file: "src/csv.ts", line: 9 }] },
+			{ kind: "overview", title: "Tour", note: "Not a wiring kind.", evidence: [{ file: "src/csv.ts", line: 1 }] },
+			{ kind: "tests", title: "No evidence", note: "Run the tests.", evidence: [] },
+		]) +
+		"\n```";
+	const parsed = parseWiringReply(reply, tracked);
+	assert.equal(parsed.returned, 4);
+	assert.deepEqual(
+		parsed.notes.map(n => [n.kind, n.evidence]),
+		[
+			["registration", [{ file: "src/index.ts", line: 2 }]],
+			["trap", [{ file: "src/csv.ts", line: 9 }]],
+			["tests", []],
+		],
+	);
+	const kept = resolveNotes(parsed.notes, new Map([["src/index.ts:2", "export * from './csv.js';"]]));
+	assert.deepEqual(
+		kept.map(n => n.title),
+		["Writers are listed in the index"],
+	);
+	assert.equal(parseWiringReply("No JSON here.", tracked).notes.length, 0);
+	assert.equal(wiringDraftLines([]), "");
+	const lines = wiringDraftLines(kept);
+	assert.match(lines, /## Change recipes/);
+	assert.match(lines, /## Traps/);
+	assert.match(lines, /"evidence":\["src\/index.ts:2"\]/);
+});
+
+test("the wiring turn reads only, resolves its evidence in the checkout and never fails setup", async () => {
+	const tracked = new Set(["src/index.ts"]);
+	const history = historyEvidence([], tracked, []);
+	const runs: string[] = [];
+	const sandbox = {
+		run: async (command: string, options: { stdin?: string } = {}) => {
+			runs.push(command);
+			const rows = (options.stdin ?? "")
+				.split("\n")
+				.filter(Boolean)
+				.map(ref => {
+					const [line, file] = ref.split(":");
+					return `${line}:${file}\t${file === "src/index.ts" && line === "2" ? "export * from './csv.js';" : ""}`;
+				});
+			return { exitCode: 0, timedOut: false, aborted: false, stdout: rows.join("\n") + "\n", stderr: "" };
+		},
+	} as unknown as import("../server/src/sandbox/api.js").SandboxHandle;
+	const outer = new AbortController();
+	const setup = {
+		repository: { name: "team/project", commit: "c".repeat(40) },
+		directory: "/tmp/wlp-transport-x",
+		sandbox,
+		signal: outer.signal,
+		redact: (s: string) => s.replaceAll("saved-value", "[redacted]"),
+	};
+	const notes = [
+		{
+			kind: "recipe",
+			title: "Add a writer",
+			note: "Export it from the index.",
+			evidence: [{ file: "src/index.ts", line: 2 }],
+		},
+		{ kind: "trap", title: "Gone", note: "Points nowhere.", evidence: [{ file: "src/index.ts", line: 40 }] },
+	];
+	const seen: import("../server/src/sandbox/api.js").RunTurnInput[] = [];
+	const ended = {
+		exitCode: 0,
+		aborted: false,
+		timedOut: false,
+		windlassSessionId: "wiring",
+		summary: null,
+		stderrTail: "",
+		failure: null,
+	};
+	const input = {
+		prompt: "draft prompt",
+		windlassSessionId: "drafter",
+		signal: AbortSignal.any([outer.signal]),
+		onSetup: async () => "filed",
+		onEvent: () => {},
+	} as unknown as import("../server/src/sandbox/api.js").RunTurnInput;
+	const result = await runWiring({ history, tracked }, setup, input, async turn => {
+		seen.push(turn);
+		turn.onEvent?.({ type: "text.ended", data: { text: "saved-value\n```json\n" + JSON.stringify(notes) + "\n```" } });
+		return ended;
+	});
+	assert.equal(seen[0].windlassSessionId, undefined);
+	assert.equal(seen[0].onSetup, undefined);
+	assert.match(seen[0].prompt, /Collect notes of these kinds/);
+	assert.deepEqual(
+		result.notes.map(n => n.title),
+		["Add a writer"],
+	);
+	assert.deepEqual(result.diagnosis.notes, { returned: 2, kept: 1, dropped: 1 });
+	assert.equal(result.diagnosis.outcome, "ran");
+	assert.match(runs[0], /^cd -- '\/tmp\/wlp-transport-x\/repo'/);
+	// Its own deadline or a failure leaves the draft without notes; stopping the setup stops it.
+	const timedOut = await runWiring({ history, tracked }, setup, input, async () => ({ ...ended, timedOut: true }));
+	assert.equal(timedOut.diagnosis.outcome, "timed_out");
+	const failed = await runWiring({ history, tracked }, setup, input, async () => {
+		throw Error("The engine could not start.");
+	});
+	assert.deepEqual([failed.diagnosis.outcome, failed.diagnosis.reason], ["failed", "The engine could not start."]);
+	outer.abort();
+	await assert.rejects(runWiring({ history, tracked }, setup, input, async () => ({ ...ended, aborted: true })));
+});
+
+test("guides keep targeted commands first, with change recipes and traps cited to the code", () => {
+	const read = new Map([
+		["package.json", '{"scripts":{"test":"node --test","lint":"eslint ."}}'],
+		["index.js", "export { lint } from './src/lint.js';"],
+		["src/lint.js", "export function lint() { return []; }"],
+		["src/rules.js", "export const rules = [];"],
+		["test/lint.js", "import { test } from 'node:test';"],
+	]);
+	const content =
+		[
+			"# Lint library",
+			"## Quick commands",
+			"Test one file by passing its path, such as `test/lint.js`, to `npm test`.",
+			"### CI runs these",
+			"Run `npm run lint`.",
+			"## Key files",
+			"- `index.js` exports the lint function.",
+			"- `src/lint.js` implements lint.",
+			"- `test/lint.js` holds the tests.",
+			"## Change recipes",
+			"- A new rule goes in `src/rules.js` and is exported from `index.js`.",
+			"## Traps",
+			"- `index.js` re-exports `src/lint.js`; renaming it breaks the export.",
+		].join("\n") + "\n";
+	const cite = (line: number, file: string) => ({ line, evidence: { file, line: 1 } });
+	const draft = validateDraft(
+		{
+			score: answers().slice(0, 3),
+			notes: [],
+			files: [
+				{
+					kind: "guide",
+					path: "AGENTS.md",
+					content,
+					lines: [
+						cite(3, "package.json"),
+						cite(5, "package.json"),
+						cite(7, "index.js"),
+						cite(8, "src/lint.js"),
+						cite(9, "test/lint.js"),
+						cite(11, "src/rules.js"),
+						cite(13, "index.js"),
+					],
+				},
+			],
+		},
+		{
+			request: { areas: [], later: 0, noteIds: [], previous: null },
+			notes: [],
+			owner: "team",
+			host: "github.com",
+			paths: [...read.keys()],
+			read,
+			redact: (s: string) => s,
+		},
+	);
+	assert.equal(draft.files.get("AGENTS.md"), content);
+});
+
+test("skills are kept only with a runnable check, and every drop records its reason", () => {
+	const read = new Map([
+		["index.js", "export { rules } from './src/rules.js';"],
+		["src/rules.js", "export const rules = [];"],
+	]);
+	const skill = (name: string, check: string) => {
+		const content = [
+			"---",
+			`name: "${name}"`,
+			"description: >-",
+			"  Add a lint rule.",
+			"---",
+			"",
+			"## When to use",
+			"Use when adding a lint rule.",
+			"",
+			"## Steps",
+			"1. Add the rule to `src/rules.js`.",
+			"2. Export it from `index.js`.",
+			"",
+			"## Check",
+			"```sh",
+			check,
+			"```",
+		].join("\n");
+		return {
+			kind: "skill",
+			path: ".agents/skills/" + name + "/SKILL.md",
+			content,
+			lines: [8, 11, 12].map(line => ({
+				line,
+				evidence: { file: line === 12 ? "index.js" : "src/rules.js", line: 1 },
+			})),
+		};
+	};
+	const files = [skill("add-rule", "test -f src/rules.js"), skill("run-tests", "npm test")];
+	const phase = new SetupPhase("model", s => s);
+	const stats = phase.startSkillFiling(files, true);
+	assert.ok(stats.proposals.every(p => p.reason === PENDING_REVIEW));
+	const draft = validateDraft(
+		{ score: answers().slice(0, 3), notes: [], files },
+		{
+			request: { areas: [], later: 0, noteIds: [], previous: null },
+			notes: [],
+			owner: "team",
+			host: "github.com",
+			paths: [...read.keys()],
+			read,
+			redact: (s: string) => s,
+			revision: true,
+		},
+		stats,
+	);
+	assert.deepEqual([...draft.skills], [[".agents/skills/add-rule/SKILL.md", "pending"]]);
+	assert.deepEqual(stats.staticallyRejected, [{ path: ".agents/skills/run-tests/SKILL.md", reason: UNRUNNABLE_CHECK }]);
+	const dropped = stats.proposals.find(p => p.path.includes("run-tests"))!;
+	assert.deepEqual([dropped.outcome, dropped.reason], ["dropped", UNRUNNABLE_CHECK]);
+	assert.equal(phase.diagnosis().skills.filings[0].proposals[1].reason, UNRUNNABLE_CHECK);
+	const exec = { exitCode: 2, timedOut: false, aborted: false, stdout: "", stderr: "" };
+	assert.equal(
+		smokeFailure("ls -- src/gone.js", {
+			...exec,
+			stderr: "ls: cannot access 'src/gone.js': No such file or directory\n",
+		}),
+		"Smoke check `ls -- src/gone.js` exited 2: ls: cannot access 'src/gone.js': No such file or directory",
+	);
+	assert.equal(smokeFailure("test -f src", { ...exec, exitCode: 1 }), "Smoke check `test -f src` exited 1.");
+	assert.equal(smokeFailure("test -f src", { ...exec, timedOut: true }), "Smoke check `test -f src` timed out.");
+});
+
+test("a running setup shows its latest step, and a late earlier step does not move it back", async () => {
+	const sqlite = new DatabaseSync(":memory:");
+	sqlite.exec(READINESS_TABLE);
+	const db = { execute: async (q: string, ...args: SQLInputValue[]) => sqlite.prepare(q).all(...args) } as Parameters<
+		typeof claimAssessment
+	>[0];
+	const view = () => repositoryReadiness(db, "repo", null, false);
+	assert.equal((await view()).phase, null);
+	await claimAssessment(db, "repo", "attempt", now);
+	assert.deepEqual([(await view()).run, (await view()).phase], ["running", null]);
+	await recordSetupProgress(db, "attempt", "install");
+	assert.equal((await view()).phase, "install");
+	await recordSetupProgress(db, "attempt", "learn");
+	await recordSetupProgress(db, "attempt", "install");
+	assert.equal((await view()).phase, "learn");
+	await recordSetupProgress(db, "attempt", "guide");
+	assert.equal((await view()).phase, "guide");
+	await finishAssessment(db, "attempt", "Could not read repository.");
+	await recordSetupProgress(db, "attempt", "guide");
+	assert.deepEqual([(await view()).run, (await view()).phase], ["finished", null]);
+	sqlite.close();
 });

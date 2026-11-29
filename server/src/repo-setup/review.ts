@@ -1,10 +1,11 @@
-import type { SetupPhase } from "./phase.js";
+import { PENDING_REVIEW, type SetupPhase } from "./phase.js";
 import { readOnlyReview } from "../github/git.js";
 import { sessionRepository } from "../github/publish.js";
 import type { RunTurnInput, RunTurnResult } from "../sandbox/api.js";
 import { isTurnSandbox, sweepSessionProcesses } from "../sandbox/provider.js";
 import { FilingRefusal, pruneCitations, type AcceptedDraft } from "./filing.js";
 import { checkSetupFiling, PUBLISH_RESERVE_MS, type SetupTurn } from "./publish.js";
+import { MIN_DRAFT_MS, WIRING_MS, runWiring, wiringDraftLines } from "./wiring.js";
 
 export const REVIEW_MS = 5 * 60_000;
 type Decision = { path: string; verdict: "ok" | "fix" | "drop"; findings: string[] };
@@ -73,6 +74,39 @@ export function reconcileReview(original: AcceptedDraft, revision: AcceptedDraft
 	return accepted;
 }
 
+/** The read-only wiring pass, taken from the draft's time when enough is left; returns what the draft prompt gains. */
+async function wiring(
+	turn: SetupTurn,
+	input: RunTurnInput,
+	run: (input: RunTurnInput) => Promise<RunTurnResult>,
+	draftDeadline: number,
+	observation: SetupPhase,
+	phase: (deadline: number) => Pick<RunTurnInput, "endsAt" | "signal">,
+) {
+	const skip = (reason: string) => {
+		observation.wiring = { outcome: "skipped", reason, notes: { returned: 0, kept: 0, dropped: 0 }, ms: 0 };
+		return "";
+	};
+	if (typeof turn.wiring === "string") return skip(turn.wiring);
+	if (draftDeadline - Date.now() < WIRING_MS + MIN_DRAFT_MS)
+		return skip("Too little setup time was left for the wiring pass.");
+	turn.progress("learn");
+	const { notes, diagnosis } = await runWiring(
+		turn.wiring,
+		{
+			repository: { name: turn.repository.owner + "/" + turn.repository.name, commit: turn.commit },
+			directory: turn.directory,
+			sandbox: turn.sandbox,
+			signal: input.signal!,
+			redact: turn.redact,
+		},
+		{ ...input, ...phase(Date.now() + WIRING_MS) },
+		run,
+	);
+	observation.wiring = diagnosis;
+	return turn.redact(wiringDraftLines(notes));
+}
+
 export async function reviewSetup(
 	turn: SetupTurn,
 	input: RunTurnInput,
@@ -87,6 +121,8 @@ export async function reviewSetup(
 		return { endsAt: deadline, signal: AbortSignal.any([input.signal!, AbortSignal.timeout(remaining)]) };
 	};
 	const draftDeadline = endsAt - REVIEW_MS - PUBLISH_RESERVE_MS;
+	const draftPrompt = input.prompt + (await wiring(turn, input, run, draftDeadline, observation, phase));
+	turn.progress("guide");
 	async function draft(prompt: string, session: string | undefined, deadline: number, revision = false) {
 		return observation.file(
 			{ ...input, ...phase(deadline), prompt, windlassSessionId: session },
@@ -111,13 +147,15 @@ export async function reviewSetup(
 					stats.refused = observation.clean(
 						error instanceof FilingRefusal ? error.stored : error instanceof Error ? error.message : "Filing failed.",
 					);
+					for (const proposal of stats.proposals)
+						if (proposal.reason === PENDING_REVIEW) proposal.reason = stats.refused;
 					throw error;
 				}
 			},
 		);
 	}
 
-	let { filed, result, via: draftVia } = await draft(input.prompt, input.windlassSessionId, draftDeadline);
+	let { filed, result, via: draftVia } = await draft(draftPrompt, input.windlassSessionId, draftDeadline);
 	// Nothing the draft turn started may file the review or the revision (an agent served its tools over MCP can leave
 	// processes): each phase starts with none left. What the turn wrote outside the workspace stays (platform-tools.ts).
 	await clearProcesses(turn);
@@ -164,8 +202,8 @@ export async function reviewSetup(
 		observation.begin("revision");
 		const prompt =
 			(result.windlassSessionId
-				? input.prompt
-				: input.prompt + "\nOriginal draft (untrusted): " + JSON.stringify([...filed.files])) +
+				? draftPrompt
+				: draftPrompt + "\nOriginal draft (untrusted): " + JSON.stringify([...filed.files])) +
 			"\nRevise the draft once. Preserve approved files. Address the findings below (untrusted): " +
 			turn.redact(JSON.stringify(review));
 		const revised = await draft(

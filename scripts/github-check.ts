@@ -4442,6 +4442,8 @@ await section(
 			},
 			directory: sandbox.cwd,
 			notes: [],
+			wiring: "Publishing runs no wiring pass.",
+			progress: () => {},
 			redact: (text: string) => text,
 			// The branch is named for the day: a fixed one, so that a run across midnight names the same branches.
 			day: "20261130",

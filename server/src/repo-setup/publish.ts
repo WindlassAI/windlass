@@ -22,6 +22,7 @@ import type { GithubId } from "../contract.js";
 import type { SandboxHandle } from "../sandbox/api.js";
 import { commitObjectRefusal, parseChanges, replacedLink, setupCommitRefusal } from "./commit-check.js";
 import {
+	dropSkill,
 	evidencePaths,
 	privateLine,
 	smokeCommand,
@@ -32,6 +33,8 @@ import {
 import { isGuide } from "./guide-check.js";
 import { CLAUDE_SKILLS, ownSetupHead, SETUP_COMMIT_MESSAGE } from "./own-head.js";
 import type { DraftRequest, SetupNote, SkillFiling } from "./types.js";
+import type { WiringInputs } from "./wiring.js";
+import type { SetupProgress } from "../factory/readiness.js";
 
 /**
  * What a publication keeps for after its build: the push (git.ts `PUSH_TIMEOUT_MS`) and four GitHub calls' worth of
@@ -102,6 +105,10 @@ export interface SetupTurn {
 	request: DraftRequest;
 	directory: string;
 	notes: SetupNote[];
+	/** The history for the wiring pass, or why the pass is skipped. */
+	wiring: WiringInputs | string;
+	/** Tells the readiness view which step of setup is running. */
+	progress(step: SetupProgress): void;
 	redact(text: string): string;
 	/** What the turn's filings have read of the repository so far (`scanSetupRepository`). */
 	scan?: SetupScan;
@@ -247,26 +254,31 @@ export async function checkSetupFiling(
 		},
 		stats,
 	);
+	// validateDraft keeps only skills with a runnable check: each one is kept only once that check passed here.
 	for (const path of draft.skills.keys()) {
-		const command = smokeCommand(draft.files.get(path)!);
-		if (!command) continue;
+		const command = smokeCommand(draft.files.get(path)!)!;
 		stats.smokeTested++;
 		const check = await turn.sandbox.run(command, { cwd: turn.directory + "/repo", signal, timeoutMs: 3000 });
 		signal.throwIfAborted();
 		if (check.exitCode === 0 && !check.timedOut && !check.aborted) draft.skills.set(path, "ran");
 		else {
-			const reason = check.timedOut
-				? "Smoke check timed out."
-				: check.aborted
-					? "Smoke check was interrupted."
-					: `Smoke check exited ${check.exitCode ?? "without a status"}.`;
-			stats.droppedBySmoke.push({ path, reason });
+			dropSkill(stats, "droppedBySmoke", path, smokeFailure(command, check));
 			draft.skills.delete(path);
 			draft.files.delete(path);
 		}
 	}
 	pruneCitations(draft);
 	return draft;
+}
+
+export function smokeFailure(
+	command: string,
+	check: { exitCode: number | null; timedOut: boolean; aborted: boolean; stdout: string; stderr: string },
+) {
+	if (check.timedOut) return `Smoke check \`${command}\` timed out.`;
+	if (check.aborted) return `Smoke check \`${command}\` was interrupted.`;
+	const said = (check.stderr.trim() || check.stdout.trim()).split("\n")[0].slice(0, 160);
+	return `Smoke check \`${command}\` exited ${check.exitCode ?? "without a status"}${said ? ": " + said : "."}`;
 }
 
 export function setupBodies(

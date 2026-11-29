@@ -3,7 +3,10 @@ import { redact } from "../github/redact.js";
 import type { RunTurnInput, RunTurnResult, TurnPublishRequest } from "../sandbox/api.js";
 import { skillPath } from "./guide-check.js";
 import { FilingRefusal, privateLine, skillFrontmatter } from "./filing.js";
-import type { SetupDiagnosis, SetupNote, SkillFiling } from "./types.js";
+import type { SetupDiagnosis, SetupNote, SkillFiling, WiringDiagnosis } from "./types.js";
+
+/** A proposed skill's reason until its filing is refused, a check drops it or the review decides. */
+export const PENDING_REVIEW = "Setup stopped before this skill was reviewed.";
 
 /**
  * What a setup draft's turn keeps of an ACP agent's update: its usage, by these fields alone, and nothing else. The
@@ -41,6 +44,7 @@ const folded = (text: string) => text.toLowerCase().replace(/\s+/g, " ");
 
 export class SetupPhase {
 	leftOut: string[] = [];
+	wiring: WiringDiagnosis | undefined;
 	readonly skills: SetupDiagnosis["skills"] = { filings: [], kept: 0, droppedByReview: [] };
 	private phase: SetupDiagnosis["phase"] = "draft";
 	private offered = false;
@@ -144,7 +148,7 @@ export class SetupPhase {
 				),
 				body: this.filed(body.join("\n"), 300),
 				outcome: "dropped",
-				reason: "The review did not finish.",
+				reason: PENDING_REVIEW,
 			};
 		});
 		const filing: SkillFiling = {
@@ -169,12 +173,7 @@ export class SetupPhase {
 			kept: this.skills.kept,
 			droppedByReview: this.skills.droppedByReview.map(cleanDrop),
 			filings: this.skills.filings.map(f => {
-				const drops = [...f.staticallyRejected, ...f.droppedBySmoke];
-				const proposals = f.proposals.map(p => ({
-					...p,
-					path: this.clean(p.path),
-					reason: this.clean(drops.find(d => d.path === p.path)?.reason ?? f.refused ?? p.reason),
-				}));
+				const proposals = f.proposals.map(p => ({ ...p, path: this.clean(p.path), reason: this.clean(p.reason) }));
 				return {
 					...f,
 					proposals,
@@ -187,6 +186,9 @@ export class SetupPhase {
 			skills,
 			phase: this.phase,
 			model: this.clean(this.model),
+			...(this.wiring && {
+				wiring: { ...this.wiring, ...(this.wiring.reason && { reason: this.clean(this.wiring.reason) }) },
+			}),
 			toolOffered: this.offered,
 			attempts: this.calls.size,
 			...(this.limited && { callLimit: this.limitText() }),

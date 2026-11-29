@@ -701,7 +701,9 @@ class Turn {
 								: this.input.onSetup
 									? "tools: ls, read, file_repo_setup"
 									: this.input.repoSetup
-										? "tools: ls, read, report"
+										? this.input.onReport
+											? "tools: ls, read, report"
+											: "tools: ls, read"
 										: this.input.planner
 											? "disallowed-tools: write, edit, shell, subagent"
 											: this.input.reviewDirectory
