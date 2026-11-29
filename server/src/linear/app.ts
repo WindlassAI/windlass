@@ -110,13 +110,26 @@ export interface LinearIssue {
 	archived: boolean;
 }
 
-type StatusWrite = "start" | "review_opened" | "review_handover" | "complete";
+export type StatusWrite = "start" | "review_opened" | "review_handover" | "complete";
 
+/** What an item writes on its issue, already worded (sources/linear.ts). */
 export type LinearWrite =
-	| { key: "opened" | "handed over" | "merged" | "failed" | "cancelled"; commentId: string; pr: string | null }
-	| { key: "attachment"; pr: string }
-	| { key: "owner_needed"; questionId: string; commentId: string; itemUrl: string; plan: boolean }
+	/** A comment under a stable id: posted once; with `edit`, edited in place once it is there. */
+	| { key: "comment"; commentId: string; body: string; edit?: boolean }
+	/** A comment posted before, edited; nothing when it never was. */
+	| { key: "edit"; commentId: string; body: string }
+	/** The pull request's card: Linear keeps one per address on an issue and updates it. */
+	| { key: "attachment"; url: string; title: string; subtitle: string }
 	| { key: StatusWrite };
+
+/** A UUID derived from `seed`, as Linear takes for a comment's id: the same comment however often it is retried. */
+export function stableId(seed: string): string {
+	const h = createHash("sha256").update(seed).digest("hex");
+	return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+/** A workflow state an item moves an issue to for review: a started one named like "In Review" or "Code review". */
+const isReviewState = (name: unknown) => typeof name === "string" && /review/i.test(name);
 
 export const record = (value: unknown): Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -396,15 +409,8 @@ export class LinearApp {
 	}
 
 	/** Comments on an issue as the app user. `id` makes a retried comment the same comment. */
-	async comment(token: string, issueId: string, id: string, body: string): Promise<void> {
-		const data = await this.query(
-			token,
-			"comment on the issue",
-			"mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success } }",
-			{ input: { id, issueId, body } },
-		);
-		if (record(data.commentCreate).success !== true)
-			throw new LinearError(400, "comment declined", "comment on the issue");
+	comment(token: string, issueId: string, id: string, body: string): Promise<void> {
+		return this.createComment(token, issueId, id, body);
 	}
 
 	/** The teams this token can see: what the owner may map to a repository. */
@@ -475,10 +481,7 @@ export class LinearApp {
 	/** Read the current state and the candidate states from the issue's own team in the same request. */
 	private async updateState(token: string, issueId: string, teamId: string, key: StatusWrite): Promise<void> {
 		const review = key === "review_opened" || key === "review_handover";
-		const filter = {
-			type: { eq: key === "complete" ? "completed" : "started" },
-			...(review && { name: { eq: "In Review" } }),
-		};
+		const filter = { type: { eq: key === "complete" ? "completed" : "started" } };
 		let target: { id: string; position: number } | undefined;
 		let after: string | null = null;
 		for (let page = 0; page < MAX_PAGES; page++) {
@@ -501,7 +504,7 @@ export class LinearApp {
 			const states = record(team.states);
 			for (const node of Array.isArray(states.nodes) ? states.nodes : []) {
 				const { id, name, position } = record(node);
-				if (!isLinearId(id) || typeof position !== "number" || (review && name !== "In Review")) continue;
+				if (!isLinearId(id) || typeof position !== "number" || (review && !isReviewState(name))) continue;
 				if (!target || position < target.position) target = { id, position };
 			}
 			const info = record(states.pageInfo);
@@ -529,8 +532,55 @@ export class LinearApp {
 		}
 	}
 
-	async writeIssue(token: string, issueId: string, teamId: string, itemId: string, write: LinearWrite): Promise<void> {
-		if (!("commentId" in write) && write.key !== "attachment")
+	/** Edits a comment of the app user's. False when there is no such comment. */
+	private async editComment(token: string, id: string, body: string): Promise<boolean> {
+		try {
+			const data = await this.query(
+				token,
+				"edit the item's comment",
+				"mutation($id: String!, $input: CommentUpdateInput!) { commentUpdate(id: $id, input: $input) { success } }",
+				{ id, input: { body } },
+			);
+			if (record(data.commentUpdate).success !== true)
+				throw new LinearError(400, "comment edit declined", "edit the item's comment");
+			return true;
+		} catch (error) {
+			if (error instanceof LinearError && !error.rateLimited && /not found|entity/i.test(error.said)) return false;
+			throw error;
+		}
+	}
+
+	/** Comments under `id`, once: a retry after a lost reply finds the comment Linear already saved. */
+	private async createComment(token: string, issueId: string, id: string, body: string): Promise<void> {
+		try {
+			const data = await this.query(
+				token,
+				"comment on the issue",
+				"mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success } }",
+				{ input: { id, issueId, body } },
+			);
+			if (record(data.commentCreate).success !== true)
+				throw new LinearError(400, "comment declined", "comment on the issue");
+		} catch (error) {
+			// Linear may have saved this UUID before the reply was lost.
+			if (error instanceof LinearError && !error.rateLimited && [400, 409, 422].includes(error.status)) {
+				const found = await this.query(
+					token,
+					"find the item's comment",
+					"query($id: String!) { comment(id: $id) { issue { id } } }",
+					{ id },
+				).catch((cause: unknown) => {
+					if (cause instanceof LinearError && cause.status === 400 && !cause.rateLimited) return null;
+					throw cause;
+				});
+				if (record(record(found?.comment).issue).id === issueId) return;
+			}
+			throw error;
+		}
+	}
+
+	async writeIssue(token: string, issueId: string, teamId: string, write: LinearWrite): Promise<void> {
+		if (write.key !== "comment" && write.key !== "edit" && write.key !== "attachment")
 			return this.updateState(token, issueId, teamId, write.key);
 		const source = await this.query(
 			token,
@@ -540,52 +590,18 @@ export class LinearApp {
 		);
 		if (record(record(source.issue).team).id !== teamId) return;
 		if (write.key === "attachment") {
+			const { url, title, subtitle } = write;
 			const data = await this.query(
 				token,
 				"attach the pull request",
 				"mutation($input: AttachmentCreateInput!) { attachmentCreate(input: $input) { success } }",
-				{ input: { issueId, url: write.pr, title: "Windlass pull request" } },
+				{ input: { issueId, url, title, subtitle } },
 			);
 			if (record(data.attachmentCreate).success !== true)
 				throw new LinearError(400, "attachment declined", "attach the pull request");
-		} else {
-			const outcomes = {
-				opened: "opened its pull request",
-				"handed over": "was handed over",
-				merged: "merged",
-				failed: "failed",
-				cancelled: "was cancelled",
-			};
-			const body =
-				write.key === "owner_needed"
-					? `[Windlass item](${write.itemUrl}) ${write.plan ? "has a plan waiting for your approval" : "has a question for you"}.`
-					: `Windlass item ${itemId} ${outcomes[write.key]}.${write.pr ? " " + write.pr : ""}`;
-			try {
-				const data = await this.query(
-					token,
-					"comment on the issue",
-					"mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success } }",
-					{ input: { id: write.commentId, issueId, body } },
-				);
-				if (record(data.commentCreate).success !== true)
-					throw new LinearError(400, "comment declined", "comment on the issue");
-			} catch (error) {
-				// Linear may have saved this UUID before the reply was lost.
-				if (error instanceof LinearError && !error.rateLimited && [400, 409, 422].includes(error.status)) {
-					const found = await this.query(
-						token,
-						"find the item's comment",
-						"query($id: String!) { comment(id: $id) { issue { id } } }",
-						{ id: write.commentId },
-					).catch((cause: unknown) => {
-						if (cause instanceof LinearError && cause.status === 400 && !cause.rateLimited) return null;
-						throw cause;
-					});
-					if (record(record(found?.comment).issue).id === issueId) return;
-				}
-				throw error;
-			}
-		}
+		} else if (write.key === "edit") await this.editComment(token, write.commentId, write.body);
+		else if (!(write.edit && (await this.editComment(token, write.commentId, write.body))))
+			await this.createComment(token, issueId, write.commentId, write.body);
 	}
 }
 

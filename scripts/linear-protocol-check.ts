@@ -44,6 +44,7 @@ const { LinearApp, LinearError, challengeOf, newVerifier, linearApp, redactLinea
 const { linearCallbackResponse, openLinearTicket } = await import("../server/src/linear/connect.js");
 const webhook = await import("../server/src/linear/webhook.js");
 type LinearClaim = import("../server/src/linear/connect.js").LinearClaim;
+type LinearWrite = import("../server/src/linear/app.js").LinearWrite;
 type LinearConnectStore = import("../server/src/linear/connect.js").LinearConnectStore;
 type LinearDelivery = import("../server/src/linear/webhook.js").LinearDelivery;
 type LinearDispatch = import("../server/src/linear/webhook.js").LinearDispatch;
@@ -422,44 +423,45 @@ await section("refresh, expiry and reads: identity, teams and one issue, with no
 });
 
 await section(
-	"writeback uses stable comment IDs, attaches the PR and advances within the issue team's workflow",
+	"writeback posts notices once, edits the status comment in place, keeps the PR's card current and advances within the issue team's workflow",
 	async () => {
 		const { accessToken } = connection.token;
 		const { issue } = standin.createIssue({ team: beta });
 		const pr = "https://github.com/acme/repo/pull/42";
-		for (const [key, outcome] of [
-			["opened", "opened its pull request"],
-			["handed over", "was handed over"],
-			["failed", "failed"],
-			["cancelled", "was cancelled"],
-			["merged", "merged"],
-		] as const) {
-			const write = { key, commentId: randomUUID(), pr };
-			await app.writeIssue(accessToken, issue.id, beta.id, "item-1", write);
-			await app.writeIssue(accessToken, issue.id, beta.id, "item-1", write);
-			assert.deepEqual(standin.comments.get(write.commentId), {
-				issueId: issue.id,
-				body: `Windlass item item-1 ${outcome}. ${pr}`,
-			});
-		}
-		assert.equal(standin.comments.size, 5);
-		await app.writeIssue(accessToken, issue.id, beta.id, "item-1", { key: "attachment", pr });
-		assert.equal(standin.attachments.get(issue.id), pr);
+		const writeIssue = (write: LinearWrite) => app.writeIssue(accessToken, issue.id, beta.id, write);
+		// A notice written twice, as after a lost reply, is one comment.
+		const notice = { key: "comment", commentId: randomUUID(), body: "Ada, the plan is ready." } as const;
+		await writeIssue(notice);
+		await writeIssue(notice);
+		assert.deepEqual(standin.comments.get(notice.commentId), { issueId: issue.id, body: notice.body });
+		// The status comment is posted once, then edited.
+		const status = { key: "comment", commentId: randomUUID(), edit: true } as const;
+		await writeIssue({ ...status, body: "**Status:** Draft." });
+		await writeIssue({ ...status, body: "**Status:** Working on it." });
+		assert.deepEqual(standin.comments.get(status.commentId), { issueId: issue.id, body: "**Status:** Working on it." });
+		// An answered notice is edited; one that was never posted is not made.
+		await writeIssue({ key: "edit", commentId: notice.commentId, body: "Plan approved by Ada." });
+		assert.equal(standin.comments.get(notice.commentId)?.body, "Plan approved by Ada.");
+		await writeIssue({ key: "edit", commentId: randomUUID(), body: "Answered by Ada: Yes" });
+		assert.equal(standin.comments.size, 2);
+		const card = { key: "attachment", url: pr, title: "acme/repo#42 Add a thing", subtitle: "Open" } as const;
+		await writeIssue(card);
+		await writeIssue({ ...card, subtitle: "Merged" });
+		assert.deepEqual(standin.attachments.get(issue.id), { url: pr, title: card.title, subtitle: "Merged" });
 		assert.equal(issue.stateType, "unstarted");
 		const workflow = standin.workflowStates.get(beta.id)!;
 		const first = workflow.find(s => s.name === "Building")!;
 		const review = workflow.find(s => s.name === "In Review")!;
-		const write = (key: "start" | "review_opened" | "review_handover" | "complete") =>
-			app.writeIssue(accessToken, issue.id, beta.id, "item-1", { key });
+		const write = (key: "start" | "review_opened" | "review_handover" | "complete") => writeIssue({ key });
 		await write("start");
 		assert.equal(issue.stateId, first.id, "lowest started position, independent of name or response order");
 		review.type = "unstarted";
 		await write("review_opened");
 		assert.equal(issue.stateId, first.id, "In Review must itself be a started state");
 		review.type = "started";
-		review.name = "in review";
+		review.name = "code REVIEW";
 		await write("review_opened");
-		assert.equal(issue.stateId, first.id);
+		assert.equal(issue.stateId, review.id, "any started state named like review, in any case");
 		review.name = "In Review";
 		await write("review_handover");
 		assert.equal(issue.stateId, review.id);
@@ -487,16 +489,16 @@ await section(
 		issue.teamId = alpha.id;
 		issue.stateType = "unstarted";
 		await write("start");
-		await app.writeIssue(accessToken, issue.id, beta.id, "item-1", { key: "opened", commentId: randomUUID(), pr });
-		await app.writeIssue(accessToken, issue.id, beta.id, "item-1", { key: "attachment", pr });
+		await writeIssue({ key: "comment", commentId: randomUUID(), body: "Not here." });
+		await writeIssue(card);
 		assert.equal(standin.writes.length, before, "terminal states and foreign teams are left alone");
 		issue.teamId = beta.id;
 		standin.denyStateChange = true;
-		await assert.rejects(app.writeIssue(accessToken, issue.id, beta.id, "item-1", { key: "complete" }), LinearError);
+		await assert.rejects(writeIssue({ key: "complete" }), LinearError);
 		assert.equal(issue.stateType, "unstarted");
 		standin.denyStateChange = false;
-		await app.writeIssue(accessToken, issue.id, beta.id, "item-1", { key: "complete" });
-		await app.writeIssue(accessToken, issue.id, beta.id, "item-1", { key: "complete" });
+		await writeIssue({ key: "complete" });
+		await writeIssue({ key: "complete" });
 		assert.equal(issue.stateType, "completed");
 		assert.equal(standin.writes.filter(w => w === "issueUpdate").length, 4);
 		// A revoked token (the app was uninstalled) is told apart from an outage.
@@ -542,9 +544,11 @@ await section("a signed trigger: a label on a new issue, the label gained later,
 	assert.equal(delivery.label, true);
 	assert.equal(delivery.assignedTo, null);
 	assert.equal(delivery.actorId, standin.human.id);
-	// Ids and the transition only: nothing of what the issue says goes on from a delivery.
+	// Ids, the transition and who made it only: nothing of what the issue says goes on from a delivery.
+	assert.equal(delivery.actorName, standin.human.name);
 	assert.deepEqual(Object.keys(delivery).sort(), [
 		"actorId",
+		"actorName",
 		"assignedTo",
 		"deliveryId",
 		"issueId",

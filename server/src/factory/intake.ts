@@ -115,17 +115,6 @@ export function taskOfTracker(
 	});
 }
 
-/**
- * The refusals Linear, Jira and Slack still word themselves. Code-host issues word theirs with sources/wording.ts
- * (`refusals`), where these move with those sources.
- */
-export const trackerRefusals = {
-	off: "Windlass couldn't start this issue because work items are off on this Windlass deployment.",
-	daily: (n: number, from: string) =>
-		`Windlass couldn't start this issue because you have filed ${n} work items from ${from} today, this deployment's limit. It starts again at 00:00 UTC.`,
-	planOff: "Windlass couldn't start this issue because orchestrated work items are disabled on this deployment.",
-};
-
 const quickToken = /^quick(?:\s|$)/i;
 
 /**
@@ -292,26 +281,20 @@ export interface LinearFiling {
 	/** The mapped team and the owner's repository it files to. */
 	team: { id: string; workspaceId: string };
 	repository: { id: GithubId };
-	/** The Linear user who connected the workspace. Their own issues are the owner's own text. */
-	owner: { linearUserId: string };
 	/**
 	 * What qualified it: the label added or the assignment to the Windlass app user, by whom and when. `lapsed`: the issue, as
 	 * read now, no longer has it. Only a filing that was interrupted is finished then.
 	 */
 	trigger: { via: "label" | "assignment"; at: number; sender: { id: string; name: string }; lapsed?: true };
-	/** The sender as the Windlass user they linked (issue-intake.ts `resolveFiler`): the account this files in. */
+	/**
+	 * The sender as the Windlass user they linked (issue-intake.ts `resolveFiler`): the account this files in. An issue the
+	 * sender wrote themselves is their own text and starts at once, as on GitHub.
+	 */
 	filer?: import("../contract.js").ItemFiler;
 }
 
-/** Outcome of filing a verified tracker issue or Slack request. */
-export type TrackerFiled =
-	| { kind: "filed"; itemId: string; state: ItemState }
-	| { kind: "exists"; itemId: string }
-	| { kind: "ignored"; why: string }
-	| { kind: "refused"; reason: string; dailyCap?: true; refusal?: TrackerRefusal };
-
 /**
- * Why a tracker issue was refused, for a source that words it with sources/wording.ts `refusals`: work items off, the
+ * Why a tracker issue was not filed, for its source to say with sources/wording.ts `refusals`: work items off, the
  * filer's GitHub connection not reaching the repository, read access only, an archived repository, Plan first off, or
  * the daily limit.
  */
@@ -319,7 +302,17 @@ export type TrackerRefusal =
 	| { code: "off" | "connection" | "read" | "archived" | "planOff" }
 	| { code: "daily"; limit: number };
 
-export interface JiraFiling extends Omit<LinearFiling, "team" | "owner"> {
+/**
+ * Outcome of filing a verified tracker issue or Slack request. A refusal of a tracker issue says why (`refusal`) and
+ * which filing of the issue it refused (`generation`).
+ */
+export type TrackerFiled =
+	| { kind: "filed"; itemId: string; state: ItemState }
+	| { kind: "exists"; itemId: string }
+	| { kind: "ignored"; why: string }
+	| { kind: "refused"; reason: string; dailyCap?: true; refusal?: TrackerRefusal; generation?: number };
+
+export interface JiraFiling extends Omit<LinearFiling, "team"> {
 	issue: LinearFiling["issue"] & { issueType: string };
 	project: { id: string; siteId: string };
 }

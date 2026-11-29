@@ -4,14 +4,15 @@
  * and passes its `Place`: what its code host calls a pull request, whether anyone can read it, and how a person runs the
  * item again there. People are passed as the source writes them ("@parth" on a code host, "Maya" on Linear).
  *
- * Nothing here is outside text: titles, questions and comments never enter these sentences, so they need no escaping.
+ * Outside text (a pull request's title, a plan's parts, a question) enters only where a private place passes it, already
+ * made safe for that place by its renderer; the sentences themselves need no escaping.
  */
 
 import type { HostCaps } from "../codehost/capabilities.js";
 import { spellUsd } from "../factory/budget.js";
 import type { FactoryItem } from "../factory/types.js";
 import type { ModeReason } from "./types.js";
-import { asksPlan } from "./updates.js";
+import { asksPlan, type Resolution } from "./updates.js";
 
 export type { ModeReason };
 
@@ -37,6 +38,8 @@ export interface Place {
 	 * title, since a bare number means nothing there.
 	 */
 	change?: { repo: string; title: string };
+	/** How it names the item's pull request itself, where it writes links (Linear: "[acme/web#42 Title](…)"). */
+	pr?: (n: number) => string;
 	/** Where the item's person approves a plan or answers a question: "in Windlass" (the default), "here" (Slack's buttons). */
 	answers?: string;
 }
@@ -44,11 +47,15 @@ export interface Place {
 /** "pull request #42", "merge request !42". */
 export const requestName = (host: Place["host"], n: number) => `${host.request.noun} ${host.request.mark}${n}`;
 
-/** The change as the place names it: "pull request #42", or outside the code host `pull request acme/web#42 "Title"`. */
+/**
+ * The change as the place names it: "pull request #42", or outside the code host in the place's own way (`Place.pr`)
+ * or as `pull request acme/web#42 "Title"` (`Place.change`).
+ */
 const changeName = (place: Place, n: number) =>
-	place.change
+	place.pr?.(n) ??
+	(place.change
 		? `${place.host.request.noun} ${place.change.repo}${place.host.request.mark}${n} "${place.change.title}"`
-		: requestName(place.host, n);
+		: requestName(place.host, n));
 
 /** Marks a message as Windlass's where a person's account posts it (`Place.relayed`). */
 export const signed = (place: Pick<Place, "relayed">, text: string) => (place.relayed ? `**Windlass:** ${text}` : text);
@@ -260,6 +267,49 @@ export const notices = {
 		),
 };
 
+/**
+ * What a private place adds under a notice (wording.ts `notices`): the plan's parts and its budget, or the question
+ * itself. `parts` and `question` are outside text, made safe by the caller.
+ */
+export const noticeDetail = {
+	plan: (parts: readonly string[], usd: number | null) => {
+		const count = parts.length === 1 ? "1 part" : `${parts.length} parts`;
+		const budget = usd === null ? "" : `, with a budget of ${spellUsd(usd)}`;
+		return parts.length ? `${count}${budget}:\n${parts.map(part => `- ${part}`).join("\n")}` : "";
+	},
+	question: (question: string) => `> ${question.replace(/\n/g, "\n> ")}`,
+};
+
+/** What a pull request's card says of where the item stands (Linear's attachment subtitle). */
+export function cardLine(status: Status): string {
+	switch (status.kind) {
+		case "ready":
+			return "Ready for review";
+		case "merging":
+			return "Passed its checks and review; being merged";
+		case "done":
+			return "Merged";
+		case "failed":
+			return "Windlass stopped";
+		case "cancelled":
+			return "Cancelled";
+		default:
+			return "Open; checks and review running";
+	}
+}
+
+/** Said where a status is not moved for an item that stopped or was cancelled: what is left to the people there. */
+export const statusKept = "The issue status is left as it is.";
+
+/** How the plan or a question was answered, said in place of its notice once it closed. `who`: the person, as the place writes them. */
+export function answeredLine(how: Resolution, who: string): string {
+	if (how === "closed") return "This question is no longer open.";
+	if (how.approved) return `Plan approved by ${who}.`;
+	if (how.picked === "run_single") return `${who} approved building it in one piece.`;
+	if (how.picked === "orchestrate_anyway") return `${who} asked to split it into parts.`;
+	return `Answered by ${who}: ${how.choice ?? ""}`;
+}
+
 /** Who asked, and how they ask again there: what every refusal is worded from. */
 export interface Asker {
 	/** The person, as the place writes them: "@x". */
@@ -278,6 +328,8 @@ export interface Asker {
 	settings?: string;
 	/** When the daily limit starts again (00:00 UTC, `at`), as the place writes a time; default `utcReset`. */
 	resetAt?: (at: number, now: number) => string;
+	/** The code host whose connection reaches the repository, when it is not the source itself: "GitHub" for Linear. */
+	host?: string;
 }
 
 /** The next 00:00 UTC after `now`. */
@@ -294,7 +346,7 @@ function utcReset(at: number, now: number): string {
 export const refusals = {
 	off: (a: Asker) => `${a.who}, Windlass didn't start this: work items are turned off on this Windlass server.`,
 	connection: (a: Asker) =>
-		`${a.who}, Windlass can't reach this repository through your ${a.source} connection. Connect ${a.source} again in ${a.settings ?? "Windlass Settings"}, then ${a.again}.`,
+		`${a.who}, Windlass can't reach this repository through your ${a.host ?? a.source} connection. Connect ${a.host ?? a.source} again in ${a.settings ?? "Windlass Settings"}, then ${a.again}.`,
 	/** The person has no connection to the repository's code host (`host`: "GitHub"). */
 	codeHost: (a: Asker, host: string) =>
 		`${a.who}, Windlass didn't file this: connect ${host} in ${a.settings ?? "Windlass Settings"}, then ${a.again}.`,

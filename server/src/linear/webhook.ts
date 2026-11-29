@@ -28,6 +28,8 @@ export interface LinearDelivery {
 	assignedTo: string | null;
 	/** Who made the change, as Linear says. A hint, never an authorization. */
 	actorId: string | null;
+	/** Their name in Linear, as replies to them on the issue address them; null when Linear gave none. */
+	actorName: string | null;
 	/** The delivery's signed timestamp, ms since the epoch. */
 	sentAt: number;
 }
@@ -36,6 +38,8 @@ export interface LinearDelivery {
 export type LinearDispatch = "taken" | "duplicate" | "ignored";
 
 const idOrNull = (value: unknown): string | null => (isLinearId(value) ? value.toLowerCase() : null);
+const nameOrNull = (value: unknown): string | null =>
+	typeof value === "string" && value.trim() !== "" ? value.trim().slice(0, 200) : null;
 
 /** Constant-time check of `Linear-Signature` (hex HMAC-SHA256 of the raw bytes) against each secret. */
 export function signatureMatches(bytes: Uint8Array, signature: string, secrets: readonly string[]): boolean {
@@ -221,6 +225,7 @@ export function linearWebhookRoute(deps: LinearWebhookDeps): (request: Request) 
 			...ids,
 			...transition,
 			actorId: idOrNull(record(record(payload).actor).id),
+			actorName: nameOrNull(record(record(payload).actor).name),
 			sentAt: record(payload).webhookTimestamp as number,
 		};
 		const limit = deps.dispatchTimeoutMs ?? 8_000;

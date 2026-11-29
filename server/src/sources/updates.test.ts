@@ -8,6 +8,7 @@
  * status line current; the GitLab rows are one of each GitHub transition kind, through the same renderer. The Jira rows
  * were made again when Jira moved to the same status comment and notices (jira.ts), with its status moves. The Slack
  * rows were made again when Slack began to post the hand-off and say who ended an item, with its new resolution words.
+ * The Linear rows were made again when Linear moved to the same status comment and notices (linear.ts).
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -33,9 +34,8 @@ interface Recorded {
 
 const recorded: Recorded[] = JSON.parse(readFileSync(new URL("./updates.golden.json", import.meta.url), "utf8"));
 
-/** As stored: JSON, with Linear's random comment ids made equal. */
-const rows = (effects: unknown[]) =>
-	JSON.parse(JSON.stringify(effects), (key, value) => (key === "commentId" ? "*" : value)) as unknown[];
+/** As stored: JSON. */
+const rows = (effects: unknown[]) => JSON.parse(JSON.stringify(effects)) as unknown[];
 
 /** The recorded binding fields as the bindings the renderers take. */
 const bindingsOf = ({ meta }: Recorded) => ({
@@ -88,9 +88,12 @@ test("a cross-repo feature is handed over when its run reaches merged, without t
 				},
 			),
 		);
+	const status = { kind: "linear_write", key: "status", revision: 5 };
 	assert.deepEqual(effects(before, next), [
-		{ kind: "linear_write", key: "handed over", commentId: "*", pr: pr.url },
+		status,
+		{ kind: "linear_write", key: "notice", id: "ready:5", notice: "ready" },
 		{ kind: "linear_write", key: "review_handover" },
+		{ kind: "linear_write", key: "card", revision: 5 },
 	]);
 	assert.deepEqual(effects({ ...before, repos: [repos[0]] }, { ...next, repos: [repos[0]] }), [], "one repository");
 	assert.deepEqual(effects(next, { ...next, revision: 6 }), [], "already merged");
@@ -122,7 +125,8 @@ test("a planner's case for one implementer is a plan update: the plan post in Sl
 	assert.deepEqual(updates, [{ kind: "plan", question: `${id}:q4` }]);
 	const meta = { meta: { linear: {}, jira: {}, slack: {} } } as Recorded;
 	assert.deepEqual(rows(sourceEffects(bindingsOf(meta), updates, next as FactoryItem, { url: "u" })), [
-		{ kind: "linear_write", key: "owner_needed", questionId: `${id}:q4`, commentId: "*", itemUrl: "u", plan: true },
+		{ kind: "linear_write", key: "status", revision: 4 },
+		{ kind: "linear_write", key: "notice", id: `plan:${id}:q4`, notice: "plan", question: `${id}:q4` },
 		{ kind: "jira_comment", write: "status", key: "status", revision: 4 },
 		{ kind: "jira_comment", write: "notice", key: `notice:plan:${id}:q4`, notice: "plan", question: `${id}:q4` },
 		{ kind: "slack_write", event: "plan", key: `${id}:plan:${id}:q4`, question: `${id}:q4` },
@@ -181,5 +185,56 @@ test("a code-host issue hears every status change, and a notice when someone mus
 			),
 		),
 		[],
+	);
+});
+
+test("a Linear issue hears every status change, a notice when someone must act, and how its question was answered", () => {
+	const linear = { meta: { linear: {} } } as Recorded;
+	const question = { id: "i_l:q2", kind: "turn_refused", choices: [{ id: "give_up", label: "Give up" }] };
+	const asking = { id: "i_l", revision: 4, state: "waiting", question, pr: null, run: { n: 1, stopReason: null } };
+	const failed = { ...asking, revision: 5, state: "failed", question: null };
+	const effects = (before: object, next: object, fact: object) =>
+		rows(
+			sourceEffects(
+				bindingsOf(linear),
+				itemUpdates(before as FactoryItem, next as FactoryItem, fact as { kind: string }),
+				next as FactoryItem,
+				{ url: "u" },
+			),
+		);
+	const note = { kind: "failed", by: "person:u", why: null };
+	assert.deepEqual(effects(asking, failed, { kind: "answer", by: "person:u", question: "i_l:q2", choice: "give_up" }), [
+		{ kind: "linear_write", key: "status", revision: 5, note },
+		{
+			kind: "linear_write",
+			key: "answered",
+			question: "i_l:q2",
+			how: { approved: false, choice: "Give up", picked: "give_up", by: "web" },
+		},
+		{ kind: "linear_write", key: "notice", id: "failed:5", notice: "failed", note },
+	]);
+	// Run again: the status says so; a second failure is a notice of its own.
+	const retried = { ...failed, revision: 6, state: "queued", run: { n: 2, stopReason: null } };
+	assert.deepEqual(effects(failed, retried, { kind: "retry", by: "person:u" }), [
+		{ kind: "linear_write", key: "status", revision: 6, note: { kind: "reopened", by: "person:u", why: null } },
+	]);
+	const again = { ...retried, revision: 9, state: "failed", run: { n: 2, stopReason: "review" } };
+	assert.equal((effects(retried, again, { kind: "give_up" })[1] as { id?: string })?.id, "failed:9");
+	// Filed running (the person's own issue): acknowledged, and the issue started, once.
+	const draft = { ...retried, revision: 0, state: "draft" };
+	const running = { ...retried, revision: 1, state: "working" };
+	assert.deepEqual(
+		rows(
+			sourceEffects(
+				bindingsOf(linear),
+				[...itemUpdates(null, draft as FactoryItem), ...itemUpdates(draft as FactoryItem, running as FactoryItem)],
+				running as FactoryItem,
+				{ url: "u" },
+			),
+		),
+		[
+			{ kind: "linear_write", key: "status", revision: 1 },
+			{ kind: "linear_write", key: "start" },
+		],
 	);
 });

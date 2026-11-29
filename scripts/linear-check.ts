@@ -289,7 +289,7 @@ async function run() {
 				}>;
 			};
 		const urlOf = (issue: StandinIssue) => `https://linear.app/${linear.workspace.urlKey}/issue/${issue.identifier}`;
-		/** An issue made in Linear and the delivery of its creation. */
+		/** An issue made in Linear and the delivery of its creation: by default written by somebody else and labelled by the owner, so a draft. */
 		const created = (
 			team: Team,
 			input: {
@@ -300,7 +300,7 @@ async function run() {
 				title?: string;
 				description?: string;
 			} = {},
-		) => linear.createIssue({ team, ...input });
+		) => linear.createIssue({ team, creator: linear.stranger, actor: input.creator ?? linear.human, ...input });
 		/** Signs in at Linear as `person` and links that Linear user to `who`: the ticket the web app is sent back with. */
 		const linkTicket = async (who: typeof owner, person: StandinPerson) => {
 			linear.consent = { approve: true, person };
@@ -321,6 +321,11 @@ async function run() {
 			[...linear.comments.values()].filter(c => c.issueId === issue.id && c.body.includes("isn't linked")).length;
 		const update = (issue: StandinIssue, patch: Parameters<typeof linear.updateIssue>[1], actor?: StandinPerson) =>
 			linear.updateIssue(issue, patch, actor);
+		const { stableId } = await import("../server/src/linear/app.js");
+		const commentsOn = (issue: StandinIssue) => [...linear.comments.values()].filter(c => c.issueId === issue.id);
+		/** The item's one status comment on its issue. */
+		const statusOf = (issue: StandinIssue, itemId: string) =>
+			linear.comments.get(stableId(`${itemId}:status`))?.body ?? "";
 
 		await check(
 			"setup: disconnected until the owner connects, and a workspace nobody connected is ignored",
@@ -472,18 +477,27 @@ async function run() {
 				// The stand-in's address is http, so the link is the one Linear's own addresses have.
 				assert.equal(item.origin?.linear?.url, urlOf(issueA));
 				assert.equal(item.mode, "orchestrate");
-				// Written by somebody the connection cannot call the owner: third-party text, so a draft that has not run.
+				// Written by somebody else than the person who labelled it: third-party text, so a draft that has not run.
 				assert.equal(item.state, "draft");
 				assert.equal(item.origin?.linear?.trusted, false);
-				assert.equal(item.origin?.linear?.author, "Ada Owner");
+				assert.equal(item.origin?.linear?.author, "Sam Other");
+				assert.equal(item.origin?.sender, "Ada Owner");
 				const view = await owner.item(item.id);
 				assert.equal(view.run, null);
 				assert.equal(view.spent.turns, 0);
-				assert.match(view.task.body, /written by Ada Owner on Linear/);
+				assert.match(view.task.body, /written by Sam Other on Linear/);
 				assert.match(view.task.body, /> Add a short program\./);
 				assert.doesNotMatch(view.task.body, /hidden/);
-				assert.deepEqual(view.task.acceptance, ["Ada Owner wrote: It prints hello"]);
-				assert.match(view.events[0]?.said ?? "", /^Filed from Linear issue ENG-\d+, written by Ada Owner\. Filed by /);
+				assert.deepEqual(view.task.acceptance, ["Sam Other wrote: It prints hello"]);
+				assert.match(view.events[0]?.said ?? "", /^Filed from Linear issue ENG-\d+, written by Sam Other\. Filed by /);
+				// The filing is acknowledged on the issue: whose draft it is, who starts it, and where.
+				await until("the status comment on the issue", async () => statusOf(issueA, item.id).includes("Draft."));
+				assert.equal(
+					statusOf(issueA, item.id),
+					`**Windlass is on this for Ada Owner** · [Open in Windlass](${ORIGIN}/items/${item.id}) (only Ada Owner can open it)\n\n` +
+						"**Status:** Draft. Waiting for Ada Owner to start it in Windlass.\n\n" +
+						"Plan first: Windlass writes a plan, and Ada Owner approves it before any code is written.",
+				);
 				const kept = await probe(item.id).checkProvenance();
 				assert.equal(kept.github, null);
 				assert.equal(kept.bindingRows, 0);
@@ -494,7 +508,7 @@ async function run() {
 				);
 				assert.deepEqual(kept.linear?.origin, item.origin);
 				assert.equal(kept.linear?.modeReason, "plan_first");
-				assert.deepEqual(kept.untrusted, [`Linear issue ${issueA.identifier} by Ada Owner`]);
+				assert.deepEqual(kept.untrusted, [`Linear issue ${issueA.identifier} by Sam Other`]);
 				// The same delivery again is a redelivery.
 				const again = await send(made.payload, { deliveryId: first.deliveryId });
 				assert.equal(again.status, 202);
@@ -566,8 +580,8 @@ async function run() {
 			assert.equal((await rows()).length, rowsBefore);
 			assert.deepEqual(await snapshot(), before);
 			for (const id of [itemA, itemB]) assert.equal((await owner.item(id)).state, "draft");
-			// Nothing was written to Linear, here or anywhere above.
-			assert.deepEqual(linear.writes, []);
+			// Only the status comments were written to Linear, here or anywhere above: no status move, no card.
+			assert.deepEqual([...new Set(linear.writes)].sort(), ["commentCreate", "commentUpdate"]);
 		});
 
 		await check(
@@ -593,10 +607,13 @@ async function run() {
 				assert.equal((await qualifying(unlinked.payload)).kind, "ignored");
 				assert.equal(prompts(unlinked.issue), 1);
 				assert.deepEqual((await owner.linkAccount(await linkTicket(owner, linear.human))).accounts, linked);
-				const own = created(eng, { labels: ["windlass"] });
+				// Their own issue is their own text, and starts at once, as on GitHub.
+				const own = created(eng, { labels: ["windlass:quick"], creator: linear.human });
 				assert.equal((await qualifying(own.payload)).kind, "filed");
 				const [item] = await itemsOf(own.issue);
 				assert.deepEqual(item?.origin?.filer, { surface: "linear", externalUserId: linear.human.id, verified: true });
+				assert.equal(item?.origin?.linear?.trusted, true);
+				assert.notEqual(item?.state, "draft");
 				await owner.actOnItem({ id: item!.id, action: { kind: "cancel" } });
 			},
 		);
@@ -703,8 +720,8 @@ async function run() {
 				const [orphan] = await itemsOf(nobody.issue);
 				assert.equal(orphan.state, "draft");
 				assert.equal(orphan.origin?.linear?.trusted, false);
-				// And an owner's own text is not a thing the platform can tell from a person's account: the person who labelled is only the sender.
-				assert.equal(orphan.origin?.sender, "a Linear user");
+				// The person who labelled is the sender, by their Linear name.
+				assert.equal(orphan.origin?.sender, "Ada Owner");
 			},
 		);
 
@@ -774,6 +791,14 @@ async function run() {
 				assert.ok(!(await rows()).some(r => r.id === refusal.deliveryId));
 				assert.equal((await itemsOf(refused.issue)).length, 0);
 				assert.equal(await total(), used + 1);
+				// Said once on the issue, with what to do next.
+				const said = await until("the daily limit said on the issue", async () => commentsOn(refused.issue)[0]?.body);
+				assert.match(
+					said,
+					/^Ada Owner, Windlass didn't start this: you've filed \d+ work items today, your daily limit \(items from every source count\)\. Remove the `windlass` label and add it back after 00:00 UTC, in /,
+				);
+				assert.equal((await send(refused.payload)).status, 202);
+				assert.equal(commentsOn(refused.issue).length, 1, "said once");
 				// Round 2: the last place is Linear's, and then GitHub's issue gets its one refusal.
 				const second = await total();
 				await limit(second + 1);
@@ -830,7 +855,7 @@ async function run() {
 			await owner.saveLinearMapping({ teamId: eng.id, repositoryId: repo.id });
 		};
 		await check(
-			"writeback posts the PR, handover and merge once across lost replies and completes only on merge",
+			"writeback keeps one status comment, says once that the PR is ready, keeps its card current and completes only on merge",
 			async () => {
 				await ensureWritebackMapping();
 				const updatesBefore = linear.writes.filter(w => w === "issueUpdate").length;
@@ -841,18 +866,21 @@ async function run() {
 				});
 				const { itemId } = await qualifying(payload);
 				const id = itemId!;
-				const comments = () => [...linear.comments.values()].filter(c => c.issueId === issue.id).map(c => c.body);
 				await owner.actOnItem({ id, action: { kind: "start" } });
 				const pr = await until(
 					"the Linear item's pull request",
 					async () => (await owner.item(id)).pullRequest,
 					45_000,
 				);
+				const name = `${login}/factory#${pr.number}`;
+				const notices = () => commentsOn(issue).filter(c => !c.body.startsWith("**Windlass is on this"));
 				await until(
-					"the PR link and handover on the issue",
+					"the PR's card and the ready notice on the issue",
 					async () =>
-						linear.attachments.get(issue.id) === pr.url && comments().some(b => b.includes("was handed over")),
+						linear.attachments.get(issue.id)?.url === pr.url &&
+						notices().some(c => c.body.includes("is ready for review")),
 				);
+				assert.match(linear.attachments.get(issue.id)!.title, new RegExp(`^${name.replace("/", "\\/")}\\b`));
 				const review = linear.workflowStates.get(eng.id)!.find(s => s.name === "In Review")!;
 				await until("the review state", async () => issue.stateId === review.id);
 				const pull = github.pulls.find(p => p.repository === repo.id && p.number === pr.number)!;
@@ -861,53 +889,74 @@ async function run() {
 				await until("the completed issue", async () => issue.stateType === "completed");
 				assert.equal((await owner.item(id)).state, "done");
 				await until(
-					"all three lost replies retried",
-					async () => linear.calls.filter(c => c === "POST /graphql comment").length >= 3,
-					40_000,
+					"the merged status and card",
+					async () =>
+						statusOf(issue, id).includes(`**Status:** Done: [${name}`) &&
+						linear.attachments.get(issue.id)?.subtitle === "Merged",
 				);
-				assert.deepEqual(
-					comments().sort(),
-					["opened its pull request", "was handed over", "merged"]
-						.map(event => `Windlass item ${id} ${event}. ${pr.url}`)
-						.sort(),
+				// One status comment edited in place and one notice, across the lost replies: no item ids anywhere.
+				assert.equal(commentsOn(issue).length, 2, JSON.stringify(commentsOn(issue)));
+				assert.match(
+					notices()[0]!.body,
+					new RegExp(`^Ada Owner, \\[${name.replace("/", "\\/")} .*\\]\\(${pr.url}\\) is ready for review\\.$`),
 				);
+				assert.ok(commentsOn(issue).every(c => !c.body.includes(id) || c.body.includes(`/items/${id}`)));
 				assert.equal(linear.writes.filter(w => w === "issueUpdate").length - updatesBefore, 3);
 				const cancelled = created(eng, { labels: ["windlass"] });
 				const filed = await qualifying(cancelled.payload);
 				await owner.actOnItem({ id: filed.itemId!, action: { kind: "cancel" } });
 				await until("cancellation before a PR", async () =>
-					[...linear.comments.values()].some(
-						c => c.issueId === cancelled.issue.id && c.body === `Windlass item ${filed.itemId} was cancelled.`,
+					statusOf(cancelled.issue, filed.itemId!).includes(
+						"**Status:** Cancelled by Ada Owner. To start over, remove the `windlass` label and add it back. The issue status is left as it is.",
 					),
 				);
+				assert.equal(commentsOn(cancelled.issue).length, 1);
 				assert.equal(cancelled.issue.stateType, "unstarted");
 			},
 		);
 
-		await check("writeback reports a question and giving up leaves the started issue open", async () => {
-			await ensureWritebackMapping();
-			await owner.saveRepositoryDefaults({ repositoryId: repo.id, profile: "docker-hardened" });
-			try {
-				const { issue, payload } = created(eng, { labels: ["windlass:quick"] });
-				const { itemId } = await qualifying(payload);
-				const id = itemId!;
-				await owner.actOnItem({ id, action: { kind: "start" } });
-				const question = await until("the untrusted turn's question", async () => (await owner.item(id)).question);
-				const comment = await until("the owner question link", async () =>
-					[...linear.comments.values()].find(c => c.issueId === issue.id),
-				);
-				assert.equal(comment.body, `[Windlass item](${ORIGIN}/items/${id}) has a question for you.`);
-				await owner.actOnItem({ id, action: { kind: "answer", question: question.id, choice: "give_up" } });
-				await until("failure on the Linear issue", async () =>
-					[...linear.comments.values()].some(c => c.issueId === issue.id && c.body === `Windlass item ${id} failed.`),
-				);
-				assert.equal(issue.stateType, "started");
-			} finally {
-				await owner.saveRepositoryDefaults({ repositoryId: repo.id, profile: null });
-			}
-		});
+		await check(
+			"writeback asks the question with its text, edits it once answered, and reports each stop, a second one after a retry too",
+			async () => {
+				await ensureWritebackMapping();
+				await owner.saveRepositoryDefaults({ repositoryId: repo.id, profile: "docker-hardened" });
+				try {
+					const { issue, payload } = created(eng, { labels: ["windlass:quick"] });
+					const { itemId } = await qualifying(payload);
+					const id = itemId!;
+					await owner.actOnItem({ id, action: { kind: "start" } });
+					const stops = () => commentsOn(issue).filter(c => c.body.startsWith("Windlass stopped on this issue"));
+					for (const round of [1, 2]) {
+						const question = await until("the untrusted turn's question", async () => (await owner.item(id)).question);
+						const asked = stableId(`${id}:ask:${question.id}`);
+						const comment = await until("the question on the issue", async () => linear.comments.get(asked));
+						assert.ok(
+							comment.body.startsWith(
+								`Ada Owner, Windlass has a question about this issue for you: [Open in Windlass](${ORIGIN}/items/${id}) (only Ada Owner can open it).\n\n> `,
+							),
+							comment.body,
+						);
+						await owner.actOnItem({ id, action: { kind: "answer", question: question.id, choice: "give_up" } });
+						await until(
+							"the answer in place of the question",
+							async () => linear.comments.get(asked)?.body === "Answered by Ada Owner: Give up",
+						);
+						await until(`stop ${round} on the Linear issue`, async () => stops().length === round);
+						assert.match(stops().at(-1)!.body, /It can be retried in Windlass\. The issue status is left as it is\.$/);
+						await until("the stopped status", async () => statusOf(issue, id).includes("**Status:** Stopped"));
+						if (round === 1) {
+							await owner.actOnItem({ id, action: { kind: "retry" } });
+							await until("running again", async () => !statusOf(issue, id).includes("**Status:** Stopped"));
+						}
+					}
+					assert.equal(issue.stateType, "started");
+				} finally {
+					await owner.saveRepositoryDefaults({ repositoryId: repo.id, profile: null });
+				}
+			},
+		);
 
-		await check("writeback posts one owner comment for each plan approval across lost replies", async () => {
+		await check("writeback posts one notice for each plan approval across lost replies", async () => {
 			await ensureWritebackMapping();
 			const { issue, payload } = created(eng, { labels: ["windlass"] });
 			const { itemId } = await qualifying(payload);
@@ -924,16 +973,22 @@ async function run() {
 				return q && q.id !== plan.id && q;
 			});
 			assert.ok(["plan_approval", "replan_approval"].includes(next.kind));
-			const comments = () => [...linear.comments].filter(([, c]) => c.issueId === issue.id);
+			const second = stableId(`${id}:ask:${next.id}`);
+			await until("the second plan notice retried", async () => linear.commentReads.includes(second), 45_000);
+			assert.ok(
+				linear.comments
+					.get(second)!
+					.body.startsWith(
+						`Ada Owner, the plan for this issue is ready for your approval: [Open in Windlass](${ORIGIN}/items/${id}) (only Ada Owner can open it).`,
+					),
+			);
+			const revise = plan.choices.find(choice => choice.id === "revise")!.label;
 			await until(
-				"both plan comments retried",
-				async () => comments().length >= 2 && comments().every(([key]) => linear.commentReads.includes(key)),
-				45_000,
+				"the first plan notice answered",
+				async () => linear.comments.get(stableId(`${id}:ask:${plan.id}`))?.body === `Answered by Ada Owner: ${revise}`,
 			);
-			assert.deepEqual(
-				comments().map(([, c]) => c.body),
-				Array(2).fill(`[Windlass item](${ORIGIN}/items/${id}) has a plan waiting for your approval.`),
-			);
+			// The status comment and the two notices, each once.
+			assert.equal(commentsOn(issue).length, 3);
 			await owner.actOnItem({ id, action: { kind: "cancel" } });
 		});
 
@@ -953,7 +1008,7 @@ async function run() {
 			}
 			await until(
 				"the cancellation reaches Linear after recovery",
-				async () => [...linear.comments.values()].some(c => c.issueId === issue.id && c.body.includes("was cancelled")),
+				async () => statusOf(issue, id).includes("**Status:** Cancelled by Ada Owner."),
 				45_000,
 			);
 			assert.equal(issue.stateType, "unstarted");
@@ -1063,14 +1118,11 @@ async function run() {
 					).internalClaim({ teamId: stale.id, uid }),
 					true,
 				);
-				const reads = linear.calls.filter(call => call === "POST /graphql issue").length;
-				await ignored(created(stale, { labels: ["windlass"] }).payload);
+				const legacy = created(stale, { labels: ["windlass"] });
+				await ignored(legacy.payload);
 				assert.equal((await linearItems()).length, ownItems + 1);
-				assert.equal(
-					linear.calls.filter(call => call === "POST /graphql issue").length,
-					reads,
-					"a stale route read an issue for the former owner",
-				);
+				// Items elsewhere keep writing to their own issues meanwhile; this one is not read.
+				assert.ok(!linear.issueReads.includes(legacy.issue.id), "a stale route read an issue for the former owner");
 				// The previous claimant has no mapping. The next mapper gets the team.
 				await other.saveLinearMapping({ teamId: stale.id, repositoryId: second.id });
 				assert.equal(

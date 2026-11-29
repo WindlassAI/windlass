@@ -16,14 +16,15 @@ Both checks form the `linear` group in `scripts/ci-groups.json`; Linear itself i
 ## Module map
 
 - `./app.ts` is the OAuth and GraphQL client: token exchange and revoke, identity, teams, issue reads and item writebacks (`writeIssue`), `LinearError` and `redactLinear`.
+- [Linear rendering](../sources/linear.ts) words an item's writes with the [shared wording](../sources/wording.ts): the status comment, the notices, the answered edit and the pull request's card.
 - `./connect.ts` serves `/linear/callback`: consumes the OAuth state, exchanges the code with PKCE, refuses a person's token and seals the connection ticket. A state whose nonce starts `link.` is a person signing in as themselves to link their Linear user: their token is read once (`person`), revoked, and sealed into a `#link-return=linear.` ticket that the web app redeems with `linkAccount` as soon as it lands. The web app starts that sign-in right after a connection too, because the connection's token is the app's and names nobody.
 - `./webhook.ts` serves `/linear/webhook`: size limit, HMAC over the raw bytes, signed-timestamp freshness, then `classify` and `dispatch`.
 - [User integration](../actors/user-linear.ts) stores the owner's connection and team mappings, and exports `dispatchLinearDelivery` and the connect store that `server/src/index.ts` wires to the routes.
 
 ## Key types
 
-- `LinearDelivery` (`./webhook.ts`) holds only lookup IDs and the transition (label gained, assignee); never issue content.
-- `LinearWrite` (`./app.ts`) enumerates the writebacks an item makes: comments for opened, handed over, merged, failed or cancelled, attachments, owner questions and status moves.
+- `LinearDelivery` (`./webhook.ts`) holds only lookup IDs, the transition (label gained, assignee) and the actor's name; never issue content.
+- `LinearWrite` (`./app.ts`) enumerates the worded writes an item makes: a comment under a stable id (posted once, or edited in place for the status comment), an edit of an earlier comment, the pull request's attachment, and status moves.
 - `LinearConnectFailure` (`./connect.ts`) is the reason the web app is sent back with: `state`, `used`, `denied`, `code`, `scope`, `not_app`, `unreachable` or `failed`.
 - `LinearError` (`./app.ts`) carries the HTTP status and a redacted message.
 
@@ -35,7 +36,7 @@ Both checks form the `linear` group in `scripts/ci-groups.json`; Linear itself i
 - Verify the MAC over the original bytes before decoding, then reject timestamps more than `MAX_TIMESTAMP_SKEW_MS` from now.
 - A dispatch that throws or times out answers non-2xx, and Linear's redelivery under the same `Linear-Delivery` ID is the only retry. Keep dispatch idempotent per delivery ID.
 - Pass lookup IDs through admission. The owner's intake re-reads the issue and checks the current mapping and qualification before filing.
-- The item is the delivery actor's: `decide` resolves `actorId` to their linked uid (`resolveFiler`) and files in that account through `internalTrackerIntake`, with `filer` on the origin. An unlinked actor files nothing and gets one comment per issue asking them to link.
+- The item is the delivery actor's: `decide` resolves `actorId` to their linked uid (`resolveFiler`) and files in that account through `internalTrackerIntake`, with `filer` on the origin. An issue the actor created is their own text and starts at once; anyone else's is a quoted draft. An unlinked actor files nothing and gets one comment per issue asking them to link; a refusal for a linked one is said once per issue and filing.
 - The mapping and filing cases in `scripts/linear-check.ts` depend on state created by earlier cases. Use the standalone filters above locally and leave the sequence to CI.
 - Pass known tokens to `redactLinear` before logging or returning any Linear error text.
 
