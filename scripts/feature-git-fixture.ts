@@ -142,7 +142,7 @@ FakeWindlass.prototype.runTurn = async function (sandbox, input) {
 		if (
 			input.windlassSessionId ||
 			host.size !== 1 ||
-			turnPlatformTools(input, "sandbox").size ||
+			turnPlatformTools(input, "sandbox").size !== 1 ||
 			readdirSync(join(repo, "notes")).length !== 1 ||
 			!readFileSync(join(repo, "notes", readdirSync(join(repo, "notes"))[0]), "utf8").includes("README")
 		)
@@ -174,10 +174,12 @@ FakeWindlass.prototype.runTurn = async function (sandbox, input) {
 	if (input.onSetup) {
 		const host = turnPlatformTools(input),
 			mcp = turnPlatformTools(input, "sandbox");
+		// The setup tool is the turn's only one, and it is one an agent may be served over MCP (platform-tools.ts).
 		if (
 			host.size !== 1 ||
 			!host.has("file_repo_setup") ||
-			mcp.size ||
+			mcp.size !== 1 ||
+			!mcp.has("file_repo_setup") ||
 			!input.untrusted?.length ||
 			input.onQuestion ||
 			!input.reviewDirectory
