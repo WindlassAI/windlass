@@ -443,12 +443,47 @@ test("builder text, check output and secret requests never reach a post", () => 
 		url,
 		words,
 	);
-	assert.equal(secret.full, undefined);
-	assert.ok(!JSON.stringify(secret).includes("TOKEN") && !JSON.stringify(secret).includes("SECRET-WHY"));
-	assert.deepEqual(
-		elements(secret.brief.blocks).map(b => b.action_id),
-		["open"],
+	// A secret request says a secret is needed and that its value goes in Windlass only; only the full form names it.
+	assert.ok(!JSON.stringify(secret).includes("SECRET-WHY") && !JSON.stringify(secret.brief).includes("TOKEN"));
+	assert.match(
+		texts(secret.brief.blocks),
+		/needs a secret value to go on\. Its value is entered in Windlass only, never in Slack\./,
 	);
+	assert.deepEqual(richTexts(secret.full!.blocks), [
+		"The agent needs a secret value to go on. A secret's value is entered in Windlass only, never here.\n*Secret: *TOKEN",
+	]);
+	for (const message of [secret.brief, secret.full!])
+		assert.deepEqual(
+			elements(message.blocks).map(b => [b.action_id, (b.text as { text: string }).text]),
+			[["open", "Add it in Windlass"]],
+		);
+});
+
+test("a question post says what is needed in plain words, not the item page's text, and lists what only Windlass takes", () => {
+	const review = questionPost(
+		"i_1",
+		question({
+			kind: "review_question",
+			text: "The second agent reviewed abc1234 and has questions only you can answer. Read them in its review below.",
+			choices: [choice("fix"), choice("reply")],
+			recommended: "fix",
+		}),
+		url,
+		words,
+	);
+	assert.deepEqual(richTexts(review.full!.blocks), [
+		"The code review has questions only you can answer. Read them in the review on the pull request, then decide in Windlass.\n*Also in Windlass:*\n• Answer the agent",
+	]);
+	assert.doesNotMatch(texts(review.full!.blocks), /below/);
+	// Outside text is plain text in rich text: never mrkdwn.
+	assert.ok(inlines(review.full!.blocks).every(e => e.type === "text"));
+	const agent = questionPost(
+		"i_1",
+		question({ kind: "agent_ask", choices: [choice("reply"), choice("give_up")] }),
+		url,
+		words,
+	);
+	assert.match(richTexts(agent.full!.blocks)[0]!, /^The agent stopped to ask you something before it goes on\./);
 });
 
 test("resolution lines say who answered and where, without buttons", () => {

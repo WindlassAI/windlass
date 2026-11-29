@@ -977,7 +977,7 @@ async function run() {
 				await owner.actOnItem({ id: filed.itemId!, action: { kind: "cancel" } });
 				await until("cancellation before a PR", async () =>
 					statusOf(cancelled.issue, filed.itemId!).includes(
-						"**Status:** Cancelled by Ada Owner. To start over, remove the `windlass` label and add it back. The issue status is left as it is.",
+						"**Status:** Cancelled by Ada Owner. To start over, remove the `windlass` label and add it back. Windlass leaves the issue's Linear status as it is.",
 					),
 				);
 				assert.equal(commentsOn(cancelled.issue).length, 1);
@@ -986,7 +986,7 @@ async function run() {
 		);
 
 		await check(
-			"writeback asks the question with its text, edits it once answered, and reports each stop, a second one after a retry too",
+			"writeback asks the question in plain words with its choices, adds the answer under it, and reports each stop, a second one after a retry too",
 			async () => {
 				await ensureWritebackMapping();
 				await owner.saveRepositoryDefaults({ repositoryId: repo.id, profile: "docker-hardened" });
@@ -1000,19 +1000,20 @@ async function run() {
 						const question = await until("the untrusted turn's question", async () => (await owner.item(id)).question);
 						const asked = stableId(`${id}:ask:${question.id}`);
 						const comment = await until("the question on the issue", async () => linear.comments.get(asked));
+						const posted = comment.body;
 						assert.ok(
-							comment.body.startsWith(
-								`Ada Owner, Windlass has a question about this issue for you: [Open in Windlass](${ORIGIN}/items/${id}).\n\n> `,
-							),
-							comment.body,
+							posted.startsWith(
+								`Ada Owner, Windlass has a question about this issue for you: [Open in Windlass](${ORIGIN}/items/${id}).\n\nThe agent could not run.`,
+							) && posted.includes("\n\n**In Windlass you can:**\n\n- "),
+							posted,
 						);
 						await owner.actOnItem({ id, action: { kind: "answer", question: question.id, choice: "give_up" } });
 						await until(
-							"the answer in place of the question",
-							async () => linear.comments.get(asked)?.body === "Answered by Ada Owner: Give up",
+							"the answer under the question",
+							async () => linear.comments.get(asked)?.body === `${posted}\n\n**Answered by Ada Owner: Give up.**`,
 						);
 						await until(`stop ${round} on the Linear issue`, async () => stops().length === round);
-						assert.match(stops().at(-1)!.body, /It can be retried in Windlass\. The issue status is left as it is\.$/);
+						assert.match(stops().at(-1)!.body, /It can be retried in Windlass\.$/);
 						await until("the stopped status", async () => statusOf(issue, id).includes("**Status:** Stopped"));
 						if (round === 1) {
 							await owner.actOnItem({ id, action: { kind: "retry" } });
@@ -1052,11 +1053,12 @@ async function run() {
 						`Ada Owner, the plan for this issue is ready for your approval: [Open in Windlass](${ORIGIN}/items/${id}).`,
 					),
 			);
-			const revise = plan.choices.find(choice => choice.id === "revise")!.label;
-			await until(
-				"the first plan notice answered",
-				async () => linear.comments.get(stableId(`${id}:ask:${plan.id}`))?.body === `Answered by Ada Owner: ${revise}`,
+			// The first notice keeps the plan it showed, with the change asked for under it.
+			const first = linear.comments.get(stableId(`${id}:ask:${plan.id}`))!;
+			await until("the first plan notice answered", async () =>
+				first.body.endsWith("\n\n**Ada Owner asked for changes:**\n\n> Clarify the scope."),
 			);
+			assert.ok(first.body.startsWith("Ada Owner, the plan for this issue is ready for your approval: "), first.body);
 			// The status comment and the two notices, each once.
 			assert.equal(commentsOn(issue).length, 3);
 			await owner.actOnItem({ id, action: { kind: "cancel" } });

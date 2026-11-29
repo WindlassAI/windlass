@@ -563,7 +563,7 @@ export class LinearStandin {
 		if (/\bcomment\(/.test(query)) {
 			this.commentReads.push(String(variables.id));
 			const comment = this.comments.get(String(variables.id));
-			return send(200, { data: { comment: comment ? { issue: { id: comment.issueId } } : null } });
+			return send(200, { data: { comment: comment ? { issue: { id: comment.issueId }, body: comment.body } : null } });
 		}
 		if (/\bviewer\b/.test(query)) {
 			const viewer = session.actor === "app" ? this.appUser : (session.person ?? this.human);

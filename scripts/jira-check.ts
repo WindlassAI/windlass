@@ -156,7 +156,7 @@ async function run() {
 		const notice = (item: string, key: RegExp) => until(`notice ${key}`, async () => jira.marked(item, key)[0]);
 		const filedStatus = await status(
 			quick.id,
-			/^Windlass: on this for Ada · Open in Windlass \(only Ada can open it\)\nStatus: Draft\. Waiting for Ada to start it in Windlass\.\nQuick: no plan, work starts right away\.$/,
+			/^Windlass: working on this for Ada · Open in Windlass \(only they can open it\)\nStatus: Draft\. Waiting to be started in Windlass\.\nQuick: no plan, work starts right away\.$/,
 		);
 		assert.ok(
 			filedStatus.body.content[0]!.content.some(n => n.marks?.[0]?.attrs?.href === `${origin}/items/${quick.id}`),
@@ -164,7 +164,9 @@ async function run() {
 		await until("reconcile lost comment reply", async () => jira.readAfterPost);
 		await a.actOnItem({ id: quick.id, action: { kind: "start" } });
 		const pr = await until("pull request", async () => (await a.item(quick.id)).pullRequest);
-		const change = `pull request jira-check/factory#${pr.number} "Task 101"`;
+		// Named by the pull request's own title at the code host.
+		const title = github.pulls.find(p => p.number === pr.number)!.title;
+		const change = `pull request jira-check/factory#${pr.number} "${title.replace(/[*`[\]]/g, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`;
 		await status(quick.id, new RegExp(`Status: P${change.slice(1)} (is open|is ready for review|passed)`));
 		await until(
 			"pull request link",
@@ -210,7 +212,7 @@ async function run() {
 		const asked = await notice(failed.id, /^notice:question:/);
 		assert.match(
 			jira.text(asked),
-			/^Windlass: @Ada, there is a question about this issue for you: Open in Windlass \(only Ada can open it\)\.\n> /,
+			/^Windlass: @Ada, there is a question about this issue for you: Open in Windlass\.\nThe agent could not run\. .+\nIn Windlass you can:\n/,
 		);
 		assert.ok(asked.body.content[0]!.content.some(n => n.type === "mention" && n.attrs?.id === jira.ada.accountId));
 		await giveUp();
@@ -229,7 +231,7 @@ async function run() {
 		assert.ok(stale.kind === "file");
 		await a.actOnItem({ id: failed.id, action: { kind: "retry" } });
 		// "Running again" stands only until the retried work says more: here the hardened sandbox refuses the issue's text again at once.
-		await status(failed.id, /Status: (Running again \(retried by Ada\)\.|Waiting for Ada to answer a question )/);
+		await status(failed.id, /Status: (Running again \(retried by Ada\)\.|Waiting for an answer to a question )/);
 		await assert.rejects(site.internalReserveIssue(uid, assigned.id, "replacement", stale));
 		// Interrupt a separate filing after its reservation, before the work-item actor exists.
 		const interrupted = jira.issue("acme", "103", ["windlass"]);

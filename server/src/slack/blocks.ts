@@ -2,6 +2,8 @@ import type { ChoiceId, FeaturePlan, ItemQuestion } from "../contract.js";
 import { CHOICES, shortLabel } from "../factory/answered.js";
 import { spellUsd } from "../factory/budget.js";
 import { APPROVALS, approvalHeld, openPlanQuestions, unattendedKeys } from "../factory/feature-plan.js";
+import { hostCaps, type HostCaps } from "../codehost/capabilities.js";
+import { askWords, planHeadings } from "../sources/asking.js";
 
 export type Block = Record<string, unknown>;
 export interface SlackMessage {
@@ -54,7 +56,6 @@ export function cut(text: string, most: number): string {
 /** Escape our own mrkdwn. Untrusted text only goes into plain_text fields. */
 export const escapeText = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const plain = (text: string, most = LIMITS.section) => ({ type: "plain_text", text: cut(text, most), emoji: false });
-const section = (text: string): Block => ({ type: "section", text: plain(text) });
 const mrkdwn = (text: string): Block => ({ type: "section", text: { type: "mrkdwn", text } });
 export const link = (url: string, label: string) => `<${url}|${escapeText(label)}>`;
 
@@ -334,13 +335,24 @@ export function planPost(
 	return { brief, full: { text, blocks } };
 }
 
-/** `plan`: the item's plan, which holds back approving it from a question that is not posted as a plan. */
+/** Said in place of a secret request's content where only links are posted. */
+export const SECRET_NEEDED =
+	"Windlass needs a secret value to go on. Its value is entered in Windlass only, never in Slack.";
+
+/**
+ * A question: the brief form names the item and offers the buttons; the full form also says what is needed in plain
+ * words (sources/asking.ts) and lists the choices only Windlass takes. Builder text never reaches a post. A secret request
+ * is answered in Windlass only: the brief form says one is needed, the full form also names it (never a value).
+ * `plan`: the item's plan, which holds back approving it from a question that is not posted as a plan. `host`: the
+ * repository's code host, for what it calls CI and a pull request.
+ */
 export function questionPost(
 	itemId: string,
 	question: ItemQuestion,
 	url: string,
 	words: PostWords,
 	plan?: FeaturePlan | null,
+	host: Pick<HostCaps, "request" | "ci"> = hostCaps("github"),
 ): SlackPost {
 	const text = fallback(words);
 	const secret = !!question.secret || question.kind === "secret_needed";
@@ -349,12 +361,22 @@ export function questionPost(
 		...choices.map(choice =>
 			button(label(choice), { i: itemId, q: question.id, c: choice.id }, choice.id === question.recommended),
 		),
-		openButton(url),
+		secret ? openButton(url, "Add it in Windlass", true) : openButton(url),
 	]);
-	const brief = { text, blocks: [titled(words), buttons] };
-	// A secret request is answered only in Windlass, and says nothing of the secret here.
-	if (secret) return { brief };
-	return { brief, full: { text, blocks: [titled(words), section(question.text), buttons] } };
+	const brief = { text, blocks: [titled(words), ...(secret ? [note(SECRET_NEEDED)] : []), buttons] };
+	const asked = askWords(question, host, null);
+	const lines: Block[] = [paragraph(said(asked.lead, 600))];
+	if (asked.secret) lines.push(paragraph(bold("Secret: "), { ...said(asked.secret, 150), style: { code: true } }));
+	// The agent's own words stay off Slack (`slackMayAnswer`): the lead says it asked, Windlass shows what.
+	// The choices no button here takes, listed: the person picks them in Windlass.
+	const elsewhere = question.choices.flatMap((choice, n) =>
+		choices.some(offered => offered.id === choice.id) ? [] : [asked.choices[n]!],
+	);
+	if (elsewhere.length && !secret) {
+		lines.push(paragraph(bold(choices.length ? "Also in Windlass:" : planHeadings.choices)));
+		lines.push(...bullets(elsewhere, LIMITS.actions));
+	}
+	return { brief, full: { text, blocks: [titled(words), rich(...lines), buttons] } };
 }
 
 /** A post for the item's progress: its title, our line, and buttons when there is something to press. */

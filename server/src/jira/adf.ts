@@ -3,11 +3,21 @@
  * posts (jira/app.ts), and its rendering as Atlassian Document Format: Jira renders no Markdown.
  */
 
-/** A comment: paragraphs in wording.ts's marks (`**bold**`, `` `code` `` and `[text](url)`), then outside text quoted. */
+/**
+ * What follows a comment's lines: outside text (a question, a plan's parts) as it is, never read for marks. `label`, ours,
+ * leads it in bold: a paragraph's label starts the paragraph, a list's or a quote's is a paragraph above it. A paragraph
+ * marked `code` shows its text as code (a secret's name).
+ */
+export type JiraBlock =
+	| { kind: "paragraph"; label?: string; text: string; code?: boolean }
+	| { kind: "list"; label?: string; items: string[] }
+	| { kind: "quote"; label?: string; text: string };
+
+/** A comment: paragraphs in wording.ts's marks (`**bold**`, `` `code` `` and `[text](url)`), then outside text in blocks. */
 export interface JiraMessage {
 	lines: string[];
-	/** Outside text (a question), quoted as it is after the lines: never read for marks. */
-	quote?: string;
+	/** Outside text after the lines, in order. */
+	blocks?: JiraBlock[];
 	/** The first time `text` appears outside marks it is a mention of this Jira account, which notifies them. */
 	mention?: { text: string; id: string };
 }
@@ -84,6 +94,43 @@ function mentioned(nodes: AdfNode[], mention: NonNullable<JiraMessage["mention"]
 	return false;
 }
 
+const textNode = (text: string, marks?: Mark[]): AdfNode => ({ type: "text", text, ...(marks && { marks }) });
+const strong = (text: string) => textNode(text, [{ type: "strong" }]);
+const plainParagraph = (text: string): AdfNode => ({ type: "paragraph", content: text ? [textNode(text)] : [] });
+
+/** Outside text's lines, trimmed, without the empty ones (ADF takes no empty text node). */
+const linesOf = (text: string) =>
+	text
+		.split("\n")
+		.map(line => line.trimEnd())
+		.filter(Boolean);
+
+/** A block of outside text as ADF nodes: plain text only, whatever marks it holds. */
+function blockNodes(block: JiraBlock): AdfNode[] {
+	if (block.kind === "paragraph") {
+		const text = block.text.replace(/\s+/g, " ").trim();
+		const content = [
+			...(block.label ? [strong(text ? `${block.label} ` : block.label)] : []),
+			...(text ? [textNode(text, block.code ? [{ type: "code" }] : undefined)] : []),
+		];
+		return content.length ? [{ type: "paragraph", content }] : [];
+	}
+	const label = block.label ? [{ type: "paragraph", content: [strong(block.label)] }] : [];
+	if (block.kind === "list") {
+		const items = block.items.map(item => item.replace(/\s+/g, " ").trim()).filter(Boolean);
+		if (!items.length) return [];
+		return [
+			...label,
+			{
+				type: "bulletList",
+				content: items.map(item => ({ type: "listItem", content: [plainParagraph(item)] })),
+			},
+		];
+	}
+	const quoted = linesOf(block.text);
+	return quoted.length ? [...label, { type: "blockquote", content: quoted.map(plainParagraph) }] : [];
+}
+
 /** The message as an ADF document. */
 export function adf(message: JiraMessage): AdfNode {
 	let mention = message.mention;
@@ -92,14 +139,6 @@ export function adf(message: JiraMessage): AdfNode {
 		if (mention && mentioned(nodes, mention)) mention = undefined;
 		return { type: "paragraph", content: nodes };
 	});
-	const quoted = (message.quote ?? "")
-		.split("\n")
-		.map(line => line.trimEnd())
-		.filter(Boolean);
-	if (quoted.length)
-		content.push({
-			type: "blockquote",
-			content: quoted.map(line => ({ type: "paragraph", content: [{ type: "text", text: line }] })),
-		});
+	for (const block of message.blocks ?? []) content.push(...blockNodes(block));
 	return { type: "doc", version: 1, content };
 }

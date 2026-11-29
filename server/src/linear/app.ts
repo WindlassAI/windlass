@@ -118,6 +118,8 @@ export type LinearWrite =
 	| { key: "comment"; commentId: string; body: string; edit?: boolean }
 	/** A comment posted before, edited; nothing when it never was. */
 	| { key: "edit"; commentId: string; body: string }
+	/** `text` added at the end of a comment posted before, once; nothing when it never was. */
+	| { key: "append"; commentId: string; text: string }
 	/** The pull request's card: Linear keeps one per address on an issue and updates it. */
 	| { key: "attachment"; url: string; title: string; subtitle: string }
 	| { key: StatusWrite };
@@ -606,6 +608,18 @@ export class LinearApp {
 		}
 	}
 
+	/** Adds `text` under a comment of the app user's, once: a retry finds it there already. Nothing when there is no such comment. */
+	private async appendComment(token: string, id: string, text: string): Promise<void> {
+		const read = "query($id: String!) { comment(id: $id) { body } }";
+		const found = await this.query(token, "read the item's comment", read, { id }).catch((error: unknown) => {
+			if (error instanceof LinearError && !error.rateLimited && /not found|entity/i.test(error.said)) return null;
+			throw error;
+		});
+		const body = record(found?.comment).body;
+		if (typeof body !== "string" || body.trimEnd().endsWith(text.trimEnd())) return;
+		await this.editComment(token, id, `${body.trimEnd()}\n\n${text}`);
+	}
+
 	/** Comments under `id`, once: a retry after a lost reply finds the comment Linear already saved. */
 	private async createComment(token: string, issueId: string, id: string, body: string): Promise<void> {
 		try {
@@ -636,7 +650,7 @@ export class LinearApp {
 	}
 
 	async writeIssue(token: string, issueId: string, teamId: string, write: LinearWrite): Promise<void> {
-		if (write.key !== "comment" && write.key !== "edit" && write.key !== "attachment")
+		if (write.key !== "comment" && write.key !== "edit" && write.key !== "append" && write.key !== "attachment")
 			return this.updateState(token, issueId, teamId, write.key);
 		const source = await this.query(
 			token,
@@ -656,6 +670,7 @@ export class LinearApp {
 			if (record(data.attachmentCreate).success !== true)
 				throw new LinearError(400, "attachment declined", "attach the pull request");
 		} else if (write.key === "edit") await this.editComment(token, write.commentId, write.body);
+		else if (write.key === "append") await this.appendComment(token, write.commentId, write.text);
 		else if (!(write.edit && (await this.editComment(token, write.commentId, write.body))))
 			await this.createComment(token, issueId, write.commentId, write.body);
 	}
