@@ -8,16 +8,17 @@ compose=(docker compose --env-file "$stack" -f "$kit/compose.yaml")
 [[ $("${compose[@]}" config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])') == wlp-staging ]] || exit 2
 failures=0
 fail() { echo "FAIL $*" >&2; failures=$((failures + 1)); }
-if env -u SELFHOST_BACKUP_AGE_RECIPIENT -u SELFHOST_BACKUP_PLAINTEXT "$kit/backup.sh" "$stack" >/dev/null; then
+if env -u SELFHOST_BACKUP_AGE_RECIPIENT -u SELFHOST_BACKUP_AGE_RECIPIENTS_FILE -u SELFHOST_BACKUP_PLAINTEXT "$kit/backup.sh" "$stack" >/dev/null; then
   fail "backup accepted a missing recipient"
 fi
-# Fail before opening an S3 client, even when someone opts into plaintext.
-if result=$(env -u SELFHOST_BACKUP_AGE_RECIPIENT -u SELFHOST_BACKUP_DIR -u SELFHOST_BACKUP_BUCKET SELFHOST_BACKUP_PLAINTEXT=1 "$kit/backup.sh" "$stack" 2>&1) || [[ $result != *SELFHOST_BACKUP_AGE_RECIPIENT* ]]; then
-  fail "S3 recipient check did not refuse plaintext before store access"
+# Plaintext is a local-directory option only, refused before the stack stops.
+if result=$(env -u SELFHOST_BACKUP_AGE_RECIPIENT -u SELFHOST_BACKUP_AGE_RECIPIENTS_FILE -u SELFHOST_BACKUP_DIR SELFHOST_BACKUP_PLAINTEXT=1 "$kit/backup.sh" "$stack" 2>&1) || [[ $result != *SELFHOST_BACKUP_AGE_RECIPIENT* ]]; then
+  fail "plaintext without a local directory was not refused"
 fi
 archive=$("$kit/backup.sh" "$stack")
 file="$SELFHOST_BACKUP_DIR/wlp-staging/$archive"
 [[ $archive == *.tar.gz.age ]] || fail "missing .age suffix"
+[[ $(cut -c1-64 "$file.sha256") == "$(sha256sum < "$file" | cut -c1-64)" ]] || fail "checksum file does not match"
 cmp --silent --bytes=21 "$file" <(printf %s age-encryption.org/v1) || fail "missing age header"
 if tar -tzf "$file" >/dev/null 2>&1; then fail "tar could read the published object"; fi
 if (( failures )); then exit 1; fi

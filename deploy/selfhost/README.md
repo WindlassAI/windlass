@@ -197,29 +197,89 @@ The user's actor stores the new token generation durably and closes existing use
 
 ## Backup and restore
 
-Use a Linux amd64 or arm64 host with curl, GNU tar and coreutils, `flock`, Python 3, gzip and the AWS CLI for S3. Grant the backup credentials list/get/put/delete access to the project's prefix. Provide the backup environment through the operator's secret store. The scripts use a separate set of names from the platform's sandbox bucket.
+Use a Linux amd64 or arm64 host with Docker, curl, GNU tar and coreutils, `flock`, Python 3 and gzip. The scripts download [age v1.3.2](https://github.com/FiloSottile/age/releases/tag/v1.3.2) and [rclone v1.75.2](https://github.com/rclone/rclone/releases/tag/v1.75.2) for the host architecture and check each release archive against its pinned SHA-256 on every use. For offline operation, pre-stage both release archives in `tools/` beside the stack env file.
+
+| Script | What it does |
+|---|---|
+| [`backup.sh`](backup.sh) | Stops the stack, copies the engine volume, starts the stack again and publishes an encrypted archive with a `.sha256` file to `SELFHOST_BACKUP_DIR/<project>/`. |
+| [`offsite.sh`](offsite.sh) | Uploads every local archive not yet off the host to the bucket, verifies it, applies remote retention and prunes local copies. |
+| [`restore.sh`](restore.sh) | Loads one archive into a newly generated volume and prints its name. |
+| [`drill.sh`](drill.sh) | Restores an archive into a throwaway loopback stack, checks it and removes it. |
 
 | Purpose | Variables |
 |---|---|
-| S3-compatible destination | `SELFHOST_BACKUP_ENDPOINT`, `SELFHOST_BACKUP_REGION`, `SELFHOST_BACKUP_BUCKET`, `SELFHOST_BACKUP_ACCESS_KEY_ID`, `SELFHOST_BACKUP_SECRET_ACCESS_KEY` |
-| Encryption and recovery | `SELFHOST_BACKUP_AGE_RECIPIENT` (public key), `SELFHOST_BACKUP_AGE_IDENTITY` (identity file path at restore time) |
-| Retention and local directory backend | `SELFHOST_BACKUP_KEEP`, `SELFHOST_BACKUP_DIR` |
+| Local archives | `SELFHOST_BACKUP_DIR` (required by `backup.sh` and `offsite.sh`) |
+| Encryption | `SELFHOST_BACKUP_AGE_RECIPIENT` (one public key) and/or `SELFHOST_BACKUP_AGE_RECIPIENTS_FILE` (public keys, one per line); `SELFHOST_BACKUP_AGE_IDENTITY` (identity file path, at restore time only) |
+| Bucket | `SELFHOST_BACKUP_ENDPOINT`, `SELFHOST_BACKUP_BUCKET`, `SELFHOST_BACKUP_PREFIX` (optional), `SELFHOST_BACKUP_ACCESS_KEY_ID`, `SELFHOST_BACKUP_SECRET_ACCESS_KEY`, `SELFHOST_BACKUP_REGION` (default `auto`), `SELFHOST_BACKUP_PROVIDER` (rclone S3 provider, default `Cloudflare`) |
+| Remote retention | `SELFHOST_BACKUP_REMOTE_KEEP_HOURS` (48), `_DAILY` (14), `_WEEKLY` (8), `_MIN` (7) |
+| Local retention | `SELFHOST_BACKUP_LOCAL_KEEP` (2) with a bucket; `SELFHOST_BACKUP_KEEP` (7 daily), `SELFHOST_BACKUP_KEEP_HOURS` (48), `SELFHOST_BACKUP_KEEP_WEEKLY` (0), `SELFHOST_BACKUP_KEEP_MIN` (2) without one |
+| Settings file and status | `SELFHOST_BACKUP_ENV` (path of the settings file), `SELFHOST_BACKUP_STATUS_DIR` (default: beside the stack env file) |
+| Restart pacing | `SELFHOST_ENGINE_SETTLE_TIMEOUT` (1,500 s; `SELFHOST_ENGINE_READY_TIMEOUT` is read when it is unset), `SELFHOST_ENGINE_SETTLE_SECONDS` (120 s, the readiness window when the clean-up is not seen to finish), `SELFHOST_SERVER_HEALTH_TIMEOUT` (300 s) |
 
-Generate an age keypair on the recovery machine with `age-keygen -o windlass.agekey`. Keep the private identity off the platform host, with a protected recovery copy. Give the backup job only the public recipient (`age-keygen -y windlass.agekey`). The scripts download [age v1.3.2](https://github.com/FiloSottile/age/releases/tag/v1.3.2) for the host architecture and verify the release archive against its pinned SHA-256 before extracting the binary on each use. For offline operation, pre-stage the matching release tarball in `tools/` beside the stack env file. Protect temporary plaintext tar files and allow space for both the gzip and encrypted archive.
+### Owner setup: bucket, token and keys
+
+Do these once, on the owner's own machine and Cloudflare account. Only public keys and the bucket-scoped token reach the platform host.
+
+1. **Bucket.** In the Cloudflare dashboard open R2 and create a bucket for engine backups only, for example `windlass-engine-backups`. Do not reuse the sandbox bucket (`WLP_BUCKET_*`): the server's runtime credentials should not be able to read or delete backups, and the backup token should not reach session data. Under the bucket's settings add an object lifecycle rule that aborts incomplete multipart uploads after one day. Do not add age-based expiry: `offsite.sh` applies retention itself and never goes below its minimum, while an expiry rule would delete every copy if uploads stopped.
+2. **Token.** Under R2, Manage API tokens, create an account API token with **Object Read & Write**, limited to that one bucket. Note the access key ID, the secret access key and the S3 endpoint `https://<account-id>.r2.cloudflarestorage.com`. The secret is shown once.
+3. **Age keys.** Install age and run `age-keygen -o windlass-backup.agekey`. Keep this private identity in a password manager and on one offline copy, never on the platform host. `age-keygen -y windlass-backup.agekey` prints the public `age1…` recipient. A second key (an escrow or second person) is optional: generate it the same way and keep it separately. Put the public recipients, one per line, in a recipients file on the host. Before relying on the setup, download one object and decrypt it on the owner's machine (see below).
+
+On the host, write a mode-600 settings file outside every checkout, for example beside the live env files. It accepts only `SELFHOST_BACKUP_*=value` lines and is never passed on a command line:
 
 ```sh
-export SELFHOST_BACKUP_AGE_RECIPIENT='age1...'  # public recipient
-archive=$(deploy/selfhost/backup.sh "$stack")
-# On the recovery machine, with the same store configuration:
-export SELFHOST_BACKUP_AGE_IDENTITY=/secure/recovery/windlass.agekey
-fresh=$(deploy/selfhost/restore.sh "$stack" "$archive")
+SELFHOST_BACKUP_DIR=/home/ops/backups/windlass-live
+SELFHOST_BACKUP_AGE_RECIPIENTS_FILE=/home/ops/.config/windlass-platform/live/age-recipients.txt
+SELFHOST_BACKUP_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
+SELFHOST_BACKUP_BUCKET=windlass-engine-backups
+SELFHOST_BACKUP_PREFIX=engine
+SELFHOST_BACKUP_ACCESS_KEY_ID=<access key id>
+SELFHOST_BACKUP_SECRET_ACCESS_KEY=<secret access key>
 ```
 
-Both services must be running before a backup. The script stops the server first so actors can finish shutdown, stops the engine, checks both exit statuses and archives the whole mounted volume. The engine CLI exposes storage operations but no whole-engine online snapshot command. Stopping all writers gives the log and object store a common point in time. Right after the local tar copy the script starts the engine, waits until it reports ready (see [Engine readiness](#engine-readiness), up to `SELFHOST_ENGINE_READY_TIMEOUT`, default 1,500 s), starts the server, and then compresses, encrypts and publishes the archive. If the engine does not become ready, the server stays stopped, the archive is still published and the script exits with an error. An interrupted copy triggers the same restart. The lock, the age cache and the uncompressed tar go in the stack env file's directory, so allow space there for the tar and archive. Downtime depends on graceful shutdown, data size and disk throughput. Check `dc ps` after recovery.
+```sh
+export SELFHOST_BACKUP_ENV=/home/ops/.config/windlass-platform/live/backup.env
+deploy/selfhost/backup.sh "$stack" && deploy/selfhost/offsite.sh "$stack"
+```
 
-Objects are stored at `<bucket>/<compose-project>/<archive-basename>`. After a successful upload, retention keeps the newest N timestamped snapshots for that project (default seven). Other object names and other projects' prefixes are preserved. On a versioned S3 bucket configure a bucket lifecycle for old versions and abandoned multipart uploads. For a local-only drill set `SELFHOST_BACKUP_DIR` to a private directory. It takes precedence over S3. Only a local directory accepts an explicit plaintext backup: unset the recipient and set `SELFHOST_BACKUP_PLAINTEXT=1`. Both backends can restore legacy `.tar.gz` objects. Retention counts those alongside `.tar.gz.age` snapshots. Existing plaintext objects and older bucket versions need a separate retirement decision after a verified encrypted restore.
+### Backup
 
-Restore loads a named archive into a newly generated volume, prints its name and leaves the running stack alone. For a replacement host, build or load the matching engine image first. Restore the original stack secrets, project and canonical origin. To switch volumes during a maintenance window, stop the services, save the previous volume name, edit `SELFHOST_VOLUME` in the private stack env file to the printed name, and run `dc up -d --no-build --wait --wait-timeout 1500`. Verify a known user's session and timeline before retiring the previous volume. A smoke-test proof can be checked with the command below. These archives cover engine state. Runner workspaces, credentials on the runner, sandbox files, and optional bucket contents have independent backup requirements.
+Both services must be running before a backup. `backup.sh` stops the server first so actors can finish shutdown, stops the engine, checks both exit statuses and archives the whole mounted volume. The engine CLI exposes storage operations but no whole-engine online snapshot command. Stopping all writers gives the log and object store a common point in time. Right after the local tar copy the script starts the engine alone with `docker start`, waits until it reports ready (see [Engine readiness](#engine-readiness), up to `SELFHOST_ENGINE_SETTLE_TIMEOUT`, default 1,500 s), then starts the server and waits for its health check. An engine created before it had a healthcheck gets the same probe through `docker exec`. If the engine does not become ready, the server stays stopped. A stack that does not come back healthy fails the run after the archive is published. An interrupted copy triggers the same restart. The lock, the tool cache and the uncompressed tar go in the stack env file's directory, so allow space there for the tar and archive. Downtime depends on graceful shutdown, data size, disk throughput and how long the engine takes to become ready. Check `dc ps` after recovery.
+
+The archive is encrypted to every configured recipient before it is written to `SELFHOST_BACKUP_DIR`. A plaintext local copy needs an explicit `SELFHOST_BACKUP_PLAINTEXT=1` with no recipient; `offsite.sh` then encrypts it on the way out, so plaintext never leaves the host either way. A recipient that looks like a private key, or a recipients file that contains one, is refused.
+
+Without a bucket, `backup.sh` applies local retention: everything from the last `SELFHOST_BACKUP_KEEP_HOURS`, the newest archive of each of the last `SELFHOST_BACKUP_KEEP` days that have one, optionally `SELFHOST_BACKUP_KEEP_WEEKLY` weeks, and never fewer than `SELFHOST_BACKUP_KEEP_MIN`. Pre-deploy and reboot backups share their day's slot instead of pushing older days out. With `SELFHOST_BACKUP_BUCKET` set, `offsite.sh` prunes local copies instead.
+
+### Off-site copies
+
+`offsite.sh` takes the same lock as `backup.sh`, so the two never overlap. For each local archive without a `.offsite` marker it checks the local `.sha256` file, uploads the archive to `<bucket>/<prefix>/<project>/` in one part, compares the remote size, downloads the object again to compare its SHA-256, uploads a `<archive>.sha256` file and reads it back. Only then does it write the local marker. Remote retention counts only objects that have a checksum file: everything from the last 48 hours, the newest of each of the last 14 days and 8 ISO weeks that have one, and never fewer than the 7 newest. An upload left without a checksum file is removed once it is older than 48 hours, and the next run uploads it again. Objects of other projects and other names are left alone. Locally the newest `SELFHOST_BACKUP_LOCAL_KEEP` archives always stay; older ones are deleted only once their marker exists. If uploads keep failing, local archives accumulate, so watch the status file and disk space.
+
+`backup.sh` and `offsite.sh` print one `FAILED` line naming the step on any failure and exit non-zero. Each also writes `<project>.backup.status` or `<project>.offsite.status` with `result`, `last_run`, `last_success`, `last_success_detail`, `last_error` and `last_error_at`, for a later alert to read. A failure keeps the previous success time and the reverse. Errors that happen before the stack env file resolves (a missing or group-readable settings file) only print.
+
+To check a copy on the owner's machine, download the object and its checksum file with any S3 client, then:
+
+```sh
+sha256sum -c engine-….tar.gz.age.sha256
+age -d -i windlass-backup.agekey engine-….tar.gz.age | tar -tz | wc -l
+```
+
+### Restore
+
+`restore.sh stack.env <archive>` loads one archive into a newly generated volume of the env file's project, prints its name and leaves the running stack alone. The archive can be a path to a file (another project's folder, or an object downloaded from the bucket), or a basename looked up under `SELFHOST_BACKUP_DIR` or in the bucket. `SELFHOST_RESTORE_SOURCE_PROJECT` selects another project's folder or prefix. A checksum file beside the archive is verified; from the bucket it is required. Encrypted archives need `SELFHOST_BACKUP_AGE_IDENTITY` at run time.
+
+`restore.sh` extracts with the stack's engine image, `<project>-engine:<SELFHOST_ENGINE_TAG>`, so that tag must exist locally. For a replacement host, build or load the matching engine image under that tag first, and keep `SELFHOST_ENGINE_TAG` from the original env file. Restore the original stack secrets, project and canonical origin. To switch volumes during a maintenance window, stop the services, save the previous volume name, edit `SELFHOST_VOLUME` in the private stack env file to the printed name, and run `dc up -d --no-build --wait --wait-timeout 1500`. Verify a known user's session and timeline before retiring the previous volume. A smoke-test proof can be checked with the command below. These archives cover engine state. Runner workspaces, credentials on the runner, sandbox files, optional bucket contents and the env files themselves have independent backup requirements.
+
+### Restore drill
+
+`drill.sh source-stack.env <archive>` proves an archive restores without touching the source stack. It reads the source env file through Compose and keeps only what must match the data: the engine's canonical origin, issuer generation, admin token, `WLP_SECRET`, the sign-in key and any older key rings. It writes a separate stack env file and a server env file with nothing else in a private directory (`SELFHOST_DRILL_DIR`, default `~/.cache/wlp-drill`), so the drill server has no GitHub App, E2B, Linear, billing or model credentials, uses fake sandboxes and has demo sign-in off. The project must be `wlp-drill` or `wlp-drill-<suffix>` (`SELFHOST_DRILL_PROJECT`) and differ from the source. Its ports (`SELFHOST_DRILL_HTTP_PORT` 36440, `SELFHOST_DRILL_GATEWAY_PORT` 36420) must be free and bind to loopback only. No tunnel is involved. Before starting anything it checks the resolved drill stack: its own project and restored volume, loopback ports, and no server setting beyond the platform's own. The drill containers get 256 CPU shares, a CPU cap and no restart policy. It refuses to start, and stops, while the 1-minute load is at or above `SELFHOST_DRILL_MAX_LOAD` (3).
+
+It tags the source's engine and server images as `wlp-drill-engine:drill` and `wlp-drill-server:drill` (`SELFHOST_ENGINE_TAG` and `SELFHOST_RELEASE` are `drill`), and the drill engine reads this checkout's `engine.json`, so it gets the 10 minute storage command deadline whatever the source image carries. It restores into a new `wlp-drill_restore-<uuid>` volume, starts the engine and waits until it is ready (`SELFHOST_ENGINE_SETTLE_TIMEOUT`, default 1,500 s), starts the server (`SELFHOST_SERVER_HEALTH_TIMEOUT`), then runs read-only checks: engine health, server `/health` and `/platform/connection` (which needs the original origin and keys), the counts of `user` and `agentSession` actors (`SELFHOST_DRILL_MIN_USERS`, `SELFHOST_DRILL_MIN_SESSIONS`), and one account read through the user actor (`SELFHOST_DRILL_UID`, default the first listed user). It always removes the containers, the restored volume, its image tags and the generated files, and prints `DRILL PASS` or `DRILL FAIL`. Run it when the host is idle, away from scheduled backups and deploys.
+
+```sh
+SELFHOST_BACKUP_AGE_IDENTITY=/secure/windlass-backup.agekey \
+  deploy/selfhost/drill.sh "$live_stack" /path/to/engine-….tar.gz.age
+```
+
+`deploy/selfhost/check-offsite.sh [archive-copy]` checks `offsite.sh` and the download side of `restore.sh` offline, against a loopback S3 stand-in and throwaway keys.
 
 ## Test the stack
 
@@ -298,7 +358,7 @@ sudo systemctl enable --now windlass-reboot.timer
 systemctl list-timers windlass-reboot.timer
 ```
 
-Edit the service's `Environment=` lines for another backup command or user first. Read its runs with `journalctl -u windlass-reboot.service`. Compose services, the runner and the tunnel restart by their `unless-stopped` policies after the reboot. Session containers do not: the platform replaces them on the next turn. The reboot's backup counts toward `SELFHOST_BACKUP_KEEP`.
+Edit the service's `Environment=` lines for another backup command or user first. Read its runs with `journalctl -u windlass-reboot.service`. Compose services, the runner and the tunnel restart by their `unless-stopped` policies after the reboot. Session containers do not: the platform replaces them on the next turn. Without a bucket, the reboot's backup shares its day's retention slot.
 
 ### Keep live env files outside the checkout
 

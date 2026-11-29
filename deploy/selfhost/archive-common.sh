@@ -1,62 +1,225 @@
-# Shared by backup.sh and restore.sh. All object keys are under the source Compose project.
+# Shared by backup.sh, offsite.sh and restore.sh. Archives are named by time, so names sort chronologically.
+# The caller sets `job` before sourcing; backup and offsite runs leave a status file for alerting.
 set -euo pipefail
 umask 077
 kit=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+job=${job:-archive}
+step=start
+reason=
+
+# Settings may come from a private file, so credentials never appear on a command line.
+load_backup_env() {
+  local file=$1 line key value mode
+  [[ -f $file && ! -L $file ]] || { echo "Backup settings file not found: $file" >&2; return 2; }
+  read -r mode < <(stat -c '%u %a' -- "$file")
+  [[ ${mode%% *} == "$(id -u)" ]] && (( (8#${mode##* } & 8#077) == 0 )) || {
+    echo "Backup settings file must be owned by $(id -un) and readable by no one else (mode 600)" >&2
+    return 2
+  }
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
+    # Only backup settings, so the file cannot redirect Compose or the stack.
+    [[ $line =~ ^(export[[:space:]]+)?(SELFHOST_BACKUP_[A-Z0-9_]+)=(.*)$ ]] || {
+      echo "Backup settings file: only SELFHOST_BACKUP_*=value lines are accepted" >&2
+      return 2
+    }
+    key=${BASH_REMATCH[2]} value=${BASH_REMATCH[3]}
+    if [[ $value =~ ^\'(.*)\'$ || $value =~ ^\"(.*)\"$ ]]; then value=${BASH_REMATCH[1]}; fi
+    export "$key=$value"
+  done < "$file"
+}
+if [[ -n ${SELFHOST_BACKUP_ENV:-} ]]; then load_backup_env "$SELFHOST_BACKUP_ENV"; fi
+
 compose=(docker compose --env-file "${1:?stack env file required}" -f "$kit/compose.yaml")
-# Project names, image tags and the volume all come from Compose's resolution of the env file.
+# Project names, image tags, the volume and the gateway port all come from Compose's resolution of the env file.
 mapfile -t stack < <("${compose[@]}" config --format json | python3 -c '
 import sys,json
 c=json.load(sys.stdin)
-print(c["name"], c["services"]["engine"]["image"], c["volumes"]["engine-data"]["name"], sep="\n")')
-[[ ${#stack[@]} == 3 ]] || exit 1
-project=${stack[0]} image=${stack[1]} volume=${stack[2]}
-# Locks, the age cache and the plaintext copy live beside the stack env file, as private as it is.
+engine=c["services"]["engine"]
+print(c["name"], engine["image"], c["volumes"]["engine-data"]["name"], engine["ports"][0]["published"], sep="\n")')
+[[ ${#stack[@]} == 4 ]] || exit 1
+project=${stack[0]} image=${stack[1]} volume=${stack[2]} gateway_port=${stack[3]}
+# Locks, the tool cache and temporary files live beside the stack env file, as private as it is.
 root=$(cd -- "$(dirname -- "$1")" && pwd)
+status_file=
+if [[ $job == backup || $job == offsite ]]; then
+  status_dir=${SELFHOST_BACKUP_STATUS_DIR:-$root}
+  mkdir -p -- "$status_dir"
+  status_file="$status_dir/$project.$job.status"
+fi
+status_detail=
+
+# One machine-readable file per job: the last success survives a failure and the reverse.
+write_status() {
+  [[ -n $status_file ]] || return 0
+  local now previous success detail error error_at
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  previous() { sed -n "s/^$1=//p" "$status_file" 2>/dev/null | head -n 1; }
+  success=$(previous last_success) detail=$(previous last_success_detail)
+  error=$(previous last_error) error_at=$(previous last_error_at)
+  if (( $1 == 0 )); then
+    success=$now detail=$status_detail result=ok
+  else
+    error="$step: ${reason:-exit $1}" error_at=$now result=error
+  fi
+  printf '%s\n' "job=$job" "project=$project" "result=$result" "last_run=$now" "last_success=$success" \
+    "last_success_detail=$detail" "last_error=${error//$'\n'/ }" "last_error_at=$error_at" > "$status_file.tmp"
+  mv -- "$status_file.tmp" "$status_file"
+}
+
+# Every exit runs the job's cleanup, prints one line on failure and records the outcome.
+finish() {
+  local status=$?
+  trap - EXIT
+  if declare -F job_cleanup >/dev/null && ! job_cleanup; then
+    (( status )) || status=1
+    reason=${reason:-cleanup failed}
+  fi
+  rm -rf -- "${work:-}"
+  if (( status )); then echo "$job FAILED for $project at $step: ${reason:-exit $status}" >&2; fi
+  write_status "$status" || echo "Could not write $status_file" >&2
+  exit "$status"
+}
+die() { reason=$1; exit "${2:-1}"; }
+trap finish EXIT
+trap 'reason=interrupted; exit 130' INT
+trap 'reason=terminated; exit 143' TERM
+
 mkdir -p "$root"
 exec 9>"$root/$project.archive.lock"
-flock -n 9 || { echo "Another archive operation is active for $project" >&2; exit 1; }
+flock -n 9 || die "another archive operation is active for $project"
 work=$(mktemp -d "$root/archive.XXXXXXXX")
-trap 'rm -rf -- "$work"' EXIT
 
 store=
-if [[ -n ${SELFHOST_BACKUP_DIR:-} ]]; then
-  store="$SELFHOST_BACKUP_DIR/$project"
-  mkdir -p -- "$store"
-else
-  : "${SELFHOST_BACKUP_BUCKET:?required}" "${SELFHOST_BACKUP_ENDPOINT:?required}"
-  export AWS_ACCESS_KEY_ID="${SELFHOST_BACKUP_ACCESS_KEY_ID:?required}"
-  export AWS_SECRET_ACCESS_KEY="${SELFHOST_BACKUP_SECRET_ACCESS_KEY:?required}"
-  export AWS_DEFAULT_REGION="${SELFHOST_BACKUP_REGION:-us-east-1}" AWS_EC2_METADATA_DISABLED=true AWS_PAGER=""
-  unset AWS_PROFILE AWS_SESSION_TOKEN
-  command -v aws >/dev/null
-  s3=(aws --endpoint-url "$SELFHOST_BACKUP_ENDPOINT")
-  bucket=$SELFHOST_BACKUP_BUCKET
-fi
+if [[ -n ${SELFHOST_BACKUP_DIR:-} ]]; then store="$SELFHOST_BACKUP_DIR/$project"; fi
 
 # Accept only archive basenames generated here. The timestamp sorts chronologically.
 archive_name() {
   [[ $1 =~ ^engine-[0-9]{8}T[0-9]{6}\.[0-9]{9}Z-[0-9a-f-]{36}\.tar\.gz(\.age)?$ ]]
 }
 
-# Verify the cached upstream release on every use, then extract just the executable.
+is_age_file() { cmp --silent --bytes=21 "$1" <(printf %s age-encryption.org/v1); }
+
+sha256_of() { sha256sum < "$1" | cut -c1-64; }
+
+# Reads archive names on stdin and prints those the policy drops: everything newer than `hours` stays,
+# plus the newest archive of each of the latest `daily` UTC days and `weekly` ISO weeks that have one,
+# and never fewer than the `minimum` newest. Extra archives on one day (pre-deploy copies) share its slot.
+retention_plan() {
+  python3 -c '
+import datetime as dt, os, re, sys, time
+hours, daily, weekly, minimum = map(int, sys.argv[1:5])
+pattern = re.compile(r"^engine-(\d{8}T\d{6})\.\d{9}Z-[0-9a-f-]{36}\.tar\.gz(\.age)?$")
+found = []
+for line in sys.stdin:
+    name = line.rstrip("\n")
+    match = pattern.match(name)
+    if match:
+        at = dt.datetime.strptime(match[1], "%Y%m%dT%H%M%S").replace(tzinfo=dt.timezone.utc)
+        found.append((at, name))
+found.sort(reverse=True)
+keep = {name for _, name in found[:minimum]}
+# A fixed clock for the offline check only.
+days, weeks, now = set(), set(), float(os.environ.get("SELFHOST_BACKUP_RETENTION_NOW") or time.time())
+for at, name in found:
+    if now - at.timestamp() <= hours * 3600:
+        keep.add(name)
+    if at.date() not in days and len(days) < daily:
+        days.add(at.date())
+        keep.add(name)
+    week = at.isocalendar()[:2]
+    if week not in weeks and len(weeks) < weekly:
+        weeks.add(week)
+        keep.add(name)
+for _, name in found:
+    if name not in keep:
+        print(name)
+' "$@"
+}
+
+count_setting() { # output-variable setting default minimum
+  local value=${!2:-$3}
+  [[ $value =~ ^[0-9]+$ ]] && (( value >= $4 )) || die "$2 must be a whole number of at least $4" 2
+  printf -v "$1" '%s' "$value"
+}
+
+# Download once into the cache, verify the pinned SHA-256 on every use.
+fetch_pinned() { # url bundle-name sha256
+  local cache="$root/tools" bundle
+  mkdir -p -- "$cache"
+  bundle="$cache/$2"
+  if [[ ! -f $bundle ]]; then
+    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' "$1" -o "$work/$2"
+    echo "$3  $work/$2" | sha256sum --check --status || { echo "$2 checksum mismatch" >&2; return 1; }
+    mv -- "$work/$2" "$bundle"
+  fi
+  echo "$3  $bundle" | sha256sum --check --status || { echo "$2 checksum mismatch" >&2; return 1; }
+  pinned=$bundle
+}
+
 prepare_age() {
-  local arch hash release cache bundle
+  local arch hash
   case $(uname -m) in
     x86_64) arch=amd64; hash=cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10 ;;
     aarch64) arch=arm64; hash=6b8dc4333c53a5a57c9e5834e3a48f92605d7154014cd07269ff3327db5d37f4 ;;
     *) echo "The pinned age release requires Linux amd64 or arm64" >&2; return 1 ;;
   esac
-  release="age-v1.3.2-linux-$arch.tar.gz"
-  cache="$root/tools"
-  mkdir -p -- "$cache"
-  bundle="$cache/$release"
-  if [[ ! -f $bundle ]]; then
-    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-      "https://github.com/FiloSottile/age/releases/download/v1.3.2/$release" -o "$work/$release"
-    echo "$hash  $work/$release" | sha256sum --check --status
-    mv -- "$work/$release" "$bundle"
-  fi
-  echo "$hash  $bundle" | sha256sum --check --status || { echo "age archive checksum mismatch" >&2; return 1; }
-  tar -xzf "$bundle" -C "$work" age/age
+  fetch_pinned "https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-$arch.tar.gz" \
+    "age-v1.3.2-linux-$arch.tar.gz" "$hash"
+  tar -xzf "$pinned" -C "$work" age/age
   age="$work/age/age"
 }
+
+# Hashes from the release's PGP-signed SHA256SUMS (key FBF737ECE9F8AB18604BD2AC93935E02FF3B54FA).
+prepare_rclone() {
+  local arch hash
+  case $(uname -m) in
+    x86_64) arch=amd64; hash=349ac8fba6ff65d6247043f1750cdcb518ec5d500ef91463a10d37c0ccdf3702 ;;
+    aarch64) arch=arm64; hash=7e1e8d69654941b7b7df84ee74c5f7fb09cce7d5496947fb7bf16b55ff427d10 ;;
+    *) echo "The pinned rclone release requires Linux amd64 or arm64" >&2; return 1 ;;
+  esac
+  fetch_pinned "https://github.com/rclone/rclone/releases/download/v1.75.2/rclone-v1.75.2-linux-$arch.zip" \
+    "rclone-v1.75.2-linux-$arch.zip" "$hash"
+  python3 -c '
+import shutil, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z, z.open(sys.argv[2]) as src, open(sys.argv[3], "wb") as dst:
+    shutil.copyfileobj(src, dst)' "$pinned" "rclone-v1.75.2-linux-$arch/rclone" "$work/rclone"
+  chmod 700 "$work/rclone"
+  rclone="$work/rclone"
+}
+
+# The owner's key and an optional second one: a single public key, a file of public keys, or both.
+age_recipients=()
+collect_recipients() {
+  local one=${SELFHOST_BACKUP_AGE_RECIPIENT:-} file=${SELFHOST_BACKUP_AGE_RECIPIENTS_FILE:-}
+  if [[ -n $one ]]; then
+    [[ $one != AGE-SECRET-KEY-* ]] || die "SELFHOST_BACKUP_AGE_RECIPIENT holds a private key; give this host only the public age1... key" 2
+    age_recipients+=(-r "$one")
+  fi
+  if [[ -n $file ]]; then
+    [[ -f $file && -r $file ]] || die "Unreadable SELFHOST_BACKUP_AGE_RECIPIENTS_FILE" 2
+    ! grep -q AGE-SECRET-KEY "$file" || die "The recipients file holds a private key; keep only public keys on this host" 2
+    age_recipients+=(-R "$file")
+  fi
+}
+
+# The off-site bucket through rclone, configured from the environment only: no rclone config file is read.
+remote_setup() {
+  : "${SELFHOST_BACKUP_BUCKET:?required}" "${SELFHOST_BACKUP_ENDPOINT:?required}"
+  : "${SELFHOST_BACKUP_ACCESS_KEY_ID:?required}" "${SELFHOST_BACKUP_SECRET_ACCESS_KEY:?required}"
+  prefix=${SELFHOST_BACKUP_PREFIX:-}
+  [[ -z $prefix || $prefix =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] || die "SELFHOST_BACKUP_PREFIX must be a relative path without a trailing slash" 2
+  prepare_rclone
+  export RCLONE_CONFIG_WLPOFFSITE_TYPE=s3
+  export RCLONE_CONFIG_WLPOFFSITE_PROVIDER=${SELFHOST_BACKUP_PROVIDER:-Cloudflare}
+  export RCLONE_CONFIG_WLPOFFSITE_ENDPOINT=$SELFHOST_BACKUP_ENDPOINT
+  export RCLONE_CONFIG_WLPOFFSITE_REGION=${SELFHOST_BACKUP_REGION:-auto}
+  export RCLONE_CONFIG_WLPOFFSITE_ACCESS_KEY_ID=$SELFHOST_BACKUP_ACCESS_KEY_ID
+  export RCLONE_CONFIG_WLPOFFSITE_SECRET_ACCESS_KEY=$SELFHOST_BACKUP_SECRET_ACCESS_KEY
+  export RCLONE_CONFIG_WLPOFFSITE_ENV_AUTH=false
+  # A bucket-scoped token cannot create or inspect buckets.
+  export RCLONE_CONFIG_WLPOFFSITE_NO_CHECK_BUCKET=true
+}
+remote_dir() { printf 'wlpoffsite:%s/%s%s' "$SELFHOST_BACKUP_BUCKET" "${prefix:+$prefix/}" "$1"; }
+# Single-part uploads up to 4 GiB, so the object's ETag is its MD5 and rclone checks it.
+rc() { "$rclone" --config "" -q --stats 0 --retries 3 --low-level-retries 10 --s3-upload-cutoff 4Gi "$@"; }

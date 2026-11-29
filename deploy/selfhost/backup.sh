@@ -1,100 +1,105 @@
 #!/usr/bin/env bash
-recipient=${SELFHOST_BACKUP_AGE_RECIPIENT:-}
-if [[ -z $recipient && ( -z ${SELFHOST_BACKUP_DIR:-} || ${SELFHOST_BACKUP_PLAINTEXT:-} != 1 ) ]]; then
-  echo "Set SELFHOST_BACKUP_AGE_RECIPIENT (or SELFHOST_BACKUP_PLAINTEXT=1 for a local copy)" >&2
-  exit 2
-fi
+# Stops the stack, copies the engine volume, starts the engine and then the server, and publishes the
+# archive to SELFHOST_BACKUP_DIR. offsite.sh uploads it.
+job=backup
 source "$(dirname -- "$0")/archive-common.sh"
-keep=${SELFHOST_BACKUP_KEEP:-7}
-[[ $keep =~ ^[1-9][0-9]*$ ]] || { echo "SELFHOST_BACKUP_KEEP must be positive" >&2; exit 2; }
-if [[ -n $recipient ]]; then
-  prepare_age
-  "$age" -r "$recipient" </dev/null >/dev/null
+source "$kit/stack-wait.sh"
+step=check
+collect_recipients
+if (( ! ${#age_recipients[@]} )) && [[ -z $store || ${SELFHOST_BACKUP_PLAINTEXT:-} != 1 ]]; then
+  die "Set SELFHOST_BACKUP_AGE_RECIPIENT or SELFHOST_BACKUP_AGE_RECIPIENTS_FILE (or SELFHOST_BACKUP_PLAINTEXT=1 for a local copy)" 2
 fi
+[[ -n $store ]] || die "Set SELFHOST_BACKUP_DIR; offsite.sh uploads from that directory" 2
+# With a bucket configured offsite.sh prunes local copies, and only after their upload is verified.
+if [[ -z ${SELFHOST_BACKUP_BUCKET:-} ]]; then
+  count_setting keep_daily SELFHOST_BACKUP_KEEP 7 1
+  count_setting keep_hours SELFHOST_BACKUP_KEEP_HOURS 48 0
+  count_setting keep_weekly SELFHOST_BACKUP_KEEP_WEEKLY 0 0
+  count_setting keep_min SELFHOST_BACKUP_KEEP_MIN 2 1
+fi
+if (( ${#age_recipients[@]} )); then
+  prepare_age
+  "$age" "${age_recipients[@]}" </dev/null >/dev/null || die "age refused the configured recipients" 2
+fi
+mkdir -p -- "$store"
+
+step=inspect
 engine=$("${compose[@]}" ps -q --status running engine)
 server=$("${compose[@]}" ps -q --status running server)
-[[ -n $engine && -n $server ]] || { echo "Both services must be running for this backup" >&2; exit 1; }
+[[ -n $engine && -n $server ]] || die "both services must be running for this backup"
 mounted=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/rivet"}}{{.Name}}{{end}}{{end}}' "$engine")
-[[ $mounted == "$volume" ]] || { echo "Selected volume differs from the running engine mount" >&2; exit 1; }
+[[ $mounted == "$volume" ]] || die "the selected volume differs from the running engine mount"
 image=$(docker inspect --format '{{.Image}}' "$engine")
 name="engine-$(date -u +%Y%m%dT%H%M%S.%NZ)-$(cat /proc/sys/kernel/random/uuid).tar.gz"
-# The engine's start-up clean-up must finish before the server registers (engine-ready.sh), so the
-# server starts only once the engine reports ready, and stays stopped if it never does. The same
-# containers restart directly: Compose would refuse the server's dependency on an engine container
-# created before the engine had a healthcheck.
+
+# The engine starts alone and the server only once the engine is ready (stack-wait.sh); a server whose
+# engine never becomes ready stays stopped. The same containers restart directly with `docker start`.
 start_stack() {
-  local deadline=$((SECONDS + ${SELFHOST_ENGINE_READY_TIMEOUT:-1500})) health
   docker start "$engine" >/dev/null || return 1
-  while :; do
-    # A container created before the engine had a healthcheck gets the same probe directly.
-    health=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$engine") || return 1
-    if [[ -z $health ]]; then
-      docker exec -i "$engine" bash -s -- "${SELFHOST_ENGINE_SETTLE_SECONDS:-120}" <"$kit/engine-ready.sh" >/dev/null && health=healthy
-    fi
-    [[ $health == healthy ]] && break
-    if [[ $health == unhealthy ]] || (( SECONDS >= deadline )); then
-      echo "The engine is not ready (${health:-no answer}); the server stays stopped" >&2
-      return 1
-    fi
-    sleep 5
-  done
-  docker start "$server" >/dev/null
+  engine_ready "$engine" || { echo "The engine is not ready; the server stays stopped" >&2; return 1; }
+  docker start "$server" >/dev/null || return 1
+  server_healthy "$server" || { echo "The server did not become healthy" >&2; return 1; }
 }
-restart=1
-cleanup() {
-  local status=$?
-  if (( restart )); then start_stack >&2 || status=1; fi
-  rm -rf -- "$work"
-  exit "$status"
+restart=0
+job_cleanup() {
+  (( restart )) || return 0
+  restart=0
+  start_stack || { reason="${reason:+$reason; }the stack did not come back healthy"; return 1; }
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 
 stopped_at=$SECONDS
+restart=1
+step=stop
 "${compose[@]}" stop server
 "${compose[@]}" stop engine
 for id in "$server" "$engine"; do
   state=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' "$id")
-  [[ $state == 'exited 0 false' || $state == 'exited 143 false' ]] || { echo "Unclean stop ($state), skipping backup" >&2; exit 1; }
+  [[ $state == 'exited 0 false' || $state == 'exited 143 false' ]] || die "unclean stop ($state), skipping backup"
 done
+step=copy
 docker run --rm --label com.docker.compose.project= --label com.docker.compose.service= --network none --user 0 --entrypoint tar \
   --mount "type=volume,src=$volume,dst=/source,readonly" "$image" \
   -C /source --sparse --numeric-owner -cf - . > "$work/data.tar"
 copied_at=$SECONDS
+step=restart
 restart=0
 # The copy is complete either way: publish it, then report a stack that did not come back.
-ready=1
-start_stack || ready=0
+unhealthy=0
+start_stack || unhealthy=1
 echo "Stop and volume copy took $((copied_at - stopped_at)) s, engine readiness and server start $((SECONDS - copied_at)) s" >&2
+
+step="compress"
 gzip -1 "$work/data.tar"
 gzip -t "$work/data.tar.gz"
 archive="$work/data.tar.gz"
-if [[ -n $recipient ]]; then
-  "$age" -r "$recipient" -o "$archive.age" "$archive"
+if (( ${#age_recipients[@]} )); then
+  step=encrypt
+  "$age" "${age_recipients[@]}" -o "$archive.age" "$archive"
+  rm -- "$archive"
   archive="$archive.age"
   name="$name.age"
+  is_age_file "$archive" || die "the encrypted archive lacks the age header"
 fi
-if [[ -n ${store:-} ]]; then
-  # Atomic publication even when the destination is on a different filesystem.
+
+step=publish
+# Atomic publication even when the destination is on a different filesystem. The checksum lets offsite.sh
+# and restore.sh detect a local copy that changed after it was written.
+publish() { # source, published name
+  local partial
   partial=$(mktemp "$store/.incoming.XXXXXXXX")
-  if ! cp "$archive" "$partial" || ! mv "$partial" "$store/$name"; then rm -f -- "$partial"; exit 1; fi
-  find "$store" -maxdepth 1 -type f -printf '%f\0' > "$work/list"
-else
-  "${s3[@]}" s3 cp "$archive" "s3://$bucket/$project/$name" --only-show-errors
-  "${s3[@]}" s3api list-objects-v2 --bucket "$bucket" --prefix "$project/engine-" --output json > "$work/objects"
-  python3 -c 'import json,sys; sys.stdout.buffer.writelines(x["Key"].split("/",1)[1].encode()+b"\0" for x in json.load(open(sys.argv[1])).get("Contents",[]))' "$work/objects" > "$work/list"
+  if ! cp "$1" "$partial" || ! mv "$partial" "$store/$2"; then rm -f -- "$partial"; die "could not publish $2"; fi
+}
+printf '%s  %s\n' "$(sha256_of "$archive")" "$name" > "$work/sum"
+publish "$archive" "$name"
+publish "$work/sum" "$name.sha256"
+
+if [[ -z ${SELFHOST_BACKUP_BUCKET:-} ]]; then
+  step=retention
+  find "$store" -maxdepth 1 -type f -printf '%f\n' | retention_plan "$keep_hours" "$keep_daily" "$keep_weekly" "$keep_min" > "$work/drop"
+  while IFS= read -r old; do
+    rm -f -- "$store/$old" "$store/$old.sha256" "$store/$old.offsite"
+  done < "$work/drop"
 fi
-LC_ALL=C sort -zr "$work/list" > "$work/sorted"
-n=0
-while IFS= read -r -d '' old; do
-  archive_name "$old" || continue
-  n=$((n + 1))
-  if (( n > keep )); then
-    if [[ -n ${store:-} ]]; then rm -- "$store/$old"
-    else "${s3[@]}" s3api delete-object --bucket "$bucket" --key "$project/$old" >/dev/null
-    fi
-  fi
-done < "$work/sorted"
+(( ! unhealthy )) || { step=restart; die "the stack did not come back healthy after the copy; $name was published"; }
+status_detail=$name
 echo "$name"
-(( ready ))
