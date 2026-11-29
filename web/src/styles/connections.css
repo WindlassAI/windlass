@@ -1,49 +1,148 @@
 /* The Connections page (screens/Connections.tsx) and the first-run setup (components/Onboarding.tsx). */
 
-/* ---- the grid: an agent per row, a place per column -------------------------------------------- */
+/* ---- your connections: a plan or key per row, what a connected one is used for ------------------- */
 
-.conn-scroll {
-	overflow-x: auto;
+.conn-uses {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px 10px;
+	margin-top: 3px;
+	font-size: var(--text-12);
+	color: var(--ink-dim);
 }
-.settings-card > .conn-scroll {
+.conn-uses-also {
+	color: var(--ink-faint);
+}
+.chatgpt-plan-codex .conn-uses {
+	margin-top: 0;
+}
+.provider-kind {
+	color: var(--ink-faint);
+}
+/* The row a link names (`/connections#plan-openai`, or an agent's Hosted anchor resolved to its row). */
+.conn-target {
+	box-shadow: inset 3px 0 0 var(--accent-edge);
+	background: var(--accent-wash);
+	scroll-margin-top: calc(var(--topbar) + 80px);
+}
+.connections .provider-row.conn-target:hover {
+	background: var(--accent-wash);
+}
+
+/* ---- what runs your work: one line, and where to change it ---------------------------------------- */
+
+.conn-runs {
+	display: grid;
+	gap: 4px;
+	padding: 14px var(--card-gutter);
+}
+.settings-card > .conn-runs {
+	padding: 14px var(--card-gutter);
+}
+.conn-runs-line {
+	display: flex;
+	align-items: flex-start;
+	gap: 9px;
+	font-size: var(--text-14);
+	color: var(--ink);
+}
+.conn-runs-line > :first-child {
+	flex: none;
+	margin-top: 3px;
+}
+.conn-runs-note {
+	padding-left: 23px;
+	font-size: var(--text-12);
+	color: var(--ink-faint);
+}
+.conn-runs[data-state="none"] {
+	display: block;
+	font-size: var(--text-13);
+	color: var(--ink-dim);
+}
+
+/* ---- machines: a block per machine, an agent per line ----------------------------------------------- */
+
+.settings-card > .conn-machines {
 	padding: 0;
 }
-.conn-grid {
-	width: 100%;
-	border-collapse: collapse;
+.conn-machine {
+	padding: 14px var(--card-gutter);
+}
+.conn-machine + .conn-machine {
+	border-top: 1px solid var(--line);
+}
+.conn-machine-name {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 8px;
+	font-size: var(--text-13);
+	font-weight: var(--weight-strong);
+	color: var(--ink);
+}
+.conn-machine-name svg {
+	flex: none;
+	color: var(--ink-faint);
+}
+.conn-machine-agents {
+	display: grid;
+	gap: 2px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.conn-machine-agent {
+	display: grid;
+	grid-template-columns: 150px minmax(0, 1fr);
+	align-items: start;
+	gap: 4px 12px;
+	margin: 0 -8px;
+	padding: 5px 8px;
+	border-radius: var(--r-item);
 	font-size: var(--text-13);
 }
-.conn-grid th,
-.conn-grid td {
-	padding: 14px var(--card-gutter, 20px);
-	border-top: 1px solid var(--line);
-	text-align: left;
-	vertical-align: top;
-}
-.conn-grid thead th {
-	border-top: 0;
-	padding-block: 12px 10px;
-	font-size: var(--text-12);
-	font-weight: var(--weight-medium);
-	color: var(--ink-faint);
-	white-space: nowrap;
-	background: var(--bg-sunk);
-}
-.conn-grid thead th:first-child {
-	width: 180px;
-}
-.conn-place {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-}
-.conn-place svg {
-	flex: none;
-}
-.conn-grid tbody th {
-	font-weight: var(--weight-medium);
+.conn-machine-agent .conn-agent {
 	color: var(--ink);
-	white-space: nowrap;
+}
+.conn-machine-state {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 10px;
+	min-height: 20px;
+}
+.conn-machine-agent > .conn-own {
+	grid-column: 2;
+}
+.conn-detail {
+	font-size: var(--text-12);
+	color: var(--ink-faint);
+}
+.conn-link {
+	font-size: var(--text-12);
+	text-decoration: none;
+}
+.conn-link:hover {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.conn-machine-absent {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px 6px;
+	margin-top: 6px;
+	font-size: var(--text-12);
+	color: var(--ink-faint);
+}
+.conn-machine-absent-agent:has(+ .conn-machine-absent-agent)::after {
+	content: ",";
+}
+.conn-machine-absent > .conn-machine-absent-what {
+	margin-right: 4px;
+}
+.conn-machine-absent > [id] {
+	scroll-margin-top: calc(var(--topbar) + 80px);
 }
 .conn-agent {
 	display: inline-flex;
@@ -55,42 +154,13 @@ h3.conn-agent {
 	font-size: var(--text-14);
 	font-weight: var(--weight-strong);
 }
-
-.conn-cell {
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	gap: 4px;
-	min-width: 168px;
-	margin: -6px -8px;
-	padding: 6px 8px;
-	border-radius: var(--r-item);
-	scroll-margin-top: calc(var(--topbar) + 80px);
-}
-.conn-cell-target {
-	box-shadow: 0 0 0 1.5px var(--accent-edge);
-	background: var(--accent-wash);
-}
-.conn-detail {
-	padding-left: 12px;
-	font-size: var(--text-12);
-	color: var(--ink-faint);
-}
-.conn-cell > .conn-badge {
-	margin-left: 4px;
-}
-.conn-action {
-	margin-top: 4px;
-}
-.conn-link {
-	margin-top: 2px;
-	padding-left: 12px;
-	font-size: var(--text-12);
-	text-decoration: none;
-}
-.conn-link:hover {
-	text-decoration: underline;
-	text-underline-offset: 3px;
+@media (max-width: 560px) {
+	.conn-machine-agent {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.conn-machine-agent > .conn-own {
+		grid-column: 1;
+	}
 }
 
 /* A machine's Claude Code: the plan from Windlass or the machine's own login, and the command for the latter. */
@@ -98,8 +168,8 @@ h3.conn-agent {
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
-	margin: 6px 0 0;
-	padding: 0 0 0 12px;
+	margin: 4px 0 2px;
+	padding: 0;
 	border: 0;
 	min-width: 0;
 	font-size: var(--text-12);
@@ -116,54 +186,13 @@ h3.conn-agent {
 	flex-direction: column;
 	gap: 6px;
 	margin-top: 4px;
-	max-width: 360px;
+	max-width: 420px;
 }
 .conn-own > .conn-action {
-	margin-top: 0;
+	align-self: flex-start;
 }
 
-/* On a phone each agent is a block, each place a line in it: the place on the left, its state on the right. */
-@media (max-width: 560px) {
-	.conn-grid thead {
-		display: none;
-	}
-	.conn-grid,
-	.conn-grid tbody,
-	.conn-grid tr,
-	.conn-grid th,
-	.conn-grid td {
-		display: block;
-		width: 100%;
-	}
-	.conn-grid tbody th {
-		padding-bottom: 8px;
-	}
-	.conn-grid td {
-		display: grid;
-		grid-template-columns: 84px minmax(0, 1fr);
-		gap: 8px;
-		border-top: 0;
-		padding-block: 6px;
-	}
-	.conn-grid td:last-child {
-		padding-bottom: 16px;
-	}
-	.conn-grid td::before {
-		content: attr(data-place);
-		overflow: hidden;
-		min-height: 20px;
-		font-size: var(--text-12);
-		line-height: 20px;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		color: var(--ink-faint);
-	}
-	.conn-cell {
-		min-width: 0;
-	}
-}
-
-/* ---- who pays: a row per agent, the two choices beside it, what they mean under them ------------- */
+/* ---- when a plan hits its limit: a row per plan, the two choices beside it, what they mean under them */
 
 .settings-card > .conn-pays {
 	padding: 0;
@@ -204,7 +233,6 @@ h3.conn-agent {
 }
 .conn-pay-what {
 	margin-top: 4px;
-	padding-left: 23px;
 	font-size: var(--text-12);
 	color: var(--ink-faint);
 }
@@ -218,6 +246,35 @@ h3.conn-agent {
 	line-height: 1.5;
 	color: var(--ink-dim);
 }
+.conn-limit-name {
+	font-size: var(--text-14);
+	font-weight: var(--weight-strong);
+	color: var(--ink);
+}
+/* The ChatGPT plan: what Windlass does first, then Codex's choices. */
+.conn-pay.conn-pay-windlass-first {
+	grid-template-areas:
+		"who windlass windlass"
+		"who pay limited"
+		"who meaning meaning";
+}
+.conn-pay-windlass {
+	grid-area: windlass;
+	padding-bottom: 6px;
+	font-size: var(--text-12);
+	line-height: 1.5;
+	color: var(--ink-dim);
+}
+/* Nothing to choose: the plan and the one sentence saying what happens at its limit. */
+.conn-pay.conn-pay-plain {
+	grid-template-columns: minmax(0, 1fr) minmax(0, 456px);
+	grid-template-areas: "who meaning";
+	align-items: center;
+}
+.conn-pay-plain .conn-pay-who,
+.conn-pay-windlass-first .conn-pay-who {
+	padding-top: 0;
+}
 .conn-pays > .field-note {
 	padding: 0 var(--card-gutter) 14px;
 }
@@ -229,6 +286,17 @@ h3.conn-agent {
 			"pay limited"
 			"meaning meaning";
 	}
+	.conn-pay.conn-pay-windlass-first {
+		grid-template-areas:
+			"who who"
+			"windlass windlass"
+			"pay limited"
+			"meaning meaning";
+	}
+	.conn-pay.conn-pay-plain {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-areas: "who" "meaning";
+	}
 	.conn-pay-who {
 		padding-top: 0;
 		padding-bottom: 4px;
@@ -238,6 +306,9 @@ h3.conn-agent {
 	.conn-pay {
 		grid-template-columns: minmax(0, 1fr);
 		grid-template-areas: "who" "pay" "limited" "meaning";
+	}
+	.conn-pay.conn-pay-windlass-first {
+		grid-template-areas: "who" "windlass" "pay" "limited" "meaning";
 	}
 }
 
@@ -917,8 +988,7 @@ h3.conn-agent {
 	white-space: nowrap;
 }
 
-/* The grid and Who pays while they load (Loading): laid out as the content they stand for, not as a list of lines. */
-.conn-scroll.ui-loading,
+/* The limits while they load (Loading): laid out as the content they stand for, not as a list of lines. */
 .conn-pays.ui-loading {
 	display: block;
 }

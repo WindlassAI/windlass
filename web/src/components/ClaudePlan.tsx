@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useApp, useAuth } from "../state/app";
 import { PROVIDERS_CHANGED } from "../state/hooks";
 import { PlanRow, usePlanConnect } from "./PlanConnect";
@@ -6,11 +6,21 @@ import { PlanRow, usePlanConnect } from "./PlanConnect";
 /**
  * The Claude plan row: the command that, on the user's own computer, asks them to approve its code here and then
  * hands the token `claude setup-token` prints to the platform. After Connect the row watches for the plan to arrive.
+ * `uses` says what it is used for once connected; `refresh` reads the plan again when it changes.
  */
-export function ClaudePlan() {
+export function ClaudePlan({ uses, target, refresh }: { uses?: ReactNode; target?: boolean; refresh?: unknown } = {}) {
 	const { client, explain } = useApp();
 	const auth = useAuth();
-	const { allowed, loaded, error: plansError, plan, setPlan, waiting, wait, cancel } = usePlanConnect("anthropic");
+	const {
+		allowed,
+		loaded,
+		error: plansError,
+		plan,
+		setPlan,
+		waiting,
+		wait,
+		cancel,
+	} = usePlanConnect("anthropic", refresh);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
@@ -44,6 +54,8 @@ export function ClaudePlan() {
 			dataProvider="claude-plan"
 			title="Claude plan"
 			line={connected ? `Connected as ${plan.account ?? "your Claude account"}` : "Use your Claude Pro or Max plan"}
+			extra={connected ? uses : null}
+			target={target}
 			connected={connected}
 			plan={plan}
 			waiting={waiting}
