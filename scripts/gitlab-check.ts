@@ -13,7 +13,7 @@ import { matchesSection } from "./check-sections.js";
 import { localListeners } from "./check-listeners.js";
 import { GitlabStandin, type StandinProject } from "./gitlab-standin.js";
 import type { SandboxCommand } from "./gitlab-workspace-fixture.js";
-import { pollUntil, readProvenance } from "./issue-intake-fixture.js";
+import { pollUntil, readProvenance, windlassSigned } from "./issue-intake-fixture.js";
 import { loginHttp } from "./login-http.js";
 
 /** Every sandbox command the platform ran, with environment and standard input, one JSON line each (test storage only). */
@@ -422,10 +422,13 @@ async function intakeChecks(
 		assert.equal(String(made.hook.repository.id), String(p.id));
 		assert.equal(made.hook.repository.name, p.name);
 		const title = "Checkout latency alert";
+		// A new webhook is signed: its sender signs each delivery with the secret shown when it was made.
+		assert.ok(made.signingSecret, "the webhook was made without a signing secret");
+		const alert = JSON.stringify({ title, message: "p95 over 2 s for ten minutes (report)" });
 		const posted = await fetch(made.url, {
 			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ title, message: "p95 over 2 s for ten minutes (report)" }),
+			headers: { "content-type": "application/json", ...windlassSigned(made.signingSecret, alert) },
+			body: alert,
 		});
 		assert.equal(posted.status, 202);
 		const row = await pollUntil(20_000)("item filed by a webhook", async () =>

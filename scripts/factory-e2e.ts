@@ -7322,9 +7322,9 @@ try {
 		const body = pull.comments[0].body;
 		assert(
 			body.includes(
-				`[View 1 screenshot on the work item](${ORIGIN}/items/${item.id}) (opens for the item's owner only)`,
+				`[Open in Windlass](${ORIGIN}/items/${item.id}) for 1 screenshot (only the item's owner can open it).`,
 			) && !/!\[|X-Amz-|wlp-stand-in/.test(body),
-			"GitHub did not receive just the item page link",
+			`GitHub did not receive just the item page link: ${body}`,
 		);
 		const snapshot = await client.agentSession
 			.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } })

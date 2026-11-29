@@ -13,3 +13,6 @@ e1c4cbfa8f432596ee012d389b4ef4d8703808c4:scripts/model-relay-route-check.ts:gene
 0c8c7ddd8cfac8f6c1b308d554e266cf93c782ef:scripts/model-plans-check.ts:generic-api-key:957
 # The connect codex test's fake access token, now assembled at runtime; no credential.
 daabf3c26393b2efc3e9607650042b6ade9a7a41:cli/test/connect-codex.test.ts:jwt:22
+# The webhook check's made-up Sentry and PagerDuty secrets, since replaced with plain words; no credential.
+f56455e7c244ca055ef08c5947c3a881ed213bc5:scripts/inbound-hook-check.ts:sentry-access-token:31
+f56455e7c244ca055ef08c5947c3a881ed213bc5:scripts/inbound-hook-check.ts:generic-api-key:32

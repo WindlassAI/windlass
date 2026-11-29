@@ -537,7 +537,7 @@ try {
 		assert.ok(
 			hook && String(hook.projectId) === projectId && hook.url === receiver.url && hook.token === fixture.webhookSecret,
 		);
-		const base = { project: { id: project.id }, user: { id: 9007199254740995n } };
+		const base = { project: { id: project.id }, user: { id: 9007199254740995n, username: "guide.writer" } };
 		const issue = { iid: 4, title: "Guide request", description: "Untrusted issue description" };
 		const attr = { id: 9007199254740997n, noteable_type: "Issue", action: "create", note: "/windlass fix the guide" };
 		const payload = { ...base, object_kind: "note", issue, object_attributes: attr };
@@ -564,7 +564,6 @@ try {
 			{ action: "update" },
 			{ system: true },
 			{ note: "unrelated discussion" },
-			{ note: "/windlass feature build it" },
 			{ noteable_type: "MergeRequest" },
 		]) {
 			assert.ok(
@@ -592,6 +591,11 @@ try {
 			assert.ok((await fixture.deliver(receiver.url, "Issue Hook", { ...issueEdit, changes })).ok);
 		}
 		assert.equal(received.length, 0);
+		// A feature request is delivered like any note that addresses Windlass: intake answers that GitLab takes Quick items only.
+		const featureNote = { ...attr, note: "/windlass feature build it" };
+		assert.ok((await fixture.deliver(receiver.url, "Note Hook", { ...payload, object_attributes: featureNote })).ok);
+		const feature = received.pop();
+		assert.ok(feature?.event === "note" && feature.body === featureNote.note);
 		assert.ok((await fixture.deliverHook(hookId, "Note Hook", payload, { guid })).ok);
 		const note = received.at(-1);
 		assert.deepEqual(note, {
@@ -601,6 +605,7 @@ try {
 			target: "issue",
 			iid: issue.iid,
 			senderId: "9007199254740995",
+			senderLogin: "guide.writer",
 			noteId: "9007199254740997",
 			body: attr.note,
 			title: issue.title,

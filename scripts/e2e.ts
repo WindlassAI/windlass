@@ -6372,10 +6372,12 @@ async function githubChecks(
 				`the result is ${plain(result.state.pullRequest)}`,
 			);
 			const made = standin.pulls.at(-1);
-			// The description is the user's, and after it the section that says what was verified: here, in one sentence, nothing.
+			// The description is the user's, in the block Windlass writes again, and after it the section that says what was verified: here, in one sentence, nothing.
 			assert(
 				made?.title === "Fix the harbor light" &&
-					made.body.startsWith("It was dark.\n\n<!-- windlass-platform:verified -->") &&
+					made.body.startsWith(
+						"<!-- windlass-platform:description -->\nIt was dark.\n<!-- /windlass-platform:description -->\n\n<!-- windlass-platform:verified -->",
+					) &&
 					made.body.includes("\n\nNothing checked: no checks are set for this repository.\n\n") &&
 					made.head === branch &&
 					made.base === "main",
@@ -6614,7 +6616,7 @@ async function githubChecks(
 			assert(
 				again.state.pullRequest?.verified === "1 of 1 check failing" &&
 					now.includes(
-						`The agent's turn ${second.turn} ended with a check still failing: the agent had been sent back as often as a turn allows.`,
+						"The agent finished with a check still failing: the agent had been sent back as many times as allowed.",
 					) &&
 					now.includes("- **test** (`npm run fail`), ada's required check: failed with exit code 1 after 40 ms."),
 				`the description is ${plain(now)}`,

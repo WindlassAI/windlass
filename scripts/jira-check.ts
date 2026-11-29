@@ -228,7 +228,8 @@ async function run() {
 		const stale = await site.internalGeneration(uid, assigned.id, Date.now() + 1);
 		assert.ok(stale.kind === "file");
 		await a.actOnItem({ id: failed.id, action: { kind: "retry" } });
-		await status(failed.id, /Status: Running again \(retried by Ada\)\./);
+		// "Running again" stands only until the retried work says more: here the hardened sandbox refuses the issue's text again at once.
+		await status(failed.id, /Status: (Running again \(retried by Ada\)\.|Waiting for Ada to answer a question )/);
 		await assert.rejects(site.internalReserveIssue(uid, assigned.id, "replacement", stale));
 		// Interrupt a separate filing after its reservation, before the work-item actor exists.
 		const interrupted = jira.issue("acme", "103", ["windlass"]);
