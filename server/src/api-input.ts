@@ -30,7 +30,17 @@ export class ApiInputProblem extends Error {
 	}
 }
 
-const STATES: readonly ItemState[] = ["draft", "queued", "working", "waiting", "review", "done", "failed", "cancelled"];
+/** The states a list's "state" may name. */
+export const ITEM_STATES: readonly ItemState[] = [
+	"draft",
+	"queued",
+	"working",
+	"waiting",
+	"review",
+	"done",
+	"failed",
+	"cancelled",
+];
 const CURSOR = /^([0-9]{1,16})-([A-Za-z0-9_]{1,64})$/;
 
 /** The `next` of a page: where the page after it starts. */
@@ -68,8 +78,11 @@ export function readListQuery(raw: unknown): ApiListQuery {
 	let states: ItemState[] | null = null;
 	if (given(input.state)) {
 		const names = typeof input.state === "string" ? input.state.split(",").map(name => name.trim()) : [];
-		if (!names.length || !names.every((name): name is ItemState => STATES.includes(name as ItemState)))
-			throw new ApiInputProblem("state", `"state" must be one or more of ${STATES.join(", ")}, separated by commas.`);
+		if (!names.length || !names.every((name): name is ItemState => ITEM_STATES.includes(name as ItemState)))
+			throw new ApiInputProblem(
+				"state",
+				`"state" must be one or more of ${ITEM_STATES.join(", ")}, separated by commas.`,
+			);
 		states = names;
 	}
 	let repository: RepoAddress | null = null;
@@ -114,6 +127,48 @@ export const API_ACTIONS = [
 	"set_subtask_agent",
 	"merge",
 ] as const;
+
+export type ApiActionName = (typeof API_ACTIONS)[number];
+
+/**
+ * The fields each action's body holds beside "action": those it is refused without, and those it may
+ * leave out. `readAction` below decides; this says the same to whoever describes the actions to a
+ * caller (the MCP tools, mcp-tools.ts), and api-input.test.ts holds the two together.
+ */
+export const ACTION_FIELDS: Record<
+	ApiActionName,
+	{ required: readonly ActionField[]; optional: readonly ActionField[] }
+> = {
+	start: { required: [], optional: [] },
+	cancel: { required: [], optional: [] },
+	retry: { required: [], optional: [] },
+	run_single: { required: [], optional: [] },
+	update_feature: { required: [], optional: [] },
+	note: { required: ["note"], optional: [] },
+	send_back: { required: ["note"], optional: [] },
+	answer: { required: ["question", "choice"], optional: ["note", "budget", "agents"] },
+	approve_plan: { required: ["version"], optional: ["agents", "bases"] },
+	edit_plan: { required: ["version", "plan"], optional: [] },
+	cancel_subtask: { required: ["key"], optional: [] },
+	set_subtask_agent: { required: ["key", "agent"], optional: [] },
+	merge: { required: ["head"], optional: [] },
+};
+
+/** Each of those fields as JSON Schema: the shape `readAction` takes it in. */
+export const ACTION_FIELD_SHAPES = {
+	note: { type: "string", minLength: 1, maxLength: MAX_NOTE_CHARS },
+	question: { type: "string", minLength: 1, maxLength: 255 },
+	choice: { type: "string", minLength: 1, maxLength: 255 },
+	head: { type: "string", minLength: 1, maxLength: 255 },
+	key: { type: "string", minLength: 1, maxLength: 255 },
+	version: { type: "integer" },
+	agents: { type: "array", items: { type: "string" } },
+	bases: { type: "object" },
+	budget: { type: "object" },
+	plan: { type: "object" },
+	agent: { type: ["object", "null"] },
+} as const;
+export type ActionField = keyof typeof ACTION_FIELD_SHAPES;
 
 /** The body of `POST /api/items/<id>/actions`: `{ "action": "<name>", …its fields }`. */
 export function readAction(raw: unknown): ApiAction {

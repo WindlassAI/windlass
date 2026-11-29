@@ -23,6 +23,7 @@ import { CONNECT_ROUTE_PATHS, connectResponse } from "./connect-route.js";
 import { INSTALL_SCRIPT_PATH, installScriptResponse } from "./install-script.js";
 import { modelRelayRoute } from "./model-relay-route.js";
 import { apiRoute } from "./api-routes.js";
+import { mcpRoute } from "./mcp-route.js";
 import { BILLING_WEBHOOK_PATH, billingWebhookRoute } from "./billing/route.js";
 import { billing } from "./billing/config.js";
 import { RUNNER_PAIR_PATH, RUNNER_PAIR_POLL_PATH, RUNNER_CONNECTION_PATH } from "./runner/control.js";
@@ -272,7 +273,7 @@ async function route(request: Request): Promise<Response> {
 	if (CONNECT_ROUTE_PATHS.includes(pathname)) return connectResponse(request);
 	if (pathname === PLATFORM_INFO_PATH) return platformInfoResponse(request);
 	if (pathname === INSTALL_SCRIPT_PATH) return installScriptResponse(request);
-	const api = await apiRoute(request);
+	const api = (await apiRoute(request)) ?? (await mcpRoute(request));
 	if (api) return api;
 	if (pathname === PLATFORM_CONNECTION_PATH) return platformConnectionResponse(request);
 	// Where GitHub sends a user's browser back to when they connect: the GitHub App's callback URL.

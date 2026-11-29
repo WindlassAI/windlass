@@ -40,7 +40,8 @@ Entry, wiring and HTTP routes (dispatched from `server/src/index.ts`):
 - `server/src/registry.ts` lists every actor; `server/src/client.ts` re-exports RivetKit's client and the registry type for scripts.
 - `server/src/layer.ts` loads the configured sandbox layer (Docker, E2B or fake) on first use.
 - `server/src/api-routes.ts` serves `/api/items` for scripts holding an API token: the HTTP around `server/src/items-api.ts`.
-- `server/src/items-api.ts` is the items API as functions (`itemsApi(token)`: create, list, item, act, attachment) with its refusals (`ApiProblem`); call it from any other integration that takes an API token. `server/src/api-input.ts` reads a list's query and an action's body.
+- `server/src/items-api.ts` is the items API as functions (`itemsApi(token)`: create, list, item, act, attachment) with its refusals (`ApiProblem`); call it from any other integration that takes an API token. `server/src/api-input.ts` reads a list's query and an action's body, and tables each action's fields.
+- `server/src/mcp-route.ts` serves `/mcp`, the MCP server for people's own clients (Claude Code, Claude Desktop, Cursor), with the same API token and budgets; `server/src/mcp-tools.ts` holds its tools, each one call of `server/src/items-api.ts`. The MCP server the platform hands its agents is `server/src/platform-tools.ts`.
 - `server/src/login-route.ts` serves the `/platform/login/` steps; `server/src/platform-login.ts` runs the Google and GitHub OAuth exchange.
 - `server/src/runner-routes.ts` serves machine pairing, pair polling and runner connection requests.
 - `server/src/install-script.ts` serves `GET /install.sh` for machine installs.
