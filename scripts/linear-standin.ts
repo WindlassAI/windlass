@@ -52,6 +52,20 @@ export interface StandinIssue {
 	stateType: string;
 	stateId?: string;
 	archived: boolean;
+	/** The issue's history of title and description changes, as Linear records them. */
+	history: StandinHistory[];
+	/** Made by an integration (a Linear Asks request, a support tool): Linear names it beside the creator. */
+	madeBy?: "bot" | "asks" | "comment";
+}
+
+/** One change Linear's history records: who made it and whether it changed the title or the description. */
+export interface StandinHistory {
+	actorId: string | null;
+	title?: { from: string; to: string };
+	description?: true;
+	/** A grouped description entry names everyone whose edits it holds. */
+	descriptionUpdatedBy?: string[];
+	bot?: true;
 }
 
 export interface StandinOptions {
@@ -118,6 +132,8 @@ export class LinearStandin {
 	readonly attachments = new Map<string, { url: string; title: string; subtitle: string }>();
 	readonly workflowStates = new Map<string, Array<{ id: string; type: string; name: string; position: number }>>();
 	graphqlFailure: 503 | "RATELIMITED" | null = null;
+	/** Refuses every read of an issue's history (the issue itself still reads). */
+	historyFailure = false;
 	denyStateChange = false;
 	/** Every mutation attempted, including retries. */
 	readonly writes: string[] = [];
@@ -237,6 +253,7 @@ export class LinearStandin {
 		assignee?: StandinPerson | null;
 		creator?: StandinPerson;
 		actor?: StandinPerson;
+		madeBy?: StandinIssue["madeBy"];
 	}): { issue: StandinIssue; payload: Record<string, unknown> } {
 		this.counter += 1;
 		const issue: StandinIssue = {
@@ -251,6 +268,8 @@ export class LinearStandin {
 			labelIds: (input.labels ?? []).map(name => this.label(name).id),
 			stateType: "unstarted",
 			archived: false,
+			history: [],
+			...(input.madeBy && { madeBy: input.madeBy }),
 		};
 		this.issues.set(issue.id, issue);
 		return { issue, payload: this.envelope("create", issue, input.actor ?? input.creator ?? this.human) };
@@ -273,10 +292,12 @@ export class LinearStandin {
 		const before: Record<string, unknown> = { updatedAt: new Date(Date.now() - 1000).toISOString() };
 		if (patch.title !== undefined && patch.title !== issue.title) {
 			before.title = issue.title;
+			issue.history.push({ actorId: actor.id, title: { from: issue.title, to: patch.title } });
 			issue.title = patch.title;
 		}
 		if (patch.description !== undefined && patch.description !== issue.description) {
 			before.description = issue.description;
+			issue.history.push({ actorId: actor.id, description: true, descriptionUpdatedBy: [actor.id] });
 			issue.description = patch.description;
 		}
 		if (patch.assignee !== undefined && (patch.assignee?.id ?? null) !== issue.assigneeId) {
@@ -562,6 +583,42 @@ export class LinearStandin {
 						pageInfo: {
 							hasNextPage: end < this.teams.length,
 							endCursor: end < this.teams.length ? `cursor-${end}` : null,
+						},
+					},
+				},
+			});
+		}
+		if (/\bissue\s*\(/.test(query) && /\bhistory\s*\(/.test(query)) {
+			const issue = this.issues.get(String(variables.id));
+			if (!issue || this.historyFailure)
+				return send(200, {
+					data: null,
+					errors: [{ message: "Entity not found: Issue", extensions: { type: "invalid input" } }],
+				});
+			const start = Number(variables.after ?? 0);
+			const end = start + Math.min(100, this.options.pageSize ?? 100);
+			const ref = (value: string | undefined) => (value ? { id: value } : null);
+			return send(200, {
+				data: {
+					issue: {
+						id: issue.id,
+						botActor: issue.madeBy === "bot" ? { type: "integration" } : null,
+						externalUserCreator: null,
+						integrationSourceType: issue.madeBy === "bot" ? "slack" : null,
+						sourceComment: ref(issue.madeBy === "comment" ? UUID_HEX() : undefined),
+						asksRequester: ref(issue.madeBy === "asks" ? this.stranger.id : undefined),
+						asksExternalUserRequester: null,
+						history: {
+							nodes: issue.history.slice(start, end).map(entry => ({
+								actorId: entry.actorId,
+								botActor: entry.bot ? { type: "workflow" } : null,
+								fromTitle: entry.title?.from ?? null,
+								toTitle: entry.title?.to ?? null,
+								updatedDescription: entry.description ?? null,
+								descriptionUpdatedBy: entry.descriptionUpdatedBy?.map(id => ({ id })) ?? null,
+								issueImport: null,
+							})),
+							pageInfo: { hasNextPage: end < issue.history.length, endCursor: String(end) },
 						},
 					},
 				},

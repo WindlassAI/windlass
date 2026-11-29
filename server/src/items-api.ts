@@ -53,6 +53,7 @@ export interface ItemsApi {
 const STATUS: Record<string, number> = {
 	invalid_token: 401,
 	missing_scope: 403,
+	web_only: 403,
 	item_not_found: 404,
 	idempotency_key_reused: 409,
 	item_conflict: 409,

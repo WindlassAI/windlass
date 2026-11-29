@@ -207,6 +207,7 @@ export async function fileTrackerIssue(
 				typeof issue.description === "string" &&
 				Array.isArray(issue.labels) &&
 				(issue.creator === null || (trackerId(issue.creator?.id) && typeof issue.creator.name === "string")) &&
+				(issue.soleAuthor === undefined || issue.soleAuthor === true) &&
 				typeof issue.url === "string" &&
 				/^https:\/\/[^\s/]+\//.test(issue.url)
 			)
@@ -279,9 +280,12 @@ export async function fileTrackerIssue(
 	if (cap !== null) return refuse(`Not taken: the daily limit of ${cap} is reached.`, { code: "daily", limit: cap });
 
 	const key = keyPrefix + generation;
-	// The person who asked wrote the issue themselves: their own text, which starts at once (GitHub's rule). Linear names the
-	// issue's creator and the signed delivery the sender, the linked person this files for (user-linear.ts `decide`).
-	const trusted = !jira && issue.creator !== null && issue.creator.id === trigger.sender.id;
+	// The person who asked wrote all of the issue themselves: their own text, which starts at once (GitHub's rule). Linear
+	// names the issue's creator and the signed delivery the sender, the linked person this files for; creating an issue is
+	// not writing it, so its history must show nobody else changed the text (user-linear.ts `decide`). The item keeps this
+	// snapshot: later edits to the issue never reach it. Jira's text is always someone else's.
+	const trusted =
+		!jira && issue.soleAuthor === true && issue.creator !== null && issue.creator.id === trigger.sender.id;
 	const author = trackerName(issue.creator?.name),
 		sender = trackerName(trigger.sender.name);
 	const { task } = taskOfTracker({ ...issue, body: issue.description, author, trusted }, tracker);

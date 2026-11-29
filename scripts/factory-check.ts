@@ -7562,6 +7562,7 @@ print("\n== untrusted text: each turn says where its outside text came from");
 			author,
 			sender: owner,
 			note: "",
+			authorOnly: true,
 		});
 		const child = issue.trusted ? newItem() : fromIssue();
 		child.task.body = "Build the index.".padEnd(20_000, ".");

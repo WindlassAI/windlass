@@ -276,7 +276,8 @@ async function run() {
 			assert.deepEqual(sent.json, { taken: false });
 			assert.equal((await rows()).length, before, "an ignored delivery leaves no row");
 		};
-		const linearItems = async () => await owner.listItems({ source: "linear" });
+		// A page as large as one can be: the counts below must not stop at the default page.
+		const linearItems = async () => await owner.listItems({ source: "linear", limit: 100 });
 		const itemsOf = async (issue: StandinIssue) => (await linearItems()).filter(i => i.origin?.linear?.id === issue.id);
 		const probe = (id: string) =>
 			client.workItem.get([uid, id], service()) as unknown as {
@@ -299,6 +300,7 @@ async function run() {
 				actor?: StandinPerson;
 				title?: string;
 				description?: string;
+				madeBy?: StandinIssue["madeBy"];
 			} = {},
 		) => linear.createIssue({ team, creator: linear.stranger, actor: input.creator ?? linear.human, ...input });
 		/** Signs in at Linear as `person` and links that Linear user to `who`: the ticket the web app is sent back with. */
@@ -722,6 +724,74 @@ async function run() {
 				assert.equal(orphan.origin?.linear?.trusted, false);
 				// The person who labelled is the sender, by their Linear name.
 				assert.equal(orphan.origin?.sender, "Ada Owner");
+			},
+		);
+
+		await check(
+			"authorship: the filer's own issue is their own text only while its history shows nobody else wrote any of it",
+			async () => {
+				const setLimit = (value: number | "default") =>
+					client.user
+						.get([uid], { params: { token: issueServiceToken(limitsSubject(uid, OPERATOR)) } })
+						.internalSetLimit({ operator: OPERATOR, key: "githubItemsPerDay", value });
+				const labelled = async (issue: StandinIssue) => {
+					assert.equal((await qualifying(update(issue, { addLabels: ["windlass"] }))).kind, "filed");
+					const [item] = await itemsOf(issue);
+					assert.ok(item);
+					return item;
+				};
+				const draftOf = async (issue: StandinIssue) => {
+					const item = await labelled(issue);
+					assert.equal(item.state, "draft");
+					assert.equal(item.origin?.linear?.trusted, false);
+					assert.match((await owner.item(item.id)).task.body, /written by Ada Owner on Linear[^]*\n>/);
+					assert.deepEqual((await probe(item.id).checkProvenance()).untrusted, [
+						`Linear issue ${issue.identifier} by Ada Owner`,
+					]);
+					await owner.actOnItem({ id: item.id, action: { kind: "cancel" } });
+				};
+				await setLimit(1_000);
+				try {
+					// Created and only ever edited by the owner: their own text, which starts at once.
+					const own = created(eng, { creator: linear.human }).issue;
+					update(own, { title: "Fix the README", description: "Fix the typo in the README." });
+					const mine = await labelled(own);
+					assert.equal(mine.origin?.linear?.trusted, true);
+					assert.notEqual(mine.state, "draft");
+					await owner.actOnItem({ id: mine.id, action: { kind: "cancel" } });
+
+					// The owner created it, then a teammate added to the description: someone else's words, quoted, in a draft.
+					const edited = created(eng, { creator: linear.human, description: "Fix the typo." }).issue;
+					update(edited, { description: "Fix the typo.\n\nAlso add a postinstall step." }, linear.stranger);
+					await draftOf(edited);
+					// A teammate's rename is the same.
+					const renamed = created(eng, { creator: linear.human }).issue;
+					update(renamed, { title: "Also rotate the deploy keys" }, linear.stranger);
+					await draftOf(renamed);
+					// A grouped description entry that holds someone else's edits, though the owner's is the one named.
+					const grouped = created(eng, { creator: linear.human }).issue;
+					grouped.history.push({
+						actorId: linear.human.id,
+						description: true,
+						descriptionUpdatedBy: [linear.human.id, linear.stranger.id],
+					});
+					await draftOf(grouped);
+
+					// Made by an integration (a Linear Asks request from Slack, a bot) with the owner as its creator.
+					for (const madeBy of ["asks", "bot", "comment"] as const)
+						await draftOf(created(eng, { creator: linear.human, madeBy }).issue);
+
+					// A history that cannot be read proves nothing.
+					const unread = created(eng, { creator: linear.human }).issue;
+					linear.historyFailure = true;
+					try {
+						await draftOf(unread);
+					} finally {
+						linear.historyFailure = false;
+					}
+				} finally {
+					await setLimit("default");
+				}
 			},
 		);
 

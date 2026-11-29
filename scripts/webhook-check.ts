@@ -2339,6 +2339,7 @@ async function run() {
 				author: reader,
 				sender: writer,
 				note: "choose blue",
+				authorOnly: true,
 			};
 			const { task, trusted } = taskOfIssue(input);
 			assert.equal(trusted, false);
@@ -2353,6 +2354,7 @@ async function run() {
 			assert.match(task.body, /\(cut: the issue is longer\)/);
 			assert.ok(task.body.endsWith("The person adds: choose blue"));
 			assert.equal(taskOfIssue({ ...input, author: writer }).trusted, true);
+			assert.equal(taskOfIssue({ ...input, author: writer, authorOnly: false }).trusted, false);
 		});
 		await check("G3 before the installation accepts Issues permission a signed label has no effect", async () => {
 			delete standin.appPermissions.issues;
@@ -2389,6 +2391,47 @@ async function run() {
 			assert.ok(view.run);
 			assert.match(view.task.body, /Add a short program/);
 			assert.doesNotMatch(view.task.body, /Decoy/);
+		});
+		await check("G3 the sender's own issue is their own text only while nobody else edited it", async () => {
+			const { person, account } = await newWriter("g3-edited");
+			const filed = async (issue: Issue) => {
+				await change(issue, "labeled", person);
+				const [item] = await items(issue, account);
+				assert.ok(item);
+				return item;
+			};
+			const draft = async (issue: Issue) => {
+				const item = await filed(issue);
+				assert.equal(item.state, "draft");
+				assert.equal(item.origin?.issue?.trusted, false);
+				const view = await account.item(item.id);
+				assert.equal(view.run, null);
+				assert.match(view.task.body, /written by @g3-edited on GitHub[^]*\n> Add a short program/);
+				await account.actOnItem({ id: item.id, action: { kind: "cancel" } });
+			};
+			// Opened, edited and renamed by the sender alone: their own text, which starts at once.
+			const own = make(140, person);
+			own.edits = [person, person];
+			own.renames = [person];
+			const mine = await filed(own);
+			assert.equal(mine.origin?.issue?.trusted, true);
+			assert.notEqual(mine.state, "draft");
+			await account.actOnItem({ id: mine.id, action: { kind: "cancel" } });
+			// A collaborator edited the body or renamed the issue: someone else's words, quoted, in a draft.
+			const edited = make(141, person);
+			edited.edits = [person, peer];
+			await draft(edited);
+			const renamed = make(142, person);
+			renamed.renames = [peer];
+			await draft(renamed);
+			// An edit history that cannot be read, or not in full, proves nothing.
+			const refused = make(143, person);
+			refused.editsFault = "refuse";
+			await draft(refused);
+			const long = make(144, person);
+			long.edits = [person];
+			long.editsFault = "long";
+			await draft(long);
 		});
 		await check("G3 stranger's issue is a labelled draft until its owner starts it", async () => {
 			const issue = make(42, reader);
@@ -2513,6 +2556,16 @@ async function run() {
 						before.some(e => e.kind === "user") && !before.some(e => e.kind === "windlass"),
 						"the refused turn reached Windlass",
 					);
+					// An API token, even one that may act on items, cannot choose it: only the person on the item's page.
+					const { secret } = await g2User.createApiToken({ name: "run anyway", scopes: ["items:act"] });
+					const viaToken = await fetch(`${api}/api/items/${draft.id}/actions`, {
+						method: "POST",
+						headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+						body: JSON.stringify({ action: "answer", question: refused.question.id, choice: "run_anyway" }),
+					});
+					assert.equal(viaToken.status, 403);
+					assert.equal(((await viaToken.json()) as { code: string }).code, "web_only");
+					assert.equal((await g2User.item(draft.id)).question?.id, refused.question.id);
 					await g2User.actOnItem({
 						id: draft.id,
 						action: { kind: "answer", question: refused.question.id, choice: "run_anyway" },

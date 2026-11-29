@@ -112,6 +112,11 @@ export interface StandinIssue {
 	labels: string[];
 	events: { id: number; actor: StandinUser; event: string; label?: { name: string }; created_at: string }[];
 	comments: { id: bigint; user: { id?: number; login: string; type?: string }; body: string; created_at: string }[];
+	/** Who edited the body (`userContentEdits`) and who renamed it (`RenamedTitleEvent`), as GraphQL lists them. */
+	edits?: StandinUser[];
+	renames?: StandinUser[];
+	/** The edit history read refused (`FORBIDDEN` in `errors`), or longer than one page. */
+	editsFault?: "refuse" | "long";
 }
 
 export interface StandinCheck {
@@ -977,7 +982,43 @@ export class GithubStandin {
 
 		if (path === "/api/graphql" && request.method === "POST") {
 			const token = auth.token,
-				args = body as { query?: string; variables?: { id?: string } };
+				args = body as { query?: string; variables?: { id?: string; owner?: string; name?: string; number?: number } };
+			if (args.query?.includes("userContentEdits")) {
+				const { owner, name, number } = args.variables ?? {};
+				const repository = [...this.repositories.values()].find(r => r.owner === owner && r.name === name);
+				const issue = repository && this.issues.find(i => i.repository === repository.id && i.number === number);
+				if (!repository || !issue || !token || !this.allows(token, repository, "issues", "read"))
+					return answer(200, {
+						data: { repository: null },
+						errors: [{ type: "NOT_FOUND", message: "Could not resolve to a Repository." }],
+					});
+				if (issue.editsFault === "refuse")
+					return answer(200, {
+						data: { repository: { issue: null } },
+						errors: [{ type: "FORBIDDEN", message: "Resource not accessible by integration" }],
+					});
+				const person = (user: StandinUser) => ({ __typename: "User", databaseId: user.id });
+				const edits = issue.edits ?? [],
+					renames = issue.renames ?? [];
+				const extra = issue.editsFault === "long" ? 1 : 0;
+				return answer(200, {
+					data: {
+						repository: {
+							issue: {
+								databaseId: issue.id,
+								userContentEdits: {
+									totalCount: edits.length + extra,
+									nodes: edits.map(user => ({ editor: person(user) })),
+								},
+								timelineItems: {
+									totalCount: renames.length,
+									nodes: renames.map(user => ({ actor: person(user) })),
+								},
+							},
+						},
+					},
+				});
+			}
 			if (args.query?.includes("addReaction")) {
 				const row = this.reviews.find(r => r.review.node_id === args.variables?.id);
 				if (!row || !token || !this.allows(token, this.repositories.get(row.repository)!, "pull_requests", "write"))
