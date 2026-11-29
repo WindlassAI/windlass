@@ -326,6 +326,7 @@ import {
 	claimAssessment,
 	finishAssessment,
 	renewAssessment,
+	recordSetupProgress,
 	repositoryReadiness,
 	READINESS_TABLE,
 	READINESS_TICK,
@@ -338,7 +339,7 @@ import {
 	setupInputs,
 } from "./user-readiness.js";
 import { applyOffers, offered, type OfferRow } from "../factory/readiness-track.js";
-import type { Judgment } from "../factory/readiness.js";
+import type { Judgment, SetupProgress } from "../factory/readiness.js";
 import { readinessPrompt } from "../factory/readiness-filing.js";
 import { scanCiHistory } from "../github/ci-history.js";
 import { scanRepoSetup } from "../github/setup-checks.js";
@@ -2197,6 +2198,7 @@ export const user = actor({
 			);
 			for (const [table, column, definition] of [
 				["readiness", "diagnosis", "TEXT"],
+				["readiness", "phase", "TEXT"],
 				["token_generation", "disconnected", "INTEGER NOT NULL DEFAULT 0"],
 				["token_generation", "disconnect_job", "TEXT"],
 				["sessions", "disconnect_pending", "INTEGER NOT NULL DEFAULT 0"],
@@ -3789,6 +3791,11 @@ export const user = actor({
 			const profile = requireUser(c);
 			await assessRepository(c, profile, id, undefined, notes, answers);
 			return repositoryView(c, id, setupKeyOf(id));
+		},
+		internalSetupProgress: async (c, session: string, attempt: string, step: SetupProgress): Promise<void> => {
+			requireServiceFor(c, "call");
+			if (!c.vars.sessions.get(session)?.readiness) return;
+			await recordSetupProgress(c.db, attempt, step);
 		},
 		internalReadinessResult: async (
 			c,

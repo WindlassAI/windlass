@@ -4881,6 +4881,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				switchNote: policy.switchNote,
 				weekly: assessment?.weekly ?? false,
 				run: finished ? "finished" : "new",
+				phase: null,
 				error: null,
 			},
 			defaults: policy.defaults,

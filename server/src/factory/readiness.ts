@@ -72,12 +72,21 @@ export interface SetupReport {
 	passed: number;
 	findings: Finding[];
 }
+/**
+ * The step a running setup is on: opening the sandbox and checkout (install), judging the saved
+ * setup and checks without drafting (checks), the read-only wiring pass (learn), and drafting,
+ * reviewing and publishing the guides (guide).
+ */
+export const SETUP_PROGRESS = ["install", "checks", "learn", "guide"] as const;
+export type SetupProgress = (typeof SETUP_PROGRESS)[number];
 export interface RepositoryReadiness {
 	builds?: { passed: number; total: number; setupPassed: number };
 	switchNote?: string;
 	ciReadFailed?: boolean;
 	latest: SetupReport | null;
 	run: "new" | "running" | "finished";
+	/** While `run` is "running": the step it is on, once the session has said. */
+	phase: SetupProgress | null;
 	weekly: boolean;
 	error: string | null;
 	diagnosis?: import("../repo-setup/types.js").SetupDiagnosis;

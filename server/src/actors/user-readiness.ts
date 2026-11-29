@@ -4,11 +4,13 @@ import { config } from "../config.js";
 import type { EnvironmentBuild, GithubId, RepositoryCheck } from "../contract.js";
 import { environmentInputs, readEnvironments, sameInputs } from "../environments.js";
 import {
+	SETUP_PROGRESS,
 	setupReport,
 	type CiHistory,
 	type Finding,
 	type Judgment,
 	type RepositoryReadiness,
+	type SetupProgress,
 } from "../factory/readiness.js";
 import type { SetupDiagnosis } from "../repo-setup/types.js";
 import { REVIEW_MS } from "../repo-setup/review.js";
@@ -80,7 +82,7 @@ export async function readWeeklyCrons(cron: Pick<ActorCron, "list">, db: Db, now
 }
 
 export const READINESS_TABLE = `CREATE TABLE IF NOT EXISTS readiness (
-	project TEXT NOT NULL, session TEXT PRIMARY KEY, at INTEGER NOT NULL, inputs TEXT, judgment TEXT, error TEXT, diagnosis TEXT)`;
+	project TEXT NOT NULL, session TEXT PRIMARY KEY, at INTEGER NOT NULL, inputs TEXT, judgment TEXT, error TEXT, diagnosis TEXT, phase TEXT)`;
 export const SETUP_TURN_MS = Math.min(config.turnTimeoutMs, 20 * 60_000);
 /**
  * How long a started setup holds its repository: a draft run's whole limit (agent-session/turn.ts: the draft, its
@@ -200,8 +202,12 @@ export async function repositoryReadiness(
 		judgment: string | null;
 		error: string | null;
 		diagnosis: string | null;
+		phase: SetupProgress | null;
 		at: number;
-	}>("SELECT judgment,error,diagnosis,at FROM readiness WHERE project=? ORDER BY at DESC, rowid DESC LIMIT 1", project);
+	}>(
+		"SELECT judgment,error,diagnosis,phase,at FROM readiness WHERE project=? ORDER BY at DESC, rowid DESC LIMIT 1",
+		project,
+	);
 	const pending = !!attempt && !attempt.judgment && !attempt.error;
 	const running = pending && Date.now() - attempt.at < SETUP_LEASE_MS;
 	let latest = null;
@@ -238,6 +244,7 @@ export async function repositoryReadiness(
 		ciReadFailed: inputs?.ciReadFailed,
 		...(attempt?.diagnosis && { diagnosis: JSON.parse(attempt.diagnosis) as SetupDiagnosis }),
 		run: running ? "running" : attempt ? "finished" : "new",
+		phase: running ? (attempt.phase ?? null) : null,
 		error: scanError ?? (pending && !running ? "The setup check was interrupted." : (attempt?.error ?? null)),
 	};
 }
@@ -284,6 +291,18 @@ export async function renewAssessment(
 		project,
 	);
 	return own ? "taken" : "ended";
+}
+
+/** Moves a pending attempt to a later setup step; a late report of an earlier step is ignored. */
+export async function recordSetupProgress(db: Db, attempt: string, step: SetupProgress) {
+	if (!SETUP_PROGRESS.includes(step)) return;
+	const earlier = SETUP_PROGRESS.slice(0, SETUP_PROGRESS.indexOf(step));
+	await db.execute(
+		`UPDATE readiness SET phase=? WHERE session=? AND judgment IS NULL AND error IS NULL AND (phase IS NULL OR phase IN (${earlier.map(() => "?").join(",") || "NULL"}))`,
+		step,
+		attempt,
+		...earlier,
+	);
 }
 
 export async function finishAssessment(
