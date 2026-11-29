@@ -2924,7 +2924,7 @@ async function run() {
 			assert.ok(first.body.includes(`(${origin}/items/${item.id})`));
 			assert.match(
 				first.body,
-				/^<!-- windlass-issue:\S+ -->\n\*\*Windlass is on this for @(\S+)\*\* · \[Open in Windlass\]\(\S+\) \(only @\1 can open it\)\n\n\*\*Status:\*\* /,
+				/^<!-- windlass-issue:\S+ -->\n\*\*Windlass is on this for @\S+\*\* · \[Open in Windlass\]\(\S+\) \(only they can open it\)\n\n\*\*Status:\*\* /,
 			);
 			assert.match(first.body, /\n\nQuick: no plan, work starts right away\.$/);
 			await change(issue, "closed");
