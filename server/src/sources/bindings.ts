@@ -12,6 +12,7 @@ import {
 	type LinearBinding,
 	type ScheduleBinding,
 	type SlackBinding,
+	type WebhookBinding,
 } from "../factory/intake.js";
 import { untrustedWords } from "../factory/untrusted.js";
 import { sourceCaps } from "./registry.js";
@@ -26,6 +27,7 @@ export interface StoredBindings {
 	jira?: JiraBinding;
 	slack?: SlackBinding;
 	schedule?: ScheduleBinding;
+	webhook?: WebhookBinding;
 }
 
 export const bindingsOf = (meta: StoredBindings): SourceBinding[] => meta.bindings ?? legacyBindings(meta);
@@ -40,7 +42,7 @@ type Tracker = (LinearBinding | JiraBinding) & {
 /** The bindings a field per source stands for, losing nothing a reader needs. */
 export function legacyBindings(meta: StoredBindings): SourceBinding[] {
 	const list: SourceBinding[] = [];
-	const { github, gitlab, linear, jira, slack, schedule } = meta;
+	const { github, gitlab, linear, jira, slack, schedule, webhook } = meta;
 	if (github) {
 		const { issue, sender } = github.origin;
 		list.push({
@@ -142,6 +144,23 @@ export function legacyBindings(meta: StoredBindings): SourceBinding[] {
 			origin: { author: "", sender: "", trusted: true },
 			trigger: { via: schedule.manual ? "manual" : "timer", at: schedule.at, senderId: "" },
 		});
+	if (webhook)
+		list.push({
+			ref: {
+				source: "webhook",
+				tenant: webhook.hookId,
+				scope: null,
+				id: webhook.alert,
+				display: `“${webhook.hookName}”`,
+				url: null,
+			},
+			role: "origin",
+			generation: webhook.generation,
+			mappingGeneration: null,
+			// Whatever a webhook is sent is another system's text, never its owner's.
+			origin: { author: "", sender: "", trusted: false },
+			trigger: null,
+		});
 	return list;
 }
 
@@ -232,6 +251,10 @@ const LEGACY: {
 		origin: () => null,
 		identity: binding => ({ schedule: binding.ref.id, generation: binding.generation }),
 	},
+	webhook: {
+		origin: () => null,
+		identity: (_binding, _asked, key) => ({ webhook: key }),
+	},
 };
 
 /** The schedule that filed an item, as `ItemSummary.schedule` carries it. */
@@ -259,7 +282,11 @@ const legacyIdentity = <S extends SourceId>(source: S, binding: BindingOf<S>, as
 /** The item's first log line about where it came from. A name the source keeps none of (GitLab's) is left out. */
 export function filingNote(binding: SourceBinding): string {
 	const caps = sourceCaps(binding.ref.source);
-	if (caps.noun === "message") return `Filed from ${caps.displayName}.`;
+	// A message with a name of its own (a webhook's) is named as the turn names it.
+	if (caps.noun === "message")
+		return binding.ref.display
+			? `Filed from ${untrustedWords.source(binding.ref.source, binding.ref.display)}.`
+			: `Filed from ${caps.displayName}.`;
 	if (caps.noun === "run") return `Filed by the schedule “${binding.ref.display}”.`;
 	const what = `${caps.displayName} ${caps.noun} ${binding.ref.display}`;
 	const author = binding.origin.author && caps.handle + binding.origin.author,

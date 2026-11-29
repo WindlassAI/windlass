@@ -7,6 +7,7 @@ Run from the repository root. These checks use the [GitLab stand-in](../../../sc
 - `cd server && npx tsx ../scripts/gitlab-protocol-check.ts` checks the adapter against the GitLab API fixture.
 - `cd server && npx tsx ../scripts/gitlab-check.ts connect` checks OAuth, project selection and hook registration.
 - `cd server && npx tsx ../scripts/gitlab-check.ts intake refuse untrusted` checks the issue-to-merge path, rejected deliveries and third-party text.
+- `cd server && npx tsx ../scripts/gitlab-check.ts webhook` checks a webhook (`server/src/hooks/`) that files on the selected project.
 
 ## Key files
 

@@ -11,8 +11,8 @@ user's other agents, that only the item's steps send prompts to ("This agent wor
 steps send its prompts. Answer the item, or send its work back with a note.") and that cannot be deleted
 while the item has it; the item is cancelled instead, and the agent and what it did stay readable. An
 item is filed from the Factory page, on its repository's Work view ("New work item…"), from a GitHub issue
-(where the deployment has a webhook), from a mapped Linear issue, by a [schedule](#schedules) or through the API
-below, and has a page
+(where the deployment has a webhook), from a mapped Linear issue, by a [schedule](#schedules), through the API
+below or by another system's post to a [webhook](#webhooks), and has a page
 of its own (`/items/<id>`) with its step, its log, its verdicts and its cost. The home screen lists, under
 "Needs you", every item that asks its person something.
 
@@ -492,6 +492,7 @@ prompt stays either way.
 |---|---|---|
 | An issue whose author is not the sender | `makeItem` (`FactoryItem.untrusted`), carried by `firstPlan` and the refused-turn resume | `issue #42 by @someone` |
 | A Linear issue written by another person | `linearSources`, inherited by parts | `Linear issue ENG-123 by …` |
+| What a webhook was sent, always | `makeItem`, from the item's webhook binding | `the webhook “Sentry prod”` |
 | CI logs | the `ci_fix` plan | `CI logs of abc1234` |
 | G4 feedback with any writer other than the item's person (`batch.others`) | `takeFeedback` | `GitHub feedback from @a, @b` |
 | The second reviewer's findings | `reviewFixPlan`, and the points riding along with feedback (`personFirst`) | `the second reviewer's findings on abc1234` |
@@ -499,7 +500,7 @@ prompt stays either way.
 | Subtask reports: the feature's summary turn, a re-plan after a stopped subtask, the reviewer of a feature | those plans | `reports of the feature's subtasks` |
 | A subtask's task: its feature's sources, and the reports of the subtasks before it | `internalChildRequest`, `internalFeatureChild` | `reports of earlier subtasks` |
 
-The issue and feedback rows are someone else's text; the others are the run's own.
+The issue, webhook and feedback rows are someone else's text; the others are the run's own.
 
 Not marked: the platform's own sentences, the item's body from the web app or the API, the person's
 notes and answers (an `ask_person` answer resumes with `untrusted` cleared), the person's own feedback,
@@ -577,7 +578,7 @@ setting that is not a whole number in its range stops the server when it starts.
 |---|---|---|
 | A user's hosted sandboxes at work at once, their own agents and their items' together | `WLP_FACTORY_HOSTED_RUNNING` | 3 (at most 100) |
 | A new item's budget: dollars of work at API prices, whoever pays; cost-weighted tokens while a turn can't be priced; hosted sandbox seconds | `WLP_FACTORY_ITEM_USD`, `WLP_FACTORY_ITEM_TOKENS`, `WLP_FACTORY_ITEM_HOSTED_SECONDS` | $5, 2,000,000 tokens, 7200 (2 hours) |
-| Items a user files from GitHub, GitLab, Linear, Jira, Slack and schedules together in a UTC day, drafts among them | `WLP_FACTORY_GITHUB_ITEMS_PER_DAY` | 20 |
+| Items a user files from GitHub, GitLab, Linear, Jira, Slack, schedules and webhooks together in a UTC day, drafts among them | `WLP_FACTORY_GITHUB_ITEMS_PER_DAY` | 20 |
 | Schedules an account keeps, and how often one runs | not a setting | 20, at most once an hour |
 
 An item's hosted sandbox counts against the user's daily allowance and kept sandboxes as any other ("Usage
@@ -822,6 +823,119 @@ requests a minute. `/mcp` shares the per-address budgets of `/api`, and without 
 answers 404. There is no OAuth sign-in for MCP clients yet: the paths a client looks for one under
 (`/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`,
 `/.well-known/openid-configuration`) answer 404, so a client with a bad token reports the token.
+
+## Webhooks
+
+A webhook is an address another system posts JSON to, for the senders that cannot send what `POST /api/items`
+takes: Sentry, PagerDuty, Grafana and Alertmanager alerts, Vercel, Zapier, n8n, or a script. Each delivery
+files a work item on the webhook's repository. They are off unless the deployment sets
+`WLP_INBOUND_WEBHOOKS=1` beside `WLP_ITEMS=1` ([configuration.md](configuration.md)); off, `/hooks/…` answers
+404, `not_found`, and the actions below refuse with `hooks_off`.
+
+A webhook belongs to one user and is bound to one repository the account can file on (a GitHub repository
+it has write access to, or the GitLab project selected in Settings), a base branch (the default branch
+when left out), a mode (Quick, or Plan first on GitHub) and a name. The `user` actor's `createHook`,
+`hooks` and `revokeHook` actions make, list and revoke them (`server/src/actors/user-hooks.ts`,
+`server/src/hooks/store.ts`); the web app's Settings screen for them is not built yet. An account keeps at
+most 20.
+
+```ts
+const made = await user.createHook({ name: "Sentry prod", repository: { id: 123456789 }, mode: "single", signed: true });
+made.url; // https://windlass.example.com/hooks/<uid>.<secret>, shown this once
+made.signingSecret; // whsec_…, shown this once; null without `signed`
+```
+
+The address is shown once, as an API token is: the platform keeps only the SHA-256 of its last part, and
+the user's id in front of the secret names the `user` actor that can check it. Whoever has the address can
+file items, so treat it as a password. With `signed: true` the webhook also has a signing secret, kept
+sealed, and every delivery must carry `X-Windlass-Signature: sha256=<hex>`, the HMAC-SHA256 of the raw
+body under that secret; a delivery without a matching signature answers 401, `bad_signature`. Revoking a
+webhook stops its address at once, and "sign out everywhere" with API tokens revoked revokes every
+webhook too.
+
+### Sending to a webhook
+
+`POST` any JSON of at most 64 KiB to the address. The answer comes as soon as the delivery is decided
+and saved, before the item is made: 202 with `{ status, message }`, where `status` is `accepted` (an item
+is being filed), `repeat` (the same alert's item is still open) or `ignored` (nothing to file). Refusals
+answer `{ code, message }`: 401 `invalid_hook` or `bad_signature`, 400 `bad_input` for a body that is
+not JSON, 413 `body_too_large`, and 429 with `Retry-After` for a rate limit
+([Public HTTP rate limits](operating.md#public-http-rate-limits)) or the daily cap. No answer carries
+the address or a secret.
+
+A script, or any tool that posts JSON (Zapier, n8n, Vercel):
+
+```sh
+curl -X POST "$WINDLASS_WEBHOOK_URL" -H "content-type: application/json" \
+  -H "X-Windlass-Dedupe: nightly-export" \
+  -d '{"title":"Nightly export failed","message":"Exit code 2 in export.sh","url":"https://ci.example.com/runs/812"}'
+```
+
+Signed, where the webhook has a signing secret:
+
+```sh
+body='{"title":"Nightly export failed","message":"Exit code 2 in export.sh"}'
+signature=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$WINDLASS_WEBHOOK_SECRET" -r | cut -d' ' -f1)
+curl -X POST "$WINDLASS_WEBHOOK_URL" -H "content-type: application/json" \
+  -H "X-Windlass-Signature: sha256=$signature" -d "$body"
+```
+
+**Sentry.** In an internal integration (Settings, Developer Settings, Custom Integrations), set the
+Webhook URL to the address and turn on the `issue` resource, or add the integration as an action of an
+issue alert rule. The legacy WebHooks plugin's callback URL works too. Sentry signs with its own header,
+which Windlass does not check, so make the webhook without `signed`. To try it:
+
+```sh
+curl -X POST "$WINDLASS_WEBHOOK_URL" -H "content-type: application/json" -H "Sentry-Hook-Resource: issue" \
+  -d '{"action":"created","data":{"issue":{"id":"4509877862","title":"TypeError: cart is undefined","culprit":"checkout/cart.ts in total","level":"error","web_url":"https://sentry.example.com/issues/4509877862/","project":{"slug":"storefront"}}}}'
+```
+
+**PagerDuty.** In Integrations, Generic Webhooks (v3), add a subscription whose URL is the address, with
+the `incident.triggered` event. PagerDuty's other events (acknowledged, resolved) answer `ignored`.
+
+```sh
+curl -X POST "$WINDLASS_WEBHOOK_URL" -H "content-type: application/json" \
+  -d '{"event":{"id":"01DEN4HPBQAAAG05V5QQYBRZMF","event_type":"incident.triggered","resource_type":"incident","data":{"id":"PGR0VU2","type":"incident","number":2,"title":"Checkout latency over 2 s","urgency":"high","service":{"summary":"Storefront"},"html_url":"https://acme.pagerduty.com/incidents/PGR0VU2"}}}'
+```
+
+**Grafana and Alertmanager.** Add the address as a webhook contact point (Grafana) or a
+`webhook_configs` receiver (Alertmanager). A notification whose `status` is `resolved` answers `ignored`.
+
+### What a delivery becomes
+
+`server/src/hooks/presets.ts` tells the sender by the delivery's headers and shape, one record per sender,
+and `server/src/hooks/task.ts` makes the item's text:
+
+| Sender | Recognized by | Title | Same alert when |
+|---|---|---|---|
+| Sentry | `Sentry-Hook-Resource`, or `data.issue`, `data.event.issue_id`, or the legacy plugin's shape | the issue's or event's title | the Sentry issue id is the same |
+| PagerDuty | `X-PagerDuty-Signature`, or `event.resource_type: "incident"` | the incident's title | the incident id is the same |
+| Grafana, Alertmanager | `alerts` with `groupKey` or `commonLabels` | `title`, else the summary annotation, else the alert name | `groupKey` is the same, else the first alert's fingerprint |
+| Anything else | | the first of `title`, `summary`, `subject`, `name`, `message`, `text` | the `X-Windlass-Dedupe` header is the same, else the title |
+
+The title is cut to 80 characters. The body names the webhook and the sender, then quotes the sender's
+key fields as lines of text (level, where, service, link and the like) and the whole payload as fenced
+JSON, cut at 8,000 characters. Hidden characters and HTML comments are stripped.
+
+While an alert's item is open, a repeat of the same alert files nothing: the item's log gets one line
+saying how often it was reported again (at most one line in ten minutes, in the platform's words, with
+nothing of the repeat's payload). For an hour after that item ended a repeat is dropped, so a sender that
+keeps retrying does not reopen finished work; after that it files a new item.
+
+### What the platform does not trust
+
+Whatever a webhook is sent is another system's text, and often a stranger's (an error message, a request
+path). The item is filed as an issue someone else wrote is: its source, `the webhook “<name>”`, is on
+every turn that hands the agent the task ([Untrusted text](#untrusted-text)), so the agent's commands stay
+sandboxed or the turn asks first, and such an item never merges without its owner. Unlike an issue someone
+else wrote, the item starts at once: the owner made the webhook to have its alerts worked on. The items
+count against the day's cap on items filed from connected services (`WLP_FACTORY_GITHUB_ITEMS_PER_DAY`,
+[Limits](#limits)); at the cap a delivery answers 429, `daily_cap`, with `Retry-After` set to the seconds
+until 00:00 UTC. The item's page and lists show the webhook's name as where it came from, and
+`ItemSummary.source` is `webhook`.
+
+`scripts/inbound-hook-check.ts` covers the presets, a valid delivery, refused addresses and signatures,
+repeats and the cap.
 
 ## Screenshots on work items
 

@@ -490,6 +490,8 @@ export interface ItemSummary {
 	origin: ItemOrigin | null;
 	/** The schedule that filed it, by the name it had then (contract/schedules.ts). */
 	schedule?: { id: string; name: string };
+	/** The webhook it was filed from; absent for any other source. */
+	hook?: import("./hooks.js").ItemHook;
 	state: ItemState;
 	/** Set exactly when `state` is "waiting". */
 	wait: Waiting | null;

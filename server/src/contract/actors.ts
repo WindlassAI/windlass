@@ -1,5 +1,6 @@
 /** The user and agentSession actors' actions, events and snapshot shapes. */
 
+import type { CreatedHook, CreateHookInput, Hook } from "./hooks.js";
 import type { LinkedAccountsActions } from "./identity.js";
 import type { ScheduleActions } from "./schedules.js";
 import type { SlackSettingsActions } from "./slack.js";
@@ -382,6 +383,15 @@ export interface UserActions extends SlackSettingsActions, LinkedAccountsActions
 	createApiToken(input: { name: string; scopes: ApiTokenScope[] }): Promise<{ token: ApiToken; secret: string }>;
 	/** Revokes one: it stops working at once. Resolves for one that is not there, too. */
 	revokeApiToken(id: string): Promise<ApiToken[]>;
+	/** The user's webhooks, the newest first; never an address or a signing secret. Throws `hooks_off` where the deployment has none (WLP_INBOUND_WEBHOOKS). */
+	hooks(): Promise<Hook[]>;
+	/**
+	 * Makes a webhook: `url` is its address and `signingSecret` its signing secret, shown this once. Throws a UserError
+	 * with code `bad_input` for a name, repository, branch or mode that cannot be taken, `too_many_hooks` at MAX_HOOKS.
+	 */
+	createHook(input: CreateHookInput): Promise<CreatedHook>;
+	/** Revokes one: its address stops working at once. Resolves for one that is not there, too. */
+	revokeHook(id: string): Promise<Hook[]>;
 }
 
 export interface UserEvents {

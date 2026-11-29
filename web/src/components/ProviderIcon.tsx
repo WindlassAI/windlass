@@ -8,7 +8,8 @@
  * where colour would be noise. `tone="brand"` draws it in the brand's own colour, for the place a service is named
  * on its own (a Settings card): GitHub's mark is black or white only, so it follows the text colour; the others
  * take their colour from tokens.css (`--logo-*`), with a lighter brand shade where the darkest one is too dim on
- * the dark theme. Slack's mark keeps its four colours.
+ * the dark theme. Slack's mark keeps its four colours. A webhook is no brand: its mark is a plain glyph of our own
+ * (a delivery arriving), always in the text colour.
  *
  * Next to its name the mark is decoration and hidden from assistive technology; on its own (`label`), it is an
  * image with that name.
@@ -29,6 +30,7 @@ const PATHS: Record<Exclude<ProviderId, "slack">, string> = {
 		"M2.886 4.18A11.982 11.982 0 0 1 11.99 0C18.624 0 24 5.376 24 12.009c0 3.64-1.62 6.903-4.18 9.105L2.887 4.18ZM1.817 5.626l16.556 16.556c-.524.33-1.075.62-1.65.866L.951 7.277c.247-.575.537-1.126.866-1.65ZM.322 9.163l14.515 14.515c-.71.172-1.443.282-2.195.322L0 11.358a12 12 0 0 1 .322-2.195Zm-.17 4.862 9.823 9.824a12.02 12.02 0 0 1-9.824-9.824Z",
 	schedule:
 		"M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22Zm0 2a9 9 0 1 1 0 18 9 9 0 0 1 0-18Zm-1 4h2v4.59l3.2 3.2-1.42 1.42L11 12.41V7Z",
+	webhook: "M11 2h2v9.2l3.3-3.3 1.4 1.4L12 15l-5.7-5.7 1.4-1.4L11 11.2zM4 14h2v4h12v-4h2v6H4z",
 	jira: "M11.571 11.513H0a5.218 5.218 0 0 0 5.232 5.215h2.13v2.057A5.215 5.215 0 0 0 12.575 24V12.518a1.005 1.005 0 0 0-1.005-1.005zm5.723-5.756H5.736a5.215 5.215 0 0 0 5.215 5.214h2.129v2.058a5.218 5.218 0 0 0 5.215 5.214V6.758a1.001 1.001 0 0 0-1.001-1.001zM23.013 0H11.455a5.215 5.215 0 0 0 5.215 5.215h2.129v2.057A5.215 5.215 0 0 0 24 12.483V1.005A1.001 1.001 0 0 0 23.013 0Z",
 };
 
@@ -54,6 +56,9 @@ const SLACK: Array<[colour: string, d: string]> = [
 
 export const PROVIDER_NAMES: Record<ProviderId, string> = bySource(caps => caps.displayName);
 
+/** The marks drawn in the text colour whatever the tone: GitHub's is black or white only, a webhook's is no brand's. */
+const TEXT_COLOURED: ReadonlySet<ProviderId> = new Set(["github", "webhook"]);
+
 export function ProviderIcon({
 	id,
 	size = 14,
@@ -77,7 +82,7 @@ export function ProviderIcon({
 			viewBox="0 0 24 24"
 			focusable="false"
 			className={classes}
-			fill={tone === "brand" && id !== "github" ? `var(--logo-${id})` : "currentColor"}
+			fill={tone === "brand" && !TEXT_COLOURED.has(id) ? `var(--logo-${id})` : "currentColor"}
 			{...a11y}
 		>
 			{id === "slack" ? (

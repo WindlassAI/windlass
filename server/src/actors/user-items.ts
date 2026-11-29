@@ -92,6 +92,7 @@ import type { RawAccess } from "rivetkit/db";
 import { mayUse } from "../access.js";
 import { shortLabel } from "../factory/answered.js";
 import { slackChoices } from "../slack/blocks.js";
+import { drainHooks } from "./user-hooks.js";
 import {
 	type CleanPage,
 	ItemPageProblem,
@@ -1093,8 +1094,11 @@ async function makeItem(
 	},
 ): Promise<ItemSummary> {
 	const input = cleanItemInput(raw);
-	const { github, linear, gitlab, jira, slack } = intake ?? {};
-	const schedule = intake && "schedule" in intake ? intake.schedule : undefined;
+	const { github, linear, gitlab, jira, slack, schedule, webhook } = intake ?? {};
+	// The GitLab project an item is filed on: its issue's, or the one a webhook is bound to (which has no issue).
+	const onGitlab = gitlab
+		? { project: gitlab.project, iid: gitlab.iid }
+		: webhook?.project && { project: webhook.project, iid: "" };
 	// An issue proposes a feature in its own repository only: a sibling needs the owner's own filing.
 	if (intake && input.repositories)
 		throw new UserError("An issue files a feature in its own repository only.", { code: "bad_input" });
@@ -1114,7 +1118,7 @@ async function makeItem(
 	const issue = github && { number: github.origin.issue.number, installationId: github.installationId };
 	const context: RunContext =
 		child?.context ??
-		(await savedContext(c, profile, `${gitlab ? "gitlab" : "github"}:${input.repository.id}`, makeSession));
+		(await savedContext(c, profile, `${onGitlab ? "gitlab" : "github"}:${input.repository.id}`, makeSession));
 	const role = child?.role ?? (input.mode === "orchestrate" ? "planner" : "builder");
 	if (!child) {
 		const offered = hostedSizesForPlan(
@@ -1139,7 +1143,7 @@ async function makeItem(
 		repository: input.repository,
 		title: input.title,
 		issue,
-		...(gitlab && { gitlab: { project: gitlab.project, iid: gitlab.iid } }),
+		...(onGitlab && { gitlab: onGitlab }),
 	};
 	let summary: ItemSummary;
 	// Set just before the session is made: a refusal before that made nothing, and leaves the key unused.
@@ -1215,6 +1219,7 @@ async function makeItem(
 			...(jira && { jira }),
 			...(slack && { slack }),
 			...(schedule && { schedule }),
+			...(webhook && { webhook }),
 			createdAt: now,
 			activityAt: now,
 			verdict: null,
@@ -2329,6 +2334,10 @@ export const itemActions = {
 				fileItem(c, profile, made.input, "slack", makeSession, { slack: made.binding }),
 			),
 		);
+	},
+	/** Files a webhook's deliveries that are due (user-hooks.ts). Called by the actor's own schedule only. */
+	internalHookDrain(c: ItemsCtx, makeSession: MakeSession): Promise<void> {
+		return drainHooks(c, (profile, input, webhook) => fileItem(c, profile, input, "webhook", makeSession, { webhook }));
 	},
 	internalReserveAttachment(c: ItemsCtx, input: Reservation) {
 		requireService(c);

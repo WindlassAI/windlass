@@ -512,6 +512,8 @@ export interface NetworkReceipt {
 
 /** Actions of `workItem` that only actors may call. */
 export interface ItemInternal {
+	/** The item's webhook sent its alert again, `times` since the item was filed: a line in its log. */
+	internalHookRepeat(times: number): Promise<void>;
 	internalSecretRequestLimit(key: string, name: string): Promise<string | null>;
 	internalSetRequestedSecret(input: RequestedSecretSave): Promise<void>;
 	internalBlockedNetwork(input: NetworkReceipt): Promise<void>;

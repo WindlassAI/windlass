@@ -137,6 +137,8 @@ import type { JiraDelivery } from "../jira/webhook.js";
 import { openUserGitlab } from "./user-gitlab.js";
 import { SCHEDULE_ACTION, SCHEDULE_TABLES, scheduleActions, wakeSchedules } from "./user-schedules.js";
 import { SLACK_TABLES, slackSettingsActions } from "./user-slack.js";
+import { HOOK_DRAIN_ACTION, type HookDelivery, hookSettingsActions, receiveHook } from "./user-hooks.js";
+import { HOOK_TABLES, revokeAllHooks } from "../hooks/store.js";
 import { IDENTITY_TABLES, linkedAccountActions } from "./user-identity.js";
 import {
 	LINEAR_TABLES,
@@ -1241,7 +1243,12 @@ async function makeSession(
 	if (item?.gitlab) {
 		const { project, iid } = item.gitlab;
 		const issue = Number(iid);
-		repo = { ...project, installationId: project.id, ...(Number.isSafeInteger(issue) && { closesIssue: issue }) };
+		// An item filed on the project without an issue (a webhook's) closes none.
+		repo = {
+			...project,
+			installationId: project.id,
+			...(Number.isSafeInteger(issue) && issue > 0 && { closesIssue: issue }),
+		};
 		repoUrl = project.url + ".git";
 	} else if (input.repository !== undefined && input.repository !== null) {
 		if (repoUrl !== null)
@@ -1869,6 +1876,8 @@ async function revokeTokens(c: RevocationContext, revokeApiTokens = false): Prom
 	const job = await c.schedule.after(DISCONNECT_DELAYS[0], RETRY_DISCONNECT, 1);
 	const gen = await c.db.transaction(async tx => {
 		if (revokeApiTokens) await tx.execute("DELETE FROM api_token");
+		// A webhook's address files work as a token does: it goes with them.
+		if (revokeApiTokens) await revokeAllHooks(tx);
 		const [row] = await tx.execute<{ gen: number }>(
 			"UPDATE token_generation SET gen = gen + 1, disconnect_job = ? WHERE id = 1 RETURNING gen",
 			job,
@@ -2045,6 +2054,7 @@ export const user = actor({
 			// Before the column checks below: the API token table is one of them.
 			for (const table of ITEM_TABLES) await db.execute(table);
 			for (const table of SCHEDULE_TABLES) await db.execute(table);
+			for (const table of HOOK_TABLES) await db.execute(table);
 			await db.execute(READINESS_TABLE);
 			await db.execute(
 				"CREATE TABLE IF NOT EXISTS setup_offer(project TEXT, offer TEXT, earned INTEGER, off INTEGER, PRIMARY KEY(project,offer))",
@@ -2527,6 +2537,11 @@ export const user = actor({
 		apiTokens: itemActions.apiTokens,
 		createApiToken: itemActions.createApiToken,
 		revokeApiToken: itemActions.revokeApiToken,
+		hooks: hookSettingsActions.hooks,
+		createHook: hookSettingsActions.createHook,
+		revokeHook: hookSettingsActions.revokeHook,
+		internalHookDeliver: (c, input: HookDelivery) => receiveHook(c, input),
+		[HOOK_DRAIN_ACTION]: (c): Promise<void> => itemActions.internalHookDrain(c, itemSession(c)),
 		internalApiCreateItem: (c, input: { token: string; item: CreateItemInput }): Promise<ItemSummary> =>
 			itemActions.internalApiCreateItem(c, input, itemSession(c)),
 		internalApiItem: itemActions.internalApiItem,

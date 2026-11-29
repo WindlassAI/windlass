@@ -21,6 +21,8 @@ export interface HostCaps {
 	feedback: boolean;
 	/** What wakes an item: one App webhook for every repository, routed by the repository directory, or the owner's per-project hook. */
 	hooks: "app" | "project";
+	/** Plan first items (a plan the owner approves, then one implementer or parts) run on it; otherwise only Quick ones. */
+	planFirst: boolean;
 	/** What the host calls the change it reviews, its short form and the mark before its number: "pull request #12", "MR !12". */
 	request: { noun: "pull request" | "merge request"; short: "PR" | "MR"; mark: "#" | "!" };
 }
@@ -32,6 +34,7 @@ const HOSTS: Record<HostId, HostCaps> = {
 		pushEvents: true,
 		feedback: true,
 		hooks: "app",
+		planFirst: true,
 		request: { noun: "pull request", short: "PR", mark: "#" },
 	},
 	gitlab: {
@@ -40,6 +43,7 @@ const HOSTS: Record<HostId, HostCaps> = {
 		pushEvents: false,
 		feedback: false,
 		hooks: "project",
+		planFirst: false,
 		request: { noun: "merge request", short: "MR", mark: "!" },
 	},
 };

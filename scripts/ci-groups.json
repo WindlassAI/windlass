@@ -302,16 +302,17 @@
         "scripts/gitlab-{check,protocol-check,standin,workspace-fixture}.ts",
         "scripts/{check-listeners,check-sections,issue-intake-fixture,login-http}.ts",
         "server/src/gitlab/**",
+        "server/src/hooks/**",
         "server/src/sources/**",
         "server/src/codehost/**",
         "server/src/factory/{intake,untrusted}.ts",
-        "server/src/actors/{gitlab-*,user-gitlab,issue-intake,internal,user,user-items,work-item,agent-session}.ts",
+        "server/src/actors/{gitlab-*,user-gitlab,user-hooks,issue-intake,internal,user,user-items,work-item,agent-session}.ts",
         "server/src/actors/agent-session/**",
         "server/src/github/{git,publish}.ts",
         "server/src/{index,registry,config,item-pages}.ts"
       ],
       "checks": {
-        "gitlab-intake": "tsx ../scripts/gitlab-check.ts intake refuse untrusted"
+        "gitlab-intake": "tsx ../scripts/gitlab-check.ts intake webhook refuse untrusted"
       }
     },
     "linear": {
@@ -358,6 +359,22 @@
       ],
       "checks": {
         "jira": "tsx ../scripts/jira-check.ts"
+      }
+    },
+    "hooks": {
+      "timeout": 15,
+      "paths": [
+        "server/src/hooks/**",
+        "server/src/sources/**",
+        "server/src/contract{,/hooks}.ts",
+        "server/src/{actor-errors,auth,config,http-limits,index,registry,repo-secrets,submissions,user-limits}.ts",
+        "server/src/signin/seal.ts",
+        "server/src/actors/{internal,user,user-hooks,user-items,issue-intake,work-item}.ts",
+        "server/src/factory/{intake,untrusted}.ts",
+        "scripts/{inbound-hook-check,github-standin,login-http,issue-intake-fixture,check-listeners,check-report,check-secret,check-sections,check-wait}.ts"
+      ],
+      "checks": {
+        "hooks": "tsx ../scripts/inbound-hook-check.ts"
       }
     },
     "slack": {

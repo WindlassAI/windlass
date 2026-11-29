@@ -24,6 +24,7 @@ import { INSTALL_SCRIPT_PATH, installScriptResponse } from "./install-script.js"
 import { modelRelayRoute } from "./model-relay-route.js";
 import { apiRoute } from "./api-routes.js";
 import { mcpRoute } from "./mcp-route.js";
+import { hookRoute } from "./hooks/route.js";
 import { BILLING_WEBHOOK_PATH, billingWebhookRoute } from "./billing/route.js";
 import { billing } from "./billing/config.js";
 import { RUNNER_PAIR_PATH, RUNNER_PAIR_POLL_PATH, RUNNER_CONNECTION_PATH } from "./runner/control.js";
@@ -275,6 +276,9 @@ async function route(request: Request): Promise<Response> {
 	if (pathname === INSTALL_SCRIPT_PATH) return installScriptResponse(request);
 	const api = (await apiRoute(request)) ?? (await mcpRoute(request));
 	if (api) return api;
+	// Where other systems post to file work items (docs/work-items.md); not found where webhooks are off.
+	const hook = await hookRoute(request);
+	if (hook) return hook;
 	if (pathname === PLATFORM_CONNECTION_PATH) return platformConnectionResponse(request);
 	// Where GitHub sends a user's browser back to when they connect: the GitHub App's callback URL.
 	if (pathname === GITHUB_CALLBACK_PATH) return githubCallbackResponse(request);
