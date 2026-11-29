@@ -14,7 +14,9 @@ requireRule(
 	"Only contents: read is allowed at workflow scope",
 );
 requireRule(!("pull_request_target" in workflow.on), "Unexpected privileged trigger");
-const pushJobs = ["sandbox", "sandbox-index", "harness", "harness-index", "runner", "sign", "daytona"];
+const pushJobs = ["sandbox", "sandbox-index", "harness", "harness-index", "runner", "sign", "daytona", "server-image"];
+// Jobs that sign images or assume a cloud role with a GitHub OIDC token.
+const tokenJobs = ["sign", "release", "daytona", "server-image", "deploy"];
 for (const [name, job] of Object.entries(workflow.jobs) as [string, Job][]) {
 	for (const [scope, access] of Object.entries(job.permissions ?? {})) {
 		const allowed =
@@ -22,7 +24,7 @@ for (const [name, job] of Object.entries(workflow.jobs) as [string, Job][]) {
 				? access === "read" || (name === "release" && access === "write")
 				: scope === "packages"
 					? access === "read" || (access === "write" && pushJobs.includes(name))
-					: scope === "id-token" && access === "write" && ["sign", "release", "daytona"].includes(name);
+					: scope === "id-token" && access === "write" && tokenJobs.includes(name);
 		requireRule(allowed, `Unexpected permission in ${name}: ${scope}: ${access}`);
 	}
 	for (const step of [job, ...(job.steps ?? [])]) {

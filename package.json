@@ -22,7 +22,7 @@
     "test:core": "pnpm --filter @windlass-platform/server e2e --section=core",
     "test:usage": "pnpm --filter @windlass-platform/server exec tsx ../scripts/fairness-check.ts && pnpm --filter @windlass-platform/server exec tsx ../scripts/timeline-write-check.ts && pnpm --filter @windlass-platform/server exec tsx ../scripts/runner-e2e.ts fairness && pnpm --filter @windlass-platform/server e2e --section=usage",
     "test:resume": "pnpm --filter @windlass-platform/server exec tsx ../scripts/web-stage-check.ts && pnpm --filter @windlass-platform/server exec tsx ../scripts/item-feed-check.ts && pnpm --filter @windlass-platform/web test && pnpm --filter @windlass-platform/server e2e --section=resume",
-    "check:release": "node scripts/workflow-lint.ts && node --test scripts/release-images-check.mjs"
+    "check:release": "node scripts/workflow-lint.ts && node scripts/workflow-lint.ts .github/workflows/server-image.yml && node scripts/workflow-lint.ts .github/workflows/deploy.yml && node --test scripts/release-images-check.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.7",

@@ -41,6 +41,20 @@ test("release permissions and immutable action references", t => {
 		assert.throws(() => node("scripts/workflow-lint.ts", fixture), reason);
 	}
 });
+test("server image and deploy workflows keep their narrow permissions", t => {
+	const dir = scratch(t);
+	for (const [name, job] of [
+		["server-image.yml", "server-image"],
+		["deploy.yml", "deploy"],
+	]) {
+		const file = join(root, ".github/workflows", name),
+			source = readFileSync(file, "utf8");
+		node("scripts/workflow-lint.ts", file);
+		const fixture = join(dir, name);
+		writeFileSync(fixture, source.replace(`  ${job}:\n`, "  other:\n"));
+		assert.throws(() => node("scripts/workflow-lint.ts", fixture), /Unexpected permission in other/);
+	}
+});
 test("release scan rejects embedded material and source maps", t => {
 	const file = join(scratch(t), "runner.cjs");
 	for (const marker of [
