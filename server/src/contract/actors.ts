@@ -1,6 +1,6 @@
 /** The user and agentSession actors' actions, events and snapshot shapes. */
 
-import type { CreatedHook, CreateHookInput, Hook } from "./hooks.js";
+import type { CreatedHook, CreateHookInput, Hook, HookSigningInput } from "./hooks.js";
 import type { LinkedAccountsActions } from "./identity.js";
 import type { ScheduleActions } from "./schedules.js";
 import type { SlackSettingsActions } from "./slack.js";
@@ -386,10 +386,15 @@ export interface UserActions extends SlackSettingsActions, LinkedAccountsActions
 	/** The user's webhooks, the newest first; never an address or a signing secret. Throws `hooks_off` where the deployment has none (WLP_INBOUND_WEBHOOKS). */
 	hooks(): Promise<Hook[]>;
 	/**
-	 * Makes a webhook: `url` is its address and `signingSecret` its signing secret, shown this once. Throws a UserError
+	 * Makes a webhook: `url` is its address and `signingSecret` its Windlass signing secret, shown this once. Throws a UserError
 	 * with code `bad_input` for a name, repository, branch or mode that cannot be taken, `too_many_hooks` at MAX_HOOKS.
 	 */
 	createHook(input: CreateHookInput): Promise<CreatedHook>;
+	/**
+	 * Changes how a webhook's deliveries are signed: a new Windlass secret (`signingSecret`, shown this once) or the
+	 * sender's own secret. Throws `bad_input` for a secret that cannot be taken, `hook_not_found` for no such webhook.
+	 */
+	setHookSigning(id: string, input: HookSigningInput): Promise<{ hook: Hook; signingSecret: string | null }>;
 	/** Revokes one: its address stops working at once. Resolves for one that is not there, too. */
 	revokeHook(id: string): Promise<Hook[]>;
 }

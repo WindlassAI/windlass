@@ -21,7 +21,7 @@ import { withVerifiedSection } from "../verified.js";
 import type { NetworkReceipt, ActorClient } from "./internal.js";
 import { HIDDEN } from "../agent-publish.js";
 import { readFeedback, feedbackId, type FeedbackNotice, type FeedbackSubject } from "./github-inbox.js";
-import { sources, untrustedWords } from "../factory/untrusted.js";
+import { sources, thirdParty, untrustedWords } from "../factory/untrusted.js";
 import {
 	batchText,
 	cleanFeedback,
@@ -373,6 +373,7 @@ function secondReview(item: FactoryItem, meta: ItemMeta): ItemSummary["review"] 
 
 function summaryOf({ item, meta }: Stored): ItemSummary {
 	const { repository } = meta;
+	const fromOthers = thirdParty(item.untrusted);
 	return {
 		id: item.id,
 		mode: item.mode ?? "single",
@@ -397,6 +398,7 @@ function summaryOf({ item, meta }: Stored): ItemSummary {
 		origin: originOf(meta),
 		...(meta.schedule && { schedule: scheduleOf(meta) }),
 		...(meta.webhook && { hook: { name: meta.webhook.hookName } }),
+		...(fromOthers.length && { fromOthers }),
 		state: item.state,
 		wait: item.wait,
 		question:

@@ -127,7 +127,7 @@ test("refusals say what to do next, in the source's words, and never name the de
 	const at = Date.UTC(2026, 10, 29, 18, 0);
 	assert.equal(
 		refusals.daily(label, 20, at),
-		"@ada, Windlass didn't start this: you've filed 20 work items today, your daily limit (items from every source count). Remove the `windlass` label and add it back after 00:00 UTC, in about 6 hours.",
+		"@ada, Windlass didn't start this: your daily limit of work items is reached (items from every source count). Remove the `windlass` label and add it back after 00:00 UTC, in about 6 hours.",
 	);
 	assert.equal(
 		refusals.unlinked(label),
@@ -253,6 +253,8 @@ test("Slack's refusals name the repository, link Settings and give the reset in 
 	const issue = askerOn("github", "parth", { via: "label", label: "windlass" });
 	assert.match(refusals.read(issue), /write access to this repository\./);
 	assert.match(refusals.daily(issue, 20, now), /after 00:00 UTC, in about 6 hours\.$/);
+	// A public issue does not say how many items the person filed, or what their limit is.
+	assert.doesNotMatch(refusals.daily(issue, 20, now), /20/);
 });
 
 test("a place whose person answers there says so, and the owner's review notice says the cost", () => {

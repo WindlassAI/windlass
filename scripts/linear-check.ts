@@ -774,7 +774,7 @@ async function run() {
 					async () => (await githubItems(issue)).length > 0 || bots(issue).length > 0,
 				);
 			const refusedOnGithub = (issue: GhIssue) =>
-				/you've filed \d+ work items today, your daily limit/.test(bots(issue)[0]?.body ?? "");
+				/your daily limit of work items is reached/.test(bots(issue)[0]?.body ?? "");
 			try {
 				// Round 1: the last place of the day is GitHub's, and then Linear's issue is refused.
 				const used = await total();
@@ -795,7 +795,7 @@ async function run() {
 				const said = await until("the daily limit said on the issue", async () => commentsOn(refused.issue)[0]?.body);
 				assert.match(
 					said,
-					/^Ada Owner, Windlass didn't start this: you've filed \d+ work items today, your daily limit \(items from every source count\)\. Remove the `windlass` label and add it back after 00:00 UTC, in /,
+					/^Ada Owner, Windlass didn't start this: your daily limit of work items is reached \(items from every source count\)\. Remove the `windlass` label and add it back after 00:00 UTC, in /,
 				);
 				assert.equal((await send(refused.payload)).status, 202);
 				assert.equal(commentsOn(refused.issue).length, 1, "said once");

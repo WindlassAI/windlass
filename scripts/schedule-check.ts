@@ -1,7 +1,8 @@
 /**
  * Schedules on the user actor, against a stand-in GitHub and the fake sandbox: a schedule files an item on its timer,
  * skips while that item is open, files again once it ended, stops at the daily limit, and goes on after a firing
- * that was lost and after its actor slept.
+ * that was lost and after its actor slept. It needs write access to its repository, and "sign out everywhere" with
+ * API tokens revoked pauses it.
  *
  * Run from server with npx tsx ../scripts/schedule-check.ts.
  */
@@ -98,6 +99,8 @@ async function run() {
 			files: { ".github/workflows/build.yml": workflow },
 		});
 		repo.access.set("installer", "write");
+		const readOnly = github.addRepository({ installation, owner: "acme", name: "docs" });
+		readOnly.access.set("installer", "read");
 		github.addUser("installer");
 		const connect = await user.githubConnect({ origin });
 		const back = await fetch(github.authorize("installer", connect.url), { redirect: "manual" });
@@ -156,6 +159,12 @@ async function run() {
 		await refused({ body: "" }, /what is to be done/);
 		await refused({ repository: { id: 999_999 } }, /not among the ones/, "github_gone");
 		await refused({ repository: { id: repo.id, branch: "bad branch" } }, /base branch/);
+		// Every run pushes to the repository: one the account can only read is refused now, not on every run.
+		await refused(
+			{ repository: { id: readOnly.id } },
+			/^A schedule's work is pushed to acme\/docs, and your GitHub account cannot write to it\. /,
+			"github_denied",
+		);
 		await assert.rejects(user.pauseSchedule("sch_none"), { code: "schedule_not_found" });
 		assert.deepEqual(await user.schedules(), [], "a refused schedule is not kept");
 
@@ -322,9 +331,19 @@ async function run() {
 		await sleep(EVERY_MS * 2);
 		assert.equal(recorded(made.id).length, ended, "nothing runs after its schedule is deleted");
 		await assert.rejects(user.runScheduleNow(made.id), { code: "schedule_not_found" });
+
+		step("sign out everywhere with API tokens revoked pauses every schedule");
+		const kept = await user.createSchedule({ ...weekly, name: "Left running" });
+		await until("a run of the schedule", async () => recorded(kept.id).length > 0);
+		await user.signOutEverywhere({ revokeApiTokens: true });
+		// A run begun just before is recorded first.
+		await sleep(EVERY_MS);
+		const signedOut = recorded(kept.id).length;
+		await sleep(EVERY_MS * 3);
+		assert.equal(recorded(kept.id).length, signedOut, "nothing runs after sign-out everywhere");
 		step("done");
 		console.log(
-			"PASS a schedule files on its timer and sets it again, skips while its earlier item is open, files again after it, pauses, changes, recovers a lost firing on wake with one run and when its schedules are read, wakes its sleeping actor, stops at the shared daily limit, and is capped and deleted",
+			"PASS a schedule files on its timer and sets it again, skips while its earlier item is open, files again after it, pauses, changes, recovers a lost firing on wake with one run and when its schedules are read, wakes its sleeping actor, stops at the shared daily limit, is capped and deleted, needs write access, and pauses on sign-out everywhere",
 		);
 	} catch (error) {
 		console.error("FAIL " + stage);

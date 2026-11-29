@@ -2,7 +2,7 @@
  * Webhooks that file work items (server/src/hooks/, server/src/actors/user-hooks.ts).
  * Run from server with npx tsx ../scripts/inbound-hook-check.ts.
  *
- * `presets` reads sample payloads without a server. `delivery` starts a server with the GitHub stand-in and posts
+ * `presets` reads sample payloads and checks each signer's signatures without a server. `delivery` starts a server with the GitHub stand-in and posts
  * to a webhook's address: its cases share state and run in order. WLP_CHECK_SECTIONS selects by those two names.
  */
 // First: the server modules this check imports sign service tokens with the key the server under test gets.
@@ -25,8 +25,37 @@ import { loginHttp } from "./login-http.js";
 const origin = "http://127.0.0.1:5173";
 /** How long a repeat files nothing after its item ended, in the server under test. */
 const QUIET_MS = 3_000;
-/** The daily cap of the account under test: the cases before the cap's file four items. */
-const DAILY_CAP = 5;
+/** The daily cap of the account under test: the cases before the cap's file seven items. */
+const DAILY_CAP = 8;
+/** A Sentry integration's client secret and a PagerDuty subscription's secret, as their owners paste them. */
+const SENTRY_SECRET = "5b1f3c0e9a7d4e2f8c6b0a9d7e5f3c1b2a4d6e8f0c2b4a6d8e0f2c4b6a8d0e2f";
+const PAGERDUTY_SECRET = "pd_whsec_Q2hlY2tvdXQgbGF0ZW5jeSBvdmVyIDIgcw";
+
+/** Windlass's own signature headers for `body`, at `at` (Unix seconds). */
+const windlassSigned = (key: string, body: string, at = Math.floor(Date.now() / 1000)) => ({
+	"x-windlass-timestamp": String(at),
+	"x-windlass-signature": "sha256=" + createHmac("sha256", key).update(`${at}.${body}`).digest("hex"),
+});
+const hmacHex = (key: string, body: string) => createHmac("sha256", key).update(body).digest("hex");
+/** A PagerDuty v3 incident event, occurring at `at` (ms). */
+const pagerdutyIncident = (type: string, at = Date.now()) => ({
+	event: {
+		id: "01DEN4HPBQAAAG05V5QQYBRZMF",
+		event_type: type,
+		resource_type: "incident",
+		occurred_at: new Date(at).toISOString(),
+		data: {
+			id: "PGR0VU2",
+			type: "incident",
+			html_url: "https://acme.pagerduty.test/incidents/PGR0VU2",
+			number: 2,
+			status: "triggered",
+			title: "Checkout latency over 2 s",
+			service: { summary: "Storefront" },
+			urgency: "high",
+		},
+	},
+});
 const report = new Report();
 
 const sentryIssue = (id: string, title: string, action = "created") => ({
@@ -97,23 +126,7 @@ async function presets() {
 	});
 
 	await report.check("presets: PagerDuty, Alertmanager and a plain sender", () => {
-		const incident = (type: string) => ({
-			event: {
-				id: "01DEN4HPBQAAAG05V5QQYBRZMF",
-				event_type: type,
-				resource_type: "incident",
-				data: {
-					id: "PGR0VU2",
-					type: "incident",
-					html_url: "https://acme.pagerduty.test/incidents/PGR0VU2",
-					number: 2,
-					status: "triggered",
-					title: "Checkout latency over 2 s",
-					service: { summary: "Storefront" },
-					urgency: "high",
-				},
-			},
-		});
+		const incident = (type: string) => pagerdutyIncident(type);
 		const paged = read(incident("incident.triggered"));
 		assert.equal(paged.preset, "pagerduty");
 		assert.equal(paged.task.title, "Checkout latency over 2 s");
@@ -165,6 +178,83 @@ async function presets() {
 		assert.equal(read([1, 2]).task.title, "Request from Ops alerts");
 		assert.ok(read({ blob: "x".repeat(30_000) }).task.body.includes("(cut: the payload is longer)"));
 		assert.ok(read({ blob: "x".repeat(30_000) }).task.body.length <= 20_000);
+	});
+
+	const { checkSignature, PAGERDUTY_AGE_MS, UNTIMED_KEEP_MS } = await import("../server/src/hooks/signature.js");
+	const now = Date.now();
+	const check = (
+		signer: "windlass" | "sentry" | "pagerduty",
+		key: string,
+		body: string,
+		headers: Record<string, string>,
+	) => checkSignature(signer, key, Buffer.from(body), name => headers[name] ?? null, now);
+
+	await report.check("presets: Windlass signs the timestamp with the body, and an old timestamp is refused", () => {
+		const key = "whsec_key",
+			body = '{"title":"Nightly export failed"}';
+		const good = check("windlass", key, body, windlassSigned(key, body, Math.floor(now / 1000)));
+		assert.ok(good.ok);
+		assert.equal(good.digest.length, 64);
+		assert.equal(good.keepMs, 10 * 60_000);
+		// The same signature keeps proving the same delivery: the caller remembers it to take it once.
+		assert.deepEqual(check("windlass", key, body, windlassSigned(key, body, Math.floor(now / 1000))), good);
+		const refused = (headers: Record<string, string>, text = body) => {
+			const result = check("windlass", key, text, headers);
+			assert.ok(!result.ok);
+			return result.message;
+		};
+		assert.match(refused({}), /^The signature does not match\. Send X-Windlass-Timestamp/);
+		assert.match(refused(windlassSigned("whsec_other", body)), /^The signature does not match/);
+		assert.match(refused(windlassSigned(key, body), body + " "), /^The signature does not match/);
+		// The body signed alone, as before timestamps, no longer passes; nor does a timestamp moved after signing.
+		assert.match(refused({ "x-windlass-signature": "sha256=" + hmacHex(key, body) }), /does not match/);
+		const signed = windlassSigned(key, body, Math.floor(now / 1000));
+		assert.match(refused({ ...signed, "x-windlass-timestamp": String(Math.floor(now / 1000) + 1) }), /does not match/);
+		for (const minutes of [-6, 6])
+			assert.equal(
+				refused(windlassSigned(key, body, Math.floor(now / 1000) + minutes * 60)),
+				"The X-Windlass-Timestamp is more than 5 minutes from now. Sign each delivery when it is sent, with the current time.",
+			);
+		assert.ok(check("windlass", key, body, windlassSigned(key, body, Math.floor(now / 1000) - 4 * 60)).ok);
+	});
+
+	await report.check("presets: Sentry and PagerDuty are checked with their own secrets and headers", () => {
+		const body = JSON.stringify(sentryIssue("4509877862", "TypeError"));
+		const sentry = check("sentry", SENTRY_SECRET, body, { "sentry-hook-signature": hmacHex(SENTRY_SECRET, body) });
+		assert.ok(sentry.ok);
+		assert.equal(sentry.keepMs, UNTIMED_KEEP_MS);
+		const wrongly: Array<Record<string, string>> = [
+			{},
+			{ "sentry-hook-signature": hmacHex("other", body) },
+			// Windlass's header does not stand in for Sentry's.
+			windlassSigned(SENTRY_SECRET, body),
+		];
+		for (const headers of wrongly) {
+			const result = check("sentry", SENTRY_SECRET, body, headers);
+			assert.ok(!result.ok);
+			assert.match(result.message, /checks Sentry-Hook-Signature with the client secret of your Sentry integration/);
+		}
+
+		const paged = (at: number, signature: (text: string) => string) => {
+			const text = JSON.stringify(pagerdutyIncident("incident.triggered", at));
+			return check("pagerduty", PAGERDUTY_SECRET, text, { "x-pagerduty-signature": signature(text) });
+		};
+		// While a secret is rotated PagerDuty sends one signature for each; any one of them passes.
+		const rotating = paged(now - 60_000, text => `v1=${hmacHex("old", text)}, v1=${hmacHex(PAGERDUTY_SECRET, text)}`);
+		assert.ok(rotating.ok);
+		assert.equal(rotating.keepMs, PAGERDUTY_AGE_MS + 5 * 60_000);
+		const wrong = paged(now, text => `v1=${hmacHex("old", text)}`);
+		assert.ok(!wrong.ok && /X-PagerDuty-Signature/.test(wrong.message));
+		assert.ok(!paged(now, text => hmacHex(PAGERDUTY_SECRET, text)).ok, "without v1=");
+		const stale = paged(now - 2 * PAGERDUTY_AGE_MS, text => `v1=${hmacHex(PAGERDUTY_SECRET, text)}`);
+		assert.ok(!stale.ok);
+		assert.equal(stale.message, "The PagerDuty event is more than an hour old, or has no time, so it is not taken.");
+		const untimed = JSON.stringify({ event: { event_type: "incident.triggered" } });
+		assert.ok(
+			!check("pagerduty", PAGERDUTY_SECRET, untimed, {
+				"x-pagerduty-signature": `v1=${hmacHex(PAGERDUTY_SECRET, untimed)}`,
+			}).ok,
+		);
 	});
 }
 
@@ -245,6 +335,21 @@ async function delivery() {
 			const text = await answer.text();
 			return { status: answer.status, text, json: JSON.parse(text) as Record<string, string>, headers: answer.headers };
 		};
+		/**
+		 * Sends `body` to a webhook with a Windlass signature under its signing secret. Each send is signed at a later
+		 * second than the one before (a little ahead of the clock at most): the same bytes signed at the same second are
+		 * one delivery, taken once.
+		 */
+		let signedAt = 0;
+		const deliver = (
+			to: { url: string; signingSecret: string | null },
+			body: unknown,
+			headers?: Record<string, string>,
+		) => {
+			const text = typeof body === "string" ? body : JSON.stringify(body);
+			const at = (signedAt = Math.max(Math.floor(Date.now() / 1000), signedAt + 1));
+			return send(to.url, text, { ...windlassSigned(to.signingSecret!, text, at), ...headers });
+		};
 		const items = () => owner.listItems({ source: "webhook" });
 		const titled = async (title: string) => (await items()).filter(item => item.title === title);
 		const filed = (title: string, count = 1) =>
@@ -258,11 +363,13 @@ async function delivery() {
 			};
 
 		let hook!: Awaited<ReturnType<typeof owner.createHook>>;
-		await report.check("delivery: a webhook is made once, and its address is never shown again", async () => {
+		await report.check("delivery: a webhook is made once, signed, and its address is never shown again", async () => {
 			assert.deepEqual(await owner.hooks(), []);
 			hook = await owner.createHook({ name: "  Ops   alerts ", repository: { id: repo.id } });
 			assert.match(hook.url, new RegExp(`^${api}/hooks/${uid}\\.[A-Za-z0-9_-]{43}$`));
-			assert.equal(hook.signingSecret, null);
+			// Signed unless its owner asks otherwise: a secret is made and shown this once.
+			assert.match(hook.signingSecret ?? "", /^whsec_[A-Za-z0-9_-]{43}$/);
+			assert.equal(hook.warning, null);
 			const { id, createdAt, ...rest } = hook.hook;
 			assert.match(id, /^hook_[a-f0-9]{16}$/);
 			assert.deepEqual(rest, {
@@ -270,12 +377,25 @@ async function delivery() {
 				repository: { provider: "github", id: repo.id, owner: "acme", name: "storefront" },
 				branch: "",
 				mode: "single",
-				signed: false,
+				signing: "windlass",
 				usedAt: null,
 				problem: null,
 			});
 			const listed = JSON.stringify(await owner.hooks());
 			assert.ok(listed.includes(id) && !listed.includes(hook.url.split(".").at(-1)!));
+			assert.ok(!listed.includes(hook.signingSecret!));
+			await assert.rejects(owner.createHook({ name: "Who", repository: { id: repo.id }, signing: "github" as never }), {
+				code: "bad_input",
+			});
+			// A sender's own secret is pasted; Windlass makes its own.
+			await assert.rejects(owner.createHook({ name: "Sentry", repository: { id: repo.id }, signing: "sentry" }), {
+				code: "bad_input",
+				message: "Paste the client secret of your Sentry integration: 16 to 256 characters, without spaces.",
+			});
+			await assert.rejects(
+				owner.createHook({ name: "Mine", repository: { id: repo.id }, signing: "windlass", secret: "x".repeat(20) }),
+				{ code: "bad_input" },
+			);
 			await assert.rejects(owner.createHook({ name: "", repository: { id: repo.id } }), { code: "bad_input" });
 			await assert.rejects(owner.createHook({ name: "A “quoted” name", repository: { id: repo.id } }), {
 				code: "bad_input",
@@ -294,7 +414,7 @@ async function delivery() {
 		await report.check("delivery: a valid delivery is answered at once and files an untrusted item", async () => {
 			const title = "Checkout fails with a 500";
 			const started = performance.now();
-			const answer = await send(hook.url, {
+			const answer = await deliver(hook, {
 				title,
 				message: "POST /checkout answers 500 since 14:02",
 				url: "https://x.test/1",
@@ -329,36 +449,54 @@ async function delivery() {
 				assert.deepEqual(refused.json, { code: "invalid_hook", message: "That webhook address is not valid." });
 			}
 			assert.equal((await fetch(hook.url)).status, 405);
-			assert.equal((await send(hook.url, "not json")).json.code, "bad_input");
-			const large = await send(hook.url, { title: "Never filed", blob: "x".repeat(70_000) });
+			assert.equal((await deliver(hook, "not json")).json.code, "bad_input");
+			const large = await deliver(hook, { title: "Never filed", blob: "x".repeat(70_000) });
 			assert.equal(large.status, 413);
 			assert.equal(large.json.code, "body_too_large");
 
-			const signed = await owner.createHook({ name: "Signed", repository: { id: repo.id }, signed: true });
-			assert.match(signed.signingSecret ?? "", /^whsec_[A-Za-z0-9_-]{43}$/);
-			assert.equal(signed.hook.signed, true);
-			assert.ok(!JSON.stringify(await owner.hooks()).includes(signed.signingSecret!));
+			const signed = await owner.createHook({ name: "Signed", repository: { id: repo.id } });
 			const body = JSON.stringify({ title: "Signed delivery" });
-			const sign = (key: string, text = body) => "sha256=" + createHmac("sha256", key).update(text).digest("hex");
-			for (const signature of [undefined, "sha256=00", sign("whsec_wrong"), sign(signed.signingSecret!, body + " ")]) {
-				const refused = await send(signed.url, body, signature ? { "x-windlass-signature": signature } : {});
-				assert.equal(refused.status, 401);
+			const at = Math.floor(Date.now() / 1000);
+			const sign = (key: string, text = body) => "sha256=" + hmacHex(key, `${at}.${text}`);
+			for (const headers of [
+				{},
+				{ "x-windlass-timestamp": String(at), "x-windlass-signature": "sha256=00" },
+				{ "x-windlass-timestamp": String(at), "x-windlass-signature": sign("whsec_wrong") },
+				{ "x-windlass-timestamp": String(at), "x-windlass-signature": sign(signed.signingSecret!, body + " ") },
+				// The body signed alone, without the timestamp.
+				{
+					"x-windlass-timestamp": String(at),
+					"x-windlass-signature": "sha256=" + hmacHex(signed.signingSecret!, body),
+				},
+				windlassSigned(signed.signingSecret!, body, at - 600),
+			]) {
+				const refused = await send(signed.url, body, headers);
+				assert.equal(refused.status, 401, refused.text);
 				assert.equal(refused.json.code, "bad_signature");
 				assert.ok(!refused.text.includes(signed.signingSecret!) && !refused.text.includes(signed.url));
 			}
-			const taken = await send(signed.url, body, { "X-Windlass-Signature": sign(signed.signingSecret!) });
+			// A refusal does not use the delivery up: signed well, it is taken.
+			const good = windlassSigned(signed.signingSecret!, body, at);
+			const taken = await send(signed.url, body, good);
 			assert.equal(taken.status, 202, taken.text);
+			assert.equal(taken.json.status, "accepted");
+			// The same delivery again, as a copy someone kept would be, files nothing.
+			assert.deepEqual((await send(signed.url, body, good)).json, {
+				status: "ignored",
+				message: "This delivery was taken before, so nothing new was filed.",
+			});
 			const [item] = await filed("Signed delivery");
 			assert.deepEqual(item!.hook, { name: "Signed" });
+			assert.equal((await titled("Signed delivery")).length, 1);
 			assert.equal((await titled("Never filed")).length, 0);
 			// Revoked, its address is as unknown as any other.
 			assert.equal((await owner.revokeHook(signed.hook.id)).length, 1);
-			assert.equal((await send(signed.url, body, { "x-windlass-signature": sign(signed.signingSecret!) })).status, 401);
+			assert.equal((await deliver(signed, body)).status, 401);
 		});
 
 		const sentryTitle = "TypeError: Cannot read properties of undefined (reading 'id')";
 		const sentry = (title = sentryTitle, action?: string) =>
-			send(hook.url, sentryIssue("4509877862", title, action), { "sentry-hook-resource": "issue" });
+			deliver(hook, sentryIssue("4509877862", title, action), { "sentry-hook-resource": "issue" });
 		await report.check("delivery: a Sentry issue files an item with its fields", async () => {
 			assert.deepEqual((await sentry(sentryTitle, "resolved")).json, {
 				status: "ignored",
@@ -413,10 +551,77 @@ async function delivery() {
 			},
 		);
 
+		await report.check(
+			"delivery: an unsigned webhook files drafts, and Sentry and PagerDuty sign with their own secrets",
+			async () => {
+				const open = await owner.createHook({ name: "Open", repository: { id: repo.id }, signing: "none" });
+				assert.equal(open.signingSecret, null);
+				assert.equal(open.hook.signing, null);
+				assert.match(open.warning ?? "", /^This webhook is not signed: anyone who learns its address can file/);
+				const unsigned = await send(open.url, { title: "Unsigned alert" });
+				assert.equal(unsigned.status, 202, unsigned.text);
+				assert.deepEqual(unsigned.json, {
+					status: "accepted",
+					message: "Taken. This webhook is not signed, so a draft work item is being filed for its owner to start.",
+				});
+				const [draft] = await filed("Unsigned alert");
+				assert.equal(draft!.state, "draft");
+				assert.deepEqual((await probe(draft!.id).checkProvenance()).untrusted, ["the webhook “Open”"]);
+
+				// Given PagerDuty's secret, the same webhook takes only what PagerDuty signed, and each delivery once.
+				await assert.rejects(owner.setHookSigning(open.hook.id, { signing: "pagerduty" }), { code: "bad_input" });
+				await assert.rejects(owner.setHookSigning("hook_0000000000000000", { signing: "windlass" }), {
+					code: "hook_not_found",
+				});
+				const changed = await owner.setHookSigning(open.hook.id, { signing: "pagerduty", secret: PAGERDUTY_SECRET });
+				assert.equal(changed.hook.signing, "pagerduty");
+				assert.equal(changed.signingSecret, null);
+				assert.equal((await send(open.url, { title: "Unsigned again" })).json.code, "bad_signature");
+				const page = (at = Date.now()) => {
+					const text = JSON.stringify(pagerdutyIncident("incident.triggered", at));
+					return [
+						text,
+						{ "x-pagerduty-signature": `v1=${hmacHex("old", text)},v1=${hmacHex(PAGERDUTY_SECRET, text)}` },
+					] as const;
+				};
+				const stale = await send(open.url, ...page(Date.now() - 2 * 60 * 60_000));
+				assert.equal(stale.status, 401);
+				assert.equal(stale.json.code, "bad_signature");
+				const [text, headers] = page();
+				assert.equal((await send(open.url, text, headers)).json.status, "accepted");
+				assert.equal((await send(open.url, text, headers)).json.status, "ignored");
+				const [incident] = await filed("Checkout latency over 2 s");
+				assert.notEqual(incident!.state, "draft");
+
+				const sentryHook = await owner.createHook({
+					name: "Sentry prod",
+					repository: { id: repo.id },
+					signing: "sentry",
+					secret: SENTRY_SECRET,
+				});
+				assert.equal(sentryHook.signingSecret, null);
+				assert.equal(sentryHook.hook.signing, "sentry");
+				const issue = JSON.stringify(sentryIssue("4509877999", "RangeError: Invalid time value"));
+				const resource = { "sentry-hook-resource": "issue" };
+				assert.equal(
+					(await send(sentryHook.url, issue, { ...resource, ...windlassSigned(SENTRY_SECRET, issue) })).json.code,
+					"bad_signature",
+				);
+				const taken = await send(sentryHook.url, issue, {
+					...resource,
+					"sentry-hook-signature": hmacHex(SENTRY_SECRET, issue),
+				});
+				assert.equal(taken.json.status, "accepted", taken.text);
+				const [sentried] = await filed("RangeError: Invalid time value");
+				assert.notEqual(sentried!.state, "draft");
+				assert.equal((await items()).length, DAILY_CAP - 1);
+			},
+		);
+
 		await report.check("delivery: at the daily cap a delivery is refused with when to try again", async () => {
-			// Four items are filed; the cap is five. The fifth is taken, and counts before its item is made.
-			assert.equal((await send(hook.url, { title: "Fifth today" })).status, 202);
-			const refused = await send(hook.url, { title: "Sixth today" });
+			// Seven items are filed; the cap is eight. The eighth is taken, and counts before its item is made.
+			assert.equal((await deliver(hook, { title: "Last today" })).status, 202);
+			const refused = await deliver(hook, { title: "Over the limit" });
 			assert.equal(refused.status, 429, refused.text);
 			assert.deepEqual(refused.json, {
 				code: "daily_cap",
@@ -424,13 +629,14 @@ async function delivery() {
 			});
 			const wait = Number(refused.headers.get("retry-after"));
 			assert.ok(Number.isInteger(wait) && wait > 0 && wait <= 86_400, `retry-after ${wait}`);
-			await filed("Fifth today");
-			assert.equal((await send(hook.url, { title: "Sixth today" })).status, 429);
+			await filed("Last today");
+			// Refused at the cap, the same signed delivery is taken when it is sent again later: it was not used up.
+			assert.equal((await deliver(hook, { title: "Over the limit" })).status, 429);
 			// A repeat of an open item's alert files nothing, so the cap does not refuse it.
-			assert.equal((await send(hook.url, { title: "Fifth today" })).json.status, "repeat");
-			assert.equal((await titled("Sixth today")).length, 0);
+			assert.equal((await deliver(hook, { title: "Last today" })).json.status, "repeat");
+			assert.equal((await titled("Over the limit")).length, 0);
 			assert.equal((await items()).length, DAILY_CAP);
-			assert.equal((await owner.hooks())[0]!.problem, null);
+			assert.equal((await owner.hooks()).find(found => found.id === hook.hook.id)!.problem, null);
 		});
 	} finally {
 		child.kill("SIGTERM");

@@ -133,7 +133,10 @@ function cleanTiming(cron: unknown, timeZone: unknown): Pick<Spec, "cron" | "tim
 	return { cron: (cron as string).trim().split(/\s+/).join(" "), timeZone: zone };
 }
 
-/** The repository as the schedule shows it, read from GitHub as a filing on the web reads it. */
+/**
+ * The repository as the schedule shows it, read from GitHub as a filing on the web reads it. Every run pushes to it,
+ * so the account needs write access now: a schedule without it would fail on every run.
+ */
 async function cleanRepository(c: ItemsCtx, repository: CreateItemInput["repository"]): Promise<Spec["repository"]> {
 	const { id, branch } = repository;
 	if (branch !== undefined && !isBranchName(branch)) throw bad("Choose a valid base branch.");
@@ -142,7 +145,13 @@ async function cleanRepository(c: ItemsCtx, repository: CreateItemInput["reposit
 	if (!app || !connection)
 		throw new UserError("Connect GitHub to schedule work on a repository.", { code: "github_not_connected" });
 	try {
-		const { owner, name } = (await resolveRepository(app, connection, id, "read")).repository;
+		const { repository: found, described } = await resolveRepository(app, connection, id, "read");
+		const { owner, name } = found;
+		if (!described.canPush)
+			throw new UserError(
+				`A schedule's work is pushed to ${owner}/${name}, and your GitHub account cannot write to it${found.archived ? " while it is archived" : ""}. Choose a repository you can push to, or ask an owner of ${owner} for write access.`,
+				{ code: "github_denied" },
+			);
 		return { id, owner, name, branch: branch ?? null };
 	} catch (error) {
 		if (error instanceof GithubProblem) throw new UserError(error.message, { code: error.code });
@@ -347,6 +356,24 @@ export async function wakeSchedules(c: ItemsCtx, makeSession: MakeSession): Prom
 		return running() ? c.db.execute<Run>("SELECT schedule, n FROM item_schedule_run ORDER BY at, n") : [];
 	});
 	performAll(c, left, makeSession);
+}
+
+/**
+ * Sign-out everywhere with API tokens revoked: a schedule files its owner's own text and starts it, so whoever had a
+ * session could have left one behind. Every schedule is paused (its owner resumes the ones they want) and the runs
+ * begun and not yet filed are dropped. `pauseSchedulesIn` is the write, made in the same transaction as the
+ * revocation; `pauseAllSchedules` makes it again after any change already under way, and takes the timer down.
+ */
+export async function pauseSchedulesIn(tx: Pick<RawAccess, "execute">): Promise<void> {
+	await tx.execute("UPDATE item_schedule SET enabled = 0, next_at = NULL");
+	await tx.execute("DELETE FROM item_schedule_run");
+}
+
+export function pauseAllSchedules(c: ItemsCtx): Promise<void> {
+	return inOrder(c, async () => {
+		await pauseSchedulesIn(c.db);
+		await arm(c);
+	});
 }
 
 // ---------------------------------------------------------------------------------------------

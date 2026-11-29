@@ -42,12 +42,25 @@ export type LinearChange =
 	| { key: "card"; revision: number }
 	| { key: StatusWrite };
 
+/** Markdown's marks in outside text, escaped: links, images, HTML, entities, emphasis and code all read as plain text. */
+const escapeMarks = (text: string) => text.replace(/([\\[\]()*_`<>#|~!&])/g, "\\$1");
+
 /** Outside text on one line, with Markdown's marks escaped. */
-const inline = (text: string) =>
+const inline = (text: string) => escapeMarks(text.replace(/\s+/g, " ").trim());
+
+/**
+ * Outside text over several lines, as plain text: every mark escaped as `inline` does, and what would make a line a list
+ * item or underline the line before it as a heading escaped too, keeping the lines as they were written.
+ */
+const plainLines = (text: string) =>
 	text
-		.replace(/\s+/g, " ")
-		.trim()
-		.replace(/([\\[\]()*_`<>#|~!])/g, "\\$1");
+		.split(/\r?\n/)
+		.map(line =>
+			escapeMarks(line.replace(/\s+/g, " ").trim())
+				.replace(/^[-+=]/, "\\$&")
+				.replace(/^(\d+)([.)])/, "$1\\$2"),
+		)
+		.join("\n");
 
 /** The item's person, who filed it from Linear, by their Linear name. */
 const ownerOf = (binding: LinearBinding) => inline(binding.origin.sender);
@@ -156,7 +169,11 @@ export function noticeText(
 		case "question": {
 			const question = item.question;
 			const said = question && !question.secret && question.kind !== "secret_needed";
-			return withDetail(notices.question(owner, url, place), said ? noticeDetail.question(question.text) : "");
+			// The question can quote what an agent or someone else wrote: plain text, never a live link or image.
+			return withDetail(
+				notices.question(owner, url, place),
+				said ? noticeDetail.question(plainLines(question.text)) : "",
+			);
 		}
 		case "ready":
 			return item.pr ? notices.ready(owner, item.pr.number, place) : null;
@@ -203,7 +220,9 @@ export function linearWrite(write: LinearChange, scene: LinearScene): LinearWrit
 				key: "edit",
 				commentId: noticeComment(item.id, write),
 				body: answeredLine(
-					write.how,
+					write.how === "closed" || write.how.choice === undefined
+						? write.how
+						: { ...write.how, choice: inline(write.how.choice) },
 					write.how === "closed" || write.how.by === "web"
 						? ownerOf(binding)
 						: `someone in ${sourceCaps(write.how.by.source).displayName}`,

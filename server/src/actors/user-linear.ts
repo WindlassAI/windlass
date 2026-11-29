@@ -758,10 +758,14 @@ export async function fileLinearDelivery(
 	return "taken";
 }
 
-/** What is kept and logged of a decision: its kind and its item or reason, nothing of the issue's text. */
-function summary(result: TrackerFiled): { kind: string; itemId?: string; why?: string } {
+/**
+ * What is kept and logged of a decision: its kind and its item or reason, nothing of the issue's text. A refusal is kept
+ * by its code alone: its sentence names the person's code-host account and repository, which no log line carries.
+ */
+export function summary(result: TrackerFiled): { kind: string; itemId?: string; why?: string } {
 	if (result.kind === "filed" || result.kind === "exists") return { kind: result.kind, itemId: result.itemId };
-	return { kind: result.kind, why: result.kind === "ignored" ? result.why : result.reason };
+	if (result.kind === "ignored") return { kind: result.kind, why: result.why };
+	return { kind: result.kind, why: result.refusal?.code ?? (result.dailyCap ? "daily" : "refused") };
 }
 
 async function decide(

@@ -171,7 +171,7 @@ Without plans, the platform's operator sets your limits, and **Usage** shows the
 
 ### Sign out everywhere
 
-**Sign out everywhere** signs you out on every device, including this one. **Also revoke all API tokens** is checked by default. Clear it to keep your scripts working with their existing tokens. Running agents continue, and paired machines keep working. On the **Machines** page, you can [remove a pairing](/docs/machines#remove-a-machine).
+**Sign out everywhere** signs you out on every device, including this one. **Also revoke all API tokens and webhooks, and pause every schedule** is checked by default. Clear it to keep your scripts working with their existing tokens and webhooks. Paused schedules are kept; resume the ones you made. Running agents continue, and paired machines keep working. On the **Machines** page, you can [remove a pairing](/docs/machines#remove-a-machine).
 
 ## Repository settings
 
