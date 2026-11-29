@@ -4,10 +4,11 @@ import {
 	availability,
 	credentialsOf,
 	refusalText,
+	windlassCredentials,
 	windlassRefusal,
 } from "../../../server/src/sandbox/availability.js";
 import type { HostedCredential } from "../../../server/src/sandbox/harnesses.js";
-import { type ConnectionInputs, windlassCredentials } from "./connections";
+import { type ConnectionInputs, connectionsOf } from "./connections";
 
 /**
  * Why this agent cannot do this work on the machine, as the server will say it when the work is started: the rule
@@ -63,10 +64,14 @@ export const sessionAgentProblem = (machine: MachineSummary, agent: HarnessId, p
 	agentProblem("session", machine, agent, profile);
 
 /**
- * Why Windlass cannot run `model` (absent: the account's default) on what the account connected, as the server says
- * it when the work is started; null when it can, before the connections are read, and for the demo.
+ * Why Windlass cannot run `model` (absent: the account's default) at a place on what the account connected, as the
+ * server says it when the work is started; null when it can, before the connections are read, and for the demo.
  */
-export function windlassProblem(inputs: ConnectionInputs | null, model?: string | null): string | null {
-	const credentials = inputs && windlassCredentials(inputs);
-	return credentials ? windlassRefusal(credentials, model || undefined) : null;
+export function windlassProblem(
+	inputs: ConnectionInputs | null,
+	model?: string | null,
+	onMachine = false,
+): string | null {
+	if (!inputs?.canConnectChatgpt) return null;
+	return windlassRefusal(windlassCredentials(connectionsOf(inputs, []), onMachine), model || undefined);
 }

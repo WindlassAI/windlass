@@ -38,7 +38,12 @@ import { PlaceChoice, machineUnusable } from "../components/PlaceChoice";
 import { itemAgentProblem, windlassProblem } from "../lib/availability";
 import { RunLine } from "../components/RunSettings";
 import { planningLine, runModelName, runOf } from "../lib/run";
-import { hostedAgentProblem, subtaskHarnessProblem } from "../../../server/src/sandbox/harnesses.js";
+import {
+	ACCOUNT_AGENTS,
+	hostedAgentProblem,
+	subtaskHarnessProblem,
+	usesAccountModels,
+} from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_NAMES, MACHINE_HARNESS_ORDER } from "../lib/acp";
 import { ChevronIcon, WarnIcon } from "../components/Icons";
 import { count, plural } from "../lib/format";
@@ -408,6 +413,7 @@ export function NewItemDialog({
 		account: account.settings?.defaults,
 		repository: saved.defaults,
 		sizes: platform.info?.hostedSizes,
+		offered: accountModels.list,
 		connections: useConnections(
 			machinesInfo !== null && machines.list === null && machines.error === null ? null : mine,
 			connection,
@@ -446,11 +452,19 @@ export function NewItemDialog({
 	// Every agent is listed. One that cannot run here is disabled, with the rule and what to do about it.
 	const agents = MACHINE_HARNESS_ORDER.map(id => ({
 		id,
-		reason: chosenMachine ? itemAgentProblem(chosenMachine, id) : hostedAgentProblem(id, keys, !!hostedProfile),
+		reason: chosenMachine
+			? itemAgentProblem(chosenMachine, id)
+			: hostedAgentProblem(id, keys, !!hostedProfile, undefined, connection.inputs?.plans.allowed ?? true),
 	}));
-	// Windlass too, where nothing connected pays for it; and the model it would run, as the server judges it at filing.
-	const windlassReason = windlassProblem(connection.inputs);
-	const payProblem = agent === "windlass" ? windlassProblem(connection.inputs, run.model) : null;
+	// Windlass too, where nothing connected pays for it here; and the models it would run, as the server judges them
+	// at filing: a Plan-first item's planner is the session made then, and its parts are judged when it is approved.
+	const onMachine = run.place !== "hosted";
+	const windlassReason = windlassProblem(connection.inputs, undefined, onMachine);
+	const payProblem =
+		(usesAccountModels(agent) ? windlassProblem(connection.inputs, run.model, onMachine) : null) ??
+		(planning && usesAccountModels(planning.agent)
+			? windlassProblem(connection.inputs, planning.model, onMachine)
+			: null);
 	// On a machine the reasons differ by agent, so they are written out; on Hosted they are one, and stay a tooltip.
 	const unavailable = chosenMachine ? agents.filter(({ reason }) => reason) : [];
 	const catalog = useCatalog(agent === "windlass" ? null : chosenMachine, agent === "windlass" ? "claude" : agent);
@@ -679,12 +693,14 @@ export function NewItemDialog({
 									setModel("");
 									setEffort("");
 								}}
-								options={[{ id: "windlass" as const, reason: windlassReason }, ...agents].map(({ id, reason }) => ({
-									value: id,
-									label: HARNESS_NAMES[id],
-									title: reason ?? undefined,
-									disabled: !!reason,
-								}))}
+								options={[...ACCOUNT_AGENTS.map(id => ({ id, reason: windlassReason })), ...agents].map(
+									({ id, reason }) => ({
+										value: id,
+										label: HARNESS_NAMES[id],
+										title: reason ?? undefined,
+										disabled: !!reason,
+									}),
+								)}
 							/>
 							{partProblem && orchestrate && modeChoice === "orchestrate" ? (
 								<p className="field-note">{partProblem}</p>

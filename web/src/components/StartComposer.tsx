@@ -1,4 +1,4 @@
-import { availableCatalog } from "../../../server/src/sandbox/harnesses.js";
+import { ACCOUNT_AGENTS, availableCatalog } from "../../../server/src/sandbox/harnesses.js";
 import { resolveStartPlace } from "../../../server/src/start-place";
 import { connectedDefault } from "../../../server/src/sandbox/connected-default.js";
 import { checkRunPlace } from "../../../server/src/factory/default-place";
@@ -480,6 +480,7 @@ export function StartComposer({
 		repository: saved.defaults,
 		sizes: info?.hostedSizes,
 		connections,
+		offered: models.list,
 	};
 	// A session's agent and place, each chosen or saved, fix their half of the default; the other half is what runs
 	// with it (`connectedDefault`), and with neither, what the account's connections pay for.
@@ -550,7 +551,9 @@ export function StartComposer({
 	const wantedHarness =
 		harnessChoice ?? (item ? (destination?.harness ?? "windlass") : (sessionDefault?.harness ?? defaultRun.agent));
 	const hostedProfile = placeProfiles.find(p => p.available && p.platformKeys);
-	const hostedProblem = (id: Exclude<HarnessId, "windlass">) => hostedAgentProblem(id, keys, !!hostedProfile);
+	const plansAllowed = connectionRead.inputs?.plans.allowed ?? true;
+	const hostedProblem = (id: Exclude<HarnessId, "windlass">) =>
+		hostedAgentProblem(id, keys, !!hostedProfile, undefined, plansAllowed);
 	/** Why an agent cannot do this work on a machine, in the isolation named or in any, as the server would say it. */
 	const machineProblemOf = item ? itemAgentProblem : sessionAgentProblem;
 	/** Why an agent cannot be used at the chosen place; null when it can. */
@@ -637,9 +640,12 @@ export function StartComposer({
 	const wantedModel = modelChoice || (resolvedAgent.agent === harness ? (resolvedAgent.model ?? "") : "");
 	const model = other ? (harnessModel(wantedModel) ?? "") : startingModel(wantedModel, defaults, models.list);
 	const efforts = effortsOf(modelList, model === "" && reportedDefault !== null ? reportedDefault : model);
-	// Nothing connected pays for Windlass's model: the session is refused when started, the item when filed. A session
-	// sends the model shown; an item the one its defaults resolve to, unless one is chosen.
-	const windlassNote = other ? null : windlassProblem(payerInputs, item ? wantedModel : model);
+	// Nothing connected pays for Windlass's model here: the session is refused when started, the item when filed. A
+	// session sends the model shown; an item the one its defaults resolve to, unless one is chosen, and its planner's.
+	const onMachine = chosenMachine !== null;
+	const windlassNote =
+		(other ? null : windlassProblem(payerInputs, item ? wantedModel : model, onMachine)) ??
+		(planning && usesAccountModels(planning.agent) ? windlassProblem(payerInputs, planning.model, onMachine) : null);
 	const wantedEffort = effortChoice || (resolvedAgent.agent === harness ? (resolvedAgent.effort ?? "") : "");
 	const effort = efforts.includes(wantedEffort) ? wantedEffort : "";
 	const chosenProfile = placeProfiles.find(candidate => candidate.id === profile) ?? null;
@@ -1297,9 +1303,12 @@ export function StartComposer({
 	const machineName = chosenMachine ? machineLabel(chosenMachine) : null;
 	// The agent that runs is one the place can run, so it has no problem there (`harness`).
 	const machineProblem: string | null = null;
-	// Windlass is paid for the same way wherever it runs: it says so where nothing connected pays for it.
-	const windlassReason = windlassProblem(payerInputs);
-	const agentButtons: { id: HarnessId; reason?: string | null }[] = [{ id: "windlass", reason: windlassReason }];
+	// The agents the account's own plans and keys pay for (Windlass) say so where nothing connected pays for them here.
+	const windlassReason = windlassProblem(payerInputs, undefined, chosenMachine !== null);
+	const agentButtons: { id: HarnessId; reason?: string | null }[] = ACCOUNT_AGENTS.map(id => ({
+		id,
+		reason: windlassReason,
+	}));
 	if (chosenMachine) {
 		// Every agent is listed, in the screens' order. One this machine cannot run says where it can, or why not here.
 		for (const id of MACHINE_HARNESS_ORDER) {
@@ -1320,7 +1329,7 @@ export function StartComposer({
 		chosenMachine || keys === null
 			? []
 			: [
-					...(windlassReason ? (["windlass"] as const) : []),
+					...(windlassReason ? ACCOUNT_AGENTS : []),
 					...MACHINE_HARNESS_ORDER.filter(id => !hostedPayer(id, undefined, keys)),
 				];
 	const connectRoute = (id: HarnessId) => ({ name: "connections" as const, section: cellId(id, "hosted") });

@@ -16,6 +16,7 @@ import {
 	deploymentSize,
 	resolveRun,
 	withConnectedDefault,
+	withoutUnofferedModels,
 	type ResolvedRun,
 	type RunRole,
 	type RunSettings,
@@ -38,15 +39,19 @@ export function runOf(
 		sizes?: readonly HostedSizeOption[];
 		/** What the account connected: where no agent or place is saved or chosen, what it pays for (`withConnectedDefault`). */
 		connections?: Connections;
+		/** Windlass's models for the account: a saved model it no longer offers is left out, as filing does (`withoutUnofferedModels`). */
+		offered?: ModelList | null;
 	},
 	role: RunRole = "builder",
 ): ResolvedRun {
 	const sizes = layers.sizes?.map(size => size.id) ?? [];
+	const offered = (saved: RunSettings | undefined) =>
+		layers.offered ? withoutUnofferedModels(saved, layers.offered) : saved;
 	const context = withConnectedDefault(
 		{
 			deployment: sizes.length ? { hostedSize: deploymentSize(sizes) } : {},
-			account: layers.account ?? undefined,
-			repository: layers.repository ?? undefined,
+			account: offered(layers.account ?? undefined),
+			repository: offered(layers.repository ?? undefined),
 			item: layers.item,
 		},
 		layers.connections ?? null,
@@ -113,8 +118,8 @@ export function payerWords(
 	machines: readonly MachineSummary[] | null,
 	inputs: ConnectionInputs | null,
 ): string | null {
-	if (run.agent === "windlass") {
-		if (windlassProblem(inputs, run.model)) return "nothing connected pays for it";
+	if (usesAccountModels(run.agent)) {
+		if (windlassProblem(inputs, run.model, run.place !== "hosted")) return "nothing connected pays for it";
 		return run.payer === "key" ? "your key" : null;
 	}
 	if (!inputs) return null;

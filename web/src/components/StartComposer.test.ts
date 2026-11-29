@@ -687,19 +687,35 @@ describe("what the start composer starts on", () => {
 		});
 	};
 
-	it("with nothing connected starts on the machine an agent is signed in on, and starts Windlass by name when picked", async () => {
+	it("with nothing connected says on Hosted that nothing pays for Windlass, and leads to connecting it", async () => {
+		await show({ chatgpt: false });
+		open("on");
+		pick("platform");
+		await settle();
+		expect(value("agent")).toContain("Windlass");
+		const unpaid = "Nothing connected can pay for Windlass. Connect a plan or add a key on Connections.";
+		expect(pill("agent")?.querySelector('[aria-label="nothing connected pays for this model"]')).toBeTruthy();
+		open("agent");
+		expect(pop().textContent).toContain(unpaid);
+		const connect = pop().querySelector(".picker-connect") as HTMLElement;
+		const link = [...connect.querySelectorAll("a")].find(a => a.textContent === "Connect Windlass");
+		expect(link?.getAttribute("href")).toMatch(/^\/connections(\?mock=[^#]*)?#windlass-hosted$/);
+	});
+
+	it("with nothing connected starts on the machine an agent is signed in on, and sends that agent by name", async () => {
 		await show({ chatgpt: false });
 		// Nothing pays on Hosted; "nas" has Claude Code signed in, so that is where and what a new agent runs.
 		expect(value("on")).toBe("nas");
 		expect(value("agent")).toContain("Claude Code");
+		// Windlass is listed, and says why it cannot be chosen: nothing connected pays for it, here or on Hosted.
 		open("agent");
-		switchAgent("Windlass");
-		pick("windlass:gpt-6.1-sol");
-		await settle();
+		const windlass = pop().querySelector('[aria-label="Switch agent"] [aria-label="Windlass"]');
+		expect(windlass?.getAttribute("aria-disabled")).toBe("true");
+		open("agent");
 		write("Look around");
 		await enter();
-		// Windlass, named: never left for the server to swap for the machine's agent.
-		expect(created[0]).toMatchObject({ harness: "windlass", place: { kind: "hosted" }, model: "gpt-6.1-sol" });
+		// The agent and place shown, named: never left for the server to choose again.
+		expect(created[0]).toMatchObject({ harness: "claude", place: { kind: "machine", machineId: "m_nas" } });
 	});
 
 	it("launches with the repository's machine and profile over the account place and hosted sandbox", async () => {

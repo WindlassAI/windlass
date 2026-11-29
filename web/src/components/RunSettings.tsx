@@ -13,7 +13,12 @@ import type {
 } from "@contract";
 import { useId, useState, type ReactNode } from "react";
 import { profilesForItems } from "../../../server/src/factory/default-place";
-import { hostedAgentProblem, itemProfiles, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
+import {
+	hostedAgentProblem,
+	itemProfiles,
+	machineHarness,
+	usesAccountModels,
+} from "../../../server/src/sandbox/harnesses.js";
 import type { ResolvedRun, RunSettings } from "../../../server/src/factory/resolve-run";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "../lib/acp";
 import { hostedItemAgentProblem, itemAgentProblem, windlassProblem } from "../lib/availability";
@@ -102,14 +107,15 @@ function useRunInputs() {
 		profile: ResolvedRun["profile"],
 		model: ResolvedRun["model"],
 	): string | null => {
-		// What pays for Windlass is the same wherever it runs.
-		if (agent === "windlass") return windlassProblem(connectionRead.inputs, model);
+		// What pays for Windlass at the run's place, as the launch check judges it.
+		if (usesAccountModels(agent)) return windlassProblem(connectionRead.inputs, model, place !== "hosted");
+		const acp = machineHarness(agent);
 		// The rule the server applies when an item is filed with these defaults, and what to do about it.
 		if (place === "hosted") {
-			if (!keys) return null;
+			if (!keys || !acp) return null;
 			return (
-				hostedAgentProblem(agent, keys, keyProfile) ??
-				(info ? hostedItemAgentProblem(info.profiles, keys, agent, profile ?? undefined) : null)
+				hostedAgentProblem(acp.id, keys, keyProfile, undefined, connectionRead.inputs?.plans.allowed ?? true) ??
+				(info ? hostedItemAgentProblem(info.profiles, keys, acp.id, profile ?? undefined) : null)
 			);
 		}
 		const machine = typeof place === "object" ? list?.find(m => m.machineId === place.machine) : null;

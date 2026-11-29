@@ -641,7 +641,7 @@ function PlanBody({
 			machine,
 			hostedCredentials: review.hostedCredentials,
 			keyProfile: review.keyProfile,
-			windlass: review.windlass,
+			windlass: review.windlass(machine !== null),
 			list: usesAccountModels(harness)
 				? review.accountModels
 				: harnessOptions(
