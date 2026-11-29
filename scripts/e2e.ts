@@ -727,6 +727,9 @@ async function identityChecks(client: Client, server: Server, github: GithubStan
 		const first = await signIn("my-sub");
 		const second = await signIn("my-sub");
 		const other = await signIn("their-sub");
+		// A session of Windlass needs something that pays for it before it is made.
+		const { fakeSignInFiles } = await import("../server/src/sandbox-fake.js");
+		await connectChatgpt(API, userOf(first), { files: fakeSignInFiles("plan") });
 		const session = await userOf(first).createSession({ profile: "docker-windlass-sandbox" });
 		const direct = client.agentSession.get([first.profile.uid, session.id], { params: { token: first.token } });
 		const userSocket = userOf(first).connect();
