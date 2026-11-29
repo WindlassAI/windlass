@@ -1087,7 +1087,11 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 				start: true,
 			});
 			const view = await untilItem(user, item.id, "the planner's question", v => !!v.question);
-			const session = client.agentSession.get([auth.profile.uid, view.sessionId], { params: { token: auth.token } });
+			// The planner's turns are in its own session, not the item's.
+			assert(view.plannerSessionId, "The planner has no session of its own.");
+			const session = client.agentSession.get([auth.profile.uid, view.plannerSessionId], {
+				params: { token: auth.token },
+			});
 			const snapshot = await session.snapshot();
 			const end = snapshot.timeline.find(e => e.kind === "turn.ended");
 			const reason =
@@ -1447,7 +1451,8 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 			const called = timeline.find(
 				e => e.kind === "windlass" && e.event.type === "tool.called" && e.event.data?.name === "report",
 			);
-			assert(called && called.turn > 1, "The feature summary did not call report.");
+			// The feature's own session did not plan: its summary may be its first turn.
+			assert(called, "The feature summary did not call report.");
 			const prompt = timeline.find(e => e.turn === called.turn && e.kind === "user");
 			assert(
 				prompt?.kind === "user" && prompt.text.includes("`report`"),
@@ -2240,7 +2245,7 @@ await check("reviewer: plan questions go to the critic only with recommendations
 				v => !!v.question || !!v.children?.length,
 			);
 			const planner = await client.agentSession
-				.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } })
+				.get([auth.profile.uid, view.plannerSessionId ?? item.sessionId], { params: { token: auth.token } })
 				.snapshot();
 			const prompt = planner.timeline.find(e => e.kind === "user");
 			assert(

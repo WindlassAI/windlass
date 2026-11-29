@@ -2229,7 +2229,12 @@ async function run() {
 				action: { kind: "answer", question: away.question!.id, choice: "use_hosted" },
 			});
 			await until("owner-approved hosted planner", async () => (await account.item(plan.id)).place.kind === "hosted");
-			const planner = client.agentSession.get([uid, plan.sessionId], { params: { token } });
+			// The planner plans in a session of its own.
+			const plannerId = await until(
+				"the planner's own session",
+				async () => (await account.item(plan.id)).plannerSessionId,
+			);
+			const planner = client.agentSession.get([uid, plannerId], { params: { token } });
 			const prompt = await until("planner received the preferred place for parts", async () =>
 				(await planner.snapshot()).timeline.find(e => e.kind === "user" && e.text.includes("place.prefer")),
 			);
