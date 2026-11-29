@@ -15,6 +15,7 @@ import { sourceCaps } from "./registry.js";
 import type { BindingOf } from "./types.js";
 import {
 	assignedLine,
+	changeName,
 	modeLine,
 	notices,
 	signed,
@@ -153,10 +154,8 @@ function planBlocks(item: FactoryItem): JiraBlock[] {
 function questionBlocks(item: FactoryItem, place: Place): JiraBlock[] {
 	const question = item.question;
 	if (!question) return [];
-	const pr = item.pr
-		? `${place.host.request.noun} ${place.change!.repo}${place.host.request.mark}${item.pr.number}`
-		: null;
-	const words = askWords(question, place.host, pr);
+	// Named as the ready notice names it: with its repository and its title as read from the code host.
+	const words = askWords(question, place.host, item.pr ? changeName(place, item.pr.number) : null);
 	const blocks: JiraBlock[] = [{ kind: "paragraph", text: words.lead }];
 	if (words.secret) blocks.push({ kind: "paragraph", label: "Secret:", text: words.secret, code: true });
 	if (words.quote) blocks.push({ kind: "quote", label: `${words.quote.label}:`, text: most(words.quote.text) });

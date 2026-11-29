@@ -129,6 +129,18 @@ test("notices mention the item's person; a question says what is needed in plain
 			content: [{ type: "paragraph", content: [{ type: "text", text }] }],
 		})),
 	});
+	// The pull request is named as the ready notice names it: its repository, number and title from the code host.
+	const reviewed = item({
+		state: "waiting",
+		pr: { number: 42, url: "https://github.com/acme/web/pull/42" },
+		question: { id: "q2", kind: "review_question", text: "", choices: [] } as never,
+	});
+	assert.deepEqual(jiraNotice("question", reviewed, binding(), repo, url, null, "Add rate limit to login")!.blocks, [
+		{
+			kind: "paragraph",
+			text: 'The code review has questions only you can answer. Read them in the review on pull request acme/web#42 "Add rate limit to login", then decide in Windlass.',
+		},
+	]);
 	// An agent's question is quoted in its own words; a secret request names the secret and never asks for it here.
 	const agent = jiraNotice(
 		"question",

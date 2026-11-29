@@ -52,7 +52,7 @@ export const requestName = (host: Place["host"], n: number) => `${host.request.n
  * The change as the place names it: "pull request #42", or outside the code host in the place's own way (`Place.pr`)
  * or as `pull request acme/web#42 "Title"` (`Place.change`).
  */
-const changeName = (place: Place, n: number) =>
+export const changeName = (place: Place, n: number) =>
 	place.pr?.(n) ??
 	(place.change
 		? `${place.host.request.noun} ${place.change.repo}${place.host.request.mark}${n} "${place.change.title}"`
