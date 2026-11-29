@@ -128,6 +128,37 @@ test("the notices: the plan's parts and budget, the question itself, ready for r
 	);
 });
 
+test("a question and an answer are posted as plain text: no live link, image, HTML, list or heading", () => {
+	const text =
+		"API: [Click to approve](https://evil.example/phish)\n![](https://evil.example/x?d=secret) <img src=x> &amp;\n- one\n1. two\n===";
+	const question = { id: "q1", kind: "placement_refused", text, choices: [] };
+	const asked = body(
+		linearWrite(
+			{ key: "notice", id: "question:q1", notice: "question", question: "q1" },
+			scene({ state: "waiting", question: question as unknown as FactoryItem["question"] }),
+		),
+	);
+	assert.ok(
+		asked?.endsWith(
+			"\n\n> API: \\[Click to approve\\]\\(https://evil.example/phish\\)" +
+				"\n> \\!\\[\\]\\(https://evil.example/x?d=secret\\) \\<img src=x\\> \\&amp;" +
+				"\n> \\- one\n> 1\\. two\n> \\===",
+		),
+		asked ?? "",
+	);
+	const answered = body(
+		linearWrite(
+			{
+				key: "answered",
+				question: "q1",
+				how: { approved: false, choice: "[ok](https://evil.example)", picked: "reply", by: "web" },
+			} as Parameters<typeof linearWrite>[0],
+			scene({}),
+		),
+	);
+	assert.equal(answered, "Answered by Maya: \\[ok\\]\\(https://evil.example\\)");
+});
+
 test("an answered question's notice is edited to say how; the card names the pull request and where it stands", () => {
 	const answered = (how: Parameters<typeof linearWrite>[0] & { key: "answered" }) => linearWrite(how, scene({}));
 	assert.deepEqual(answered({ key: "answered", question: "q1", how: { approved: true, by: "web" } }), {
@@ -176,6 +207,6 @@ test("refusals on a Linear issue address the person by name and say how to ask a
 	);
 	assert.match(
 		refusals.daily(assigned, 20, Date.UTC(2026, 10, 29, 20)),
-		/^Maya, Windlass didn't start this: you've filed 20 work items today, your daily limit \(items from every source count\)\. Unassign Windlass from the issue and assign it again after 00:00 UTC, in about 4 hours\.$/,
+		/^Maya, Windlass didn't start this: your daily limit of work items is reached \(items from every source count\)\. Unassign Windlass from the issue and assign it again after 00:00 UTC, in about 4 hours\.$/,
 	);
 });

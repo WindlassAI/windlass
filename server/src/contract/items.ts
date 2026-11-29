@@ -507,6 +507,11 @@ export interface ItemSummary {
 	schedule?: { id: string; name: string };
 	/** The webhook it was filed from; absent for any other source. */
 	hook?: import("./hooks.js").ItemHook;
+	/**
+	 * Where someone other than its person wrote its title and text: those sources, in the person's words (an issue
+	 * by someone else, a webhook's sender, a Slack request; factory/untrusted.ts `thirdParty`). Absent: its person's own.
+	 */
+	fromOthers?: string[];
 	state: ItemState;
 	/** Set exactly when `state` is "waiting". */
 	wait: Waiting | null;

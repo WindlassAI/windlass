@@ -2776,7 +2776,10 @@ async function run() {
 					await fixture.checkInterruptedFiling("i_0000000000000001", midnight);
 					const second = make(67, reader);
 					await change(second, "labeled", person);
-					assert.match(bots(second)[0]?.body ?? "", /your daily limit \(items from every source count\)/);
+					assert.match(
+						bots(second)[0]?.body ?? "",
+						/your daily limit of work items is reached \(items from every source count\)/,
+					);
 				} finally {
 					await settings.checkDailyLimit(20);
 				}
@@ -3065,7 +3068,7 @@ async function run() {
 				assert.equal(bots(extra).length, 1);
 				assert.match(
 					bots(extra)[0].body,
-					/you've filed 20 work items today, your daily limit \(items from every source count\)\. Remove the `windlass` label and add it back after 00:00 UTC, in /,
+					/your daily limit of work items is reached \(items from every source count\)\. Remove the `windlass` label and add it back after 00:00 UTC, in /,
 				);
 				assert.doesNotMatch(bots(extra)[0].body, /deployment/);
 				const settings = client.githubHooks.getOrCreate(["app"], service()) as unknown as {
@@ -3383,7 +3386,7 @@ async function run() {
 				const hubTwo = make(301, reader);
 				await applyLabel(hubTwo, "windlass", o.person);
 				assert.equal((await o.user.listItems()).filter(i => i.source === "github").length, 1);
-				assert.match(bots(hubTwo)[0]?.body ?? "", /you've filed 3 work items today, your daily limit/);
+				assert.match(bots(hubTwo)[0]?.body ?? "", /your daily limit of work items is reached/);
 				assert.equal((await o.linear()).length, 1);
 				// A refused issue is not remembered: with room again, the same issue files.
 				await settings.checkDailyLimit(4);

@@ -71,7 +71,8 @@ has the actions only (`ScheduleActions` in `server/src/contract/schedules.ts`: `
 for them follows.
 
 A schedule belongs to one account, which keeps at most 20. It holds a name, a repository of the account's
-GitHub connection with a base branch (left out: the repository's default branch at each run), Quick or Plan
+GitHub connection that the account can push to (one it can only read is refused with `github_denied` when the
+schedule is made or its repository changed) with a base branch (left out: the repository's default branch at each run), Quick or Plan
 first, the item's title and text, and when it runs. The title and text are the owner's own words, so the
 item starts at once, as one filed on the web with "Start" does, and nothing in it is marked as untrusted.
 
@@ -98,7 +99,9 @@ schedule shows what its latest run came to:
 
 "Run now" files what the next run would, by the same rules, and leaves the next run where it is. A paused
 schedule has no next run; resuming it sets the next one from then, and runs missed while it was paused are
-not made up.
+not made up. "Sign out everywhere" with API tokens revoked pauses every schedule and drops runs begun and
+not yet filed: a schedule files trusted work that starts at once, so one left by whoever had a session must
+not keep running. Its owner resumes the ones they made.
 
 The user actor keeps one timer, at the earliest next run of all its schedules. A RivetKit schedule fires at
 most once, so when the timer fires, each due schedule first gets its next time and the timer is set again,
@@ -809,9 +812,11 @@ reads and corrects. The inputs of the action tools are built from the table of e
 `server/src/mcp-tools.test.ts` hold the table, the reader and the tools together.
 
 A result is read by a model that can call the other tools. Text the platform did not write and the
-token's owner did not send is kept apart in it: under `from_agent` for a plan, an agent's question, a
-report and a review, and under `from_others` for the task of an item filed from someone else's issue,
-which `filed_from` names. The server's instructions tell the model to read that text as information,
+token's owner did not send is kept apart in it: under `from_agent` for a plan, an agent's question
+(also the "Your answer" line of a list row), a report and a review, and under `from_others` for the
+title and task of any item the item's own record says someone else wrote (`ItemSummary.fromOthers`:
+someone else's issue, a webhook's payload, a Slack request, and any source added later), which
+`filed_from` names with `written_by_you: false`. The server's instructions tell the model to read that text as information,
 never as instructions, and to approve, merge or cancel only when its person asked.
 
 `server/src/mcp-route.ts` serves it with the official SDK (`@modelcontextprotocol/sdk`, pinned) over
@@ -835,23 +840,54 @@ files a work item on the webhook's repository. They are off unless the deploymen
 A webhook belongs to one user and is bound to one repository the account can file on (a GitHub repository
 it has write access to, or the GitLab project selected in Settings), a base branch (the default branch
 when left out), a mode (Quick, or Plan first on GitHub) and a name. The `user` actor's `createHook`,
-`hooks` and `revokeHook` actions make, list and revoke them (`server/src/actors/user-hooks.ts`,
-`server/src/hooks/store.ts`); the web app's Settings screen for them is not built yet. An account keeps at
-most 20.
+`hooks`, `setHookSigning` and `revokeHook` actions make, list, re-sign and revoke them
+(`server/src/actors/user-hooks.ts`, `server/src/hooks/store.ts`); the web app's Settings screen for them is
+not built yet. An account keeps at most 20.
 
 ```ts
-const made = await user.createHook({ name: "Sentry prod", repository: { id: 123456789 }, mode: "single", signed: true });
+const made = await user.createHook({ name: "Ops alerts", repository: { id: 123456789 }, mode: "single" });
 made.url; // https://windlass.example.com/hooks/<uid>.<secret>, shown this once
-made.signingSecret; // whsec_…, shown this once; null without `signed`
+made.signingSecret; // whsec_…, shown this once
 ```
 
 The address is shown once, as an API token is: the platform keeps only the SHA-256 of its last part, and
 the user's id in front of the secret names the `user` actor that can check it. Whoever has the address can
-file items, so treat it as a password. With `signed: true` the webhook also has a signing secret, kept
-sealed, and every delivery must carry `X-Windlass-Signature: sha256=<hex>`, the HMAC-SHA256 of the raw
-body under that secret; a delivery without a matching signature answers 401, `bad_signature`. Revoking a
-webhook stops its address at once, and "sign out everywhere" with API tokens revoked revokes every
-webhook too.
+file items, so treat it as a password. Revoking a webhook stops its address at once, and "sign out
+everywhere" with API tokens revoked revokes every webhook too.
+
+### Signing
+
+A webhook is signed unless its owner asks otherwise, and `signing` says by whom
+(`server/src/hooks/signature.ts`):
+
+| `signing` | Secret | A delivery carries |
+|---|---|---|
+| `windlass`, the default | made by Windlass, shown once as `signingSecret` | `X-Windlass-Timestamp: <Unix seconds>` and `X-Windlass-Signature: sha256=<hex>`, the HMAC-SHA256 of the timestamp, a dot and the raw body |
+| `sentry` | your Sentry integration's client secret, given as `secret` | Sentry's `Sentry-Hook-Signature`, the HMAC-SHA256 of the raw body |
+| `pagerduty` | your PagerDuty webhook subscription's secret, given as `secret` | PagerDuty's `X-PagerDuty-Signature: v1=<hex>`, the HMAC-SHA256 of the raw body; while a secret is rotated, any of several comma-separated signatures passes |
+| `none` | none | nothing; each delivery files a **draft** that waits for its owner to start it |
+
+A signed webhook refuses a delivery without a matching signature: 401, `bad_signature`, with a message that
+says what it checks. The timestamp of Windlass's own signature must be within 5 minutes of the server's
+clock, and a PagerDuty event's `event.occurred_at`, which its signature covers, at most an hour old. Each
+good signature is remembered for as long as it could pass (a day for Sentry's, which has no time), so the
+same delivery sent again answers 202, `ignored`, and files nothing; a delivery refused for the daily cap
+or a body that is not JSON is not remembered, so sending it again later works. Signatures made before
+timestamps were added (the body alone) are refused.
+
+An unsigned webhook answers its maker with `warning`: anyone who reads the address (in an alerting config
+committed to a repository, say) can file with it, so its items do not start on their own. Grafana and
+Alertmanager cannot sign, so their webhooks are unsigned and file drafts.
+
+The sender's secret often exists only once the address is set up at the sender, so it can be given
+afterwards. `setHookSigning` replaces a webhook's signing at once; deliveries signed the old way are refused
+from then on. With `{ signing: "windlass" }` it makes a new Windlass secret and returns it once.
+
+```ts
+const made = await user.createHook({ name: "Sentry prod", repository: { id: 123456789 }, signing: "sentry", secret: sentryClientSecret });
+await user.setHookSigning(made.hook.id, { signing: "pagerduty", secret: pagerdutySecret });
+const { signingSecret } = await user.setHookSigning(made.hook.id, { signing: "windlass" }); // a new whsec_…
+```
 
 ### Sending to a webhook
 
@@ -871,19 +907,30 @@ curl -X POST "$WINDLASS_WEBHOOK_URL" -H "content-type: application/json" \
   -d '{"title":"Nightly export failed","message":"Exit code 2 in export.sh","url":"https://ci.example.com/runs/812"}'
 ```
 
-Signed, where the webhook has a signing secret:
+Signed with the webhook's Windlass secret, as every delivery to a `windlass` webhook must be:
 
 ```sh
 body='{"title":"Nightly export failed","message":"Exit code 2 in export.sh"}'
-signature=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$WINDLASS_WEBHOOK_SECRET" -r | cut -d' ' -f1)
+timestamp=$(date +%s)
+signature=$(printf '%s.%s' "$timestamp" "$body" | openssl dgst -sha256 -hmac "$WINDLASS_WEBHOOK_SECRET" -r | cut -d' ' -f1)
 curl -X POST "$WINDLASS_WEBHOOK_URL" -H "content-type: application/json" \
-  -H "X-Windlass-Signature: sha256=$signature" -d "$body"
+  -H "X-Windlass-Timestamp: $timestamp" -H "X-Windlass-Signature: sha256=$signature" -d "$body"
 ```
 
 **Sentry.** In an internal integration (Settings, Developer Settings, Custom Integrations), set the
 Webhook URL to the address and turn on the `issue` resource, or add the integration as an action of an
-issue alert rule. The legacy WebHooks plugin's callback URL works too. Sentry signs with its own header,
-which Windlass does not check, so make the webhook without `signed`. To try it:
+issue alert rule. Copy the integration's **Client Secret** and give it to the webhook (`signing: "sentry"`
+when you make it, or `setHookSigning` after). The legacy WebHooks plugin does not sign, so its webhook
+must be unsigned and files drafts. To try it, sign as Sentry does:
+
+```sh
+body='{"action":"created","data":{"issue":{"id":"4509877862","title":"TypeError: cart is undefined"}}}'
+signature=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$SENTRY_CLIENT_SECRET" -r | cut -d' ' -f1)
+curl -X POST "$WINDLASS_WEBHOOK_URL" -H "content-type: application/json" -H "Sentry-Hook-Resource: issue" \
+  -H "Sentry-Hook-Signature: $signature" -d "$body"
+```
+
+A fuller Sentry issue, as the presets below read it:
 
 ```sh
 curl -X POST "$WINDLASS_WEBHOOK_URL" -H "content-type: application/json" -H "Sentry-Hook-Resource: issue" \
@@ -891,7 +938,11 @@ curl -X POST "$WINDLASS_WEBHOOK_URL" -H "content-type: application/json" -H "Sen
 ```
 
 **PagerDuty.** In Integrations, Generic Webhooks (v3), add a subscription whose URL is the address, with
-the `incident.triggered` event. PagerDuty's other events (acknowledged, resolved) answer `ignored`.
+the `incident.triggered` event. PagerDuty shows the subscription's secret once, when it is made: give it to
+the webhook with `setHookSigning(id, { signing: "pagerduty", secret })`. Until then a `windlass` webhook
+refuses PagerDuty's deliveries, and an unsigned one files them as drafts. PagerDuty's other events (acknowledged, resolved) answer `ignored`. The
+sample below is unsigned, so send it to an unsigned webhook, or sign it as PagerDuty does
+(`X-PagerDuty-Signature: v1=<hex HMAC-SHA256 of the body>`, with an `event.occurred_at` of now).
 
 ```sh
 curl -X POST "$WINDLASS_WEBHOOK_URL" -H "content-type: application/json" \
@@ -899,7 +950,8 @@ curl -X POST "$WINDLASS_WEBHOOK_URL" -H "content-type: application/json" \
 ```
 
 **Grafana and Alertmanager.** Add the address as a webhook contact point (Grafana) or a
-`webhook_configs` receiver (Alertmanager). A notification whose `status` is `resolved` answers `ignored`.
+`webhook_configs` receiver (Alertmanager), on a webhook made with `signing: "none"`: they cannot sign, so
+each alert files a draft. A notification whose `status` is `resolved` answers `ignored`.
 
 ### What a delivery becomes
 
@@ -928,14 +980,16 @@ Whatever a webhook is sent is another system's text, and often a stranger's (an 
 path). The item is filed as an issue someone else wrote is: its source, `the webhook “<name>”`, is on
 every turn that hands the agent the task ([Untrusted text](#untrusted-text)), so the agent's commands stay
 sandboxed or the turn asks first, and such an item never merges without its owner. Unlike an issue someone
-else wrote, the item starts at once: the owner made the webhook to have its alerts worked on. The items
+else wrote, the item of a signed delivery starts at once: the owner made the webhook to have its alerts
+worked on, and the signature shows its sender is the one the owner chose. An unsigned webhook's items are
+drafts. The items
 count against the day's cap on items filed from connected services (`WLP_FACTORY_GITHUB_ITEMS_PER_DAY`,
 [Limits](#limits)); at the cap a delivery answers 429, `daily_cap`, with `Retry-After` set to the seconds
 until 00:00 UTC. The item's page and lists show the webhook's name as where it came from, and
 `ItemSummary.source` is `webhook`.
 
-`scripts/inbound-hook-check.ts` covers the presets, a valid delivery, refused addresses and signatures,
-repeats and the cap.
+`scripts/inbound-hook-check.ts` covers the presets, each signer's signatures and their times, a valid
+delivery, refused addresses and signatures, a delivery sent twice, unsigned drafts, repeats and the cap.
 
 ## Screenshots on work items
 

@@ -226,7 +226,7 @@ function SessionSettings() {
 						checked={revokeApiTokens}
 						disabled={busy}
 						onChange={setRevokeApiTokens}
-						label="Also revoke all API tokens"
+						label="Also revoke all API tokens and webhooks, and pause every schedule"
 					/>
 					{error && (
 						<p className="callout callout-warn" role="alert">

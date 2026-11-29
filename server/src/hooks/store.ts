@@ -7,17 +7,22 @@
  * the address, so whoever reads its storage cannot post to one. The address is shown once, when the webhook is
  * made, and works until the webhook is revoked, which deletes its row.
  *
- * A signing secret, where the webhook has one, is kept sealed for this user and this webhook: a delivery's
- * signature is checked with the secret itself, so a digest would not do.
+ * A signing secret is kept sealed for this user and this webhook, beside who signs with it (`signer`): a delivery's
+ * signature is checked with the secret itself, so a digest would not do. A webhook gets a Windlass secret unless its
+ * owner gives a sender's own (Sentry, PagerDuty) or asks for none; an unsigned webhook's deliveries file drafts.
+ * Each good signature is remembered for as long as it could pass (`hook_seen`), so the same delivery sent again is
+ * not taken twice.
  */
 
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { RawAccess } from "rivetkit/db";
 import {
 	type CreateHookInput,
 	type GithubId,
 	type Hook,
 	type HookPreset,
+	HOOK_SIGNERS,
+	type HookSigner,
 	HOST_IDS,
 	type HostId,
 	type ItemMode,
@@ -29,8 +34,9 @@ import { isGithubId } from "../github/ids.js";
 import { MINUTE_MS } from "../http-limits.js";
 import { openSecret, sealSecret } from "../repo-secrets.js";
 import { serverSealer } from "../signin/seal.js";
+import { checkSignature, type SignatureResult } from "./signature.js";
 
-export const HOOK_TABLES = [
+const HOOK_TABLES = [
 	`CREATE TABLE IF NOT EXISTS hook (
 		id TEXT PRIMARY KEY,
 		name TEXT NOT NULL,
@@ -39,6 +45,7 @@ export const HOOK_TABLES = [
 		mode TEXT NOT NULL,
 		digest TEXT NOT NULL UNIQUE,
 		signing TEXT,
+		signer TEXT,
 		created_at INTEGER NOT NULL,
 		used_at INTEGER,
 		window_count INTEGER NOT NULL DEFAULT 0,
@@ -55,11 +62,29 @@ export const HOOK_TABLES = [
 		task TEXT NOT NULL,
 		at INTEGER NOT NULL,
 		due_at INTEGER NOT NULL,
-		attempts INTEGER NOT NULL DEFAULT 0
+		attempts INTEGER NOT NULL DEFAULT 0,
+		start INTEGER NOT NULL DEFAULT 0
 	)`,
 	// Repeats of an alert whose item is still open: how many, and when the item was last told.
 	"CREATE TABLE IF NOT EXISTS hook_repeat (base TEXT PRIMARY KEY, item TEXT NOT NULL, times INTEGER NOT NULL, noted_at INTEGER NOT NULL)",
+	// The good signatures of deliveries taken, until they could no longer pass: the same delivery again is not taken.
+	"CREATE TABLE IF NOT EXISTS hook_seen (hook TEXT NOT NULL, digest TEXT NOT NULL, until INTEGER NOT NULL, PRIMARY KEY (hook, digest))",
 ];
+
+/** Makes the tables, and adds the columns later versions added to tables an older version made. */
+export async function prepareHookTables(db: Pick<RawAccess, "execute">): Promise<void> {
+	for (const table of HOOK_TABLES) await db.execute(table);
+	const has = async (table: string, column: string) =>
+		(await db.execute<{ name: string }>(`PRAGMA table_info(${table})`)).some(row => row.name === column);
+	if (!(await has("hook", "signer"))) {
+		await db.execute("ALTER TABLE hook ADD COLUMN signer TEXT");
+		// Before there was a choice, every secret was Windlass's own.
+		await db.execute("UPDATE hook SET signer = 'windlass' WHERE signing IS NOT NULL");
+	}
+	// A delivery taken before this was known is filed as a draft.
+	if (!(await has("hook_delivery", "start")))
+		await db.execute("ALTER TABLE hook_delivery ADD COLUMN start INTEGER NOT NULL DEFAULT 0");
+}
 
 /** A user id as the platform makes them (signin/material.ts): letters, digits, `_` and `-`. */
 const UID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -70,7 +95,7 @@ const SEAL_SCOPE = "inbound-webhook";
 
 export class HookProblem extends Error {
 	constructor(
-		readonly code: "bad_input" | "too_many_hooks",
+		readonly code: "bad_input" | "too_many_hooks" | "hook_not_found",
 		message: string,
 	) {
 		super(message);
@@ -102,14 +127,15 @@ type Row = {
 	branch: string;
 	mode: string;
 	signing: string | null;
+	signer: string | null;
 	created_at: number;
 	used_at: number | null;
 	problem: string | null;
 };
-const COLUMNS = "id, name, repository, branch, mode, signing, created_at, used_at, problem";
+const COLUMNS = "id, name, repository, branch, mode, signing, signer, created_at, used_at, problem";
 
 /** A webhook as its owner's actor reads it: what the contract shows, and its sealed signing secret. */
-export type StoredHook = Hook & { signing: string | null };
+export type StoredHook = Hook & { sealed: string | null };
 
 function hookOf(row: Row): StoredHook {
 	return {
@@ -118,16 +144,16 @@ function hookOf(row: Row): StoredHook {
 		repository: JSON.parse(row.repository) as HookRepository,
 		branch: row.branch,
 		mode: row.mode as ItemMode,
-		signed: row.signing !== null,
+		signing: row.signing === null ? null : ((row.signer ?? "windlass") as HookSigner),
 		createdAt: row.created_at,
 		usedAt: row.used_at,
 		problem: row.problem,
-		signing: row.signing,
+		sealed: row.signing,
 	};
 }
 
 /** What the contract shows of a webhook: never its sealed secret. */
-const shown = ({ signing: _signing, ...hook }: StoredHook): Hook => hook;
+const shown = ({ sealed: _sealed, ...hook }: StoredHook): Hook => hook;
 
 export async function listHooks(db: RawAccess): Promise<Hook[]> {
 	const rows = await db.execute<Row>(`SELECT ${COLUMNS} FROM hook ORDER BY created_at DESC, id`);
@@ -139,13 +165,41 @@ export async function readHook(db: RawAccess, id: string): Promise<StoredHook | 
 	return row ? hookOf(row) : null;
 }
 
+/** How a webhook is to be signed: by whom, and the sender's own secret where the sender makes it. */
+export type HookSigning =
+	| { signer: "windlass"; secret?: undefined }
+	| { signer: "sentry" | "pagerduty"; secret: string };
+
+/** A signing choice as given, checked; null for `none`, where `allowNone`. */
+export function cleanSigning(signing: unknown, secret: unknown, allowNone: boolean): HookSigning | null {
+	const bad = (message: string) => new HookProblem("bad_input", message);
+	const signer = signing ?? "windlass";
+	if (signer === "none" && allowNone) return null;
+	if (!HOOK_SIGNERS.includes(signer as HookSigner))
+		throw bad(
+			allowNone
+				? "Choose who signs the webhook's deliveries: windlass, sentry, pagerduty, or none."
+				: "Choose who signs the webhook's deliveries: windlass, sentry or pagerduty.",
+		);
+	if (signer === "windlass") {
+		if (secret !== undefined && secret !== null && secret !== "")
+			throw bad("Windlass makes this webhook's signing secret. Leave the secret out.");
+		return { signer };
+	}
+	const given = typeof secret === "string" ? secret.trim() : "";
+	const sender =
+		signer === "sentry" ? "the client secret of your Sentry integration" : "your PagerDuty subscription's secret";
+	if (!/^[\x21-\x7e]{16,256}$/.test(given)) throw bad(`Paste ${sender}: 16 to 256 characters, without spaces.`);
+	return { signer: signer as "sentry" | "pagerduty", secret: given };
+}
+
 /** What `createHook` was asked for, checked as far as its text goes: the repository is checked by its host. */
 export function cleanHookInput(input: unknown): {
 	name: string;
 	repository: { provider: HostId; id: GithubId };
 	branch: string;
 	mode: ItemMode;
-	signed: boolean;
+	signing: HookSigning | null;
 } {
 	const given = (typeof input === "object" && input !== null ? input : {}) as Partial<
 		Record<keyof CreateHookInput, unknown>
@@ -167,15 +221,21 @@ export function cleanHookInput(input: unknown): {
 		throw bad("Choose one of the repository's branches, or leave the branch out for its default branch.");
 	const mode = given.mode ?? "single";
 	if (mode !== "single" && mode !== "orchestrate") throw bad("Choose Quick or Plan first for the webhook's items.");
-	if (given.signed !== undefined && given.signed !== null && typeof given.signed !== "boolean")
-		throw bad("Say yes or no to signing the webhook's deliveries.");
 	return {
 		name,
 		repository: { provider: provider as HostId, id: repository.id },
 		branch,
 		mode,
-		signed: !!given.signed,
+		signing: cleanSigning(given.signing, given.secret, true),
 	};
+}
+
+/** The secret to keep for a signing choice, and the one to show its owner once (a Windlass secret only). */
+function secretFor(signing: HookSigning | null): { kept: string | null; shown: string | null } {
+	if (signing === null) return { kept: null, shown: null };
+	if (signing.signer !== "windlass") return { kept: signing.secret, shown: null };
+	const made = SIGNING_PREFIX + randomBytes(32).toString("base64url");
+	return { kept: made, shown: made };
 }
 
 /**
@@ -185,29 +245,50 @@ export function cleanHookInput(input: unknown): {
 export async function createHook(
 	db: RawAccess,
 	uid: string,
-	input: { name: string; repository: HookRepository; branch: string; mode: ItemMode; signed: boolean },
+	input: { name: string; repository: HookRepository; branch: string; mode: ItemMode; signing: HookSigning | null },
 	now: number,
 ): Promise<{ hook: Hook; address: string; signingSecret: string | null }> {
 	const id = `hook_${randomBytes(8).toString("hex")}`;
 	const address = `${uid}.${randomBytes(32).toString("base64url")}`;
-	const signingSecret = input.signed ? SIGNING_PREFIX + randomBytes(32).toString("base64url") : null;
+	const secret = secretFor(input.signing);
 	await db.execute(
-		`INSERT INTO hook (id, name, repository, branch, mode, digest, signing, created_at)
-		SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM hook) < ?`,
+		`INSERT INTO hook (id, name, repository, branch, mode, digest, signing, signer, created_at)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM hook) < ?`,
 		id,
 		input.name,
 		JSON.stringify(input.repository),
 		input.branch,
 		input.mode,
 		digestOf(address),
-		signingSecret === null ? null : sealSecret(serverSealer(), uid, SEAL_SCOPE, id, signingSecret),
+		secret.kept === null ? null : sealSecret(serverSealer(), uid, SEAL_SCOPE, id, secret.kept),
+		input.signing?.signer ?? null,
 		now,
 		MAX_HOOKS,
 	);
 	const hook = await readHook(db, id);
 	if (!hook)
 		throw new HookProblem("too_many_hooks", `You have ${MAX_HOOKS} webhooks, which is the most. Revoke one first.`);
-	return { hook: shown(hook), address, signingSecret };
+	return { hook: shown(hook), address, signingSecret: secret.shown };
+}
+
+/** Gives a webhook a new way of signing. Deliveries signed the old way are refused from now on. */
+export async function setHookSigning(
+	db: RawAccess,
+	uid: string,
+	id: unknown,
+	signing: HookSigning,
+): Promise<{ hook: Hook; signingSecret: string | null }> {
+	const before = typeof id === "string" ? await readHook(db, id) : null;
+	if (!before) throw new HookProblem("hook_not_found", "That webhook does not exist.");
+	const secret = secretFor(signing);
+	await db.execute(
+		"UPDATE hook SET signing = ?, signer = ? WHERE id = ?",
+		sealSecret(serverSealer(), uid, SEAL_SCOPE, before.id, secret.kept!),
+		signing.signer,
+		before.id,
+	);
+	await db.execute("DELETE FROM hook_seen WHERE hook = ?", before.id);
+	return { hook: shown((await readHook(db, before.id))!), signingSecret: secret.shown };
 }
 
 /** Revokes a webhook, with the deliveries it took and has not filed. */
@@ -215,12 +296,14 @@ export async function revokeHook(db: RawAccess, id: unknown): Promise<void> {
 	if (typeof id !== "string") return;
 	await db.execute("DELETE FROM hook WHERE id = ?", id);
 	await db.execute("DELETE FROM hook_delivery WHERE hook = ?", id);
+	await db.execute("DELETE FROM hook_seen WHERE hook = ?", id);
 }
 
 /** Every webhook of the user, as sign-out everywhere revokes them with the API tokens. */
 export async function revokeAllHooks(db: Pick<RawAccess, "execute">): Promise<void> {
 	await db.execute("DELETE FROM hook");
 	await db.execute("DELETE FROM hook_delivery");
+	await db.execute("DELETE FROM hook_seen");
 }
 
 /** Finds the webhook of an address and charges the delivery to its minute, in one write on the owning actor. */
@@ -246,13 +329,36 @@ export async function useHook(
 	return known.length ? "limited" : "invalid";
 }
 
-/** Whether `header` (`sha256=<hex>`) is the HMAC-SHA256 of the raw body under the webhook's signing secret. */
-export function signatureMatches(uid: string, hook: StoredHook, body: Buffer, header: string | null): boolean {
-	if (hook.signing === null) return true;
-	const given = /^sha256=([a-f0-9]{64})$/i.exec(header?.trim() ?? "")?.[1];
-	if (!given) return false;
-	const secret = openSecret(serverSealer(), uid, SEAL_SCOPE, hook.id, hook.signing);
-	return timingSafeEqual(Buffer.from(given, "hex"), createHmac("sha256", secret).update(body).digest());
+/** Whether the delivery is signed as the webhook's signer signs, under its secret (hooks/signature.ts). */
+export function checkHookSignature(
+	uid: string,
+	hook: StoredHook & { signing: HookSigner; sealed: string },
+	body: Buffer,
+	header: (name: string) => string | null,
+	now: number,
+): SignatureResult {
+	const secret = openSecret(serverSealer(), uid, SEAL_SCOPE, hook.id, hook.sealed);
+	return checkSignature(hook.signing, secret, body, header, now);
+}
+
+/**
+ * Remembers a good signature until `until`, and says whether it is new: false when the same delivery was taken
+ * before. Signatures no longer of use are dropped first.
+ */
+export async function firstSeen(db: RawAccess, hook: string, digest: string, now: number, until: number) {
+	await db.execute("DELETE FROM hook_seen WHERE until < ?", now);
+	const rows = await db.execute(
+		"INSERT INTO hook_seen (hook, digest, until) VALUES (?, ?, ?) ON CONFLICT DO NOTHING RETURNING digest",
+		hook,
+		digest,
+		until,
+	);
+	return rows.length > 0;
+}
+
+/** Forgets a signature, for a delivery that was refused after it was remembered: sent again, it is taken. */
+export async function forgetSeen(db: RawAccess, hook: string, digest: string): Promise<void> {
+	await db.execute("DELETE FROM hook_seen WHERE hook = ? AND digest = ?", hook, digest);
 }
 
 /** A delivery taken and waiting to be filed. */
@@ -266,16 +372,18 @@ export interface PendingDelivery {
 	preset: HookPreset;
 	task: { title: string; body: string; acceptance: string[] };
 	attempts: number;
+	/** Whether its item starts at once: the delivery was signed. An unsigned one files a draft. */
+	start: boolean;
 }
 
-type DeliveryRow = Omit<PendingDelivery, "task"> & { task: string };
+type DeliveryRow = Omit<PendingDelivery, "task" | "start"> & { task: string; start: number };
 
 export async function dueDeliveries(db: RawAccess, now: number): Promise<PendingDelivery[]> {
 	const rows = await db.execute<DeliveryRow>(
-		"SELECT id, hook, alert, base, generation, preset, task, attempts FROM hook_delivery WHERE due_at <= ? ORDER BY id",
+		"SELECT id, hook, alert, base, generation, preset, task, attempts, start FROM hook_delivery WHERE due_at <= ? ORDER BY id",
 		now,
 	);
-	return rows.map(row => ({ ...row, task: JSON.parse(row.task) as PendingDelivery["task"] }));
+	return rows.map(row => ({ ...row, task: JSON.parse(row.task) as PendingDelivery["task"], start: row.start === 1 }));
 }
 
 /**

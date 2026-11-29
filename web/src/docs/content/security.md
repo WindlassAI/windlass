@@ -17,7 +17,7 @@ If the relay cannot be started, the turn fails. The platform never falls back to
 
 ## Signing out on all devices
 
-In **Settings**, choose **Sign out everywhere** to end all browser sign-ins for your account. Leave **Also revoke all API tokens** checked to disable every API token, including any created by someone with access to your browser sign-in. Clearing it keeps those tokens valid. Running agents and paired machines keep working. On the **Machines** page, review your pairings and [remove any unfamiliar machines](/docs/machines#remove-a-machine).
+In **Settings**, choose **Sign out everywhere** to end all browser sign-ins for your account. Leave **Also revoke all API tokens and webhooks, and pause every schedule** checked to disable every API token and webhook and pause every schedule, including any created by someone with access to your browser sign-in. Clearing it keeps them working. Before you resume a schedule, check its text. Running agents and paired machines keep working. On the **Machines** page, review your pairings and [remove any unfamiliar machines](/docs/machines#remove-a-machine).
 
 ## Where sandboxes run
 

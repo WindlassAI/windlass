@@ -7,7 +7,8 @@
  *                                to file). The item is made afterwards.
  *
  * The address names its user, whose `user` actor decides everything (actors/user-hooks.ts): whether the address is
- * good, the signature where the webhook has a signing secret, and what the payload files. Refusals answer
+ * good, the signature (by the webhook's signer: Windlass, Sentry or PagerDuty) and whether the same delivery was
+ * taken before, and what the payload files. Refusals answer
  * `{ code, message }`; neither an answer nor a log line carries the address or a secret.
  */
 
@@ -16,17 +17,20 @@ import { isActorGone } from "../actors/internal.js";
 import type { HookDelivery } from "../actors/user-hooks.js";
 import { describeError } from "../auth.js";
 import { config, ownEngineEndpoint } from "../config.js";
-import { HOOK_DEDUPE_HEADER, HOOK_SIGNATURE_HEADER, HOOKS_PATH, MAX_HOOK_BODY_BYTES } from "../contract.js";
+import { HOOK_DEDUPE_HEADER, HOOKS_PATH, MAX_HOOK_BODY_BYTES } from "../contract.js";
 import { AddressBudget, clientAddress, rateLimited } from "../http-limits.js";
 import type { Registry } from "../registry.js";
 import { issueServiceToken } from "../tokens.js";
+import { SIGNATURE_HEADERS } from "./signature.js";
 import { hookOwner } from "./store.js";
 
 const requests = new AddressBudget(config.httpLimits.hookAddress);
 const failures = new AddressBudget(config.httpLimits.webhookRefusals);
 
-/** The headers a preset reads to tell its sender, the dedupe header and the signature: nothing else leaves the route. */
-const FORWARDED = [HOOK_SIGNATURE_HEADER, HOOK_DEDUPE_HEADER, "sentry-hook-resource", "x-pagerduty-signature"];
+/** The headers a preset reads to tell its sender, the dedupe header and each signer's: nothing else leaves the route. */
+const FORWARDED = [
+	...new Set([...SIGNATURE_HEADERS, HOOK_DEDUPE_HEADER, "sentry-hook-resource", "x-pagerduty-signature"]),
+];
 
 const json = (status: number, body: unknown) =>
 	Response.json(body, { status, headers: { "cache-control": "no-store" } });

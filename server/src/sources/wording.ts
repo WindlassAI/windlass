@@ -355,8 +355,9 @@ export const refusals = {
 	read: (a: Asker) =>
 		`${a.who}, Windlass can't start this: you need write access to ${a.repo ?? "this repository"}. Ask someone with write access to ${a.ask}.`,
 	archived: (a: Asker) => `${a.who}, Windlass can't work on an archived repository. Unarchive it, then ${a.again}.`,
-	daily: (a: Asker, limit: number, now = Date.now()) =>
-		`${a.who}, Windlass didn't start this: you've filed ${limit} work items today, your daily limit (items from every source count). ${capital(a.again)} ${(a.resetAt ?? utcReset)(nextUtcMidnight(now), now)}.`,
+	/** `_limit` is not said: on a public issue the number would show the account's limit and how much it filed today. */
+	daily: (a: Asker, _limit: number, now = Date.now()) =>
+		`${a.who}, Windlass didn't start this: your daily limit of work items is reached (items from every source count). ${capital(a.again)} ${(a.resetAt ?? utcReset)(nextUtcMidnight(now), now)}.`,
 	other: (a: Asker) =>
 		`${a.who}, another person's Windlass work item already covers this issue. A new one can start once that one ends.`,
 	planOff: (a: Asker, quickLabel: string) =>

@@ -135,10 +135,17 @@ import * as jira from "./user-jira.js";
 import type { JiraItemWrite } from "./internal.js";
 import type { JiraDelivery } from "../jira/webhook.js";
 import { openUserGitlab } from "./user-gitlab.js";
-import { SCHEDULE_ACTION, SCHEDULE_TABLES, scheduleActions, wakeSchedules } from "./user-schedules.js";
+import {
+	pauseAllSchedules,
+	pauseSchedulesIn,
+	SCHEDULE_ACTION,
+	SCHEDULE_TABLES,
+	scheduleActions,
+	wakeSchedules,
+} from "./user-schedules.js";
 import { SLACK_TABLES, slackSettingsActions } from "./user-slack.js";
 import { HOOK_DRAIN_ACTION, type HookDelivery, hookSettingsActions, receiveHook } from "./user-hooks.js";
-import { HOOK_TABLES, revokeAllHooks } from "../hooks/store.js";
+import { prepareHookTables, revokeAllHooks } from "../hooks/store.js";
 import { IDENTITY_TABLES, linkedAccountActions } from "./user-identity.js";
 import {
 	LINEAR_TABLES,
@@ -1876,8 +1883,10 @@ async function revokeTokens(c: RevocationContext, revokeApiTokens = false): Prom
 	const job = await c.schedule.after(DISCONNECT_DELAYS[0], RETRY_DISCONNECT, 1);
 	const gen = await c.db.transaction(async tx => {
 		if (revokeApiTokens) await tx.execute("DELETE FROM api_token");
-		// A webhook's address files work as a token does: it goes with them.
+		// A webhook's address files work as a token does: it goes with them. A schedule files trusted work on its own,
+		// so it is paused: one left by whoever had a session does not keep running.
 		if (revokeApiTokens) await revokeAllHooks(tx);
+		if (revokeApiTokens) await pauseSchedulesIn(tx);
 		const [row] = await tx.execute<{ gen: number }>(
 			"UPDATE token_generation SET gen = gen + 1, disconnect_job = ? WHERE id = 1 RETURNING gen",
 			job,
@@ -2054,7 +2063,7 @@ export const user = actor({
 			// Before the column checks below: the API token table is one of them.
 			for (const table of ITEM_TABLES) await db.execute(table);
 			for (const table of SCHEDULE_TABLES) await db.execute(table);
-			for (const table of HOOK_TABLES) await db.execute(table);
+			await prepareHookTables(db);
 			await db.execute(READINESS_TABLE);
 			await db.execute(
 				"CREATE TABLE IF NOT EXISTS setup_offer(project TEXT, offer TEXT, earned INTEGER, off INTEGER, PRIMARY KEY(project,offer))",
@@ -2252,7 +2261,10 @@ export const user = actor({
 		},
 		signOutEverywhere: async (c, options?: { revokeApiTokens: boolean }): Promise<void> => {
 			requireUser(c);
-			await revokeTokens(c, options?.revokeApiTokens === true);
+			const revokeApiTokens = options?.revokeApiTokens === true;
+			await revokeTokens(c, revokeApiTokens);
+			// Again behind any schedule change under way, and the timer comes down.
+			if (revokeApiTokens) await pauseAllSchedules(c);
 		},
 		internalLimitHistory: async (c, operator: string, before?: number) => {
 			requireServiceFor(c, limitsSubject(c.key[0]!, operator));
@@ -2540,6 +2552,7 @@ export const user = actor({
 		hooks: hookSettingsActions.hooks,
 		createHook: hookSettingsActions.createHook,
 		revokeHook: hookSettingsActions.revokeHook,
+		setHookSigning: hookSettingsActions.setHookSigning,
 		internalHookDeliver: (c, input: HookDelivery) => receiveHook(c, input),
 		[HOOK_DRAIN_ACTION]: (c): Promise<void> => itemActions.internalHookDrain(c, itemSession(c)),
 		internalApiCreateItem: (c, input: { token: string; item: CreateItemInput }): Promise<ItemSummary> =>

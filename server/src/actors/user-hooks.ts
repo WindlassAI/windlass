@@ -4,7 +4,8 @@
  * (issue-intake.ts).
  *
  * A delivery is answered as soon as it is decided and saved; its item is made afterwards, by the actor's own
- * schedule. While an alert's item is open a repeat of it only adds a line to that item; for a while after the item
+ * schedule. A signed webhook takes only deliveries its signer signed, each once, and their items start at once; an
+ * unsigned webhook's items are drafts, since anyone who learns its address can post to it. While an alert's item is open a repeat of it only adds a line to that item; for a while after the item
  * ended a repeat is dropped; after that it is filed again.
  */
 
@@ -20,8 +21,8 @@ import {
 	type GithubId,
 	type Hook,
 	HOOK_DEDUPE_HEADER,
-	HOOK_SIGNATURE_HEADER,
 	HOOKS_PATH,
+	type HookSigningInput,
 	type HostId,
 	type ItemSummary,
 	type SessionRepository,
@@ -31,10 +32,14 @@ import type { WebhookBinding } from "../factory/intake.js";
 import { githubApp } from "../github/app.js";
 import { problemOf, resolveBoundRepository, resolveRepository } from "../github/repos.js";
 import {
+	checkHookSignature,
 	cleanHookInput,
+	cleanSigning,
 	countRepeat,
 	createHook,
 	dueDeliveries,
+	firstSeen,
+	forgetSeen,
 	hookOwner,
 	HookProblem,
 	type HookRepository,
@@ -42,7 +47,7 @@ import {
 	type PendingDelivery,
 	readHook,
 	revokeHook,
-	signatureMatches,
+	setHookSigning,
 	useHook,
 } from "../hooks/store.js";
 import { hookTask } from "../hooks/task.js";
@@ -177,12 +182,29 @@ export const hookSettingsActions = {
 			requireUser({ key: c.key, conn: c.conn, vars: { tokenGen: gen } });
 			return hookInput(() => createHook(tx, profile.uid, { ...asked, repository: bound.repository }, Date.now()));
 		});
-		console.log(`[wlp] hook.created uid=${profile.uid} hook=${made.hook.id} signed=${made.hook.signed}`);
+		console.log(`[wlp] hook.created uid=${profile.uid} hook=${made.hook.id} signing=${made.hook.signing ?? "none"}`);
 		return {
 			hook: made.hook,
 			url: publicUrl() + HOOKS_PATH + made.address,
 			signingSecret: made.signingSecret,
+			warning: made.hook.signing === null ? UNSIGNED_WARNING : null,
 		};
+	},
+
+	setHookSigning: async (
+		c: ItemsCtx,
+		id: string,
+		input: HookSigningInput,
+	): Promise<{ hook: Hook; signingSecret: string | null }> => {
+		const profile = requireUser(c);
+		enabled();
+		const changed = await hookInput(async () => {
+			const given = (typeof input === "object" && input !== null ? input : {}) as Partial<HookSigningInput>;
+			const signing = cleanSigning(given.signing, given.secret, false)!;
+			return setHookSigning(c.db, profile.uid, id, signing);
+		});
+		console.log(`[wlp] hook.signing uid=${profile.uid} hook=${changed.hook.id} signing=${changed.hook.signing}`);
+		return changed;
 	},
 
 	revokeHook: async (c: ItemsCtx, id: string): Promise<Hook[]> => {
@@ -207,6 +229,10 @@ export interface HookDelivery {
 	/** The request's headers a preset or the signature check may read, by lower-case name. */
 	headers: Record<string, string>;
 }
+
+/** What the owner of an unsigned webhook is told when it is made. */
+const UNSIGNED_WARNING =
+	"This webhook is not signed: anyone who learns its address can file work items with it. Each delivery files a draft that waits for you to start it. To have them start at once, give it a signing secret with setHookSigning.";
 
 /** What the sender is told: taken to be filed, a repeat of an alert already filed, or nothing to file. */
 export type HookReceipt = { status: "accepted" | "repeat" | "ignored"; message: string };
@@ -245,11 +271,41 @@ export async function receiveHook(c: ItemsCtx, input: HookDelivery): Promise<Hoo
 	const headers = input.headers ?? {};
 	const header = (name: string) => headers[name] ?? null;
 	const body = Buffer.from(typeof input.body === "string" ? input.body : "", "base64");
-	if (!signatureMatches(profile.uid, hook, body, header(HOOK_SIGNATURE_HEADER)))
-		throw new UserError(
-			"The signature does not match. Sign the raw body with this webhook's signing secret: X-Windlass-Signature: sha256=<hex HMAC-SHA256>.",
-			{ code: "bad_signature" },
+	const signed = hook.signing !== null && hook.sealed !== null;
+	let seen: string | null = null;
+	if (hook.signing !== null && hook.sealed !== null) {
+		const check = checkHookSignature(
+			profile.uid,
+			{ ...hook, signing: hook.signing, sealed: hook.sealed },
+			body,
+			header,
+			now,
 		);
+		if (!check.ok) throw new UserError(check.message, { code: "bad_signature" });
+		// The same delivery sent again (a retry whose answer was lost, or a copy someone kept) is not taken twice.
+		if (!(await firstSeen(c.db, hook.id, check.digest, now, now + check.keepMs)))
+			return { status: "ignored", message: "This delivery was taken before, so nothing new was filed." };
+		seen = check.digest;
+	}
+	try {
+		return await decideDelivery(c, profile.uid, hook, body, header, now, signed);
+	} catch (error) {
+		// Refused (the daily cap, a body that is not JSON): the same delivery sent again later is taken.
+		if (seen !== null) await forgetSeen(c.db, hook.id, seen);
+		throw error;
+	}
+}
+
+/** What a delivery that passed its webhook's checks files, saved to be filed. */
+async function decideDelivery(
+	c: ItemsCtx,
+	uid: string,
+	hook: { id: string; name: string },
+	body: Buffer,
+	header: (name: string) => string | null,
+	now: number,
+	signed: boolean,
+): Promise<HookReceipt> {
 	let payload: unknown;
 	try {
 		payload = JSON.parse(body.toString("utf8"));
@@ -268,8 +324,8 @@ export async function receiveHook(c: ItemsCtx, input: HookDelivery): Promise<Hoo
 		const { times, tell } = await countRepeat(c.db, base, found.open, now, HOOK_TIMING.noteEveryMs);
 		if (tell)
 			void c
-				.keepAwake(itemActor(c, profile.uid, found.open).internalHookRepeat(times))
-				.catch(error => console.error(`[wlp] hook.repeat.failed uid=${profile.uid}: ${errorText(error)}`));
+				.keepAwake(itemActor(c, uid, found.open).internalHookRepeat(times))
+				.catch(error => console.error(`[wlp] hook.repeat.failed uid=${uid}: ${errorText(error)}`));
 		return repeat;
 	}
 	if (found.ended && now - (found.ended.endedAt ?? found.ended.updatedAt) < HOOK_TIMING.quietMs)
@@ -280,7 +336,7 @@ export async function receiveHook(c: ItemsCtx, input: HookDelivery): Promise<Hoo
 			metadata: { retryAfter: untilMidnight(now) },
 		});
 	await c.db.execute(
-		"INSERT OR IGNORE INTO hook_delivery (hook, alert, base, generation, preset, task, at, due_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		"INSERT OR IGNORE INTO hook_delivery (hook, alert, base, generation, preset, task, at, due_at, start) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		hook.id,
 		made.dedupe,
 		base,
@@ -289,9 +345,15 @@ export async function receiveHook(c: ItemsCtx, input: HookDelivery): Promise<Hoo
 		JSON.stringify(made.task),
 		now,
 		now,
+		Number(signed),
 	);
 	await c.schedule.at(now, HOOK_DRAIN_ACTION);
-	return { status: "accepted", message: "Taken. A work item is being filed." };
+	return signed
+		? { status: "accepted", message: "Taken. A work item is being filed." }
+		: {
+				status: "accepted",
+				message: "Taken. This webhook is not signed, so a draft work item is being filed for its owner to start.",
+			};
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -323,7 +385,7 @@ async function fileDelivery(c: ItemsCtx, delivery: PendingDelivery, file: FileHo
 		throw error;
 	}
 	const branch = hook.branch || bound.defaultBranch;
-	const input = intakeInput(delivery.task, hook.mode, { id: bound.repository.id, branch }, true, key);
+	const input = intakeInput(delivery.task, hook.mode, { id: bound.repository.id, branch }, delivery.start, key);
 	try {
 		await file(profile, input, {
 			hookId: hook.id,

@@ -15,7 +15,7 @@ Start with the area guide below before editing its code. Paths are repository-ro
 - `server/src/jira/` holds Jira Cloud OAuth, site discovery and signed dynamic webhooks; `server/src/actors/jira-site.ts` keeps the filings.
 - `server/src/slack/` verifies Slack requests, connects workspaces, and posts item threads, plans and questions.
 - `server/src/schedules/` reads a schedule's recurrence: five cron fields in a time zone (`server/src/schedules/cron.ts`, browser-safe). `server/src/actors/user-schedules.ts` keeps the schedules and files their items.
-- `server/src/hooks/` is webhooks that file work items: the `/hooks/…` route (`server/src/hooks/route.ts`), the store of a user's webhooks, and the presets that read a Sentry, PagerDuty or Alertmanager payload; `server/src/actors/user-hooks.ts` decides and files each delivery.
+- `server/src/hooks/` is webhooks that file work items: the `/hooks/…` route (`server/src/hooks/route.ts`), the store of a user's webhooks, the presets that read a Sentry, PagerDuty or Alertmanager payload, and the signature check for each signer (`server/src/hooks/signature.ts`); `server/src/actors/user-hooks.ts` decides and files each delivery.
 - `server/src/runner/` is the server side of the machine runner protocol; see `server/src/runner/AGENTS.md`.
 - `server/src/signin/` runs harness sign-ins and seals their credentials; see `server/src/signin/AGENTS.md`.
 - `server/src/credentials/` keeps what pays for model requests: Settings keys and connected plans; see `server/src/credentials/AGENTS.md`.
