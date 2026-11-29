@@ -14,6 +14,7 @@ import { isAddressed } from "../codehost/address.js";
 import { marker, postOnce, type IssueWriter } from "../codehost/issue-notes.js";
 import { askerOn } from "../sources/issue.js";
 import { refusals } from "../sources/wording.js";
+import { slackAsker, slackReplies } from "../slack/words.js";
 import { serviceParams } from "../auth.js";
 import type { JiraReservation } from "./jira-site.js";
 import { mayUse } from "../access.js";
@@ -520,14 +521,14 @@ export async function fileSlackRequest(
 	file: (profile: UserProfile, filing: { input: CreateItemInput; binding: SlackBinding }) => Promise<ItemSummary>,
 ): Promise<TrackerFiled> {
 	const { profile, github: connection } = c.vars;
-	if (!profile || !mayUse(profile, config.access))
-		return { kind: "refused", reason: "This account cannot file work items here." };
-	if (!config.items) return { kind: "refused", reason: trackerRefusals.off };
 	const d = f.delivery;
+	const asker = slackAsker(d.userId, f.repository);
+	if (!profile || !mayUse(profile, config.access)) return { kind: "refused", reason: refusals.access(asker) };
+	if (!config.items) return { kind: "refused", reason: refusals.off(asker) };
 	const parsed = taskOfSlack(d.text);
-	if (!parsed) return { kind: "refused", reason: "Include a description of the work to file." };
+	if (!parsed) return { kind: "refused", reason: slackReplies.usage };
 	const app = githubApp();
-	if (!app || !connection) return { kind: "refused", reason: "Connect GitHub in Windlass Settings to file here." };
+	if (!app || !connection) return { kind: "refused", reason: refusals.codeHost(asker, "GitHub") };
 	let repository;
 	try {
 		const { installation } = await resolveRepository(app, connection, f.repository.id, "read");
@@ -536,14 +537,14 @@ export async function fileSlackRequest(
 	} catch (error) {
 		const failure = problemOf(error, connection.user.login);
 		if (failure.code === "github_failed" || failure.code === "github_unreachable") throw failure;
-		return { kind: "refused", reason: "Your GitHub account needs write access to the mapped repository." };
+		return { kind: "refused", reason: refusals.read(asker) };
 	}
 	const key = "slack:" + createHash("sha256").update(`${d.teamId}:${d.deliveryId}`).digest("hex");
 	const held = c.vars.items.created.get(intakeScope(key));
 	if (held && c.vars.items.items.has(held.id)) return { kind: "exists", itemId: held.id };
 	const resumed = held && (await existingItem(c, profile.uid, held.id));
 	const cap = resumed ? null : await quotaRefusal(c, held?.id);
-	if (cap !== null) return { kind: "refused", reason: trackerRefusals.daily(cap, "Slack"), dailyCap: true };
+	if (cap !== null) return { kind: "refused", reason: refusals.daily(asker, cap), dailyCap: true };
 	const mode = issueMode(parsed.quick ? "quick" : "", [], process.env.WLP_FACTORY_ORCHESTRATE !== "0");
 	const input = intakeInput(parsed.task, mode.mode, { id: repository.id, branch: repository.defaultBranch }, true, key);
 	const binding = {
@@ -552,6 +553,7 @@ export async function fileSlackRequest(
 		threadTs: d.threadTs,
 		generation: f.generation,
 		...(f.filer && { filer: f.filer }),
+		modeReason: mode.reason,
 	};
 	const item = await file(profile, { input, binding });
 	return { kind: "filed", itemId: item.id, state: item.state };

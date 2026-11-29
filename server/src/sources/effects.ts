@@ -140,20 +140,26 @@ function jiraEffects(rendering: Rendering): JiraEffect[] {
 	return effects;
 }
 
-/** Posts in the item's thread: its root, plans and questions (edited once they close), the pull request and the end. */
+/**
+ * Posts in the item's thread: its status message (edited as the item moves), plans and questions (their buttons
+ * replaced once they close), the pull request, the hand-off for review, the end, and running again.
+ */
 function slackEffects({ updates, next }: Rendering): SlackEffect[] {
 	const effects: SlackEffect[] = [];
 	const add = (event: SlackEffect["event"], identity = "", extra: Partial<SlackEffect> = {}) =>
 		effects.push({ kind: "slack_write", event, key: [next.id, event, identity].join(":"), ...extra });
 	for (const update of updates) {
 		if (update.kind === "filed") add("started");
-		else if (update.kind === "question_resolved")
-			add("resolved", update.question, { question: update.question, line: resolvedText(update.how) });
-		else if (update.kind === "question" || update.kind === "plan")
+		else if (update.kind === "question_resolved") {
+			const asked = update.how !== "closed" && update.how.note ? { asked: update.how.note.slice(0, 200) } : {};
+			add("resolved", update.question, { question: update.question, line: resolvedText(update.how), ...asked });
+		} else if (update.kind === "question" || update.kind === "plan")
 			add(update.kind, update.question, { question: update.question });
 		else if (update.kind === "pr" && update.pr) add("pr", String(update.pr.number));
-		else if (update.kind === "done" || update.kind === "failed" || update.kind === "cancelled")
-			add(update.kind, String(next.revision));
+		else if (update.kind === "handed_over") add("ready", String(next.revision));
+		else if (update.kind === "done") add("done", String(next.revision));
+		else if (update.kind === "failed" || update.kind === "cancelled" || update.kind === "reopened")
+			add(update.kind, String(next.revision), { note: { kind: update.kind, by: update.by, why: update.why } });
 	}
 	return effects;
 }

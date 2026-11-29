@@ -5,6 +5,7 @@ import { isActorGone } from "../actors/internal.js";
 import { config, ownEngineEndpoint, slackConfig } from "../config.js";
 import { AddressBudget, clientAddress, rateLimited } from "../http-limits.js";
 import type { Registry } from "../registry.js";
+import { isResponseUrl } from "./app.js";
 
 export const SLACK_EVENTS_PATH = "/slack/events",
 	SLACK_COMMANDS_PATH = "/slack/commands";
@@ -15,6 +16,8 @@ export interface SlackDelivery {
 	userId: string;
 	threadTs: string | null;
 	text: string;
+	/** A slash command's: where private replies go, also in a channel Windlass is not in. */
+	responseUrl?: string;
 }
 
 function parseEvent(raw: string): SlackDelivery | Response | null {
@@ -61,6 +64,7 @@ function parseCommand(raw: string): SlackDelivery | null {
 		userId: form.get("user_id") ?? "",
 		threadTs: form.get("thread_ts"),
 		text: form.get("text") ?? "",
+		...(isResponseUrl(form.get("response_url")) && { responseUrl: form.get("response_url")! }),
 	};
 }
 

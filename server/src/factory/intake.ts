@@ -181,7 +181,8 @@ export interface LinearBinding {
 
 export interface SlackFiling {
 	delivery: SlackDelivery;
-	repository: { id: GithubId };
+	/** The channel's repository, as the mapping names it. */
+	repository: { id: GithubId; owner: string; name: string };
 	generation: string;
 	filer?: import("../contract.js").ItemFiler;
 }
@@ -193,6 +194,8 @@ export interface SlackBinding {
 	generation: string;
 	/** The linked Slack member who asked. */
 	filer?: import("../contract.js").ItemFiler;
+	/** Why it runs as it does (Quick or Plan first). */
+	modeReason?: ModeReason | null;
 }
 
 /** The webhook an item was filed from (hooks/store.ts), and which filing of which of its alerts it is. */

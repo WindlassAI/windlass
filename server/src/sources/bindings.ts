@@ -139,6 +139,7 @@ export function legacyBindings(meta: StoredBindings): SourceBinding[] {
 			mappingGeneration: slack.generation,
 			origin: { author: "", sender: "", trusted: false, ...(slack.filer && { filer: slack.filer }) },
 			trigger: null,
+			...(slack.modeReason && { modeReason: slack.modeReason }),
 		});
 	if (schedule)
 		list.push({

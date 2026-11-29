@@ -30,11 +30,12 @@ export interface EndCause {
 
 /**
  * How a question closed: answered by a person (on the web or in a source), or closed by anything else. `choice` is
- * the answer's label and `picked` its id, both left out when the plan was approved.
+ * the answer's label and `picked` its id, both left out when the plan was approved; `note` what the person asked to
+ * change when they asked for a revised plan.
  */
 export type Resolution =
 	| "closed"
-	| { approved: boolean; choice?: string; picked?: ChoiceId; by: "web" | ExternalActor };
+	| { approved: boolean; choice?: string; picked?: ChoiceId; note?: string; by: "web" | ExternalActor };
 /** The questions that ask to approve the feature plan their turn proposed, as parts or as one implementer. */
 const PLAN_KINDS: ReadonlySet<QuestionKind> = new Set<QuestionKind>([
 	"plan_approval",
@@ -79,7 +80,7 @@ export function resolution(
 	fact: { kind: string },
 	by?: ExternalActor,
 ): Resolution {
-	const f = fact as { kind: string; by?: unknown; choice?: unknown; question?: unknown };
+	const f = fact as { kind: string; by?: unknown; choice?: unknown; question?: unknown; note?: unknown };
 	const approved = f.kind === "approve_plan" || (f.kind === "answer" && f.choice === "approve");
 	const picked = f.kind === "answer" && f.question === question.id ? (f.choice as ChoiceId) : undefined;
 	// One implementer is also accepted where the question did not list it (`singlePlanAlternative`).
@@ -87,7 +88,8 @@ export function resolution(
 		picked &&
 		(question.choices.find(c => c.id === picked)?.label ?? (picked === "run_single" ? CHOICES[picked] : undefined));
 	if (!(approved || choice) || typeof f.by !== "string" || !f.by.startsWith("person:")) return "closed";
-	return { approved, ...(!approved && { choice, picked }), by: by ?? "web" };
+	const note = picked === "revise" && typeof f.note === "string" && f.note.trim() ? { note: f.note.trim() } : {};
+	return { approved, ...(!approved && { choice, picked, ...note }), by: by ?? "web" };
 }
 
 /**

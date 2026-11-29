@@ -72,6 +72,14 @@ export class SlackStandin {
 			this.people.set(token, user);
 			return json({ ok: true, access_token: token, token_type: "Bearer", id_token: "unused" });
 		}
+		// A slash command's reply address: private to the person who typed it.
+		if (url.pathname.startsWith("/respond/") && req.method === "POST") {
+			const body = JSON.parse(Buffer.concat(chunks).toString());
+			if (body.response_type !== "ephemeral") return res.writeHead(400).end();
+			this.payloads.push(body.text);
+			this.privateReplies.push({ user: url.pathname.slice("/respond/".length), text: body.text, thread: null });
+			return res.writeHead(200).end("ok");
+		}
 		const token = req.headers.authorization?.slice(7) ?? "";
 		if (!this.tokens.has(token)) return json({ ok: false, error: "invalid_auth" });
 		switch (url.pathname) {
@@ -205,6 +213,10 @@ export class SlackStandin {
 		};
 	}
 	private threads = 0;
+	/** Where a slash command by `user` is answered. */
+	responseUrl(user = this.member) {
+		return `${this.url}/respond/${user}`;
+	}
 	/** The buttons of a posted message, by action id. */
 	buttons(message: SlackPosted) {
 		return message.blocks.filter(b => b.type === "actions").flatMap(b => b.elements as Block[]);
@@ -221,6 +233,7 @@ export class SlackStandin {
 			user: { id: user },
 			trigger_id: trigger,
 			container: { type: "message", channel_id: message.channel, message_ts: message.ts, thread_ts: message.thread },
+			message: { ts: message.ts, text: message.text, blocks: message.blocks, thread_ts: message.thread },
 			actions: [{ action_id: action.action_id, value: action.value, action_ts: String(Date.now() / 1000) }],
 		});
 	}
