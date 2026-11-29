@@ -22,10 +22,12 @@ import { serverSealer } from "../signin/seal.js";
 import { accountOf, cleanMaterial, NO_MATERIAL, type SignInMaterial, signInOnly } from "../signin/material.js";
 import { connectCodeDigest, connectTransitSubject } from "./connect-code.js";
 import { keyGeneration, MODEL_PROVIDER_TABLES, providerStatuses, savedKey } from "./keys.js";
-import type { HostedCredential } from "../sandbox/harnesses.js";
+import type { ChatgptSignIn, HostedCredential } from "../sandbox/harnesses.js";
+import type { Connections } from "../sandbox/connected-default.js";
 import {
 	claudePlanCheck,
 	connectPlan,
+	loadChatgptSignIn,
 	MODEL_PLAN_TABLES,
 	PlanProblem,
 	planAllowed,
@@ -75,6 +77,21 @@ export async function hostedCredentials(db: DefaultsDb, uid: string): Promise<Ho
 					.map(p => ({ provider: p.provider, plan: true as const, checkedAt: p.checkedAt, models: p.models }))
 			: []),
 	];
+}
+
+/** The ChatGPT sign-in as what pays for Windlass's own models (`chatgptPays`). */
+export async function chatgptSignIn(db: DefaultsDb, uid: string): Promise<ChatgptSignIn> {
+	return { connected: (await loadChatgptSignIn(db)) !== null, plansAllowed: plansAllowed(uid) };
+}
+
+/** What the account connected, as the default agent and place read it (`connectedDefault`). */
+export async function readConnections(
+	db: DefaultsDb,
+	uid: string,
+	machines: Connections["machines"],
+): Promise<Connections> {
+	const [credentials, chatgpt] = await Promise.all([hostedCredentials(db, uid), chatgptSignIn(db, uid)]);
+	return { credentials, chatgpt, machines };
 }
 
 /** The secret behind a reference and its generation (and a ChatGPT plan's token's expiry), or null when none is saved and usable. */

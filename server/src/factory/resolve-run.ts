@@ -10,6 +10,7 @@ import type {
 	SandboxProfileId,
 } from "../contract.js";
 import { usesAccountModels, windlassProvider } from "../sandbox/harnesses.js";
+import { type Connections, connectedDefault } from "../sandbox/connected-default.js";
 import { ITEM_HOSTED_SIZE } from "../contract/hosted-sizes.js";
 
 export type RunRole =
@@ -117,6 +118,22 @@ function runLayers(context: RunContext): [Source, RunSettings][] {
 
 const agentLayerOf = (layers: [Source, RunSettings][]) =>
 	[...layers].reverse().find(([, settings]) => settings.harness != null);
+
+/**
+ * The settings with their lowest layer's agent and place the default the account's connections give now, under the
+ * agent and the place the layers above fix (`connectedDefault`), so the two always make a pair that can run. It is
+ * worked out again wherever an item is placed, never stored as a choice, until the item starts on it: then its
+ * lowest layer keeps the agent it started with. Null connections (the demo) leave it as is.
+ */
+export function withConnectedDefault(context: RunContext, connections: Connections | null): RunContext {
+	if (!connections || context.deployment?.harness) return context;
+	const above = runLayers(context).filter(([source]) => source !== "deployment");
+	const harness = agentLayerOf(above)?.[1].harness;
+	const place = [...above].reverse().find(([, settings]) => settings.place != null)?.[1].place;
+	const found = connectedDefault(connections, { harness, place });
+	const deployment = { ...context.deployment, harness: found.harness, place: found.place };
+	return { ...context, deployment };
+}
 
 /**
  * A saved default with any Windlass model the account's list no longer offers left out, so the next layer's model
