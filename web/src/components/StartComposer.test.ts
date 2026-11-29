@@ -66,8 +66,9 @@ async function settle(steps = 12): Promise<void> {
  * `machines`, the mock also launches Claude Code on a model those machines report, as the server does
  * once runners report their models: it leaves the model out of what it hands on.
  */
-function mock(machines?: (list: MachineSummary[]) => MachineSummary[]): MockClient {
-	const made = withChatgpt(createMockClient({ pace: 0, origin: "http://localhost:5173" }));
+function mock(machines?: (list: MachineSummary[]) => MachineSummary[], chatgpt = true): MockClient {
+	const plain = createMockClient({ pace: 0, origin: "http://localhost:5173" });
+	const made = chatgpt ? withChatgpt(plain) : plain;
 	const user = made.user.bind(made);
 	const session = made.session.bind(made);
 	(made as { user: (auth: AuthResult) => UserApi }).user = who => {
@@ -105,10 +106,12 @@ async function show(
 		who?: AuthResult;
 		repositoryId?: number;
 		machines?: (list: MachineSummary[]) => MachineSummary[];
+		/** Signed in to ChatGPT, which pays for Windlass on Hosted (the default); false: nothing connected. */
+		chatgpt?: boolean;
 		before?(client: MockClient): Promise<void>;
 	} = {},
 ): Promise<void> {
-	client = mock(options.machines);
+	client = mock(options.machines, options.chatgpt);
 	saveAuth("mock", options.who ?? ada);
 	await options.before?.(client);
 	root ??= createRoot(host);
@@ -253,7 +256,7 @@ describe("the start composer", () => {
 			mode: "full",
 		});
 		expect(created[0]?.place).toEqual({ kind: "hosted" });
-		expect(created[0]?.harness).toBeUndefined();
+		expect(created[0]?.harness).toBe("windlass");
 		expect(prompted).toEqual([expect.objectContaining({ text: "Run the tests and fix what fails" })]);
 		expect(prompted[0]?.effort).toBeUndefined();
 		expect(location.pathname).toMatch(/^\/agents\/[0-9a-f]+$/);
@@ -683,6 +686,21 @@ describe("what the start composer starts on", () => {
 			mode: "ask",
 		});
 	};
+
+	it("with nothing connected starts on the machine an agent is signed in on, and starts Windlass by name when picked", async () => {
+		await show({ chatgpt: false });
+		// Nothing pays on Hosted; "nas" has Claude Code signed in, so that is where and what a new agent runs.
+		expect(value("on")).toBe("nas");
+		expect(value("agent")).toContain("Claude Code");
+		open("agent");
+		switchAgent("Windlass");
+		pick("windlass:gpt-6.1-sol");
+		await settle();
+		write("Look around");
+		await enter();
+		// Windlass, named: never left for the server to swap for the machine's agent.
+		expect(created[0]).toMatchObject({ harness: "windlass", place: { kind: "hosted" }, model: "gpt-6.1-sol" });
+	});
 
 	it("launches with the repository's machine and profile over the account place and hosted sandbox", async () => {
 		await show({

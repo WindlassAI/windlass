@@ -27,9 +27,11 @@ import {
 	partRun,
 	resolveRun,
 	runPlace,
+	withConnectedDefault,
 	withoutUnofferedModels,
 	type ResolvedRun,
 	type RunContext,
+	type RunSettings,
 } from "../factory/resolve-run.js";
 import { type DefaultDestination, checkRunPlace, placeMachines } from "../factory/default-place.js";
 import { isBranchName } from "../github/git.js";
@@ -61,9 +63,8 @@ import {
 import { plannerMachines } from "../machines/details.js";
 import type { ChildPlacement, HostedSize, HostedSplit, ItemFeed, PlanSubtask, SpendUsage } from "../contract.js";
 import { mergeUsage, modelUsageSince } from "../factory/cost.js";
-import { hostedCredentials } from "../credentials/index.js";
-import { loadChatgptSignIn } from "../credentials/plans.js";
-import { connectedDefault, itemHarnessProblem, knownHarness, subtaskHarnessProblem } from "../sandbox/harnesses.js";
+import { hostedCredentials, readConnections } from "../credentials/index.js";
+import { itemHarnessProblem, knownHarness, subtaskHarnessProblem } from "../sandbox/harnesses.js";
 import { itemSessionId } from "../factory/feature-ids.js";
 import { featureBranch, subtaskBranch } from "../github/feature.js";
 import { githubIntake } from "./github-intake.js";
@@ -1119,6 +1120,12 @@ async function savedContext(
 	return { account: withoutUnofferedModels(account, list), repository: withoutUnofferedModels(repository, list) };
 }
 
+/** The settings with the default the account's connections give now (`withConnectedDefault`); as saved for the demo. */
+async function withConnections(c: ItemsCtx, profile: UserProfile, context: RunContext): Promise<RunContext> {
+	if (profile.demo) return context;
+	return withConnectedDefault(context, await readConnections(c.db, profile.uid, itemMachines(c.vars.machines)));
+}
+
 async function makeItem(
 	c: ItemsCtx,
 	profile: UserProfile,
@@ -1178,15 +1185,7 @@ async function makeItem(
 			(await getLayer()).sandboxes.sizes?.() ?? [],
 			accountLimits(c.vars.items.limits).plan,
 		);
-		// With nothing saved or chosen, the agent the account's connections pay for and where it runs (`connectedDefault`).
-		const connected = profile.demo
-			? null
-			: connectedDefault(
-					await hostedCredentials(c.db, uid),
-					(await loadChatgptSignIn(c.db)) !== null,
-					itemMachines(c.vars.machines),
-				);
-		context.deployment = { hostedSize: deploymentSize(offered.map(s => s.id)), ...connected };
+		context.deployment = { hostedSize: deploymentSize(offered.map(s => s.id)) };
 		context.item = {
 			place: input.place,
 			reviewModel: input.reviewModel,
@@ -1197,7 +1196,9 @@ async function makeItem(
 		};
 		Object.assign(context.item, filedAgentSettings(context, input.model, input.effort));
 	}
-	const run = child?.resolved ?? resolveRun(context, role);
+	// Where nothing is saved or chosen, what the account's connections give now; kept once the item starts on it.
+	const current = child ? context : await withConnections(c, profile, context);
+	const run = child?.resolved ?? resolveRun(current, role);
 	const job: DefaultBuilder = {
 		context,
 		role,
@@ -1243,7 +1244,7 @@ async function makeItem(
 			c,
 			profile,
 			itemId,
-			job,
+			{ ...job, context: current },
 			run,
 			makeSession,
 			"file",
@@ -1257,6 +1258,7 @@ async function makeItem(
 			},
 		);
 		if (session) {
+			context.deployment = current.deployment;
 			if (!run.model && run.agent === "windlass" && !child) (context.deployment ??= {}).model = session.model;
 			run.model ??= session.model;
 			run.profile ??= session.profile;
@@ -2179,6 +2181,7 @@ export const itemActions = {
 				session: SessionSummary;
 				reviewer: NonNullable<import("../factory/types.js").FactoryItem["reviewer"]>;
 				reviewerSessionId: string | null;
+				defaults: RunSettings;
 		  }
 		| null
 	> {
@@ -2188,13 +2191,17 @@ export const itemActions = {
 			if (!owner) throw new Error("The item owner is unavailable.");
 			const item = await itemActor(c, owner.uid, input.id).internalSummary();
 			if (!item.awaitingPlace || item.state !== "waiting") return null;
-			const run = resolveRun(input.job.context, input.job.role);
-			const { session, destination } = await defaultBuilder(c, owner, input.id, input.job, run, makeSession, "retry");
+			// What the account connects now, and the machines it has now, decide a default the item has not started on.
+			const job = { ...input.job, context: await withConnections(c, owner, input.job.context) };
+			const run = resolveRun(job.context, job.role);
+			const { session, destination } = await defaultBuilder(c, owner, input.id, job, run, makeSession, "retry");
 			if (!session) return { wait: destination.wait! };
-			const review = await bindReviewer(c, owner, session, input.id, false, input.job, makeSession);
+			const review = await bindReviewer(c, owner, session, input.id, false, job, makeSession);
+			// The lowest layer it started with, kept from here on (`withConnectedDefault`).
+			const started = { defaults: job.context.deployment ?? {} };
 			return review.wait
 				? { wait: review.wait, reviewer: true }
-				: { session, reviewerSessionId: review.reviewerSessionId, reviewer: review.reviewer! };
+				: { session, reviewerSessionId: review.reviewerSessionId, reviewer: review.reviewer!, ...started };
 		});
 	},
 	async internalDiscardPlacement(c: ItemsCtx, itemId: string, remove: (id: string) => Promise<void>) {

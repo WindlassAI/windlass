@@ -24,6 +24,7 @@ import {
 } from "../../../server/src/sandbox/harnesses.js";
 import { payWithFor } from "../../../server/src/pay-with.js";
 import type { Credentials } from "../../../server/src/sandbox/availability.js";
+import type { Connections } from "../../../server/src/sandbox/connected-default.js";
 import type { ReportedHarness } from "./acp";
 import { clockTime } from "./format";
 import { SOURCE_NAMES } from "./models";
@@ -120,6 +121,18 @@ export function hostedCredentialsFrom(inputs: ConnectionInputs): HostedCredentia
 export function windlassCredentials(inputs: ConnectionInputs): Credentials | null {
 	if (!inputs.canConnectChatgpt) return null;
 	return { keys: inputs.keys.filter(key => key.ok).map(key => key.provider), chatgpt: inputs.chatgpt };
+}
+
+/**
+ * What the account connected, as the server's default agent and place read it (`connectedDefault`): what pays on
+ * Hosted, the ChatGPT sign-in with whether this user may pay with plans there, and the machines.
+ */
+export function connectionsOf(inputs: ConnectionInputs, machines: readonly MachineSummary[]): Connections {
+	return {
+		credentials: hostedCredentialsFrom(inputs),
+		chatgpt: { connected: inputs.chatgpt, plansAllowed: inputs.plans.allowed },
+		machines,
+	};
 }
 
 const planProvidersOf = (harness: HarnessId): readonly PlanProvider[] => machineHarness(harness)?.planProviders ?? [];
