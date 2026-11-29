@@ -171,13 +171,15 @@ function Group({
 
 /**
  * A filter: a pill that says what it keeps, and its choices in a menu anchored to it ("all" first), a
- * sheet on a phone. A long list of repositories gets a filter field. Choosing one changes the address.
+ * sheet on a phone. A long list gets a filter field, its placeholder naming what it lists. Choosing one changes
+ * the address.
  */
 function FilterMenu({
 	name,
 	label,
 	icon,
 	value,
+	placeholder,
 	choices,
 	chosen,
 	onChoose,
@@ -186,6 +188,8 @@ function FilterMenu({
 	label: string;
 	icon: ReactNode;
 	value: string;
+	/** The filter field's, as "Filter repositories…". */
+	placeholder: string;
 	choices: Array<{ key: string; name: string; note?: string; icon?: ReactNode }>;
 	chosen: string | null;
 	onChoose(key: string | null): void;
@@ -194,7 +198,7 @@ function FilterMenu({
 		label,
 		width: 264,
 		hints: false,
-		...(choices.length > 7 ? { filter: { placeholder: "Filter repositories…" } } : {}),
+		...(choices.length > 7 ? { filter: { placeholder } } : {}),
 		groups: [
 			{
 				id: "all",
@@ -472,6 +476,7 @@ export function Factory({
 									label="Repository"
 									icon={<RepoIcon size={14} />}
 									value={chosenRepository?.name ?? (filters.repository === undefined ? "all" : "none of yours")}
+									placeholder="Filter repositories…"
 									choices={repositories.map(repository => ({
 										key: String(repository.id),
 										name: repository.name,
@@ -495,6 +500,7 @@ export function Factory({
 								label="Filed from"
 								icon={filters.from ? <SourceGlyph source={filters.from} /> : <FileIcon size={14} />}
 								value={filters.from ? SOURCE_WORD[filters.from] : "all"}
+								placeholder="Filter sources…"
 								choices={ITEM_SOURCES.map(source => ({
 									key: source,
 									name: SOURCE_WORD[source],

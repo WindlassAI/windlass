@@ -100,6 +100,7 @@
 
 .board-card {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: 6px;
 	min-width: 0;
 	padding: 10px 12px;
@@ -149,6 +150,10 @@
 .board-card-meta {
 	gap: 0 12px;
 	line-height: 1.6;
+}
+.board-card-meta > span {
+	min-width: 0;
+	max-width: 100%;
 }
 .board-card-foot {
 	display: flex;

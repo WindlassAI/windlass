@@ -381,6 +381,17 @@
 	min-width: 8ch;
 	max-width: 44ch;
 }
+/*
+ * Where the title is the page's own (an item's), only it gives way, down to a few letters, so the steps before it
+ * (its repository) keep their names. A session's trail ends in its role, which is short, and its item's title gives
+ * way instead.
+ */
+.trail:not(.trail-heading) > .trail-step:not(.trail-here) {
+	flex-shrink: 0;
+}
+.trail:not(.trail-heading) > .trail-here {
+	min-width: 3ch;
+}
 .trail-here .crumb-title {
 	display: block;
 }

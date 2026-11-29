@@ -310,7 +310,8 @@ export function LinearSettings() {
 						"Connect your Linear workspace.",
 						"Map a team to a repository.",
 						<>
-							Label an issue <code>windlass</code>: it is filed here as a draft.
+							Label an issue <code>windlass</code>: one you created starts right away; someone else's is filed here as a
+							draft for you to start.
 						</>,
 					]}
 				/>
