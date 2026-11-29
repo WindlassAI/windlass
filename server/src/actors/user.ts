@@ -194,7 +194,7 @@ import {
 } from "../github/state.js";
 import { getLayer } from "../layer.js";
 import { initialSessionModes } from "../sandbox/profiles.js";
-import { type Code, availability, credentialsOf, refusalText } from "../sandbox/availability.js";
+import { type Code, availability, credentialsOf, refusalText, windlassCredentials } from "../sandbox/availability.js";
 import { codexModes } from "../sandbox/codex-modes.js";
 import {
 	DEFAULT_AGENT,
@@ -211,8 +211,8 @@ import {
 } from "../sandbox/harnesses.js";
 import { AccountModels, MODELS_TABLE, checkItemEffort, chosenModel, standInModels } from "../account-models.js";
 import { modelProviderActions } from "../credentials/keys.js";
-import { CREDENTIAL_TABLES, credentialActions, hostedCredentials, readConnections } from "../credentials/index.js";
-import { connectedDefault } from "../sandbox/connected-default.js";
+import { CREDENTIAL_TABLES, credentialActions, readConnections } from "../credentials/index.js";
+import { type Connections, connectedDefault } from "../sandbox/connected-default.js";
 import { PAY_WITH_TABLE, PayWithProblem, payWithPatchOf, readPayWith, savePayWith } from "../pay-with.js";
 import { PAY_ONCE_TABLE, type PayerAnswer, turnPayer, useKeyOnce } from "./user-payer.js";
 import { planReading, relaySeenOf } from "../credentials/plan-health.js";
@@ -1223,14 +1223,13 @@ async function makeSession(
 	const named = input.place === undefined ? undefined : launchPlace(input.place);
 	const asked = input.harness === undefined ? undefined : knownHarness(input.harness);
 	if (asked === null) throw new UserError("Choose an available harness.", { code: "bad_input" });
+	// What the account connected, read once for the default and for what pays below.
+	let read: Promise<Connections> | undefined;
+	const connections = () => (read ??= readConnections(c.db, c.key[0]!, itemMachines(c.vars.machines)));
 	const connected =
 		profile.demo || (asked !== undefined && named !== undefined)
 			? null
-			: connectedDefault(
-					await readConnections(c.db, c.key[0]!, itemMachines(c.vars.machines)),
-					{ harness: asked, place: named && runPlace(named) },
-					"session",
-				);
+			: connectedDefault(await connections(), { harness: asked, place: named && runPlace(named) }, "session");
 	const place =
 		named ??
 		(connected?.place ? { kind: "machine" as const, machineId: connected.place.machine } : { kind: "hosted" as const });
@@ -1314,15 +1313,13 @@ async function makeSession(
 		const profiles = machine ? machine.profiles : (await getLayer()).sandboxes.profiles();
 		// A hosted agent's own model list comes from the checks of the plans and keys that can pay for it (`hostedCatalog`).
 		const credentials =
-			place.kind === "hosted" && caps.models === "harness" ? await hostedCredentials(c.db, c.key[0]!) : undefined;
-		// What pays for Windlass, wherever it runs: the ChatGPT sign-in for its own models, a checked key for a
-		// `provider/…` model. A demo calls no model and an environment build runs no agent: neither is judged.
+			place.kind === "hosted" && caps.models === "harness" ? (await connections()).credentials : undefined;
+		// What pays for Windlass, wherever it runs: the ChatGPT sign-in for its own models where it may pay there
+		// (`chatgptPays`), a checked key for a `provider/…` model. A demo calls no model and an environment build runs
+		// no agent: neither is judged.
 		const windlass =
 			caps.models === "account" && !profile.demo && !build
-				? {
-						...credentialsOf(await hostedCredentials(c.db, c.key[0]!)),
-						chatgpt: (await loadChatgptSignIn(c.db)) !== null,
-					}
+				? windlassCredentials(await connections(), place.kind === "machine")
 				: null;
 		// Whether this agent can do this work here, in this profile (availability.ts). A work item is not watched, so
 		// it also needs its agent paid for already. The repository's network is judged above; an ACP agent's model's

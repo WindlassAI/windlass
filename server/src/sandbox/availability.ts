@@ -25,9 +25,11 @@ import { payWithFor } from "../pay-with.js";
 import {
 	PAY_WITH_HINT,
 	type AcpProfile,
+	type ChatgptSignIn,
 	type HostedCredential,
 	anyOf,
 	capabilitiesOf,
+	chatgptPays,
 	harnessName,
 	hostedHarness,
 	hostedPayer,
@@ -382,6 +384,17 @@ export const credentialsOf = (hosted: readonly HostedCredential[]): Credentials 
 	keys: hosted.filter(c => !c.plan).map(c => c.provider),
 	plans: hosted.flatMap(c => (c.plan && isPlanProvider(c.provider) ? [c.provider] : [])),
 });
+
+/**
+ * What pays for Windlass at a place, as `Credentials`: the checked keys, and the ChatGPT sign-in where it may pay there
+ * (`chatgptPays`: on Hosted only where plans are allowed). The launch check, the plan check and the web judge this.
+ */
+export function windlassCredentials(
+	given: { credentials: readonly HostedCredential[]; chatgpt: ChatgptSignIn },
+	onMachine: boolean,
+): Credentials {
+	return { keys: credentialsOf(given.credentials).keys, chatgpt: chatgptPays(given.chatgpt, onMachine) };
+}
 
 /** A refusal as one line: the rule, then what to do about it. */
 export const refusalText = (refused: Extract<Availability, { ok: false }>) =>
