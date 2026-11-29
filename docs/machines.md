@@ -387,12 +387,41 @@ login on their own machine is always allowed, also with plans off for the accoun
 machine's Claude Code: Pay with is not asked (`machinePaysWith` in `server/src/actors/agent-session.ts`), and the
 machine's listing has no `paysWith` for it. Build the runner with `WLP_RUNNER_HARNESSES=claude scripts/runner-build.sh`.
 The hardened Docker profile offers Claude Code; the Windlass sandbox profile does too once the runner's check of Claude
-Code's own sandbox passed (`innerProbe` in `runner/src/machine-harnesses.ts`, reported as `sandboxChecked`). There the
-container is started with `CLAUDE_CODE_MANAGED_SETTINGS_PATH=/etc/claude-code-strict` (`sandboxEnv` in
-`server/src/sandbox/harnesses.ts`): the image's policy plus `sandbox/harness/claude/strict-settings.json`, which turns
-the command sandbox on, fails a command rather than run it unsandboxed, ignores requests to leave it, allows no network
-host and denies Claude Code's own edits outside the workspace and its web tools. `scripts/claude-sandbox-escape-check.mjs`
-holds it to that in CI (`claude-docker`).
+Code's own sandbox passed (`innerProbe` in `runner/src/machine-harnesses.ts`, reported as `sandboxChecked`; a failed
+check is tried again later, each wait twice the last). The image holds two root-owned policies. Strict's is the CLI's
+default, `/etc/claude-code/managed-settings.json`: the shared policy, the image's user-scope defaults and
+`sandbox/harness/claude/strict-settings.json`. An Open container is started with
+`CLAUDE_CODE_MANAGED_SETTINGS_PATH=/etc/claude-code-open` (`launchEnv` in `server/src/sandbox/harnesses.ts`), so a CLI
+that stopped reading that variable would run Open sandboxed, never Strict without its sandbox.
+
+On Strict:
+
+- The command sandbox is on, fails a command rather than run it unsandboxed, and ignores requests to leave it. Commands
+  reach no network host, no listener on the container's loopback (the platform's MCP endpoint, the model relay) and no
+  unix socket outside it.
+- Claude Code reads the managed policy only. The session is opened with `settingSources: []` and `strictMcpConfig`
+  (`sessionMeta`), and the image's CLI wrapper (`sandbox/harness/claude/wlp-claude-cli`) forces the first for every
+  program that starts the CLI, the adapter's own `auth status` included. So no user, project or local settings are
+  loaded, whoever wrote them (the repository, its setup command, the agent's tools, an earlier turn), and with them no
+  `CLAUDE.md`, no project slash commands, agents or skills, no `.mcp.json` server, no plugin and none of the keys that
+  start programs outside the sandbox (`apiKeyHelper`, `otelHeadersHelper`, `awsAuthRefresh`, `env`) or widen it
+  (`sandbox.excludedCommands`, `sandbox.filesystem.allowWrite`, proxies). The policy also sets
+  `strictKnownMarketplaces: []`. The wrapper drops variables that would point the CLI elsewhere and puts the agent's
+  shell startup files back as the image made them, since the CLI sources them outside the sandbox for its shell
+  snapshot.
+- A repository secret whose name starts with `CLAUDE_` or `ANTHROPIC_` is not handed to Claude Code, on either profile
+  (`reservedEnvPrefixes`; Codex's are `CODEX_` and `OPENAI_`, OpenCode's `OPENCODE_`), and no agent may request one.
+- Writes: commands can write the workspace, `/tmp`, `/var/tmp` and `/dev/shm`, and not the agent's home or `/etc`.
+  Claude Code's own edit tools are denied the same two and any `.claude/`, `.claude.json` or `.mcp.json` anywhere. Its
+  web tools are denied.
+
+What it costs: the repository's own Claude Code settings, `CLAUDE.md` and project commands are not used on Strict; a
+package manager's cache or config under the home is read-only to commands (the image keeps npm's, pnpm's, pip's, uv's
+and bun's caches under `/tmp/.cache`), and commands have no network to fetch anything. Whether a command can read the
+other processes' command lines and environments in the container depends on bubblewrap's PID namespace there:
+`scripts/claude-sandbox-escape-check.mjs` records it (`RECORD processes seen from the sandbox`). Where it can, the
+network namespace is what keeps a token it read from being used. That check holds the rest to this in CI
+(`claude-docker`).
 
 Three ways make the login, each storing it the same way:
 
