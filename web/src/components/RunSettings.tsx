@@ -35,7 +35,7 @@ import { linkProps } from "../lib/router";
 import { useMachines } from "../state/machines";
 import { usePayerInputs } from "../state/connections";
 import { useApp, useAuth } from "../state/app";
-import { useCatalogs, useConnectedAgent, useHostedCredentials, useModels, type AccountState } from "../state/hooks";
+import { useCatalogs, useConnectedDefault, useHostedCredentials, useModels, type AccountState } from "../state/hooks";
 import { CloudIcon, MachineIcon } from "./Icons";
 import { EffortSelect, ModelSelect } from "./ModelPicker";
 import { AgentGlyph } from "./ui/Pill";
@@ -80,9 +80,9 @@ function useRunInputs() {
 	const machines = useMachines(!!info?.machines);
 	const models = useModels();
 	const keys = useHostedCredentials();
-	const connected = useConnectedAgent(keys);
 	const catalogs = useCatalogs(machines.list);
 	const list = machines.list ?? (info?.machines ? null : []);
+	const connected = useConnectedDefault(keys, list ?? (machines.error === null ? null : []));
 	const keyProfile = !!info?.profiles.some(p => p.available && p.platformKeys);
 	const sizes = info?.hostedSizes ?? [];
 	const modelsOf = (run: Pick<ResolvedRun, "agent" | "place">): ModelList | null => {
