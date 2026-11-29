@@ -2490,7 +2490,7 @@ async function run() {
 				const started = await until(
 					"the stranger's issue's first turn",
 					async () => {
-						const m = await marks(draft.sessionId);
+						const m = await marks((await g2User.item(draft.id)).plannerSessionId ?? draft.sessionId);
 						return m.some(x => x.type === "fake.prompt_untrusted") ? m : null;
 					},
 					60_000,
@@ -2515,11 +2515,15 @@ async function run() {
 					"the owner's issue's first turn",
 					async () =>
 						(
-							await client.agentSession.get([uid, mine.sessionId], { params: { token: ownerToken } }).snapshot()
+							await client.agentSession
+								.get([uid, (await g2User.item(mine.id)).plannerSessionId ?? mine.sessionId], {
+									params: { token: ownerToken },
+								})
+								.snapshot()
 						).timeline.some(e => e.kind === "user"),
 					60_000,
 				);
-				assert.deepEqual(await marks(mine.sessionId), []);
+				assert.deepEqual(await marks((await g2User.item(mine.id)).plannerSessionId ?? mine.sessionId), []);
 				await g2User.actOnItem({ id: draft.id, action: { kind: "cancel" } });
 				await g2User.actOnItem({ id: mine.id, action: { kind: "cancel" } });
 			},
@@ -2556,7 +2560,7 @@ async function run() {
 						["give_up", "run_anyway"],
 					);
 					// Refused before the sandbox opened: the timeline has the turn's prompt, and nothing of Windlass.
-					const before = await timeline(draft.sessionId);
+					const before = await timeline((await g2User.item(draft.id)).plannerSessionId ?? draft.sessionId);
 					assert.ok(
 						before.some(e => e.kind === "user") && !before.some(e => e.kind === "windlass"),
 						"the refused turn reached Windlass",
@@ -2578,7 +2582,7 @@ async function run() {
 					const ran = await until(
 						"the turn run anyway",
 						async () => {
-							const t = await timeline(draft.sessionId);
+							const t = await timeline((await g2User.item(draft.id)).plannerSessionId ?? draft.sessionId);
 							return t.some(e => e.kind === "windlass" && e.event.type === "step.started") ? t : null;
 						},
 						60_000,
@@ -3373,7 +3377,7 @@ async function run() {
 				const started = await until(
 					"the outside issue's first turn",
 					async () => {
-						const m = await marks(draft.sessionId);
+						const m = await marks((await o.user.item(draft.id)).plannerSessionId ?? draft.sessionId);
 						return m.some(x => x.type === "fake.prompt_untrusted") ? m : null;
 					},
 					60_000,
