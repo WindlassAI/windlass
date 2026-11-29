@@ -7951,7 +7951,7 @@ standin.addUser("ada");
 const installation = standin.addInstallation("ada", "User");
 const repo = standin.addRepository({ owner: "ada", name: "harbor", private: true, installation });
 const HEAD = standin.branchHead(repo, repo.defaultBranch)!;
-const { checkConclusion, checkSummary } = await import("../server/src/factory/verified-check.js");
+const { checkConclusion, checkSummary, checkTitle } = await import("../server/src/factory/verified-check.js");
 {
 	const privateText = "@someone https://private.invalid/ <!-- private -->";
 	const v = verdictOf({
@@ -8042,6 +8042,30 @@ const { checkConclusion, checkSummary } = await import("../server/src/factory/ve
 	expect(
 		"public output fits 4000 characters and keeps the evidence link",
 		summary.length <= 4000 && summary.includes(url),
+	);
+	const checked = {
+		...v,
+		ci: { ...v.ci, runs: [{ name: "build", app: "ci", url: "u", conclusion: "success" }] },
+		gate: { ...v.gate, required: [{ name: "typecheck", status: "passed" }] },
+	} as typeof v;
+	const listed = checkSummary(checked, null, newItem().spent, url);
+	expect(
+		"the person's checks start a block of their own, not a line in the last CI job's bullet",
+		listed.includes("- build: success\n\nYour checks:\n- typecheck: passed"),
+	);
+	expect(
+		"a commit handed over to merge itself is titled as being merged",
+		checkTitle(v, { recommendation: "approve", blocking: 0 }, false, true) === "Passed; merging" &&
+			checkSummary(
+				v,
+				{ recommendation: "approve", blocking: 0 },
+				newItem().spent,
+				url,
+				undefined,
+				false,
+				true,
+			).startsWith("Built by Windlass. Passed; merging.") &&
+			checkTitle(v, { recommendation: "approve", blocking: 0 }) === "Ready for review",
 	);
 }
 const ciData = {

@@ -640,6 +640,23 @@ test("the handoff comment names the review in a line and does not repeat it", ()
 	assert.doesNotMatch(handover, /Missing 0|Ready for/);
 	assert.match(handover, /for the full review/);
 });
+test("a hand-off to merge itself says it is being merged, not that it waits for review", () => {
+	const approved = { ...reviewer, recommendation: "approve" as const };
+	const body = itemComment(verdict, null, { filed: approved, reason: null, merging: true, ...repo });
+	assert.equal(body.split("\n")[2], "**Checks and review passed; merging automatically** (checked at abc1234)");
+	assert.doesNotMatch(body, /Ready for/);
+	// Handed back to the person (the merge was refused): their review is asked for again.
+	assert.match(itemComment(verdict, null, { filed: approved, reason: null, ...repo }), /\*\*Ready for your review\*\*/);
+});
+test("the findings have a heading of their own, so a summary that ends in a list does not take them in", () => {
+	const filed = {
+		...findingsReview(1),
+		blocks: [{ kind: "summary" as const, text: "- one point\n- another" }, ...findingsReview(1).blocks],
+	};
+	const html = renderGfm(reviewRunComment("i_test", [filed], repo, []));
+	assert.equal(html.match(/<ul>/g)?.length, 2);
+	assert.match(html, /<strong>Findings<\/strong>/);
+});
 test("a requested review keeps every finding in full with the link to Windlass", () => {
 	const { body, comments } = requestedReviewBody("i_test", findingsReview(20), repo);
 	assert.equal(body.match(/^- Blocking/gm)?.length, 20);

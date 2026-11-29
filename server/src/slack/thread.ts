@@ -44,7 +44,8 @@ type Event =
 	| "done"
 	| "failed"
 	| "cancelled"
-	| "reopened";
+	| "reopened"
+	| "status";
 /**
  * One write to the item's thread. `line`: how a question closed (our mrkdwn); `asked`: the change its person asked for
  * (their own words, shown only where details are); `note`: who and why for an ending or running again; `replaces`: the

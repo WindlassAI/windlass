@@ -123,7 +123,7 @@ export function jiraNotice(
 	const mention = binding.trigger?.senderId ? { mention: { text: owner, id: binding.trigger.senderId } } : {};
 	switch (kind) {
 		case "plan":
-			return { lines: [notices.plan(owner, url, place)], ...mention };
+			return { lines: [notices.plan(owner, url, place, item)], ...mention };
 		case "question":
 			return {
 				lines: [notices.question(owner, url, place)],
