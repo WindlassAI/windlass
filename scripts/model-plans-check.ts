@@ -305,7 +305,7 @@ test("with nothing chosen an account runs the agent and model its one connection
 });
 
 test("with one connection, repository setup runs on the agent it pays for, in an isolation that agent runs in", async () => {
-	const { connectedAgent } = await import("../server/src/sandbox/harnesses.js");
+	const { connectedDefault } = await import("../server/src/sandbox/harnesses.js");
 	const { availableProfiles, credentialsOf } = await import("../server/src/sandbox/availability.js");
 	const { findProfile } = await import("../server/src/sandbox/profiles.js");
 	const profiles = (["e2b", "e2b-open", "daytona"] as const).map(id => ({
@@ -315,7 +315,7 @@ test("with one connection, repository setup runs on the agent it pays for, in an
 	}));
 	const setup = (credential: import("../server/src/sandbox/harnesses.js").HostedCredential | null, chatgpt = false) => {
 		const hosted = credential ? [credential] : [];
-		const agent = connectedAgent(hosted, chatgpt);
+		const agent = connectedDefault(hosted, chatgpt, []).harness;
 		const place = { kind: "hosted" as const, profiles };
 		return { agent, profiles: availableProfiles({ agent, role: "setup", place, credentials: credentialsOf(hosted) }) };
 	};
