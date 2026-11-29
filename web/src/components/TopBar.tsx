@@ -9,7 +9,8 @@ import { linkProps, useRoute, type Route } from "../lib/router";
 import type { Theme } from "../lib/theme";
 import { useApp } from "../state/app";
 import { useGithub } from "../state/github";
-import { useChatgpt } from "../state/hooks";
+import { anyAgentConnected } from "../lib/connections";
+import { useConnectionInputs } from "../state/connections";
 import { shownInSettings } from "./GithubSettings";
 import { SectionMenu } from "./Nav";
 import { CheckIcon, MoonIcon, SunIcon, UserIcon, WarnIcon } from "./Icons";
@@ -57,10 +58,11 @@ function StatusRow({
 	);
 }
 
-function chatgptRow({ status, error }: ReturnType<typeof useChatgpt>): { tone: Tone; state: string } {
+/** Whether any plan or key is connected: no one of them is asked for by name. */
+function connectionsRow({ inputs, error }: ReturnType<typeof useConnectionInputs>): { tone: Tone; state: string } {
 	if (error) return { tone: "warn", state: "Check" };
-	if (!status) return { tone: "quiet", state: "checking…" };
-	return status.connected ? { tone: "good", state: "connected" } : { tone: "warn", state: "Connect" };
+	if (!inputs) return { tone: "quiet", state: "checking…" };
+	return anyAgentConnected(inputs, []) ? { tone: "good", state: "connected" } : { tone: "warn", state: "Connect" };
 }
 
 function githubRow(github: ReturnType<typeof useGithub>): { tone: Tone; state: string } {
@@ -96,7 +98,7 @@ function SignedInMenu() {
 	const { auth, signOut, client, platform } = useApp();
 	const identity = useIdentity();
 	const github = useGithub();
-	const chatgpt = useChatgpt();
+	const connections = useConnectionInputs();
 	const route = useRoute();
 	const [open, setOpen] = useState(false);
 	const button = useRef<HTMLButtonElement>(null);
@@ -154,10 +156,10 @@ function SignedInMenu() {
 					<div className="menu-statuses">
 						{auth.profile.demo ? null : (
 							<StatusRow
-								name="ChatGPT plan"
-								to={{ name: "connections", section: "plan-openai" }}
+								name="Plans and keys"
+								to={{ name: "connections" }}
 								onFollow={close}
-								{...chatgptRow(chatgpt)}
+								{...connectionsRow(connections)}
 							/>
 						)}
 						{github.enabled ? (

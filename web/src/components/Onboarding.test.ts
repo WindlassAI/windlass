@@ -272,7 +272,7 @@ it("leaves out what an empty account has nothing in while the setup shows, and b
 	const rail = () => host.querySelector('nav[aria-label="Repositories"]');
 	expect(setup()).not.toBeNull();
 	expect(host.querySelector(".home-facts")).toBeNull();
-	expect(host.textContent).not.toContain("ChatGPT not connected");
+	expect(host.textContent).not.toContain("No plan or key connected");
 	expect(rail()).toBeNull();
 	expect(host.textContent).not.toContain("Hosted time");
 	// The page's heading is the setup's.
@@ -281,7 +281,7 @@ it("leaves out what an empty account has nothing in while the setup shows, and b
 	await click("Set up later");
 	expect(setup()).toBeNull();
 	expect(host.querySelector(".home-facts")).not.toBeNull();
-	expect(host.textContent).toContain("ChatGPT not connected");
+	expect(host.textContent).toContain("No plan or key connected");
 	expect(rail()).not.toBeNull();
 	expect(host.textContent).toContain("Hosted time");
 });
