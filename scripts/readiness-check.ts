@@ -1772,6 +1772,7 @@ test("the wiring turn reads only, resolves its evidence in the checkout and neve
 		sandbox,
 		signal: outer.signal,
 		redact: (s: string) => s.replaceAll("saved-value", "[redacted]"),
+		excluded: (text: string) => text.includes("Use the staging database"),
 	};
 	const notes = [
 		{
@@ -1781,6 +1782,12 @@ test("the wiring turn reads only, resolves its evidence in the checkout and neve
 			evidence: [{ file: "src/index.ts", line: 2 }],
 		},
 		{ kind: "trap", title: "Gone", note: "Points nowhere.", evidence: [{ file: "src/index.ts", line: 40 }] },
+		{
+			kind: "trap",
+			title: "Quotes a note",
+			note: "Use the staging database for tests.",
+			evidence: [{ file: "src/index.ts", line: 2 }],
+		},
 	];
 	const seen: import("../server/src/sandbox/api.js").RunTurnInput[] = [];
 	const ended = {
@@ -1811,7 +1818,7 @@ test("the wiring turn reads only, resolves its evidence in the checkout and neve
 		result.notes.map(n => n.title),
 		["Add a writer"],
 	);
-	assert.deepEqual(result.diagnosis.notes, { returned: 2, kept: 1, dropped: 1 });
+	assert.deepEqual(result.diagnosis.notes, { returned: 3, kept: 1, dropped: 2 });
 	assert.equal(result.diagnosis.outcome, "ran");
 	assert.match(runs[0], /^cd -- '\/tmp\/wlp-transport-x\/repo'/);
 	// Its own deadline or a failure leaves the draft without notes; stopping the setup stops it.

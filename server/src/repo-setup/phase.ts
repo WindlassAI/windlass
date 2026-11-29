@@ -82,8 +82,11 @@ export class SetupPhase {
 		);
 	}
 
-	/** Whether `text` holds a whole note line, or a run of one of `QUOTE + QUOTE_STEP - 1` characters or more. */
-	private quotesNotes(text: string) {
+	/**
+	 * Whether `text` holds a whole note line, or a run of one of `QUOTE + QUOTE_STEP - 1` characters or more. The wiring
+	 * pass drops notes that do (review.ts): only the draft may classify the owner's notes.
+	 */
+	quotesNotes(text: string) {
 		if (this.noteLines.some(line => text.includes(line))) return true;
 		if (!this.notePieces.size) return false;
 		const plain = folded(text);

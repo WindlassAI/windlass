@@ -99,6 +99,7 @@ async function wiring(
 			sandbox: turn.sandbox,
 			signal: input.signal!,
 			redact: turn.redact,
+			excluded: text => observation.quotesNotes(text),
 		},
 		{ ...input, ...phase(Date.now() + WIRING_MS) },
 		run,
