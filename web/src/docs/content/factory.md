@@ -226,7 +226,7 @@ The item decides as it does on its page: an action it cannot take now is refused
 
 **Sending a request twice.** Send an `Idempotency-Key` header with each `POST`. The same key with the same body is not done twice: filing answers with the item the first attempt made, and an action answers with the item as it is now. The same key with another body is refused with `409` and `idempotency_key_reused`.
 
-**Errors and limits.** Every error has a JSON `code` and `message`, and a `field` when one input is at fault. No token, or one that is unknown or revoked, gets `401` and `invalid_token`. A token without the scope gets `403` and `missing_scope`, with the scope to add. A token may make 60 requests a minute across all routes; a rate limit gets `429` with `Retry-After` and the seconds to wait in the message. If GitHub does not answer you get `503` with `Retry-After`. Where the platform does not offer work items, every route answers `404`.
+**Errors and limits.** Every error has a JSON `code` and `message`, and a `field` when one input is at fault. No token, or one that is unknown or revoked, gets `401` and `invalid_token`. A token without the scope gets `403` and `missing_scope`, with the scope to add. The answer `run_anyway` (**Run it anyway**, which runs someone else's text outside the sandbox) gets `403` and `web_only`: choose it on the item's page. A token may make 60 requests a minute across all routes; a rate limit gets `429` with `Retry-After` and the seconds to wait in the message. If GitHub does not answer you get `503` with `Retry-After`. Where the platform does not offer work items, every route answers `404`.
 
 ### From an MCP client
 

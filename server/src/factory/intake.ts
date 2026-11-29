@@ -82,6 +82,8 @@ export function taskOfIssue(input: {
 	author: IssuePerson;
 	sender: IssuePerson;
 	note: string;
+	/** Nobody but the author edited the title or body (github/app.ts `writtenByAuthor`). */
+	authorOnly: boolean;
 }) {
 	const { author, sender, number, url } = input;
 	const repo = new URL(url).pathname.split("/").slice(-4, -2).join("/");
@@ -92,7 +94,8 @@ export function taskOfIssue(input: {
 		from: `From issue #${number} of ${repo}. ${url}`,
 		by: `@${author.login}`,
 		tracker: "GitHub",
-		trusted: author.id === sender.id,
+		// The sender's own text only if they opened the issue and nobody else edited it.
+		trusted: author.id === sender.id && input.authorOnly,
 		note: input.note,
 	});
 }
@@ -275,6 +278,11 @@ export interface LinearFiling {
 		labels: string[];
 		/** Its creator; null for one Linear did not name (an integration, a deleted user): then the text is third-party. */
 		creator: { id: string; name: string } | null;
+		/**
+		 * Set only when the issue's history, read after its text, shows the creator wrote all of it (linear/app.ts
+		 * `writtenByCreator`). Without it the text is someone else's, whoever created the issue.
+		 */
+		soleAuthor?: true;
 		/** The issue is archived, cancelled or completed in Linear: not filed. */
 		closed?: boolean;
 	};
@@ -288,7 +296,7 @@ export interface LinearFiling {
 	trigger: { via: "label" | "assignment"; at: number; sender: { id: string; name: string }; lapsed?: true };
 	/**
 	 * The sender as the Windlass user they linked (issue-intake.ts `resolveFiler`): the account this files in. An issue the
-	 * sender wrote themselves is their own text and starts at once, as on GitHub.
+	 * sender wrote all of themselves is their own text and starts at once, as on GitHub.
 	 */
 	filer?: import("../contract.js").ItemFiler;
 }

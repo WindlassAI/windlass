@@ -440,6 +440,7 @@ export interface ItemFiler {
 export interface GithubIssueOrigin {
 	jira?: undefined;
 	gitlab?: undefined;
+	/** `trusted`: the sender opened the issue and nobody else edited its title or body. */
 	issue: { number: number; url: string; author: string; trusted: boolean };
 	sender: string;
 	linear?: undefined;
@@ -450,7 +451,7 @@ export interface GithubIssueOrigin {
 export interface LinearIssueOrigin {
 	jira?: undefined;
 	gitlab?: undefined;
-	/** `trusted`: the issue creator's id matches the user who connected the workspace; whoever added the label does not make another person's text trusted. */
+	/** `trusted`: the person who filed it created the issue and nobody else changed its title or description; whoever added the label does not make another person's text trusted. */
 	linear: { id: string; identifier: string; url: string; author: string; trusted: boolean };
 	sender: string;
 	issue?: undefined;

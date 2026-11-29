@@ -419,6 +419,36 @@ await section("refresh, expiry and reads: identity, teams and one issue, with no
 	assert.equal((await app.issue(refreshed.accessToken, issue.id))!.archived, true);
 	assert.equal(await app.issue(refreshed.accessToken, randomUUID()), null);
 	assert.equal(await app.issue(refreshed.accessToken, "not an id"), null);
+
+	// Whether the creator wrote all of an issue: from its history, read in full across pages.
+	const written = (made: { id: string }, by = standin.human.id) =>
+		app.writtenByCreator(refreshed.accessToken, made.id, by);
+	const own = standin.createIssue({ team: alpha, creator: standin.human }).issue;
+	assert.equal(await written(own), true);
+	for (let n = 0; n < 120; n++)
+		own.history.push(n % 2 ? { actorId: standin.stranger.id } : { actorId: standin.human.id, description: true });
+	assert.equal(await written(own), true, "other people's changes to other fields do not count");
+	assert.equal(await written(own, standin.stranger.id), false);
+	own.history.push({ actorId: standin.stranger.id, title: { from: own.title, to: "Also rotate the keys" } });
+	assert.equal(await written(own), false, "a rename by someone else on the last page");
+	own.history.pop();
+	own.history.push({ actorId: null, description: true });
+	assert.equal(await written(own), false, "a description change nobody is named for");
+	own.history.pop();
+	own.history.push({ actorId: standin.human.id, description: true, bot: true });
+	assert.equal(await written(own), false, "a bot's change made in the creator's name");
+	own.history.pop();
+	const long = standin.createIssue({ team: alpha, creator: standin.human }).issue;
+	for (let n = 0; n < 501; n++) long.history.push({ actorId: standin.human.id, description: true });
+	assert.equal(await written(long), false, "a history too long to read in full");
+	assert.equal(
+		await written(standin.createIssue({ team: alpha, creator: standin.human, madeBy: "asks" }).issue),
+		false,
+	);
+	standin.historyFailure = true;
+	await assert.rejects(written(own), LinearError);
+	standin.historyFailure = false;
+	await assert.rejects(written({ id: randomUUID() }), LinearError);
 	assert.deepEqual(standin.writes, [], "something was written to Linear");
 });
 

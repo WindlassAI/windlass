@@ -8,7 +8,7 @@ import { hostCaps } from "../codehost/capabilities.js";
 import { githubCodeHost } from "../codehost/github.js";
 import { marker, postOnce } from "../codehost/issue-notes.js";
 import { issueMode, recentSubject, taskOfIssue, type IntakeTrigger, type IssueFiling } from "../factory/intake.js";
-import type { GithubApp, Repository } from "../github/app.js";
+import { GithubError, type GithubApp, type Repository } from "../github/app.js";
 import { askerOn, type IssueTrigger } from "../sources/issue.js";
 import { sourceCaps } from "../sources/registry.js";
 import { refusals } from "../sources/wording.js";
@@ -154,7 +154,14 @@ export async function githubIntake(
 		reason = refusals.running(asker, pr);
 	}
 	if (!reason && create) {
-		const { task, trusted } = taskOfIssue({ ...issue, sender: subject.author, note: subject.note });
+		// Read after the issue's text, so an edit in between shows. A history that cannot be read leaves it someone else's.
+		const authorOnly =
+			issue.author.id === subject.author.id &&
+			(await app.writtenByAuthor(token, repo, issue).catch(error => {
+				console.warn(`github.intake.edits_unread status=${error instanceof GithubError ? error.status : "none"}`);
+				return false;
+			}));
+		const { task, trusted } = taskOfIssue({ ...issue, sender: subject.author, note: subject.note, authorOnly });
 		const {
 			mode,
 			reason: modeReason,

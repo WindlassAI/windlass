@@ -1317,6 +1317,44 @@ export class GithubApp {
 		};
 	}
 
+	/**
+	 * Whether the issue's author wrote all of its title and body: nobody else edited the body (`userContentEdits`) or renamed
+	 * it (`RenamedTitleEvent`). A collaborator with write access can edit anyone's issue, so opening it proves nothing.
+	 * Call it after reading the text: an edit made in between is then in the history. False when the history cannot be read
+	 * in full. Needs Issues read, as the issue itself does.
+	 */
+	async writtenByAuthor(
+		token: string,
+		repo: Repository,
+		issue: { id: string; number: number; author: { id: GithubId } },
+	) {
+		const path = this.settings.apiUrl.endsWith("/api/v3") ? "/../graphql" : "/graphql";
+		const actor = "{ __typename ... on User { databaseId } ... on Bot { databaseId } }";
+		const query = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
+			issue(number: $number) {
+				databaseId
+				userContentEdits(first: 100) { totalCount nodes { editor ${actor} } }
+				timelineItems(itemTypes: [RENAMED_TITLE_EVENT], first: 100) { totalCount nodes { ... on RenamedTitleEvent { actor ${actor} } } }
+			}
+		} }`;
+		const { body } = await this.call({
+			method: "POST",
+			path,
+			auth: { bearer: token },
+			body: { query, variables: { owner: repo.owner, name: repo.name, number: issue.number } },
+			what: "read the issue's edits",
+		});
+		if (graphqlError(body)) return false;
+		const found = record(record(record(record(body).data).repository).issue);
+		if (decimalId(found.databaseId) !== String(issue.id)) return false;
+		const byAuthor = (person: unknown) => decimalId(record(person).databaseId) === String(issue.author.id);
+		const all = (connection: unknown, who: string) => {
+			const { totalCount, nodes } = record(connection);
+			return Array.isArray(nodes) && totalCount === nodes.length && nodes.every(node => byAuthor(record(node)[who]));
+		};
+		return all(found.userContentEdits, "editor") && all(found.timelineItems, "actor");
+	}
+
 	// https://docs.github.com/en/rest/issues/comments#get-an-issue-comment
 	async issueCommand(token: string, repo: Repository, number: number, id: string) {
 		if (typeof id !== "string" || decimalId(id) !== id) return null;

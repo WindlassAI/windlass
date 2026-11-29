@@ -478,6 +478,62 @@ export class LinearApp {
 		};
 	}
 
+	/**
+	 * Whether the issue's creator wrote all of its title and description: no integration made it (a Linear Asks request, a
+	 * support tool, a comment turned into an issue, an import) and its history shows no title or description change by anyone
+	 * else, a bot included. Any member or guest can edit an issue, so "created by" alone proves nothing. Call it after reading
+	 * the text: an edit made in between is then in the history. False when the history cannot be read in full.
+	 */
+	async writtenByCreator(token: string, issueId: string, creatorId: string): Promise<boolean> {
+		if (!isLinearId(issueId) || !isLinearId(creatorId)) return false;
+		const creator = creatorId.toLowerCase();
+		const byCreator = (id: unknown) => typeof id === "string" && id.toLowerCase() === creator;
+		let after: string | null = null;
+		for (let page = 0; page < MAX_PAGES; page++) {
+			const data = await this.query(
+				token,
+				"read the issue's history",
+				`query($id: String!, $after: String) { issue(id: $id) {
+					id botActor { type } externalUserCreator { id } integrationSourceType sourceComment { id }
+					asksRequester { id } asksExternalUserRequester { id }
+					history(first: 100, after: $after) {
+						nodes { actorId botActor { type } fromTitle toTitle updatedDescription descriptionUpdatedBy { id } issueImport { id } }
+						pageInfo { hasNextPage endCursor }
+					}
+				} }`,
+				{ id: issueId, after },
+			);
+			const issue = record(data.issue);
+			if (!isLinearId(issue.id) || issue.id.toLowerCase() !== issueId.toLowerCase()) return false;
+			const madeBy = [
+				issue.botActor,
+				issue.externalUserCreator,
+				issue.integrationSourceType,
+				issue.sourceComment,
+				issue.asksRequester,
+				issue.asksExternalUserRequester,
+			];
+			if (madeBy.some(field => field !== null && field !== undefined)) return false;
+			const history = record(issue.history),
+				nodes = history.nodes;
+			if (!Array.isArray(nodes)) return false;
+			for (const node of nodes) {
+				const entry = record(node);
+				const title = entry.fromTitle != null || entry.toTitle != null;
+				if (!title && entry.updatedDescription !== true) continue;
+				if (entry.botActor != null || entry.issueImport != null || !byCreator(entry.actorId)) return false;
+				const editors = entry.descriptionUpdatedBy;
+				if (editors != null && (!Array.isArray(editors) || !editors.every(editor => byCreator(record(editor).id))))
+					return false;
+			}
+			const info = record(history.pageInfo);
+			if (info.hasNextPage !== true) return true;
+			if (text(info.endCursor) === "") return false;
+			after = text(info.endCursor);
+		}
+		return false;
+	}
+
 	/** Read the current state and the candidate states from the issue's own team in the same request. */
 	private async updateState(token: string, issueId: string, teamId: string, key: StatusWrite): Promise<void> {
 		const review = key === "review_opened" || key === "review_handover";

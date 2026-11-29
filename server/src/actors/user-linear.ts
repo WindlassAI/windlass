@@ -804,6 +804,17 @@ async function decide(
 	}
 	// How the issue names them: by their name in Linear now, else the one they linked with.
 	const name = trackerName(delivery.actorName ?? (await accounts.internalLinkOf(filer.uid))?.name);
+	// Their own issue is their own text only if nobody else wrote any of it, read after the text above. A history that
+	// cannot be read leaves it someone else's: a quoted draft.
+	let soleAuthor = false;
+	if (issue.creator && lower(issue.creator.id) === sender)
+		soleAuthor = await app.writtenByCreator(token, issue.id, issue.creator.id).catch(error => {
+			c.log.warn({
+				msg: "Could not read a Linear issue's history",
+				status: error instanceof LinearError ? error.status : undefined,
+			});
+			return false;
+		});
 	const result = await file(
 		{
 			issue: {
@@ -814,6 +825,7 @@ async function decide(
 				description: issue.description,
 				labels: issue.labels.map(label => label.name),
 				creator: issue.creator && { id: lower(issue.creator.id), name: issue.creator.name },
+				...(soleAuthor && { soleAuthor: true as const }),
 				closed: issue.archived || issue.stateType === "completed" || issue.stateType === "canceled",
 			},
 			team: { id: teamId, workspaceId: stored.workspace.id },
