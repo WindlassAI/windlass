@@ -32,7 +32,7 @@ export function ItemSourceTag({
 		const inner = (
 			<>
 				<ProviderIcon id={issue.provider} size={11} />
-				{label}
+				<span className="item-source-label">{label}</span>
 			</>
 		);
 		return links ? (
@@ -57,7 +57,7 @@ export function ItemSourceTag({
 		return (
 			<span className="item-source" title={`Filed by the schedule “${schedule.name}”`}>
 				<ProviderIcon id="schedule" size={11} />
-				Scheduled: {schedule.name}
+				<span className="item-source-label">Scheduled: {schedule.name}</span>
 			</span>
 		);
 	const provider = providerOf(source);
@@ -66,15 +66,19 @@ export function ItemSourceTag({
 			return (
 				<span className="item-source" title={`Filed from the webhook “${hook.name}”`}>
 					<ProviderIcon id={provider} size={11} />
-					<span className="visually-hidden">from the webhook </span>
-					{hook.name}
+					<span className="item-source-label">
+						<span className="visually-hidden">from the webhook </span>
+						{hook.name}
+					</span>
 				</span>
 			);
 		return (
 			<span className="item-source" title={`Filed from ${PROVIDER_NAMES[provider]}`}>
 				<ProviderIcon id={provider} size={11} />
-				<span className="visually-hidden">from </span>
-				{filterWord(sourceCaps(provider))}
+				<span className="item-source-label">
+					<span className="visually-hidden">from </span>
+					{filterWord(sourceCaps(provider))}
+				</span>
 			</span>
 		);
 	}

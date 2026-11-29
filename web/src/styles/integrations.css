@@ -508,9 +508,16 @@
 	display: inline-flex;
 	align-items: baseline;
 	gap: 5px;
+	max-width: 100%;
 	color: inherit;
 	white-space: nowrap;
 	vertical-align: baseline;
+}
+/* A long name (a schedule's, a webhook's) ends in an ellipsis; the tag's title keeps it whole. */
+.item-source-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 .item-source > .provider-icon {
 	flex: none;
