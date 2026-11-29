@@ -1,18 +1,10 @@
 import type { GithubApp } from "../github/app.js";
-import {
-	cloneRepository,
-	infoOf,
-	publishWork,
-	putOnWork,
-	sessionRepository,
-	type StoredRepository,
-} from "../github/publish.js";
+import { infoOf, publishWork, sessionRepository, type StoredRepository } from "../github/publish.js";
 import type { StoredConnection } from "../github/repos.js";
-import { type PushAttempt, outgoingListing } from "../github/git.js";
-import { GithubProblem } from "../github/problem.js";
+import type { OutgoingListing } from "../github/git.js";
+import type { GithubId } from "../contract.js";
 import type { SandboxHandle } from "../sandbox/api.js";
-import { isTurnSandbox, sweepSessionProcesses } from "../sandbox/provider.js";
-import { setupCommitRefusal } from "./commit-check.js";
+import { commitObjectRefusal, parseChanges, setupCommitRefusal } from "./commit-check.js";
 import {
 	evidencePaths,
 	privateLine,
@@ -28,6 +20,10 @@ import type { DraftRequest, SetupNote, SkillFiling } from "./types.js";
 /** The link a publish with skills adds for Claude Code, and its target. */
 const CLAUDE_SKILLS = ".claude/skills";
 const SKILLS_LINK = "../.agents/skills";
+
+/** What the pull request says of a draft filed over MCP (`AcceptedDraft.draftOverMcp`). */
+export const DRAFT_OVER_MCP =
+	"Draft filed over MCP: any process in the sandbox may have filed these guides, not only the drafting agent. Read them as instructions future agents will follow before merging.";
 
 /** What the pull request says of a review filed over MCP (`AcceptedDraft.reviewOverMcp`). */
 export const REVIEW_OVER_MCP =
@@ -45,6 +41,88 @@ export interface SetupTurn {
 	directory: string;
 	notes: SetupNote[];
 	redact(text: string): string;
+	/** What the turn's filings have read of the repository so far (`scanSetupRepository`). */
+	scan?: SetupScan;
+}
+
+/** The most a setup turn reads of the repository at its pinned commit, over all its filings. */
+const SCAN = { files: 160, maxFileBytes: 128 * 1024, maxBytes: 4 * 1024 * 1024 };
+
+/**
+ * What a setup turn read of the repository at its pinned commit, kept for the turn's every filing: the tree once,
+ * and each file once, whoever files and however often (`SETUP_FILINGS` a phase). A filing names its evidence, so
+ * a later one may read files an earlier one did not, up to `SCAN.files` and `SCAN.maxBytes` for the whole turn.
+ */
+export interface SetupScan {
+	/** Every regular file of the tree. */
+	paths: string[];
+	/** The files that may be read (no larger than `SCAN.maxFileBytes`), by path: their blob ids. */
+	readable: Map<string, string>;
+	/** What was read, by path; a file that was tried and could not be read is in `tried` only. */
+	read: Map<string, string>;
+	tried: Set<string>;
+	bytes: number;
+}
+
+/** Reads, at most once each, the files `wanted` names that the turn's scan has not tried yet, within its limits. */
+export async function scanSetupRepository(
+	turn: Pick<SetupTurn, "app" | "repository" | "commit" | "scan">,
+	installation: GithubId,
+	wanted: Set<string>,
+): Promise<SetupScan> {
+	const { app, repository, commit } = turn;
+	// The token stays in this process (it reads GitHub's API, never the sandbox), so one is kept for the turn.
+	return app.withToken(
+		installation,
+		{ repositoryId: repository.id, permissions: { metadata: "read", contents: "read" } },
+		async token => {
+			let scan = turn.scan;
+			if (!scan) {
+				const fresh: SetupScan = { paths: [], readable: new Map(), read: new Map(), tried: new Set(), bytes: 0 };
+				const first = await app.scanFiles(token, repository.owner, repository.name, commit, (tree, truncated) => {
+					if (truncated) throw Error("The repository file list is incomplete.");
+					const read: string[] = [];
+					for (const f of tree) {
+						if (f.type !== "blob" || f.mode === "120000") continue;
+						fresh.paths.push(f.path);
+						if ((f.size ?? 0) > SCAN.maxFileBytes) continue;
+						fresh.readable.set(f.path, f.sha);
+						if (wanted.has(f.path) || isGuide(f.path) || /(?:^|\/)(?:package\.json|CODEOWNERS)$/.test(f.path))
+							read.push(f.path);
+					}
+					const paths = read.slice(0, SCAN.files);
+					for (const path of paths) fresh.tried.add(path);
+					return { paths, maxFileBytes: SCAN.maxFileBytes, maxBytes: SCAN.maxBytes, more: false };
+				});
+				if (first.commit !== commit) throw Error("The repository changed. Run setup again.");
+				for (const f of first.files) {
+					fresh.read.set(f.path, f.text);
+					fresh.bytes += Buffer.byteLength(f.text);
+				}
+				turn.scan = scan = fresh;
+				return scan;
+			}
+			const more = [...wanted]
+				.filter(path => scan!.readable.has(path) && !scan!.tried.has(path))
+				.slice(0, Math.max(0, SCAN.files - scan.tried.size));
+			if (!more.length || scan.bytes >= SCAN.maxBytes) return scan;
+			for (const path of more) scan.tried.add(path);
+			// Blob ids come from the pinned commit's tree: what is read is that commit's, whatever the branch did since.
+			const { files } = await app.readBlobs(
+				token,
+				repository.owner,
+				repository.name,
+				more.map(path => ({ path, sha: scan!.readable.get(path)! })),
+				{ maxFileBytes: SCAN.maxFileBytes, maxBytes: SCAN.maxBytes - scan.bytes },
+			);
+			for (const f of files) {
+				scan.read.set(f.path, f.text);
+				scan.bytes += Buffer.byteLength(f.text);
+			}
+			return scan;
+		},
+		{ reuse: true },
+	);
 }
 
 export async function checkSetupFiling(
@@ -55,39 +133,18 @@ export async function checkSetupFiling(
 	stats: SkillFiling,
 	onRefusedLine: (path: string, line: number, text: string, reason: string) => void,
 ) {
-	const { app, repository, connection, commit } = turn;
+	const { app, connection, repository } = turn;
 	const { installation } = await sessionRepository(app, connection, repository, "read");
-	const wanted = evidencePaths(args);
-	const paths: string[] = [];
-	const scan = await app.withToken(
-		installation.id,
-		{ repositoryId: repository.id, permissions: { metadata: "read", contents: "read" } },
-		token =>
-			app.scanFiles(token, repository.owner, repository.name, commit, (tree, truncated) => {
-				if (truncated) throw Error("The repository file list is incomplete.");
-				const read: string[] = [];
-				for (const f of tree) {
-					if (f.type !== "blob" || f.mode === "120000") continue;
-					paths.push(f.path);
-					if (
-						(f.size ?? 0) <= 128 * 1024 &&
-						(wanted.has(f.path) || isGuide(f.path) || /(?:^|\/)(?:package\.json|CODEOWNERS)$/.test(f.path))
-					)
-						read.push(f.path);
-				}
-				return { paths: read.slice(0, 160), maxFileBytes: 128 * 1024, maxBytes: 4 * 1024 * 1024, more: false };
-			}),
-		{ revokeAfter: true },
-	);
-	if (scan.commit !== commit) throw Error("The repository changed. Run setup again.");
+	const scan = await scanSetupRepository(turn, installation.id, evidencePaths(args));
+	signal.throwIfAborted();
 	const draft = validateDraft(
 		args,
 		{
 			...turn,
 			revision,
-			paths,
+			paths: scan.paths,
 			onRefusedLine,
-			read: new Map(scan.files.map(f => [f.path, f.text])),
+			read: scan.read,
 			owner: repository.owner,
 			host: new URL(repository.url).hostname,
 		},
@@ -139,6 +196,7 @@ export function setupBodies(
 	const sections = [text];
 	if (skillChecks) sections.push("Skill checks\n\n" + skillChecks);
 	if (draft.leftOut?.length) sections.push("Left out\n\n" + draft.leftOut.map(note => "- " + note).join("\n"));
+	if (draft.draftOverMcp) sections.push(DRAFT_OVER_MCP);
 	if (draft.reviewOverMcp) sections.push(REVIEW_OVER_MCP);
 	const body = sections.join("\n\n");
 	const clean = (s: string) =>
@@ -181,84 +239,36 @@ export async function publishSetup(turn: SetupTurn, draft: AcceptedDraft, signal
 		!/^windlass\/repo-setup-\d{8}$/.test(branch)
 	)
 		throw Error("The guide branch must be separate from the default branch.");
-	// Nothing an agent's turn left running may write into the clone. The commit is checked below whatever happened.
-	if (isTurnSandbox(sandbox)) await sweepSessionProcesses(sandbox);
-	const cloned = await cloneRepository(
-		app,
-		connection,
-		repository,
-		sandbox,
-		signal,
-		available ? branch : undefined,
-		available ? undefined : commit,
-	);
-	if (!cloned || repository.baseSha !== commit || (available && cloned.workAt !== available.headSha))
-		throw Error("The repository changed during setup. Run it again.");
-	if (available) await putOnWork(sandbox, cloned.directory, branch, cloned.workAt!);
-	const directory = cloned.directory === "." ? sandbox.cwd : sandbox.cwd + "/" + cloned.directory;
-	for (const [path, content] of draft.files) {
-		if (!safeTarget(path)) throw Error("Invalid guide path.");
-		const parts = path.split("/");
-		const guard = parts.map((_, i) => "test ! -L './" + parts.slice(0, i + 1).join("/") + "'").join(" && ");
-		const wrote = await sandbox.run(
-			guard + " && mkdir -p -- './" + (parts.slice(0, -1).join("/") || ".") + "' && cat > './" + path + "'",
-			{ cwd: directory, stdin: content, signal, timeoutMs: 5000 },
-		);
-		if (wrote.exitCode !== 0) throw Error("A guide target is missing or is a symbolic link.");
-	}
-	let linkedToClaude = !!(
-		draft.skills.size &&
-		request.previous?.linkedToClaude &&
-		request.previous.pull.number === available?.number
-	);
-	if (draft.skills.size) {
-		const linked = await sandbox.run(
-			`if test -d .claude && test ! -L .claude && test ! -e ${CLAUDE_SKILLS} && test ! -L ${CLAUDE_SKILLS}; then ln -s ${SKILLS_LINK} ${CLAUDE_SKILLS} && echo linked; fi`,
-			{ cwd: directory, signal, timeoutMs: 5000 },
-		);
-		if (linked.exitCode !== 0) throw Error("Could not link the repository skills.");
-		if (linked.stdout.trim() === "linked") linkedToClaude = true;
-	}
+	if (repository.baseSha !== commit) throw Error("The repository changed during setup. Run it again.");
+	for (const path of draft.files.keys()) if (!safeTarget(path)) throw Error("Invalid guide path.");
 	// A collection of draft files replaces the previous publication, including files dropped by the reviewer.
 	const previous = request.previous;
 	const restored: string[] = [];
 	if (available && previous?.pull.number === available.number) {
-		const dropped = previous.files.filter(path => !draft.files.has(path));
-		if (previous.linkedToClaude && !draft.skills.size) dropped.push(CLAUDE_SKILLS);
-		restored.push(...dropped);
-		if (dropped.length) {
-			if (
-				previous.head !== available.headSha ||
-				dropped.some(path => !safeTarget(path) || (path !== CLAUDE_SKILLS && !isGuide(path)))
-			)
-				throw Error("The earlier draft changed. Review the pull request before changing this repository again.");
-			const paths = dropped.map(path => `"${path}"`).join(" ");
-			const put = await sandbox.run(
-				`git -c core.hooksPath=/dev/null restore --source=${commit} --staged --worktree -- ${paths}`,
-				{ cwd: directory, signal, timeoutMs: 5000 },
-			);
-			if (put.exitCode !== 0) throw Error("Could not remove earlier setup changes.");
-		}
+		restored.push(...previous.files.filter(path => !draft.files.has(path)));
+		if (previous.linkedToClaude && !draft.skills.size) restored.push(CLAUDE_SKILLS);
+		if (
+			restored.length &&
+			(previous.head !== available.headSha ||
+				restored.some(path => !safeTarget(path) || (path !== CLAUDE_SKILLS && !isGuide(path))))
+		)
+			throw Error("The earlier draft changed. Review the pull request before changing this repository again.");
 	}
-	// The commit is pushed only if it holds exactly what was accepted, every blob checked against the bytes the server holds:
-	// whatever any process in the sandbox did to the clone, the files written there or git's state (commit-check.ts).
-	const expectation = {
-		parent: available ? available.headSha : commit,
-		files: draft.files,
-		links: new Map(draft.skills.size ? [[CLAUDE_SKILLS, SKILLS_LINK]] : []),
-		restored,
-	};
-	const check = async (box: SandboxHandle, attempt: PushAttempt) => {
-		const listing = await outgoingListing(box, attempt, {
-			parent: expectation.parent,
-			scanned: commit,
-			paths: [...draft.files.keys(), ...restored],
-			restored,
-		});
-		const refused = listing
-			? setupCommitRefusal(listing, { ...expectation, head: attempt.head })
-			: "Git could not list the setup commit.";
-		if (refused) throw new GithubProblem("github_failed", `Nothing was pushed. ${refused} Run setup again.`);
+	// The transport user makes the commit from the accepted bytes, on the parent, with the platform's author and
+	// message (github/publish.ts `pushBuilt`): no file, commit or git setting of the sandbox's user takes part. Git's
+	// listing of what it made is checked against the draft all the same before anything is pushed (commit-check.ts).
+	const parent = available ? available.headSha : commit;
+	const links = new Map(draft.skills.size ? [[CLAUDE_SKILLS, SKILLS_LINK]] : []);
+	let linked = false;
+	const check = (
+		listing: OutgoingListing,
+		made: { head: string; author: { name: string; email: string }; message: string },
+	) => {
+		linked = parseChanges(listing.changes)?.get(CLAUDE_SKILLS)?.mode === "120000";
+		const refused =
+			setupCommitRefusal(listing, { head: made.head, parent, files: draft.files, links, restored }) ??
+			commitObjectRefusal(listing.commit, { parent, author: made.author, message: made.message });
+		return refused && `${refused} Run setup again.`;
 	};
 	const { body, privateBody } = setupBodies(draft, turn);
 	const pull = available ? infoOf(available, request.previous?.pull.pushedAt ?? Date.now(), "") : null;
@@ -271,18 +281,32 @@ export async function publishSetup(turn: SetupTurn, draft: AcceptedDraft, signal
 		sessionId,
 		branch,
 		pull,
-		pushed: cloned.workAt,
+		pushed: available?.headSha ?? null,
 		retitle: true,
 		shownIsEnough: true,
 		message: { title: "Add repository guides", commit: "docs: add repository guides", body },
 		privateBody,
 		evidence: null,
 		redact: turn.redact,
-		check,
+		built: {
+			parent,
+			scanned: commit,
+			edits: [
+				...restored.map(path => ({ kind: "restore" as const, path })),
+				...[...draft.files].map(([path, content]) => ({ kind: "file" as const, path, content })),
+				...[...links].map(([path, target]) => ({ kind: "link" as const, path, target, within: ".claude" })),
+			],
+			check,
+		},
 	});
+	const keptLink = !!(
+		draft.skills.size &&
+		request.previous?.linkedToClaude &&
+		request.previous.pull.number === available?.number
+	);
 	return {
 		pull: result.pull,
-		linkedToClaude: linkedToClaude || undefined,
+		linkedToClaude: keptLink || linked || undefined,
 		head: result.head ?? undefined,
 		files: [...draft.files.keys()],
 	};

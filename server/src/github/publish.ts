@@ -9,7 +9,10 @@ import { type GithubApp, GithubError, type Pull, type Repository } from "./app.j
 import {
 	CLONE_MINUTES,
 	type GitOutcome,
-	type PushAttempt,
+	type OutgoingListing,
+	type TreeEdit,
+	buildCommit,
+	discardBuilt,
 	checkoutWork,
 	cloneWithToken,
 	hasMirror,
@@ -25,7 +28,6 @@ import {
 	readWork,
 } from "./git.js";
 import { withGitCredential } from "../codehost/credential.js";
-import { errorText } from "../util.js";
 import { refHead } from "./feature.js";
 import { outgoingCredentials, redact } from "./redact.js";
 import {
@@ -335,11 +337,6 @@ export interface PushInput {
 	lease?: string | null;
 	/** Takes the saved secrets of the session's repository and account out of text: what it would change is not pushed. */
 	redact?: (text: string) => string;
-	/**
-	 * Looks at the scanned commit before it is pushed, from the transport user's copy of what the push sends;
-	 * throws GithubProblem to refuse it, and nothing is pushed (repository setup's `setupCommitRefusal`).
-	 */
-	check?: (sandbox: SandboxHandle, attempt: PushAttempt) => Promise<void>;
 }
 
 /** What `pushWork` did. */
@@ -357,6 +354,8 @@ export interface Pushed {
 }
 
 export interface PublishInput extends PushInput {
+	/** A commit the platform makes from content it holds instead of committing the workspace (`pushBuilt`). */
+	built?: BuiltCommit;
 	privateBody?: string;
 	blockedNetwork?: BlockedNetwork;
 	/** The pull request the session has, if any. */
@@ -596,15 +595,6 @@ export async function scannedPush(
 		await discardHandover(sandbox, committed.attempt);
 		throw new GithubProblem("github_failed", secretRefusal(leaking));
 	}
-	if (input.check) {
-		try {
-			if (!committed.attempt) throw new GithubProblem("github_failed", "The commit to push could not be found.");
-			await input.check(sandbox, committed.attempt);
-		} catch (error) {
-			await discardHandover(sandbox, committed.attempt);
-			throw error instanceof GithubProblem ? error : new GithubProblem("github_failed", errorText(error));
-		}
-	}
 
 	let pushed: GitOutcome;
 	try {
@@ -614,6 +604,17 @@ export async function scannedPush(
 		await discardHandover(sandbox, committed.attempt);
 		throw remote.problem(error);
 	}
+	return settlePush(pushed, branch, head, committedFiles, remote.failure);
+}
+
+/** What a push that ran did, or the problem it met. */
+function settlePush(
+	pushed: GitOutcome,
+	branch: string,
+	head: string | null,
+	committedFiles: number | null,
+	failure: (outcome: GitOutcome) => Error,
+): Pushed {
 	if (!pushed.ok) {
 		if (pushed.marks.has("changedrange"))
 			throw new GithubProblem(
@@ -628,7 +629,7 @@ export async function scannedPush(
 				`The branch ${branch} on the remote has commits someone else pushed since the platform's last push, so the push was refused rather than replace them. Fetch them (the agent's fetch_base brings origin/${branch} too), merge them into the workspace, and push again.`,
 			);
 		}
-		throw remote.failure(pushed);
+		throw failure(pushed);
 	}
 	return {
 		pushed: true,
@@ -670,6 +671,86 @@ function secretRefusal(found: { files: string[]; names: string[] }): string {
 }
 
 /** A PullProblem retains the pushed head so a retry can finish publishing. */
+/**
+ * A commit made from content the server holds (git.ts `buildCommit`), on `parent`. `check` reads git's listing of it
+ * and of the commit object, with the author and message it was made with, and says why it must not be pushed, or null.
+ */
+export interface BuiltCommit {
+	parent: string;
+	scanned: string;
+	edits: TreeEdit[];
+	check(
+		listing: OutgoingListing,
+		made: { head: string; author: { name: string; email: string }; message: string },
+	): string | null;
+}
+
+/**
+ * Makes `built` in a transport directory of its own (a shallow fetch with a read token), has its listing checked, and
+ * pushes it to `input.branch` with a write token, as a fast-forward of `input.pushed` or a new branch. The workspace
+ * takes no part: no commit of the sandbox's user, and no file it wrote, is read or pushed. Throws GithubProblem.
+ */
+async function pushBuilt(
+	input: PushInput,
+	built: BuiltCommit,
+	resolved: Awaited<ReturnType<typeof resolveRepository>>,
+	message: string,
+): Promise<Pushed> {
+	const { app, repository, sandbox, branch } = input;
+	const connection = input.connection as StoredConnection;
+	const { installation } = resolved;
+	const name = fullName(resolved.repository);
+	const account = installation.account.login;
+	const url = app.cloneUrl(resolved.repository.owner, resolved.repository.name);
+	const author = authorOf(connection);
+	const credential = {
+		gitCredential: (access: "read" | "write") => app.gitCredential(installation.id, repository.id, access),
+	};
+	let made: Awaited<ReturnType<typeof buildCommit>>;
+	try {
+		made = await withGitCredential(credential, "read", ({ token, username }) =>
+			buildCommit(sandbox, token, {
+				url,
+				username,
+				parent: built.parent,
+				scanned: built.scanned,
+				pushed: input.pushed,
+				edits: built.edits,
+				message,
+				author,
+			}),
+		);
+	} catch (error) {
+		throw problemOf(error, account, name);
+	}
+	const { attempt, listing } = made;
+	if (!made.ok || !attempt || !listing) {
+		if (made.marks.has("changedblob"))
+			throw new GithubProblem("github_failed", "Nothing was pushed. A file's bytes changed on the way to git.");
+		throw new GithubProblem(
+			"github_failed",
+			`Nothing was pushed. The commit could not be made.${made.said ? ` Git said: ${made.said}` : ""}`,
+		);
+	}
+	const refused = built.check(listing, { head: attempt.head, author, message });
+	if (refused) {
+		await discardBuilt(sandbox, attempt);
+		throw new GithubProblem("github_failed", `Nothing was pushed. ${refused}`);
+	}
+	let pushed: GitOutcome;
+	try {
+		pushed = await withGitCredential(credential, "write", ({ token, username }) =>
+			pushWithToken(sandbox, token, { attempt, url, branch, lease: null, username, workspace: false }),
+		);
+	} catch (error) {
+		await discardBuilt(sandbox, attempt);
+		throw problemOf(error, account, name);
+	}
+	return settlePush(pushed, branch, attempt.head, built.edits.length, outcome =>
+		gitProblem(outcome, "push", name, account, branch),
+	);
+}
+
 export async function publishWork(input: PublishInput): Promise<Published> {
 	const { app, connection, repository, sandbox, branch } = input;
 	if (!connection) throw new GithubProblem("github_gone", NOT_CONNECTED);
@@ -680,11 +761,13 @@ export async function publishWork(input: PublishInput): Promise<Published> {
 	const account = installation.account.login;
 
 	// Default the outgoing-commit scan to the PR redactor.
-	const work = await commitAndPush(
-		{ ...input, redact: input.redact ?? input.evidence?.redact },
-		resolved,
-		commitMessage(input.message),
-	);
+	const work = input.built
+		? await pushBuilt(input, input.built, resolved, commitMessage(input.message))
+		: await commitAndPush(
+				{ ...input, redact: input.redact ?? input.evidence?.redact },
+				resolved,
+				commitMessage(input.message),
+			);
 	if (work.workspaceChanged)
 		throw new PullProblem(
 			new GithubProblem(

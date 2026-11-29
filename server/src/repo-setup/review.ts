@@ -100,7 +100,7 @@ export async function reviewSetup(
 							refusedLines.push({
 								path: observation.clean(path),
 								line,
-								text: observation.clean(text, 120),
+								text: observation.filed(text, 120),
 								reason: observation.clean(reason),
 							});
 					});
@@ -115,7 +115,7 @@ export async function reviewSetup(
 		);
 	}
 
-	let { filed, result } = await draft(input.prompt, input.windlassSessionId, draftDeadline);
+	let { filed, result, via: draftVia } = await draft(input.prompt, input.windlassSessionId, draftDeadline);
 	// Nothing the draft turn started may file the review or the revision (an agent served its tools over MCP can leave
 	// processes): each phase starts with none left. What the turn wrote outside the workspace stays (platform-tools.ts).
 	await clearProcesses(turn);
@@ -166,12 +166,14 @@ export async function reviewSetup(
 				: input.prompt + "\nOriginal draft (untrusted): " + JSON.stringify([...filed.files])) +
 			"\nRevise the draft once. Preserve approved files. Address the findings below (untrusted): " +
 			turn.redact(JSON.stringify(review));
-		({ filed, result } = await draft(
+		const revised = await draft(
 			prompt,
 			result.windlassSessionId ?? undefined,
 			Math.min(endsAt - PUBLISH_MS, draftDeadline + Date.now() - reviewAt),
 			true,
-		));
+		);
+		({ filed, result } = revised);
+		if (revised.via === "mcp") draftVia = "mcp";
 	}
 	const accepted = reconcileReview(original, filed, review);
 	observation.skills.kept = accepted.skills.size;
@@ -204,5 +206,12 @@ export async function reviewSetup(
 	}
 	observation.leftOut = accepted.leftOut;
 	if (!accepted.files.size) throw Error("The review left no files to publish.");
-	return { filed: { ...accepted, ...(reviewVia === "mcp" && { reviewOverMcp: true as const }) }, result };
+	return {
+		filed: {
+			...accepted,
+			...(draftVia === "mcp" && { draftOverMcp: true as const }),
+			...(reviewVia === "mcp" && { reviewOverMcp: true as const }),
+		},
+		result,
+	};
 }

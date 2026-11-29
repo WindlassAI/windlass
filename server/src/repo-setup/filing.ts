@@ -26,6 +26,8 @@ export interface AcceptedDraft {
 	files: Map<string, string>;
 	decisions: NoteDecision[];
 	skills: Map<string, "ran" | "static only">;
+	/** A draft or revision was filed over MCP, so any process in the sandbox may have filed it (review.ts). */
+	draftOverMcp?: true;
 	/** The review was filed over MCP, so any process in the sandbox may have filed it (review.ts). */
 	reviewOverMcp?: true;
 }
@@ -247,6 +249,8 @@ export function validateDraft(args: unknown, ctx: DraftContext, stats?: SkillFil
 		if (ctx.paths.includes(f.path) && !ctx.read.has(f.path)) throw Error("An existing guide could not be read safely.");
 		if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(f.content))
 			throw Error("Remove the entire private key before filing.");
+		// Lines are split on CRLF or LF and published with LF; a carriage return inside a line has no reading in a guide.
+		if (/\r(?!\n)/.test(f.content)) throw Error(`${f.path}: remove carriage returns that do not end a line.`);
 		const size = Buffer.byteLength(f.content);
 		bytes += size;
 		if (bytes > 80 * 1024) throw Error("Keep the total filing under 80 KiB.");

@@ -1,5 +1,6 @@
-import { createHash } from "node:crypto";
-import type { OutgoingListing } from "../github/git.js";
+import { blobOid, storedMessage, type OutgoingListing } from "../github/git.js";
+
+export { blobOid };
 
 /** A path's entry in a tree: its mode and object id. */
 export interface TreeEntry {
@@ -19,12 +20,6 @@ export interface SetupCommitExpectation {
 	links: ReadonlyMap<string, string>;
 	/** Paths the publish puts back as the scanned commit has them (an earlier publication's files the draft no longer has). */
 	restored: readonly string[];
-}
-
-/** The git blob id of `content` (SHA-1, as the repositories setup clones use). */
-export function blobOid(content: string | Buffer): string {
-	const bytes = typeof content === "string" ? Buffer.from(content, "utf8") : content;
-	return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 }
 
 const ZERO = "0".repeat(40);
@@ -65,7 +60,7 @@ const same = (a: TreeEntry | null | undefined, b: TreeEntry | null | undefined) 
  * Why the commit setup is about to push is not exactly the accepted files, or null when it is: one commit,
  * on `parent`, changing only the accepted paths (each to the blob of its accepted bytes, as a regular file),
  * the links the publish adds (to their target) and the paths it restores (to the scanned commit's entry),
- * and holding each accepted file. A pure function of git's listing (`outgoingListing`) and the server's draft.
+ * and holding each accepted file. A pure function of git's listing (`buildCommit`) and the server's draft.
  */
 export function setupCommitRefusal(listing: OutgoingListing, expect: SetupCommitExpectation): string | null {
 	const commits = listing.commits.split("\n").filter(Boolean);
@@ -101,5 +96,31 @@ export function setupCommitRefusal(listing: OutgoingListing, expect: SetupCommit
 	for (const [path, entry] of wanted)
 		if (!same(entry, after.get(path)))
 			return entry ? `${path} is missing from the setup commit.` : `${path} was not removed from the setup commit.`;
+	return null;
+}
+
+/**
+ * Why `raw` (`git cat-file commit`) is not exactly the commit the server asked for, or null when it is: a tree, the
+ * one parent, author and committer with the server's name and email (any time), no other header (a signature, an
+ * encoding, a merge tag), and the server's message byte for byte.
+ */
+export function commitObjectRefusal(
+	raw: string,
+	expect: { parent: string; author: { name: string; email: string }; message: string },
+): string | null {
+	const split = raw.indexOf("\n\n");
+	if (split < 0) return "The setup commit could not be read.";
+	const headers = raw.slice(0, split).split("\n");
+	const person = (role: string) => new RegExp(`^${role} (.*) <(.*)> \\d+ [+-]\\d{4}$`);
+	const identity = (line: string | undefined, role: string) => {
+		const match = line === undefined ? null : person(role).exec(line);
+		return !!match && match[1] === expect.author.name && match[2] === expect.author.email;
+	};
+	if (headers.length !== 4 || !/^tree [0-9a-f]{40}$/.test(headers[0]!)) return "The setup commit has other headers.";
+	if (headers[1] !== `parent ${expect.parent}`) return "The setup commit is not on the commit setup started from.";
+	if (!identity(headers[2], "author") || !identity(headers[3], "committer"))
+		return "The setup commit is not authored as the platform authors it.";
+	if (raw.slice(split + 2) !== storedMessage(expect.message))
+		return "The setup commit's message is not the platform's.";
 	return null;
 }

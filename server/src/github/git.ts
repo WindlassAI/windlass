@@ -2,7 +2,7 @@ import { mirrorStage } from "../sandbox/git-mirrors.js";
 import { MIRROR_BYTES, MIRROR_CONFIG, MIRROR_ROOT } from "../sandbox/store-limits.js";
 import { RUNNER_HTTP_PROXY } from "../runner/egress.js";
 import { readFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { ExecResult, SandboxHandle } from "../sandbox/api.js";
 import type { WorkDiff } from "../verified.js";
 import { GithubProblem } from "./problem.js";
@@ -1353,63 +1353,238 @@ export async function outgoingPatch(sandbox: SandboxHandle, pending?: PushAttemp
 	return Buffer.from(encoded, "base64").toString("utf8");
 }
 
-/** What `outgoingListing` read of the commit to push: each section as git printed it. */
+/** What `buildCommit` read of the commit it made: each section as git printed it. */
 export interface OutgoingListing {
 	/** `git rev-list --parents`: one line per outgoing commit, its id then its parents. */
 	commits: string;
 	/** `git diff-tree -r -z --raw --no-renames` from `parent` to the commit. */
 	changes: string;
-	/** `git ls-tree -r -z --full-tree` of the commit, at `paths`. */
+	/** `git ls-tree -r -z --full-tree` of the commit, at the paths of its file and restore edits. */
 	after: string;
-	/** `git ls-tree -r -z --full-tree` of `scanned`, at `restored`; empty with none. */
+	/** `git ls-tree -r -z --full-tree` of `scanned`, at the restored paths; empty with none. */
 	before: string;
+	/** `git cat-file commit`: the commit object itself, its headers and message. */
+	commit: string;
+}
+
+/** One change `buildCommit` makes to its parent's tree. */
+export type TreeEdit =
+	/** A regular file (mode 100644) holding exactly `content`. */
+	| { kind: "file"; path: string; content: string }
+	/** A symbolic link to `target`, added only where the parent has `within` as a directory and nothing at `path`. */
+	| { kind: "link"; path: string; target: string; within: string }
+	/** `path` as `scanned` has it, or gone when it has nothing there. */
+	| { kind: "restore"; path: string };
+
+/** What `buildCommit` makes: one commit on `parent`, from content the server holds. */
+export interface CommitBuild {
+	url: string;
+	username?: GitUsername;
+	/** The new commit's only parent. */
+	parent: string;
+	/** The commit the content was checked against: restores take their entries from it, and it bounds the push. */
+	scanned: string;
+	/** The commit the platform last pushed to the branch, if any: it bounds the push too. */
+	pushed: string | null;
+	edits: TreeEdit[];
+	/** The commit's whole message. */
+	message: string;
+	author: { name: string; email: string };
+}
+
+/** A path the build may name on its command line: plain segments of word characters, dots and dashes, none `.`, `..` or `.git`. */
+function treePath(path: string): string {
+	if (!/^[\w.-]+(?:\/[\w.-]+)*$/.test(path) || path.split("/").some(p => [".", "..", ".git"].includes(p.toLowerCase())))
+		throw new Error("Invalid tree path.");
+	return shellQuote(path);
+}
+
+/** The bytes a commit message is stored with: git ends it with a newline. */
+export function storedMessage(message: string): string {
+	return message.endsWith("\n") ? message : message + "\n";
+}
+
+/** Git on the transport directory's bare `repo` and an empty working tree; `git_in` keeps its standard input. */
+const BUILD_GIT = [
+	PLAIN_GIT,
+	'git() { plain_git --literal-pathspecs --git-dir="$private/repo" --work-tree="$private/empty" "$@"; }',
+	`git_in() { ${GIT_ENV} git ${SAFE_FLAGS} --literal-pathspecs --git-dir="$private/repo" --work-tree="$private/empty" "$@"; }`,
+].join("\n");
+
+/**
+ * The part of `buildCommitScript` after the fetch, run in the transport directory (`$private`) whose bare `repo`
+ * holds `parent` and `scanned`; reads the message and each file's bytes, base64 one to a line, from
+ * `$private/input`. It starts from the parent's tree and writes every blob itself, with no filter, attribute or
+ * working tree involved, and makes the commit with the server's author and message; then `commitListingBody`.
+ */
+export function commitBuildBody(build: Omit<CommitBuild, "url" | "username">): string {
+	const parent = commitId(build.parent);
+	const scanned = commitId(build.scanned);
+	return [
+		"set -o pipefail",
+		BUILD_GIT,
+		"mkdir -m 700 -- empty",
+		'exec 4< "$private/input"',
+		`next() { IFS= read -r line <&4 || exit 5; printf '%s' "$line" | base64 -d; }`,
+		'next > "$private/message"',
+		// The blob of exactly the bytes given, which must be the one the server computed; then an entry of that mode.
+		`put() { oid=$(next | git_in hash-object -w --no-filters --stdin); [ "$oid" = "$2" ] || { echo "wlp:changedblob"; exit 6; }; git update-index --add --cacheinfo "$1,$oid,$3"; }`,
+		`git read-tree ${parent}`,
+		...build.edits.flatMap(e =>
+			e.kind === "restore"
+				? [
+						`git rm -q -r -f --cached --ignore-unmatch -- ${treePath(e.path)} >/dev/null`,
+						`git ls-tree -r -z ${scanned} -- ${treePath(e.path)} | git_in update-index -z --index-info`,
+					]
+				: [],
+		),
+		...build.edits.flatMap(e => (e.kind === "file" ? [`put 100644 ${blobOid(e.content)} ${treePath(e.path)}`] : [])),
+		...build.edits.flatMap(e =>
+			e.kind === "link"
+				? [
+						`if [ "$(git cat-file -t ${parent}:${treePath(e.within)} 2>/dev/null)" = tree ] && ! git cat-file -e ${parent}:${treePath(e.path)} 2>/dev/null; then` +
+							` oid=$(printf '%s' ${shellQuote(e.target)} | git_in hash-object -w --no-filters --stdin); git update-index --add --cacheinfo "120000,$oid,"${treePath(e.path)}; fi`,
+					]
+				: [],
+		),
+		"tree=$(git write-tree)",
+		`sha=$(git -c user.name=${shellQuote(build.author.name)} -c user.email=${shellQuote(build.author.email)} -c commit.gpgSign=false commit-tree "$tree" -p ${parent} -F "$private/message")`,
+		commitListingBody(build),
+	].join("\n");
 }
 
 /**
- * Lists the commit `outgoingPatch` scanned, from the transport user's copy of exactly the objects the push
- * sends (the range's digest is checked first, as the push checks it): the outgoing commits, what the commit
- * changes from `parent`, and what it holds at `paths`, and what `scanned` holds at `restored`. Nothing of the
- * workspace is read, so a process of the agent's cannot change the answer. Null when git could not say.
+ * Lists the commit `$sha` in the transport directory's `repo` for the server to check (`OutgoingListing`), after
+ * `wlp:built <commit> <digest of what the push sends>`: the outgoing commits, what it changes from `parent`, what
+ * it holds at the edited paths, what `scanned` holds at the restored ones, and the commit object.
  */
-export async function outgoingListing(
-	sandbox: SandboxHandle,
-	attempt: PushAttempt,
-	look: { parent: string; scanned: string; paths: string[]; restored: string[] },
-): Promise<OutgoingListing | null> {
-	if (!attempt.objects || !/^[0-9a-f]{64}$/.test(attempt.objects)) return null;
-	const quoted = (paths: string[]) => paths.map(path => shellQuote(path)).join(" ");
+export function commitListingBody(build: Pick<CommitBuild, "parent" | "scanned" | "pushed" | "edits">): string {
+	const parent = commitId(build.parent);
+	const scanned = commitId(build.scanned);
 	const section = (command: string) => `{ ${command}; } | base64 -w0; echo`;
-	const script = [
-		"set -eu -o pipefail",
-		`export PATH=${SYSTEM_PATH}`,
-		`private=${shellQuote(transportDirectory(attempt.id))}`,
-		'cd -- "$private" || exit 4',
-		PLAIN_GIT,
-		'git() { plain_git --git-dir="$private/repo" "$@"; }',
-		`sha=${commitId(attempt.head)}`,
-		`parent=${commitId(look.parent)}`,
-		`scanned=${commitId(look.scanned)}`,
-		...outgoingBoundaries(attempt.baseSha, attempt.pushed, '"$sha"'),
-		`actual=$(${rangeDigest}); [ "\${actual%% *}" = ${attempt.objects} ] || exit 4`,
+	const paths = (kinds: TreeEdit["kind"][]) =>
+		build.edits
+			.filter(e => kinds.includes(e.kind))
+			.map(e => treePath(e.path))
+			.join(" ");
+	return [
+		"set -o pipefail",
+		BUILD_GIT,
+		...outgoingBoundaries(scanned, build.pushed === null ? null : commitId(build.pushed), '"$sha"'),
+		`objects=$(${rangeDigest})`,
+		'echo "wlp:built $sha ${objects%% *}"',
 		'echo "wlp:setupcommit"',
 		section('git rev-list --parents "$sha" --not "$@" --'),
-		section('git diff-tree -r -z --raw --no-renames --no-abbrev "$parent" "$sha"'),
-		section(`git --literal-pathspecs ls-tree -r -z --full-tree "$sha" -- ${quoted(look.paths)}`),
-		look.restored.length
-			? section(`git --literal-pathspecs ls-tree -r -z --full-tree "$scanned" -- ${quoted(look.restored)}`)
+		section(`git diff-tree -r -z --raw --no-renames --no-abbrev ${parent} "$sha"`),
+		section(`git ls-tree -r -z --full-tree "$sha" -- ${paths(["file", "restore"])}`),
+		build.edits.some(e => e.kind === "restore")
+			? section(`git ls-tree -r -z --full-tree ${scanned} -- ${paths(["restore"])}`)
 			: "echo",
+		section('git cat-file commit "$sha"'),
 	].join("\n");
-	const result = await sandbox
-		.run(script, { gitUser: true, cwd: "/", stdin: "", timeoutMs: PROBE_TIMEOUT_MS })
-		.catch(() => null);
-	if (!result || result.exitCode !== 0 || result.timedOut || result.aborted) return null;
-	const lines = result.stdout.split("\n");
+}
+
+/** `commitListingBody`'s output: the commit, the push's digest and git's listing; null when it is not that. */
+export function readListing(stdout: string): { head: string; objects: string; listing: OutgoingListing } | null {
+	const [head, objects] = (markers(stdout).get("built") ?? "").split(" ");
+	const lines = stdout.split("\n");
 	const at = lines.indexOf("wlp:setupcommit");
-	if (at < 0 || lines.length < at + 5) return null;
-	const [commits, changes, after, before] = lines
-		.slice(at + 1, at + 5)
+	if (!head || !/^[0-9a-f]{40}$/.test(head) || !objects || !/^[0-9a-f]{64}$/.test(objects) || at < 0) return null;
+	if (lines.length < at + 6) return null;
+	const [commits, changes, after, before, commit] = lines
+		.slice(at + 1, at + 6)
 		.map(line => Buffer.from(line, "base64").toString("utf8"));
-	return { commits: commits!, changes: changes!, after: after!, before: before! };
+	return {
+		head,
+		objects,
+		listing: { commits: commits!, changes: changes!, after: after!, before: before!, commit: commit! },
+	};
+}
+
+/** What `commitBuildBody` reads from `$private/input`, in order: the message, then each file edit's bytes. */
+export function commitBuildInput(build: Pick<CommitBuild, "edits" | "message">): string {
+	const line = (text: string) => Buffer.from(text, "utf8").toString("base64") + "\n";
+	return line(storedMessage(build.message)) + build.edits.map(e => (e.kind === "file" ? line(e.content) : "")).join("");
+}
+
+/** The transport's shallow fetch of `parent` and `scanned`, then `commitBuildBody`. The token reaches only the fetch. */
+function buildCommitScript(build: CommitBuild, id: string): string {
+	const wants = [...new Set([commitId(build.parent), commitId(build.scanned)])].join(" ");
+	return [
+		startTransport(id),
+		READ_TOKEN,
+		'cat > "$private/input"',
+		"exec </dev/null",
+		tokenGit(hostOf(build.url), build.username),
+		"wlp_git init --quiet --bare --template= repo",
+		`wlp_git --git-dir=repo fetch --quiet --depth=1 --no-tags -- ${shellQuote(build.url)} ${wants}`,
+		"WLP_T=",
+		commitBuildBody(build),
+	].join("\n");
+}
+
+/** The git blob id of `content` (SHA-1, as the repositories the platform clones use). */
+export function blobOid(content: string | Buffer): string {
+	const bytes = typeof content === "string" ? Buffer.from(content, "utf8") : content;
+	return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+}
+
+/**
+ * Makes a commit in a transport directory of its own, as the transport user, from content the server holds: a
+ * shallow fetch of `parent` and `scanned` from the remote, the edits applied to the parent's tree, the commit made
+ * with the server's author and message, and the push's digest taken (`pushWithToken` checks it). Nothing of the
+ * workspace, and no program or file the sandbox's user can change, takes part. With `attempt`, git's listing of it
+ * for the caller to check before pushing; the transport directory is left for the push, and goes when the push ends
+ * or with `discardBuilt`.
+ */
+export async function buildCommit(
+	sandbox: SandboxHandle,
+	token: string,
+	build: CommitBuild,
+	signal?: AbortSignal,
+): Promise<GitOutcome & { attempt?: PushAttempt; listing?: OutgoingListing }> {
+	const id = randomBytes(16).toString("hex");
+	let result: ExecResult;
+	try {
+		result = await sandbox.run(buildCommitScript(build, id), {
+			gitUser: true,
+			cwd: "/",
+			stdin: token + "\n" + commitBuildInput(build),
+			timeoutMs: CLONE_TIMEOUT_MS,
+			signal,
+		});
+	} catch (error) {
+		await removeTransport(sandbox, id);
+		throw new Error(redact(errorText(error), [token]));
+	}
+	const marks = markers(result.stdout);
+	const failed = (failure: GitFailure, text = ""): GitOutcome => ({ ok: false, failure, said: text, marks });
+	const outcome = result.aborted
+		? failed("aborted")
+		: result.timedOut
+			? failed("timeout")
+			: result.exitCode !== 0
+				? failed(classify(`${result.stderr}\n${result.stdout}`), said(result, [token]))
+				: null;
+	const read = outcome ? null : readListing(result.stdout);
+	if (!read) {
+		await removeTransport(sandbox, id);
+		return outcome ?? failed("other", "Git did not list the commit it made.");
+	}
+	return {
+		ok: true,
+		failure: null,
+		said: "",
+		marks,
+		attempt: { id, head: read.head, baseSha: build.scanned, pushed: build.pushed, objects: read.objects },
+		listing: read.listing,
+	};
+}
+
+/** Removes what `buildCommit` left for a push that is not going to run. Never throws. */
+export async function discardBuilt(sandbox: SandboxHandle, attempt: PushAttempt): Promise<void> {
+	delete attempt.objects;
+	await removeTransport(sandbox, attempt.id);
 }
 
 export function probeWork(sandbox: SandboxHandle, baseSha: string | null, pushed: string | null): Promise<GitOutcome> {
@@ -1479,11 +1654,21 @@ export function actuallyPushed(sandbox: SandboxHandle, head: string): boolean {
 	return receipts.get(sandbox) === head;
 }
 
-/** Pushes what `commitWork` left, with `token` on the command's standard input; `lease` as `pushScript` takes it. */
+/**
+ * Pushes what `commitWork` left, with `token` on the command's standard input; `lease` as `pushScript` takes it.
+ * With `workspace: false`, a commit `buildCommit` made: the workspace has no part in it, so nothing there is touched.
+ */
 export async function pushWithToken(
 	sandbox: SandboxHandle,
 	token: string,
-	input: { attempt?: PushAttempt; url: string; branch: string; lease?: string | null; username?: GitUsername },
+	input: {
+		attempt?: PushAttempt;
+		url: string;
+		branch: string;
+		lease?: string | null;
+		username?: GitUsername;
+		workspace?: false;
+	},
 ): Promise<GitOutcome> {
 	const { attempt } = input;
 	// The in-memory sandbox interpreter has no shell or Git and simulates a push with empty output.
@@ -1501,7 +1686,9 @@ export async function pushWithToken(
 		await removeTransport(sandbox, attempt.id);
 	}
 	if (result.ok && result.marks.get("pushed") === attempt.head) receipts.set(sandbox, attempt.head);
-	if (result.ok) {
+	if (input.workspace === false) {
+		if (!result.ok) delete attempt.objects;
+	} else if (result.ok) {
 		// Keep the remote receipt even when a competing command moved the workspace refs.
 		// The token process has exited. This step has its own timeout and invokes no Git.
 		const sync = [

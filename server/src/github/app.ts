@@ -1134,7 +1134,7 @@ export class GithubApp {
 		name: string,
 		revision: string,
 		pick: (
-			tree: Array<{ path: string; type: string; mode?: string; size: number | null }>,
+			tree: Array<{ path: string; type: string; mode?: string; sha: string; size: number | null }>,
 			truncated: boolean,
 		) => { paths: string[]; more: boolean; maxBytes: number; maxFileBytes: number },
 	): Promise<{ commit: string; files: Array<{ path: string; text: string }>; incomplete: boolean }> {
@@ -1172,17 +1172,41 @@ export class GithubApp {
 			.filter(entry => entry.path !== "" && SHA.test(entry.sha));
 		const picked = pick(entries, tree.truncated === true);
 		const shaOf = new Map(entries.map(entry => [entry.path, entry.sha]));
-		const files: Array<{ path: string; text: string }> = [];
+		const { files, cut } = await this.readBlobs(
+			token,
+			owner,
+			name,
+			picked.paths.map(path => ({ path, sha: shaOf.get(path) ?? "" })),
+			picked,
+		);
+		return { commit, files, incomplete: tree.truncated === true || picked.more || cut };
+	}
+
+	/**
+	 * The blobs `files` name, as text, six at a time: one that is not UTF-8 is passed over, one larger than
+	 * `maxFileBytes` too, and reading stops once the files read come to `maxBytes` (`cut`).
+	 */
+	async readBlobs(
+		token: string,
+		owner: string,
+		name: string,
+		files: Array<{ path: string; sha: string }>,
+		limits: { maxBytes: number; maxFileBytes: number },
+	): Promise<{ files: Array<{ path: string; text: string }>; cut: boolean }> {
+		const prefix = `/repos/${owner}/${name}`;
+		const auth = { bearer: token };
+		const texts: Array<{ path: string; text: string }> = [];
 		let bytes = 0;
 		let cut = false;
-		for (let at = 0; at < picked.paths.length && !cut; at += 6) {
-			const batch = picked.paths.slice(at, at + 6);
+		for (let at = 0; at < files.length && !cut; at += 6) {
+			const batch = files.slice(at, at + 6);
 			const read = await Promise.all(
-				batch.map(async path => {
+				batch.map(async ({ path, sha }) => {
+					if (!SHA.test(sha)) return null;
 					const blob = record(
 						(
 							await this.call({
-								path: `${prefix}/git/blobs/${shaOf.get(path)}`,
+								path: `${prefix}/git/blobs/${sha}`,
 								auth,
 								what: "read a file of the repository",
 							})
@@ -1190,7 +1214,7 @@ export class GithubApp {
 					);
 					if (blob.encoding !== "base64" || typeof blob.content !== "string") return null;
 					const data = Buffer.from(blob.content, "base64");
-					if (data.length > picked.maxFileBytes) return { path, size: data.length, text: null };
+					if (data.length > limits.maxFileBytes) return { path, size: data.length, text: null };
 					try {
 						return { path, size: data.length, text: new TextDecoder("utf-8", { fatal: true }).decode(data) };
 					} catch {
@@ -1200,15 +1224,15 @@ export class GithubApp {
 			);
 			for (const file of read) {
 				if (!file) continue;
-				if (file.text === null || bytes + file.size > picked.maxBytes) {
+				if (file.text === null || bytes + file.size > limits.maxBytes) {
 					cut = true;
 					continue;
 				}
 				bytes += file.size;
-				files.push({ path: file.path, text: file.text });
+				texts.push({ path: file.path, text: file.text });
 			}
 		}
-		return { commit, files, incomplete: tree.truncated === true || picked.more || cut };
+		return { files: texts, cut };
 	}
 
 	async fileAt(token: string, owner: string, name: string, path: string, sha: string): Promise<string> {

@@ -9,8 +9,9 @@ Run one command from the repository root.
 - `cd server && npx tsx --test ../scripts/readiness-check.ts` runs the readiness, filing, guide-check, review and notes tests. It is a `node:test` file.
 - `cd server && npx tsx --test --test-name-pattern='guide minimums' ../scripts/readiness-check.ts` narrows to one test by name.
 - `node scripts/agents-docs-check.ts` runs `./guide-check.ts` over this repository's guides.
+- `cd server && npx tsx --test ../scripts/setup-commit-git-check.ts` runs the publish's commit scripts with the machine's git on temporary repositories.
 
-The check is the `repo-setup` key of the `rules` group in `scripts/ci-groups.json`. `FACTORY_ONLY=repo-setup` in `scripts/factory-e2e.ts` covers the actor flow in CI.
+The checks are the `repo-setup` and `setup-commit-git` keys of the `rules` group in `scripts/ci-groups.json`. `FACTORY_ONLY=repo-setup` in `scripts/factory-e2e.ts` covers the actor flow in CI.
 
 ## Key files
 
@@ -19,8 +20,8 @@ The check is the `repo-setup` key of the `rules` group in `scripts/ci-groups.jso
 - `./source-path.ts` holds `isSetupSource`, the source and generated-file patterns. `server/src/github/setup-checks.ts` uses it too.
 - `./workflow-commands.ts` reads only the `run` field of each job step in a workflow, to supply command evidence.
 - `./filing.ts` holds `validateDraft`, which checks the agent's filing tool arguments (files, notes, citations, limits, redaction) and returns `AcceptedDraft`. It also holds `privateLine`, `safeTarget` and `smokeCommand`.
-- `./publish.ts` covers `checkSetupFiling`, which scans the repository at the pinned commit, validates and smoke-tests skills, and `publishSetup`, which pushes a dated setup branch and opens or updates the pull request.
-- `./commit-check.ts` holds `setupCommitRefusal`, which refuses a setup commit unless it is one commit on the expected parent holding exactly the accepted bytes (blob ids computed on the server), plus the Claude Code skills link and restored paths. `publishSetup` runs it on git's listing from the transport user's copy before the push.
+- `./publish.ts` covers `checkSetupFiling`, which validates a filing against the repository at the pinned commit (read once a turn by `scanSetupRepository`) and smoke-tests skills, and `publishSetup`, which has the transport user build the commit from the accepted bytes (`server/src/github/git.ts` `buildCommit`), pushes it to a dated setup branch and opens or updates the pull request.
+- `./commit-check.ts` holds `setupCommitRefusal`, which refuses a setup commit unless it is one commit on the expected parent holding exactly the accepted bytes (blob ids computed on the server), plus the Claude Code skills link and restored paths, and `commitObjectRefusal`, which requires the platform's author, committer and message and no other header. `publishSetup` runs both on git's listing of the built commit before the push; `scripts/setup-commit-git-check.ts` runs the real scripts against git.
 - `./review.ts` runs the reviewer turn (`reviewSetup`, `REVIEW_MS`) and reconciles its verdicts with the revision (`reconcileReview`).
 - `./phase.ts` holds `SetupPhase`, which tracks draft, review and revision state and builds the `SetupDiagnosis`.
 - `./notes.ts` holds the owner's sealed setup notes and the last publication, in the user actor's SQLite (`NOTES_TABLE`, `PUBLICATION_TABLE`, 30-day `NOTE_LIFETIME`).
@@ -35,5 +36,7 @@ Callers: `server/src/actors/agent-session.ts` (the setup turn), `server/src/acto
 - Submitted commands are never executed during validation. Only path-existence checks replay against the trusted tree. A skill's smoke check is the single `test -f|-e|-d <path>` or `ls -- <path>` line under its `## Check` heading (`smokeCommand`), run in the sandbox with a 3-second timeout.
 - A guide with an unsupported line is refused whole, and the agent must file it again. Skills that fail their smoke check are dropped instead.
 - A filing is pinned to the scanned commit. If the repository moved, `checkSetupFiling` fails rather than validating against a different tree.
-- Any process in the sandbox may file a draft or a review over MCP. Processes are stopped before the review, the revision and the publish clone, and a review filed over MCP is labelled as such in the diagnosis and the pull request body.
+- Any process in the sandbox may file a draft or a review over MCP. Processes are stopped before the review and the revision, and a draft or review filed over MCP is labelled as such in the diagnosis and the pull request body.
+- Nothing the sandbox's user writes is pushed: the publish runs no command as that user, and the commit, its tree and its message are made by the transport user from what the server holds.
+- With notes selected, a filing's lines and skill texts are not stored or shown (the `filed` method of `SetupPhase`), and its `clean` method redacts any text quoting part of a note line.
 - `privateLine` refuses lines with saved secret values, credential-like text, home directories, email addresses or IP addresses. Notes are stored sealed.

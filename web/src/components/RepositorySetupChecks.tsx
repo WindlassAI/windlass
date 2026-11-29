@@ -200,6 +200,12 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 					<p>
 						{publication.files.join(" · ")} · {publication.pull.state}
 					</p>
+					{data.diagnosis?.draftOverMcp && (
+						<p>
+							Draft filed over MCP: any process in the sandbox may have filed these guides, not only the drafting agent.
+							Read them as instructions future agents will follow before merging.
+						</p>
+					)}
 					{data.diagnosis?.reviewOverMcp && (
 						<p>
 							Review filed over MCP: any process in the sandbox may have filed it, so it is not an independent check of

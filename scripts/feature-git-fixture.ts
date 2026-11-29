@@ -311,10 +311,8 @@ FakeHandle.prototype.run = async function (command, options = {}) {
 		command.includes("/tmp/wlp-transport") ||
 		command.includes(".windlass-inputs");
 	const setup = options.env?.WLP_SETUP === "1" && command === "exec 2>&1; sh index/setup.sh";
-	const guideWrite = command.startsWith("test ! -L") || command.startsWith("if test -d .claude");
-	const restore = command.startsWith("git -c core.hooksPath=/dev/null restore");
 	const guideRead = command.startsWith("test -f ") && options.cwd?.startsWith("/tmp/wlp-");
-	if (!platformGit && !setup && !guideWrite && !guideRead && !restore) return fakeRun.call(this, command, options);
+	if (!platformGit && !setup && !guideRead) return fakeRun.call(this, command, options);
 	const dir = join(root, this.id),
 		work = join(dir, "workspace"),
 		scratch = join(dir, "tmp");
@@ -332,11 +330,7 @@ FakeHandle.prototype.run = async function (command, options = {}) {
 			"bash",
 			["-c", command.replaceAll("/tmp/wlp-", scratch + "/wlp-")],
 			{
-				cwd: guideRead
-					? join(dir, options.cwd!.replace("/tmp/", "tmp/"))
-					: (guideWrite || restore) && options.cwd
-						? options.cwd.replace(this.cwd, work)
-						: work,
+				cwd: guideRead ? join(dir, options.cwd!.replace("/tmp/", "tmp/")) : work,
 				env: {
 					PATH: "/usr/bin:/bin",
 					HOME: dir,
