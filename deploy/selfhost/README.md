@@ -325,6 +325,47 @@ SELFHOST_RELEASE_DRY_RUN=1 deploy/selfhost/release.sh "$ENV"
 deploy/selfhost/release.sh "$ENV"
 ```
 
+`SELFHOST_RELEASE_IMAGE=<name>@sha256:<digest>` uses a server image CI built instead of building one on the host. After printing its plan, release.sh checks the image's cosign keyless signature: it must come from this repository's `server-image.yml` on `main` (`SELFHOST_RELEASE_IMAGE_IDENTITY` names another workflow) and from exactly the checked-out commit. release.sh downloads a pinned cosign into `SELFHOST_RELEASE_TOOLS_DIR` and checks its SHA-256 on every use. Next it pulls the image and checks two labels: the image's revision must be the checked-out commit, and its build target must match the stack's `SELFHOST_SERVER_TARGET`. Then it tags the image `<project>-server:<release>`, where Compose expects it. Every other step is the same as for a host build. In a dry run the image is still verified, pulled and tagged, and the stack is not touched. `SELFHOST_RELEASE_TEST_SKIP_VERIFY=1` skips the signature check. It is for `check-pull-release.sh` only.
+
+### CI deploys
+
+The server image is built in CI. A deploy runs only after the owner approves it, and it needs no SSH and no stored cloud keys:
+
+- [`server-image.yml`](../../.github/workflows/server-image.yml) runs on every push to `main`. It stages the pinned Windlass and builds the Compose server service's image (repository root, `server/Dockerfile`, `production` target) for linux/arm64 on a native runner. It pushes the image as `ghcr.io/windlassai/windlass-platform-server:sha-<first 12 of the commit>` and signs it with cosign keyless.
+- [`deploy.yml`](../../.github/workflows/deploy.yml) is started by hand with a commit of `main` (blank means main's head) and `dry_run`. It runs in the `production` environment, so it waits for a required reviewer. It resolves the image's digest and assumes an AWS role through GitHub OIDC. Then it sends one AWS Systems Manager Run Command (`AWS-RunShellScript`) to the instance and waits for it, printing the host's output. The job fails when the command fails. Only one deploy runs at a time.
+- On the host, the command ([`deploy-command.sh`](deploy-command.sh) prints it) runs as the stack's user. It fetches the checkout and checks that the commit is on `origin/main`. Then it runs [`pull-release.sh`](pull-release.sh) from that commit. pull-release.sh refuses a checkout with local changes or a deploy that is already running. It checks out the commit, detached, and runs `release.sh` with `SELFHOST_RELEASE_IMAGE`. After a dry run or a failed release, it checks out the previous commit again.
+
+**One-time setup, cloud side** (AWS here; the same pattern fits other clouds):
+
+1. Add an IAM OIDC identity provider for `https://token.actions.githubusercontent.com` with audience `sts.amazonaws.com`.
+2. Create the deploy role. Its trust policy allows `sts:AssumeRoleWithWebIdentity` from that provider only when `token.actions.githubusercontent.com:sub` is `repo:<owner>/<repo>:environment:production` and `aud` is `sts.amazonaws.com`. Its permissions allow `ssm:SendCommand` on the one instance's ARN and on `arn:aws:ssm:<region>::document/AWS-RunShellScript`, plus `ssm:GetCommandInvocation` and `ssm:ListCommandInvocations`. It gets nothing else.
+3. Give the instance a role with `AmazonSSMManagedInstanceCore`, and check that it shows as Online in Systems Manager (Fleet Manager). The instance needs outbound HTTPS only; it needs no inbound rule. Run Command runs as root, and the command switches to the stack's user with `sudo`.
+
+**One-time setup, GitHub side:**
+
+1. Create the environment `production`. Add the required reviewers, and limit its deployment branches to `main`.
+2. Add environment or repository variables: `AWS_ROLE_ARN`, `AWS_REGION` and `EC2_INSTANCE_ID`. Add `DEPLOY_USER` (default `ubuntu`) and `DEPLOY_CHECKOUT` (default `/home/ubuntu/projects/wlp-deploy`) when the host differs.
+3. After the first `server-image.yml` run, make the `windlass-platform-server` package public. Otherwise the host also needs a registry login.
+
+**One-time setup, host side** (as the stack's user): clone the repository into the deploy checkout, keep it free of local changes, and set up the stack and its env files as above. Then write the settings file `~/.config/windlass-platform/deploy.env`, mode 600 (`WLP_DEPLOY_SETTINGS` names another path). It holds paths and no secrets, and only the keys that pull-release.sh's header lists:
+
+```sh
+DEPLOY_STACK_ENV=/home/ubuntu/.config/windlass-platform/live/live.env
+DEPLOY_SITE_URL=https://example.com/
+SELFHOST_RELEASE_HISTORY_DIR=/home/ubuntu/.config/windlass-platform/live/history
+SELFHOST_RELEASE_LOG_DIR=/home/ubuntu/backups/deploy-logs
+SELFHOST_RELEASE_BACKUP_DIR=/home/ubuntu/backups/live
+SELFHOST_RELEASE_BACKUP_CMD=/home/ubuntu/backups/live-backup.sh
+```
+
+**Dry run first.** Run the Deploy workflow with `dry_run` checked (the default). After approval, the host fetches the commit and checks it is on main. It reads the settings file and the stack env file, and checks free disk. It decides whether the engine changes and whether a backup is due, and prints that plan. Then it verifies the image's signature, pulls it, checks its labels and tags it. The running stack, the stack env file and the checkout stay as they were. A host without a settings file or stack env file fails at that step and says so.
+
+**Deploy:** run it again with `dry_run` unchecked. The release logs are in `SELFHOST_RELEASE_LOG_DIR` on the host, as for a host release. If the job is cancelled or times out, the command keeps running on the host. Check the logs there, or Systems Manager's command history, before starting another deploy.
+
+**Roll back** by running the Deploy workflow with an earlier commit of `main`. Its image is still in the registry, so nothing is rebuilt. The engine is replaced only if its definition differs. A data migration still needs the restore described under Logs, upgrade and rollback.
+
+`deploy/selfhost/check-pull-release.sh` tests the host side without a cloud account. It uses a local `registry:2`, a stand-in image and a throwaway origin, checkout and stack env file. It dry-runs the command a deploy sends and checks the pull, tag and refusals. It removes everything it created.
+
 ### Docker daemon settings
 
 On a platform host, set `live-restore` and a bounded default log in `/etc/docker/daemon.json`, for the containers that set none themselves (a tunnel connector, for example):

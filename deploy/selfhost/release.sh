@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Releases the checked-out commit to a running self-host stack: builds the server image, takes a backup when the
+# Releases the checked-out commit to a running self-host stack: builds the server image (or pulls and verifies one
+# that CI built from this commit, SELFHOST_RELEASE_IMAGE), takes a backup when the
 # newest one is too old, then replaces only the server. The engine is replaced only when its image or its Compose
 # definition changed, and then with the server stopped: the engine runs its start-up clean-up alone, and the server
 # starts once the engine reports ready (engine-ready.sh). On failure the previous release is put back.
@@ -15,7 +16,15 @@
 #   SELFHOST_RELEASE_BACKUP_MAX_AGE_HOURS  skip the backup when one this recent exists (default 6; 0 always backs up)
 #   SELFHOST_RELEASE_ENGINE_WAIT      seconds to wait for a replaced engine to report ready (default 1500)
 #   SELFHOST_RELEASE_SERVER_WAIT      seconds to wait for the server to be healthy (default 300)
-#   SELFHOST_RELEASE_DRY_RUN=1        print the plan and change nothing
+#   SELFHOST_RELEASE_DRY_RUN=1        print the plan and change nothing (a prebuilt image is still pulled, verified
+#                                     and tagged; the running stack is left alone)
+#   SELFHOST_RELEASE_IMAGE            a server image built by CI from this commit, as <name>@sha256:<digest>: it is
+#                                     verified (cosign keyless, against SELFHOST_RELEASE_IMAGE_IDENTITY and this
+#                                     commit), pulled and tagged <project>-server:<release> in place of a build
+#   SELFHOST_RELEASE_IMAGE_IDENTITY   the signing workflow's identity (default: this repository's server-image.yml on
+#                                     main)
+#   SELFHOST_RELEASE_TOOLS_DIR        where the pinned cosign is cached (default: <env dir>/tools)
+#   SELFHOST_RELEASE_TEST_SKIP_VERIFY=1  tests only: skip the signature check of SELFHOST_RELEASE_IMAGE
 set -euo pipefail
 
 env_file=$(realpath "${1:?usage: release.sh <stack env file>}")
@@ -30,6 +39,9 @@ max_age=${SELFHOST_RELEASE_BACKUP_MAX_AGE_HOURS:-6}
 engine_wait=${SELFHOST_RELEASE_ENGINE_WAIT:-1500}
 server_wait=${SELFHOST_RELEASE_SERVER_WAIT:-300}
 dry=${SELFHOST_RELEASE_DRY_RUN:-0}
+image=${SELFHOST_RELEASE_IMAGE:-}
+identity=${SELFHOST_RELEASE_IMAGE_IDENTITY:-https://github.com/WindlassAI/windlass-platform/.github/workflows/server-image.yml@refs/heads/main}
+tools=${SELFHOST_RELEASE_TOOLS_DIR:-$env_dir/tools}
 mkdir -p "$history" "$logs"
 
 say() { echo "release: $*"; }
@@ -45,6 +57,7 @@ etag=$(setting SELFHOST_ENGINE_TAG)
 [[ -n $project ]] || die "COMPOSE_PROJECT_NAME is not set in $env_file"
 [[ -n $etag ]] || die "SELFHOST_ENGINE_TAG is not set in $env_file; tag the engine image once and set it (README: Engine readiness)"
 [[ $node =~ ^[0-9]+$ ]] || die "RIVET_NODE_VERSION is not a number in $env_file"
+[[ -z $image || $image =~ ^[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}$ ]] || die "SELFHOST_RELEASE_IMAGE must be <name>@sha256:<digest>"
 docker image inspect "$project-engine:$etag" >/dev/null 2>&1 || die "no engine image $project-engine:$etag"
 
 free=$(df --output=avail -BG "$root" | tail -1 | tr -dc 0-9)
@@ -74,6 +87,51 @@ backup_age_hours() {
   echo $(( ($(date +%s) - ${newest%.*}) / 3600 ))
 }
 
+# cosign v3.1.4, verified against the release's checksums (cosign_checksums.txt) on every use.
+cosign_bin() {
+  local arch hash file
+  case $(uname -m) in
+    x86_64) arch=amd64; hash=424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa ;;
+    aarch64) arch=arm64; hash=ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2 ;;
+    *) die "the pinned cosign needs Linux amd64 or arm64" ;;
+  esac
+  file="$tools/cosign-v3.1.4-linux-$arch"
+  mkdir -p "$tools"
+  if [[ ! -f $file ]]; then
+    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' -o "$file.part" \
+      "https://github.com/sigstore/cosign/releases/download/v3.1.4/cosign-linux-$arch" || die "could not fetch cosign"
+    mv "$file.part" "$file"
+  fi
+  echo "$hash  $file" | sha256sum --check --status || { rm -f "$file"; die "cosign checksum mismatch"; }
+  chmod 755 "$file"
+  echo "$file"
+}
+
+# Puts the CI-built image in place of a build: signed by the release workflow for exactly this commit, built for the
+# target this stack runs, then tagged as Compose expects.
+use_image() {
+  local head target want label cosign
+  head=$(git rev-parse HEAD)
+  if [[ ${SELFHOST_RELEASE_TEST_SKIP_VERIFY:-0} == 1 ]]; then
+    say "WARNING: signature check skipped (SELFHOST_RELEASE_TEST_SKIP_VERIFY, tests only)"
+  else
+    cosign=$(cosign_bin) || exit 1
+    "$cosign" verify --certificate-identity "$identity" \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+      --certificate-github-workflow-sha "$head" "$image" > "$logs/verify-$rel.log" 2>&1 ||
+      die "signature check failed for $image, see $logs/verify-$rel.log"
+    say "signature verified: $identity at $head"
+  fi
+  docker pull -q "$image" > "$logs/pull-$rel.log" 2>&1 || die "pull failed, see $logs/pull-$rel.log"
+  label=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
+  [[ $label == "$head" ]] || die "$image was built from ${label:-an unknown commit}, not $head"
+  want=$(setting SELFHOST_SERVER_TARGET || true)
+  target=$(docker image inspect -f '{{index .Config.Labels "dev.windlass-platform.server-target"}}' "$image")
+  [[ $target == "${want:-demo}" ]] || die "$image is the ${target:-unknown} target, this stack runs ${want:-demo}"
+  docker tag "$image" "$project-server:$rel"
+  say "pulled $image as $project-server:$rel"
+}
+
 next=$(mktemp "$env_dir/.release-env.XXXXXX")
 trap 'rm -f "$next"' EXIT
 cp -p "$env_file" "$next"
@@ -84,9 +142,12 @@ backup=1
 if (( max_age > 0 && age < max_age )); then backup=0; fi
 if engine_changed "$next"; then plan_engine=replace; else plan_engine=keep; fi
 say "$cur -> $rel (node version $((node + 1))), $free GB free, engine $etag: $plan_engine, newest backup ${age} h old: $( ((backup)) && echo 'back up first' || echo 'no new backup')"
-if [[ $dry == 1 ]]; then say "dry run: nothing changed"; exit 0; fi
+if [[ -n $image ]]; then use_image; fi
+if [[ $dry == 1 ]]; then say "dry run: the stack is unchanged"; exit 0; fi
 
-dc "$next" build server > "$logs/build-$rel.log" 2>&1 || die "build failed, see $logs/build-$rel.log"
+if [[ -z $image ]]; then
+  dc "$next" build server > "$logs/build-$rel.log" 2>&1 || die "build failed, see $logs/build-$rel.log"
+fi
 docker image inspect "$project-server:$rel" >/dev/null || die "the build left no $project-server:$rel"
 
 if (( backup )); then
