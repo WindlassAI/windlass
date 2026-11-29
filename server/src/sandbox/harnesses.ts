@@ -392,14 +392,18 @@ export function windlassModels(account: ModelList, keys: readonly CheckedProvide
 	return { ...account, models: [...account.models, ...checked] };
 }
 
+/** The platform's own agent: what a session that records no agent ran, and what runs where nothing else is decided. */
+export const DEFAULT_AGENT = "windlass" satisfies HarnessId;
+
 /**
  * The agent an account runs with nothing chosen: Windlass wherever a plan or key of the account pays for it, else the
  * first agent one of them pays for (a Claude plan pays for Claude Code alone). Windlass too when nothing is connected.
  */
 export function connectedAgent(credentials: readonly HostedCredential[], chatgpt: boolean): HarnessId {
-	if (chatgpt || hostedProviders("windlass", credentials).length) return "windlass";
+	if (chatgpt || hostedProviders(DEFAULT_AGENT, credentials).length) return DEFAULT_AGENT;
 	return (
-		Object.values(machineHarnesses).find(profile => hostedProviders(profile.id, credentials).length)?.id ?? "windlass"
+		Object.values(machineHarnesses).find(profile => hostedProviders(profile.id, credentials).length)?.id ??
+		DEFAULT_AGENT
 	);
 }
 
