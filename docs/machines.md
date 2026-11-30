@@ -388,19 +388,30 @@ machine's Claude Code: Pay with is not asked (`machinePaysWith` in `server/src/a
 machine's listing has no `paysWith` for it. Build the runner with `WLP_RUNNER_HARNESSES=claude scripts/runner-build.sh`.
 The hardened Docker profile offers Claude Code; the Windlass sandbox profile does too once the runner's check of Claude
 Code's own sandbox passed (`innerProbe` in `runner/src/machine-harnesses.ts`, reported as `sandboxChecked`; a failed
-check is tried again later, each wait twice the last). The image holds two root-owned policies, and the pinned CLI
-reads only `/etc/claude-code/managed-settings.json` (no variable or flag names another). The image leaves Strict's
-there: the shared policy, the image's user-scope defaults and `sandbox/harness/claude/strict-settings.json`. Once an
-Open session's container is created, the platform runs `wlp-claude-policy open` in it as root, before anything of the
-agent's starts, which puts Open's policy there (`rootSetup` in `server/src/sandbox/harnesses.ts`). The agent's user can
-neither run that nor write the policy folders, and a container whose step was skipped runs sandboxed, never Strict
-without its sandbox. The runner's throwaway containers (its model list, `setup-token`) keep Strict's.
+check is tried again later, each wait twice the last). The image holds two root-owned policies. The pinned CLI's
+managed-settings file is `/etc/claude-code/managed-settings.json`, in a folder fixed in this build
+(`CLAUDE_CODE_MANAGED_SETTINGS_PATH` is not read). The image leaves Strict's there: the shared policy, the image's
+user-scope defaults and `sandbox/harness/claude/strict-settings.json`. For an Open profile the platform puts Open's
+there as root before anything of the agent's starts (`rootSetup` in `server/src/sandbox/harnesses.ts`): in a local or
+machine container once it is created, in E2B's template and at each create, and in Daytona's image as it is built. The
+agent's user can neither run that nor write the policy folders, and a missed step runs sandboxed, never Strict without
+its sandbox. The runner's throwaway containers (its model list, `setup-token`) keep Strict's; neither runs a command.
+
+The CLI has other managed sources, each closed on Strict. Server-managed settings are not fetched where
+`ANTHROPIC_BASE_URL` is not Anthropic's, and it is always the relay's. Their cached copy, `~/.claude/remote-settings.json`,
+which setup could write, is removed before each start (`wlp-claude-cli`). Managed settings named on the command line
+(`--managed-settings`, or in the SDK's initialize request) are dropped. `wlp-claude-acp` starts the adapter with only
+the variables it names, so variables that would move a settings path (`CLAUDE_CODE_REMOTE_SETTINGS_PATH`) or the CLI
+(`CLAUDE_CODE_EXECUTABLE`), or that node or the loader read (`NODE_OPTIONS`, `LD_PRELOAD`, `PATH`), never reach it.
 
 On Strict:
 
 - The command sandbox is on, fails a command rather than run it unsandboxed, and ignores requests to leave it. Commands
   reach no network host, no listener on the container's loopback (the platform's MCP endpoint, the model relay) and no
   unix socket outside it.
+- Commands get none of the session's model credentials: the policy's `sandbox.credentials` unsets
+  `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS` for them. The
+  repository's secrets still reach them.
 - Claude Code reads the managed policy only. The session is opened with `settingSources: []` and `strictMcpConfig`
   (`sessionMeta`), and the image's CLI wrapper (`sandbox/harness/claude/wlp-claude-cli`) forces the first for every
   program that starts the CLI, the adapter's own `auth status` included. So no user, project or local settings are

@@ -1731,6 +1731,17 @@ await section("a plan's relay in the sandbox", async () => {
 	const id = await w.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b-open", harness: "claude" });
 	const handle = (await w.sandboxes.connect(id)) as E2bSandboxHandle;
 	const machine = machines.at(-1)!;
+	expect(
+		"Claude Code's sandbox on e2b-open gets Open's managed policy as root before the workspace is made (rootSetup)",
+		(() => {
+			const policy = machine.commands.findIndex(
+				c => c.options.root === true && c.command.includes("/usr/local/sbin/wlp-claude-policy open"),
+			);
+			const init = machine.commands.findIndex(c => c.command.includes("windlass --version"));
+			return policy >= 0 && (init < 0 || policy < init);
+		})(),
+		machine.commands.map(c => c.command.slice(0, 80)).join(" | "),
+	);
 	const before = machine.commands.length;
 	const CLAUDE_PLAN = { wire: "claude-plan", harness: "claude" } as const;
 	const relay = await handle.localPlanRelay(PLAN_TOKEN, CLAUDE_PLAN);

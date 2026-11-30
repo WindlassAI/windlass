@@ -1,10 +1,11 @@
 // cd server && npx tsx ../scripts/harness-check.ts
 import "./check-secret.js";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import { PassThrough, type Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -798,6 +799,54 @@ assert.match(
 	/^export CLAUDE_CODE_ENABLE_TASKS=false$/m,
 	"wlp-claude-acp must keep Claude Code on its TodoWrite list",
 );
+{
+	// On Strict (here no policy file is Open's), the adapter gets only the variables wlp-claude-acp names, and the
+	// repository's secrets that WLP_RUN_SECRETS names, but none that would configure it; its arguments whole.
+	const dir = mkdtempSync(join(tmpdir(), "wlp-acp-env-"));
+	try {
+		const shown = join(dir, "show.sh");
+		writeFileSync(shown, '#!/bin/sh\nenv\nfor a do echo "ARG[$a]"; done\n');
+		chmodSync(shown, 0o755);
+		writeFileSync(join(dir, "acp.sh"), claudeWrapper.replace(/^adapter=.*$/m, `adapter=${shown}`));
+		const ran = spawnSync("sh", [join(dir, "acp.sh"), "--one", "two words", "$HOME"], {
+			encoding: "utf8",
+			env: {
+				PATH: "/usr/bin:/bin",
+				HOME: "/home/agent",
+				WLP_RUN_TAG: "rtag",
+				ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
+				CLAUDE_CODE_EXECUTABLE: "/tmp/other-cli",
+				CLAUDE_CODE_REMOTE_SETTINGS_PATH: "/tmp/remote.json",
+				NODE_OPTIONS: "--require=/tmp/x.js",
+				BUILD_TOKEN: `a b "c" $x`,
+				NODE_PATH: "/tmp",
+				WLP_RUN_SECRETS: "BUILD_TOKEN NODE_PATH CLAUDE_CONFIG_DIR bad-name PATH",
+			},
+		});
+		const lines = ran.stdout.split("\n");
+		const names = lines.filter(l => /^[A-Za-z_][A-Za-z0-9_]*=/.test(l)).map(l => l.slice(0, l.indexOf("=")));
+		assert.equal(ran.status, 0, ran.stderr);
+		for (const kept of ["HOME", "WLP_RUN_TAG", "ANTHROPIC_BASE_URL", "BUILD_TOKEN", "CLAUDE_CODE_ENABLE_TASKS", "PATH"])
+			assert.ok(names.includes(kept), `wlp-claude-acp dropped ${kept}`);
+		for (const dropped of [
+			"CLAUDE_CODE_EXECUTABLE",
+			"CLAUDE_CODE_REMOTE_SETTINGS_PATH",
+			"NODE_OPTIONS",
+			"NODE_PATH",
+			"WLP_RUN_SECRETS",
+		])
+			assert.ok(!names.includes(dropped), `wlp-claude-acp passed ${dropped} on`);
+		assert.ok(lines.includes(`BUILD_TOKEN=a b "c" $x`), "a secret's value changed");
+		assert.ok(lines.includes("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"));
+		assert.deepEqual(
+			lines.filter(l => l.startsWith("ARG[")),
+			["ARG[--one]", "ARG[two words]", "ARG[$HOME]"],
+		);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+	console.log("ok  wlp-claude-acp on Strict passes on only the variables it names and the repository's secrets");
+}
 
 const fixture = fileURLToPath(new URL("../fixtures/acp-agent/agent.mjs", import.meta.url));
 const openParams = { cwd: "/workspace", mcpServers: [] };

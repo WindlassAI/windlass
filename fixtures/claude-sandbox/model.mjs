@@ -126,7 +126,15 @@ createServer((req, res) => {
 			tools: names.filter(n => ["Agent", "Task", "Bash"].includes(n)),
 		});
 		const last = results.at(-1);
-		if (last) log({ step: results.length - 1, sub, error: !!last.is_error, out: resultText(last).slice(0, 4000) });
+		// Logged again whenever the conversation is asked again (a backgrounded subagent's parent is): `id` tells them apart.
+		if (last)
+			log({
+				step: results.length - 1,
+				id: last.tool_use_id,
+				sub,
+				error: !!last.is_error,
+				out: resultText(last).slice(0, 4000),
+			});
 		const step = steps[results.length];
 		if (!step) return sse(res, text(ask.model, "sandbox check done"));
 		if (step.tool === "$subagent") {

@@ -383,7 +383,33 @@ expect(
 			launchFlags("claude", "docker-windlass-sandbox").length === 0 &&
 			launchFlags("opencode", "docker-hardened").length === 0 &&
 			launchFlags(undefined, "docker-hardened").length === 0 &&
-			JSON.stringify(CLAUDE.rootSetup) === JSON.stringify({ "docker-hardened": ["wlp-claude-policy", "open"] }),
+			JSON.stringify(CLAUDE.rootSetup?.["docker-hardened"]) ===
+				JSON.stringify(["/usr/local/sbin/wlp-claude-policy", "open"]) &&
+			CLAUDE.rootSetup?.["docker-windlass-sandbox"]?.length === 0,
+	);
+	// Every profile an agent with `rootSetup` may run on has a decision: its own profiles and every hosted one.
+	const { hostedProfiles, machineHarnesses } = await import("../server/src/sandbox/harnesses.js");
+	for (const agent of Object.values(machineHarnesses))
+		if (agent.rootSetup)
+			for (const profile of new Set([...agent.profiles, ...hostedProfiles]))
+				expect(
+					`${agent.name} decides what its image needs on ${profile} (rootSetup)`,
+					Array.isArray(agent.rootSetup[profile]) &&
+						agent.rootSetup[profile]!.every(arg => /^[A-Za-z0-9_./=-]+$/.test(arg)) &&
+						(agent.rootSetup[profile]!.length === 0 || agent.rootSetup[profile]![0]!.startsWith("/")),
+				);
+	// E2B's harness template is built with it, and Daytona's image takes it as ROOT_SETUP.
+	const { describeTemplate } = await import("../server/src/sandbox/e2b/template.js");
+	expect(
+		"E2B's Claude Code template puts Open's policy in place as root",
+		describeTemplate(".", false, "example.invalid/claude:1", CLAUDE).includes("/usr/local/sbin/wlp-claude-policy open"),
+	);
+	const { readFileSync } = await import("node:fs");
+	expect(
+		"Daytona's image runs ROOT_SETUP as root",
+		/ARG ROOT_SETUP=""\nRUN if \[ -n "\$ROOT_SETUP" \]; then \$ROOT_SETUP; fi\nUSER wlp-launcher/.test(
+			readFileSync(new URL("../sandbox/daytona/Dockerfile", import.meta.url), "utf8"),
+		),
 	);
 }
 for (const op of ["start", "finish", "cancel"]) {

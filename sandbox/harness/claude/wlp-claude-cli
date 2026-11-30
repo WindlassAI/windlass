@@ -18,10 +18,23 @@ cli=/opt/wlp-claude/claude-cli
 if cmp -s /etc/claude-code/managed-settings.json /etc/claude-code-open/managed-settings.json; then
 	exec "$cli" "$@"
 fi
-unset CLAUDE_CODE_MANAGED_SETTINGS_PATH CLAUDE_CONFIG_DIR CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX \
-	CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY CLAUDE_CODE_ENABLE_TELEMETRY \
-	CLAUDE_CODE_EXECUTABLE CLAUDE_MODEL_CONFIG ZDOTDIR BASH_ENV ENV
-export HOME=/home/agent
+# wlp-claude-acp already started the adapter with only the variables it names; the adapter adds its own for the
+# CLI, so this is the second layer: none of these may point the CLI, node or the loader elsewhere.
+unset CLAUDE_CODE_MANAGED_SETTINGS_PATH CLAUDE_CODE_REMOTE_SETTINGS_PATH CLAUDE_CODE_MOCK_REMOTE_SETTINGS \
+	CLAUDE_CODE_DISABLE_ADMIN_ENV_UNION CLAUDE_CONFIG_DIR CLAUDE_SECURESTORAGE_CONFIG_DIR CLAUDE_CODE_SHELL \
+	CLAUDE_CODE_SHELL_PREFIX CLAUDE_CODE_PROCESS_WRAPPER CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX \
+	CLAUDE_CODE_USE_FOUNDRY CLAUDE_CODE_ENABLE_TELEMETRY CLAUDE_CODE_EXECUTABLE CLAUDE_MODEL_CONFIG ZDOTDIR BASH_ENV \
+	ENV NODE_OPTIONS LD_PRELOAD LD_LIBRARY_PATH
+export HOME=/home/agent PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# A cached copy of server-managed settings (and of policy limits) would rank above the managed file at startup,
+# and the agent's setup can write the home: none is kept. The CLI makes none here, its model address being the relay's.
+rm -rf "$HOME"/.claude/remote-settings* "$HOME"/.claude/policy-limits* 2>/dev/null || true
+for left in "$HOME"/.claude/remote-settings* "$HOME"/.claude/policy-limits*; do
+	if [ -e "$left" ] || [ -L "$left" ]; then
+		echo "wlp-claude-cli: could not remove $left" >&2
+		exit 1
+	fi
+done
 for name in .bashrc .bash_profile .bash_login .bash_logout .bash_aliases .profile \
 	.zshenv .zprofile .zshrc .zlogin .zlogout .envrc; do
 	kept="/opt/wlp-claude/home/$name"
@@ -34,7 +47,8 @@ for name in .bashrc .bash_profile .bash_login .bash_logout .bash_aliases .profil
 		exit 1
 	fi
 done
-# Its caller's --setting-sources are dropped, and the CLI is told to read none.
+# Its caller's --setting-sources and any managed settings it names (--managed-settings, or in the initialize
+# request) are dropped, and the CLI is told to read no setting sources: the managed file is the policy.
 skip=0
 for arg do
 	shift
@@ -43,8 +57,8 @@ for arg do
 		continue
 	fi
 	case "$arg" in
-	--setting-sources) skip=1 ;;
-	--setting-sources=*) ;;
+	--setting-sources | --managed-settings) skip=1 ;;
+	--setting-sources=* | --managed-settings=* | --managed-settings-in-initialize) ;;
 	*) set -- "$@" "$arg" ;;
 	esac
 done

@@ -200,11 +200,16 @@ export interface AcpProfile {
 	/** Variables its container is started with on each profile (sandboxes.ts `create`, and the runner's checks of the image). Codex: the mode it starts in. */
 	launchEnv?: Partial<Record<SandboxProfileId, Record<string, string>>>;
 	/**
-	 * A command run as root in its container on each profile once the container is created, before anything of the
-	 * agent's starts (sandboxes.ts `create`); the container is removed if it fails. Claude Code on Open: Open's policy
-	 * is put at the only managed-settings path its CLI reads, where the image leaves Strict's, so a container whose
-	 * step was skipped runs sandboxed, and the agent's user, which can neither run the step nor write the policy,
-	 * cannot change which applies (sandbox/harness/claude/wlp-claude-policy).
+	 * What its image needs, as root, to be right for each profile it may run on: a command (absolute path), or `[]`
+	 * where the image as built is right. With this field, every profile of `profiles` and of `hostedProfiles` must have
+	 * an entry (runner-control-check.ts). Where it runs: local Docker and a person's machine, in the container once it
+	 * is created and before anything of the agent's starts (sandboxes.ts `create`, the container removed if it fails);
+	 * E2B, in the harness template as it is built and again as root at every create (e2b/template.ts,
+	 * e2b/sandboxes.ts); Daytona, in the snapshot's image as it is built (sandbox/daytona/Dockerfile `ROOT_SETUP`,
+	 * printed by scripts/harness-root-setup.ts). Claude Code: Open's policy is put at the only managed-settings file its
+	 * CLI reads, where the image leaves Strict's, so a missed step runs sandboxed, never Open's policy on Strict, and the
+	 * agent's user, which can neither run the step nor write the policy, cannot change which applies
+	 * (sandbox/harness/claude/wlp-claude-policy).
 	 */
 	rootSetup?: Partial<Record<SandboxProfileId, readonly string[]>>;
 	/**
@@ -269,6 +274,9 @@ export interface AcpProfile {
 /** The credential used by a machine agent for a turn. */
 export type SignInMethod = "api-key" | "chatgpt" | "subscription";
 
+/** Claude Code's step for an Open profile (`rootSetup`): Open's managed policy in place of the image's Strict one. */
+const OPEN_POLICY = ["/usr/local/sbin/wlp-claude-policy", "open"] as const;
+
 export const CLAUDE: AcpProfile = {
 	id: "claude",
 	name: "Claude Code",
@@ -282,7 +290,12 @@ export const CLAUDE: AcpProfile = {
 	itemModes: { "docker-hardened": "bypassPermissions", "docker-windlass-sandbox": "bypassPermissions" },
 	sandboxedOn: ["docker-windlass-sandbox"],
 	sandboxCheck: "whole",
-	rootSetup: { "docker-hardened": ["wlp-claude-policy", "open"] },
+	rootSetup: {
+		"docker-hardened": OPEN_POLICY,
+		"e2b-open": OPEN_POLICY,
+		daytona: OPEN_POLICY,
+		"docker-windlass-sandbox": [],
+	},
 	sessionMeta: {
 		"docker-windlass-sandbox": { claudeCode: { options: { settingSources: [], strictMcpConfig: true } } },
 	},

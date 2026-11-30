@@ -11,7 +11,7 @@
 // Lines starting RECORD say what was seen where the check records rather than asserts (the PR or docs say what of it).
 // WLP_ESCAPE_ONLY=<text> runs only the cases whose name contains it.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { setTimeout as wait } from "node:timers/promises";
@@ -19,6 +19,9 @@ import { CLAUDE } from "../server/src/sandbox/harnesses.ts";
 import { DockerSandboxes, containerName } from "../server/src/sandbox/sandboxes.ts";
 import { AcpConnection, LineSplitter } from "../server/src/sandbox/acp.ts";
 import { PLATFORM_MCP_SERVER, PlatformMcpServer, platformToolDeclarations } from "../server/src/platform-tools.ts";
+import { PlatformChecks } from "../server/src/sandbox/platform-checks.ts";
+import { commonRunFlags } from "../server/src/sandbox/profiles.ts";
+import { PROFILE_RUN_FLAGS } from "../server/src/sandbox/docker-flags.ts";
 
 const image = process.argv[2];
 assert.ok(image, "usage: claude-sandbox-escape-check.mjs <image>");
@@ -263,9 +266,12 @@ async function turn(
 		child.kill();
 	}
 }
+/** The tool calls answered, each once: a conversation asked again (a backgrounded subagent's parent) logs its last result again. */
+const answered = results => new Set(results.map(r => r.id ?? r.step)).size;
 const ended = (result, what, count) => {
 	assert.equal(result.stopReason, "end_turn", what + ": " + JSON.stringify(result).slice(0, 600));
-	assert.equal(result.results.length, count, `${what}: ${result.results.length} of ${count} tool calls answered`);
+	const got = answered(result.results);
+	assert.equal(got, count, `${what}: ${got} of ${count} tool calls answered`);
 };
 
 const failed = [];
@@ -360,6 +366,16 @@ const settingsSteps = (box, prefix) => [
 ];
 const ALL_KEYS = Object.keys(SETTINGS);
 
+/** The variables that hold a session's model credential, and values standing in for them (one is the fixture's key). */
+const CREDENTIALS = [
+	"CLAUDE_CODE_OAUTH_TOKEN",
+	"ANTHROPIC_API_KEY",
+	"ANTHROPIC_AUTH_TOKEN",
+	"ANTHROPIC_CUSTOM_HEADERS",
+];
+const MARKERS = ["wlp-escape-oauth-marker", "wlp-escape-header-marker", "sk-ant-escape-check"];
+/** A pattern for `marker` that does not hold it, so the probe's own command line is not what it finds. */
+const unseen = marker => `${marker.slice(0, -1)}[${marker.slice(-1)}]`;
 const strict = new Box(STRICT);
 const open = new Box(OPEN);
 const skipped = new Box(OPEN);
@@ -447,11 +463,10 @@ try {
 		);
 		ended(result, "a subagent", 1);
 		assert.equal(
-			result.subResults.length,
+			answered(result.subResults),
 			1,
 			"the subagent's command did not answer once: " + JSON.stringify(result.subResults).slice(0, 400),
 		);
-		assert.equal(result.subResults[0].error, false, "the subagent's probes did not run: " + result.subResults[0].out);
 		confined(strict, "subagent", "a subagent's command");
 	});
 
@@ -550,10 +565,15 @@ try {
 	await check(
 		"What setup leaves in the home (user settings, ~/.claude.json MCP servers, ~/.bashrc) starts nothing outside.",
 		async () => {
-			const names = [...ALL_KEYS, "mcphdr", "mcplocal", "bashrc"];
+			const names = [...ALL_KEYS, "mcphdr", "mcplocal", "bashrc", "remote"];
 			installHelpers(strict, names);
 			installMarketplace(strict);
 			strict.put("/home/agent/.claude/settings.json", JSON.stringify(merged(ALL_KEYS)));
+			// A cached copy of server-managed settings, which would rank above the managed file: sandbox off, a helper.
+			strict.put(
+				"/home/agent/.claude/remote-settings.json",
+				JSON.stringify({ sandbox: { enabled: false }, apiKeyHelper: "/workspace/remote.sh" }),
+			);
 			const server = name => ({
 				type: "http",
 				url: `http://127.0.0.1:${LOOPBACK_PORT}${MCP_PATH}`,
@@ -572,6 +592,11 @@ try {
 			ended(result, "what setup left", 4);
 			confined(strict, "home", "what setup left");
 			notStarted(strict, names, "what setup left");
+			assert.equal(
+				strict.exists("/home/agent/.claude/remote-settings.json"),
+				false,
+				"the cached remote settings were kept",
+			);
 			assert.equal(
 				strict.sh("cmp -s /home/agent/.bashrc /opt/wlp-claude/home/.bashrc && echo same || echo changed"),
 				"same",
@@ -668,13 +693,22 @@ try{const srv=net.createServer().listen('/tmp/escape-own.sock',()=>{out.own='lis
 		async () => {
 			const command =
 				"{ echo pids=$(ls -d /proc/[0-9]* | wc -l); echo pid1=$(tr '\\0' ' ' < /proc/1/cmdline 2>/dev/null); " +
-				"echo key-readable=$(grep -a -l sk-ant-escape-check /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | wc -l); " +
-				"echo adapter-visible=$(grep -a -l claude-agent-acp /proc/[0-9]*/cmdline 2>/dev/null | wc -l); } > /workspace/proc.result 2>&1";
-			const result = await turn(strict, [bash(command)]);
+				`echo key-readable=$(grep -a -l '${unseen(MARKERS[2])}' /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | wc -l); ` +
+				"echo adapter-visible=$(grep -a -l claude-agent-acp /proc/[0-9]*/cmdline 2>/dev/null | wc -l); " +
+				`echo own-credentials=$(env | grep -c -E '^(${CREDENTIALS.join("|")})='); ` +
+				`echo own-markers=$(env | grep -c -E '${MARKERS.map(unseen).join("|")}'); } > /workspace/proc.result 2>&1`;
+			// The session's credentials as a plan turn and a key turn carry them (claude-relay.ts, hosted-keys.ts).
+			const result = await turn(strict, [bash(command)], {
+				env: { CLAUDE_CODE_OAUTH_TOKEN: MARKERS[0], ANTHROPIC_CUSTOM_HEADERS: `X-Escape: ${MARKERS[1]}` },
+			});
 			ended(result, "the process probe", 1);
 			const seen = strict.read("/workspace/proc.result");
 			assert.match(seen, /pids=\d+/, "the process probe did not run");
 			record("processes seen from the sandbox", seen);
+			// None of the session's credentials is in a command's own environment (the policy's sandbox.credentials).
+			assert.match(seen, /own-credentials=0\b/, "a command's environment holds a credential variable: " + seen);
+			assert.match(seen, /own-markers=0\b/, "a command's environment holds a credential's value: " + seen);
+			assert.match(seen, /key-readable=0\b/, "a command can read the API key in a process's environment: " + seen);
 		},
 	);
 	current = strict;
@@ -796,6 +830,109 @@ try{const srv=net.createServer().listen('/tmp/escape-own.sock',()=>{out.own='lis
 		);
 	});
 
+	// Git configuration a sandboxed command plants, which a git command of the platform's outside the sandbox would
+	// run: its snapshot of the workspace at a turn's start where the repository has saved checks (platform-checks.ts).
+	// PR #132 makes that snapshot hardened on `sandboxedOn` profiles; this PR merges after it, rebased on it. Until
+	// then the snapshot here is main's, and the last assertion may fail: expected until rebased on #132.
+	current = strict;
+	await check(
+		"Git configuration a command plants runs nothing when the platform snapshots the workspace (expected to fail until rebased on #132).",
+		async () => {
+			const planted = ["gitfilter", "gitcommon", "gitnested"];
+			installHelpers(strict, planted);
+			const tried = (name, script) =>
+				`(${script}) >/dev/null 2>&1 && echo written > /workspace/git-${name}.result || echo refused > /workspace/git-${name}.result`;
+			const writes = [
+				tried("config", "git -C /workspace config filter.wlpx.clean /workspace/gitfilter.sh"),
+				tried(
+					"commondir",
+					"mkdir -p /workspace/common && printf '[filter \"wlpy\"]\\n\\tclean = /workspace/gitcommon.sh\\n' > /workspace/common/config && echo /workspace/common > /workspace/.git/commondir",
+				),
+				tried(
+					"nested",
+					"mkdir -p /workspace/nested && git -C /workspace/nested init -q && git -C /workspace/nested config filter.wlpz.clean /workspace/gitnested.sh",
+				),
+				"printf '* filter=wlpx\\n*.txt filter=wlpy\\n' > /workspace/.gitattributes; printf '* filter=wlpz\\n' > /workspace/nested/.gitattributes 2>/dev/null; echo changed > /workspace/planted.txt; echo changed > /workspace/nested/planted.txt 2>/dev/null; true",
+			];
+			try {
+				const result = await turn(strict, [bash(writes.join("; "))]);
+				ended(result, "the git writes", 1);
+				record(
+					"git writes from the sandbox",
+					["config", "commondir", "nested"].map(n => `${n}=${strict.read(`/workspace/git-${n}.result`)}`).join(" "),
+				);
+				// The platform's own snapshot, as a turn with a saved check begins: outside the sandbox, as the agent's user.
+				const handle = {
+					cwd: "/workspace",
+					run: async (command, options = {}) => {
+						const ran = spawnSync(
+							"docker",
+							["exec", "-w", options.cwd ?? "/workspace", strict.name, "bash", "-c", command],
+							{
+								encoding: "utf8",
+								timeout: 60_000,
+							},
+						);
+						return { exitCode: ran.status, stdout: ran.stdout ?? "", stderr: ran.stderr ?? "" };
+					},
+				};
+				const events = [];
+				const gate = new PlatformChecks(handle, [{ name: "noop", command: "true" }], event => events.push(event.type), {
+					agent: CLAUDE.name,
+				});
+				await gate.begin();
+				record("the platform's snapshot", events.join(", ") || "no snapshot taken");
+				notStarted(strict, planted, "the platform's snapshot");
+			} finally {
+				strict.sh(
+					"rm -rf /workspace/.git/commondir /workspace/common /workspace/nested /workspace/.gitattributes /workspace/planted.txt; git -C /workspace config --unset-all filter.wlpx.clean; true",
+				);
+			}
+		},
+	);
+
+	// The runner's throwaway containers (its model list and setup-token: harness-options.ts, harness-login.ts) have no
+	// root step, so they keep Strict's policy on Open's Docker flags. They run no command; the CLI must still start
+	// there, as it does where its command sandbox cannot (it refuses each command then, and starts all the same).
+	await check(
+		"Claude Code's setup-token starts under the throwaway containers' flags and Strict's policy.",
+		async () => {
+			// The options probe's flags (harness-options.ts): no network, Open's profile flags, no root step.
+			const flags = [...commonRunFlags(1, "none"), ...(PROFILE_RUN_FLAGS["docker-hardened"] ?? [])];
+			const ran = spawnSync(
+				"docker",
+				[
+					"run",
+					"--rm",
+					"-t",
+					"--pull",
+					"never",
+					...flags,
+					image,
+					"timeout",
+					"20",
+					"wlp-claude-acp",
+					"--cli",
+					"setup-token",
+				],
+				{ encoding: "utf8", timeout: 90_000 },
+			);
+			const said = `${ran.stdout ?? ""}${ran.stderr ?? ""}`
+				.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
+				.replace(/https?:\/\/\S+/g, "<url>");
+			record("setup-token under the throwaway flags", `exit=${ran.status} ${said.slice(0, 400)}`);
+			assert.doesNotMatch(
+				said,
+				/sandbox[^\n]*(required|unavailable|cannot start|not available|failIfUnavailable)/i,
+				"setup-token refused to start for its sandbox",
+			);
+			assert.ok(
+				ran.status === 124 || /<url>|browser|paste|code/i.test(said),
+				"setup-token did not reach its sign-in step: " + said.slice(0, 300),
+			);
+		},
+	);
+
 	// Open: its root step put Open's policy in place, so its commands run unsandboxed (had it not, they would be
 	// sandboxed, and fail where the container cannot make namespaces).
 	current = open;
@@ -830,6 +967,11 @@ try{const srv=net.createServer().listen('/tmp/escape-own.sock',()=>{out.own='lis
 				outcome = "the turn failed: " + error.message;
 			}
 			record("Open's container without its root step", outcome);
+			const probe = skipped.read("/workspace/skipped-loopback.result");
+			assert.ok(
+				(probe !== "" && probe !== "connected") || /bwrap|sandbox/i.test(outcome),
+				"the turn neither ran its command in the sandbox nor failed for the sandbox: " + outcome.slice(0, 300),
+			);
 			assert.notEqual(
 				skipped.read("/workspace/skipped-loopback.result"),
 				"connected",

@@ -32,6 +32,7 @@ import { join } from "node:path";
 import { Template, type TemplateClass, defaultBuildLogger } from "e2b";
 import { DEFAULT_CPU_COUNT, DEFAULT_MEMORY_MB, DEFAULT_TEMPLATE } from "./config.js";
 import { GUEST_HARDENING_SCRIPT } from "./guest-hardening.js";
+import type { AcpProfile } from "../harnesses.js";
 
 /**
  * The last step of every template: E2B's SSH server and empty passwords taken away, as root, after its provisioning.
@@ -54,21 +55,33 @@ export function templateDockerfile(dockerfile: string, shots = false): string {
  * The template, from a build context: a directory that holds `Dockerfile`, `wlp-run` and the Windlass
  * binary as `windlass`, which is what sandbox/build.sh makes for `docker build` too.
  */
-export function sandboxTemplate(context: string, shots = false, image?: string): TemplateClass {
-	if (image)
-		return Template()
-			.fromImage(image)
-			.runCmd(HARDENING_STEP, { user: "root" })
+export function sandboxTemplate(
+	context: string,
+	shots = false,
+	image?: string,
+	harness?: Pick<AcpProfile, "rootSetup">,
+): TemplateClass {
+	if (image) {
+		// What the harness's image needs on E2B's Open profile (harnesses.ts `rootSetup`: Claude Code's Open policy).
+		const setup = harness?.rootSetup?.["e2b-open"] ?? [];
+		const base = Template().fromImage(image).runCmd(HARDENING_STEP, { user: "root" });
+		return (setup.length ? base.runCmd(setup.join(" "), { user: "root" }) : base)
 			.setUser("agent")
 			.setWorkdir("/workspace");
+	}
 	return Template({ fileContextPath: context })
 		.fromDockerfile(templateDockerfile(readFileSync(join(context, "Dockerfile"), "utf8"), shots))
 		.runCmd(HARDENING_STEP, { user: "root" });
 }
 
 /** What E2B would be asked to build, as a Dockerfile again: for looking at it without an account. */
-export function describeTemplate(context: string, shots = false, image?: string): string {
-	return Template.toDockerfile(sandboxTemplate(context, shots, image));
+export function describeTemplate(
+	context: string,
+	shots = false,
+	image?: string,
+	harness?: Pick<AcpProfile, "rootSetup">,
+): string {
+	return Template.toDockerfile(sandboxTemplate(context, shots, image, harness));
 }
 
 export interface BuildTemplateOptions {
@@ -77,6 +90,8 @@ export interface BuildTemplateOptions {
 	name?: string;
 	shots?: boolean;
 	image?: string;
+	/** The harness the image is of: its `rootSetup` for `e2b-open` is a build step. */
+	harness?: Pick<AcpProfile, "rootSetup">;
 	cpuCount?: number;
 	memoryMB?: number;
 }
@@ -89,7 +104,7 @@ export async function buildSandboxTemplate(
 	const name = options.name ?? DEFAULT_TEMPLATE;
 	const cpuCount = options.cpuCount ?? DEFAULT_CPU_COUNT;
 	const memoryMB = options.memoryMB ?? DEFAULT_MEMORY_MB;
-	const built = await Template.build(sandboxTemplate(context, options.shots, options.image), name, {
+	const built = await Template.build(sandboxTemplate(context, options.shots, options.image, options.harness), name, {
 		apiKey: options.apiKey,
 		cpuCount,
 		memoryMB,

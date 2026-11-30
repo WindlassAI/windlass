@@ -38,9 +38,13 @@ RUN --network=none set -eu; \
     mv /tmp/wlp-claude-cli "$cli"; \
     chown root:root /opt/wlp-claude/claude-cli "$cli"; \
     chmod 0755 /opt/wlp-claude/claude-cli "$cli"
-# Two policies, both root-owned, and the CLI reads only /etc/claude-code/managed-settings.json (version 2.1.328 has no
-# variable or flag naming another). The image leaves Strict's there, so a container whose policy nobody chose runs
-# sandboxed. The platform puts Open's there as root once an Open container is created (wlp-claude-policy,
+# Two policies, both root-owned. The managed-settings file of 2.1.328 is /etc/claude-code/managed-settings.json: its
+# folder is fixed in this build (CLAUDE_CODE_MANAGED_SETTINGS_PATH is not read). The CLI has other managed sources,
+# each closed on Strict: server-managed settings are not fetched where ANTHROPIC_BASE_URL is not Anthropic's (it is
+# always the relay's) and their cached copy in the home is removed before each start; managed settings named on the
+# command line (--managed-settings, or in the initialize request) are dropped (wlp-claude-cli); and no variable
+# outside wlp-claude-acp's list reaches the CLI. The image leaves Strict's file there, so a container whose policy
+# nobody chose runs sandboxed. The platform puts Open's there as root for an Open profile (wlp-claude-policy,
 # server/src/sandbox/harnesses.ts `rootSetup`); the agent's user can write none of these folders. Strict's is Open's,
 # the image's user-scope defaults (Strict reads no user settings) and strict-settings.json, with their deny lists joined.
 COPY --chmod=0644 managed-settings.json /etc/claude-code-open/managed-settings.json
@@ -68,7 +72,7 @@ USER agent
 RUN mkdir -p /home/agent/.claude
 COPY --chown=agent:agent --chmod=0644 settings.json /home/agent/.claude/settings.json
 RUN --network=none set -eu; \
-    jq -e '.sandbox.enabled and .sandbox.failIfUnavailable and .sandbox.allowUnsandboxedCommands == false and .allowManagedMcpServersOnly and .strictKnownMarketplaces == [] and .disableBundledSkills and (.permissions.deny | index("ReportFindings")) and (.permissions.deny | index("WebFetch"))' /etc/claude-code/managed-settings.json >/dev/null; \
+    jq -e '.sandbox.enabled and .sandbox.failIfUnavailable and .sandbox.allowUnsandboxedCommands == false and .allowManagedMcpServersOnly and .strictKnownMarketplaces == [] and ([.sandbox.credentials.envVars[] | select(.mode == "deny") | .name] | index("CLAUDE_CODE_OAUTH_TOKEN") != null) and .disableBundledSkills and (.permissions.deny | index("ReportFindings")) and (.permissions.deny | index("WebFetch"))' /etc/claude-code/managed-settings.json >/dev/null; \
     jq -e '.sandbox == null and .allowManagedMcpServersOnly' /etc/claude-code-open/managed-settings.json >/dev/null; \
     cmp -s /etc/claude-code/managed-settings.json /etc/claude-code-strict/managed-settings.json; \
     if wlp-claude-policy open 2>/dev/null; then echo 'the agent user chose a policy' >&2; exit 1; fi; \

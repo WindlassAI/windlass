@@ -1110,6 +1110,18 @@ export class E2bProvider implements HostedSandboxProvider {
 			input.sessionId,
 		);
 		handle.size = size;
+		// What the harness's image needs on this profile, as root, before anything of the session's (harnesses.ts
+		// `rootSetup`: Claude Code's Open policy). The template has it already; this covers one built without it.
+		const setup = input.harness ? (machineHarnesses[input.harness].rootSetup?.[input.profile] ?? []) : [];
+		if (setup.length) {
+			const done = await handle.rootAnswer('exec "$@"', [...setup], { timeoutMs: 60_000 });
+			if (done?.code !== 0) {
+				await discard();
+				throw new Error(
+					`could not set up ${machineHarnesses[input.harness!].name}'s sandbox (exit ${done?.code ?? "none"})`,
+				);
+			}
+		}
 		if (selected?.hit && input.fromSnapshot) {
 			// The snapshot's own record must name this deployment, this user, the repository and the key, or nothing of it is used.
 			const adopted = await handle.rootAnswer(ADOPT_SCRIPT, [DNS_LOG], { timeoutMs: 30_000 });

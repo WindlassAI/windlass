@@ -11,4 +11,47 @@ export CLAUDE_CODE_ENABLE_TASKS=false
 # The platform's publish waits for the person (10 minutes) and then for GitHub, and a push can take minutes:
 # the CLI would give up on an MCP call silent for 5 minutes. One hour, the most Windlass allows a host call.
 export CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=3600000 MCP_TOOL_TIMEOUT=3600000
-exec /opt/wlp-claude/node_modules/.bin/claude-agent-acp "$@"
+adapter=/opt/wlp-claude/node_modules/.bin/claude-agent-acp
+# Open (the root-owned policy at the CLI's one managed-settings path is Open's: wlp-claude-policy): as it is.
+if cmp -s /etc/claude-code/managed-settings.json /etc/claude-code-open/managed-settings.json; then
+	exec "$adapter" "$@"
+fi
+# Strict: the adapter, and the CLI and commands it starts, get only the variables named here, whatever else the
+# container or the caller set, so that no variable the adapter, the CLI, node or the loader reads (a CLI path, a
+# settings path, NODE_OPTIONS, LD_PRELOAD, PATH) can matter unless it is in this list:
+#   - the image's own (HOME, LANG, NO_COLOR, pnpm's version) and the platform's process tag (wlp-run);
+#   - the session's model address and credential (the relay's: runner/src/claude-relay.ts, machine-harnesses.ts);
+#   - the egress proxy's (runner/src/egress-network.ts);
+#   - this script's settings above;
+#   - the repository's secrets, named by WLP_RUN_SECRETS (server/src/sandbox/sandboxes.ts), whose names the server
+#     already refuses where they would configure a program (repo-secrets.ts); a name this script reads itself, or
+#     one starting CLAUDE_, ANTHROPIC_, LD_, NODE_, BASH_ or WLP_, is dropped here as well.
+keep="HOME LANG NO_COLOR TERM TZ HOSTNAME WLP_RUN_TAG WLP_IMAGE_PNPM_VERSION
+ANTHROPIC_BASE_URL ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
+HTTP_PROXY HTTPS_PROXY http_proxy https_proxy ALL_PROXY all_proxy NO_PROXY no_proxy NODE_USE_ENV_PROXY
+CLAUDE_AGENT_ACP_PROTOCOL DISABLE_AUTOUPDATER CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT
+DISABLE_DOCTOR_COMMAND CLAUDE_CODE_ENABLE_TASKS CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT MCP_TOOL_TIMEOUT"
+secrets=""
+for name in ${WLP_RUN_SECRETS:-}; do
+	case "$name" in
+	*[!A-Za-z0-9_]* | [0-9]* | CLAUDE_* | ANTHROPIC_* | LD_* | NODE_* | BASH_* | WLP_* | PATH | HOME | ENV | SHELL | IFS) ;;
+	*) case " $(echo $keep) " in *" $name "*) ;; *) secrets="$secrets $name" ;; esac ;;
+	esac
+done
+# The adapter's arguments go after the kept variables and the program: count them, add the rest, rotate them back.
+count=$#
+for name in $keep $secrets; do
+	eval "present=\${$name+x}"
+	if [ "$present" = x ]; then
+		eval "value=\$$name"
+		set -- "$@" "$name=$value"
+	fi
+done
+set -- "$@" "$adapter"
+while [ "$count" -gt 0 ]; do
+	arg=$1
+	shift
+	set -- "$@" "$arg"
+	count=$((count - 1))
+done
+exec env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "$@"

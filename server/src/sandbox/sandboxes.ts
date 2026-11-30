@@ -65,11 +65,14 @@ export const containerName = (id: string) => `wlp-session-${id}`;
 // Alias secret names before launching Docker: a runner must not let a remote name configure its local client.
 const SECRET_ALIAS = "WLP_SECRET_";
 
-/** Restore validated names only inside the guest, then exec the program without the aliases. */
+/**
+ * Restore validated names only inside the guest, then exec the program without the aliases. WLP_RUN_SECRETS names
+ * them, so that an entry point that keeps only the variables it names keeps these too (sandbox/harness/claude/wlp-claude-acp).
+ */
 function secretNamesScript(names: string[]): string {
 	const assign = names.map((name, n) => `${name}="$${SECRET_ALIAS}${n}"`).join(" ");
 	const aliases = names.map((_, n) => `${SECRET_ALIAS}${n}`).join(" ");
-	return `export ${assign}; unset ${aliases}; exec "$@"`;
+	return `export ${assign} WLP_RUN_SECRETS="${names.join(" ")}"; unset ${aliases}; exec "$@"`;
 }
 
 function assertUid(uid: string): void {
@@ -850,7 +853,7 @@ export class DockerSandboxes implements Sandboxes {
 		}
 		// Its harness's step as root on this profile (harnesses.ts `rootSetup`: Claude Code's Open policy), before anything of the agent's.
 		const setup = harness ? machineHarness(harness)?.rootSetup?.[input.profile] : undefined;
-		if (setup) {
+		if (setup?.length) {
 			const done = await docker(["exec", "-u", "0", name, ...setup], { timeoutMs: 60_000 });
 			if (done.code !== 0) {
 				await docker(["rm", "-f", name]);

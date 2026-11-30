@@ -58,7 +58,7 @@ async function main(): Promise<number> {
 			`# Note: ${size} is ${HOSTED_SIZE_SPECS[size].cpus} vCPU and ${HOSTED_SIZE_SPECS[size].memoryMiB} MiB, which the server prices it at; this build differs.`,
 		);
 	console.log(`# The ${size} template "${name}": ${cpuCount} vCPU, ${memoryMB} MiB. E2B is asked to build this:`);
-	console.log(describeTemplate(context ?? ".", shots, harness ? image : undefined));
+	console.log(describeTemplate(context ?? ".", shots, harness ? image : undefined, harness ?? undefined));
 	if (print) {
 		console.log("# --print: nothing was sent to E2B.");
 		return 0;
@@ -72,6 +72,7 @@ async function main(): Promise<number> {
 	}
 	const built = await buildSandboxTemplate(context ?? ".", {
 		image: harness ? image : undefined,
+		harness: harness ?? undefined,
 		apiKey,
 		name,
 		shots,

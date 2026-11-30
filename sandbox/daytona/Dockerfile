@@ -10,5 +10,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends sudo && rm -rf 
     'wlp-launcher ALL=(agent,nobody) NOPASSWD: /usr/bin/setpriv --no-new-privs /usr/bin/python3 -I /usr/local/lib/wlp-daytona-process.py' \
     > /etc/sudoers.d/wlp-launcher \
  && chmod 0440 /etc/sudoers.d/wlp-launcher && visudo -cf /etc/sudoers
+# What a harness image needs on Daytona's Open profile, as root (server/src/sandbox/harnesses.ts `rootSetup`):
+# for Claude Code, Open's managed policy in place of the image's Strict one. Print it with
+# `cd server && npx tsx ../scripts/harness-root-setup.ts <harness> daytona`; left empty, the image stays as built.
+ARG ROOT_SETUP=""
+RUN if [ -n "$ROOT_SETUP" ]; then $ROOT_SETUP; fi
 USER wlp-launcher
 ENV HOME=/var/lib/wlp-launcher

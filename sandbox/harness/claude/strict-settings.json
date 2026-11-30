@@ -11,7 +11,31 @@
     "failIfUnavailable": true,
     "autoAllowBashIfSandboxed": true,
     "allowUnsandboxedCommands": false,
-    "network": { "allowedDomains": [], "allowManagedDomainsOnly": true, "allowLocalBinding": false }
+    "network": {
+      "allowedDomains": [],
+      "allowManagedDomainsOnly": true,
+      "allowLocalBinding": false
+    },
+    "credentials": {
+      "envVars": [
+        {
+          "name": "CLAUDE_CODE_OAUTH_TOKEN",
+          "mode": "deny"
+        },
+        {
+          "name": "ANTHROPIC_API_KEY",
+          "mode": "deny"
+        },
+        {
+          "name": "ANTHROPIC_AUTH_TOKEN",
+          "mode": "deny"
+        },
+        {
+          "name": "ANTHROPIC_CUSTOM_HEADERS",
+          "mode": "deny"
+        }
+      ]
+    }
   },
   "permissions": {
     "deny": [
