@@ -315,7 +315,7 @@ export interface MockOptions {
 	 * `items: "none"` and `machine: "none"` (main.tsx sets both) it is the account the first-run setup opens for.
 	 */
 	fresh?: boolean;
-	/** False plays a deployment without Repo setup (WLP_REPO_SETUP unset, `?repoSetup=off`): platform info leaves it out. Default true. */
+	/** False plays a deployment without Repo setup (WLP_REPO_SETUP unset, `?repoSetup=off`): its card, chip and section are left out. Default true. */
 	repoSetup?: boolean;
 }
 
@@ -689,6 +689,9 @@ const mockRepository = (
 	pushedHoursAgo,
 	branches: ["main", ...branches],
 });
+
+/** The steps a running setup reports, in order (RepositoryReadiness.phase). */
+const SETUP_PHASES = ["install", "checks", "learn", "guide"] as const;
 
 const GITHUB_REPOSITORIES: MockRepository[] = [
 	mockRepository(7101, "acme", "harbor", "private", 2, ["fix/tide-tables", "release/2.4", "release/2.3"]),
@@ -1126,7 +1129,11 @@ interface World {
 	planAddedAt: number;
 	guideChecks: Map<GithubId, RepositoryView["guideCheck"]>;
 	knowledge: Map<GithubId, RepositoryView["knowledge"]>;
-	readiness: Map<GithubId, { at: number; finished: boolean; weekly: boolean }>;
+	/** `running` while a setup run plays (a few seconds at the mock's pace); `finished` once one has. */
+	readiness: Map<
+		GithubId,
+		{ at: number; finished: boolean; weekly: boolean; running?: boolean; runningSince?: number }
+	>;
 	profile: UserProfile;
 	sessions: Map<string, MockSession>;
 	feeds: Set<UserFeed>;
@@ -4454,6 +4461,25 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		world.setups.set(7101, { command: "npm ci", updatedAt: start - 3 * 24 * HOUR - 50 * MINUTE });
 		// acme/signal-flags has a setup command and no secrets: its prepared environments are the mock's (mock-environments.ts).
 		world.setups.set(7106, { command: "corepack pnpm install --frozen-lockfile", updatedAt: start - 5 * 24 * HOUR });
+		// It finished onboarding four days ago and its guide pull request is merged: its page shows a repository agents can work in.
+		world.checks.set(7106, { checks: [{ name: "test", command: "pnpm test" }], updatedAt: start - 5 * 24 * HOUR });
+		world.readiness.set(7106, { at: start - 4 * 24 * HOUR, finished: true, weekly: false });
+		world.knowledge.set(7106, {
+			notes: [],
+			publication: {
+				pull: {
+					number: 18,
+					url: "https://github.com/acme/signal-flags/pull/18",
+					state: "merged",
+					title: "Add repository guides",
+					branch: "windlass/repo-setup-20261125",
+					base: "main",
+					pushedAt: start - 4 * 24 * HOUR,
+					verified: "",
+				},
+				files: ["AGENTS.md", "src/flags/AGENTS.md", ".agents/skills/add-flag/SKILL.md"],
+			},
+		});
 		// And four secrets: each scope under a name that looks like a credential and under one that does not, covering both kinds of names.
 		world.secrets.set(
 			7101,
@@ -4882,8 +4908,13 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				latest,
 				switchNote: policy.switchNote,
 				weekly: assessment?.weekly ?? false,
-				run: finished ? "finished" : "new",
-				phase: null,
+				run: assessment?.running ? "running" : finished ? "finished" : "new",
+				// A playing run walks through the four steps evenly over its few seconds.
+				phase: assessment?.running
+					? SETUP_PHASES[
+							Math.min(3, Math.floor((now() - (assessment.runningSince ?? now())) / (2000 * Math.max(pace, 0.001))))
+						]!
+					: null,
 				error: null,
 				runError: null,
 			},
@@ -6490,52 +6521,67 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			},
 			async runReadiness(repositoryId, selected = [], answers): Promise<RepositoryView> {
 				const repo = await this.githubRepository(repositoryId);
-				const k = repositoryViewOf(world(), repositoryId).knowledge;
-				const pull = k.publication?.pull ?? {
-					number: 42,
-					url: `https://github.com/${repo.owner}/${repo.name}/pull/42`,
-					state: "open" as const,
-					title: "Add repository guides",
-					branch: "windlass/repo-setup-" + new Date(now()).toISOString().slice(0, 10).replaceAll("-", ""),
-					base: "main",
-					pushedAt: now(),
-					verified: "",
-				};
-				const { guideCheck } = repositoryViewOf(world(), repositoryId);
-				if (guideCheck.enabled)
-					world().guideChecks.set(repositoryId, {
-						enabled: true,
-						result: {
-							conclusion: "success",
-							title: "No new broken references in the contributor guides",
-							url: pull.url + "/checks",
-						},
+				const world_ = world();
+				const finish = () => {
+					const k = repositoryViewOf(world_, repositoryId).knowledge;
+					const pull = k.publication?.pull ?? {
+						number: 42,
+						url: `https://github.com/${repo.owner}/${repo.name}/pull/42`,
+						state: "open" as const,
+						title: "Add repository guides",
+						branch: "windlass/repo-setup-" + new Date(now()).toISOString().slice(0, 10).replaceAll("-", ""),
+						base: "main",
+						pushedAt: now(),
+						verified: "",
+					};
+					const { guideCheck } = repositoryViewOf(world_, repositoryId);
+					if (guideCheck.enabled)
+						world_.guideChecks.set(repositoryId, {
+							enabled: true,
+							result: {
+								conclusion: "success",
+								title: "No new broken references in the contributor guides",
+								url: pull.url + "/checks",
+							},
+						});
+					world_.knowledge.set(repositoryId, {
+						publication: { pull, files: ["AGENTS.md", "src/services/AGENTS.md"] },
+						notes: k.notes.map(n =>
+							!selected.includes(n.id)
+								? n
+								: {
+										...n,
+										decision: answers?.[n.id]
+											? { noteId: n.id, verdict: "stale", reason: "No matching build record.", uses: [] }
+											: {
+													noteId: n.id,
+													verdict: "question",
+													question: "Does this note still apply to the current build?",
+													reason: "The saved build does not confirm this note.",
+													uses: [],
+												},
+									},
+						),
 					});
-				world().knowledge.set(repositoryId, {
-					publication: { pull, files: ["AGENTS.md", "src/services/AGENTS.md"] },
-					notes: k.notes.map(n =>
-						!selected.includes(n.id)
-							? n
-							: {
-									...n,
-									decision: answers?.[n.id]
-										? { noteId: n.id, verdict: "stale", reason: "No matching build record.", uses: [] }
-										: {
-												noteId: n.id,
-												verdict: "question",
-												question: "Does this note still apply to the current build?",
-												reason: "The saved build does not confirm this note.",
-												uses: [],
-											},
-								},
-					),
-				});
-				world().readiness.set(repositoryId, {
-					at: now(),
-					finished: true,
-					weekly: world().readiness.get(repositoryId)?.weekly ?? false,
-				});
-				return repositoryViewOf(world(), repositoryId);
+					world_.readiness.set(repositoryId, {
+						at: now(),
+						finished: true,
+						weekly: world_.readiness.get(repositoryId)?.weekly ?? false,
+					});
+				};
+				// At the demo's pace the run is seen running for a few seconds, as a real one is for minutes; tests (pace 0) finish at once.
+				if (pace > 0) {
+					const current = world_.readiness.get(repositoryId);
+					world_.readiness.set(repositoryId, {
+						at: current?.at ?? now(),
+						finished: current?.finished ?? false,
+						weekly: current?.weekly ?? false,
+						running: true,
+						runningSince: now(),
+					});
+					later(8000, finish);
+				} else finish();
+				return repositoryViewOf(world_, repositoryId);
 			},
 			async repository(repositoryId: GithubId): Promise<RepositoryView> {
 				await latency(180);

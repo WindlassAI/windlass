@@ -280,25 +280,19 @@ describe("a repository's old addresses", () => {
 			"Work items",
 		]);
 		expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Overview");
+		// Not onboarded yet: the card lists the four steps with what is saved, and the head says so beside the name.
+		expect(host.querySelector(".ws-head .stage-chip")?.textContent).toBe("Needs onboarding");
 		const setup = host.querySelector("#repo-setup")!;
 		for (const words of [
-			"Setup 3 of 8",
-			"Level: Not ready",
-			"CI history (30 days): 94% green on main",
-			"1 flaky job: e2e (macos)",
-			"0 reverts",
-			"1 red commit after a merge",
-			"Track record:",
-			"sent back",
-			"Finish setup to reach Ask first.",
+			"Onboard this repository",
+			"Install on a fresh checkout",
+			"Learn how the code fits together",
+			"Your saved setup command runs on a fresh checkout.",
+			"Your 2 saved checks must pass in five minutes or less.",
+			"Write the guide and open a pull request",
 		])
 			expect(setup.textContent).toContain(words);
-		const file = [...setup.querySelectorAll("button")].find(
-			b => b.textContent === "File as work item: fix intermittent failures in e2e (macos)",
-		)!;
-		act(() => file.click());
-		await settle();
-		expect(setup.querySelector(".setup-summary a")?.textContent).toBe("Open work item");
+		expect([...setup.querySelectorAll("button")].some(b => b.textContent === "Start setup")).toBe(true);
 		expect(host.querySelector("#repo-agents")).not.toBeNull();
 		expect(host.querySelector(".ws-items")).not.toBeNull();
 		expect(document.title).toBe("acme/harbor · Windlass");
@@ -312,10 +306,13 @@ describe("a repository's old addresses", () => {
 		const offer = () =>
 			[...setup.querySelectorAll("label")].find(l => l.textContent?.includes("This repo earned Small plans"));
 		expect(offer()).toBeUndefined();
-		await act(async () => (setup.querySelector("header button") as HTMLButtonElement).click());
+		const start = [...setup.querySelectorAll("button")].find(b => b.textContent === "Start setup") as HTMLButtonElement;
+		await act(async () => start.click());
 		await settle();
-		expect(setup.textContent).toContain("Level: Small plans");
-		expect(setup.textContent).toContain("0 of 3 verified features toward Full plans");
+		// The run opened the guide pull request: the card asks for its review and offers what the record earned.
+		expect(setup.textContent).toContain("Your guide is ready to review");
+		expect(setup.querySelector(".rob-foot a")?.textContent).toMatch(/^Review pull request #42/);
+		expect(host.querySelector(".ws-head .stage-chip")?.textContent).toBe("Guide to review");
 		const toggle = offer()!.querySelector("input")!;
 		expect(toggle.checked).toBe(false);
 		await act(async () => toggle.click());
@@ -329,8 +326,29 @@ describe("a repository's old addresses", () => {
 		expect(host.querySelector(".ws-head .ws-title")?.textContent).toBe("harbor");
 		expect(host.querySelector("#repo-setup")).toBeNull();
 		expect(host.textContent).not.toContain("Review earned settings");
-		expect(host.textContent).not.toContain("Finish setup");
+		expect(host.querySelector(".stage-chip")).toBeNull();
 		expect(host.querySelector("#repo-agents")).not.toBeNull();
+	});
+
+	it("that finished onboarding say agents can work there, with health and what is worth fixing", async () => {
+		await show("/repositories/7106");
+		expect(host.querySelector(".ws-head .stage-chip")?.textContent).toBe("Ready");
+		const setup = host.querySelector("#repo-setup")!;
+		for (const words of [
+			"Agents can work here",
+			"Trust level",
+			"Merged",
+			"Pull request #18",
+			"94% green",
+			"Worth fixing",
+		])
+			expect(setup.textContent).toContain(words);
+		const flaky = [...setup.querySelectorAll(".rob-fix li")].find(li => li.textContent?.includes("e2e (macos)"))!;
+		act(() => (flaky.querySelector("button") as HTMLButtonElement).click());
+		await settle();
+		expect(flaky.querySelector("a")?.textContent).toBe("Open work item");
+		// The history the old section led with is still there, folded.
+		expect(setup.querySelector(".rob-more")?.textContent).toContain("CI history (30 days): 94% green on main");
 	});
 
 	it("open its saved settings and its pull requests in the same place, with the way back to the overview", async () => {
