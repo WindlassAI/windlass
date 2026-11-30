@@ -1,4 +1,5 @@
 import { GithubError, REQUEST_TIMEOUT_MS, type GithubApp } from "../github/app.js";
+import { withDeadline } from "../deadline.js";
 import { baseContains, refHead } from "../github/feature.js";
 import { SETUP_BRANCH } from "../github/ids.js";
 import {
@@ -7,6 +8,7 @@ import {
 	NothingChanged,
 	OPEN_AGAIN,
 	PullProblem,
+	PushUnknown,
 	publishWork,
 	sessionRepository,
 	type StoredRepository,
@@ -31,19 +33,20 @@ import { isGuide } from "./guide-check.js";
 import type { DraftRequest, SetupNote, SetupUnopened, SkillFiling } from "./types.js";
 
 /**
- * What a publication keeps for after its build: the push, which is never cut short once it starts (git.ts
- * `PUSH_TIMEOUT_MS`), then at most six calls to GitHub of at most 20 s each (reading the branch when the push's answer
- * was lost, a token, the repository's visibility, and reading, opening or updating the pull request).
+ * What a publication keeps for after its build: the push (git.ts `PUSH_TIMEOUT_MS`) and four GitHub calls' worth of
+ * time for the tokens, the branch read and the pull request calls around it, which ordinarily take well under a
+ * second each. It is a reserve, not a bound: the publication's deadline (`withDeadline`) holds every call after the
+ * build, however many there are, so one stalled call leaves the others less and none runs past `limitMs`.
  */
-export const AFTER_BUILD_MS = PUSH_TIMEOUT_MS + 6 * REQUEST_TIMEOUT_MS;
+export const AFTER_BUILD_MS = PUSH_TIMEOUT_MS + 4 * REQUEST_TIMEOUT_MS;
 
 /**
- * The whole of a publication, from its first call to GitHub to its pull request: 3 minutes for the calls before the
- * build and the build's shallow fetch and commit (as git.ts caps the build), then `AFTER_BUILD_MS`. A publication
- * given `limitMs` stops its build at `limitMs - AFTER_BUILD_MS`, so it ends within `limitMs` whatever follows. The
- * setup turn keeps this much of its limit for it (review.ts), and a setup's lease is longer (user-readiness.ts).
+ * The whole of a publication, from its first call to GitHub to its pull request. Given `limitMs`, its build (the calls
+ * before it, the shallow fetch and the commit) stops at `limitMs - AFTER_BUILD_MS`, 150 s of `PUBLISH_MS`, and every
+ * call and sandbox command ends by `limitMs`. The setup turn keeps this much of its limit for it (review.ts), and a
+ * setup's lease is longer (user-readiness.ts).
  */
-export const PUBLISH_MS = 3 * 60_000 + AFTER_BUILD_MS;
+export const PUBLISH_MS = 5 * 60_000;
 
 /** The least time a publication is started with: 30 s for its build, and what comes after it. */
 const PUBLISH_FLOOR_MS = AFTER_BUILD_MS + 30_000;
@@ -67,19 +70,35 @@ export function publishLimit(endsAt: number, now: number): number {
 export class SetupUnopenedProblem extends GithubProblem {
 	/** What GitHub refused, without what the next run does. */
 	readonly refused: string;
+	/**
+	 * `pull`: the open setup pull request on the branch, if any. `maybe`: the push's answer was lost and GitHub could
+	 * not be asked where the branch is, so the commit may not be there (the next run checks before taking it up).
+	 */
 	constructor(
 		problem: GithubProblem,
 		readonly unopened: SetupUnopened,
-		open: boolean,
+		readonly pull: number | null,
+		readonly maybe = false,
 	) {
 		const refused = problem.message.endsWith(OPEN_AGAIN)
 			? problem.message.slice(0, -OPEN_AGAIN.length) + "."
 			: problem.message;
 		super(
 			problem.code,
-			`${refused} The guides are on ${unopened.branch}: the next setup run ${open ? "takes them up" : "opens the pull request for them"}.`,
+			`${refused} The guides ${maybe ? "may be" : "are"} on ${unopened.branch}: the next setup run ${pull !== null ? "takes them up" : "opens the pull request for them"}.`,
 		);
 		this.refused = refused;
+	}
+
+	/** What the owner is told when the push could not be recorded: no later run knows of it, so the owner acts. */
+	unrecorded(): string {
+		const { branch } = this.unopened;
+		const where = this.maybe ? `may be on ${branch} at GitHub` : `are on ${branch} at GitHub`;
+		const act =
+			this.pull !== null
+				? `merge or close pull request #${this.pull}`
+				: `${this.maybe ? `if ${branch} is there, ` : ""}open a pull request from ${branch}, or delete that branch`;
+		return `${this.refused} The guides ${where}, and setup could not record that, so the next run will not take them up: ${act}, then run setup again.`;
 	}
 }
 
@@ -327,15 +346,29 @@ export function setupBodies(
 	};
 }
 
-export async function publishSetup(
+/**
+ * Publishes `draft` as setup's commit and pull request within `limitMs`: the build stops in time to leave
+ * `afterBuildMs` for the push and the pull request, and every GitHub call and sandbox command ends by the deadline.
+ */
+export function publishSetup(
 	turn: SetupTurn,
 	draft: AcceptedDraft,
 	stop: AbortSignal,
 	limitMs: number = PUBLISH_MS,
+	afterBuildMs: number = AFTER_BUILD_MS,
+) {
+	return withDeadline(Date.now() + limitMs, () => publishWithin(turn, draft, stop, limitMs, afterBuildMs));
+}
+
+async function publishWithin(
+	turn: SetupTurn,
+	draft: AcceptedDraft,
+	stop: AbortSignal,
+	limitMs: number,
+	afterBuildMs: number,
 ) {
 	const { app, connection, repository, sandbox, request, sessionId, commit } = turn;
-	// The build stops in time for the push and the pull request to finish within `limitMs` (`AFTER_BUILD_MS`).
-	const signal = AbortSignal.any([stop, AbortSignal.timeout(Math.max(0, limitMs - AFTER_BUILD_MS))]);
+	const signal = AbortSignal.any([stop, AbortSignal.timeout(Math.max(0, limitMs - afterBuildMs))]);
 	const resolved = await sessionRepository(app, connection, repository, "write");
 	// With no setup pull request open, the commit goes on a branch of its own: a branch of an earlier publication that
 	// was closed or merged may still be there, and is never pushed over. Only a push of setup's own that opened no
@@ -468,17 +501,20 @@ export async function publishSetup(
 		},
 	}).catch(error => {
 		if (error instanceof NothingChanged) return null;
-		// The commit is on the branch, and no pull request shows it: the next run opens one for it rather than strand it.
-		if (error instanceof PullProblem && error.head)
+		// The commit is on the branch, or may be, and no pull request shows it: the next run opens one for it (once it
+		// has checked the branch ends there) rather than strand it.
+		const head = error instanceof PullProblem || error instanceof PushUnknown ? error.head : null;
+		if (head)
 			throw new SetupUnopenedProblem(
 				error,
 				{
 					branch,
-					head: error.head,
+					head,
 					files: [...draft.files.keys()],
 					linkedToClaude: keptLink || linked || undefined,
 				},
-				!!available,
+				available?.number ?? null,
+				error instanceof PushUnknown,
 			);
 		throw error;
 	});

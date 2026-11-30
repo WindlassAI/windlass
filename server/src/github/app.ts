@@ -7,6 +7,7 @@ import { decimalId, githubId, githubJsonInteger, parseGithubJson, SETUP_BRANCH }
 import { createPrivateKey, createSign, type KeyObject } from "node:crypto";
 import { githubClientSecret, githubConfig, githubPrivateKey } from "../config.js";
 import { redact } from "./redact.js";
+import { currentDeadline } from "../deadline.js";
 
 /**
  * The GitHub App as the server uses it. Each installation token is requested for one repository and only the
@@ -312,8 +313,9 @@ export class GithubApp {
 		}
 		if (call.body !== undefined) headers["content-type"] = "application/json";
 
-		const limit =
-			call.deadline === undefined ? REQUEST_TIMEOUT_MS : Math.min(REQUEST_TIMEOUT_MS, call.deadline - Date.now());
+		// A call's own deadline, or the one the work it is part of is held to (deadline.ts).
+		const deadline = call.deadline ?? currentDeadline();
+		const limit = deadline === undefined ? REQUEST_TIMEOUT_MS : Math.min(REQUEST_TIMEOUT_MS, deadline - Date.now());
 		if (limit <= 0) throw new GithubError(0, "no time was left for it", `could not ${call.what}`);
 		try {
 			return await fetch(url, {

@@ -408,6 +408,19 @@ export class NothingChanged extends GithubProblem {
 	}
 }
 
+/**
+ * Thrown when a push's answer was lost (its time limit, a dropped sandbox) and GitHub could not be asked where the
+ * branch is: the commit may be there. `head` is the commit the push sent.
+ */
+export class PushUnknown extends GithubProblem {
+	constructor(
+		problem: GithubProblem,
+		readonly head: string,
+	) {
+		super(problem.code, problem.message);
+	}
+}
+
 /** How a refused pull request tells a person to try again; a setup run says when instead (repo-setup/publish.ts). */
 export const OPEN_AGAIN = '; then choose "Open pull request" again.';
 
@@ -778,8 +791,9 @@ async function pushBuilt(
 	// The paths the commit changes: a restore or the link may change nothing.
 	const committedFiles = listing.changes.split("\0").filter(Boolean).length / 2;
 	const head = attempt.head;
-	// GitHub may have taken the push whose answer was lost (a time limit, a dropped sandbox): its branch says.
-	const landed = () =>
+	// GitHub may have taken the push whose answer was lost (a time limit, a dropped sandbox): its branch says, if it
+	// can be read; a branch that is not there is "no".
+	const landed = (): Promise<"yes" | "no" | "unknown"> =>
 		app
 			.withToken(
 				installation.id,
@@ -787,8 +801,8 @@ async function pushBuilt(
 				token => refHead(app, token, resolved.repository.owner, resolved.repository.name, branch),
 			)
 			.then(
-				at => at === head,
-				() => false,
+				at => (at === head ? "yes" : "no"),
+				(error: unknown) => (error instanceof GithubError && error.status === 404 ? "no" : "unknown"),
 			);
 	const pushedAnyway: Pushed = { pushed: true, forced: false, head, committedFiles };
 	let pushed: GitOutcome;
@@ -798,12 +812,20 @@ async function pushBuilt(
 		);
 	} catch (error) {
 		await discardBuilt(sandbox, attempt);
-		if (await landed()) return pushedAnyway;
+		const at = await landed();
+		if (at === "yes") return pushedAnyway;
+		if (at === "unknown") throw new PushUnknown(problemOf(error, account, name), head);
 		throw problemOf(error, account, name);
 	}
 	// Refused before anything was sent: the range changed, or the build's copy is gone.
 	const unsent = pushed.marks.has("changedrange") || pushed.marks.has("nohandover");
-	if (!pushed.ok && !unsent && (await landed())) return pushedAnyway;
+	if (!pushed.ok && !unsent) {
+		const at = await landed();
+		if (at === "yes") return pushedAnyway;
+		// No answer from the push (a time limit, a stop, a dropped connection): it may have landed.
+		if (at === "unknown" && ["timeout", "aborted", "unreachable", "other"].includes(pushed.failure ?? ""))
+			throw new PushUnknown(gitProblem(pushed, "push", name, account, branch), head);
+	}
 	return settlePush(pushed, branch, head, committedFiles, outcome =>
 		outcome.failure === "diverged"
 			? new GithubProblem(

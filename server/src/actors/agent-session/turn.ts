@@ -693,6 +693,12 @@ export async function startTurn(c: Ctx, t: TurnScope): Promise<void> {
 			await delay(1000, undefined, { signal });
 		}
 	}
+	// A setup's lease runs from here, not from when it was started: the wait for a slot, or a pause, does not count.
+	if (
+		meta.readiness?.attempt &&
+		!(await userActor(c, meta.uid).internalSetupStarted(meta.sessionId, meta.readiness.attempt))
+	)
+		throw new TurnProblem("Another setup of this repository started while this one waited. Run setup again later.");
 	t.clock = c.vars.startClock = startClock(c, meta, turn, machine ? Date.now() - waiting : null);
 	// A resumed turn has what is left of its limit, never less than the floor: the time it was paused does not count.
 	const draftBudget = meta.readiness?.draft?.answers ? Math.min(SETUP_TURN_MS, REVIEW_MS) : SETUP_TURN_MS;
@@ -1674,8 +1680,9 @@ async function publishSetupGuides(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 }
 
 /**
- * Records a setup push that opened no pull request, trying three times. Returns the problem to report: as it is once
- * recorded; otherwise saying where the guides are, since no later run will know.
+ * Records a setup push that opened no pull request, trying three times (once when the session is not a setup session
+ * the user actor knows, which no retry changes). Returns the problem to report: as it is once recorded; otherwise
+ * saying where the guides are and what to do, since no later run will know.
  */
 async function recordUnopened(c: Ctx, meta: SessionMeta, problem: SetupUnopenedProblem): Promise<Error> {
 	for (let attempt = 1; ; attempt++) {
@@ -1683,12 +1690,10 @@ async function recordUnopened(c: Ctx, meta: SessionMeta, problem: SetupUnopenedP
 			await userActor(c, meta.uid).internalSetupPushed(meta.sessionId, problem.unopened);
 			return problem;
 		} catch (error) {
-			c.log.warn({ msg: "unopened setup push not recorded", attempt, error: errorText(error) });
-			if (attempt === 3)
-				return new GithubProblem(
-					problem.code,
-					`${problem.refused} The guides are on ${problem.unopened.branch} at GitHub, and setup could not record that: open a pull request from ${problem.unopened.branch}, or delete that branch, then run setup again.`,
-				);
+			const said = errorText(error);
+			c.log.warn({ msg: "unopened setup push not recorded", attempt, error: said });
+			if (attempt === 3 || said.includes("Setup session unavailable"))
+				return new GithubProblem(problem.code, problem.unrecorded());
 			await delay(1000 * attempt);
 		}
 	}

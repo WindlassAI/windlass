@@ -4682,6 +4682,80 @@ await section(
 				standin.branchHead(guides, fifth) === lostLeft?.head,
 			JSON.stringify(takenUp),
 		);
+		// Every GitHub call and sandbox command after the push stalls (a slow GitHub): the publication still ends by its
+		// limit, and what reached GitHub is recorded. A GitHub that takes requests and never answers stands in for it.
+		const takenUpPull = standin.pulls.find(p => p.number === takenUp?.pull.number && p.repository === guides.id);
+		if (takenUpPull) takenUpPull.state = "closed";
+		turn.request.unopened = null;
+		const held: import("node:http").ServerResponse[] = [];
+		const silent = createServer((_request, response) => void held.push(response));
+		await new Promise<void>(done => silent.listen(0, "127.0.0.1", done));
+		const silentApi = `http://127.0.0.1:${(silent.address() as import("node:net").AddressInfo).port}`;
+		const stalling = new GithubApp(
+			{ ...settings, apiUrl: silentApi },
+			{ clientSecret: () => standin.clientSecret, privateKey: () => standin.privateKeyPem },
+		);
+		let stalled = false;
+		turn.app = Object.assign(Object.create(app), {
+			call: (call: Parameters<typeof app.call>[0], redirect?: RequestRedirect) =>
+				(stalled ? stalling : app).call(call, redirect),
+		});
+		const stallAfterPush = (answerLost: boolean) => {
+			stalled = false;
+			turn.sandbox = {
+				...sandbox,
+				async run(command: string, options?: ExecOptions) {
+					if (stalled) {
+						await new Promise(done => setTimeout(done, options?.timeoutMs ?? 600_000));
+						return { exitCode: null, timedOut: true, aborted: false, stdout: "", stderr: "" };
+					}
+					const result = await sandbox.run(command, options);
+					if (!command.includes("push --porcelain")) return result;
+					stalled = true;
+					return answerLost ? { ...result, exitCode: null, timedOut: true, stdout: "", stderr: "" } : result;
+				},
+			};
+		};
+		const limitMs = 14_000;
+		const timed = async (files: Record<string, string>) => {
+			const started = Date.now();
+			const outcome = await publishSetup(turn, draft(files), signal(), limitMs, 8_000).catch((error: unknown) => error);
+			return { outcome, took: Date.now() - started };
+		};
+		try {
+			stallAfterPush(true);
+			const sixth = "windlass/repo-setup-20261130-6";
+			const lostSilent = await timed({ "AGENTS.md": "# Guide, GitHub silent\n" });
+			const maybe = lostSilent.outcome instanceof SetupUnopenedProblem ? lostSilent.outcome : null;
+			expect(
+				"a push whose answer was lost, with GitHub then silent, ends by its limit and is recorded as maybe on its branch",
+				!!maybe &&
+					maybe.maybe &&
+					maybe.message.includes(`The guides may be on ${sixth}: the next setup run opens the pull request`) &&
+					maybe.unopened.branch === sixth &&
+					maybe.unopened.head === standin.branchHead(guides, sixth) &&
+					lostSilent.took < limitMs + 1500,
+				`${String(lostSilent.outcome)} after ${lostSilent.took} ms`,
+			);
+			stallAfterPush(false);
+			const seventh = "windlass/repo-setup-20261130-7";
+			const silentPull = await timed({ "AGENTS.md": "# Guide, pull request silent\n" });
+			const unopenedSilent = silentPull.outcome instanceof SetupUnopenedProblem ? silentPull.outcome : null;
+			expect(
+				"a push that landed, with every call after it stalling, ends by its limit and is recorded on its branch",
+				!!unopenedSilent &&
+					!unopenedSilent.maybe &&
+					unopenedSilent.message.includes(`The guides are on ${seventh}: the next setup run opens the pull request`) &&
+					unopenedSilent.unopened.head === standin.branchHead(guides, seventh) &&
+					silentPull.took < limitMs + 1500,
+				`${String(silentPull.outcome)} after ${silentPull.took} ms`,
+			);
+		} finally {
+			for (const response of held) response.destroy();
+			silent.close();
+			turn.sandbox = sandbox;
+			turn.app = app;
+		}
 	},
 );
 

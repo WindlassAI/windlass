@@ -395,13 +395,12 @@ test("a first publication pushed to the setup branch, then a second one built on
 	git(tree.origin, ["fsck", "--no-progress", "--no-dangling"]);
 });
 
-test("a publication ends within its limit and its lease, and none starts with too little time for the push", async () => {
+test("a publication's build keeps two and a half minutes, its lease outlasts the turn, and none starts with too little time", async () => {
 	const { AFTER_BUILD_MS, PUBLISH_MS, publishLimit } = await import("../server/src/repo-setup/publish.js");
 	const { REVIEW_MS } = await import("../server/src/repo-setup/review.js");
 	const { SETUP_LEASE_MS, SETUP_TURN_MS } = await import("../server/src/actors/user-readiness.js");
-	// After the build: the push (70 s, never cut short) and six calls to GitHub of at most 20 s.
-	assert.equal(AFTER_BUILD_MS, 70_000 + 6 * 20_000);
-	assert.equal(PUBLISH_MS, 3 * 60_000 + AFTER_BUILD_MS);
+	assert.equal(PUBLISH_MS, 5 * 60_000);
+	assert.ok(PUBLISH_MS - AFTER_BUILD_MS >= 150_000, `the build gets ${(PUBLISH_MS - AFTER_BUILD_MS) / 1000} s`);
 	// A draft run's limit is the draft, the review and the publication: the lease outlasts it.
 	assert.ok(SETUP_LEASE_MS - (SETUP_TURN_MS + REVIEW_MS + PUBLISH_MS) >= 60_000);
 	const endsAt = 10 * 60 * 60_000;
@@ -413,4 +412,88 @@ test("a publication ends within its limit and its lease, and none starts with to
 		() => publishLimit(endsAt, endsAt - AFTER_BUILD_MS - 34_000),
 		(error: Error) => error.message.startsWith("Nothing was pushed: the run had no time left to publish the guides."),
 	);
+});
+
+test("under a deadline, GitHub calls and sandbox commands that all stall end by it, however many there are", async () => {
+	const { createServer } = await import("node:http");
+	const { withDeadline } = await import("../server/src/deadline.js");
+	const { GithubApp, GithubError } = await import("../server/src/github/app.js");
+	const { discardBuilt, pushWithToken } = await import("../server/src/github/git.js");
+	// A GitHub that takes every request and never answers.
+	const held: import("node:http").ServerResponse[] = [];
+	const server = createServer((_request, response) => void held.push(response));
+	await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+	const port = (server.address() as import("node:net").AddressInfo).port;
+	const api = `http://127.0.0.1:${port}`;
+	const app = new GithubApp(
+		{ appId: "1", slug: "app", clientId: "client", apiUrl: api, webUrl: api },
+		{ clientSecret: () => null, privateKey: () => null },
+	);
+	// A sandbox whose every command runs to its time limit.
+	const limits: Array<number | undefined> = [];
+	const sandbox = {
+		async run(_command: string, options?: { timeoutMs?: number }) {
+			limits.push(options?.timeoutMs);
+			await new Promise(done => setTimeout(done, options?.timeoutMs ?? 600_000));
+			return { exitCode: null, timedOut: true, aborted: false, stdout: "", stderr: "" };
+		},
+	} as unknown as import("../server/src/sandbox/api.js").SandboxHandle;
+	const attempt = () => ({
+		id: "0".repeat(32),
+		head: "1".repeat(40),
+		baseSha: null,
+		pushed: null,
+		objects: "2".repeat(64),
+	});
+	const started = Date.now();
+	const limitMs = 1500;
+	const errors: unknown[] = [];
+	try {
+		await withDeadline(started + limitMs, async () => {
+			// More calls than any reserve counts: the tokens, the branch read and the pull request calls.
+			for (let n = 0; n < 12; n++)
+				await app.call({ path: `/call/${n}`, auth: { bearer: "x" }, what: "stall" }).catch(error => errors.push(error));
+			await pushWithToken(sandbox, "x", { attempt: attempt(), url: `${api}/o/r.git`, branch: "b", workspace: false });
+			await discardBuilt(sandbox, attempt());
+		});
+	} finally {
+		for (const response of held) response.destroy();
+		server.close();
+	}
+	const took = Date.now() - started;
+	assert.ok(took < limitMs + 1000, `took ${took} ms`);
+	assert.equal(errors.length, 12);
+	assert.ok(errors.every(error => error instanceof GithubError));
+	// Once nothing is left, no command starts at all; none that started had more than was left.
+	assert.ok(
+		limits.every(ms => ms !== undefined && ms <= limitMs),
+		JSON.stringify(limits),
+	);
+});
+
+test("a setup's lease runs from its turn's start: a long wait for a slot does not let a second setup in", async () => {
+	const { DatabaseSync } = await import("node:sqlite");
+	const { claimAssessment, renewAssessment, READINESS_TABLE, SETUP_LEASE_MS } = await import(
+		"../server/src/actors/user-readiness.js"
+	);
+	const sqlite = new DatabaseSync(":memory:");
+	const db = {
+		execute: async <T>(sql: string, ...args: unknown[]) =>
+			sqlite.prepare(sql).all(...(args as Array<string | number>)) as unknown as T[],
+	};
+	await db.execute(READINESS_TABLE);
+	const at = 1_000_000_000;
+	assert.equal(await claimAssessment(db, "p", "first", at), true);
+	// The first setup waited for a machine's slot past its lease, then its turn started: the lease runs from there.
+	const started = at + SETUP_LEASE_MS + 60_000;
+	assert.equal(await renewAssessment(db, "p", "first", started), true);
+	assert.equal(await claimAssessment(db, "p", "second", started + 1000), false);
+	assert.equal(await claimAssessment(db, "p", "second", started + SETUP_LEASE_MS - 1000), false);
+	// A setup whose lease lapsed while it waited, and which another took, does not take it back when it starts.
+	assert.equal(await claimAssessment(db, "q", "late", at), true);
+	assert.equal(await claimAssessment(db, "q", "other", at + SETUP_LEASE_MS + 1), true);
+	assert.equal(await renewAssessment(db, "q", "late", at + SETUP_LEASE_MS + 2), false);
+	// A finished setup is not renewed.
+	await db.execute("UPDATE readiness SET error='done' WHERE session='other'");
+	assert.equal(await renewAssessment(db, "q", "other", at + SETUP_LEASE_MS + 3), false);
 });

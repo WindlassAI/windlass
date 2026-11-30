@@ -254,6 +254,7 @@ export interface UserInternal {
 		source: string,
 	): Promise<void>;
 	internalSetupPushed(session: string, unopened: import("../repo-setup/types.js").SetupUnopened): Promise<void>;
+	internalSetupStarted(session: string, attempt: string): Promise<boolean>;
 	internalSetupUnopenedGone(session: string, unopened: import("../repo-setup/types.js").SetupUnopened): Promise<void>;
 	internalReadinessResult(
 		session: string,

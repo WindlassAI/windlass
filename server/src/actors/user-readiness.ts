@@ -208,6 +208,26 @@ export async function claimAssessment(db: Db, project: string, session: string, 
 	return rows.length > 0;
 }
 
+/**
+ * Renews a running setup's lease from `now`, when its turn, or a resumed segment of it, starts: the time it waited for
+ * a machine's turn slot, or was paused, does not count against it. False when it is finished, or another setup of the
+ * repository holds the lease now (this one's lapsed while it waited).
+ */
+export async function renewAssessment(db: Db, project: string, session: string, now: number): Promise<boolean> {
+	const rows = await db.execute(
+		`UPDATE readiness SET at=? WHERE session=? AND project=? AND judgment IS NULL AND error IS NULL
+		AND NOT EXISTS (SELECT 1 FROM readiness WHERE project=? AND session<>? AND judgment IS NULL AND error IS NULL AND at>?)
+		RETURNING session`,
+		now,
+		session,
+		project,
+		project,
+		session,
+		now - SETUP_LEASE_MS,
+	);
+	return rows.length > 0;
+}
+
 export async function finishAssessment(
 	db: Db,
 	session: string,

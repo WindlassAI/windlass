@@ -312,6 +312,7 @@ import {
 	saveSetupScan,
 	claimAssessment,
 	finishAssessment,
+	renewAssessment,
 	repositoryReadiness,
 	READINESS_TABLE,
 	READINESS_TICK,
@@ -3632,6 +3633,14 @@ export const user = actor({
 			const s = c.vars.sessions.get(session);
 			if (!s?.readiness || !s.repository) throw new UserError("Setup session unavailable.", { code: "forbidden" });
 			await saveUnopened(c.db, setupKeyOf(s.repository.id), unopened);
+		},
+		// A setup turn, or a resumed segment of it, starts: the lease of its attempt runs from now (`renewAssessment`).
+		// An answer runs in the drafter's session under an attempt of its own.
+		internalSetupStarted: async (c, session: string, attempt: string): Promise<boolean> => {
+			requireServiceFor(c, "call");
+			const s = c.vars.sessions.get(session);
+			if (!s?.readiness || !s.repository) throw new UserError("Setup session unavailable.", { code: "forbidden" });
+			return renewAssessment(c.db, setupKeyOf(s.repository.id), attempt, Date.now());
 		},
 		// A recorded setup push the next run could not take up (its branch is gone or moved on): the record goes.
 		internalSetupUnopenedGone: async (c, session: string, unopened: SetupUnopened) => {
