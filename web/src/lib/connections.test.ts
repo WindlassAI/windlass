@@ -20,6 +20,8 @@ import {
 } from "./connections-page";
 import { connectionsTarget, credentialRowFor, credentialRows, usedByWords } from "./connection-rows";
 import { limitMeaning, limitRows } from "./connection-limits";
+// The shared helpers the home screen and the account menu read (#119), tested here beside the page's.
+import { anyAgentConnected, connectionsOf, defaultRefusal } from "./connections";
 import { clockTime } from "./format";
 
 const key = (provider: ModelProviderStatus["provider"], ok = true): ModelProviderStatus => ({
@@ -241,6 +243,40 @@ it("counts any plan, key, ChatGPT sign-in or signed-in machine agent as an agent
 		true,
 	);
 	expect(cellId("codex", "hosted")).toBe("codex-hosted");
+});
+
+describe("whether the default agent launches anywhere", () => {
+	const hosted = [{ id: "e2b-open" as const, available: true, platformKeys: true as const }];
+	const refusal = (given: ConnectionInputs, machines: MachineSummary[] = [], offered = true) =>
+		defaultRefusal(connectionsOf(given, machines, hosted), offered);
+	const signedIn = {
+		...machine([{ id: "claude", adapter: "a", image: "i", signIn: "token", method: "subscription" }]),
+		status: "online",
+		egress: "open",
+		warnings: [],
+		profiles: [{ id: "docker-hardened", available: true }],
+	} as unknown as MachineSummary;
+
+	it("launches on a ChatGPT plan that may pay, a key Windlass has models for, or a machine's signed-in agent", () => {
+		expect(refusal(inputs({ chatgpt: true }))).toBeNull();
+		expect(refusal(inputs({ keys: [key("anthropic")] }))).toBeNull();
+		expect(refusal(inputs(), [signedIn])).toBeNull();
+	});
+
+	it("says the launch check's sentence where nothing connected launches anything", () => {
+		expect(refusal(inputs())).toBe(
+			"Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key on Connections.",
+		);
+		// Signed in to ChatGPT where plans may not pay on Hosted, with no machine: something is connected, nothing runs.
+		const off = inputs({ chatgpt: true, plans: { allowed: false, plans: [] } });
+		expect(anyAgentConnected(off, [])).toBe(true);
+		expect(refusal(off)).toBe(
+			"Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or add a key on Connections.",
+		);
+		expect(refusal(off, [], false)).toBe(
+			"Your ChatGPT plan isn't enabled for hosted runs on this account. Add a key on Connections.",
+		);
+	});
 });
 
 describe("a plan's health in its cell", () => {

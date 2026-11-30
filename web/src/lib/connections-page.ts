@@ -34,6 +34,7 @@ import {
 } from "../../../server/src/sandbox/harnesses.js";
 import type { ReportedHarness } from "./acp";
 import {
+	anyAgentConnected,
 	type ConnectionInputs as SharedInputs,
 	cellId,
 	chatgptPlanUsable,
@@ -467,14 +468,11 @@ export function pagePaidByWords(
 	}
 }
 
-/** Whether any agent can run anywhere yet: a plan, a checked key, the ChatGPT sign-in, or a machine's signed-in agent. */
-export function pageAnythingConnected(inputs: ConnectionInputs, machines: readonly MachineSummary[]): boolean {
-	return (
-		inputs.chatgpt ||
-		hostedCredentialsFrom(inputs).length > 0 ||
-		machines.some(machine => machine.harnesses?.some(entry => entry.signIn === "token"))
-	);
-}
+/**
+ * Whether anything connected can run an agent anywhere: the shared helper the home screen and the account menu read
+ * (lib/connections.ts `anyAgentConnected`), under the name this page has used.
+ */
+export const pageAnythingConnected = anyAgentConnected;
 
 // ---- the run line: what runs work with nothing chosen, and what pays for it ----------------------------------------
 
