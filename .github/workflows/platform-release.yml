@@ -95,6 +95,8 @@ jobs:
           context: .
           file: server/Dockerfile
           target: production
+          build-args: |
+            WLP_COMMIT=${{ needs.plan.outputs.revision }}
           platforms: linux/amd64,linux/arm64
           push: ${{ needs.plan.outputs.publish == 'true' }}
           tags: ${{ env.REGISTRY }}/windlass-platform-server:${{ env.VERSION }}

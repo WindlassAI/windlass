@@ -1,5 +1,6 @@
 // Driven through the real actors by runner-e2e.ts fairness; Docker is a stand-in.
 import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { wholeSnapshot } from "./whole-snapshot.js";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { createClient, type Registry } from "../server/src/client.js";
@@ -102,7 +103,7 @@ export async function machineFairnessChecks(
 				await until(
 					"waiting before the first sandbox operation",
 					async () => {
-						const snap = await s.handle.snapshot();
+						const snap = await wholeSnapshot(s.handle);
 						assert.ok(!runner.served.has(s.id), "waiting turn reached the runner");
 						return snap.timeline.some(
 							i => i.kind === "platform" && i.text.includes(weighted ? "1 of 3 free" : "0 of 2 free"),
@@ -121,7 +122,7 @@ export async function machineFairnessChecks(
 					await third.handle.stop();
 					await until(
 						"the queued turn to stop",
-						async () => (await third.handle.snapshot()).summary.lastOutcome === "interrupted",
+						async () => (await wholeSnapshot(third.handle)).summary.lastOutcome === "interrupted",
 					);
 				} else if (scenario === "reconnect while waiting") {
 					const before = runner.control;
@@ -138,7 +139,7 @@ export async function machineFairnessChecks(
 					const machine = (await user.machines()).find(m => m.machineId === machineId)!;
 					assert.deepEqual([machine.slots?.busy, machine.slots?.queued], [2, 3]);
 					assert(
-						(await third.handle.snapshot()).timeline.some(
+						(await wholeSnapshot(third.handle)).timeline.some(
 							i => i.kind === "platform" && i.text.includes("Waiting for 2 free slots"),
 						),
 					);
@@ -152,7 +153,7 @@ export async function machineFairnessChecks(
 				}
 				await until(
 					"the fourth turn to finish",
-					async () => (await fourth.handle.snapshot()).summary.lastOutcome === "succeeded",
+					async () => (await wholeSnapshot(fourth.handle)).summary.lastOutcome === "succeeded",
 				);
 				if (scenario === "stop while waiting") assert.ok(!runner.served.has(third.id));
 				return "two occupied slots, next eligible prompt starts in order";
@@ -208,7 +209,7 @@ export async function machineFairnessChecks(
 						);
 					}
 					await until("updated session profile", async () => {
-						const profile = (await handle.snapshot()).profile;
+						const profile = (await wholeSnapshot(handle)).profile;
 						const text = mode === "restricted" ? /public/ : mode === "none" ? /no network/ : /local network/;
 						return (
 							profile.name === "Open" &&
@@ -257,7 +258,7 @@ export async function machineFairnessChecks(
 			await until("the offline machine", async () => (await user.machines()).some(m => m.status === "offline"));
 			await handle.prompt({ text: "while offline" });
 			await until("the failed turn and cached offline banner", async () => {
-				const snap = await handle.snapshot();
+				const snap = await wholeSnapshot(handle);
 				return snap.machine?.state === "offline" && snap.summary.lastOutcome === "error";
 			});
 			const marker = join(storage, "fail-online-publish");
@@ -276,10 +277,10 @@ export async function machineFairnessChecks(
 			const before = runner.attaches;
 			await until(
 				"the session snapshot to recover",
-				async () => (await handle.snapshot()).machine?.state === "answering",
+				async () => (await wholeSnapshot(handle)).machine?.state === "answering",
 				9000,
 			);
-			assert.equal((await handle.snapshot()).summary.turns, 1);
+			assert.equal((await wholeSnapshot(handle)).summary.turns, 1);
 			assert.equal(runner.attaches, before);
 		} finally {
 			await handle.dispose();

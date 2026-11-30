@@ -12,7 +12,6 @@ import {
 	clientError,
 	describeError,
 	isSandboxUserError,
-	checkGeneration,
 	disconnectRevoked,
 	requireService,
 	requireServiceFor,
@@ -36,7 +35,9 @@ import {
 	type SessionSnapshot,
 	type SetRequestedSecretInput,
 	type SessionSummary,
+	type EarlierUsage,
 	type TimelineItem,
+	type TimelinePage,
 	type TurnUsage,
 	type WindlassEvent,
 	type WorkspaceFile,
@@ -158,6 +159,7 @@ import {
 	withdrawWaiting,
 } from "./session-inbox.js";
 import { persist, note, append, serial, writeItems, writeMeta } from "./agent-session/timeline.js";
+import { PAGE_ITEMS, earlierFacts, earlierUsage, readPage } from "./agent-session/pages.js";
 import {
 	takeQuestion,
 	duration,
@@ -167,7 +169,8 @@ import {
 	serversChanged,
 } from "./agent-session/questions.js";
 import type { Ctx, SessionMeta, ActiveTurn, PromptAnswer, FeedbackPrompt, SessionVars } from "./agent-session/state.js";
-import { runnerLink, layerOf, durableTurns, isRunnerSocket } from "./agent-session/runner.js";
+import { runnerLink, layerOf, durableTurns, isRunnerSocket, snapshotFacts } from "./agent-session/runner.js";
+import { TokenGenerations } from "./agent-session/generation.js";
 import { publish, summaryOf, report } from "./agent-session/summary.js";
 import { removeBackup } from "./agent-session/workspace.js";
 import { continuationMeta, forkSource } from "./agent-session/continuation.js";
@@ -275,7 +278,7 @@ export { noteTurnMemory } from "./agent-session/turn.js";
 
 /** How long shutdown waits for a stopped turn to wind down. */
 const STOP_WAIT_MS = 10_000;
-/** A slow machine actor may delay profile availability, but the session timeline must still open. */
+/** Before the session has heard its machine, a slow machine actor may delay the snapshot this long, and no longer. */
 const PROFILE_WAIT_MS = 2_000;
 
 // Reserve shutdown time for both SQLite saves after the bounded waits.
@@ -287,10 +290,18 @@ if (STOP_WAIT_MS + SUSPEND_WAIT_MS + SETTLE_WAIT_MS + SLEEP_MARGIN_MS > SHUTDOWN
 	throw new Error("The waits of going to sleep add up to more than the shutdown grace period.");
 }
 
-/** Agent-session sockets can outlive a browser login and can be served on a different host. */
-async function sessionCaller(c: { key: string[]; client(): unknown }, params: unknown) {
+/**
+ * Agent-session sockets can outlive a browser login and can be served on a different host.
+ *
+ * The token's generation is checked against the session's in-memory copy (`TokenGenerations`), so neither
+ * `onBeforeConnect` nor each action calls the user's actor while that copy is fresh: a stateless action, whose
+ * `onBeforeConnect` has just refreshed it, asks `user` at most once. A token from before a sign out everywhere is
+ * refused at once when its push (`internalDisconnectRevoked`) has arrived, and otherwise within
+ * `GENERATION_TTL_MS` of the sign-out. The token itself (signature, expiry, owner, access) is checked every time.
+ */
+async function sessionCaller(c: { key: string[]; vars: SessionVars; client(): unknown }, params: unknown) {
 	const caller = authenticate(c.key, params);
-	if (caller.kind === "user") checkGeneration(caller, await userActor(c, c.key[0]).internalTokenGeneration());
+	await c.vars.generations.check(caller, () => userActor(c, c.key[0]).internalTokenGeneration());
 	return caller;
 }
 
@@ -1933,6 +1944,13 @@ async function finishItemTurn(c: Ctx, meta: SessionMeta, row: InboxRow, fallback
 	return result;
 }
 
+/** What the stored items before a page add up to (`EarlierUsage`); undefined for a page that starts at the first item. */
+async function earlierBefore(c: Ctx, olderBefore: number | null): Promise<EarlierUsage | undefined> {
+	if (olderBefore === null) return undefined;
+	c.vars.earlier = await earlierFacts(c.db, c.vars.earlier ?? null, olderBefore);
+	return earlierUsage(c.vars.earlier, olderBefore);
+}
+
 /** Recover a completed filing across the ledger/outbox boundary, or report a cut-off turn. */
 /** The Windlass events the timeline holds of one turn, in order. */
 async function windlassEventsOf(c: Ctx, turn: number): Promise<WindlassEvent[]> {
@@ -2124,6 +2142,7 @@ export const agentSession = actor({
 			setupReap: null,
 			startClock: null,
 			hostsAllowed: new Map(),
+			generations: new TokenGenerations(),
 		};
 	},
 
@@ -2396,6 +2415,8 @@ export const agentSession = actor({
 			exportPage(c, agentSessionSpec, { table, after, options }, read => serial(c, () => read(c.db))),
 		internalDisconnectRevoked: async (c, generation: number): Promise<void> => {
 			requireServiceFor(c, "call");
+			// Before the sockets close: from here on a token older than this is refused without asking `user`.
+			c.vars.generations.revoked(generation);
 			await disconnectRevoked(c.conns, generation);
 		},
 		snapshot: async (c): Promise<SessionSnapshot> => {
@@ -2403,7 +2424,7 @@ export const agentSession = actor({
 			const meta = liveMeta(c);
 			try {
 				const { sandboxes } = await layerOf(c, meta);
-				if (c.vars.runner) await within(c.vars.runner.snapshotFacts(), PROFILE_WAIT_MS);
+				await within(snapshotFacts(c), PROFILE_WAIT_MS);
 				const profile = sandboxes.profile(meta.profile);
 				return await serial(c, async () => {
 					await writeItems(c).catch(error =>
@@ -2411,12 +2432,10 @@ export const agentSession = actor({
 					);
 					// A stop checkpoint is provisional until a real item occupies its seq.
 					const end = c.vars.unwritten[0]?.seq ?? c.vars.nextSeq;
-					const rows = await c.db.execute<{ item: string }>(
-						"SELECT item FROM timeline WHERE seq < ? ORDER BY seq",
-						end,
-					);
+					// The newest stored items only: a client asks `timelineBefore` for the rest.
+					const { items: timeline, olderBefore } = await readPage(c.db, end);
+					const earlier = await earlierBefore(c, olderBefore);
 					// Reading pending items under the same serial queue closes the gap after the SQLite snapshot.
-					const timeline = rows.map(row => JSON.parse(row.item) as TimelineItem);
 					const last = timeline.length > 0 ? timeline[timeline.length - 1].seq : 0;
 					for (const item of c.vars.unwritten) if (item.seq > last) timeline.push(item);
 					return {
@@ -2424,11 +2443,33 @@ export const agentSession = actor({
 						profile,
 						windlassSessionId: meta.windlassSessionId,
 						timeline,
+						olderBefore,
+						...(earlier && { earlier }),
 						pending: [...c.vars.pending],
 						question: c.vars.turn?.question?.pending ?? null,
 						...(!meta.origin && meta.secretRequest && { secretRequest: meta.secretRequest }),
 						...(meta.place.kind === "machine" ? { machine: c.vars.runner?.reach() ?? null } : {}),
 					};
+				});
+			} catch (error) {
+				throw clientError(c.log, error, "The agent's timeline could not be read.");
+			}
+		},
+
+		timelineBefore: async (c, input: { before: number; limit?: number }): Promise<TimelinePage> => {
+			await requireSessionUser(c);
+			liveMeta(c);
+			const whole = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
+			if (!whole(input?.before) || (input.limit !== undefined && !whole(input.limit)))
+				throw new UserError("Ask for the items before a position in the timeline.", { code: "bad_input" });
+			try {
+				// The same queue as a snapshot, so a page never reads past what a snapshot would call stored.
+				return await serial(c, async () => {
+					const end = c.vars.unwritten[0]?.seq ?? c.vars.nextSeq;
+					const limit = Math.min(input.limit ?? PAGE_ITEMS, PAGE_ITEMS);
+					const page = await readPage(c.db, Math.min(input.before, end), limit);
+					const earlier = await earlierBefore(c, page.olderBefore);
+					return { ...page, ...(earlier && { earlier }) };
 				});
 			} catch (error) {
 				throw clientError(c.log, error, "The agent's timeline could not be read.");

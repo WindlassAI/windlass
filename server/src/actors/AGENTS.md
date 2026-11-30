@@ -7,6 +7,7 @@ Actors own durable state for users, sessions and work items. Follow the actor th
 Run one command from the repository root.
 
 - `cd server && npx tsx ../scripts/timeline-write-check.ts` checks session timeline writes.
+- `cd server && npx tsx --test src/actors/agent-session/pages.test.ts` checks the bounds of a timeline page.
 - `cd server && npx tsx ../scripts/idempotency-check.ts` checks retried requests.
 - `cd server && WLP_CHECK_SECTIONS=seal npx tsx ../scripts/signin-check.ts` checks sealing.
 - `cd server && npx tsx ../scripts/schedule-check.ts` checks schedules: filing on the timer, skips, and the timer after a lost firing.
@@ -71,6 +72,7 @@ Helpers inside `agentSession` (`./agent-session/`):
 - `./agent-session/common.ts` holds `TurnProblem`, `ReviewRefused`, `takeSandbox`, `busy`, `within` and other shared helpers.
 - `./agent-session/turn.ts` holds the phases of one turn (`startTurn`, `openTurnSandbox`, `choosePrompt`, `runAcpAgent`/`runWindlassAgent`, `closeTurn`, `settleAfterTurn`); `executeTurn` in `./agent-session.ts` calls them in order. Phases share locals through `TurnScope` and reach back into the main file only through `TurnHooks`.
 - `./agent-session/timeline.ts` owns `serial`, `writeMeta` and batched timeline inserts.
+- `./agent-session/pages.ts` reads the stored timeline in pages (`readPage`, `PAGE_ITEMS`, `PAGE_BYTES`) for `snapshot` and `timelineBefore`, with what the items before a page add up to (`EarlierUsage`). Browser-safe: the web's mock pages with its `pageOf`.
 - `./agent-session/questions.ts` asks and recalls turn questions and server approvals.
 - `./agent-session/publish.ts` handles the panel's publish, pull request state and the agent's push and fetch requests.
 - `./agent-session/meter.ts` meters sandbox time, holds, idle suspension and removal.
@@ -80,6 +82,7 @@ Helpers inside `agentSession` (`./agent-session/`):
 - `./agent-session/setup.ts` clones the repository, runs setup and builds the environment.
 - `./agent-session/secrets.ts` opens sealed secrets for the turn and builds the redactor.
 - `./agent-session/runner.ts` links the session to its machine's runner.
+- `./agent-session/generation.ts` keeps the user's token generation in the session's memory (`GENERATION_TTL_MS`), updated by sign out everywhere's push, so a session read need not call `user`.
 - `./agent-session/summary.ts` builds `SessionSummary` and pushes it to `user`, collapsing bursts.
 - `./agent-session/workspace.ts` saves, restores and removes workspace backups and one-shot platform notes.
 - `./agent-session/continuation.ts` is a session's side of "Continue in a new PR": what it hands over (`forkSource`), what the new one starts with and its one-time note.

@@ -68,6 +68,7 @@ import type {
 	SecretScope,
 	SessionServers,
 	SessionSnapshot,
+	TimelinePage,
 	SessionSummary,
 	TimelineItem,
 	UsageNumbers,
@@ -163,7 +164,7 @@ export interface UserFeed {
 }
 
 export interface SessionFeed {
-	/** The whole session: once when the feed opens and again after every reconnect. Rebuild from it. */
+	/** The session with the newest part of its timeline: once when the feed opens and again after every reconnect. Rebuild from it. */
 	onSnapshot(snapshot: SessionSnapshot): void;
 	/** A stored timeline entry, and a newer revision of a `network.blocked` row (the `networkBlocked` event), which keeps its `seq`. */
 	onItem(item: TimelineItem): void;
@@ -388,6 +389,8 @@ export interface SessionApi {
 	open(feed: SessionFeed): () => void;
 	/** Asks for a fresh `onSnapshot` on every open feed (after a gap in the item numbering). */
 	resync(): void;
+	/** The stored items before `before`, a snapshot's or a page's `olderBefore`: the page before the part held. */
+	timelineBefore(before: number): Promise<TimelinePage>;
 	/**
 	 * Starts a turn, or steers the running one (`steered: true`). With `idempotencyKey`, the key of this
 	 * submission (lib/submission.ts), a message the server took before under that key is not taken again:

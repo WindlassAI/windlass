@@ -7,7 +7,15 @@ import type {
 	TimelineItem,
 } from "@contract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { applyDelta, applyItem, fromSnapshot, toolBlocks, type PlatformBlock, type SessionView } from "../lib/timeline";
+import {
+	applyDelta,
+	applyItem,
+	fromSnapshot,
+	sessionUsage,
+	toolBlocks,
+	type PlatformBlock,
+	type SessionView,
+} from "../lib/timeline";
 import { PlatformError, type ConnectionState, type SessionFeed } from "./client";
 import { LIVE_TYPES } from "./feed";
 import { PROFILES, profilesFor } from "../../../server/src/sandbox/profiles";
@@ -953,6 +961,38 @@ describe("the agent's own push", () => {
 		await vi.advanceTimersByTimeAsync(60_000);
 		expect(toolOf(record.view).map(block => block.name)).not.toContain("push");
 		expect(record.items.at(-1)).toMatchObject({ kind: "turn.ended", outcome: "succeeded" });
+		mock.dispose();
+	});
+});
+
+describe("a long timeline", () => {
+	it("opens on its newest page and gives the pages before it, with the whole session's counts", async () => {
+		const mock = createMockClient({ origin: "http://localhost:5173", longTimeline: true });
+		const signedIn = await after(1000, mock.login.demo());
+		const api = mock.session(signedIn, "long");
+		const { record, feed } = recorder();
+		api.open(feed);
+		await vi.advanceTimersByTimeAsync(500);
+		const snapshot = record.snapshots[0]!;
+		expect(snapshot.olderBefore).toBe(snapshot.timeline[0]!.seq);
+		expect(snapshot.timeline.length).toBeLessThanOrEqual(300);
+		expect(snapshot.summary.turns).toBe(36);
+
+		// Page by page to the first item: in order, none twice.
+		const pages = [snapshot.timeline];
+		for (let older = snapshot.olderBefore; older !== null; ) {
+			const page = await after(200, api.timelineBefore(older));
+			expect(page.items.at(-1)!.seq).toBe(older - 1);
+			pages.unshift(page.items);
+			older = page.olderBefore;
+		}
+		const whole = pages.flat();
+		expect(pages.length).toBeGreaterThan(2);
+		expect(whole.map(item => item.seq)).toEqual(whole.map((_, index) => index + 1));
+		// The newest page alone already counts what the whole timeline does.
+		const all = fromSnapshot({ timeline: whole, pending: [], windlassSessionId: null });
+		expect(sessionUsage(record.view!)).toEqual(sessionUsage(all));
+		expect(all.turns).toHaveLength(36);
 		mock.dispose();
 	});
 });
