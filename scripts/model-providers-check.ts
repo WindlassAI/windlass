@@ -16,14 +16,29 @@ import {
 } from "../server/src/actors/provider-accounts.js";
 import { recordTurnTokens, TOKEN_USAGE_TABLE, tokensOn } from "../server/src/usage.js";
 import {
+	agentModelId,
+	agentModelIds,
 	availableCatalog,
+	canonicalModelId,
 	hostedCatalog,
 	listedHarness,
+	machineHarnesses,
+	planProviders,
+	runnableModelId,
 	selectedKey,
+	windlassModels,
+	WINDLASS_MODEL_SPELLING,
 	withSettingsKeys,
+	type HostedCredential,
 } from "../server/src/sandbox/harnesses.js";
 import { modelKeyCaller } from "../server/src/actors/internal.js";
-import { MODEL_PROVIDERS, validModelKey, type MachineSummary, type ModelProvider } from "../server/src/contract.js";
+import {
+	MODEL_PROVIDERS,
+	validModelKey,
+	type HarnessId,
+	type MachineSummary,
+	type ModelProvider,
+} from "../server/src/contract.js";
 import { modelProviderActions as actions } from "../server/src/credentials/keys.js";
 import { CREDENTIAL_TABLES, credentialActions as credentials } from "../server/src/credentials/index.js";
 import { openCredentialTransit } from "../server/src/credentials/transit.js";
@@ -464,6 +479,485 @@ test("machine readiness and the OpenCode model menu use the owner's available pr
 	assert.equal(listedHarness(opencode, ["google"], ["openai"]).paysWith, undefined, "no plan pays for OpenCode");
 	// A runner without a key relay relays no key.
 	assert.equal(listedHarness({ ...signedOut, keyRelay: undefined }, ["anthropic"]).platformKeys, undefined);
+});
+
+test("one saved id for a model: each agent's spelling to it and back", () => {
+	const agents = ["windlass", "claude", "codex", "opencode"] as const;
+	// [agent, its own spelling (old rows: Windlass's `model`, the others' `machineModel`), saved id, spelling back]
+	const table: [HarnessId | undefined, string | null | undefined, string | null, string | null][] = [
+		// Windlass: the ChatGPT plan's ids stay bare, a key's are qualified; a qualified id names no payer, so it comes
+		// back as the plan's id first (the key's second, `agentModelIds`).
+		["windlass", "gpt-6-sol", "gpt-6-sol", "gpt-6-sol"],
+		["windlass", "openai/gpt-6-sol", "openai/gpt-6-sol", "gpt-6-sol"],
+		["windlass", "OpenAI/gpt-6-sol", "openai/gpt-6-sol", "gpt-6-sol"],
+		["windlass", "anthropic/claude-sonnet-4-5", "anthropic/claude-sonnet-4-5", "anthropic/claude-sonnet-4-5"],
+		["windlass", "google/gemini-3-pro", "google/gemini-3-pro", "google/gemini-3-pro"],
+		["windlass", "openrouter/anthropic/claude-x", "openrouter/anthropic/claude-x", "openrouter/anthropic/claude-x"],
+		[undefined, "gpt-6-sol", "gpt-6-sol", "gpt-6-sol"],
+		[undefined, "openai/gpt-6-sol", "openai/gpt-6-sol", "gpt-6-sol"],
+		// Claude Code: families and their variants, full ids as they are.
+		["claude", "sonnet", "anthropic/sonnet", "sonnet"],
+		["claude", "opus", "anthropic/opus", "opus"],
+		["claude", "haiku", "anthropic/haiku", "haiku"],
+		["claude", "fable", "anthropic/fable", "fable"],
+		["claude", "claude-sonnet-4-5", "anthropic/claude-sonnet-4-5", "claude-sonnet-4-5"],
+		["claude", "sonnet[1m]", "anthropic/sonnet[1m]", "sonnet[1m]"],
+		["claude", "claude-sonnet-4-5[1m]", "anthropic/claude-sonnet-4-5[1m]", "claude-sonnet-4-5[1m]"],
+		["claude", "made-up", "anthropic/made-up", "made-up"],
+		// Codex: bare OpenAI ids, a key's or the ChatGPT plan's.
+		["codex", "gpt-5.5-codex", "openai/gpt-5.5-codex", "gpt-5.5-codex"],
+		["codex", "o4-mini", "openai/o4-mini", "o4-mini"],
+		["codex", "OpenAI/o4-mini", "openai/o4-mini", "o4-mini"],
+		// OpenCode: qualified ids as they are, Zen's, a machine login's, a machine's own provider and OpenRouter's.
+		["opencode", "anthropic/claude-sonnet-4-5", "anthropic/claude-sonnet-4-5", "anthropic/claude-sonnet-4-5"],
+		["opencode", "openai/gpt-5.5", "openai/gpt-5.5", "openai/gpt-5.5"],
+		["opencode", "opencode/big-pickle", "opencode/big-pickle", "opencode/big-pickle"],
+		["opencode", "github-copilot/gpt-5.5", "github-copilot/gpt-5.5", "github-copilot/gpt-5.5"],
+		["opencode", "MyProv/x", "MyProv/x", "MyProv/x"],
+		["opencode", "openrouter/a/b", "openrouter/a/b", "openrouter/a/b"],
+		// A bare id OpenCode cannot have offered: saved bare it would read as the ChatGPT plan's, so none.
+		["opencode", "gpt-4.1-2025-04-14", null, "default"],
+		// Every agent's default, however it was stored; what is not an id is read as none, by both.
+		...agents.flatMap(agent =>
+			["default", "", null, undefined, "/x", "x/", "openai/", "openai//x", "a/b/c/", "openrouter/a//b"].map(
+				stored => [agent, stored, null, "default"] as [HarnessId, string | null | undefined, null, string],
+			),
+		),
+	];
+	for (const [agent, stored, saved, back] of table) {
+		assert.equal(canonicalModelId(agent, stored), saved, `${agent} ${stored} is saved as ${saved}`);
+		assert.equal(agentModelId(agent, saved), back, `${agent} runs ${saved} as ${back}`);
+	}
+
+	// Across agents: what each agent can name a saved model as, in order; [] where it cannot (its default runs).
+	// Never a different model or payer: a bare saved id is the plan's model; `openai/x` names no payer, so Windlass
+	// offers its key's id and its plan's; `runnableModelId` picks for the account.
+	const sol = ["gpt-6-sol"];
+	const openai = (id: string) => [id, `openai/${id}`];
+	const full = (id: string) => [`anthropic/${id}`];
+	const none = { windlass: ["default"], claude: ["default"], codex: ["default"], opencode: ["default"] };
+	const cross: [HarnessId, string, string | null, Record<(typeof agents)[number], string[]>][] = [
+		["windlass", "gpt-6-sol", "gpt-6-sol", { windlass: sol, claude: [], codex: sol, opencode: [] }],
+		[
+			"windlass",
+			"openai/gpt-6-sol",
+			"openai/gpt-6-sol",
+			{ windlass: openai("gpt-6-sol"), claude: [], codex: sol, opencode: ["openai/gpt-6-sol"] },
+		],
+		[
+			"windlass",
+			"anthropic/claude-opus-4-7",
+			"anthropic/claude-opus-4-7",
+			{ windlass: full("claude-opus-4-7"), claude: ["claude-opus-4-7"], codex: [], opencode: full("claude-opus-4-7") },
+		],
+		[
+			"windlass",
+			"google/gemini-3-pro",
+			"google/gemini-3-pro",
+			{ windlass: ["google/gemini-3-pro"], claude: [], codex: [], opencode: ["google/gemini-3-pro"] },
+		],
+		[
+			"windlass",
+			"openrouter/vendor/model",
+			"openrouter/vendor/model",
+			{ windlass: ["openrouter/vendor/model"], claude: [], codex: [], opencode: ["openrouter/vendor/model"] },
+		],
+		["claude", "sonnet", "anthropic/sonnet", { windlass: [], claude: ["sonnet"], codex: [], opencode: [] }],
+		["claude", "opus[1m]", "anthropic/opus[1m]", { windlass: [], claude: ["opus[1m]"], codex: [], opencode: [] }],
+		[
+			"claude",
+			"claude-opus-4-7",
+			"anthropic/claude-opus-4-7",
+			{ windlass: full("claude-opus-4-7"), claude: ["claude-opus-4-7"], codex: [], opencode: full("claude-opus-4-7") },
+		],
+		[
+			"claude",
+			"claude-3-5-haiku-20241022",
+			"anthropic/claude-3-5-haiku-20241022",
+			{
+				windlass: full("claude-3-5-haiku-20241022"),
+				claude: ["claude-3-5-haiku-20241022"],
+				codex: [],
+				opencode: full("claude-3-5-haiku-20241022"),
+			},
+		],
+		[
+			"claude",
+			"claude-sonnet-4-5[1m]",
+			"anthropic/claude-sonnet-4-5[1m]",
+			{ windlass: [], claude: ["claude-sonnet-4-5[1m]"], codex: [], opencode: [] },
+		],
+		[
+			"codex",
+			"gpt-6-sol",
+			"openai/gpt-6-sol",
+			{ windlass: openai("gpt-6-sol"), claude: [], codex: sol, opencode: ["openai/gpt-6-sol"] },
+		],
+		[
+			"codex",
+			"o4-mini",
+			"openai/o4-mini",
+			{ windlass: openai("o4-mini"), claude: [], codex: ["o4-mini"], opencode: ["openai/o4-mini"] },
+		],
+		[
+			"opencode",
+			"openai/gpt-5.5",
+			"openai/gpt-5.5",
+			{ windlass: openai("gpt-5.5"), claude: [], codex: ["gpt-5.5"], opencode: ["openai/gpt-5.5"] },
+		],
+		[
+			"opencode",
+			"anthropic/claude-sonnet-4-5",
+			"anthropic/claude-sonnet-4-5",
+			{
+				windlass: full("claude-sonnet-4-5"),
+				claude: ["claude-sonnet-4-5"],
+				codex: [],
+				opencode: full("claude-sonnet-4-5"),
+			},
+		],
+		[
+			"opencode",
+			"opencode/big-pickle",
+			"opencode/big-pickle",
+			{ windlass: [], claude: [], codex: [], opencode: ["opencode/big-pickle"] },
+		],
+		[
+			"opencode",
+			"github-copilot/gpt-5.5",
+			"github-copilot/gpt-5.5",
+			{ windlass: [], claude: [], codex: [], opencode: ["github-copilot/gpt-5.5"] },
+		],
+		["opencode", "gpt-4.1-2025-04-14", null, none],
+		["opencode", "MyProv/x", "MyProv/x", { windlass: [], claude: [], codex: [], opencode: ["MyProv/x"] }],
+		...agents.map(agent => [agent, "default", null, none] as (typeof cross)[number]),
+	];
+	for (const [from, native, saved, to] of cross) {
+		assert.equal(canonicalModelId(from, native), saved, `${from} ${native} is saved as ${saved}`);
+		for (const agent of agents) {
+			assert.deepEqual(agentModelIds(agent, saved), to[agent], `${from} ${native}: ${agent} names ${saved}`);
+			assert.equal(agentModelId(agent, saved), to[agent][0] ?? null);
+		}
+	}
+	// What is not an id: no agent names it.
+	for (const agent of [...agents, undefined])
+		for (const saved of ["/x", "x/", "openai/", "openai//x", "a/b/c/"])
+			assert.deepEqual(agentModelIds(agent, saved), [], `${agent} cannot name ${saved}`);
+	// A known provider in any case is that provider; a provider the platform does not know keeps its case.
+	assert.deepEqual(agentModelIds("claude", "Anthropic/claude-3-5-haiku-20241022"), ["claude-3-5-haiku-20241022"]);
+	assert.deepEqual(agentModelIds("opencode", "myprov/x"), ["myprov/x"]);
+	// An agent this build does not know: its id is kept as given, and no saved id is named for it.
+	const unknown = "no-such-agent" as HarnessId;
+	assert.equal(canonicalModelId(unknown, "x"), "x");
+	assert.equal(canonicalModelId(unknown, "OpenAI/x"), "OpenAI/x");
+	assert.equal(canonicalModelId(unknown, "default"), null);
+	assert.equal(agentModelId(unknown, "openai/x"), null);
+	assert.equal(agentModelId(unknown, "x"), null);
+	assert.equal(agentModelId(unknown, null), "default");
+
+	// What each agent offers for sample credentials of every kind: Claude Code's key catalog in its order.
+	const now = 1;
+	const keys: HostedCredential[] = [
+		{
+			provider: "openai",
+			checkedAt: now,
+			models: ["gpt-6-sol", "gpt-5.5", "gpt-5.5-2025-01-01", "text-embedding-3-large"],
+		},
+		{
+			provider: "anthropic",
+			checkedAt: now,
+			models: ["claude-opus-4-1", "claude-sonnet-4-5", "claude-3-5-haiku-20241022"],
+		},
+		{
+			provider: "google",
+			checkedAt: now,
+			models: ["gemini-3-pro", "gemini-3-flash"],
+			windlassModels: ["gemini-3-pro"],
+		},
+		{
+			provider: "openrouter",
+			checkedAt: now,
+			models: ["anthropic/claude-x", "openai/gpt-5.5"],
+			windlassModels: ["anthropic/claude-x"],
+		},
+	];
+	const plans: HostedCredential[] = [
+		{ provider: "anthropic", plan: true, checkedAt: now, models: ["opus", "sonnet", "sonnet[1m]", "claude-opus-4-1"] },
+		{ provider: "openai", plan: true, checkedAt: now, models: ["gpt-5.5-codex"] },
+	];
+	const catalog = (agent: HarnessId, credentials: HostedCredential[]) =>
+		hostedCatalog(agent, credentials)?.models.map(m => m.id) ?? [];
+	assert.deepEqual(catalog("claude", keys), ["default", "sonnet", "opus", "haiku"]);
+	assert.deepEqual(catalog("claude", [...keys, ...plans]), [
+		"default",
+		"sonnet",
+		"opus",
+		"haiku",
+		"sonnet[1m]",
+		"claude-opus-4-1",
+	]);
+	assert.deepEqual(catalog("claude", plans), ["default", "opus", "sonnet", "sonnet[1m]", "claude-opus-4-1"]);
+
+	// Round trip over what each agent offers: Windlass for a plan-only, key-only and plan-and-keys account.
+	type Account = Parameters<typeof windlassModels>[0];
+	const plan = (): Account => ({
+		source: "account",
+		defaultModel: "gpt-6-sol",
+		models: [{ id: "gpt-6-sol", name: null, efforts: [] }],
+		fetchedAt: now,
+	});
+	const signedOut = (): Account => ({ source: "signed-out", defaultModel: "default", models: [], fetchedAt: null });
+	const windlass = (account: Account, credentials: HostedCredential[]) =>
+		windlassModels(account, credentials).models.map(m => m.id);
+	const offered: [HarnessId, string[]][] = [
+		["windlass", windlass(plan(), [])],
+		["windlass", windlass(signedOut(), keys)],
+		["windlass", windlass(plan(), keys)],
+		...(["claude", "codex", "opencode"] as const).flatMap(agent =>
+			[keys, plans, [...keys, ...plans]].map(c => [agent, catalog(agent, c)] as [HarnessId, string[]]),
+		),
+	];
+	for (const [agent, ids] of offered) {
+		assert.ok(ids.length > 0 || agent === "opencode", `${agent} offers models`);
+		for (const id of ids) {
+			const saved = canonicalModelId(agent, id);
+			assert.ok(agentModelIds(agent, saved).includes(id), `${agent} ${id}`);
+			// The one id that does not come back as itself: Windlass's key id of a model its plan lists too, saved as the
+			// same payer-neutral `openai/x` as Codex's `x`, runs on the plan.
+			const planId = ids.find(other => `openai/${other}` === id);
+			const runs = agent === "windlass" && planId ? planId : id;
+			assert.equal(runnableModelId(agent, saved, { offered: ids, plan: true }), runs, `${agent} runs ${id}`);
+		}
+	}
+	const both = offered[2]![1];
+	assert.ok(
+		both.includes("gpt-6-sol") && both.includes("openai/gpt-6-sol") && both.includes("openrouter/anthropic/claude-x"),
+	);
+	assert.notEqual(canonicalModelId("windlass", "gpt-6-sol"), canonicalModelId("windlass", "openai/gpt-6-sol"));
+	// Nothing collapses: a full id a plan reports is run as that id, not as its family.
+	assert.equal(agentModelId("claude", canonicalModelId("claude", "claude-opus-4-1")), "claude-opus-4-1");
+});
+
+test("what an agent runs for a saved model on a plan-only, key-only and plan-and-key account", () => {
+	const now = 1;
+	const keys: HostedCredential[] = [
+		{ provider: "openai", checkedAt: now, models: ["gpt-6-sol", "o4-mini", "gpt-5.5"] },
+		{
+			provider: "anthropic",
+			checkedAt: now,
+			models: ["claude-opus-4-7", "claude-3-5-haiku-20241022", "claude-sonnet-4-5"],
+		},
+		{ provider: "google", checkedAt: now, models: ["gemini-3-pro"], windlassModels: ["gemini-3-pro"] },
+		{ provider: "openrouter", checkedAt: now, models: ["vendor/model"], windlassModels: ["vendor/model"] },
+	];
+	const plans: HostedCredential[] = [
+		{ provider: "openai", plan: true, checkedAt: now, models: ["gpt-6-sol", "o4-mini"] },
+		{ provider: "anthropic", plan: true, checkedAt: now, models: ["sonnet", "opus", "opus[1m]"] },
+	];
+	type Account = Parameters<typeof windlassModels>[0];
+	const chatgpt: Account = {
+		source: "account",
+		defaultModel: "gpt-6-sol",
+		models: ["gpt-6-sol", "o4-mini"].map(id => ({ id, name: null, efforts: [] })),
+		fetchedAt: now,
+	};
+	const signedOut: Account = { source: "signed-out", defaultModel: "default", models: [], fetchedAt: null };
+	const accounts: [Account, HostedCredential[]][] = [
+		[chatgpt, plans],
+		[signedOut, keys],
+		[chatgpt, [...keys, ...plans]],
+	];
+	// What each agent's catalog offers on the account, and whether the agent's plan is connected there.
+	const on = (agent: HarnessId, [account, credentials]: [Account, HostedCredential[]]) =>
+		agent === "windlass"
+			? {
+					offered: windlassModels(
+						account,
+						credentials.filter(c => !c.plan),
+					).models.map(m => m.id),
+					plan: account.source === "account",
+				}
+			: {
+					offered: hostedCatalog(agent, credentials)?.models.map(m => m.id) ?? [],
+					plan: credentials.some(c => c.plan && (planProviders(agent) as readonly string[]).includes(c.provider)),
+				};
+	const agents = ["windlass", "claude", "codex", "opencode"] as const;
+	const all = (id: string) => [id, id, id];
+	const keyed = (id: string) => ["default", id, id];
+	const none = all("default");
+	const only = (cells: Partial<Record<(typeof agents)[number], string[]>>) => ({
+		windlass: none,
+		claude: none,
+		codex: none,
+		opencode: none,
+		...cells,
+	});
+	// [agent, its spelling, what each agent runs on the plan-only, key-only and plan-and-key account]
+	const cross: [HarnessId, string, Record<(typeof agents)[number], string[]>][] = [
+		// A plan id runs only with the plan: never on a key, which would pay instead of the plan.
+		[
+			"windlass",
+			"gpt-6-sol",
+			only({ windlass: ["gpt-6-sol", "default", "gpt-6-sol"], codex: ["gpt-6-sol", "default", "gpt-6-sol"] }),
+		],
+		// `openai/x` names no payer: Windlass runs its plan's id (first) where the plan lists it, else its key's.
+		[
+			"windlass",
+			"openai/gpt-6-sol",
+			only({
+				windlass: ["gpt-6-sol", "openai/gpt-6-sol", "gpt-6-sol"],
+				codex: all("gpt-6-sol"),
+				opencode: keyed("openai/gpt-6-sol"),
+			}),
+		],
+		[
+			"windlass",
+			"anthropic/claude-opus-4-7",
+			only({
+				windlass: keyed("anthropic/claude-opus-4-7"),
+				claude: all("opus"),
+				opencode: keyed("anthropic/claude-opus-4-7"),
+			}),
+		],
+		[
+			"windlass",
+			"google/gemini-3-pro",
+			only({ windlass: keyed("google/gemini-3-pro"), opencode: keyed("google/gemini-3-pro") }),
+		],
+		[
+			"windlass",
+			"openrouter/vendor/model",
+			only({ windlass: keyed("openrouter/vendor/model"), opencode: keyed("openrouter/vendor/model") }),
+		],
+		["claude", "sonnet", only({ claude: all("sonnet") })],
+		["claude", "opus[1m]", only({ claude: ["opus[1m]", "default", "opus[1m]"] })],
+		// A full id Claude Code's catalog does not list runs as its listed family (its current model), else the default.
+		[
+			"claude",
+			"claude-opus-4-7",
+			only({
+				windlass: keyed("anthropic/claude-opus-4-7"),
+				claude: all("opus"),
+				opencode: keyed("anthropic/claude-opus-4-7"),
+			}),
+		],
+		[
+			"claude",
+			"claude-3-5-haiku-20241022",
+			only({
+				windlass: keyed("anthropic/claude-3-5-haiku-20241022"),
+				claude: keyed("haiku"),
+				opencode: keyed("anthropic/claude-3-5-haiku-20241022"),
+			}),
+		],
+		// A variant runs only where its family's variant is listed (here `opus[1m]` alone).
+		["claude", "claude-sonnet-4-5[1m]", only({})],
+		[
+			"codex",
+			"gpt-6-sol",
+			only({
+				windlass: ["gpt-6-sol", "openai/gpt-6-sol", "gpt-6-sol"],
+				codex: all("gpt-6-sol"),
+				opencode: keyed("openai/gpt-6-sol"),
+			}),
+		],
+		[
+			"codex",
+			"o4-mini",
+			only({
+				windlass: ["o4-mini", "openai/o4-mini", "o4-mini"],
+				codex: all("o4-mini"),
+				opencode: keyed("openai/o4-mini"),
+			}),
+		],
+		[
+			"opencode",
+			"openai/gpt-5.5",
+			only({ windlass: keyed("openai/gpt-5.5"), codex: keyed("gpt-5.5"), opencode: keyed("openai/gpt-5.5") }),
+		],
+		[
+			"opencode",
+			"anthropic/claude-sonnet-4-5",
+			only({
+				windlass: keyed("anthropic/claude-sonnet-4-5"),
+				claude: all("sonnet"),
+				opencode: keyed("anthropic/claude-sonnet-4-5"),
+			}),
+		],
+		// Not in a hosted catalog: OpenCode runs these from a machine's list (below).
+		["opencode", "opencode/big-pickle", only({})],
+		["opencode", "github-copilot/gpt-5.5", only({})],
+		["opencode", "gpt-4.1-2025-04-14", only({})],
+		["opencode", "MyProv/x", only({})],
+		...agents.map(agent => [agent, "default", only({})] as (typeof cross)[number]),
+	];
+	for (const [from, native, runs] of cross) {
+		const saved = canonicalModelId(from, native);
+		for (const agent of agents)
+			assert.deepEqual(
+				accounts.map(account => runnableModelId(agent, saved, on(agent, account))),
+				runs[agent],
+				`${from} ${native}: ${agent} runs`,
+			);
+		// Only ever an id the catalog lists, and only a family alias stands in for another saved model.
+		for (const agent of agents)
+			for (const account of accounts) {
+				const { offered, plan } = on(agent, account);
+				const runs = runnableModelId(agent, saved, { offered, plan });
+				assert.ok(runs === "default" || offered.includes(runs), `${from} ${native}: ${agent} runs a listed ${runs}`);
+				if (runs !== "default" && !agentModelIds(agent, saved).includes(runs))
+					assert.ok(agent === "claude" && ["sonnet", "opus", "haiku"].includes(runs), `${agent} ${runs}`);
+			}
+	}
+	// Where the catalog lists the exact full id (a plan that reports it), that id runs, not its family.
+	const exact = { offered: ["default", "opus", "claude-opus-4-7"], plan: true };
+	assert.equal(runnableModelId("claude", "anthropic/claude-opus-4-7", exact), "claude-opus-4-7");
+	assert.equal(runnableModelId("claude", "anthropic/claude-opus-4-8", exact), "opus");
+	assert.equal(
+		runnableModelId("claude", "anthropic/claude-sonnet-4-5[1m]", { offered: ["sonnet[1m]"], plan: true }),
+		"sonnet[1m]",
+	);
+	assert.equal(
+		runnableModelId("claude", "anthropic/claude-sonnet-4-5[1m]", { offered: ["sonnet"], plan: false }),
+		"default",
+	);
+	assert.equal(runnableModelId("claude", "anthropic/claude-x-1", exact), "default");
+	// A machine's own list: OpenCode runs its Zen, login and own providers' ids, bracketed ones included.
+	const machine = { offered: ["opencode/big-pickle", "MyProv/x", "MyProv/m[beta]"], plan: false };
+	for (const id of machine.offered)
+		assert.equal(runnableModelId("opencode", canonicalModelId("opencode", id), machine), id);
+	// Nothing saved or nothing an agent can name: its default.
+	for (const agent of agents) {
+		assert.equal(runnableModelId(agent, null, { offered: ["x"], plan: true }), "default");
+		assert.equal(runnableModelId(agent, "/x", { offered: ["/x"], plan: true }), "default");
+	}
+});
+
+test("model ids: one provider for bare plan ids, brackets only a family's, loose input", () => {
+	// A bare saved id is read as the provider of the `barePlan` records, so they name only one.
+	const records = [WINDLASS_MODEL_SPELLING, ...Object.values(machineHarnesses).map(h => h.modelSpelling)];
+	assert.equal(new Set(records.filter(s => s.barePlan).map(s => s.bare)).size, 1);
+	// A bracketed id of a provider no agent names by families is an ordinary id.
+	assert.equal(canonicalModelId("opencode", "MyProv/m[beta]"), "MyProv/m[beta]");
+	assert.deepEqual(agentModelIds("opencode", "MyProv/m[beta]"), ["MyProv/m[beta]"]);
+	assert.deepEqual(agentModelIds("windlass", "openai/x[beta]"), ["x[beta]", "openai/x[beta]"]);
+	assert.deepEqual(agentModelIds("codex", "openai/x[beta]"), ["x[beta]"]);
+	assert.deepEqual(agentModelIds("opencode", "anthropic/claude-sonnet-4-5[1m]"), []);
+	// Only a family provider's family names are aliases.
+	assert.deepEqual(agentModelIds("opencode", "openai/sonnet"), ["openai/sonnet"]);
+	assert.deepEqual(agentModelIds("opencode", "anthropic/sonnet"), []);
+	// Loose input: trimmed; inner whitespace is not an id; a family alias in any case is saved in lower case.
+	assert.equal(canonicalModelId("windlass", " gpt-6-sol\n"), "gpt-6-sol");
+	assert.equal(canonicalModelId("claude", " sonnet "), "anthropic/sonnet");
+	assert.equal(canonicalModelId("claude", "Sonnet"), "anthropic/sonnet");
+	assert.equal(canonicalModelId("claude", "Sonnet[1M]"), "anthropic/sonnet[1m]");
+	assert.equal(canonicalModelId("opencode", "Anthropic/Opus"), "anthropic/opus");
+	assert.deepEqual(agentModelIds("claude", "anthropic/Sonnet"), ["sonnet"]);
+	assert.equal(canonicalModelId("claude", "claude-Opus-4-7"), "anthropic/claude-Opus-4-7");
+	assert.equal(canonicalModelId("claude", "a b"), null);
+	assert.equal(canonicalModelId("opencode", "openai/gpt 5"), null);
+	assert.equal(canonicalModelId("no-such-agent" as HarnessId, " y "), "y");
+	assert.equal(agentModelId("codex", " openai/o4-mini "), "o4-mini");
 });
 
 test("what pays on a machine: Pay with, unless Claude Code's own login is kept there", async t => {

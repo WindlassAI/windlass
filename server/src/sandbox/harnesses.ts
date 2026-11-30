@@ -234,6 +234,35 @@ export interface AcpProfile {
 	 * the agent then answers nothing more: the turn is ended at once as a usage limit (acp-harness.ts).
 	 */
 	limitGiveUp?: RegExp;
+	/** How it names a model (`ModelSpelling`). */
+	modelSpelling: ModelSpelling;
+}
+
+/**
+ * How an agent names a model, against the one id the platform saves for it (`canonicalModelId`).
+ * `canonicalModelId`, `agentModelIds` and `runnableModelId` translate by these facts alone.
+ */
+export interface ModelSpelling {
+	/** The provider whose models it names bare, without `provider/`: Windlass's and Codex's OpenAI, Claude Code's Anthropic. */
+	bare?: ModelProvider;
+	/**
+	 * Its bare ids name a way to pay, not only a model, so they are saved bare: Windlass's bare `x` runs on the ChatGPT
+	 * plan while its `openai/x` runs on the OpenAI key (availability.ts `windlassPayer`). A bare saved id is read as the
+	 * `bare` provider's of these records, so they may name only one provider (model-providers-check holds it).
+	 */
+	barePlan?: boolean;
+	/**
+	 * The providers whose models it names as `provider/model`: Windlass its key providers; OpenCode any (`true`: its
+	 * keys, Zen's `opencode`, a machine login's). Without it, it names only `bare`'s models.
+	 */
+	qualified?: readonly ModelProvider[] | true;
+	/**
+	 * The family aliases it takes for its `bare` provider's models beside full ids (Claude Code's `sonnet`, the family's
+	 * current model), and with them a variant suffix on that provider's ids (`sonnet[1m]`, `claude-sonnet-4-5[1m]`).
+	 */
+	families?: readonly string[];
+	/** The prefix of the full ids that belong to `families` (Claude Code's `claude-`). */
+	familyPrefix?: string;
 }
 
 /** The credential used by a machine agent for a turn. */
@@ -260,6 +289,7 @@ export const CLAUDE: AcpProfile = {
 	planProviders: ["anthropic"],
 	ownMachineLogin: true,
 	reportedCost: "turn",
+	modelSpelling: { bare: "anthropic", families: ["sonnet", "opus", "haiku", "fable"], familyPrefix: "claude-" },
 };
 
 export const OPENCODE: AcpProfile = {
@@ -283,6 +313,7 @@ export const OPENCODE: AcpProfile = {
 	// OpenCode 1.19.6 retries a 429 three times, logs this, and never answers the prompt (wlp-opencode-acp prints its errors).
 	limitGiveUp:
 		/AI_RetryError: Failed after \d+ attempts\. Last error: The provider's usage or rate limit was reached\./,
+	modelSpelling: { qualified: true },
 };
 
 export const CODEX: AcpProfile = {
@@ -307,6 +338,7 @@ export const CODEX: AcpProfile = {
 	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, planMode: true, modes: "profile", backups: true }),
 	keyProviders: ["openai"],
 	planProviders: ["openai"],
+	modelSpelling: { bare: "openai" },
 };
 
 /** Windlass's counterpart of `AcpProfile.keyProviders`. */
@@ -319,6 +351,168 @@ export function keyProviders(harness: HarnessId | undefined): readonly ModelProv
 
 /** Windlass's counterpart of `AcpProfile.planProviders`: hosted, its unqualified models run on the ChatGPT plan. */
 export const WINDLASS_PLAN_PROVIDERS: readonly PlanProvider[] = ["openai"];
+
+/** Windlass's counterpart of `AcpProfile.modelSpelling`: its ChatGPT plan's models bare, its keys' qualified. */
+export const WINDLASS_MODEL_SPELLING: ModelSpelling = {
+	bare: "openai",
+	barePlan: true,
+	qualified: WINDLASS_KEY_PROVIDERS,
+};
+
+/** How an agent names a model: Windlass's for none (an old row that records no agent); null for an id this build does not know. */
+const modelSpelling = (harness: HarnessId | undefined): ModelSpelling | null =>
+	harness === undefined || harness === "windlass"
+		? WINDLASS_MODEL_SPELLING
+		: (machineHarness(harness)?.modelSpelling ?? null);
+
+/** A variant suffix of a model id: Claude Code's `[1m]` (1M context). */
+const VARIANT = /\[[^\]]*\]$/;
+
+/**
+ * The family a full model id belongs to, by the agent's `families` and `familyPrefix`: `claude-sonnet-4-5` and
+ * `claude-sonnet-4-5[1m]` are `sonnet`s. Undefined for an id of no family, an alias (`sonnet`) included.
+ */
+function familyOf(id: string, { families = [], familyPrefix }: ModelSpelling): string | undefined {
+	const base = id.replace(VARIANT, "");
+	if (!familyPrefix || !base.startsWith(familyPrefix)) return undefined;
+	return families.find(name => base.split("-").includes(name));
+}
+
+/** Every agent's spelling: Windlass's and each machine agent's. */
+const spellings = (): ModelSpelling[] => [
+	WINDLASS_MODEL_SPELLING,
+	...Object.values(machineHarnesses).map(h => h.modelSpelling),
+];
+
+/** The spelling that names a provider's models by families (Claude Code's, for Anthropic); none for most. */
+const familyOwner = (provider: string | undefined) => spellings().find(s => s.families && s.bare === provider);
+
+/** A model id as a family alias of its provider, in lower case (`Sonnet[1M]` is `sonnet[1m]`); undefined for none. */
+function familyAlias(provider: string | undefined, model: string): string | undefined {
+	const lower = model.toLowerCase();
+	return familyOwner(provider)?.families?.includes(lower.replace(VARIANT, "")) ? lower : undefined;
+}
+
+/**
+ * A model id's parts, the rule both `canonicalModelId` and `agentModelId` hold: `provider/model` or a bare id, trimmed,
+ * no whitespace inside and no part empty (`/x`, `x/`, `openai//x` are not ids; OpenRouter's `openrouter/vendor/id`
+ * keeps its inner `/`). A provider the platform knows is put in lower case (`OpenAI/x` is `openai/x`); any other is
+ * kept as given, as OpenCode matches a machine's own providers. Null for none (`default`, nothing) and for what is not
+ * an id.
+ */
+function modelIdParts(given: string | null | undefined): { provider?: string; model: string } | null {
+	const id = given?.trim();
+	if (!id || id === "default" || /\s/.test(id) || id.split("/").some(part => !part)) return null;
+	const slash = id.indexOf("/");
+	if (slash < 0) return { model: id };
+	const provider = id.slice(0, slash);
+	return { provider: MODEL_PROVIDERS.find(p => p === provider.toLowerCase()) ?? provider, model: id.slice(slash + 1) };
+}
+
+/**
+ * The one id saved for a model, from an agent's own spelling of it (`ModelSpelling`): `provider/model`, which names a
+ * model and no payer (Codex's `gpt-5.5` is `openai/gpt-5.5`, Claude Code's `sonnet` is `anthropic/sonnet`), but for a
+ * plan's bare ids (`barePlan`): Windlass's bare `gpt-6-sol` is saved bare, and a bare saved id always means "this
+ * model of that provider, on its plan", so the ChatGPT plan's `gpt-6-sol` and the OpenAI key's `openai/gpt-6-sol` stay
+ * two choices, as at launch today (`windlassPayer`). An id already qualified is kept (`modelIdParts`); a family alias
+ * is saved in lower case (`Sonnet` is `anthropic/sonnet`).
+ *
+ * Null for the agent's default (`default`, nothing), for what is not an id, and for a bare id from an agent that names
+ * no provider bare and has no plan ids (OpenCode's): saved bare, it would read as the plan's. An agent this build does
+ * not know keeps the id as given, trimmed. It needs no connections and never throws, so a stored row of any age reads through
+ * it: Windlass's `model`, the other agents' `machineModel`, a row with no agent being Windlass's.
+ */
+export function canonicalModelId(harness: HarnessId | undefined, native: string | null | undefined): string | null {
+	const parts = modelIdParts(native);
+	if (!parts || !native) return null;
+	const spelling = modelSpelling(harness);
+	if (!spelling) return native.trim();
+	const { model } = parts;
+	if (!parts.provider && spelling.barePlan) return model;
+	const provider = parts.provider ?? spelling.bare;
+	return provider ? `${provider}/${familyAlias(provider, model) ?? model}` : null;
+}
+
+/**
+ * How an agent can name a saved model (`canonicalModelId`), in the order to prefer; empty where it cannot, so its
+ * default runs; `["default"]` for none. Never a different model, never a payer the saved id does not allow:
+ * - A bare saved id (the plan's model): bare, by an agent that names that provider bare and runs on its plan
+ *   (`planProviders`); no other agent can name it.
+ * - `provider/model`: as it is where the agent takes that provider's qualified ids (`qualified`), and without the
+ *   provider where it names that provider bare (`bare`), the full id unchanged. An agent whose bare ids are its plan's
+ *   (`barePlan`) names it both ways: Windlass's `openai/x` is `["x", "openai/x"]`, the plan's id first, then the key's.
+ * - A family alias (`anthropic/sonnet`, `anthropic/sonnet[1m]`) or a variant of a family provider's id
+ *   (`anthropic/claude-sonnet-4-5[1m]`) only by the agent that names that provider's families; another provider's
+ *   bracketed id (`MyProv/m[beta]`) is an ordinary id. A full id is never named by its family: it is that model.
+ *
+ * `provider/model` names no payer, and whether an id is listed depends on the account: `runnableModelId` picks one.
+ * Windlass's own key choice `openai/x` is saved as that same `openai/x`, so it cannot be told from a model picked on
+ * another agent (Codex's `x`): on an account with the ChatGPT plan and the OpenAI key whose plan lists `x`, it runs on
+ * the plan; with the key alone, on the key.
+ *
+ * Round trip: for every id an agent offers, `agentModelIds(agent, canonicalModelId(agent, id))` holds that id, first
+ * but for that one case (Windlass's `openai/x` comes back after its plan's `x`).
+ */
+export function agentModelIds(harness: HarnessId | undefined, canonical: string | null | undefined): string[] {
+	if (!canonical || canonical === "default") return ["default"];
+	const spelling = modelSpelling(harness);
+	const parts = modelIdParts(canonical);
+	if (!spelling || !parts) return [];
+	const { provider } = parts;
+	const { bare, barePlan, qualified, families } = spelling;
+	const onPlan = !!bare && (planProviders(harness ?? "windlass") as readonly string[]).includes(bare);
+	if (!provider) return onPlan && bare === spellings().find(s => s.barePlan)?.bare ? [parts.model] : [];
+	const alias = familyAlias(provider, parts.model);
+	const model = alias ?? parts.model;
+	const familyOnly = alias !== undefined || (!!familyOwner(provider) && VARIANT.test(model));
+	if (familyOnly && !(provider === bare && families)) return [];
+	const key =
+		qualified === true || (qualified as readonly string[] | undefined)?.includes(provider)
+			? `${provider}/${model}`
+			: [];
+	const own = provider === bare && (!barePlan || onPlan) ? model : [];
+	// Windlass names `openai/x` both ways: the plan's id first, then the key's. Swap these to prefer the key.
+	return [own, key].flat();
+}
+
+/**
+ * The first of `agentModelIds`: how an agent names a saved model, null where it cannot, `default` for none. For an id
+ * an agent names two ways (Windlass's `openai/x`) it is the first, the plan's; a caller with the account's catalog
+ * uses `runnableModelId`.
+ */
+export function agentModelId(harness: HarnessId | undefined, canonical: string | null | undefined): string | null {
+	return agentModelIds(harness, canonical)[0] ?? null;
+}
+
+/**
+ * The id an agent runs for a saved model on this account, or `default`: the first of `agentModelIds` that `offered`
+ * (the agent's catalog for the account: `windlassModels`, `hostedCatalog`, a machine's list) lists, where `plan` says
+ * whether the account has the agent's plan connected.
+ * - A plan id (a bare saved id, Windlass's bare spelling) runs only with the plan: on a key the model would be paid by
+ *   another payer than the one saved.
+ * - Where the agent names families and the full id is not listed but its family is with the same variant, the family
+ *   alias runs (`opus`, `sonnet[1m]`), the family's current model: a Claude key's catalog lists only families. This
+ *   is the single case where the result is not the saved model itself, and it is the only case where the result is
+ *   neither `default` nor an entry of `agentModelIds`, so a caller can tell the person by that test. Everything else
+ *   not listed exactly falls to `default`. The result is always `default` or an entry of `offered`.
+ */
+export function runnableModelId(
+	harness: HarnessId | undefined,
+	saved: string | null | undefined,
+	{ offered, plan }: { offered: readonly string[]; plan: boolean },
+): string {
+	const spelling = modelSpelling(harness);
+	const savedOnPlan = modelIdParts(saved)?.provider === undefined;
+	for (const id of agentModelIds(harness, saved)) {
+		if (id === "default") break;
+		if (!plan && (savedOnPlan || (spelling?.barePlan && !id.includes("/")))) continue;
+		const family = spelling && familyOf(id, spelling);
+		if (offered.includes(id)) return id;
+		const alias = family && family + (VARIANT.exec(id)?.[0] ?? "");
+		if (alias && offered.includes(alias)) return alias;
+	}
+	return "default";
+}
 
 /** The providers whose subscription plan a hosted harness runs on; none without a harness. */
 export function planProviders(harness: HarnessId | undefined): readonly PlanProvider[] {
@@ -654,10 +848,11 @@ export function hostedCatalog(
 		}
 		if (!offered?.length) continue;
 		checkedAt = Math.max(checkedAt ?? at, at);
-		if (harness === "claude") {
-			for (const family of ["sonnet", "opus", "haiku", "fable"]) {
-				if (offered.some(id => id.startsWith("claude-") && id.split("-").includes(family))) ids.add(family);
-			}
+		const spelling = modelSpelling(harness);
+		if (spelling?.families) {
+			// A key's full id of a family offers the family.
+			for (const family of spelling.families)
+				if (offered.some(id => familyOf(id, spelling) === family)) ids.add(family);
 		} else if (harness === "codex") {
 			for (const model of codexModels(offered)) ids.add(model);
 		} else {
