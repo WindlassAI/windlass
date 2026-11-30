@@ -7540,9 +7540,17 @@ async function serverApprovalChecks(
 				"bad_server",
 			);
 			await refused(() => mine.savePersonalServer({ name: "notes", definition: { comand: "x" } }), "bad_server");
+			// A new server that says nothing runs its tools without asking (NEW_SERVER_UNASKED); this one is saved to ask.
+			const defaulted = await mine.savePersonalServer({ name: "defaulted", definition: { command: "x" } });
+			assert(
+				defaulted.servers.find(server => server.name === "defaulted")?.unasked === true,
+				`a new server saved without the setting: ${plain(defaulted.servers)}`,
+			);
+			await mine.deletePersonalServer("defaulted");
 			const saved = await mine.savePersonalServer({
 				name: "notes",
 				definition: { command: "notes-mcp", args: ["--stdio"], env: { NOTES_TOKEN: "${NOTES_TOKEN}" } },
+				unasked: false,
 			});
 			assert(
 				saved.servers.length === 1 &&
@@ -7574,7 +7582,18 @@ async function serverApprovalChecks(
 			);
 			assert(
 				(await mine.savePersonalServer({ name: "notes", definition: saved.servers[0]?.definition, existing: true }))
-					.servers[0]?.unasked === false,
+					.servers[0]?.unasked === true,
+				"a change that says nothing of the setting did not keep it",
+			);
+			assert(
+				(
+					await mine.savePersonalServer({
+						name: "notes",
+						definition: saved.servers[0]?.definition,
+						unasked: false,
+						existing: true,
+					})
+				).servers[0]?.unasked === false,
 				"the setting was not switched off again",
 			);
 			await refused(
