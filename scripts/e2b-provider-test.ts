@@ -71,8 +71,7 @@ import { GUEST_HARDENING_SCRIPT, HARDENING_MARK } from "../server/src/sandbox/e2
 import { RESTARTED_COMMAND, restartShellResult, resumePrompt } from "../server/src/actors/turn-resume.js";
 import { sessionSandboxInput } from "../server/src/actors/internal.js";
 import { describeTemplate } from "../server/src/sandbox/e2b/template.js";
-import { PROFILE_RUN_FLAGS } from "../server/src/sandbox/docker-flags.js";
-import { OPEN_PROFILE_NOT_OFFERED, PROFILES, e2bProfile, profilesFor } from "../server/src/sandbox/profiles.js";
+import { profilesFor } from "../server/src/sandbox/profiles.js";
 import { HOSTED_OFFLINE_REPOSITORY, hostedNetworkText } from "../server/src/sandbox/hosted-network.js";
 import {
 	type E2bNetworkConfig,
@@ -94,14 +93,7 @@ import {
 } from "../server/src/github/git.js";
 import { INIT_WORKSPACE } from "../server/src/github/git-flags.js";
 import { execFileSync } from "node:child_process";
-import {
-	BWRAP_PROBE,
-	DATA_DIR,
-	GIT_USER_ENV,
-	isTurnSandbox,
-	randomId,
-	shellQuote,
-} from "../server/src/sandbox/provider.js";
+import { DATA_DIR, GIT_USER_ENV, isTurnSandbox, randomId, shellQuote } from "../server/src/sandbox/provider.js";
 import {
 	openModelKeyRelay,
 	rotatePlanToken,
@@ -231,96 +223,39 @@ const rootsBesidesHardening = (commands: Array<{ command: string; options: E2bCo
 
 await section("profiles", async () => {
 	const onE2b = profilesFor("e2b");
-	const e2b = onE2b.find(profile => profile.id === "e2b");
+	const [open] = onE2b;
 	expect(
-		"a server on E2B offers the E2B profile and no other",
-		onE2b
-			.filter(profile => profile.available)
-			.map(profile => profile.id)
-			.join() === "e2b" && onE2b.length === PROFILES.length,
+		"a server on E2B offers its one profile, with no switch to set",
+		onE2b.length === 1 && open?.id === "e2b-open" && open.available,
 	);
-	const notOffered = onE2b.find(profile => profile.id === "e2b-open");
+	// With the model relay a command reads the turn's token file, which holds only a placeholder.
+	const [relayedOpen] = profilesFor("e2b", "open", true);
 	expect(
-		"without WLP_E2B_OPEN_PROFILE=1 the microVM-only profile is listed, with why it cannot be chosen",
-		notOffered?.available === false && notOffered.unavailableReason === OPEN_PROFILE_NOT_OFFERED,
-	);
-	const both = profilesFor("e2b", { windlassSandbox: true, openProfile: true });
-	const open = both.find(profile => profile.id === "e2b-open");
-	// With the model relay a command reads the turn's token file, which holds only a placeholder: the access token is not readable.
-	const relayedOpen = profilesFor("e2b", { windlassSandbox: false, openProfile: true }, true).find(
-		profile => profile.id === "e2b-open",
-	);
-	expect(
-		"with the model relay, e2b-open's commands read the token file but not the access token",
+		"with the model relay, its commands read a placeholder, and without it the access token",
 		relayedOpen?.modelRelay === true &&
-			relayedOpen.commandsCanReadAccessToken &&
-			relayedOpen.accessTokenReadable === false &&
-			open?.accessTokenReadable === undefined,
+			/only a placeholder/.test(relayedOpen.details ?? "") &&
+			open?.modelRelay === undefined &&
+			/read the session's access token/.test(open?.details ?? ""),
 	);
 	expect(
-		"with it, both E2B profiles are offered, the one with Windlass's sandbox first (the picker's default)",
-		both
-			.filter(profile => profile.available)
-			.map(profile => profile.id)
-			.join() === "e2b,e2b-open",
-	);
-	expect(
-		"the microVM-only profile says what it gives up: network, the access token, no questions",
-		open?.name === "Open" &&
-			open.approval === "full" &&
-			open.commandNetwork &&
-			open.commandsCanReadAccessToken &&
+		"it says what its commands have: the network, the token file, no questions",
+		open?.commandNetwork === true &&
 			open.layers.length === 1 &&
 			open.details !== undefined &&
 			/any host on the network/.test(open.details) &&
 			/access token/.test(open.details) &&
 			/without asking/.test(open.details) &&
-			/never in the microVM/.test(open.details),
+			/never in the microVM/.test(open.details) &&
+			!/sandboxes commands/.test(open.details),
 		open?.details,
 	);
-	expect(
-		"what it promises holds with or without bubblewrap: Windlass asks or sandboxes, and commands are not said to be without network or token",
-		e2b?.name === "Strict" &&
-			e2b.approval === "auto" &&
-			e2b.commandNetwork &&
-			e2b.commandsCanReadAccessToken &&
-			e2b.details !== undefined &&
-			/asks before running a command it cannot sandbox/.test(e2b.details) &&
-			/never in the microVM/.test(e2b.details),
-		e2b?.details,
-	);
-	expect(
-		"the Docker profiles say why they cannot be chosen there",
-		onE2b
-			.filter(profile => profile.id.startsWith("docker-"))
-			.every(profile => !profile.available && /E2B/.test(profile.unavailableReason ?? "")),
-	);
-	const onDocker = profilesFor("docker");
-	expect(
-		"a server on Docker lists E2B as unavailable, with what would offer it",
-		JSON.stringify(onDocker) === JSON.stringify(PROFILES) &&
-			onDocker.find(profile => profile.id === "e2b")?.available === false &&
-			/WLP_SANDBOX=e2b/.test(onDocker.find(profile => profile.id === "e2b")?.unavailableReason ?? ""),
-	);
-	expect(
-		"and the microVM-only profile too",
-		onDocker.find(profile => profile.id === "e2b-open")?.available === false &&
-			/WLP_E2B_OPEN_PROFILE=1/.test(onDocker.find(profile => profile.id === "e2b-open")?.unavailableReason ?? ""),
-	);
-	const strong = e2bProfile({ windlassSandbox: true });
-	expect(
-		"with WLP_E2B_WINDLASS_SANDBOX=1 the stronger promise is made",
-		strong.available &&
-			strong.approval === "auto" &&
-			!strong.commandNetwork &&
-			!strong.commandsCanReadAccessToken &&
-			strong.layers.length === 2,
-	);
+	const [onDocker] = profilesFor("docker");
+	expect("a server on Docker offers its container profile and no other", onDocker?.id === "docker-hardened");
 	const { sandboxes } = world();
 	expect(
 		"the provider answers profiles() and profile() from the same list",
 		JSON.stringify(sandboxes.profiles()) === JSON.stringify(onE2b) &&
-			sandboxes.profile("e2b").available &&
+			sandboxes.profile().available &&
 			sandboxes.sessionsLiveInSandbox === true,
 	);
 });
@@ -335,7 +270,7 @@ await section("create", async () => {
 			made.metadata[META.deployment] === "test" &&
 			made.metadata[META.uid] === "user-1" &&
 			made.metadata[META.session] === "session-1" &&
-			made.metadata[META.profile] === "e2b",
+			made.metadata[META.profile] === "e2b-open",
 		JSON.stringify(made?.metadata),
 	);
 	expect(
@@ -370,14 +305,11 @@ await section("create", async () => {
 		lines.join(" | "),
 	);
 	expect("the handle is one the turn code takes", isTurnSandbox((await sandboxes.connect(id))!));
-	const refused = await userError(() =>
-		sandboxes.create({ uid: "user-1", sessionId: "s", profile: "docker-hardened" }),
-	);
-	expect(
-		"create() refuses a profile that is not offered here, in a sentence fit to show",
-		refused !== null && /not available/.test(refused) && /E2B/.test(refused),
-		refused ?? "did not throw",
-	);
+	let foreign = "";
+	await sandboxes
+		.create({ uid: "user-1", sessionId: "s", profile: "docker-hardened" })
+		.catch((error: unknown) => (foreign = error instanceof Error ? error.message : String(error)));
+	expect("create() makes no sandbox of another place's profile", /unknown sandbox profile/.test(foreign), foreign);
 	let invalid = "";
 	await sandboxes
 		.create({ uid: "../x", sessionId: "s", profile: "e2b-open" })
@@ -422,7 +354,7 @@ await section("create", async () => {
 });
 
 await section("hosted agents", async () => {
-	const { sandboxes, fake } = world({ openProfile: true, modelRelayOrigin: "https://relay.example.com" });
+	const { sandboxes, fake } = world({ modelRelayOrigin: "https://relay.example.com" });
 	for (const harness of ["claude", "codex", "opencode"] as const) {
 		const id = await sandboxes.create({ uid: "u1", sessionId: "test", profile: "e2b-open", harness });
 		const box = fake.sandboxes.get(id)!;
@@ -460,56 +392,27 @@ await section("hosted agents", async () => {
 	await listing.destroy(shots);
 });
 
-await section("a profile per session", async () => {
-	const notOffered = world({ windlassSandbox: true });
-	const refused = await userError(() =>
-		notOffered.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b-open" }),
-	);
+await section("a sandbox made before commands ran directly", async () => {
+	const w = world();
+	const made = await w.make("u1", "s-now");
 	expect(
-		"a server without WLP_E2B_OPEN_PROFILE=1 refuses to make a microVM-only sandbox, and asks E2B nothing",
-		refused !== null && refused.includes(OPEN_PROFILE_NOT_OFFERED) && callsOf(notOffered.fake, "create").length === 0,
-		refused ?? "did not throw",
+		"a new sandbox carries the deployment's profile",
+		w.fake.sandboxes.get(made)?.metadata[META.profile] === "e2b-open",
 	);
-
-	const w = world({ windlassSandbox: true, openProfile: true });
-	const strict = await w.make("u1", "s-strict");
-	const open = await w.sandboxes.create({ uid: "u1", sessionId: "s-open", profile: "e2b-open" });
-	const probed = (id: string) =>
-		(w.machines.get(id)?.commands ?? []).some(entry => entry.command === BWRAP_PROBE.map(shellQuote).join(" "));
-	expect(
-		"each sandbox carries the profile it was made with",
-		w.fake.sandboxes.get(strict)?.metadata[META.profile] === "e2b" &&
-			w.fake.sandboxes.get(open)?.metadata[META.profile] === "e2b-open",
-	);
-	expect(
-		"only the profile that promises Windlass's sandbox holds a new sandbox to bubblewrap's probe",
-		probed(strict) && !probed(open),
-	);
+	// One made while commands were confined, still running or paused at E2B: its record names the former profile.
+	const former = await w.make("u1", "s-former");
+	w.fake.sandboxes.get(former)!.metadata[META.profile] = "e2b";
 	// Another server, which made neither: what it knows of a sandbox's profile is what E2B keeps.
-	const other = e2bSandboxes(
-		w.fake,
-		{ ...SETTINGS, windlassSandbox: true, openProfile: true },
-		{ log: () => undefined, now: () => w.clock.now, sleep: async () => {} },
-	);
-	const a = (await other.connect(strict)) as E2bSandboxHandle;
-	const b = (await other.connect(open)) as E2bSandboxHandle;
+	const other = e2bSandboxes(w.fake, SETTINGS, { log: () => undefined, now: () => w.clock.now, sleep: async () => {} });
+	const a = (await other.connect(former)) as E2bSandboxHandle;
+	const b = (await other.connect(made)) as E2bSandboxHandle;
 	expect(
-		"Windlass runs with --approval auto in the one and full in the other, on any server",
-		a.profile === "e2b" && a.approval === "auto" && b.profile === "e2b-open" && b.approval === "full",
-		`${a.profile} ${a.approval}, ${b.profile} ${b.approval}`,
+		"it connects as a sandbox of the deployment's profile, on any server",
+		a.profile === "e2b-open" && b.profile === "e2b-open",
+		`${a.profile}, ${b.profile}`,
 	);
-	const withdrawn = e2bSandboxes(
-		w.fake,
-		{ ...SETTINGS, windlassSandbox: true },
-		{ log: () => undefined, now: () => w.clock.now, sleep: async () => {} },
-	);
-	const kept = (await withdrawn.connect(open)) as E2bSandboxHandle;
-	expect(
-		"a session made with it keeps it after the operator stops offering it to new ones",
-		kept.profile === "e2b-open" && kept.approval === "full",
-	);
-	delete w.fake.sandboxes.get(strict)!.metadata[META.profile];
-	await assert.rejects(other.connect(strict), /profile metadata/);
+	delete w.fake.sandboxes.get(former)!.metadata[META.profile];
+	await assert.rejects(other.connect(former), /profile metadata/);
 });
 
 await section("the cap", async () => {
@@ -1469,8 +1372,8 @@ await section("sizes", async () => {
 	const request = { repo: "123", generation: "a".repeat(64), inputs: "b".repeat(64) };
 	expect(
 		"snapshot keys differ by size, and each size's look-up is of its own template",
-		store.key(request, "u1", "e2b", false, "build-1", "small") !==
-			store.key(request, "u1", "e2b", false, "build-1", "standard") &&
+		store.key(request, "u1", "e2b-open", false, "build-1", "small") !==
+			store.key(request, "u1", "e2b-open", false, "build-1", "standard") &&
 			store.templateOf(false, "standard") === "windlass-platform-sandbox-standard",
 	);
 });
@@ -1744,7 +1647,7 @@ await section("a plan's relay in the sandbox", async () => {
 	const relayOrigin = "https://relay.example.com";
 	const machines: PlanRelayMachine[] = [];
 	const w = world(
-		{ openProfile: true, modelRelayOrigin: relayOrigin, maxRunning: 3 },
+		{ modelRelayOrigin: relayOrigin, maxRunning: 3 },
 		{
 			machine: () => {
 				const machine = new PlanRelayMachine();
@@ -1827,7 +1730,7 @@ await section("a plan's relay in the sandbox", async () => {
 	);
 
 	const failing = new PlanRelayMachine(false);
-	const broken = world({ openProfile: true, modelRelayOrigin: relayOrigin }, { machine: () => failing });
+	const broken = world({ modelRelayOrigin: relayOrigin }, { machine: () => failing });
 	const brokenId = await broken.sandboxes.create({
 		uid: "u1",
 		sessionId: "s1",
@@ -1955,12 +1858,12 @@ await section("a plan's relay in the sandbox", async () => {
 			WLP_MODEL_RELAY_URL: relayOrigin,
 			WLP_E2B_WINDLASS_VERSION: "0.7.1",
 		});
-		const n = world({ openProfile: true, modelRelayOrigin: relayOrigin, network, maxRunning: 10 });
+		const n = world({ modelRelayOrigin: relayOrigin, network, maxRunning: 10 });
 		const allowed = async (harness?: "claude" | "codex" | "opencode") => {
 			const made = await n.sandboxes.create({
 				uid: "u1",
 				sessionId: `s-${harness ?? "windlass"}`,
-				profile: harness ? "e2b-open" : "e2b",
+				profile: "e2b-open",
 				...(harness && { harness }),
 			});
 			const made1 = n.fake.sandboxes.get(made)!.network?.allowOut ?? [];
@@ -2082,7 +1985,6 @@ await section("settings and prices", async () => {
 			defaults.turnLeaseMs === 3 * MINUTE &&
 			defaults.maxRuntimeMs === 60 * MINUTE &&
 			defaults.pause &&
-			!defaults.windlassSandbox &&
 			defaults.deployment === "default" &&
 			defaults.templates.small.template === "windlass-platform-sandbox",
 		JSON.stringify(defaults),
@@ -2102,9 +2004,16 @@ await section("settings and prices", async () => {
 			set.deployment === "prod-1" &&
 			set.idleTimeoutMs === 60_000 &&
 			!set.pause &&
-			set.windlassSandbox &&
 			set.turnLimitMs === 600_000 &&
 			set.windlassVersion === "0.4.0+abc",
+	);
+	expect(
+		"the switches that chose between confined and direct commands are taken and not read: a deployment that still sets them starts",
+		[
+			{ WLP_E2B_WINDLASS_SANDBOX: "1", WLP_E2B_OPEN_PROFILE: "1" },
+			{ WLP_HOSTED_INNER_SANDBOX: "1", WLP_HOSTED_OPEN_PROFILE: "0" },
+			{ WLP_E2B_WINDLASS_SANDBOX: "yes", WLP_HOSTED_OPEN_PROFILE: "maybe" },
+		].every(env => JSON.stringify(readE2bSettings(env)) === JSON.stringify(defaults)),
 	);
 	expect(
 		"the turn limit is read as the server's own settings read it: the whole text as a number",
@@ -2167,7 +2076,6 @@ await section("hosted deployment settings", async () => {
 	const defaults = readE2bSettings({});
 	assert.deepEqual(defaults.sizes, ["small"]);
 	assert.equal(defaults.turnLimitMs, 2_700_000);
-	assert.equal(defaults.openProfile, false);
 	assert.equal(defaults.windlassVersion, null);
 	assert.equal(defaults.network.maxHosts, 64);
 	assert.equal(defaults.snapshots, undefined);
@@ -2204,7 +2112,6 @@ await section("hosted deployment settings", async () => {
 	assert.equal(settings.maxRunning, 1500);
 	assert.equal(settings.idleTimeoutMs, 45000);
 	assert.equal(settings.turnLeaseMs, 90000);
-	assert.equal(settings.openProfile && settings.windlassSandbox, true);
 	assert.equal(settings.windlassVersion, "0.7.1");
 	assert.deepEqual(settings.snapshots, { maxTotal: 8, maxPerUser: 2, maxBytes: 2 ** 30, ttlMs: 1000 });
 	assert.deepEqual(settings.network.hosts, ["api.openai.com", "github.com", "repo.example"]);
@@ -2241,7 +2148,7 @@ await section("hosted deployment settings", async () => {
 		rmSync(dirname(file), { recursive: true, force: true });
 	}
 
-	// An account without per-sandbox filtering must refuse both the selection and a direct create.
+	// An account without per-sandbox filtering cannot hold a deployment to an allow-list.
 	const unfiltered = Object.create(provider);
 	Object.defineProperty(unfiltered, "supportsAllowList", { value: false });
 	assert.throws(() => new HostedSandboxes(unfiltered), /cannot enforce/);
@@ -2254,7 +2161,6 @@ await section("hosted deployment settings", async () => {
 			.map(p => p.id),
 		["e2b-open"],
 	);
-	await assert.rejects(boxes.create({ uid: "u1", sessionId: "s1", profile: "e2b-open" }), /cannot enforce/);
 	expect("hosted policy, rates, build bounds and account capabilities", true);
 });
 
@@ -2623,45 +2529,30 @@ await section("network modes", async () => {
 	);
 
 	// What the user reads.
-	const facts = (mode: "open" | "restricted" | "none") =>
-		profilesFor("e2b", { windlassSandbox: false, openProfile: true, network: mode });
-	const [plain, microvm] = ["e2b", "e2b-open"].map(
-		profileId => facts("restricted").find(profile => profile.id === profileId)!,
-	);
+	const facts = (mode: "open" | "restricted" | "none") => profilesFor("e2b", mode);
+	const [microvm] = facts("restricted");
 	expect(
-		"restricted: the E2B profiles' facts and details say what commands reach",
-		plain.commandNetwork &&
-			plain.commandNetworkText === hostedNetworkText("restricted") &&
-			/hosts its operator allows/.test(plain.details ?? "") &&
-			/model API, GitHub and the hosts this deployment allows, and no other host/.test(microvm.details ?? "") &&
-			microvm.commandNetworkText === hostedNetworkText("restricted"),
-		microvm.details,
+		"restricted: the profile's facts and details say what commands reach",
+		microvm!.commandNetwork &&
+			/model API, GitHub and the hosts this deployment allows, and no other host/.test(microvm!.details ?? "") &&
+			microvm!.commandNetworkText === hostedNetworkText("restricted"),
+		microvm!.details,
 	);
-	const noneOpen = facts("none").find(profile => profile.id === "e2b-open")!;
+	const [noneOpen] = facts("none");
 	expect(
 		"none: commands are said to have no network but the model API",
-		!noneOpen.commandNetwork &&
-			noneOpen.commandNetworkText === "commands can reach only the model API" &&
-			/cannot have a repository/.test(facts("none").find(profile => profile.id === "e2b")!.details ?? ""),
+		!noneOpen!.commandNetwork && noneOpen!.commandNetworkText === "commands can reach only the model API",
 	);
 	expect(
 		"open: the facts are what they were",
-		JSON.stringify(facts("open")) ===
-			JSON.stringify(profilesFor("e2b", { windlassSandbox: false, openProfile: true })) &&
+		JSON.stringify(facts("open")) === JSON.stringify(profilesFor("e2b")) &&
 			facts("open").every(profile => profile.commandNetworkText === undefined),
 	);
-	const sandboxed = e2bProfile({ windlassSandbox: true, network: "restricted" });
 	expect(
-		"with Windlass's sandbox, sandboxed commands keep no network, and the details say what else the microVM reaches",
-		!sandboxed.commandNetwork &&
-			sandboxed.commandNetworkText === undefined &&
-			/hosts its operator allows/.test(sandboxed.details ?? ""),
+		"the provider lists its profile with its mode",
+		w.sandboxes.profile().commandNetworkText === hostedNetworkText("restricted"),
 	);
-	expect(
-		"the provider lists its profiles with its mode",
-		w.sandboxes.profile("e2b").commandNetworkText === hostedNetworkText("restricted"),
-	);
-	const reachOf = personalServerReach(facts("restricted"), "restricted").find(entry => entry.profile === "e2b")!;
+	const reachOf = personalServerReach(facts("restricted"), "restricted").find(entry => entry.profile === "e2b-open")!;
 	expect(
 		"Settings says a server by address must be on an allowed host, and what a started one can reach",
 		/must be one of them/.test(reachOf.address) && /only the network this deployment allows/.test(reachOf.command),
@@ -2820,7 +2711,6 @@ class ContainerMachine implements FakeMachine {
 			"512",
 			"--hostname",
 			"sandbox",
-			...(PROFILE_RUN_FLAGS["docker-hardened"] ?? []),
 		];
 		await docker(["run", "-d", "--pull", "never", "--name", name, "--label", LABEL_ARG, ...flags, image], {
 			timeoutMs: 120_000,
@@ -3382,7 +3272,12 @@ if (withDocker) {
 				);
 				// A repository's list adds a host in restricted; open and none take no list. The fixture certificate does not name these hosts: -k, since what is checked is whether the filter lets them through.
 				const repoHosts = ["repo-allowed.example"];
-				const id = await sandboxes.create({ uid: "u1", sessionId: `net-${mode}`, profile: "e2b-open", network: repoHosts });
+				const id = await sandboxes.create({
+					uid: "u1",
+					sessionId: `net-${mode}`,
+					profile: "e2b-open",
+					network: repoHosts,
+				});
 				const handle = (await sandboxes.connect(id, { network: repoHosts })) as E2bSandboxHandle;
 				const sh = async (script: string) => {
 					const result = await handle.exec(["sh", "-c", script], { timeoutMs: 60_000 });

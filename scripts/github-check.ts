@@ -1159,7 +1159,9 @@ await section("the agent asks: what a request may hold, and what becomes of an o
 	);
 
 	// Windlass's configuration file in the sandbox: a server an older platform left there under its name goes, whether or not the platform's list names it (server/src/windlass-config.ts).
-	const { PLATFORM_APPROVAL, PLATFORM_WAKE, TURN_TIME_HOOK, platformConfig } = await import("../server/src/windlass-config.js");
+	const { PLATFORM_APPROVAL, PLATFORM_WAKE, TURN_TIME_HOOK, platformConfig } = await import(
+		"../server/src/windlass-config.js"
+	);
 	const held = { approval: { untrustedPaths: ["**"] }, mcp: { servers: { tracker: { command: "tracker-mcp" } } } };
 	const left = JSON.stringify({
 		...held,
@@ -1235,7 +1237,13 @@ await section("the agent asks: what a request may hold, and what becomes of an o
 		asks.publishRequest({ title: "x", branch: where.branch, base: "main" }, where, NO_REDACTION).ok,
 	);
 	const message = { title: "T", body: "", commit: "T" };
-	const asked = asks.publishQuestionWords({ repository: "ada/harbor", branch: where.branch, base: "main", message, open: null });
+	const asked = asks.publishQuestionWords({
+		repository: "ada/harbor",
+		branch: where.branch,
+		base: "main",
+		message,
+		open: null,
+	});
 	expect(
 		"the question about a publish cannot be answered for the session, and says why",
 		asked.choices.map(choice => choice.id).join() === "once,deny" &&

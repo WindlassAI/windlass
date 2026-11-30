@@ -203,7 +203,8 @@ export interface E2bProviderOptions {
 const E2B_PROFILE: SandboxProfileId = "e2b-open";
 
 function sandboxProfile(metadata: Record<string, string>) {
-	if (currentProfile(metadata[META.profile] ?? "") !== E2B_PROFILE) throw new Error("Invalid E2B sandbox profile metadata");
+	if (currentProfile(metadata[META.profile] ?? "") !== E2B_PROFILE)
+		throw new Error("Invalid E2B sandbox profile metadata");
 	return E2B_PROFILE;
 }
 
@@ -1083,15 +1084,7 @@ export class E2bProvider implements HostedSandboxProvider {
 			await discard();
 			throw error;
 		}
-		const handle = new E2bSandboxHandle(
-			this,
-			connection,
-			id,
-			input.uid,
-			E2B_PROFILE,
-			network,
-			input.sessionId,
-		);
+		const handle = new E2bSandboxHandle(this, connection, id, input.uid, E2B_PROFILE, network, input.sessionId);
 		handle.size = size;
 		if (selected?.hit && input.fromSnapshot) {
 			// The snapshot's own record must name this deployment, this user, the repository and the key, or nothing of it is used.
@@ -1198,15 +1191,7 @@ export class E2bProvider implements HostedSandboxProvider {
 		const now = this.now();
 		const known = this.remember(info);
 		const network = this.networkFor(`id=${id}`, options.network, info.metadata[META.harness]);
-		const handle = new E2bSandboxHandle(
-			this,
-			connection,
-			id,
-			known.uid,
-			made,
-			network,
-			info.metadata[META.session],
-		);
+		const handle = new E2bSandboxHandle(this, connection, id, known.uid, made, network, info.metadata[META.session]);
 		handle.size = size;
 		if (restarted)
 			handle.notice =
@@ -1284,13 +1269,9 @@ export class E2bProvider implements HostedSandboxProvider {
 		if (connection !== undefined) {
 			const path = tokenFilePath(id, DATA_DIR);
 			const made = sandboxProfile(info.metadata);
-			await new E2bSandboxHandle(
-				this,
-				connection,
-				id,
-				info.metadata[META.uid] ?? "",
-				made,
-			).removeFiles(tokenFilePaths(path));
+			await new E2bSandboxHandle(this, connection, id, info.metadata[META.uid] ?? "", made).removeFiles(
+				tokenFilePaths(path),
+			);
 		}
 		for (let attempt = 1; ; attempt += 1) {
 			try {
@@ -1414,9 +1395,7 @@ export class E2bProvider implements HostedSandboxProvider {
 				if (connection === undefined) return;
 				const path = tokenFilePath(info.sandboxId, DATA_DIR);
 				const made = sandboxProfile(info.metadata);
-				await new E2bSandboxHandle(this, connection, info.sandboxId, uid, made).removeFiles(
-					tokenFilePaths(path),
-				);
+				await new E2bSandboxHandle(this, connection, info.sandboxId, uid, made).removeFiles(tokenFilePaths(path));
 			}),
 		);
 	}

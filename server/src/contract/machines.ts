@@ -1,6 +1,6 @@
 /** Paired machines. */
 
-import type { EgressMode, HarnessId, HarnessOptions, SandboxProfile, SandboxProfileId } from "../contract.js";
+import type { EgressMode, HarnessId, HarnessOptions, SandboxProfile } from "../contract.js";
 import type { ModelProvider } from "./account.js";
 import type { ProviderAccount } from "./timeline.js";
 

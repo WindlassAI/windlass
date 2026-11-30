@@ -278,11 +278,7 @@ export interface UserActions extends SlackSettingsActions, LinkedAccountsActions
 	 * `bad_secret` for a name or value that cannot be saved, `too_many_secrets` at
 	 * `AccountSettings.limits.secrets`, and `secret_not_found` for a scope change of a name that is not saved.
 	 */
-	saveAccountSecret(input: {
-		name: string;
-		value?: string;
-		scope: SecretScope;
-	}): Promise<AccountSecrets>;
+	saveAccountSecret(input: { name: string; value?: string; scope: SecretScope }): Promise<AccountSecrets>;
 	deleteAccountSecret(input: { name: string }): Promise<AccountSecrets>;
 	listSessions(): Promise<SessionSummary[]>;
 	createSession(input: CreateSessionInput): Promise<SessionSummary>;

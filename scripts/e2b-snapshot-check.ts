@@ -530,7 +530,6 @@ function placementChecks() {
 		personalRunning: 0,
 		repositorySecrets: false,
 		screenshots: false,
-		commandSandbox: null,
 		turns: undefined,
 		host: undefined,
 		harnesses: undefined,

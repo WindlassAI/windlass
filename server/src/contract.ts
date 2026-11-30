@@ -469,14 +469,15 @@ export interface CreateSessionInput {
 	size?: 1 | 2 | 4;
 	/** Hosted only, where `PlatformInfo.hostedSizes` offers it: the sandbox's size. Left out: the repository's saved size, else small. */
 	hostedSize?: HostedSize;
-	/** Windlass defaults to the profile approval. Claude prefers auto when offered. */
+	/** Windlass runs commands without asking unless told to ask. Claude prefers auto when offered. */
 	mode?: string;
 	harness?: HarnessId;
 	/** Defaults to "New agent"; replaced by the first prompt’s opening phrase when left unset. */
 	title?: string;
 	/** Left out: run on the hosted layer. */
 	place?: SandboxPlace;
-	profile: SandboxProfileId;
+	/** Accepted from clients and stored plans that still send it, and not read: the session runs in its place's one profile. */
+	profile?: SandboxProfileId | string;
 	/** An account model or a model offered by the machine's harness. Omit to use its default. */
 	model?: string;
 	/** An https git address to clone into the workspace. */

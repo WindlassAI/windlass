@@ -899,8 +899,7 @@ function handOver(c: Ctx, t: TurnScope, handoff: Handoff): void {
 		unsandboxed: undefined,
 	});
 	if (t.resumed) {
-		if (handling.kind !== "stop")
-			t.fresh = { prompt: text };
+		if (handling.kind !== "stop") t.fresh = { prompt: text };
 		return;
 	}
 	// What the earlier conversation had seen counts as seen in this one.
@@ -947,8 +946,7 @@ export async function choosePrompt(c: Ctx, t: TurnScope): Promise<boolean> {
 				untrusted: t.untrusted,
 				unsandboxed: active.item?.row.unsandboxed,
 			});
-			if (wholeHandling.kind !== "stop")
-				t.fresh = { prompt: whole.text };
+			if (wholeHandling.kind !== "stop") t.fresh = { prompt: whole.text };
 		} else {
 			t.text = whole.text;
 			t.untrusted = whole.untrusted;
@@ -1431,7 +1429,6 @@ export function reviewHandler(c: Ctx, t: TurnScope, l: TurnLaunch): RunTurnInput
 		browser,
 		unavailable,
 		caps,
-		profile,
 		filings,
 	} = l;
 	let calls = 0;
@@ -1705,20 +1702,7 @@ function windlassInputOf(
 	clearPlanner: boolean,
 ): RunTurnInput {
 	const { meta, active, turn, signal, run, reviewer, critic } = t;
-	const {
-		sandbox,
-		layer,
-		profile,
-		item,
-		planner,
-		planning,
-		held,
-		setup,
-		browser,
-		repoTools,
-		platformTool,
-		credential,
-	} = l;
+	const { sandbox, layer, item, planner, planning, held, setup, browser, repoTools, platformTool, credential } = l;
 	// Receipted against the Settings key it names; the ChatGPT plan's tokens count against the daily allowance, as before.
 	const key = usesPlatformModel(meta.harness, credential.model) ? undefined : credential.key;
 	return {
@@ -1810,8 +1794,7 @@ function windlassInputOf(
 		},
 		onPublish:
 			repoTools && !active.item && platformTool("publish")
-				? (request, withdrawn) =>
-						tracked(t, agentPublish(c, meta, active, sandbox, request, withdrawn))
+				? (request, withdrawn) => tracked(t, agentPublish(c, meta, active, sandbox, request, withdrawn))
 				: undefined,
 		// The project's own MCP servers, which Windlass leaves stopped until the user says otherwise; nobody can say so in an item's turn.
 		onServerQuestion: meta.readiness

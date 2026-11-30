@@ -33,18 +33,8 @@
  * scripts/account-check.ts runs them against a database of its own.
  */
 
-import {
-	type AccountSecret,
-	type AccountSecrets,
-	MAX_ACCOUNT_SECRETS,
-	type SecretScope,
-} from "./contract.js";
-import {
-	type OpenedSecret,
-	SecretProblem,
-	type WindlassSecrets,
-	windlassEnvironment,
-} from "./repo-secrets.js";
+import { type AccountSecret, type AccountSecrets, MAX_ACCOUNT_SECRETS, type SecretScope } from "./contract.js";
+import { type OpenedSecret, SecretProblem, type WindlassSecrets, windlassEnvironment } from "./repo-secrets.js";
 import type { DefaultsDb } from "./repository-defaults.js";
 
 /** What an account's sealed value is bound to where a repository's is bound to its repository. No repository's key can be this. */

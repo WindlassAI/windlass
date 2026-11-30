@@ -34,7 +34,6 @@ import {
 	capabilitiesOf,
 	chatgptPays,
 	harnessName,
-	hostedHarness,
 	hostedPayer,
 	itemSignInMethodProblem,
 	keyProviders,
@@ -91,10 +90,7 @@ export type ReportedAgent = Pick<
 	NonNullable<MachineSummary["harnesses"]>[number],
 	"id" | "signIn" | "method" | "modes" | "platformKeys" | "machineProviders" | "keyRelay" | "paysWith" | "screenshots"
 >;
-export type MachineFacts = Pick<
-	MachineSummary,
-	"name" | "os" | "arch" | "egress" | "warnings" | "screenshots"
-> & {
+export type MachineFacts = Pick<MachineSummary, "name" | "os" | "arch" | "egress" | "warnings" | "screenshots"> & {
 	profiles: readonly ListedProfile[];
 	harnesses?: readonly ReportedAgent[];
 };

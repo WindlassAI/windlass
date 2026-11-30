@@ -2019,11 +2019,7 @@ export const agentSession = actor({
 				...(input.place.kind === "hosted" && isHostedSize(input.hostedSize) && { hostedSize: input.hostedSize }),
 				harness: input.harness,
 				profile: input.profile,
-				...initialSessionModes(
-					input.harness,
-					!!input.origin,
-					input.codexModes ?? input.harnessOptions?.modes,
-				),
+				...initialSessionModes(input.harness, !!input.origin, input.codexModes ?? input.harnessOptions?.modes),
 				...(input.harnessOptions && { harnessModels: initialHarnessModels(input.harnessOptions) }),
 				...(input.mode !== undefined && { mode: input.mode }),
 				model: String(input.model),

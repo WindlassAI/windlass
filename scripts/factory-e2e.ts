@@ -1073,7 +1073,6 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 			const profile = "docker-hardened";
 			await user.saveRepositorySecret({
 				repositoryId: harbor.id,
-				profile,
 				name: "TEST_VALUE",
 				scope: "agent",
 				value: "fixture-secret-value",
@@ -1575,7 +1574,6 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 				await user.saveRepositorySetup({ repositoryId: harbor.id, command: "sh index/setup.sh" });
 				await user.saveRepositorySecret({
 					repositoryId: harbor.id,
-					profile: "docker-hardened",
 					name: "SETUP_FIXTURE",
 					scope: "setup",
 					value: "fixture-only",
@@ -2467,24 +2465,20 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 		await check(
 			"reviewer: actual turn offer, independent filing, head, comment, ownership and both ledgers",
 			async () => {
-				const profile = "docker-hardened";
 				await user.saveRepositoryDefaults({ repositoryId: harbor.id, screenshots: true });
 				await user.saveRepositorySecret({
 					repositoryId: harbor.id,
-					profile,
 					name: "BUILD_ONLY",
 					scope: "agent",
 					value: "fixture-builder-only-value",
 				});
 				await user.saveRepositorySecret({
 					repositoryId: harbor.id,
-					profile,
 					name: "SETUP_ONLY",
 					scope: "setup",
 					value: "fixture-setup-only-value",
 				});
 				await user.saveAccountSecret({
-					profile,
 					name: "ACCOUNT_ONLY",
 					scope: "agent",
 					value: "fixture-account-only-value",
@@ -5206,62 +5200,6 @@ async function machineChecks(): Promise<void> {
 			15_000,
 		);
 
-		await check("machine: the owner policy gates personal and item launches", async () => {
-			const profile = "docker-hardened";
-			const waiting = await user.createSession({ place, profile });
-			runner.fake.report.allowedProfiles = ["docker-hardened"];
-			runner.report();
-			try {
-				const machine = await waitFor(
-					"the owner policy in the Machines page",
-					async () => {
-						const row = (await user.machines())[0];
-						return row?.allowedProfiles?.length === 1 && row;
-					},
-					5_000,
-				);
-				const denied = machine.profiles.find(p => p.id === profile);
-				assert(
-					denied?.available === false && denied.unavailableReason?.includes("--allow-profile " + profile),
-					"missing refusal in the launch picker",
-				);
-				assert(
-					machine.profiles.some(p => p.id === "docker-hardened" && p.available),
-					"hardened unavailable",
-				);
-				const message = await refused(() => user.createSession({ place, profile }), "profile_unavailable");
-				assert(message.includes("--allow-profile " + profile), message);
-				const blocked = await user.createItem({ ...task, profile, start: true });
-				const question = (await user.item(blocked.id)).question;
-				assert(question?.text.includes("--allow-profile " + profile), JSON.stringify(question));
-				const creates = runner.creates;
-				const session = client.agentSession.get([auth.profile.uid, waiting.id], { params: { token: auth.token } });
-				await session.prompt({ text: "Write the primes" });
-				const ended = await waitFor(
-					"the pending session’s first turn",
-					async () => (await session.snapshot()).timeline.find(item => item.kind === "turn.ended"),
-					20_000,
-				);
-				assert(
-					ended.outcome === "error" && ended.message?.includes(denied.unavailableReason!) && runner.creates === creates,
-					"a session opened before revocation reached the runner or missed the refusal",
-				);
-				return denied.unavailableReason!;
-			} finally {
-				delete runner.fake.report.allowedProfiles;
-				runner.report();
-				await waitFor(
-					"legacy report to offer both profiles",
-					async () => {
-						const row = (await user.machines())[0];
-						return row?.allowedProfiles?.length === 2 && row.profiles.filter(p => p.available).length === 2;
-					},
-					5_000,
-				);
-				await user.deleteSession(waiting.id);
-			}
-		});
-
 		await check(
 			"machine: a generated title applies to a personal session and leaves an item's title with its builder",
 			async () => {
@@ -5738,7 +5676,7 @@ async function machineChecks(): Promise<void> {
 		await check(
 			"machine: Claude Code's push, fetch_base and publish over MCP say any process may have made them, stop at a turn's limits, and a publish is asked every time",
 			async () => {
-				const { MCP_CALL_WORDS, publishAsksEveryTime } = await import("../server/src/agent-publish.js");
+				const { MCP_CALL_WORDS, PUBLISH_ASKS_EVERY_TIME } = await import("../server/src/agent-publish.js");
 				const { overLimit } = await import("../server/src/platform-tools.js");
 				const lines = async (id: string) =>
 					waitFor(
@@ -5792,7 +5730,7 @@ async function machineChecks(): Promise<void> {
 				const session = client.agentSession.get([auth.profile.uid, person.id], { params: { token: auth.token } });
 				try {
 					const unasked = await refused(() => session.setPublishUnasked({ unasked: true }), "publish_blocked");
-					assert(unasked === publishAsksEveryTime("Claude Code"), unasked);
+					assert(unasked === PUBLISH_ASKS_EVERY_TIME, unasked);
 					await session.prompt({ text: "Push and publish (platformpush)." });
 					const question = await waitFor(
 						"the publish question",
@@ -5846,9 +5784,7 @@ async function machineChecks(): Promise<void> {
 				CI_WAIT_MS,
 			);
 			assert(
-				[...runner.boxes.values()].some(
-					box => box.sessionId === item.sessionId && box.profile === "docker-hardened",
-				),
+				[...runner.boxes.values()].some(box => box.sessionId === item.sessionId && box.profile === "docker-hardened"),
 				"the selected machine profile was not used",
 			);
 			assert(review.reviewerSessionId, "missing machine reviewer");
@@ -6682,7 +6618,7 @@ try {
 				marks.prompts.length === 0 && marks.taint === null,
 				`the fix turn reached Windlass marked: ${JSON.stringify(marks)}`,
 			);
-			const { hardenedUnmarkedNote, untrustedWords } = await import("../server/src/factory/untrusted.js");
+			const { labelledNote, untrustedWords } = await import("../server/src/factory/untrusted.js");
 			const timeline = (
 				await client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } }).snapshot()
 			).timeline;
@@ -6692,7 +6628,7 @@ try {
 				"outside text produced a secret prompt or no refusal notice",
 			);
 			const notes = timeline.filter(
-				entry => entry.kind === "platform" && entry.text === hardenedUnmarkedNote([untrustedWords.ci(pull.head)]),
+				entry => entry.kind === "platform" && entry.text === labelledNote("windlass", [untrustedWords.ci(pull.head)]),
 			);
 			assert(
 				notes.length === 1,
@@ -6744,7 +6680,6 @@ try {
 		);
 		// A setup-only account value appeared after the question was shown. It must also prevent a repository shadow.
 		await user.saveAccountSecret({
-			profile: "docker-hardened",
 			name: q.secret.name,
 			scope: "setup",
 			value: randomBytes(32).toString("hex"),
@@ -6761,12 +6696,10 @@ try {
 			"save conflict did not reopen the question with the error",
 		);
 		assert(
-			(await user.accountSecrets({ profile: "docker-hardened" })).secrets.some(
-				s => s.name === q.secret!.name && s.scope === "setup",
-			),
+			(await user.accountSecrets()).secrets.some(s => s.name === q.secret!.name && s.scope === "setup"),
 			"save widened the existing scope",
 		);
-		await user.deleteAccountSecret({ profile: "docker-hardened", name: q.secret.name });
+		await user.deleteAccountSecret({ name: q.secret.name });
 		await refused(
 			() => session.setRequestedSecret({ requestId: q.id, name: q.secret!.name, value: requestedValue }),
 			"item_conflict",
@@ -6780,7 +6713,7 @@ try {
 			),
 			"the sandbox did not receive the value and continuation",
 		);
-		const list = await user.repositorySecrets({ repositoryId: harbor.id, profile: "docker-hardened" });
+		const list = await user.repositorySecrets({ repositoryId: harbor.id });
 		assert(
 			list.secrets.some(s => s.name === q.secret!.name && s.scope === "agent"),
 			"repository secret missing",
@@ -6792,7 +6725,7 @@ try {
 			"value escaped into a public view or log",
 		);
 		await user.actOnItem({ id: item.id, action: { kind: "cancel" } });
-		await user.deleteRepositorySecret({ repositoryId: harbor.id, profile: "docker-hardened", name: q.secret.name });
+		await user.deleteRepositorySecret({ repositoryId: harbor.id, name: q.secret.name });
 		return "repository secret reached the next turn";
 	});
 
@@ -6828,8 +6761,8 @@ try {
 					"an existing name raised a question",
 				);
 			} finally {
-				if (store === "repository") await user.deleteRepositorySecret({ profile, name, repositoryId: harbor.id });
-				else await user.deleteAccountSecret({ profile, name });
+				if (store === "repository") await user.deleteRepositorySecret({ name, repositoryId: harbor.id });
+				else await user.deleteAccountSecret({ name });
 			}
 		}
 		return "both setup-only names were refused";
@@ -6923,11 +6856,9 @@ try {
 			request.notice?.includes("saved for your account: every agent of yours will have it"),
 			"account reach missing from the request",
 		);
-		const name = request.name,
-			profile = created.profile;
+		const name = request.name;
 		const saved = await user.saveAccountSecret({
 			name,
-			profile,
 			scope: "agent",
 			value: randomBytes(32).toString("hex"),
 		});
@@ -6935,12 +6866,12 @@ try {
 			() => session.setRequestedSecret({ requestId: request.id, name, value: requestedValue }),
 			"secret_exists",
 		);
-		const after = await user.accountSecrets({ profile });
+		const after = await user.accountSecrets();
 		assert(
 			after.secrets.find(s => s.name === name)?.updatedAt === saved.secrets.find(s => s.name === name)?.updatedAt,
 			"existing account entry was rewritten",
 		);
-		await user.deleteAccountSecret({ name, profile });
+		await user.deleteAccountSecret({ name });
 		await session.setRequestedSecret({ requestId: request.id, name: request.name, value: requestedValue });
 		const snapshot = await waitFor(
 			"the next turn’s sandbox",
@@ -6954,7 +6885,7 @@ try {
 			},
 			90_000,
 		);
-		const list = await user.accountSecrets({ profile: created.profile });
+		const list = await user.accountSecrets();
 		assert(
 			!snapshot.secretRequest && list.secrets.some(s => s.name === request.name && s.scope === "agent"),
 			"the account request was not fulfilled",
@@ -6963,7 +6894,7 @@ try {
 			!JSON.stringify([snapshot, list, main.text]).includes(requestedValue),
 			"value escaped into a public view or log",
 		);
-		await user.deleteAccountSecret({ profile: created.profile, name: request.name });
+		await user.deleteAccountSecret({ name: request.name });
 		return "account secret reached the next turn";
 	});
 

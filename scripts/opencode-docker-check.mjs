@@ -58,12 +58,12 @@ const { channelTurn } = await import("../fixtures/opencode/channel.mjs");
 const { containerName } = await import("../server/src/sandbox/sandboxes.ts");
 const cmd = async (args, opts) => (await docker(args, { check: true, timeoutMs: 45_000, ...opts })).stdout.trim();
 const ok = message => console.log("PASS  " + message);
-const executor = mode => new Executor(identity, {}, false, false, ["docker-hardened"], { mode, allow: [] }, true);
+const executor = mode => new Executor(identity, {}, false, false, { mode, allow: [] }, true);
 const owner = executor("restricted");
 const profile = "docker-hardened";
 const saved = new Map();
 async function create(session, machine = owner) {
-	const id = await machine.create(session, profile, false, "opencode");
+	const id = await machine.create(session, false, "opencode");
 	const name = containerName("opencode-" + id.slice(-12));
 	const [box] = JSON.parse(await cmd(["container", "inspect", name]));
 	assert.equal(box.Mounts.length, 0);
@@ -303,7 +303,7 @@ async function pushTurn(name, model) {
 }
 await symlink(join(root, "fixtures/claude-relay/docker.cjs"), join(dir, "docker"));
 async function settingsKeyTurns() {
-	const id = await owner.create("keys", profile, false, "opencode");
+	const id = await owner.create("keys", false, "opencode");
 	const anth = "anthropic/claude-opus-4-6";
 	await channelTurn(owner, "keys", id, "default", undefined, undefined, { providers: ["anthropic"] });
 	// One turn can send more than one request (OpenCode also asks for a title), so compare counts rather than fix one.

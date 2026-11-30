@@ -177,7 +177,8 @@ async function main() {
 	if (requestedEgress && command !== "run" && command !== "setup")
 		throw new RunnerError("Use --egress, --egress-allow and --egress-domains with setup or run.");
 	// Taken so that a command line written for an earlier runner still starts: a machine has one profile now.
-	if (values["allow-profile"]) console.log("--allow-profile is no longer used: every sandbox runs its commands directly in its container.");
+	if (values["allow-profile"])
+		console.log("--allow-profile is no longer used: every sandbox runs its commands directly in its container.");
 	if (!agents.every(isMachineHarness))
 		throw new RunnerError("Choose --harness claude, --harness opencode or --harness codex.");
 	for (const id of ["codex", "opencode", "claude"] as const) {
@@ -394,15 +395,7 @@ async function main() {
 				const note = egressNote(paired.current.machineId);
 				console.log(note);
 				audit(null, null, "egress", note);
-				const owner = new Executor(
-					paired.current,
-					limits,
-					values.screenshots,
-					claude,
-					policy,
-					opencode,
-					codex,
-				);
+				const owner = new Executor(paired.current, limits, values.screenshots, claude, policy, opencode, codex);
 				// Quarantine old mounts even when the platform is offline. Docker health refresh
 				// reports and retries an unavailable daemon. Legacy sessions cannot reconnect.
 				await owner.secureCredentialPath().catch(() => {});

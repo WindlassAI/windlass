@@ -210,10 +210,12 @@ async function main(): Promise<number> {
 				listed.length === 1 && listed[0]?.sandboxId === id,
 				`${listed.length} listed`,
 			);
-			const second = await layer.sandboxes.create({ uid: "e2b-check", sessionId: "one-too-many", profile: "e2b-open" }).then(
-				extra => `created ${extra}`,
-				(error: unknown) => messageOf(error),
-			);
+			const second = await layer.sandboxes
+				.create({ uid: "e2b-check", sessionId: "one-too-many", profile: "e2b-open" })
+				.then(
+					extra => `created ${extra}`,
+					(error: unknown) => messageOf(error),
+				);
 			expect(
 				"with the cap at 1, a second sandbox is refused before anything is created",
 				/at most 1 sandbox at the same time/.test(second),

@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseRunnerFrame } from "../server/src/runner/control.js";
-import { codexModes, reportedCodexModes } from "../server/src/sandbox/codex-modes.js";
+import { CODEX_MODE } from "../server/src/contract/profiles.js";
 import { initialSessionModes } from "../server/src/sandbox/profiles.js";
-import { launchModes } from "../web/src/lib/modes.js";
 Object.assign(globalThis, { SANDBOX_IMAGE: "fixture", SHOTS_IMAGE_PIN: "", HARNESS_IMAGES: { codex: "fixture" } });
 test("Codex catalogs have independent model and byte limits on both frame shapes", () => {
 	const options = {
 		models: [{ id: "fixture", name: "Example", efforts: ["low"] }],
 		defaultModel: "fixture",
-		modes: codexModes("docker-hardened"),
+		modes: [CODEX_MODE],
 		checkedAt: 1,
 	};
 	const entry = {
@@ -44,35 +43,6 @@ test("Codex catalogs have independent model and byte limits on both frame shapes
 		}
 	}
 });
-test("the Windlass sandbox profile offers Codex only Read-only and Workspace access, starting in workspace-write", () => {
-	const probed = reportedCodexModes(true);
-	assert.deepEqual(probed, ["agent-full-access", "read-only", "workspace-write"]);
-	assert.deepEqual(reportedCodexModes(false), ["agent-full-access"]);
-	const inner = codexModes("docker-hardened", probed);
-	assert.deepEqual(
-		inner.map(m => m.id),
-		["read-only", "workspace-write"],
-	);
-	// Auto review's reviewer model approves running outside the sandbox: not offered even when a runner reports it.
-	assert.deepEqual(
-		codexModes("docker-hardened", [...probed, "agent"]).map(m => m.id),
-		["read-only", "workspace-write"],
-	);
-	assert.deepEqual(
-		codexModes("docker-hardened", probed).map(m => m.id),
-		["agent-full-access"],
-	);
-	assert.deepEqual(initialSessionModes("docker-hardened", "codex", false, inner), {
-		mode: "workspace-write",
-		availableModes: inner,
-	});
-	assert.equal(
-		initialSessionModes("docker-hardened", "codex", false, codexModes("docker-hardened", probed)).mode,
-		"agent-full-access",
-	);
-	assert.equal(launchModes("codex", { id: "docker-hardened", approval: "auto" })?.default, "workspace-write");
-	assert.equal(launchModes("codex", { id: "docker-hardened", approval: "full" })?.default, "agent-full-access");
-});
 test("Codex reports no sign-in of its own: a plan or a Settings key pays for it on a machine", async () => {
 	const { Executor } = await import("../runner/src/docker-executor.js");
 	const { compactReport } = await import("../server/src/runner/catalog.js");
@@ -81,7 +51,6 @@ test("Codex reports no sign-in of its own: a plan or a Settings key pays for it 
 		{},
 		false,
 		false,
-		["docker-hardened"],
 		{ mode: "open", allow: [] },
 		false,
 		true,
@@ -108,7 +77,6 @@ test("Codex reports no sign-in of its own: a plan or a Settings key pays for it 
 let codexInit: Record<string, unknown> = {};
 let sessionNew: { mcpServers?: unknown[] } | undefined;
 async function scriptedCodexTurn(
-	profile: "docker-hardened" | "docker-hardened",
 	during: (emit: (frame: unknown) => void, sessionId: string, promptId: unknown) => void,
 	answered: (frame: { id: unknown; result?: unknown }) => boolean,
 	/** legacy: modes only in session/new's `modes` (no mode config option), so the client uses session/set_mode. */
@@ -128,7 +96,7 @@ async function scriptedCodexTurn(
 	const permissions: unknown[] = [];
 	let finished = false;
 	const sandbox = {
-		profile,
+		profile: "docker-hardened",
 		cwd: "/workspace",
 		async stopLeftovers() {
 			return 0;
@@ -143,7 +111,7 @@ async function scriptedCodexTurn(
 			});
 			const emit = (frame: unknown) =>
 				queueMicrotask(() => opts.onStdout!(JSON.stringify({ jsonrpc: "2.0", ...(frame as object) }) + "\n"));
-			let mode = legacy?.openIn ?? (profile === "docker-hardened" ? "agent-full-access" : "workspace-write");
+			let mode = legacy?.openIn ?? "agent-full-access";
 			const options = (current: string) =>
 				opened.configOptions
 					.filter((o: { id: string }) => !legacy || o.id !== "mode")
@@ -246,62 +214,9 @@ const escalated = (sessionId: string) => ({
 		],
 	},
 });
-const edit = (sessionId: string) => ({
-	method: "session/request_permission",
-	id: 1,
-	params: {
-		sessionId,
-		toolCall: {
-			toolCallId: "exec-2",
-			title: "Edit files",
-			locations: [{ path: "/workspace/.codex/config.toml" }],
-			kind: "edit",
-			status: "pending",
-		},
-		options: [
-			{ optionId: "allow_once", name: "Yes, proceed", kind: "allow_once" },
-			{ optionId: "allow_for_session", name: "Yes, and don't ask again for these files", kind: "allow_always" },
-			{ optionId: "cancel", name: "No, and tell Codex what to do differently", kind: "reject_once" },
-		],
-	},
-});
-const declinable = (sessionId: string) => {
-	const frame = escalated(sessionId);
-	frame.id = 2;
-	frame.params.options.splice(2, 0, {
-		optionId: "decline",
-		name: "No, continue without running it",
-		kind: "reject_once",
-	});
-	return frame;
-};
 
-test("on the Windlass sandbox profile every Codex request to leave its sandbox is refused without asking, with a note", async () => {
+test("the container is the boundary: a Codex request reaches the user", async () => {
 	const turn = await scriptedCodexTurn(
-		"docker-hardened",
-		(emit, id) => {
-			emit(escalated(id));
-			emit(edit(id));
-			emit(declinable(id));
-		},
-		() => true,
-	);
-	assert.equal(turn.result.failure, null);
-	assert.deepEqual(turn.asked, [], "the user was asked about a request outside the sandbox");
-	assert.deepEqual(turn.permissions, [
-		{ outcome: { outcome: "selected", optionId: "cancel" } },
-		{ outcome: { outcome: "selected", optionId: "cancel" } },
-		{ outcome: { outcome: "selected", optionId: "decline" } },
-	]);
-	assert.deepEqual(turn.notes, [
-		"Codex asked to run a command outside its sandbox; refused on this profile.",
-		"Codex asked to edit files outside its sandbox; refused on this profile.",
-		"Codex asked to run a command outside its sandbox; refused on this profile.",
-	]);
-});
-test("on the hardened profile, where the container is the boundary, a Codex request still reaches the user", async () => {
-	const turn = await scriptedCodexTurn(
-		"docker-hardened",
 		(emit, id) => emit(escalated(id)),
 		() => true,
 	);
@@ -310,126 +225,76 @@ test("on the hardened profile, where the container is the boundary, a Codex requ
 	assert.deepEqual(turn.permissions, [{ outcome: { outcome: "selected", optionId: "allow_once" } }]);
 	assert.deepEqual(turn.notes, []);
 });
-test("a Codex mode the profile forbids, reported by the agent, ends the turn and stops the agent", {
+test("a Codex mode other than its one, reported by the agent, ends the turn and stops the agent", {
 	timeout: 10_000,
 }, async () => {
 	for (const update of [
-		{ sessionUpdate: "current_mode_update", currentModeId: "agent-full-access" },
+		{ sessionUpdate: "current_mode_update", currentModeId: "workspace-write" },
 		{
 			sessionUpdate: "config_option_update",
 			configOptions: [{ id: "mode", category: "mode", type: "select", currentValue: "agent", options: [] }],
 		},
 	]) {
 		const turn = await scriptedCodexTurn(
-			"docker-hardened",
 			(emit, sessionId) => emit({ method: "session/update", params: { sessionId, update } }),
 			() => false,
 		);
 		assert.equal(turn.result.failure?.reason, "engine");
 		assert.match(
 			turn.result.failure.message,
-			/^Codex switched to the mode “(Container access|agent)”, which this sandbox profile does not allow\. The turn was stopped\.$/,
+			/^Codex switched to the mode “(workspace-write|agent)”, which it does not run in here\. The turn was stopped\.$/,
 		);
 		assert.deepEqual(turn.signals, ["TERM"], "the agent process was left running");
 	}
 });
-test("on the session/set_mode path a Codex mode counts only once Codex opened in it or reported it", {
+test("on the session/set_mode path Codex's mode counts only once Codex opened in it or reported it", {
 	timeout: 10_000,
 }, async () => {
-	const { innerModesReason } = await import("../server/src/sandbox/codex-modes.js");
 	const end = (emit: (frame: unknown) => void, _: string, id: unknown) =>
 		emit({ id, result: { stopReason: "end_turn" } });
 	const ignored = await scriptedCodexTurn(
-		"docker-hardened",
 		() => {},
 		() => false,
 		{ openIn: "read-only", reportSetMode: false },
 	);
-	assert.equal(ignored.result.failure?.message, innerModesReason);
+	assert.equal(ignored.result.failure?.message, "Codex did not take the mode it runs in here.");
 	assert.ok(ignored.methods.includes("session/set_mode"));
 	assert.ok(!ignored.methods.includes("session/prompt"), "a turn was prompted in a mode Codex never reported");
 	for (const legacy of [
 		{ openIn: "read-only", reportSetMode: true },
-		{ openIn: "workspace-write", reportSetMode: false },
+		{ openIn: "agent-full-access", reportSetMode: false },
 	]) {
-		const turn = await scriptedCodexTurn("docker-hardened", end, () => false, legacy);
+		const turn = await scriptedCodexTurn(end, () => false, legacy);
 		assert.equal(turn.result.failure, null, JSON.stringify(legacy));
 		assert.ok(turn.methods.includes("session/prompt"));
 	}
 });
 
-test("a work item runs Codex in Workspace access on the Windlass sandbox profile and Container access on the hardened one", async () => {
-	const { itemModeOf, itemProfiles, itemProfileProblem, worksWithoutAsking } = await import(
-		"../server/src/sandbox/harnesses.js"
-	);
-	assert.deepEqual(itemProfiles("codex"), ["docker-hardened", "docker-hardened"]);
-	assert.equal(itemModeOf("codex", "docker-hardened"), "workspace-write");
-	assert.equal(itemModeOf("codex", "docker-hardened"), "agent-full-access");
+test("a work item runs Codex in Container access, which never asks", async () => {
+	const { itemModeOf, worksWithoutAsking } = await import("../server/src/sandbox/harnesses.js");
+	assert.equal(itemModeOf("codex"), "agent-full-access");
+	assert.equal(itemModeOf("windlass"), undefined);
+	assert.equal(initialSessionModes("codex", true).mode, "agent-full-access");
 	assert.deepEqual(
-		[itemModeOf("claude", "docker-hardened"), itemModeOf("windlass", "docker-hardened")],
-		[undefined, undefined],
+		[worksWithoutAsking("codex"), worksWithoutAsking("claude"), worksWithoutAsking("windlass")],
+		[true, true, false],
 	);
-	assert.equal(itemProfileProblem("codex", "docker-hardened"), null);
-	assert.equal(itemProfileProblem("claude", "docker-hardened"), "A work item runs Claude Code only on “Open”.");
-	assert.equal(initialSessionModes("docker-hardened", "codex", true).mode, "workspace-write");
-	assert.equal(initialSessionModes("docker-hardened", "codex", true).mode, "agent-full-access");
-	// Commands run unasked only in the container; in Codex's sandbox a request to leave it ends the step.
-	assert.deepEqual(
-		[
-			worksWithoutAsking("codex", "docker-hardened"),
-			worksWithoutAsking("codex", "docker-hardened"),
-			worksWithoutAsking("claude"),
-		],
-		[true, false, true],
-	);
-	for (const profile of ["docker-hardened", "docker-hardened"] as const) {
-		const chosen: string[] = [];
-		const end = (emit: (frame: unknown) => void, _: string, id: unknown) =>
-			emit({ id, result: { stopReason: "end_turn" } });
-		const turn = await scriptedCodexTurn(profile, end, () => false, undefined, {
-			unattended: true,
-			mode: itemModeOf("codex", profile),
-			onAcpModes: (id: string) => {
-				chosen.push(id);
-			},
-		});
-		assert.equal(turn.result.failure, null, profile + ": " + JSON.stringify(turn.result.failure));
-		assert.deepEqual(chosen, [itemModeOf("codex", profile)], profile);
-	}
+	const chosen: string[] = [];
+	const end = (emit: (frame: unknown) => void, _: string, id: unknown) =>
+		emit({ id, result: { stopReason: "end_turn" } });
+	const turn = await scriptedCodexTurn(end, () => false, undefined, {
+		unattended: true,
+		mode: itemModeOf("codex"),
+		onAcpModes: (id: string) => {
+			chosen.push(id);
+		},
+	});
+	assert.equal(turn.result.failure, null, JSON.stringify(turn.result.failure));
+	assert.deepEqual(chosen, [itemModeOf("codex")]);
 });
-test("in a work item's turn on the Windlass sandbox profile a request to leave Codex's sandbox is refused and ends the step", {
-	timeout: 10_000,
-}, async () => {
-	const { SANDBOX_ESCAPE_REFUSED } = await import("../server/src/sandbox/codex-modes.js");
+
+test("in a work item's turn a Codex request is allowed once without asking", async () => {
 	const turn = await scriptedCodexTurn(
-		"docker-hardened",
-		(emit, id) => emit(escalated(id)),
-		() => false,
-		undefined,
-		{ unattended: true, mode: "workspace-write" },
-	);
-	assert.deepEqual(turn.asked, [], "the request was put to someone");
-	// Refused although allow_once was offered: the refusal comes before an item's allow-once.
-	assert.deepEqual(turn.permissions, [{ outcome: { outcome: "selected", optionId: "cancel" } }]);
-	assert.ok(turn.methods.includes("session/cancel"), "the turn was not stopped");
-	assert.equal(turn.result.failure?.reason, SANDBOX_ESCAPE_REFUSED);
-	assert.equal(
-		turn.result.failure?.message,
-		"Codex asked to run a command outside its sandbox; refused on this profile.",
-	);
-	assert.deepEqual(turn.notes, ["Codex asked to run a command outside its sandbox; refused on this profile."]);
-	// A person's turn on that profile is refused the same way and goes on.
-	const watched = await scriptedCodexTurn(
-		"docker-hardened",
-		(emit, id) => emit(escalated(id)),
-		() => true,
-	);
-	assert.equal(watched.result.failure, null);
-	assert.ok(!watched.methods.includes("session/cancel"));
-});
-test("in a work item's turn on the hardened profile a Codex request is allowed once without asking", async () => {
-	const turn = await scriptedCodexTurn(
-		"docker-hardened",
 		(emit, id) => emit(escalated(id)),
 		() => true,
 		undefined,
@@ -446,13 +311,13 @@ test("a Codex item gets the platform's MCP server only behind the image's bridge
 	try {
 		// codex-acp 2.9.0 alone: it takes acp servers, but on a port Codex's requirements.toml does not allow.
 		codexInit = { agentCapabilities: { mcpCapabilities: { acp: true, http: true } } };
-		const old = await scriptedCodexTurn("docker-hardened", end, () => false, undefined, item);
+		const old = await scriptedCodexTurn(end, () => false, undefined, item);
 		assert.deepEqual(sessionNew?.mcpServers, []);
 		assert.deepEqual(old.notes, [
 			"Codex here cannot take the platform's tools, so this turn has no report. A newer harness image on the machine has them.",
 		]);
 		codexInit = { ...codexInit, _meta: { "windlass-platform/acpMcp": 1 } };
-		const bridged = await scriptedCodexTurn("docker-hardened", end, () => false, undefined, item);
+		const bridged = await scriptedCodexTurn(end, () => false, undefined, item);
 		assert.deepEqual(sessionNew?.mcpServers, [
 			{ type: "acp", name: "windlass_platform", serverId: "windlass-platform" },
 		]);

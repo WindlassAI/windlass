@@ -867,7 +867,9 @@ export function publishQuestionWords(input: PublishQuestionInput): {
 				? [
 						"This request came over MCP from inside the sandbox: any process there could have made it in the agent's name, so it is asked every time.",
 					]
-				: ["A command the agent ran could have asked this in the agent's name: its commands run beside it in the sandbox."]),
+				: [
+						"A command the agent ran could have asked this in the agent's name: its commands run beside it in the sandbox.",
+					]),
 		],
 		choices: [
 			{ id: PUBLISH_ONCE, label: "Allow once", approve: true, remembers: null },

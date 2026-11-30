@@ -59,19 +59,9 @@ const { docker } = await import("../server/src/sandbox/docker.ts");
 const { channelTurn } = await import("../fixtures/opencode/channel.mjs");
 const { optionsDigest, compactReport } = await import("../server/src/runner/catalog.ts");
 const { parseRunnerFrame } = await import("../server/src/runner/control.ts");
-const { codexModes } = await import("../server/src/sandbox/codex-modes.ts");
 const cmd = async (args, opts) => (await docker(args, { check: true, timeoutMs: 45_000, ...opts })).stdout.trim();
 const who = { machineId, uid: "fixture" };
-const runner = new Executor(
-	who,
-	{ slots: null },
-	false,
-	false,
-	["docker-hardened"],
-	{ mode: "restricted", allow: [] },
-	false,
-	true,
-);
+const runner = new Executor(who, { slots: null }, false, false, { mode: "restricted", allow: [] }, false, true);
 const args = ["--filter", "label=dev.windlass-platform.machine=" + machineId];
 const boxes = [];
 const boxName = id => "wlp-session-codex-" + id.slice(-12);
@@ -194,7 +184,7 @@ async function check() {
 	assert.ok(parseRunnerFrame(JSON.stringify({ kind: "catalog", id: "codex", options: catalog })));
 	assert.ok(parseRunnerFrame(JSON.stringify(compactReport(report))));
 	assert.ok(optionsDigest(catalog));
-	boxes.push(await runner.create("first", "docker-hardened", false, "codex"));
+	boxes.push(await runner.create("first", false, "codex"));
 	const first = boxName(boxes[0]);
 	await assert.rejects(
 		runner.turnCredentials("codex-" + boxes[0].slice(-12), "codex", {}),
@@ -203,7 +193,7 @@ async function check() {
 	await keyTurn("first", boxes[0]);
 	assert.match(await cmd(["logs", upstream]), /settings POST \/model-relay\/v1\/responses/);
 	console.log("PASS Codex with a Settings key and no machine login.");
-	boxes.push(await runner.create("second", "docker-hardened", false, "codex"));
+	boxes.push(await runner.create("second", false, "codex"));
 	const lease = await keyLease("codex-" + boxes[0].slice(-12));
 	try {
 		assert.equal(
@@ -258,34 +248,8 @@ async function check() {
 		timeline.sql.close();
 	}
 	assert.equal(await scan(boxName(boxes[1])), 0);
-	const sandboxRunner = new Executor(
-		who,
-		{ slots: null },
-		false,
-		false,
-		["docker-hardened", "docker-hardened"],
-		{ mode: "restricted", allow: [] },
-		false,
-		true,
-	);
-	await sandboxRunner.loginChanged(true);
-	const sandboxReport = sandboxRunner.report().harnesses[0];
-	if (sandboxReport.modes.includes("workspace-write")) {
-		assert.deepEqual(sandboxReport.modes, ["agent-full-access", "read-only", "workspace-write"]);
-		assert.doesNotThrow(() => sandboxRunner.requireHarness("docker-hardened", "codex"));
-		assert.deepEqual(
-			codexModes("docker-hardened", sandboxReport.modes).map(m => m.id),
-			["read-only", "workspace-write"],
-		);
-		const inner = await sandboxRunner.create("third", "docker-hardened", false, "codex");
-		boxes.push(inner);
-		assert.equal(await cmd(["exec", boxName(inner), "printenv", "INITIAL_AGENT_MODE"]), "workspace-write");
-		assert.equal(await cmd(["exec", boxName(boxes[1]), "printenv", "INITIAL_AGENT_MODE"]), "agent-full-access");
-	} else {
-		assert.deepEqual(sandboxReport.modes, ["agent-full-access"]);
-		assert.throws(() => sandboxRunner.requireHarness("docker-hardened", "codex"), /sandbox probe/);
-	}
-	console.log("Probed modes:", sandboxReport.modes.join(", "));
+	assert.deepEqual(runner.report().harnesses[0].modes, ["agent-full-access"]);
+	assert.equal(await cmd(["exec", boxName(boxes[1]), "printenv", "INITIAL_AGENT_MODE"]), "agent-full-access");
 	for (const file of (await readdir(dir)).filter(f => /^audit-.*\.jsonl$/.test(f) || f === "status.json"))
 		observe(await readFile(join(dir, file), "utf8"));
 	console.log(

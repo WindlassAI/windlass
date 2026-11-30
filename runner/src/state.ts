@@ -162,12 +162,7 @@ export function egressNote(id: string) {
 		listedHosts(domains).map(host => (platformHostNote(host) ? `${host} (${platformHostNote(host)})` : host));
 	return `Network egress is ${mode}.${only ? " Only these public hosts: " + only.join(", ") + "." : ""}${allow.length ? " Allowed hosts: " + allow.join(", ") : ""}`;
 }
-export function storePair(
-	current: Identity,
-	key: KeyObject,
-	platform: string,
-	pin?: Pin,
-) {
+export function storePair(current: Identity, key: KeyObject, platform: string, pin?: Pin) {
 	const prior = loadPair();
 	const previous = prior ? [...prior.previous, prior.current].filter(m => m.machineId !== current.machineId) : [];
 	// Commit the policy before publishing the new key, including for standalone pairing.

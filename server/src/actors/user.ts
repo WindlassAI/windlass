@@ -132,7 +132,6 @@ import {
 	type RepositoryView,
 	type MachineSummary,
 	type MachineHostUpdate,
-	type SandboxProfile,
 	type SavedRepository,
 	type SecretScope,
 	type SessionSummary,
@@ -1358,11 +1357,7 @@ async function makeSession(
 		if (offered?.optionsDigest && !catalog)
 			throw new UserError("The machine’s current model list could not be read. Try again.", { code: "bad_input" });
 		const options = credentials ? hostedCatalog(harness, credentials) : availableCatalog(catalog ?? undefined, offered);
-		const modes = initialSessionModes(
-			harness,
-			!!item,
-			fixedModes ? [CODEX_MODE] : options?.modes,
-		);
+		const modes = initialSessionModes(harness, !!item, fixedModes ? [CODEX_MODE] : options?.modes);
 		if (input.mode !== undefined) {
 			if (
 				typeof input.mode !== "string" ||
@@ -3333,10 +3328,7 @@ export const user = actor({
 			}
 		},
 
-		deleteRepositorySecret: async (
-			c,
-			input: { repositoryId: GithubId; name: string },
-		): Promise<RepositorySecrets> => {
+		deleteRepositorySecret: async (c, input: { repositoryId: GithubId; name: string }): Promise<RepositorySecrets> => {
 			const user = requireUser(c);
 			const project = setupKeyOf(input?.repositoryId);
 			const name = boundedText(input?.name, 200);

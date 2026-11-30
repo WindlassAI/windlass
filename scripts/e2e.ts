@@ -1278,10 +1278,7 @@ async function main(server: Server | null): Promise<void> {
 	});
 
 	await check("Windlass refuses full on a command-sandbox profile at creation", async () => {
-		return await refused(
-			() => userConn.createSession({ profile: "docker-hardened", mode: "full" }),
-			"bad_input",
-		);
+		return await refused(() => userConn.createSession({ profile: "docker-hardened", mode: "full" }), "bad_input");
 	});
 
 	for (const [profile, expected] of [
@@ -7609,10 +7606,7 @@ async function serverApprovalChecks(
 			const [now] = withIt.servers;
 			assert(now?.state === "running" && now.tools === 1 && now.origin === "user", `with its secret: ${plain(withIt)}`);
 			// Its user says it may also go where the agent's commands could read it: the scope alone is saved, no value comes back, and the server starts in every profile.
-			await refused(
-				() => mine.saveAccountSecret({ name: "NOT_SAVED", scope: "agent" }),
-				"secret_not_found",
-			);
+			await refused(() => mine.saveAccountSecret({ name: "NOT_SAVED", scope: "agent" }), "secret_not_found");
 			const wide = await mine.saveAccountSecret({ name: "NOTES_TOKEN", scope: "agent" });
 			assert(
 				wide.secrets[0]?.scope === "agent" && !plain(wide).includes(value),
@@ -7631,8 +7625,7 @@ async function serverApprovalChecks(
 			// Another user has none of it.
 			const theirs = await userOf(bo).account();
 			assert(
-				theirs.servers.length === 0 &&
-					(await userOf(bo).accountSecrets()).secrets.length === 0,
+				theirs.servers.length === 0 && (await userOf(bo).accountSecrets()).secrets.length === 0,
 				`another user's account: ${plain(theirs.servers)}`,
 			);
 
@@ -7640,10 +7633,7 @@ async function serverApprovalChecks(
 			const models = (await mine.models()).models.map(model => model.id);
 			await mine.saveAccountDefaults({ model: models[models.length - 1] });
 			const defaults = await mine.saveAccountDefaults({ profile: profile as never });
-			assert(
-				defaults.model === models[models.length - 1],
-				`the defaults: ${plain(defaults)}`,
-			);
+			assert(defaults.model === models[models.length - 1], `the defaults: ${plain(defaults)}`);
 			await refused(() => mine.saveAccountDefaults({ model: "no-such-model" }), "bad_model");
 			assert((await mine.deletePersonalServer("notes")).servers.length === 0, "the server was not deleted");
 			const after = await turn("Write a short program once more");

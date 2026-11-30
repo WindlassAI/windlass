@@ -74,7 +74,7 @@ const bad = (message: string) => new UserError(message, { code: "bad_input" });
 function view(row: Row): Schedule {
 	return {
 		id: row.id,
-		...(readStored<Spec>(row.spec)),
+		...readStored<Spec>(row.spec),
 		enabled: row.enabled === 1,
 		createdAt: row.created_at,
 		nextRunAt: row.next_at,

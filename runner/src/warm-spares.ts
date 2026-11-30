@@ -67,15 +67,7 @@ const RECIPE_TTL = 24 * 60 * 60_000;
 /** Only fixed reason codes may reach the service log. Docker and setup errors can contain secrets. */
 export class SpareBuildError extends Error {
 	constructor(
-		readonly reason:
-			| "disk"
-			| "bound"
-			| "private-data"
-			| "snapshot"
-			| "clone"
-			| "base"
-			| "setup"
-			| "changed-base",
+		readonly reason: "disk" | "bound" | "private-data" | "snapshot" | "clone" | "base" | "setup" | "changed-base",
 	) {
 		super(reason);
 	}

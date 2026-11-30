@@ -289,4 +289,3 @@ export const SECRET_FILE_SCRIPT =
 	'set -eu; umask 077; tmp="$1.tmp"; trap \'rm -f -- "$tmp"\' EXIT; rm -f -- "$tmp"; set -C; cat > "$tmp"; mv -fT -- "$tmp" "$1"';
 
 export const RUN_TAG = /^[A-Za-z0-9_-]+$/;
-

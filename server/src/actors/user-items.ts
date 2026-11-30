@@ -2344,16 +2344,7 @@ export const itemActions = {
 				const task = { ...job.task, resolved: run };
 				const route =
 					job.route ?? bindRoute(task, feature.place, false, plannerMachines([...c.vars.machines.values()]));
-				const fit = await childLaunch(
-					c,
-					job.id,
-					request.settings,
-					task,
-					route,
-					job.warm ?? [],
-					agentModels,
-					target.id,
-				);
+				const fit = await childLaunch(c, job.id, request.settings, task, route, job.warm ?? [], agentModels, target.id);
 				if (!fit.decision) {
 					if (job.dispatchKey)
 						await parentActor.internalFact({

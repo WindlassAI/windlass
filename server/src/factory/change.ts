@@ -4,7 +4,6 @@ import type { OutOfMemory } from "../sandbox/api.js";
 import {
 	MAX_ITEM_BODY_CHARS,
 	outOfMemoryWords,
-	type HarnessId,
 	type ReviewRecord,
 	type TurnOutcome,
 	type Verified,

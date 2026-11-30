@@ -555,14 +555,11 @@ const value = () => `v_${randomBytes(18).toString("base64url")}`;
 		absent === "not found" && all("SELECT name FROM account_secret").length === 2,
 	);
 	await saveAccountSecret(db, "TRACKER_TOKEN", "setup", undefined, 30);
-	const listed = listedAccountSecrets(
-		rows as Array<{ name: string; scope: string; updated_at: number }>,
-		[
-			{ name: "TRACKER_TOKEN", project: "github:7101", label: "acme/harbor" },
-			{ name: "TRACKER_TOKEN", project: "github:7190", label: "" },
-			{ name: "UNRELATED", project: "github:7102", label: "ada/tide-tables" },
-		],
-	);
+	const listed = listedAccountSecrets(rows as Array<{ name: string; scope: string; updated_at: number }>, [
+		{ name: "TRACKER_TOKEN", project: "github:7101", label: "acme/harbor" },
+		{ name: "TRACKER_TOKEN", project: "github:7190", label: "" },
+		{ name: "UNRELATED", project: "github:7102", label: "ada/tide-tables" },
+	]);
 	expect(
 		"the list a client gets has names and times and no value, sealed or not",
 		!plain(listed).includes(next) &&

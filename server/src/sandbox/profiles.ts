@@ -11,14 +11,7 @@
  * a profile that confined commands are read as the place's profile (contract/profiles.ts, `readStored`).
  */
 
-import type {
-	EgressMode,
-	HarnessId,
-	SandboxProfile,
-	SandboxProfileId,
-	SessionMode,
-	SessionSummary,
-} from "../contract.js";
+import type { EgressMode, HarnessId, SandboxProfile, SessionMode, SessionSummary } from "../contract.js";
 import { itemModeOf, machineHarness } from "./harnesses.js";
 import { hostedNetworkText } from "./hosted-network.js";
 import { CODEX_MODE, WINDLASS_MODES, openLine } from "../contract/profiles.js";

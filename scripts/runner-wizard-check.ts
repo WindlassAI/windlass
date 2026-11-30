@@ -359,9 +359,7 @@ test("a section asks only its own questions, and needs a pairing", async () => {
 	assert.deepEqual(await run(p, fx, { kind: "section", section: "opencode" }), { outcome: "done" });
 	p.done();
 	assert.ok(
-		did.includes(
-			`start --platform ${platform} --harness codex --harness opencode --egress restricted`,
-		),
+		did.includes(`start --platform ${platform} --harness codex --harness opencode --egress restricted`),
 		did.join("\n"),
 	);
 	const unpaired = machine();
@@ -450,10 +448,7 @@ test("--connect stops when the pairing is denied, keeps a pairing it has and lea
 	assert.deepEqual(await runWizard(again.prompter, kept.fx, { kind: "connect" }, { platform }), { outcome: "done" });
 	assert.ok(!kept.did.some(d => d.startsWith("pair ")));
 	assert.ok(again.read().some(e => e.event === "log" && /already paired/.test(e.text)));
-	assert.match(
-		kept.did.find(d => d.startsWith("start ")) ?? "",
-		/--harness codex --egress/,
-	);
+	assert.match(kept.did.find(d => d.startsWith("start ")) ?? "", /--harness codex --egress/);
 	// A paired machine whose runner runs is left alone.
 	const running = machine({ paired: true, service: "running" });
 	const quiet = events();
@@ -466,12 +461,7 @@ test("--connect stops when the pairing is denied, keeps a pairing it has and lea
 });
 
 test("the start flags come from the choices", () => {
-	assert.deepEqual(startFlags(platform, {}), [
-		"--platform",
-		platform,
-		"--egress",
-		"restricted",
-	]);
+	assert.deepEqual(startFlags(platform, {}), ["--platform", platform, "--egress", "restricted"]);
 	assert.deepEqual(
 		startFlags(platform, {
 			agents: ["claude"],
@@ -480,17 +470,7 @@ test("the start flags come from the choices", () => {
 			limits: { snapshotDisk: "10GB", keepFree: "40GB" },
 			extra: ["--slot-cpus", "2"],
 		}),
-		[
-			"--platform",
-			platform,
-			"--harness",
-			"claude",
-			"--screenshots",
-			"--egress",
-			"open",
-			"--slot-cpus",
-			"2",
-		],
+		["--platform", platform, "--harness", "claude", "--screenshots", "--egress", "open", "--slot-cpus", "2"],
 	);
 	assert.deepEqual(
 		startFlags(platform, {

@@ -46,13 +46,7 @@
 import { createHash, createPublicKey } from "node:crypto";
 import { endpointShape, helloFields, removalFields, welcomeFields } from "./frame-auth.js";
 import { MACHINE_HARNESS_IDS, type HarnessOptions, type MachineProbe, type PlatformConnection } from "../contract.js";
-import {
-	MIN_RUNNER_VERSION,
-	machineProfile,
-	outdatedRunner,
-	type MachineProfile,
-	positiveLimit,
-} from "./protocol.js";
+import { MIN_RUNNER_VERSION, machineProfile, outdatedRunner, type MachineProfile, positiveLimit } from "./protocol.js";
 import {
 	type Assert,
 	type Of,

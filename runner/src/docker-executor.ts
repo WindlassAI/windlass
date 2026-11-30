@@ -14,8 +14,6 @@ import { digest, type SnapshotSelection, type SnapshotSource } from "../../serve
 import { availableParallelism, freemem, loadavg, totalmem } from "node:os";
 import { MODEL_PROVIDERS, type HarnessOptions, type ModelProvider } from "../../server/src/contract.js";
 import { CODEX_MODE } from "../../server/src/contract/profiles.js";
-import { commonRunFlags } from "../../server/src/sandbox/profiles.js";
-import { tmpName } from "../../server/src/sandbox/docker.js";
 import { currentProvider, installedProvider } from "./opencode-login.js";
 import {
 	ensureRelay,
@@ -30,7 +28,13 @@ import {
 import { probeHarnessOptions } from "./harness-options.js";
 import claudePackage from "../../sandbox/harness/claude/package.json";
 import { MAX_REPORTED_SANDBOXES, type Report } from "../../server/src/runner/control.js";
-import { MACHINE_PROFILE, machineProfile, type Args, type Operation, type Value } from "../../server/src/runner/protocol.js";
+import {
+	MACHINE_PROFILE,
+	machineProfile,
+	type Args,
+	type Operation,
+	type Value,
+} from "../../server/src/runner/protocol.js";
 import { BackupStore, dockerBackupIO } from "./session-backups.js";
 import { ENVIRONMENT_SLOT_WAIT, SandboxUserError } from "../../server/src/sandbox/api.js";
 import { LABEL, LABEL_ARG, docker } from "../../server/src/sandbox/docker.js";
@@ -236,7 +240,7 @@ export class Executor extends MachineDocker {
 		}
 	}
 	private async buildSpare(raw: string, spec: SpareSpec, signal: AbortSignal) {
-		const { spare, profile, harness, prepared, screenshots, size, mirrorRepo } = spec.args;
+		const { spare, harness, prepared, screenshots, size, mirrorRepo } = spec.args;
 		const { uid } = this.identity;
 		if (read(this.claimFile(raw)) !== undefined) throw new SpareBuildError("bound");
 		if ((await this.disk()) <= Math.max(5e9, this.storeLimits().free)) throw new SpareBuildError("disk");
@@ -848,8 +852,7 @@ export class Executor extends MachineDocker {
 			const harnessMatches = !harness
 				? !prefixed
 				: isMachineHarness(harness) && (prefixed ? prefixed === harness : MACHINE_HARNESSES[harness].unprefixedNames);
-			if (!raw || !harnessMatches || !NAME.test(sessionId) || !machineProfile(profile))
-				continue;
+			if (!raw || !harnessMatches || !NAME.test(sessionId) || !machineProfile(profile)) continue;
 			const id = externalId(this.identity.machineId, raw);
 			found.add(id);
 			const box = this.boxes.get(id) ?? {
@@ -984,7 +987,7 @@ export class Executor extends MachineDocker {
 				await this.refreshCodexOptions();
 				this.freeDiskBytes = await this.disk();
 			});
-		} catch (error) {
+		} catch {
 			if (signal.aborted) return;
 			this.freeDiskBytes = null;
 		}
@@ -1092,7 +1095,10 @@ export class Executor extends MachineDocker {
 				: {}),
 			...(this.screenshots ? { screenshots: true } : {}),
 			// A server released before sandboxes ran commands directly refuses a report without this field.
-			commandSandbox: { ok: false, reason: "This runner makes no command sandbox: commands run directly in the container." },
+			commandSandbox: {
+				ok: false,
+				reason: "This runner makes no command sandbox: commands run directly in the container.",
+			},
 			freeDiskBytes: this.freeDiskBytes,
 			storeLimits: this.reportedStoreLimits(),
 			sandboxes: [...this.boxes.entries()]

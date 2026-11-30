@@ -224,14 +224,6 @@ test("the matrix is the committed one", () => {
 // Today's rules
 
 const ROLE_CODES = ["role_is_windlass_only", "agent_quick_only", "agent_sessions_only"];
-/** Rules that answer before an agent's profile is looked at. */
-const EARLIER = [
-	...ROLE_CODES,
-	"runner_outdated",
-	"runner_signing_disabled",
-	"machine_not_connected",
-	"machine_lacks_agent",
-];
 const PAYER_CODES = ["nothing_pays", "not_signed_in", "sign_in_unknown", "model_not_payable"];
 const part = (agent: HarnessId) =>
 	({
@@ -291,10 +283,7 @@ test("it decides as today's rules do", () => {
 						worksWithoutAsking(agent),
 						quick.notes.some(n => n.code === "works_without_asking"),
 					);
-				const run = resolveRun(
-					{ item: { place: { machine: machine.machineId }, harness: agent } },
-					"builder",
-				);
+				const run = resolveRun({ item: { place: { machine: machine.machineId }, harness: agent } }, "builder");
 				same("checkRunPlace", name, ask("quick"), !checkRunPlace(run, [machine]).wait, quick.ok);
 				same(
 					"choosePlacement",
@@ -726,9 +715,7 @@ test("a Windlass part with no model of its own is judged on the default of the p
 
 test("a part refused for good at review waits for nothing, whether or not its agent can run", () => {
 	const review = (needs: object, credentials: HostedCredential[]) => {
-		const task = { ...(part("windlass") as object), needs } as never as Parameters<
-			typeof reviewPart
-		>[0];
+		const task = { ...(part("windlass") as object), needs } as never as Parameters<typeof reviewPart>[0];
 		reviewPart(task, undefined, { kind: "hosted" }, false, {
 			machines: [],
 			hostedProfiles: ["docker-hardened"],

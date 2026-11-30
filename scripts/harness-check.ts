@@ -1613,16 +1613,12 @@ async function clientCheck(state: string) {
 		const { initialSessionModes } = await import("../server/src/sandbox/profiles.js");
 		assert.equal(initialSessionModes("claude", true).mode, "bypassPermissions");
 		assert.equal(
-			initialSessionModes("claude", true, [{ id: "default", name: "Manual", description: null }])
-				.mode,
+			initialSessionModes("claude", true, [{ id: "default", name: "Manual", description: null }]).mode,
 			"bypassPermissions",
 		);
 		assert.equal(initialSessionModes("opencode", true).mode, "build");
 		assert.equal(initialSessionModes("claude", false).mode, "auto");
-		assert.deepEqual(
-			[CLAUDE.itemMode, OPENCODE.itemMode],
-			["bypassPermissions", "build"],
-		);
+		assert.deepEqual([CLAUDE.itemMode, OPENCODE.itemMode], ["bypassPermissions", "build"]);
 		answers.length = 0;
 		methods.length = 0;
 		const chosen: string[] = [];

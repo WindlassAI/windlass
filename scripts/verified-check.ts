@@ -46,7 +46,13 @@ import {
 	withVerifiedSection,
 	workFlags,
 } from "../server/src/verified.js";
-import { PLATFORM_APPROVAL, PLATFORM_WAKE, TURN_TIME_HOOK, platformConfig, projectChecks } from "../server/src/windlass-config.js";
+import {
+	PLATFORM_APPROVAL,
+	PLATFORM_WAKE,
+	TURN_TIME_HOOK,
+	platformConfig,
+	projectChecks,
+} from "../server/src/windlass-config.js";
 import { OkReport } from "./check-report.js";
 /** The platform's own hooks, which every configuration it writes has (windlass-config.ts `TURN_TIME_HOOK`). */
 const HOOKS = { beforeTool: [TURN_TIME_HOOK] };
@@ -181,7 +187,8 @@ const strays = platformConfig(
 );
 expect(
 	"where the checks are named when the session is opened the file gets none, and required checks or a verify setting a command left there go too",
-	strays?.config === `${JSON.stringify({ model: "gpt-6-luna", hooks: HOOKS, wake: PLATFORM_WAKE, approval: PLATFORM_APPROVAL }, null, 2)}\n` &&
+	strays?.config ===
+		`${JSON.stringify({ model: "gpt-6-luna", hooks: HOOKS, wake: PLATFORM_WAKE, approval: PLATFORM_APPROVAL }, null, 2)}\n` &&
 		strays.changed,
 );
 expect(

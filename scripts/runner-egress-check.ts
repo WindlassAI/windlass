@@ -161,7 +161,7 @@ test("restoring a kept restricted session prepares the current helper image pin"
 			{ mode: 0o700 },
 		);
 		process.env.PATH = dir + ":" + path;
-		const owner = new Executor({ uid: "u_test", machineId: "m_fixture" }, {}, false, false, ["docker-hardened"], {
+		const owner = new Executor({ uid: "u_test", machineId: "m_fixture" }, {}, false, false, {
 			mode: "restricted",
 			allow: [],
 		});
@@ -564,7 +564,7 @@ test("the welcome names the platform's git host to a runner that reads it, and t
 		assert.equal(parseServerFrame(JSON.stringify({ ...welcome, gitHost: bad })), null, String(bad));
 	Object.assign(globalThis, { SANDBOX_IMAGE: "fixture", SHOTS_IMAGE_PIN: "", HARNESS_IMAGES: { claude: "fixture" } });
 	const { Executor } = await import("../runner/src/docker-executor.js");
-	const owner = new Executor({ uid: "u_fixture", machineId: "m_fixture" }, {}, false, false, ["docker-hardened"], {
+	const owner = new Executor({ uid: "u_fixture", machineId: "m_fixture" }, {}, false, false, {
 		mode: "restricted",
 		allow: [],
 		domains: ["registry.npmjs.org"],
@@ -700,7 +700,7 @@ test("the runner samples the observation socket with curl in the broker", async 
 	const dir = mkdtempSync(join(tmpdir(), "observe-"));
 	const path = process.env.PATH;
 	const id = "a".repeat(64);
-	const owner = new Executor({ uid: "u_fixture", machineId: "m_fixture" }, {}, false, false, ["docker-hardened"], {
+	const owner = new Executor({ uid: "u_fixture", machineId: "m_fixture" }, {}, false, false, {
 		mode: "restricted",
 		allow: [],
 	});
@@ -747,7 +747,7 @@ test("migration removes the legacy brokers and their named socket volumes", asyn
 	const { Executor } = await import("../runner/src/docker-executor.js");
 	const dir = mkdtempSync(join(tmpdir(), "egress-migrate-"));
 	const path = process.env.PATH;
-	const owner = new Executor({ uid: "u_fixture", machineId: "m_fixture" }, {}, false, false, ["docker-hardened"], {
+	const owner = new Executor({ uid: "u_fixture", machineId: "m_fixture" }, {}, false, false, {
 		mode: "restricted",
 		allow: [],
 	});

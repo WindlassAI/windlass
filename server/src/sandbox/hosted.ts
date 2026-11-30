@@ -1,5 +1,5 @@
 import { SandboxWindlass, type TurnOptions } from "./turn.js";
-import type { EgressMode, HarnessId, HostedSizeOption, SandboxProfile, SandboxProfileId } from "../contract.js";
+import type { EgressMode, HarnessId, HostedSizeOption, SandboxProfile } from "../contract.js";
 import {
 	SandboxUserError,
 	type SandboxLayer,
@@ -36,8 +36,6 @@ export interface HostedSandboxProvider {
 	destroy(id: string): Promise<void>;
 	applyEgress(id: string, hosts: readonly string[]): Promise<boolean>;
 }
-
-const ALLOW_LIST_UNAVAILABLE = "This provider cannot enforce a network allow-list.";
 
 export class HostedSandboxes implements Sandboxes {
 	readonly sessionsLiveInSandbox = true;

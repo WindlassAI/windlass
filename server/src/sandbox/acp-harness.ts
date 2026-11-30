@@ -1,5 +1,5 @@
 import { claudeLimit, type LimitEvent } from "../provider-usage.js";
-import type { AcpContent, AcpUpdate, SandboxProfileId, SessionMode, TurnUsage } from "../contract.js";
+import type { AcpContent, AcpUpdate, SessionMode, TurnUsage } from "../contract.js";
 import { NO_REDACTION, RedactingStream, type Redactor } from "../repo-secrets.js";
 import { configChoices, modeSelection, object, objects, optionsOf, text, type Fields } from "./acp-options.js";
 import { AcpConnection, AcpError, LineSplitter, MethodNotFound } from "./acp.js";
@@ -646,8 +646,7 @@ export class AcpHarness implements Harness {
 				? machineLoginMessage(profile, this.machine)
 				: "Check the provider key in Settings.";
 		try {
-			if (!isTurnSandbox(handle))
-				throw new Error(`${profile.name} requires a supported sandbox.`);
+			if (!isTurnSandbox(handle)) throw new Error(`${profile.name} requires a supported sandbox.`);
 			if (input.unattended && !profile.items)
 				throw new Error(itemHarnessProblem(profile.id) ?? `${profile.name} does not run work items.`);
 			if (input.signal?.aborted) return { ...result, aborted: true };
@@ -868,13 +867,7 @@ export class AcpHarness implements Harness {
 					break;
 				}
 				// The agent called its work done: the platform runs the checks, and may send it back in this turn (platform-checks.ts).
-				if (
-					acp.stopReason !== "end_turn" ||
-					steps.reached ||
-					ended !== null ||
-					input.signal?.aborted
-				)
-					break;
+				if (acp.stopReason !== "end_turn" || steps.reached || ended !== null || input.signal?.aborted) break;
 				const again = await gate.settle();
 				if (again === null || input.signal?.aborted) break;
 				phase = "running";

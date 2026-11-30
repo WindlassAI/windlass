@@ -35,7 +35,12 @@ export function placeMachines(place: ItemPlaceDefaults["place"], machines: reado
 
 /** Whether a work item can run this agent on the machine (availability.ts). */
 function itemAvailability(machine: MachineSummary, harness: HarnessId) {
-	return availability({ agent: harness, role: "quick", place: { kind: "machine", machine }, credentials: NO_CREDENTIALS });
+	return availability({
+		agent: harness,
+		role: "quick",
+		place: { kind: "machine", machine },
+		credentials: NO_CREDENTIALS,
+	});
 }
 /**
  * The rules no wait cures: the choice itself has to change, or the runner be started another way. Chosen when

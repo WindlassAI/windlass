@@ -25,7 +25,6 @@ import { setTimeout as wait } from "node:timers/promises";
 import { mock } from "node:test";
 import { DockerSandboxHandle } from "../server/src/sandbox/sandboxes.js";
 import { machineProfiles } from "../server/src/machines/profiles.js";
-import type { Answer } from "../server/src/sandbox/provider.js";
 import { validArgs, validValue, type Args, type Frame, type Body, type Name } from "../server/src/runner/protocol.js";
 import { privateSessionData } from "../server/src/sandbox/session-data.js";
 import type { Limits } from "../runner/src/policy.js";
@@ -654,10 +653,13 @@ async function checkControl(name: string, run: () => Promise<void>) {
 }
 try {
 	const { Executor: LocalExecutor } = await import("../runner/src/docker-executor.js");
-	const { Refusal } = await import("../runner/src/state.js");
 	const machineId = "m_0123456789abcdef",
 		raw = "0123456789ab",
 		id = `m${machineId}-${raw}`;
+	const owner = new LocalExecutor({ uid: "u_fixture", machineId }, {});
+	const session = "s_recovered",
+		profile = "docker-hardened";
+	const success = { code: 0, stderr: "", stdout: "" };
 	await checkControl(
 		"three simultaneous creates on a two-slot runner queue behind the in-progress container create",
 		async () => {
@@ -1147,13 +1149,10 @@ try {
 				assert.equal(r.owner.memoryEvents, memory);
 			});
 			const { Executor } = await import("../runner/src/docker-executor.js");
-			const owner = new Executor(
-				{ uid: "u_owner", machineId: "m_0123456789abcdef" },
-				{},
-				false,
-				false,
-				{ mode: "restricted", allow: [] },
-			);
+			const owner = new Executor({ uid: "u_owner", machineId: "m_0123456789abcdef" }, {}, false, false, {
+				mode: "restricted",
+				allow: [],
+			});
 			owner.blockedNetwork = named;
 			owner.memoryEvents = memory;
 			owner.discover = async () => {
@@ -1754,7 +1753,8 @@ try {
 							assert.ok(validArgs(name, args));
 							return runner.serial(() =>
 								runner.create(
-									sessionId,									args.screenshots,
+									sessionId,
+									args.screenshots,
 									args.harness,
 									args.size,
 									args.prepared,
@@ -1918,7 +1918,8 @@ try {
 								again: async (_name: string, args: Args<"create"> | Args<"connect">) =>
 									"profile" in args
 										? runner.create(
-												sessionId,												args.screenshots,
+												sessionId,
+												args.screenshots,
 												args.harness,
 												args.size,
 												args.prepared,

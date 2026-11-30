@@ -15,7 +15,6 @@ import type {
 	ModelChoice,
 	ModelList,
 	PlatformToolName,
-	SandboxProfileId,
 	SessionCapabilities,
 } from "../contract.js";
 
@@ -789,7 +788,9 @@ export function capabilitiesOf(id: HarnessId | undefined = "windlass"): HarnessC
 
 /** Why the agent files no screenshots, with what to do, as a sentence without its full stop; null when it files them. */
 export function screenshotsProblem(id: HarnessId | undefined): string | null {
-	return capabilitiesOf(id).reportScreenshots ? null : `${harnessName(id)} cannot file screenshots. Choose another agent`;
+	return capabilitiesOf(id).reportScreenshots
+		? null
+		: `${harnessName(id)} cannot file screenshots. Choose another agent`;
 }
 
 /**

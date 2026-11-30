@@ -31,14 +31,9 @@ import type { SnapshotSource } from "./snapshot-key.js";
 import { backupConfig, config } from "../config.js";
 import { isActorGone } from "../actors/internal.js";
 import type { Attachment, MachineFacts, TurnSlot } from "../actors/machine.js";
-import {
-	type RelaySeen,
-	type SandboxProfile,
-	type SandboxProfileId,
-	type SessionSnapshot,
-} from "../contract.js";
+import { type RelaySeen, type SandboxProfile, type SandboxProfileId, type SessionSnapshot } from "../contract.js";
 import type { LocalModelRelay } from "./plan-relay.js";
-import { harnessName, machineHarness, machineScreenshots } from "./harnesses.js";
+import { harnessName, machineScreenshots } from "./harnesses.js";
 import { describeError, serviceParams } from "../auth.js";
 import { type ChannelSocket, type ConversationRecord, ConversationLost, ServerChannel } from "../runner/channel.js";
 import { machineProfiles } from "../machines/profiles.js";

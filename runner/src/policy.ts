@@ -197,10 +197,7 @@ export class MachineDocker {
 	private helper(argv: string[], mount = false) {
 		const name = tmpName();
 		return runHelper(
-			[
-				...this.flags(name),
-				...(mount ? ["--mount", `type=volume,src=${this.volume},dst=/data,volume-nocopy`] : []),
-			],
+			[...this.flags(name), ...(mount ? ["--mount", `type=volume,src=${this.volume},dst=/data,volume-nocopy`] : [])],
 			name,
 			argv,
 			{ image },

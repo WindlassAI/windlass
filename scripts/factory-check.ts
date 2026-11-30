@@ -7746,7 +7746,9 @@ print("\n== untrusted text: each turn says where its outside text came from");
 	);
 
 	// What the session refuses (someone else's text) and what goes labelled only (the run's own), for every agent.
-	const { thirdParty, untrustedTurn, runAnywayWords, labelledNote } = await import("../server/src/factory/untrusted.js");
+	const { thirdParty, untrustedTurn, runAnywayWords, labelledNote } = await import(
+		"../server/src/factory/untrusted.js"
+	);
 	const { harnessName } = await import("../server/src/sandbox/harnesses.js");
 	const { newAgent } = await import("../server/src/factory/budget.js");
 	const decide = (
@@ -7884,9 +7886,7 @@ print("\n== untrusted text: each turn says where its outside text came from");
 		const goes = decide(harness, again);
 		expect(
 			`${name} on hardened: Run it anyway runs the same turn labelled only`,
-			again?.unsandboxed === true &&
-				goes.kind === "labelled" &&
-				goes.note === labelledNote(harness, [ISSUE]),
+			again?.unsandboxed === true && goes.kind === "labelled" && goes.note === labelledNote(harness, [ISSUE]),
 			JSON.stringify(goes),
 		);
 		expect(

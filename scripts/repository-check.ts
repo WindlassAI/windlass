@@ -18,7 +18,6 @@ import {
 	type MachineSummary,
 	type ModelList,
 	type RepositoryDefaults,
-	type SandboxProfile,
 } from "../server/src/contract.js";
 import { readAccountDefaults, saveAccountDefaults } from "../server/src/repository-defaults.js";
 import { resolveStartPlace } from "../server/src/start-place.js";
@@ -90,10 +89,7 @@ expect(
 expect(
 	"nothing else a client sends is kept",
 	plain(
-		cleanDefaults(
-			{ repositoryId: 7, model: "gpt-6-luna", publishUnasked: true, setupCommand: "rm -rf /" },
-			MODELS,
-		),
+		cleanDefaults({ repositoryId: 7, model: "gpt-6-luna", publishUnasked: true, setupCommand: "rm -rf /" }, MODELS),
 	) === plain({ model: "gpt-6-luna" }),
 );
 expect(
@@ -243,10 +239,7 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.hostedSize, def
 	const machine = { kind: "machine", machineId: nas.machineId, profile: "docker-hardened" } as const;
 	const hosted = { kind: "hosted" } as const;
 	const clean = (startPlace: unknown) => cleanDefaults({ startPlace }, MODELS, [], machines);
-	for (const bad of [
-		{ ...machine, machineId: "foreign" },
-		"any-machine",
-	]) {
+	for (const bad of [{ ...machine, machineId: "foreign" }, "any-machine"]) {
 		let rejected = false;
 		try {
 			clean(bad);
@@ -257,7 +250,8 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.hostedSize, def
 	}
 	expect(
 		"a start place on a machine needs no profile, and one saved while it was a choice is read as the machine's",
-		plain(clean({ kind: "machine", machineId: "nas" })) === plain(clean({ ...machine, profile: "docker-windlass-sandbox" })),
+		plain(clean({ kind: "machine", machineId: "nas" })) ===
+			plain(clean({ ...machine, profile: "docker-windlass-sandbox" })),
 	);
 	await saveAccountDefaults(db, clean(machine), 1);
 	await saveAccountDefaults(db, { hostedSize: "standard" }, 2);
@@ -287,7 +281,10 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.hostedSize, def
 		...saved,
 		machines: [nas, { ...laptop, profiles: [] }],
 	});
-	expect("a machine that cannot make a sandbox falls through too", disallowed.machine === nas && disallowed.notes.length === 1);
+	expect(
+		"a machine that cannot make a sandbox falls through too",
+		disallowed.machine === nas && disallowed.notes.length === 1,
+	);
 	expect(
 		"with no usable machine the deployment wins",
 		resolveStartPlace({ ...saved, machines: [] }).source === "deployment default",

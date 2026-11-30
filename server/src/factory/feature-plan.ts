@@ -21,7 +21,6 @@ import {
 	subtaskHarnessProblem,
 	harnessName,
 	knownHarness,
-	machineHarness,
 	worksWithoutAsking,
 } from "../sandbox/harnesses.js";
 import { MAX_ACCEPTANCE_CRITERIA, MAX_ITEM_BODY_CHARS, MAX_NOTE_CHARS, MAX_TITLE_CHARS } from "../contract.js";

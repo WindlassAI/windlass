@@ -58,7 +58,6 @@ import type { SandboxHandle, TurnPublishRequest } from "../../sandbox/api.js";
 import { NO_REDACTION } from "../../repo-secrets.js";
 import { hostedLimitsApply } from "../../usage.js";
 import { type NamedTests, type BaseTestResult, runBaseTests } from "../../factory/base-tests.js";
-import { machineHarness } from "../../sandbox/harnesses.js";
 import { serial, writeItems, persist, note } from "./timeline.js";
 import { str, takeQuestion, duration } from "./questions.js";
 import type { Ctx, SessionMeta, ActiveTurn, PublishAnswer, Asked } from "./state.js";
@@ -562,11 +561,7 @@ function askPublish(
 			},
 			timer: undefined,
 			answer: answer =>
-				settle(
-					answer.choice === PUBLISH_DENY
-						? { kind: "declined", note: answer.note }
-						: { kind: "allowed" },
-				),
+				settle(answer.choice === PUBLISH_DENY ? { kind: "declined", note: answer.note } : { kind: "allowed" }),
 			decline: () => settle({ kind: "withdrawn" }),
 			put: () => {
 				// Put again after it stood aside, it has the whole time to be answered in once more.

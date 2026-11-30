@@ -500,7 +500,6 @@ export async function runWizard(
 		}
 	};
 
-
 	const flags = () => startFlags(platform!, draft);
 	const summaryStep = async (): Promise<Move> => {
 		for (const id of connect ? [] : (draft.agents ?? []).filter(id => SIGNS_IN.includes(id)))
