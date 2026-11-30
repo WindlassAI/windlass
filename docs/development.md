@@ -73,10 +73,10 @@ Without Docker, `WLP_SANDBOX=fake scripts/dev.sh` runs in-memory sandboxes that 
 | `server/src/machines/`, `server/src/sandbox/runner-layer.ts`, `server/src/runner-keys.ts` | A machine on the server: the one-use tickets of a session's socket and the profiles a machine offers from its report; the session's link to its runner, and what the session says when the machine does not answer; the pairing codes, and the machine keys and their signatures ([Machines of your own](machines.md)) |
 | `server/src/factory/` | Work items as pure modules: the fixed sequence (`blueprint.ts`), the verdict, the budgets and waits, and the types they share ([Work items](work-items.md)) |
 | `server/src/api-tokens.ts` | The API's tokens: how one is made, kept as a digest, checked and revoked |
-| `sandbox/` | The sandbox image (`Dockerfile`, `build.sh`, `cleanup.sh`, `fetch-windlass.sh`, the bubblewrap seccomp profile, `wlp-run` and `wlp-shot`), the E2B template build (`e2b/`), the Claude Code harness image (`harness/`) and its credential relay (`relay/`) |
+| `sandbox/` | The sandbox image (`Dockerfile`, `build.sh`, `cleanup.sh`, `fetch-windlass.sh`, `wlp-run` and `wlp-shot`), the E2B template build (`e2b/`), the Claude Code harness image (`harness/`) and its credential relay (`relay/`) |
 | `deploy/selfhost/` | The Docker Compose kit for one Linux host, with backups and the load test ([its guide](../deploy/selfhost/README.md)) |
 | `docs/` | These developer and operator docs. The user docs are `web/src/docs/content/`, served at `/docs` |
-| `runner/` | The runner program for a user’s machine. `bundle.mjs` bundles the Node executable and stages its seccomp profile. `scripts/runner-build.sh` builds the image with its `Dockerfile`. |
+| `runner/` | The runner program for a user’s machine. `bundle.mjs` bundles the Node executable. `scripts/runner-build.sh` builds the image with its `Dockerfile`. |
 | `web/` | The web app (Vite, React); `src/api/rivet.ts` is the real client, `src/api/connection.ts` where it gets its connection and renews its token, `src/api/mock.ts` the mock; `src/site/` the public pages, prerendered by `site-build.ts` ([Public pages](#public-pages)) |
 | `fixtures/windlass-events/` | Recorded Windlass events, used by the fake layer, the mock and the reducer's tests |
 | `fixtures/mcp-repo/` | A small repository whose `.windlass/config.json` names an MCP server, and the server (Python, nothing else), for `scripts/mcp-check.ts` |

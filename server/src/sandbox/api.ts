@@ -379,7 +379,7 @@ export interface RunTurnInput {
 	/** The effective ACP mode and choices on open. fallbackFrom names a requested mode the agent no longer offers. */
 	onAcpModes?: (mode: string, offered: SessionMode[], fallbackFrom?: string) => void;
 	onAcpNote?: (text: string) => void;
-	/** Unattended turns require the requested mode and grant individual permissions once. Machine harnesses require hardened isolation. */
+	/** Unattended turns require the requested mode and grant individual permissions once. */
 	unattended?: boolean;
 	prompt: string;
 	/** Outside sources taint the session before the first step. Engines without marker support receive the prompt and trigger onUntrustedUnmarked. */

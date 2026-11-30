@@ -34,10 +34,9 @@
 		"mode.section === \"opencode\"": 1
 	},
 	"server/src/actors/agent-session.ts": {
-		"h.id === \"codex\"": 1,
 		"harness === \"opencode\"": 2,
 		"harness === \"windlass\"": 2,
-		"meta.harness !== \"windlass\"": 2,
+		"meta.harness !== \"windlass\"": 1,
 		"meta.harness === \"codex\"": 1,
 		"offered.id === \"codex\"": 1
 	},

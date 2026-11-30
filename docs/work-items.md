@@ -223,14 +223,11 @@ take their subtask's agent choice, or the feature's (see [Subtask agents](#subta
 "none" and "unknown"). Each item turn checks the machine's report again before its sandbox opens
 (`itemSignInRefusal` in `agent-session.ts`): a signed-out agent refuses the turn, and the item asks
 with the login hint.
-A machine harness runs Quick items and Plan-first subtasks ([Subtask agents](#subtask-agents); Codex's on `docker-hardened` only),
-never a planner, only on a machine, in a profile it has an item mode for (`itemModes`): Claude Code and
-OpenCode in `docker-hardened`; Codex in `docker-windlass-sandbox` by default, or `docker-hardened` when
-the filing names it ([docs/codex.md](codex.md#work-items)). It starts every turn in that mode, which never
-asks (Claude Code `bypassPermissions`, OpenCode `build`, Codex `workspace-write` or `agent-full-access`), and the ACP
+A machine harness runs Quick items and Plan-first subtasks ([Subtask agents](#subtask-agents)),
+never a planner, only on a machine. It starts every turn in its item mode (`itemMode`), which never
+asks (Claude Code `bypassPermissions`, OpenCode `build`, Codex `agent-full-access`), and the ACP
 harness refuses the turn if that mode is not offered (`RunTurnInput.unattended`). A permission the
-agent still asks for is allowed once, except Codex's on `docker-windlass-sandbox`, which is refused and
-ends the step (`turn_ended.escaped`). The second reviewer uses the same agent, model, profile and place in its own session. The turn gets the same item text and platform notes (setup, fresh workspace,
+agent still asks for is allowed once. The second reviewer uses the same agent, model, profile and place in its own session. The turn gets the same item text and platform notes (setup, fresh workspace,
 snapshot), and of the platform's tools `report`, `ask_person`, `request_secret`, `push` and `fetch_base`, over MCP
 ([The platform's tools for every agent](#the-platforms-tools-for-every-agent)): it may push its branch
 mid-turn, and the item's publish step pushes what is left, under the platform's lease, as for a Windlass
@@ -283,17 +280,8 @@ as well as an item's:
   (`max_rounds`). A check that could not start is not sent back; when only such checks did not pass the
   turn ends `unresolved` (`not_started`). Steering is refused while checks run (the message waits for the
   next prompt), and stopping the turn stops the running check.
-- **Codex on `docker-windlass-sandbox`** runs each check in the platform's command sandbox (`isolated`,
-  `isolatedCommand`), which allows it no more than Codex's sandbox allows its own commands: no network, no
-  inherited environment, no other process, `/etc` and the agent's home read-only (its credential files hidden,
-  as defence in depth), and writes only to the workspace and a fresh `/tmp`. It cannot change or make
-  `.git`, `.agents`, `.codex` or `.aws`. Where one of them is a link, or `.git` is no directory, or the sandbox
-  cannot start, each check that applies is recorded as not started, with the reason.
-- **What changed** is read, where checks run in that sandbox, with the platform's own workspace git
-  (`snapshotScript`): a private repository and index under the platform's own configuration. A workspace
-  `.git/config` that defines a filter, a driver or another program, or a nested repository, is refused rather than
-  run; then every check runs, with a note naming the cause.
-  Elsewhere, where the agent's commands run in the container as the platform's git does, git reads the workspace's
+- **A check runs as the agent's own commands do:** directly in the sandbox, with its network.
+- **What changed** is read with git (`snapshotScript`): git reads the workspace's
   repository with a private index. A snapshot that fails or takes over 60 s is noted too.
 - **The record.** What happened is handed to the session as the events Windlass records of its gate
   (`snapshot.taken`, `checks.finished` with `evidence`, `synthetic.appended` of origin `check_report`,
@@ -434,7 +422,8 @@ The item records the note and the reviewer receives it as an owner decision. A s
 a revised plan. Unchanged questions keep their approved answers; new questions and scope changes
 need answers. Completed parts stay done. Cancelling the feature cancels its children.
 
-A repository can enable `autoApprovePlans` for small plans. The independent critic must approve,
+A repository can enable `autoApprovePlans` for small plans. The independent critic, a Windlass session on
+Hosted with no shell, write, edit or subagent tool, no MCP servers and no secrets, must approve,
 the usual preflight must pass, and parts needing explicit confirmation still go to the owner.
 For a two-repository feature each repository must opt in. Each gets its own draft PR and CI policy.
 The combined Actions run checks both pinned heads and records the approved merge order. See
@@ -525,31 +514,25 @@ Two kinds (`thirdParty`, by the words' beginnings): someone else's (an issue of 
 another writer, and either as a subtask inherits it) and the run's own (CI logs, findings, the
 builder's report, subtask reports).
 
-One rule decides, for every agent, what a turn does with its sources: `untrustedTurn` in
-`factory/untrusted.ts`. It takes the agent (`HarnessId`), whether it takes Windlass's marker
-(`takesUntrustedMarker`: only Windlass), the profile, the sources and `unsandboxed`, and answers
-`none`, `marked`, `labelled` (with the timeline's one note) or `stop` (with the refusal). The session
-(`agent-session.ts`, `executeTurn`) asks it once per turn, for Windlass and for the ACP agents alike.
+One rule decides, for every agent and every place, what a turn does with its sources: `untrustedTurn` in
+`factory/untrusted.ts`. It takes the agent (`HarnessId`), the sources and `unsandboxed`, and answers
+`none`, `labelled` (with the timeline's one note, `labelledNote`) or `stop` (with the refusal). The session
+(`agent-session.ts`, `executeTurn`) asks it once per turn.
 
-| Profile | Agent | The run's own sources | Someone else's |
-|---|---|---|---|
-| `docker-hardened` | Windlass | labelled (`hardenedUnmarkedNote`) | `stop`; run anyway: labelled |
-| `docker-hardened` | Claude Code, OpenCode, Codex | labelled (`agentUnmarkedNote`) | `stop`; run anyway: labelled |
-| any other | Windlass | marked (`unmarkedNote` for an engine before 0.6.0) | marked |
-| any other | Claude Code, OpenCode, Codex | labelled (`agentUnmarkedNote`) | labelled |
+| The run's own sources | Someone else's |
+|---|---|
+| labelled | `stop`; run anyway: labelled |
 
-On `docker-hardened` no agent can contain what such text talks it into. Windlass runs there with
-approval `full`, a tainted session puts commands back in bubblewrap, and Docker's default seccomp does
-not let it start, so every command would ask and be refused: it is told of no source. The ACP agents
-take no marker anywhere and run every command without asking. A `stop` turn is refused before the
-sandbox opens, with `hardenedRefusal(agent, sources)`, worded for its agent (`harnessName`), and the
+No agent can contain what such text talks it into: each runs its commands directly in the sandbox. Windlass's
+own taint rule, which would put commands back into its command sandbox, is turned off in the configuration the
+platform writes (`approval.taint: "off"`, `windlass-config.ts`). A `stop` turn is refused before the
+sandbox opens, with `stopReason(agent, sources)`, worded for its agent (`harnessName`), and the
 `turn_ended` fact carries `untrustedRefusal`: those sources and the delivered row's text. The item asks
 `turn_refused` with **Run it anyway** (`run_anyway`) and give up; the choice adds the sources to
 `FactoryItem.unsandboxed`, says so in the agent's words (`runAnywayWords`), and delivers that same text.
 A delivery whose sources of someone else's are all in `unsandboxed` carries `unsandboxed: true` (the
 inbox's `unsandboxed` column), which the rule lets through, labelled only. A subtask starts with its
-feature's (`internalChildRequest`). `e2b-open` runs its tainted commands in bubblewrap, which works in
-its template.
+feature's (`internalChildRequest`).
 
 An item turn with sources, or in a session Windlass has reported tainted (`meta.tainted`, from
 `taint.noticed` and `taint.cleared`), hands the user's servers with `unasked` off. Every item turn
@@ -574,8 +557,10 @@ evidence, builder's report and owner's decisions; both sessions count toward the
 
 A single item's blocking findings go back to its builder, then through checks, CI and review again.
 A request for a person becomes a question. A feature's review is advisory. When there is no
-reviewer, the item hands over with the reason. Auto-merge requires a Windlass host-tool approval
-from a command-sandboxed reviewer. A review filed over MCP cannot authorize it.
+reviewer, the item hands over with the reason. Auto-merge requires an approval that only the reviewer itself
+could have filed: a Windlass host-tool call from a session whose commands cannot reach that tool. The reviewer runs
+commands, and no sandbox confines them now, so no review authorizes an automatic merge (`trustedApproval`,
+`factory/review-flow.ts`); a review filed over MCP never could.
 
 On an open item or feature PR, an owner or writer can comment `/windlass review` on its own to
 request a review of the current head, once per head and within budget. It posts a comment-only

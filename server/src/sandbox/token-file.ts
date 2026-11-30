@@ -2,7 +2,7 @@
  * A Windlass turn's token file and a plan's token in a turn's relay. Windlass reads its bearer from an access token
  * file (`WINDLASS_ACCESS_TOKEN_FILE`): on the ChatGPT plan that file holds only the plan relay's placeholder for the
  * turn (`writePlanPlaceholder`), in Docker's per-container /dev/shm tmpfs or Windlass's data directory on a microVM's
- * private disk, which bubblewrap hides from sandboxed commands. The plan's token itself goes to a relay the agent
+ * private disk. The agent's commands can read that file; the plan's token itself goes to a relay the agent
  * cannot read (`openModelKeyRelay`): inside the sandbox on E2B and Daytona, in a container on a paired machine, or the
  * platform's relay hosted. A token that expires (a ChatGPT plan's) is handed again before it runs out, and a plan that
  * was removed, reconnected or turned off closes the relay within a minute (`rotatePlanToken`). No sandbox, hosted or

@@ -270,27 +270,25 @@ from that code what a failure means, never from the words of the message (`serve
 
 ## Sandbox profiles
 
-A server on Docker offers the two Docker profiles below. A server on E2B offers the E2B profiles instead
-([operating.md, "E2B"](operating.md#e2b)), and a user's machine offers its own two Docker profiles
-([machines.md](machines.md)). The picker also lists Daytona, Firecracker and agentOS as not built, and says
-what each would need (`server/src/sandbox/profiles.ts`).
+Each place has one sandbox profile, and no agent's commands are confined inside it: the sandbox machine is the
+boundary. A server on Docker makes `docker-hardened` containers, a server on E2B `e2b-open` microVMs
+([operating.md, "E2B"](operating.md#e2b)), and a user's machine `docker-hardened` containers
+([machines.md](machines.md)); `server/src/sandbox/profiles.ts` says what each promises.
 
-| Profile | Outer layer | Inner layer | Windlass runs with | Commands |
-|---|---|---|---|---|
-| Docker + Windlass sandbox | container, non-root, no capabilities | Windlass's bubblewrap sandbox | `--approval auto` | no network, cannot read the turn's access token |
-| Docker, hardened | container under Docker's default seccomp and AppArmor | none | `--approval full` | network, can read the turn's access token |
+| Profile | The sandbox machine | Windlass runs with | Commands |
+|---|---|---|---|
+| `docker-hardened` | container under Docker's default seccomp and AppArmor, non-root, no capabilities | `--approval full` | the container's network, can read the turn's token file |
+| `e2b-open` | Firecracker microVM hosted by E2B, commands as a non-root user | `--approval full` | the microVM's network (the deployment's mode), can read the turn's token file |
 
-In neither profile can a command read the ChatGPT sign-in or its access token: neither is in the container.
-With the model relay ([model-relay.md](model-relay.md)), the container never holds the token in either profile. The token file holds a placeholder
-that only the turn's own relay connection accepts, and "can read the turn's access token" means only that
-placeholder. The profiles' `commandsCanReadAccessToken` stays as the table says. It also decides how saved
-secrets and MCP questions are treated, and a command can still use the model on the user's plan through the relay.
+A command cannot read the ChatGPT sign-in: it is never in the sandbox. With the model relay
+([model-relay.md](model-relay.md)) the sandbox never holds the access token either: the token file holds a
+placeholder that only the turn's own relay connection accepts, and a command that reads it can use the model on
+the user's plan through the relay while the turn runs. Containers share the host's kernel: for users you do not
+trust, the sandbox machine should be a virtual machine.
 
-The Windlass profile ships Docker 29.1.3’s default seccomp filter (moby/profiles
-`seccomp/v0.1.0`) with one rule for bubblewrap’s namespace and mount setup. The Docker CLI reads
-`sandbox/seccomp-bwrap.json` locally and sends its contents to the daemon. Bubblewrap still needs
-`apparmor=unconfined` and `systempaths=unconfined` to set up its filesystem. Containers
-share the host's kernel either way: for users you do not trust, the outer layer should be a virtual machine.
+Records saved while a place offered a second profile, in which commands ran inside a command sandbox of the
+agent's, name it still (`docker-windlass-sandbox`, `e2b`). They are read as the place's profile
+(`server/src/contract/profiles.ts`, `readStored`).
 
 ### A home for sandboxed commands
 
@@ -301,15 +299,10 @@ platform opens every session with `"sandboxHome": "session"` (Windlass's docs/sa
 the session's own. What the sandbox's home holds is in it, read-only; what a command makes beside that, and
 beside what is in `~/.config`, `~/.cache`, `~/.local/share` and `~/.local/state`, is kept for the session's
 later commands, in `/tmp/windlass-<uid>/<Windlass session>.home` in the sandbox, and the sandbox's real home
-is never written. It is said in every profile, because it applies to the commands Windlass sandboxes and to
-no other:
-
-| Profile | What it does there |
-|---|---|
-| `docker-windlass-sandbox`, E2B with its sandbox promised | every command is sandboxed, and gets the session's home |
-| E2B before its check | the same where bubblewrap works in the microVM; where it does not, nothing is sandboxed and nothing changes |
-| `e2b-open` | commands run directly in the microVM, with its real home, until content from the web or an MCP server is in the conversation. From then on Windlass sandboxes them, and without this a tool that wrote under the home until then would find it read-only. What is in the home by then stays read-only, a directory as a whole: a tool whose cache directory an earlier command already made there cannot add to it |
-| `docker-hardened` | nothing: bubblewrap does not start there, so no command is sandboxed, and Windlass says nothing of it to the model or the user |
+is never written. It applies to the commands Windlass itself sandboxes and to no other. In `full`, the mode a
+session starts in, it sandboxes none. In `ask` it asks before a command and then runs it in its own command
+sandbox where that can start (an E2B microVM; not a Docker container under the default seccomp profile), and
+such a command gets this home.
 
 The setting is not stored with a session: it is sent with every `session/new` and `session/resume`, to a
 Windlass that lists it among what it takes (below). The session's home lives and goes with the sandbox, and
@@ -492,8 +485,7 @@ on that machine and nowhere else ([On a machine, the copy stays on the machine](
   sandbox that was made in place of a lost one.
 - **The bytes never pass through a server.** The server signs a link, good for five minutes, for one
   object and for one method, and for an upload for exactly the size the archive has. The sandbox's own
-  `curl` uses it, in a command the platform runs beside Windlass, not under it (Windlass's bubblewrap sandbox
-  gives the agent's commands no network). The link reaches the sandbox on the command's standard input and
+  `curl` uses it, in a command the platform runs beside Windlass, not under it. The link reaches the sandbox on the command's standard input and
   is in no command line, no environment, no file and no log. The server itself sends two small requests a
   turn: one to learn the object's size after an upload, and one to remove it when a session is deleted.
 - **The session's record.** The actor keeps the archive's size, its SHA-256, when it was saved and after

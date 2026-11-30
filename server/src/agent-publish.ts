@@ -468,7 +468,6 @@ export function platformTools(offer: PlatformToolOffer, questionTimeoutMs: numbe
 											tags: { type: "array", items: { type: "string" } },
 											screenshots: { type: "boolean" },
 											egress: { enum: ["open", "restricted"] },
-											profile: { enum: ["docker-hardened", "docker-windlass-sandbox", "e2b-open", "daytona"] },
 											hostedSize: { enum: ["small", "standard", "large"] },
 											cpus: { type: "number", description: "More than 0." },
 											memoryGiB: { type: "number", description: "More than 0." },

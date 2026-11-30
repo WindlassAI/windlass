@@ -41,9 +41,8 @@ The Docker groups load the sandbox images from the Actions cache. The `images` j
 once per run, with `docker buildx` and the GHA cache, so an unchanged Dockerfile builds nothing. The
 sandbox image checks use the same Buildx builder to exercise `sandbox/build.sh` with its cached base
 and screenshots layers. The runners are `ubuntu-24.04` (x86-64): every image, the Windlass release and the engine have an x86-64
-build. Those jobs set `kernel.apparmor_restrict_unprivileged_userns=0` first: Ubuntu 24.04 keeps
-unconfined processes out of user namespaces, so bubblewrap cannot start in a container of the Windlass
-profile (`bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`) until it is off.
+build. Those jobs set `kernel.apparmor_restrict_unprivileged_userns=0` first, from when a command sandbox started
+inside the containers; they have not been run without it yet.
 
 To see what a change would run, before you push:
 
@@ -65,7 +64,7 @@ node scripts/ci-heavy.mjs select --files server/src/usage.ts    # what a change 
 | (b) Docker, base image | runner-check `--outages-only` (the five-minute outage and two-minute sleep are wall time) | CI heavy: `runner-docker/outages` |
 | (b) Docker, base, screenshots and OpenCode images | opencode-docker; runner-check `--profiles-only`, `--harness-only`, `--sizing-only`, `--snapshots-only`, `--screenshots-only` | CI heavy: `runner-docker/suites` |
 | (b) Docker, Claude image built on base (`sandbox/harness/build.sh`) | claude-relay-docker, runner-egress-live, `runner-e2e.ts egress`, machine-backup `--docker=claude` (the runner's real Docker transfer into a volume of the run's own, one container at a time, and `session/resume` in a new container) | CI heavy: `runner-docker/harness` |
-| (b) Docker, the Codex image built on base (`sandbox/harness/build.sh codex`) | codex-docker (the relay, sign-in and modes), codex-sandbox-escape (refusals, a repository's and the user's config, and the platform's tools over MCP); both with a scripted model, no sign-in | CI heavy: `codex-docker` |
+| (b) Docker, the Codex image built on base (`sandbox/harness/build.sh codex`) | codex-docker (the relay, sign-in and mode), with a scripted model, no sign-in | CI heavy: `codex-docker` |
 | (b) Docker, the Claude, Codex and OpenCode images (`sandbox/harness/build.sh`) | backup-check `--agents-docker` (a real ACP turn with no network, the real pack and restore scripts, and `session/resume` in a new container; no bucket, no sign-in); machine-backup `--docker` (all three agents through the runner's real Docker transfer) | your machine |
 | (c) Real services, local only | e2b-check, e2b-hardening-check (nobody in the sandbox can become root: [Operating](operating.md#what-e2b-adds-to-the-template-and-why-the-platform-takes-it-away)), model-relay-e2b, e2b-snapshot `--live`, e2b-backup-check, e2b-template (except `--print`), e2b-cleanup (an E2B account); backup-check `--bucket` (a real bucket); connection-check's `cluster` section and runner-socket-probe with `WLP_CHECK_ENGINE` (a real engine and its admin token) | your machine |
 | (c) A running self-hosted stack, local only | selfhost-csp, selfhost-ingress (with cloudflared), selfhost-load | the loopback demo stack of `deploy/selfhost` |

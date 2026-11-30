@@ -2367,7 +2367,7 @@ export async function settleAfterTurn(c: Ctx, t: TurnScope, release: () => void)
 
 /**
  * Why a part that needs screenshots got a sandbox without a working `wlp-shot`, naming what is missing. Its agent
- * may take none in its isolation. A kept sandbox may have been made before the agent's screenshots image was listed,
+ * may take none at all. A kept sandbox may have been made before the agent's screenshots image was listed,
  * the runner updated or screenshots turned on: on a machine its runner says what the sandbox was made from, and its
  * last report what a new one would be.
  */

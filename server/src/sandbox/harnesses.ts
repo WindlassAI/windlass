@@ -82,7 +82,7 @@ export interface HarnessCapabilities {
 	demo: boolean;
 	/**
 	 * Who decides the modes a session may be put in: the platform ("fixed": Windlass's `WINDLASS_MODES`, Codex's
-	 * one mode in codex-modes.ts), so a chosen mode is checked against that list before launch; a fixed list it is
+	 * one mode in contract/profiles.ts), so a chosen mode is checked against that list before launch; a fixed list it is
 	 * launched with until it reports its own ("launch", Claude's `CLAUDE_LAUNCH_MODES`); or only its own report ("agent").
 	 */
 	modes: "fixed" | "launch" | "agent";
@@ -276,7 +276,7 @@ export const CODEX: AcpProfile = {
 	leftovers: "codex",
 	steering: "_session/steering",
 	signedOutCodes: [-32000],
-	// Container access asks nothing, the container being the boundary (codex-modes.ts).
+	// Container access asks nothing, the container being the boundary (contract/profiles.ts).
 	itemMode: "agent-full-access",
 	itemTokens: "sign-in",
 	itemSignIns: ["chatgpt", "api-key"],
@@ -284,7 +284,7 @@ export const CODEX: AcpProfile = {
 	subtasks: true,
 	// Its image's wlp-acp-mcp serves the platform's MCP server on the one URL its requirements.toml allows; an older
 	// image without it says so, and the turn runs without the tools (acp-harness.ts). Its collaboration plan mode is
-	// chosen per prompt. Its one mode is the platform's (codex-modes.ts).
+	// chosen per prompt. Its one mode is the platform's (contract/profiles.ts).
 	capabilities: acpCapabilities({
 		platformTools: MCP_PLATFORM_TOOLS,
 		planMode: true,
@@ -665,7 +665,7 @@ export function hostedCatalog(
 export const unpaidTurn = (id: HarnessId) =>
 	`Nothing was handed to this ${harnessName(id)} turn to pay for its model: check what is connected on Connections.`;
 
-/** Hosted has no isolation an agent with its own models can use here, whatever pays for it. */
+/** Hosted has no sandbox an agent with its own models can use here, whatever pays for it. */
 export const NO_HOSTED_PROFILE = "This deployment has no supported hosted profile.";
 
 /** The reason a hosted agent is disabled in a picker. A plan is offered only where the user may pay with plans. */

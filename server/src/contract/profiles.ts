@@ -28,20 +28,21 @@ const FORMER_PROFILES: Readonly<Record<string, SandboxProfileId>> = {
 	"docker-windlass-sandbox": "docker-hardened",
 	e2b: "e2b-open",
 };
-const FORMER_MODES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-	windlass: { auto: "full" },
-	codex: { "read-only": CODEX_MODE.id, "workspace-write": CODEX_MODE.id },
-};
+const FORMER_MODES: Readonly<Record<string, { read: Readonly<Record<string, string>>; modes: typeof WINDLASS_MODES }>> =
+	{
+		windlass: { read: { auto: "full" }, modes: WINDLASS_MODES },
+		codex: { read: { "read-only": CODEX_MODE.id, "workspace-write": CODEX_MODE.id }, modes: [CODEX_MODE] },
+	};
 
 export const currentProfile = (id: string): string => FORMER_PROFILES[id] ?? id;
 
 /** A session's record (its meta or its summary) that names a former profile: its mode and the modes it lists, as its place has them now. */
 function currentModes(record: Record<string, unknown>): void {
 	const harness = typeof record.harness === "string" ? record.harness : "windlass";
-	const modes = FORMER_MODES[harness];
-	if (!modes) return;
-	if (typeof record.mode === "string") record.mode = modes[record.mode] ?? record.mode;
-	if (Array.isArray(record.availableModes)) record.availableModes = harness === "codex" ? [CODEX_MODE] : WINDLASS_MODES;
+	const former = FORMER_MODES[harness];
+	if (!former) return;
+	if (typeof record.mode === "string") record.mode = former.read[record.mode] ?? record.mode;
+	if (Array.isArray(record.availableModes)) record.availableModes = former.modes;
 }
 
 function current(value: unknown): void {

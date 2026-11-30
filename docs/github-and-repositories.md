@@ -18,12 +18,10 @@ Two terms used throughout:
 - **Saved for a repository** means kept in the user's `user` actor under GitHub's id for the repository (a
   rename keeps it), never read from the repository itself, where an agent can edit files. A session on a
   pasted address, or on no repository, has no setup command, checks or secrets of a repository.
-- **Unsandboxed profiles** are `docker-hardened`, `e2b-open`, and E2B before its sandbox check has passed.
-  There a command the agent runs is outside Windlass's command sandbox and runs as Windlass's user, so it can
-  read Windlass's environment through `/proc`, write Windlass's configuration file in the sandbox, and write
-  on the engine's connection to the platform (Windlass's standard output). In the sandboxed profiles
-  (`docker-windlass-sandbox`, E2B with its sandbox promised) a command sees no process but its own and can do
-  none of this. Where a promise does not hold by construction, the platform does not rely on it.
+- **Commands are not confined inside a sandbox.** A command the agent runs runs as the agent's own user in
+  the container or microVM, so it can read Windlass's environment through `/proc`, write Windlass's
+  configuration file in the sandbox, and write on the engine's connection to the platform (Windlass's standard
+  output). Where a promise does not hold by construction, the platform does not rely on it.
 
 ## GitHub
 
@@ -766,18 +764,16 @@ shows them again.
   and sends both lists with every `session/new` and `session/resume` (names only, not stored): every
   setup-and-servers secret goes in `withholdEnv`, and a commands secret with a credential-looking name in
   `passEnv` (`windlassEnvironment`). `looksLikeCredential` mirrors Windlass's filter, and
-  `scripts/secrets-check.ts` compares them when Windlass's source is beside this repository. In sandboxed profiles
-  this is exact: a command neither gets a withheld variable nor can read Windlass's process.
-- **Unsandboxed profiles.** A command could read a withheld value from Windlass's environment, so a secret not
-  for commands stays out of it altogether, and MCP servers go without:
+  `scripts/secrets-check.ts` compares them when Windlass's source is beside this repository.
+- **What withholding is worth.** It keeps a secret out of a command's environment and no more: a command runs as
+  Windlass's user and could read a withheld value from Windlass's own process. Secrets says so once, where they
+  are saved (`SERVER_SECRET_NOTE`):
 
-  | The secret | Sandboxed profiles | Unsandboxed profiles |
-  |---|---|---|
-  | setup and MCP servers, any name (`NPM_TOKEN`, `SENTRY_DSN`) | setup command, MCP servers | setup command only |
-  | also the agent's commands, any name (`PREVIEW_HOST`, `DEPLOY_KEY`) | setup command, MCP servers, commands | setup command, MCP servers, commands, also the ones Windlass sandboxes again once content from the web or an MCP server is in the conversation |
+  | The secret | Reaches |
+  |---|---|
+  | setup and MCP servers, any name (`NPM_TOKEN`, `SENTRY_DSN`) | setup command, MCP servers; kept out of commands' environment, which a command could get around |
+  | also the agent's commands, any name (`PREVIEW_HOST`, `DEPLOY_KEY`) | setup command, MCP servers, commands |
 
-  Where a secret reaches less than its scope, the list says why for the session's sandbox or the one chosen in
-  the launch form (`secretReach`). Not promised there: that an MCP server gets nothing it is not meant to.
 - **When a change applies.** Secrets are read when a turn starts, and Windlass starts per turn, so servers and
   commands see a change from the next turn (a running turn keeps its own); the setup command, in sandboxes made
   after it. Deleting takes back nothing setup already made of a value.
