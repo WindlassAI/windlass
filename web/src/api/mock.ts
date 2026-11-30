@@ -29,7 +29,7 @@ import {
 } from "../../../server/src/sandbox/harnesses.js";
 import { hostedItemAgentProblem, sessionAgentProblem } from "../lib/availability";
 import { workspaceNetwork } from "../lib/machines";
-import { connectionsOf } from "../lib/connections";
+import { chatgptPlanUsable, connectionsOf } from "../lib/connections";
 import { codexModes } from "../../../server/src/sandbox/codex-modes.js";
 import { applyOffers, offered, type OfferRow } from "../../../server/src/factory/readiness-track";
 import { setupReport } from "../../../server/src/factory/readiness";
@@ -1375,7 +1375,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			const inputs = {
 				keys: [...world.account.providers.values()],
 				plans: { allowed: !options.plansOff, plans: plansOf(world) },
-				chatgpt: world.planConnected || !!world.chatgptOnly,
+				// As the server's `chatgptSignIn`: signed in, and the plan usable (`chatgptPlanUsable`).
+				chatgpt: chatgptPlanUsable(world.planConnected || !!world.chatgptOnly, {
+					allowed: true,
+					plans: plansOf(world),
+				}),
 				canConnectChatgpt: true,
 			};
 			return connectionsOf(inputs, machineState === "off" ? [] : machinesView(auth), offeredProfiles(profiles));
@@ -4998,7 +5002,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	/** What pays for Windlass at a place, as the server reads it (`windlassCredentials`); null for the demo. */
 	function windlassPaying(world: World, onMachine: boolean) {
 		if (world.profile.demo) return null;
-		const chatgpt = { connected: world.planConnected || !!world.chatgptOnly, plansAllowed };
+		// Signed in counts only while the plan is usable, as launch and the turn judge it (`chatgptPlanUsable`).
+		const signedIn = world.planConnected || !!world.chatgptOnly;
+		const chatgpt = { connected: chatgptPlanUsable(signedIn, { allowed: true, plans: plansOf(world) }), plansAllowed };
 		return windlassCredentials({ credentials: hostedCredentialsOf(world), chatgpt }, onMachine, machineState !== "off");
 	}
 	/** Why Windlass cannot launch on `asked` at a place, as the server judges it first (`windlassLaunchRefusal`). */

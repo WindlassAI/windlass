@@ -8,7 +8,6 @@
 import type { HarnessId, MachineSummary, ModelList, ModelPlanStatus, ModelProviderStatus } from "@contract";
 import { describe, expect, it } from "vitest";
 import { standInModels } from "../../../server/src/account-models.js";
-import { payerOf } from "../../../server/src/actors/user-payer.js";
 import { planPays } from "../../../server/src/pay-with.js";
 import {
 	availability,
@@ -27,6 +26,7 @@ import { HARNESS_DISPLAY_ORDER } from "./acp";
 import { windlassModelsAt } from "./availability";
 import {
 	type ConnectionInputs,
+	chatgptPlanUsable,
 	connectionsOf,
 	credentialRows,
 	hostedCell,
@@ -35,6 +35,15 @@ import {
 	runPayer,
 } from "./connections";
 import { runOf } from "./run";
+
+/**
+ * The turn's payer (user-payer.ts `payerOf`), loaded by path: the user actor's module is the server's, typechecked by
+ * the server's settings, not the web's.
+ */
+type TurnRef = { provider: string; plan?: true } | null;
+type PayerOf = (c: unknown, context: unknown, session: unknown, model: string) => { ref: TurnRef };
+const USER_PAYER = new URL("../../../server/src/actors/user-payer.ts", import.meta.url).pathname;
+const { payerOf } = (await import(/* @vite-ignore */ USER_PAYER)) as { payerOf: PayerOf };
 
 const profiles = [{ id: "e2b-open" as const, available: true, platformKeys: true as const }];
 const MODELS = {
@@ -78,8 +87,13 @@ const account = (over: Partial<ConnectionInputs> = {}): ConnectionInputs => ({
 	hostedProfiles: profiles,
 	...over,
 });
-const chatgpt = (allowed: boolean, over: Partial<ModelPlanStatus> = {}, keys: ModelProviderStatus[] = []) =>
-	account({ chatgpt: true, keys, plans: { allowed, plans: [plan("openai", over)] } });
+/** The ChatGPT sign-in, which pays only while its plan is usable (`chatgptPlanUsable`), as the page reads it. */
+const chatgpt = (allowed: boolean, over: Partial<ModelPlanStatus> = {}, keys: ModelProviderStatus[] = []) => {
+	const plans = { allowed, plans: [plan("openai", over)] };
+	return account({ chatgpt: chatgptPlanUsable(true, plans), chatgptSignedIn: true, keys, plans });
+};
+const failed = { ok: false };
+const pending = { ok: false, checkedAt: null };
 const laptop = {
 	machineId: "m1",
 	name: "laptop",
@@ -103,6 +117,12 @@ const accounts: [string, ConnectionInputs, MachineSummary[]][] = [
 	["the ChatGPT sign-in", chatgpt(true), []],
 	["the ChatGPT sign-in, plans off", chatgpt(false), []],
 	["the ChatGPT sign-in, plans off, an Anthropic key", chatgpt(false, {}, [key("anthropic")]), []],
+	["a ChatGPT plan whose check failed", chatgpt(true, failed), []],
+	["a ChatGPT plan whose check failed, plans off", chatgpt(false, failed), []],
+	["a ChatGPT plan whose check failed, and an Anthropic key", chatgpt(true, failed, [key("anthropic")]), []],
+	["a ChatGPT plan whose check is pending", chatgpt(true, pending), []],
+	["a ChatGPT plan whose check is pending, plans off", chatgpt(false, pending), []],
+	["a ChatGPT plan whose check failed, on a machine", chatgpt(true, failed), [laptop]],
 	["an OpenAI key", account({ keys: [key("openai")] }), []],
 	["an Anthropic key", account({ keys: [key("anthropic")] }), []],
 	["a Gemini key Windlass has no model of", account({ keys: [key("google")] }), []],
@@ -130,10 +150,13 @@ const accounts: [string, ConnectionInputs, MachineSummary[]][] = [
 	["a machine and the ChatGPT sign-in, plans off", chatgpt(false), [laptop]],
 ];
 
-/** The account's Windlass list as the server's `modelsOf` makes it with no place: the plan's, else signed out. */
+/**
+ * The account's Windlass list as the server's `modelsOf` makes it with no place: the plan's while a sign-in is there
+ * (usable or not), else signed out.
+ */
 const accountList = (given: ConnectionInputs): ModelList =>
 	windlassModels(
-		given.chatgpt
+		(given.chatgptSignedIn ?? given.chatgpt)
 			? {
 					source: "account",
 					models: [{ id: "gpt-5.5-codex", name: null, efforts: [] }],
@@ -161,7 +184,7 @@ function turnPayer(harness: HarnessId, model: string | undefined, given: Connect
 	}
 	const usable = (provider: "openai" | "anthropic") => {
 		const found = given.plans.plans.find(one => one.provider === provider && one.ok);
-		if (provider === "openai" && !given.chatgpt) return null;
+		if (provider === "openai" && !(given.chatgptSignedIn ?? given.chatgpt)) return null;
 		return found && planAllowedAt(provider, given.plans.allowed, onMachine) ? { ...found, generation: "g" } : null;
 	};
 	const session = {
@@ -174,7 +197,7 @@ function turnPayer(harness: HarnessId, model: string | undefined, given: Connect
 	const c = {
 		key: ["u_page"],
 		vars: { sessions: new Map([["s1", session]]), items: { items: new Map([["i1", { origin: null }]]) } },
-	} as unknown as Parameters<typeof payerOf>[0];
+	};
 	const answer = payerOf(
 		c,
 		{
@@ -246,6 +269,7 @@ describe("the page says what the server would do", () => {
 					? {
 							...given,
 							chatgpt: false,
+							chatgptSignedIn: false,
 							plans: { ...given.plans, plans: [] },
 							keys: given.keys.filter(one => one.provider === row.provider),
 						}

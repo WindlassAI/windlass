@@ -4,7 +4,7 @@
  * refusals are held against the server's own words, and what the mock keeps of a definition against
  * what the server keeps.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MAX_ACCOUNT_SECRETS, MAX_PERSONAL_SERVERS, type SandboxProfile } from "@contract";
 import { accountSecretReach, accountSecretsNote } from "../../../server/src/account-secrets";
 import {
@@ -444,6 +444,27 @@ describe("the mock's Windlass launch and turn, as the server judges them", () =>
 			message: expect.stringMatching(/^Your ChatGPT plan isn't enabled for hosted runs on this account\./),
 		});
 		plansOff.dispose();
+	});
+
+	it("refuses Windlass at launch on a ChatGPT plan whose check failed, as the turn would (one predicate)", async () => {
+		// The ChatGPT sign-in remembered from an earlier visit, as the mock keeps it in the browser.
+		const kept = new Map([["wlp.mock.plan.u_payoff", "1"]]);
+		const storage = {
+			getItem: (k: string) => kept.get(k) ?? null,
+			setItem: (k: string, v: string) => void kept.set(k, v),
+		};
+		vi.stubGlobal("localStorage", storage);
+		try {
+			for (const plansOff of [false, true]) {
+				const unchecked = createMockClient({ pace: 0, chatgptUnchecked: true, plansOff });
+				await expect(unchecked.user(off).createSession({ profile: "docker-windlass-sandbox" })).rejects.toMatchObject({
+					reason: "harness_signed_out",
+				});
+				unchecked.dispose();
+			}
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it("launches Windlass on a key's model with plans off, and with a key alone, as the server does", async () => {

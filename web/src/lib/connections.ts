@@ -33,6 +33,8 @@ import {
 	type ListedProfile,
 	PLAN_OFF,
 	refusalText,
+	windlassCredentials,
+	windlassRefusal,
 } from "../../../server/src/sandbox/availability.js";
 import type { Connections } from "../../../server/src/sandbox/connected-default.js";
 import {
@@ -53,7 +55,6 @@ import {
 } from "../../../server/src/sandbox/harnesses.js";
 import type { ReportedHarness } from "./acp";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "./acp";
-import { windlassProblem } from "./availability";
 import { andList, clockTime } from "./format";
 import { SOURCE_NAMES } from "./models";
 
@@ -61,8 +62,10 @@ import { SOURCE_NAMES } from "./models";
 export interface ConnectionInputs {
 	keys: readonly ModelProviderStatus[];
 	plans: ModelPlans;
-	/** Whether the ChatGPT sign-in is connected: Windlass's own models run on it. */
+	/** Whether the ChatGPT plan pays: signed in and usable (`chatgptPlanUsable`). Windlass's own models run on it. */
 	chatgpt: boolean;
+	/** Whether the ChatGPT sign-in is there at all, usable or not: its row says connected. Absent: as `chatgpt`. */
+	chatgptSignedIn?: boolean;
 	/** Whether this account may connect the ChatGPT sign-in (not the demo user). */
 	canConnectChatgpt: boolean;
 	/** Whether the deployment lets users pair machines (its info's `machines`): a refusal offers one only then. Absent: it does. */
@@ -153,16 +156,16 @@ export function hostedCredentialsFrom(inputs: ConnectionInputs): HostedCredentia
 }
 
 /**
- * What the account connected, as the server's default agent and place read it (`connectedDefault`): what pays on
- * Hosted, the ChatGPT sign-in with whether this user may pay with plans there, the machines and the hosted profiles.
- */
-/**
  * Whether the ChatGPT plan pays, as the server judges it (credentials/plans.ts `chatgptPlanUsable`): signed in, and the
  * plan's last check passed (`ok`). A plan not listed yet (a server that lists none) is taken as its sign-in says.
  */
 export const chatgptPlanUsable = (signedIn: boolean, plans: ModelPlans): boolean =>
 	signedIn && plans.plans.find(plan => plan.provider === "openai")?.ok !== false;
 
+/**
+ * What the account connected, as the server's default agent and place read it (`connectedDefault`): what pays on
+ * Hosted, the ChatGPT sign-in with whether this user may pay with plans there, the machines and the hosted profiles.
+ */
 export function connectionsOf(
 	inputs: ConnectionInputs,
 	machines: readonly MachineSummary[],
@@ -188,9 +191,12 @@ export function usablePlan(provider: PlanProvider, where: PayPlace, inputs: Conn
 	return inputs.plans.plans.find(plan => plan.provider === provider && plan.ok) ?? null;
 }
 
+/** Whether the ChatGPT sign-in is there, usable or not. */
+const signedIn = (inputs: ConnectionInputs) => inputs.chatgptSignedIn ?? inputs.chatgpt;
+
 /** The plan of `provider` as connected, whether or not its check passed (the ChatGPT plan only with the sign-in). */
 function connectedPlan(provider: PlanProvider, inputs: ConnectionInputs): ModelPlanStatus | null {
-	if (provider === "openai" && !inputs.chatgpt) return null;
+	if (provider === "openai" && !signedIn(inputs)) return null;
 	return inputs.plans.plans.find(plan => plan.provider === provider) ?? null;
 }
 
@@ -221,7 +227,8 @@ function accountDefault(where: PayPlace, inputs: ConnectionInputs): string | und
 	const keys = inputs.keys.filter(one => one.ok);
 	const list =
 		unpaidPlanModels(inputs.plans.allowed, where === "machine", keys) ??
-		(inputs.chatgpt ? null : windlassModels(standInModels("signed-out"), keys));
+		// The server lists the plan's models while a sign-in is there, usable or not (signin.ts `modelsOf`).
+		(signedIn(inputs) ? null : windlassModels(standInModels("signed-out"), keys));
 	return list?.defaultModel;
 }
 
@@ -307,7 +314,7 @@ export type UnpaidCause = "invalid" | "check-failed" | "machines-only" | "choice
 const clause = (sentence: string) => sentence.replace(/\.\s*$/, "");
 
 /**
- * Why the launch check refuses `harness` at `place` (`availability`, Windlass's `windlassProblem`), as the server
+ * Why the launch check refuses `harness` at `place` (`availability`, Windlass's `windlassRefusal`), as the server
  * says it there; null where it does not, and on Hosted before the deployment's profiles are known.
  */
 function launchProblem(
@@ -316,7 +323,13 @@ function launchProblem(
 	place: "hosted" | MachineSummary,
 	inputs: ConnectionInputs,
 ): string | null {
-	if (usesAccountModels(harness)) return windlassProblem(inputs, model, place !== "hosted");
+	// Windlass: the launch check's sentence in the form for this page, which does not send the person to it.
+	if (usesAccountModels(harness)) {
+		if (!inputs.canConnectChatgpt) return null;
+		const onMachine = place !== "hosted";
+		const credentials = windlassCredentials(connectionsOf(inputs, [], []), onMachine, inputs.machinesOffered ?? true);
+		return windlassRefusal(credentials, model, { onConnections: true });
+	}
 	if (place !== "hosted") {
 		const verdict = availability({
 			agent: harness,
@@ -561,7 +574,7 @@ export function paidByWords(
 /** Whether any agent can run anywhere yet: a plan, a checked key, the ChatGPT sign-in, or a machine's signed-in agent. */
 export function anyAgentConnected(inputs: ConnectionInputs, machines: readonly MachineSummary[]): boolean {
 	return (
-		inputs.chatgpt ||
+		signedIn(inputs) ||
 		hostedCredentialsFrom(inputs).length > 0 ||
 		machines.some(machine => machine.harnesses?.some(entry => entry.signIn === "token"))
 	);
@@ -641,7 +654,7 @@ export function credentialRows(
 	for (const provider of PLAN_ORDER) {
 		if (!mayConnect(provider, inputs)) continue;
 		const connected = connectedPlan(provider, inputs);
-		const on = provider === "openai" ? inputs.chatgpt : connected !== null;
+		const on = provider === "openai" ? signedIn(inputs) : connected !== null;
 		const checked = on && connected?.ok === true;
 		const serves = HARNESS_DISPLAY_ORDER.filter(
 			harness => planProviders(harness).includes(provider) && payWithLets(harness, "plan", inputs),

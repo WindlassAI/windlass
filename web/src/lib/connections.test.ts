@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
 	anyAgentConnected,
 	cellId,
+	chatgptPlanUsable,
 	type ConnectionInputs,
 	connectionsTarget,
 	credentialRowFor,
@@ -55,10 +56,11 @@ const inputs = (over: Partial<ConnectionInputs> = {}): ConnectionInputs => ({
 	...over,
 });
 /** The ChatGPT sign-in, which the server keeps as the ChatGPT plan's row; `allowed`: plans on for the account. */
-const signedIn = (allowed = true, over: Partial<ModelPlanStatus> = {}): Partial<ConnectionInputs> => ({
-	chatgpt: true,
-	plans: { allowed, plans: [plan("openai", over)] },
-});
+const signedIn = (allowed = true, over: Partial<ModelPlanStatus> = {}): Partial<ConnectionInputs> => {
+	const plans = { allowed, plans: [plan("openai", over)] };
+	// As the page reads it (state/connections.ts): the sign-in pays only while its plan is usable.
+	return { chatgpt: chatgptPlanUsable(true, plans), chatgptSignedIn: true, plans };
+};
 const choose = (harness: "claude" | "codex", payWith: "plan" | "key" | "plan-then-key") => [
 	{ harness, payWith, whenLimited: null, updatedAt: 1 },
 ];
@@ -416,7 +418,7 @@ describe("what runs your work", () => {
 
 	it("never names a key that is not saved: a qualified model with no key of its provider is not paid for", () => {
 		expect(line("windlass", "anthropic/claude-sonnet-5-5", "hosted", inputs(signedIn()))).toBe(
-			"Windlass on the model. Nothing connected can pay for anthropic/claude-sonnet-5-5 with Windlass. Add a key for its provider on Connections, or choose another model.",
+			"Windlass on the model. Nothing connected can pay for anthropic/claude-sonnet-5-5 with Windlass. Add a key for its provider, or choose another model.",
 		);
 		expect(runPayer("windlass", "anthropic/claude-sonnet-5-5", "hosted", inputs(signedIn())).row).toBeNull();
 	});
@@ -543,7 +545,7 @@ describe("what pays, as the turn's start decides it", () => {
 	it("never says the ChatGPT sign-in pays on Hosted with plans off, and says it does on a machine", () => {
 		const off = inputs(signedIn(false));
 		expect(line("windlass", off, "hosted", "gpt-6.2-sol")).toBe(
-			"Windlass on the model. Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or add a key on Connections.",
+			"Windlass on the model. Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or add a key.",
 		);
 		expect(credentialRowFor("windlass", off)).toBe("plan-openai");
 		// A key whose models Windlass runs, with the plan's model chosen.
@@ -560,10 +562,10 @@ describe("what pays, as the turn's start decides it", () => {
 		// A sign-in whose check did not pass pays nowhere.
 		const unchecked = inputs(signedIn(true, { ok: false }));
 		expect(line("windlass", unchecked, "hosted", "gpt-6.2-sol")).toBe(
-			"Windlass on the model. Connect your plan on the Connections page to run this agent here.",
+			"Windlass on the model. Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key.",
 		);
 		expect(line("windlass", unchecked, mac, "gpt-6.2-sol")).toBe(
-			"Windlass on the model, on mac. Connect your plan on the Connections page to run this agent here.",
+			"Windlass on the model, on mac. Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key.",
 		);
 	});
 
@@ -682,12 +684,12 @@ describe("a plan that does not pay, said the same way in its row and the run lin
 		expect(credentialRows(failed)[0]).toMatchObject({ id: "plan-openai", state: "bad", runs: [] });
 		expect(hostedCell("windlass", failed)).toMatchObject({ state: "bad", badge: { text: "Check failed" } });
 		expect(runWords("windlass", failed, "hosted")?.words).toBe(
-			"Connect your plan on the Connections page to run this agent here",
+			"Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key",
 		);
 		expect(credentialRowFor("windlass", failed)).toBe("plan-openai");
 		const withKey = { ...failed, keys: [key("anthropic")] };
 		expect(runWords("windlass", withKey, "hosted")?.words).toBe(
-			"Connect your plan on the Connections page to run this agent here",
+			"Nothing connected can pay for gpt-6.2-sol with Windlass. Connect your ChatGPT plan, or choose a model of one of your keys",
 		);
 		// The key's own models do pay.
 		expect(runPayer("windlass", "anthropic/claude-sonnet-5-5", "hosted", withKey).paid?.words).toBe("Anthropic key");

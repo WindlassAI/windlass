@@ -558,7 +558,7 @@ it("says the ChatGPT plan pays only on the user's machines where plans are off, 
 	expect(tag("plan-openai")).toBe("Connected");
 	expect(uses("plan-openai")).toEqual(["Pays only on your own machines"]);
 	expect(runLine()).toBe(
-		"Windlass on GPT-6.1 Sol. Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or add a key on Connections.",
+		"Windlass on GPT-6.1 Sol. Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or add a key.",
 	);
 	expect(section("runs")?.textContent).not.toContain("nothing connected");
 });
@@ -584,14 +584,19 @@ it("shows a ChatGPT plan whose check failed as such, with Check again, and the r
 	expect(row("plan-openai")?.querySelector(".provider-state")?.className).toContain("ui-status-bad");
 	expect(button(row("plan-openai"), "Check")).toBeDefined();
 	expect(uses("plan-openai")).toEqual([]);
-	expect(runLine()).toBe("Windlass on GPT-6.1 Sol. Connect your plan on the Connections page to run this agent here.");
+	expect(runLine()).toBe(
+		"Windlass on GPT-6.1 Sol. Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key.",
+	);
 
 	// With a key connected, the model needs the plan, and the key's own models would run.
 	act(() => root.unmount());
 	await client.user(ada).saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(32)}` });
 	render("/connections");
 	await settle();
-	expect(runLine()).toBe("Windlass on GPT-6.1 Sol. Connect your plan on the Connections page to run this agent here.");
+	// The server still lists the plan's models while its sign-in is there, so the default is a plan model nothing pays for.
+	expect(runLine()).toBe(
+		"Windlass on GPT-6.1 Sol. Nothing connected can pay for gpt-6.1-sol with Windlass. Connect your ChatGPT plan, or choose a model of one of your keys.",
+	);
 	expect(uses("key-anthropic")).toEqual(["Runs Windlass, Claude Code and OpenCode", "1 model on this key"]);
 });
 
