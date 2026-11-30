@@ -103,8 +103,9 @@ below, and point `SELFHOST_VOLUME` at it before starting. Writes made since that
 
 ## Backup and restore
 
-All state is in the engine's volume. `backup.sh` stops both containers for a consistent copy, starts them again
-and writes an archive, encrypted with [age](https://age-encryption.org) when a recipient is set; `restore.sh` loads
+All state is in the engine's volume, or its directory on a disk of its own (`data-disk.sh`). `backup.sh` stops both
+containers for a consistent copy and starts them again, or, with the data on such a disk, copies an LVM snapshot while
+the engine keeps running. It writes an archive, encrypted with [age](https://age-encryption.org) when a recipient is set; `restore.sh` loads
 an archive into a new volume and leaves the running stack alone; `offsite.sh` copies archives to an S3-compatible
 bucket; `drill.sh` restores one into a throwaway stack and checks it. Their settings and the restore procedure are in
 [Backup and restore](https://github.com/WindlassAI/windlass-platform/blob/main/deploy/selfhost/README.md#backup-and-restore).
