@@ -107,6 +107,7 @@ import { itemAgentProblem, sessionAgentProblem, windlassModelsAt, windlassProble
 import { machineLabel } from "../lib/machines";
 
 import { ITEM_MODE_WORDS, orchestrateProblem } from "../lib/feature";
+import { runsOnMachine } from "../../../server/src/factory/resolve-run";
 
 function launchLimit(numbers: UsageNumbers | null, hostedNotice = false): { text: string; warn: boolean } | null {
 	if (numbers === null) return null;
@@ -542,21 +543,15 @@ export function StartComposer({
 	const placeRun = item ? runOf(selectedLayers, itemRole) : null;
 	const machineCatalogs = useCatalogs(item && !machinesReading ? mine : null);
 	const destination = placeRun ? checkRunPlace(placeRun, mine, agentModelsOf(mine, machineCatalogs, null)) : undefined;
-	const itemMachineId =
-		placeChoice !== undefined
-			? placeChoice
-			: destination?.place.kind === "machine"
-				? destination.place.machineId
-				: null;
+	// An item's machine is the one it resolves to, as filing reads it (`runsOnMachine`): one that cannot take it now
+	// is still where it goes, and it waits there, as the server's check of the place says (`destination.wait`).
+	const itemMachineId = destination?.place.kind === "machine" ? destination.place.machineId : null;
 	const chosenMachine = startPlace
 		? startPlace.machine
-		: (mine.find(machine => machine.machineId === itemMachineId && why(machine) === null) ?? null);
+		: (mine.find(machine => machine.machineId === itemMachineId) ?? null);
 	const placeProblem = startPlace
 		? startPlace.notes.join(" ") || null
-		: (destination?.wait ??
-			(itemMachineId && !chosenMachine && !machinesReading
-				? "The machine chosen can no longer be used, so this work item runs hosted."
-				: null));
+		: (destination?.wait ?? (chosenMachine && why(chosenMachine)) ?? null);
 	const placeProfiles = chosenMachine ? chosenMachine.profiles : (info?.profiles ?? []);
 	const wantedHarness =
 		harnessChoice ?? (item ? (destination?.harness ?? DEFAULT_AGENT) : (sessionDefault?.harness ?? defaultRun.agent));
@@ -577,7 +572,11 @@ export function StartComposer({
 	// What pays for the agent here, as Connections says it: Pay with's answer, or a login kept on the machine.
 	const payerInputs = usePayerInputs(connectionRead);
 	// Windlass's models as the server lists them where this runs: a ChatGPT model only where the sign-in pays there.
-	const windlassList = windlassModelsAt(models.list, connectionRead.inputs, chosenMachine !== null);
+	const windlassList = windlassModelsAt(
+		models.list,
+		connectionRead.inputs,
+		placeRun ? runsOnMachine(placeRun) : chosenMachine !== null,
+	);
 	const placedRepository = startingChoices(saved.defaults, info, windlassList);
 	const placedAccount = startingChoices(account.settings?.defaults ?? null, info, windlassList, "account");
 	const placedDefaults = layerChoices(placedRepository, placedAccount);

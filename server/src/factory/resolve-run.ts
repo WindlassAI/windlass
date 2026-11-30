@@ -199,6 +199,13 @@ export function withoutUnofferedModels(settings: RunSettings | undefined, list: 
 	};
 }
 
+/**
+ * Whether an item runs on a machine, as filing reads it: its resolved place, a saved machine included whether or not
+ * it can take the item now (it waits there). Windlass's list for the item is the one of this place (`modelsOf`); the
+ * New item dialog and the composer read it the same way.
+ */
+export const runsOnMachine = (run: Pick<ResolvedRun, "place">): boolean => run.place !== "hosted";
+
 /** Whether a saved default names a Windlass model, so filing needs the account's list to check it. */
 export const namesModel = (settings: RunSettings | undefined) => !!(settings?.model || settings?.reviewModel);
 

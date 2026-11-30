@@ -1194,6 +1194,25 @@ describe("what the item composer shows is what is filed", () => {
 	});
 });
 
+describe("an item whose machine cannot take it now", () => {
+	it("stays on that machine and says it waits there, as the server files it", async () => {
+		// "nas" chosen before a visit to GitHub; it cannot run sandboxes now.
+		sessionStorage.setItem(
+			"wlp.new-agent.draft",
+			JSON.stringify({ prompt: "Log the build's duration", kind: "item", place: "m_nas" }),
+		);
+		const filed = await showItems({ mock: { machine: "docker" } });
+		expect(value("on")).toContain("nas");
+		expect(host.querySelector(".run-line")?.textContent).toContain("nas · Windlass");
+		const text = host.querySelector(".start")?.textContent ?? "";
+		expect(text).not.toContain("runs hosted");
+		expect(text).toContain("The item waits and asks before it runs anywhere else.");
+		await launchMenu("File as a draft");
+		await settle();
+		expect(filed[0]?.place).toEqual({ kind: "machine", machineId: "m_nas" });
+	});
+});
+
 describe("for an account plans are off for on Hosted, with a ChatGPT sign-in and an Anthropic key", () => {
 	// Built, not written out: the key's shape without a literal key in the source.
 	const anthropicKey = ["sk", "ant", "api03", "x".repeat(32)].join("-");

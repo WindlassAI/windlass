@@ -33,6 +33,7 @@ import {
 	type RunContext,
 	type RunRole,
 	type RunSettings,
+	runsOnMachine,
 	startedOn,
 } from "../factory/resolve-run.js";
 import type { Connections } from "../sandbox/connected-default.js";
@@ -1122,7 +1123,7 @@ async function offeredDefaults(
 ): Promise<Pick<RunContext, "account" | "repository">> {
 	const { account, repository } = context;
 	if (!makeSession.accountModels || !(namesModel(account) || namesModel(repository))) return { account, repository };
-	const onMachine = resolveRun(context, role).place !== "hosted";
+	const onMachine = runsOnMachine(resolveRun(context, role));
 	// Without a list (the plan is signed out), the defaults stay as saved and the item waits with the reason.
 	const list = await makeSession.accountModels(profile.demo, { onMachine }).catch(() => null);
 	if (!list) return { account, repository };

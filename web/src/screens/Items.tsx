@@ -67,6 +67,7 @@ import { ItemRow } from "../components/ItemRow";
 import { STATE_WORD } from "../lib/items";
 import { useItems } from "../state/items";
 import { LoadError, Loading, Segmented } from "../components/ui";
+import { runsOnMachine } from "../../../server/src/factory/resolve-run";
 
 // ---- the ended items, a page at a time ----------------------------------------------------------
 
@@ -447,7 +448,7 @@ export function NewItemDialog({
 	// The place does not depend on the model: it is worked out first, then the model from Windlass's list there, as
 	// the server lists it (`windlassModelsAt`): a ChatGPT model only where the sign-in pays.
 	const placeRun = runOf(selectedLayers, mode === "orchestrate" ? "part" : "builder");
-	const onMachine = placeRun.place !== "hosted";
+	const onMachine = runsOnMachine(placeRun);
 	const windlassList = windlassModelsAt(accountModels.list, connection.inputs, onMachine);
 	const modelLayers = { ...selectedLayers, offered: windlassList };
 	const run = runOf(modelLayers, mode === "orchestrate" ? "part" : "builder");
