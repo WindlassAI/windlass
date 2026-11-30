@@ -4,13 +4,13 @@
  * something is saved for. The refusals are held against the server's own words.
  */
 import { describe, expect, it } from "vitest";
-import type { ModelList, SandboxProfile, TimelineItem } from "@contract";
+import type { ModelList, TimelineItem } from "@contract";
 import { ChecksProblem, cleanChecks } from "../../../server/src/repository-checks";
 import { DefaultsProblem, cleanDefaults } from "../../../server/src/repository-defaults";
 import { NetworkProblem, cleanEntries } from "../../../server/src/repository-network";
 import { readinessItem } from "../../../server/src/factory/readiness";
 import { PlatformError, type SessionFeed } from "./client";
-import { MOCK_FORGETTING, MOCK_PROFILES, createMockClient } from "./mock";
+import { MOCK_FORGETTING, createMockClient } from "./mock";
 
 const ada = {
 	token: "mock:user:u_repo:ada@example.com",
@@ -28,13 +28,9 @@ async function refusal(call: Promise<unknown>): Promise<PlatformError> {
 	throw new Error("the call was not refused");
 }
 
-function serverRefusal(
-	raw: unknown,
-	profiles: readonly SandboxProfile[],
-	models: ModelList,
-): { code: string; message: string } {
+function serverRefusal(raw: unknown, models: ModelList): { code: string; message: string } {
 	try {
-		cleanDefaults(raw, profiles, models);
+		cleanDefaults(raw, models);
 	} catch (error) {
 		if (error instanceof DefaultsProblem) return { code: error.code, message: error.message };
 		throw error;
@@ -98,19 +94,13 @@ describe("the mock's repository page", () => {
 			profile: null,
 			model: "gpt-6-luna",
 		});
+		// A sandbox a client still sends is not read.
 		expect(await user.saveRepositoryDefaults(7103, { profile: "docker-hardened" })).toMatchObject({
-			profile: "docker-hardened",
+			profile: null,
 			model: "gpt-6-luna",
 		});
-		expect(await user.saveRepositoryDefaults(7103, {})).toMatchObject({
-			profile: "docker-hardened",
-			model: "gpt-6-luna",
-		});
-		expect(await user.saveRepositoryDefaults(7103, { model: null })).toMatchObject({
-			profile: "docker-hardened",
-			model: null,
-		});
-		expect(await user.saveRepositoryDefaults(7103, { profile: null })).toEqual({
+		expect(await user.saveRepositoryDefaults(7103, {})).toMatchObject({ profile: null, model: "gpt-6-luna" });
+		expect(await user.saveRepositoryDefaults(7103, { model: null })).toEqual({
 			place: null,
 			harness: null,
 			machineProfile: null,
@@ -128,16 +118,18 @@ describe("the mock's repository page", () => {
 		mock.dispose();
 	});
 
-	it("refuses a sandbox the deployment does not offer and a model that is not among the user's, in the server's words", async () => {
+	it("reads no sandbox a client still sends, and refuses a model that is not among the user's in the server's words", async () => {
 		const mock = make();
 		const user = mock.user(ada);
 		const models = await user.models();
-		for (const change of [{ profile: "firecracker" as const }, { profile: "nowhere" as never }, { model: "gpt-3" }]) {
-			const refused = await refusal(user.saveRepositoryDefaults(7101, change));
-			const server = serverRefusal(change, MOCK_PROFILES, models);
-			expect([refused.reason, refused.message]).toEqual([server.code, server.message]);
-		}
-		expect((await user.repository(7101)).defaults).toMatchObject({ profile: "docker-hardened", model: "gpt-6-luna" });
+		const before = (await user.repository(7101)).defaults;
+		for (const change of [{ profile: "firecracker" as never }, { profile: "nowhere" as never }])
+			expect(await user.saveRepositoryDefaults(7101, change)).toMatchObject({ profile: before.profile });
+		const change = { model: "gpt-3" };
+		const refused = await refusal(user.saveRepositoryDefaults(7101, change));
+		const server = serverRefusal(change, models);
+		expect([refused.reason, refused.message]).toEqual([server.code, server.message]);
+		expect((await user.repository(7101)).defaults).toMatchObject({ profile: before.profile, model: "gpt-6-luna" });
 		mock.dispose();
 	});
 
@@ -310,7 +302,7 @@ describe("the mock's repository page", () => {
 			saved: { setup: false, secrets: 0, checks: 0, network: 0 },
 		});
 		expect((await user.repositorySetup(7190)).command).toBe("");
-		expect((await user.repositorySecrets(7190, "docker-windlass-sandbox")).secrets).toEqual([]);
+		expect((await user.repositorySecrets(7190)).secrets).toEqual([]);
 		expect((await user.savedRepositories()).some(repository => repository.id === 7190)).toBe(false);
 		// Independent agents stay when the repository settings are forgotten.
 		const independentIds = async () =>

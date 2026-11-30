@@ -374,13 +374,7 @@ export function AgentList({
 		<>
 			<ul className="agents" aria-label={label} id={listId}>
 				{shown.map(session => (
-					<AgentRow
-						key={session.id}
-						session={session}
-						now={now}
-						grouped={grouped}
-						onDelete={setDeleting}
-					/>
+					<AgentRow key={session.id} session={session} now={now} grouped={grouped} onDelete={setDeleting} />
 				))}
 			</ul>
 			{folded.hidden > 0 ? (

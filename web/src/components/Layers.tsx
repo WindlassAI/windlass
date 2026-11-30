@@ -36,13 +36,7 @@ function Nested({ layers, depth, compact }: { layers: string[]; depth: number; c
 	);
 }
 
-export function Layers({
-	profile,
-	compact = false,
-}: {
-	profile: Pick<SandboxProfile, "layers">;
-	compact?: boolean;
-}) {
+export function Layers({ profile, compact = false }: { profile: Pick<SandboxProfile, "layers">; compact?: boolean }) {
 	const sentence =
 		profile.layers.length === 0
 			? "No isolation layers are listed."

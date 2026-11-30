@@ -22,7 +22,7 @@ it("shows a repository's inherited place and agent with their source, overrides 
 	const user = client.user(auth);
 	await user.saveAccountDefaults({
 		place: { machine: "m_nas" },
-		machineProfile: "docker-windlass-sandbox",
+		machineProfile: "docker-hardened",
 		placeFallback: "wait",
 	});
 	const start = (await user.repository(7103)).defaults;
@@ -88,9 +88,12 @@ it("shows a repository's inherited place and agent with their source, overrides 
 		await chooseOption(agentSelect(), "claude");
 		await settle();
 		await press(row("Agent"), "Use your default");
-		expect(row("Place").textContent).toContain("Strict");
+		expect(row("Place").textContent).not.toMatch(/Strict|Open/);
 		await press(row("Place"), "Override for this repository");
-		await chooseOption(row("Place").querySelectorAll<HTMLElement>(".select")[1]!, "docker-hardened");
+		// The machine is saved with its one profile, which marks the place as the repository's own.
+		await chooseOption(row("Place").querySelector<HTMLElement>(".select")!, "hosted");
+		await settle();
+		await chooseOption(row("Place").querySelector<HTMLElement>(".select")!, "m_nas");
 		await settle();
 		await chooseAgent();
 		await press(row("Agent"), "Use your default");

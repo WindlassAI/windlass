@@ -28,7 +28,7 @@ The OpenCode logins you give the runner stay there, in the machine's login volum
 
 ## Does the agent get my ChatGPT password or sign-in?
 
-No. Your ChatGPT sign-in is never in a sandbox. A Windlass sandbox gets a placeholder that can make model requests through a relay only during that turn. See [Sandboxes and security](/docs/security).
+No. Your ChatGPT sign-in is never in a sandbox. A sandbox gets a placeholder that can make model requests through a relay only during that turn. See [Sandboxes and security](/docs/security).
 
 ## Does the agent get my GitHub access?
 

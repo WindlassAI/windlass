@@ -297,9 +297,7 @@ export interface UserApi
 	/** The account's secrets, without their values. */
 	accountSecrets(): Promise<AccountSecrets>;
 	/** Saves a secret of the account: a new one, or a new value for the one of that name. Throws with reason `bad_secret` or `too_many_secrets`. */
-	saveAccountSecret(
-		secret: { name: string; value?: string; scope: SecretScope },
-	): Promise<AccountSecrets>;
+	saveAccountSecret(secret: { name: string; value?: string; scope: SecretScope }): Promise<AccountSecrets>;
 	deleteAccountSecret(name: string): Promise<AccountSecrets>;
 	/** Today's sandbox time against the allowance, and how many sandboxes the user keeps of how many they may. */
 	allowance(): Promise<UsageNumbers>;

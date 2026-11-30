@@ -3,13 +3,7 @@
  * Models: the agent), a repository's overrides, and the line that says what an item will run with.
  * Every value shown comes from the server's resolver (lib/run.ts); a save patches only what changed.
  */
-import type {
-	AccountDefaultsPatch,
-	HarnessId,
-	MachineSummary,
-	ModelList,
-	RepositoryDefaults,
-} from "@contract";
+import type { AccountDefaultsPatch, HarnessId, MachineSummary, ModelList, RepositoryDefaults } from "@contract";
 import { useId, useState, type ReactNode } from "react";
 import { hostedAgentProblem, machineHarness, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import type { ResolvedRun, RunSettings } from "../../../server/src/factory/resolve-run";
@@ -400,8 +394,7 @@ function PreviousStartPlace({
 	const start = defaults.previousStartPlace;
 	if (!start) return null;
 	const place = start.kind === "hosted" ? "hosted" : { machine: start.machineId };
-	const label =
-		start.kind === "machine" ? placeName(place, inputs.list) : "Hosted";
+	const label = start.kind === "machine" ? placeName(place, inputs.list) : "Hosted";
 	return (
 		<p className="field-note">
 			Your previous default for new agents was {label}.{" "}

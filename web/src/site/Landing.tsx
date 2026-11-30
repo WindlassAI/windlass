@@ -684,7 +684,7 @@ function SteerSection() {
 					kicker="Watch and steer"
 					title="Step in"
 					dim="when it matters."
-					lede="Every file read, command run and change made shows up as it happens. Send a message mid-turn and the agent reads it at its next step. In Strict, a command that wants the network or a write outside its workspace asks first."
+					lede="Every file read, command run and change made shows up as it happens. Send a message mid-turn and the agent reads it at its next step. In Ask mode, Windlass asks before a write, a command or network access."
 				/>
 				<figure className="lp-steer">
 					<div className="lp-card lp-steer-card" aria-hidden="true">

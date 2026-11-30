@@ -1,6 +1,6 @@
 /**
  * An agent's side panel, in six sections a user reads at a glance: the agent (its model, mode and
- * repository; its id and start times under "More"), where it runs (the place, Strict or Open and the
+ * repository; its id and start times under "More"), where it runs (the place and the
  * size, then three plain outcome lines, with the technical layers under "How it's isolated"), what it
  * used (cost first where its agent says it, every count and the cache per call under "Token details"),
  * the files it changed, the pull request, and the repository's setup (`RepositorySetupSection`).

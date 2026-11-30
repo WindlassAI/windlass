@@ -72,9 +72,7 @@ export function workspaceNetwork(egress?: EgressMode, hosted = false, domains?: 
 
 export function hardenedItemNote(machine: MachineSummary): string {
 	if (machine.profiles.find(profile => profile.available)?.id !== "docker-hardened") return "";
-	return (
-		" It runs in Open isolation: commands run freely. " + workspaceNetwork(machine.egress, false, machine.egressDomains)
-	);
+	return " Commands run freely. " + workspaceNetwork(machine.egress, false, machine.egressDomains);
 }
 
 /** Free disk in a sentence: "61 GB", "3.2 GB", "820 MB". */

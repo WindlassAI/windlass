@@ -6,7 +6,7 @@ Choose **Settings** in the top bar (in the account menu on a phone). What you sa
 
 Three places choose what runs, each saving as soon as you change it:
 
-- **Machines → Where work runs**: the default place, Hosted or one of your machines. For a machine, its isolation and what happens when it is offline: **Wait for it**, or **Offer Hosted**, where the item asks you before it moves. Nothing moves to another place, payer or sandbox without asking. See [Where work runs](/docs/machines#where-work-runs).
+- **Machines → Where work runs**: the default place, Hosted or one of your machines. For a machine, what happens when it is offline: **Wait for it**, or **Offer Hosted**, where the item asks you before it moves. Nothing moves to another place, payer or sandbox without asking. See [Where work runs](/docs/machines#where-work-runs).
 - **Connections**: what pays for each agent, hosted and on each of your machines: your plans and your API keys, or an agent's own login on a machine. See [Connections](#connections).
 - **Settings → Models** has two choices. **Builds with** sets the agent, model and effort. **Plans & reviews with** sets the Windlass model and effort for planning and summaries, and for the review of what Windlass builds. Work another agent builds is reviewed by that agent, on the model it builds with; its approval never merges on its own. **Same as building** uses the usual Windlass model.
 - **A repository's Overrides**: a different place, build agent, planning model or hosted sandbox for that repository only.
@@ -71,13 +71,13 @@ These keys authorize model requests on your behalf. The platform stores them enc
 
 Add servers of your own with **Add…**. They give your Windlass sessions their tools, whatever the repository. Windlass starts them without asking first. Windlass asks before a call of an MCP tool. Tick **Run this server's tools without asking** to have the platform answer for you, in every agent of yours. Each call still shows in the timeline.
 
-> **Careful** With this on, nothing stops to ask if something the agent read talks it into misusing a tool of this server. Such a tool runs outside the command sandbox, with network access.
+> **Careful** With this on, nothing stops to ask if something the agent read talks it into misusing a tool of this server. Such a tool runs in the sandbox, with its network access.
 
 A change holds from each agent's next turn. An account can keep 20 servers. A server's name can be up to 64 characters long.
 
 ### Secrets
 
-Account secrets go to MCP servers by default: your own, and a repository's once you approve it. You can also give one to the agent's commands. A repository's setup command never gets an account secret. An account can keep 50. See [Secrets](/docs/security#secrets) for where each one goes.
+Account secrets go to MCP servers by default: your own, and a repository's once you approve it. You can also give one to the agent's commands. A secret kept from the commands is left out of their environment, but they run in the same sandbox as those servers, so a command could still read it. A repository's setup command never gets an account secret. An account can keep 50. See [Secrets](/docs/security#secrets) for where each one goes.
 
 ### GitLab
 
@@ -179,7 +179,7 @@ Choose a repository in the rail of **Agents**, then **Saved settings**. Sections
 
 ### Overrides
 
-Each row shows what this repository's work runs with and where it comes from: **Place**, **Agent** and, where there is a choice, **Hosted sandbox** (its size and isolation). Choose **Override for this repository** to change one here; **Use your default** removes the override. Without a saved size, work items run on **Medium**. A choice made when you file an item still wins. See [Hosted sizes](/docs/start-an-agent#hosted-sizes).
+Each row shows what this repository's work runs with and where it comes from: **Place**, **Agent** and, where there is a choice, **Hosted sandbox** (its size). Choose **Override for this repository** to change one here; **Use your default** removes the override. Without a saved size, work items run on **Medium**. A choice made when you file an item still wins. See [Hosted sizes](/docs/start-an-agent#hosted-sizes).
 
 ### Work item approvals
 
@@ -193,7 +193,7 @@ Each row shows what this repository's work runs with and where it comes from: **
 
 ### Setup command
 
-A command that runs once when a workspace is created for the repository, before the agent starts: for example, to install dependencies. It runs with network access, outside the agent's command sandbox, for at most 10 minutes. Builder setup can receive repository secrets of either scope. Reviewer setup receives only setup-scoped secrets. On a machine, **Send saved secrets** must also be enabled.
+A command that runs once when a workspace is created for the repository, before the agent starts: for example, to install dependencies. It runs with the sandbox's network access, for at most 10 minutes. Builder setup can receive repository secrets of either scope. Reviewer setup receives only setup-scoped secrets. On a machine, **Send saved secrets** must also be enabled.
 
 It can be 2,000 characters long. Put a longer one in a script in the repository and run that. A change applies to workspaces created after it: an agent that already has one is not set up again.
 
@@ -267,7 +267,7 @@ A change applies to each hosted agent from its next turn. **Allow for this repos
 
 ### Secrets
 
-Repository secrets go to the setup command, and to the MCP servers the repository names, where their definition reads it as `${NAME}`. Choose **Also the agent's commands** to give one to the agent's commands too.
+Repository secrets go to the setup command, and to the MCP servers the repository names, where their definition reads it as `${NAME}`. Choose **Also the agent's commands** to give one to the agent's commands too. A secret kept from the commands is left out of their environment, but they run in the same sandbox as those servers, so a command could still read it.
 
 - A repository can have 50 secrets, and you can have 2,000 over all your repositories.
 - A name uses letters, digits and underscores, does not start with a digit, and is up to 64 characters long. Names the sandbox or Windlass relies on are refused, such as `PATH`, `HOME` or names starting with `WLP_`.

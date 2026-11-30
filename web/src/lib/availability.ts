@@ -1,4 +1,4 @@
-import type { HarnessId, MachineSummary, } from "@contract";
+import type { HarnessId, MachineSummary } from "@contract";
 import {
 	type ListedProfile,
 	availability,
@@ -16,11 +16,7 @@ import { type ConnectionInputs, connectionsOf } from "./connections";
  * Why this agent cannot do this work on the machine, as the server will say it when the work is started: the rule
  * and what to do about it. Null when it can.
  */
-function agentProblem(
-	role: "session" | "quick" | "part",
-	machine: MachineSummary,
-	agent: HarnessId,
-): string | null {
+function agentProblem(role: "session" | "quick" | "part", machine: MachineSummary, agent: HarnessId): string | null {
 	const verdict = availability({
 		agent,
 		role,
@@ -32,8 +28,7 @@ function agentProblem(
 }
 
 /** For a work item, which nobody watches: its agent must be paid for already. */
-export const itemAgentProblem = (machine: MachineSummary, agent: HarnessId) =>
-	agentProblem("quick", machine, agent);
+export const itemAgentProblem = (machine: MachineSummary, agent: HarnessId) => agentProblem("quick", machine, agent);
 
 /**
  * Why a work item cannot run this agent on Hosted; null when it can. `credentials`
@@ -54,8 +49,7 @@ export function hostedItemAgentProblem(
 }
 
 /** For a part of a Plan-first item. */
-export const partAgentProblem = (machine: MachineSummary, agent: HarnessId) =>
-	agentProblem("part", machine, agent);
+export const partAgentProblem = (machine: MachineSummary, agent: HarnessId) => agentProblem("part", machine, agent);
 
 /** For a session a person starts. */
 export const sessionAgentProblem = (machine: MachineSummary, agent: HarnessId) =>

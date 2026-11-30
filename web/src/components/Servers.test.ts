@@ -849,7 +849,7 @@ describe("the panel's section", () => {
 			expect(text(".server-ask-subject")).toEqual(["https://docs.acme.example/mcp"]);
 			expect(text(".server-ask-where")).toEqual(["defined in /workspace/.windlass/config.json"]);
 			expect(text(".server-ask-details p")).toEqual([
-				"Nothing is started: Windlass reaches it at that address from this session's container, outside its sandbox around commands, and what the agent sends it leaves the container.",
+				"Nothing is started: Windlass reaches it at that address from this session's container, and what the agent sends it leaves the container.",
 				"Approving lets Windlass connect to it from this session's next turn and is remembered for 30 days for exactly this definition: your sessions on acme/harbor then connect without asking, until you forget the approval in a session's panel.",
 				"It is an approval of this address, not of what answers there.",
 			]);

@@ -52,7 +52,7 @@ import { AgentGlyph } from "../components/ui/Pill";
 /** The command that starts the runner on a machine, as `MachinesInfo` describes it; null while no runner image is published. */
 function installCommand(
 	info: MachinesInfo,
-	agents: { claude?: boolean; openCode?: boolean; codex?: boolean; windlassSandbox?: boolean } = {},
+	agents: { claude?: boolean; openCode?: boolean; codex?: boolean } = {},
 	setup?: { importKeys: boolean },
 ): string | null {
 	if (info.runnerImage === null) return null;
@@ -66,7 +66,7 @@ function installCommand(
 		...(agents.openCode && setup?.importKeys
 			? ['  --mount "type=bind,src=$HOME/.local/share/opencode,dst=/import/opencode,readonly" \\']
 			: []),
-		`  ${info.runnerImage}${setup ? " setup" : ""} --platform ${info.platformUrl}${agents.claude ? " --harness claude" : ""}${agents.openCode ? " --harness opencode" : ""}${agents.codex ? " --harness codex" : ""}${agents.windlassSandbox ? " --allow-profile docker-windlass-sandbox" : " --allow-profile docker-hardened"}`,
+		`  ${info.runnerImage}${setup ? " setup" : ""} --platform ${info.platformUrl}${agents.claude ? " --harness claude" : ""}${agents.openCode ? " --harness opencode" : ""}${agents.codex ? " --harness codex" : ""}`,
 	].join("\n");
 }
 
@@ -696,7 +696,6 @@ function AddDialog({
 	const [openCode, setOpenCode] = useState(false);
 	const [importKeys, setImportKeys] = useState(false);
 	// Windlass's command sandbox, the second wall around each command (`docker-windlass-sandbox`): on unless the person turns it off.
-	const [windlassSandbox, setWindlassSandbox] = useState(true);
 	/** The person says the runner's terminal shows the same machine key (or, for a runner that prints none, that they started it). */
 	const [keyMatches, setKeyMatches] = useState(false);
 	const offersCodex = info.runnerHarnesses?.includes("codex") === true;
@@ -706,7 +705,6 @@ function AddDialog({
 		codex: offersCodex && codex,
 		claude: offersClaude && claude,
 		openCode: offersOpenCode && openCode,
-		windlassSandbox,
 	};
 	const setup = installCommand(info, agents, { importKeys });
 	const install = installCommand(info, agents);
@@ -951,8 +949,8 @@ function AddDialog({
 							<div className="machine-other-ways-body">
 								<Command text={oneLine} label="The install command" />
 								<p className="field-note">
-									Setup asks for a name, signs in your agents and sets network access, isolation and limits, then starts
-									the machine software in the background.{" "}
+									Setup asks for a name, signs in your agents and sets network access and limits, then starts the
+									machine software in the background.{" "}
 									<a href={`${info.platformUrl}/install.sh`} target="_blank" rel="noreferrer">
 										Read the script
 									</a>
@@ -1001,16 +999,6 @@ function AddDialog({
 											label="Import existing OpenCode API keys during setup"
 										/>
 									)}
-									<Check
-										checked={windlassSandbox}
-										onChange={setWindlassSandbox}
-										label="Allow locked-down commands (recommended for Windlass and Codex)"
-									/>
-									<p>
-										{windlassSandbox
-											? "Commands can run without internet access."
-											: "Only unrestricted commands are available on this machine."}
-									</p>
 								</div>
 								<Command text={setup} label="The setup command" />
 								<p className="field-note">

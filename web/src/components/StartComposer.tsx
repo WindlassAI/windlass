@@ -777,7 +777,6 @@ export function StartComposer({
 					: { kind: "hosted" as const },
 				// The agent shown, by name: with none named the server runs the account's default, which may be another.
 				harness,
-				profile,
 				mode: mode?.id,
 				model: model || undefined,
 				repoUrl: repo.kind === "address" && repo.url !== "" ? repo.url : undefined,
@@ -1120,13 +1119,15 @@ export function StartComposer({
 		: null;
 	const hostedWords = hostedSizeShown ? sizeName(hostedSizeShown) : "Uses your daily hosted time";
 	const sandboxFooter = (
-		<a className="ui-menu-action start-isolation-link" {...linkProps({ name: "docs", slug: "security" })}>
+		<a className="ui-menu-action start-security-link" {...linkProps({ name: "docs", slug: "security" })}>
 			How sandboxes are isolated →
 		</a>
 	);
 	/** Hosted's sizes, where there is more than one to choose. */
 	const sizeMenu: MenuSpec | undefined =
-		!item && sizeGroup ? { label: "Hosted: size", width: 330, hints: false, groups: [sizeGroup], footer: sandboxFooter } : undefined;
+		!item && sizeGroup
+			? { label: "Hosted: size", width: 330, hints: false, groups: [sizeGroup], footer: sandboxFooter }
+			: undefined;
 	const machineState = (machine: MachineSummary) =>
 		machine.status === "online"
 			? "online"
@@ -1614,10 +1615,7 @@ export function StartComposer({
 			: null;
 	const agentValue = `${HARNESS_NAMES[harness]} · ${agentModel}`;
 	const agentWarn =
-		harnessProblem !== null ||
-		windlassNote !== null ||
-		quickNote !== null ||
-		(!other && ignored.model !== null);
+		harnessProblem !== null || windlassNote !== null || quickNote !== null || (!other && ignored.model !== null);
 
 	const criteriaValue = acceptance.length === 0 ? "none" : count(acceptance.length);
 	const criteriaField = (
@@ -2061,10 +2059,10 @@ export function StartComposer({
 										whereWarn || repoWarn
 											? "warn"
 											: chosenMachine
-													? chosenMachine.status === "online"
-														? "ok"
-														: "off"
-													: null
+												? chosenMachine.status === "online"
+													? "ok"
+													: "off"
+												: null
 									}
 									dotLabel={
 										whereWarn || repoWarn

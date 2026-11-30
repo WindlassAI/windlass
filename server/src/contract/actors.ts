@@ -193,10 +193,7 @@ export interface UserActions extends SlackSettingsActions, LinkedAccountsActions
 		scope: SecretScope;
 	}): Promise<RepositorySecrets>;
 	/** Deletes a secret of a repository. A sandbox whose setup command already had it keeps what that command made of it. */
-	deleteRepositorySecret(input: {
-		repositoryId: GithubId;
-		name: string;
-	}): Promise<RepositorySecrets>;
+	deleteRepositorySecret(input: { repositoryId: GithubId; name: string }): Promise<RepositorySecrets>;
 	/** Local settings survive loss of GitHub access. */
 	repository(repositoryId: GithubId): Promise<RepositoryView>;
 	setGuideCheck(repositoryId: GithubId, enabled: boolean): Promise<RepositoryView>;

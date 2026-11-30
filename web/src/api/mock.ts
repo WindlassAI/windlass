@@ -265,7 +265,7 @@ export interface MockOptions {
 	/** False plays a deployment with Jira disabled. */
 	jira?: boolean;
 	slack?: boolean;
-	/** "e2b" plays a deployment on E2B that offers both of its profiles (`MOCK_E2B_PROFILES`). */
+	/** "e2b" plays a deployment on E2B (`MOCK_E2B_PROFILES`). */
 	sandbox?: "docker" | "e2b";
 	/** How the user's day stands when the page loads (`MockUsageState`). Default "plenty". */
 	usage?: MockUsageState;
@@ -842,7 +842,7 @@ export function mockPanelWords(
 		return {
 			title: `Connect to this project's MCP server "${server.name}"?`,
 			details: [
-				"Nothing is started: Windlass reaches it at that address from this session's container, outside its sandbox around commands, and what the agent sends it leaves the container.",
+				"Nothing is started: Windlass reaches it at that address from this session's container, and what the agent sends it leaves the container.",
 				mockApproving(project, "next", true),
 				"It is an approval of this address, not of what answers there.",
 			],
@@ -1245,8 +1245,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		session: (auth, { profile, ...input }) => {
 			const asked = {
 				...input,
-				profile:
-					profile ?? (profiles.find(candidate => candidate.available) ?? profiles[0])?.id ?? "docker-hardened",
+				profile: profile ?? (profiles.find(candidate => candidate.available) ?? profiles[0])?.id ?? "docker-hardened",
 			};
 			// An item's agent is not one the user started: it is not where their next agent starts.
 			itemStarts.add(asked);
@@ -1306,7 +1305,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				chatgpt: world.planConnected || !!world.chatgptOnly,
 				canConnectChatgpt: true,
 			};
-			return connectionsOf(inputs, machineState === "off" ? [] : machinesView(auth), profiles.filter(profile => profile.available));
+			return connectionsOf(
+				inputs,
+				machineState === "off" ? [] : machinesView(auth),
+				profiles.filter(profile => profile.available),
+			);
 		},
 		checks: (auth, repositoryId) => checksOf(worldOf(auth), repositoryId).checks.length,
 		machines: auth =>
@@ -1818,9 +1821,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		(MOCK_PROFILES[0] as SandboxProfile);
 	/** The platform's note as a sandbox is made, as server/src/actors/agent-session.ts words it. */
 	const startNote = (session: MockSession): string =>
-		session.summary.place.kind === "hosted"
-			? "Starting a hosted sandbox"
-			: "Starting on your machine";
+		session.summary.place.kind === "hosted" ? "Starting a hosted sandbox" : "Starting on your machine";
 
 	const listOf = (world: World): SessionSummary[] =>
 		listedSessions([...world.sessions.values()].map(session => session.summary)).sort(
@@ -5254,7 +5255,6 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			});
 	}
 
-
 	/** The machines a state starts with. Their sandboxes name the seeded agents; titles are looked up when the list is read. */
 	function seedMachines(state: MockMachineState): MachineSummary[] {
 		const at = realNow();
@@ -5691,7 +5691,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					Object.assign(machine, {
 						status: "online",
 						since: realNow(),
-									freeDiskBytes: 212e9,
+						freeDiskBytes: 212e9,
 					});
 					machinesChanged(auth);
 				});
@@ -5855,10 +5855,14 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					throw new PlatformError("user", "Choose a machine reporting slots for a large sandbox.", {
 						reason: "bad_input",
 					});
-				const profile = (machine ? machine.profiles : profiles).find(candidate => candidate.id === input.profile);
-				if (!profile) throw new PlatformError("user", "There is no such sandbox.");
+				// The place's one profile: a `profile` a client still sends is not read, as on the server.
+				const profile = (machine ? machine.profiles : profiles)[0];
+				if (!profile) throw new PlatformError("user", "There is no sandbox here yet.");
 				if (!profile.available)
-					throw new PlatformError("user", "That sandbox isn't available here: choose Strict or Open.");
+					throw new PlatformError(
+						"user",
+						`A sandbox can't be made here now. ${profile.unavailableReason ?? ""}`.trim(),
+					);
 				const harness: HarnessId = input.harness ?? "windlass";
 				const options =
 					!machine && harness !== "windlass"
@@ -6328,10 +6332,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				saveSecret(world(), repositoryId, secret);
 				return secretsOf(world(), repositoryId);
 			},
-			async deleteRepositorySecret(
-				repositoryId: GithubId,
-				name: string,
-			): Promise<RepositorySecrets> {
+			async deleteRepositorySecret(repositoryId: GithubId, name: string): Promise<RepositorySecrets> {
 				await latency(280);
 				world().secrets.get(repositoryId)?.delete(name);
 				if (world().secrets.get(repositoryId)?.size === 0) world().secrets.delete(repositoryId);
@@ -6642,9 +6643,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				await latency(200);
 				return accountSecretsOf(world());
 			},
-			async saveAccountSecret(
-				secret: { name: string; value?: string; scope: SecretScope },
-			): Promise<AccountSecrets> {
+			async saveAccountSecret(secret: { name: string; value?: string; scope: SecretScope }): Promise<AccountSecrets> {
 				await latency(340);
 				const current = world();
 				// The rules of a repository's secret for the name, the scope and the value; without a value, only the scope changes.

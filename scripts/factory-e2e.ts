@@ -5290,10 +5290,12 @@ async function machineChecks(): Promise<void> {
 		await check(
 			"machine: a Claude Code item runs in the hardened container without asking, publishes the platform's commit and CI decides",
 			async () => {
-				const hosted = await refused(
-					() => user.createItem({ ...task, place: undefined, harness: "claude" }),
-					"bad_input",
-				);
+				// With no place named it starts where the account's default puts it, in that place's one sandbox:
+				// no profile stands between Claude Code and the place any more.
+				const unplaced = await user.createItem({ ...task, place: undefined, harness: "claude", start: false });
+				assert(unplaced.agent?.harness === "claude", JSON.stringify(unplaced.agent));
+				const placed = JSON.stringify(unplaced.place);
+				await user.actOnItem({ id: unplaced.id, action: { kind: "cancel" } });
 				const planFirst = await user.createItem({ ...task, mode: "orchestrate", harness: "claude", start: false });
 				assert(
 					planFirst.mode === "orchestrate" && planFirst.agent?.harness === "claude",
@@ -5384,11 +5386,11 @@ async function machineChecks(): Promise<void> {
 				);
 				await refused(() => user.createItem({ ...task, model: "gpt-nonesuch" }), "bad_model");
 				await user.actOnItem({ id: windlass.id, action: { kind: "cancel" } });
-				return `refused hosted (${hosted}), unknown (${unknown}); bypassPermissions, two allow-once answers, 33,500 tokens reported, CI decides`;
+				return `no place named: ${placed}; refused unknown (${unknown}); bypassPermissions, two allow-once answers, 33,500 tokens reported, CI decides`;
 			},
 		);
 
-		await check("machine: a Codex item is filed on each profile it runs on, in that profile's item mode", async () => {
+		await check("machine: a Codex item is filed in the machine's one profile, in its item mode", async () => {
 			// A demo account cannot connect the ChatGPT plan that pays for Codex on a machine: a signed-in account with
 			// one connects its own machine, which offers Codex with no login of its own there.
 			const signedIn = await fixtureLogin(client, standin, "machine-codex");
@@ -5416,7 +5418,7 @@ async function machineChecks(): Promise<void> {
 					async () => {
 						const row = (await owner.machines())[0];
 						return (
-							row?.profiles.filter(p => p.available).length === 2 &&
+							row?.profiles.filter(p => p.available).length === 1 &&
 							row.harnesses?.some(h => h.id === "codex" && h.method === "chatgpt")
 						);
 					},
@@ -5424,14 +5426,15 @@ async function machineChecks(): Promise<void> {
 				);
 				const codexTask = { ...task, place: { kind: "machine" as const, machineId: codexRunner.id.machineId } };
 				for (const [profile, mode] of [
+					// A profile a client still names is not read: either way it is the machine's one, in Codex's one mode.
 					["docker-hardened", "agent-full-access"],
-					["docker-hardened", "workspace-write"],
+					["docker-windlass-sandbox", "agent-full-access"],
 				] as const) {
 					// Filing makes the builder's session; it used to be refused with "A work item and its reviewer use the profile's approval mode."
 					const item = await owner.createItem({
 						...codexTask,
 						title: `Codex on ${profile}`,
-						profile,
+						profile: profile as never,
 						harness: "codex",
 					});
 					filed.push(item.id);
@@ -5439,7 +5442,7 @@ async function machineChecks(): Promise<void> {
 					assert(
 						item.agent?.harness === "codex" &&
 							builder?.harness === "codex" &&
-							builder.profile === profile &&
+							builder.profile === "docker-hardened" &&
 							builder.mode === mode,
 						JSON.stringify(builder && { harness: builder.harness, profile: builder.profile, mode: builder.mode }),
 					);

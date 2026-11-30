@@ -195,9 +195,7 @@ function Reach({ reach, remote }: { reach: AccountSettings["serverReach"]; remot
 	return (
 		<>
 			{said.map(one => (
-				<p key={one.name}>
-					{one.text}
-				</p>
+				<p key={one.name}>{one.text}</p>
 			))}
 		</>
 	);

@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyDelta, applyItem, fromSnapshot, toolBlocks, type PlatformBlock, type SessionView } from "../lib/timeline";
 import { PlatformError, type ConnectionState, type SessionFeed } from "./client";
 import { LIVE_TYPES } from "./feed";
-import { PROFILES, profilesFor } from "../../../server/src/sandbox/profiles";
+import { profilesFor } from "../../../server/src/sandbox/profiles";
 import { createMockClient, MOCK_E2B_PROFILES, MOCK_PROFILES, type MockClient } from "./mock";
 import { opensFromPushed, situation } from "../components/PullRequest";
 import { summarizeTool } from "../lib/toolSummary";
@@ -118,7 +118,6 @@ describe("what the mock serves", () => {
 
 	it.each([
 		["claude", "docker-hardened", "auto", ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]],
-		["windlass", "docker-windlass-sandbox", "auto", ["ask", "auto"]],
 		["windlass", "docker-hardened", "full", ["ask", "full"]],
 	] as const)("serves and changes %s modes on %s", async (harness, profile, mode, ids) => {
 		const place = harness === "claude" ? { kind: "machine" as const, machineId: "m_nas" } : undefined;
@@ -132,35 +131,27 @@ describe("what the mock serves", () => {
 		await after(500, refused);
 	});
 
-	it.each([
-		["e2b", "auto", "full"],
-		["e2b-open", "full", "auto"],
-	] as const)("limits %s to its profile choices", async (profile, mode, refusedMode) => {
+	it("offers Windlass Ask and Full on e2b, and refuses a mode that is not one of them", async () => {
 		client.dispose();
 		client = createMockClient({ sandbox: "e2b" });
 		const user = client.user(auth);
-		const session = await after(500, user.createSession({ profile }));
-		expect(session.mode).toBe(mode);
-		expect(session.availableModes.map(m => m.id)).toEqual(["ask", mode]);
-		await after(
-			500,
-			expect(user.createSession({ profile, mode: refusedMode })).rejects.toMatchObject({ reason: "bad_input" }),
-		);
-		expect((await after(500, user.createSession({ profile, mode: "ask" }))).mode).toBe("ask");
+		const session = await after(500, user.createSession({}));
+		expect(session.profile).toBe("e2b-open");
+		expect(session.mode).toBe("full");
+		expect(session.availableModes.map(m => m.id)).toEqual(["ask", "full"]);
+		await after(500, expect(user.createSession({ mode: "auto" })).rejects.toMatchObject({ reason: "bad_input" }));
+		expect((await after(500, user.createSession({ mode: "ask" }))).mode).toBe("ask");
 	});
 
 	it.each([
-		["docker", "docker-windlass-sandbox", "docker-hardened"],
-		["e2b", "e2b", "e2b-open"],
-	] as const)("lists only the Strict and Open profiles offered on %s", async (sandbox, strict, open) => {
+		["docker", "docker-hardened"],
+		["e2b", "e2b-open"],
+	] as const)("lists the one profile of %s", async (sandbox, id) => {
 		client.dispose();
 		client = createMockClient({ sandbox });
 		const info = await after(500, client.info());
 		expect(info.demoEnabled).toBe(true);
-		expect(info.profiles.map(profile => [profile.id, profile.name])).toEqual([
-			[strict, "Strict"],
-			[open, "Open"],
-		]);
+		expect(info.profiles.map(profile => profile.id)).toEqual([id]);
 		expect(info.profiles.every(profile => profile.available && profile.unavailableReason === undefined)).toBe(true);
 		// The models are each user's own: the deployment names none.
 		expect(info).not.toHaveProperty("models");
@@ -168,16 +159,10 @@ describe("what the mock serves", () => {
 	});
 
 	it("says of every profile what the server says, word for word", () => {
-		expect(MOCK_PROFILES).toEqual(PROFILES);
-		expect(MOCK_E2B_PROFILES).toEqual(profilesFor("e2b", { windlassSandbox: true, openProfile: true }));
-		// No command reads the sign-in anywhere; the access token only where commands run outside Windlass's sandbox.
-		expect(MOCK_PROFILES.filter(profile => profile.commandsCanReadAccessToken).map(profile => profile.id)).toEqual([
-			"docker-hardened",
-			"e2b-open",
-			"daytona",
-		]);
+		expect(MOCK_PROFILES).toEqual(profilesFor("docker"));
+		expect(MOCK_E2B_PROFILES).toEqual(profilesFor("e2b"));
 		expect(
-			MOCK_PROFILES.every(
+			[...MOCK_PROFILES, ...MOCK_E2B_PROFILES].every(
 				profile => !/sign-in volume|does not do yet/.test(`${profile.summary} ${profile.unavailableReason ?? ""}`),
 			),
 		).toBe(true);
@@ -214,13 +199,9 @@ describe("what the mock serves", () => {
 		close();
 	});
 
-	it("refuses a sandbox that is not available, and says why", async () => {
-		const attempt = client.user(auth).createSession({ profile: "e2b" });
-		const failure = after(
-			500,
-			attempt.catch((error: unknown) => error),
-		);
-		expect(await failure).toMatchObject({ code: "user", message: expect.stringContaining("isn't available here") });
+	it("reads no sandbox a client still names: the place's one is used", async () => {
+		const made = await after(500, client.user(auth).createSession({ profile: "e2b" as never }));
+		expect(made.profile).toBe("docker-hardened");
 	});
 });
 
@@ -328,7 +309,7 @@ describe("a turn played from a recording", () => {
 			effort: "low",
 			turn: 1,
 		});
-		expect(record.items[1]).toMatchObject({ kind: "platform", text: "Starting a hosted sandbox (Strict)" });
+		expect(record.items[1]).toMatchObject({ kind: "platform", text: "Starting a hosted sandbox" });
 		expect(record.items.at(-1)).toMatchObject({ kind: "turn.ended", outcome: "succeeded", steps: 5, exitCode: 0 });
 
 		// The session's summary went through its states.

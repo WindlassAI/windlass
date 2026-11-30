@@ -52,14 +52,10 @@ describe("the mock's machines", () => {
 			mock.dispose();
 			return list.map(machine => machine.profiles.map(profile => profile.available));
 		};
-		expect(await profiles("online")).toEqual([[true, true]]);
+		expect(await profiles("online")).toEqual([[true]]);
 		expect(await profiles("pairing")).toEqual([[]]);
-		expect(await profiles("docker")).toEqual([[false, false]]);
-		expect(await profiles("full")).toEqual([
-			[true, true],
-			[false, true],
-			[true, true],
-		]);
+		expect(await profiles("docker")).toEqual([[false]]);
+		expect(await profiles("full")).toEqual([[true], [true], [true]]);
 	});
 
 	it("launches an agent on a machine with one of its sandboxes, outside the day's sandbox time", async () => {
@@ -74,7 +70,7 @@ describe("the mock's machines", () => {
 		const session = mock.session(auth, made.id);
 		const snapshots: Array<{ machine?: unknown; profile: string }> = [];
 		const close = session.open({
-			onSnapshot: snapshot => snapshots.push({ machine: snapshot.machine, profile: snapshot.profile.name }),
+			onSnapshot: snapshot => snapshots.push({ machine: snapshot.machine, profile: snapshot.profile.id }),
 			onItem: () => undefined,
 			onDelta: () => undefined,
 			onSummary: () => undefined,
@@ -82,12 +78,13 @@ describe("the mock's machines", () => {
 			onConnection: () => undefined,
 		});
 		await tick();
-		expect(snapshots[0]).toEqual({ machine: null, profile: "Open" });
+		expect(snapshots[0]).toEqual({ machine: null, profile: "docker-hardened" });
 		// The day's time is used up, and a turn on the user's own machine starts all the same.
 		expect(await session.prompt({ text: "What is 1 + 1, to be sure?" })).toEqual({ turn: 1, steered: false });
-		await expect(
-			user.createSession({ place: { kind: "machine", machineId: "m_nas" }, profile: "e2b" }),
-		).rejects.toThrow("There is no such sandbox.");
+		// A sandbox a client still names is not read: the machine has one.
+		expect(
+			(await user.createSession({ place: { kind: "machine", machineId: "m_nas" }, profile: "e2b" as never })).profile,
+		).toBe("docker-hardened");
 		close();
 		mock.dispose();
 	});
@@ -160,7 +157,7 @@ describe("the mock's machines", () => {
 				return promise;
 			};
 			// Hosted agents fill the deployment's ceiling, beside the seeds' that are at work.
-			const hosted = async () => (await settle(user.createSession({ profile: "docker-windlass-sandbox" }))).id;
+			const hosted = async () => (await settle(user.createSession({}))).id;
 			// Only what runs on the platform's sandboxes counts (server/src/actors/user.ts, `internalAcquireRun`).
 			const working = workingCounts(await settle(user.listSessions())).ceilinged;
 			const { hostedRunning } = await settle(user.factoryLimits());
@@ -192,7 +189,7 @@ describe("the mock's machines", () => {
 			return list;
 		};
 		expect(await first("none")).toEqual([]);
-		expect((await first("pairing"))[0]).toMatchObject({ status: "waiting", sandboxes: [], commandSandbox: null });
+		expect((await first("pairing"))[0]).toMatchObject({ status: "waiting", sandboxes: [] });
 		expect((await first("outdated"))[0]?.warnings).toEqual([{ kind: "outdated" }]);
 		expect((await first("key"))[0]?.warnings[0]?.kind).toBe("key");
 		expect(await first("full")).toHaveLength(MAX_MACHINES);
@@ -430,8 +427,6 @@ describe("the start composer's agent picker", () => {
 			(modeRows().find(option => option.querySelector(".ui-item-label")?.textContent === name) as HTMLElement).click(),
 		);
 	};
-	/** The lock in the tray: the chosen sandbox's facts, each with the sentence it stands for. */
-	const sandboxLine = () => host.querySelector('[data-picker="isolation"]')?.getAttribute("aria-label") ?? "";
 	/** Creates the agent from the launch button's menu. */
 	const createWithout = async () => {
 		act(() => (host.querySelector(".ui-split-more") as HTMLButtonElement).click());
@@ -506,7 +501,7 @@ describe("the start composer's agent picker", () => {
 		]);
 		mode("plan");
 		await createWithout();
-		expect(created[0]).toMatchObject({ harness: "opencode", mode: "plan", profile: "docker-hardened" });
+		expect(created[0]).toMatchObject({ harness: "opencode", mode: "plan" });
 	}, 30_000);
 
 	it("offers no other agent on a machine that reports none, nor on this platform", async () => {
@@ -544,7 +539,6 @@ describe("the start composer's agent picker", () => {
 		agents();
 		expect(text()).toContain("It uses its own sign-in on this machine.");
 		expect(value("on")).toContain("nas");
-		expect(value("sandbox")).toBe("Open");
 		// nas's runner reported Claude Code's models: its default is named as the adapter names it, and chosen.
 		expect(value("agent")).toBe("Claude Code · Default (recommended)");
 		const rows = [...(pop()?.querySelectorAll('[data-value^="claude:"]') ?? [])].map(row => [
@@ -561,7 +555,6 @@ describe("the start composer's agent picker", () => {
 		expect(created).toHaveLength(1);
 		expect(created[0]).toMatchObject({
 			harness: "claude",
-			profile: "docker-hardened",
 			place: { kind: "machine", machineId: "m_nas" },
 		});
 		expect(created[0]?.model).toBeUndefined();
@@ -586,38 +579,20 @@ describe("the start composer's agent picker", () => {
 		expect(created[0]).toMatchObject({ harness: "claude", mode: "plan" });
 	});
 
-	it("starts Windlass on the chosen sandbox's approval, of Ask and that one", async () => {
+	it("starts Windlass on Full, of Ask and Full, with no sandbox to choose", async () => {
 		await open();
-		// This platform's first sandbox has Windlass's command sandbox: Ask and Auto, on Auto.
-		expect(modes().map(one => [one.name, one.chosen])).toEqual([
-			["Ask", false],
-			["Auto", true],
-		]);
-		expect(modes().find(one => one.chosen)?.text).toBe("Runs safe commands, asks for the rest.");
-		// The hardened container has none: Ask and Full, on Full, in the warning tone.
-		chip("sandbox");
-		act(
-			() =>
-				void pop()
-					?.querySelector('[data-value="platform"]')
-					?.dispatchEvent(new MouseEvent("pointermove", { bubbles: true })),
-		);
-		act(
-			() =>
-				void document.activeElement?.dispatchEvent(
-					new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
-				),
-		);
-		act(() => (document.querySelector('.ui-pop-sub [data-value="docker-hardened"]') as HTMLElement).click());
 		expect(modes().map(one => [one.name, one.chosen])).toEqual([
 			["Ask", false],
 			["Full", true],
 		]);
-		// Full is the user's own choice: no amber dot, as nothing needs doing.
+		expect(modes().find(one => one.chosen)?.text).toBe("Runs commands without asking.");
+		// Full is the only way commands run here: no amber dot, as nothing needs doing.
 		expect(button("mode")?.querySelector(".tray-icon-dot-warn")).toBeNull();
+		expect(host.querySelector('[data-picker="isolation"]')).toBeNull();
 		write("Run the tests");
 		await launchIt();
-		expect(created[0]).toMatchObject({ profile: "docker-hardened", mode: "full" });
+		expect(created[0]).toMatchObject({ mode: "full" });
+		expect(created[0]).not.toHaveProperty("profile");
 	});
 
 	it("keeps a choice of Ask across sandboxes and agents, and stands on the default where the choice is not offered", async () => {
@@ -637,41 +612,6 @@ describe("the start composer's agent picker", () => {
 		write("Run the tests");
 		await launchIt();
 		expect(created[0]?.mode).toBe("ask");
-	});
-
-	it("says the isolation and what pays for the agent in one plain line, and Strict or Open with nas's sandboxes", async () => {
-		await open();
-		expect(sandboxLine()).toMatch(
-			/^Isolation: Strict: Commands sandboxed, no internet\. For untrusted code\. Runs hosted/,
-		);
-		place("m_nas");
-		await settle();
-		agents();
-		agent("claude");
-		expect(sandboxLine()).toBe(
-			"Isolation: Open: Commands run freely and can reach the internet. Runs on nas. Paid with this machine's own login.",
-		);
-		expect(sandboxLine()).not.toMatch(/token|relay|Docker/);
-		// nas's sandboxes: Strict and Open, each with its outcome line, and no amber.
-		chip("sandbox");
-		act(
-			() =>
-				void pop()
-					?.querySelector('[data-value="m_nas"]')
-					?.dispatchEvent(new MouseEvent("pointermove", { bubbles: true })),
-		);
-		act(
-			() =>
-				void document.activeElement?.dispatchEvent(
-					new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }),
-				),
-		);
-		const row = document.querySelector('.ui-pop-sub [aria-checked="true"]') as HTMLElement;
-		expect(row.querySelector(".ui-item-label")?.textContent).toBe("Open");
-		expect(row.querySelector(".ui-item-description")?.textContent).toBe(
-			"Commands run freely and can reach the internet.",
-		);
-		expect(document.querySelector(".ui-pop-sub [class*=warn]")).toBeNull();
 	});
 
 	/** Types the task, as a browser does. */
@@ -775,13 +715,9 @@ it.each([true, false])(
 			act(() => checkbox("Import existing OpenCode API keys").click());
 			expect(command()).toContain('--mount "type=bind,src=$HOME/.local/share/opencode,dst=/import/opencode,readonly"');
 			expect(background()).not.toContain("/import/opencode");
-			// Windlass's command sandbox is allowed unless the person turns it off, in both commands.
-			expect(command()).toMatch(/ --allow-profile docker-windlass-sandbox$/);
-			expect(background()).toMatch(/ --allow-profile docker-windlass-sandbox$/);
-			act(() => checkbox("Allow locked-down commands").click());
-			// Turned off, both say so: the setup wizard then starts with the sandbox off as well.
-			expect(command()).toMatch(/ --allow-profile docker-hardened$/);
-			expect(background()).toMatch(/ --allow-profile docker-hardened$/);
+			// Neither command names a profile: a machine has one.
+			expect(command()).not.toContain("--allow-profile");
+			expect(background()).not.toContain("--allow-profile");
 		} finally {
 			act(() => root.unmount());
 			host.remove();

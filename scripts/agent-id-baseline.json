@@ -143,10 +143,9 @@
 		"summary.harness === \"opencode\"": 1
 	},
 	"web/src/components/StartComposer.tsx": {
-		"h.id === \"codex\"": 1,
 		"harness !== \"windlass\"": 1,
 		"harness === \"codex\"": 1,
-		"harness === \"windlass\"": 4,
+		"harness === \"windlass\"": 3,
 		"wantedHarness !== \"windlass\"": 2,
 		"wantedHarness === \"windlass\"": 1
 	},

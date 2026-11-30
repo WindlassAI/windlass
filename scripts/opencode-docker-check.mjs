@@ -60,7 +60,6 @@ const cmd = async (args, opts) => (await docker(args, { check: true, timeoutMs: 
 const ok = message => console.log("PASS  " + message);
 const executor = mode => new Executor(identity, {}, false, false, { mode, allow: [] }, true);
 const owner = executor("restricted");
-const profile = "docker-hardened";
 const saved = new Map();
 async function create(session, machine = owner) {
 	const id = await machine.create(session, false, "opencode");

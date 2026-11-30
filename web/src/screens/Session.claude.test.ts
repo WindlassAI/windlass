@@ -340,22 +340,16 @@ describe("an agent's mode on its page", () => {
 		expect(host.textContent).not.toContain("Plan mode");
 	});
 
-	it("gives a Windlass agent the picker of its sandbox's two modes, and its sandbox's facts as before", async () => {
-		await open(sessions =>
-			sessions.find(
-				session =>
-					session.item === undefined && session.harness !== "claude" && session.profile === "docker-windlass-sandbox",
-			),
-		);
-		expect(picker()?.textContent).toBe("Auto");
+	it("gives a Windlass agent the picker of its two modes, and its sandbox's facts", async () => {
+		await open(sessions => sessions.find(session => session.item === undefined && session.harness !== "claude"));
+		expect(picker()?.textContent).toBe("Full");
 		await act(async () => picker()?.click());
 		expect(
 			[...document.querySelectorAll('.ui-pop [role="menuitemradio"] .ui-item-label')].map(name => name.textContent),
-		).toEqual(["Ask", "Auto"]);
-		expect(panelMode()).toBe("Auto");
+		).toEqual(["Ask", "Full"]);
+		expect(panelMode()).toBe("Full");
 		const facts = host.querySelector("#panel-sandbox")?.closest("section")?.textContent;
 		expect(facts).toContain("your ChatGPT sign-in is never in the sandbox");
-		expect(facts).toContain("The agent's commands cannot read the session's access token.");
 		expect(facts).toContain("Approved local MCP servers can read each token.");
 	});
 
@@ -364,7 +358,7 @@ describe("an agent's mode on its page", () => {
 		expect(host.querySelector(".item-note")).not.toBeNull();
 		expect(host.querySelector(".mode-picker")).toBeNull();
 		expect(document.querySelector(".ui-pop")).toBeNull();
-		expect(panelMode()).toBe("Auto");
+		expect(panelMode()).toBe("Full");
 	});
 });
 

@@ -227,15 +227,7 @@ interface SecretsDialogProps {
 	onClose(): void;
 }
 
-function SecretsDialog({
-	owner,
-	secrets,
-	start,
-	workspace,
-	initialName,
-	onSaved,
-	onClose,
-}: SecretsDialogProps) {
+function SecretsDialog({ owner, secrets, start, workspace, initialName, onSaved, onClose }: SecretsDialogProps) {
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const account = owner.kind === "account";

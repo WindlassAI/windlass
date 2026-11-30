@@ -1,14 +1,10 @@
-import type { HarnessId, MachineSummary, } from "@contract";
+import type { HarnessId, MachineSummary } from "@contract";
 import { useId, useState, type ReactNode } from "react";
 import { HARNESS_NAMES, type ReportedHarness } from "../lib/acp";
 import { linkProps } from "../lib/router";
 import { MachineState } from "./MachineState";
 import { machineLabel } from "../lib/machines";
-import {
-	capabilitiesOf,
-	checksSentence,
-	machineHarness,
-} from "../../../server/src/sandbox/harnesses.js";
+import { capabilitiesOf, checksSentence, machineHarness } from "../../../server/src/sandbox/harnesses.js";
 
 export type PlacePurpose = "agent" | "item";
 
@@ -222,4 +218,3 @@ export function onPullRequest(harness: HarnessId): string {
 		? " The platform runs this repository's saved checks when it ends a turn, and CI's result is on the pull request."
 		: "";
 }
-

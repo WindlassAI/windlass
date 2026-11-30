@@ -1,9 +1,9 @@
 /**
  * Label rules from the jargon audit (vault: Projects/windlass-platform/Prep/Jargon and noise audit 2026-11-25, §13):
  *
- * 1. A sandbox profile reaches the user as "Strict" or "Open" with one outcome line. Provider and technology
- *    names (E2B, Firecracker, seccomp…) are only in its `details` and `layers`, shown behind "How it's isolated".
- * 2. A client is never sent a profile this deployment cannot run.
+ * 1. A sandbox profile reaches the user as one outcome line. Provider and technology names (E2B, Firecracker,
+ *    seccomp…) are only in its `details` and `layers`, shown behind "How it's isolated".
+ * 2. A place has one profile, and a client is never sent one this deployment cannot run.
  * 3. No provider or technology name in a user-facing string of the web app: string literals and JSX text in
  *    screens, components, lib and site. Comments, tests, the mock, docs content and `<code>` are not looked at;
  *    a line that must say one (a "How it's isolated" fold) carries `jargon-ok: <reason>`.
@@ -13,14 +13,8 @@ import { join, relative } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import type { SandboxProfile } from "@contract";
-import {
-	e2bOpenProfile,
-	e2bProfile,
-	offeredProfiles,
-	PROFILES,
-	profilesFor,
-	windlassModes,
-} from "../../../server/src/sandbox/profiles";
+import { e2bProfile, profilesFor } from "../../../server/src/sandbox/profiles";
+import { WINDLASS_MODES } from "../../../server/src/contract/profiles";
 import { machineProfiles } from "../../../server/src/machines/profiles";
 import { createMockClient } from "../api/mock";
 
@@ -31,17 +25,16 @@ const BANNED =
 const offeredEverywhere = (): SandboxProfile[] => [
 	...profilesFor("docker"),
 	...profilesFor("docker", undefined, true),
-	...profilesFor("e2b", { windlassSandbox: true, openProfile: true }),
-	...profilesFor("e2b", { windlassSandbox: false, openProfile: true, network: "restricted" }, true),
-	e2bProfile({ windlassSandbox: false, network: "none" }),
-	e2bOpenProfile({ offered: true, network: "restricted" }),
+	...profilesFor("e2b"),
+	...profilesFor("e2b", "restricted", true),
+	e2bProfile("none"),
 	...machineProfiles("nas", null),
 ];
 
 describe("sandbox profile labels", () => {
-	it("names every profile Strict or Open, with an outcome line free of provider and technology names", () => {
-		for (const profile of [...PROFILES, ...offeredEverywhere()]) {
-			expect(["Strict", "Open"], profile.id).toContain(profile.name);
+	it("says every profile in one outcome line free of provider and technology names", () => {
+		for (const profile of offeredEverywhere()) {
+			expect(profile.summary, profile.id).toMatch(/^Commands run freely/);
 			expect(profile.summary, profile.id).not.toMatch(BANNED);
 			expect(profile.summary.split(/\s+/).length, profile.id).toBeLessThanOrEqual(12);
 		}
@@ -52,34 +45,30 @@ describe("sandbox profile labels", () => {
 	});
 
 	it("words the modes by outcome", () => {
-		for (const mode of [...windlassModes("auto"), ...windlassModes("full")])
+		for (const mode of WINDLASS_MODES)
 			expect(mode.description).not.toMatch(/sandbox machine|command sandbox|Windlass’s/);
 	});
 });
 
 describe("profiles sent to clients", () => {
-	it("leaves out every profile this deployment cannot run", () => {
-		for (const list of [profilesFor("docker"), profilesFor("e2b", { windlassSandbox: true, openProfile: false })]) {
-			const offered = offeredProfiles(list);
-			expect(offered.length).toBeGreaterThan(0);
-			expect(offered.every(profile => profile.available && profile.unavailableReason === undefined)).toBe(true);
+	it("is the one profile of the place, and one this deployment can run", () => {
+		for (const [list, id] of [
+			[profilesFor("docker"), "docker-hardened"],
+			[profilesFor("e2b"), "e2b-open"],
+		] as const) {
+			expect(list.map(profile => profile.id)).toEqual([id]);
+			expect(list.every(profile => profile.available && profile.unavailableReason === undefined)).toBe(true);
 		}
-		expect(offeredProfiles(profilesFor("docker")).map(profile => profile.id)).toEqual([
-			"docker-windlass-sandbox",
-			"docker-hardened",
-		]);
-		expect(
-			offeredProfiles(profilesFor("e2b", { windlassSandbox: true, openProfile: true })).map(profile => profile.id),
-		).toEqual(["e2b", "e2b-open"]);
+		// A machine that has not reported yet names the same one profile, not available yet.
+		expect(machineProfiles("nas", null).map(profile => profile.id)).toEqual(["docker-hardened"]);
 	});
 
 	it("is what the mock serves too", async () => {
 		for (const sandbox of [undefined, "e2b"] as const) {
 			const client = createMockClient({ pace: 0, origin: "http://localhost:5173", ...(sandbox && { sandbox }) });
 			const info = await client.info();
-			expect(info.profiles.length).toBeGreaterThan(0);
+			expect(info.profiles.length).toBe(1);
 			expect(info.profiles.every(profile => profile.available)).toBe(true);
-			expect(new Set(info.profiles.map(profile => profile.name)).size).toBe(info.profiles.length);
 			client.dispose();
 		}
 	});

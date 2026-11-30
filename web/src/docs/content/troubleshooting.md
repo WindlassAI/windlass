@@ -102,9 +102,6 @@ You can check 5 codes in 10 minutes.
 **"An account can connect up to 3 machines."**\
 Remove a machine you no longer use.
 
-**"This machine’s owner has not allowed the Windlass sandbox profile. Start the runner with --allow-profile docker-windlass-sandbox to allow it."**\
-See [Allowed profiles](/docs/runner#allowed-profiles), or choose **Hardened Docker on your machine "…"**.
-
 **"This machine has reached its own limit on running sandboxes, set by --max-running."**\
 The limit is set on the machine. Start the runner with a higher `--max-running`, or without it.
 
@@ -145,14 +142,10 @@ The machine's runner is older than this platform serves, so it cannot connect. R
 
 **"Add an Anthropic key in Settings to run Claude Code here."**
 
-Open **Settings → Model providers** and add an Anthropic key. Codex uses OpenAI. OpenCode can use any connected provider. The hosted profile must support the key relay.
-
-**"Codex runs only in Open isolation on “…”."**
-
-In **Plan first**, the item's agent plans the work and its subtasks can run with Windlass, Claude Code, OpenCode or Codex. A Codex subtask runs in Open isolation unless you choose Strict.
+Open **Settings → Model providers** and add an Anthropic key. Codex uses OpenAI. OpenCode can use any connected provider.
 
 **"… asks you every time it wants to publish …"**\
-Claude Code, OpenCode and Codex can't publish without asking: they reach the publish tool from inside the sandbox, where another program could call it in the agent's name. Answer each request, or publish from the session panel.
+No agent can publish without asking: its commands run in the same sandbox as the publish tool's caller, where another program could call it in the agent's name. Answer each request, or publish from the session panel.
 
 **"OpenCode does not offer “…” here. Using its current mode “…”."**\
 Not an error. The mode you chose is not one OpenCode reported, so it kept its own.

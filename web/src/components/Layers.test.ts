@@ -2,7 +2,7 @@ import type { SandboxProfile } from "@contract";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { e2bOpenProfile, e2bProfile, profilesFor } from "../../../server/src/sandbox/profiles";
+import { e2bProfile, profilesFor } from "../../../server/src/sandbox/profiles";
 import { commandNetworkFact, isolationOutcomes, ProfileFacts } from "./Layers";
 import { missingVariable } from "./RepositorySetup";
 import { SetupField } from "./SetupCommand";
@@ -10,12 +10,9 @@ import { SetupField } from "./SetupCommand";
 it("uses the machine's command network sentence in the session panel", () => {
 	const profile: SandboxProfile = {
 		id: "docker-hardened",
-		name: "Machine",
 		summary: "",
 		layers: [],
-		approval: "full",
 		available: true,
-		commandsCanReadAccessToken: true,
 		commandNetwork: true,
 		commandNetworkText: "commands can reach public sites and hosts allowed by the owner through the web proxy",
 	};
@@ -25,12 +22,9 @@ it("uses the machine's command network sentence in the session panel", () => {
 it("describes the remaining Claude model route on a machine with general networking disabled", () => {
 	const profile: SandboxProfile = {
 		id: "docker-hardened",
-		name: "Machine",
 		summary: "",
 		layers: [],
-		approval: "full",
 		available: true,
-		commandsCanReadAccessToken: true,
 		commandNetwork: false,
 		claudeRelay: true,
 	};
@@ -42,20 +36,13 @@ it("describes the remaining Claude model route on a machine with general network
 });
 
 it("says what a hosted sandbox's commands reach under the deployment's network mode", () => {
-	const restricted = e2bOpenProfile({ offered: true, network: "restricted" });
+	const restricted = e2bProfile("restricted");
 	expect(renderToStaticMarkup(createElement(ProfileFacts, { profile: restricted }))).toContain(
 		"commands can reach only the model API, GitHub and the hosts this deployment allows",
 	);
-	expect(commandNetworkFact(e2bOpenProfile({ offered: true, network: "none" }), null)).toBe(
-		"commands can reach only the model API",
-	);
-	expect(commandNetworkFact(e2bProfile({ windlassSandbox: true, network: "restricted" }), null)).toBe(
-		"commands have no network",
-	);
-	expect(profilesFor("e2b", { windlassSandbox: false, openProfile: true, network: "open" })).toEqual(
-		profilesFor("e2b", { windlassSandbox: false, openProfile: true }),
-	);
-	expect(commandNetworkFact(e2bProfile({ windlassSandbox: false }), null)).toBe("commands can reach the network");
+	expect(commandNetworkFact(e2bProfile("none"), null)).toBe("commands can reach only the model API");
+	expect(profilesFor("e2b", "open")).toEqual(profilesFor("e2b"));
+	expect(commandNetworkFact(e2bProfile(), null)).toBe("commands can reach the network");
 });
 
 it("says what a hosted workspace's setup command reaches", () => {
@@ -75,10 +62,9 @@ it("says what a hosted workspace's setup command reaches", () => {
 	expect(html()).toContain("Network access follows the workspace’s network policy.");
 });
 
-it("says a relayed sandbox's commands read only a placeholder, from both flags", () => {
-	const [sandboxed, hardened] = profilesFor("docker", undefined, true).filter(p => p.id.startsWith("docker-"));
+it("says a relayed sandbox's commands read only a placeholder", () => {
+	const [hardened] = profilesFor("docker", undefined, true);
 	expect(hardened!.modelRelay).toBe(true);
-	expect(hardened!.commandsCanReadAccessToken).toBe(true);
 	expect(hardened!.details).toContain(
 		"Commands can read only a placeholder for this turn. With it they can make model requests on your ChatGPT plan through the relay while the turn runs (8 at once, 32 waiting). The access token never enters the container.",
 	);
@@ -86,25 +72,16 @@ it("says a relayed sandbox's commands read only a placeholder, from both flags",
 	expect(renderToStaticMarkup(createElement(ProfileFacts, { profile: hardened! }))).toContain(
 		"Commands can read only a placeholder for this turn",
 	);
-	expect(sandboxed!.details).toContain("cannot read the session's token file");
-	expect(renderToStaticMarkup(createElement(ProfileFacts, { profile: sandboxed! }))).toContain(
-		"processes left from setup can read only a placeholder",
-	);
-	const plain = profilesFor("docker").find(p => p.id === "docker-hardened")!;
-	expect(plain.modelRelay).toBeUndefined();
-	expect(plain.details).toContain("can read the session's access token and its replacements");
-	const e2b = profilesFor("e2b", { windlassSandbox: false, openProfile: true, network: "restricted" }, true);
-	expect(e2b.filter(p => p.modelRelay).map(p => p.id)).toEqual(["e2b", "e2b-open"]);
-	expect(e2b.find(p => p.id === "e2b-open")!.details).toContain("The access token never enters the microVM.");
+	const [plain] = profilesFor("docker");
+	expect(plain!.modelRelay).toBeUndefined();
+	expect(plain!.details).toContain("can read the session's access token and its replacements");
+	const e2b = profilesFor("e2b", "restricted", true);
+	expect(e2b.map(p => [p.id, p.modelRelay])).toEqual([["e2b-open", true]]);
+	expect(e2b[0]!.details).toContain("The access token never enters the microVM.");
 });
 
-it("says a sandbox in three plain outcome lines, open facts as plain facts", () => {
-	const [sandboxed, hardened] = profilesFor("docker").filter(p => p.id.startsWith("docker-"));
-	expect(isolationOutcomes(sandboxed!, null)).toEqual([
-		{ text: "Commands run in a locked-down sandbox", kept: true },
-		{ text: "No internet from commands", kept: true },
-		{ text: "Your sign-in stays outside the sandbox", kept: true },
-	]);
+it("says a sandbox in three plain outcome lines, as plain facts", () => {
+	const [hardened] = profilesFor("docker");
 	expect(isolationOutcomes(hardened!, null, "open").map(line => line.text)).toEqual([
 		"Commands run freely, without asking",
 		"Commands can reach the internet and your network",
@@ -116,7 +93,7 @@ it("says a sandbox in three plain outcome lines, open facts as plain facts", () 
 });
 
 it("says what keeps a hosted agent's credential on the platform: the plan or the key that paid", () => {
-	const [sandboxed] = profilesFor("docker").filter(p => p.id.startsWith("docker-"));
+	const [sandboxed] = profilesFor("docker");
 	const signIn = (paidBy?: "plan" | "key") =>
 		isolationOutcomes(sandboxed!, {
 			hosted: true,

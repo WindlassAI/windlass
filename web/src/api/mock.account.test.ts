@@ -6,7 +6,6 @@
  */
 import { describe, expect, it } from "vitest";
 import { MAX_ACCOUNT_SECRETS, MAX_PERSONAL_SERVERS, type SandboxProfile } from "@contract";
-import { accountSecretReach, accountSecretsNote } from "../../../server/src/account-secrets";
 import {
 	ServerProblem,
 	cleanServerDefinition,
@@ -139,29 +138,29 @@ describe("the mock's account settings", () => {
 		expect(settings.serverReach.map(reach => reach.profile)).toEqual(
 			MOCK_PROFILES.filter(profile => profile.available).map(profile => profile.id),
 		);
-		expect(settings.serverReach[0]?.command).toContain("outside Windlass's sandbox around commands");
-		expect((await mock.user(ada).accountSecrets("docker-windlass-sandbox")).secrets).toEqual([]);
+		expect(settings.serverReach[0]?.command).toContain("as the agent's commands do here");
+		expect((await mock.user(ada).accountSecrets()).secrets).toEqual([]);
 		mock.dispose();
 	});
 
-	it("saves the defaults field by field, and refuses what the deployment does not offer", async () => {
+	it("saves the defaults field by field, reads no sandbox a client still sends, and refuses a model that is not the user's", async () => {
 		const mock = make();
 		const user = mock.user(ada);
+		// A place has one sandbox, so a `profile` is not read: not saved, and not refused either.
 		expect(await user.saveAccountDefaults({ profile: "docker-hardened" })).toMatchObject({
-			profile: "docker-hardened",
+			profile: null,
 			model: null,
 		});
+		expect(await user.saveAccountDefaults({ profile: "daytona" })).toMatchObject({ profile: null, model: null });
 		expect(await user.saveAccountDefaults({ model: "gpt-6-luna" })).toMatchObject({
-			profile: "docker-hardened",
+			profile: null,
 			model: "gpt-6-luna",
 		});
 		expect((await refusal(user.saveAccountDefaults({ model: "gpt-3" }))).reason).toBe("bad_model");
-		expect((await refusal(user.saveAccountDefaults({ profile: "daytona" }))).reason).toBe("bad_input");
 		// A refused save changed nothing, and a repository's defaults are its own.
-		expect((await user.account()).defaults).toMatchObject({ profile: "docker-hardened", model: "gpt-6-luna" });
-		expect((await user.repository(7101)).defaults).toMatchObject({ profile: "docker-hardened", model: "gpt-6-luna" });
+		expect((await user.account()).defaults).toMatchObject({ profile: null, model: "gpt-6-luna" });
+		expect((await user.repository(7101)).defaults).toMatchObject({ model: "gpt-6-luna" });
 		expect((await user.repository(7110)).defaults).toMatchObject({ profile: null, model: null });
-		await user.saveAccountDefaults({ profile: null });
 		expect(await user.saveAccountDefaults({ model: null })).toEqual({ profile: null, model: null, updatedAt: null });
 		mock.dispose();
 	});
@@ -236,68 +235,49 @@ describe("the mock's account settings", () => {
 		mock.dispose();
 	});
 
-	it("lists the account's secrets without a value, with what each reaches and the repositories that have one of the name", async () => {
+	it("lists the account's secrets without a value, with the repositories that have one of the name", async () => {
 		const mock = make();
 		const user = mock.user(ada);
 		const value = "made-up-value-0123456789";
-		const list = await user.saveAccountSecret("docker-windlass-sandbox", { name: "DEPLOY_KEY", value, scope: "setup" });
+		const list = await user.saveAccountSecret({ name: "DEPLOY_KEY", value, scope: "setup" });
 		expect(list.secrets).toMatchObject([
 			{
 				name: "DEPLOY_KEY",
 				scope: "setup",
-				reach: { servers: true, commands: "no", note: null },
 				repositories: ["acme/harbor"],
 			},
 		]);
 		expect(JSON.stringify([list, await user.account()])).not.toContain(value);
 		// The repository's own list says that its secret stands in for the account's there.
-		const harbor = await user.repositorySecrets(7101, "docker-windlass-sandbox");
+		const harbor = await user.repositorySecrets(7101);
 		expect(harbor.secrets.filter(secret => secret.account).map(secret => secret.name)).toEqual(["DEPLOY_KEY"]);
-		// What it reaches is the server's own word for it, in each kind of sandbox.
-		for (const profile of [...MOCK_PROFILES, ...MOCK_E2B_PROFILES].filter(candidate => candidate.available)) {
-			const there = createMockClient({ pace: 0, sandbox: profile.id.startsWith("e2b") ? "e2b" : "docker" });
-			const listed = await there
-				.user(ada)
-				.saveAccountSecret(profile.id, { name: "TRACKER_TOKEN", value, scope: "setup" });
-			expect(listed.secrets[0]?.reach, profile.id).toEqual(accountSecretReach("setup", profile));
-			// Its scope alone is changed, as a repository's secret's is: it then reaches what the server says such a secret reaches there.
-			const wide = await there.user(ada).saveAccountSecret(profile.id, { name: "TRACKER_TOKEN", scope: "agent" });
-			expect(wide.secrets[0], profile.id).toMatchObject({
-				scope: "agent",
-				reach: accountSecretReach("agent", profile),
-			});
-			expect(wide.secrets[0]?.reach, profile.id).toEqual({ servers: true, commands: "yes", note: null });
+		// Its scope alone is changed, as a repository's secret's is, on either kind of deployment.
+		for (const sandbox of ["docker", "e2b"] as const) {
+			const there = createMockClient({ pace: 0, sandbox });
+			const listed = await there.user(ada).saveAccountSecret({ name: "TRACKER_TOKEN", value, scope: "setup" });
+			expect(listed.secrets[0]).not.toHaveProperty("reach");
+			const wide = await there.user(ada).saveAccountSecret({ name: "TRACKER_TOKEN", scope: "agent" });
+			expect(wide.secrets[0]).toMatchObject({ name: "TRACKER_TOKEN", scope: "agent" });
 			there.dispose();
 		}
-		expect(
-			(await refusal(user.saveAccountSecret("docker-windlass-sandbox", { name: "PATH", value, scope: "setup" })))
-				.reason,
-		).toBe("bad_secret");
-		expect(
-			(
-				await refusal(
-					user.saveAccountSecret("docker-windlass-sandbox", { name: "SHORT", value: "abc", scope: "setup" }),
-				)
-			).reason,
-		).toBe("bad_secret");
-		for (let index = 1; index < MAX_ACCOUNT_SECRETS; index += 1)
-			await user.saveAccountSecret("docker-windlass-sandbox", { name: `KEPT_${index}`, value, scope: "setup" });
-		expect(
-			(await refusal(user.saveAccountSecret("docker-windlass-sandbox", { name: "ONE_MORE", value, scope: "setup" })))
-				.reason,
-		).toBe("too_many_secrets");
-		expect(
-			(await refusal(user.saveAccountSecret("docker-windlass-sandbox", { name: "NOT_SAVED", scope: "agent" }))).reason,
-		).toBe("secret_not_found");
-		expect(
-			(await refusal(user.saveAccountSecret("docker-windlass-sandbox", { name: "KEPT_1", scope: "everyone" as never })))
-				.reason,
-		).toBe("bad_secret");
-		// A new value for a saved name is taken at the limit, and a deleted one makes room.
-		await user.saveAccountSecret("docker-windlass-sandbox", { name: "DEPLOY_KEY", value, scope: "setup" });
-		expect((await user.deleteAccountSecret("docker-windlass-sandbox", "DEPLOY_KEY")).secrets).toHaveLength(
-			MAX_ACCOUNT_SECRETS - 1,
+		expect((await refusal(user.saveAccountSecret({ name: "PATH", value, scope: "setup" }))).reason).toBe("bad_secret");
+		expect((await refusal(user.saveAccountSecret({ name: "SHORT", value: "abc", scope: "setup" }))).reason).toBe(
+			"bad_secret",
 		);
+		for (let index = 1; index < MAX_ACCOUNT_SECRETS; index += 1)
+			await user.saveAccountSecret({ name: `KEPT_${index}`, value, scope: "setup" });
+		expect((await refusal(user.saveAccountSecret({ name: "ONE_MORE", value, scope: "setup" }))).reason).toBe(
+			"too_many_secrets",
+		);
+		expect((await refusal(user.saveAccountSecret({ name: "NOT_SAVED", scope: "agent" }))).reason).toBe(
+			"secret_not_found",
+		);
+		expect((await refusal(user.saveAccountSecret({ name: "KEPT_1", scope: "everyone" as never }))).reason).toBe(
+			"bad_secret",
+		);
+		// A new value for a saved name is taken at the limit, and a deleted one makes room.
+		await user.saveAccountSecret({ name: "DEPLOY_KEY", value, scope: "setup" });
+		expect((await user.deleteAccountSecret("DEPLOY_KEY")).secrets).toHaveLength(MAX_ACCOUNT_SECRETS - 1);
 		mock.dispose();
 	});
 
@@ -310,8 +290,8 @@ describe("the mock's account settings", () => {
 		});
 		await user.savePersonalServer({ name: "wiki", definition: { url: "https://wiki.example.com/mcp" } });
 		await user.savePersonalServer({ name: "off", definition: { command: "x", enabled: false } });
-		const turn = async (profile: "docker-windlass-sandbox" | "docker-hardened") => {
-			const session = await user.createSession({ profile });
+		const turn = async () => {
+			const session = await user.createSession({});
 			const api = mock.session(ada, session.id);
 			await api.prompt({ text: "Say hello." });
 			for (
@@ -326,7 +306,7 @@ describe("the mock's account settings", () => {
 		};
 
 		// No secret is saved: the server that reads one does not start, and the one that reads none does.
-		const first = await turn("docker-windlass-sandbox");
+		const first = await turn();
 		expect(first.summary?.servers?.count).toBe(2);
 		const before = await first.api.servers();
 		expect(before.servers).toMatchObject([
@@ -341,10 +321,10 @@ describe("the mock's account settings", () => {
 			{ name: "wiki", origin: "user", state: "running", remote: true, approval: null },
 		]);
 		expect(before.servers.every(server => !("asks" in server))).toBe(true);
-		expect(before.accountSecrets).toBeNull();
+		expect(before).not.toHaveProperty("accountSecrets");
 
 		// With the secret saved, a sandbox that exists has it from its next turn.
-		await user.saveAccountSecret("docker-windlass-sandbox", {
+		await user.saveAccountSecret({
 			name: "ISSUES_TOKEN",
 			value: "made-up-value-0123456789",
 			scope: "setup",
@@ -355,26 +335,11 @@ describe("the mock's account settings", () => {
 			await new Promise(done => setTimeout(done, 5));
 		}
 
-		// Where commands are not held in Windlass's sandbox, an account's secret for MCP servers only reaches no server, and the panel says why.
-		const open = await turn("docker-hardened");
-		const there = await open.api.servers();
-		expect(there.servers.find(server => server.name === "issues")).toMatchObject({ state: "failed" });
-		expect(there.accountSecrets).toBe(
-			accountSecretsNote(MOCK_PROFILES.find(profile => profile.id === "docker-hardened") as SandboxProfile),
-		);
-		expect(there.accountSecrets).toContain("only those that are also for the agent's commands");
-
-		// Once its user says it may also go where the agent's commands could read it, the server that reads it starts there with the next turn.
-		await user.saveAccountSecret("docker-hardened", { name: "ISSUES_TOKEN", scope: "agent" });
-		await open.api.prompt({ text: "Again." });
-		for (
-			let waited = 0;
-			(await open.api.servers()).servers.find(server => server.name === "issues")?.state !== "running";
-			waited += 1
-		) {
-			if (waited > 400) throw new Error("the server did not start once its secret was also for the agent's commands");
-			await new Promise(done => setTimeout(done, 5));
-		}
+		// A secret for MCP servers only reaches a server in a new session too: commands run in the same sandbox everywhere.
+		const open = await turn();
+		expect((await open.api.servers()).servers.find(server => server.name === "issues")).toMatchObject({
+			state: "running",
+		});
 		for (
 			let waited = 0;
 			(await user.listSessions()).find(one => one.id === open.summary?.id)?.status !== "idle";
@@ -403,11 +368,7 @@ describe("the mock's account settings", () => {
 			["wiki", true, false, [{ name: "WIKI_TOKEN", saved: false }]],
 		]);
 		expect(
-			(await user.accountSecrets("docker-windlass-sandbox")).secrets.map(secret => [
-				secret.name,
-				secret.scope,
-				secret.repositories,
-			]),
+			(await user.accountSecrets()).secrets.map(secret => [secret.name, secret.scope, secret.repositories]),
 		).toEqual([
 			["DEPLOY_KEY", "setup", ["acme/harbor"]],
 			["ISSUES_TOKEN", "agent", []],

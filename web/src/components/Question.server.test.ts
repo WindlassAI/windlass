@@ -7,7 +7,7 @@ import type { AuthResult, PendingQuestion, SandboxProfile, TimelineItem } from "
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PROFILES, e2bProfile } from "../../../server/src/sandbox/profiles";
+import { e2bProfile, profilesFor } from "../../../server/src/sandbox/profiles";
 import type { TurnServerQuestion } from "../../../server/src/sandbox/api";
 import { projectOf } from "../../../server/src/server-approvals";
 import {
@@ -23,14 +23,12 @@ import {
 	serverUnansweredNote,
 } from "../../../server/src/server-question";
 import type { SessionFeed } from "../api/client";
-import { secretReach } from "../../../server/src/repo-secrets";
 import {
 	createMockClient,
 	MOCK_FORGETTING,
 	MOCK_PROFILES,
 	mockPanelWords,
 	mockProject,
-	mockSecretReach,
 	mockServerQuestion,
 	type MockClient,
 } from "../api/mock";
@@ -41,7 +39,8 @@ import { withChatgpt } from "../test/connected";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const profile = (id: string): SandboxProfile => PROFILES.find(candidate => candidate.id === id) as SandboxProfile;
+/** The Docker profile: the one a server on local Docker and a machine have. */
+const profile = (_id?: string): SandboxProfile => profilesFor("docker")[0] as SandboxProfile;
 /** What an approval is remembered for: a repository of the GitHub connection, a pasted address, and a session that has neither. */
 const repo = projectOf({
 	sessionId: "s_1",
@@ -70,9 +69,9 @@ const harbor = (extra: Partial<TurnServerQuestion> = {}): TurnServerQuestion => 
 // ---------------------------------------------------------------------------------------------
 
 describe("the question's words", () => {
-	it("say what the server can do that the agent's commands cannot, where Windlass sandboxes commands", () => {
+	it("say that the server has what the agent's commands have, and how far an approval reaches on Docker", () => {
 		const words = serverQuestionWords(harbor(), {
-			profile: profile("docker-windlass-sandbox"),
+			profile: profile(),
 			demo: false,
 			dataInSandbox: false,
 			project: repo,
@@ -81,7 +80,7 @@ describe("the question's words", () => {
 		expect(words.subject).toBe("python3 tools/harbor_mcp.py");
 		// On Docker Windlass's own record is in the data all of the user's sessions share: it reaches further than the repository.
 		expect(words.details).toEqual([
-			"It runs in this session's container, but outside Windlass's sandbox around commands: unlike the agent's commands, it has the network and can read Windlass's own data, including the session's access token and any replacement during the turn. Each token lasts about an hour from issue.",
+			"It runs in this session's container, as the agent's commands do here: like them, it has the network and can read Windlass's own data, including the session's access token and any replacement during the turn. Each token lasts about an hour from issue.",
 			"Approving starts it now and is remembered for 30 days for exactly this definition, in all your sessions: they share Windlass's data.",
 			COVERS,
 		]);
@@ -98,7 +97,7 @@ describe("the question's words", () => {
 
 	it("say that it has what the agent's commands have, where they run directly in the container", () => {
 		const words = serverQuestionWords(harbor(), {
-			profile: profile("docker-hardened"),
+			profile: profile(),
 			demo: false,
 			dataInSandbox: false,
 			project: own,
@@ -108,15 +107,15 @@ describe("the question's words", () => {
 		);
 	});
 
-	it("promise nothing of commands on E2B before its check has passed, and are certain of the server", () => {
+	it("say the same of a microVM on E2B", () => {
 		const words = serverQuestionWords(harbor(), {
-			profile: e2bProfile({ windlassSandbox: false }),
+			profile: e2bProfile(),
 			demo: false,
 			dataInSandbox: true,
 			project: repo,
 		});
 		expect(words.details).toEqual([
-			"It runs in this session's microVM and is never inside Windlass's sandbox around commands, whether or not that sandbox works here: it has the network and can read Windlass's own data, including the session's access token and any replacement during the turn. Each token lasts about an hour from issue.",
+			"It runs in this session's microVM, as the agent's commands do here: like them, it has the network and can read Windlass's own data, including the session's access token and any replacement during the turn. Each token lasts about an hour from issue.",
 			"Approving starts it now and is remembered for 30 days for exactly this definition: your sessions on acme/harbor then start it without asking, until you forget the approval in a session's panel.",
 			COVERS,
 		]);
@@ -124,7 +123,7 @@ describe("the question's words", () => {
 	});
 
 	it("say how far an approval is remembered where Windlass's data is the sandbox's own: the repository, its address, or the session", () => {
-		const context = { profile: e2bProfile({ windlassSandbox: true }), demo: false, dataInSandbox: true };
+		const context = { profile: e2bProfile(), demo: false, dataInSandbox: true };
 		const byAddress = serverQuestionWords(harbor(), { ...context, project: pasted });
 		expect(byAddress.details[1]).toBe(
 			"Approving starts it now and is remembered for 30 days for exactly this definition: your sessions on example.com/acme/harbor.git then start it without asking, until you forget the approval in a session's panel.",
@@ -141,11 +140,11 @@ describe("the question's words", () => {
 	});
 
 	it("word the question for the panel, where an approval starts the server with the next turn", () => {
-		const context = { profile: e2bProfile({ windlassSandbox: true }), demo: false, dataInSandbox: true, project: repo };
+		const context = { profile: e2bProfile(), demo: false, dataInSandbox: true, project: repo };
 		expect(serverPanelWords({ name: "harbor", remote: false }, context)).toEqual({
 			title: 'Start this project\'s MCP server "harbor"?',
 			details: [
-				"It runs in this session's microVM, but outside Windlass's sandbox around commands: unlike the agent's commands, it has the network and can read Windlass's own data, including the session's access token and any replacement during the turn. Each token lasts about an hour from issue.",
+				"It runs in this session's microVM, as the agent's commands do here: like them, it has the network and can read Windlass's own data, including the session's access token and any replacement during the turn. Each token lasts about an hour from issue.",
 				"Approving starts it with this session's next turn and is remembered for 30 days for exactly this definition: your sessions on acme/harbor then start it without asking, until you forget the approval in a session's panel.",
 				COVERS,
 			],
@@ -153,64 +152,41 @@ describe("the question's words", () => {
 		expect(serverPanelWords({ name: "docs", remote: true }, { ...context, project: own })).toEqual({
 			title: 'Connect to this project\'s MCP server "docs"?',
 			details: [
-				"Nothing is started: Windlass reaches it at that address from this session's microVM, outside its sandbox around commands, and what the agent sends it leaves the microVM.",
+				"Nothing is started: Windlass reaches it at that address from this session's microVM, and what the agent sends it leaves the microVM.",
 				"Approving lets Windlass connect to it from this session's next turn and is remembered for 30 days for exactly this definition, for this session, which has no repository: a sandbox that replaces this one connects without asking, until you forget the approval in the session's panel.",
 				"It is an approval of this address, not of what answers there.",
 			],
 		});
 		expect(
-			serverPanelWords(
-				{ name: "harbor", remote: false },
-				{ ...context, profile: profile("docker-hardened"), dataInSandbox: false },
-			).details[1],
+			serverPanelWords({ name: "harbor", remote: false }, { ...context, profile: profile(), dataInSandbox: false })
+				.details[1],
 		).toBe(
 			"Approving starts it with this session's next turn and is remembered for 30 days for exactly this definition, in all your sessions: they share Windlass's data.",
 		);
 	});
 
-	it("say the same as the first Docker profile on E2B where Windlass's sandbox is promised, of a microVM", () => {
-		const words = serverQuestionWords(harbor(), {
-			profile: e2bProfile({ windlassSandbox: true }),
-			demo: false,
-			dataInSandbox: true,
-			project: repo,
-		});
-		expect(words.details[0]).toBe(
-			"It runs in this session's microVM, but outside Windlass's sandbox around commands: unlike the agent's commands, it has the network and can read Windlass's own data, including the session's access token and any replacement during the turn. Each token lasts about an hour from issue.",
-		);
-	});
-
 	it("claim no access token for a demo session, which is handed none", () => {
 		const context = { demo: true, dataInSandbox: false, project: repo };
-		expect(serverQuestionWords(harbor(), { ...context, profile: profile("docker-windlass-sandbox") }).details[0]).toBe(
-			"It runs in this session's container, but outside Windlass's sandbox around commands: unlike the agent's commands, it has the network and can read Windlass's own data. A demo session has no access token there.",
-		);
-		expect(serverQuestionWords(harbor(), { ...context, profile: profile("docker-hardened") }).details[0]).toBe(
+		expect(serverQuestionWords(harbor(), { ...context, profile: profile() }).details[0]).toBe(
 			"It runs in this session's container, as the agent's commands do here: like them, it has the network and can read Windlass's own data. A demo session has no access token there.",
 		);
-		expect(
-			serverQuestionWords(harbor(), {
-				...context,
-				dataInSandbox: true,
-				profile: e2bProfile({ windlassSandbox: false }),
-			}).details[0],
-		).toBe(
-			"It runs in this session's microVM and is never inside Windlass's sandbox around commands, whether or not that sandbox works here: it has the network and can read Windlass's own data. A demo session has no access token there.",
+		expect(serverQuestionWords(harbor(), { ...context, dataInSandbox: true, profile: e2bProfile() }).details[0]).toBe(
+			"It runs in this session's microVM, as the agent's commands do here: like them, it has the network and can read Windlass's own data. A demo session has no access token there.",
 		);
 	});
 
 	it("name the variables that are not set, and quote an argument that is not plain text", () => {
 		const one = serverQuestionWords(
 			harbor({ unset: ["HARBOR_TOKEN"], argv: ["bash", "-c", "tracker serve --port 80"] }),
-			{ profile: profile("docker-windlass-sandbox"), demo: false, dataInSandbox: false, project: repo, secrets: [] },
+			{ profile: profile(), demo: false, dataInSandbox: false, project: repo, secrets: [] },
 		);
 		expect(one.subject).toBe("bash -c 'tracker serve --port 80'");
 		expect(one.details[3]).toBe(
 			`It will not start yet: its definition reads the variable HARBOR_TOKEN, which is not set where Windlass runs. ${SAVE_HARBOR_TOKEN}`,
 		);
-		// A session with no repository: where its sandbox gives the account's secrets to MCP servers, one of those sets the variable.
+		// A session with no repository: a secret of the account sets the variable.
 		const alone = serverQuestionWords(harbor({ unset: ["HARBOR_TOKEN"] }), {
-			profile: profile("docker-windlass-sandbox"),
+			profile: profile(),
 			demo: false,
 			dataInSandbox: false,
 			project: own,
@@ -220,19 +196,19 @@ describe("the question's words", () => {
 			"It will not start yet: its definition reads the variable HARBOR_TOKEN, which is not set where Windlass runs. A variable is set by saving a secret for a repository of your GitHub connection, and this session is not on one. A secret of your account under that name, saved in your settings, sets it for MCP servers too.",
 		);
 		const three = serverQuestionWords(harbor({ unset: ["A", "B", "C"] }), {
-			profile: profile("docker-hardened"),
+			profile: profile(),
 			demo: false,
 			dataInSandbox: false,
 			project: own,
 			secrets: null,
 		});
 		expect(three.details[3]).toBe(
-			"It will not start yet: its definition reads the variables A, B and C, which are not set where Windlass runs. A variable is set by saving a secret for a repository of your GitHub connection, and this session is not on one. A secret of your account under that name, saved in your settings, sets it for MCP servers in this sandbox if it is also for the agent's commands.",
+			"It will not start yet: its definition reads the variables A, B and C, which are not set where Windlass runs. A variable is set by saving a secret for a repository of your GitHub connection, and this session is not on one. A secret of your account under that name, saved in your settings, sets it for MCP servers too.",
 		);
 	});
 
-	it("say which saved secrets approving hands over, and why a saved one is still not set where the sandbox keeps it from MCP servers", () => {
-		const context = { profile: profile("docker-windlass-sandbox"), demo: false, dataInSandbox: false, project: repo };
+	it("say which saved secrets approving hands over", () => {
+		const context = { profile: profile(), demo: false, dataInSandbox: false, project: repo };
 		// Handed to Windlass: the definition reads it, so approving gives it to the server.
 		const given = serverQuestionWords(harbor({ secrets: ["HARBOR_TOKEN"] }), {
 			...context,
@@ -248,26 +224,17 @@ describe("the question's words", () => {
 		expect(sent.details[3]).toBe(
 			"Its definition reads the secrets DOCS_TOKEN and DOCS_KEY saved for this repository: approving sends their values to that address.",
 		);
-		// Where commands are not sandboxed, a secret for the setup command and MCP servers stays out of Windlass's environment whatever its name.
-		const open = serverQuestionWords(harbor({ unset: ["HARBOR_TOKEN"] }), {
-			...context,
-			profile: profile("docker-hardened"),
-			secrets: [{ name: "HARBOR_TOKEN", scope: "setup" }],
-		});
-		expect(open.details[3]).toContain(
-			"A secret named HARBOR_TOKEN is saved for acme/harbor. MCP servers are not given it in this sandbox: the agent's commands run there without Windlass's sandbox",
-		);
 	});
 
 	it("word a server that is reached at an address as one that is not started", () => {
 		const words = serverQuestionWords(
 			harbor({ name: "docs", argv: null, url: "https://docs.example.com/mcp", unset: ["DOCS_TOKEN"] }),
-			{ profile: profile("docker-windlass-sandbox"), demo: false, dataInSandbox: true, project: repo, secrets: [] },
+			{ profile: profile(), demo: false, dataInSandbox: true, project: repo, secrets: [] },
 		);
 		expect(words.title).toBe('Connect to this project\'s MCP server "docs"?');
 		expect(words.subject).toBe("https://docs.example.com/mcp");
 		expect(words.details).toEqual([
-			"Nothing is started: Windlass reaches it at that address from this session's container, outside its sandbox around commands, and what the agent sends it leaves the container.",
+			"Nothing is started: Windlass reaches it at that address from this session's container, and what the agent sends it leaves the container.",
 			"Approving lets Windlass connect to it now and is remembered for 30 days for exactly this definition: your sessions on acme/harbor then connect without asking, until you forget the approval in a session's panel.",
 			"It is an approval of this address, not of what answers there.",
 			"It cannot be reached yet: its definition reads the variable DOCS_TOKEN, which is not set where Windlass runs. Save a secret named DOCS_TOKEN for acme/harbor, under Secrets in this session's panel: it is handed over from the next turn.",
@@ -403,40 +370,15 @@ describe("the question's words", () => {
 		);
 	});
 
-	it("has the mock say what a secret reaches word for word as the server does, for every kind of sandbox", () => {
-		const kinds = [
-			profile("docker-windlass-sandbox"),
-			profile("docker-hardened"),
-			e2bProfile({ windlassSandbox: false }),
-			e2bProfile({ windlassSandbox: true }),
-		];
-		for (const kind of kinds) {
-			for (const scope of ["setup", "agent"] as const) {
-				expect(mockSecretReach(scope, kind)).toEqual(secretReach(scope, kind));
-			}
-		}
-	});
-
-	it("has the mock list a repository's secrets for the sandbox it is asked about: the selected sandbox profile", async () => {
+	it("has the mock list a repository's secrets without what each reaches: commands run beside the servers everywhere", async () => {
 		const client = withChatgpt(createMockClient({ pace: 0, origin: "http://localhost:5173" }));
 		const user = client.user({
 			token: "mock:user:u_ada:ada@example.com",
 			profile: { uid: "u_ada", email: "ada@example.com", demo: false },
 		});
-		const sentences = (list: { secrets: Array<{ name: string; reach: { note: string | null } }> }) =>
-			Object.fromEntries(list.secrets.map(secret => [secret.name, secret.reach.note !== null]));
-		expect(sentences(await user.repositorySecrets(7101, "docker-windlass-sandbox"))).toEqual({
-			DEPLOY_KEY: false,
-			NPM_TOKEN: false,
-			PREVIEW_HOST: false,
-			SENTRY_DSN: false,
-		});
-		expect(sentences(await user.repositorySecrets(7101, "docker-hardened"))).toEqual({
-			DEPLOY_KEY: false,
-			NPM_TOKEN: true,
-			PREVIEW_HOST: false,
-			SENTRY_DSN: true,
-		});
+		const list = await user.repositorySecrets(7101);
+		expect(list.secrets.map(secret => secret.name)).toEqual(["DEPLOY_KEY", "NPM_TOKEN", "PREVIEW_HOST", "SENTRY_DSN"]);
+		expect(list.secrets.every(secret => !("reach" in secret))).toBe(true);
 		client.dispose();
 	});
 
@@ -464,7 +406,7 @@ describe("the question's words", () => {
 		];
 		for (const { mine: project, theirs } of projects) {
 			expect(project).toEqual(theirs);
-			for (const id of ["docker-windlass-sandbox", "docker-hardened"]) {
+			for (const id of ["docker-hardened"]) {
 				const mine = MOCK_PROFILES.find(candidate => candidate.id === id) as SandboxProfile;
 				for (const demo of [true, false]) {
 					// The mock plays a repository no secret of that name is saved for; a session without one can have none.
@@ -709,7 +651,7 @@ describe("the question control", () => {
 
 	const now = Date.parse("2026-11-15T12:00:00Z");
 	const words = serverQuestionWords(harbor(), {
-		profile: profile("docker-windlass-sandbox"),
+		profile: profile(),
 		demo: false,
 		dataInSandbox: false,
 		project: repo,
