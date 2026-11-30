@@ -236,6 +236,10 @@ export function createRivetClient(
 			...(connection.tokens ? { getToken: source.token } : {}),
 			// `devtools` defaults to true on localhost and injects a script from the endpoint; the app does not want it.
 			devtools: false,
+			// JSON instead of the default binary encoding: replies are then `application/json`, which the edge compresses
+			// (session lists ~10x, timelines 3-4x), while binary replies cross it uncompressed. Far from the server this
+			// is most of a large reply's time. RivetKit's JSON keeps BigInt and binary values.
+			encoding: "json",
 		});
 	});
 	// A server that is not there is said by `info`, and by whatever asks for the client next.

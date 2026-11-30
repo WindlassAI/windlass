@@ -31,14 +31,24 @@ load_backup_env() {
 if [[ -n ${SELFHOST_BACKUP_ENV:-} ]]; then load_backup_env "$SELFHOST_BACKUP_ENV"; fi
 
 compose=(docker compose --env-file "${1:?stack env file required}" -f "$kit/compose.yaml")
-# Project names, image tags, the volume and the gateway port all come from Compose's resolution of the env file.
+# Project names, image tags, the engine's data and the gateway port all come from Compose's resolution of the env
+# file. The data is either a Docker volume (SELFHOST_VOLUME: `volume` is set) or a host directory (SELFHOST_DATA_DIR:
+# `data_dir` is set).
 mapfile -t stack < <("${compose[@]}" config --format json | python3 -c '
 import sys,json
 c=json.load(sys.stdin)
 engine=c["services"]["engine"]
-print(c["name"], engine["image"], c["volumes"]["engine-data"]["name"], engine["ports"][0]["published"], sep="\n")')
-[[ ${#stack[@]} == 4 ]] || exit 1
-project=${stack[0]} image=${stack[1]} volume=${stack[2]} gateway_port=${stack[3]}
+data=[v for v in engine.get("volumes", []) if v.get("target") == "/var/lib/rivet"]
+volume=data_dir=""
+if len(data) == 1 and data[0]["type"] == "volume":
+    volume=c["volumes"][data[0]["source"]]["name"]
+elif len(data) == 1 and data[0]["type"] == "bind":
+    data_dir=data[0]["source"]
+else:
+    sys.exit("the engine has no single data mount at /var/lib/rivet")
+print(c["name"], engine["image"], volume, data_dir, engine["ports"][0]["published"], sep="\n")')
+[[ ${#stack[@]} == 5 ]] || exit 1
+project=${stack[0]} image=${stack[1]} volume=${stack[2]} data_dir=${stack[3]} gateway_port=${stack[4]}
 # Locks, the tool cache and temporary files live beside the stack env file, as private as it is.
 root=$(cd -- "$(dirname -- "$1")" && pwd)
 status_file=
@@ -84,6 +94,14 @@ die() { reason=$1; exit "${2:-1}"; }
 trap finish EXIT
 trap 'reason=interrupted; exit 130' INT
 trap 'reason=terminated; exit 143' TERM
+
+# Compose mounts SELFHOST_DATA_DIR when both are set; refuse that, so a restore that edits SELFHOST_VOLUME cannot be
+# silently ignored. Compose reads the shell's value before the env file's.
+if [[ -n $data_dir ]]; then
+  configured_volume=${SELFHOST_VOLUME-$(sed -n 's/^[[:space:]]*SELFHOST_VOLUME=//p' "$1" | tail -n 1)}
+  [[ -z $configured_volume || $configured_volume == "''" || $configured_volume == '""' ]] ||
+    die "set either SELFHOST_VOLUME or SELFHOST_DATA_DIR in the stack env file, not both" 2
+fi
 
 mkdir -p "$root"
 exec 9>"$root/$project.archive.lock"
