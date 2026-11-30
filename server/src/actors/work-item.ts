@@ -5,7 +5,7 @@
 import { performSlackWrite, SLACK_MESSAGES, SLACK_RECEIPTS } from "../slack/thread.js";
 import { sourceEffects, type JiraEffect, type SourceEffect } from "../sources/effects.js";
 import type { JiraAction } from "../jira/adf.js";
-import { jiraLinks, jiraNotice, jiraStatus } from "../sources/jira.js";
+import { jiraLinks, jiraNamesPullRequest, jiraNotice, jiraStatus } from "../sources/jira.js";
 import { itemUpdates } from "../sources/updates.js";
 import { bindingTo, filingNote, issueBindingOf, originBinding, originOf, scheduleOf } from "../sources/bindings.js";
 import type { SourceBinding } from "../sources/types.js";
@@ -2105,8 +2105,11 @@ async function updateDirectory(
 
 const itemUrl = (id: string) => `${config.origins[0]}/items/${encodeURIComponent(id)}`;
 
-/** What a Jira effect asks the project owner's connection to write, from the item as it is now; null: nothing to say. */
-function jiraAction(effect: JiraEffect, latest: FactoryItem, meta: ItemMeta): JiraAction | null {
+/**
+ * What a Jira effect asks the project owner's connection to write, from the item as it is now; null: nothing to say.
+ * `title`: the item's pull request's title at the code host, when the write names it and it could be read.
+ */
+function jiraAction(effect: JiraEffect, latest: FactoryItem, meta: ItemMeta, title: string | null): JiraAction | null {
 	const binding = bindingTo(meta, "jira")!;
 	const repo = { host: meta.repository.provider, fullName: `${meta.repository.owner}/${meta.repository.name}` };
 	const url = itemUrl(latest.id);
@@ -2115,11 +2118,11 @@ function jiraAction(effect: JiraEffect, latest: FactoryItem, meta: ItemMeta): Ji
 			// What the ending update said is shown while the item is still in that state (wording.ts `statusOf`).
 			return {
 				kind: "status",
-				message: jiraStatus(latest, binding, repo, url, effect.note),
-				links: jiraLinks(latest, binding, repo, url),
+				message: jiraStatus(latest, binding, repo, url, effect.note, title),
+				links: jiraLinks(latest, binding, repo, url, title),
 			};
 		case "notice": {
-			const message = jiraNotice(effect.notice, latest, binding, repo, url, effect.note);
+			const message = jiraNotice(effect.notice, latest, binding, repo, url, effect.note, title);
 			return message && { kind: "notice", key: effect.key, message };
 		}
 		case "move":
@@ -2178,9 +2181,18 @@ async function prepareCompletedCheck(
 			};
 	}
 	const unfinished = handoff.unfinished === true;
-	effect.title = checkTitle(handoff.verdict, assessment, unfinished);
+	const merging = handoff.merging === true;
+	effect.title = checkTitle(handoff.verdict, assessment, unfinished, merging);
 	effect.conclusion = checkConclusion(handoff.verdict, assessment, unfinished);
-	effect.summary = checkSummary(handoff.verdict, assessment, item.spent, itemUrl(item.id), itemAgent(item), unfinished);
+	effect.summary = checkSummary(
+		handoff.verdict,
+		assessment,
+		item.spent,
+		itemUrl(item.id),
+		itemAgent(item),
+		unfinished,
+		merging,
+	);
 }
 
 /** Only the token request and the write treat a permission refusal as a finished effect. */
@@ -2346,6 +2358,7 @@ async function handoffOnGithub(c: Ctx, meta: ItemMeta, number: number, effect: H
 					filed: reviewRow ? (JSON.parse(reviewRow.data) as ItemReview) : null,
 					reason: effect.reviewNone,
 					unfinished: effect.unfinished,
+					merging: effect.merging,
 					owner,
 					name,
 					webUrl: hub.webUrl,
@@ -3330,6 +3343,15 @@ async function pollCi(
 	return true;
 }
 
+/** The pull request's title at the code host, for a tracker's words; null when it cannot be read. */
+const pullTitle = (c: Ctx, meta: ItemMeta, n: number): Promise<string | null> =>
+	hostOf(c, meta)
+		.then(hub => hub.pull(n))
+		.then(
+			pull => pull.title,
+			() => null,
+		);
+
 // A throw retries the effect. False rechecks the durable item before dropping a stale effect.
 async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 	const effect: Effect = JSON.parse(row.effect);
@@ -3368,7 +3390,10 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			const projectId = ref.scope ?? "";
 			const mapper: string | null = await c.client().jiraSite.get([ref.tenant], params).internalProjectOwner(projectId);
 			if (!mapper) return true;
-			const action = jiraAction(effect, c.vars.stored!.item, meta);
+			const latest = c.vars.stored!.item;
+			const names = jiraNamesPullRequest(effect.write, effect.write === "notice" ? effect.notice : undefined);
+			const title = latest.pr && names ? await pullTitle(c, meta, latest.pr.number) : null;
+			const action = jiraAction(effect, latest, meta, title);
 			if (!action) return true;
 			posted = await userActor(c, mapper).internalJiraWrite({
 				siteId: ref.tenant,
@@ -3388,15 +3413,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			if (!mapper) return true;
 			// Worded from the item as it is now: the status comment and the card say where it stands when they are written.
 			const latest = c.vars.stored!.item;
-			const title =
-				latest.pr && namesPullRequest(effect)
-					? await hostOf(c, meta)
-							.then(hub => hub.pull(latest.pr!.number))
-							.then(
-								pull => pull.title,
-								() => null,
-							)
-					: null;
+			const title = latest.pr && namesPullRequest(effect) ? await pullTitle(c, meta, latest.pr.number) : null;
 			const write = linearWrite(effect, {
 				item: latest,
 				binding,
@@ -3866,7 +3883,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 				const pull = await hub.pull(latest.pr!.number);
 				if (pull.requestedReviewers.some(login => login.toLowerCase() === author)) return true;
 			}
-			await onIssue(c, meta, writer => postOnce(writer, noticeMarker(item.id, effect.key), body), hub);
+			await onIssue(c, meta, writer => postOnce(writer, noticeMarker(item.id, effect.key), body, true), hub);
 			return true;
 		}
 		case "register_issue":
@@ -4417,6 +4434,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						filed: filed ? JSON.parse(filed.data) : null,
 						reason: effect.reviewNone,
 						unfinished: effect.unfinished,
+						merging: effect.merging,
 						owner: hub.owner,
 						name: hub.name,
 						webUrl: hub.webUrl,

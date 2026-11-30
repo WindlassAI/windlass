@@ -356,7 +356,12 @@ try {
 	await host.react(token, { owner, name }, { kind: "issue_comment", id: "1:42" }, "eyes");
 	assert.ok([...fixture.reactions].some(path => path.endsWith("/issues/1/award_emoji:eyes")));
 	assert.ok([...fixture.reactions].some(path => path.endsWith("/issues/1/notes/42/award_emoji:eyes")));
-	console.log("ok  merge request create/read/update, scoped notes and issue reactions");
+	// A notice's To-Do goes to the token's own user; one still pending is GitLab's 304, the same outcome.
+	const issue = fixture.addIssue(project, { title: "Todo" });
+	await host.addTodo!(token, owner, name, issue.iid);
+	await host.addTodo!(token, owner, name, issue.iid);
+	assert.deepEqual(fixture.todos, [`/projects/${project.id}/issues/${issue.iid}`]);
+	console.log("ok  merge request create/read/update, scoped notes, issue reactions and To-Dos");
 
 	const pipe = fixture.addPipeline(project, head, branch, "failed");
 	const job = fixture.addJob(

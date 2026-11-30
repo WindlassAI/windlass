@@ -106,7 +106,7 @@ Connect Jira, approve access in Atlassian, then choose a site. Under **Jira Clou
 
 Choose **Connect Slack…**, approve the workspace, and invite Windlass to a public or private channel. In Settings, choose **#channel** and a repository you can push to, then **Map channel**. Installing the app [links](#linked-accounts) your own Slack account. Disconnecting removes the bot token, the workspace's linked accounts and mappings. Existing items stay. See [From Slack](/docs/factory#from-slack).
 
-**Post plan and question details** is set per channel. Every member of the channel can read what Windlass posts there. With it on, Windlass posts the plan's goal, parts, checks and budget, and a question's text. With it off, Windlass posts links and choice buttons only. A new mapping turns it on for a public repository and off for a private one.
+**Post plan and question details** is set per channel. Every member of the channel can read what Windlass posts there. With it on, Windlass posts the plan's goal, parts, checks and budget, and a question's text. With it off, Windlass posts links and choice buttons, with a line in its own words for what is needed ("the agent could not run") and nothing taken from the plan or the question. A new mapping turns it on for a public repository and off for a private one.
 
 Slack appears only when the deployment operator has [configured the Slack app](https://github.com/WindlassAI/windlass-platform/blob/main/docs/configuration.md#slack).
 

@@ -2353,6 +2353,15 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 				writes.length === 1 && writes[0].auth === "installation" && writes[0].status === 200,
 				JSON.stringify(writes),
 			);
+			// Handed over to merge itself: its comment and check say it is being merged, not that it waits for review.
+			const handedComment = (p: StandinPull) =>
+				p.comments.find(one => one.user.login === `${standin.slug}[bot]` && one.body.includes("<!-- windlass-item:"));
+			const merging = await waitFor("the hand-off comment", () => handedComment(pull), 30_000);
+			assert(merging.body.includes("**Checks and review passed; merging automatically**"), merging.body);
+			assert(
+				standin.checks.some(c => c.repository === id && c.output?.title === "Passed; merging"),
+				JSON.stringify(standin.checks.map(c => c.output?.title)),
+			);
 			const next = await user.createItem({
 				mode: "single",
 				repository: { id },
@@ -2379,6 +2388,17 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 			assert(
 				refused.state === "review" && !protectedPull.merged,
 				"GitHub refusal did not leave the item for its owner.",
+			);
+			// Handed back to the person: the comment and the check ask for their review again.
+			await waitFor(
+				"the hand-off comment asking for review",
+				() => handedComment(protectedPull)?.body.includes("**Ready for your review**") || undefined,
+				30_000,
+			);
+			await waitFor(
+				"the check asking for review",
+				() => standin.checks.some(c => c.repository === id && c.output?.title === "Ready for review") || undefined,
+				30_000,
 			);
 			return "one charged critic turn, a head-pinned squash with the PR title, and protected-branch refusal handed over";
 		} finally {

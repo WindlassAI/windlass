@@ -122,6 +122,11 @@ export interface CodeHost<Connection, StoredRepo, Delivery> {
 	): Promise<Comment[]>;
 	createIssueComment(token: string, owner: string, name: string, number: number, body: string): Promise<string | null>;
 	updateIssueComment(token: string, owner: string, name: string, id: string, body: string): Promise<void>;
+	/**
+	 * Puts the issue on the token's own person's to-do list: on a host where the platform writes as that person
+	 * (`HostCaps.actsAs` "user"), the notes are theirs and notify nobody, so this is how a notice reaches them.
+	 */
+	addTodo?(token: string, owner: string, name: string, number: number): Promise<void>;
 	react(
 		token: string,
 		repository: { owner: string; name: string },

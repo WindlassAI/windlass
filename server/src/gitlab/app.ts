@@ -400,6 +400,18 @@ export class GitlabApp {
 		return this.pages({ token, path: `${subject(project, kind, iid)}/notes?sort=asc&order_by=created_at` });
 	}
 
+	/**
+	 * Adds the issue to the token's own user's To-Do list. GitLab answers 304 when that user already has a pending To-Do
+	 * for it, which is the same outcome.
+	 */
+	async addTodo(token: string, project: Project, iid: number | string) {
+		try {
+			await this.call({ token, method: "POST", path: `${subject(project, "issues", iid)}/todo` });
+		} catch (error) {
+			if (!(error instanceof GitlabError && error.status === 304)) throw error;
+		}
+	}
+
 	async createNote(token: string, project: Project, kind: NoteParent, iid: number | string, body: string) {
 		return (await this.call({ token, method: "POST", path: `${subject(project, kind, iid)}/notes`, body: { body } }))
 			.body;

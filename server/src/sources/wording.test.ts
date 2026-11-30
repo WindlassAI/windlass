@@ -32,6 +32,8 @@ test("each state has one status line, with the host's names for the change and i
 		[{ kind: "working", planning: true }, "Writing a plan.", ""],
 		[{ kind: "working", planning: false }, "Working on it.", ""],
 		[{ kind: "plan_waiting" }, "Plan ready, waiting for approval in Windlass.", ""],
+		[{ kind: "plan_waiting", questions: 1 }, "Plan ready; 1 question to answer before it can be approved.", ""],
+		[{ kind: "plan_waiting", questions: 2 }, "Plan ready; 2 questions to answer before it can be approved.", ""],
 		[{ kind: "question_waiting" }, "Waiting for an answer to a question in Windlass.", ""],
 		[
 			{ kind: "pull_request", pr: 42 },
@@ -137,6 +139,9 @@ test("refusals say what to do next, in the source's words, and never name the de
 		refusals.unlinked(note),
 		"@ana, your GitLab account isn't linked to Windlass, so nothing was filed. Connect GitLab in Windlass Settings, then comment `/windlass` again.",
 	);
+	// GitLab's filer reads a refusal written with their own account: named, not mentioned.
+	assert.match(refusals.off(askerOn("gitlab", "ana", { via: "label", label: "windlass" }, true)), /^ana, /);
+	assert.match(refusals.off(askerOn("github", "ada", { via: "label", label: "windlass" }, true)), /^@ada, /);
 	assert.equal(
 		refusals.read(label),
 		"@ada, Windlass can't start this: you need write access to this repository. Ask someone with write access to add the `windlass` label.",
@@ -194,7 +199,7 @@ test("the issue's status message: whose item, the status line, the mode line onc
 	const failed = item({ state: "failed", run: { stopReason: null } as never });
 	assert.equal(
 		statusText(failed, mentioned, "gitlab", "u", { kind: "failed", by: "person:x", why: null }).split("\n\n")[1],
-		"**Status:** Stopped by @parth. To try again, comment `/windlass` again.",
+		"**Status:** Stopped by parth. To try again, comment `/windlass` again.",
 	);
 	assert.equal(issuePlace(filed, "github").retry, "remove the `windlass` label and add it back");
 	assert.equal(
@@ -210,18 +215,40 @@ test("the issue's status message: whose item, the status line, the mode line onc
 
 test("the notices: the item's person for a plan or question, the issue's author for a review, no question text", () => {
 	const filed = binding("gitlab", { via: "label" });
+	// GitLab notes are written with the item's person's own account: signed as Windlass, naming them without a mention.
 	const plan = noticeText("plan", item({}), filed, "gitlab", "u");
-	assert.equal(plan, "@parth, the plan for this issue is ready for your approval: [Open in Windlass](u).");
+	assert.equal(plan, "**Windlass:** parth, the plan for this issue is ready for your approval: [Open in Windlass](u).");
+	assert.equal(
+		noticeText("plan", item({}), binding("github", {}), "github", "u"),
+		"@parth, the plan for this issue is ready for your approval: [Open in Windlass](u).",
+	);
+	assert.match(
+		statusText(item({}), filed, "gitlab", "u"),
+		/^\*\*Windlass:\*\* working on this for parth · \[Open in Windlass\]\(u\) \(only they can open it\)/,
+	);
+	assert.equal(personOn(filed, "gitlab:Parth"), "Parth");
+	assert.equal(personOn(filed, "gitlab:ana"), "@ana");
+	// Open plan questions hold the approval, so the notice does not ask for it yet.
+	const asking = item({ featurePlan: { questions: [{ id: "a" }, { id: "b", answer: "x" }] } as never });
+	assert.equal(
+		noticeText("plan", asking, filed, "gitlab", "u"),
+		"**Windlass:** parth, the plan for this issue is ready; 1 question to answer before it can be approved: [Open in Windlass](u).",
+	);
 	const asked = item({ question: { id: "q", kind: "agent_ask", text: "Secret?" } as never });
 	assert.doesNotMatch(noticeText("question", asked, filed, "gitlab", "u")!, /Secret/);
 	assert.equal(
 		noticeText("ready", item({ pr: { number: 9, url: "u" } }), filed, "gitlab", "u"),
-		"@ana, merge request !9 is ready for review.",
+		"**Windlass:** @ana, merge request !9 is ready for review.",
+	);
+	const ownIssue = { ...filed, origin: { ...filed.origin, author: "parth" } } as IssueBinding;
+	assert.equal(
+		noticeText("ready", item({ pr: { number: 9, url: "u" } }), ownIssue, "gitlab", "u"),
+		"**Windlass:** parth, merge request !9 is ready for review.",
 	);
 	assert.equal(noticeText("ready", item({}), filed, "gitlab", "u"), null);
 	assert.equal(
 		noticeText("failed", item({ state: "failed", run: { stopReason: "ci" } as never }), filed, "gitlab", "u"),
-		"Windlass stopped on this issue: the pipeline kept failing after fixes. To try again, remove the `windlass` label and add it back.",
+		"**Windlass:** Stopped on this issue: the pipeline kept failing after fixes. To try again, remove the `windlass` label and add it back.",
 	);
 });
 

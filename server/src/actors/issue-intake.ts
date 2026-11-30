@@ -13,7 +13,7 @@ import { hostCaps } from "../codehost/capabilities.js";
 import { isAddressed } from "../codehost/address.js";
 import { marker, postOnce, type IssueWriter } from "../codehost/issue-notes.js";
 import { askerOn } from "../sources/issue.js";
-import { refusals } from "../sources/wording.js";
+import { refusals, signed } from "../sources/wording.js";
 import { slackAsker, slackReplies } from "../slack/words.js";
 import { serviceParams } from "../auth.js";
 import type { JiraReservation } from "./jira-site.js";
@@ -345,6 +345,9 @@ function gitlabWriter(
 	} satisfies IssueWriter;
 }
 
+/** GitLab notes are written with the project owner's own account (`HostCaps.actsAs`), so each says it is Windlass's. */
+const relayed = { relayed: hostCaps("gitlab").actsAs === "user" };
+
 const gitlabTrigger = (d: GitlabTrigger) => ({
 	via: d.event === "note" ? ("mention" as const) : ("label" as const),
 	label: "windlass",
@@ -419,9 +422,11 @@ export async function fileGitlabIssue(
 	const writer = gitlabWriter(app, access, iid),
 		host = writer.host;
 	const trigger = gitlabTrigger(delivery);
-	const asker = askerOn("gitlab", login, trigger);
+	// The filer's own account writes the reply: signed as Windlass, and naming them without a mention.
+	const asker = askerOn("gitlab", login, trigger, true);
 	const { open, resuming, generation } = filings(c, gitlabBase(projectId, iid));
-	const reply = (what: string, text: string) => postOnce(writer, marker(`issue-${what}:${iid}:${generation}`), text);
+	const reply = (what: string, text: string) =>
+		postOnce(writer, marker(`issue-${what}:${iid}:${generation}`), signed(relayed, text));
 	const acknowledge = () =>
 		host
 			.react(
@@ -446,7 +451,7 @@ export async function fileGitlabIssue(
 		await acknowledge();
 		const item = c.vars.items.items.get(open);
 		const pr = item?.pullRequest ? { n: item.pullRequest.number, host: hostCaps("gitlab") } : null;
-		await postOnce(writer, marker(`issue-running:${iid}:${open}`), refusals.running(asker, pr));
+		await postOnce(writer, marker(`issue-running:${iid}:${open}`), signed(relayed, refusals.running(asker, pr)));
 		return open;
 	}
 	if (words && noteId) {
@@ -507,7 +512,7 @@ export async function replyGitlabUnlinked(c: HasClient, ownerUid: string, d: Git
 	await postOnce(
 		gitlabWriter(app, access, iid),
 		marker(`issue-unlinked:${iid}:${d.senderId}`),
-		refusals.unlinked(askerOn("gitlab", d.senderLogin, gitlabTrigger(d))),
+		signed(relayed, refusals.unlinked(askerOn("gitlab", d.senderLogin, gitlabTrigger(d)))),
 	);
 }
 

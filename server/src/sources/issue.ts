@@ -54,11 +54,28 @@ export function triggerOf(binding: IssueBinding): IssueTrigger {
 const againWords = (trigger: IssueTrigger) =>
 	trigger.via === "mention" ? "comment `/windlass` again" : `remove the \`${trigger.label}\` label and add it back`;
 
-/** Who asked on the issue, for a refusal: the sender as the host writes them, and how they ask again. */
-export function askerOn(source: HostId, login: string, trigger: IssueTrigger): Asker {
+/**
+ * On a host where the platform writes as the connected person (GitLab), every note is that person's own: GitLab notifies
+ * nobody of their own notes or of a mention of themselves. So notes are signed as Windlass and name that person
+ * without a mention; the alert they get is a To-Do instead (codehost/issue-notes.ts `postOnce`).
+ */
+const writesAsPerson = (host: HostId | undefined) => hostCaps(host).actsAs === "user";
+
+/** A person on the issue's host as a note names them: a mention, or the bare login where the note is their own. */
+const named = (source: HostId, login: string, own: boolean) =>
+	(own && writesAsPerson(source) ? "" : sourceCaps(source).handle) + login;
+
+/** Whether `login` is the item's person, whose account writes the notes on a host that acts as the person. */
+const isSender = (binding: IssueBinding, login: string) => login.toLowerCase() === binding.origin.sender.toLowerCase();
+
+/**
+ * Who asked on the issue, for a refusal: the sender as the host writes them, and how they ask again. `own`: the note is
+ * written with the sender's own account (GitLab's filer is the connected person).
+ */
+export function askerOn(source: HostId, login: string, trigger: IssueTrigger, own = false): Asker {
 	const caps = sourceCaps(source);
 	return {
-		who: caps.handle + login,
+		who: named(source, login, own),
 		source: caps.displayName,
 		ask: trigger.via === "mention" ? "comment `/windlass`" : `add the \`${trigger.label}\` label`,
 		again: againWords(trigger),
@@ -69,11 +86,18 @@ export function askerOn(source: HostId, login: string, trigger: IssueTrigger): A
 /** The issue as a place: public, worded by the repository's host. */
 export function issuePlace(binding: IssueBinding, repositoryHost: HostId | undefined): Place {
 	const again = againWords(triggerOf(binding));
-	return { host: hostCaps(repositoryHost), public: true, subject: "this issue", retry: again, restart: again };
+	return {
+		host: hostCaps(repositoryHost),
+		public: true,
+		subject: "this issue",
+		retry: again,
+		restart: again,
+		relayed: writesAsPerson(binding.ref.source),
+	};
 }
 
-/** The item's person, who filed it from the issue: "@parth". */
-export const ownerOn = (binding: IssueBinding) => sourceCaps(binding.ref.source).handle + binding.origin.sender;
+/** The item's person, who filed it from the issue: "@parth", or "parth" in the notes their own account writes. */
+export const ownerOn = (binding: IssueBinding) => named(binding.ref.source, binding.origin.sender, true);
 
 /**
  * Who a fact names (updates.ts `EndCause.by`), as the issue writes them: the item's own person is its owner; someone on
@@ -84,7 +108,9 @@ export function personOn(binding: IssueBinding, by: string | null): string | nul
 	if (by.startsWith("person:")) return ownerOn(binding);
 	const at = by.indexOf(":");
 	const host = by.slice(0, at);
-	return (HOST_IDS as readonly string[]).includes(host) ? sourceCaps(host as HostId).handle + by.slice(at + 1) : null;
+	if (!(HOST_IDS as readonly string[]).includes(host)) return null;
+	const login = by.slice(at + 1);
+	return named(host as HostId, login, host === binding.ref.source && isSender(binding, login));
 }
 
 /** What an update that ended or reopened the item said, as effects keep it (`by` as the fact names them). */
@@ -104,9 +130,10 @@ export function statusText(
 	url: string,
 	note?: EndNote | null,
 ): string {
-	const owner = ownerOn(binding);
-	const status = statusLine(statusOf(item, noteOn(binding, note)), issuePlace(binding, repositoryHost), owner);
-	const lines = [heading(owner, url), `**Status:** ${status}`];
+	const owner = ownerOn(binding),
+		place = issuePlace(binding, repositoryHost);
+	const status = statusLine(statusOf(item, noteOn(binding, note)), place, owner);
+	const lines = [heading(owner, url, place), `**Status:** ${status}`];
 	if (binding.modeReason) lines.push(modeLine(binding.modeReason, owner));
 	return lines.join("\n\n");
 }
@@ -129,7 +156,7 @@ export function noticeText(
 		owner = ownerOn(binding);
 	switch (kind) {
 		case "plan":
-			return notices.plan(owner, url, place);
+			return notices.plan(owner, url, place, item);
 		case "question":
 			return notices.question(owner, url, place);
 		case "ready":
@@ -139,5 +166,6 @@ export function noticeText(
 	}
 }
 
-/** Who wrote the issue, as the host writes them. */
-export const issueAuthor = (binding: IssueBinding) => sourceCaps(binding.ref.source).handle + binding.origin.author;
+/** Who wrote the issue, as the host writes them: mentioned, unless the notes are written with their own account. */
+export const issueAuthor = (binding: IssueBinding) =>
+	named(binding.ref.source, binding.origin.author, isSender(binding, binding.origin.author));

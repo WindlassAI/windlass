@@ -309,7 +309,7 @@ export interface ItemQuestion {
 	recommended?: ChoiceId;
 	askedAt: number;
 	secret?: SecretRequest;
-	/** Untrusted builder text. Quote as plain text, separate from platform wording, and never post externally. */
+	/** Untrusted builder text. Quote as plain text, separate from platform wording; outside Windlass only on a private tracker (Linear, Jira), never on a public place or in Slack. */
 	asked?: { text: string; options: string[] };
 	/** Show the check's diagnostic and output tail as plain command output. */
 	check?: {

@@ -97,14 +97,17 @@ export class JiraStandin {
 		this.issues.set(site + "/" + id, row);
 		return row;
 	}
-	/** A comment's text as a person reads it: a paragraph a line, a mention as its name. */
+	/** A comment's text as a person reads it: a paragraph a line, a mention as its name, a list item a "• " line. */
 	text(comment: (typeof this.comments)[number]) {
 		const line = (nodes: Inline[]): string => nodes.map(n => n.text ?? n.attrs?.text ?? "").join("");
+		type Nested = { content: { content: Inline[] }[] };
 		return comment.body.content
 			.map(block =>
 				block.type === "blockquote"
 					? (block.content as unknown as { content: Inline[] }[]).map(p => "> " + line(p.content)).join("\n")
-					: line(block.content),
+					: block.type === "bulletList"
+						? (block.content as unknown as Nested[]).map(item => "• " + line(item.content[0]!.content)).join("\n")
+						: line(block.content),
 			)
 			.join("\n");
 	}

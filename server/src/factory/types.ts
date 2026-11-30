@@ -917,6 +917,8 @@ export type Effect =
 			words: string;
 			continuedIn?: number;
 			reviewDone?: true;
+			/** Handed over to merge itself (auto-merge): its comment and check say it is being merged. */
+			merging?: true;
 			/** How often GitHub refused to mark the feature PR ready for review: it is tried again after a wait, then handed to the person. */
 			readyRefusals?: number;
 			/** The run's last review asked for changes (or for the person), and no review was filed for the head handed over. */

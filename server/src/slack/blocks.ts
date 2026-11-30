@@ -2,6 +2,8 @@ import type { ChoiceId, FeaturePlan, ItemQuestion } from "../contract.js";
 import { CHOICES, shortLabel } from "../factory/answered.js";
 import { spellUsd } from "../factory/budget.js";
 import { APPROVALS, approvalHeld, openPlanQuestions, unattendedKeys } from "../factory/feature-plan.js";
+import { hostCaps, type HostCaps } from "../codehost/capabilities.js";
+import { askWords, planHeadings } from "../sources/asking.js";
 
 export type Block = Record<string, unknown>;
 export interface SlackMessage {
@@ -54,7 +56,6 @@ export function cut(text: string, most: number): string {
 /** Escape our own mrkdwn. Untrusted text only goes into plain_text fields. */
 export const escapeText = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const plain = (text: string, most = LIMITS.section) => ({ type: "plain_text", text: cut(text, most), emoji: false });
-const section = (text: string): Block => ({ type: "section", text: plain(text) });
 const mrkdwn = (text: string): Block => ({ type: "section", text: { type: "mrkdwn", text } });
 export const link = (url: string, label: string) => `<${url}|${escapeText(label)}>`;
 
@@ -334,13 +335,23 @@ export function planPost(
 	return { brief, full: { text, blocks } };
 }
 
-/** `plan`: the item's plan, which holds back approving it from a question that is not posted as a plan. */
+/** The headings over a question's choices that only Windlass takes: a closed question drops them with the list. */
+const ELSEWHERE = { also: "Also in Windlass:", only: planHeadings.choices } as const;
+
+/**
+ * A question: the brief form names the item, says in its lead what is needed (with nothing from outside, sources/asking.ts
+ * with no `safe`) and offers the buttons; the full form also gives the specifics the lead leaves out, names a secret
+ * (never a value) and lists the choices only Windlass takes. Builder text never reaches a post. A secret request is
+ * answered in Windlass only. `plan`: the item's plan, which holds back approving it from a question that is not posted
+ * as a plan. `host`: the repository's code host, for what it calls CI and a pull request.
+ */
 export function questionPost(
 	itemId: string,
 	question: ItemQuestion,
 	url: string,
 	words: PostWords,
 	plan?: FeaturePlan | null,
+	host: Pick<HostCaps, "request" | "ci"> = hostCaps("github"),
 ): SlackPost {
 	const text = fallback(words);
 	const secret = !!question.secret || question.kind === "secret_needed";
@@ -349,12 +360,49 @@ export function questionPost(
 		...choices.map(choice =>
 			button(label(choice), { i: itemId, q: question.id, c: choice.id }, choice.id === question.recommended),
 		),
-		openButton(url),
+		secret ? openButton(url, "Add it in Windlass", true) : openButton(url),
 	]);
 	const brief = { text, blocks: [titled(words), buttons] };
-	// A secret request is answered only in Windlass, and says nothing of the secret here.
-	if (secret) return { brief };
-	return { brief, full: { text, blocks: [titled(words), section(question.text), buttons] } };
+	const asked = askWords(question, host, null);
+	const lines: Block[] = [];
+	// The lead says what is needed; the specifics it leaves out (a host's reason, who pushed) follow here.
+	if (asked.lead !== askWords(question, host, null, null).lead) lines.push(paragraph(said(asked.lead, 600)));
+	if (asked.secret) lines.push(paragraph(bold("Secret: "), { ...said(asked.secret, 150), style: { code: true } }));
+	// The agent's own words stay off Slack (`slackMayAnswer`): the lead says it asked, Windlass shows what.
+	// The choices no button here takes, listed: the person picks them in Windlass.
+	const elsewhere = question.choices.flatMap((choice, n) =>
+		choices.some(offered => offered.id === choice.id) ? [] : [asked.choices[n]!],
+	);
+	if (elsewhere.length && !secret) {
+		lines.push(paragraph(bold(choices.length ? ELSEWHERE.also : ELSEWHERE.only)));
+		lines.push(...bullets(elsewhere, LIMITS.actions));
+	}
+	return { brief, full: { text, blocks: [titled(words), ...(lines.length ? [rich(...lines)] : []), buttons] } };
+}
+
+/**
+ * A closed question's rich text without what still asks the person to act: the choices only Windlass takes, under
+ * their heading (`questionPost`), and the line that asks for a plan's questions' answers (`askBlocks`). Null when
+ * nothing is left.
+ */
+export function noLongerAsking(block: Block): Block | null {
+	if (block.type !== "rich_text") return block;
+	const headings: string[] = [ELSEWHERE.also, ELSEWHERE.only];
+	const kept: Block[] = [];
+	let dropping = false;
+	for (const element of block.elements as Block[]) {
+		const inline = (element.elements as { text?: string }[] | undefined) ?? [];
+		if (element.type === "rich_text_section" && inline.length === 1 && headings.includes(inline[0]!.text ?? "")) {
+			dropping = true;
+			continue;
+		}
+		// The list under such a heading, and the "and N more" line after it.
+		if (dropping && (element.type === "rich_text_list" || /^and \d+ more$/.test(inline[0]?.text ?? ""))) continue;
+		dropping = false;
+		const asks = (text?: string) => text?.startsWith("\nAnswer them ");
+		kept.push(inline.some(e => asks(e.text)) ? { ...element, elements: inline.filter(e => !asks(e.text)) } : element);
+	}
+	return kept.length ? { ...block, elements: kept } : null;
 }
 
 /** A post for the item's progress: its title, our line, and buttons when there is something to press. */

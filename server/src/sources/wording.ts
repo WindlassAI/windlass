@@ -10,9 +10,10 @@
 
 import type { HostCaps } from "../codehost/capabilities.js";
 import { spellUsd } from "../factory/budget.js";
+import { openPlanQuestions } from "../factory/feature-plan.js";
 import type { FactoryItem } from "../factory/types.js";
 import type { ModeReason } from "./types.js";
-import { asksPlan, type Resolution } from "./updates.js";
+import { asksPlan } from "./updates.js";
 
 export type { ModeReason };
 
@@ -51,7 +52,7 @@ export const requestName = (host: Place["host"], n: number) => `${host.request.n
  * The change as the place names it: "pull request #42", or outside the code host in the place's own way (`Place.pr`)
  * or as `pull request acme/web#42 "Title"` (`Place.change`).
  */
-const changeName = (place: Place, n: number) =>
+export const changeName = (place: Place, n: number) =>
 	place.pr?.(n) ??
 	(place.change
 		? `${place.host.request.noun} ${place.change.repo}${place.host.request.mark}${n} "${place.change.title}"`
@@ -66,7 +67,8 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export type Status =
 	| { kind: "draft" }
 	| { kind: "working"; planning: boolean }
-	| { kind: "plan_waiting" }
+	/** `questions`: the plan's questions still to answer, which hold its approval (`openPlanQuestions`). */
+	| { kind: "plan_waiting"; questions?: number }
 	| { kind: "question_waiting" }
 	| { kind: "pull_request"; pr: number }
 	| { kind: "ready"; pr: number; cost: number | null }
@@ -84,6 +86,17 @@ export type StatusNote = { kind: "failed" | "cancelled" | "reopened"; by: string
 export const costOf = (item: FactoryItem) =>
 	item.spent.usdUnknown || item.spent.usd === undefined ? null : item.spent.usd;
 
+/** How many of the item's plan questions are still to answer: none can approve the plan until they are. */
+export const planQuestionsOpen = (item: FactoryItem) =>
+	item.featurePlan ? openPlanQuestions(item.featurePlan).length : 0;
+
+/**
+ * What holds a plan's approval, in the one clause every place says it in (status line, notices, Slack): "2 questions to
+ * answer before it can be approved".
+ */
+export const questionsFirst = (n: number) =>
+	`${n === 1 ? "1 question" : `${n} questions`} to answer before it can be approved`;
+
 /** Where `item` stands. `note`: what its last ending or reopening said, taken while the item is still in that state. */
 export function statusOf(item: FactoryItem, note: StatusNote | null = null): Status {
 	const pr = item.pr?.number ?? null;
@@ -99,7 +112,8 @@ export function statusOf(item: FactoryItem, note: StatusNote | null = null): Sta
 				? { kind: "cancelled", by: note.by, why: note.why }
 				: { kind: "cancelled", by: null, why: null };
 	}
-	if (item.question) return { kind: asksPlan(item) ? "plan_waiting" : "question_waiting" };
+	if (item.question)
+		return asksPlan(item) ? { kind: "plan_waiting", questions: planQuestionsOpen(item) } : { kind: "question_waiting" };
 	if (item.state === "review" && pr)
 		return item.run?.ci?.autoMergeKey ? { kind: "merging", pr } : { kind: "ready", pr, cost: costOf(item) };
 	if (note?.kind === "reopened") return { kind: "running_again", by: note.by };
@@ -178,7 +192,9 @@ export function statusLine(status: Status, place: Place, _owner: string): string
 		case "working":
 			return status.planning ? "Writing a plan." : "Working on it.";
 		case "plan_waiting":
-			return `Plan ready, waiting for approval ${place.answers ?? "in Windlass"}.`;
+			return status.questions
+				? `Plan ready; ${questionsFirst(status.questions)}.`
+				: `Plan ready, waiting for approval ${place.answers ?? "in Windlass"}.`;
 		case "question_waiting":
 			return `Waiting for an answer to a question ${place.answers ?? "in Windlass"}.`;
 		case "pull_request":
@@ -214,7 +230,7 @@ function stopped(status: Extract<Status, { kind: "failed" }>, place: Place, lead
 /** The status message's heading: whose item it is, and that only they can open its page. */
 export const heading = (owner: string, url: string, place?: Place) =>
 	place?.relayed
-		? `**Windlass:** on this for ${owner} · [Open in Windlass](${url}) (only they can open it)`
+		? `**Windlass:** working on this for ${owner} · [Open in Windlass](${url}) (only they can open it)`
 		: `**Windlass is on this for ${owner}** · [Open in Windlass](${url}) (only they can open it)`;
 
 /**
@@ -240,8 +256,12 @@ export function modeLine(reason: ModeReason, _owner: string, bug = "the `bug` la
 
 /** The new messages that notify someone who must act; the status line says the same quietly. */
 export const notices = {
-	plan: (owner: string, url: string, place: Place) =>
-		signed(place, `${owner}, the plan for ${place.subject} is ready for your approval: [Open in Windlass](${url}).`),
+	/** The plan for `item`: ready for approval, or first its open questions (`planQuestionsOpen`) to answer. */
+	plan: (owner: string, url: string, place: Place, item: FactoryItem) => {
+		const questions = planQuestionsOpen(item);
+		const ready = questions ? `is ready; ${questionsFirst(questions)}` : "is ready for your approval";
+		return signed(place, `${owner}, the plan for ${place.subject} ${ready}: [Open in Windlass](${url}).`);
+	},
 	/** The question's own text stays in Windlass; a place that is not public quotes it under this line. */
 	question: (owner: string, url: string, place: Place) =>
 		signed(
@@ -264,19 +284,6 @@ export const notices = {
 		),
 };
 
-/**
- * What a private place adds under a notice (wording.ts `notices`): the plan's parts and its budget, or the question
- * itself. `parts` and `question` are outside text, made safe by the caller.
- */
-export const noticeDetail = {
-	plan: (parts: readonly string[], usd: number | null) => {
-		const count = parts.length === 1 ? "1 part" : `${parts.length} parts`;
-		const budget = usd === null ? "" : `, with a budget of ${spellUsd(usd)}`;
-		return parts.length ? `${count}${budget}:\n${parts.map(part => `- ${part}`).join("\n")}` : "";
-	},
-	question: (question: string) => `> ${question.replace(/\n/g, "\n> ")}`,
-};
-
 /** What a pull request's card says of where the item stands (Linear's attachment subtitle). */
 export function cardLine(status: Status): string {
 	switch (status.kind) {
@@ -293,18 +300,6 @@ export function cardLine(status: Status): string {
 		default:
 			return "Open; checks and review running";
 	}
-}
-
-/** Said where a status is not moved for an item that stopped or was cancelled: what is left to the people there. */
-export const statusKept = "The issue status is left as it is.";
-
-/** How the plan or a question was answered, said in place of its notice once it closed. `who`: the person, as the place writes them. */
-export function answeredLine(how: Resolution, who: string): string {
-	if (how === "closed") return "This question is no longer open.";
-	if (how.approved) return `Plan approved by ${who}.`;
-	if (how.picked === "run_single") return `${who} approved building it in one piece.`;
-	if (how.picked === "orchestrate_anyway") return `${who} asked to split it into parts.`;
-	return `Answered by ${who}: ${how.choice ?? ""}`;
 }
 
 /** Who asked, and how they ask again there: what every refusal is worded from. */
