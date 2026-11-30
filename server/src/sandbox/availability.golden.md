@@ -278,12 +278,12 @@ no repository; every other kind of work has one.
 | claude | quick | machine | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
 | claude | part | Hosted | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
 | claude | part | machine | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| opencode | session | Hosted | publish_asks_every_time, own_mcp_servers_not_passed |
-| opencode | session | machine | publish_asks_every_time, own_mcp_servers_not_passed |
-| opencode | quick | Hosted | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| opencode | quick | machine | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| opencode | part | Hosted | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| opencode | part | machine | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| opencode | session | Hosted | publish_asks_every_time, own_mcp_servers_unasked_only |
+| opencode | session | machine | publish_asks_every_time, own_mcp_servers_unasked_only |
+| opencode | quick | Hosted | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
+| opencode | quick | machine | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
+| opencode | part | Hosted | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
+| opencode | part | machine | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
 | codex | session | Hosted | publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | session | machine | publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | quick | Hosted | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |

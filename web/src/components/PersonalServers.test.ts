@@ -5,7 +5,16 @@
  */
 import { describe, expect, it } from "vitest";
 import { ServerProblem, cleanServerDefinition } from "../../../server/src/personal-servers";
-import { addressDefinition, addressForm, pastedServers, readDefinition } from "./PersonalServers";
+import { userServerAgents } from "../../../server/src/sandbox/harnesses";
+import {
+	addressDefinition,
+	addressForm,
+	pastedServers,
+	readDefinition,
+	serversLede,
+	unaskedKeeps,
+	unaskedMeans,
+} from "./PersonalServers";
 
 const TRACKER = { command: "npx", args: ["-y", "@acme/tracker-mcp"], env: { TRACKER_TOKEN: "${TRACKER_TOKEN}" } };
 const DOCS = { url: "https://docs.example.com/mcp", headers: { Authorization: "Bearer ${DOCS_TOKEN}" } };
@@ -97,5 +106,32 @@ describe("the form for a server that is reached at an address", () => {
 			expect(addressForm(more)).toBeNull();
 		// There and back again changes nothing.
 		expect(addressDefinition(addressForm(DOCS) ?? { url: "", header: "", value: "" })).toEqual(DOCS);
+	});
+});
+
+describe("the section's lede and the switch", () => {
+	it("names who gets the servers, who only those set to run without asking and why, and why the others get none, once", () => {
+		expect(serversLede()).toBe(
+			"Tools for Windlass. These servers start without asking. " +
+				"OpenCode gets the servers set to run without asking; it cannot be made to ask. " +
+				"Claude Code and Codex do not get them: their images allow only the platform's MCP server.",
+		);
+		const { unaskedOnly, withheld } = userServerAgents();
+		for (const { name } of withheld) expect(serversLede()).toContain(name);
+		for (const { name, why } of unaskedOnly)
+			expect(serversLede()).toContain(`${name} gets the servers set to run without asking; ${why}.`);
+		expect(serversLede()).not.toMatch(/every agent/);
+	});
+
+	it("says in the dialog, briefly, what the switch does for each kind of agent", () => {
+		expect(unaskedMeans()).toBe(
+			"On: the platform answers for you and nothing interrupts you. Off: Windlass asks before each call of this server's tools. " +
+				"OpenCode gets this server only with this on. " +
+				"While it is on, nothing stops to ask if something the agent read talks it into misusing them.",
+		);
+		expect(unaskedKeeps()).toBe(
+			"Windlass still shows each call, with a line that it was allowed for you. Only this server as saved here is covered, never one a repository names.",
+		);
+		expect(`${unaskedMeans()} ${unaskedKeeps()}`.split(/\s+/).length).toBeLessThanOrEqual(75);
 	});
 });

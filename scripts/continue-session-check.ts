@@ -269,6 +269,21 @@ await check("the new meta takes the copy, the trust and the link, and nothing of
 	return keys;
 });
 
+await check(
+	"a continued session that holds text from someone else is said to, for request_secret and a person's servers alike",
+	async () => {
+		const { sessionHoldsOutsideText } = await import("../server/src/actors/agent-session/turn.js");
+		const carried = (tainted: boolean, secretRequestBlocked: boolean) =>
+			sessionHoldsOutsideText(
+				continuationMeta({ from: FROM, copy: null, handoff: HANDOFF, tainted, secretRequestBlocked }),
+			);
+		assert(carried(false, true), "the earlier session's flag did not carry over");
+		assert(carried(true, false), "Windlass's taint did not count");
+		assert(!carried(false, false), "a session without such text was said to hold some");
+		return "sessionHoldsOutsideText";
+	},
+);
+
 await check("the first prompt is told once where the session came from and where its branch starts", () => {
 	const fresh = meta({
 		...continuationMeta({ from: FROM, copy: null, handoff: HANDOFF, tainted: false, secretRequestBlocked: false }),

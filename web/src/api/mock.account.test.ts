@@ -5,7 +5,7 @@
  * what the server keeps.
  */
 import { describe, expect, it } from "vitest";
-import { MAX_ACCOUNT_SECRETS, MAX_PERSONAL_SERVERS, type SandboxProfile } from "@contract";
+import { MAX_ACCOUNT_SECRETS, MAX_PERSONAL_SERVERS, NEW_SERVER_UNASKED, type SandboxProfile } from "@contract";
 import {
 	ServerProblem,
 	cleanServerDefinition,
@@ -178,7 +178,8 @@ describe("the mock's account settings", () => {
 				remote: false,
 				subject: "tracker-mcp --stdio",
 				enabled: true,
-				unasked: false,
+				// A new server's tools run without asking unless it says otherwise (NEW_SERVER_UNASKED).
+				unasked: NEW_SERVER_UNASKED,
 				reads: [{ name: "TRACKER_TOKEN", saved: false }],
 			},
 		]);
@@ -223,7 +224,29 @@ describe("the mock's account settings", () => {
 					existing: true,
 				})
 			).servers[0]?.unasked,
+		).toBe(true);
+		// A change that says nothing keeps what was saved, also off: a server saved to ask keeps asking.
+		await user.savePersonalServer({
+			name: "tracker",
+			definition: { url: "https://tracker.example.com/mcp" },
+			unasked: false,
+			existing: true,
+		});
+		expect(
+			(
+				await user.savePersonalServer({
+					name: "tracker",
+					definition: { url: "https://tracker.example.com/mcp" },
+					existing: true,
+				})
+			).servers[0]?.unasked,
 		).toBe(false);
+		expect(
+			(await user.savePersonalServer({ name: "asks", definition: { command: "x" }, unasked: false })).servers.find(
+				server => server.name === "asks",
+			)?.unasked,
+		).toBe(false);
+		await user.deletePersonalServer("asks");
 		for (let index = 1; index < MAX_PERSONAL_SERVERS; index += 1)
 			await user.savePersonalServer({ name: `server-${index}`, definition: { command: "x" } });
 		expect((await refusal(user.savePersonalServer({ name: "one-more", definition: { command: "x" } }))).reason).toBe(

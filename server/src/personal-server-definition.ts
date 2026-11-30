@@ -24,6 +24,21 @@ export function isReservedServerName(name: string): boolean {
 	return name.toLowerCase().startsWith(PUBLISH_SERVER);
 }
 
+/**
+ * Whether a server of this name could pass for the platform's own server or one of its tools in an agent that
+ * names an MCP tool `<server>_<tool>` with every character but a letter, a digit, `_` or `-` read as `_`
+ * (OpenCode), or `mcp__<server>__<tool>`. A tool of a server named `windlass` called `platform_report` would be
+ * `windlass_platform_report`, the platform's `report`, and the later of two such tools replaces the other. So,
+ * read in lower case with `.` and `-` as `_`, a name that is `windlass` or begins with `windlass_platform` is
+ * never handed to such an agent. Saved names are held to `isReservedServerName` only, which Windlass needs: its
+ * platform tools are host tools, not MCP ones.
+ */
+export function shadowsPlatformServer(name: string): boolean {
+	const read = name.toLowerCase().replace(/[^a-z0-9_]/g, "_");
+	// `read` + "_" + a tool can be `windlass_platform_<tool>` where `read` + "_" begins it, or `read` begins with it.
+	return isReservedServerName(name) || `${PUBLISH_SERVER}_`.startsWith(`${read}_`) || read.startsWith(PUBLISH_SERVER);
+}
+
 export function cleanServerName(raw: unknown): string {
 	if (typeof raw !== "string" || raw === "") throw bad("A server needs a name.");
 	if (raw.length > MAX_SERVER_NAME_CHARS)

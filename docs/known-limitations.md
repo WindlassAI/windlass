@@ -83,12 +83,12 @@ details.
   another machine would be handed a short-lived access token as the other sessions are. It needs a provider in
   the sandbox layer, an image with Windlass in it and an account. Firecracker needs a host with KVM and a guest
   agent; agentOS cannot run the Windlass executable at all.
-- **Where commands are not sandboxed, a command can ask to publish in the agent's name.** It runs as
+- **A command can ask to publish in the agent's name.** It runs as
   Windlass's user and can write on the engine's connection to the platform. The platform therefore asks the
-  user about every request in those profiles and never publishes unasked there ([The agent's own tools](github-and-repositories.md#the-agents-own-tools); a
+  user about every request and never publishes unasked ([The agent's own tools](github-and-repositories.md#the-agents-own-tools); a
   push is never asked about anywhere: a forged one pushes the workspace to the session's own branch, which the
-  agent may do itself), so a task that is to publish while its user is away needs a profile whose commands Windlass
-  sandboxes. What would close it: an engine that runs as another user than its commands, or one whose
+  agent may do itself), so no session publishes while its user is away; a work item publishes through the
+  platform. What would close it: an engine that runs as another user than its commands, or one whose
   connection a command cannot write to. Claude Code, OpenCode and Codex have the same exposure on every
   profile: they reach the platform's tools over an MCP endpoint in the container, which any process there
   may call. So their publish is asked about every time and never unasked, their pushes and fetches are
@@ -115,16 +115,40 @@ details.
   Nothing reads the file in between: no Windlass runs between turns. The agent's own tools are not written
   anywhere: they are declared with each session's opening; a server called `windlass_platform` left there by
   a command is taken out (`server/src/windlass-config.ts`).
-- **A user's own local MCP server starts unasked, outside the command sandbox.** With the model relay it can use the turn's placeholder. Without the relay it can read the access token. Windlass
-  asks before it starts a project's server and not before one of its user's own configuration, and
-  such a server is a process outside Windlass's sandbox around commands in every profile. The settings
-  page says so before one is saved; nothing asks again in a session. On Docker with the Windlass
-  sandbox profile, Windlass's data is the user's volume, with the records of the user's other sessions
-  in it. A `docker-hardened` sandbox has a data volume of its own.
-- **An account's secret reaches no MCP server where commands are not sandboxed.** In `docker-hardened`,
-  `e2b-open` and E2B before its check, a server of the user's own that reads a secret does not start
-  ([Account settings](github-and-repositories.md#account-settings)), for the reason a repository's secret for MCP servers is not handed over there.
-  A value written into the definition itself would reach it, and is then stored and shown as written.
+- **A user's own local MCP server starts unasked.** With the model relay it can use the turn's placeholder. Without the relay it can read the access token. Windlass
+  asks before it starts a project's server and not before one of its user's own configuration. Such a
+  server runs in the sandbox as the agent's commands do. The settings
+  page says so before one is saved; nothing asks again in a session. Each sandbox has a data volume of
+  its own.
+- **OpenCode gets only the user's own MCP servers set to run without asking.** OpenCode's
+  commands are not confined, and nothing holds OpenCode to asking before a server's tools: its local server
+  (`opencode acp`, 127.0.0.1) takes answers to its permission requests without a password, so a process left by one
+  approved command can answer the next; an "always" answer outranks the rules for the rest of the turn; and before
+  the image pointed OpenCode's home elsewhere (below), a `~/.opencode/opencode.json` written by a command could grant
+  everything. A server's `${NAME}` is read only from the secrets the session's commands were given, so those commands
+  can already do whatever its credentials allow; a server set to be asked about is left out for OpenCode, once a
+  session in the timeline, rather than handed over with a promise that cannot be kept
+  (`server/src/sandbox/acp-servers.ts`). Only text the platform put into a prompt counts as text from someone else (an
+  issue, a review, CI logs, a check's report, an earlier session's account): while the conversation holds it, OpenCode
+  gets no server (`sessionHoldsOutsideText`, the rule `request_secret` goes by). Text OpenCode reads itself, a web page,
+  a file or an issue it fetches, never cuts a server off: OpenCode reports none, as Windlass's taint does.
+- **OpenCode's local server has no password.** `opencode acp` listens on 127.0.0.1 and takes requests without one
+  unless `OPENCODE_SERVER_PASSWORD` is set (OpenCode 1.19.6 `server/auth.ts`). Setting it would not keep it from the
+  agent's commands: OpenCode reads it from its environment, and its commands run as the same user, as its children,
+  so they can read that environment (`/proc/<pid>/environ`) or its memory. Keeping it from them would need OpenCode to
+  run as another user than its commands, or to serve its API on a socket only the adapter holds. This also lets such a
+  process answer OpenCode's questions about `bash` and edits, which the image asks before.
+- **OpenCode's home is an empty directory root owns.** OpenCode 1.19.6 reads a `.opencode/` under its home even with
+  project config off (`config/paths.ts`), and an agent's `permission` there outranks the image's ask rules for `bash`
+  and edits. `wlp-opencode-acp` sets `OPENCODE_TEST_HOME=/etc/wlp-opencode/home` (empty, root's), the only home
+  OpenCode then reads it from (`core/global.ts`); its commands keep the agent user's own `~` (`tool/shell.ts`). The
+  variable is one OpenCode's tests use: a newer OpenCode may drop it, and `scripts/opencode-docker-check.mjs` fails
+  if a home config changes whether `bash` asks. The same rules are also in OpenCode's managed config
+  (`/etc/opencode/opencode.json`, merged after every other config file), which does not outrank an agent's own
+  permission. Config sources the agent user can still write remain: a `wellknown` entry in
+  `~/.local/share/opencode/auth.json` makes OpenCode fetch a remote config, the account database in that data
+  directory is read too, and OpenCode's local API takes `PATCH /config`; `~/.cache/opencode` holds what it installs.
+  These are reachable by the agent's commands as everything else in the container is.
 - **A server's definition is checked against a copy of Windlass's rules.** The keys Windlass takes
   for one server are repeated in `server/src/personal-servers.ts`. With a Windlass that takes a key
   the copy lacks, that key cannot be saved; with one that refuses a key the copy has, a saved
@@ -135,12 +159,12 @@ details.
   engine reports them for the session. A subagent's calls are reported another way and are not acted on, so
   one that called the tool would wait until the tool's time is up and be told that the platform did not
   answer. This has not been tried.
-- **An MCP server's secret cannot be kept from commands that are not sandboxed.** Where commands run
-  without Windlass's sandbox (`docker-hardened`, `e2b-open`), and where it is not established that they
-  are sandboxed (E2B before its check), a secret for "setup and MCP servers" is not handed to Windlass, so
-  the repository's MCP servers go without it ([A repository's secrets](github-and-repositories.md#a-repositorys-secrets)). Windlass would not give a command
-  the variable there, but a command of the same user reads it from Windlass's process. What would close
-  it: MCP servers started with an environment that is not Windlass's own, or as another user.
+- **An MCP server's secret cannot be kept from commands.** A secret for "setup and MCP servers" is left
+  out of the commands' environment and handed to Windlass for its MCP servers
+  ([A repository's secrets](github-and-repositories.md#a-repositorys-secrets)). Windlass does not give a command
+  the variable, but a command of the same user can read it from Windlass's process. The page says so
+  where the secret is saved. What would close it: MCP servers started with an environment that is not
+  Windlass's own, or as another user.
 - **A server that Windlass starts from its own record says nothing of secrets.** When a variable such a
   server reads is not set, no question is put, so the sentence about what would set it is not said: the
   panel lists the server as one that could not start, with Windlass's reason, which names the variable.

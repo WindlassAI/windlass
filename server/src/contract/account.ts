@@ -14,6 +14,13 @@ export type RepositoryDefaultsPatch = Partial<
 > & { offer?: import("../factory/readiness-track.js").Offer };
 
 /** User-owned MCP definition supplied to every session independent of repository configuration. */
+/**
+ * What a newly added server of a person's own starts with, the one place this is decided: its tools run without
+ * asking. The dialog's box starts so, and a save of a new server that says nothing takes it. A server saved before
+ * keeps what it saved, and a change that says nothing keeps it too; nothing already stored reads as this.
+ */
+export const NEW_SERVER_UNASKED = true;
+
 export interface PersonalServer {
 	/** Its key in Windlass's configuration: what the model calls it by. */
 	name: string;

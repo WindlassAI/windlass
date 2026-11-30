@@ -218,7 +218,6 @@ What each `--egress` mode allows is in the in-app docs
   `scripts/public-suffix-update.mjs`). Chrome's GREASE Encrypted Client Hello cannot be turned off any more,
   so the sandbox's browser cannot reach listed HTTPS hosts; `scripts/browser-hello-check.ts` holds that.
   The report carries only the list's size (`egressDomains`, behind the `egress-domains` server capability).
-- Windlass's inner command sandbox has its own loopback and cannot use the proxy.
 
 In `open` mode sessions use a machine bridge with inter-container communication disabled. In `none` mode a
 repository session is refused at launch and again when a turn starts. Claude sessions can still send

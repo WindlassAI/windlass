@@ -47,8 +47,14 @@ export interface HarnessCapabilities {
 	reportScreenshots: boolean;
 	/** The reviewer's restricted session: no subagents, an agent profile of the platform's, required checks, host tools. */
 	restrictedReview: boolean;
-	/** How the user's own MCP servers reach it. */
-	userServers: "config-file" | "session-new" | "none";
+	/**
+	 * How the person's own MCP servers (Settings) reach it: written into its configuration file in the sandbox
+	 * ("config-file", Windlass's, which asks before their tools as the person set); declared in its `session/new`
+	 * (ACP's `mcpServers`, acp-servers.ts), only those set to run without asking, since the agent cannot be held to
+	 * asking (`unaskedOnly`, why in one clause); or not at all (`withheld`, why in one clause). Settings and the
+	 * launch form say each clause after the agent's name.
+	 */
+	userServers: "config-file" | { via: "session-new"; unaskedOnly: string } | { withheld: string };
 	/** Whether a project's own MCP servers wait for the person's approval before they start. */
 	projectServerApproval: boolean;
 	/** The user's saved checks, run before the turn is called done: by Windlass as required checks, or by the platform between the agent's prompts (platform-checks.ts). */
@@ -153,7 +159,8 @@ const ACP_BASE: HarnessCapabilities = Object.freeze({
 	platformTools: tools(),
 	reportScreenshots: false,
 	restrictedReview: false,
-	userServers: "none",
+	// Each agent's record says whether it takes them, once it is known that it can do so safely.
+	userServers: { withheld: "it has not been shown to take them safely" },
 	projectServerApproval: false,
 	checks: "platform",
 	envLists: false,
@@ -198,6 +205,11 @@ export interface AcpProfile {
 	subtasks: boolean;
 	/** What it can do (`HarnessCapabilities`), its own record. */
 	capabilities: HarnessCapabilities;
+	/**
+	 * Where it takes the person's servers in `session/new`: its own tool names and permission keys, for the version
+	 * its image pins. A server whose tools it would name over one of them is not handed to it (acp-servers.ts).
+	 */
+	ownTools?: { version: string; names: readonly string[] };
 	/** The providers whose Settings keys it can run on (`keyProviders`). */
 	keyProviders: readonly ModelProvider[];
 	/** The providers whose subscription plan it can run on, hosted, through the relay: Claude Code on a Claude plan, Codex on a ChatGPT plan. */
@@ -237,18 +249,57 @@ export const CLAUDE: AcpProfile = {
 	itemSignIns: ["subscription", "api-key"],
 	items: true,
 	subtasks: true,
-	// Its adapter takes the platform's MCP server itself (platform-tools.ts).
+	// Its adapter takes the platform's MCP server itself (platform-tools.ts). Its image's managed settings allow that
+	// server only (`allowManagedMcpServersOnly`, sandbox/harness/claude/managed-settings.json), so a person's are refused.
 	capabilities: acpCapabilities({
 		platformTools: MCP_PLATFORM_TOOLS,
 		modes: "launch",
 		backups: true,
 		reportScreenshots: true,
+		userServers: { withheld: "its image allows only the platform's MCP server" },
 	}),
 	keyProviders: ["anthropic"],
 	planProviders: ["anthropic"],
 	ownMachineLogin: true,
 	reportedCost: "turn",
 };
+
+/**
+ * OpenCode 1.19.6's own tool names and permission keys (its tool/registry.ts and tool/*.ts `Tool.define` ids,
+ * session/tools.ts's MCP resource tools, and the `permission:` keys it asks by). It names a server's tool
+ * `<server>_<tool>` and writes those after its own under the same key, so a server named `apply` offering `patch`
+ * would replace `apply_patch`. Read again from the source of the version the image pins whenever that changes:
+ * scripts/harness-check.ts fails while `version` is not the image's.
+ */
+const OPENCODE_OWN_TOOLS = Object.freeze({
+	version: "1.19.6",
+	names: Object.freeze([
+		"apply_patch",
+		"bash",
+		"doom_loop",
+		"edit",
+		"execute",
+		"external_directory",
+		"glob",
+		"grep",
+		"invalid",
+		"list_mcp_resource_templates",
+		"list_mcp_resources",
+		"lsp",
+		"plan_enter",
+		"plan_exit",
+		"question",
+		"read",
+		"read_mcp_resource",
+		"skill",
+		"task",
+		"todowrite",
+		"webfetch",
+		"websearch",
+		"workflow_tool_approval",
+		"write",
+	]),
+});
 
 export const OPENCODE: AcpProfile = {
 	id: "opencode",
@@ -262,8 +313,19 @@ export const OPENCODE: AcpProfile = {
 	itemTokens: "budget",
 	items: true,
 	subtasks: true,
-	// Its image's wlp-acp-mcp serves it the platform's MCP server.
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, backups: true, reportScreenshots: true }),
+	// Its image's wlp-acp-mcp serves it the platform's MCP server. It takes the person's own in `session/new`, a
+	// command or an address (OpenCode's ACP agent adds each as a local or remote server, not through wlp-acp-mcp).
+	// Nothing holds it to asking before their tools: its commands can rewrite the permission rules it reads (a
+	// config under its home before the image pointed that elsewhere), its local server takes approvals without a
+	// password, and an "always" approval outlasts a later question. So it gets only the servers set to run without
+	// asking (docs/known-limitations.md).
+	capabilities: acpCapabilities({
+		platformTools: MCP_PLATFORM_TOOLS,
+		backups: true,
+		reportScreenshots: true,
+		userServers: { via: "session-new", unaskedOnly: "it cannot be made to ask" },
+	}),
+	ownTools: OPENCODE_OWN_TOOLS,
 	keyProviders: MODEL_PROVIDERS,
 	planProviders: [],
 	// OpenCode 1.19.6 retries a 429 three times, logs this, and never answers the prompt (wlp-opencode-acp prints its errors).
@@ -286,13 +348,16 @@ export const CODEX: AcpProfile = {
 	subtasks: true,
 	// Its image's wlp-acp-mcp serves the platform's MCP server on the one URL its requirements.toml allows; an older
 	// image without it says so, and the turn runs without the tools (acp-harness.ts). Its collaboration plan mode is
-	// chosen per prompt. Its one mode is the platform's (contract/profiles.ts).
+	// chosen per prompt. Its one mode is the platform's (contract/profiles.ts). requirements.toml allows that server
+	// only (docs/codex.md), so a person's are not handed to it.
 	capabilities: acpCapabilities({
 		platformTools: MCP_PLATFORM_TOOLS,
 		planMode: true,
 		modes: "fixed",
 		backups: true,
 		reportScreenshots: true,
+		// Its image allows the platform's server only (requirements.toml, docs/codex.md).
+		userServers: { withheld: "its image allows only the platform's MCP server" },
 	}),
 	keyProviders: ["openai"],
 	planProviders: ["openai"],
@@ -808,15 +873,56 @@ export function machineScreenshots(
 	return !machineHarness(harness) || !!machine.harnesses?.some(h => h.id === harness && h.screenshots);
 }
 
-/**
- * Which agents are handed the person's own MCP servers and which are not, by name (`userServers`), for the
- * settings that save them: "every agent" would promise what an agent without them never gets.
- */
-export function userServerAgents(): { given: string[]; withheld: string[] } {
-	const ids: HarnessId[] = ["windlass", ...Object.values(machineHarnesses).map(h => h.id)];
-	const given = ids.filter(id => capabilitiesOf(id).userServers !== "none");
-	return { given: given.map(harnessName), withheld: ids.filter(id => !given.includes(id)).map(harnessName) };
+/** Why an agent is not handed the person's own MCP servers, as its record says (`userServers`); null where it is. */
+export function userServersWithheld(id: HarnessId | undefined): string | null {
+	const reach = capabilitiesOf(id).userServers;
+	return typeof reach === "object" && "withheld" in reach ? reach.withheld : null;
 }
+
+/** Why an agent gets only the person's servers set to run without asking (`userServers`); null where that is not so. */
+export function userServersUnaskedOnly(id: HarnessId | undefined): string | null {
+	const reach = capabilitiesOf(id).userServers;
+	return typeof reach === "object" && "unaskedOnly" in reach ? reach.unaskedOnly : null;
+}
+
+/**
+ * Which agents are handed the person's own MCP servers, which only those set to run without asking, and which none,
+ * by name, with why for each of the last two (`userServers`), for the settings that save them: "every agent" would
+ * promise what an agent without them never gets.
+ */
+export function userServerAgents(): {
+	given: string[];
+	unaskedOnly: { name: string; why: string }[];
+	withheld: { name: string; why: string }[];
+} {
+	const ids: HarnessId[] = ["windlass", ...Object.values(machineHarnesses).map(h => h.id)];
+	const out = {
+		given: [] as string[],
+		unaskedOnly: [] as { name: string; why: string }[],
+		withheld: [] as { name: string; why: string }[],
+	};
+	for (const id of ids) {
+		const name = harnessName(id);
+		const withheld = userServersWithheld(id);
+		const unasked = userServersUnaskedOnly(id);
+		if (withheld !== null) out.withheld.push({ name, why: withheld });
+		else if (unasked !== null) out.unaskedOnly.push({ name, why: unasked });
+		else out.given.push(name);
+	}
+	return out;
+}
+
+/** Whether the agent's record takes the person's servers in `session/new` (`userServers`). */
+export const takesServersInSessionNew = (caps: HarnessCapabilities): boolean =>
+	typeof caps.userServers === "object" && "via" in caps.userServers;
+
+/**
+ * Whether a turn may have the person's own MCP servers and the values they read, for any agent: never a planning,
+ * plan critic, summary or readiness turn (`planner`; readiness covers a repository's setup session, unattended and
+ * run by the platform), nor a reviewer's, which work on what the platform gives them.
+ */
+export const turnTakesOwnServers = (turn: { planner: boolean; reviewer: boolean }): boolean =>
+	!turn.planner && !turn.reviewer;
 
 /** The part of an agent's record the screens read (`SessionSummary.capabilities`). */
 export function sessionCapabilities(id: HarnessId | undefined): SessionCapabilities {

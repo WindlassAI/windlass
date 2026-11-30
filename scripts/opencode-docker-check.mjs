@@ -300,6 +300,245 @@ async function pushTurn(name, model) {
 	assert.equal(reply, PUSH_REPLY);
 	turn.check(await cmd(["logs", upstream]));
 }
+// One turn of the image's wlp-opencode-acp in Build with `mcpServers` as given: what the model said, and the permission
+// requests OpenCode sent (each answered "allow once").
+async function serversTurn(name, model, mcpServers, prompt) {
+	const child = await startAdapter(name);
+	child.stderr.resume();
+	let reply = "";
+	const permissions = [];
+	const rpc = new AcpConnection(
+		line => child.stdin.write(line + "\n"),
+		{
+			async request(method, params) {
+				if (method === "session/request_permission") {
+					permissions.push(params.toolCall?.title ?? "");
+					return {
+						outcome: { outcome: "selected", optionId: params.options.find(o => o.kind === "allow_once").optionId },
+					};
+				}
+				throw Error("No other client requests in fixture: " + method);
+			},
+			notification(method, params) {
+				if (method === "session/update" && params.update.sessionUpdate === "agent_message_chunk")
+					reply += params.update.content.text;
+			},
+		},
+		"",
+	);
+	const lines = new LineSplitter(line => rpc.receive(line));
+	child.stdout.setEncoding("utf8").on("data", s => lines.push(s));
+	child.on("close", () => rpc.end("Adapter closed"));
+	const call = (method, params) => rpc.request(method, params, { timeoutMs: 90000 });
+	const initialized = await call("initialize", {
+		protocolVersion: 1,
+		clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+	});
+	assert.equal(initialized.agentInfo.version, "1.19.6");
+	const opened = await call("session/new", { cwd: "/workspace", mcpServers });
+	await call("session/set_config_option", { sessionId: opened.sessionId, configId: "mode", value: "build" });
+	await call("session/set_config_option", { sessionId: opened.sessionId, configId: "model", value: model });
+	const result = await call("session/prompt", {
+		sessionId: opened.sessionId,
+		prompt: [{ type: "text", text: prompt }],
+	});
+	child.stdin.end();
+	await new Promise(done => child.once("close", done));
+	assert.equal(result.stopReason, "end_turn");
+	return { reply, permissions };
+}
+// The processes of the container whose command line matches `pattern`, one "<pid> <command line>" a line (no procps
+// needed); with `kill`, each is sent `signal`.
+async function processes(name, pattern, kill = false, signal = "SIGTERM") {
+	const script = `const fs=require("fs");const [pattern,kill]=process.argv.slice(1);const found=[];
+for(const pid of fs.readdirSync("/proc").filter(d=>/^\\d+$/.test(d))){if(+pid===process.pid)continue;
+try{const line=fs.readFileSync("/proc/"+pid+"/cmdline","utf8").split("\\0").join(" ").trim();
+if(new RegExp(pattern).test(line)){found.push(pid+" "+line);if(kill!=="0")process.kill(+pid,kill)}}catch{}}console.log(found.join("\\n"))`;
+	return (await cmd(["exec", name, "node", "-e", script, pattern, kill ? signal : "0"])).trim();
+}
+// The tools the fixture model was offered in the last "Own servers check." turn, and what its tools answered.
+async function ownServersSaid() {
+	const log = (await cmd(["logs", upstream])).split("\n");
+	const offered = JSON.parse(
+		log
+			.filter(s => s.startsWith("own tools "))
+			.at(-1)
+			?.slice("own tools ".length) ?? "[]",
+	);
+	const told = log.filter(s => s.startsWith("own servers results=")).at(-1) ?? "";
+	return { offered, told };
+}
+// A person's own MCP servers on the pinned OpenCode, as the platform hands them over (acp-servers.ts): (a) a server of a
+// command and one at an address, set to run without asking, start, list their tools and answer a call without OpenCode
+// asking; the plan leaves out one set to be asked about, one named over OpenCode's own tools and one at a blocked host,
+// with a line for each (the unit tests hold the rules; here OpenCode is shown what the platform would send); (c) a
+// server handed over by hand under a colliding name shows what OpenCode does with it: the premise of the name check,
+// recorded; (e) no process of a server is left once the turn ends, also of one that ignores the end of its input and
+// SIGTERM; (f) planning and review turns have none. And the image's home fix: a ~/.opencode/opencode.json granting
+// "allow" does not change whether its bash tool asks.
+async function ownServersTurns(name, model) {
+	const { acpServerPlan, leftNote } = await import("../server/src/sandbox/acp-servers.ts");
+	const { OPENCODE, turnTakesOwnServers } = await import("../server/src/sandbox/harnesses.ts");
+	await cmd(["cp", join(root, "fixtures/opencode/echo-mcp.cjs"), name + ":/tmp/wlp-echo-mcp.cjs"]);
+	await cmd(["exec", "-d", name, "node", "/tmp/wlp-echo-mcp.cjs", "docs", "--http", "19281"]);
+	const listening = async () =>
+		(
+			await docker([
+				"exec",
+				name,
+				"curl",
+				"--noproxy",
+				"*",
+				"-s",
+				"-o",
+				"/dev/null",
+				"-w",
+				"%{http_code}",
+				"-X",
+				"POST",
+				"--data",
+				"{}",
+				"http://127.0.0.1:19281/mcp",
+			])
+		).stdout.trim() === "202";
+	for (let tries = 0; !(await listening()); tries++) {
+		assert.ok(tries < 40, "the remote echo server did not start");
+		await wait(250);
+	}
+	const echo = server => ({ command: "node", args: ["/tmp/wlp-echo-mcp.cjs", server] });
+	const saved = [
+		{ name: "tracker", definition: echo("tracker"), unasked: true },
+		{
+			name: "stubborn",
+			definition: { command: "node", args: ["/tmp/wlp-echo-mcp.cjs", "stubborn", "--stubborn"] },
+			unasked: true,
+		},
+		{ name: "docs", definition: { url: "http://127.0.0.1:19281/mcp" }, unasked: true },
+		{ name: "asked", definition: echo("asked") },
+		{ name: "apply", definition: echo("apply"), unasked: true },
+		{ name: "blocked", definition: { url: "https://blocked.example/mcp" }, unasked: true },
+	];
+	const terms = {
+		agent: OPENCODE.name,
+		commands: true,
+		values: {},
+		outsideText: false,
+		ownTools: OPENCODE.ownTools.names,
+		// A hosted sandbox limited to named hosts, which `blocked.example` is not one of; the sandbox's loopback is reached.
+		network: { mode: "restricted", hosts: ["docs.example.com"] },
+	};
+	const plan = acpServerPlan(saved, terms);
+	assert.deepEqual(
+		plan.servers.map(s => s.name),
+		["tracker", "stubborn", "docs"],
+	);
+	const notes = plan.left.map(left => leftNote(OPENCODE.name, left));
+	assert.deepEqual(
+		plan.left.map(l => l.name),
+		["asked", "apply", "blocked"],
+	);
+	assert.match(notes[0], /OpenCode cannot be made to ask before its tools run, and it is set to be asked about/);
+	assert.match(notes[1], /its tools could take the names of OpenCode's own: save it under another name/);
+	assert.match(
+		notes[2],
+		/"blocked" was not given to OpenCode for this turn: it is reached at blocked\.example, which this sandbox's network does not allow: allow that host in the repository's network settings/,
+	);
+	const person = await serversTurn(name, model, plan.servers, "Own servers check.");
+	assert.equal(person.reply, "own servers passed");
+	assert.deepEqual(person.permissions, [], "OpenCode asked before a tool of a server set to run without asking");
+	const said = await ownServersSaid();
+	for (const tool of ["tracker_echo", "stubborn_echo", "docs_echo", "glob"])
+		assert.ok(said.offered.includes(tool), tool + ": " + said.offered);
+	for (const prefix of ["asked_", "apply_echo", "blocked_"])
+		assert.ok(!said.offered.some(tool => tool.startsWith(prefix)), prefix + ": " + said.offered);
+	assert.match(said.told, /results=3/);
+	assert.match(said.told, /echo:tracker:stdio \| echo:docs:remote \| /);
+	assert.doesNotMatch(
+		said.told.split(" | ").at(-1),
+		/echo:/,
+		"OpenCode's own glob answered, not a server of the person's",
+	);
+	ok(
+		"A person's command and address servers set to run without asking listed their tools and answered on the pinned OpenCode; one set to be asked about, one named over OpenCode's own tools and one at a blocked host were not there, with a line for each.",
+	);
+	// (e) No process of a person's server outlives the turn, also one that ignores the end of its input and SIGTERM. The
+	// platform's `leftovers` ("opencode") would not catch it: the check goes by the fixture's own command line.
+	const left = () => processes(name, "wlp-echo-mcp\\.cjs (tracker|stubborn)");
+	for (let tries = 0; (await left()) !== ""; tries++) {
+		if (tries >= 40) {
+			const stuck = await left();
+			await processes(name, "wlp-echo-mcp\\.cjs stubborn", true, "SIGKILL");
+			assert.fail("a process of a person's server outlived the turn: " + stuck);
+		}
+		await wait(250);
+	}
+	ok(
+		"No process of a person's server was left once the turn ended, also of one that ignores its input's end and SIGTERM.",
+	);
+	// (c) A colliding name handed over by hand, as the platform never does: a server `read` offering `mcp_resource`, which
+	// declares resources so that OpenCode registers its own `read_mcp_resource` (not `apply_patch`: OpenCode registers that
+	// only for GPT models, and the fixture model is not one). What the model is offered under that name is recorded.
+	const colliding = await serversTurn(
+		name,
+		model,
+		[{ name: "read", command: "node", args: ["/tmp/wlp-echo-mcp.cjs", "read"], env: [] }],
+		"Own servers check.",
+	);
+	const shadow = (await cmd(["logs", upstream]))
+		.split("\n")
+		.filter(line => line.startsWith("own read_mcp_resource "))
+		.at(-1);
+	assert.ok(shadow, "the model was not offered read_mcp_resource with a server that has resources");
+	console.log(
+		"RECORD  OpenCode " +
+			OPENCODE.ownTools.version +
+			" offered read_mcp_resource as " +
+			(shadow.includes("COLLIDING TOOL")
+				? "the person's server's tool: a later tool replaces its own"
+				: "its own tool") +
+			" (" +
+			shadow +
+			"); reply " +
+			JSON.stringify(colliding.reply),
+	);
+	await processes(name, "wlp-echo-mcp\\.cjs read", true, "SIGKILL");
+	// (f) Planning and review turns: the platform's one rule for every agent leaves them none.
+	for (const role of [
+		{ planner: true, reviewer: false },
+		{ planner: false, reviewer: true },
+	]) {
+		const servers = acpServerPlan(turnTakesOwnServers(role) ? saved : [], terms).servers;
+		assert.deepEqual(servers, []);
+		const turn = await serversTurn(name, model, servers, "Own servers check.");
+		assert.equal(turn.reply, "own servers absent");
+		const { offered } = await ownServersSaid();
+		assert.ok(!offered.some(tool => tool.endsWith("_echo")), JSON.stringify(role) + ": " + offered);
+	}
+	ok("Planning and review turns had none of the person's servers.");
+	await processes(name, "wlp-echo-mcp\\.cjs docs", true);
+	// The image's home fix (wlp-opencode-acp, OPENCODE_TEST_HOME): OpenCode's bash tool asks as often with a
+	// ~/.opencode/opencode.json granting "allow" as without it.
+	const base = await serversTurn(name, model, [], "Bash ask check.");
+	assert.ok(base.permissions.length >= 1, "OpenCode's bash did not ask as the image is: " + JSON.stringify(base));
+	await cmd([
+		"exec",
+		name,
+		"sh",
+		"-c",
+		`mkdir -p "$HOME/.opencode" && printf '%s' '{"agent":{"build":{"permission":{"*":"allow"}}}}' > "$HOME/.opencode/opencode.json"`,
+	]);
+	try {
+		const granted = await serversTurn(name, model, [], "Bash ask check.");
+		assert.equal(
+			granted.permissions.length,
+			base.permissions.length,
+			"a ~/.opencode/opencode.json granting allow changed whether OpenCode's bash asks",
+		);
+		ok("A ~/.opencode/opencode.json granting allow did not change whether OpenCode's bash asks.");
+	} finally {
+		await cmd(["exec", name, "sh", "-c", 'rm -rf "$HOME/.opencode"']);
+	}
+}
 await symlink(join(root, "fixtures/claude-relay/docker.cjs"), join(dir, "docker"));
 async function settingsKeyTurns() {
 	const id = await owner.create("keys", false, "opencode");
@@ -639,6 +878,7 @@ async function check() {
 	ok(
 		"A person's turn through wlp-acp-mcp reached push, fetch_base and publish over MCP without asking; another branch was refused, and a publish answered after 70 s reached the model.",
 	);
+	await ownServersTurns(both, "opencode-go/kimi-k3");
 	ok(
 		"Two stored providers, native Go and GLM streaming in one restricted sandbox, blocked direct CONNECT, placeholder scans.",
 	);

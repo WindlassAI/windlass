@@ -95,6 +95,7 @@
         "continue-session": "tsx ../scripts/continue-session-check.ts",
         "harness": "tsx ../scripts/harness-check.ts",
         "availability": "tsx --test src/sandbox/availability.test.ts",
+        "acp-servers": "tsx --test src/sandbox/acp-servers.test.ts",
         "agent-screenshots": "tsx --test src/sandbox/screenshots.test.ts",
         "connected-default": "tsx --test src/sandbox/connected-default.test.ts",
         "platform-checks": "tsx --test src/sandbox/platform-checks.test.ts",
@@ -599,7 +600,9 @@
         "scripts/{claude-relay,opencode}-docker-check.mjs",
         "scripts/machine-backup-check.ts",
         "server/src/sandbox/{backup-scripts,machine-backups,session-files}.ts",
-        "scripts/opencode-provider-registry.mjs"
+        "scripts/opencode-provider-registry.mjs",
+        "server/src/sandbox/acp-servers.ts",
+        "sandbox/harness/opencode/**"
       ],
       "shards": {
         "runner": { "only": ["runner"], "images": ["base"] },
