@@ -61,13 +61,6 @@ export interface SetupPublication {
 	pull: PullRequestInfo;
 	files: string[];
 }
-/** A setup commit that reached its branch when GitHub then opened or updated no pull request: the next run takes it up. */
-export interface SetupUnopened {
-	branch: string;
-	head: string;
-	files: string[];
-	linkedToClaude?: boolean;
-}
 export interface SetupKnowledge {
 	notes: SetupNote[];
 	publication: SetupPublication | null;
@@ -77,7 +70,5 @@ export interface DraftRequest {
 	later: number;
 	noteIds: string[];
 	previous: SetupPublication | null;
-	/** A push of an earlier run that opened no pull request (`SetupUnopened`). */
-	unopened?: SetupUnopened | null;
 	answers?: Record<string, "keep" | "drop">;
 }
