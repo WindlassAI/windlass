@@ -218,7 +218,7 @@ Use a Linux amd64 or arm64 host with Docker, curl, GNU tar and coreutils, `flock
 | Remote retention | `SELFHOST_BACKUP_REMOTE_KEEP_HOURS` (48), `_DAILY` (14), `_WEEKLY` (8), `_MIN` (7) |
 | Local retention | `SELFHOST_BACKUP_LOCAL_KEEP` (2) with a bucket; `SELFHOST_BACKUP_KEEP` (7 daily), `SELFHOST_BACKUP_KEEP_HOURS` (48), `SELFHOST_BACKUP_KEEP_WEEKLY` (0), `SELFHOST_BACKUP_KEEP_MIN` (2) without one |
 | Settings file and status | `SELFHOST_BACKUP_ENV` (path of the settings file), `SELFHOST_BACKUP_STATUS_DIR` (default: beside the stack env file) |
-| Restart pacing | `SELFHOST_ENGINE_SETTLE_TIMEOUT` (1,500 s; `SELFHOST_ENGINE_READY_TIMEOUT` is read when it is unset), `SELFHOST_ENGINE_SETTLE_SECONDS` (120 s, the readiness window when the clean-up is not seen to finish), `SELFHOST_SERVER_HEALTH_TIMEOUT` (300 s) |
+| Restart pacing | `SELFHOST_ENGINE_SETTLE_TIMEOUT` (1,500 s; `SELFHOST_ENGINE_READY_TIMEOUT` is read when it is unset), `SELFHOST_ENGINE_SETTLE_SECONDS` (120 s, the readiness window when the clean-up is not seen to finish), `SELFHOST_SERVER_HEALTH_TIMEOUT` (300 s); `backup.sh` waits `SELFHOST_BACKUP_ENGINE_WAIT` (300 s) for engine readiness, then starts the server anyway |
 
 ### Owner setup: bucket, token and keys
 

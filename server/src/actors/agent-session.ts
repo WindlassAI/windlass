@@ -47,6 +47,7 @@ import {
 	PLAN_ASK,
 	PLAN_LIMITED,
 	type HarnessId,
+	publishRefusal,
 } from "../contract.js";
 import { billing } from "../billing/config.js";
 import type { BlockedNetwork, NetworkBlockedItem, PullRequestInfo } from "../contract.js";
@@ -1536,6 +1537,7 @@ async function takeDelivered(c: Ctx, meta: SessionMeta, key: string, slot: strin
 		// The owner approved one implementer in the planner's workspace. It builds in a conversation of its own:
 		// an agent keeps the instructions and the tools of its conversation's first prompt, so one that went on
 		// from the planner's would still be told it plans and may not write, and would lack the builder's tools.
+		// Only a session stored before the planner had its own still holds `afterPlanning`.
 		if (meta.origin?.afterPlanning && !row.agent && !row.checkout) {
 			const build = meta.origin.afterPlanning;
 			meta.windlassSessionId = null;
@@ -2727,7 +2729,8 @@ export const agentSession = actor({
 		publish: async (c, input: { message: PublishMessage }): Promise<PublishResult> => {
 			await requireSessionUser(c);
 			const meta = liveMeta(c);
-			if (meta.origin?.role === "reviewer") throw new UserError("The reviewer cannot publish.", { code: "reviewer" });
+			const refused = publishRefusal(meta.origin);
+			if (refused) throw new UserError(refused, { code: "reviewer" });
 			const message = cleanMessage(input);
 			const repo = meta.repo;
 			if (!repo)
@@ -3119,6 +3122,8 @@ export const agentSession = actor({
 				!delivery ||
 				meta.origin?.itemId !== delivery.itemId ||
 				!!meta.origin.planCritic !== (delivery.agent === "critic") ||
+				// The planner's own session plans and does nothing else.
+				(!!meta.origin.planner && delivery.agent !== "planner") ||
 				(meta.origin.role === "reviewer") !== Boolean(delivery.checkout || delivery.agent === "critic") ||
 				(delivery.checkout && (delivery.agent || delivery.fetchBase))
 			)
@@ -3146,6 +3151,7 @@ export const agentSession = actor({
 				meta.origin.itemId !== input?.itemId ||
 				meta.origin.role === "reviewer" ||
 				meta.origin.planCritic ||
+				meta.origin.planner ||
 				typeof input.text !== "string"
 			)
 				throw new UserError("That note is not this session's.", { code: "bad_input" });
@@ -3293,7 +3299,8 @@ export const agentSession = actor({
 		): Promise<ItemPublishAnswer> => {
 			requireService(c);
 			const meta = liveMeta(c);
-			if (meta.origin?.role === "reviewer") throw new UserError("The reviewer cannot publish.", { code: "reviewer" });
+			const refused = publishRefusal(meta.origin);
+			if (refused) throw new UserError(refused, { code: "reviewer" });
 			// A push for this effect that went through and whose answer did not reach the item is answered as it was, and not pushed again.
 			const known = await publishReceipt(c.db, String(input?.key ?? ""));
 			if (known) return known;

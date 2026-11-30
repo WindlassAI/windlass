@@ -2747,6 +2747,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 			parent: null,
 			plan,
 			children: [],
+			plannerSessionId: plannerSessionOf(view.id),
 			budget: { ...plan.budget },
 			wait: wait ?? view.wait,
 			review: null,
@@ -4341,6 +4342,7 @@ const summaryOf = ({
 	report: _report,
 	reviews: _reviews,
 	reviewerSessionId: _reviewer,
+	plannerSessionId: _planner,
 	reviewNone: _none,
 	...summary
 }: ItemView): ItemSummary => {
@@ -6180,6 +6182,7 @@ type MockRecord = ReviewRecord;
 
 /** Each seeded review belongs to the session of that item. */
 const reviewerSessionOf = (itemId: string) => `review-${itemId}`;
+const plannerSessionOf = (itemId: string) => `planner-${itemId}`;
 
 /** A command the reviewer ran in its turn, as the platform keeps it (`command/<message>/<call>`). */
 const command = (id: string, line: string, exitCode: number | null, tail: string): MockRecord => ({

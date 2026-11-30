@@ -2072,6 +2072,23 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				};
 			}
 		}
+		// A Plan-first item's planner plans in a session of its own, which pushes nothing.
+		if (item.plannerSessionId) {
+			const planner = addSession(world, {
+				id: item.plannerSessionId,
+				title: item.title,
+				titled: true,
+				profile: session.summary.profile,
+				model: session.summary.model,
+				repoUrl: null,
+				repository: session.summary.repository,
+			});
+			planner.summary = {
+				...planner.summary,
+				availableModes: [],
+				item: { id: item.id, role: "builder", planner: true },
+			};
+		}
 		// The pull request the item's publish step opened is its session's, as the server's session keeps it; it is merged once the item is done.
 		const pull: PullRequestInfo | null =
 			item.pullRequest && session.summary.repository && item.state !== "cancelled" && item.state !== "failed"

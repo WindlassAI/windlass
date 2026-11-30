@@ -201,6 +201,30 @@ export interface WebhookBinding {
 	project?: import("../contract.js").SessionRepository;
 }
 
+export interface SessionBinding {
+	issue?: { number: number; installationId: GithubId };
+	gitlab?: { project: import("../contract.js").SessionRepository; iid: string };
+}
+
+/**
+ * What each of an item's sessions is made with to reach its repository as the item was filed: the issue's
+ * installation on GitHub, or the GitLab project (an issue's, or the one a webhook is bound to, with no issue).
+ */
+export function sessionBinding(bindings: {
+	github?: IssueBinding;
+	gitlab?: GitlabBinding;
+	webhook?: WebhookBinding;
+}): SessionBinding {
+	const { github, gitlab, webhook } = bindings;
+	const project = gitlab
+		? { project: gitlab.project, iid: gitlab.iid }
+		: webhook?.project && { project: webhook.project, iid: "" };
+	return {
+		...(github && { issue: { number: github.origin.issue.number, installationId: github.installationId } }),
+		...(project && { gitlab: project }),
+	};
+}
+
 export function taskOfSlack(raw: string) {
 	const text = plain(raw).replace(/\r\n?|[\u2028\u2029]/g, "\n");
 	const description = text.replace(quickToken, "").trim();

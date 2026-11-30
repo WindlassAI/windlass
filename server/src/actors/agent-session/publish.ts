@@ -33,6 +33,7 @@ import {
 	type BlockedNetwork,
 	type PublishResult,
 	MAX_PUBLISH_BODY_CHARS,
+	publishRefusal,
 } from "../../contract.js";
 import { githubApp } from "../../github/app.js";
 import { gitlabApp } from "../../gitlab/connect.js";
@@ -140,7 +141,8 @@ async function draftMessage(c: Ctx, meta: SessionMeta, files: WorkspaceFile[] | 
 
 /** Why nothing can be pushed right now, or null. */
 export function publishBlocked(c: Ctx, meta: SessionMeta): string | null {
-	if (meta.origin?.role === "reviewer") return "The reviewer cannot publish.";
+	const refused = publishRefusal(meta.origin);
+	if (refused) return refused;
 	if (meta.repo?.provider === "gitlab" && !gitlabApp()) return "This deployment no longer has GitLab configured.";
 	if (meta.repo?.provider !== "gitlab" && !githubApp())
 		return "This deployment has no GitHub App any more, so the platform cannot push.";
@@ -367,6 +369,8 @@ export async function publishSession(
 	blockedNetwork?: BlockedNetwork,
 	updateFromBase?: { head: string; at: number; baseTip?: string },
 ): Promise<PublishResult> {
+	const refused = publishRefusal(meta.origin);
+	if (refused) throw new UserError(refused, { code: "reviewer" });
 	const app = githubApp();
 	if ((!app && repo.provider !== "gitlab") || !meta.sandboxId)
 		throw new UserError(publishBlocked(c, meta) ?? "There is nothing to push yet.", { code: "publish_blocked" });

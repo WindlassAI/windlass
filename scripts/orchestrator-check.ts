@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../server/src/config.js";
 import { createItem, advance, canRetry, currentKey } from "../server/src/factory/blueprint.js";
+import { plannerFinished } from "../server/src/factory/change.js";
 import * as intake from "../server/src/factory/intake.js";
 import { edge } from "../server/src/github/events.js";
 import { MAX_ITEM_BODY_CHARS, type FeaturePlanEdit } from "../server/src/contract.js";
@@ -201,6 +202,33 @@ test("only the current answered plan can be approved and it dispatches children,
 	assert.ok(next.effects.some(e => e.kind === "dispatch"));
 	assert.equal(advance(next.item, { ...approve, version: 2 }).item, next.item);
 });
+test("the planner's sandbox is given back once the plan is built, as parts or by one implementer, or the item ends", () => {
+	const item = proposed(proposal());
+	assert.equal(item.run!.step.kind, "refine");
+	const plan = { ...proposal(), spec: { ...proposal().spec, outOfScope: ["Fuzzy matching"] } };
+	const edit = { kind: "edit_plan" as const, plan, version: 1, at: 4, by: "owner" };
+	// Still planning: the owner edits the plan, or asks for another one; the planner keeps its sandbox.
+	const edited = advance(item, edit).item;
+	assert.equal(edited.featurePlan!.version, 2);
+	assert.equal(plannerFinished(item, edited), false);
+	const parts = advance(edited, {
+		kind: "approve_plan",
+		version: edited.featurePlan!.version,
+		at: 5,
+		by: "owner",
+	}).item;
+	assert.equal(parts.run!.step.kind, "subtasks");
+	assert.equal(plannerFinished(edited, parts), true);
+	const single = advance(edited, { kind: "run_single", at: 5, by: "owner" }).item;
+	assert.equal(single.run!.step.kind, "implement");
+	assert.equal(plannerFinished(edited, single), true);
+	const cancelled = advance(edited, { kind: "cancel", at: 5, by: "owner" }).item;
+	assert.equal(cancelled.state, "cancelled");
+	assert.equal(plannerFinished(edited, cancelled), true);
+	// A part's progress after approval is no business of the planner's.
+	assert.equal(plannerFinished(parts, { ...parts, revision: parts.revision + 1 }), false);
+});
+
 test("single suggestion waits for either explicit choice, and planning spend carries into single mode", () => {
 	const p = { ...proposal(), subtasks: [], singleSuggested: "Only one file." };
 	const item = proposed(p);
