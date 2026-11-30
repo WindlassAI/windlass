@@ -52,17 +52,7 @@ import {
 	windlassKeyModels,
 } from "./harnesses.js";
 
-export const ROLES = [
-	"session",
-	"quick",
-	"planner",
-	"part",
-	"reviewer",
-	"critic",
-	"summary",
-	"repair",
-	"setup",
-] as const;
+export const ROLES = ["session", "quick", "planner", "part", "reviewer", "critic", "repair", "setup"] as const;
 /** The work a turn does: a person's session, a Quick item's build, or a step of a Plan-first item or of Repo setup. */
 export type Role = (typeof ROLES)[number];
 
@@ -233,7 +223,6 @@ const STEPS: Partial<Record<Role, string>> = {
 	planner: "planning",
 	reviewer: "review",
 	critic: "plan review",
-	summary: "summary",
 	setup: "repository setup",
 };
 

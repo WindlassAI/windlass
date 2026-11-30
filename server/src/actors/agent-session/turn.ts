@@ -68,7 +68,7 @@ import { attachmentStore, uploadShots } from "../../sandbox/attach.js";
 import { REPORT_TAKEN, askPerson, requestSecret, secretRequestNotice } from "../../agent-publish.js";
 import { RULES } from "../../factory/blueprint.js";
 import { DATA_DIR } from "../../sandbox/provider.js";
-import { planReviewOf } from "../../factory/autonomy.js";
+import { takePlanReview } from "../../factory/autonomy.js";
 import { WLP_SHOT_USAGE, reviewerTask } from "../../factory/reviewer-task.js";
 import { accountKey, accountLocation, type AccountLocation } from "../provider-accounts.js";
 import { resetTime, type LimitEvent, type UsageObservation } from "../../provider-usage.js";
@@ -1727,6 +1727,7 @@ function windlassInputOf(
 		repoTools,
 		platformTool,
 		credential,
+		caps,
 	} = l;
 	// Receipted against the Settings key it names; the ChatGPT plan's tokens count against the daily allowance, as before.
 	const key = usesPlatformModel(meta.harness, credential.model) ? undefined : credential.key;
@@ -1769,10 +1770,10 @@ function windlassInputOf(
 			critic && item
 				? async (request, withdrawn) => {
 						if (withdrawn.aborted || item.planReview) return "This critic filing is closed.";
-						const review = planReviewOf(held.redactor.deep(request.arguments));
-						if (!review)
-							return "File approve or revise and up to twelve concise findings. Revision needs a concrete finding.";
-						item.planReview = review;
+						// Stamped from the harness, as a review filing is: taken only from the restricted reviewer's host tool.
+						const taken = takePlanReview(held.redactor.deep(request.arguments), request.via, caps.restrictedReview);
+						if ("refused" in taken) return taken.refused;
+						item.planReview = taken.review;
 						return "Plan review filed. End your turn.";
 					}
 				: undefined,

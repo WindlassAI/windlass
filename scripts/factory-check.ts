@@ -5356,6 +5356,21 @@ const pushedRun = (head: string) => [
 	assert.match(overMcp.item.question!.text, /planner whose tools only it can call/);
 	assert.ok(!effect(overMcp.last, "deliver"), "a plan filed over MCP reached the critic");
 	expect("a plan filed over MCP goes to its owner, never to the critic's automatic approval", true);
+	// The critic's filing is taken only from the restricted reviewer's host tool, as the harness stamps it.
+	const { takePlanReview } = await import("../server/src/factory/autonomy.js");
+	const decision = { decision: "approve", findings: ["Covers the requested change."] };
+	assert.deepEqual(takePlanReview(decision, undefined, true), { review: decision });
+	for (const [via, restricted] of [
+		["mcp", true],
+		[undefined, false],
+		["mcp", false],
+	] as const)
+		assert.ok("refused" in takePlanReview(decision, via, restricted), `${via ?? "host"}, restricted ${restricted}`);
+	assert.match(
+		(takePlanReview({ decision: "revise", findings: [] }, undefined, true) as { refused: string }).refused,
+		/concrete finding/,
+	);
+	expect("a plan review counts only from an agent with the restricted reviewer, through its host tool", true);
 	// The planner's own session refused at launch (nothing pays for its model): the planning turn ends with the
 	// launch's sentence, for its owner to answer (work-item.ts takes it as the turn's refusal).
 	// Its fact as work-item.ts builds it from the launch's refusal: for good only where `isLaunchRefusal` says so.

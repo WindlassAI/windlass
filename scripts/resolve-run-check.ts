@@ -47,8 +47,8 @@ test("each field has its own precedence and source", () => {
 	assert.equal(resolveRun({ deployment: context.deployment }, "planner").model, "deployment-model");
 });
 
-test("the plan's critic, the summary and setup use the Windlass model", () => {
-	for (const role of ["critic", "summary", "setup", "environment"] as const) {
+test("the plan's critic and setup use the Windlass model", () => {
+	for (const role of ["critic", "setup", "environment"] as const) {
 		const { agent, model, effort, sources } = resolveRun(context, role);
 		assert.equal(agent, "windlass");
 		assert.equal(model, "windlass-model");
@@ -80,7 +80,7 @@ test("planning prefers the review model over filed build models and charges its 
 		account: { model: "astra", effort: "low", reviewModel: "anthropic/claude-opus", reviewEffort: "high" },
 		repository: { effort: "medium" },
 	};
-	for (const role of ["planner", "reviewer", "critic", "summary"] as const) {
+	for (const role of ["planner", "reviewer", "critic"] as const) {
 		const run = resolveRun(layers, role);
 		assert.deepEqual(
 			[run.model, run.effort, run.sources.model, run.sources.effort, run.payer, run.sources.payer],

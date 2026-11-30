@@ -60,6 +60,24 @@ export function planReviewOf(value: unknown): PlanReview | null {
 	return { decision, findings: findings.map(s => s.trim()) };
 }
 
+/**
+ * The critic's filing as the platform takes it: only from an agent with the restricted reviewer, through its host tool
+ * (`via` absent), since its approval can start a plan's work unasked. A filing over MCP, which any process in the
+ * container can reach, or from an agent without that reviewer, is refused, as is one that is not a decision.
+ */
+export function takePlanReview(
+	args: unknown,
+	via: "mcp" | undefined,
+	restrictedReview: boolean,
+): { review: PlanReview } | { refused: string } {
+	if (via === "mcp" || !restrictedReview)
+		return { refused: "This agent cannot file a plan review here. The plan goes to its owner." };
+	const review = planReviewOf(args);
+	if (!review)
+		return { refused: "File approve or revise and up to twelve concise findings. Revision needs a concrete finding." };
+	return { review };
+}
+
 export function criticPrompt(item: FactoryItem, budget: string): string {
 	const pending = item
 		.featurePlan!.questions.filter(q => !q.answer)
