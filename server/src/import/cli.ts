@@ -566,6 +566,13 @@ export async function main(argv: string[], stdin: () => Promise<Buffer>): Promis
 		const formed = formedRows(userFile, policy, await migratedColumns("user"));
 		const [row] = formed("sessions").filter(r => r.id === id);
 		if (!row) throw new ExportProblem("the account's index in the export does not name it");
+		// Only this session's rows: one call, which must fit under the incoming limit as every import call does.
+		const ofSession = (table: string) => formed(table).filter(r => r.session_id === id);
+		const perSession = { receipts: ofSession("requested_secret_receipt"), grants: ofSession("session_secret_grant") };
+		if (wireBytes([manifest.exportId, row, perSession]) > CALL_BYTES)
+			throw new ExportProblem(
+				`its index row and secret receipts take more than one import call (${CALL_BYTES} bytes); restore its account (--uid) instead`,
+			);
 		// Already in the index: an earlier run of this import put it there (the session itself was absent or ours).
 		await (
 			actors.user!.get([uid], params()) as unknown as {
@@ -576,10 +583,7 @@ export async function main(argv: string[], stdin: () => Promise<Buffer>): Promis
 				): Promise<unknown>;
 			}
 		)
-			.internalImportSession(manifest.exportId, row, {
-				receipts: formed("requested_secret_receipt"),
-				grants: formed("session_secret_grant"),
-			})
+			.internalImportSession(manifest.exportId, row, perSession)
 			.catch((error: { code?: string }) => {
 				if (error?.code !== "import_conflict") throw error;
 			});
