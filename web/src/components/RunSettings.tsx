@@ -27,7 +27,6 @@ import { effortsOf, harnessOptions } from "../lib/models";
 import {
 	SOURCE_WORDS,
 	payerWords,
-	planningLine,
 	placeName,
 	runModelName,
 	runOf,
@@ -541,8 +540,8 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 			</Loading>
 		);
 	const run = runOf({ account: defaults, sizes: inputs.sizes, connections: inputs.connections });
-	// Windlass's planning model: it plans and reviews what Windlass builds, and checks plans and writes summaries for
-	// every agent. Another agent plans and reviews what it builds itself, on the model it builds with.
+	// Windlass's planning model: it plans, reviews and checks the plans of what Windlass builds. Another agent plans,
+	// reviews and summarizes what it builds itself, on the model it builds with, and its plans go to the owner.
 	const planning = runOf({ account: defaults, sizes: inputs.sizes, connections: inputs.connections }, "critic");
 	const change = (patch: AccountDefaultsPatch) =>
 		save(async () => {
@@ -553,17 +552,22 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 		<div className="run-default">
 			<h3 className="usage-title">Builds with</h3>
 			<AgentFields run={run} inputs={inputs} disabled={saving} onChange={change} />
-			<h3 className="usage-title">{planningTitle(run.agent)}</h3>
-			{run.agent !== "windlass" && <p className="field-note">{planningLine(run.agent, "")}</p>}
-			<AgentFields run={planning} inputs={inputs} disabled={saving} review={defaults} onChange={change} />
+			{usesAccountModels(run.agent) ? (
+				<>
+					<h3 className="usage-title">Plans &amp; reviews with</h3>
+					<AgentFields run={planning} inputs={inputs} disabled={saving} review={defaults} onChange={change} />
+				</>
+			) : (
+				<p className="field-note">{ownWorkLine(run.agent)}</p>
+			)}
 			{status}
 		</div>
 	);
 }
 
-/** The heading over Windlass's planning model: what it does there, given the agent that builds. */
-function planningTitle(builder: HarnessId): string {
-	return builder === "windlass" ? "Plans & reviews with" : "Checks plans & writes summaries with";
+/** What an agent other than Windlass does besides building: Windlass's planning model is not used for its work. */
+function ownWorkLine(builder: HarnessId): string {
+	return `${HARNESS_NAMES[builder]} plans, reviews and summarizes its own work. You approve its plans.`;
 }
 
 // ---- a repository's overrides ---------------------------------------------------------------------
@@ -690,23 +694,20 @@ export function RepositoryOverrides({
 			>
 				<AgentFields run={run} inputs={inputs} disabled={saving} onChange={change} />
 			</OverrideRow>
-			<OverrideRow
-				title={planningTitle(run.agent).replace(/ with$/, "")}
-				value={[
-					run.agent === "windlass" ? null : `${HARNESS_NAMES[run.agent]} plans and reviews; Windlass:`,
-					runWords(planning, inputs.list, inputs.modelsOf(planning), { place: false }),
-				]
-					.filter(Boolean)
-					.join(" ")}
-				source={sourceOf(planning, ["model", "effort"]) === "repository" ? "repository" : "account"}
-				overridden={defaults.reviewModel != null || defaults.reviewEffort != null}
-				open={open === "review"}
-				disabled={saving}
-				onOpen={() => setOpen("review")}
-				onReset={() => reset({ reviewModel: null, reviewEffort: null })}
-			>
-				<AgentFields run={planning} inputs={inputs} disabled={saving} review={defaults} onChange={change} />
-			</OverrideRow>
+			{usesAccountModels(run.agent) && (
+				<OverrideRow
+					title="Plans & reviews"
+					value={runWords(planning, inputs.list, inputs.modelsOf(planning), { place: false })}
+					source={sourceOf(planning, ["model", "effort"]) === "repository" ? "repository" : "account"}
+					overridden={defaults.reviewModel != null || defaults.reviewEffort != null}
+					open={open === "review"}
+					disabled={saving}
+					onOpen={() => setOpen("review")}
+					onReset={() => reset({ reviewModel: null, reviewEffort: null })}
+				>
+					<AgentFields run={planning} inputs={inputs} disabled={saving} review={defaults} onChange={change} />
+				</OverrideRow>
+			)}
 			{hostedValue ? (
 				<OverrideRow
 					title="Hosted sandbox"
