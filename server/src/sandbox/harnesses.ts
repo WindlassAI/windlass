@@ -422,7 +422,8 @@ function keyDefault(models: readonly ModelChoice[]): string | undefined {
  */
 export function windlassModels(account: ModelList, keys: readonly CheckedProvider[]): ModelList {
 	const checked = windlassKeyModels(keys);
-	const withoutPlan = account.source === "signed-out" || account.source === "plans-off";
+	const withoutPlan =
+		account.source === "signed-out" || account.source === "plans-off" || account.source === "plan-stopped";
 	const fallback = withoutPlan ? keyDefault(checked) : undefined;
 	// The keys' models alone: no stand-in is left in the list.
 	if (fallback) {

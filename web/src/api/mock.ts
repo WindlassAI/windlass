@@ -290,10 +290,10 @@ export interface MockOptions {
 	/** How the user's machines stand when the page loads (`MockMachineState`). Default "online". */
 	machine?: MockMachineState;
 	/**
-	 * True starts the user with a checked Settings key for each model provider (`?keys=1`); "google" with a Gemini key
-	 * alone, one that lists Windlass no model (`?keys=google`).
+	 * True starts the user with a checked Settings key for each model provider (`?keys=1`); a provider, with that key
+	 * alone (`?keys=anthropic`); a Gemini key alone lists Windlass no model (`?keys=google`).
 	 */
-	keys?: boolean | "google";
+	keys?: boolean | ModelProvider;
 	/** Starts the user with each plan agent's Pay with set to "Key only" or "Plan only" (`?paywith=key|plan`). */
 	payWith?: "key" | "plan";
 	/** Starts the user with a Claude plan connected (`?claudePlan=1`). */
@@ -1426,7 +1426,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		};
 		for (const provider of providers) {
 			// A Gemini key alone (`?keys=google`) lists Windlass no model.
-			const only = providers.length === 1;
+			const only = providers.length === 1 && provider === "google";
 			world.account.providers.set(provider, {
 				provider,
 				last4: "k3y" + provider.length,
@@ -1570,7 +1570,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			if (githubOn && (kept === "1" || (kept === null && kind === "user" && !options.fresh)))
 				world.github = connectionFor(world.profile);
 			worlds.set(uid, world);
-			if (options.keys && kind === "user") seedKeys(world, options.keys === "google" ? ["google"] : MODEL_PROVIDERS);
+			if (options.keys && kind === "user") seedKeys(world, options.keys === true ? MODEL_PROVIDERS : [options.keys]);
 			if (options.claudePlanRefused && kind === "user") {
 				const at = realNow() - 3 * HOUR;
 				world.account.plans.set("anthropic", {
@@ -5083,7 +5083,8 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		if (world.profile.demo) return modelsFor(world.profile);
 		const keys = [...world.account.providers.values()];
 		const stopped = plansOf(world).some(p => p.provider === "openai" && p.ok && p.health === "invalid");
-		return unpaidPlanModels(plansAllowed, onMachine, keys, stopped) ?? modelsFor(world.profile);
+		const signedIn = world.planConnected || !!world.chatgptOnly;
+		return unpaidPlanModels(plansAllowed, onMachine, keys, stopped, signedIn) ?? modelsFor(world.profile);
 	}
 	/** What pays for Windlass at a place, as the server reads it (`windlassCredentials`); null for the demo. */
 	function windlassPaying(world: World, onMachine: boolean) {

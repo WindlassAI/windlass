@@ -87,9 +87,13 @@ export function unpaidPlanModels(
 	onMachine: boolean,
 	keys: readonly CheckedProvider[],
 	stopped = false,
+	/** Whether a ChatGPT plan is connected at all: the list says why the plan's models are missing. */
+	signedIn = true,
 ): ModelList | null {
 	if (chatgptPays({ connected: true, plansAllowed, stopped }, onMachine)) return null;
-	return windlassModels(standInModels("plans-off"), keys);
+	// Why the plan's models are not listed: none is connected, the one connected stopped working, or plans are off here.
+	const why = !signedIn ? "signed-out" : stopped && plansAllowed ? "plan-stopped" : "plans-off";
+	return windlassModels(standInModels(why), keys);
 }
 
 /** How long a plan's list is served before Windlass is asked again. */

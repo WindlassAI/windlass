@@ -1592,7 +1592,7 @@ export function StartComposer({
 						{onPullRequest(harness)}
 					</p>
 				) : null}
-				{!other && modelList && modelList.source !== "account" ? (
+				{!other && modelList && modelList.source !== "account" && modelsNote(modelList) ? (
 					<p className="ui-menu-note">{modelsNote(modelList)}</p>
 				) : null}
 				{other && chosenMachine && machineEntry && machineEntry.signIn !== "token" ? (

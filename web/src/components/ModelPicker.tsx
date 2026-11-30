@@ -146,7 +146,7 @@ export function modelMenu(
 ): MenuSpec {
 	const { list, harness } = options;
 	const standIn =
-		usesAccountModels(harness) && list !== null && list.source !== "account" ? (
+		usesAccountModels(harness) && list !== null && list.source !== "account" && modelsNote(list) ? (
 			<p className="ui-menu-note">{modelsNote(list)}</p>
 		) : null;
 	return {

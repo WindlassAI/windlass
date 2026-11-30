@@ -110,7 +110,7 @@ export function windlassModelsAt(
 	if (!list || !inputs) return null;
 	if (!inputs.canConnectChatgpt) return list;
 	const stopped = inputs.plans.plans.some(plan => plan.provider === "openai" && plan.ok && plan.health === "invalid");
-	return unpaidPlanModels(inputs.plans.allowed, onMachine, inputs.keys, stopped) ?? list;
+	return unpaidPlanModels(inputs.plans.allowed, onMachine, inputs.keys, stopped, inputs.chatgpt) ?? list;
 }
 
 /**

@@ -199,7 +199,7 @@ function windlassList(a: Account, onMachine: boolean): ModelList {
 		? { source: "account", models: [{ id: "gpt-5.5", name: null, efforts: [] }], defaultModel: "gpt-5.5", fetchedAt: 0 }
 		: standInModels("signed-out");
 	const stopped = planStatuses(a).some(p => p.provider === "openai" && p.ok && p.health === "invalid");
-	return unpaidPlanModels(a.plansAllowed, onMachine, keys, stopped) ?? windlassModels(account, keys);
+	return unpaidPlanModels(a.plansAllowed, onMachine, keys, stopped, signedIn) ?? windlassModels(account, keys);
 }
 
 /** The payment refusals: what launch says when nothing pays. Any other refusal is about the place, not payment. */

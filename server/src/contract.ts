@@ -156,10 +156,11 @@ export interface ModelChoice {
 /** Account-specific model and effort choices, cached by the user actor. */
 export interface ModelList {
 	/**
-	 * An unavailable list has neither a fresh answer nor a cached account list. `plans-off`: the ChatGPT sign-in is
-	 * connected but cannot pay at this place (`WLP_PLAN_USERS` on Hosted), so only the keys' models are listed.
+	 * An unavailable list has neither a fresh answer nor a cached account list. `signed-out`: no ChatGPT plan is
+	 * connected. `plans-off`: the ChatGPT sign-in is connected but cannot pay at this place (`WLP_PLAN_USERS` on Hosted).
+	 * `plan-stopped`: it is connected but stopped working. In those three only the keys' models are listed.
 	 */
-	source: "account" | "harness" | "demo" | "signed-out" | "plans-off" | "unavailable";
+	source: "account" | "harness" | "demo" | "signed-out" | "plans-off" | "plan-stopped" | "unavailable";
 	models: ModelChoice[];
 	/** The model a session starts on where nothing else says: one of `models`. */
 	defaultModel: string;
