@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Uploads finished local archives to the off-site bucket, verifies each copy, applies remote retention
-# and prunes local copies that are safely off the host. Settings come from the SELFHOST_BACKUP_ENV file.
+# Uploads finished local archives (engine backups and application exports) to the off-site bucket, verifies each
+# copy, applies remote retention to each kind and prunes local copies that are safely off the host. Settings come
+# from the SELFHOST_BACKUP_ENV file.
 job=offsite
 source "$(dirname -- "$0")/archive-common.sh"
 step=check
@@ -21,7 +22,7 @@ dest=$(remote_dir "$project")
 
 local_archives() {
   find "$store" -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | while IFS= read -r n; do
-    if archive_name "$n"; then echo "$n"; fi
+    if published_name "$n"; then echo "$n"; fi
   done
 }
 
@@ -71,7 +72,7 @@ python3 -c '
 import json, os, re, sys, time, datetime as dt
 names = {o["Name"] for o in json.load(open(sys.argv[1]))}
 hours = int(sys.argv[2])
-pattern = re.compile(r"^engine-(\d{8}T\d{6})\.\d{9}Z-[0-9a-f-]{36}\.tar\.gz(\.age)?$")
+pattern = re.compile(r"^(?:engine|export)-(\d{8}T\d{6})\.\d{9}Z-[0-9a-f-]{36}\.tar\.gz(\.age)?$")
 with open(sys.argv[3], "w") as verified, open(sys.argv[4], "w") as stray:
     for name in sorted(names):
         if name.endswith(".sha256"):
@@ -100,20 +101,22 @@ while IFS= read -r old; do
 done < "$work/drop"
 while IFS= read -r old; do rc deletefile "$dest/$old"; done < "$work/stray"
 
-# Local copies: the newest stay; older ones go only once their upload was verified.
+# Local copies: the newest of each kind stay; older ones go only once their upload was verified.
 step=local-prune
-mapfile -t locals < <(local_archives)
 pruned=0
-for (( i = 0; i < ${#locals[@]} - local_keep; i++ )); do
-  old=${locals[i]}
-  [[ -f $store/$old.offsite ]] || continue
-  rm -f -- "$store/$old" "$store/$old.sha256" "$store/$old.offsite"
-  pruned=$((pruned + 1))
+for kind in engine export; do
+  mapfile -t locals < <(local_archives | grep "^$kind-" || true)
+  for (( i = 0; i < ${#locals[@]} - local_keep; i++ )); do
+    old=${locals[i]}
+    [[ -f $store/$old.offsite ]] || continue
+    rm -f -- "$store/$old" "$store/$old.sha256" "$store/$old.offsite"
+    pruned=$((pruned + 1))
+  done
 done
 # Checksums and markers whose archive is gone.
 find "$store" -maxdepth 1 -type f \( -name '*.sha256' -o -name '*.offsite' \) -printf '%f\n' | while IFS= read -r f; do
   base=${f%.*}
-  if archive_name "$base" && [[ ! -e $store/$base ]]; then rm -f -- "$store/$f"; fi
+  if published_name "$base" && [[ ! -e $store/$base ]]; then rm -f -- "$store/$f"; fi
 done
 
 status_detail="uploaded $uploaded, remote kept $kept, remote deleted $deleted, local pruned $pruned"

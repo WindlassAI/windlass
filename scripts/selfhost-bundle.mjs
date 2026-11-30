@@ -23,6 +23,7 @@ export const images = {
 export const kitFiles = [
 	"init-env.sh",
 	"backup.sh",
+	"export.sh",
 	"restore.sh",
 	"offsite.sh",
 	"drill.sh",
