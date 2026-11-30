@@ -2531,7 +2531,7 @@ async function run() {
 		await check(
 			"G3 the owner's own issue starts by itself and reaches Windlass with no marker and no stop",
 			async () => {
-				// The fake Windlass records a prompt's `_meta["windlass/untrusted"]` (`fake.prompt_untrusted`), and would taint its session.
+				// No prompt is marked for Windlass (its taint rule is off), and no session reports a taint.
 				const marks = async (sessionId: string) =>
 					(
 						await client.agentSession.get([uid, sessionId], { params: { token: ownerToken } }).snapshot()

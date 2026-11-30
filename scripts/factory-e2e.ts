@@ -6523,7 +6523,7 @@ try {
 	await check(
 		"ci: a failing CI gets a fix turn, and the same CI failure again stops at once with a question",
 		async () => {
-			// On "Docker + Windlass sandbox", where Windlass can sandbox a tainted session's commands: the fix turn is marked (below).
+			// The fix turn carries the run's own text: labelled, with no marker and no taint (below).
 			const item = await user.createItem({
 				mode: "single",
 				repository: { id: harbor.id },
@@ -6545,7 +6545,7 @@ try {
 				`${stateOf(asked)}; ${said(asked).join(" / ")}`,
 			);
 			// The fix turn's prompt reached Windlass labelled and with no marker: the platform marks none of its own text
-			// (the fake records `_meta["windlass/untrusted"]` and would taint the session, as 0.6.0 does).
+			// (no prompt is marked for Windlass, whose taint rule is off, and none reports a taint).
 			const marks = await untrustedMarks(item.sessionId);
 			assert(marks.prompts.length === 0 && marks.taint === null, `marks ${JSON.stringify(marks)}`);
 			return `${fixes} CI failures, ${asked.run.rounds.ci} fix round; ${asked.question.text}; no marker`;
