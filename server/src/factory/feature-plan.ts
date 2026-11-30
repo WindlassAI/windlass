@@ -353,8 +353,7 @@ export function agentProfileProblem(task: Pick<PlanSubtask, "agent" | "needs">):
 	// The profiles of its record, on a machine or hosted; Windlass runs in any.
 	const acp = agent && machineHarness(agent.harness);
 	if (!acp || profile === undefined) return null;
-	// A part does not run where the agent's commands are in its own sandbox (availability.ts, `unattendedProfiles`).
-	const profiles = [...acp.profiles.filter(p => !acp.sandboxedOn.includes(p)), ...hostedProfiles];
+	const profiles = [...acp.profiles, ...hostedProfiles];
 	if (profiles.includes(profile)) return null;
 	return `${acp.name} runs only in ${anyOf([...new Set(profiles.map(isolationName))])} isolation.`;
 }
