@@ -34,7 +34,7 @@ import {
 import { billing } from "../../billing/config.js";
 import { GithubError, githubApp, type InstallationToken } from "../../github/app.js";
 import { gitlabApp } from "../../gitlab/connect.js";
-import { changedReviewPaths, checkoutReview, readOnlyReview } from "../../github/git.js";
+import { changedReviewPaths, checkoutReview, readOnlyReview, trackedFilesCommand } from "../../github/git.js";
 import { INPUTS_DIRECTORY } from "../../factory/cross-repo.js";
 import { GithubProblem, problemOf, resolveBoundRepository } from "../../github/repos.js";
 import type {
@@ -1372,7 +1372,7 @@ fi`,
 	}
 	if (critic) {
 		const list =
-			`git -C ${shellQuote(directory)} ls-tree -r --name-only -z HEAD` +
+			trackedFilesCommand(directory) +
 			(item.crossRepoPlan ? ` && find ${shellQuote(INPUTS_DIRECTORY)} -mindepth 2 -type f -print0` : "");
 		const tree = await sandbox.run(list, { signal, timeoutMs: 10000 });
 		if (tree.exitCode !== 0 || tree.timedOut || tree.aborted || !tree.stdout.endsWith("\0"))

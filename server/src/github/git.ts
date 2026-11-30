@@ -144,6 +144,48 @@ function capture(paths = "."): string {
 
 export const WORKSPACE_HEAD_COMMAND = privateStart() + "\ngit rev-parse --verify 'HEAD^{commit}'";
 export const WORKSPACE_GIT_START = privateStart() + "\n" + capture();
+/** The workspace's status, porcelain v1 with NULs; nothing for a clean one. Status must avoid the workspace index lock while the agent runs Git. */
+export const WORKSPACE_STATUS_COMMAND = `${WORKSPACE_GIT_START}\ngit --no-optional-locks status --porcelain=v1 -z --untracked-files=all --ignore-submodules=all`;
+
+/**
+ * Puts tracked files back as HEAD has them and removes untracked ones that are not ignored, with the platform's
+ * workspace git (`privateStart`: no program the workspace's configuration names runs). `wlp:reset` when done.
+ */
+export const WORKSPACE_RESET_COMMAND = [
+	privateStart(),
+	"git reset -q --hard HEAD",
+	"git clean -q -fd",
+	"bridge export index",
+	"echo wlp:reset",
+].join("\n");
+
+/** Whether the workspace in `directory` has the commit `sha`, read with the platform's workspace git. */
+export function workspaceHasCommit(directory: string, sha: string): string {
+	return [`cd ${shellQuote(directory)}`, privateStart(), `git cat-file -e '${commitId(sha)}^{commit}'`].join("\n");
+}
+
+/** The files HEAD tracks in `directory`, NUL-separated, read the same way. The last line can be extended with `&&`. */
+export function trackedFilesCommand(directory: string): string {
+	return [`cd ${shellQuote(directory)}`, privateStart(), "git ls-tree -r --name-only -z HEAD"].join("\n");
+}
+
+/**
+ * Restores `paths` (already quoted for the shell) in the index and the files from `commit`, with the platform's
+ * workspace git, and writes the index back.
+ */
+export function restorePathsScript(commit: string, paths: string): string {
+	return [
+		privateStart(),
+		`git restore --source=${commitId(commit)} --staged --worktree -- ${paths}`,
+		"bridge export index",
+	].join("\n");
+}
+
+/**
+ * Lines that make `git` in the rest of a script the platform's workspace git (`privateStart`), for a script run
+ * in the workspace that reads it without changing it.
+ */
+export const WORKSPACE_GIT_READ = privateStart();
 
 /** Plain clones run during initial sandbox setup. */
 export const CLONE_GIT_START = [

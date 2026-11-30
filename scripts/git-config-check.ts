@@ -19,14 +19,19 @@ import { join } from "node:path";
 import { INIT_WORKSPACE } from "../server/src/github/git-flags.js";
 import {
 	WORKSPACE_HEAD_COMMAND,
+	WORKSPACE_RESET_COMMAND,
 	commitScript,
 	probeScript,
+	restorePathsScript,
 	reviewCheckoutScript,
+	trackedFilesCommand,
 	unsafeWorkspace,
+	workspaceHasCommit,
 	workCheckoutScript,
 	workScript,
 } from "../server/src/github/git.js";
 import { DIFF_COMMAND, STATUS_COMMAND } from "../server/src/actors/agent-session.js";
+import { snapshotScript } from "../server/src/sandbox/platform-checks.js";
 
 let failed = 0;
 function expect(what: string, ok: boolean, detail = ""): void {
@@ -188,6 +193,10 @@ try {
 		["the workspace's HEAD", WORKSPACE_HEAD_COMMAND],
 		["the session's status", STATUS_COMMAND],
 		["the session's diff", DIFF_COMMAND],
+		["the snapshot before a turn's checks", snapshotScript()],
+		["the snapshot after a turn, against its start", snapshotScript(base)],
+		["whether the workspace has the base", workspaceHasCommit(".", base)],
+		["the files a critic is shown", trackedFilesCommand(".")],
 		["the probe before a push", probeScript(base, null)],
 		["what a pull request says of its changes", workScript(base, "wlp-mark")],
 		[
@@ -205,6 +214,21 @@ try {
 			`exit ${result.code}: ${(result.stdout + result.stderr).slice(-600)}`,
 		);
 		expect(`${what} runs nothing the home's or the workspace's configuration names`, ran() === "", ran());
+		clearMarks();
+	}
+	// What a check of a prepared environment changed goes back, and a repository setup's dropped draft file is restored.
+	writeFileSync(join(workspace, "a.txt"), "changed by a check\n");
+	for (const [what, script] of [
+		["putting back what an environment's checks changed", WORKSPACE_RESET_COMMAND],
+		["restoring a dropped draft file", restorePathsScript(base, '"a.txt"')],
+	] as const) {
+		writeFileSync(join(workspace, "a.txt"), "changed\n");
+		const result = await bash(script, workspace);
+		expect(
+			`${what} runs, puts a.txt back, and runs nothing configured`,
+			result.code === 0 && readFileSync(join(workspace, "a.txt"), "utf8") === "one\n" && ran() === "",
+			`exit ${result.code}: ${(result.stdout + result.stderr).slice(-600)} ${ran()}`,
+		);
 		clearMarks();
 	}
 	const review = fixtureGit(workspace, "rev-parse", "HEAD");
@@ -229,6 +253,7 @@ try {
 	] as const) {
 		writeFileSync(join(workspace, ".git", "config"), workspaceConfig + text);
 		const status = await bash(STATUS_COMMAND, workspace);
+		const snapshot = await bash(snapshotScript(), workspace);
 		const commit = await bash(
 			commitScript({ sessionId: "s2", branch: "work", baseSha: base, pushed: null, author }),
 			workspace,
@@ -236,8 +261,13 @@ try {
 		);
 		expect(
 			`a workspace whose .git/config sets ${key} is refused, and nothing runs`,
-			status.code === 3 && status.stdout.includes(`wlp:unsafe ${key}`) && commit.code === 3 && ran() === "",
-			`${status.code} ${status.stdout} ${commit.code} ${ran()}`,
+			status.code === 3 &&
+				status.stdout.includes(`wlp:unsafe ${key}`) &&
+				snapshot.code === 3 &&
+				snapshot.stdout.includes(`wlp:unsafe ${key}`) &&
+				commit.code === 3 &&
+				ran() === "",
+			`${status.code} ${status.stdout} ${snapshot.code} ${commit.code} ${ran()}`,
 		);
 		clearMarks();
 	}

@@ -9,7 +9,12 @@ import type { WorkspaceFile, NetworkBlockedItem, BlockedNetwork } from "../../co
 import { emptyNetwork, limitNetwork, unionNetwork, watchNetwork } from "../../blocked-network.js";
 import { blockedHostNote, hostsForTurn } from "../../repository-network.js";
 import { githubApp } from "../../github/app.js";
-import { WORKSPACE_GIT_START, checkoutPreparedReviewBase, cloneCommand } from "../../github/git.js";
+import {
+	WORKSPACE_GIT_START,
+	WORKSPACE_STATUS_COMMAND,
+	checkoutPreparedReviewBase,
+	cloneCommand,
+} from "../../github/git.js";
 import { isHostName } from "../../sandbox/hosted-network.js";
 import { fetchBase, putOnWork, sessionRepository } from "../../github/publish.js";
 import { type SandboxLayer, type SandboxHandle, SandboxConnectionLost, observeSandbox } from "../../sandbox/api.js";
@@ -43,8 +48,7 @@ const CLONE_TIMEOUT_MS = 3 * 60 * 1000;
 const GIT_TIMEOUT_MS = 30 * 1000;
 const MAX_DIFF_CHARS = 400_000;
 
-// Status must avoid the workspace index lock while the agent runs Git.
-export const STATUS_COMMAND = `${WORKSPACE_GIT_START}\ngit --no-optional-locks status --porcelain=v1 -z --untracked-files=all --ignore-submodules=all`;
+export const STATUS_COMMAND = WORKSPACE_STATUS_COMMAND;
 
 // Include untracked files through a private temporary index.
 export const DIFF_COMMAND = [

@@ -40,7 +40,7 @@ import { fetchGitlab, pushGitlab } from "../../gitlab/workspace.js";
 import { gitlabOf } from "../gitlab-item.js";
 import { hostFor } from "../../codehost/item.js";
 import { branchFor, freeBranchAt, wantedBranch } from "../../codehost/branch.js";
-import { actuallyPushed } from "../../github/git.js";
+import { actuallyPushed, workspaceHasCommit } from "../../github/git.js";
 import {
 	type StoredRepository,
 	hasUnpushedWork,
@@ -261,7 +261,7 @@ export async function testSessionBase(
 	const release = takeSandbox(c);
 	try {
 		if (c.vars.idling) await c.vars.idling.catch(() => undefined);
-		if (!meta.sandboxId || c.vars.turn || c.vars.publishing) return "unknown";
+		if (!meta.sandboxId || c.vars.turn || c.vars.publishing || !/^[0-9a-f]{40}$/.test(input.base)) return "unknown";
 		const { sandboxes } = await layerOf(c, meta);
 		if (!meta.meter || carriedOver(c, meta)) await holdSandbox(c, meta, true);
 		const sandbox = await sandboxes.connect(meta.sandboxId, connectOptions(meta));
@@ -271,10 +271,7 @@ export async function testSessionBase(
 		markUsed(c, meta);
 		const cwd =
 			meta.cloneDirectory && meta.cloneDirectory !== "." ? sandbox.cwd + "/" + meta.cloneDirectory : sandbox.cwd;
-		if (
-			(await sandbox.run(`GIT_NO_REPLACE_OBJECTS=1 git cat-file -e ${input.base}^{commit}`, { cwd, timeoutMs: 10_000 }))
-				.exitCode !== 0
-		) {
+		if ((await sandbox.run(workspaceHasCommit(cwd, input.base), { cwd, timeoutMs: 10_000 })).exitCode !== 0) {
 			await fetchSessionBase(c, meta, { ...repo }, sandbox);
 		}
 		const isolated =
