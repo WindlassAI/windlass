@@ -2,7 +2,7 @@ import { timelineFixture } from "../fixtures/acp-agent/timeline.js";
 import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import type { AcpProfile } from "../server/src/sandbox/harnesses.js";
-import { hostedKeyMessage } from "../server/src/sandbox/harnesses.js";
+import { unpaidTurn } from "../server/src/sandbox/harnesses.js";
 import { harnessOf } from "../server/src/sandbox/harness.js";
 import type { SandboxLayer } from "../server/src/sandbox/api.js";
 import type { CredentialRef } from "../server/src/contract.js";
@@ -138,7 +138,7 @@ export async function checkHostedTurn(
 			};
 		},
 	});
-	await assert.rejects(agent.runTurn(sandbox, { prompt: "hello" }), { message: hostedKeyMessage(id) });
+	await assert.rejects(agent.runTurn(sandbox, { prompt: "hello" }), { message: unpaidTurn(id) });
 	assert.equal(starts, 0);
 	const timeline = timelineFixture();
 	const result = await agent.runTurn(sandbox, {

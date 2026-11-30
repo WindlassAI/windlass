@@ -16,6 +16,7 @@ import {
 	windlassProvider,
 	type CheckedProvider,
 } from "../../../server/src/sandbox/harnesses.js";
+import { PLAN_OFF } from "../../../server/src/sandbox/availability.js";
 import type { ReportedHarness } from "./acp";
 import { localTime } from "./format";
 
@@ -43,6 +44,8 @@ export function modelsNote(list: ModelList): string {
 			return "The demo uses a scripted model for every choice.";
 		case "signed-out":
 			return "Connect ChatGPT to see your plan’s models.";
+		case "plans-off":
+			return `${PLAN_OFF} Its models are not offered here.`;
 		case "unavailable":
 			return "Your plan’s models could not be loaded. Some may be missing.";
 	}

@@ -113,6 +113,7 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 }
 {
 	const { turnCredential } = await import("../server/src/actors/agent-session.js");
+	const { windlassRefusal } = await import("../server/src/sandbox/availability.js");
 	const machine = { kind: "machine", machineId: "desk" },
 		hosted = { kind: "hosted" };
 	const keys = [
@@ -131,6 +132,9 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 		},
 		// Pay with is the user actor's (pay-with-check.ts): here it decides nothing.
 		internalTurnPayer: async () => null,
+		// The launch check's sentence, from these keys and no ChatGPT plan.
+		internalWindlassRefusal: async ({ model }: { model: string }) =>
+			windlassRefusal({ keys: keys.map(k => k.provider) as never, chatgpt: false }, model),
 	};
 	const ctx = {
 		client: () => ({ user: { get: () => keyActor } }),
@@ -151,7 +155,7 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 			model,
 		);
 	// OpenCode on a machine with no login there: a Settings key pays, through a runner that relays keys.
-	await assert.rejects(resolve(machine, "default"), /Sign in to OpenCode on the machine or add a Settings key/);
+	await assert.rejects(resolve(machine, "default"), /Sign in to OpenCode on the machine or add a key on Connections/);
 	assert.deepEqual(await resolve(machine, "default", true), { model: "google/gemini", key: keys[1] });
 	await assert.rejects(resolve(machine, "opencode/free", true), /cannot run opencode\/free/);
 	const claude = (signIn: "token" | "none") =>
@@ -185,14 +189,22 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 	calls.length = 0;
 	for (const place of [hosted, machine]) {
 		const meta = { place, uid: "owner", harness: "windlass" } as never;
-		// Hosted, an unqualified model pays with the ChatGPT plan, which WLP_PLAN_USERS (unset here) turns off.
-		if (place === hosted)
-			await assert.rejects(
-				turnCredential(ctx as never, meta, undefined, "gpt-5"),
-				/ChatGPT plan isn't enabled for hosted runs/,
-			);
-		// On a machine it pins the ChatGPT plan too, with no login of its own there: none is connected here.
-		else await assert.rejects(turnCredential(ctx as never, meta, undefined, "gpt-5"), /Connect your ChatGPT plan/);
+		// An unqualified model pays with the ChatGPT plan, hosted (behind WLP_PLAN_USERS, unset here) or on a machine.
+		// With nothing connected at all, the turn says what launch says: any plan or key would do.
+		await assert.rejects(
+			turnCredential(ctx as never, meta, undefined, "gpt-5"),
+			(error: Error & { code?: string }) =>
+				error.message ===
+					"Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key on Connections." &&
+				error.code === "harness_signed_out",
+		);
+		// With a key, the person hears what pays for that model instead.
+		keys.splice(0, keys.length, { provider: "google", generation: "g" });
+		await assert.rejects(
+			turnCredential(ctx as never, meta, undefined, "gpt-5"),
+			/^Nothing connected can pay for gpt-5 with Windlass\. Connect your ChatGPT plan on Connections, or choose a model of one of your keys\.$/,
+		);
+		keys.length = 0;
 		for (const provider of MODEL_PROVIDERS) {
 			const model = provider + "/vendor/model";
 			const key = { provider, generation: provider + "-generation" };
@@ -212,7 +224,7 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 				turnCredential(ctx as never, meta, undefined, model, undefined, pinned),
 				/changed or was removed/,
 			);
-			await assert.rejects(turnCredential(ctx as never, meta, undefined, model), /key on the Connections page/);
+			await assert.rejects(turnCredential(ctx as never, meta, undefined, model), /key on Connections/);
 		}
 	}
 	console.log(

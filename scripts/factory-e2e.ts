@@ -2489,7 +2489,8 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 					scope: "agent",
 					value: "fixture-account-only-value",
 				});
-				await user.savePersonalServer({ name: "builder-notes", definition: { command: "cat" } });
+				// Saved to ask, as before new servers ran their tools without asking: the reviewer gets none either way.
+				await user.savePersonalServer({ name: "builder-notes", definition: { command: "cat" }, unasked: false });
 				await user.saveRepositoryChecks({ repositoryId: harbor.id, checks: [{ name: "build", command: "true" }] });
 				await user.saveRepositorySetup({ repositoryId: harbor.id, command: "true" });
 				const item = await user.createItem({
@@ -4643,10 +4644,17 @@ async function memoryChecks(): Promise<void> {
 		},
 	);
 	await check(
-		"memory: a creation tried again under its key with another body is refused, even when the first never reached the index",
+		"memory: a creation tried again under its key with another body is refused, even when the first never reached the index; a planning model nothing pays for is refused at filing and frees the key",
 		async () => {
 			const q = await queue({});
 			await q.db.execute((await import("../server/src/repository-defaults.js")).DEFAULTS_TABLE);
+			// What pays for its Windlass model, as every account that files has: a checked Anthropic key.
+			for (const table of (await import("../server/src/credentials/index.js")).CREDENTIAL_TABLES)
+				await q.db.execute(table);
+			await q.db.execute(
+				`INSERT INTO model_provider(provider, sealed, generation, last4, added_at, checked_at, check_ok, models)
+				VALUES ('anthropic', 'x', 'g', 'abcd', 1, 1, 1, '["claude-sonnet-5"]')`,
+			);
 			const { issueUserToken } = await import("../server/src/tokens.js");
 			const profile = { uid: "u", email: null, demo: false };
 			(q.c.conn as { params: unknown }).params = { token: issueUserToken(profile, 0) };
@@ -4690,16 +4698,24 @@ async function memoryChecks(): Promise<void> {
 					}),
 				},
 			});
-			const makeSession = async (_profile: unknown, _input: unknown, ids: { sessionId: string }) => {
-				const summary = {
-					id: ids.sessionId,
-					place: { kind: "hosted" },
-					repository: { provider: "github", id: 1, owner: "u", name: "r", branch: "main", private: true, url: "" },
-				};
-				q.c.vars.sessions.set(ids.sessionId, summary as never);
-				return summary;
-			};
-			const file = (title: string) =>
+			const { unpaidPlanModels } = await import("../server/src/account-models.js");
+			const makeSession = Object.assign(
+				async (_profile: unknown, _input: unknown, ids: { sessionId: string }) => {
+					const summary = {
+						id: ids.sessionId,
+						place: { kind: "hosted" },
+						repository: { provider: "github", id: 1, owner: "u", name: "r", branch: "main", private: true, url: "" },
+					};
+					q.c.vars.sessions.set(ids.sessionId, summary as never);
+					return summary;
+				},
+				// Every real context lists the account's models at the place (user.ts `modelsOf`): here, the key's.
+				{
+					accountModels: async () =>
+						unpaidPlanModels(false, false, [{ provider: "anthropic", checkedAt: 1, models: ["claude-sonnet-5"] }])!,
+				},
+			);
+			const file = (title: string, reviewModel?: string) =>
 				itemActions.createItem(
 					q.c as never,
 					{
@@ -4708,10 +4724,22 @@ async function memoryChecks(): Promise<void> {
 						repository: { id: 1 },
 						profile: "fake" as never,
 						idempotencyKey: "same-key",
+						...(reviewModel && { reviewModel }),
 					},
 					makeSession as never,
 				);
 			try {
+				// A Plan-first item whose chosen planning model nothing pays for (a ChatGPT model, no plan connected) is
+				// refused at filing: no item, no session, and its key is free for the filings below.
+				const sessions = q.c.vars.sessions.size;
+				const refused = await file("Planned on ChatGPT", "gpt-6.1-sol").then(
+					summary => `filed as “${summary.title}”`,
+					(error: { code?: string }) => error.code,
+				);
+				assert(
+					refused === "harness_signed_out" && made === null && q.c.vars.sessions.size === sessions,
+					`refused: ${refused}; item made: ${made !== null}; sessions: ${sessions} → ${q.c.vars.sessions.size}`,
+				);
 				await file("Original").catch(() => undefined);
 				q.c.vars.items = await loadItems(q.db as never);
 				const other = await file("Replacement").then(
@@ -4726,7 +4754,7 @@ async function memoryChecks(): Promise<void> {
 					other === "idempotency_key_reused" && same === "Original",
 					`another body: ${other}; the same body again: ${same}`,
 				);
-				return "another body refused with idempotency_key_reused; the same body again answered with its item";
+				return "an unpaid planning model refused at filing, its key released; another body refused with idempotency_key_reused; the same body again answered with its item";
 			} finally {
 				config.items = items;
 				q.close();

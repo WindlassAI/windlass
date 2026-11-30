@@ -142,9 +142,16 @@ function problem(step: () => unknown): string | null {
 		/^bad_model: That model is not among the ones your ChatGPT plan offers\. Choose one of: gpt-6\.1-sol, gpt-6-luna, gpt-7-nova$/.test(
 			problem(() => chosenModel(account, "gpt-6-sol")) ?? "",
 		) &&
-			/^bad_model: That model is not offered\./.test(problem(() => chosenModel(standIn, "gpt-7-nova")) ?? "") &&
+			/^bad_model: That model is not offered\./.test(
+				problem(() => chosenModel(standInModels("signed-out"), "gpt-7-nova")) ?? "",
+			) &&
 			problem(() => chosenModel(account, 7)) !== null,
-		`${problem(() => chosenModel(account, "gpt-6-sol"))} | ${problem(() => chosenModel(standIn, "gpt-7-nova"))}`,
+		`${problem(() => chosenModel(account, "gpt-6-sol"))} | ${problem(() => chosenModel(standInModels("signed-out"), "gpt-7-nova"))}`,
+	);
+	expect(
+		"a stand-in made up in place of a plan's list that could not be read refuses none of the plan's models",
+		chosenModel(standIn, "gpt-7-nova") === "gpt-7-nova" &&
+			problem(() => checkEffort(standIn, "gpt-7-nova", "max")) === null,
 	);
 	expect(
 		"an effort is held against its model's own, and a model that takes none says so",

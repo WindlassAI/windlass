@@ -36,6 +36,8 @@ export interface ConnectionInputs {
 	chatgpt: boolean;
 	/** Whether this account may connect the ChatGPT sign-in (not the demo user). */
 	canConnectChatgpt: boolean;
+	/** Whether the deployment lets users pair machines (its info's `machines`): a refusal offers one only then. Absent: it does. */
+	machinesOffered?: boolean;
 	/** The saved Pay with choices: a hosted cell shows what they make pay, not the default. */
 	payWith?: readonly PayWithChoice[];
 }
@@ -112,6 +114,13 @@ export function planCredentials(plans: ModelPlans): HostedCredential[] {
 export function hostedCredentialsFrom(inputs: ConnectionInputs): HostedCredential[] {
 	return [...inputs.keys.filter(key => key.ok), ...planCredentials(inputs.plans)];
 }
+
+/**
+ * Whether the ChatGPT plan pays, as the server judges it (credentials/plans.ts `chatgptPlanUsable`): signed in, and the
+ * plan's last check passed (`ok`). A plan not listed yet (a server that lists none) is taken as its sign-in says.
+ */
+export const chatgptPlanUsable = (signedIn: boolean, plans: ModelPlans): boolean =>
+	signedIn && plans.plans.find(plan => plan.provider === "openai")?.ok !== false;
 
 /**
  * What the account connected, as the server's default agent and place read it (`connectedDefault`): what pays on

@@ -14,9 +14,11 @@ import {
 } from "@contract";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { PlatformError, type SessionApi, type UserApi } from "../api/client";
-import { createMockClient, type MockClient } from "../api/mock";
+import { createMockClient, type MockClient, type MockOptions } from "../api/mock";
+import { modelWords } from "../lib/models";
+import { PLAN_OFF } from "../../../server/src/sandbox/availability.js";
 import { withChatgpt } from "../test/connected";
 import { saveAuth } from "../lib/authStore";
 import { PROVIDERS_CHANGED } from "../state/hooks";
@@ -68,8 +70,12 @@ async function settle(steps = 12): Promise<void> {
  * `machines`, the mock also launches Claude Code on a model those machines report, as the server does
  * once runners report their models: it leaves the model out of what it hands on.
  */
-function mock(machines?: (list: MachineSummary[]) => MachineSummary[], chatgpt = true): MockClient {
-	const plain = createMockClient({ pace: 0, origin: "http://localhost:5173" });
+function mock(
+	machines?: (list: MachineSummary[]) => MachineSummary[],
+	chatgpt = true,
+	options: MockOptions = {},
+): MockClient {
+	const plain = createMockClient({ pace: 0, origin: "http://localhost:5173", ...options });
 	const made = chatgpt ? withChatgpt(plain) : plain;
 	const user = made.user.bind(made);
 	const session = made.session.bind(made);
@@ -111,9 +117,10 @@ async function show(
 		/** Signed in to ChatGPT, which pays for Windlass on Hosted (the default); false: nothing connected. */
 		chatgpt?: boolean;
 		before?(client: MockClient): Promise<void>;
+		mock?: MockOptions;
 	} = {},
 ): Promise<void> {
-	client = mock(options.machines, options.chatgpt);
+	client = mock(options.machines, options.chatgpt, options.mock);
 	saveAuth("mock", options.who ?? ada);
 	await options.before?.(client);
 	root ??= createRoot(host);
@@ -382,6 +389,9 @@ describe("the start composer's one-line tray", () => {
 	});
 
 	it("says the isolation at rest in one plain word, and puts isolation and size with Hosted", async () => {
+		// With the ChatGPT plan connected nothing warns; with nothing connected, the agent would (Windlass's own test).
+		localStorage.setItem("wlp.mock.plan.u_ada", "1");
+		onTestFinished(() => localStorage.removeItem("wlp.mock.plan.u_ada"));
 		await show();
 		const chip = pill("isolation") as HTMLButtonElement;
 		// acme/harbor's saved default is Open: said in plain ink, never amber, as nothing needs doing.
@@ -485,12 +495,16 @@ describe("each picker of the start composer", () => {
 		expect(connect.textContent).toContain("not connected for Hosted");
 		const link = [...connect.querySelectorAll("a")].find(a => a.textContent === "Connect Claude Code");
 		expect(link?.getAttribute("href")).toMatch(/^\/connections(\?mock=[^#]*)?#claude-hosted$/);
+		// This account is signed in to ChatGPT, which pays for Windlass: it is not among the agents to connect.
+		expect([...connect.querySelectorAll("a")].some(a => a.textContent === "Connect Windlass")).toBe(false);
 		const user = client.user(ada);
 		const save = () => user.saveModelProvider({ provider: "anthropic", key: "sk-ant-api03-" + "x".repeat(32) });
 		await save();
 		await act(async () => void window.dispatchEvent(new Event(PROVIDERS_CHANGED)));
 		expect(claudeDisabled()).toBe(false);
 		expect(pop().querySelector('[data-value="windlass:anthropic/claude-sonnet-4"]')).toBeTruthy();
+		expect(pop().querySelector(".picker-connect")?.textContent).not.toContain("Windlass");
+		expect(pop().textContent).not.toContain("Nothing connected can pay for Windlass");
 		await user.removeModelProvider("anthropic");
 		await act(async () => void window.dispatchEvent(new Event("focus")));
 		expect(claudeDisabled()).toBe(true);
@@ -682,19 +696,35 @@ describe("what the start composer starts on", () => {
 		});
 	};
 
-	it("with nothing connected starts on the machine an agent is signed in on, and starts Windlass by name when picked", async () => {
+	it("with nothing connected says on Hosted that nothing pays for Windlass, and leads to connecting it", async () => {
+		await show({ chatgpt: false });
+		open("on");
+		pick("platform");
+		await settle();
+		expect(value("agent")).toContain("Windlass");
+		const unpaid = "Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key on Connections.";
+		expect(pill("agent")?.querySelector('[aria-label="nothing connected pays for this model"]')).toBeTruthy();
+		open("agent");
+		expect(pop().textContent).toContain(unpaid);
+		const connect = pop().querySelector(".picker-connect") as HTMLElement;
+		const link = [...connect.querySelectorAll("a")].find(a => a.textContent === "Connect Windlass");
+		expect(link?.getAttribute("href")).toMatch(/^\/connections(\?mock=[^#]*)?#windlass-hosted$/);
+	});
+
+	it("with nothing connected starts on the machine an agent is signed in on, and sends that agent by name", async () => {
 		await show({ chatgpt: false });
 		// Nothing pays on Hosted; "nas" has Claude Code signed in, so that is where and what a new agent runs.
 		expect(value("on")).toBe("nas");
 		expect(value("agent")).toContain("Claude Code");
+		// Windlass is listed, and says why it cannot be chosen: nothing connected pays for it, here or on Hosted.
 		open("agent");
-		switchAgent("Windlass");
-		pick("windlass:gpt-6.1-sol");
-		await settle();
+		const windlass = pop().querySelector('[aria-label="Switch agent"] [aria-label="Windlass"]');
+		expect(windlass?.getAttribute("aria-disabled")).toBe("true");
+		open("agent");
 		write("Look around");
 		await enter();
-		// Windlass, named: never left for the server to swap for the machine's agent.
-		expect(created[0]).toMatchObject({ harness: "windlass", place: { kind: "hosted" }, model: "gpt-6.1-sol" });
+		// The agent and place shown, named: never left for the server to choose again.
+		expect(created[0]).toMatchObject({ harness: "claude", place: { kind: "machine", machineId: "m_nas" } });
 	});
 
 	it("launches with the repository's machine and profile over the account place and hosted sandbox", async () => {
@@ -971,7 +1001,7 @@ it("opens an item's repository placement in the composer and honors an explicit 
 	await launchMenu("File as a draft");
 	await settle();
 	expect(host.querySelector(".start-item")?.textContent).toContain(
-		"Add an Anthropic key on the Connections page to run Claude Code here.",
+		"Connect your Claude plan or add an Anthropic key on Connections to run Claude Code here.",
 	);
 	expect((await user.listItems()).find(i => i.title === "Check  hosted placement")).toBeUndefined();
 	await user.saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(32)}` });
@@ -984,10 +1014,16 @@ it("opens an item's repository placement in the composer and honors an explicit 
 
 /** The item composer on 7101 for an account with nothing saved; `filed` collects what it sends. */
 async function showItems(
-	options: { chatgpt?: boolean; change?(api: UserApi): Partial<UserApi> } = {},
+	options: {
+		chatgpt?: boolean;
+		change?(api: UserApi): Partial<UserApi>;
+		mock?: MockOptions;
+		before?(client: MockClient): Promise<void>;
+	} = {},
 ): Promise<CreateItemInput[]> {
 	const filed: CreateItemInput[] = [];
-	client = mock(undefined, options.chatgpt);
+	client = mock(undefined, options.chatgpt, options.mock);
+	await options.before?.(client);
 	const user = client.user.bind(client);
 	(client as { user: (auth: AuthResult) => UserApi }).user = who => {
 		const api = user(who);
@@ -1156,5 +1192,72 @@ describe("what the item composer shows is what is filed", () => {
 		await launchMenu("File as a draft");
 		await settle();
 		expect(filed).toHaveLength(1);
+	});
+});
+
+describe("an item whose machine cannot take it now", () => {
+	it("stays on that machine and says it waits there, as the server files it", async () => {
+		// "nas" chosen before a visit to GitHub; it cannot run sandboxes now.
+		sessionStorage.setItem(
+			"wlp.new-agent.draft",
+			JSON.stringify({ prompt: "Log the build's duration", kind: "item", place: "m_nas" }),
+		);
+		const filed = await showItems({ mock: { machine: "docker" } });
+		expect(value("on")).toContain("nas");
+		expect(host.querySelector(".run-line")?.textContent).toContain("nas · Windlass");
+		const text = host.querySelector(".start")?.textContent ?? "";
+		expect(text).not.toContain("runs hosted");
+		expect(text).toContain("The item waits and asks before it runs anywhere else.");
+		await launchMenu("File as a draft");
+		await settle();
+		expect(filed[0]?.place).toEqual({ kind: "machine", machineId: "m_nas" });
+	});
+});
+
+describe("for an account plans are off for on Hosted, with a ChatGPT sign-in and an Anthropic key", () => {
+	// Built, not written out: the key's shape without a literal key in the source.
+	const anthropicKey = ["sk", "ant", "api03", "x".repeat(32)].join("-");
+	const withKey = async (made: MockClient) => {
+		await made.user(ada).saveModelProvider({ provider: "anthropic", key: anthropicKey });
+	};
+	const plansOff = { plansOff: true, machine: "off" } as const;
+
+	it("starts Windlass on the key's model the composer shows, not the saved ChatGPT default", async () => {
+		await show({ mock: plansOff, before: withKey });
+		// acme/harbor saves gpt-6-luna, which the sign-in cannot pay for here: it is said to be ignored, and not run.
+		const shown = value("agent");
+		expect(shown).not.toMatch(/GPT/i);
+		expect(host.querySelector(".start")?.textContent).not.toMatch(/isn't enabled for hosted runs/);
+		// The menu says why the ChatGPT models are not there, not that ChatGPT is to be connected.
+		open("agent");
+		const menu = pop().textContent ?? "";
+		expect(menu).not.toContain("Connect ChatGPT");
+		// One reason, said once under the list; the default named by its label, not its id.
+		expect(menu.split(PLAN_OFF).length - 1).toBe(1);
+		expect(menu).toContain("default model, GPT-6 Luna, is ignored here.");
+		expect(menu).not.toContain("gpt-6-luna");
+		act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+		write("Run the tests and fix what fails");
+		await enter();
+		expect(created).toHaveLength(1);
+		expect(created[0]?.harness).toBe("windlass");
+		expect(created[0]?.model).toMatch(/^anthropic\//);
+		// What was sent is what the agent pill showed.
+		expect(shown).toContain(modelWords(created[0]!.model!));
+	});
+
+	it("files an item whose run line names the key's model, and the mock runs that model", async () => {
+		const filed = await showItems({ mock: plansOff, before: withKey });
+		const line = host.querySelector(".run-line")!.textContent!;
+		expect(line).toContain("Windlass");
+		expect(line).not.toMatch(/GPT/);
+		write("Log the build's duration");
+		await launchMenu("File as a draft");
+		await settle();
+		expect(filed).toHaveLength(1);
+		expect(filed[0]).not.toHaveProperty("model");
+		const item = (await client.user(ada).listItems()).find(i => i.title === "Log the build's duration");
+		expect(item?.agent?.model).toMatch(/^anthropic\//);
+		expect(line).toContain(modelWords(item!.agent!.model));
 	});
 });

@@ -10,7 +10,7 @@ import {
 import { type Code, availability, availableProfiles, refusalText } from "../sandbox/availability.js";
 import { initialHarnessModels, machinePayerProblem, knownHarness } from "../sandbox/harnesses.js";
 import { resolveRun, runAgent, type ResolvedRun } from "./resolve-run.js";
-import { agentModelRefusal, machineSlots, runnerProblem, type AgentModels } from "./placement.js";
+import { agentModelRefusal, machineSlots, runnerProblem, windlassListAt, type AgentModels } from "./placement.js";
 
 export function savedPlace(
 	repo?: ItemPlaceDefaults | null,
@@ -49,7 +49,7 @@ function itemAvailability(machine: MachineSummary, harness: HarnessId, profile?:
  */
 const NO_WAIT_CURES: readonly Code[] = ["agent_needs_isolation", "machine_lacks_agent", "profile_unknown"];
 
-/** A machine's report says what pays for its agents, and Windlass's payer is the turn's to judge. */
+/** A machine's report says what pays for its agents; Windlass's payer is judged when its session is made (user.ts). */
 const NO_CREDENTIALS = { keys: [] };
 
 /** The profiles of the machine a work item can run this agent in, the agent's own default first. */
@@ -142,7 +142,7 @@ export function checkRunPlace(
 		// Given lists are judged as given: one not read yet is not judged, rather than held to the summary's "default" only.
 		const list =
 			harness === "windlass"
-				? models?.windlass
+				? windlassListAt(models, true)
 				: models || offered?.optionsDigest
 					? models?.machines?.[machine.machineId]?.[harness]
 					: initialHarnessModels(offered?.options);
