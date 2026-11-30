@@ -91,6 +91,35 @@ it("says the connections could not be checked where the machines could not be re
 	expect(line()).not.toContain("No plan or key connected");
 });
 
+it("says an agent is connected where Hosted runs, though the machines could not be read", async () => {
+	localStorage.setItem("wlp.mock.plan.u_ada", "1");
+	await render({ machine: "failed" });
+	await act(async () => void (await new Promise(resolve => setTimeout(resolve, 2_100))));
+	await settle();
+	expect(line()).toContain("Agent connected");
+});
+
+it("says the last answer was not checked again where a read again does not answer in time", async () => {
+	await render({ machine: "online" });
+	expect(line()).toContain("Agent connected");
+	act(() => root!.unmount());
+	root = null;
+	client.dispose();
+	vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true });
+	try {
+		// Nothing pays on Hosted, and the machines are never answered: the answer hangs on them.
+		await render({ machine: "loading" });
+		expect(line()).toContain("Agent connected");
+		expect(line()).not.toContain("not checked again");
+		await act(async () => void vi.advanceTimersByTime(15_100));
+		await settle();
+	} finally {
+		vi.useRealTimers();
+	}
+	expect(line()).toContain("Agent connected");
+	expect(line()).toContain("not checked again");
+});
+
 it("says nothing is connected only where nothing is", async () => {
 	await render({ machine: "none" });
 	expect(line()).toContain("No plan or key connected");
