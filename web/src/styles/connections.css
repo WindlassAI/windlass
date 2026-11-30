@@ -4,14 +4,15 @@
 
 /* What a row is used for, and the line above it (`.conn-row-meta`): parts split by dots that never start or end a
    line. Every part carries a dot in a gutter before it; the list is pulled left by that gutter and clips it, so the
-   dot of the first part on each line falls outside and only dots between parts on one line show. A part wraps as a
+   dot of the first part on each line is not painted and only dots between parts on one line show. A part wraps as a
    whole. */
 .conn-uses,
 .conn-row-meta {
 	display: flex;
 	flex-wrap: wrap;
 	margin-left: -1.2em;
-	overflow: hidden;
+	/* The pulled-in gutter is clipped: the dot of each line's first part is never painted. */
+	clip-path: inset(-0.5em -0.5em -0.5em 1.2em);
 }
 .conn-uses > span,
 .conn-row-meta > span {
