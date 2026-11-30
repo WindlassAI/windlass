@@ -1340,7 +1340,7 @@ function turnEnded(c: Change, fact: Extract<Fact, { kind: "turn_ended" }>): void
 	if (unmeasured) return ask(c, "budget", unmeasured, [...handOver(item), choice("give_up")], "tokens", null);
 
 	const result = gateResult(fact.outcome, fact.verified, kind === "run_checks");
-	// Refused on "Docker, hardened" for someone else's text: the person may run that very turn anyway, labelled only.
+	// Refused for someone else's text: the person may run that very turn anyway, labelled only.
 	if (fact.refused && fact.untrustedRefusal?.sources.length) {
 		const resume: TurnPlan = { ...IMPLEMENT, kind, ...fact.untrustedRefusal.retry, newStep: false };
 		return ask(
