@@ -270,13 +270,13 @@ no repository; every other kind of work has one.
 | opencode | part | machine Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | session | Hosted Open | publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | session | machine Open | publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | session | machine Strict | publish_asks_every_time, own_mcp_servers_not_passed |
+| codex | session | machine Strict | checks_sandboxed, publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | quick | Hosted Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | quick | machine Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | quick | machine Strict | leaving_sandbox_ends_step, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| codex | quick | machine Strict | leaving_sandbox_ends_step, checks_sandboxed, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | part | Hosted Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | part | machine Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | part | machine Strict | leaving_sandbox_ends_step, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| codex | part | machine Strict | leaving_sandbox_ends_step, checks_sandboxed, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
 
 ## Profiles when none is named, the one taken first
 

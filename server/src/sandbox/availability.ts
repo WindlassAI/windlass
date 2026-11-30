@@ -145,6 +145,7 @@ export type Code =
 export type NoteCode =
 	| "works_without_asking"
 	| "leaving_sandbox_ends_step"
+	| "checks_sandboxed"
 	| "no_screenshots"
 	| "publish_asks_every_time"
 	| "own_mcp_servers_not_passed"
@@ -299,9 +300,16 @@ function hostedCredentials(agent: AcpProfile["id"], credentials: Credentials): H
 	return [...(rule === "plan" ? [] : keys), ...(rule === "key" ? [] : plans)];
 }
 
-/** The machine profiles an agent does unattended work in, its own default first. */
-function unattendedProfiles(acp: AcpProfile): SandboxProfileId[] {
-	return itemProfiles(acp.id).filter(p => acp.profiles.includes(p));
+/**
+ * The machine profiles an agent does unattended work in, the one taken first when none is chosen first: the
+ * agent's own default (`itemProfiles`) for a Quick item. A part of a Plan-first item, or a repair, takes first one
+ * where the agent's commands are not in its own sandbox (Codex: Open), where its work and checks have the network;
+ * Strict is its explicit choice.
+ */
+function unattendedProfiles(acp: AcpProfile, role: Role): SandboxProfileId[] {
+	const profiles = itemProfiles(acp.id).filter(p => acp.profiles.includes(p));
+	if (role !== "part" && role !== "repair") return profiles;
+	return [...profiles.filter(p => !acp.sandboxedOn.includes(p)), ...profiles.filter(p => acp.sandboxedOn.includes(p))];
 }
 
 /** Windlass, at any place: its own models run on the ChatGPT plan, a `provider/…` model on that provider's key. */
@@ -326,6 +334,11 @@ function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {
 		});
 	if (unattended(role) && sandboxed)
 		notes.push({ code: "leaving_sandbox_ends_step", message: `If ${name} asks to leave its sandbox, the step ends.` });
+	if (sandboxed && caps.checks === "platform")
+		notes.push({
+			code: "checks_sandboxed",
+			message: `The platform runs your repository's saved checks in a sandbox like ${name}'s: without network or environment variables, and with the home's caches read-only.`,
+		});
 	if (unattended(role) && !caps.reportScreenshots)
 		notes.push({ code: "no_screenshots", message: `${name} files no screenshots with its report.` });
 	if (acp && caps.platformTools.includes("publish"))
@@ -386,7 +399,7 @@ function refusal(ask: Ask, profile: SandboxProfileId): Refusal | null {
 	const entry = acp ? machine.harnesses?.find(h => h.id === acp.id) : undefined;
 	if (acp && !entry) return { code: "machine_lacks_agent" };
 	if (acp) {
-		const profiles = unattended(role) ? unattendedProfiles(acp) : acp.profiles;
+		const profiles = unattended(role) ? unattendedProfiles(acp, role) : acp.profiles;
 		if (!profiles.includes(profile)) return { code: "agent_needs_isolation", allowed: isolationsOf(profiles) };
 	}
 	if (machine.allowedProfiles && !machine.allowedProfiles.some(id => id === profile))
@@ -438,11 +451,11 @@ function judge(ask: Ask, profile: SandboxProfileId): Availability {
 	return { ok: false, code: found.code, message: rule.says(words), ...(fix && { fix }) };
 }
 
-/** The profiles the place lists, the agent's own default for unattended work first (`itemProfiles`: Codex's is Strict). */
+/** The profiles the place lists, the one for unattended work first (`unattendedProfiles`: Codex's is Strict for a Quick item, Open for a part). */
 function candidates(ask: Omit<Ask, "profile">): SandboxProfileId[] {
 	const listed = (ask.place.kind === "hosted" ? ask.place.profiles : ask.place.machine.profiles).map(p => p.id);
 	const acp = machineHarness(ask.agent);
-	const first = acp && unattended(ask.role) && ask.place.kind === "machine" ? unattendedProfiles(acp) : [];
+	const first = acp && unattended(ask.role) && ask.place.kind === "machine" ? unattendedProfiles(acp, ask.role) : [];
 	return [...first.filter(id => listed.includes(id)), ...listed.filter(id => !first.includes(id))];
 }
 
