@@ -154,9 +154,7 @@ import {
 	type Wait,
 	isHostedSize,
 	HOSTED_SIZES,
-	MACHINE_HARNESS_IDS,
 } from "../contract.js";
-import { hostedAgentScreenshots } from "../sandbox/hosted-settings.js";
 import { createItem, RULES } from "../factory/blueprint.js";
 import { finishedItems } from "../factory/usage-summary.js";
 import { sources, thirdParty, untrustedWords } from "../factory/untrusted.js";
@@ -2099,7 +2097,7 @@ export async function placementInventory(
 		snapshotPlaces: fresh,
 		screenshotsEnabled: config.factory.screenshots,
 		screenshotStorage: !!attachmentStore(),
-		hostedAgentScreenshots: MACHINE_HARNESS_IDS.filter(id => hostedAgentScreenshots(id)),
+		hostedAgentScreenshots: config.hostedAgentScreenshots,
 		repositoryScreenshots: Object.fromEntries(
 			Object.entries(defaults.repositories).map(([alias, r]) => [alias, r.screenshots]),
 		),

@@ -1592,6 +1592,7 @@ function machineReport(
 }
 import { plannerMachines, machineDetails } from "../server/src/machines/details.js";
 import { choosePlacement } from "../server/src/factory/placement.js";
+import { reportedCodexModes } from "../server/src/sandbox/codex-modes.js";
 import type { MachineSummary, PlacementNeeds, SubtaskAgent } from "../server/src/contract.js";
 function placementFeature(
 	machines: MachineSummary[],
@@ -2667,6 +2668,32 @@ test("a re-plan can't keep a machine agent on a subtask it moves out of the hard
 	assert.equal(fit.decision, undefined);
 	assert.equal(fit.permanent, true);
 	assert.match(String(fit.refused), /Claude Code runs only in Open isolation on “Mac”/);
+});
+
+test("a Codex part that needs screenshots, asked for in Strict, is told to choose Open", () => {
+	// Codex takes no screenshots in Strict, where its commands run in its own sandbox; a part never runs there.
+	const codex = {
+		id: "codex",
+		adapter: "fixture",
+		image: "fixture",
+		signIn: "none",
+		method: "chatgpt",
+		keyRelay: true,
+		screenshots: true,
+		modes: reportedCodexModes(true),
+	} as const;
+	const fit = choosePlacement(
+		{
+			...mixedPlan().subtasks[0],
+			agent: { harness: "codex" },
+			needs: { profile: "docker-windlass-sandbox" as const, screenshots: true },
+		},
+		{ preferred: { kind: "machine", machineId: macId }, alternatives: [] },
+		{ machines: plannerMachines([agentMac({ harnesses: [codex] as never })]), hostedProfiles: [] },
+	);
+	assert.equal(fit.decision, undefined);
+	assert.equal(fit.permanent, true);
+	assert.equal(fit.refused, "Codex runs only in Open isolation on “Mac”. Choose Open isolation.");
 });
 
 test("a Windlass subtask choosing only an effort is held to the feature's model at approval", () => {

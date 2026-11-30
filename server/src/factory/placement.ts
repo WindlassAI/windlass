@@ -23,7 +23,6 @@ import {
 	type HostedCredential,
 	capabilitiesOf,
 	machineScreenshots,
-	reportsScreenshots,
 	usesAccountModels,
 	windlassProvider,
 	hostedCatalog,
@@ -248,6 +247,7 @@ const machineFacts = (m: Machine): MachineFacts => ({
 	arch: m.arch,
 	allowedProfiles: m.allowedProfiles,
 	egress: m.egress,
+	screenshots: m.screenshots,
 	warnings: [],
 	profiles: MACHINE_PROFILES.map(id => ({ id, available: true })),
 	harnesses: m.harnesses,
@@ -298,7 +298,7 @@ function capabilityFit(
 	const runner = runnerProblem(machine.warnings);
 	if (runner) return { text: runner };
 	const harness = subtaskHarness(task);
-	// Whether the profile lets the agent take them is judged once the profile is chosen (`candidate`).
+	// A part never runs where its agent's commands are in its own sandbox, which takes none (availability.ts, `unattendedProfiles`).
 	const screenshots = capabilitiesOf(harness).reportScreenshots && machineScreenshots(machine, harness);
 	const tags = new Set([
 		...machine.tags,
@@ -425,6 +425,7 @@ function candidate(
 						available: true,
 						...(keyProfiles.includes(id) && { platformKeys: true as const }),
 					})),
+					agentScreenshots: inventory.hostedAgentScreenshots,
 				},
 				...(needs.profile && { profile: needs.profile }),
 				credentials: credentialsOf(inventory.hostedCredentials ?? []),
@@ -492,11 +493,6 @@ function candidate(
 				refused: `Hosted sandboxes on this deployment have no ${harnessName(harness)} screenshots image. Run this part on a machine that has one, or choose Windlass.`,
 				permanent: true,
 			};
-		if (needs.screenshots && profile && !reportsScreenshots(harness, profile))
-			return {
-				refused: `${harnessName(harness)} takes no screenshots on the ${isolationName(profile)} profile.`,
-				permanent: true,
-			};
 		return {
 			decision: {
 				...destination,
@@ -556,8 +552,6 @@ function candidate(
 		return wanted
 			? never(`the selected profile ${wanted} is unavailable. Choose an available profile`)
 			: notNow("no available owner-allowed profile matches");
-	if (needs.screenshots && !reportsScreenshots(harness, profile))
-		return never(`${harnessName(harness)} takes no screenshots on the ${isolationName(profile)} profile`);
 	const free = freeMachineSlots(slots);
 	if (m.sandboxes.running >= (m.sandboxes.maxRunning ?? Infinity))
 		return { wait: `‘${m.name}’ is at its running sandbox limit.` };

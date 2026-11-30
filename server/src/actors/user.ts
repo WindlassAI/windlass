@@ -1306,7 +1306,9 @@ async function makeSession(
 		const verdict = availability({
 			agent: harness,
 			role: item ? "quick" : "session",
-			place: machine ? { kind: "machine", machine } : { kind: "hosted", profiles },
+			place: machine
+				? { kind: "machine", machine }
+				: { kind: "hosted", profiles, agentScreenshots: config.hostedAgentScreenshots },
 			profile: input.profile,
 			credentials: credentialsOf(credentials ?? []),
 			repo: false,

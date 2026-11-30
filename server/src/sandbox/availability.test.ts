@@ -615,3 +615,28 @@ test("an agent that builds Plan-first parts plans the items it builds, where it 
 	// Nobody watches planning: the agent must be paid for there already.
 	assert.equal(plan("claude", machines.signedOut), "nothing_pays");
 });
+
+test("an agent's report says it files no screenshots unless the place has its screenshots image", () => {
+	const screenshotNote = (agent: HarnessId, place: Place, profile?: SandboxProfileId) => {
+		const result = availability({ agent, role: "quick", place, credentials: everything, ...(profile && { profile }) });
+		assert.ok(result.ok, `${agent} runs a Quick item here`);
+		return result.notes.some(n => n.code === "no_screenshots");
+	};
+	// Hosted, by the deployment's list (WLP_HOSTED_AGENT_SCREENSHOTS): unset, as on a deployment without the images, none.
+	assert.equal(screenshotNote("claude", hosted, "e2b-open"), true);
+	assert.equal(screenshotNote("claude", { ...hosted, agentScreenshots: ["claude"] }, "e2b-open"), false);
+	assert.equal(screenshotNote("codex", { ...hosted, agentScreenshots: ["claude"] }, "e2b-open"), true);
+	assert.equal(screenshotNote("windlass", hosted, "e2b"), false);
+	// On a machine, by its runner's report: started with --screenshots, and holding that agent's screenshots image.
+	const shots = (machine: MachineSummary, agents: boolean): MachineSummary => ({
+		...machine,
+		screenshots: true,
+		harnesses: machine.harnesses?.map(h => ({ ...h, ...(agents && { screenshots: true as const }) })),
+	});
+	assert.equal(screenshotNote("claude", on(machines.ready)), true);
+	assert.equal(screenshotNote("claude", on(shots(machines.ready, false))), true);
+	assert.equal(screenshotNote("claude", on(shots(machines.ready, true))), false);
+	// Never where the agent's commands run in its own sandbox: Codex in Strict.
+	assert.equal(screenshotNote("codex", on(shots(machines.ready, true)), "docker-windlass-sandbox"), true);
+	assert.equal(screenshotNote("codex", on(shots(machines.ready, true)), "docker-hardened"), false);
+});

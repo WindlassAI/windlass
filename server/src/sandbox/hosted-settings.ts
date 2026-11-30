@@ -99,13 +99,28 @@ export function readAgentScreenshots(env: NodeJS.ProcessEnv): readonly MachineHa
 	return MACHINE_HARNESS_IDS.filter(id => named.includes(id));
 }
 
+let listedAgentScreenshots: { raw: string | undefined; ids: readonly MachineHarnessId[] } | undefined;
+/**
+ * This process's `WLP_HOSTED_AGENT_SCREENSHOTS`, parsed once per value. The server's configuration reads it as it
+ * starts (`config.hostedAgentScreenshots`), so a wrong id stops the boot rather than every placement.
+ */
+export function agentScreenshotsSetting(): readonly MachineHarnessId[] {
+	const raw = process.env.WLP_HOSTED_AGENT_SCREENSHOTS;
+	if (!listedAgentScreenshots || listedAgentScreenshots.raw !== raw)
+		listedAgentScreenshots = { raw, ids: readAgentScreenshots(process.env) };
+	return listedAgentScreenshots.ids;
+}
+
 /**
  * Whether a hosted sandbox for this agent asking for screenshots gets the agent's screenshots image: Windlass
  * always (the screenshots sandbox image), another agent where `WLP_HOSTED_AGENT_SCREENSHOTS` lists it. Every
  * hosted provider, the turn and placement ask this one question.
  */
-export function hostedAgentScreenshots(harness: string | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
-	return !machineHarness(harness) || readAgentScreenshots(env).some(id => id === harness);
+export function hostedAgentScreenshots(
+	harness: string | undefined,
+	listed: readonly string[] = agentScreenshotsSetting(),
+): boolean {
+	return !machineHarness(harness) || listed.some(id => id === harness);
 }
 
 export function offeredSize(settings: { sizes: readonly HostedSize[] }, wanted: HostedSize = "small"): HostedSize {
