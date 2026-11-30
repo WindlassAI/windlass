@@ -369,14 +369,18 @@ export const PLAN_OFF = "Your ChatGPT plan isn't enabled for hosted runs on this
 /** `chatgpt_plan_off`'s detail where the account has a key whose models it could choose. */
 const WITH_KEYS = "keys";
 
-const planOffFix = (agent: string, withKeys: boolean, machines: boolean): Fix => ({
+/** Where the person connects plans and keys, as a fix names it: " on Connections", or nothing on that page itself. */
+type OnPage = " on Connections" | "";
+const ON_CONNECTIONS: OnPage = " on Connections";
+
+const planOffFix = (agent: string, withKeys: boolean, machines: boolean, on: OnPage = ON_CONNECTIONS): Fix => ({
 	text: withKeys
 		? machines
 			? `Run ${agent} on your own machine, or choose a model of one of your keys.`
 			: "Choose a model of one of your keys."
 		: machines
-			? `Run ${agent} on your own machine, or add a key on Connections.`
-			: "Add a key on Connections.",
+			? `Run ${agent} on your own machine, or add a key${on}.`
+			: `Add a key${on}.`,
 	where: "connections",
 });
 
@@ -388,6 +392,7 @@ function windlassUnpaid(
 	agent: string,
 	model: string | undefined,
 	{ planMay, keys, signedIn, machines }: Unpaid,
+	on: OnPage = ON_CONNECTIONS,
 ): { says: string; fix: Fix } {
 	// Where the plan may not pay here, a machine is offered only where the deployment has them, and on one the
 	// ChatGPT sign-in is what pays: without it, connecting it is part of the fix.
@@ -396,35 +401,40 @@ function windlassUnpaid(
 		: `connect your ChatGPT plan and run ${agent} on your own machine`;
 	const elsewhere = machines ? `, or ${machine}.` : ".";
 	if (!model) {
-		const text = planMay
-			? "Connect your ChatGPT plan or add a key on Connections."
-			: `Add a key on Connections${elsewhere}`;
+		const text = planMay ? `Connect your ChatGPT plan or add a key${on}.` : `Add a key${on}${elsewhere}`;
 		return { says: `Nothing connected can pay for ${agent}.`, fix: { text, where: "connections" } };
 	}
 	const text = windlassProvider(model)
-		? "Add a key for its provider on Connections, or choose another model."
+		? `Add a key for its provider${on}, or choose another model.`
 		: planMay
 			? keys
-				? "Connect your ChatGPT plan on Connections, or choose a model of one of your keys."
-				: "Connect your ChatGPT plan on Connections, or add a key and choose one of its models."
+				? `Connect your ChatGPT plan${on}, or choose a model of one of your keys.`
+				: `Connect your ChatGPT plan${on}, or add a key and choose one of its models.`
 			: keys
 				? `Choose a model of one of your keys${elsewhere}`
-				: `Add a key on Connections and choose one of its models${elsewhere}`;
+				: `Add a key${on} and choose one of its models${elsewhere}`;
 	return { says: `Nothing connected can pay for ${model} with ${agent}.`, fix: { text, where: "connections" } };
 }
 
 /**
  * Why what the account connected cannot pay for Windlass with `model` (absent: the account's default), in the launch
- * check's one line; null when it can. A turn that finds the same says this (agent-session.ts).
+ * check's one line; null when it can. A turn that finds the same says this (agent-session.ts). `onConnections`: the
+ * same sentence as the Connections page says it, which does not send the person to the page they are on.
  */
-export function windlassRefusal(credentials: Credentials, model?: string): string | null {
+export function windlassRefusal(
+	credentials: Credentials,
+	model?: string,
+	{ onConnections = false }: { onConnections?: boolean } = {},
+): string | null {
 	const found = windlassPayer(credentials, model);
 	if (!found) return null;
 	const agent = harnessName(DEFAULT_AGENT);
+	const on: OnPage = onConnections ? "" : ON_CONNECTIONS;
+	const unpaid = found.unpaid ?? UNPAID;
 	const { says, fix } =
 		found.code === "chatgpt_plan_off"
-			? { says: PLAN_OFF, fix: planOffFix(agent, found.detail === WITH_KEYS, (found.unpaid ?? UNPAID).machines) }
-			: windlassUnpaid(agent, found.detail, found.unpaid ?? UNPAID);
+			? { says: PLAN_OFF, fix: planOffFix(agent, found.detail === WITH_KEYS, unpaid.machines, on) }
+			: windlassUnpaid(agent, found.detail, unpaid, on);
 	return `${says} ${fix.text}`;
 }
 

@@ -7,7 +7,7 @@ import type { HarnessId, MachineSummary, PayWithChoice, PayWithPatch } from "@co
 import { usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { useCallback, useEffect, useState } from "react";
 import type { Connections } from "../../../server/src/sandbox/connected-default.js";
-import { type ConnectionInputs, connectionsOf } from "../lib/connections";
+import { type ConnectionInputs, chatgptPlanUsable, connectionsOf } from "../lib/connections";
 import { useApp, useAuth } from "./app";
 import { PROVIDERS_CHANGED, readKeysAndPlans, useChatgpt, watchModelChanges } from "./hooks";
 
@@ -50,7 +50,7 @@ export function useConnectionInputs(): {
 		read && (demo || chatgpt.status || chatgpt.error)
 			? {
 					...read,
-					chatgpt: Boolean(chatgpt.status?.connected),
+					chatgpt: chatgptPlanUsable(Boolean(chatgpt.status?.connected), read.plans),
 					canConnectChatgpt: !demo,
 					chatgptAccount: chatgpt.status?.email ?? null,
 					machinesOffered: platform.info?.machines != null,
