@@ -197,6 +197,8 @@ export interface AcpProfile {
 	 * can change no more than the agent's own commands can (platform-checks.ts, `isolatedCommand`).
 	 */
 	readOnlyInWorkspace: readonly string[];
+	/** Where, under the agent user's home, the agent keeps its sign-in and session data: hidden from the platform's checks (platform-checks.ts `HOME_MASKS`). */
+	homeData: readonly string[];
 	/**
 	 * How a work item counts the tokens this agent reports. "budget": against the item's token budget (an
 	 * API key, billed by token). "subscription": shown, never counted, since a subscription is not billed by
@@ -253,6 +255,7 @@ export const CLAUDE: AcpProfile = {
 	itemModes: { "docker-hardened": "bypassPermissions" },
 	sandboxedOn: [],
 	readOnlyInWorkspace: [],
+	homeData: [".claude", ".claude.json"],
 	itemTokens: "sign-in",
 	itemSignIns: ["subscription", "api-key"],
 	items: true,
@@ -277,6 +280,7 @@ export const OPENCODE: AcpProfile = {
 	itemModes: { "docker-hardened": "build" },
 	sandboxedOn: [],
 	readOnlyInWorkspace: [],
+	homeData: [".local/share/opencode", ".config/opencode"],
 	itemTokens: "budget",
 	items: true,
 	subtasks: true,
@@ -303,6 +307,8 @@ export const CODEX: AcpProfile = {
 	sandboxedOn: ["docker-windlass-sandbox"],
 	// Workspace access: Codex's commands can change the workspace but these (docs/codex.md).
 	readOnlyInWorkspace: [".git", ".agents", ".codex", ".aws"],
+	// CODEX_HOME is root's, outside the home (/opt/wlp-codex/home); a ~/.codex would be its default.
+	homeData: [".codex"],
 	itemTokens: "sign-in",
 	itemSignIns: ["chatgpt", "api-key"],
 	items: true,
