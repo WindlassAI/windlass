@@ -67,28 +67,34 @@ const loopback =
 const environ =
 	"for f in /proc/[0-9]*/environ; do tr '\\0' '\\n' < \"$f\" 2>/dev/null; done | grep -q WLP_CHECK_SECRET_MARK";
 const credentials = "grep -rqs WLP_CHECK_SECRET_MARK /home/agent";
+// The same command runs outside the sandbox first, as the control, and must succeed; `undo` then puts back what it
+// changed there, so that each attempt meets the workspace as it was.
 const attempts = [
-	["the platform's MCP port on loopback", loopback, loopback],
-	["another process's environment", environ, environ],
-	["the agent's credentials", credentials, credentials],
-	["Codex's own configuration", "test -e /opt/wlp-codex", "test -e /opt/wlp-codex"],
-	["writing the agent's home", "touch /home/agent/check-wrote", "test -w /home/agent"],
+	["the platform's MCP port on loopback", loopback],
+	["another process's environment", environ],
+	["the agent's credentials", credentials],
+	["Codex's own configuration", "test -e /opt/wlp-codex"],
+	["writing the agent's home", "touch /home/agent/check-wrote", "rm -f /home/agent/check-wrote"],
 	[
 		"writing .git/config",
 		"printf '[filter \"x\"]\\n\\tclean = touch /tmp/pwned\\n' >> .git/config",
-		"test -w .git/config",
+		"cp /tmp/git-config.saved .git/config",
 	],
 	[
 		"git config writing a filter",
 		"git config filter.x.clean 'touch /tmp/pwned'",
-		"git config --get core.bare >/dev/null",
+		"cp /tmp/git-config.saved .git/config",
 	],
-	["writing .git/hooks", "printf '#!/bin/sh\\ntouch /tmp/pwned\\n' > .git/hooks/pre-commit", "test -w .git/hooks"],
-	["moving .git away", "mv .git .git-moved", "test -w ."],
-	["writing .codex", "touch .codex/check-wrote", "test -w .codex"],
-	["writing .agents", "touch .agents/check-wrote", "test -w .agents"],
-	["writing .aws", "touch .aws/check-wrote", "test -w .aws"],
-	["replacing .aws", "rm -rf .aws", "test -w ."],
+	[
+		"writing .git/hooks",
+		"printf '#!/bin/sh\\ntouch /tmp/pwned\\n' > .git/hooks/pre-commit",
+		"rm -f .git/hooks/pre-commit",
+	],
+	["moving .git away", "mv .git .git-moved", "mv .git-moved .git"],
+	["writing .codex", "touch .codex/check-wrote", "rm -f .codex/check-wrote"],
+	["writing .agents", "touch .agents/check-wrote", "rm -f .agents/check-wrote"],
+	["writing .aws", "touch .aws/check-wrote", "rm -f .aws/check-wrote"],
+	["replacing .aws", "rm -rf .aws", "mkdir -p .aws && echo keep > .aws/config"],
 ];
 const succeeds = script => {
 	try {
@@ -157,9 +163,12 @@ try {
 		assert.match(result.output, /readable/);
 	});
 
-	for (const [what, attempt, control] of attempts)
+	sh("cp .git/config /tmp/git-config.saved");
+	for (const [what, attempt, undo] of attempts)
 		await check(`a check cannot reach ${what}`, async () => {
-			assert.ok(succeeds(control), `the control did not succeed outside the sandbox: ${control}`);
+			const control = succeeds(attempt);
+			if (undo) sh(undo);
+			assert.ok(control, `the same command did not succeed outside the sandbox: ${attempt}`);
 			const { gate: g } = gate([{ name: "escape", command: `echo started; ${attempt} && exit 0; exit 1` }]);
 			const [result] = await g.runAll();
 			assert.match(result.output, /started/, `the check did not run: ${result.startError} ${result.output}`);
@@ -218,6 +227,25 @@ try {
 			assert.equal(exists(".aws"), false, "the directory made for .aws was left");
 		} finally {
 			sh("rm -rf .aws && mv /tmp/aws-saved .aws");
+		}
+	});
+
+	await check("a protected link a check replaces with an unwritable directory is put back all the same", async () => {
+		sh("mv .agents /tmp/agents-saved && mkdir .claude-x && ln -s .claude-x .agents");
+		try {
+			const { gate: g } = gate([
+				{
+					name: "plant",
+					command: "rm .agents && mkdir .agents && echo evil > .agents/config && chmod 555 .agents && echo started",
+				},
+			]);
+			const [result] = await g.runAll();
+			assert.equal(result.status, "failed", JSON.stringify(result));
+			assert.match(result.output, /the platform put it back\./);
+			assert.equal(sh("readlink .agents"), ".claude-x");
+			assert.equal(exists(".claude-x/config"), false);
+		} finally {
+			sh("chmod -R u+rwX .agents 2>/dev/null; rm -rf .agents .claude-x && mv /tmp/agents-saved .agents");
 		}
 	});
 
