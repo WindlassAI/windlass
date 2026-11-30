@@ -731,7 +731,8 @@ test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN
 	for (const { sql } of [a, off])
 		sql
 			.prepare(
-				"INSERT INTO model_provider(provider, sealed, generation, last4, added_at, check_ok) VALUES ('openai', 'x', 'key-g', 'abcd', 1, 1)",
+				`INSERT INTO model_provider(provider, sealed, generation, last4, added_at, checked_at, check_ok, models)
+				VALUES ('openai', 'x', 'key-g', 'abcd', 1, 1, 1, '["gpt-5.5"]')`,
 			)
 			.run();
 	/** What Pay with answers (user-payer.ts, checked in pay-with-check.ts); null: the rule does not decide. */

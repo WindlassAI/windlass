@@ -77,13 +77,15 @@ export type WindlassLists = { windlass?: PlaceList | null; windlassHosted?: Plac
 
 /**
  * The lists an item keeps after a placement inventory brought `models`: only what the rule reads (`PlaceList`), a
- * known list never replaced by one that could not be read (null), and `kept` itself where nothing changed, so that an
- * unchanged inventory writes nothing.
+ * known list never replaced by one that could not be read (null, or a stand-in), and `kept` itself where nothing
+ * changed, so that an unchanged inventory writes nothing.
  */
 export function keptWindlassLists(kept: WindlassLists | undefined, models: AgentModels): WindlassLists | undefined {
 	const next: WindlassLists = { ...kept };
 	for (const key of ["windlass", "windlassHosted"] as const) {
 		const list = models[key];
+		// A stand-in in place of a list that could not be read never replaces a known one, as null does not.
+		if (list?.standIn && next[key]) continue;
 		if (list) {
 			const { defaultModel, standIn } = list;
 			next[key] = {

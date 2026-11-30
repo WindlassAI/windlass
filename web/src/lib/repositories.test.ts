@@ -501,3 +501,19 @@ describe("the work items' counts, from the live feed", () => {
 		expect(feedRepositories(null)).toEqual([]);
 	});
 });
+
+describe("a saved model under a stand-in list", () => {
+	it("is kept and shown as saved: a list made up in place of an unreadable plan's judges nothing", () => {
+		const standIn = {
+			source: "unavailable" as const,
+			standIn: true as const,
+			fetchedAt: null,
+			defaultModel: "gpt-6.1-sol",
+			models: [{ id: "gpt-6.1-sol", name: null, efforts: ["high"] }],
+		};
+		const saved = { profile: null, model: "gpt-real-7", updatedAt: 1 };
+		const choices = startingChoices(saved, null, standIn);
+		expect([choices.model, choices.ignored.model]).toEqual(["gpt-real-7", null]);
+		expect(startingModel("", choices, standIn)).toBe("gpt-real-7");
+	});
+});

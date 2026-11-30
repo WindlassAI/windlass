@@ -276,9 +276,17 @@ export class ModelProblem extends Error {
 export const uncheckedProviderModel = (provider: ModelProvider): string =>
 	`is not in your checked ${PROVIDER_NAMES[provider]} models. Add or check your ${PROVIDER_NAMES[provider]} key on Connections.`;
 
+/**
+ * Whether `list` says nothing of `model`: a stand-in made up in place of a plan's list that could not be read
+ * (`ModelList.standIn`) knows none of the plan's models, so it refuses none of them, nor their efforts; the turn says
+ * if one is truly gone. A key's model is held to the keys' part of the list, which is real.
+ */
+const unknownTo = (list: ModelList, model: string) => !!list.standIn && !windlassProvider(model);
+
 /** Why a model that was named cannot be used, in a sentence that says whose list it is not in; null when the list has it. */
 export function modelRefusal(list: ModelList, named: unknown): string | null {
 	if (typeof named === "string" && list.models.some(model => model.id === named)) return null;
+	if (typeof named === "string" && named !== "" && unknownTo(list, named)) return null;
 	const provider = typeof named === "string" && windlassProvider(named);
 	if (provider && list.source !== "harness") return `That model ${uncheckedProviderModel(provider)}`;
 	const names = list.models.map(model => model.id).join(", ");
@@ -301,6 +309,7 @@ export function chosenModel(list: ModelList, asked: unknown): string {
  * for one of its models is taken; the turn says so where the model then runs at its default instead.
  */
 export function checkItemEffort(list: ModelList, model: string, effort: unknown, harness: boolean): void {
+	if (unknownTo(list, model)) return;
 	const listed = list.models.find(candidate => candidate.id === model)?.efforts ?? [];
 	if (harness && listed.length === 0 && model !== list.defaultModel) {
 		const any = [...new Set(list.models.flatMap(candidate => candidate.efforts))];
@@ -319,6 +328,7 @@ export function checkItemEffort(list: ModelList, model: string, effort: unknown,
 
 /** Whether `model` accepts `effort`; a model the list does not have is taken to. */
 function takesEffort(list: ModelList, model: string, effort: unknown): boolean {
+	if (typeof effort === "string" && unknownTo(list, model)) return true;
 	const efforts = list.models.find(candidate => candidate.id === model)?.efforts;
 	return typeof effort === "string" && (efforts === undefined || efforts.includes(effort));
 }
