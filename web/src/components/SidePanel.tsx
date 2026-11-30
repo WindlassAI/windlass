@@ -232,27 +232,14 @@ function WhereItRuns({
 				<span className="panel-where-place" title={place}>
 					{place}
 				</span>
+				<span className="panel-where-profile">{profile.name}</span>
 				{size ? <span className="panel-where-size">{size}</span> : null}
 			</p>
-			{/* Two facts, each labelled: how commands are isolated, and what the sandbox reaches. */}
-			<dl className="panel-facts-pair">
-				<div className="panel-fact-row">
-					<dt className="panel-network-label">Isolation:</dt>
-					<dd>
-						{/* The profile's own name, said as isolation, so "Open" beside a network line is not read as an open network. */}
-						<span className="panel-where-profile">{profile.name}</span>{" "}
-						<span className="panel-network">
-							{profile.approval === "full" ? "(commands not confined)" : "(commands confined)"}
-						</span>
-					</dd>
-				</div>
-				{network ? (
-					<div className="panel-fact-row">
-						<dt className="panel-network-label">Network:</dt>
-						<dd className="panel-network">{network}</dd>
-					</div>
-				) : null}
-			</dl>
+			{network ? (
+				<p className="panel-network">
+					<span className="panel-network-label">Network:</span> {network}
+				</p>
+			) : null}
 			<IsolationOutcomes
 				outcomes={isolationOutcomes(profile, claude, summary.place.kind === "machine" ? egress : undefined)}
 			/>
@@ -743,7 +730,7 @@ export function SidePanel({
 	network,
 }: {
 	egress?: EgressMode;
-	/** Hosted: what its sandbox reaches, in words (lib/machines.ts `hostedSessionNetwork`), on a line of its own beside the isolation. */
+	/** Hosted: what its sandbox reaches, in words (lib/machines.ts `hostedSessionNetwork`), on a line of its own. */
 	network?: string;
 	hosted?: boolean;
 	domains?: number;

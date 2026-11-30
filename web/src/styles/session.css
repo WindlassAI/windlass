@@ -3581,23 +3581,9 @@ dd.kv-clip > svg {
 	line-height: 18px;
 	white-space: nowrap;
 }
-/* How commands are isolated and what the sandbox reaches, as two labelled lines: never one statement. */
-.panel-facts-pair {
-	display: grid;
-	gap: 4px;
-	margin: -2px 0 10px;
-}
-.panel-fact-row {
-	display: grid;
-	grid-template-columns: 68px 1fr;
-	align-items: baseline;
-	gap: 6px;
-}
-.panel-fact-row dd {
-	margin: 0;
-	min-width: 0;
-}
+/* What a hosted sandbox reaches, on a line of its own: a repository's setting may narrow it. */
 .panel-network {
+	margin: -4px 0 10px;
 	font-size: var(--text-12);
 	color: var(--ink-dim);
 }
