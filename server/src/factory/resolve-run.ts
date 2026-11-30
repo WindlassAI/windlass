@@ -192,6 +192,35 @@ export function withConnectedDefault(
 }
 
 /**
+ * Repository setup's settings (and its review's), for `resolveRun` and `runFor` with the setup role: the lowest layer's
+ * agent is the one the account's connections pay for at the place the saved settings name, Hosted when they name none
+ * (`connectedDefault` for the setup role, with that place fixed). A saved agent never steers it (`resolveRun` takes
+ * setup's agent from the lowest layer only), and the default never moves it to a machine: setup runs where the saved
+ * settings or Hosted put it, and where nothing pays there the agent is the fallback, which its launch refuses with
+ * what to connect. Null connections (the demo) leave Windlass.
+ */
+export function setupContext(context: RunContext, connections: Connections | null): RunContext {
+	const place = resolveRun(context, "setup").place;
+	const harness = connections ? connectedDefault(connections, { place }, DEFAULT_ROLES.setup).harness : undefined;
+	return { ...context, deployment: { ...context.deployment, harness } };
+}
+
+/**
+ * Why an answer to a setup question cannot run in the drafter's session, which keeps the agent, isolation and place
+ * it was made with: setup now runs another agent, or in another isolation or place. Null when it may.
+ */
+export function drafterRefusal(
+	drafter: { harness?: HarnessId; profile: SandboxProfileId; place: SandboxPlace },
+	now: { harness: HarnessId; profile: SandboxProfileId | undefined; place: SandboxPlace },
+): string | null {
+	const at = (place: SandboxPlace) => (place.kind === "hosted" ? "hosted" : place.machineId);
+	if (drafter.harness !== now.harness) return "Setup now runs on another agent. Run setup again.";
+	if (drafter.profile !== now.profile || at(drafter.place) !== at(now.place))
+		return "Setup now runs in another isolation or place. Run setup again.";
+	return null;
+}
+
+/**
  * The settings once the item's builder session exists: its agent and place are the item's lowest layer from then on,
  * so a reviewer made later, and the defaults kept, follow the builder, whatever the account connects meanwhile.
  */
@@ -401,9 +430,15 @@ export function resolveRun(
 	const placeLayer = priority.find(([, settings]) => settings.place != null);
 	const planning = PLANNING_ROLES.has(role);
 	const implementation = role === "builder" || role === "part" || role === "repair";
-	// The planner and the reviewer run the item's agent, the one that builds. The plan's critic is Windlass's. (The final
+	// The planner and the reviewer run the item's agent, the one that builds. Setup runs the agent the account's
+	// connections pay for (the deployment layer's), never a saved one. The plan's critic is Windlass's. (The final
 	// summary is a turn of the item's own session, so it runs the builder's agent and has no run of its own.)
-	const agentLayer = implementation || role === "reviewer" || role === "planner" ? agentLayerOf(layers) : undefined;
+	const agentLayer =
+		implementation || role === "reviewer" || role === "planner"
+			? agentLayerOf(layers)
+			: role === "setup"
+				? agentLayerOf(layers.slice(0, 1))
+				: undefined;
 	const place = placeLayer?.[1].place ?? "hosted";
 	const agent = agentLayer?.[1].harness ?? "windlass";
 	const values: RunValues = {

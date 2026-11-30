@@ -11,6 +11,7 @@ import {
 	MAX_TITLE_CHARS,
 	type AccountDefaults,
 	type GithubId,
+	type HarnessId,
 	type ItemFeed,
 	type ItemSummary,
 	type ModelList,
@@ -22,9 +23,10 @@ import {
 	type SessionSummary,
 } from "@contract";
 import { keyOf } from "../../../server/src/codehost/ref.js";
-import { windlassProvider } from "../../../server/src/sandbox/harnesses.js";
+import { usesAccountModels, windlassProvider } from "../../../server/src/sandbox/harnesses.js";
 import { uncheckedProviderModel } from "../../../server/src/account-models.js";
 import { cleanModelName } from "./models";
+import { HARNESS_NAMES } from "./acp";
 
 // ---- the user's own agents, and the sessions of their work items -------------------------------------
 
@@ -353,6 +355,35 @@ export function startingModel(
 	if (chosen !== "" && (models === null || unknown || models.models.some(model => model.id === chosen))) return chosen;
 	if (choices.model !== null) return choices.model;
 	return models?.defaultModel ?? "";
+}
+
+/**
+ * A model the person picked, kept whatever agent runs: the composer and the New item dialog judge it with this. It is
+ * used while the list of the agent that runs here offers it (a stand-in list takes any model of no key's provider, as
+ * `startingModel` judges it); while it does not, no model is used, the agent runs its default, and `note` says so and
+ * why. Nothing is sent that launch would refuse, and nothing picked is forgotten unsaid: back where it is offered, it
+ * applies again. A list not read yet judges nothing. `pickedFor` is the agent it was picked under, where known; `name`
+ * the model's name as that agent's list gave it.
+ */
+export function keptModel(
+	picked: string,
+	agent: HarnessId,
+	list: ModelList | null,
+	pickedFor: HarnessId | null = null,
+	name?: string | null,
+): { model: string; note: string | null } {
+	if (picked === "" || list === null) return { model: picked, note: null };
+	const standIn = usesAccountModels(agent) && list.standIn && !windlassProvider(picked);
+	if (standIn || list.models.some(model => model.id === picked)) return { model: picked, note: null };
+	const shown = name || cleanModelName(picked);
+	const here = `${HARNESS_NAMES[agent]} here runs its default. Pick a model or switch back.`;
+	return {
+		model: "",
+		note:
+			pickedFor && pickedFor !== agent
+				? `${shown} is ${HARNESS_NAMES[pickedFor]}'s model; ${here}`
+				: `${shown} is not one of ${HARNESS_NAMES[agent]}'s models here; it runs its default. Pick a model or switch back.`,
+	};
 }
 
 /** Keep the repository selected when opening the composer from the agents home. */

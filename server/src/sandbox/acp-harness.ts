@@ -754,6 +754,9 @@ export class AcpHarness implements Harness {
 			const served = mcp !== null && bridged && object(caps.mcpCapabilities).acp === true;
 			if (input.onReview && !served)
 				throw new Error(`${profile.name} needs a harness image with MCP support to file a review.`);
+			if ((input.onSetup || input.onSetupReview) && !served)
+				throw new Error(`${profile.name} needs a harness image with MCP support to file repository guides.`);
+			if (served) input.onHostTools?.([...tools.keys()]);
 			if (mcp && !served)
 				input.onAcpNote?.(
 					`${profile.name} here cannot take the platform's tools, so this turn has no ${[...tools.keys()].join(" or ")}. A newer harness image on the machine has them.`,

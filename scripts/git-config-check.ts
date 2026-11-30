@@ -23,11 +23,13 @@ import {
 	WORKSPACE_HEAD_COMMAND,
 	WORKSPACE_RESET_COMMAND,
 	WORKSPACE_STATUS_COMMAND,
+	commitBuildBody,
+	commitBuildInput,
 	commitScript,
 	inputsGuard,
 	mergeBaseScript,
 	probeScript,
-	restorePathsScript,
+	readListing,
 	reviewCheckoutScript,
 	trackedFilesCommand,
 	unsafeWorkspace,
@@ -481,11 +483,10 @@ try {
 		);
 		clearMarks();
 	}
-	// What a check of a prepared environment changed goes back, and a repository setup's dropped draft file is restored.
+	// What a check of a prepared environment changed goes back.
 	writeFileSync(join(workspace, "a.txt"), "changed by a check\n");
 	for (const [what, script] of [
 		["putting back what an environment's checks changed", WORKSPACE_RESET_COMMAND],
-		["restoring a dropped draft file", restorePathsScript(base, '"a.txt"')],
 	] as const) {
 		writeFileSync(join(workspace, "a.txt"), "changed\n");
 		const result = await bash(script, workspace);
@@ -493,6 +494,33 @@ try {
 			`${what} runs, puts a.txt back, and runs nothing configured`,
 			result.code === 0 && readFileSync(join(workspace, "a.txt"), "utf8") === "one\n" && ran() === "",
 			`exit ${result.code}: ${(result.stdout + result.stderr).slice(-600)} ${ran()}`,
+		);
+		clearMarks();
+	}
+	// Repository setup's commit, built in a transport directory of its own from the fetched commits (here a bare
+	// copy of the workspace's, whose .gitattributes sends every file through the evil filter), with the hostile home.
+	{
+		const transport = join(scratch, "wlp-setup-build");
+		mkdirSync(transport, { recursive: true });
+		fixtureGit(root, "clone", "-q", "--bare", "--no-local", workspace, join(transport, "repo"));
+		const build = {
+			parent: base,
+			scanned: base,
+			pushed: null,
+			edits: [
+				{ kind: "file" as const, path: "AGENTS.md", content: "# Guide\n" },
+				{ kind: "restore" as const, path: "a.txt" },
+			],
+			message: "docs: add repository guides",
+			author,
+		};
+		writeFileSync(join(transport, "input"), commitBuildInput(build));
+		// The transport directory is the script's own (`private`), named from there: the harness rewrites /tmp paths.
+		const built = await bash(`private="$(pwd -P)"\n${commitBuildBody(build)}`, transport);
+		expect(
+			"repository setup's commit is built and listed, and runs nothing configured",
+			built.code === 0 && readListing(built.stdout) !== null && ran() === "",
+			`exit ${built.code}: ${built.stderr.slice(-400)} ${ran()}`,
 		);
 		clearMarks();
 	}

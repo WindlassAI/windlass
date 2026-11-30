@@ -63,6 +63,10 @@
 	gap: 0;
 	margin-top: 14px;
 }
+/* Each agent's name on one line: the choices fit the dialog's width without wrapping. */
+.harness-pick .segment {
+	white-space: nowrap;
+}
 .harness-pick > .label {
 	margin-bottom: 6px;
 }
@@ -83,7 +87,22 @@
 	gap: 10px;
 	min-width: 0;
 }
-/* Hosted agents nothing pays for, each with the way to its Connections cell. */
+/* The agents under the agent row, shown while it is open. */
+.ui-menu-footer .picker-agents {
+	padding: 4px 8px 6px;
+}
+.picker-agents[hidden] {
+	display: none;
+}
+/* "Change" or "Close" at the agent row's end: the way to open it, and the way to put it away. */
+.picker-agent-action {
+	flex: none;
+	font-size: 12px;
+	color: var(--ink-dim);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+/* Agents nothing pays for yet: one quiet line to Connections, never a list of things to connect. */
 .picker-connect {
 	flex-basis: 100%;
 	margin: 0;
@@ -110,6 +129,11 @@
 .agent-switch-button:hover {
 	background: var(--bg-hover);
 }
+/* The agent ←→ reached from the agent row: the focus stays on the list, so this is its ring. */
+.agent-switch-focus {
+	outline: var(--focus-width) solid var(--accent);
+	outline-offset: 1px;
+}
 .agent-switch-chosen {
 	border-color: var(--ink-faint);
 	background: var(--bg-active);
@@ -120,22 +144,6 @@
 }
 .agent-switch-button[aria-disabled="true"]:hover {
 	background: none;
-}
-.picker-agent-name {
-	display: grid;
-	min-width: 0;
-	font-size: var(--text-13);
-	font-weight: var(--weight-medium);
-	line-height: 1.25;
-	color: var(--ink);
-}
-.picker-agent-where {
-	overflow: hidden;
-	font-size: 11.5px;
-	font-weight: var(--weight-regular);
-	color: var(--ink-faint);
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 .ui-menu-header > .picker-providers {
 	display: flex;
@@ -918,3 +926,12 @@
 	min-width: 0;
 }
 
+
+/* The agent pill: the model gives way, never the agent's name. */
+.tray-agent .ui-pill-value {
+	flex: 0 1 auto;
+}
+.tray-agent .ui-pill-secondary {
+	flex: none;
+	max-width: none;
+}

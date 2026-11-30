@@ -13,12 +13,7 @@ import type {
 } from "@contract";
 import { useId, useState, type ReactNode } from "react";
 import { profilesForItems } from "../../../server/src/factory/default-place";
-import {
-	hostedAgentProblem,
-	itemProfiles,
-	machineHarness,
-	usesAccountModels,
-} from "../../../server/src/sandbox/harnesses.js";
+import { hostedAgentProblem, machineHarness, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import type { ResolvedRun, RunSettings } from "../../../server/src/factory/resolve-run";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "../lib/acp";
 import { hostedItemAgentProblem, itemAgentProblem, windlassModelsAt, windlassProblem } from "../lib/availability";
@@ -32,6 +27,10 @@ import {
 	runOf,
 	runWords,
 	sourceOf,
+	AGENT_DEFAULT_NOTES,
+	agentDefaultWords,
+	defaultAgentOf,
+	type DefaultAgent,
 	type RunSource,
 } from "../lib/run";
 import { sizeLabel, sizeName } from "../lib/sizes";
@@ -276,12 +275,21 @@ function AgentFields({
 	disabled,
 	onChange,
 	review,
+	inherited,
+	shown,
 }: {
 	run: ResolvedRun;
 	inputs: RunInputs;
 	disabled: boolean;
 	onChange(patch: AccountDefaultsPatch): void;
 	review?: Pick<AccountDefaultsPatch, "reviewModel" | "reviewEffort">;
+	/**
+	 * The layer these fields save to, and the agent it runs when none is named on it: the server's default under the
+	 * layers below (`defaultAgentOf`), its agent null while what that is worked out from is still read.
+	 */
+	inherited?: { layer: "account" | "repository"; automatic: DefaultAgent };
+	/** A warning the builder's fields above already show: not said a second time under the planning model. */
+	shown?: string | null;
 }) {
 	const id = useId();
 	const list = inputs.modelsOf(run);
@@ -289,31 +297,12 @@ function AgentFields({
 	const model = run.model ?? "";
 	const efforts = effortsOf(list, model || (list?.defaultModel ?? ""));
 	const problem = inputs.agentProblem(run.agent, run.place, run.profile, review?.reviewModel ?? run.model);
+	// An agent named on this page. Otherwise it is the one inherited: your default's on a repository, else the one
+	// the connections pay for.
+	const chosenAgent = !!inherited && run.sources.agent === inherited.layer;
 	return (
 		<>
 			<div className="run-fields">
-				{!review ? (
-					<div className="field">
-						<label className="label" htmlFor={id}>
-							Agent
-						</label>
-						<Select<HarnessId>
-							id={id}
-							menuLabel="Agent"
-							value={run.agent}
-							disabled={disabled}
-							onChange={harness => onChange({ harness })}
-							options={HARNESS_DISPLAY_ORDER.map(agent => {
-								const profiles = run.place !== "hosted" && agent !== "windlass" ? itemProfiles(agent) : [];
-								return {
-									value: agent,
-									label: HARNESS_NAMES[agent],
-									description: profiles.length === 1 ? `Requires ${machineProfileName(profiles[0]!)}` : undefined,
-								};
-							})}
-						/>
-					</div>
-				) : null}
 				<div className="field">
 					<label className="label" htmlFor={id + "-model"}>
 						{review ? "Planning model" : "Model"}
@@ -366,8 +355,33 @@ function AgentFields({
 						/>
 					</div>
 				) : null}
+				{!review ? (
+					// Last and optional: the agent follows from what is connected unless one is named here.
+					<div className="field">
+						<label className="label" htmlFor={id}>
+							Agent<span className="label-optional">optional</span>
+						</label>
+						<Select<HarnessId | "">
+							id={id}
+							menuLabel="Agent"
+							value={chosenAgent ? run.agent : ""}
+							disabled={disabled}
+							onChange={harness => onChange({ harness: harness || null })}
+							options={[
+								{
+									value: "" as const,
+									label: agentDefaultWords(inherited?.automatic ?? defaultAgentOf(run)),
+									description: AGENT_DEFAULT_NOTES[(inherited?.automatic ?? defaultAgentOf(run)).from],
+								},
+								...HARNESS_DISPLAY_ORDER.map(agent => ({ value: agent, label: HARNESS_NAMES[agent] })),
+							]}
+						/>
+					</div>
+				) : null}
 			</div>
-			{problem ? <p className="field-note tone-warn">{problem} Items on it stop and ask.</p> : null}
+			{problem && problem !== shown ? (
+				<p className="field-note tone-warn">{problem} Items on it stop and ask.</p>
+			) : null}
 		</>
 	);
 }
@@ -503,7 +517,7 @@ export function DefaultPlace({ account }: { account: AccountState }) {
 					: run.fallback === "wait"
 						? "When the machine is offline, items wait for it."
 						: "When the machine is offline, the item asks whether to wait or run on Hosted."}{" "}
-				The agent and model are in{" "}
+				The model and agent are in{" "}
 				<a className="link" {...linkProps({ name: "settings", section: "settings-models" })}>
 					Settings → Models
 				</a>
@@ -551,11 +565,30 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 	return (
 		<div className="run-default">
 			<h3 className="usage-title">Builds with</h3>
-			<AgentFields run={run} inputs={inputs} disabled={saving} onChange={change} />
+			<AgentFields
+				run={run}
+				inputs={inputs}
+				disabled={saving}
+				onChange={change}
+				inherited={{
+					layer: "account",
+					automatic: defaultAgentOf(
+						runOf({ account: { ...defaults, harness: null }, sizes: inputs.sizes, connections: inputs.connections }),
+						!!inputs.connections,
+					),
+				}}
+			/>
 			{usesAccountModels(run.agent) ? (
 				<>
 					<h3 className="usage-title">Plans &amp; reviews with</h3>
-					<AgentFields run={planning} inputs={inputs} disabled={saving} review={defaults} onChange={change} />
+					<AgentFields
+						run={planning}
+						inputs={inputs}
+						disabled={saving}
+						review={defaults}
+						onChange={change}
+						shown={inputs.agentProblem(run.agent, run.place, run.profile, run.model)}
+					/>
 				</>
 			) : (
 				<p className="field-note">{ownWorkLine(run.agent)}</p>
@@ -692,7 +725,20 @@ export function RepositoryOverrides({
 				onOpen={() => setOpen("agent")}
 				onReset={() => reset({ harness: null, machineModel: null, machineEffort: null, model: null, effort: null })}
 			>
-				<AgentFields run={run} inputs={inputs} disabled={saving} onChange={change} />
+				<AgentFields
+					run={run}
+					inputs={inputs}
+					disabled={saving}
+					onChange={change}
+					inherited={{
+						layer: "repository",
+						// Your default needs no read; the agent the connections pay for does.
+						automatic: defaultAgentOf(
+							runOf({ ...layers, repository: { ...defaults, harness: null } }),
+							!!inputs.connections,
+						),
+					}}
+				/>
 			</OverrideRow>
 			{usesAccountModels(run.agent) && (
 				<OverrideRow
@@ -705,7 +751,14 @@ export function RepositoryOverrides({
 					onOpen={() => setOpen("review")}
 					onReset={() => reset({ reviewModel: null, reviewEffort: null })}
 				>
-					<AgentFields run={planning} inputs={inputs} disabled={saving} review={defaults} onChange={change} />
+					<AgentFields
+						run={planning}
+						inputs={inputs}
+						disabled={saving}
+						review={defaults}
+						onChange={change}
+						shown={inputs.agentProblem(run.agent, run.place, run.profile, run.model)}
+					/>
 				</OverrideRow>
 			)}
 			{hostedValue ? (
