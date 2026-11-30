@@ -58,7 +58,17 @@ import {
 	repoOf,
 } from "./cross-repo.js";
 import { refusalMessage } from "../provider-refusal.js";
-import { budgetStop, itemAgent, newAgent, noSpend, retryAt, spellTokens, spellUsd, unmeasuredTurn } from "./budget.js";
+import {
+	budgetStop,
+	countedSpend,
+	itemAgent,
+	newAgent,
+	noSpend,
+	retryAt,
+	spellTokens,
+	spellUsd,
+	unmeasuredTurn,
+} from "./budget.js";
 import { environmentFailure, outputExcerpt, type EnvironmentFailure } from "./check-environment.js";
 import type {
 	ChoiceId,
@@ -1745,7 +1755,11 @@ function considerCritic(c: Change) {
 		return askPlan(c, "You need to confirm the subtasks whose agents work without asking.");
 	if (backstopTurns(item) >= RULES.turnBackstop)
 		return askPlan(c, "The item reached its turn limit before the reviewer could start.");
-	const stop = budgetStop({ ...item.budget, tokens: ownTokens(item) }, ownSpent(item, item.spent), item.place);
+	const stop = budgetStop(
+		{ ...item.budget, tokens: ownTokens(item) },
+		ownSpent(item, countedSpend(item.spent)),
+		item.place,
+	);
 	if (stop) return askPlan(c, stop.sentence);
 	c.enter("plan_review");
 	item.filedTurn = c.key;

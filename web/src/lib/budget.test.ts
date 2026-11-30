@@ -1,7 +1,16 @@
 import type { ItemBudget, ItemSpend, ModelUse } from "@contract";
 import { describe, expect, it } from "vitest";
 import { budgetStop, countedSpend } from "../../../server/src/factory/budget.js";
-import { budgetNote, heldFigures, moneyFields, partBudget, planOnly, spendWords, tokenDetail } from "./budget";
+import {
+	budgetNote,
+	heldFigures,
+	moneyFields,
+	partBudget,
+	planOnly,
+	spendWords,
+	tokenDetail,
+	usdLabel,
+} from "./budget";
 
 const budget: ItemBudget = { tokens: 2_000_000, hostedSeconds: 7200, usd: 4 };
 const spent = (more: Partial<ItemSpend> = {}): ItemSpend => ({
@@ -63,7 +72,15 @@ describe("budget words", () => {
 		expect(budgetStop(budget, countedSpend(old), { kind: "hosted" })).toBeNull();
 		const mixed = spent({ usd: 0.8, usage: { models: [line("plan", 6), line("key", 2)], sandbox: [] } });
 		expect(planOnly(mixed)).toBe(false);
-		expect(budgetNote(budget, mixed)).toBe("Only the 2 turns paid with your Anthropic key count toward its $4 budget.");
+		expect(budgetNote(budget, { ...mixed, keysOnly: true })).toBe(
+			"Only the 2 turns paid with your Anthropic key count toward its $4 budget.",
+		);
+		// An older mixed item's figure also holds its plan turns' value: neither its label nor its note calls it the keys'.
+		expect(usdLabel(mixed)).toBe("Work, at API prices");
+		expect(budgetNote(budget, mixed)).toBe(
+			"Its figure also holds plan turns from before they stopped counting toward its $4 budget.",
+		);
+		expect(usdLabel({ ...mixed, keysOnly: true })).toBe("Paid with API keys");
 		const keyed = spent({ usd: 0.8, usage: { models: [line("key", 2)], sandbox: [] } });
 		expect(planOnly(keyed)).toBe(false);
 		expect(budgetNote(budget, keyed)).toBeNull();

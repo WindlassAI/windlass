@@ -2496,6 +2496,7 @@ function viewOf(seed: Seed, at: number, uid: string): ItemView {
 		turns: 0,
 		activeSeconds: 0,
 		hostedSeconds: 0,
+		keysOnly: true,
 		...seed.spent,
 		rawTokens: reported,
 		tokens: seed.spent?.rawTokens === undefined ? Math.round(reported / 5) : (seed.spent.tokens ?? 0),

@@ -23,7 +23,7 @@ import { Inline, PlacementQuestion, PlanQuestion, PlanSection } from "./FeatureP
 import { usePlanReview, type PlanActing as Acting } from "./usePlanReview";
 import { CostByModel, ItemCost, priceSource } from "../components/ItemCost";
 import { ItemSpend } from "../components/ItemSpend";
-import { budgetNote, figureWords, heldFigures, planOnly, tokenDetail } from "../lib/budget";
+import { budgetNote, figureWords, heldFigures, planOnly, tokenDetail, usdLabel } from "../lib/budget";
 import { countedSpend } from "../../../server/src/factory/budget.js";
 import { costWords, planValue, summaryCost } from "../lib/cost";
 import { agentFacts, agentLine, agentWhenStarts, subscriptionSpend } from "../lib/item-agent";
@@ -652,7 +652,7 @@ const budgetFields = (view: Pick<ItemView, "place" | "budget" | "spent">) => {
 	);
 	return BUDGET_FIELDS.filter(field =>
 		field.key === "hostedSeconds" ? view.place.kind === "hosted" : held.includes(field.key),
-	);
+	).map(field => (field.key === "usd" ? { ...field, label: usdLabel(view.spent) } : field));
 };
 
 function RaiseBudget({

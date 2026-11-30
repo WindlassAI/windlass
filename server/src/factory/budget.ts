@@ -113,7 +113,14 @@ export function itemAgent(item: Pick<FactoryItem, "agent" | "spent">): ItemAgent
 /** An item's tokens as reported, cached input at full count; an item stored before they were kept has only `tokens`. */
 export const rawTokens = (spent: Pick<ItemSpend, "tokens" | "rawTokens">): number => spent.rawTokens ?? spent.tokens;
 
-export const noSpend = (): ItemSpend => ({ tokens: 0, rawTokens: 0, turns: 0, activeSeconds: 0, hostedSeconds: 0 });
+export const noSpend = (): ItemSpend => ({
+	tokens: 0,
+	rawTokens: 0,
+	turns: 0,
+	activeSeconds: 0,
+	hostedSeconds: 0,
+	keysOnly: true,
+});
 
 /**
  * What a machine harness reported of a turn, read from the turn's usage (the `session/prompt` answer) and
@@ -154,6 +161,14 @@ export const countsToBudget = (meter: Pick<TurnMeter, "payer"> | undefined): boo
 export function planOnly(spent: Pick<ItemSpend, "usage">): boolean {
 	const lines = spent.usage?.models ?? [];
 	return lines.length > 0 && !lines.some(countsToBudget);
+}
+
+/**
+ * Whether an item's `usd` is only what API keys paid: an item made since plan turns stopped counting, or one no plan
+ * carried a turn of. An older mixed item's figure holds its plan turns' value too, so it is not said to be the keys'.
+ */
+export function keyDollars(spent: Pick<ItemSpend, "usage" | "keysOnly">): boolean {
+	return !!spent.keysOnly || (spent.usage?.models ?? []).every(countsToBudget);
 }
 
 /** An item's spend as its budget counts it: no dollars, priced or not, where a plan carried every turn. */
@@ -250,7 +265,8 @@ const BUDGET_WORDS: Record<keyof ItemBudget, (spent: ItemSpend, budget: number) 
 	tokens: (_spent, budget) => `Used its ${spellTokens(budget)}-token budget.`,
 	hostedSeconds: (spent, budget) =>
 		`This item's hosted sandbox has run for ${spellSeconds(spent.hostedSeconds)} of its ${spellSeconds(budget)}.`,
-	usd: (spent, budget) => `Used ${spellUsd(spent.usd ?? 0)} of its ${spellUsd(budget)} budget on API keys.`,
+	usd: (spent, budget) =>
+		`Used ${spellUsd(spent.usd ?? 0)} of its ${spellUsd(budget)} budget${keyDollars(spent) ? " on API keys" : ""}.`,
 };
 
 /** The figures of a budget, in the order a stop names them. */

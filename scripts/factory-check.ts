@@ -4202,6 +4202,20 @@ drive("a mixed item: the key's turn after a plan's is asked about on the key's d
 	);
 }
 {
+	// An older mixed item's dollars hold its plan turns' value too: its question does not call them the keys'.
+	const { addTurn, noUsage } = await import("../server/src/factory/cost.js");
+	const usage = noUsage();
+	addTurn(usage, planMeter);
+	addTurn(usage, keyMeter);
+	const spent = { tokens: 0, turns: 2, activeSeconds: 0, hostedSeconds: 0, usd: 5.1, usage };
+	expect(
+		"an older mixed item is asked about its figure as it is; a new one about its keys",
+		budgetStop(FACTORY_DEFAULTS.item, spent, { kind: "hosted" })?.sentence === "Used $5.10 of its $5 budget." &&
+			budgetStop(FACTORY_DEFAULTS.item, { ...spent, keysOnly: true }, { kind: "hosted" })?.sentence ===
+				"Used $5.10 of its $5 budget on API keys.",
+	);
+}
+{
 	// Hosted sandbox time holds whoever pays for the model: the platform pays for the sandbox. A machine has no such stop.
 	const hostedPlan = newItem();
 	const { chargeTurn } = await import("../server/src/factory/change.js");
@@ -4281,7 +4295,7 @@ drive("a machine wait spends nothing, even when repeated hours later", machineIt
 		effects: ["check_turn"],
 		also: o =>
 			holds(
-				Object.values(o.item.spent).every(n => n === 0),
+				Object.entries(o.item.spent).every(([key, n]) => key === "keysOnly" || n === 0),
 				"no budget charged before start",
 			),
 	},
@@ -5377,6 +5391,22 @@ const pushedRun = (head: string) => [
 	const ended = { ...turnEnded("succeeded", null), autoApprovePlans: true };
 	const byHost = walk(planning, [{ kind: "file_plan", plan }, ended]);
 	assert.equal(effect(byHost.last, "deliver")?.to, "critic");
+	{
+		// A feature from before plan turns stopped counting, its plan's value in `usd`: the critic gate does not hold it.
+		const { addTurn, noUsage } = await import("../server/src/factory/cost.js");
+		const older = (payer: "plan" | "key") => {
+			const item = structuredClone(planning);
+			const usage = noUsage();
+			addTurn(usage, { ...planMeter, payer });
+			delete item.spent.keysOnly;
+			item.budget = { ...item.budget, usd: 5 };
+			item.spent = { ...item.spent, usd: 99, usage };
+			return walk(item, [{ kind: "file_plan", plan }, ended]);
+		};
+		assert.equal(effect(older("plan").last, "deliver")?.to, "critic");
+		assert.equal(older("key").item.question?.kind, "plan_approval");
+		expect("an older plan-paid feature's stored plan value does not stop it at the critic gate", true);
+	}
 	const overMcp = walk(planning, [{ kind: "file_plan", plan, via: "mcp" }, ended]);
 	assert.equal(overMcp.item.question?.kind, "plan_approval");
 	assert.match(overMcp.item.question!.text, /planner whose tools only it can call/);

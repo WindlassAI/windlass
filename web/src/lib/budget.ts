@@ -4,7 +4,14 @@
  */
 import type { ItemBudget, ItemSpend } from "@contract";
 export { planOnly } from "../../../server/src/factory/budget.js";
-import { budgetUnits, countsToBudget, partShare, spellTokens, spellUsd } from "../../../server/src/factory/budget.js";
+import {
+	budgetUnits,
+	countsToBudget,
+	keyDollars,
+	partShare,
+	spellTokens,
+	spellUsd,
+} from "../../../server/src/factory/budget.js";
 import { payerName } from "./cost";
 import { plural } from "./format";
 
@@ -52,6 +59,10 @@ export function tokenDetail(budget: ItemBudget, spent: ItemSpend): string {
 
 const FIELD_LABELS: Record<MoneyFigure, string> = { usd: "Paid with API keys", tokens: "Tokens" };
 
+/** The dollar row's name: an older mixed item's figure also holds its plan turns' value (`keyDollars`). */
+export const usdLabel = (spent: Pick<ItemSpend, "usage" | "keysOnly">): string =>
+	keyDollars(spent) ? FIELD_LABELS.usd : "Work, at API prices";
+
 /** The rows of `ItemSpend` for the figures that hold an item now. */
 export function moneyFields(
 	budget: ItemBudget,
@@ -59,7 +70,7 @@ export function moneyFields(
 ): Array<{ key: MoneyFigure; label: string; spelled(value: number): string }> {
 	return heldFigures(budget, spent).map(key => ({
 		key,
-		label: FIELD_LABELS[key],
+		label: key === "usd" ? usdLabel(spent) : FIELD_LABELS[key],
 		spelled: value => figureWords(key, value, false),
 	}));
 }
@@ -69,13 +80,15 @@ export function moneyFields(
  * its $5 budget.", or on a mixed item "Only the 2 turns paid with your Anthropic key count toward its $5 budget." Null
  * where keys alone paid, or the item has no dollar budget. What the plan's turns were worth is `planValue` (cost.ts).
  */
-export function budgetNote(budget: ItemBudget, spent: Pick<ItemSpend, "usage">): string | null {
+export function budgetNote(budget: ItemBudget, spent: Pick<ItemSpend, "usage" | "keysOnly">): string | null {
 	const lines = spent.usage?.models ?? [];
 	const plans = lines.filter(line => !countsToBudget(line));
 	if (budget.usd === undefined || plans.length === 0) return null;
 	const keys = lines.filter(countsToBudget);
 	const cap = spellUsd(budget.usd);
 	if (keys.length === 0) return `Plan turns don't count toward its ${cap} budget.`;
+	if (!keyDollars(spent))
+		return `Its figure also holds plan turns from before they stopped counting toward its ${cap} budget.`;
 	const turns = keys.reduce((sum, line) => sum + line.turns, 0);
 	const names = [...new Set(keys.map(payerName))].join(" and ");
 	const verb = turns === 1 ? "counts" : "count";
