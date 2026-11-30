@@ -41,8 +41,7 @@ The Docker groups load the sandbox images from the Actions cache. The `images` j
 once per run, with `docker buildx` and the GHA cache, so an unchanged Dockerfile builds nothing. The
 sandbox image checks use the same Buildx builder to exercise `sandbox/build.sh` with its cached base
 and screenshots layers. The runners are `ubuntu-24.04` (x86-64): every image, the Windlass release and the engine have an x86-64
-build. Those jobs set `kernel.apparmor_restrict_unprivileged_userns=0` first, from when a command sandbox started
-inside the containers; they have not been run without it yet.
+build.
 
 To see what a change would run, before you push:
 
