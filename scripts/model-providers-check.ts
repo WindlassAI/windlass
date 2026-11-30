@@ -485,15 +485,16 @@ test("one saved id for a model: each agent's spelling to it and back", () => {
 	const agents = ["windlass", "claude", "codex", "opencode"] as const;
 	// [agent, its own spelling (old rows: Windlass's `model`, the others' `machineModel`), saved id, spelling back]
 	const table: [HarnessId | undefined, string | null | undefined, string | null, string | null][] = [
-		// Windlass: the ChatGPT plan's ids stay bare, a key's stay qualified, so what pays stays chosen.
+		// Windlass: the ChatGPT plan's ids stay bare, a key's are qualified; a qualified id names no payer, so it comes
+		// back as the plan's id first (the key's second, `agentModelIds`).
 		["windlass", "gpt-6-sol", "gpt-6-sol", "gpt-6-sol"],
-		["windlass", "openai/gpt-6-sol", "openai/gpt-6-sol", "openai/gpt-6-sol"],
-		["windlass", "OpenAI/gpt-6-sol", "openai/gpt-6-sol", "openai/gpt-6-sol"],
+		["windlass", "openai/gpt-6-sol", "openai/gpt-6-sol", "gpt-6-sol"],
+		["windlass", "OpenAI/gpt-6-sol", "openai/gpt-6-sol", "gpt-6-sol"],
 		["windlass", "anthropic/claude-sonnet-4-5", "anthropic/claude-sonnet-4-5", "anthropic/claude-sonnet-4-5"],
 		["windlass", "google/gemini-3-pro", "google/gemini-3-pro", "google/gemini-3-pro"],
 		["windlass", "openrouter/anthropic/claude-x", "openrouter/anthropic/claude-x", "openrouter/anthropic/claude-x"],
 		[undefined, "gpt-6-sol", "gpt-6-sol", "gpt-6-sol"],
-		[undefined, "openai/gpt-6-sol", "openai/gpt-6-sol", "openai/gpt-6-sol"],
+		[undefined, "openai/gpt-6-sol", "openai/gpt-6-sol", "gpt-6-sol"],
 		// Claude Code: families and their variants, full ids as they are.
 		["claude", "sonnet", "anthropic/sonnet", "sonnet"],
 		["claude", "opus", "anthropic/opus", "opus"],
@@ -532,7 +533,7 @@ test("one saved id for a model: each agent's spelling to it and back", () => {
 	// Never a different model or payer: a bare saved id is the plan's model; `openai/x` names no payer, so Windlass
 	// offers its key's id and its plan's; `runnableModelId` picks for the account.
 	const sol = ["gpt-6-sol"];
-	const openai = (id: string) => [`openai/${id}`, id];
+	const openai = (id: string) => [id, `openai/${id}`];
 	const full = (id: string) => [`anthropic/${id}`];
 	const none = { windlass: ["default"], claude: ["default"], codex: ["default"], opencode: ["default"] };
 	const cross: [HarnessId, string, string | null, Record<(typeof agents)[number], string[]>][] = [
@@ -718,7 +719,15 @@ test("one saved id for a model: each agent's spelling to it and back", () => {
 	];
 	for (const [agent, ids] of offered) {
 		assert.ok(ids.length > 0 || agent === "opencode", `${agent} offers models`);
-		for (const id of ids) assert.equal(agentModelId(agent, canonicalModelId(agent, id)), id, `${agent} ${id}`);
+		for (const id of ids) {
+			const saved = canonicalModelId(agent, id);
+			assert.ok(agentModelIds(agent, saved).includes(id), `${agent} ${id}`);
+			// The one id that does not come back as itself: Windlass's key id of a model its plan lists too, saved as the
+			// same payer-neutral `openai/x` as Codex's `x`, runs on the plan.
+			const planId = ids.find(other => `openai/${other}` === id);
+			const runs = agent === "windlass" && planId ? planId : id;
+			assert.equal(runnableModelId(agent, saved, { offered: ids, plan: true }), runs, `${agent} runs ${id}`);
+		}
 	}
 	const both = offered[2]![1];
 	assert.ok(
@@ -791,12 +800,12 @@ test("what an agent runs for a saved model on a plan-only, key-only and plan-and
 			"gpt-6-sol",
 			only({ windlass: ["gpt-6-sol", "default", "gpt-6-sol"], codex: ["gpt-6-sol", "default", "gpt-6-sol"] }),
 		],
-		// `openai/x` names no payer: Windlass runs its plan's id with only the plan, its key's (first) with the key.
+		// `openai/x` names no payer: Windlass runs its plan's id (first) where the plan lists it, else its key's.
 		[
 			"windlass",
 			"openai/gpt-6-sol",
 			only({
-				windlass: ["gpt-6-sol", "openai/gpt-6-sol", "openai/gpt-6-sol"],
+				windlass: ["gpt-6-sol", "openai/gpt-6-sol", "gpt-6-sol"],
 				codex: all("gpt-6-sol"),
 				opencode: keyed("openai/gpt-6-sol"),
 			}),
@@ -847,7 +856,7 @@ test("what an agent runs for a saved model on a plan-only, key-only and plan-and
 			"codex",
 			"gpt-6-sol",
 			only({
-				windlass: ["gpt-6-sol", "openai/gpt-6-sol", "openai/gpt-6-sol"],
+				windlass: ["gpt-6-sol", "openai/gpt-6-sol", "gpt-6-sol"],
 				codex: all("gpt-6-sol"),
 				opencode: keyed("openai/gpt-6-sol"),
 			}),
@@ -856,7 +865,7 @@ test("what an agent runs for a saved model on a plan-only, key-only and plan-and
 			"codex",
 			"o4-mini",
 			only({
-				windlass: ["o4-mini", "openai/o4-mini", "openai/o4-mini"],
+				windlass: ["o4-mini", "openai/o4-mini", "o4-mini"],
 				codex: all("o4-mini"),
 				opencode: keyed("openai/o4-mini"),
 			}),
@@ -931,7 +940,7 @@ test("model ids: one provider for bare plan ids, brackets only a family's, loose
 	// A bracketed id of a provider no agent names by families is an ordinary id.
 	assert.equal(canonicalModelId("opencode", "MyProv/m[beta]"), "MyProv/m[beta]");
 	assert.deepEqual(agentModelIds("opencode", "MyProv/m[beta]"), ["MyProv/m[beta]"]);
-	assert.deepEqual(agentModelIds("windlass", "openai/x[beta]"), ["openai/x[beta]", "x[beta]"]);
+	assert.deepEqual(agentModelIds("windlass", "openai/x[beta]"), ["x[beta]", "openai/x[beta]"]);
 	assert.deepEqual(agentModelIds("codex", "openai/x[beta]"), ["x[beta]"]);
 	assert.deepEqual(agentModelIds("opencode", "anthropic/claude-sonnet-4-5[1m]"), []);
 	// Only a family provider's family names are aliases.

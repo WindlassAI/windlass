@@ -437,14 +437,18 @@ export function canonicalModelId(harness: HarnessId | undefined, native: string 
  *   (`planProviders`); no other agent can name it.
  * - `provider/model`: as it is where the agent takes that provider's qualified ids (`qualified`), and without the
  *   provider where it names that provider bare (`bare`), the full id unchanged. An agent whose bare ids are its plan's
- *   (`barePlan`) names it both ways: Windlass's `openai/x` is `["openai/x", "x"]`, the key's id first, then the plan's.
+ *   (`barePlan`) names it both ways: Windlass's `openai/x` is `["x", "openai/x"]`, the plan's id first, then the key's.
  * - A family alias (`anthropic/sonnet`, `anthropic/sonnet[1m]`) or a variant of a family provider's id
  *   (`anthropic/claude-sonnet-4-5[1m]`) only by the agent that names that provider's families; another provider's
  *   bracketed id (`MyProv/m[beta]`) is an ordinary id. A full id is never named by its family: it is that model.
  *
  * `provider/model` names no payer, and whether an id is listed depends on the account: `runnableModelId` picks one.
+ * Windlass's own key choice `openai/x` is saved as that same `openai/x`, so it cannot be told from a model picked on
+ * another agent (Codex's `x`): on an account with the ChatGPT plan and the OpenAI key whose plan lists `x`, it runs on
+ * the plan; with the key alone, on the key.
  *
- * Round trip: for every id an agent offers, the first of `agentModelIds(agent, canonicalModelId(agent, id))` is that id.
+ * Round trip: for every id an agent offers, `agentModelIds(agent, canonicalModelId(agent, id))` holds that id, first
+ * but for that one case (Windlass's `openai/x` comes back after its plan's `x`).
  */
 export function agentModelIds(harness: HarnessId | undefined, canonical: string | null | undefined): string[] {
 	if (!canonical || canonical === "default") return ["default"];
@@ -464,14 +468,14 @@ export function agentModelIds(harness: HarnessId | undefined, canonical: string 
 			? `${provider}/${model}`
 			: [];
 	const own = provider === bare && (!barePlan || onPlan) ? model : [];
-	// Windlass names `openai/x` both ways: the key's id first, then the plan's. Swap these to prefer the plan.
-	return [key, own].flat();
+	// Windlass names `openai/x` both ways: the plan's id first, then the key's. Swap these to prefer the key.
+	return [own, key].flat();
 }
 
 /**
  * The first of `agentModelIds`: how an agent names a saved model, null where it cannot, `default` for none. For an id
- * an agent names two ways (Windlass's `openai/x`) it is the first; a caller with the account's catalog uses
- * `agentModelIds`.
+ * an agent names two ways (Windlass's `openai/x`) it is the first, the plan's; a caller with the account's catalog
+ * uses `runnableModelId`.
  */
 export function agentModelId(harness: HarnessId | undefined, canonical: string | null | undefined): string | null {
 	return agentModelIds(harness, canonical)[0] ?? null;
