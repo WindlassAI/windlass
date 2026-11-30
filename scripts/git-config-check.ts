@@ -24,6 +24,7 @@ import {
 	WORKSPACE_RESET_COMMAND,
 	WORKSPACE_STATUS_COMMAND,
 	commitScript,
+	mergeBaseScript,
 	probeScript,
 	restorePathsScript,
 	reviewCheckoutScript,
@@ -406,6 +407,50 @@ try {
 		listener.close();
 	}
 
+	// Update from base: the merge made in the sandbox is the same commit for the same answer, whenever it runs, so a
+	// redelivery after the base moved again returns the head already pushed (factory-e2e's "update from base").
+	{
+		const update = join(root, "update");
+		mkdirSync(update);
+		fixtureGit(update, "init", "-q", "-b", "main");
+		writeFileSync(join(update, "a.txt"), "a\n");
+		fixtureGit(update, "add", "-A");
+		fixtureGit(update, "commit", "-q", "-m", "a");
+		fixtureGit(update, "checkout", "-q", "-b", "work");
+		writeFileSync(join(update, "w.txt"), "w\n");
+		fixtureGit(update, "add", "-A");
+		fixtureGit(update, "commit", "-q", "-m", "w");
+		const work = fixtureGit(update, "rev-parse", "HEAD");
+		fixtureGit(update, "checkout", "-q", "main");
+		writeFileSync(join(update, "m.txt"), "m\n");
+		fixtureGit(update, "add", "-A");
+		fixtureGit(update, "commit", "-q", "-m", "m");
+		const main = fixtureGit(update, "rev-parse", "HEAD");
+		fixtureGit(update, "checkout", "-q", "work");
+		fixtureGit(update, "update-ref", "refs/remotes/origin/work", work);
+		fixtureGit(update, "update-ref", "refs/remotes/origin/main", main);
+		execFileSync("cp", ["-a", update, `${update}-again`]);
+		const at = Date.UTC(2026, 0, 2, 3, 4, 5);
+		const headOf = (out: string) => /^wlp:head ([0-9a-f]{40})$/m.exec(out)?.[1];
+		const first = await bash(mergeBaseScript("work", "main", main, work, at, author), update);
+		await new Promise(resolve => setTimeout(resolve, 1100));
+		const later = await bash(mergeBaseScript("work", "main", main, work, at, author), `${update}-again`);
+		// The base moves again after the push; the same answer is delivered once more.
+		writeFileSync(join(update, "n.txt"), "n\n");
+		fixtureGit(update, "update-ref", "refs/remotes/origin/main", main);
+		const tip = fixtureGit(update, "commit-tree", "-p", main, "-m", "n", fixtureGit(update, "write-tree"));
+		const again = await bash(mergeBaseScript("work", "main", tip, work, at, author), update);
+		expect(
+			"update from base: the same answer makes the same merge commit a second later and after the base moved again, and runs nothing configured",
+			first.code === 0 &&
+				headOf(first.stdout) !== undefined &&
+				headOf(later.stdout) === headOf(first.stdout) &&
+				headOf(again.stdout) === headOf(first.stdout) &&
+				ran() === "",
+			`${first.code} ${first.stdout.slice(-200)} ${first.stderr.slice(-200)} | ${later.stdout.slice(-120)} ${later.stderr.slice(-200)} | ${again.stdout.slice(-120)} ${again.stderr.slice(-200)}`,
+		);
+		clearMarks();
+	}
 	// What a check of a prepared environment changed goes back, and a repository setup's dropped draft file is restored.
 	writeFileSync(join(workspace, "a.txt"), "changed by a check\n");
 	for (const [what, script] of [

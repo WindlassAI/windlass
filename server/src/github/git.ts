@@ -86,7 +86,8 @@ const GIT_ENV = `env -i PATH=${SYSTEM_PATH} HOME=/nonexistent LANG=C.UTF-8 GIT_C
  * says (`LOCAL_FLAGS`; `GIT_ALLOW_PROTOCOL=` empty allows no protocol, over every `protocol.*.allow` of a
  * configuration): every git of the platform's in a workspace but a clone or a fetch, which take their own.
  */
-const LOCAL_GIT = `${GIT_ENV} GIT_ALLOW_PROTOCOL= git ${LOCAL_FLAGS}`;
+const LOCAL_ENV = `${GIT_ENV} GIT_ALLOW_PROTOCOL=`;
+const LOCAL_GIT = `${LOCAL_ENV} git ${LOCAL_FLAGS}`;
 /**
  * `plain_git`, and `wlp_local_guard <directory>`: before a read with it in a workspace that was not imported
  * (`plainGitRead`, `inputsGuard`), the second layer. It reads the repository's configuration as data and refuses
@@ -483,6 +484,21 @@ export function mergeBaseForCi(
 	at: number,
 	author: CommitInput["author"],
 ) {
+	return run(sandbox, mergeBaseScript(branch, base, baseSha, head, at, author), {
+		stdin: "",
+		timeoutMs: COMMIT_TIMEOUT_MS,
+	});
+}
+
+/** The script of `mergeBaseForCi`: the same answer (`at`) makes the same merge commit, so a retry recognizes its own. */
+export function mergeBaseScript(
+	branch: string,
+	base: string,
+	baseSha: string,
+	head: string,
+	at: number,
+	author: CommitInput["author"],
+): string {
 	const date = shellQuote(new Date(at).toISOString());
 	const ref = shellQuote("refs/heads/" + branch);
 	const script = [
@@ -499,7 +515,8 @@ export function mergeBaseForCi(
 		'rc=0; git merge-tree --write-tree "$original" "$base" > "$private/merge" || rc=$?',
 		'if [ "$rc" = 1 ] && [ "$candidate" = "$original" ]; then echo wlp:conflict; exit 0; fi',
 		'[ "$rc" = 0 ] || exit "$rc"',
-		`merged=$(GIT_AUTHOR_DATE=${date} GIT_COMMITTER_DATE=${date} ${LOCAL_GIT} --git-dir="$private/repo" -c user.name=${shellQuote(author.name)} -c user.email=${shellQuote(author.email)} commit-tree "$(head -1 "$private/merge")" -p "$original" -p "$base" -m ${shellQuote("Merge " + base + " into " + branch)})`,
+		// The dates go after `env -i` (in LOCAL_ENV), or the commit would take the time of the run and a replay would differ.
+		`merged=$(${LOCAL_ENV} GIT_AUTHOR_DATE=${date} GIT_COMMITTER_DATE=${date} git ${LOCAL_FLAGS} --git-dir="$private/repo" -c user.name=${shellQuote(author.name)} -c user.email=${shellQuote(author.email)} commit-tree "$(head -1 "$private/merge")" -p "$original" -p "$base" -m ${shellQuote("Merge " + base + " into " + branch)})`,
 		'for tip in "$remote" "$local_head"; do [ "$tip" = "$original" ] || [ "$tip" = "$merged" ] || { echo "The item branch moved since CI." >&2; exit 1; }; done',
 		'if [ "$local_head" != "$merged" ]; then',
 		'  git diff --quiet HEAD -- || { echo "The workspace has uncommitted changes." >&2; exit 1; }',
@@ -508,7 +525,7 @@ export function mergeBaseForCi(
 		"fi",
 		'echo "wlp:head $merged"',
 	].join("\n");
-	return run(sandbox, script, { stdin: "", timeoutMs: COMMIT_TIMEOUT_MS });
+	return script;
 }
 
 /** Runs `workCheckoutScript`. */
