@@ -2290,124 +2290,92 @@ if (only.length === 1 && only[0] === "reviewer: plan questions") {
 }
 
 if (!only.length || only.some(name => name.startsWith("reviewer"))) {
-	await check("reviewer: autonomy uses a restricted critic and merges the reviewed single item", async () => {
-		const server = new Server();
-		try {
-			const repo = standin.addRepository({ owner: "ada", name: "autonomy", installation });
-			const head = standin.commit(repo, "reviewed", { "change.txt": "change" }, "Item change", "main");
-			const { user, auth, client } = await world(server, standin, {
-				WLP_FACTORY_REVIEWER: "on",
-				WLP_FAKE_REVIEW_HEAD: head,
-			});
-			const id = repo.id;
-			const defaults = (await user.repository(id)).defaults;
-			assert(!defaults.autoApprovePlans && !defaults.autoMergeSingles, "Both settings should start off.");
-			await user.saveRepositoryDefaults({ repositoryId: id, autoApprovePlans: true, autoMergeSingles: true });
-			await user.saveRepositoryChecks({ repositoryId: id, checks: [{ name: "test", command: "true" }] });
-			const feature = await user.createItem({
-				mode: "orchestrate",
-				repository: { id },
-				model: "gpt-6-luna",
-				title: "Update the guide",
-				body: "Update one paragraph. (suggest-single) (report)",
-				start: true,
-			});
-			const single = await untilItem(user, feature.id, "the critic decision", v => v.mode === "single" || !!v.question);
-			assert(
-				single.plan?.approvedBy === "critic" &&
-					single.events.some(e => e.by === "critic" && e.said.startsWith("Approved automatically:")),
-				JSON.stringify(single.events),
-			);
-			const { criticSessionId } = await import("../server/src/factory/feature-ids.js");
-			const critic = await client.agentSession
-				.get([auth.profile.uid, criticSessionId(feature.id)], { params: { token: auth.token } })
-				.snapshot();
-			assert(
-				critic.summary.model === "gpt-6-luna" &&
-					single.ranWith?.critic?.model === critic.summary.model &&
-					critic.summary.turns === 1 &&
-					critic.summary.sandbox === "none",
-				"Critic did not use the resolved model or release its checkout.",
-			);
-			const pull = await waitFor(
-				"the stand-in pull request",
-				() => standin.pulls.find(p => p.repository === id),
-				60_000,
-			);
-			pull.headSha = head;
-			pull.mergeable = true;
-			pull.title = "The final PR title";
-			setCi(repo, head, "success");
-			const done = await untilItem(
-				user,
-				feature.id,
-				"the automatic squash merge",
-				v => v.state === "done" || !!v.question,
-				CI_WAIT_MS,
-			);
-			assert(done.ranWith?.reviewer?.model === "gpt-6-luna", "The reviewer did not use the resolved model.");
-			assert(
-				done.state === "done" &&
-					done.events.some(e => e.said === "Merged automatically: verdict pass, CI green, review approved."),
-				JSON.stringify(done.events),
-			);
-			const writes = standin.requests.filter(r => r.method === "PUT" && r.path.endsWith("/autonomy/pulls/1/merge"));
-			assert(
-				writes.length === 1 && writes[0].auth === "installation" && writes[0].status === 200,
-				JSON.stringify(writes),
-			);
-			// Handed over to merge itself: its comment and check say it is being merged, not that it waits for review.
-			const handedComment = (p: StandinPull) =>
-				p.comments.find(one => one.user.login === `${standin.slug}[bot]` && one.body.includes("<!-- windlass-item:"));
-			const merging = await waitFor("the hand-off comment", () => handedComment(pull), 30_000);
-			assert(merging.body.includes("**Checks and review passed; merging automatically**"), merging.body);
-			assert(
-				standin.checks.some(c => c.repository === id && c.output?.title === "Passed; merging"),
-				JSON.stringify(standin.checks.map(c => c.output?.title)),
-			);
-			const next = await user.createItem({
-				mode: "single",
-				repository: { id },
-				title: "Protected change",
-				body: "Update the guide. (report)",
-				start: true,
-			});
-			const protectedPull = await waitFor(
-				"protected pull request",
-				() => standin.pulls.find(p => p.repository === id && p.number === 2),
-				60_000,
-			);
-			protectedPull.headSha = head;
-			protectedPull.mergeable = true;
-			protectedPull.mergeRefusal = "Branch protection requires a human approval.";
-			const refused = await untilItem(
-				user,
-				next.id,
-				"GitHub's merge refusal",
-				v => v.events.some(e => e.said.includes(protectedPull.mergeRefusal!)),
-				CI_WAIT_MS,
-			);
-			assert(
-				refused.state === "review" && !protectedPull.merged,
-				"GitHub refusal did not leave the item for its owner.",
-			);
-			// Handed back to the person: the comment and the check ask for their review again.
-			await waitFor(
-				"the hand-off comment asking for review",
-				() => handedComment(protectedPull)?.body.includes("**Ready for your review**") || undefined,
-				30_000,
-			);
-			await waitFor(
-				"the check asking for review",
-				() => standin.checks.some(c => c.repository === id && c.output?.title === "Ready for review") || undefined,
-				30_000,
-			);
-			return "one charged critic turn, a head-pinned squash with the PR title, and protected-branch refusal handed over";
-		} finally {
-			await server.stop();
-			await server.remove();
-		}
-	});
+	await check(
+		"reviewer: autonomy uses a restricted critic, and the reviewed single item is handed over to merge",
+		async () => {
+			const server = new Server();
+			try {
+				const repo = standin.addRepository({ owner: "ada", name: "autonomy", installation });
+				const head = standin.commit(repo, "reviewed", { "change.txt": "change" }, "Item change", "main");
+				const { user, auth, client } = await world(server, standin, {
+					WLP_FACTORY_REVIEWER: "on",
+					WLP_FAKE_REVIEW_HEAD: head,
+				});
+				const id = repo.id;
+				const defaults = (await user.repository(id)).defaults;
+				assert(!defaults.autoApprovePlans, "Auto-approval should start off.");
+				await user.saveRepositoryDefaults({ repositoryId: id, autoApprovePlans: true });
+				await user.saveRepositoryChecks({ repositoryId: id, checks: [{ name: "test", command: "true" }] });
+				const feature = await user.createItem({
+					mode: "orchestrate",
+					repository: { id },
+					model: "gpt-6-luna",
+					title: "Update the guide",
+					body: "Update one paragraph. (suggest-single) (report)",
+					start: true,
+				});
+				const single = await untilItem(
+					user,
+					feature.id,
+					"the critic decision",
+					v => v.mode === "single" || !!v.question,
+				);
+				assert(
+					single.plan?.approvedBy === "critic" &&
+						single.events.some(e => e.by === "critic" && e.said.startsWith("Approved automatically:")),
+					JSON.stringify(single.events),
+				);
+				const { criticSessionId } = await import("../server/src/factory/feature-ids.js");
+				const critic = await client.agentSession
+					.get([auth.profile.uid, criticSessionId(feature.id)], { params: { token: auth.token } })
+					.snapshot();
+				assert(
+					critic.summary.model === "gpt-6-luna" &&
+						single.ranWith?.critic?.model === critic.summary.model &&
+						critic.summary.turns === 1 &&
+						critic.summary.sandbox === "none",
+					"Critic did not use the resolved model or release its checkout.",
+				);
+				const pull = await waitFor(
+					"the stand-in pull request",
+					() => standin.pulls.find(p => p.repository === id),
+					60_000,
+				);
+				pull.headSha = head;
+				pull.mergeable = true;
+				pull.title = "The final PR title";
+				setCi(repo, head, "success");
+				// Checks, CI and review pass on the same commit: the item is handed to its person. Nothing merges by itself.
+				const handed = await untilItem(
+					user,
+					feature.id,
+					"the hand-over for review",
+					v => v.state === "review" || v.state === "done" || !!v.question,
+					CI_WAIT_MS,
+				);
+				assert(handed.ranWith?.reviewer?.model === "gpt-6-luna", "The reviewer did not use the resolved model.");
+				assert(handed.state === "review" && !pull.merged, JSON.stringify(handed.events));
+				const writes = standin.requests.filter(r => r.method === "PUT" && r.path.endsWith("/autonomy/pulls/1/merge"));
+				assert(writes.length === 0, JSON.stringify(writes));
+				const handedComment = (p: StandinPull) =>
+					p.comments.find(one => one.user.login === `${standin.slug}[bot]` && one.body.includes("<!-- windlass-item:"));
+				await waitFor(
+					"the hand-off comment asking for review",
+					() => handedComment(pull)?.body.includes("**Ready for your review**") || undefined,
+					30_000,
+				);
+				await waitFor(
+					"the check asking for review",
+					() => standin.checks.some(c => c.repository === id && c.output?.title === "Ready for review") || undefined,
+					30_000,
+				);
+				return "one charged critic turn; the reviewed, passing commit handed to its person, with no merge request sent";
+			} finally {
+				await server.stop();
+				await server.remove();
+			}
+		},
+	);
 }
 if (only.length === 1 && only[0] === "reviewer: autonomy") {
 	await standin.stop();

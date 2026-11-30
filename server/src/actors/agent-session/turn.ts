@@ -1511,7 +1511,6 @@ export function reviewHandler(c: Ctx, t: TurnScope, l: TurnLaunch): RunTurnInput
 								sessionId: meta.sessionId,
 								model: meta.model,
 								via: request.via ?? (caps.events === "windlass" ? "host" : "mcp"),
-								commandSandbox: "none",
 							},
 							at: Date.now(),
 							state: "filed",

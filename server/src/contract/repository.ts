@@ -379,9 +379,6 @@ export interface RepositorySecrets {
 /** Saved defaults may outlive a model or sandbox. Ignore unavailable choices at launch. */
 export interface RepositoryAutonomy {
 	autoApprovePlans?: boolean;
-	autoMergeSingles?: boolean;
-	/** An offer limits automatic merge to these kinds. A manual opt-in covers every kind. */
-	mergeKinds?: import("../factory/readiness-track.js").TaskKind[];
 	waitForCiOnEachPart?: boolean;
 }
 

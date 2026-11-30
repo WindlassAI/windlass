@@ -82,9 +82,13 @@ expect(
 );
 expect(
 	"autonomy settings require booleans",
-	["autoApprovePlans", "autoMergeSingles", "waitForCiOnEachPart"].every(key =>
+	["autoApprovePlans", "waitForCiOnEachPart"].every(key =>
 		[null, 1, "false"].every(value => refused({ [key]: value })?.code === "bad_input"),
 	),
+);
+expect(
+	"auto-merge, which a client may still send, is not read: nothing merges by itself",
+	plain(cleanDefaults({ autoMergeSingles: true, mergeKinds: ["docs-only"] }, MODELS)) === plain({}),
 );
 expect(
 	"nothing else a client sends is kept",

@@ -2,8 +2,7 @@ import type { FeaturePlan, ItemBudget } from "../contract.js";
 import { featureBranch, subtaskBranch } from "../github/feature.js";
 import { childItemId } from "./feature-ids.js";
 import { SMALL_PLAN_LIMIT, sharedPaths, validatePlan } from "./feature-plan.js";
-import type { FactoryItem, HandoffReview } from "./types.js";
-import { thirdParty } from "./untrusted.js";
+import type { FactoryItem } from "./types.js";
 
 export function requiredCiBranches(item: FactoryItem, waitForCiOnEachPart: boolean, repo?: string): string[] {
 	const plan = item.featurePlan!;
@@ -83,31 +82,4 @@ export function criticPrompt(item: FactoryItem, budget: string): string {
 		budget,
 		"Proposed plan: " + JSON.stringify(item.featurePlan),
 	].join("\n\n");
-}
-
-export function mergeCandidate(item: FactoryItem, handoff: HandoffReview, mergeablePending = false): boolean {
-	const ci = item.run?.ci,
-		review = item.run?.review,
-		filed = review?.filed;
-	return (
-		(item.mode ?? "single") === "single" &&
-		!item.parent &&
-		!item.question &&
-		!item.foreignPush &&
-		!thirdParty(item.untrusted).length &&
-		!item.feedback?.othersRuns &&
-		!item.feedback?.held &&
-		!item.feedback?.awaiting &&
-		!!ci &&
-		ci.moved === null &&
-		ci.head === item.head &&
-		ci.last?.state === "passed" &&
-		(ci.mergeable === true || (mergeablePending && ci.mergeable === null)) &&
-		!!review &&
-		review.head === ci.head &&
-		filed?.trustedApproval === true &&
-		filed.id === handoff.review &&
-		filed.recommendation === "approve" &&
-		filed.blocking === 0
-	);
 }

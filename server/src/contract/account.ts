@@ -9,9 +9,9 @@ import type { UsageWindow } from "./timeline.js";
 export type AccountDefaults = Omit<RepositoryDefaults, keyof RepositoryAutonomy | "screenshots">;
 
 export type AccountDefaultsPatch = Partial<Omit<AccountDefaults, "updatedAt" | "previousStartPlace">>;
-export type RepositoryDefaultsPatch = Partial<
-	Omit<RepositoryDefaults, "updatedAt" | "mergeKinds" | "previousStartPlace">
-> & { offer?: import("../factory/readiness-track.js").Offer };
+export type RepositoryDefaultsPatch = Partial<Omit<RepositoryDefaults, "updatedAt" | "previousStartPlace">> & {
+	offer?: import("../factory/readiness-track.js").Offer;
+};
 
 /** User-owned MCP definition supplied to every session independent of repository configuration. */
 /**

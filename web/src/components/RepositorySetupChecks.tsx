@@ -129,9 +129,7 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 									})
 								}
 							/>
-							{offer === "Small plans"
-								? "This repo earned Small plans — turn on auto-approve for small plans?"
-								: `This repo earned merge for ${offer} — turn on auto-merge for ${offer} items?`}
+							This repo earned Small plans — turn on auto-approve for small plans?
 						</label>
 					))}
 					<details>

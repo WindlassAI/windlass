@@ -149,10 +149,8 @@ or hand over the commit the run already pushed.
   item is in review: nothing on GitHub holds the handoff back. Both go through the app's installation,
   with a token for pull requests: write and metadata: read on that one repository, which the app's
   "Pull requests: read and write" covers.
-- **Merging.** The owner merges by default. With the repository's `autoMergeSingles` enabled, an eligible
-  single item can squash-merge after a passing verdict, passing CI and trusted approval with no blocking
-  findings on the same head. The platform rechecks the head and base before merging. Features, parts,
-  third-party input, foreign pushes and pending feedback require handover. If CI fails on a new push to a
+- **Merging.** The owner merges: no review merges a pull request by itself. An item that passes its verdict, CI and
+  review is handed over. If CI fails on a new push to a
   single item already in review, the owner can hand that head back to the builder or dismiss the question.
 - **Turns are unattended.** An item's turn has nobody to ask: a tool call that would ask is refused at once,
   and the model is told so. A builder (Windlass, Claude Code, OpenCode or Codex) can instead ask the item's person with `ask_person`, which
@@ -557,10 +555,9 @@ evidence, builder's report and owner's decisions; both sessions count toward the
 
 A single item's blocking findings go back to its builder, then through checks, CI and review again.
 A request for a person becomes a question. A feature's review is advisory. When there is no
-reviewer, the item hands over with the reason. Auto-merge requires an approval that only the reviewer itself
-could have filed: a Windlass host-tool call from a session whose commands cannot reach that tool. The reviewer runs
-commands, and no sandbox confines them now, so no review authorizes an automatic merge (`trustedApproval`,
-`factory/review-flow.ts`); a review filed over MCP never could.
+reviewer, the item hands over with the reason. No review merges a pull request: an approval hands the item to its
+person. An item a server from before left waiting to merge itself is handed over too, with a line that says so
+(`autoMergeHandedOver`, `factory/review-flow.ts`).
 
 On an open item or feature PR, an owner or writer can comment `/windlass review` on its own to
 request a review of the current head, once per head and within budget. It posts a comment-only

@@ -651,8 +651,6 @@ type CommentReview = CommentRepo & {
 	filed: ItemReview | null;
 	reason: string | null;
 	unfinished?: boolean;
-	/** It was handed over to merge itself (auto-merge): nobody is asked to review it. */
-	merging?: boolean;
 };
 
 /** Where a link to the item's page goes, and who can open it. */
@@ -836,8 +834,7 @@ export function itemComment(
 		throw new Error("Invalid item id for the verdict comment.");
 	const caps = hostCaps(verdict.host);
 	let headline = verdictHeadline(verdict, review?.filed?.recommendation, review?.unfinished).replace(/\.$/, "");
-	if (headline === "Ready for review")
-		headline = review?.merging ? "Checks and review passed; merging automatically" : "Ready for your review";
+	if (headline === "Ready for review") headline = "Ready for your review";
 	const paragraphs = [`<!-- windlass-item:${verdict.item} -->`];
 	if (feedback) paragraphs.push(feedbackComment(feedback.who));
 	paragraphs.push(`**${headline}** (checked at ${commentText(verdict.head.slice(0, 7), 7)})`);

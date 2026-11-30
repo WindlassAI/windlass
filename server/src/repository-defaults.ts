@@ -18,7 +18,8 @@ import { startPlaceProblem } from "./start-place.js";
 
 const ACCOUNT = "account";
 /** What a saved start place on a machine keeps as its profile: the one a machine has. It marks the place as one chosen for personal launches too (`personalPlace`). */
-const AUTONOMY_FIELDS = ["autoApprovePlans", "autoMergeSingles", "waitForCiOnEachPart"] as const;
+/** The `autoMergeSingles` column stays in rows saved while a review could merge by itself: it is not read. */
+const AUTONOMY_FIELDS = ["autoApprovePlans", "waitForCiOnEachPart"] as const;
 
 /** This module is bundled by the web app too, so it throws a plain error that the server's clientError turns into a `limit` refusal. */
 export class RepositoryLimit extends Error {
@@ -306,7 +307,6 @@ export async function saveDefaults(
 function accountFields<T extends RepositoryAutonomy & { screenshots?: boolean }>({
 	screenshots,
 	autoApprovePlans,
-	autoMergeSingles,
 	waitForCiOnEachPart,
 	...settings
 }: T) {

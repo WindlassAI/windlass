@@ -5371,6 +5371,7 @@ const pushedRun = (head: string) => [
 	);
 }
 {
+	// Reviews do not merge by themselves: an approved, host-filed review of a passing commit hands over to the person.
 	const reviewed = walk(reviewerOn(), [...pushedRun(H(1)), ciFact(passedCi)]);
 	const end = {
 		kind: "review_ended",
@@ -5380,147 +5381,26 @@ const pushedRun = (head: string) => [
 		spend: { tokens: 19, hostedSeconds: 7 },
 	};
 	end.review.by.via = "host";
-	end.review.by.commandSandbox = "windlass";
+	// A review filed while a review could merge by itself names the sandbox its commands ran in: read, not used.
+	Object.assign(end.review.by, { commandSandbox: "windlass" });
 	end.review.verdictId = reviewed.item.run!.review!.verdictId;
 	const waiting = walk(reviewed.item, [end]).item;
-	const handoff = { ...ciFact(passedCi), baseAhead: 0, baseTip: H(3), autoMergeSingles: true };
-	for (const [via, commandSandbox] of [
-		["mcp", "windlass"],
-		["host", "none"],
-		["host", "unknown"],
-	] as const) {
-		const review = { ...end.review, by: { ...end.review.by, via, commandSandbox } };
-		const fallback = walk(reviewed.item, [{ ...end, review }, handoff]);
-		assert.ok(effect(fallback.last, "handoff") && !effect(fallback.last, "auto_merge"));
-		expect(`${via} approval with ${commandSandbox} command sandbox hands over to the person`, true);
-	}
-	const accepted = walk(waiting, [handoff]),
-		merge = effect(accepted.last, "auto_merge");
-	assert.equal(merge?.head, H(1));
-	assert.equal(merge?.baseTip, H(3));
-	const receipt = { kind: "auto_merge_result", key: merge!.key, head: H(1), reason: null };
-	const done = walk(accepted.item, [receipt]);
-	assert.equal(done.item.state, "done");
-	assert.ok(done.last.events.some(e => e.said === "Merged automatically: verdict pass, CI green, review approved."));
-	const refused = walk(accepted.item, [{ ...receipt, reason: "Required approving review is missing." }]);
-	assert.equal(refused.item.state, "review");
+	// What a poll from before would have read for a merge (a repository setting, the base's tip) changes nothing.
+	const handed = walk(waiting, [{ ...ciFact(passedCi), baseAhead: 0, baseTip: H(3), autoMergeSingles: true } as never]);
+	assert.ok(effect(handed.last, "handoff") && !effect(handed.last, "auto_merge"));
+	assert.equal(handed.item.state, "review");
+	expect("an approved review of a passing commit hands over to the person, and nothing merges by itself", true);
+	// An item a server from before left waiting to merge itself: the answer to its stored effect hands it to its person.
+	const inFlight = structuredClone(handed.item);
+	inFlight.run!.ci!.autoMergeKey = "merge-key";
+	const answered = walk(inFlight, [{ kind: "auto_merge_result", key: "merge-key", head: H(1), reason: null }]);
+	assert.equal(answered.item.state, "review");
+	assert.equal(answered.item.run?.ci?.autoMergeKey, undefined);
+	assert.ok(effect(answered.last, "handoff") && !effect(answered.last, "auto_merge"));
 	assert.ok(
-		effect(refused.last, "handoff") && refused.last.events.some(e => e.said.includes("Required approving review")),
+		answered.last.events.some(e => /no longer merges a pull request by itself.*merge it yourself/.test(e.said)),
 	);
-	assert.ok(!effect(walk(refused.item, [receipt]).last, "auto_merge"));
-	for (const change of [{ baseAhead: undefined }, { mergeable: null }]) {
-		let item = waiting;
-		for (let read = 1; read < 3; read++) {
-			const again = walk(item, [{ ...handoff, ...change }]);
-			assert.ok(effect(again.last, "poll_ci") && !effect(again.last, "handoff"));
-			item = again.item;
-		}
-		const settled = walk(item, [handoff]);
-		assert.ok(effect(settled.last, "auto_merge"));
-		const unsettled = walk(item, [{ ...handoff, ...change }]);
-		assert.ok(effect(unsettled.last, "handoff") && !effect(unsettled.last, "auto_merge"));
-	}
-	expect("a handoff reads GitHub again while mergeability or the base comparison is still unknown", true);
-	const updatedOnce = (rounds: number) => {
-		const item = structuredClone(waiting);
-		item.run!.failures = [`conflict:${item.task.base}`];
-		item.run!.updatedBaseTip = H(3);
-		item.run!.rounds.conflict = rounds;
-		return item;
-	};
-	assert.ok(effect(walk(updatedOnce(1), [{ ...handoff, baseAhead: 1, baseTip: H(4) }]).last, "publish"));
-	for (const [rounds, tip] of [
-		[1, H(3)],
-		[3, H(4)],
-	] as const) {
-		const fallback = walk(updatedOnce(rounds), [{ ...handoff, baseAhead: 1, baseTip: tip }]);
-		assert.ok(effect(fallback.last, "handoff") && !effect(fallback.last, "publish"));
-	}
-	expect("a single updated from main follows main again when it moves during handoff, at most three times", true);
-	for (const change of [
-		{ autoMergeSingles: false },
-		{ baseTip: undefined },
-		{ mergeable: false },
-		{ prHead: H(2) },
-		{ prHead: null },
-		{ reading: { ...passedCi, head: H(2) } },
-		{ reading: emptyCi },
-	]) {
-		const fallback = walk(waiting, [{ ...handoff, ...change }]);
-		assert.ok(effect(fallback.last, "handoff") && !effect(fallback.last, "auto_merge"));
-	}
-	const behind = walk(waiting, [{ ...handoff, baseAhead: 1 }]);
-	assert.ok(effect(behind.last, "publish") && behind.item.run?.updateFromBase?.head === H(1));
-	const lateBase = walk(accepted.item, [{ ...receipt, reason: "The base advanced.", behind: true }]);
-	assert.ok(effect(lateBase.last, "publish") && lateBase.item.run?.endedAt === null);
-	const disqualify: Array<(item: FactoryItem) => void> = [
-		i => {
-			i.mode = "orchestrate";
-		},
-		i => {
-			i.parent = { itemId: "parent", key: "part", title: "Feature" };
-		},
-		i => {
-			i.run!.review = null;
-		},
-		i => {
-			i.run!.review!.head = H(2);
-		},
-		i => {
-			i.run!.review!.filed!.blocking = 1;
-		},
-		i => {
-			i.run!.review!.filed!.recommendation = "needs_person";
-		},
-		i => {
-			i.run!.ci!.gate!.outcome = "failed";
-			i.run!.ci!.gate!.verified = FAILING;
-		},
-		i => {
-			i.foreignPush = true;
-		},
-		i => {
-			i.untrusted = ["issue #1 by @stranger"];
-		},
-		i => {
-			i.feedback = {
-				held: null,
-				heldFingerprint: "",
-				heldOthers: false,
-				heldText: "",
-				heldWriters: [],
-				awaiting: null,
-				taken: [],
-				runs: {},
-				othersRuns: 1,
-				lastIds: [],
-			};
-		},
-		i => {
-			i.feedback = {
-				held: null,
-				heldFingerprint: "",
-				heldOthers: false,
-				heldText: "",
-				heldWriters: [],
-				awaiting: { ids: ["feedback"], by: "owner", fingerprint: "f", others: false, text: "Please fix" },
-				taken: [],
-				runs: {},
-				othersRuns: 0,
-				lastIds: [],
-			};
-		},
-	];
-	for (const change of disqualify) {
-		const item = structuredClone(waiting);
-		change(item);
-		const fallback = walk(item, [handoff]);
-		assert.ok(effect(fallback.last, "handoff") && !effect(fallback.last, "auto_merge"), change.toString());
-	}
-	expect(
-		"automatic squash merge requires every handoff condition; update, refusal and merged receipts use their normal paths",
-		true,
-	);
+	expect("an item that was waiting to merge itself asks its person to review and merge it", true);
 }
 
 {
@@ -5596,11 +5476,7 @@ const pushedRun = (head: string) => [
 	const prefix = "[wlp] defaults.saved uid=u1 project=github:7101";
 	const log = (change: Parameters<typeof repositoryDefaultsLog>[2]) =>
 		repositoryDefaultsLog("u1", "github:7101", change);
-	assert.equal(log({ autoMergeSingles: true }), prefix + " auto_merge_singles=true");
-	assert.equal(
-		log({ autoApprovePlans: true, autoMergeSingles: false }),
-		prefix + " auto_approve_plans=true auto_merge_singles=false",
-	);
+	assert.equal(log({ autoApprovePlans: true }), prefix + " auto_approve_plans=true");
 	assert.equal(log({ autoApprovePlans: false }), prefix + " auto_approve_plans=false");
 	assert.equal(log({ screenshots: true }), prefix);
 	assert.equal(log({ waitForCiOnEachPart: true }), prefix + " wait_for_ci_on_each_part=true");
@@ -8041,20 +7917,6 @@ const { checkConclusion, checkSummary, checkTitle } = await import("../server/sr
 		"the person's checks start a block of their own, not a line in the last CI job's bullet",
 		listed.includes("- build: success\n\nYour checks:\n- typecheck: passed"),
 	);
-	expect(
-		"a commit handed over to merge itself is titled as being merged",
-		checkTitle(v, { recommendation: "approve", blocking: 0 }, false, true) === "Passed; merging" &&
-			checkSummary(
-				v,
-				{ recommendation: "approve", blocking: 0 },
-				newItem().spent,
-				url,
-				undefined,
-				false,
-				true,
-			).startsWith("Built by Windlass. Passed; merging.") &&
-			checkTitle(v, { recommendation: "approve", blocking: 0 }) === "Ready for review",
-	);
 }
 const ciData = {
 	runs: [] as unknown[],
@@ -9091,44 +8953,6 @@ try {
 		handed.item.state === "review" && effect(handed, "handoff")?.verdict.ci.state === "not_permitted",
 	);
 	standin.appPermissions = granted;
-
-	// Change GitHub's evidence after the merge decision and count requests at the merge endpoint.
-	{
-		const { mergeReviewedPull } = await import("../server/src/github/feature.js");
-		const base = standin.commit(repo, "merge-base", {}, "Base", "main");
-		const head = standin.commit(repo, "merge-candidate", { fix: "fixed" }, "Fix", "merge-base");
-		const checks = { runs: [checkRun(42, "build", "success")], statuses: [] };
-		repo.ci.set(head, checks);
-		await app.withToken(
-			installation.id,
-			{ repositoryId: repo.id, permissions: { contents: "write", pull_requests: "write", metadata: "read" } },
-			async token => {
-				const pull = await app.createPull(token, repo.owner, repo.name, {
-					title: "Fix",
-					body: "",
-					head: "merge-candidate",
-					base: "merge-base",
-				});
-				standin.pulls.find(p => p.repository === repo.id && p.number === pull.number)!.mergeable = true;
-				const attempt = (tip: string) => mergeReviewedPull(app, token, { ...target, head }, pull, tip);
-				const puts = () =>
-					standin.requests.filter(r => r.method === "PUT" && r.path.endsWith(`/pulls/${pull.number}/merge`)).length;
-				assert.equal(ciState(await readCi(app, { ...target, head })), "passed");
-				checks.runs = [checkRun(42, "build", null)];
-				await assert.rejects(attempt(base), /CI no longer passes/);
-				checks.runs = [checkRun(42, "build", "success")];
-				await assert.rejects(attempt(H(8)), /base branch changed/);
-				await assert.rejects(
-					mergeReviewedPull(app, token, { ...target, head }, pull, base, ["docs-only"]),
-					/off for this kind/,
-				);
-				standin.commit(repo, "merge-base", { later: "new" }, "Advance base");
-				assert.equal(await attempt(base), "behind");
-				assert.equal(puts(), 0);
-			},
-		);
-		expect("the final merge check sends no PUT when CI restarts or the reviewed base changes", true);
-	}
 
 	standin.down = true;
 	const down = await readCi(app, target);

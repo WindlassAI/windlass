@@ -123,17 +123,17 @@ test("levels, offers and recovery follow finished work in order", () => {
 		"Small plans",
 	);
 	const top = trackRecord([...singles, ...features]);
-	assert.equal(top.level, "Earned merge");
-	assert.deepEqual(offered(top, { autoApprovePlans: true }), ["docs-only"]);
-	const grant = { offer: "docs-only" as const, earned: top.earned["docs-only"]!, off: 0 };
-	assert.deepEqual(applyOffers({}, top, [grant]).defaults, { autoMergeSingles: true, mergeKinds: ["docs-only"] });
+	assert.equal(top.level, "Proven");
+	// A proven kind offers nothing to switch on: reviews do not merge by themselves.
+	assert.deepEqual(offered(top, { autoApprovePlans: true }), []);
+	// A row saved for a kind's merge, while that was offered, is read and changes nothing.
+	const grant = { offer: "docs-only", earned: top.earned["docs-only"]!, off: 0 } as never;
+	assert.deepEqual(applyOffers({}, top, [grant]), { defaults: {}, expired: [], switchNote: undefined });
 	const down = trackRecord([...features, ...singles], { 2: 9, 77: 10 });
 	assert.equal(down.level, "Full plans");
 	assert.equal(down.reverts, 1);
 	assert.match(down.note, /#2 was reverted/);
-	assert.deepEqual(applyOffers({}, down, [grant]).expired, ["docs-only"]);
-	assert.deepEqual(applyOffers({}, down, [grant]).defaults, {});
-	assert.deepEqual(applyOffers({ autoMergeSingles: true }, down, []).defaults, { autoMergeSingles: true });
+	assert.deepEqual(applyOffers({}, down, [grant]).expired, []);
 	const misses = [10, 11, 12].map(at => clean(at, { verified: false, clean: false, failed: true }));
 	const lost = trackRecord([...singles, ...misses]);
 	assert.equal(lost.level, "Ask first");

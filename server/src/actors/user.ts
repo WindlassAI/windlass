@@ -2985,15 +2985,10 @@ export const user = actor({
 			const project = setupKeyOf(key);
 			const hasOffers = (await c.db.execute("SELECT 1 FROM setup_offer WHERE project=? AND off=0 LIMIT 1", project))
 				.length;
-			const { autoApprovePlans, autoMergeSingles, waitForCiOnEachPart, mergeKinds } = hasOffers
+			const { autoApprovePlans, waitForCiOnEachPart } = hasOffers
 				? (await repoPolicy(c, project)).defaults
 				: await readDefaults(c.db, project);
-			return {
-				mergeKinds,
-				autoApprovePlans: !!autoApprovePlans,
-				autoMergeSingles: !!autoMergeSingles,
-				waitForCiOnEachPart: !!waitForCiOnEachPart,
-			};
+			return { autoApprovePlans: !!autoApprovePlans, waitForCiOnEachPart: !!waitForCiOnEachPart };
 		},
 
 		repositoryChecks: async (c, repositoryId: GithubId): Promise<RepositoryChecks> => {
@@ -3812,8 +3807,6 @@ export const user = actor({
 				const saved = await c.db.transaction(async tx => {
 					if (change.autoApprovePlans !== undefined)
 						await tx.execute("DELETE FROM setup_offer WHERE project=? AND offer='Small plans'", project);
-					if (change.autoMergeSingles !== undefined)
-						await tx.execute("DELETE FROM setup_offer WHERE project=? AND offer!='Small plans'", project);
 					await applyPlaceChange(change, input, c.vars.machines, () => readDefaults(tx, project));
 					return saveDefaults(tx, project, label, change, Date.now());
 				});

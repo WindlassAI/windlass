@@ -165,7 +165,7 @@ export interface RunReview {
 	/** The fingerprint of the blocking roots a fix was last started for. */
 	lastOpen?: string | null;
 	/** This round's filing, once filed: what "Hand it over as it is" keeps. */
-	filed?: { id: string; trustedApproval?: boolean } & CheckReview;
+	filed?: { id: string } & CheckReview;
 	/** The run's last filing before this round, which this round's head has none of until it files. */
 	before?: { id: string } & CheckReview;
 }
@@ -810,7 +810,6 @@ export type StepFact =
 			featureHead?: string;
 			repo?: string;
 			paths?: string[];
-			autoMergeSingles?: boolean;
 			at: number;
 			key: string;
 			head: string;
@@ -824,7 +823,8 @@ export type StepFact =
 			openItems: number;
 			webhooks: boolean;
 	  }
-	| { kind: "auto_merge_result"; behind?: boolean; at: number; key: string; head: string; reason: string | null }
+	/** Answers an `auto_merge` effect a server from before left for the item: it goes to its person (review-flow.ts `autoMergeHandedOver`). */
+	| { kind: "auto_merge_result"; at: number; key: string; head: string; reason: string | null }
 	| {
 			kind: "pr_read";
 			pushCi?: CiReading;
@@ -861,6 +861,7 @@ export type Effect =
 	| ({ kind: "post_requested_review" } & RequestedReview)
 	| { kind: "discard_placement"; key: string }
 	| { kind: "resolve_default_place"; key: string; at: number }
+	/** Read from the effects an item stored, never made: reviews do not merge by themselves. Answered with `auto_merge_result`. */
 	| { kind: "auto_merge"; key: string; head: string; baseTip?: string; pr: number }
 	| VerifiedCheckEffect
 	| { kind: "sandbox_retry"; key: string; at: number; plan: TurnPlan }
@@ -929,8 +930,6 @@ export type Effect =
 			words: string;
 			continuedIn?: number;
 			reviewDone?: true;
-			/** Handed over to merge itself (auto-merge): its comment and check say it is being merged. */
-			merging?: true;
 			/** How often GitHub refused to mark the feature PR ready for review: it is tried again after a wait, then handed to the person. */
 			readyRefusals?: number;
 			/** The run's last review asked for changes (or for the person), and no review was filed for the head handed over. */

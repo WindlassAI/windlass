@@ -4847,15 +4847,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		world: World,
 		machines: MachineSummary[],
 		repositoryId: GithubId,
-		{
-			offer,
-			screenshots,
-			hostedSize,
-			autoApprovePlans,
-			autoMergeSingles,
-			waitForCiOnEachPart,
-			...change
-		}: RepositoryDefaultsPatch,
+		{ offer, screenshots, hostedSize, autoApprovePlans, waitForCiOnEachPart, ...change }: RepositoryDefaultsPatch,
 	): RepositoryDefaults {
 		const rows = world.offers.get(repositoryId) ?? [];
 		if (offer !== undefined) {
@@ -4870,7 +4862,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		}
 		world.offers.set(
 			repositoryId,
-			rows.filter(r => (r.offer === "Small plans" ? autoApprovePlans : autoMergeSingles) === undefined),
+			rows.filter(() => autoApprovePlans === undefined),
 		);
 		if (screenshots !== undefined && typeof screenshots !== "boolean")
 			throw new PlatformError("user", "Screenshots must be true or false.", { reason: "bad_input" });
@@ -4882,14 +4874,13 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		if (next === null) world.defaults.delete(repositoryId);
 		else world.defaults.set(repositoryId, next);
 		const flags = { ...world.autonomy.get(repositoryId), updatedAt: now() };
-		for (const [key, value] of Object.entries({ autoApprovePlans, autoMergeSingles, waitForCiOnEachPart }) as Array<
-			[keyof Omit<RepositoryAutonomy, "mergeKinds">, boolean | undefined]
+		for (const [key, value] of Object.entries({ autoApprovePlans, waitForCiOnEachPart }) as Array<
+			[keyof RepositoryAutonomy, boolean | undefined]
 		>) {
 			if (value === true) flags[key] = true;
 			else if (value === false) delete flags[key];
 		}
-		if (flags.autoApprovePlans || flags.autoMergeSingles || flags.waitForCiOnEachPart)
-			world.autonomy.set(repositoryId, flags);
+		if (flags.autoApprovePlans || flags.waitForCiOnEachPart) world.autonomy.set(repositoryId, flags);
 		else world.autonomy.delete(repositoryId);
 		if (screenshots === false) world.screenshotsEnabled.delete(repositoryId);
 		if (screenshots === true) world.screenshotsEnabled.set(repositoryId, now());

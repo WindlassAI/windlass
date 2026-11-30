@@ -36,7 +36,7 @@ No. The platform does the clone and the push itself, with a token for that one r
 
 ## Does Windlass merge pull requests?
 
-You merge by default. If you enable **Auto-merge single items** for a repository, an eligible single item can squash-merge after its checks, CI and second review pass on the same commit. Features are handed to you. See [Automatic approvals and merges](/docs/factory#automatic-approvals-and-merges).
+No. Reviews do not merge by themselves: when checks, CI and the second review pass, the item is handed to you, and you merge.
 
 ## Can I run agents on a private repository?
 

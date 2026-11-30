@@ -1,19 +1,13 @@
 import type { ItemView, RepositoryAutonomy } from "../contract.js";
 import { isTestPath } from "../verified.js";
 
-/**
- * Whether an earned offer switches auto-merge on by itself. Off for now: a reviewer's commands run directly in
- * its sandbox, so no review is a trusted approval (review-flow.ts `trustedApproval`), and a switch that turned
- * itself on would promise merges that do not happen. A person can still set it. To be decided by the owner with
- * what authorises a merge.
- */
-const EARNED_AUTO_MERGE: boolean = false;
-
 export const BARS = { singles: 5, features: 3, kind: 5, failures: 3, fixRate: 0.25 } as const;
 export const kinds = ["docs-only", "tests-only", "dependency bumps", "other"] as const;
 export type TaskKind = (typeof kinds)[number];
-export type Offer = "Small plans" | TaskKind;
-export type ReadinessLevel = "Not ready" | "Ask first" | "Small plans" | "Full plans" | "Earned merge";
+/** What a track record can offer to switch on. Nothing merges by itself, so a proven kind offers nothing. */
+export type Offer = "Small plans";
+/** "Proven": five clean single items of one kind at Full plans. A record only: reviews do not merge by themselves, the person merges. */
+export type ReadinessLevel = "Not ready" | "Ask first" | "Small plans" | "Full plans" | "Proven";
 
 export function taskKind(paths: string[]): TaskKind {
 	if (paths.length && paths.every(p => /\.(?:md|mdx|rst)$/i.test(p))) return "docs-only";
@@ -28,14 +22,6 @@ export function taskKind(paths: string[]): TaskKind {
 	)
 		return "dependency bumps";
 	return "other";
-}
-
-/**
- * Whether the repository's auto-merge kinds cover a change of `kind`. Unset kinds cover every change; an unknown
- * kind (the change's files could not all be listed) is covered by none. Both code hosts and the CI poll ask this.
- */
-export function mergeKindAllowed(kinds: readonly TaskKind[] | undefined, kind: TaskKind | null | undefined): boolean {
-	return !kinds || (!!kind && kinds.includes(kind));
 }
 
 export function finishedItem(v: ItemView, kind?: TaskKind, flaky = false, featureFix = false) {
@@ -96,7 +82,7 @@ export function trackRecord(items: ItemRecord[], reverts: RevertedPulls = {}) {
 		featurePrs = 0,
 		failures = 0;
 	const counts = new Map<TaskKind, number>();
-	const earned: Partial<Record<Offer, number>> = {};
+	const earned: Partial<Record<Offer | TaskKind, number>> = {};
 	const totals = { verified: 0, firstTry: 0, sentBack: 0, reverts: 0, ciPassed: 0, flaky: 0, merged: 0, closed: 0 };
 	const events = items
 		.flatMap(item => {
@@ -118,7 +104,7 @@ export function trackRecord(items: ItemRecord[], reverts: RevertedPulls = {}) {
 		}
 		if (revert || failures === BARS.failures) {
 			const before = level;
-			if (level === "Earned merge") {
+			if (level === "Proven") {
 				level = "Full plans";
 				if (item.kind) {
 					delete earned[item.kind];
@@ -160,11 +146,11 @@ export function trackRecord(items: ItemRecord[], reverts: RevertedPulls = {}) {
 		}
 		if (level === "Small plans" && features >= BARS.features && fixes / featurePrs <= BARS.fixRate)
 			level = "Full plans";
-		if (level === "Full plans" || level === "Earned merge")
+		if (level === "Full plans" || level === "Proven")
 			for (const [k, count] of counts) {
 				if (count >= BARS.kind && earned[k] === undefined) {
 					earned[k] = at;
-					level = "Earned merge";
+					level = "Proven";
 				}
 			}
 	}
@@ -177,18 +163,14 @@ export function trackRecord(items: ItemRecord[], reverts: RevertedPulls = {}) {
 					? `${features} of ${BARS.features} verified features toward Full plans${featurePrs ? " · " + Math.round((100 * fixes) / featurePrs) + "% needed CI fixes" : ""}`
 					: kinds
 							.filter(k => !earned[k])
-							.map(k => `${counts.get(k) ?? 0} of ${BARS.kind} ${k} toward Earned merge`)
+							.map(k => `${counts.get(k) ?? 0} of ${BARS.kind} ${k} toward Proven`)
 							.join(" · ");
 	return { ...totals, level, earned, progress, note };
 }
 
 export type TrackRecord = ReturnType<typeof trackRecord>;
 export function offered(record: TrackRecord, defaults: RepositoryAutonomy) {
-	return (Object.keys(record.earned) as Offer[]).filter(k =>
-		k === "Small plans"
-			? !defaults.autoApprovePlans
-			: !defaults.autoMergeSingles || (!!defaults.mergeKinds && !defaults.mergeKinds.includes(k)),
-	);
+	return record.earned["Small plans"] !== undefined && !defaults.autoApprovePlans ? (["Small plans"] as Offer[]) : [];
 }
 
 export type OfferRow = { offer: Offer; earned: number; off: number };
@@ -200,17 +182,13 @@ export function applyOffers<T extends RepositoryAutonomy>(
 	const defaults = { ...manual },
 		expired: Offer[] = [],
 		disabled: string[] = [];
-	const mergeKinds: TaskKind[] = [];
 	for (const row of rows) {
+		// A row saved for a kind's merge, while reviews could merge by themselves, is read and not acted on.
+		if (row.offer !== "Small plans") continue;
 		if (row.off || row.earned !== record?.earned[row.offer]) {
 			if (!row.off) expired.push(row.offer);
-			disabled.push(row.offer === "Small plans" ? "auto-approve small plans" : "auto-merge " + row.offer);
-		} else if (row.offer === "Small plans") defaults.autoApprovePlans = true;
-		else mergeKinds.push(row.offer);
-	}
-	if (EARNED_AUTO_MERGE && !manual.autoMergeSingles && mergeKinds.length) {
-		defaults.autoMergeSingles = true;
-		defaults.mergeKinds = mergeKinds;
+			disabled.push("auto-approve small plans");
+		} else defaults.autoApprovePlans = true;
 	}
 	return {
 		defaults,

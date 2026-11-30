@@ -67,8 +67,16 @@ test("C1 upgrades defaults across skipped releases, preserving rows and filling 
 		// The profile a row was saved with is read and left out: a place has one.
 		assert.deepEqual([account.model, "profile" in account, account.updatedAt], ["filed-model", false, 19]);
 		assert.deepEqual(
-			[repo.model, repo.updatedAt, repo.hostedSize, repo.autoMergeSingles, repo.screenshots, repo.waitForCiOnEachPart],
-			["repo-model", 20, "small", true, true, undefined],
+			// `autoMergeSingles`, set in the old row, is not read: reviews do not merge by themselves.
+			[
+				repo.model,
+				repo.updatedAt,
+				repo.hostedSize,
+				"autoMergeSingles" in repo,
+				repo.screenshots,
+				repo.waitForCiOnEachPart,
+			],
+			["repo-model", 20, "small", false, true, undefined],
 		);
 	}
 });

@@ -11,7 +11,7 @@ import { bindingTo, filingNote, issueBindingOf, originBinding, originOf, schedul
 import type { SourceBinding } from "../sources/types.js";
 import { slackMayAnswer, slackMayAnswerPlan } from "../slack/blocks.js";
 import type { ScheduleBinding, SlackBinding, WebhookBinding } from "../factory/intake.js";
-import { finishedItem, mergeKindAllowed, type TaskKind } from "../factory/readiness-track.js";
+import { finishedItem, type TaskKind } from "../factory/readiness-track.js";
 import { environmentFailure } from "../factory/check-environment.js";
 import { plannerReadiness } from "../factory/readiness.js";
 import { newAgent } from "../factory/budget.js";
@@ -36,7 +36,7 @@ import {
 import { isAddressed } from "../codehost/address.js";
 import { readStored, type FeedbackBatch, type FeedbackEntry, type HostedSplit } from "../contract.js";
 import { GithubProblem } from "../github/repos.js";
-import { mergeCandidate, requiredCiBranches } from "../factory/autonomy.js";
+import { requiredCiBranches } from "../factory/autonomy.js";
 import {
 	APPROVALS,
 	editablePartAgents,
@@ -59,7 +59,6 @@ import {
 	compareBranches,
 	mergeIntoFeature,
 	readyFeature,
-	mergeReviewedPull,
 } from "../github/feature.js";
 import {
 	crossRepo,
@@ -764,7 +763,7 @@ async function repositoryAutonomy(c: Ctx, meta: ItemMeta, repositoryId = meta.re
 	try {
 		return await userActor(c, meta.uid).internalRepositoryAutonomy(keyIn(meta, repositoryId));
 	} catch {
-		return { autoApprovePlans: false, autoMergeSingles: false, waitForCiOnEachPart: false, mergeKinds: undefined };
+		return { autoApprovePlans: false, waitForCiOnEachPart: false };
 	}
 }
 
@@ -2188,18 +2187,9 @@ async function prepareCompletedCheck(
 			};
 	}
 	const unfinished = handoff.unfinished === true;
-	const merging = handoff.merging === true;
-	effect.title = checkTitle(handoff.verdict, assessment, unfinished, merging);
+	effect.title = checkTitle(handoff.verdict, assessment, unfinished);
 	effect.conclusion = checkConclusion(handoff.verdict, assessment, unfinished);
-	effect.summary = checkSummary(
-		handoff.verdict,
-		assessment,
-		item.spent,
-		itemUrl(item.id),
-		itemAgent(item),
-		unfinished,
-		merging,
-	);
+	effect.summary = checkSummary(handoff.verdict, assessment, item.spent, itemUrl(item.id), itemAgent(item), unfinished);
 }
 
 /** Only the token request and the write treat a permission refusal as a finished effect. */
@@ -2365,7 +2355,6 @@ async function handoffOnGithub(c: Ctx, meta: ItemMeta, number: number, effect: H
 					filed: reviewRow ? (JSON.parse(reviewRow.data) as ItemReview) : null,
 					reason: effect.reviewNone,
 					unfinished: effect.unfinished,
-					merging: effect.merging,
 					owner,
 					name,
 					webUrl: hub.webUrl,
@@ -3172,16 +3161,9 @@ async function pollCi(
 	const repo = effect.repo ? repoOf(item, effect.repo) : undefined;
 	const branch = repo ?? item;
 	const number = branch.pr?.number ?? 0;
-	const settings =
-		item.run?.step.kind === "handoff" &&
-		item.mode !== "orchestrate" &&
-		!item.parent &&
-		(await repositoryAutonomy(c, meta));
-	const autoMergeSingles =
-		!!settings && !!settings.autoMergeSingles && mergeKindAllowed(settings.mergeKinds, meta.taskKind);
 	if (meta.repository.provider === "gitlab") {
 		const snapshot = await hostOf(c, meta)
-			.then(hub => gitlabCi(gitlabOf(hub), effect.head, number, item.task.base, autoMergeSingles))
+			.then(hub => gitlabCi(gitlabOf(hub), effect.head, number, item.task.base))
 			.catch(() => ({
 				reading: { kind: "failed" as const, said: "GitLab did not answer" },
 				mergeable: null,
@@ -3198,7 +3180,6 @@ async function pollCi(
 				key: effect.key,
 				head: effect.head,
 				...result,
-				autoMergeSingles,
 				openItems,
 				webhooks: true,
 			},
@@ -3260,8 +3241,6 @@ async function pollCi(
 		const head = reading.kind === "read" && !/^[0-9a-f]{40}$/.test(effect.head) ? reading.head : effect.head;
 		const itemCi =
 			item.run?.step.kind === "ci" && item.mode !== "orchestrate" && (!pull?.headSha || pull.headSha === head);
-		const mergeCheck =
-			autoMergeSingles && pull?.state === "open" && pull.base === item.task.base && pull.headSha === effect.head;
 		const progress = branch.featureCi ?? ci;
 		const baseRef = repo?.baseRef ?? item.task.base;
 		const needsPaths =
@@ -3271,7 +3250,6 @@ async function pollCi(
 			!item.jobs?.some(j => j.ciFix && activeJob(j));
 		const compare =
 			needsPaths ||
-			mergeCheck ||
 			!!(item.parent && progress?.waitForBase) ||
 			(itemCi && /^[0-9a-f]{40}$/.test(head) && (state === "failed" || state === "cancelled" || timedOut || noChildCi));
 		const comparison = compare
@@ -3359,7 +3337,6 @@ async function pollCi(
 			paths,
 			reading,
 			basePassed,
-			autoMergeSingles,
 			baseAhead,
 			baseTip,
 			featureTarget,
@@ -4252,113 +4229,9 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			return true;
 		}
 		case "auto_merge": {
-			if (meta.repository.provider === "gitlab") {
-				let reason: string | null = null;
-				try {
-					const refused = () => new Error("Automatic merge is not authorized for this merge request.");
-					const hub = gitlabOf(await hostOf(c, meta));
-					const policy = await repositoryAutonomy(c, meta);
-					if (!policy.autoMergeSingles) throw refused();
-					// GitLab is read outside the write queue; only the recheck and the merge hold it.
-					const merge = await prepareGitlabMerge(
-						hub,
-						effect.pr,
-						effect.head,
-						item.task.base,
-						effect.baseTip,
-						item.id,
-						policy.mergeKinds,
-					);
-					await queued(c, async () => {
-						const latest = c.vars.stored!.item,
-							review = latest.run?.ci?.secondReview;
-						const now = await repositoryAutonomy(c, meta);
-						if (
-							!live(latest, effect) ||
-							!review ||
-							!mergeCandidate(latest, review) ||
-							!now.autoMergeSingles ||
-							JSON.stringify(now.mergeKinds) !== JSON.stringify(policy.mergeKinds)
-						)
-							throw refused();
-						await merge();
-					});
-				} catch (error) {
-					reason = describeError(error);
-				}
-				await take(c, {
-					kind: "auto_merge_result",
-					key: effect.key,
-					head: effect.head,
-					at: Date.now(),
-					reason,
-					behind: false,
-				});
-				return true;
-			}
-			// Give our own completed check a chance to reach branch protection before requesting the merge.
-			const posting = await c.db.execute(
-				"SELECT 1 FROM effects WHERE id=? AND attempts=0",
-				"verified_check:" + effect.head,
-			);
-			if (posting.length && !row.attempts) {
-				await queued(c, () =>
-					c.db.execute(
-						"UPDATE effects SET due_at=?, attempts=1 WHERE id=? AND effect=?",
-						Date.now() + EFFECT_RETRY_FIRST_MS,
-						row.id,
-						row.effect,
-					),
-				);
-				return "deferred";
-			}
-			let behind = false;
-			let reason: string | null = null;
-			try {
-				const hub = await appHost(c, meta, "write");
-				await reconcileFeedback(c, meta, hub, effect.pr);
-				await hub.app.withToken(
-					hub.installationId,
-					{ repositoryId: meta.repository.id, permissions: { metadata: "read", contents: "write" } },
-					async token => {
-						const pull = await hub.pull(effect.pr);
-						if (pull.mergedByApp && pull.headSha === effect.head && pull.base === item.task.base) return; // Replayed after GitHub accepted the merge.
-						if (
-							pull.state !== "open" ||
-							!pull.mergeable ||
-							pull.base !== item.task.base ||
-							pull.headSha !== effect.head ||
-							!pull.title
-						)
-							throw new Error("The pull request is no longer open and mergeable at the reviewed head and base.");
-						await queued(c, async () => {
-							const pending = await c.db.execute(
-								"SELECT 1 FROM feedback WHERE state IN ('pending','held','question') LIMIT 1",
-							);
-							const latest = c.vars.stored!.item,
-								review = latest.run?.ci?.secondReview;
-							if (pending.length || !live(latest, effect) || !review || !mergeCandidate(latest, review))
-								throw new Error("Feedback or a change to this item requires handover.");
-							const settings = await userActor(c, meta.uid).internalRepositoryAutonomy(meta.repository.id);
-							if (!settings.autoMergeSingles) throw new Error("Automatic merge is off.");
-							const target = {
-								installationId: hub.installationId,
-								repositoryId: meta.repository.id,
-								owner: hub.owner,
-								name: hub.name,
-								head: effect.head,
-							};
-							behind =
-								(await mergeReviewedPull(hub.app, token, target, pull, effect.baseTip, settings.mergeKinds)) ===
-								"behind";
-							if (behind) reason = "The base branch advanced before merge.";
-						});
-					},
-				);
-			} catch (error) {
-				reason = describeError(error);
-			}
-			await take(c, { kind: "auto_merge_result", key: effect.key, head: effect.head, at: Date.now(), reason, behind });
+			// Left by a server from when a review could merge by itself. Nothing merges by itself: the item is
+			// handed to its person, who merges (review-flow.ts `autoMergeHandedOver`).
+			await take(c, { kind: "auto_merge_result", key: effect.key, head: effect.head, at: Date.now(), reason: null });
 			return true;
 		}
 		case "rerun_ci": {
@@ -4481,7 +4354,6 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						filed: filed ? JSON.parse(filed.data) : null,
 						reason: effect.reviewNone,
 						unfinished: effect.unfinished,
-						merging: effect.merging,
 						owner: hub.owner,
 						name: hub.name,
 						webUrl: hub.webUrl,

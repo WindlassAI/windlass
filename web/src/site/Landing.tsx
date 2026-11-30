@@ -365,7 +365,7 @@ function FactorySection() {
 					))}
 				</ol>
 				<p className="lp-caption lp-caption-solo">
-					GitLab issues come in as quick items; the windlass/verified check and auto-merge are GitHub's.
+					GitLab issues come in as quick items; the windlass/verified check is GitHub's.
 				</p>
 			</div>
 		</section>

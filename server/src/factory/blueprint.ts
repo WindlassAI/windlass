@@ -12,7 +12,7 @@
  * key; a stale key changes nothing. No clock is read: every time is a fact's `at`.
  */
 import { defaultPlaceRetryAt } from "./default-place.js";
-import { criticPrompt, mergeCandidate, smallPlanProblem } from "./autonomy.js";
+import { criticPrompt, smallPlanProblem } from "./autonomy.js";
 import { MAX_SECRET_REQUESTS, secretRequestLimit } from "../repo-secrets.js";
 import { isDeepStrictEqual } from "node:util";
 import type { FeatureRepository, HarnessId, ItemAgent, Verified, VerifiedCheck } from "../contract.js";
@@ -167,6 +167,7 @@ import {
 	watchingParts,
 } from "./feature-flow.js";
 import {
+	AUTO_MERGE_REMOVED,
 	autoMergeHandedOver,
 	fixAfterReview,
 	keptReview,
@@ -920,26 +921,10 @@ function stepFact(c: Change, fact: StepFact): boolean {
 				fact.head !== c.item.head
 			)
 				return false;
-			if (fact.behind && run.ci.secondReview && mergeCandidate(c.item, run.ci.secondReview) && updateFromBase(c)) {
-				delete run.ci.autoMergeKey;
-				run.endedAt = null;
-				return true;
-			}
-			if (fact.reason !== null) {
-				delete run.ci.autoMergeKey;
-				c.say("Automatic merge handed over: " + fact.reason);
-				autoMergeHandedOver(c, run.ci, run.ci.secondReview ?? skippedReview(PERSON_HANDOVER));
-			} else {
-				prRead(c, {
-					mergedByApp: true,
-					kind: "pr_read",
-					key,
-					at: c.at,
-					state: "merged",
-					prHead: fact.head,
-					webhooks: !!run.ci?.webhooks,
-				});
-			}
+			// A merge an earlier server started for this item: nothing merges by itself now, so it goes to its person.
+			delete run.ci.autoMergeKey;
+			c.say(fact.reason ?? AUTO_MERGE_REMOVED);
+			autoMergeHandedOver(c, run.ci, run.ci.secondReview ?? skippedReview(PERSON_HANDOVER));
 			return true;
 		case "ci_rerun_started":
 			if (c.item.ciReruns?.[rerunKey(fact)]) return false;

@@ -140,7 +140,7 @@ function linearEffects({ updates, next }: Rendering): LinearEffect[] {
 		} else if (update.kind === "failed") {
 			card = true;
 			writes.push({ key: "notice", id: `failed:${next.revision}`, notice: "failed", ...note });
-		} else if (update.kind === "cancelled" || update.kind === "merging" || update.kind === "reworking") card = true;
+		} else if (update.kind === "cancelled" || update.kind === "reworking") card = true;
 	}
 	if (card && next.pr) writes.push({ key: "card", revision: next.revision });
 	return writes.map(write => ({ kind: "linear_write", ...write }));
@@ -199,7 +199,7 @@ function slackEffects({ updates, next }: Rendering): SlackEffect[] {
 			});
 		else if (update.kind === "pr" && update.pr) add("pr", String(update.pr.number));
 		else if (update.kind === "handed_over") add("ready", String(next.revision));
-		else if (update.kind === "merging" || update.kind === "reworking") add("status", String(next.revision));
+		else if (update.kind === "reworking") add("status", String(next.revision));
 		else if (update.kind === "done") add("done", String(next.revision));
 		else if (update.kind === "failed" || update.kind === "cancelled" || update.kind === "reopened")
 			add(update.kind, String(next.revision), { note: { kind: update.kind, by: update.by, why: update.why } });
