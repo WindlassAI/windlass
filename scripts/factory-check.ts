@@ -6864,8 +6864,9 @@ const pushedRun = (head: string) => [
 		isolated: true,
 	});
 	await protectedGate.finishNativeTurn(skipped);
-	assert.equal(deniedCommands.length, 1);
-	assert.ok(deniedCommands[0]!.includes("/usr/bin/bwrap") && !deniedCommands[0]!.includes("npm test"));
+	const sandboxed = deniedCommands.filter(command => command.includes("/usr/bin/bwrap"));
+	assert.equal(sandboxed.length, 1, "only the probe of the command sandbox");
+	assert.ok(!sandboxed[0]!.includes("npm test"));
 	assert.ok(
 		deniedLog.verified(3, saved, undefined, skipped).run?.checks.every(check => check.status === "could_not_start"),
 	);

@@ -936,7 +936,7 @@ export class AcpHarness implements Harness {
 					input.signal?.aborted
 				)
 					break;
-				const again = await gate.settle(true, steps.steps);
+				const again = await gate.settle();
 				if (again === null || input.signal?.aborted) break;
 				phase = "running";
 				gate.sent();

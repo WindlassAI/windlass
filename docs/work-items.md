@@ -292,7 +292,7 @@ as well as an item's:
 - **What changed** is read, where checks run in that sandbox, with the platform's own workspace git
   (`snapshotScript`): a private repository and index under the platform's own configuration. A workspace
   `.git/config` that defines a filter, a driver or another program, or a nested repository, is refused rather than
-  run; then every check runs, with a note naming the cause, unless the agent made no tool call in the turn.
+  run; then every check runs, with a note naming the cause.
   Elsewhere, where the agent's commands run in the container as the platform's git does, git reads the workspace's
   repository with a private index. A snapshot that fails or takes over 60 s is noted too.
 - **The record.** What happened is handed to the session as the events Windlass records of its gate

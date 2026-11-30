@@ -21,10 +21,55 @@ import type { ExecResult } from "./api.js";
 import { CODEX } from "./harnesses.js";
 import { type ChecksNote, HOME_MASKS, isolatedCommand, PlatformChecks, unknownChangeWords } from "./platform-checks.js";
 
-/** Whether bwrap can make a sandbox here (it needs unprivileged user namespaces); the sandbox cases are skipped where not. */
+/** Whether bwrap can make a sandbox here (it needs unprivileged user namespaces). In CI it must: ci-heavy.yml sets it up. */
 const bwrap = spawnSync("/usr/bin/bwrap", ["--unshare-all", "--ro-bind", "/", "/", "--", "/bin/true"]).status === 0;
+if (!bwrap && process.env.CI)
+	test("bwrap can make a sandbox on this machine", () =>
+		assert.fail(
+			"bwrap cannot start here, so the sandbox cases would be skipped: install it and allow user namespaces",
+		));
 
-/** A workspace with a repository and a home for `isolatedCommand`, and a way to run a check in them. */
+/** A handle that runs each command with bash in `cwd` on this machine, stopping it as the platform does at its limit. */
+function localHandle(cwd: string) {
+	const ran: string[] = [];
+	return {
+		ran,
+		handle: {
+			cwd,
+			run(command: string, options: { timeoutMs?: number } = {}): Promise<ExecResult> {
+				ran.push(command);
+				return new Promise(resolve => {
+					const child = spawn("bash", ["-c", command], { cwd, stdio: ["ignore", "pipe", "pipe"], detached: true });
+					let stdout = "";
+					let stderr = "";
+					let timedOut = false;
+					const stop = (signal: NodeJS.Signals) => {
+						try {
+							process.kill(-child.pid!, signal);
+						} catch {}
+					};
+					// TERM to the run, then KILL two seconds later (command.ts `runCommand`).
+					const timer =
+						options.timeoutMs === undefined
+							? undefined
+							: setTimeout(() => {
+									timedOut = true;
+									stop("SIGTERM");
+									setTimeout(() => stop("SIGKILL"), 2000).unref();
+								}, options.timeoutMs);
+					child.stdout.on("data", chunk => (stdout += chunk));
+					child.stderr.on("data", chunk => (stderr += chunk));
+					child.on("close", code => {
+						clearTimeout(timer);
+						resolve({ exitCode: timedOut ? null : code, stdout, stderr, timedOut, aborted: false });
+					});
+				});
+			},
+		},
+	};
+}
+
+/** A workspace with a repository and a home for `isolatedCommand`, and ways to run a check in them. */
 function sandboxed() {
 	const root = mkdtempSync(join(tmpdir(), "wlp-isolated-"));
 	const cwd = join(root, "w");
@@ -32,6 +77,7 @@ function sandboxed() {
 	mkdirSync(cwd);
 	mkdirSync(home);
 	execFileSync("git", ["init", "-q"], { cwd });
+	/** The sandbox alone, without what the gate does around it. */
 	const run = (command: string) => {
 		const got = spawnSync("bash", ["-c", isolatedCommand(cwd, command, CODEX.readOnlyInWorkspace, home)], {
 			cwd,
@@ -39,7 +85,22 @@ function sandboxed() {
 		});
 		return { code: got.status, out: got.stdout + got.stderr };
 	};
-	return { root, cwd, home, run, done: () => rmSync(root, { recursive: true, force: true }) };
+	/** One check through the gate, which reads the links first and puts things back after. */
+	const check = async (command: string, timeoutSeconds?: number) => {
+		const gate = new PlatformChecks(
+			localHandle(cwd).handle,
+			[{ name: "c", command, timeoutSeconds }],
+			() => undefined,
+			{
+				agent: CODEX.name,
+				isolated: true,
+				readOnly: CODEX.readOnlyInWorkspace,
+			},
+		);
+		const [result] = await gate.runAll();
+		return result!;
+	};
+	return { root, cwd, home, run, check, done: () => rmSync(root, { recursive: true, force: true }) };
 }
 
 test("only names at the workspace's top can be kept read-only, and .git always is", () => {
@@ -52,7 +113,7 @@ test("only names at the workspace's top can be kept read-only, and .git always i
 	);
 });
 
-test("a check writes the workspace and /tmp, reads the home, and changes nothing the agent's sandbox keeps", {
+test("a check writes the workspace and /tmp, reads the home, and cannot write, move or remove .git", {
 	skip: !bwrap,
 }, () => {
 	const box = sandboxed();
@@ -62,82 +123,113 @@ test("a check writes the workspace and /tmp, reads the home, and changes nothing
 		assert.equal(allowed.code, 0, allowed.out);
 		assert.match(allowed.out, /home-ok/);
 		assert.ok(existsSync(join(box.cwd, "made")));
-		const home = box.run(`touch ${box.home}/x`);
-		assert.notEqual(home.code, 0, "the home is read-only");
-		// .git is there: it cannot be written, moved or removed.
+		assert.notEqual(box.run(`touch ${box.home}/x`).code, 0, "the home is read-only");
 		const git = box.run("touch .git/x || mv .git .g || rm -rf .git; test -d .git && ! test -e .git/x");
 		assert.equal(git.code, 0, git.out);
 		assert.ok(existsSync(join(box.cwd, ".git", "HEAD")));
-		// Missing names cannot be made, a link included, and nothing is left behind.
-		const missing = box.run("mkdir -p .codex/x; mkdir -p .agents/skills; ln -s /etc .aws; true");
-		assert.equal(missing.code, 0);
-		for (const name of [".codex", ".agents", ".aws"]) assert.equal(existsSync(join(box.cwd, name)), false, name);
 	} finally {
 		box.done();
 	}
 });
 
-test("a protected name that is a link: a check that replaces it fails, and the link is put back", {
+test("a missing protected name cannot be made, and the gate leaves nothing, after a check stopped at its limit too", {
 	skip: !bwrap,
-}, () => {
+}, async () => {
+	const box = sandboxed();
+	try {
+		const made = await box.check(
+			"mkdir -p .codex/x; mkdir -p .agents/skills; ln -s /etc .aws; echo hi > .aws/config; true",
+		);
+		assert.equal(made.status, "passed", made.output);
+		for (const name of [".codex", ".agents", ".aws"]) assert.equal(existsSync(join(box.cwd, name)), false, name);
+		// Stopped with TERM, then KILL: the directories it made are still taken away, by a run of their own.
+		const stopped = await box.check("sleep 30", 1);
+		assert.equal(stopped.status, "timed_out");
+		for (const name of [".codex", ".agents", ".aws"]) assert.equal(existsSync(join(box.cwd, name)), false, name);
+		// One left over (the platform's own: empty, mode 500) is used again, and taken away after.
+		mkdirSync(join(box.cwd, ".codex"), { mode: 0o500 });
+		assert.equal((await box.check("true")).status, "passed");
+		assert.equal(existsSync(join(box.cwd, ".codex")), false);
+	} finally {
+		box.done();
+	}
+});
+
+test("a protected name that is a link: its target is read-only too, and a link the check replaced is put back", {
+	skip: !bwrap,
+}, async () => {
 	const box = sandboxed();
 	try {
 		mkdirSync(join(box.cwd, "shared"));
 		symlinkSync("shared", join(box.cwd, ".agents"));
-		const kept = box.run("true");
-		assert.equal(kept.code, 0, kept.out);
-		const replaced = box.run("rm .agents && mkdir -p .agents/skills && echo hi > .agents/skills/x");
-		assert.equal(replaced.code, 1);
-		assert.match(replaced.out, /The check replaced \.agents, which it may not change; the platform put it back\./);
+		const write = await box.check("echo x > .agents/config.toml || echo x > shared/config.toml");
+		assert.equal(write.status, "failed");
+		assert.equal(existsSync(join(box.cwd, "shared", "config.toml")), false, "the link's target was written");
+		const replaced = await box.check("rm .agents && mkdir -p .agents/skills && echo hi > .agents/skills/x");
+		assert.equal(replaced.status, "failed");
+		assert.match(replaced.output, /The check replaced \.agents, which it may not change; the platform put it back\./);
 		assert.ok(lstatSync(join(box.cwd, ".agents")).isSymbolicLink());
 		assert.equal(readlinkSync(join(box.cwd, ".agents")), "shared");
+		// A link to outside the workspace: its target is not in the sandbox, and nothing the check writes reaches it.
+		mkdirSync(join(box.root, "outside"));
+		symlinkSync(join(box.root, "outside"), join(box.cwd, ".codex"));
+		await box.check("echo x > .codex/config.toml; true");
+		assert.equal(existsSync(join(box.root, "outside", "config.toml")), false);
 	} finally {
 		box.done();
 	}
 });
 
-test("a masked home path is hidden, and one that is a link to outside the sandbox does not stop it", {
+test("a .git that is a link or a file, and a protected link to nothing, are refused before the check starts", {
+	skip: !bwrap,
+}, async () => {
+	const box = sandboxed();
+	try {
+		symlinkSync("later", join(box.cwd, ".aws"));
+		const dangling = await box.check("echo started; mkdir later");
+		assert.equal(dangling.status, "could_not_start");
+		assert.match(dangling.startError, /\.aws is a link to nothing/);
+		assert.equal(existsSync(join(box.cwd, "later")), false);
+		rmSync(join(box.cwd, ".aws"));
+		execFileSync("mv", [join(box.cwd, ".git"), join(box.cwd, "g")]);
+		symlinkSync("g", join(box.cwd, ".git"));
+		const linked = await box.check("git config filter.x.clean true");
+		assert.equal(linked.status, "could_not_start");
+		assert.match(linked.startError, /\.git is a link or a file/);
+		assert.equal(readFileSync(join(box.cwd, "g", "config"), "utf8").includes("filter"), false);
+		rmSync(join(box.cwd, ".git"));
+		writeFileSync(join(box.cwd, ".git"), "gitdir: g\n");
+		assert.equal((await box.check("true")).status, "could_not_start");
+	} finally {
+		box.done();
+	}
+});
+
+test("home masks hide credentials, never cover the workspace, and a link in their way does not stop the sandbox", {
 	skip: !bwrap,
 }, () => {
 	const box = sandboxed();
 	try {
-		mkdirSync(join(box.home, ".ssh"));
-		writeFileSync(join(box.home, ".ssh", "id"), "SECRET-KEY");
 		mkdirSync(join(box.home, "dotfiles"));
 		writeFileSync(join(box.home, "dotfiles", "npmrc"), "SECRET-TOKEN");
 		symlinkSync("dotfiles/npmrc", join(box.home, ".npmrc"));
-		symlinkSync(join(box.root, "elsewhere", "netrc"), join(box.home, ".netrc"));
 		mkdirSync(join(box.root, "elsewhere"));
 		writeFileSync(join(box.root, "elsewhere", "netrc"), "SECRET-NETRC");
-		const read = box.run(`cat ${box.home}/.ssh/id ${box.home}/.npmrc ${box.home}/.netrc 2>/dev/null; true`);
+		symlinkSync(join(box.root, "elsewhere", "netrc"), join(box.home, ".netrc"));
+		// ~/.ssh is the workspace's tests, and ~/.config is a link: neither is masked, and the sandbox starts.
+		mkdirSync(join(box.cwd, "tests"));
+		writeFileSync(join(box.cwd, "tests", "a.test"), "a test");
+		symlinkSync(join(box.cwd, "tests"), join(box.home, ".ssh"));
+		mkdirSync(join(box.root, "config", "gh"), { recursive: true });
+		symlinkSync(join(box.root, "config"), join(box.home, ".config"));
+		const read = box.run(`cat ${box.home}/.npmrc ${box.home}/.netrc 2>/dev/null; ls tests`);
 		assert.equal(read.code, 0, read.out);
 		assert.doesNotMatch(read.out, /SECRET/);
+		assert.match(read.out, /a\.test/);
 	} finally {
 		box.done();
 	}
 });
-
-/** A handle that runs each command with bash in `cwd` on this machine. */
-function localHandle(cwd: string) {
-	const ran: string[] = [];
-	return {
-		ran,
-		handle: {
-			cwd,
-			run(command: string): Promise<ExecResult> {
-				ran.push(command);
-				return new Promise(resolve => {
-					const child = spawn("bash", ["-c", command], { cwd, stdio: ["ignore", "pipe", "pipe"] });
-					let stdout = "";
-					let stderr = "";
-					child.stdout.on("data", chunk => (stdout += chunk));
-					child.stderr.on("data", chunk => (stderr += chunk));
-					child.on("close", code => resolve({ exitCode: code, stdout, stderr, timedOut: false, aborted: false }));
-				});
-			},
-		},
-	};
-}
 
 function repository(): string {
 	const cwd = mkdtempSync(join(tmpdir(), "wlp-snapshot-"));
@@ -219,7 +311,7 @@ test("a .git/config that names a filter is not run: the snapshot says nothing, a
 		writeFileSync(join(cwd, ".gitattributes"), "* filter=x\n");
 		writeFileSync(join(cwd, "a.txt"), "two\n");
 		await gate.begin();
-		assert.equal(await gate.settle(true, 3), null);
+		assert.equal(await gate.settle(), null);
 		assert.equal(existsSync(mark), false, "the filter never ran");
 		assert.equal(events.filter(e => e.type === "snapshot.taken").length, 0);
 		assert.equal(ran(), 2, "every check ran");
@@ -240,7 +332,7 @@ test("where checks run isolated, the platform's workspace git reads what changed
 		await gate.begin();
 		mkdirSync(join(cwd, "new"));
 		writeFileSync(join(cwd, "new", "file.txt"), "x\n");
-		await gate.settle(true, 1);
+		await gate.settle();
 		assert.equal(events.filter(e => e.type === "snapshot.taken").length, 2);
 		assert.equal(ran(), 1);
 		assert.equal(gate.ended, "passed");
@@ -249,26 +341,15 @@ test("where checks run isolated, the platform's workspace git reads what changed
 	}
 });
 
-test("a nested repository: the note says so, and a turn with no tool call runs no check", {
-	skip: !bwrap,
-}, async () => {
+test("a nested repository: the note says so, and every check runs", { skip: !bwrap }, async () => {
 	const cwd = repository();
 	try {
 		execFileSync("git", ["init", "-q", join(cwd, "vendor", "lib")]);
-		const busy = isolatedGate(cwd);
-		await busy.gate.begin();
-		await busy.gate.settle(true, 1);
-		assert.equal(busy.ran(), 2, "every check ran");
-		assert.match(busy.notes.at(-1)?.text ?? "", /^The workspace holds a submodule or a nested git repository/);
-		const idle = isolatedGate(cwd);
-		await idle.gate.begin();
-		assert.equal(await idle.gate.settle(true, 0), null);
-		assert.equal(idle.ran(), 0);
-		assert.equal(idle.gate.ended, "not_needed");
-		assert.equal(
-			idle.notes.at(-1)?.text,
-			`${CODEX.name} made no tool call in this turn, so the platform ran no check.`,
-		);
+		const { gate, notes, ran } = isolatedGate(cwd);
+		await gate.begin();
+		await gate.settle();
+		assert.equal(ran(), 2, "every check ran");
+		assert.match(notes.at(-1)?.text ?? "", /^The workspace holds a submodule or a nested git repository/);
 	} finally {
 		rmSync(cwd, { recursive: true, force: true });
 	}
