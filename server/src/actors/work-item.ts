@@ -191,6 +191,7 @@ import {
 	userActor,
 } from "./internal.js";
 import type { DefaultBuilder, ItemFacts } from "./user-items.js";
+import { isLaunchRefusal } from "../sandbox/availability.js";
 
 /** What the item knows around the blueprint's `FactoryItem`. */
 export interface ItemMeta {
@@ -3943,7 +3944,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						await onGone(error);
 						return true;
 					}
-					// A refusal in words is the owner's to answer; anything else (GitHub, a machine reconnecting) is tried again.
+					// A refusal in words ends the planning turn with its sentence; anything else is thrown and tried again.
 					if (!isRefusal(error)) throw error;
 					await take(c, {
 						kind: "turn_ended",
@@ -3955,9 +3956,10 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						changes: false,
 						report: null,
 						refused: describeError(error),
-						// A launch refused in words (nothing pays, a model not offered) fails the same way again: the
-						// owner is asked at once, not after the automatic start retries.
-						policyRefusal: true,
+						// A launch refused for good (nothing pays, a model or effort its place does not take) fails the same
+						// way again: the owner is asked at once. Any other (GitHub unreachable, a machine away) keeps the
+						// automatic start retries.
+						...(isLaunchRefusal(error) && { policyRefusal: true as const }),
 						spend: { tokens: 0, hostedSeconds: item.spent.hostedSeconds },
 					});
 					return true;
