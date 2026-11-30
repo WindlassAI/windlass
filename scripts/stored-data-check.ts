@@ -8,7 +8,14 @@ import { workItem } from "../server/src/actors/work-item.js";
 import { advance, createItem } from "../server/src/factory/blueprint.js";
 import { checkRunPlace } from "../server/src/factory/default-place.js";
 import { keptWindlassLists } from "../server/src/factory/placement.js";
-import { resolveRun } from "../server/src/factory/resolve-run.js";
+import {
+	hostedAgentLists,
+	movesToPlan,
+	resolveRun,
+	runFor,
+	type PlaceList,
+	type RunRole,
+} from "../server/src/factory/resolve-run.js";
 import { providerStatuses } from "../server/src/credentials/keys.js";
 import { cleanDefaults, readAccountDefaults, readDefaults, saveDefaults } from "../server/src/repository-defaults.js";
 import { issueServiceToken } from "../server/src/tokens.js";
@@ -130,6 +137,62 @@ for (const previouslyMigrated of [false, true])
 		await userSchema.onMigrate(db as never);
 		assert.equal((await readDefaults(db, "github:1")).previousStartPlace, undefined);
 	});
+
+test("M11 reads every old shape of a saved model as one model, and rewrites none", async t => {
+	const { sql, db } = database(t);
+	await userSchema.onMigrate(db as never);
+	// Saved defaults as they were written before one model served every agent: Windlass's in `model`, another agent's in
+	// `machineModel` under its `harness`, the planning model in `reviewModel`; and a row of the new shape.
+	const rows: Record<string, object> = {
+		account: { harness: "claude", machineModel: "opus", machineEffort: "high", model: "gpt-6-sol", effort: "low" },
+		"github:1": { harness: "codex", machineModel: "gpt-5.5", reviewModel: "gpt-6-luna", reviewEffort: "low" },
+		"github:2": { model: "openai/gpt-6-sol" },
+		"github:3": { harness: "claude", model: "anthropic/sonnet" },
+	};
+	const insert = sql.prepare("INSERT INTO repository_defaults(project,label,updated_at,settings) VALUES(?, '', 7, ?)");
+	for (const [project, settings] of Object.entries(rows)) insert.run(project, JSON.stringify(settings));
+	// The lists of an account with the ChatGPT plan and an OpenAI and an Anthropic key, on Hosted.
+	const efforts = ["low", "high"];
+	const list: PlaceList = {
+		defaultModel: "gpt-6-sol",
+		models: ["gpt-6-sol", "gpt-6-luna", "openai/gpt-6-sol", "openai/gpt-5.5"].map(id => ({ id, efforts })),
+		agents: hostedAgentLists([
+			{ provider: "openai", checkedAt: 1, models: ["gpt-6-sol", "gpt-5.5"] },
+			{ provider: "anthropic", checkedAt: 1, models: ["claude-sonnet-4-5", "claude-opus-4-1"] },
+		]),
+	};
+	for (let pass = 0; pass < 2; pass++) {
+		await userSchema.onMigrate(db as never);
+		const account = await readAccountDefaults(db);
+		const launched = async (project: string | null, role: RunRole) => {
+			const repository = project ? await readDefaults(db, project) : undefined;
+			const run = runFor({ account, repository }, role, list, "hosted");
+			return [run.agent, run.model, run.effort];
+		};
+		// The account's own row: Claude Code builds on its model, Windlass's roles run Windlass's.
+		assert.deepEqual(await launched(null, "builder"), ["claude", "opus", "high"]);
+		assert.deepEqual(await launched(null, "critic"), ["windlass", "gpt-6-sol", "low"]);
+		assert.deepEqual(resolveRun({ account }, "builder").model, "opus");
+		// A repository on Codex: its model builds and plans (Codex cannot name the planning model); Windlass's critic
+		// runs the planning model, its setup the repository's model in the key's spelling, the one its list has.
+		assert.deepEqual(await launched("github:1", "builder"), ["codex", "gpt-5.5", null]);
+		assert.deepEqual(await launched("github:1", "planner"), ["codex", "gpt-5.5", null]);
+		assert.deepEqual(await launched("github:1", "critic"), ["windlass", "gpt-6-luna", "low"]);
+		assert.deepEqual(await launched("github:1", "setup"), ["windlass", "openai/gpt-5.5", null]);
+		// Windlass's key pick under the account's Claude Code: Claude Code cannot name it and keeps its own; Windlass's
+		// roles keep the key's spelling though the plan lists the model, and it is found as one that will move.
+		assert.deepEqual(await launched("github:2", "builder"), ["claude", "opus", "high"]);
+		assert.deepEqual(await launched("github:2", "setup"), ["windlass", "openai/gpt-6-sol", null]);
+		assert.deepEqual(movesToPlan({ repository: await readDefaults(db, "github:2") }, list), ["openai/gpt-6-sol"]);
+		// The new shape reads the same as the old one for its agent; the account's effort for that agent still applies.
+		assert.deepEqual(await launched("github:3", "builder"), ["claude", "sonnet", "high"]);
+	}
+	// Nothing read was written back: the rows are as they were stored.
+	for (const [project, settings] of Object.entries(rows)) {
+		const row = sql.prepare("SELECT settings FROM repository_defaults WHERE project = ?").get(project);
+		assert.deepEqual(JSON.parse(String(row?.settings)), settings, project);
+	}
+});
 
 test("M10 identifies pre-capability checked keys while keeping their existing model catalogs", async t => {
 	const { sql, db } = database(t);
