@@ -1,6 +1,6 @@
 # Runner image releases
 
-A runner release contains six Linux image indexes in GHCR. Each index contains native amd64 and arm64 manifests. The runner embeds the five sibling index digests. Docker selects the matching manifest and verifies the digest on pull. The egress proxy, forward helpers and Claude, OpenCode and Codex relays use the base sandbox with scripts shipped in the runner.
+A runner release contains nine Linux image indexes in GHCR: the runner, the base and screenshots sandboxes, and each agent (Claude Code, OpenCode, Codex) on each of the two. Each index contains native amd64 and arm64 manifests. The runner embeds the eight sibling index digests. Docker selects the matching manifest and verifies the digest on pull. The egress proxy, forward helpers and Claude, OpenCode and Codex relays use the base sandbox with scripts shipped in the runner.
 
 | Entry in `release.json` | GHCR package under `ghcr.io/windlassai/` |
 | --- | --- |
@@ -10,6 +10,9 @@ A runner release contains six Linux image indexes in GHCR. Each index contains n
 | `claude` | `windlass-platform-claude` |
 | `codex` | `windlass-platform-codex` |
 | `opencode` | `windlass-platform-opencode` |
+| `claude-shots` | `windlass-platform-claude-shots` |
+| `codex-shots` | `windlass-platform-codex-shots` |
+| `opencode-shots` | `windlass-platform-opencode-shots` |
 
 ## Verify before setup
 
@@ -44,7 +47,7 @@ Compare the full reference printed above with the runner digest in the Machines 
    gh workflow run release-images.yml --repo "$repo" --ref main -f version="$version" -f push=false
    ```
 
-3. Open that dispatch in Actions. Check that the base sandbox, screenshots sandbox, Claude, OpenCode and Codex jobs succeeded on **both** amd64 and arm64. The harness jobs use the dry run's native base OCI archive. On the first release, the runner job records a skip because there is no previously published manifest with all five sibling pins. Once the dry run succeeds, copy its run ID into the commands below. Tagging that run's exact commit keeps a later merge to main out of the release.
+3. Open that dispatch in Actions. Check that the base sandbox, screenshots sandbox, and the Claude, OpenCode and Codex jobs of both variants succeeded on **both** amd64 and arm64. The harness jobs use the dry run's native base or screenshots OCI archive. On the first release after a sibling image is added, the runner job records a skip because there is no previously published manifest with all eight sibling pins. Once the dry run succeeds, copy its run ID into the commands below. Tagging that run's exact commit keeps a later merge to main out of the release.
 
    ```sh
    run_id=123456789  # replace with the successful dry run ID
@@ -129,7 +132,7 @@ has no runtime dependencies: `cli/build.mjs` bundles it into `dist/windlassai.mj
 
 From the workspace root, `pnpm check:release` checks workflow permissions, action pins, build arguments, bundle scanning and the release gate. The setup and architecture regressions run with `node --test scripts/runner-setup-check.mjs`. Run `actionlint .github/workflows/ci.yml .github/workflows/release-images.yml` to check Actions syntax and expressions.
 
-`sandbox/build.sh --context <empty-dir>` stages the checksum-pinned native binary and Dockerfile. Set `WLP_SANDBOX_VARIANT=shots` for the screenshots context. `scripts/runner-build.sh --screenshots <sandbox-pin> <shots-pin>` accepts `WLP_RUNNER_HARNESSES="claude=<ref>@<digest> opencode=<ref>@<digest> codex=<ref>@<digest>"`. Local builds print the image ID. `WLP_RUNNER_PLATFORMS` and `WLP_RUNNER_ARCHIVE` select OCI export. The release workflow uses `WLP_RUNNER_PUSH=ghcr.io/windlassai/windlass-runner:runner-v<version>` and captures the pushed index digest.
+`sandbox/build.sh --context <empty-dir>` stages the checksum-pinned native binary and Dockerfile. Set `WLP_SANDBOX_VARIANT=shots` for the screenshots context. `scripts/runner-build.sh --screenshots <sandbox-pin> <shots-pin>` accepts `WLP_RUNNER_HARNESSES="claude=<ref>@<digest> opencode=<ref>@<digest> codex=<ref>@<digest>"`, with `claude-shots=`, `opencode-shots=` and `codex-shots=` for each agent's screenshots image (a local build makes them with `--screenshots`). Local builds print the image ID. `WLP_RUNNER_PLATFORMS` and `WLP_RUNNER_ARCHIVE` select OCI export. The release workflow uses `WLP_RUNNER_PUSH=ghcr.io/windlassai/windlass-runner:runner-v<version>` and captures the pushed index digest.
 
 ## Verify on Docker Desktop
 

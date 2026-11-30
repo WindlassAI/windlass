@@ -2160,6 +2160,7 @@ export async function placementInventory(
 		snapshotPlaces: fresh,
 		screenshotsEnabled: config.factory.screenshots,
 		screenshotStorage: !!attachmentStore(),
+		hostedAgentScreenshots: config.hostedAgentScreenshots,
 		repositoryScreenshots: Object.fromEntries(
 			Object.entries(defaults.repositories).map(([alias, r]) => [alias, r.screenshots]),
 		),

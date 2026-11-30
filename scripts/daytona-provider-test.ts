@@ -13,6 +13,7 @@ import {
 	DaytonaProvider,
 	type DaytonaClient,
 	type Machine,
+	snapshotName,
 } from "../server/src/sandbox/daytona/provider.js";
 import { META } from "../server/src/sandbox/e2b/sandboxes.js";
 import { HostedSandboxes } from "../server/src/sandbox/hosted.js";
@@ -181,6 +182,44 @@ try {
 		wlp_profile: "daytona",
 	});
 	assert.equal(vm.snapshot, "windlass-platform-sandbox-standard");
+	// An agent's screenshots snapshot: the size's name, `-shots`, then the agent's id (WLP_HOSTED_AGENT_SCREENSHOTS).
+	assert.equal(
+		snapshotName("windlass-platform-sandbox", "standard", true, "claude"),
+		"windlass-platform-sandbox-standard-shots-claude",
+	);
+	assert.equal(
+		snapshotName("windlass-platform-sandbox", "small", true, "codex"),
+		"windlass-platform-sandbox-shots-codex",
+	);
+	assert.equal(
+		snapshotName("windlass-platform-sandbox", "large", false, "opencode"),
+		"windlass-platform-sandbox-large-opencode",
+	);
+	// One not made at Daytona is said with what to do, not in Daytona's words alone.
+	const unbuilt = new FakeDaytona(openPty);
+	unbuilt.create = async () => {
+		throw new Error("Snapshot windlass-platform-sandbox-standard-shots-claude not found");
+	};
+	await assert.rejects(
+		new DaytonaProvider(unbuilt, settings).provision({ ...input, harness: "claude", screenshots: true }),
+		/^Error: Missing snapshot "windlass-platform-sandbox-standard-shots-claude"\. Create it at Daytona from the published Claude Code screenshots image \(docs\/operating\.md, "Daytona"\), or remove claude from WLP_HOSTED_AGENT_SCREENSHOTS\. Daytona said: Snapshot windlass-platform-sandbox-standard-shots-claude not found$/,
+	);
+	// Anything else about it, or a "not found" about something else, is Daytona's error as it is.
+	for (const said of [
+		"Snapshot windlass-platform-sandbox-standard-shots-claude is in state error",
+		"Snapshot windlass-platform-sandbox-standard-shots-claude is still building",
+		"Region eu not found",
+		"Snapshot windlass-platform-sandbox-standard-shots-claude-old not found",
+	]) {
+		const other = new FakeDaytona(openPty);
+		other.create = async () => {
+			throw new Error(said);
+		};
+		await assert.rejects(
+			new DaytonaProvider(other, settings).provision({ ...input, harness: "claude", screenshots: true }),
+			(error: Error) => error.message === said,
+		);
+	}
 	assert.equal(vm.target, "eu");
 	assert.equal(vm.disk, 8);
 	vm.disk = 3;

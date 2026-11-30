@@ -66,6 +66,52 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 	);
 }
 {
+	// A part that needs screenshots and got a sandbox without them is told which cause it is: a machine's runner
+	// says what the sandbox was made from, and its last report what a new sandbox would be made from.
+	const { missingScreenshots } = await import("../server/src/actors/agent-session/turn.js");
+	const machine = { kind: "machine", machineId: "desk" };
+	const say = (
+		harness: string,
+		runnerScreenshots: boolean,
+		report?: object,
+		place: object = machine,
+		profile = "docker-hardened",
+	) => missingScreenshots({ harness, place, profile } as never, { runnerScreenshots } as never, report as never);
+	const now = { screenshots: true, harnesses: [{ id: "claude", screenshots: true }] };
+	// Made without them (screenshots turned on later, or the runner updated since): a new sandbox would have them.
+	assert.match(
+		say("claude", false, now),
+		/^This sandbox was made without screenshots.*Run this part in a new sandbox\.$/,
+	);
+	// Codex takes none in Strict, where its commands run in its own sandbox: no new sandbox there would help.
+	const codexNow = { screenshots: true, harnesses: [{ id: "codex", screenshots: true }] };
+	assert.equal(
+		say("codex", false, codexNow, machine, "docker-windlass-sandbox"),
+		"Codex takes no screenshots in Strict isolation. Choose Open isolation for this part, or another agent.",
+	);
+	assert.match(
+		say("claude", false, { screenshots: true, harnesses: [{ id: "claude" }] }),
+		/Start it with --screenshots, and update it if it has no Claude Code screenshots image/,
+	);
+	assert.match(
+		say("windlass", false, undefined),
+		/makes Windlass sandboxes without screenshots\. Start it with --screenshots\.$/,
+	);
+	assert.match(say("claude", true, now), /made from the screenshots image, but its screenshot tool does not run/);
+	const hosted = { kind: "hosted" };
+	assert.match(
+		say("claude", false, undefined, hosted),
+		/Hosted sandboxes on this deployment have no Claude Code screenshots image/,
+	);
+	assert.match(
+		say("windlass", false, undefined, hosted),
+		/made before screenshots were allowed here, run this part in a new sandbox; otherwise check the deployment’s screenshots image/,
+	);
+	console.log(
+		"ok  a part refused for missing screenshots names the cause: the isolation, an old sandbox, the runner, or the image",
+	);
+}
+{
 	const { turnCredential } = await import("../server/src/actors/agent-session.js");
 	const { windlassRefusal } = await import("../server/src/sandbox/availability.js");
 	const machine = { kind: "machine", machineId: "desk" },
@@ -441,7 +487,7 @@ assert.equal(
 			"file_plan",
 			"file_review",
 		],
-		reportScreenshots: false,
+		reportScreenshots: true,
 		models: "harness",
 		planMode: false,
 		projectServerApproval: false,
@@ -1167,7 +1213,6 @@ async function clientCheck(state: string) {
 		{ secrets: { ...secrets, withholdEnv: ["FIXTURE"] } },
 		{ secrets: { ...secrets, passEnv: ["FIXTURE"] } },
 		{ script: { responses: [] } },
-		{ reportScreenshots: true },
 		{ onEvent() {} },
 		{ onUnasked() {} },
 		{ onServerApproved() {} },

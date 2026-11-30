@@ -183,6 +183,21 @@ expect(
 		);
 	})(),
 );
+// A harness entry's `screenshots`: the runner has that agent's screenshots image. A server that does not read it never gets it.
+const shotsReport = {
+	...mirrorReport,
+	harnesses: [{ id: "claude", adapter: "fixture", image: "fixture", signIn: "none", screenshots: true }],
+};
+expect(
+	"a harness entry says screenshots only to a server that named harness-screenshots",
+	parseRunnerFrame(JSON.stringify(shotsReport))?.kind === "report" &&
+		welcomeCapabilities(CAPABILITIES_RUNNER_VERSION).capabilities?.includes("harness-screenshots") === true &&
+		reportFor(shotsReport as unknown as Report, ["harness-screenshots"]).harnesses?.[0]?.screenshots === true &&
+		!("screenshots" in reportFor(shotsReport as unknown as Report, []).harnesses![0]!) &&
+		parseRunnerFrame(
+			JSON.stringify({ ...shotsReport, harnesses: [{ ...shotsReport.harnesses[0], screenshots: false }] }),
+		) === null,
+);
 // Every supported runner has the machine's model relay and the plan relay: neither is negotiated any more.
 const relayReport = { ...mirrorReport, modelRelay: true };
 expect(
@@ -793,8 +808,9 @@ try {
 			};
 			assert.ok(validSpec(base));
 			assert.ok(validSpec({ ...base, args: { ...base.args, profile: "docker-windlass-sandbox" } }));
+			// An agent's spare may take screenshots: its screenshots image, where the runner has one.
+			assert.ok(validSpec({ ...base, args: { ...base.args, harness: "claude", screenshots: true } }));
 			for (const args of [
-				{ harness: "claude", screenshots: true },
 				{ profile: "docker-windlass-sandbox", harness: "claude" },
 				{ spare: { url: "https://secret@example.org/r" } },
 				{ spare: { ...base.args.spare, prompt: "anything" } },
@@ -989,6 +1005,110 @@ try {
 			clock.mock.restore();
 		}
 	});
+
+	await checkControl(
+		"an agent's create asks its runner for the screenshots image where it has one, and claims the spare seeded for it",
+		async () => {
+			const machineId = "m_0123456789abcdef",
+				uid = "u_fixture",
+				raw = "0123456789ab",
+				id = `m${machineId}-${raw}`;
+			const { Executor } = await import("../runner/src/docker-executor.js");
+			const { spareKey, validSpec } = await import("../runner/src/warm-spares.js");
+			const { machineLayer } = await import("../server/src/sandbox/runner-layer.js");
+			const recipe = {
+				url: "https://example.org/r.git",
+				connected: {
+					repo: "42",
+					branch: "main",
+					commit: "c".repeat(40),
+					generation: "a".repeat(64),
+					command: "make deps",
+					timeoutMs: 3000,
+				},
+			};
+			const images = (agentShots: boolean) =>
+				Object.assign(globalThis, {
+					SANDBOX_IMAGE: "sha256:" + "0".repeat(64),
+					SHOTS_IMAGE_PIN: "fixture-shots",
+					HARNESS_IMAGES: { claude: "fixture-claude", ...(agentShots && { "claude-shots": "fixture-claude-shots" }) },
+				});
+			try {
+				// [asked for screenshots, the runner bundled with Claude Code's screenshots image, started with
+				// --screenshots, what the runner is asked]
+				for (const [asked, bundled, started, sent] of [
+					[true, true, true, true],
+					[false, true, true, undefined],
+					[true, false, true, undefined],
+					[true, true, false, undefined],
+				] as const) {
+					images(bundled);
+					const runner = new Executor({ uid, machineId }, {}, started, true);
+					// Started without --screenshots, its report says no screenshots for the runner or any agent.
+					const report = runner.report();
+					assert.equal(report.screenshots === true, started, `the report's screenshots, started ${started}`);
+					assert.equal(
+						report.harnesses?.some(h => "screenshots" in h),
+						started && bundled,
+						`an agent's screenshots in the report, started ${started}, bundled ${bundled}`,
+					);
+					Object.assign(runner, {
+						warmSpares: true,
+						sessionVolumes: true,
+						spareReseed: true,
+						dockerHealth: { ok: true },
+					});
+					// The spare the first Claude Code session seeds, as its turn resumes (agent-session/sandbox.ts).
+					runner.boxes.set(id, {
+						raw,
+						sessionId: "s_first",
+						state: "running",
+						profile: "docker-hardened",
+						harness: "claude",
+						usedAt: 0,
+						busy: 0,
+						workspaceChecked: true,
+					});
+					assert.equal(runner.seedSpare("s_first", id, recipe, asked), true);
+					const seeded = runner["spares"].recipe!;
+					// The next session's create, through the server's runner layer, as the runner receives it.
+					let received: Args<"create"> | undefined;
+					const link = {
+						who: { uid, sessionId: "s_next", machineId },
+						facts: async () => ({ report: runner.report() }),
+						again: async (name: "create", args: Args<"create">) => {
+							assert.ok(validArgs(name, args));
+							received = args;
+							return id;
+						},
+					};
+					await machineLayer(link as never, {} as never).sandboxes.create({
+						uid,
+						sessionId: "s_next",
+						profile: "docker-hardened",
+						harness: "claude",
+						screenshots: asked,
+						mirrorRepo: "42",
+						spareRecipe: async () => recipe,
+					});
+					assert.equal(received?.screenshots, sent, `asked ${asked}, bundled ${bundled}, started ${started}`);
+					assert.equal(received?.spare?.url, recipe.url);
+					const claimed = runner.spareSpec({
+						spare: received!.spare!,
+						profile: received!.profile,
+						harness: received!.harness,
+						screenshots: received!.screenshots,
+						size: received!.size,
+						mirrorRepo: received!.mirrorRepo,
+					});
+					assert.ok(validSpec(claimed));
+					assert.equal(spareKey(claimed), spareKey(seeded), `the spare matches: asked ${asked}, bundled ${bundled}`);
+				}
+			} finally {
+				images(false);
+			}
+		},
+	);
 
 	await checkControl("an idle stop reports the paused sandbox immediately", async () => {
 		const machineId = "m_0123456789abcdef";

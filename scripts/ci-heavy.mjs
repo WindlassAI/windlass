@@ -70,8 +70,11 @@ const TITLES = {
 	"runner-docker/suites": "Runner: focused suites and OpenCode",
 	"runner-docker/harness": "Runner: Claude relay and egress",
 	"codex-docker": "Codex image: sandbox, refusals and platform tools",
+	"agent-shots-docker": "Agents' screenshots images: wlp-shot in each session container",
 };
 const harnessImages = ["claude", "opencode", "codex"];
+/** Each agent on the screenshots image (`<agent>-shots`), built on shots in the job that needs it like the others on base. */
+const harnessShotsImages = harnessImages.map(name => name + "-shots");
 const titleOf = job => TITLES[job] ?? job;
 
 /** The jobs of a group: one, or one per shard. */
@@ -153,10 +156,13 @@ function select(argv) {
 	const jobs = picked.flatMap(jobsOf);
 	const plain = jobs.filter(j => !j.images),
 		docker = jobs.filter(j => j.images);
-	// The harness images are built on base in the job that needs them (`run`): only base is made ahead.
-	const builtInJob = i => harnessImages.includes(i);
+	// The harness images are built on base (or shots) in the job that needs them (`run`): only those are made ahead.
+	const builtInJob = i => harnessImages.includes(i) || harnessShotsImages.includes(i);
 	const images = [...new Set(docker.flatMap(j => j.images.split(" ")))].filter(i => !builtInJob(i));
-	if (docker.some(j => j.images.split(" ").some(builtInJob)) && !images.includes("base")) images.push("base");
+	if (docker.some(j => j.images.split(" ").some(i => harnessImages.includes(i))) && !images.includes("base"))
+		images.push("base");
+	if (docker.some(j => j.images.split(" ").some(i => harnessShotsImages.includes(i))) && !images.includes("shots"))
+		images.push("shots");
 	const summary = [
 		`### Heavy checks: ${jobs.length ? jobs.map(j => j.job).join(", ") : "none"}`,
 		"",
@@ -231,6 +237,13 @@ async function run([job]) {
 			`WLP_HARNESS_TAG=ci sandbox/harness/build.sh ${harness} windlass-platform-sandbox:latest`,
 		);
 		console.log(`built the ${harness} harness image in ${Math.round((Date.now() - started) / 1000)} s`);
+	}
+	for (const harness of harnessImages.filter(name => images.includes(name + "-shots"))) {
+		const started = Date.now();
+		extra[`WLP_CI_${harness.toUpperCase()}_SHOTS_IMAGE`] = sh(
+			`WLP_SANDBOX_VARIANT=shots WLP_HARNESS_TAG=ci sandbox/harness/build.sh ${harness} windlass-platform-sandbox:shots`,
+		);
+		console.log(`built the ${harness} screenshots image in ${Math.round((Date.now() - started) / 1000)} s`);
 	}
 	const results = [];
 	for (const check of checks) {
