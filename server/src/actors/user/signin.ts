@@ -8,7 +8,7 @@ import type { RawAccess } from "rivetkit/db";
 import { clientError, requireService, requireServiceFor, requireUser, serviceParams } from "../../auth.js";
 import type { ChatgptStatus, LinkedLogin, LoginProvider, ModelList, UserProfile } from "../../contract.js";
 import { windlassModels } from "../../sandbox/harnesses.js";
-import { ModelProblem, standInModels } from "../../account-models.js";
+import { ModelProblem, standInModels, unpaidPlanModels } from "../../account-models.js";
 import { providerStatuses } from "../../credentials/keys.js";
 import {
 	chatgptPlanModels,
@@ -77,16 +77,23 @@ export interface ModelsCtx extends SignInCtx {
 	keepAwake<T>(promise: Promise<T>): Promise<T>;
 }
 
-// Keep the actor awake until any sign-in refreshed while listing models is saved.
-export async function modelsOf(c: ModelsCtx, demo: boolean): Promise<ModelList> {
+/**
+ * The account's Windlass models. With `place`, as they can be paid for there: a ChatGPT sign-in that does not pay at
+ * that place (`unpaidPlanModels`: on Hosted, `WLP_PLAN_USERS`) counts as signed out, so the default is a key's model.
+ * Keeps the actor awake until any sign-in refreshed while listing models is saved.
+ */
+export async function modelsOf(c: ModelsCtx, demo: boolean, place?: { onMachine: boolean }): Promise<ModelList> {
 	if (demo) return standInModels("demo");
+	const keys = await providerStatuses(c.db);
+	const keysOnly = place && unpaidPlanModels(plansAllowed(c.key[0]!), place.onMachine, keys);
+	if (keysOnly) return keysOnly;
 	const account = await c.vars.models.current({
 		db: c.db,
 		generation: async () => (await loadChatgptSignIn(c.db))?.generation ?? null,
 		list: () =>
 			c.keepAwake((async () => (await getSignIns()).commands.models(await (await signIn(c)).accessToken()))()),
 	});
-	return windlassModels(account, await providerStatuses(c.db));
+	return windlassModels(account, keys);
 }
 
 /**

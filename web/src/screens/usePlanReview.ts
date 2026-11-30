@@ -4,7 +4,9 @@ import { openPlanQuestions } from "../../../server/src/factory/feature-plan.js";
 import { budgetProblems, featureTotal, parseTokenInput, sumBudgets, tokenInput } from "../lib/feature";
 import { placeChanged, placeDraftOf, withPlace, type PlaceDraft } from "../lib/placement";
 import { agentChanged, cleanAgent, withAgent } from "../lib/subtask-agents";
+import { windlassModelsAt, windlassProblem } from "../lib/availability";
 import { useApp } from "../state/app";
+import { useConnectionInputs } from "../state/connections";
 import { useCatalogs, useHostedCredentials, useModels } from "../state/hooks";
 import { useMachines } from "../state/machines";
 
@@ -63,8 +65,15 @@ export function usePlanReview(view: ItemView | null, acting: PlanActing) {
 	const machines = useMachines(
 		platform.info?.machines != null && view?.mode === "orchestrate" && plan !== null && plan.status !== "superseded",
 	).list;
-	const accountModels = useModels().list;
+	const listed = useModels().list;
 	const hostedCredentials = useHostedCredentials();
+	// Why nothing connected pays for Windlass on Hosted or on a machine; null where something does (availability.ts).
+	const connections = useConnectionInputs().inputs;
+	const windlass = (onMachine: boolean) => windlassProblem(connections, undefined, onMachine);
+	// Windlass's models at a part's place, as the server lists them there (`windlassModelsAt`).
+	const accountModels = (onMachine: boolean) => windlassModelsAt(listed, connections, onMachine);
+	// A plan is offered for a hosted agent only where the user may pay with plans.
+	const plansAllowed = connections?.plans.allowed ?? false;
 	const keyProfile = platform.info?.profiles.some(p => p.available && p.platformKeys) === true;
 	const catalogs = useCatalogs(open || plan?.status === "approved" ? machines : null);
 
@@ -133,6 +142,8 @@ export function usePlanReview(view: ItemView | null, acting: PlanActing) {
 		catalogs,
 		hostedCredentials,
 		keyProfile,
+		plansAllowed,
+		windlass,
 		accountModels,
 		unattended,
 		refusal: acting.failed?.kind === "approve_plan" && acting.failed.reason === "bad_input" ? acting.error : null,

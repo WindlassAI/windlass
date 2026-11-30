@@ -37,6 +37,7 @@ import {
 import { applyItem, emptyView, type SessionView, type TurnView } from "../lib/timeline";
 import { Turn } from "./Blocks";
 import { InteractiveProvider, QuestionCard, QuestionDock, type QuestionFlow } from "./Question";
+import { withChatgpt } from "../test/connected";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -417,7 +418,7 @@ describe("the question's words", () => {
 	});
 
 	it("has the mock list a repository's secrets for the sandbox it is asked about: the selected sandbox profile", async () => {
-		const client = createMockClient({ pace: 0, origin: "http://localhost:5173" });
+		const client = withChatgpt(createMockClient({ pace: 0, origin: "http://localhost:5173" }));
 		const user = client.user({
 			token: "mock:user:u_ada:ada@example.com",
 			profile: { uid: "u_ada", email: "ada@example.com", demo: false },
@@ -507,7 +508,7 @@ describe("the mock's server question", () => {
 	beforeEach(async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date("2026-11-15T12:00:00Z"));
-		client = createMockClient({ origin: "http://localhost:5173" });
+		client = withChatgpt(createMockClient({ origin: "http://localhost:5173" }));
 		// Signed in with ChatGPT: a session whose turns are handed an access token, which the question has to name.
 		const started = await after(1000, client.login.start());
 		auth = await after(

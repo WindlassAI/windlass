@@ -185,7 +185,7 @@ const input = (patch: Partial<PayerInput>): PayerInput => ({
 	plan: planNow("ok"),
 	hasKey: true,
 	cap: 3,
-	keyMessage: "Add an Anthropic key on the Connections page to run Claude Code here.",
+	keyMessage: "Connect your Claude plan or add an Anthropic key on Connections to run Claude Code here.",
 	at: AT,
 	...patch,
 });

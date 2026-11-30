@@ -8,6 +8,7 @@ import type { AuthResult, CreateItemInput } from "@contract";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { PlatformError } from "../api/client";
 import { createMockClient, type MockClient } from "../api/mock";
 import { App } from "../App";
 import { saveAuth } from "../lib/authStore";
@@ -140,7 +141,21 @@ it("moves from the repository to the agents to a first item, filed through the e
 	await click("Save key", document.querySelector("dialog")!);
 	expect(codex.querySelector(".conn-state")?.textContent).toBe("OpenAI key");
 	expect(button("Continue")?.disabled).toBe(false);
+	// The first item's agent is worked out from the connections, read again here: until they are, nothing is filed.
+	let failing = true;
+	const reading = client.user.bind(client);
+	const spy = vi.spyOn(client, "user").mockImplementation(auth => ({
+		...reading(auth),
+		modelPlans: () =>
+			failing ? Promise.reject(new PlatformError("network", "No answer.")) : reading(auth).modelPlans(),
+	}));
 	await click("Continue");
+	expect(panel()?.querySelector('[role="alert"]')?.textContent).toContain("Your keys and plans could not be read");
+	expect(button("Start item")?.disabled).toBe(true);
+	failing = false;
+	await click("Retry", panel()!);
+	expect(button("Start item")?.disabled).toBe(false);
+	spy.mockRestore();
 
 	expect(heading()).toBe("File your first item");
 	expect(setup()?.textContent).toContain("acme/harbor");
@@ -163,16 +178,16 @@ it("moves from the repository to the agents to a first item, filed through the e
 	}));
 	await click("Start item");
 	await settle(30);
-	// An OpenAI key pays for Windlass, which is preferred wherever it can run: no other agent is named.
+	// An OpenAI key pays for Windlass, which is preferred wherever it can run, and is named.
 	expect(filed).toMatchObject([
 		{
 			repository: { id: 7101 },
 			title: "Fix #142: Tide table shows yesterday after midnight UTC",
+			harness: "windlass",
 			mode: "single",
 			start: true,
 		},
 	]);
-	expect(filed[0]?.harness).toBeUndefined();
 	const [item] = await client.user(newbie).listItems();
 	expect(item?.title).toBe("Fix #142: Tide table shows yesterday after midnight UTC");
 	expect(location.pathname).toBe(`/items/${item!.id}`);

@@ -13,10 +13,15 @@ import type {
 } from "@contract";
 import { useId, useState, type ReactNode } from "react";
 import { profilesForItems } from "../../../server/src/factory/default-place";
-import { hostedAgentProblem, itemProfiles, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
+import {
+	hostedAgentProblem,
+	itemProfiles,
+	machineHarness,
+	usesAccountModels,
+} from "../../../server/src/sandbox/harnesses.js";
 import type { ResolvedRun, RunSettings } from "../../../server/src/factory/resolve-run";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "../lib/acp";
-import { hostedItemAgentProblem, itemAgentProblem } from "../lib/availability";
+import { hostedItemAgentProblem, itemAgentProblem, windlassModelsAt, windlassProblem } from "../lib/availability";
 import { machineLabel, machineProfileName } from "../lib/machines";
 import { effortsOf, harnessOptions } from "../lib/models";
 import {
@@ -33,9 +38,9 @@ import {
 import { sizeLabel, sizeName } from "../lib/sizes";
 import { linkProps } from "../lib/router";
 import { useMachines } from "../state/machines";
-import { usePayerInputs } from "../state/connections";
+import { useConnectionInputs, useConnections, usePayerInputs } from "../state/connections";
 import { useApp, useAuth } from "../state/app";
-import { useCatalogs, useConnectedAgent, useHostedCredentials, useModels, type AccountState } from "../state/hooks";
+import { useCatalogs, useHostedCredentials, useModels, type AccountState } from "../state/hooks";
 import { CloudIcon, MachineIcon } from "./Icons";
 import { EffortSelect, ModelSelect } from "./ModelPicker";
 import { AgentGlyph } from "./ui/Pill";
@@ -80,13 +85,16 @@ function useRunInputs() {
 	const machines = useMachines(!!info?.machines);
 	const models = useModels();
 	const keys = useHostedCredentials();
-	const connected = useConnectedAgent(keys);
+	const connectionRead = useConnectionInputs();
 	const catalogs = useCatalogs(machines.list);
 	const list = machines.list ?? (info?.machines ? null : []);
+	const connections = useConnections(list ?? (machines.error === null ? null : []), connectionRead);
 	const keyProfile = !!info?.profiles.some(p => p.available && p.platformKeys);
 	const sizes = info?.hostedSizes ?? [];
 	const modelsOf = (run: Pick<ResolvedRun, "agent" | "place">): ModelList | null => {
-		if (usesAccountModels(run.agent)) return models.list;
+		// Windlass's as the server lists them at the run's place: a ChatGPT model only where the sign-in pays there.
+		if (usesAccountModels(run.agent))
+			return windlassModelsAt(models.list, connectionRead.inputs, run.place !== "hosted");
 		const place = run.place;
 		const at = typeof place === "object" ? list?.find(m => m.machineId === place.machine) : null;
 		const host =
@@ -99,20 +107,23 @@ function useRunInputs() {
 		agent: HarnessId,
 		place: ResolvedRun["place"],
 		profile: ResolvedRun["profile"],
+		model: ResolvedRun["model"],
 	): string | null => {
-		if (agent === "windlass") return null;
+		// What pays for Windlass at the run's place, as the launch check judges it.
+		if (usesAccountModels(agent)) return windlassProblem(connectionRead.inputs, model, place !== "hosted");
+		const acp = machineHarness(agent);
 		// The rule the server applies when an item is filed with these defaults, and what to do about it.
 		if (place === "hosted") {
-			if (!keys) return null;
+			if (!keys || !acp) return null;
 			return (
-				hostedAgentProblem(agent, keys, keyProfile) ??
-				(info ? hostedItemAgentProblem(info.profiles, keys, agent, profile ?? undefined) : null)
+				hostedAgentProblem(acp.id, keys, keyProfile, connectionRead.inputs?.plans.allowed ?? false) ??
+				(info ? hostedItemAgentProblem(info.profiles, keys, acp.id, profile ?? undefined) : null)
 			);
 		}
 		const machine = typeof place === "object" ? list?.find(m => m.machineId === place.machine) : null;
 		return machine ? itemAgentProblem(machine, agent, profile ?? undefined) : null;
 	};
-	return { info, machines, list, models, sizes, connected, modelsOf, agentProblem };
+	return { info, machines, list, models, sizes, connections, modelsOf, agentProblem };
 }
 type RunInputs = ReturnType<typeof useRunInputs>;
 
@@ -273,15 +284,18 @@ function AgentFields({
 	disabled: boolean;
 	onChange(patch: AccountDefaultsPatch): void;
 	review?: Pick<AccountDefaultsPatch, "reviewModel" | "reviewEffort">;
-	/** The layer these fields save to, and the agent it runs when none is named on it. */
-	inherited?: { from: ResolvedRun["sources"]["agent"]; agent: HarnessId; words: "Automatic" | "Your default" };
+	/**
+	 * The layer these fields save to, and the agent it runs when none is named on it: the server's default under the
+	 * layers below (`runOf` with the connections), null while what that is worked out from is still read.
+	 */
+	inherited?: { from: ResolvedRun["sources"]["agent"]; agent: HarnessId | null; words: "Automatic" | "Your default" };
 }) {
 	const id = useId();
 	const list = inputs.modelsOf(run);
 	const windlass = run.agent === "windlass";
 	const model = run.model ?? "";
 	const efforts = effortsOf(list, model || (list?.defaultModel ?? ""));
-	const problem = inputs.agentProblem(run.agent, run.place, run.profile);
+	const problem = inputs.agentProblem(run.agent, run.place, run.profile, review?.reviewModel ?? run.model);
 	// An agent named on this page. Otherwise it is the one inherited: your default's on a repository, else the one
 	// the connections pay for.
 	const chosenAgent = !!inherited && run.sources.agent === inherited.from;
@@ -355,7 +369,7 @@ function AgentFields({
 							options={[
 								{
 									value: "" as const,
-									label: `${inherited?.words ?? "Automatic"} (${HARNESS_NAMES[chosenAgent && inherited ? inherited.agent : run.agent]})`,
+									label: `${inherited?.words ?? "Automatic"} (${inherited ? (inherited.agent ? HARNESS_NAMES[inherited.agent] : "checking your connections…") : HARNESS_NAMES[run.agent]})`,
 									description:
 										inherited?.words === "Your default"
 											? "The agent in Settings → Models"
@@ -402,7 +416,7 @@ export function RunLine({
 	children?: ReactNode;
 }) {
 	const source = sourceOf(run, ["place", "agent", "model", "effort"]);
-	const payer = payerWords(run, machines, usePayerInputs());
+	const payer = payerWords(run, machines, usePayerInputs(useConnectionInputs()));
 	return (
 		<p className="run-line" data-source={source}>
 			<span className="run-line-icon" aria-hidden="true">
@@ -486,12 +500,12 @@ export function DefaultPlace({ account }: { account: AccountState }) {
 	const { saving, save, status } = useSave();
 	const defaults = account.settings?.defaults ?? null;
 	if (!defaults || !inputs.info) return <DefaultPlaceSkeleton />;
-	const run = runOf({ account: defaults, sizes: inputs.sizes, connected: inputs.connected });
+	const run = runOf({ account: defaults, sizes: inputs.sizes, connections: inputs.connections });
 	const hosted = runOf({
 		account: defaults,
 		item: { place: "hosted" },
 		sizes: inputs.sizes,
-		connected: inputs.connected,
+		connections: inputs.connections,
 	});
 	const change = (patch: AccountDefaultsPatch) =>
 		save(async () => {
@@ -546,10 +560,10 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 				</div>
 			</Loading>
 		);
-	const run = runOf({ account: defaults, sizes: inputs.sizes, connected: inputs.connected });
+	const run = runOf({ account: defaults, sizes: inputs.sizes, connections: inputs.connections });
 	// Windlass's planning model: it plans and reviews what Windlass builds, and checks plans and writes summaries for
 	// every agent. Another agent plans and reviews what it builds itself, on the model it builds with.
-	const planning = runOf({ account: defaults, sizes: inputs.sizes, connected: inputs.connected }, "critic");
+	const planning = runOf({ account: defaults, sizes: inputs.sizes, connections: inputs.connections }, "critic");
 	const change = (patch: AccountDefaultsPatch) =>
 		save(async () => {
 			const next = await client.user(auth).saveAccountDefaults(patch);
@@ -563,7 +577,13 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 				inputs={inputs}
 				disabled={saving}
 				onChange={change}
-				inherited={{ from: "account", agent: inputs.connected ?? "windlass", words: "Automatic" }}
+				inherited={{
+					from: "account",
+					agent: inputs.connections
+						? runOf({ account: { ...defaults, harness: null }, sizes: inputs.sizes, connections: inputs.connections }).agent
+						: null,
+					words: "Automatic",
+				}}
 			/>
 			<h3 className="usage-title">{planningTitle(run.agent)}</h3>
 			{run.agent !== "windlass" && <p className="field-note">{planningLine(run.agent, "")}</p>}
@@ -652,7 +672,7 @@ export function RepositoryOverrides({
 		repository: defaults,
 		machines: inputs.list,
 		sizes: inputs.sizes,
-		connected: inputs.connected,
+		connections: inputs.connections,
 	};
 	const run = runOf(layers);
 	const planning = runOf(layers, "critic");
@@ -707,7 +727,11 @@ export function RepositoryOverrides({
 					onChange={change}
 					inherited={{
 						from: "repository",
-						agent: runOf({ ...layers, repository: { ...defaults, harness: null } }).agent,
+						// Your default needs no read; the agent the connections pay for does.
+						agent:
+							account.settings.defaults.harness || inputs.connections
+								? runOf({ ...layers, repository: { ...defaults, harness: null } }).agent
+								: null,
 						words: account.settings.defaults.harness ? "Your default" : "Automatic",
 					}}
 				/>
@@ -716,7 +740,7 @@ export function RepositoryOverrides({
 				title={planningTitle(run.agent).replace(/ with$/, "")}
 				value={[
 					run.agent === "windlass" ? null : `${HARNESS_NAMES[run.agent]} plans and reviews; Windlass:`,
-					runWords(planning, inputs.list, inputs.models.list, { place: false }),
+					runWords(planning, inputs.list, inputs.modelsOf(planning), { place: false }),
 				]
 					.filter(Boolean)
 					.join(" ")}

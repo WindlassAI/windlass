@@ -4665,15 +4665,21 @@ async function memoryChecks(): Promise<void> {
 					}),
 				},
 			});
-			const makeSession = async (_profile: unknown, _input: unknown, ids: { sessionId: string }) => {
-				const summary = {
-					id: ids.sessionId,
-					place: { kind: "hosted" },
-					repository: { provider: "github", id: 1, owner: "u", name: "r", branch: "main", private: true, url: "" },
-				};
-				q.c.vars.sessions.set(ids.sessionId, summary as never);
-				return summary;
-			};
+			const { standInModels } = await import("../server/src/account-models.js");
+			const makeSession = Object.assign(
+				async (_profile: unknown, _input: unknown, ids: { sessionId: string }) => {
+					const summary = {
+						id: ids.sessionId,
+						place: { kind: "hosted" },
+						repository: { provider: "github", id: 1, owner: "u", name: "r", branch: "main", private: true, url: "" },
+					};
+					q.c.vars.sessions.set(ids.sessionId, summary as never);
+					return summary;
+				},
+				// Every real context lists the account's models (user.ts `makeSession`); one that could not be read is a
+				// stand-in, which judges nothing saved.
+				{ accountModels: async () => standInModels("unavailable") },
+			);
 			const file = (title: string) =>
 				itemActions.createItem(
 					q.c as never,

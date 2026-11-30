@@ -6,6 +6,7 @@ import { createMockClient } from "../api/mock";
 import { loadAuth, saveAuth } from "../lib/authStore";
 import { lastAppHref, navigate, pageFrom, rememberAppPage } from "../lib/router";
 import { AppProvider, useApp } from "../state/app";
+import { withChatgpt } from "../test/connected";
 import { chooseOption, optionsOf } from "../test/select";
 import { Machines } from "./Machines";
 import { Settings } from "./Settings";
@@ -150,7 +151,7 @@ it("refuses a pending GitHub sign-in and lists only Google after the GitHub App 
 
 /** Renders a screen signed in as a fresh account, with a way to change its selects and wait. */
 async function screen(name: string, render: () => ReturnType<typeof createElement>) {
-	const client = createMockClient({ pace: 0 });
+	const client = withChatgpt(createMockClient({ pace: 0 }));
 	const auth = {
 		token: `mock:user:u_${name}:ada@example.com`,
 		profile: { uid: `u_${name}`, email: "ada@example.com", demo: false },

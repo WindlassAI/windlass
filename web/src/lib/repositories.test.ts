@@ -256,7 +256,7 @@ describe("what a new agent on a repository starts with", () => {
 		expect(gone.ignored.profile).toBe(
 			"Your saved isolation is no longer offered. Agents here use your account's default instead.",
 		);
-		expect(gone.ignored.model).toContain("gpt-5.5-terra");
+		expect(gone.ignored.model).toContain("GPT-5.5 Terra");
 		const cannot = startingChoices({ profile: "e2b", model: null, updatedAt: 1 }, info, models);
 		expect(cannot.profile).toBeNull();
 		expect(cannot.ignored.profile).toBe(
@@ -324,13 +324,13 @@ describe("what a new agent on a repository starts with", () => {
 		expect(startingModel("", startingChoices(null, info, luna), luna)).toBe("gpt-6-luna");
 		// A stand-in may lack a model the plan has: the default is left out for now, and the sentence says why.
 		expect(startingChoices(saved, info, plan("unavailable")).ignored.model).toBe(
-			"The default model, gpt-7-nova, is not in the list that stands in for your plan's models, so it is ignored for now.",
+			"The default model, GPT-7 Nova, is not in the list that stands in for your plan's models, so it is ignored for now.",
 		);
 		expect(startingChoices(saved, info, plan("signed-out"), "account").ignored.model).toMatch(
-			/^Your account's default model, gpt-7-nova, is not in the list that stands in/,
+			/^Your account's default model, GPT-7 Nova, is not in the list that stands in/,
 		);
 		expect(startingChoices(saved, info, plan("demo")).ignored.model).toBe(
-			"The default model, gpt-7-nova, is not offered here any more, so it is ignored.",
+			"The default model, GPT-7 Nova, is not offered here any more, so it is ignored.",
 		);
 		// Until the list is read nothing is said of the model, and the sandbox is judged all the same.
 		const early = startingChoices({ profile: "docker-hardened", model: "gpt-7-nova", updatedAt: 1 }, info, null);
@@ -346,7 +346,12 @@ describe("what a new agent on a repository starts with", () => {
 			`${info.profiles.find(profile => profile.id === "e2b")!.name} isolation isn't available here. New agents use ${info.profiles.find(profile => profile.available)!.name} instead.`,
 		);
 		expect(account.ignored.model).toBe(
-			"Your account's default model, gpt-5.5-terra, is not among the models your ChatGPT plan offers now, so it is ignored.",
+			"Your account's default model, GPT-5.5 Terra, is not among the models your ChatGPT plan offers now, so it is ignored.",
+		);
+		// A provider's model whose key was removed: its key is the reason, not the ChatGPT plan.
+		const keyGone = startingChoices({ profile: null, model: "openai/gpt-5.5", updatedAt: 1 }, info, models);
+		expect(keyGone.ignored.model).toBe(
+			"The default model, GPT-5.5, is not in your checked OpenAI models. Add or check your OpenAI key on Connections. It is ignored until then.",
 		);
 		// The repository's unusable default gives way to the account's usable one, and the other way round.
 		const usable = startingChoices({ profile: "docker-hardened", model: null, updatedAt: 1 }, info, models, "account");
@@ -494,5 +499,21 @@ describe("the work items' counts, from the live feed", () => {
 		expect(feedCounts(feed).total).toBe(71);
 		expect(feedCounts(null, { repository: harbor.id }).total).toBe(0);
 		expect(feedRepositories(null)).toEqual([]);
+	});
+});
+
+describe("a saved model under a stand-in list", () => {
+	it("is kept and shown as saved: a list made up in place of an unreadable plan's judges nothing", () => {
+		const standIn = {
+			source: "unavailable" as const,
+			standIn: true as const,
+			fetchedAt: null,
+			defaultModel: "gpt-6.1-sol",
+			models: [{ id: "gpt-6.1-sol", name: null, efforts: ["high"] }],
+		};
+		const saved = { profile: null, model: "gpt-real-7", updatedAt: 1 };
+		const choices = startingChoices(saved, null, standIn);
+		expect([choices.model, choices.ignored.model]).toEqual(["gpt-real-7", null]);
+		expect(startingModel("", choices, standIn)).toBe("gpt-real-7");
 	});
 });

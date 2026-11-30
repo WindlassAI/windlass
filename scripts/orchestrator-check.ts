@@ -1925,6 +1925,8 @@ interface ChildOptions {
 	subtask?: string;
 	/** Agent catalogs available to placement. */
 	models?: import("../server/src/factory/placement.js").AgentModels;
+	/** The account connected nothing. Left out: it is signed in to ChatGPT, which pays for Windlass on its machines. */
+	signedOut?: true;
 }
 async function childCreation(t: import("node:test").TestContext, overflow = false, options: ChildOptions = {}) {
 	const { CREDENTIAL_TABLES } = await import("../server/src/credentials/index.js");
@@ -1968,6 +1970,10 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 	for (const sql of [...ITEM_TABLES, ...CREDENTIAL_TABLES]) raw.exec(sql);
 	raw.exec((await import("../server/src/repository-defaults.js")).DEFAULTS_TABLE);
 	raw.exec("INSERT INTO repository_defaults (project,label,updated_at,screenshots) VALUES ('github:42','fixture',1,1)");
+	if (!options.signedOut)
+		raw.exec(
+			"INSERT INTO model_plan (provider, sealed, generation, added_at, check_ok) VALUES ('openai', 'x', '1', 0, 1)",
+		);
 	const owner = "u_fixture",
 		sessionId = "s_feature",
 		repository = { id: 42, branch: "main" };
@@ -2017,7 +2023,8 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 			},
 		}),
 	};
-	let sessionOrigin: import("../server/src/actors/user-items.js").ItemSessionInput | undefined;
+	type ItemOrigin = import("../server/src/actors/user-items.js").ItemSessionInput;
+	let sessionOrigin: ItemOrigin | undefined;
 	const delivered: { place: unknown; size?: number; profile?: string }[] = [];
 	const sessions: { harness?: string; model?: string; effort?: string }[] = [];
 	const started: string[] = [];
@@ -2029,19 +2036,33 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 		itemActions.internalFeatureChild(
 			ctx as never,
 			{ parent: feature.id, child: job.id, cancel },
-			async (_owner, input, origin) => {
-				if (options.refuse)
-					throw clientError(
-						{ error() {} },
-						new Error(options.refuse.message),
-						options.refuse.message,
-						options.refuse.code,
-					);
-				sessionOrigin = origin;
-				delivered.push({ place: input.place, size: origin.size, profile: input.profile });
-				sessions.push({ harness: input.harness, model: input.model, effort: origin.effort });
-				return { ...input, model: input.model ?? "default", repository, id: origin.sessionId } as never;
-			},
+			Object.assign(
+				async (_owner: unknown, input: import("../server/src/contract.js").CreateSessionInput, origin: ItemOrigin) => {
+					if (options.refuse)
+						throw clientError(
+							{ error() {} },
+							new Error(options.refuse.message),
+							options.refuse.message,
+							options.refuse.code,
+						);
+					sessionOrigin = origin;
+					delivered.push({ place: input.place, size: origin.size, profile: input.profile });
+					// The session runs its run's model, whatever was sent (user.ts `makeSession`).
+					const model = origin.run.model ?? undefined;
+					sessions.push({ harness: input.harness, model, effort: origin.run.effort ?? undefined });
+					return { ...input, model: model ?? "default", repository, id: origin.sessionId } as never;
+				},
+				{
+					// The account's Windlass list at the part's place: the feature's model, with the efforts it takes.
+					accountModels: async () =>
+						options.models?.windlass ?? {
+							source: "account" as const,
+							defaultModel: options.featureModel ?? "default",
+							fetchedAt: 1,
+							models: [{ id: options.featureModel ?? "default", name: null, efforts: ["low", "medium", "high"] }],
+						},
+				},
+			),
 			async () => options.models ?? {},
 		);
 	return {
@@ -2110,6 +2131,20 @@ test("child creation rechecks the owner's policy after dispatch", async t => {
 	assert.deepEqual(delivered, []);
 	assert.equal(facts[0]?.kind, "placement_wait");
 	assert.ok(facts[0]?.kind === "placement_wait" && facts[0].refused && facts[0].sentence.includes("Mac"));
+});
+
+test("a Windlass part of an account that connected nothing is refused at child creation, as its launch would be", async t => {
+	const { create, delivered, facts } = await childCreation(t, false, { signedOut: true });
+	await create();
+	assert.deepEqual(delivered, []);
+	const fact = facts[0];
+	assert.ok(
+		fact?.kind === "placement_wait" &&
+			fact.refused &&
+			fact.sentence ===
+				"Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key on Connections.",
+		JSON.stringify(fact),
+	);
 });
 
 test("cancelling a placement wait creates no child session", async t => {
@@ -2641,24 +2676,24 @@ test("a re-plan can't keep a machine agent on a subtask it moves out of the hard
 	assert.match(String(fit.refused), /Claude Code runs only in Open isolation on “Mac”/);
 });
 
-test("a Windlass subtask choosing only an effort is held to the feature's model at approval", () => {
+test("a Windlass subtask choosing only an effort is held to the model its place runs at approval", () => {
 	const route = { preferred: { kind: "machine" as const, machineId: macId }, alternatives: [] };
 	const task = (effort: string) => ({
 		...proposal().subtasks[0],
 		place: { prefer: "Mac", reason: "here" },
 		agent: { harness: "windlass" as const, effort },
 	});
-	const fit = (effort: string, featureModel?: string) =>
+	// The model a part naming none runs is its place's default (`windlassListAt`), as its session is made there.
+	const fit = (effort: string, defaultModel?: string) =>
 		choosePlacement(task(effort), route, {
 			machines: plannerMachines([agentMac()]),
 			hostedProfiles: [],
-			models: { windlass: windlassModels },
-			featureModel,
+			...(defaultModel && { models: { windlass: { ...windlassModels, defaultModel } } }),
 		});
 	assert.match(String(fit("max", "gpt-5.5").refused), /Windlass: .*effort for gpt-5\.5 must be one of: medium, high/);
 	assert.match(String(fit("high", "gpt-5.5-mini").refused), /Windlass: gpt-5\.5-mini takes no reasoning effort/);
 	assert.equal(fit("high", "gpt-5.5").decision?.place.kind, "machine");
-	// The feature's model not known: the child's creation judges it.
+	// No list known: the child's creation judges it.
 	assert.equal(fit("max").decision?.place.kind, "machine");
 	// Approval refuses it with the reason, before any subtask runs.
 	const p = proposal();
@@ -2675,7 +2710,6 @@ test("a Windlass subtask choosing only an effort is held to the feature's model 
 					machines: plannerMachines([agentMac()]),
 					hostedProfiles: [],
 					models: { windlass: windlassModels },
-					featureModel: "gpt-5.5",
 				},
 			}),
 		/index: ‘Mac’: Windlass: .*effort for gpt-5\.5/,
@@ -2815,10 +2849,11 @@ test("a plan with mixed agents is approved, and every child starts on its own ag
 	await windlass.create();
 	assert.deepEqual(windlass.sessions, [{ harness: "windlass", model: "gpt-5.5", effort: "medium" }]);
 	assert.equal(windlass.child()?.agent?.harness, "windlass");
-	// A Windlass subtask with its own model takes only the effort chosen with it.
+	// A Windlass subtask with its own model takes only the effort chosen with it: the feature's saved effort was saved
+	// with the feature's saved model, which is not the one this part runs (`runFor`).
 	const mini = await childCreation(t, false, { ...feature, agent: { harness: "windlass", model: "gpt-5.5-mini" } });
 	await mini.create();
-	assert.deepEqual(mini.sessions, [{ harness: "windlass", model: "gpt-5.5-mini", effort: "medium" }]);
+	assert.deepEqual(mini.sessions, [{ harness: "windlass", model: "gpt-5.5-mini", effort: undefined }]);
 	// Through the blueprint: both subtasks of one mixed plan are approved and placed on their own agents.
 	const inventory = {
 		machines: plannerMachines([agentMac()]),
@@ -2891,9 +2926,6 @@ test("5c.5 a Windlass limit still gates every approved machine at child creation
 			"CREATE TABLE IF NOT EXISTS provider_usage(place TEXT,harness TEXT,generation TEXT,data TEXT,PRIMARY KEY(place,harness))",
 		);
 		for (const table of (await import("../server/src/credentials/plans.js")).MODEL_PLAN_TABLES) raw.exec(table);
-		raw.exec(
-			"INSERT INTO model_plan (provider, sealed, generation, added_at, check_ok) VALUES ('openai', 'x', '1', 0, 1)",
-		);
 		const { recordProviderUsage } = await import("../server/src/actors/provider-accounts.js");
 		type Db = Parameters<typeof recordProviderUsage>[0];
 		const db = {
