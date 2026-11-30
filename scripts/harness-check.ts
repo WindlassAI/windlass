@@ -83,12 +83,6 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 		say("claude", false, now),
 		/^This sandbox was made without screenshots.*Run this part in a new sandbox\.$/,
 	);
-	// Codex takes none in Strict, where its commands run in its own sandbox: no new sandbox there would help.
-	const codexNow = { screenshots: true, harnesses: [{ id: "codex", screenshots: true }] };
-	assert.equal(
-		say("codex", false, codexNow, machine, "docker-windlass-sandbox"),
-		"Codex takes no screenshots in Strict isolation. Choose Open isolation for this part, or another agent.",
-	);
 	assert.match(
 		say("claude", false, { screenshots: true, harnesses: [{ id: "claude" }] }),
 		/Start it with --screenshots, and update it if it has no Claude Code screenshots image/,
@@ -404,7 +398,6 @@ assert.equal(
 		harnessName,
 		machineHarnesses,
 		sessionCapabilities,
-		takesUntrustedMarker,
 		userServerAgents,
 	} = await import("../server/src/sandbox/harnesses.js");
 	// The settings that save the person's servers name who gets them, by the records.
@@ -433,23 +426,15 @@ assert.equal(
 		const caps = profile.capabilities;
 		assert.ok(
 			caps.events === "acp" &&
-				caps.untrustedMarker === "none" &&
 				caps.steps === "platform" &&
 				caps.checks === "platform" &&
 				!caps.cancelCall &&
 				caps.usage === "context" &&
 				caps.models === "harness",
-			`${profile.name}: an ACP agent takes no marker, has the platform run its checks and count its steps, and reports context`,
+			`${profile.name}: an ACP agent has the platform run its checks and count its steps, and reports context`,
 		);
-		assert.equal(takesUntrustedMarker(profile.id), false, `${profile.name} takes no marker`);
 	}
-	assert.ok(
-		WINDLASS_CAPABILITIES.untrustedMarker === "taint" &&
-			WINDLASS_CAPABILITIES.steps === "engine" &&
-			takesUntrustedMarker("windlass") &&
-			takesUntrustedMarker(undefined),
-		"Windlass takes the marker, and its engine keeps the step limit",
-	);
+	assert.ok(WINDLASS_CAPABILITIES.steps === "engine", "Windlass's engine keeps the step limit");
 	assert.deepEqual(
 		[CLAUDE, OPENCODE, CODEX].filter(p => p.capabilities.planMode).map(p => p.id),
 		["codex"],
@@ -1626,24 +1611,24 @@ async function clientCheck(state: string) {
 	{
 		const { CLAUDE, OPENCODE } = await import("../server/src/sandbox/harnesses.js");
 		const { initialSessionModes } = await import("../server/src/sandbox/profiles.js");
-		assert.equal(initialSessionModes("docker-hardened", "claude", true).mode, "bypassPermissions");
+		assert.equal(initialSessionModes("claude", true).mode, "bypassPermissions");
 		assert.equal(
-			initialSessionModes("docker-hardened", "claude", true, [{ id: "default", name: "Manual", description: null }])
+			initialSessionModes("claude", true, [{ id: "default", name: "Manual", description: null }])
 				.mode,
 			"bypassPermissions",
 		);
-		assert.equal(initialSessionModes("docker-hardened", "opencode", true).mode, "build");
-		assert.equal(initialSessionModes("docker-hardened", "claude", false).mode, "auto");
+		assert.equal(initialSessionModes("opencode", true).mode, "build");
+		assert.equal(initialSessionModes("claude", false).mode, "auto");
 		assert.deepEqual(
-			[CLAUDE.itemModes, OPENCODE.itemModes],
-			[{ "docker-hardened": "bypassPermissions" }, { "docker-hardened": "build" }],
+			[CLAUDE.itemMode, OPENCODE.itemMode],
+			["bypassPermissions", "build"],
 		);
 		answers.length = 0;
 		methods.length = 0;
 		const chosen: string[] = [];
 		const item = await harness.runTurn(handle, {
 			prompt: "itemwork",
-			mode: CLAUDE.itemModes["docker-hardened"],
+			mode: CLAUDE.itemMode,
 			unattended: true,
 			onAcpModes: id => {
 				chosen.push(id);
@@ -2265,13 +2250,12 @@ async function mcpPushCheck(
 			base: "main",
 			message: { title: "t", body: "", commit: "t" },
 			open: null,
-			sandbox: "windlass",
 			...(via && { via }),
 		});
 	assert.deepEqual(
 		question().choices.map(c => c.id),
-		["once", "session", "deny"],
-		"a Windlass call where commands are sandboxed may be allowed for the session",
+		["once", "deny"],
+		"a Windlass call is never allowed for the session either: its commands could have made it",
 	);
 	assert.deepEqual(
 		question("mcp").choices.map(c => c.id),
@@ -2285,7 +2269,7 @@ async function mcpPushCheck(
 	);
 	assert.equal(publishing.callLine("mcp", "Pushed."), `Pushed. ${publishing.MCP_CALL_WORDS}`);
 	assert.equal(publishing.callLine(undefined, "Pushed."), "Pushed.");
-	assert.match(publishing.publishAsksEveryTime("Claude Code"), /^Claude Code asks you every time it wants to publish/);
+	assert.match(publishing.PUBLISH_ASKS_EVERY_TIME, /you are asked each time the agent wants to publish/);
 	ok(
 		"over MCP the tools say their limits, a publish is asked every time and never for the session, and each line says any process may have made the call",
 	);
@@ -2602,54 +2586,6 @@ async function platformChecksCheck(state: string) {
 		assert.equal(none.verified.state, "none_set");
 		assert.equal(none.result.acp?.checks, "not_configured");
 		ok("a turn that changed nothing, or nothing a check covers, or has no checks: no check runs");
-	}
-
-	// Where the agent's commands are sandboxed (Codex on "Docker + Windlass sandbox"), its checks run in the platform's command sandbox, and fail as anywhere else.
-	{
-		const { PlatformChecks, isolatedCommand } = await import("../server/src/sandbox/platform-checks.js");
-		const log = new VerificationLog();
-		const gate = new PlatformChecks(handle, saved, event => log.note(event), { agent: "Codex", isolated: true });
-		ran.length = 0;
-		exits = [0, 1];
-		await gate.begin();
-		tree++;
-		const again = await gate.settle();
-		assert.deepEqual(
-			// The check's own run also writes its start marker, a path of its own each time (platform-checks.ts `started`).
-			ran.map(r => r.command.replace(/^: > \/tmp\/wlp-check-started-[0-9a-f]+ \|\| exit 125\n/m, "")),
-			[isolatedCommand("/workspace", "true"), isolatedCommand("/workspace", "npm test")],
-			"a probe of the command sandbox, then the check inside it",
-		);
-		assert.match(ran[1]!.command, /--unshare-all[\s\S]*--clearenv/);
-		assert.match(again ?? "", /did not pass: test/, "the agent is sent back with the failing check");
-		const verified = log.verified(1, saved, undefined, null);
-		assert.deepEqual(
-			verified.run?.checks.map(c => [c.name, c.status]),
-			[["test", "failed"]],
-		);
-		ok(
-			"in a sandbox of the agent's own, each check runs in the platform's command sandbox, and a failing one sends the agent back",
-		);
-	}
-
-	// The platform's command sandbox does not start: each check is recorded as not started, and the agent is not sent back.
-	{
-		const { PlatformChecks } = await import("../server/src/sandbox/platform-checks.js");
-		const log = new VerificationLog();
-		const gate = new PlatformChecks(handle, saved, event => log.note(event), { agent: "Codex", isolated: true });
-		ran.length = 0;
-		exits = [1];
-		await gate.begin();
-		tree++;
-		assert.equal(await gate.settle(), null);
-		assert.equal(ran.length, 1, "only the probe ran");
-		const verified = log.verified(1, saved, undefined, null);
-		assert.deepEqual([verified.state, verified.unresolved?.reason], ["unresolved", "not_started"]);
-		assert.deepEqual(
-			verified.run?.checks.map(c => [c.name, c.status, c.startError]),
-			[["test", "could_not_start", "The workspace command sandbox could not start."]],
-		);
-		ok("where the platform's command sandbox cannot start, each check is recorded as not started");
 	}
 
 	// The step limit: the third tool call goes past a limit of 2, the turn is cancelled, no check runs, and the count is kept.

@@ -100,7 +100,7 @@ const env = is<Record<string, string>>(
 		Object.entries(v).every(([k, value]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && typeof value === "string"),
 );
 /** The profile a machine makes its sandboxes with. */
-export const MACHINE_PROFILE = "docker-hardened";
+export const MACHINE_PROFILE = "docker-hardened" as const;
 /**
  * A profile as the wire names it. A runner or server released before every sandbox ran its commands directly
  * may still name the former one: in a report, for a container it made then, or asking for one. It is read as

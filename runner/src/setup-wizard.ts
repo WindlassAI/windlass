@@ -58,7 +58,7 @@ export interface WizardEffects {
 	reportLogin(): Promise<void>;
 }
 
-export const SECTIONS = ["name", "agents", "opencode", "profile", "network", "limits"] as const;
+export const SECTIONS = ["name", "agents", "opencode", "network", "limits"] as const;
 /** The agents setup signs in: OpenCode's own logins. Claude Code and Codex pay with the account's plans and keys. */
 const SIGNS_IN: readonly MachineHarness[] = ["opencode"];
 export type Section = (typeof SECTIONS)[number];
@@ -66,11 +66,9 @@ export type Section = (typeof SECTIONS)[number];
 export type Mode = { kind: "full" } | { kind: "quick" } | { kind: "connect" } | { kind: "section"; section: Section };
 export type Outcome = { outcome: "done" | "cancelled" | "failed"; message?: string };
 
-type Step = "welcome" | "pair" | "name" | "agents" | "profile" | "network" | "limits" | "summary" | "start";
+type Step = "welcome" | "pair" | "name" | "agents" | "network" | "limits" | "summary" | "start";
 type Move = "next" | "back" | "cancel" | "skip" | Outcome;
 
-export const WINDLASS_SANDBOX_NOTE =
-	"Its container runs with looser Docker limits (no AppArmor profile, unmasked system paths, a wider seccomp filter) so Windlass can sandbox each command inside it, with no network.";
 const DESKTOP_NAMES = new Set(["docker-desktop", "orbstack", "colima", "rancher-desktop"]);
 
 async function chooseNetwork(p: Prompter, fx: WizardEffects, draft: SetupChoices, skipSaved: boolean): Promise<Move> {
@@ -225,7 +223,7 @@ export async function runWizard(
 	const steps: Step[] =
 		mode.kind === "section"
 			? [mode.section === "opencode" ? "agents" : (mode.section as Step), "summary", "start"]
-			: ["welcome", "pair", "name", "agents", "profile", "network", "limits", "summary", "start"];
+			: ["welcome", "pair", "name", "agents", "network", "limits", "summary", "start"];
 
 	const ask = async <T>(answer: Promise<Answer<T>>, then: (value: T) => Move | Promise<Move>): Promise<Move> => {
 		const value = await answer;
@@ -502,27 +500,6 @@ export async function runWizard(
 		}
 	};
 
-	const profileStep = async (): Promise<Move> => {
-		if (quick && loaded.saved && draft.windlassSandbox !== undefined) return "skip";
-		return ask(
-			p.select({
-				message: "Which Docker profiles may agents use here? Hardened Docker is always allowed.",
-				initial: draft.windlassSandbox ?? true,
-				options: [
-					{
-						value: true,
-						label: "Hardened Docker and Docker + Windlass sandbox (recommended)",
-						hint: WINDLASS_SANDBOX_NOTE,
-					},
-					{ value: false, label: "Hardened Docker only" },
-				],
-			}),
-			v => {
-				draft.windlassSandbox = v;
-				return "next";
-			},
-		);
-	};
 
 	const flags = () => startFlags(platform!, draft);
 	const summaryStep = async (): Promise<Move> => {
@@ -548,7 +525,6 @@ export async function runWizard(
 			"Platform     " + platform,
 			"Machine      " + name + (paired ? ` (${paired.machineId})` : ""),
 			"Agents       " + ["Windlass", ...agentLine].join(", "),
-			"Profiles     " + (draft.windlassSandbox ? "Hardened Docker, Docker + Windlass sandbox" : "Hardened Docker"),
 			"Network      " + networkLine(draft.network),
 			"Limits       " +
 				`${slots} ${slots === 1 ? "slot" : "slots"}, ${l.snapshotDisk ?? storeDefaults.snapshotDisk} snapshots, keep ${l.keepFree ?? storeDefaults.keepFree} free`,
@@ -637,7 +613,6 @@ export async function runWizard(
 		pair: pairStep,
 		name: nameStep,
 		agents: agentsStep,
-		profile: profileStep,
 		network: () => chooseNetwork(p, fx, draft, quick && loaded.saved),
 		limits: () => chooseLimits(p, fx, draft, quick && loaded.saved),
 		summary: summaryStep,

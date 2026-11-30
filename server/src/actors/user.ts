@@ -257,7 +257,7 @@ import {
 	readServers,
 } from "../personal-servers.js";
 import { refreshSecretRows } from "../signin/secret-rows.js";
-import { PLAN_CRITIC_RUNS } from "../factory/review.js";
+import { criticAllowed } from "../factory/review.js";
 import {
 	MAX_SECRETS_PER_USER,
 	SecretProblem,
@@ -2915,8 +2915,9 @@ export const user = actor({
 				!builder?.item ||
 				builder.item.role === "reviewer" ||
 				!builder.repository ||
-				!PLAN_CRITIC_RUNS
+				!criticAllowed(builder.place, (await getLayer()).sandboxes.profile(builder.profile))
 			)
+				// The second check of a plan runs hosted, in the critic's restricted reviewer session.
 				throw new UserError(
 					`Windlass couldn't double-check this plan automatically ${builder?.place.kind === "machine" ? "on your machine" : "in this sandbox"}. Review it yourself, then approve or ask for changes.`,
 					{ code: "bad_profile" },

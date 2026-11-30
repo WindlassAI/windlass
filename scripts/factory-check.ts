@@ -4660,80 +4660,6 @@ expect(
 			apiKeySilent.question.text === "Codex did not report token use, so the item's budget can't be enforced.",
 		JSON.stringify(apiKeySilent.question),
 	);
-	// Codex asked to leave its sandbox on "Docker + Windlass sandbox": the step ends, and the person is asked to file again on "Docker, hardened" or give up.
-	{
-		let o = advance(codexItem("chatgpt"), { kind: "start", at: T0, by: "person:u1" });
-		o = advance(o.item, { kind: "turn_started", at: T0, key: currentKey(o.item)! });
-		const note = "Codex asked to run a command outside its sandbox; refused on this profile.";
-		const escaped = advance(o.item, {
-			kind: "turn_ended",
-			at: T0 + MINUTE,
-			key: currentKey(o.item)!,
-			outcome: "error",
-			verified: null,
-			flags: [],
-			changes: true,
-			report: null,
-			escaped: note,
-			spend: turnSpend(usage, agentTurn("codex", usage, null, undefined, "chatgpt")),
-		});
-		const question = escaped.item.question;
-		expect(
-			"a Codex turn that asked to leave its sandbox ends the step and asks to file again on Docker, hardened, or give up",
-			escaped.item.state === "waiting" &&
-				question?.kind === "turn_refused" &&
-				question.text.includes(note) &&
-				/File the work again on “Open”/.test(question.text) &&
-				isDeepStrictEqual(
-					question.choices.map(choice => choice.id),
-					["give_up"],
-				) &&
-				!escaped.effects.some(e => e.kind === "publish" || e.kind === "deliver"),
-			JSON.stringify({ question, effects: escaped.effects.map(e => e.kind) }),
-		);
-		// A part of a Plan-first item on Strict: the person is asked (the part waits for the answer, not stuck). Its only choice is to give up, which
-		// ends the part (its feature decides what follows); the question says how to run it on Open, as no choice can.
-		const part = { ...codexItem("chatgpt"), parent: { itemId: "i_feature", key: "first", title: "Feature" } };
-		let p = advance(part, { kind: "start", at: T0, by: "person:u1" });
-		p = advance(p.item, { kind: "turn_started", at: T0, key: currentKey(p.item)! });
-		const stopped = advance(p.item, {
-			kind: "turn_ended",
-			at: T0 + MINUTE,
-			key: currentKey(p.item)!,
-			outcome: "error",
-			verified: null,
-			flags: [],
-			changes: true,
-			report: null,
-			escaped: note,
-			spend: turnSpend(usage, agentTurn("codex", usage, null, undefined, "chatgpt")),
-		});
-		const asked = stopped.item.question;
-		const gaveUp =
-			asked &&
-			advance(stopped.item, {
-				kind: "answer",
-				at: T0 + 2 * MINUTE,
-				by: "person:u1",
-				question: asked.id,
-				choice: "give_up",
-			});
-		expect(
-			"a Codex part on Strict that asked to leave its sandbox asks the person, who can give it up, and says to file the feature again on Open",
-			stopped.item.state === "waiting" &&
-				asked?.kind === "turn_refused" &&
-				asked.text.includes(note) &&
-				/this part was stopped/.test(asked.text) &&
-				/file the feature again on “Open”/.test(asked.text) &&
-				isDeepStrictEqual(
-					asked.choices.map(choice => choice.id),
-					["give_up"],
-				) &&
-				gaveUp?.item.state === "failed" &&
-				gaveUp.item.question === null,
-			JSON.stringify({ asked, after: gaveUp?.item.state }),
-		);
-	}
 }
 drive("removal while a machine item is still a draft", machineItem, [
 	{ fact: () => ({ kind: "machine_removed" }), state: "waiting", wait: "person", effects: ["ask"] },
@@ -6926,27 +6852,6 @@ const pushedRun = (head: string) => [
 	await native.finishNativeTurn(nativePass);
 	assert.equal(commands.length, saved.length, "the native gate's complete current run must not be executed twice");
 
-	const deniedLog = new VerificationLog();
-	const deniedCommands: string[] = [];
-	const restricted = {
-		...handle,
-		run: async (command: string) => {
-			deniedCommands.push(command);
-			return { stdout: "", stderr: "user namespaces unavailable", exitCode: 1, timedOut: false, aborted: false };
-		},
-	};
-	const protectedGate = new PlatformChecks(restricted, saved, event => deniedLog.note(event), {
-		agent: "Windlass",
-		force: true,
-		isolated: true,
-	});
-	await protectedGate.finishNativeTurn(skipped);
-	// Nothing answers there, not even the read of the protected names: no command runs in the sandbox (fail closed).
-	assert.ok(!deniedCommands.some(command => command.includes("/usr/bin/bwrap") || command.includes("npm test")));
-	assert.ok(
-		deniedLog.verified(3, saved, undefined, skipped).run?.checks.every(check => check.status === "could_not_start"),
-	);
-
 	const finish = (verified: Verified) =>
 		walk(recovery.item, [{ ...turnEnded("succeeded", verified), changes: false }, pushed, ciFact(passedCi, head)]);
 	const green = finish(pass);
@@ -7840,28 +7745,14 @@ print("\n== untrusted text: each turn says where its outside text came from");
 		!!replayed && effect(replayed, "deliver")?.text === retry.text && same(replayed, [ISSUE]),
 	);
 
-	// "Docker, hardened": what the session refuses (someone else's text) and what goes labelled only (the run's own).
-	const { thirdParty, untrustedTurn, runAnywayWords, agentUnmarkedNote, hardenedUnmarkedNote } = await import(
-		"../server/src/factory/untrusted.js"
-	);
-	const { capabilitiesOf, harnessName, machineHarness, takesUntrustedMarker } = await import(
-		"../server/src/sandbox/harnesses.js"
-	);
-	// The rule reads each agent's record (`untrustedMarker`), not its id: Windlass takes the marker, every ACP agent none.
-	expect(
-		"the marker follows each agent's capability record",
-		(["windlass", "claude", "opencode", "codex"] as const).every(
-			agent => takesUntrustedMarker(agent) === (capabilitiesOf(agent).untrustedMarker === "taint"),
-		) &&
-			capabilitiesOf("windlass").untrustedMarker === "taint" &&
-			(["claude", "opencode", "codex"] as const).every(agent => capabilitiesOf(agent).untrustedMarker === "none"),
-	);
+	// What the session refuses (someone else's text) and what goes labelled only (the run's own), for every agent.
+	const { thirdParty, untrustedTurn, runAnywayWords, labelledNote } = await import("../server/src/factory/untrusted.js");
+	const { harnessName } = await import("../server/src/sandbox/harnesses.js");
 	const { newAgent } = await import("../server/src/factory/budget.js");
 	const decide = (
 		agent: "windlass" | "claude" | "opencode" | "codex",
-		profile: "docker-hardened" | "docker-windlass-sandbox" | "e2b",
 		d: { untrusted?: string[]; unsandboxed?: true } | undefined,
-	) => untrustedTurn({ agent, profile, untrusted: d?.untrusted, unsandboxed: d?.unsandboxed });
+	) => untrustedTurn({ agent, untrusted: d?.untrusted, unsandboxed: d?.unsandboxed });
 	const runOwn = [
 		untrustedWords.ci(H(1)),
 		untrustedWords.review(H(1)),
@@ -7877,7 +7768,7 @@ print("\n== untrusted text: each turn says where its outside text came from");
 		]),
 	);
 	const stopOf = (o: Outcome) => {
-		const d = decide("windlass", "docker-hardened", effect(o, "deliver"));
+		const d = decide("windlass", effect(o, "deliver"));
 		return d.kind === "stop" ? d.sources : [];
 	};
 	expect(
@@ -7955,31 +7846,23 @@ print("\n== untrusted text: each turn says where its outside text came from");
 		JSON.stringify(effect(newWriter.last, "deliver")?.untrusted),
 	);
 
-	// The same rule for every agent: on "Open" someone else's text stops the turn, Run it anyway sends it labelled
-	// only; the run's own text goes labelled only. On another profile nothing stops, and only Windlass is told.
+	// The same rule for every agent: someone else's text stops the turn, Run it anyway sends it labelled
+	// only; the run's own text goes labelled only.
 	for (const harness of ["windlass", "claude", "opencode", "codex"] as const) {
 		const name = harnessName(harness);
 		const agentItem = (item: FactoryItem): FactoryItem => ({ ...item, agent: newAgent(harness, "default") });
 		const first = effect(walk(agentItem(fromIssue()), [{ kind: "start" }]).last, "deliver");
-		const stop = decide(harness, "docker-hardened", first);
+		const stop = decide(harness, first);
 		expect(
 			`${name} on Open: someone else's issue stops the turn, its refusal naming ${name}`,
 			stop.kind === "stop" &&
 				isDeepStrictEqual(stop.sources, [ISSUE]) &&
 				stop.reason.includes(ISSUE) &&
-				stop.reason.includes(`“Open” ${name} `) &&
-				stop.reason.endsWith("or give up."),
+				stop.reason.includes(`${name} runs its commands directly in the sandbox`) &&
+				stop.reason.endsWith("Run it anyway, or give up."),
 			JSON.stringify(stop),
 		);
 		const reason = stop.kind === "stop" ? stop.reason : "";
-		expect(
-			`${name} on hardened: the refusal says what its commands would do`,
-			harness === "windlass"
-				? reason.includes("outside Windlass's sandbox")
-				: reason.includes("run without asking, with the container's network and the session's access") &&
-						!reason.includes("Windlass cannot"),
-			reason,
-		);
 		const refusedHere = walk(agentItem(fromIssue()), [
 			{ kind: "start" },
 			{ kind: "turn_started" },
@@ -7998,20 +7881,20 @@ print("\n== untrusted text: each turn says where its outside text came from");
 		);
 		const ranAnyway = walk(refusedHere.item, [{ kind: "answer", choice: "run_anyway" }]);
 		const again = effect(ranAnyway.last, "deliver");
-		const goes = decide(harness, "docker-hardened", again);
+		const goes = decide(harness, again);
 		expect(
 			`${name} on hardened: Run it anyway runs the same turn labelled only`,
 			again?.unsandboxed === true &&
 				goes.kind === "labelled" &&
-				goes.note === (harness === "windlass" ? hardenedUnmarkedNote([ISSUE]) : agentUnmarkedNote(name, [ISSUE])),
+				goes.note === labelledNote(harness, [ISSUE]),
 			JSON.stringify(goes),
 		);
 		expect(
 			`${name} on hardened: the item says what was chosen, naming ${name}`,
 			ranAnyway.last.events.some(e => e.said === runAnywayWords(harness, [ISSUE])) &&
-				(harness === "windlass") === runAnywayWords(harness, [ISSUE]).includes("Windlass's sandbox"),
+				runAnywayWords(harness, [ISSUE]).includes(name),
 		);
-		const ownText = decide(harness, "docker-hardened", effect(ciFix.last, "deliver"));
+		const ownText = decide(harness, effect(ciFix.last, "deliver"));
 		expect(
 			`${name} on hardened: the run's own text is not stopped, and goes labelled only`,
 			ownText.kind === "labelled",
@@ -8019,20 +7902,8 @@ print("\n== untrusted text: each turn says where its outside text came from");
 		);
 		expect(
 			`${name} on hardened: a turn with no outside text is untouched`,
-			decide(harness, "docker-hardened", effect(trusted.last, "deliver")).kind === "none",
+			decide(harness, effect(trusted.last, "deliver")).kind === "none",
 		);
-		for (const profile of ["docker-windlass-sandbox", "e2b"] as const) {
-			const elsewhere = decide(harness, profile, first);
-			expect(
-				`${name} on ${profile}: someone else's issue does not stop; ${harness === "windlass" ? "Windlass is told" : "labelled only, as before"}`,
-				harness === "windlass"
-					? elsewhere.kind === "marked" && isDeepStrictEqual(elsewhere.sources, [ISSUE])
-					: elsewhere.kind === "labelled" &&
-							elsewhere.note ===
-								agentUnmarkedNote(name, [ISSUE], machineHarness(harness)?.sandboxedOn.includes(profile) ?? false),
-				JSON.stringify(elsewhere),
-			);
-		}
 	}
 	const notOutside = walk(
 		walk(newItem(), [
@@ -8536,7 +8407,6 @@ try {
 				cwd,
 				sha,
 				tests,
-				false,
 			);
 		});
 		expect(

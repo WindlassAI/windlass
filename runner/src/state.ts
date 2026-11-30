@@ -15,8 +15,8 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { MACHINE_PROFILES, type MachineProfile } from "../../server/src/runner/protocol.js";
-import { MACHINE_ID, validAllowedProfiles } from "../../server/src/runner/control.js";
+import { MACHINE_PROFILE } from "../../server/src/runner/protocol.js";
+import { MACHINE_ID } from "../../server/src/runner/control.js";
 import { list, object, is, text, json, nullable, optional, count } from "../../server/src/runner/check.js";
 import { NAME } from "../../server/src/sandbox/provider.js";
 import { egressFlags, listedHosts, open, platformHostNote, restricted, type Egress } from "./egress-policy.js";
@@ -133,22 +133,9 @@ export function forgetKey() {
 			key: null,
 		});
 }
-// A separate file keeps pair.json readable by the previous runner on rollback. Its
-// name scopes consent to this pairing, including when an owner pairs again in place.
+// Read by a runner released while a machine's owner chose its profiles: should this one be rolled back to it,
+// the file says the machine allows only the profile this runner makes. Nothing here reads it.
 const policyFile = (id: string) => `profiles-${id}.json`;
-export function pairingProfiles(id: string, requested?: MachineProfile[]): MachineProfile[] {
-	if (requested) {
-		save(policyFile(id), requested);
-		return requested;
-	}
-	const stored = read(policyFile(id));
-	if (stored === undefined) return [...MACHINE_PROFILES]; // Only pre-policy pairings lack the file.
-	if (!validAllowedProfiles(stored))
-		throw new RunnerError(
-			"Invalid profile policy in the runner state volume. Start the runner with --allow-profile docker-hardened to reset it.",
-		);
-	return stored;
-}
 const egressFile = (id: string) => `egress-${id}.json`;
 const validEgress = object({ mode: egressMode, allow: list(text(253), 64), domains: optional(list(text(255), 64)) });
 /** Printed when egress flags without --egress-domains replace a saved list: the flags are saved whole. */
@@ -179,13 +166,12 @@ export function storePair(
 	current: Identity,
 	key: KeyObject,
 	platform: string,
-	profiles: MachineProfile[] = ["docker-hardened"],
 	pin?: Pin,
 ) {
 	const prior = loadPair();
 	const previous = prior ? [...prior.previous, prior.current].filter(m => m.machineId !== current.machineId) : [];
 	// Commit the policy before publishing the new key, including for standalone pairing.
-	save(policyFile(current.machineId), profiles);
+	save(policyFile(current.machineId), [MACHINE_PROFILE]);
 	save(egressFile(current.machineId), restricted);
 	save("pair.json", {
 		current,

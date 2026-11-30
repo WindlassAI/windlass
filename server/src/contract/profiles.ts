@@ -48,7 +48,7 @@ function current(value: unknown): void {
 	if (typeof value !== "object" || value === null) return;
 	if (!Array.isArray(value)) {
 		const record = value as Record<string, unknown>;
-		for (const key of ["profile", "machineProfile"] as const) {
+		for (const key of ["profile", "machineProfile", "hostedProfile"] as const) {
 			const id = record[key];
 			if (typeof id !== "string" || !(id in FORMER_PROFILES)) continue;
 			record[key] = FORMER_PROFILES[id];
@@ -60,7 +60,7 @@ function current(value: unknown): void {
 
 /**
  * `JSON.parse` for a record the server saved: session meta and summaries, items with their parts and plans,
- * placements, saved defaults, a machine's report. Every `profile` and `machineProfile` in it that names a
+ * placements, saved defaults. Every `profile`, `machineProfile` and `hostedProfile` in it that names a
  * former profile comes back as the current one, so nothing that reads the record meets an id it does not know.
  */
 export function readStored<T>(json: string): T {

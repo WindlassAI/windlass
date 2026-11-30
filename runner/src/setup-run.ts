@@ -25,7 +25,6 @@ import {
 	loadPair,
 	origin,
 	pairingEgress,
-	pairingProfiles,
 	read,
 	releaseLock,
 	RunnerError,
@@ -87,7 +86,6 @@ function savedChoices(): { saved: boolean; choices: SetupChoices } {
 	return {
 		saved: false,
 		choices: {
-			windlassSandbox: pairingProfiles(id).includes("docker-windlass-sandbox"),
 			...(egress && {
 				network: {
 					mode: egress.mode,
@@ -188,7 +186,7 @@ export async function setupWizard(sections: string[], values: Values): Promise<v
 		},
 		async pair(address, name, show, signal) {
 			const prior = loadPair();
-			const result = await pair(address, signal, line => show(pairEvent(line)), name, undefined, true);
+			const result = await pair(address, signal, line => show(pairEvent(line)), name, true);
 			if (!result.paired) return { ok: false, message: result.idle! };
 			if (prior) await retirePairingRelays(new Executor(prior.current, { slots: localSizing(sizing) }));
 			return { ok: true };

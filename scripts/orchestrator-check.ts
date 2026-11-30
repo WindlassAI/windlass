@@ -1606,8 +1606,6 @@ function machineReport(
 		warnings: [],
 		sandboxes: [],
 		profiles: [{ id: "docker-hardened", available: true } as never],
-		commandSandbox: { ok: true },
-		allowedProfiles: ["docker-hardened"],
 		screenshots: true,
 		egress: "restricted",
 		tags: ["build"],
@@ -1620,8 +1618,6 @@ function machineReport(
 }
 import { plannerMachines, machineDetails } from "../server/src/machines/details.js";
 import { choosePlacement } from "../server/src/factory/placement.js";
-import { reportedCodexModes } from "../server/src/sandbox/codex-modes.js";
-import { profileScreenshotsProblem, screenshotsProfile } from "../server/src/sandbox/harnesses.js";
 import type { MachineSummary, PlacementNeeds, SubtaskAgent } from "../server/src/contract.js";
 function placementFeature(
 	machines: MachineSummary[],
@@ -1703,12 +1699,11 @@ test("placement 1 binds the approved Mac by id and keeps the reason after a rena
 	assert.throws(() => placementFeature([]), /Mac/);
 	assert.throws(() => placementFeature([mac, machineReport("Mac", linuxId)]), /ambiguous|more than one/i);
 });
-test("placement 2 refuses approval for missing screenshots, tags, profile, egress or sign-in", () => {
+test("placement 2 refuses approval for missing screenshots, tags, egress or sign-in", () => {
 	const mac = machineReport();
 	assert.throws(() => placementFeature([{ ...mac, screenshots: false }], { screenshots: true }), /screenshot/i);
 	for (const [needs, reason] of [
 		[{ tags: ["gpu"] }, /gpu/],
-		[{ profile: "docker-windlass-sandbox" }, /profile/],
 		[{ egress: "open" }, /egress/],
 	] as const)
 		assert.throws(() => placementFeature([mac], needs as PlacementNeeds), reason);
@@ -1724,7 +1719,7 @@ test("hosted placement matches the requested network policy and explains each re
 	const task = proposal().subtasks[0]!;
 	const route = { preferred: { kind: "hosted" as const }, alternatives: [] };
 	const fit = (hostedEgress: "restricted" | "open" | "none" | undefined, needs: PlacementNeeds) =>
-		choosePlacement({ ...task, needs }, route, { machines: [], hostedProfiles: ["e2b"], hostedEgress });
+		choosePlacement({ ...task, needs }, route, { machines: [], hostedProfiles: ["e2b-open"], hostedEgress });
 	for (const egress of ["restricted", "open"] as const) assert.equal(fit(egress, { egress }).decision?.name, "hosted");
 	assert.equal(
 		fit("open", { egress: "restricted" }).refused,
@@ -1966,9 +1961,8 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 	// A UserError as the server makes one (rivetkit resolves from the server package only).
 	const { clientError } = await import("../server/src/auth.js");
 	const mac = machineReport("Mac", macId, {
-		allowedProfiles: ["docker-windlass-sandbox", "docker-hardened"],
 		harnesses: [...signedIn],
-		profiles: ["docker-windlass-sandbox", "docker-hardened"].map(id => ({ id, available: true }) as never),
+		profiles: [{ id: "docker-hardened", available: true } as never],
 		slots: { max: 3, busy: 0, queued: 0, unit: { cpus: 4, memoryBytes: 4 * GiB, pids: 1024 } },
 	});
 	const linux = { ...mac, machineId: linuxId, name: "Linux box" };
@@ -2309,7 +2303,7 @@ test("hosted requires an approved route and a deployment profile", () => {
 				at: 5,
 				inventory: { machines: plannerMachines([mac]), hostedProfiles: [] },
 			}),
-		/hosted.*profile/,
+		/hosted has no sandbox/,
 	);
 });
 
@@ -2320,11 +2314,7 @@ const signedIn = [
 const agentMac = (overrides: Partial<MachineSummary> = {}) =>
 	machineReport("Mac", macId, {
 		harnesses: [...signedIn],
-		profiles: [
-			{ id: "docker-windlass-sandbox", available: true },
-			{ id: "docker-hardened", available: true },
-		] as never,
-		allowedProfiles: ["docker-windlass-sandbox", "docker-hardened"],
+		profiles: [{ id: "docker-hardened", available: true }] as never,
 		...overrides,
 	});
 const claudeModels = {
@@ -2381,9 +2371,10 @@ test("plan proposals preserve an explicit agent for the approval check", () => {
 		Object.assign(p.subtasks[0], { agent: bad });
 		assert.throws(() => proposed(p));
 	}
+	// A profile a plan still names for a part is not kept: a place has one.
 	const profile = proposal();
 	Object.assign(profile.subtasks[0], { agent: { harness: "claude" }, needs: { profile: "docker-windlass-sandbox" } });
-	assert.throws(() => proposed(profile), /Claude Code runs only in Open isolation/);
+	assert.equal(proposed(profile).featurePlan?.subtasks[0]?.needs?.profile, undefined);
 });
 
 test("approval names each agent that works without asking, and needs the person's confirmation of every one", () => {
@@ -2450,11 +2441,6 @@ test("the planner's proposal cannot pick an agent the place does not offer, has 
 		{ harness: "claude" },
 		agentMac({ harnesses: [{ ...signedIn[0], signIn: "unknown" }] }),
 		/couldn't check whether Claude Code is signed in/,
-	);
-	refused(
-		{ harness: "claude" },
-		agentMac({ allowedProfiles: ["docker-windlass-sandbox"] }),
-		/has not allowed Open isolation on “Mac”/,
 	);
 	refused({ harness: "claude", model: "opus" }, agentMac(), /Claude Code: That model is not offered/);
 	refused(
@@ -2552,11 +2538,6 @@ test("the planner's proposal cannot pick an agent the place does not offer, has 
 		choosePlacement(withModel, { ...hostedRoute, alternatives: [route.preferred] }, inventory).decision?.name,
 		"Mac",
 	);
-	const microVm = choosePlacement({ ...task({ harness: "windlass" }), needs: { profile: "e2b-open" } }, route, {
-		machines: plannerMachines([agentMac()]),
-		hostedProfiles: [],
-	});
-	assert.match(String(microVm.refused), /profile runs only on hosted/);
 	// What the place offers is placed, in the hardened container, naming its agent.
 	const placed = choosePlacement(task({ harness: "claude", model: "sonnet", effort: "high" }), route, {
 		machines: plannerMachines([agentMac()]),
@@ -2581,10 +2562,10 @@ test("the planner's proposal cannot pick an agent the place does not offer, has 
 			}),
 		/index: The runner on “Mac” was not started with OpenCode/,
 	);
-	// Windlass children keep the machine's first allowed profile and name no harness.
+	// Windlass children take the machine's profile and name no harness.
 	const windlass = dispatch(placementFeature([agentMac()]), [agentMac()]).jobs![0].placement;
 	assert.equal(windlass?.harness, undefined);
-	assert.equal(windlass?.profile, "docker-windlass-sandbox");
+	assert.equal(windlass?.profile, "docker-hardened");
 });
 
 test("usage-limit routing picks among accounts of the subtask's own agent", () => {
@@ -2694,110 +2675,11 @@ test("a re-plan keeps each remaining subtask's agent unless the person changes i
 	);
 });
 
-test("a re-plan can't keep a machine agent on a subtask it moves out of the hardened profile", () => {
-	const machines = [agentMac()];
-	const inventory = { machines: plannerMachines(machines), hostedProfiles: [] };
-	let item = advance(proposed(mixedPlan()), {
-		kind: "approve_plan",
-		version: 1,
-		at: 4,
-		by: "person",
-		agents: ["index"],
-		inventory,
-	}).item;
-	item = advance(item, { kind: "feature_ready", key: currentKey(item)!, at: 5, head, pr }).item;
-	item = advance(item, { kind: "place_child", key: currentKey(item)!, at: 6, inventory }).item;
-	item = advance(item, {
-		kind: "child_update",
-		key: currentKey(item)!,
-		at: 7,
-		child: item.jobs![0].id,
-		state: "failed",
-		spent: { ...zero, turns: 1 },
-		report: "",
-		head: null,
-	}).item;
-	// The planner leaves the agent out (the approved one is kept) and asks for the Windlass sandbox profile.
-	const replan = mixedPlan();
-	delete replan.subtasks[0].agent;
-	replan.subtasks[0].needs = { profile: "docker-windlass-sandbox" };
-	replan.subtasks[0].budget.tokens -= 1000;
-	assert.throws(
-		() => advance(item, { kind: "file_plan", key: currentKey(item)!, plan: replan, at: 8 }),
-		/index: Claude Code runs only in Open isolation/,
-	);
-	// Placement refuses such a subtask for good, wherever it came from.
-	const task = { ...mixedPlan().subtasks[0], needs: { profile: "docker-windlass-sandbox" as const } };
+test("a plan that still names a sandbox profile for a part is taken without it", () => {
+	const inventory = { machines: plannerMachines([agentMac()]), hostedProfiles: [] };
+	const task = { ...mixedPlan().subtasks[0], needs: { profile: "docker-windlass-sandbox" } } as never;
 	const fit = choosePlacement(task, { preferred: { kind: "machine", machineId: macId }, alternatives: [] }, inventory);
-	assert.equal(fit.decision, undefined);
-	assert.equal(fit.permanent, true);
-	assert.match(String(fit.refused), /Claude Code runs only in Open isolation on “Mac”/);
-});
-
-test("a Codex part that needs screenshots, asked for in Strict, is told to choose Open", () => {
-	// A Codex part may run in Strict, but Codex takes no screenshots there, where its commands run in its own sandbox:
-	// a signed-in machine is refused for the screenshots, not for the isolation.
-	const codex = {
-		id: "codex",
-		adapter: "fixture",
-		image: "fixture",
-		signIn: "token",
-		method: "chatgpt",
-		keyRelay: true,
-		screenshots: true,
-		modes: reportedCodexModes(true),
-	} as const;
-	const fit = choosePlacement(
-		{
-			...mixedPlan().subtasks[0],
-			agent: { harness: "codex" },
-			needs: { profile: "docker-windlass-sandbox" as const, screenshots: true },
-		},
-		{ preferred: { kind: "machine", machineId: macId }, alternatives: [] },
-		{ machines: plannerMachines([agentMac({ harnesses: [codex] as never })]), hostedProfiles: [] },
-	);
-	assert.equal(fit.decision, undefined);
-	assert.equal(fit.permanent, true);
-	assert.equal(
-		fit.refused,
-		"‘Mac’: Codex takes no screenshots in Strict isolation. Choose Open isolation for this part, or another agent.",
-	);
-});
-
-test("a Codex part that needs screenshots runs in a profile where Codex takes them, or is told to choose one", () => {
-	// Judged on the profile itself, so this holds whichever profiles a part may otherwise run in.
-	assert.equal(profileScreenshotsProblem("codex", "docker-hardened"), null);
-	assert.equal(
-		profileScreenshotsProblem("codex", "docker-windlass-sandbox"),
-		"Codex takes no screenshots in Strict isolation. Choose Open isolation for this part, or another agent",
-	);
-	assert.equal(profileScreenshotsProblem("windlass", "docker-windlass-sandbox"), null);
-	assert.equal(screenshotsProfile("codex", ["docker-windlass-sandbox", "docker-hardened"]), "docker-hardened");
-	assert.equal(screenshotsProfile("codex", ["docker-windlass-sandbox"]), undefined);
-	const codex = {
-		id: "codex",
-		adapter: "fixture",
-		image: "fixture",
-		signIn: "token",
-		method: "chatgpt",
-		keyRelay: true,
-		screenshots: true,
-		modes: reportedCodexModes(true),
-	} as const;
-	const part = { ...mixedPlan().subtasks[0], agent: { harness: "codex" as const }, needs: { screenshots: true } };
-	const route = { preferred: { kind: "machine" as const, machineId: macId }, alternatives: [] };
-	const place = (overrides: Partial<MachineSummary> = {}) =>
-		choosePlacement(part, route, {
-			machines: plannerMachines([agentMac({ harnesses: [codex] as never, ...overrides })]),
-			hostedProfiles: [],
-		});
-	// No profile chosen: Open, where Codex takes screenshots, whatever its default.
-	assert.equal(place().decision?.profile, "docker-hardened");
-	// Where the owner allows only Strict, the part is refused for good, told to choose Open.
-	const strictOnly = place({ allowedProfiles: ["docker-windlass-sandbox"] });
-	assert.equal(strictOnly.decision, undefined);
-	assert.equal(strictOnly.permanent, true);
-	assert.match(String(strictOnly.refused), /Open isolation/);
+	assert.equal(fit.decision?.profile, "docker-hardened");
 });
 
 test("a Windlass subtask choosing only an effort is held to the model its place runs at approval", () => {
@@ -4428,30 +4310,22 @@ test("a Hosted fallback uses its own isolation while an explicit part profile st
 		repository: {
 			place: { machine: macId },
 			machineProfile: "docker-hardened",
-			profile: "e2b",
+			profile: "e2b-open",
 			placeFallback: "hosted",
 		},
 	} as const;
 	const machines = plannerMachines([machineReport("Mac", macId, { status: "offline" })]);
-	const inventory = { machines, defaults: context, hostedProfiles: ["e2b" as const] };
+	const inventory = { machines, defaults: context, hostedProfiles: ["e2b-open" as const] };
 	const task = { ...proposal().subtasks[0], resolved: partRun(context, {}) };
 	const route = bindRoute(task, { kind: "hosted" }, false, machines);
 	const offered = choosePlacement(task, route, inventory);
 	assert.equal(offered.offerHosted, true);
-	assert.equal(offered.hostedProfile, "e2b");
+	assert.equal(offered.hostedProfile, "e2b-open");
 	const stored = {
 		...context,
 		item: { place: { machine: macId }, profile: "docker-hardened", machineProfile: "docker-hardened" },
 	} as const;
-	assert.equal(partRun(stored, { place: { prefer: "hosted", reason: "Owner accepted" } }).profile, "e2b");
-	assert.equal(
-		choosePlacement({ ...task, needs: { profile: "docker-hardened" } }, route, inventory).offerHosted,
-		undefined,
-	);
-	assert.equal(
-		choosePlacement(task, route, { ...inventory, hostedProfiles: ["docker-hardened"] }).offerHosted,
-		undefined,
-	);
+	assert.equal(partRun(stored, { place: { prefer: "hosted", reason: "Owner accepted" } }).profile, "e2b-open");
 });
 
 test("filing checks the current catalog and can use a second machine when the first read fails", async () => {

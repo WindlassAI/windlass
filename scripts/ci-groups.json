@@ -423,7 +423,6 @@
         "sandbox/Dockerfile",
         "sandbox/wlp-run",
         "sandbox/wlp-pnpm",
-        "sandbox/seccomp-bwrap.json",
         "sandbox/build.sh",
         "sandbox/fetch-windlass.sh",
         "server/src/sandbox/**",
@@ -454,7 +453,7 @@
         "mcp": { "only": ["github-docker", "mcp", "model-relay-docker", "hosted-key-docker", "windlass-key-docker"] }
       },
       "checks": {
-        "sandbox-1": "WLP_CHECK_SECTIONS='image,screenshot images,profiles,provider,session data volumes,protocol client,seccomp,reviewer commands,profile docker-' tsx ../scripts/sandbox-check.ts",
+        "sandbox-1": "WLP_CHECK_SECTIONS='image,screenshot images,profiles,provider,session data volumes,protocol client,reviewer commands,profile docker-' tsx ../scripts/sandbox-check.ts",
         "sandbox-2": "WLP_CHECK_SECTIONS='failures,sign-in,token source,session token isolation,valid-for,pnpm pins' tsx ../scripts/sandbox-check.ts",
         "mcp": "tsx ../scripts/mcp-check.ts",
         "model-relay-docker": "tsx ../scripts/model-relay-docker-check.ts",
@@ -513,7 +512,6 @@
       "paths": [
         "sandbox/Dockerfile",
         "sandbox/wlp-run",
-        "sandbox/seccomp-bwrap.json",
         "sandbox/build.sh",
         "sandbox/fetch-windlass.sh",
         "server/src/index.ts",
@@ -620,7 +618,7 @@
         "sandbox/relay/server.cjs",
         "runner/src/claude-relay.ts",
         "runner/src/egress-proxy.mjs",
-        "server/src/sandbox/codex-modes.ts",
+        "server/src/contract/profiles.ts",
         "server/src/sandbox/acp-harness.ts",
         "server/src/sandbox/platform-checks.ts",
         "server/src/sandbox/harnesses.ts",
@@ -630,14 +628,10 @@
         "runner/src/docker-executor.ts",
         "fixtures/codex/**",
         "fixtures/opencode/channel.mjs",
-        "scripts/codex-docker-check.mjs",
-        "scripts/codex-sandbox-escape-check.mjs",
-        "scripts/codex-check-sandbox-check.mjs"
+        "scripts/codex-docker-check.mjs"
       ],
       "checks": {
-        "codex-docker": "tsx ../scripts/codex-docker-check.mjs \"$WLP_CI_CODEX_IMAGE\"",
-        "codex-escape-docker": "tsx ../scripts/codex-sandbox-escape-check.mjs \"$WLP_CI_CODEX_IMAGE\"",
-        "codex-check-sandbox-docker": "tsx ../scripts/codex-check-sandbox-check.mjs \"$WLP_CI_CODEX_IMAGE\""
+        "codex-docker": "tsx ../scripts/codex-docker-check.mjs \"$WLP_CI_CODEX_IMAGE\""
       }
     }
   }

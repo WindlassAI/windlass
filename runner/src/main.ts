@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { boolean, count, is, nullable, object, optional, text } from "../../server/src/runner/check.js";
 import { SERVER_CAPABILITIES, validMachineName, REFUSED_RETRY_MS } from "../../server/src/runner/control.js";
 import { pairingTrust } from "./state.js";
-import { MACHINE_PROFILES, machineProfile, PROTOCOL_VERSION } from "../../server/src/runner/protocol.js";
+import { PROTOCOL_VERSION } from "../../server/src/runner/protocol.js";
 import type { Socket } from "node:net";
 import { audit, showLog } from "./audit.js";
 import { resolveMachineName } from "./machine-name.js";
@@ -30,7 +30,6 @@ import {
 	save,
 	loadPair,
 	type Identity,
-	pairingProfiles,
 	tryLock,
 	origin,
 	read,
@@ -170,19 +169,15 @@ async function main() {
 		: positionals.length <= (wizard ? 2 : 1) && ["setup", "run", "pair", "status", "log", "prune"].includes(command);
 	if (!validCommand)
 		throw new RunnerError(
-			"Use windlass-runner [setup [--quick|--no-tui|--connect|name|agents|opencode|profile|network|limits]|run|pair|status|capabilities|log|prune|login opencode|login claude [--token-stdin]|logout opencode|logout claude] [--platform URL] [--name TEXT] [--max-sandboxes N] [--max-running N] [--spares 0|1|2] [--slots N | --max-turns N] [--slot-cpus X] [--slot-memory Nm|Ng] [--sandbox-memory Ng] [--snapshot-disk SIZE] [--snapshot-user SIZE] [--keep-free SIZE] [--screenshots] [--harness claude] [--harness opencode] [--harness codex] [--allow-profile ID ...] [--egress open|restricted|none] [--egress-allow host[,host]] [--egress-domains host|*.host|@preset[,...]].",
+			"Use windlass-runner [setup [--quick|--no-tui|--connect|name|agents|opencode|network|limits]|run|pair|status|capabilities|log|prune|login opencode|login claude [--token-stdin]|logout opencode|logout claude] [--platform URL] [--name TEXT] [--max-sandboxes N] [--max-running N] [--spares 0|1|2] [--slots N | --max-turns N] [--slot-cpus X] [--slot-memory Nm|Ng] [--sandbox-memory Ng] [--snapshot-disk SIZE] [--snapshot-user SIZE] [--keep-free SIZE] [--screenshots] [--harness claude] [--harness opencode] [--harness codex] [--allow-profile ID ...] [--egress open|restricted|none] [--egress-allow host[,host]] [--egress-domains host|*.host|@preset[,...]].",
 		);
 	if (values.name !== undefined && (!["setup", "run", "pair"].includes(command) || !validMachineName(values.name)))
 		throw new RunnerError("Use --name with setup, run or pair and a printable name of 1 to 64 characters.");
 	const requestedEgress = egressFlags(values.egress, values["egress-allow"], values["egress-domains"]);
 	if (requestedEgress && command !== "run" && command !== "setup")
 		throw new RunnerError("Use --egress, --egress-allow and --egress-domains with setup or run.");
-	const flags = values["allow-profile"];
-	if (flags && ((command !== "run" && command !== "setup") || flags.some(id => !machineProfile(id))))
-		throw new RunnerError(
-			"Use --allow-profile with setup or run and a profile ID: docker-hardened or docker-windlass-sandbox.",
-		);
-	const profiles = flags && MACHINE_PROFILES.filter(id => id === "docker-hardened" || flags.includes(id));
+	// Taken so that a command line written for an earlier runner still starts: a machine has one profile now.
+	if (values["allow-profile"]) console.log("--allow-profile is no longer used: every sandbox runs its commands directly in its container.");
 	if (!agents.every(isMachineHarness))
 		throw new RunnerError("Choose --harness claude, --harness opencode or --harness codex.");
 	for (const id of ["codex", "opencode", "claude"] as const) {
@@ -342,7 +337,7 @@ async function main() {
 		while (!abort.signal.aborted) {
 			let idle: string;
 			if (needsPair) {
-				const result = await pair(platform, abort.signal, say, name, profiles, command === "setup");
+				const result = await pair(platform, abort.signal, say, name, command === "setup");
 				if (abort.signal.aborted) {
 					client?.end();
 					return;
@@ -404,7 +399,6 @@ async function main() {
 					limits,
 					values.screenshots,
 					claude,
-					pairingProfiles(paired.current.machineId, profiles),
 					policy,
 					opencode,
 					codex,

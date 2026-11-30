@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { digest } from "../../server/src/sandbox/snapshot-key.js";
 import { validArgs, type Args } from "../../server/src/runner/protocol.js";
+import { currentProfile } from "../../server/src/contract/profiles.js";
 import { spareProfile, spareRecipe, type SpareRecipe, type SpareSetup } from "../../server/src/runner/spare-recipe.js";
 
 export const SPARE_SESSION = "@ready"; // Outside the session id grammar, including on older runners.
@@ -22,7 +23,7 @@ export function validSpec(value: unknown): value is SpareSpec {
 		return false;
 	return (
 		validArgs("create", value.args) &&
-		spareProfile(value.args.profile, value.args.harness) &&
+		spareProfile(currentProfile(value.args.profile) as "docker-hardened") &&
 		!(value.args.harness && value.args.prepared) &&
 		!value.args.prepared?.privateData &&
 		!value.args.prepared?.writer &&
@@ -70,7 +71,6 @@ export class SpareBuildError extends Error {
 			| "disk"
 			| "bound"
 			| "private-data"
-			| "bubblewrap"
 			| "snapshot"
 			| "clone"
 			| "base"

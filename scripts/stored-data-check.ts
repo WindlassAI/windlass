@@ -43,7 +43,9 @@ function database(t: TestContext) {
 }
 
 const machine = { kind: "machine", machineId: "mac" } as const;
+// Saved while a machine's profile was a choice: what the tables below hold, and what it reads back as now.
 const start = { ...machine, profile: "docker-windlass-sandbox" };
+const startNow = { ...machine, profile: "docker-hardened" };
 const accountSchema =
 	"CREATE TABLE account_defaults(id INTEGER PRIMARY KEY CHECK(id=1), profile TEXT, model TEXT, updated_at INTEGER NOT NULL)";
 const repoSchema =
@@ -119,13 +121,13 @@ for (const previouslyMigrated of [false, true])
 				repo = await readDefaults(db, "github:1");
 			assert.deepEqual(
 				[account.place, account.startPlace, account.machineProfile],
-				[{ machine: "mac" }, start, start.profile],
+				[{ machine: "mac" }, startNow, startNow.profile],
 			);
-			assert.deepEqual([repo.place, repo.previousStartPlace], ["hosted", start]);
+			assert.deepEqual([repo.place, repo.previousStartPlace], ["hosted", startNow]);
 		}
 		await saveDefaults(db, "github:1", "", { model: "changed" }, 40);
-		assert.deepEqual((await readDefaults(db, "github:1")).previousStartPlace, start);
-		const keep = cleanDefaults({ startPlace: { kind: "hosted" } }, [], { models: [] } as never);
+		assert.deepEqual((await readDefaults(db, "github:1")).previousStartPlace, startNow);
+		const keep = cleanDefaults({ startPlace: { kind: "hosted" } }, { models: [] } as never);
 		await saveDefaults(db, "github:1", "", keep, 41);
 		await userSchema.onMigrate(db as never);
 		assert.equal((await readDefaults(db, "github:1")).previousStartPlace, undefined);
@@ -259,7 +261,7 @@ test("C2 resumes a pre-resolver Plan-first job on its available machine", async 
 			machineId: "mac",
 			name: "Mac",
 			status: "online",
-			profiles: [{ id: "docker-windlass-sandbox", available: true }],
+			profiles: [{ id: "docker-hardened", available: true }],
 			warnings: [],
 			sandboxes: [],
 		},
@@ -267,7 +269,7 @@ test("C2 resumes a pre-resolver Plan-first job on its available machine", async 
 	const destination = checkRunPlace(run, inventory as never);
 	assert.deepEqual(
 		[run.agent, run.model, destination.place, destination.profile, destination.wait],
-		["windlass", "filed-planner", machine, "docker-windlass-sandbox", undefined],
+		["windlass", "filed-planner", machine, "docker-hardened", undefined],
 	);
 	const ready = advance(loaded, {
 		kind: "default_place_ready",
@@ -393,7 +395,8 @@ test("C2 recovers the bound planner and the approved route for an already queued
 		t,
 		item,
 		{ ...meta, defaultPlace: oldPolicy },
-		{ place: machine, harness: "windlass", model: "bound-model", profile: "docker-windlass-sandbox" },
+		// The session as the user actor answers with it: read through `readStored`, so in its place's profile.
+		{ place: machine, harness: "windlass", model: "bound-model", profile: "docker-hardened" },
 	);
 	const stored = c.vars.stored!.item;
 	assert.equal(resolveRun(stored.context!, "planner").model, "bound-model");
@@ -418,7 +421,7 @@ test("C2 keeps planning in the item's own session for a Plan-first item filed be
 		place: machine,
 		harness: "windlass",
 		model: "planning-model",
-		profile: "docker-windlass-sandbox",
+		profile: "docker-hardened",
 	});
 	const stored = c.vars.stored!;
 	assert.equal(stored.meta.plannerSessionId, undefined);

@@ -29,12 +29,9 @@ import type { CheckReview, EarlierFinding } from "./types.js";
 import { hostCaps } from "../codehost/capabilities.js";
 import { flagWords, sectionOf } from "../verified.js";
 
-/**
- * Whether a plan gets its automatic second check. That check counted only where its commands could not reach
- * the channel it files on, which no sandbox offers now that every agent's commands run directly in it: the
- * person reviews each plan themselves.
- */
-export const PLAN_CRITIC_RUNS = false;
+export function criticAllowed(place: SandboxPlace, _profile: SandboxProfile): boolean {
+	return place.kind === "hosted";
+}
 
 export const REVIEW_OFF_REASON = {
 	machine: "at the time, second reviews ran only on hosted sandboxes",
