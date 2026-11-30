@@ -49,7 +49,6 @@ export const userSpec = defineSpec({
 		environment_schedule: { class: "keep" },
 		setup_notes: { class: "sealed", sealed: ["sealed", "decision"] },
 		setup_publication: { class: "keep" },
-		setup_unopened: { class: "keep" },
 		model_provider: { class: "sealed", sealed: ["sealed"] },
 		model_key_usage: { class: "keep" },
 		model_check_budget: { class: "transient" },

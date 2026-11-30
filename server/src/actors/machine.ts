@@ -19,6 +19,7 @@ import {
 	sandboxSlots,
 	type MachineSummary,
 	MACHINE_EXPIRY_MS,
+	REMOVED_MACHINE_KEEP_MS,
 	type HarnessOptions,
 	type MachineClaim,
 	type MachineStatus,
@@ -339,6 +340,8 @@ async function revoke(c: Ctx, removeSandboxes: boolean, idle: boolean): Promise<
 			return;
 		}
 		revokeMachineLeases(c.key[0], c.key[1]);
+		// The owner's index forgets the machine below. Its actor goes too, once an offline runner has had time to hear.
+		await c.schedule.at(row.removed_at! + REMOVED_MACHINE_KEEP_MS, "forget");
 		const live = c.vars.live;
 		c.vars.live = null;
 		answerLoginRemovals(c, "offline");
@@ -920,6 +923,23 @@ export const machine = actor({
 		internalRevoke: async (c, removeSandboxes: boolean) => {
 			requireServiceFor(c, "call");
 			await revoke(c, removeSandboxes, false);
+		},
+		/**
+		 * The operator's cleanup (src/machine-orphans.ts): removes and destroys this machine when its owner's index
+		 * does not name it, not even as a pairing being confirmed. A runner still connected is told it was removed.
+		 */
+		internalForgetOrphan: async (c): Promise<"forgotten" | "listed"> => {
+			requireServiceFor(c, "call");
+			if (await user(c).internalMachineIndexed(c.key[1])) return "listed";
+			await revoke(c, false, false);
+			c.destroy();
+			return "forgotten";
+		},
+		forget: async c => {
+			if (!c.scheduledFire)
+				throw new UserError("Only the machine's schedule can forget a removed machine.", { code: "forbidden" });
+			const r = await record(c);
+			if (r && r.removed_at !== null) c.destroy();
 		},
 		retryPublish: async (c, delay: number) => {
 			if (!c.scheduledFire)
