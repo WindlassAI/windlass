@@ -21,7 +21,7 @@ import { MissingPageLinks } from "../components/MissingPageLinks";
 import { PlanWaitActions } from "../components/PlanWait";
 import { Inline, PlacementQuestion, PlanQuestion, PlanSection } from "./FeaturePlan";
 import { usePlanReview, type PlanActing as Acting } from "./usePlanReview";
-import { CostByModel, ItemCost } from "../components/ItemCost";
+import { CostByModel, ItemCost, priceSource } from "../components/ItemCost";
 import { ItemSpend } from "../components/ItemSpend";
 import { figureWords, heldFigures, tokenDetail } from "../lib/budget";
 import { costWords, summaryCost } from "../lib/cost";
@@ -1186,19 +1186,33 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 			<details className="usage-note item-cost-how">
 				<summary>How this is counted</summary>
 				<CostByModel view={view} rates={rates} />
-				<p>
-					The budget is in dollars of work: every turn at API prices, whoever pays. A turn on an API key counts what it
-					cost; a turn your Claude or ChatGPT plan carried counts what it would have cost on a key, though the plan
-					charges nothing more for it.
-				</p>
-				<p>
-					{tokenDetail(view.budget, view.spent)} Tokens count toward the budget only while a turn could not be priced;
-					cached input counts at a tenth.
-				</p>
-				<p>
-					Working time leaves out waits for a turn, CI or your answer.
-					{!hosted && " Waiting for your machine is left out too. Your machine uses no hosted time."}
-				</p>
+				<dl className="item-cost-rules">
+					<div>
+						<dt>Budget</dt>
+						<dd>
+							Every turn counts at API prices, whoever pays. A turn your Claude or ChatGPT plan carried costs you
+							nothing extra, but counts what it would have cost on an API key.
+						</dd>
+					</div>
+					<div>
+						<dt>Prices</dt>
+						<dd>{priceSource(rates)}</dd>
+					</div>
+					<div>
+						<dt>Tokens</dt>
+						<dd>
+							{tokenDetail(view.budget, view.spent)} They count toward the budget only while a turn can't be priced.
+							Cached input counts at a tenth.
+						</dd>
+					</div>
+					<div>
+						<dt>Working time</dt>
+						<dd>
+							Leaves out waiting for a turn, CI or your answer.
+							{!hosted && " Time waiting for your machine is left out too, and your machine uses no hosted time."}
+						</dd>
+					</div>
+				</dl>
 			</details>
 		</section>
 	);

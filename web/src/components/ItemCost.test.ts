@@ -72,7 +72,7 @@ describe("the item page's dollars", () => {
 			"Paid with your Anthropic key": "$3.00",
 			Sandbox: "≈ $0.18 hosted for 1 h, estimated",
 		});
-		expect(host.querySelector(".item-dollars-models td")?.textContent).toBe("your Anthropic key");
+		expect(host.querySelector(".item-model-payer")?.textContent).toBe("your Anthropic key");
 	});
 	it("values a plan's turns at API prices, and splits hosted time into included and extra", () => {
 		const usage = used({ key: plan }, 2400);
@@ -98,7 +98,7 @@ describe("the item page's dollars", () => {
 			"Included in your machine's plan": "1 turn · ≈ $3.00 at API prices",
 			Sandbox: "$0.00: your machine",
 		});
-		expect(host.querySelector(".item-dollars-models td")?.textContent).toBe("your machine's plan");
+		expect(host.querySelector(".item-model-payer")?.textContent).toBe("your machine's plan");
 	});
 	it("gives each part of a feature its cost, retries in its sum, and the feature's own turns apart", () => {
 		const part = (id: string, title: string, usage: SpendUsage) => ({ id, title, spent: spent(usage) }) as ItemSummary;

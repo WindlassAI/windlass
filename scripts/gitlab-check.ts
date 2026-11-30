@@ -462,6 +462,10 @@ async function intakeChecks(
 		});
 		assert.equal(mr.target_branch, p.defaultBranch);
 		assert.ok(!/Closes #/.test(mr.description), "a webhook's item closes no issue");
+		// The item has reported its progress to the list many times by now: its row still names the webhook.
+		const later = (await user.listItems({ source: "webhook" })).find(i => i.id === row.id);
+		assert.deepEqual(later?.hook, { name: "Grafana" });
+		assert.deepEqual(later?.fromOthers, row.fromOthers);
 		assert.equal((await user.hooks())[0]!.problem, null);
 		console.log("PASS webhook: a webhook bound to the selected project files a Quick item on it");
 	}
