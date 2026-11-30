@@ -12,7 +12,6 @@ import {
 	clientError,
 	describeError,
 	isSandboxUserError,
-	checkGeneration,
 	disconnectRevoked,
 	requireService,
 	requireServiceFor,
@@ -167,7 +166,8 @@ import {
 	serversChanged,
 } from "./agent-session/questions.js";
 import type { Ctx, SessionMeta, ActiveTurn, PromptAnswer, FeedbackPrompt, SessionVars } from "./agent-session/state.js";
-import { runnerLink, layerOf, durableTurns, isRunnerSocket } from "./agent-session/runner.js";
+import { runnerLink, layerOf, durableTurns, isRunnerSocket, snapshotFacts } from "./agent-session/runner.js";
+import { TokenGenerations } from "./agent-session/generation.js";
 import { publish, summaryOf, report } from "./agent-session/summary.js";
 import { removeBackup } from "./agent-session/workspace.js";
 import { continuationMeta, forkSource } from "./agent-session/continuation.js";
@@ -272,7 +272,7 @@ export { noteTurnMemory } from "./agent-session/turn.js";
 
 /** How long shutdown waits for a stopped turn to wind down. */
 const STOP_WAIT_MS = 10_000;
-/** A slow machine actor may delay profile availability, but the session timeline must still open. */
+/** Before the session has heard its machine, a slow machine actor may delay the snapshot this long, and no longer. */
 const PROFILE_WAIT_MS = 2_000;
 
 // Reserve shutdown time for both SQLite saves after the bounded waits.
@@ -284,10 +284,18 @@ if (STOP_WAIT_MS + SUSPEND_WAIT_MS + SETTLE_WAIT_MS + SLEEP_MARGIN_MS > SHUTDOWN
 	throw new Error("The waits of going to sleep add up to more than the shutdown grace period.");
 }
 
-/** Agent-session sockets can outlive a browser login and can be served on a different host. */
-async function sessionCaller(c: { key: string[]; client(): unknown }, params: unknown) {
+/**
+ * Agent-session sockets can outlive a browser login and can be served on a different host.
+ *
+ * The token's generation is checked against the session's in-memory copy (`TokenGenerations`), so neither
+ * `onBeforeConnect` nor each action calls the user's actor while that copy is fresh: a stateless action, whose
+ * `onBeforeConnect` has just refreshed it, asks `user` at most once. A token from before a sign out everywhere is
+ * refused at once when its push (`internalDisconnectRevoked`) has arrived, and otherwise within
+ * `GENERATION_TTL_MS` of the sign-out. The token itself (signature, expiry, owner, access) is checked every time.
+ */
+async function sessionCaller(c: { key: string[]; vars: SessionVars; client(): unknown }, params: unknown) {
 	const caller = authenticate(c.key, params);
-	if (caller.kind === "user") checkGeneration(caller, await userActor(c, c.key[0]).internalTokenGeneration());
+	await c.vars.generations.check(caller, () => userActor(c, c.key[0]).internalTokenGeneration());
 	return caller;
 }
 
@@ -2121,6 +2129,7 @@ export const agentSession = actor({
 			setupReap: null,
 			startClock: null,
 			hostsAllowed: new Map(),
+			generations: new TokenGenerations(),
 		};
 	},
 
@@ -2388,6 +2397,8 @@ export const agentSession = actor({
 	actions: {
 		internalDisconnectRevoked: async (c, generation: number): Promise<void> => {
 			requireServiceFor(c, "call");
+			// Before the sockets close: from here on a token older than this is refused without asking `user`.
+			c.vars.generations.revoked(generation);
 			await disconnectRevoked(c.conns, generation);
 		},
 		snapshot: async (c): Promise<SessionSnapshot> => {
@@ -2395,7 +2406,7 @@ export const agentSession = actor({
 			const meta = liveMeta(c);
 			try {
 				const { sandboxes } = await layerOf(c, meta);
-				if (c.vars.runner) await within(c.vars.runner.snapshotFacts(), PROFILE_WAIT_MS);
+				await within(snapshotFacts(c), PROFILE_WAIT_MS);
 				const profile = sandboxes.profile(meta.profile);
 				return await serial(c, async () => {
 					await writeItems(c).catch(error =>

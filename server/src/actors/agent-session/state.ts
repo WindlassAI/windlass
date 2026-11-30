@@ -49,6 +49,7 @@ import type { StartClock } from "../../start-times.js";
 import type { HarnessId } from "../../sandbox/harness.js";
 import type { PauseReason, TurnRun, TurnCredential } from "../turn-resume.js";
 import type { InboxRow } from "../session-inbox.js";
+import type { TokenGenerations } from "./generation.js";
 
 export type FeedbackPrompt = { text: string; entries: FeedbackEntry[] };
 
@@ -403,6 +404,8 @@ export interface SessionVars {
 	startClock: StartClock | null;
 	// Preserve concurrent allowHost additions newer than the turn's network list.
 	hostsAllowed: Map<string, number>;
+	/** The user's token generation as this session knows it (`./generation.ts`), so a read need not ask `user`. */
+	generations: TokenGenerations;
 }
 
 /** What the helpers below need of an actor context; every hook's and action's `c` fits. */
