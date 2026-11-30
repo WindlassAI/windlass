@@ -21,7 +21,7 @@ import type {
 	RepositoryDefaultsPatch,
 } from "../contract.js";
 import { digest, snapshotGeneration } from "../sandbox/snapshot-key.js";
-import { placementInventory } from "./user-items.js";
+import { accountConnections, placementInventory } from "./user-items.js";
 import type { AgentModels } from "../factory/placement.js";
 import { mayUse } from "../access.js";
 import { githubId, isGithubId } from "../github/ids.js";
@@ -211,7 +211,7 @@ import {
 } from "../sandbox/harnesses.js";
 import { AccountModels, MODELS_TABLE, checkItemEffort, chosenModel, standInModels } from "../account-models.js";
 import { modelProviderActions } from "../credentials/keys.js";
-import { CREDENTIAL_TABLES, credentialActions, hostedCredentials, readConnections } from "../credentials/index.js";
+import { CREDENTIAL_TABLES, credentialActions, hostedCredentials } from "../credentials/index.js";
 import { connectedDefault } from "../sandbox/connected-default.js";
 import { PAY_WITH_TABLE, PayWithProblem, payWithPatchOf, readPayWith, savePayWith } from "../pay-with.js";
 import { PAY_ONCE_TABLE, type PayerAnswer, turnPayer, useKeyOnce } from "./user-payer.js";
@@ -1227,7 +1227,7 @@ async function makeSession(
 		profile.demo || (asked !== undefined && named !== undefined)
 			? null
 			: connectedDefault(
-					await readConnections(c.db, c.key[0]!, itemMachines(c.vars.machines)),
+					await accountConnections(c, c.key[0]!),
 					{ harness: asked, place: named && runPlace(named) },
 					"session",
 				);
