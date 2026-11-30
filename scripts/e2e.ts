@@ -21,6 +21,7 @@
  */
 
 import { loginHttp } from "./login-http.js";
+import { wholeSnapshot } from "./whole-snapshot.js";
 import { connectChatgpt } from "./chatgpt-connect.js";
 import { imageId } from "./check-image.js";
 import { localListeners, portFree } from "./check-listeners.js";
@@ -594,14 +595,14 @@ async function runningSlotRace(server: Server, client: Client, auth: AuthResult,
 						10_000,
 						25,
 					);
-					const stale = (await handles[last].snapshot()).summary;
+					const stale = (await wholeSnapshot(handles[last])).summary;
 					assert(stale.status === "idle" && stale.turns === 0, "the meter had already answered");
 					await service.internalSessionChanged(stale);
 					await refused(() => handles[last + 1].prompt({ text: "One too many" }), "too_many_running");
 				} finally {
 					await launch;
 				}
-				assert((await handles[last + 1].snapshot()).summary.turns === 0, "the fourth session started a turn");
+				assert((await wholeSnapshot(handles[last + 1])).summary.turns === 0, "the fourth session started a turn");
 				return "three launches admitted, the fourth refused before its first turn";
 			} finally {
 				await Promise.all(sessions.map(one => user.deleteSession(one.id)));
@@ -734,7 +735,7 @@ async function identityChecks(client: Client, server: Server, github: GithubStan
 			sessionSocket.on("summary", () => {});
 			await withTimeout(
 				"open the user and session subscriptions",
-				Promise.all([userSocket.me(), sessionSocket.snapshot()]),
+				Promise.all([userSocket.me(), wholeSnapshot(sessionSocket)]),
 				10_000,
 			);
 			// Stop each subscription on its first server disconnect, before the client reconnects with the revoked token.
@@ -759,7 +760,7 @@ async function identityChecks(client: Client, server: Server, github: GithubStan
 		}
 		await refused(() => userOf(first).me(), "invalid_token");
 		await refused(() => userOf(second).me(), "invalid_token");
-		await refused(() => direct.snapshot(), "invalid_token");
+		await refused(() => wholeSnapshot(direct), "invalid_token");
 		await userOf(other).me();
 		const fresh = await signIn("my-sub");
 		await userOf(fresh).deleteSession(session.id);
@@ -1183,7 +1184,7 @@ async function main(server: Server | null): Promise<void> {
 		};
 		try {
 			const handle = await client.agentSession.create([uid, forged], { input: input as never, params: { token } });
-			await handle.snapshot();
+			await wholeSnapshot(handle);
 			throw new Error("the forged session answered a snapshot");
 		} catch (error) {
 			const code = (error as { code?: string }).code;
@@ -1196,7 +1197,7 @@ async function main(server: Server | null): Promise<void> {
 			"the forged session actor to be removed",
 			async () => {
 				try {
-					await client.agentSession.get([uid, forged], { params: { token } }).snapshot();
+					await wholeSnapshot(client.agentSession.get([uid, forged], { params: { token } }));
 					return false;
 				} catch (error) {
 					return (error as { code?: string }).code === "not_found";
@@ -1291,7 +1292,7 @@ async function main(server: Server | null): Promise<void> {
 				const agent = client.agentSession.get([uid, made.id], { params: { token } });
 				await refused(() => agent.setMode({ mode: expected === "auto" ? "full" : "auto" }), "bad_input");
 				assert(
-					(await agent.setMode({ mode: "ask" })).mode === "ask" && (await agent.snapshot()).summary.mode === "ask",
+					(await agent.setMode({ mode: "ask" })).mode === "ask" && (await wholeSnapshot(agent)).summary.mode === "ask",
 					"mode was not saved",
 				);
 				return `default ${expected}, saved ask`;
@@ -1330,10 +1331,10 @@ async function main(server: Server | null): Promise<void> {
 
 	await check("auth: user B cannot reach user A's session", async () => {
 		await refused(
-			() => client.agentSession.get([uid, sid], { params: { token: userB.token } }).snapshot(),
+			() => wholeSnapshot(client.agentSession.get([uid, sid], { params: { token: userB.token } })),
 			"forbidden",
 		);
-		await refused(() => client.agentSession.get([uid, sid]).snapshot(), "unauthorized");
+		await refused(() => wholeSnapshot(client.agentSession.get([uid, sid])), "unauthorized");
 		await refused(() => client.agentSession.get([uid, sid], { params: { token } }).internalDestroy(), "forbidden");
 		await refused(
 			() => client.agentSession.get([uid, sid], { params: { token } }).internalRename("hijacked"),
@@ -1346,7 +1347,7 @@ async function main(server: Server | null): Promise<void> {
 	const sessionHandle = client.agentSession.get([uid, sid], { params: { token } });
 
 	await check("snapshot of a new session", async () => {
-		const snapshot = await watch.conn.snapshot();
+		const snapshot = await wholeSnapshot(watch.conn);
 		assert(snapshot.timeline.length === 0 && snapshot.pending.length === 0, "a new session has a timeline");
 		assert(snapshot.question === null, "a new session has a pending question");
 		assert(
@@ -1472,7 +1473,7 @@ async function main(server: Server | null): Promise<void> {
 
 	let afterOne: SessionSnapshot | null = null;
 	await check("snapshot returns the same timeline", async () => {
-		const snapshot = await sessionHandle.snapshot();
+		const snapshot = await wholeSnapshot(sessionHandle);
 		assert(
 			plain(snapshot.timeline) === plain(watch.items),
 			`snapshot has ${snapshot.timeline.length} items, the events gave ${watch.items.length}`,
@@ -1522,7 +1523,7 @@ async function main(server: Server | null): Promise<void> {
 			!second.some(item => item.kind === "platform" && item.text.startsWith("Starting a hosted sandbox")),
 			"turn 2 created a sandbox again",
 		);
-		const snapshot = await sessionHandle.snapshot();
+		const snapshot = await wholeSnapshot(sessionHandle);
 		assert(
 			snapshot.windlassSessionId === afterOne?.windlassSessionId,
 			`Windlass session changed from ${afterOne?.windlassSessionId} to ${snapshot.windlassSessionId}`,
@@ -1560,7 +1561,7 @@ async function main(server: Server | null): Promise<void> {
 		// Texts arrive whole in the demo, so what stays pending for a while is a running command's output:
 		// keep looking until one shows, for as long as the turn runs.
 		for (let tries = 0; tries < 400 && sawPending === 0; tries += 1) {
-			const live = await sessionHandle.snapshot();
+			const live = await wholeSnapshot(sessionHandle);
 			assert(
 				live.pending.every(delta => delta.turn === 3),
 				"pending holds deltas of another turn",
@@ -1582,7 +1583,7 @@ async function main(server: Server | null): Promise<void> {
 		assert(userItems.length === 1, "turn 3 has more than its one user item");
 		const [thirdPrompt] = userItems;
 		assert(thirdPrompt?.kind === "user" && thirdPrompt.effort === null, "turn 3 did not run at the default effort");
-		const after = await sessionHandle.snapshot();
+		const after = await wholeSnapshot(sessionHandle);
 		assert(
 			after.pending.length === 0 &&
 				after.question === null &&
@@ -1635,7 +1636,7 @@ async function main(server: Server | null): Promise<void> {
 		await watch.conn.dispose();
 		await forceSleep(sid);
 		await sleep(2_500);
-		const woken = await sessionHandle.snapshot();
+		const woken = await wholeSnapshot(sessionHandle);
 		assert(
 			plain(woken.timeline) === plain(beforeSleep),
 			`after waking the timeline has ${woken.timeline.length} items, before ${beforeSleep.length}`,
@@ -1672,7 +1673,7 @@ async function main(server: Server | null): Promise<void> {
 			'no "Resuming sandbox" item',
 		);
 		assert(watchTwo.summaries.at(-1)?.sandbox === "running", "the sandbox is not running after the turn");
-		const snapshot = await sessionHandle.snapshot();
+		const snapshot = await wholeSnapshot(sessionHandle);
 		assert(
 			plain(snapshot.timeline) === plain([...beforeSleep, ...watchTwo.items]),
 			"snapshot differs from what was seen before and after the sleep",
@@ -1688,7 +1689,7 @@ async function main(server: Server | null): Promise<void> {
 		const snapshot = await waitFor(
 			"the turn to be closed",
 			async () => {
-				const now = await sessionHandle.snapshot().catch(() => undefined);
+				const now = await wholeSnapshot(sessionHandle).catch(() => undefined);
 				return now &&
 					now.summary.status === "idle" &&
 					now.timeline.at(-1)?.turn === turn &&
@@ -1761,7 +1762,7 @@ async function main(server: Server | null): Promise<void> {
 					const ended = await waitFor(
 						"its turn to end",
 						async () => {
-							const now = await handle.snapshot();
+							const now = await wholeSnapshot(handle);
 							const last = now.timeline.at(-1);
 							return now.summary.status === "idle" && last?.kind === "turn.ended" && last.turn === turn
 								? last
@@ -1787,7 +1788,7 @@ async function main(server: Server | null): Promise<void> {
 					const ended = await waitFor(
 						"its turn to end",
 						async () => {
-							const now = await handle.snapshot();
+							const now = await wholeSnapshot(handle);
 							const last = now.timeline.at(-1);
 							return now.summary.status === "idle" && last?.kind === "turn.ended" && last.turn === turn
 								? last
@@ -1817,7 +1818,12 @@ async function main(server: Server | null): Promise<void> {
 				const handle = client.agentSession.get([uid, created.id], { params: { token } });
 				askedBeforeCrash.turn = (await handle.prompt({ text: ASK })).turn;
 				askedBeforeCrash.questionId = (
-					await waitFor("the question before the crash", async () => (await handle.snapshot()).question, TURN_MS, 100)
+					await waitFor(
+						"the question before the crash",
+						async () => (await wholeSnapshot(handle)).question,
+						TURN_MS,
+						100,
+					)
 				).id;
 				askedBeforeCrash.problem = null;
 			} catch (error) {
@@ -1842,7 +1848,7 @@ async function main(server: Server | null): Promise<void> {
 			loginTtlMs = SHORT_LOGIN_TTL_MS;
 			// Woken before any other session: nothing in the new server has asked the layer for its idle stop yet.
 			if (counted.problem === null) {
-				await client.agentSession.get([uid, counted.id], { params: { token } }).snapshot();
+				await wholeSnapshot(client.agentSession.get([uid, counted.id], { params: { token } }));
 				counted.wokeAt = Date.now();
 				counted.found = (
 					await waitFor(
@@ -1857,7 +1863,7 @@ async function main(server: Server | null): Promise<void> {
 				).seconds;
 			}
 
-			const snapshot = await withTimeout("the first snapshot after the restart", sessionHandle.snapshot(), 90_000);
+			const snapshot = await withTimeout("the first snapshot after the restart", wholeSnapshot(sessionHandle), 90_000);
 			const last = snapshot.timeline.at(-1);
 			assert(
 				last?.kind === "turn.ended" && last.turn === turn && last.outcome === "interrupted",
@@ -1891,7 +1897,7 @@ async function main(server: Server | null): Promise<void> {
 				const lost = askedBeforeCrash;
 				assert(lost.problem === null, `no session was waiting on a question before the crash: ${lost.problem}`);
 				const handle = client.agentSession.get([uid, lost.id], { params: { token } });
-				const snapshot = await withTimeout("the first snapshot after the restart", handle.snapshot(), 90_000);
+				const snapshot = await withTimeout("the first snapshot after the restart", wholeSnapshot(handle), 90_000);
 				assert(snapshot.question === null, `a question survived the restart: ${plain(snapshot.question)}`);
 				const last = snapshot.timeline.at(-1);
 				assert(
@@ -1984,7 +1990,7 @@ async function main(server: Server | null): Promise<void> {
 					await waitFor(
 						"its turn to end",
 						async () => {
-							const now = await handle.snapshot();
+							const now = await wholeSnapshot(handle);
 							return now.summary.status === "idle" &&
 								now.timeline.some(item => item.kind === "turn.ended" && item.turn === turn)
 								? true
@@ -2087,7 +2093,7 @@ async function main(server: Server | null): Promise<void> {
 		const list = await waitFor("the sessions event", () => listsTwo.at(-1), 5_000);
 		assert(!list.some(entry => entry.id === sid), "the sessions event still lists the session");
 		assert(!(await userConnTwo.listSessions()).some(entry => entry.id === sid), "listSessions still lists the session");
-		await refused(() => sessionHandle.snapshot(), ["not_found", "session_not_found", "destroying", "destroyed"]);
+		await refused(() => wholeSnapshot(sessionHandle), ["not_found", "session_not_found", "destroying", "destroyed"]);
 		await refused(() => userConnTwo.deleteSession(sid), "session_not_found");
 
 		if (!server) return "session and actor gone (sandbox not checked: needs the server's output)";
@@ -2111,7 +2117,7 @@ async function main(server: Server | null): Promise<void> {
 			const cloned = await userConnTwo.createSession({ profile: availableProfile as never, repoUrl: repo });
 			const clonedWatch = new Watch(client, uid, cloned.id, token);
 			try {
-				await clonedWatch.conn.snapshot();
+				await wholeSnapshot(clonedWatch.conn);
 				const { turn } = await clonedWatch.conn.prompt({ text: "Explore the workspace and write notes" });
 				const ended = await clonedWatch.untilEnded(turn);
 				assert(ended.outcome === "succeeded", `outcome is ${ended.outcome}: ${ended.message ?? ""}`);
@@ -2144,7 +2150,7 @@ async function main(server: Server | null): Promise<void> {
 	const asking = await userConnTwo.createSession({ profile: availableProfile as never, title: "Questions" });
 	const askWatch = new Watch(client, uid, asking.id, token);
 	const askHandle = client.agentSession.get([uid, asking.id], { params: { token } });
-	await askWatch.conn.snapshot();
+	await wholeSnapshot(askWatch.conn);
 	/** The question of the first turn, which the next few checks look at before one of them answers it. */
 	const first_: { question: PendingQuestion | null } = { question: null };
 	const pendingQuestion = (): PendingQuestion => {
@@ -2217,7 +2223,7 @@ async function main(server: Server | null): Promise<void> {
 			askWatch.ofCall(asked.turn, "tool.called", asked).length === 1,
 			"the question's call is not the one tool.called names",
 		);
-		const snapshot = await askHandle.snapshot();
+		const snapshot = await wholeSnapshot(askHandle);
 		assert(
 			plain(snapshot.question) === plain(asked),
 			`snapshot().question is ${plain(snapshot.question).slice(0, 200)}`,
@@ -2241,7 +2247,7 @@ async function main(server: Server | null): Promise<void> {
 		const asked = pendingQuestion();
 		const late = new Watch(client, uid, asking.id, token);
 		try {
-			const snapshot = await late.conn.snapshot();
+			const snapshot = await wholeSnapshot(late.conn);
 			assert(
 				plain(snapshot.question) === plain(asked),
 				`the late client's snapshot has question ${plain(snapshot.question).slice(0, 200)}`,
@@ -2294,7 +2300,7 @@ async function main(server: Server | null): Promise<void> {
 				),
 			"forbidden",
 		);
-		const snapshot = await askHandle.snapshot();
+		const snapshot = await wholeSnapshot(askHandle);
 		assert(
 			snapshot.question?.id === asked.id && snapshot.summary.status === "waiting",
 			"the question did not stay pending",
@@ -2319,7 +2325,7 @@ async function main(server: Server | null): Promise<void> {
 			() => askWatch.conn.answer({ questionId: asked.id, choice: "deny", note: "x".repeat(MAX_PROMPT_CHARS + 1) }),
 			"note_too_long",
 		);
-		const snapshot = await askHandle.snapshot();
+		const snapshot = await wholeSnapshot(askHandle);
 		assert(
 			snapshot.question?.id === asked.id && snapshot.summary.status === "waiting",
 			"a refused answer settled the question",
@@ -2352,7 +2358,7 @@ async function main(server: Server | null): Promise<void> {
 			`statuses were ${askWatch.statuses()}`,
 		);
 		assert(askWatch.questions.length === 2, `${askWatch.questions.length} question events arrived for one question`);
-		const snapshot = await askHandle.snapshot();
+		const snapshot = await wholeSnapshot(askHandle);
 		assert(
 			snapshot.question === null && snapshot.summary.status === "idle" && snapshot.summary.turns === 1,
 			`after the turn: ${plain(snapshot.summary)}`,
@@ -2405,7 +2411,7 @@ async function main(server: Server | null): Promise<void> {
 			`the call settled as ${plain(settled?.event.data).slice(0, 300)}`,
 		);
 		assert(
-			askWatch.questions.at(-1) === null && (await askHandle.snapshot()).question === null,
+			askWatch.questions.at(-1) === null && (await wholeSnapshot(askHandle)).question === null,
 			"the question is still pending",
 		);
 		return `the model was told: "${String(settled.event.data.output)}"`;
@@ -2497,7 +2503,7 @@ async function main(server: Server | null): Promise<void> {
 			askWatch.ofCall(asked.turn, "tool.started", asked).length === 0,
 			"the call was started although the turn was stopped",
 		);
-		const snapshot = await askHandle.snapshot();
+		const snapshot = await wholeSnapshot(askHandle);
 		assert(
 			snapshot.question === null &&
 				snapshot.summary.status === "idle" &&
@@ -2518,7 +2524,7 @@ async function main(server: Server | null): Promise<void> {
 		const snapshot = await waitFor(
 			"the turn to be closed",
 			async () => {
-				const now = await askHandle.snapshot().catch(() => undefined);
+				const now = await wholeSnapshot(askHandle).catch(() => undefined);
 				return now &&
 					now.summary.status === "idle" &&
 					now.timeline.at(-1)?.turn === asked.turn &&
@@ -2561,7 +2567,7 @@ async function main(server: Server | null): Promise<void> {
 			harborWatch = new Watch(client, uid, harbor.id, token);
 			await waitFor(
 				"the session to be idle",
-				async () => (await harborWatch.conn.snapshot()).summary.status === "idle",
+				async () => (await wholeSnapshot(harborWatch.conn)).summary.status === "idle",
 				TURN_MS,
 				200,
 			);
@@ -2646,7 +2652,7 @@ async function main(server: Server | null): Promise<void> {
 					harborWatch.items.every(item => item.turn !== asked.turn || item.kind !== "windlass"),
 					"Windlass had events of the turn before the question was answered",
 				);
-				const snapshot = await harborHandle.snapshot();
+				const snapshot = await wholeSnapshot(harborHandle);
 				assert(
 					plain(snapshot.question) === plain(asked) && snapshot.summary.status === "waiting",
 					`snapshot: ${plain(snapshot.question).slice(0, 200)}, ${snapshot.summary.status}`,
@@ -2657,7 +2663,7 @@ async function main(server: Server | null): Promise<void> {
 		);
 
 		await check('"not now" leaves the server stopped: one line, and the turn runs', async () => {
-			const asked = await harborHandle.snapshot().then(snapshot => snapshot.question);
+			const asked = await wholeSnapshot(harborHandle).then(snapshot => snapshot.question);
 			assert(asked?.id === firstId, "the first question is not pending any more");
 			const from = harborWatch.summaries.length - 1;
 			await harborWatch.conn.answer({ questionId: asked.id, choice: "not_now", note: "ignored" });
@@ -2907,7 +2913,7 @@ async function main(server: Server | null): Promise<void> {
 					"the question put while the turn runs came before the turn's first model call",
 				);
 				// Only the call's question is shown, and only it makes the session wait.
-				const during = await harborHandle.snapshot();
+				const during = await wholeSnapshot(harborHandle);
 				assert(
 					during.question?.id === call.id && during.summary.status === "waiting",
 					`while both are open the snapshot shows ${plain(during.question).slice(0, 120)}, ${during.summary.status}`,
@@ -2956,7 +2962,7 @@ async function main(server: Server | null): Promise<void> {
 				const { server, call, from } = await askBoth();
 				await harborWatch.conn.answer({ questionId: server.id, choice: "start" });
 				await waitFor("the line about the server", () => linesOf(server.turn).length > 0, 10_000);
-				const during = await harborHandle.snapshot();
+				const during = await wholeSnapshot(harborHandle);
 				assert(
 					during.question?.id === call.id && during.summary.status === "waiting",
 					`after the server's answer the snapshot shows ${plain(during.question).slice(0, 120)}, ${during.summary.status}`,
@@ -2998,7 +3004,7 @@ async function main(server: Server | null): Promise<void> {
 		repoUrl: FAKE ? "https://example.com/org/slow-clone.git" : undefined,
 	});
 	const steerWatch = new Watch(client, uid, steering.id, token);
-	await steerWatch.conn.snapshot();
+	await wholeSnapshot(steerWatch.conn);
 	const STEER = "Also, keep the report short.";
 	const longCall = { messageId: "", callId: "" };
 
@@ -3008,7 +3014,7 @@ async function main(server: Server | null): Promise<void> {
 		const early = await refused(() => steerWatch.conn.prompt({ text: "Too early" }), "steer_unavailable");
 		assert(/try again in a moment/i.test(early), `the refusal does not say to try again: "${early}"`);
 		assert(
-			(await steerWatch.conn.snapshot()).summary.status === "starting",
+			(await wholeSnapshot(steerWatch.conn)).summary.status === "starting",
 			"the turn was not starting when the message was refused",
 		);
 
@@ -3106,7 +3112,7 @@ async function main(server: Server | null): Promise<void> {
 		assert(steerWatch.summaries.at(-1)?.turns === 1, `the session counts ${steerWatch.summaries.at(-1)?.turns} turns`);
 		const idle = await refused(() => steerWatch.conn.stopCall(longCall), "no_turn");
 		dense(steerWatch.items);
-		const snapshot = await steerWatch.conn.snapshot();
+		const snapshot = await wholeSnapshot(steerWatch.conn);
 		assert(plain(snapshot.timeline) === plain(steerWatch.items), "the snapshot differs from the events");
 		return `an unknown call: "${other.message}"; the command was stopped after ${ran} ms and settled "${String(settled.event.data.output).split("\n").at(-1)}"; the steer was delivered next; with no turn: "${idle}"`;
 	});
@@ -3153,7 +3159,7 @@ async function main(server: Server | null): Promise<void> {
 				await handle.prompt({ text: "Run the long build (slow)" });
 			await waitFor(
 				"the first session to wait on its question",
-				async () => (await handles[0].snapshot()).summary.status === "waiting",
+				async () => (await wholeSnapshot(handles[0])).summary.status === "waiting",
 				15_000,
 				50,
 			);
@@ -3165,18 +3171,21 @@ async function main(server: Server | null): Promise<void> {
 				(await userConnTwo.listSessions()).find(entry => entry.id === created[0].id)?.status === "waiting",
 				"the user's list does not show the first session as waiting",
 			);
-			assert((await handles[RUNNING_CEILING].snapshot()).timeline.length === 0, "the refused prompt left a timeline");
+			assert(
+				(await wholeSnapshot(handles[RUNNING_CEILING])).timeline.length === 0,
+				"the refused prompt left a timeline",
+			);
 			await handles[0].stop();
 			await waitFor(
 				"the stopped session to be idle",
-				async () => (await handles[0].snapshot()).summary.status === "idle",
+				async () => (await wholeSnapshot(handles[0])).summary.status === "idle",
 				15_000,
 				100,
 			);
 			const { turn } = await handles[RUNNING_CEILING].prompt({ text: "Now there is room" });
 			assert(turn === 1, "the prompt was not accepted once a session had stopped");
 			assert(
-				created[0].title === "limit 0" && (await handles[0].snapshot()).summary.title === "limit 0",
+				created[0].title === "limit 0" && (await wholeSnapshot(handles[0])).summary.title === "limit 0",
 				"a given title was replaced by the prompt",
 			);
 			for (const entry of created) await userConnTwo.deleteSession(entry.id);
@@ -3199,7 +3208,7 @@ async function main(server: Server | null): Promise<void> {
 			model: models.at(-1),
 		});
 		const scratchWatch = new Watch(client, uid, scratch.id, token);
-		await scratchWatch.conn.snapshot();
+		await wholeSnapshot(scratchWatch.conn);
 		await check("failures end the turn with a readable message and leave the session usable", async () => {
 			const run = async (text: string) => {
 				const { turn } = await scratchWatch.conn.prompt({ text });
@@ -3254,7 +3263,7 @@ async function main(server: Server | null): Promise<void> {
 				busy.outcome === "error" && busy.message?.includes("another Windlass process"),
 				`session-busy: ${plain(busy)}`,
 			);
-			const kept = (await scratchWatch.conn.snapshot()).windlassSessionId;
+			const kept = (await wholeSnapshot(scratchWatch.conn)).windlassSessionId;
 			assert(
 				typeof kept === "string" && kept.startsWith("ses_"),
 				`the Windlass session after the failures so far is ${kept}`,
@@ -3269,7 +3278,7 @@ async function main(server: Server | null): Promise<void> {
 				`session-unread: ${plain(unread)}`,
 			);
 			assert(
-				(await scratchWatch.conn.snapshot()).windlassSessionId === kept,
+				(await wholeSnapshot(scratchWatch.conn)).windlassSessionId === kept,
 				"a session Windlass could not read was given up",
 			);
 			const gone = await run("please (session-gone)");
@@ -3280,12 +3289,12 @@ async function main(server: Server | null): Promise<void> {
 				`session-gone: ${plain(gone)}`,
 			);
 			assert(
-				(await scratchWatch.conn.snapshot()).windlassSessionId === null,
+				(await wholeSnapshot(scratchWatch.conn)).windlassSessionId === null,
 				"the lost Windlass session is still stored",
 			);
 			const fine = await run("and now a normal one");
 			assert(fine.outcome === "succeeded", `after the failures: ${plain(fine)}`);
-			const renewed = (await scratchWatch.conn.snapshot()).windlassSessionId;
+			const renewed = (await wholeSnapshot(scratchWatch.conn)).windlassSessionId;
 			assert(typeof renewed === "string" && renewed !== kept, `the prompt after a lost session continued ${renewed}`);
 			assert(
 				scratchWatch.windlass(fine.turn, "session.created").length === 1,
@@ -3311,7 +3320,7 @@ async function main(server: Server | null): Promise<void> {
 				repoUrl: "https://example.com/org/fail-clone.git",
 			});
 			const brokenWatch = new Watch(client, uid, broken.id, token);
-			await brokenWatch.conn.snapshot();
+			await wholeSnapshot(brokenWatch.conn);
 			await brokenWatch.conn.prompt({ text: "hello" });
 			const ended = await brokenWatch.untilEnded(1);
 			assert(
@@ -3476,7 +3485,7 @@ async function main(server: Server | null): Promise<void> {
 				await refused(() => conn.prompt({ text: "hello", model: "gpt-nope" }), "bad_model");
 				await refused(() => user.createSession({ profile: availableProfile as never, model: "gpt-nope" }), "bad_model");
 				await refused(() => user.saveAccountDefaults({ model: "gpt-nope" }), "bad_model");
-				assert((await conn.snapshot()).timeline.length === 0, "a refused prompt left items in the timeline");
+				assert((await wholeSnapshot(conn)).timeline.length === 0, "a refused prompt left items in the timeline");
 				await user.deleteSession(session.id);
 				// The list does not outlive the sign-in it was read with: forgotten, there is the stand-in, which says why.
 				await user.forgetChatgpt();
@@ -3708,7 +3717,10 @@ async function main(server: Server | null): Promise<void> {
 							second.outcome === first.outcome && second.message === first.message,
 							`the ${code} user's second turn ended differently: ${plain(second)}`,
 						);
-						assert((await watch.conn.snapshot()).summary.status === "idle", `the ${code} user's session is not idle`);
+						assert(
+							(await wholeSnapshot(watch.conn)).summary.status === "idle",
+							`the ${code} user's session is not idle`,
+						);
 						return first;
 					} finally {
 						await watch.conn.dispose().catch(() => undefined);
@@ -3835,7 +3847,7 @@ async function main(server: Server | null): Promise<void> {
 						limitedWatch.ofCall(turn, "tool.started", asked).length === 0,
 					"the question was answered, or its call run, by something",
 				);
-				const snapshot = await limitedWatch.conn.snapshot();
+				const snapshot = await wholeSnapshot(limitedWatch.conn);
 				assert(
 					snapshot.question === null && snapshot.summary.status === "idle",
 					`after the limit: ${plain(snapshot.summary)}`,
@@ -3980,9 +3992,9 @@ async function main(server: Server | null): Promise<void> {
 					.at(-1)
 					?.match(/id=(\S+)/)?.[1];
 				const usage = await theirs.usage();
-				const snapshot = await client.agentSession
-					.get([someone.profile.uid, freed.id], { params: { token: someone.token } })
-					.snapshot();
+				const snapshot = await wholeSnapshot(
+					client.agentSession.get([someone.profile.uid, freed.id], { params: { token: someone.token } }),
+				);
 				assert(
 					madeFor(freed.id).length === 2 && snapshot.summary.sandbox !== "none",
 					`${madeFor(freed.id).length} sandboxes made; the session's is ${snapshot.summary.sandbox}`,
@@ -4038,7 +4050,7 @@ async function main(server: Server | null): Promise<void> {
 						second.claim > first.claim,
 					`claims ${plain(first)} then ${plain(second)}`,
 				);
-				const summary = (await session.snapshot()).summary;
+				const summary = (await wholeSnapshot(session)).summary;
 				const late = await service.internalReleaseRun({ sessionId: refusedOne.id, claim: first.claim, summary });
 				assert(
 					!late.released && (await listed()) === "starting",
@@ -4502,7 +4514,7 @@ async function submissionChecks(
 	const made = await user.createSession({ profile: profile as never, title: "Sent twice", idempotencyKey: launched });
 	const handle = client.agentSession.get([uid, made.id], { params: { token } });
 	const watch = new Watch(client, uid, made.id, token);
-	await watch.conn.snapshot();
+	await wholeSnapshot(watch.conn);
 	/** The timeline as it was when the turns had ended: what no repeat may add to. */
 	let settled: TimelineItem[] = [];
 
@@ -4523,7 +4535,7 @@ async function submissionChecks(
 				const afterwards = await handle.prompt({ text: LONG, idempotencyKey: once });
 				const lateSteer = await handle.prompt({ text: "Also, keep the report short.", idempotencyKey: steer });
 				await sleep(500);
-				const snapshot = await handle.snapshot();
+				const snapshot = await wholeSnapshot(handle);
 				assert(
 					plain(whileRunning) === plain(first) && plain(afterwards) === plain(first),
 					`the three answers: ${plain([first, whileRunning, afterwards])}`,
@@ -4579,7 +4591,10 @@ async function submissionChecks(
 					() => user.createSession({ profile: profile as never, idempotencyKey: "" }),
 					"bad_idempotency_key",
 				);
-				assert(plain((await handle.snapshot()).timeline) === plain(settled), "a refused prompt changed the timeline");
+				assert(
+					plain((await wholeSnapshot(handle)).timeline) === plain(settled),
+					"a refused prompt changed the timeline",
+				);
 				return message;
 			},
 		);
@@ -4596,7 +4611,7 @@ async function submissionChecks(
 					title: "Sent twice",
 					idempotencyKey: launched,
 				});
-				const snapshot = await handle.snapshot();
+				const snapshot = await wholeSnapshot(handle);
 				assert(
 					plain(answer) === plain({ turn: 1, steered: false }) &&
 						plain(snapshot.timeline) === plain(settled) &&
@@ -4624,7 +4639,7 @@ async function submissionChecks(
 					title: "Sent twice",
 					idempotencyKey: launched,
 				});
-				const snapshot = await handle.snapshot();
+				const snapshot = await wholeSnapshot(handle);
 				assert(
 					plain(answer) === plain({ turn: 1, steered: false }) && plain(steered) === plain({ turn: 1, steered: true }),
 					`after the restart: ${plain([answer, steered])}`,
@@ -4662,7 +4677,7 @@ async function submissionChecks(
 					await waitFor("the third turn to start", () => second.summaries.at(-1)?.status === "running", TURN_MS);
 					await handle.stop();
 					await second.untilEnded(3);
-					const messages = userItems((await handle.snapshot()).timeline).filter(item => item.turn > 1);
+					const messages = userItems((await wholeSnapshot(handle)).timeline).filter(item => item.turn > 1);
 					assert(messages.length === 3, `turns 2 and 3 have ${messages.length} user messages`);
 					return "answered {turn 2}, {turn 2, steered}, {turn 3}: three messages, two turns";
 				} finally {
@@ -4806,7 +4821,7 @@ async function idleChecks(
 				logged("idle_suspended").length === suspends && lines(SUSPENDED).length === 1,
 				"the sandbox was suspended while the turn waited on a question",
 			);
-			const waiting = await handle.snapshot();
+			const waiting = await wholeSnapshot(handle);
 			assert(
 				waiting.summary.status === "waiting" &&
 					waiting.summary.sandbox === "running" &&
@@ -4853,7 +4868,7 @@ async function idleChecks(
 					await waitFor(
 						"the busy sessions to be idle",
 						async () =>
-							(await Promise.all(handles.slice(0, 2).map(one => one.snapshot()))).every(
+							(await Promise.all(handles.slice(0, 2).map(one => wholeSnapshot(one)))).every(
 								snap => snap.summary.status === "idle",
 							),
 						15_000,
@@ -4883,7 +4898,7 @@ async function idleChecks(
 			await waitFor("the summary to show no sandbox", () => watch.summaries.at(-1)?.sandbox === "none", 5_000);
 			assert(logged("idle_removed").includes(id), "the server did not log the removal of this session's sandbox");
 			if (!FAKE) assert(containerState(id) === "gone", `container wlp-session-${id} is ${containerState(id)}`);
-			const snapshot = await handle.snapshot();
+			const snapshot = await wholeSnapshot(handle);
 			assert(plain(snapshot.timeline) === plain(watch.items), "the timeline differs from what was seen");
 			dense(snapshot.timeline);
 			const { turn } = await watch.conn.prompt({ text: "Write a short program" });
@@ -4921,7 +4936,7 @@ async function idleChecks(
 				DESTROY_MS + 40_000,
 				200,
 			);
-			const snapshot = await handle.snapshot();
+			const snapshot = await wholeSnapshot(handle);
 			const line = snapshot.timeline.filter(item => item.kind === "platform" && item.text === REMOVED).at(-1);
 			assert(
 				line && line.at >= restarted && line.at >= lastEnd.at + DESTROY_MS - 100,
@@ -4963,7 +4978,7 @@ async function idleChecks(
 				const { mid, held } = await waitFor(
 					"the resumed turn to run with its hold",
 					async () => {
-						const mid = await handle.snapshot();
+						const mid = await wholeSnapshot(handle);
 						const held = (await row())?.heldSeconds ?? 0;
 						assert(held > 0, "mid-turn the session holds 0 s: the wake closed the prompt's hold");
 						if (mid.summary.status === "starting") return undefined;
@@ -4977,7 +4992,7 @@ async function idleChecks(
 				const done = await waitFor(
 					"the turn to end",
 					async () => {
-						const now = await handle.snapshot();
+						const now = await wholeSnapshot(handle);
 						return now.summary.status === "idle"
 							? now.timeline.find(item => item.kind === "turn.ended" && item.turn === turn)
 							: undefined;
@@ -5043,7 +5058,7 @@ async function idleChecks(
 					`the suspended sandbox is ${logged("idle_suspended").at(-1)}, the session's was ${id}`,
 				);
 				assert(busyLines() > busyBefore, "the removal did not fall due while the read resumed the sandbox");
-				const after = await handle.snapshot();
+				const after = await wholeSnapshot(handle);
 				const line = after.timeline.filter(item => item.kind === "platform" && item.text === SUSPENDED).at(-1);
 				// The sandbox ran the idle time from the read before it was suspended: the read had resumed it, and the check came back for it.
 				assert(
@@ -5076,9 +5091,9 @@ async function idleChecks(
 				await server.crash();
 				await server.start(idleEnv);
 				const removals = logged("idle_removed").length;
-				await handle.snapshot();
+				await wholeSnapshot(handle);
 				await waitFor("the removal after the wake", () => logged("idle_removed").length > removals, 20_000, 200);
-				const snapshot = await handle.snapshot();
+				const snapshot = await wholeSnapshot(handle);
 				assert(
 					snapshot.summary.sandbox === "none" &&
 						snapshot.timeline.some(item => item.kind === "platform" && item.text === REMOVED),
@@ -5172,7 +5187,7 @@ async function resumeChecks(
 			waitFor(
 				`turn ${turn} of ${id} to end`,
 				async () => {
-					const snap = await handleOf(id).snapshot();
+					const snap = await wholeSnapshot(handleOf(id));
 					const ended = snap.timeline.find((item): item is Ended => item.kind === "turn.ended" && item.turn === turn);
 					return ended && snap.summary.status === "idle" ? { snap, ended } : undefined;
 				},
@@ -5333,7 +5348,7 @@ async function resumeChecks(
 			try {
 				const answer = await watch.conn.prompt({ text: "Also keep the long build log (slow)." });
 				assert(answer.turn === held.turn && answer.steered === true, `the message was answered ${plain(answer)}`);
-				const snap = await watch.conn.snapshot();
+				const snap = await wholeSnapshot(watch.conn);
 				assert(
 					snap.summary.status === "paused" &&
 						snap.summary.paused?.reason === "restart" &&
@@ -5350,7 +5365,7 @@ async function resumeChecks(
 			}
 			const stoppedHandle = handleOf(held.stopped);
 			await stoppedHandle.stop();
-			const after = await stoppedHandle.snapshot();
+			const after = await wholeSnapshot(stoppedHandle);
 			const end = after.timeline.find(
 				(item): item is Ended => item.kind === "turn.ended" && item.turn === held.stoppedTurn,
 			);
@@ -5585,7 +5600,7 @@ async function backupChecks(
 			const { turn: number } = await watch.conn.prompt({ text });
 			const ended = await watch.untilEnded(number);
 			assert(ended.outcome === "succeeded", `turn ${number} ended ${ended.outcome}: ${ended.message ?? ""}`);
-			const snapshot = await handle.snapshot();
+			const snapshot = await wholeSnapshot(handle);
 			return {
 				number,
 				snapshot,
@@ -5634,7 +5649,7 @@ async function backupChecks(
 		});
 
 		await step(BACKUP_CHECKS[1], async () => {
-			const before = await handle.snapshot();
+			const before = await wholeSnapshot(handle);
 			const last = Math.max(...seqs(before.timeline, () => true));
 			await restart();
 			const next = await turn("Write a short program");
@@ -6170,7 +6185,7 @@ async function githubChecks(
 			assert(!minted.some(entry => entry.includes("write")), `a token for writing was asked for: ${minted.join("; ")}`);
 			const cloneToken = standin.minted.slice(from).find(entry => entry.permissions?.contents === "read")?.token ?? "";
 			assert(cloneToken !== "" && !standin.alive(cloneToken), "the clone's token was not revoked");
-			const snapshot = await sessionOf(alice, sessionId).snapshot();
+			const snapshot = await wholeSnapshot(sessionOf(alice, sessionId));
 			assert(
 				plain(snapshot.summary.repository) === plain(created.repository),
 				"the snapshot's summary lost the repository",
@@ -6446,7 +6461,7 @@ async function githubChecks(
 		await check(continuing, async () => {
 			assert(watch, "no session");
 			const user = userOf(alice);
-			const parent = await sessionOf(alice, sessionId).snapshot();
+			const parent = await wholeSnapshot(sessionOf(alice, sessionId));
 			await refused(() => user.continueSession({ id: "s_none" }), "session_not_found");
 			await refused(() => userOf(bob).continueSession({ id: sessionId }), "session_not_found");
 			const pasted = await user.createSession({ profile: profile as never, title: "No repository" });
@@ -6497,12 +6512,12 @@ async function githubChecks(
 					),
 					`no line about the account: ${plain(texts)}`,
 				);
-				const snapshot = await sessionOf(alice, child.id).snapshot();
+				const snapshot = await wholeSnapshot(sessionOf(alice, child.id));
 				assert(
 					snapshot.windlassSessionId !== null && snapshot.windlassSessionId !== parent.windlassSessionId,
 					`the new session's agent session is ${snapshot.windlassSessionId}, the first's ${parent.windlassSessionId}`,
 				);
-				const first = await sessionOf(alice, sessionId).snapshot();
+				const first = await wholeSnapshot(sessionOf(alice, sessionId));
 				assert(
 					first.summary.pullRequest?.number === parent.summary.pullRequest?.number &&
 						first.summary.turns === parent.summary.turns + 1,
@@ -6860,7 +6875,7 @@ async function githubChecks(
 			const tokens = [...standin.tokens.keys()];
 			const texts = [
 				server.output,
-				JSON.stringify((await sessionOf(alice, sessionId).snapshot()).timeline),
+				JSON.stringify((await wholeSnapshot(sessionOf(alice, sessionId))).timeline),
 				JSON.stringify(watch.items),
 			];
 			const found = [standin.clientSecret, ...tokens].filter(secret => texts.some(text => text.includes(secret)));
@@ -6974,7 +6989,7 @@ async function serverApprovalChecks(
 	): Promise<Opened> => {
 		const created = await userOf(auth).createSession({ profile: profile as never, title: "Servers", ...input });
 		const session = watchOf(auth, created.id);
-		await session.watch.conn.snapshot();
+		await wholeSnapshot(session.watch.conn);
 		return session;
 	};
 	/** Starts a turn and waits for the question about a server, or for the turn's end without one. */
@@ -7061,7 +7076,7 @@ async function serverApprovalChecks(
 			const session = await launch(ada, { repoUrl: "https://example.com/acme/nothing.git" });
 			const { turn } = await session.watch.conn.prompt({ text: "Write a short program" });
 			await finish(session, turn);
-			const snapshot = await session.watch.conn.snapshot();
+			const snapshot = await wholeSnapshot(session.watch.conn);
 			assert(snapshot.summary.servers === undefined, `the summary has ${plain(snapshot.summary.servers)}`);
 			const listed = await session.servers();
 			assert(
@@ -7266,7 +7281,7 @@ async function serverApprovalChecks(
 			await refused(() => session.watch.conn.approveServer({ name: "harbor" } as never), "bad_server");
 			await refused(() => session.watch.conn.forgetServer({} as never), "bad_server");
 			assert(
-				(await session.watch.conn.snapshot()).question?.id === asked.id,
+				(await wholeSnapshot(session.watch.conn)).question?.id === asked.id,
 				"a refused approval settled the question",
 			);
 			await session.watch.conn.approveServer({ name: "harbor", fingerprint: print });
@@ -7661,7 +7676,7 @@ async function serverApprovalChecks(
 				`with its secret also for the agent's commands: ${plain(everywhere)}`,
 			);
 			assert(
-				!server.output.includes(value) && !plain((await session.watch.conn.snapshot()).timeline).includes(value),
+				!server.output.includes(value) && !plain((await wholeSnapshot(session.watch.conn)).timeline).includes(value),
 				"the secret's value is in the server's log or in the timeline",
 			);
 
@@ -7685,7 +7700,7 @@ async function serverApprovalChecks(
 			assert((await mine.deletePersonalServer("notes")).servers.length === 0, "the server was not deleted");
 			const after = await turn("Write a short program once more");
 			assert(
-				after.servers.length === 0 && (await session.watch.conn.snapshot()).summary.servers === undefined,
+				after.servers.length === 0 && (await wholeSnapshot(session.watch.conn)).summary.servers === undefined,
 				`after it was deleted: ${plain(after.servers)}`,
 			);
 			await mine.deleteAccountSecret({ profile: profile as never, name: "NOTES_TOKEN" });
@@ -7731,11 +7746,11 @@ async function snapshotTimings(
 					await actor.prompt({ text: "Explore the workspace" });
 					await waitFor(
 						"the benchmark turn",
-						async () => (await actor.snapshot()).timeline.some(t => t.kind === "turn.ended"),
+						async () => (await wholeSnapshot(actor)).timeline.some(t => t.kind === "turn.ended"),
 						TURN_MS,
 						500,
 					);
-					const { timeline } = await actor.snapshot();
+					const { timeline } = await wholeSnapshot(actor);
 					const start = timeline.find(t => t.kind === "platform" && t.text.startsWith("Starting a hosted sandbox"));
 					const first = timeline.find(t => t.kind === "windlass");
 					const setup = timeline.find(t => t.kind === "setup" && t.state === "succeeded");
@@ -7859,11 +7874,11 @@ async function preparedSessions(server: Server) {
 				await actor.prompt({ text: "Explore the workspace" });
 				await waitFor(
 					"the prepared sandbox turn",
-					async () => (await actor.snapshot()).timeline.some(t => t.kind === "turn.ended"),
+					async () => (await wholeSnapshot(actor)).timeline.some(t => t.kind === "turn.ended"),
 					TURN_MS,
 					500,
 				);
-				const snapshot = await actor.snapshot();
+				const snapshot = await wholeSnapshot(actor);
 				const last = snapshot.timeline.at(-1);
 				assert(
 					last?.kind === "turn.ended" && last.outcome === "succeeded",

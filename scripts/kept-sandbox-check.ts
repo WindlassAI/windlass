@@ -1,5 +1,6 @@
 /// <reference lib="es2024.promise" />
 import assert from "node:assert/strict";
+import { wholeSnapshot } from "./whole-snapshot.js";
 import { randomBytes } from "node:crypto";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -82,7 +83,7 @@ test("a hosted Claude Code prompt can use the place freed during a provider swee
 		const { turn } = await session.prompt({ text: "plain" });
 		for (;;) {
 			t.signal.throwIfAborted();
-			const snap = await session.snapshot();
+			const snap = await wholeSnapshot(session);
 			const ended = snap.timeline.find(row => row.turn === turn && row.kind === "turn.ended");
 			if (ended?.kind === "turn.ended") {
 				assert.equal(ended.outcome, "succeeded", ended.message ?? undefined);

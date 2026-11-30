@@ -1,5 +1,6 @@
 // Run from the repository root. The public connection and demo sign-in are the same ones the web app uses.
 import { loginHttp } from "./login-http.js";
+import { wholeSnapshot } from "./whole-snapshot.js";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -78,7 +79,7 @@ if (values.verify) {
 		list.some(s => s.id === id),
 		"Session absent from restored user",
 	);
-	const { timeline } = await client.agentSession.get([uid, id], { params: { token } }).snapshot();
+	const { timeline } = await wholeSnapshot(client.agentSession.get([uid, id], { params: { token } }));
 	assert(digest(timeline.slice(0, items)) === hash, "Restored timeline differs");
 	console.log("Restored user lists the session; verified timeline items:", items, "sha256:", hash);
 	process.exit(0);
@@ -305,7 +306,7 @@ try {
 	await user.removeMachine({ machineId: place.machineId, removeSandboxes: true });
 	if (values.proof) {
 		const { id, handle } = sessions[0]!;
-		const { timeline } = await handle.snapshot();
+		const { timeline } = await wholeSnapshot(handle);
 		assert(
 			timeline.some(i => i.kind === "acp") && timeline.some(i => i.kind === "turn.ended" && i.outcome === "succeeded"),
 			"No durable streamed turn",
