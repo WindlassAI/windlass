@@ -57,6 +57,7 @@ import {
 	MAX_SECRET_NAME_CHARS,
 	MAX_ACCOUNT_SECRETS,
 	MAX_PERSONAL_SERVERS,
+	NEW_SERVER_UNASKED,
 	MAX_SECRET_VALUE_BYTES,
 	MAX_SECRETS_PER_REPOSITORY,
 	MAX_SERVER_DEFINITION_BYTES,
@@ -6628,7 +6629,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 							{ reason: "too_many_servers" },
 						);
 				}
-				current.account.servers.set(name, { definition, unasked: server.unasked === true, updatedAt: now() });
+				// As the server decides it (`cleanUnasked`): a new server that says nothing takes NEW_SERVER_UNASKED, a change keeps its own.
+				const unasked = server.unasked ?? current.account.servers.get(name)?.unasked ?? NEW_SERVER_UNASKED;
+				current.account.servers.set(name, { definition, unasked, updatedAt: now() });
 				return accountOf(current);
 			},
 			async deletePersonalServer(name: string): Promise<AccountSettings> {

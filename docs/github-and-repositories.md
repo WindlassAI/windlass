@@ -972,8 +972,41 @@ and up to 32 model IDs. The Settings screen uses these actions to add, check, re
 
 ### MCP servers of the user's own
 
-Defined once, available to the user's Windlass sessions (an issue tracker, a docs search), never read from a
-repository (a repository's are in `.windlass/config.json`: [A project's MCP servers](#a-projects-mcp-servers)).
+Defined once, available to the user's Windlass and OpenCode sessions (an issue tracker, a docs search), never read
+from a repository (a repository's are in `.windlass/config.json`: [A project's MCP servers](#a-projects-mcp-servers)).
+
+- **Which agents** (`userServers` on each agent's record, `server/src/sandbox/harnesses.ts`; the settings section,
+  the dialog and the launch form say each agent's clause from the record):
+
+  | Agent | How | Remote (`url`) | Local (`command`) |
+  | --- | --- | --- | --- |
+  | Windlass | its configuration file (below) | every profile; asked about as the person set | every profile; asked about as the person set |
+  | OpenCode | `session/new`'s `mcpServers` (`server/src/sandbox/acp-servers.ts`), not through `wlp-acp-mcp` | Open, hosted and machine: only servers set to run without asking; on a hosted sandbox limited to named hosts, only at a host it reaches (or the sandbox's loopback) | the same, without the host check: OpenCode has no command sandbox of its own, so the server can do no more than its commands |
+  | Claude Code | none | its image's managed settings allow only the platform's server (`allowManagedMcpServersOnly`) | the same |
+  | Codex | none | `requirements.toml` allows only the platform's server: Codex starts an MCP server outside its command sandbox | the same |
+
+  OpenCode cannot be held to asking before a server's tools ([Known limitations](known-limitations.md)), so it gets
+  only the servers set to run without asking, and none while the conversation holds text from someone else the
+  platform put into a prompt (`sessionHoldsOutsideText`, the rule `request_secret` goes by; text OpenCode reads
+  itself is not seen). Planning, plan critic, summary, readiness and review turns get none for any agent, nor the values they read
+  (`turnTakesOwnServers`). For OpenCode the platform declares its own server first, then the person's, each with
+  `${NAME}` in `env` and `headers` read only from the secrets its commands get: those for commands granted to the
+  session (`request_secret`), the repository's in a repository's session. It is never handed them on a profile whose
+  command sandbox is Windlass's. It leaves out, with a line in the timeline:
+  - a server set to be asked about (said once a session);
+  - one whose name could pass for the platform's (`windlass`, or beginning with `windlass_platform`, read as OpenCode
+    names tools: `<server>_<tool>`, any character but a letter, digit, `_` or `-` as `_`), or under which a tool would
+    take the name of one of OpenCode's own or a permission key (`AcpProfile.ownTools`: `apply` offering `patch` would
+    replace `apply_patch`, `external` offering `directory` would answer for `external_directory`). The list is read
+    from the source of the OpenCode version the image pins; `scripts/harness-check.ts` fails when the pinned version
+    changes until it is read again. A remote server picks its own tools, so the name is what is checked;
+  - one that reads a secret the session's commands do not have, or a `${NAME}` in `command`, `args` or `url`, which
+    the platform does not read for Windlass either and does not hand over as written;
+  - one that names `cwd` or `tools` (ACP carries neither);
+  - on a hosted sandbox limited to named hosts, one the sandbox cannot reach: a host on neither the deployment's list
+    nor the repository's, an IP address (the lists take names only), or anything but `https` on port 443. OpenCode
+    would drop it without a word. The line says which, and for a host not listed, to allow it in the repository's
+    network settings.
 
 - **A server** is a name and a definition as Windlass takes one (its docs/mcp.md): `command` with `args`, `cwd`,
   `env`, or `url` with `headers`, plus `tools`, `timeoutSeconds`, `startupTimeoutSeconds`, `untrusted`,
@@ -993,7 +1026,7 @@ repository (a repository's are in `.windlass/config.json`: [A project's MCP serv
   other; definitions up to 8,192 bytes of JSON; names of letters, digits, `_`, `.`, `-`, up to 64 characters.
 - **`windlass_platform` is reserved**, as is any name starting with it: the platform's server is written last,
   and anything under that name it did not write is removed.
-- **Delivery** (`server/src/windlass-config.ts`, `server/src/sandbox/turn.ts`). Read with the secrets in one
+- **Delivery to Windlass** (`server/src/windlass-config.ts`, `server/src/sandbox/turn.ts`). Read with the secrets in one
   answer when a turn starts, written into Windlass's configuration file in the sandbox
   (`~/.config/windlass/config.json`) before the session opens, and removed when the
   turn ends. Other content stays; a same-named definition steps aside for the turn. The platform tracks what it
@@ -1007,7 +1040,7 @@ repository (a repository's are in `.windlass/config.json`: [A project's MCP serv
   network and can read Windlass's own data, including the session's access token, which lasts about an hour and
   cannot be renewed."
 - **Tool calls without a question.** Sandboxed profiles ask before each MCP tool call, and every profile asks
-  once untrusted content (a server's first result) is in the conversation. A per-server setting, off by default,
+  once untrusted content (a server's first result) is in the conversation. A per-server setting, on for a newly added server (`NEW_SERVER_UNASKED`, `server/src/contract/account.ts`; one saved before keeps its own, and a change that leaves it out keeps it),
   lets its tools run without asking (`PersonalServer.unasked`, a column, never a definition key): Windlass still
   asks, and the sandbox layer answers "once" per call as for the publish tool (`permission`,
   `server/src/sandbox/turn.ts`), with a line under the call: "Allowed for you without asking: your settings let

@@ -74,7 +74,7 @@ import {
 	queueChanged,
 } from "./user-items.js";
 import type { EnvironmentPlace, EnvironmentSchedule, RepositoryEnvironments } from "../contract.js";
-import { ENVIRONMENT_SCHEDULES } from "../contract.js";
+import { ENVIRONMENT_SCHEDULES, NEW_SERVER_UNASKED } from "../contract.js";
 import {
 	HOSTED_SIZE_NAMES,
 	HOSTED_SIZES,
@@ -3989,10 +3989,12 @@ export const user = actor({
 			// Decided before anything is awaited: what is stored is what Windlass takes, or nothing is.
 			const name = serverInput(() => cleanServerName(input?.name));
 			const definition = serverInput(() => cleanServerDefinition(input?.definition));
-			const unasked = serverInput(() => cleanUnasked(input?.unasked));
+			// A new server that says nothing runs its tools without asking (NEW_SERVER_UNASKED); a change keeps what was saved.
+			const unasked = serverInput(() => cleanUnasked(input?.unasked, NEW_SERVER_UNASKED));
 			const existing = input?.existing === true;
 			try {
-				if (existing) await changeServer(c.db, name, definition, unasked, Date.now());
+				if (existing)
+					await changeServer(c.db, name, definition, input?.unasked === undefined ? null : unasked, Date.now());
 				else await addServer(c.db, name, definition, unasked, Date.now());
 			} catch (error) {
 				if (error instanceof ServerProblem) throw new UserError(error.message, { code: error.code });

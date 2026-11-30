@@ -2484,7 +2484,8 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 					scope: "agent",
 					value: "fixture-account-only-value",
 				});
-				await user.savePersonalServer({ name: "builder-notes", definition: { command: "cat" } });
+				// Saved to ask, as before new servers ran their tools without asking: the reviewer gets none either way.
+				await user.savePersonalServer({ name: "builder-notes", definition: { command: "cat" }, unasked: false });
 				await user.saveRepositoryChecks({ repositoryId: harbor.id, checks: [{ name: "build", command: "true" }] });
 				await user.saveRepositorySetup({ repositoryId: harbor.id, command: "true" });
 				const item = await user.createItem({

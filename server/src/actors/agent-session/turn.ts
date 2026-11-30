@@ -100,9 +100,12 @@ import {
 	machineHarnesses,
 	machineScreenshots,
 	profileScreenshotsProblem,
+	takesServersInSessionNew,
+	turnTakesOwnServers,
 	withSettingsKeys,
 } from "../../sandbox/harnesses.js";
 import { stepLimitNote } from "../../sandbox/platform-steps.js";
+import { commandSecrets, leftNote } from "../../sandbox/acp-servers.js";
 import { capabilitiesOf, harnessOf } from "../../sandbox/harness.js";
 import { privateSessionData } from "../../sandbox/session-data.js";
 import { sessionRepository } from "../../github/publish.js";
@@ -622,12 +625,7 @@ function secretRequestHandler(
 			return message;
 		};
 		const validate = () =>
-			requestSecret(
-				request.arguments,
-				!!item?.asked || !!meta.secretRequest,
-				!!meta.secretRequestBlocked || !!meta.tainted,
-				redactor,
-			);
+			requestSecret(request.arguments, !!item?.asked || !!meta.secretRequest, sessionHoldsOutsideText(meta), redactor);
 		if (!isOpen() || withdrawn.aborted) return "The call ended. Nothing was recorded.";
 		const taken = validate();
 		const name = taken.request?.name ?? "";
@@ -914,13 +912,14 @@ function handOver(c: Ctx, t: TurnScope, handoff: Handoff): void {
 		currentSources: own,
 		unsandboxed: undefined,
 	});
+	// What the earlier conversation had seen counts as seen in this one: its copied memory holds it when it resumes, and
+	// the account given to a new conversation, should it not, holds it too.
+	t.outsideText ||= handoff.untrusted.length > 0 || !!meta.secretRequestBlocked;
 	if (t.resumed) {
 		if (handling.kind !== "stop")
 			t.fresh = { prompt: text, ...(handling.kind === "marked" && { untrusted: handling.sources }) };
 		return;
 	}
-	// What the earlier conversation had seen counts as seen in this one.
-	t.outsideText ||= handoff.untrusted.length > 0 || !!meta.secretRequestBlocked;
 	t.text = text;
 	t.untrusted = untrusted;
 	t.handling = handling;
@@ -1178,7 +1177,8 @@ export async function turnTools(c: Ctx, t: TurnScope, opened: OpenedTurn): Promi
 						return tracked(t, filings.chain);
 					}
 				: undefined;
-	meta.secretRequestBlocked = t.outsideText || ((!!t.resumed || !!active.resume) && !!meta.secretRequestBlocked);
+	meta.secretRequestBlocked =
+		t.outsideText || !!t.fresh?.untrusted?.length || ((!!t.resumed || !!active.resume) && !!meta.secretRequestBlocked);
 	const onRequestSecret: RunTurnInput["onRequestSecret"] =
 		!planner && !reviewer && (!item || typeof item.row.asksLeft === "number") && platformTool("request_secret")
 			? secretRequestHandler(c, meta, turn, item, held.redactor, caps.events === "acp", () => t.open)
@@ -1563,26 +1563,70 @@ function launchInput(t: TurnScope, l: TurnLaunch): RunTurnInput {
 	};
 }
 
+/**
+ * Whether this session's conversation holds text from someone else that the platform put into a prompt (an issue,
+ * a review, CI logs, a check's report, an earlier session's account), as the turn's tools are set up: Windlass's taint,
+ * or the flag the turn sets from its own text and keeps while the conversation continues (`secretRequestBlocked`).
+ * `request_secret` and a person's servers for an agent that cannot be held to asking go by it. Text the agent reads
+ * itself (a web page, a file) is not counted: the platform does not see it.
+ */
+export function sessionHoldsOutsideText(meta: Pick<SessionMeta, "secretRequestBlocked" | "tainted">): boolean {
+	return !!meta.secretRequestBlocked || !!meta.tainted;
+}
+
 /** Runs an ACP agent's prompt (or the repo setup phases over it), then publishes accepted setup guides. */
 export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<void> {
 	const { meta, active, turn, reviewer } = t;
-	const { sandbox, item, repoTools, platformTool, held, notes } = l;
+	const { sandbox, item, repoTools, platformTool, held, notes, profile, layer, planner } = l;
+	// The person's own MCP servers, where the agent's record takes them in session/new (acp-servers.ts): to the turns
+	// Windlass would give them (`turnTakesOwnServers`: no planning, critic, summary, setup or review turn), never where
+	// Windlass's sandbox would keep a secret for MCP servers from commands (`commandSandbox` "windlass": such an agent
+	// has no such sandbox to keep it from its own), and none once text from someone else is in the session.
+	const ownServers =
+		takesServersInSessionNew(capabilitiesOf(meta.harness)) &&
+		turnTakesOwnServers({ planner, reviewer }) &&
+		commandSandbox(profile) !== "windlass";
+	const egress = meta.place.kind === "hosted" ? layer.sandboxes.egress?.() : undefined;
+	// What the agent's commands get: the secrets for commands that this session was granted (`request_secret`), the
+	// repository's in a repository's session. A person's server reads its `${NAME}` from these and nothing more, so it
+	// holds no value the commands were not given (acp-servers.ts leaves out one that reads another).
+	const forCommands = commandSecrets(
+		reviewer || meta.readiness ? [] : meta.repo ? held.opened : held.account,
+		held.requestedNames,
+	);
 	// These agents take no marker: the text is labelled in the prompt, and the timeline says so once.
 	if (t.handling.kind === "labelled") unmarked(c, t, t.handling.note);
 	const result = await runOrSetUp(t, l, {
 		...launchInput(t, l),
 		...(item && { unattended: true }),
+		...(ownServers && {
+			servers: held.servers,
+			serverValues: forCommands,
+			serverOutsideText: sessionHoldsOutsideText(meta),
+			// A reason that is the same every turn (a server set to be asked about) is said once a session.
+			onServerLeft: left => {
+				if (!t.open) return;
+				const key = `${left.name}\n${left.why}`;
+				if (left.repeats) {
+					if (meta.ownServersNoted?.includes(key)) return;
+					meta.ownServersNoted = [...(meta.ownServersNoted ?? []), key].slice(-40);
+				}
+				note(c, turn, "warn", leftNote(harnessName(meta.harness), left));
+			},
+			...((egress === "restricted" || egress === "none") && {
+				serverNetwork: {
+					mode: egress,
+					hosts: [...(layer.sandboxes.allowedHosts?.() ?? []), ...(meta.networkHosts ?? [])],
+				},
+			}),
+		}),
 		// Over MCP a publish is always put to the person, never "for this session": any process in the container may have asked.
 		onPublish:
 			repoTools && !item && platformTool("publish")
 				? (request, withdrawn) => tracked(t, agentPublish(c, meta, active, sandbox, "none", request, withdrawn))
 				: undefined,
 		secrets: {
-			env: Object.fromEntries(
-				(reviewer || meta.readiness ? [] : meta.repo ? held.opened : held.account)
-					.filter(s => s.scope === "agent" && held.requestedNames?.includes(s.name))
-					.map(s => [s.name, s.value]),
-			),
+			env: forCommands,
 			withholdEnv: [],
 			passEnv: [],
 			redactor: held.redactor,
@@ -1793,16 +1837,19 @@ function windlassInputOf(
 		...launchInput(t, l),
 		// Windlass gets the secrets that keep to their scope in this sandbox, the repository's and the account's, with the names its commands are and are not to have; every saved value is taken out of what it says.
 		secrets: {
-			...turnEnvironment(planner || reviewer ? [] : held.opened, planner || reviewer ? [] : held.account, profile),
+			...turnEnvironment(
+				turnTakesOwnServers({ planner, reviewer }) ? held.opened : [],
+				turnTakesOwnServers({ planner, reviewer }) ? held.account : [],
+				profile,
+			),
 			redactor: held.redactor,
 		},
 		// Disable unasked personal-server calls once outside text taints the session.
-		servers:
-			planner || reviewer
-				? []
-				: t.untrusted.length || meta.tainted
-					? held.servers.map(server => ({ ...server, unasked: false }))
-					: held.servers,
+		servers: !turnTakesOwnServers({ planner, reviewer })
+			? []
+			: t.untrusted.length || meta.tainted
+				? held.servers.map(server => ({ ...server, unasked: false }))
+				: held.servers,
 		// Windlass's question about a tool of one whose tools run without asking: the layer answers it, and the timeline says for whom and why.
 		onUnasked: call => {
 			if (t.open)

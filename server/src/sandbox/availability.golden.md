@@ -318,12 +318,12 @@ no repository; every other kind of work has one.
 | claude | quick | machine Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
 | claude | part | Hosted Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
 | claude | part | machine Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| opencode | session | Hosted Open | publish_asks_every_time, own_mcp_servers_not_passed |
-| opencode | session | machine Open | publish_asks_every_time, own_mcp_servers_not_passed |
-| opencode | quick | Hosted Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| opencode | quick | machine Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| opencode | part | Hosted Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| opencode | part | machine Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| opencode | session | Hosted Open | publish_asks_every_time, own_mcp_servers_unasked_only |
+| opencode | session | machine Open | publish_asks_every_time, own_mcp_servers_unasked_only |
+| opencode | quick | Hosted Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
+| opencode | quick | machine Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
+| opencode | part | Hosted Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
+| opencode | part | machine Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
 | codex | session | Hosted Open | publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | session | machine Open | publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | session | machine Strict | checks_sandboxed, publish_asks_every_time, own_mcp_servers_not_passed |
