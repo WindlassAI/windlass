@@ -440,9 +440,8 @@ async function intakeChecks(
 			body: alert,
 		});
 		assert.equal(posted.status, 202);
-		// The row is listed when the item is filed; the webhook's name arrives with the item's first summary.
 		const row = await pollUntil(20_000)("item filed by a webhook", async () =>
-			(await user.listItems({ source: "webhook" })).find(i => i.title === title && i.hook),
+			(await user.listItems({ source: "webhook" })).find(i => i.title === title),
 		);
 		assert.equal(row.repository.provider, "gitlab");
 		assert.equal(String(row.repository.id), String(p.id));
@@ -463,6 +462,10 @@ async function intakeChecks(
 		});
 		assert.equal(mr.target_branch, p.defaultBranch);
 		assert.ok(!/Closes #/.test(mr.description), "a webhook's item closes no issue");
+		// The item has reported its progress to the list many times by now: its row still names the webhook.
+		const later = (await user.listItems({ source: "webhook" })).find(i => i.id === row.id);
+		assert.deepEqual(later?.hook, { name: "Grafana" });
+		assert.deepEqual(later?.fromOthers, row.fromOthers);
 		assert.equal((await user.hooks())[0]!.problem, null);
 		console.log("PASS webhook: a webhook bound to the selected project files a Quick item on it");
 	}
