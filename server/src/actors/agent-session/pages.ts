@@ -62,7 +62,7 @@ function taken(sizes: number[], limit: number): number {
 export function pageOf(timeline: readonly TimelineItem[], before: number, limit = PAGE_ITEMS): TimelinePage {
 	// Past the last item before `before` (a loop: the runner's TypeScript library has no `findLastIndex`).
 	let end = timeline.length;
-	while (end > 0 && timeline[end - 1].seq >= before) end -= 1;
+	for (let item = timeline[end - 1]; item && item.seq >= before; item = timeline[end - 1]) end -= 1;
 	const newest = timeline.slice(Math.max(0, end - limit - 1), end).reverse();
 	const encoder = new TextEncoder();
 	const kept = taken(
