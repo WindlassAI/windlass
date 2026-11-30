@@ -18,7 +18,7 @@ const plan: ModelPlanStatus = {
 	healthAt: null,
 };
 const inputs: ConnectionInputs = {
-	keys: [{ provider: "openai", last4: "1hqa", addedAt: 1, checkedAt: 1, ok: true, models: ["m"] }],
+	keys: [{ provider: "openai", last4: "1hqa", addedAt: 1, checkedAt: 1, ok: true, models: ["gpt-5.5"] }],
 	plans: { allowed: true, plans: [plan] },
 	chatgpt: true,
 	canConnectChatgpt: true,

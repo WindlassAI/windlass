@@ -45,6 +45,7 @@ import {
 	signInWords,
 	windlassProvider,
 	worksWithoutAsking,
+	windlassKeyModels,
 } from "./harnesses.js";
 
 export const ROLES = [
@@ -116,6 +117,10 @@ export interface Credentials {
 	chatgptMay?: boolean;
 	/** Whether the deployment lets users pair machines of their own (`WLP_MACHINES`): a sentence offers one only then. Absent: it does. */
 	machines?: boolean;
+	/** Whether a key gives Windlass a model (`windlassKeyModels`), not merely is connected. Absent: every key does. */
+	keyModels?: boolean;
+	/** The other agents that take a connected key, by name: what a key that gives Windlass no model is good for. */
+	keyAgents?: readonly string[];
 	/** Connections → Pay with. Absent: the defaults. */
 	payWith?: readonly PayWithChoice[];
 }
@@ -202,11 +207,14 @@ interface Words {
  */
 interface Unpaid {
 	planMay: boolean;
-	keys: boolean;
+	/** The account's keys, for Windlass: some give it models, all give it none (`others`), or there are none. */
+	keys: "windlass" | "others" | "none";
+	/** With `keys` "others": the agents that take those keys, by name. */
+	keyAgents: readonly string[];
 	signedIn: boolean;
 	machines: boolean;
 }
-const UNPAID: Unpaid = { planMay: true, keys: false, signedIn: false, machines: true };
+const UNPAID: Unpaid = { planMay: true, keys: "none", keyAgents: [], signedIn: false, machines: true };
 
 const STEPS: Partial<Record<Role, string>> = {
 	planner: "planning",
@@ -264,7 +272,7 @@ const RULES: Record<Code, { says: (w: Words) => string; fix?: (w: Words) => Fix 
 	},
 	chatgpt_plan_off: {
 		says: () => PLAN_OFF,
-		fix: w => planOffFix(w.agent, w.detail === WITH_KEYS, (w.unpaid ?? UNPAID).machines),
+		fix: w => planOffFix(w.agent, w.unpaid ?? UNPAID),
 	},
 	runner_outdated: {
 		says: w => `The runner ${w.place} is too old for this platform.`,
@@ -350,15 +358,17 @@ function windlassPayer(credentials: Credentials, model: string | undefined): Ref
 	const { chatgpt, chatgptOff, keys } = credentials;
 	if (chatgpt === undefined) return null;
 	const provider = windlassProvider(model);
-	if (provider ? keys.includes(provider) : chatgpt || (!model && keys.length > 0)) return null;
-	const unpaid = {
+	// A key pays for the default only where it gives Windlass a model (`windlassKeyModels`).
+	const keyModels = credentials.keyModels ?? keys.length > 0;
+	if (provider ? keys.includes(provider) : chatgpt || (!model && keyModels)) return null;
+	const unpaid: Unpaid = {
 		planMay: credentials.chatgptMay ?? true,
-		keys: keys.length > 0,
+		keys: keys.length === 0 ? "none" : keyModels ? "windlass" : "others",
+		keyAgents: credentials.keyAgents ?? [],
 		signedIn: chatgpt || !!chatgptOff,
 		machines: credentials.machines ?? true,
 	};
-	if (!provider && chatgptOff)
-		return { code: "chatgpt_plan_off", ...(keys.length > 0 && { detail: WITH_KEYS }), unpaid };
+	if (!provider && chatgptOff) return { code: "chatgpt_plan_off", unpaid };
 	if (!chatgpt && !chatgptOff && keys.length === 0) return { code: "windlass_not_connected", unpaid };
 	return { code: "windlass_not_connected", detail: model, unpaid };
 }
@@ -366,23 +376,30 @@ function windlassPayer(credentials: Credentials, model: string | undefined): Ref
 /** `WLP_PLAN_USERS` leaves this user out: the ChatGPT plan pays for no hosted turn of theirs. */
 export const PLAN_OFF = "Your ChatGPT plan isn't enabled for hosted runs on this account.";
 
-/** `chatgpt_plan_off`'s detail where the account has a key whose models it could choose. */
-const WITH_KEYS = "keys";
-
 /** Where the person connects plans and keys, as a fix names it: " on Connections", or nothing on that page itself. */
 type OnPage = " on Connections" | "";
 const ON_CONNECTIONS: OnPage = " on Connections";
 
-const planOffFix = (agent: string, withKeys: boolean, machines: boolean, on: OnPage = ON_CONNECTIONS): Fix => ({
-	text: withKeys
-		? machines
-			? `Run ${agent} on your own machine, or choose a model of one of your keys.`
-			: "Choose a model of one of your keys."
-		: machines
-			? `Run ${agent} on your own machine, or add a key${on}.`
-			: `Add a key${on}.`,
-	where: "connections",
-});
+/**
+ * What the account's keys can do instead, as a fix says it: a model of one of them where they give Windlass one;
+ * where none does, an agent that takes them, else a key that gives Windlass models. Null without keys.
+ */
+function keyChoice({ keys, keyAgents }: Unpaid, on: OnPage): string | null {
+	if (keys === "windlass") return "choose a model of one of your keys";
+	if (keys === "none") return null;
+	if (!keyAgents.length) return `add a key${on} that Windlass has models for`;
+	return `run ${keyAgents.join(" or ")}, which ${keyAgents.length === 1 ? "takes" : "take"} your keys`;
+}
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+const planOffFix = (agent: string, unpaid: Unpaid, on: OnPage = ON_CONNECTIONS): Fix => {
+	const choice = keyChoice(unpaid, on) ?? `add a key${on}`;
+	return {
+		text: unpaid.machines ? `Run ${agent} on your own machine, or ${choice}.` : `${sentence(choice)}.`,
+		where: "connections",
+	};
+};
 
 /**
  * The rule `windlass_not_connected` in words, the same wherever Windlass runs: a fix for a way to pay that exists
@@ -391,9 +408,11 @@ const planOffFix = (agent: string, withKeys: boolean, machines: boolean, on: OnP
 function windlassUnpaid(
 	agent: string,
 	model: string | undefined,
-	{ planMay, keys, signedIn, machines }: Unpaid,
+	unpaid: Unpaid,
 	on: OnPage = ON_CONNECTIONS,
 ): { says: string; fix: Fix } {
+	const { planMay, signedIn, machines } = unpaid;
+	const choice = keyChoice(unpaid, on);
 	// Where the plan may not pay here, a machine is offered only where the deployment has them, and on one the
 	// ChatGPT sign-in is what pays: without it, connecting it is part of the fix.
 	const machine = signedIn
@@ -407,11 +426,11 @@ function windlassUnpaid(
 	const text = windlassProvider(model)
 		? `Add a key for its provider${on}, or choose another model.`
 		: planMay
-			? keys
-				? `Connect your ChatGPT plan${on}, or choose a model of one of your keys.`
+			? choice
+				? `Connect your ChatGPT plan${on}, or ${choice}.`
 				: `Connect your ChatGPT plan${on}, or add a key and choose one of its models.`
-			: keys
-				? `Choose a model of one of your keys${elsewhere}`
+			: choice
+				? `${sentence(choice)}${elsewhere}`
 				: `Add a key${on} and choose one of its models${elsewhere}`;
 	return { says: `Nothing connected can pay for ${model} with ${agent}.`, fix: { text, where: "connections" } };
 }
@@ -420,6 +439,7 @@ function windlassUnpaid(
  * Why what the account connected cannot pay for Windlass with `model` (absent: the account's default), in the launch
  * check's one line; null when it can. A turn that finds the same says this (agent-session.ts). `onConnections`: the
  * same sentence as the Connections page says it, which does not send the person to the page they are on.
+ * (Its caller is the Connections run line, on PR #126: keep it though nothing here passes it yet.)
  */
 export function windlassRefusal(
 	credentials: Credentials,
@@ -433,7 +453,7 @@ export function windlassRefusal(
 	const unpaid = found.unpaid ?? UNPAID;
 	const { says, fix } =
 		found.code === "chatgpt_plan_off"
-			? { says: PLAN_OFF, fix: planOffFix(agent, found.detail === WITH_KEYS, unpaid.machines, on) }
+			? { says: PLAN_OFF, fix: planOffFix(agent, unpaid, on) }
 			: windlassUnpaid(agent, found.detail, unpaid, on);
 	return `${says} ${fix.text}`;
 }
@@ -500,8 +520,15 @@ export function windlassCredentials(
 	machinesOffered: boolean,
 ): Credentials {
 	const chatgpt = chatgptPays(given.chatgpt, onMachine);
+	const keys = credentialsOf(given.credentials).keys;
+	// The other agents a connected key pays for, in the records' order (`keyProviders`).
+	const keyAgents = Object.values(machineHarnesses)
+		.filter(agent => keyProviders(agent.id).some(provider => keys.includes(provider)))
+		.map(agent => harnessName(agent.id));
 	return {
-		keys: credentialsOf(given.credentials).keys,
+		keys,
+		keyModels: windlassKeyModels(given.credentials).length > 0,
+		keyAgents,
 		chatgpt,
 		chatgptOff: given.chatgpt.connected && !chatgpt,
 		chatgptMay: chatgptPays({ connected: true, plansAllowed: given.chatgpt.plansAllowed }, onMachine),

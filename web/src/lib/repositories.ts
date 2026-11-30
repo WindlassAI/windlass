@@ -281,7 +281,9 @@ export function startingChoices(
 	if (defaults.model !== null && models !== null) {
 		const name = cleanModelName(defaults.model);
 		const provider = windlassProvider(defaults.model);
-		if (models.models.some(model => model.id === defaults.model)) choices.model = defaults.model;
+		// A stand-in in place of a plan's list that could not be read judges none of the plan's models: it runs as saved.
+		const unknown = models.standIn && !provider;
+		if (unknown || models.models.some(model => model.id === defaults.model)) choices.model = defaults.model;
 		// A provider's model is left out for its key, whatever the list's source says of the ChatGPT plan's models.
 		else if (provider)
 			choices.ignored.model = `${the} model, ${name}, ${uncheckedProviderModel(provider)} It is ignored until then.`;
@@ -347,7 +349,8 @@ export function startingModel(
 	choices: Pick<StartingChoices, "model">,
 	models: ModelList | null,
 ): string {
-	if (chosen !== "" && (models === null || models.models.some(model => model.id === chosen))) return chosen;
+	const unknown = models?.standIn && !windlassProvider(chosen);
+	if (chosen !== "" && (models === null || unknown || models.models.some(model => model.id === chosen))) return chosen;
 	if (choices.model !== null) return choices.model;
 	return models?.defaultModel ?? "";
 }

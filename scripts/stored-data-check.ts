@@ -359,6 +359,9 @@ test("C2 keeps only what placing reads of Windlass's lists, never replacing a kn
 	assert.equal(keptWindlassLists(kept, { windlass: list, windlassHosted: list }), kept);
 	// A read that failed leaves what was known; with nothing known, it is kept as not known.
 	assert.equal(keptWindlassLists(kept, { windlass: null, windlassHosted: null }), kept);
+	// Nor does a stand-in made up in place of a list that could not be read.
+	const standIn = { ...list, standIn: true as const };
+	assert.equal(keptWindlassLists(kept, { windlass: standIn, windlassHosted: standIn }), kept);
 	assert.deepEqual(keptWindlassLists(undefined, { windlass: list, windlassHosted: null })?.windlassHosted, null);
 	// Kept on the item, it survives a load.
 	const again = await oldItem(t, { ...item, windlassModels: kept }, { ...meta, pendingBuilder });

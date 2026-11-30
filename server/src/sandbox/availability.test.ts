@@ -591,7 +591,10 @@ test("the ChatGPT sign-in pays for Windlass where the user may pay with it: laun
 	);
 	assert.equal(said(launch(excluded, "session", "gpt-5.5", on(machines.ready))), "yes");
 	// With a key, its models would do on Hosted.
-	const withKey = { credentials: [{ provider: "openai" as const, checkedAt: 1 }], chatgpt: signIn(true, false) };
+	const withKey = {
+		credentials: [{ provider: "openai" as const, checkedAt: 1, models: ["gpt-5.5"] }],
+		chatgpt: signIn(true, false),
+	};
 	assert.match(said(launch(withKey, "session", "gpt-5.5")), /or choose a model of one of your keys\.$/);
 	assert.equal(said(launch(withKey, "session", "openai/gpt-5.5")), "yes");
 	// The turn says what launch says, from the same credentials (agent-session.ts asks `windlassRefusal`).
@@ -620,7 +623,7 @@ test("the ChatGPT sign-in pays for Windlass where the user may pay with it: laun
 		said(launch(plansOff([]), "quick")),
 		`Nothing connected can pay for ${name}. Add a key on Connections, or connect your ChatGPT plan and run ${name} on your own machine.`,
 	);
-	const offWithKey = plansOff([{ provider: "anthropic" as const, checkedAt: 1 }]);
+	const offWithKey = plansOff([{ provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] }]);
 	assert.equal(
 		said(launch(offWithKey, "quick", "gpt-5.5")),
 		`Nothing connected can pay for gpt-5.5 with ${name}. Choose a model of one of your keys, or connect your ChatGPT plan and run ${name} on your own machine.`,
@@ -651,7 +654,10 @@ test("the ChatGPT sign-in pays for Windlass where the user may pay with it: laun
 	assert.match(said(launch(plansOff([]), "quick", undefined, on(machines.ready))), /Connect your ChatGPT plan/);
 
 	// A Plan-first item's planner is the session made when it is filed: its model is judged then.
-	const keyOnly = { credentials: [{ provider: "anthropic" as const, checkedAt: 1 }], chatgpt: signIn(false) };
+	const keyOnly = {
+		credentials: [{ provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] }],
+		chatgpt: signIn(false),
+	};
 	assert.equal(
 		said(launch(keyOnly, "planner", "gpt-5.5")),
 		`Nothing connected can pay for gpt-5.5 with ${name}. Connect your ChatGPT plan on Connections, or choose a model of one of your keys.`,
@@ -1093,7 +1099,10 @@ test("Windlass's refusal as the Connections page says it: the same sentence, wit
 		"Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key.",
 	);
 	const keyed = windlassCredentials(
-		{ credentials: [{ provider: "anthropic", checkedAt: 1 }], chatgpt: { connected: false, plansAllowed: true } },
+		{
+			credentials: [{ provider: "anthropic", checkedAt: 1, models: ["claude-sonnet-5"] }],
+			chatgpt: { connected: false, plansAllowed: true },
+		},
 		false,
 		true,
 	);
@@ -1101,4 +1110,52 @@ test("Windlass's refusal as the Connections page says it: the same sentence, wit
 		windlassRefusal(keyed, "google/gemini-3-pro", { onConnections: true }),
 		"Nothing connected can pay for google/gemini-3-pro with Windlass. Add a key for its provider, or choose another model.",
 	);
+});
+
+test("a key that gives Windlass no model is not offered as one to choose from: what takes it is named instead", () => {
+	const gemini = { provider: "google" as const, checkedAt: 1, models: ["g"], windlassModels: [] };
+	const off = windlassCredentials(
+		{ credentials: [gemini], chatgpt: { connected: true, plansAllowed: false } },
+		false,
+		true,
+	);
+	assert.equal(
+		windlassRefusal(off, "gpt-5.5"),
+		`Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or run ${harnessName("opencode")}, which takes your keys.`,
+	);
+	const signedOut = windlassCredentials(
+		{ credentials: [gemini], chatgpt: { connected: false, plansAllowed: true } },
+		false,
+		true,
+	);
+	assert.equal(
+		windlassRefusal(signedOut, "gpt-5.5"),
+		`Nothing connected can pay for gpt-5.5 with Windlass. Connect your ChatGPT plan on Connections, or run ${harnessName("opencode")}, which takes your keys.`,
+	);
+	// The default, with no model named, is not paid by such a key either.
+	assert.match(String(windlassRefusal(signedOut)), /Nothing connected can pay for Windlass/);
+	// A key that gives Windlass a model is still the one to choose from.
+	const withModels = windlassCredentials(
+		{ credentials: [{ ...gemini, windlassModels: ["g"] }], chatgpt: { connected: true, plansAllowed: false } },
+		false,
+		true,
+	);
+	assert.match(String(windlassRefusal(withModels, "gpt-5.5")), /or choose a model of one of your keys\.$/);
+});
+
+test("a stand-in list refuses no model and no effort at launch; a real list refuses as before", async () => {
+	const { standInModels, chosenModel, checkItemEffort, turnEffort } = await import("../account-models.js");
+	const { runFor } = await import("../factory/resolve-run.js");
+	// ChatGPT connected, its catalog unreadable and nothing kept: the launch's list is the stand-in.
+	const standIn = standInModels("unavailable");
+	// A saved default outside it runs as saved, with its saved effort.
+	const run = runFor({ account: { model: "gpt-real-7", effort: "max" } }, "builder", standIn, "hosted");
+	assert.equal(chosenModel(standIn, run.model), "gpt-real-7");
+	assert.doesNotThrow(() => checkItemEffort(standIn, "gpt-real-7", "max", false));
+	assert.equal(turnEffort(undefined, "max", "gpt-real-7", standIn), "max");
+	// A model chosen for the item, the same.
+	assert.equal(chosenModel(standIn, "gpt-chosen-2"), "gpt-chosen-2");
+	// With a real list, the refusal is unchanged.
+	const real = { ...standIn, standIn: undefined, source: "account" as const };
+	assert.throws(() => chosenModel(real, "gpt-real-7"), /not among the ones your ChatGPT plan offers/);
 });
