@@ -664,10 +664,11 @@ export function hostedCatalog(
 
 /**
  * A turn that reached its sandbox with nothing to pay for its model. The actor refuses such a turn first, with what to
- * connect (`hostedKeyMessage`, `windlassRefusal`); this is said only if it did not, and asks for nothing.
+ * connect (`hostedKeyMessage`, `windlassRefusal`); this backstop does not know the account's connections, so it names
+ * no credential, only the page where what pays is shown.
  */
 export const unpaidTurn = (id: HarnessId) =>
-	`No plan or key was handed to this ${harnessName(id)} turn, so it cannot call its model. Try again.`;
+	`Nothing was handed to this ${harnessName(id)} turn to pay for its model: check what is connected on Connections.`;
 
 /** The reason a hosted agent is disabled in a picker. A plan is offered only where the user may pay with plans. */
 export function hostedAgentProblem(

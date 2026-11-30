@@ -276,7 +276,10 @@ try {
 	}
 	for (provider of MODEL_PROVIDERS) {
 		const input = { prompt: "Say Hello.", model: provider + "/" + models[provider] };
-		await assert.rejects(agent.runTurn(handle, input), /key (?:in Settings|on Connections)/);
+		await assert.rejects(
+			agent.runTurn(handle, input),
+			/Nothing was handed to this Windlass turn to pay for its model: check what is connected on Connections\./,
+		);
 		const spending: number[] = [];
 		const receipts: string[] = [];
 		const result = await agent.runTurn(handle, {
