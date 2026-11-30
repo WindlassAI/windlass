@@ -62,9 +62,9 @@ async function settle(steps = 14): Promise<void> {
 		await act(async () => void (await new Promise(resolve => setTimeout(resolve, 2))));
 }
 
-async function show(path: string, items?: "many", repoSetup = true): Promise<void> {
+async function show(path: string, items?: "many", repoSetup = true, setupError = false): Promise<void> {
 	history.replaceState(null, "", path);
-	client = createMockClient({ pace: 0, origin: "http://localhost:5173", items, repoSetup });
+	client = createMockClient({ pace: 0, origin: "http://localhost:5173", items, repoSetup, setupError });
 	saveAuth("mock", ada);
 	root = createRoot(host);
 	act(() => root?.render(createElement(AppProvider, { client, children: createElement(App) })));
@@ -280,25 +280,19 @@ describe("a repository's old addresses", () => {
 			"Work items",
 		]);
 		expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Overview");
+		// Not onboarded yet: the card lists the four steps with what is saved, and the head says so beside the name.
+		expect(host.querySelector(".ws-head .stage-chip")?.textContent).toBe("Needs onboarding");
 		const setup = host.querySelector("#repo-setup")!;
 		for (const words of [
-			"Setup 3 of 8",
-			"Level: Not ready",
-			"CI history (30 days): 94% green on main",
-			"1 flaky job: e2e (macos)",
-			"0 reverts",
-			"1 red commit after a merge",
-			"Track record:",
-			"sent back",
-			"Finish setup to reach Ask first.",
+			"Onboard this repository",
+			"Install on a fresh checkout",
+			"Learn how the code fits together",
+			"Your saved setup command runs on a fresh checkout.",
+			"Your 2 saved checks must pass in five minutes or less.",
+			"Write the guide and open a pull request",
 		])
 			expect(setup.textContent).toContain(words);
-		const file = [...setup.querySelectorAll("button")].find(
-			b => b.textContent === "File as work item: fix intermittent failures in e2e (macos)",
-		)!;
-		act(() => file.click());
-		await settle();
-		expect(setup.querySelector(".setup-summary a")?.textContent).toBe("Open work item");
+		expect([...setup.querySelectorAll("button")].some(b => b.textContent === "Start setup")).toBe(true);
 		expect(host.querySelector("#repo-agents")).not.toBeNull();
 		expect(host.querySelector(".ws-items")).not.toBeNull();
 		expect(document.title).toBe("acme/harbor · Windlass");
@@ -312,10 +306,17 @@ describe("a repository's old addresses", () => {
 		const offer = () =>
 			[...setup.querySelectorAll("label")].find(l => l.textContent?.includes("This repo earned Small plans"));
 		expect(offer()).toBeUndefined();
-		await act(async () => (setup.querySelector("header button") as HTMLButtonElement).click());
+		const start = [...setup.querySelectorAll("button")].find(b => b.textContent === "Start setup") as HTMLButtonElement;
+		await act(async () => start.click());
 		await settle();
-		expect(setup.textContent).toContain("Level: Small plans");
-		expect(setup.textContent).toContain("0 of 3 verified features toward Full plans");
+		// The run opened the guide pull request: the card asks for its review and offers what the record earned.
+		expect(setup.textContent).toContain("Your guide is ready to review");
+		expect(setup.querySelector(".rob-foot a")?.textContent).toMatch(/^Review pull request #42/);
+		expect(host.querySelector(".ws-head .stage-chip")?.textContent).toBe("Guide to review");
+		// The wiring pass ran on an ACP agent: the review says it was read-only by instruction only.
+		expect(setup.querySelector(".rob-readonly")?.textContent).toBe(
+			"Code reading was read-only by instruction only: the agent could run commands.",
+		);
 		const toggle = offer()!.querySelector("input")!;
 		expect(toggle.checked).toBe(false);
 		await act(async () => toggle.click());
@@ -329,8 +330,89 @@ describe("a repository's old addresses", () => {
 		expect(host.querySelector(".ws-head .ws-title")?.textContent).toBe("harbor");
 		expect(host.querySelector("#repo-setup")).toBeNull();
 		expect(host.textContent).not.toContain("Review earned settings");
-		expect(host.textContent).not.toContain("Finish setup");
+		expect(host.querySelector(".stage-chip")).toBeNull();
 		expect(host.querySelector("#repo-agents")).not.toBeNull();
+	});
+
+	it("that finished onboarding say agents can work there, with health and what is worth fixing", async () => {
+		await show("/repositories/7106");
+		expect(host.querySelector(".ws-head .stage-chip")?.textContent).toBe("Ready");
+		const setup = host.querySelector("#repo-setup")!;
+		for (const words of [
+			"Agents can work here",
+			"Trust level",
+			"Merged",
+			"Pull request #18",
+			"94% green",
+			"Worth fixing",
+		])
+			expect(setup.textContent).toContain(words);
+		const flaky = [...setup.querySelectorAll(".rob-fix li")].find(li => li.textContent?.includes("e2e (macos)"))!;
+		act(() => (flaky.querySelector("button") as HTMLButtonElement).click());
+		await settle();
+		expect(flaky.querySelector("a")?.textContent).toBe("Open work item");
+		// The history the old section led with is still there, folded, with how the code was read.
+		const fold = setup.querySelector(".rob-more")!;
+		expect(fold.textContent).toContain("CI history (30 days): 94% green on main");
+		expect(fold.querySelector(".rob-readonly")?.textContent).toBe(
+			"Code reading was read-only by its tools: the agent could only list and read files.",
+		);
+	});
+
+	it("whose weekly setup runs are on can turn them off from the fold", async () => {
+		await show("/repositories/7106");
+		const weekly = () =>
+			[...host.querySelectorAll("#repo-setup .rob-more label")]
+				.find(l => l.textContent?.includes("Run setup weekly"))!
+				.querySelector("input") as HTMLInputElement;
+		expect(weekly().checked).toBe(true);
+		await act(async () => weekly().click());
+		await settle();
+		expect((await client.user(ada).repository(7106)).readiness.weekly).toBe(false);
+		expect(weekly().checked).toBe(false);
+	});
+
+	it("whose setup failed say so with the server's words and offer to run it again", async () => {
+		await show("/repositories/7108");
+		expect(host.querySelector(".ws-head .stage-chip")?.textContent).toBe("Setup failed");
+		const setup = host.querySelector("#repo-setup")!;
+		expect(setup.querySelector("h2")?.textContent).toBe("Setup did not finish");
+		expect(setup.querySelector(".rob-failure")?.textContent).toContain("Nothing on this account pays for Claude Code");
+		expect(setup.textContent).not.toContain("Agents can work here");
+		expect(setup.textContent).not.toContain("Guide merged");
+		expect([...setup.querySelectorAll("button")].some(b => b.textContent === "Run setup again")).toBe(true);
+		// The weekly switch saved before the refusal is still there to turn off.
+		expect(setup.querySelector(".rob-more")?.textContent).toContain("Run setup weekly");
+	});
+
+	it("whose setup run loses its push answer show the failed card, not Ready", async () => {
+		await show("/repositories/7101", undefined, true, true);
+		const setup = host.querySelector("#repo-setup")!;
+		const start = [...setup.querySelectorAll("button")].find(b => b.textContent === "Start setup") as HTMLButtonElement;
+		await act(async () => start.click());
+		await settle();
+		expect(host.querySelector(".ws-head .stage-chip")?.textContent).toBe("Setup failed");
+		expect(setup.querySelector(".rob-failure")?.textContent).toContain(
+			"The push may not have completed. Run setup again.",
+		);
+		expect(setup.querySelector(".rob-tiles")).toBeNull();
+	});
+
+	it("whose guide pull request was closed unmerged ask for setup again, not Ready", async () => {
+		await show("/repositories/7109");
+		expect(host.querySelector(".ws-head .stage-chip")?.textContent).toBe("Guide not merged");
+		const setup = host.querySelector("#repo-setup")!;
+		expect(setup.querySelector("h2")?.textContent).toBe("The last guide pull request was closed without merging");
+		expect(setup.textContent).toContain("Closed pull request #31");
+		expect(setup.textContent).not.toContain("Guide merged");
+		const again = [...setup.querySelectorAll("button")].find(
+			b => b.textContent === "Run setup again",
+		) as HTMLButtonElement;
+		await act(async () => again.click());
+		await settle();
+		// The new run opens a new pull request rather than reusing the closed one.
+		expect(host.querySelector(".ws-head .stage-chip")?.textContent).toBe("Guide to review");
+		expect(setup.querySelector(".rob-foot a")?.textContent).toMatch(/^Review pull request #32/);
 	});
 
 	it("open its saved settings and its pull requests in the same place, with the way back to the overview", async () => {

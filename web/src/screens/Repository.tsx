@@ -51,6 +51,7 @@ import { RepositoryItems } from "./Items";
 import { type ItemsState } from "../state/items";
 import { offered } from "../../../server/src/factory/readiness-track";
 import { RepositorySetupChecks } from "../components/RepositorySetupChecks";
+import { onboardingStage, STAGE_CHIP, type OnboardingStage } from "../lib/repo-onboarding";
 import { RepositorySettings } from "./RepositorySettings";
 import { readTwice } from "../lib/retry";
 import { LoadError, Loading, SkeletonLines, SkeletonRows } from "../components/ui";
@@ -495,7 +496,7 @@ export function RepositoryPane({
 }: RepositoryPaneProps) {
 	const github = useGithub();
 	const { platform } = useApp();
-	/** The deployment offers Repo setup (WLP_REPO_SETUP): its section and the earned-settings link show only then. */
+	/** The deployment offers Repo setup (WLP_REPO_SETUP): its chip, card and earned-settings link show only then. */
 	const repoSetup = !!platform.info?.repoSetup;
 	const { access } = page;
 	const name = page.name ?? `Repository ${page.id}`;
@@ -524,7 +525,10 @@ export function RepositoryPane({
 							{owner}
 						</p>
 					) : null}
-					<h1 className="ws-title">{short}</h1>
+					<div className="ws-title-row">
+						<h1 className="ws-title">{short}</h1>
+						{repoSetup && page.view ? <StageChip stage={onboardingStage(page.view)} /> : null}
+					</div>
 					{page.name === null && page.view !== null ? (
 						<p className="home-account">
 							Nothing here says what it is called: no agent of yours is on it, and GitHub was not heard on it. {page.id}{" "}
@@ -543,7 +547,7 @@ export function RepositoryPane({
 											? { href: "#repo-setup" }
 											: linkProps({ name: "repository", id: page.id }))}
 									>
-										Review earned settings in Repo setup
+										Review earned settings
 									</a>
 								)}
 							</p>
@@ -663,5 +667,15 @@ function TabCount({ word, count }: { word: string; count: number | null }) {
 			{word}
 			{count !== null && count > 0 ? <span className="ws-tab-count">{count}</span> : null}
 		</>
+	);
+}
+
+/** Where the repository stands in onboarding, beside its name: the same words the Home card and setup card use. */
+function StageChip({ stage }: { stage: OnboardingStage }) {
+	const { label, tone } = STAGE_CHIP[stage];
+	return (
+		<a className={`stage-chip stage-chip-${tone}`} href="#repo-setup">
+			{label}
+		</a>
 	);
 }

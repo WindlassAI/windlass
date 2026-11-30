@@ -80,6 +80,8 @@ async function createPlatformClient(): Promise<PlatformClient> {
 			github: params.get("github") !== "off",
 			// `?repoSetup=off` a deployment without Repo setup (WLP_REPO_SETUP unset).
 			repoSetup: params.get("repoSetup") !== "off",
+			// `?setupError=1` every setup run ends with an error and no guide pull request.
+			setupError: params.get("setupError") === "1",
 			sandbox: params.get("sandbox") === "e2b" ? "e2b" : "docker",
 			usage: usage === "low" || usage === "used" || usage === "full" ? usage : undefined,
 			// `?billing=exempt|free|free-low|free-used|pro|pro-capped|pro-past-due` a deployment with plans, the account in that state (`MockBillingState`).
