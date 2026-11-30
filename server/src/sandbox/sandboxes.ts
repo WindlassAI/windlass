@@ -9,8 +9,15 @@ import type { SnapshotSource } from "./snapshot-key.js";
 
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import { sandboxSlots, type MachineSlotCapacity, type SandboxProfile, type SandboxProfileId } from "../contract.js";
+import {
+	sandboxSlots,
+	type HarnessId,
+	type MachineSlotCapacity,
+	type SandboxProfile,
+	type SandboxProfileId,
+} from "../contract.js";
 import { CLAUDE, machineHarness } from "./harnesses.js";
+import { hostedAgentScreenshots } from "./hosted-settings.js";
 import {
 	type ConnectOptions,
 	type CreateSandboxInput,
@@ -117,6 +124,8 @@ export class DockerSandboxHandle implements TurnSandbox {
 		/** The image the container was made from (`SandboxHandle.image`). */
 		readonly image?: string,
 		session?: string,
+		/** Made from the screenshots image; absent for a container made before each was labelled with its image. */
+		readonly screenshots?: boolean,
 	) {
 		markTurnSandbox(this);
 		// The user names the lease in the relay, whose ceiling per user counts by it.
@@ -378,7 +387,8 @@ export class DockerSandboxHandle implements TurnSandbox {
 
 interface Inspected {
 	session?: string;
-	screenshots: boolean;
+	/** Made from the screenshots image; absent for a container made before each was labelled with its image. */
+	screenshots?: boolean;
 	snapshot?: SnapshotSource;
 	/** The Docker image id the container was made from. */
 	image?: string;
@@ -499,6 +509,8 @@ export type DockerSandboxOptions = {
 	/** The sandbox image; windlass-platform-sandbox:latest when left out. */
 	image?: string;
 	shotsImage?: string;
+	/** Hosted (`machine: null`): the agents whose screenshots image the deployment has (`config.hostedAgentScreenshots`). Absent: none. */
+	agentScreenshots?: readonly HarnessId[];
 	/**
 	 * Runs the Git mirror allocator and save helpers: the pinned base sandbox image, never a
 	 * session's own (a harness image, or a snapshot committed after setup). `image` when left out.
@@ -532,12 +544,15 @@ export type DockerSandboxOptions = {
 			ownVolumeName?(uid: string, sandbox: string): string;
 			sessionRelay?: never;
 			harness?: never;
+			harnessShotsImage?: never;
 	  }
 	| {
 			/** Runner-issued placeholder and immutable helper identity for a new Claude session. */
 			machine: string;
 			image: string;
 			harness?: "claude" | "opencode" | "codex";
+			/** The runner's pin of this agent's screenshots image (sandbox/harness/build.sh, shots); none on an older runner. */
+			harnessShotsImage?: string;
 			sessionRelay(): Promise<{ env: string[]; nonce: string }>;
 			ownVolumeName?: never;
 	  }
@@ -615,7 +630,8 @@ export class DockerSandboxes implements Sandboxes {
 			session: labels[LABEL + ".session"],
 			ownData,
 			sharedData: ownName !== undefined && SESSION_VOLUME_PROFILES.includes(profile) && data !== undefined && !ownData,
-			screenshots: labels[variantLabel] === "shots",
+			// Absent on a container made before every one was labelled with its image.
+			screenshots: variantLabel in labels ? labels[variantLabel] === "shots" : undefined,
 			snapshot: sourceFromLabels(labels),
 			memory: Number(memory),
 			image: /^sha256:[a-f0-9]{64}$/.test(image ?? "") ? image : undefined,
@@ -725,17 +741,15 @@ export class DockerSandboxes implements Sandboxes {
 			throw new SandboxUserError("Hosted agents need a configured platform model relay.");
 		const supported =
 			this.options.machine === null ? input.profile === "docker-hardened" : agent.profiles.includes(input.profile);
-		if (harness && (!supported || input.screenshots))
-			throw new SandboxUserError(`${agent.name} requires the hardened ${agent.name} image.`);
-		const base =
-			harness && this.options.machine === null
-				? process.env[`WLP_${harness.toUpperCase()}_IMAGE`] || `windlass-platform-${harness}:dev`
-				: input.screenshots
-					? this.shotsImage
-					: this.image;
+		if (harness && !supported) throw new SandboxUserError(`${agent.name} requires the hardened ${agent.name} image.`);
+		// Hosted, an agent whose screenshots image the deployment does not list gets its base image (hosted-settings.ts).
+		const screenshots =
+			!!input.screenshots &&
+			(this.options.machine !== null || hostedAgentScreenshots(harness, this.options.agentScreenshots ?? []));
+		const base = harness ? this.harnessImage(harness, screenshots) : screenshots ? this.shotsImage : this.image;
 		const selected =
 			input.fromSnapshot && !harness
-				? await this.snapshots(base, !!input.screenshots)
+				? await this.snapshots(base, screenshots)
 						.select(input.fromSnapshot, input.uid, input.profile)
 						.catch(() => null)
 				: null;
@@ -796,12 +810,13 @@ export class DockerSandboxes implements Sandboxes {
 				"--label",
 				`${LABEL}.profile=${input.profile}`,
 				...(this.machine === "" ? [] : ["--label", `${MACHINE_LABEL}=${this.machine}`]),
+				// The image it was made from, which a connect reports (`DockerSandboxHandle.screenshots`) and a snapshot keeps.
+				"--label",
+				variantLabel + "=" + (screenshots ? "shots" : "base"),
 				...(selected && input.fromSnapshot
 					? [
 							"--label",
 							candidateLabel + "=" + (input.fromSnapshot.writer ? selected.key : ""),
-							"--label",
-							variantLabel + "=" + (input.screenshots ? "shots" : "base"),
 							"--label",
 							attemptLabel + "=" + input.fromSnapshot.attempt,
 						]
@@ -845,11 +860,11 @@ export class DockerSandboxes implements Sandboxes {
 				return this.create({ ...input, fromSnapshot: undefined });
 			if (harness && /No such image|pull access denied|not found/i.test(message))
 				throw new Error(
-					`Missing harness image ${image}. Build it with sandbox/harness/build.sh ${harness} or preload the configured image.`,
+					`Missing harness image ${image}. Build it with ${screenshots ? "WLP_SANDBOX_VARIANT=shots " : ""}sandbox/harness/build.sh ${harness} or preload the configured image.`,
 				);
 			if (/No such image|pull access denied|not found/i.test(message))
 				throw new Error(
-					`the sandbox image ${image} is missing; run ${input.screenshots ? "WLP_SANDBOX_VARIANT=shots " : ""}sandbox/build.sh (${message})`,
+					`the sandbox image ${image} is missing; run ${screenshots ? "WLP_SANDBOX_VARIANT=shots " : ""}sandbox/build.sh (${message})`,
 				);
 			throw new Error(`could not create the sandbox: ${message}`);
 		}
@@ -861,6 +876,25 @@ export class DockerSandboxes implements Sandboxes {
 			throw new Error(`could not set up the workspace: ${init.stderr.trim()}`);
 		}
 		return id;
+	}
+
+	/**
+	 * A harness sandbox's image: hosted, `WLP_<HARNESS>_IMAGE` or the local build, and for screenshots
+	 * `WLP_<HARNESS>_SHOTS_IMAGE` or `windlass-platform-<harness>-shots` (sandbox/harness/build.sh); on a machine,
+	 * the runner's pins.
+	 */
+	private harnessImage(harness: string, shots: boolean): string {
+		const suffix = shots ? "-shots" : "";
+		if (this.options.machine === null)
+			return (
+				process.env[`WLP_${harness.toUpperCase()}${shots ? "_SHOTS" : ""}_IMAGE`] ||
+				`windlass-platform-${harness}${suffix}:dev`
+			);
+		if (!shots) return this.image;
+		// A guard: the runner asks for screenshots only where it pinned this agent's screenshots image (Executor.agentScreenshots).
+		if (!this.options.harnessShotsImage)
+			throw new Error("A screenshots sandbox was asked of a runner without its image.");
+		return this.options.harnessShotsImage;
 	}
 
 	private async dropOwnVolume(uid: string, id: string) {
@@ -982,7 +1016,7 @@ export class DockerSandboxes implements Sandboxes {
 		const name = containerName(id);
 		// Re-resolve the selected pin: a mutable tag may have moved during setup.
 		const base = found.screenshots ? this.shotsImage : this.image;
-		return this.snapshots(base, found.screenshots).save(name, found.uid, found.profile, source);
+		return this.snapshots(base, found.screenshots === true).save(name, found.uid, found.profile, source);
 	}
 
 	async sweepSnapshots(retained: (uid: string) => Promise<ReadonlySet<string> | null>) {
@@ -1072,6 +1106,7 @@ export class DockerSandboxes implements Sandboxes {
 			() => this.limits().free,
 			found.image,
 			found.session,
+			found.screenshots,
 		);
 	}
 

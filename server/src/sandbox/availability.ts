@@ -44,6 +44,8 @@ import {
 	machineHarness,
 	machineHarnesses,
 	machinePayerProblem,
+	machineScreenshots,
+	reportsScreenshots,
 	signInWords,
 	windlassProvider,
 	worksWithoutAsking,
@@ -91,15 +93,24 @@ export type ListedProfile = Pick<SandboxProfile, "id" | "available" | "platformK
 /** An agent as a machine's runner last reported it, with the account's keys and plans applied. */
 export type ReportedAgent = Pick<
 	NonNullable<MachineSummary["harnesses"]>[number],
-	"id" | "signIn" | "method" | "modes" | "platformKeys" | "machineProviders" | "keyRelay" | "paysWith"
+	"id" | "signIn" | "method" | "modes" | "platformKeys" | "machineProviders" | "keyRelay" | "paysWith" | "screenshots"
 >;
-export type MachineFacts = Pick<MachineSummary, "name" | "os" | "arch" | "allowedProfiles" | "egress" | "warnings"> & {
+export type MachineFacts = Pick<
+	MachineSummary,
+	"name" | "os" | "arch" | "allowedProfiles" | "egress" | "warnings" | "screenshots"
+> & {
 	profiles: readonly ListedProfile[];
 	harnesses?: readonly ReportedAgent[];
 };
 export type HostedProfile = ListedProfile;
 export type Place =
-	| { kind: "hosted"; profiles: readonly HostedProfile[]; egress?: EgressMode }
+	| {
+			kind: "hosted";
+			profiles: readonly HostedProfile[];
+			egress?: EgressMode;
+			/** The agents other than Windlass whose screenshots image the deployment has (`WLP_HOSTED_AGENT_SCREENSHOTS`). Absent: none. */
+			agentScreenshots?: readonly HarnessId[];
+	  }
 	| { kind: "machine"; machine: MachineFacts };
 
 /** What the account can pay with. A machine's report already says what pays for its agents; these decide Hosted, and Windlass anywhere. */
@@ -524,6 +535,16 @@ export function isLaunchRefusal(error: unknown): boolean {
 	return isRefusal(error) && (LAUNCH_REFUSALS as readonly unknown[]).includes((error as { code?: unknown }).code);
 }
 
+/**
+ * Whether the agent files screenshots with its report here: its record allows it on this profile and, for an agent
+ * other than Windlass, the place has its screenshots image (the deployment's list, the runner's report).
+ */
+function screenshotsHere({ agent, place }: Ask, profile: SandboxProfileId): boolean {
+	if (!reportsScreenshots(agent, profile)) return false;
+	if (!machineHarness(agent)) return true;
+	return place.kind === "hosted" ? !!place.agentScreenshots?.includes(agent) : machineScreenshots(place.machine, agent);
+}
+
 function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {
 	const { agent, role, place } = ask;
 	const acp = machineHarness(agent);
@@ -544,7 +565,7 @@ function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {
 			code: "checks_sandboxed",
 			message: `The platform runs your repository's saved checks in a sandbox like ${name}'s: without network or environment variables, and with the home's caches read-only.`,
 		});
-	if (unattended(role) && !caps.reportScreenshots)
+	if (unattended(role) && !screenshotsHere(ask, profile))
 		notes.push({ code: "no_screenshots", message: `${name} files no screenshots with its report.` });
 	if (acp && caps.platformTools.includes("publish"))
 		notes.push({ code: "publish_asks_every_time", message: `${name} asks you every time it wants to publish.` });

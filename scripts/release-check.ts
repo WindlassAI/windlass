@@ -13,6 +13,10 @@ const refs = {
 	claude: prefix + "windlass-platform-claude",
 	codex: prefix + "windlass-platform-codex",
 	opencode: prefix + "windlass-platform-opencode",
+	// Each agent built on the screenshots sandbox image (sandbox/harness/build.sh, WLP_SANDBOX_VARIANT=shots).
+	"claude-shots": prefix + "windlass-platform-claude-shots",
+	"codex-shots": prefix + "windlass-platform-codex-shots",
+	"opencode-shots": prefix + "windlass-platform-opencode-shots",
 };
 type Role = keyof typeof refs;
 const roles = Object.keys(refs) as Role[];
