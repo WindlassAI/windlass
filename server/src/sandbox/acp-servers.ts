@@ -4,17 +4,21 @@
  *
  * What the agent is given is held to what Windlass is given of the same servers, or less:
  *
- *   asking     Such an agent cannot be held to asking before a server's tools run (OpenCode: its commands can
- *              answer or rewrite its permission rules; docs/known-limitations.md). So it gets only the servers the
+ *   asking     An agent that cannot be held to asking before a server's tools run (OpenCode: its commands can
+ *              answer or rewrite its permission rules; docs/known-limitations.md) gets only the servers the
  *              person set to run without asking, and none in a turn that starts with text from someone else in the
- *              session. Text it reads later in the turn does not cut them off, as Windlass's taint does.
+ *              session. Text it reads later in the turn does not cut them off, as Windlass's taint does. An agent
+ *              that can be held to it (`asks`: Claude Code, by rules written for the session) gets the others too,
+ *              named in `ask`, and is asked about every server once the session holds such text, as Windlass is;
+ *              in a work item's turn, where nobody answers, it gets none it would have to ask about.
  *   names      A name that could pass for the platform's server or one of its tools is left out
  *              (`shadowsPlatformServer`), and so is one under which a tool would take the name of one of the agent's
  *              own (`AcpProfile.ownTools`): `<server>_<tool>` replaces the agent's tool of that name. A remote server
  *              picks its own tools, so the name is what is checked.
  *   commands   A server started by a command runs as the agent's child, outside any command sandbox of the agent's
  *              own. Where the agent's commands are held in one (`AcpProfile.sandboxedOn`), it is left out; where they
- *              are not, it can do no more than the agent's commands can.
+ *              are not, it can do no more than the agent's commands can. An agent whose image admits a server only
+ *              by its address (`addressOnly`) gets none.
  *   secrets    `${NAME}` in `env` and `headers` is read only from what the agent's commands get (`commandSecrets`),
  *              so a server holds no value its commands were not given. A server that reads another is left out. `${NAME}` anywhere else (`command`, `args`, `url`) is not read by
  *              the platform either (`definitionReads`): such a server is left out rather than handed the text as written.
@@ -39,6 +43,9 @@ export type AcpMcpServer =
 
 export interface AcpServerPlan {
 	servers: AcpMcpServer[];
+	/** Of `servers`, by name: those the agent asks about before each of their tools, and those it runs without asking. Only for an agent that `asks`. */
+	ask: string[];
+	unasked: string[];
 	/**
 	 * The saved servers not given, each with why in one clause. Disabled ones are not listed. `repeats`: the same
 	 * every turn whatever the turn holds (a server set to be asked about), so said once per session.
@@ -58,8 +65,14 @@ export interface AcpServerTerms {
 	commands: boolean;
 	/** What `${NAME}` reads: the values that reach MCP servers in this sandbox. */
 	values: Readonly<Record<string, string>>;
-	/** Whether the session holds text from someone else as the turn starts: then no server is given. */
+	/** Whether the session holds text from someone else as the turn starts: then no server runs without asking. */
 	outsideText: boolean;
+	/** Whether the agent is held to asking before a server's tools, by rules of the platform's naming each server. */
+	asks?: boolean;
+	/** Whether nobody answers the turn's questions (a work item's): then no server that would be asked about. */
+	unattended?: boolean;
+	/** Why the agent takes no server started by a command, where its image admits a server only by its address. */
+	addressOnly?: string;
 	/** The agent's own tool names and permission keys (`AcpProfile.ownTools`). */
 	ownTools: readonly string[];
 	/** A hosted sandbox's limited network; absent where the sandbox's network is not limited by host. */
@@ -96,6 +109,13 @@ export function shadowsOwnTool(name: string, ownTools: readonly string[]): boole
 	const read = name.toLowerCase().replace(/[^a-z0-9_-]/g, "_");
 	return ownTools.some(tool => tool === read || tool.startsWith(`${read}_`));
 }
+
+/**
+ * A name a permission rule can hold for one server alone, for an agent that names a tool `mcp__<server>__<tool>` and
+ * reads every character but a letter, a digit, `_` or `-` as `_`: none of those characters, and no `__`, so that no
+ * two names read the same and none reads as another server with a tool.
+ */
+const RULE_NAME = /^[A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*$/;
 
 /** The pairs of `env` or `headers` with each `${NAME}` read; the first name with no value instead, where one has none. */
 function pairs(raw: unknown, values: Readonly<Record<string, string>>): Pair[] | { missing: string } {
@@ -153,7 +173,7 @@ function unreachable(url: string, network: ServerNetwork | undefined): string | 
 
 /** What the saved servers become in `session/new` for one turn of an agent, by `terms`. */
 export function acpServerPlan(saved: readonly TurnPersonalServer[], terms: AcpServerTerms): AcpServerPlan {
-	const plan: AcpServerPlan = { servers: [], left: [] };
+	const plan: AcpServerPlan = { servers: [], ask: [], unasked: [], left: [] };
 	const leave = (name: string, why: string, repeats?: true) =>
 		plan.left.push({ name, why, ...(repeats && { repeats }) });
 	const agent = terms.agent;
@@ -163,12 +183,24 @@ export function acpServerPlan(saved: readonly TurnPersonalServer[], terms: AcpSe
 		const url = typeof definition.url === "string" ? definition.url : null;
 		if (command === null && url === null) continue;
 		const args = Array.isArray(definition.args) ? definition.args.map(String) : [];
-		if (unasked !== true) {
+		if (unasked !== true && !terms.asks) {
 			leave(name, `${agent} cannot be made to ask before its tools run, and it is set to be asked about`, true);
 			continue;
 		}
-		if (terms.outsideText) {
+		if (terms.outsideText && !terms.asks) {
 			leave(name, `this session holds text from someone else, and ${agent} would run its tools without asking`);
+			continue;
+		}
+		// Asked about as the person set, and whatever they set once text from someone else is in the session.
+		const asked = unasked !== true || terms.outsideText;
+		if (asked && terms.unattended) {
+			leave(
+				name,
+				unasked !== true
+					? "it is set to be asked about, and nobody answers a work item's questions"
+					: "this session holds text from someone else, so its tools would be asked about, and nobody answers a work item's questions",
+				...(unasked !== true ? [true as const] : []),
+			);
 			continue;
 		}
 		if (shadowsPlatformServer(name)) {
@@ -177,6 +209,18 @@ export function acpServerPlan(saved: readonly TurnPersonalServer[], terms: AcpSe
 		}
 		if (shadowsOwnTool(name, terms.ownTools)) {
 			leave(name, `its tools could take the names of ${agent}'s own: save it under another name`);
+			continue;
+		}
+		if (terms.asks && !RULE_NAME.test(name)) {
+			leave(name, `${agent} reads its name as another could be read ("." or "__"): save it under another name`);
+			continue;
+		}
+		if (command !== null && terms.addressOnly !== undefined) {
+			leave(
+				name,
+				`it is started by a command, and ${agent} takes only servers reached at an address: ${terms.addressOnly}`,
+				true,
+			);
 			continue;
 		}
 		if (command !== null && !terms.commands) {
@@ -211,6 +255,7 @@ export function acpServerPlan(saved: readonly TurnPersonalServer[], terms: AcpSe
 				continue;
 			}
 		}
+		if (terms.asks) (asked ? plan.ask : plan.unasked).push(name);
 		if (command !== null) plan.servers.push({ name, command, args, env: read });
 		else
 			plan.servers.push({
@@ -232,7 +277,10 @@ export function withTransports(plan: AcpServerPlan, mcp: { http?: unknown; sse?:
 	const dropped = plan.servers.filter(server => !takes(server)).map(server => server.name);
 	if (dropped.length === 0) return plan;
 	return {
+		...plan,
 		servers: plan.servers.filter(takes),
+		ask: plan.ask.filter(name => !dropped.includes(name)),
+		unasked: plan.unasked.filter(name => !dropped.includes(name)),
 		left: [
 			...plan.left,
 			...dropped.map(name => ({ name, why: "the agent takes no MCP server reached at an address" })),

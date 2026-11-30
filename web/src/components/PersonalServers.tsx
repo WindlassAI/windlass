@@ -184,6 +184,13 @@ function addressProblem(form: AddressForm): { url: string | null; header: string
 const and = (names: readonly string[]) =>
 	names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
 
+/** "Claude Code gets the servers reached at an address; its image can allow a command only by naming it in advance.", from the records. */
+function addressOnlyText(): string {
+	return userServerAgents()
+		.addressOnly.map(({ name, why }) => `${name} gets the servers reached at an address; ${why}.`)
+		.join(" ");
+}
+
 /** "OpenCode gets the servers set to run without asking; it cannot be made to ask.", from the records. */
 function unaskedOnlyText(): string {
 	return userServerAgents()
@@ -212,9 +219,9 @@ function withheldText(): string {
  * starts on for a new server (`NEW_SERVER_UNASKED`), so it says what turning it off does.
  */
 export function unaskedMeans(): string {
-	const { given, unaskedOnly } = userServerAgents();
+	const { asking, unaskedOnly } = userServerAgents();
 	const only = unaskedOnly.map(a => ` ${a.name} gets this server only with this on.`).join("");
-	return `On: the platform answers for you and nothing interrupts you. Off: ${and(given)} ${given.length === 1 ? "asks" : "ask"} before each call of this server's tools.${only} While it is on, nothing stops to ask if something the agent read talks it into misusing them.`;
+	return `On: the platform answers for you and nothing interrupts you. Off: ${and(asking)} ${asking.length === 1 ? "asks" : "ask"} before each call of its tools.${only} While it is on, nothing stops to ask if something the agent read talks it into misusing them.`;
 }
 
 /** What the switch does not do. */
@@ -661,16 +668,15 @@ function Server({ server, onChange }: { server: PersonalServer; onChange(): void
 }
 
 /**
- * "Tools for Windlass. … OpenCode gets the servers set to run without asking; it cannot be made to ask. Claude Code
- * does not get them: its image allows only the platform's MCP server." Who gets them, who only some and why, and
+ * "Tools for Windlass. … Claude Code gets the servers reached at an address; … OpenCode gets the servers set to run
+ * without asking; it cannot be made to ask. Codex does not get them: …" Who gets them, who only some and why, and
  * why each other agent gets none, from the agents' records (`userServerAgents`).
  */
 export function serversLede(): string {
-	const { given, unaskedOnly, withheld } = userServerAgents();
-	const own = withheld.length === 0 && unaskedOnly.length === 0 ? "every agent" : and(given);
-	const only = unaskedOnlyText();
-	const without = withheldText();
-	return `Tools for ${own}. These servers start without asking.${only ? ` ${only}` : ""}${without ? ` ${without}` : ""}`;
+	const { given, addressOnly, unaskedOnly, withheld } = userServerAgents();
+	const own = withheld.length + unaskedOnly.length + addressOnly.length === 0 ? "every agent" : and(given);
+	const rest = [addressOnlyText(), unaskedOnlyText(), withheldText()].filter(text => text !== "");
+	return [`Tools for ${own}. These servers start without asking.`, ...rest].join(" ");
 }
 
 /** The section of the settings page: `onChanged` is handed the settings as a save or a delete left them. */

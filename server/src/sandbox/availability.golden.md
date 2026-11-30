@@ -256,12 +256,12 @@ no repository; every other kind of work has one.
 | windlass | part | Hosted Open | none |
 | windlass | part | machine Open | none |
 | windlass | part | machine Strict | none |
-| claude | session | Hosted Open | publish_asks_every_time, own_mcp_servers_not_passed |
-| claude | session | machine Open | publish_asks_every_time, own_mcp_servers_not_passed |
-| claude | quick | Hosted Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| claude | quick | machine Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| claude | part | Hosted Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| claude | part | machine Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| claude | session | Hosted Open | publish_asks_every_time, own_mcp_servers_address_only |
+| claude | session | machine Open | publish_asks_every_time, own_mcp_servers_address_only |
+| claude | quick | Hosted Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_address_only |
+| claude | quick | machine Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_address_only |
+| claude | part | Hosted Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_address_only |
+| claude | part | machine Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_address_only |
 | opencode | session | Hosted Open | publish_asks_every_time, own_mcp_servers_unasked_only |
 | opencode | session | machine Open | publish_asks_every_time, own_mcp_servers_unasked_only |
 | opencode | quick | Hosted Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |

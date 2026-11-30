@@ -50,12 +50,16 @@ export interface HarnessCapabilities {
 	/**
 	 * How the person's own MCP servers (Settings) reach it: written into its configuration file in the sandbox
 	 * ("config-file", Windlass's, which asks before their tools as the person set); declared in its `session/new`
-	 * (ACP's `mcpServers`, acp-servers.ts), only those set to run without asking, since the agent cannot be held to
-	 * asking (`unaskedOnly`, why in one clause), and a server started by a command only where the agent's commands
-	 * are not held in a sandbox of its own (`sandboxedOn`); or not at all (`withheld`, why in one clause). Settings
-	 * and the launch form say each clause after the agent's name.
+	 * (ACP's `mcpServers`, acp-servers.ts); or not at all (`withheld`, why in one clause). In `session/new`, an agent
+	 * that cannot be held to asking gets only those set to run without asking (`unaskedOnly`, why in one clause); one
+	 * that can asks before their tools as the person set, by rules the platform writes for the session
+	 * (`AcpQuirks.serverRules`). One whose image admits a server only by its address gets none started by a command
+	 * (`addressOnly`, why in one clause). Settings and the launch form say each clause after the agent's name.
 	 */
-	userServers: "config-file" | { via: "session-new"; unaskedOnly: string } | { withheld: string };
+	userServers:
+		| "config-file"
+		| { via: "session-new"; unaskedOnly?: string; addressOnly?: string }
+		| { withheld: string };
 	/** Whether a project's own MCP servers wait for the person's approval before they start. */
 	projectServerApproval: boolean;
 	/** The user's saved checks, run before the turn is called done: by Windlass as required checks, or by the platform between the agent's prompts (platform-checks.ts). */
@@ -279,15 +283,24 @@ export const CLAUDE: AcpProfile = {
 	itemSignIns: ["subscription", "api-key"],
 	items: true,
 	subtasks: true,
-	// Its adapter takes the platform's MCP server itself (platform-tools.ts). Its image's managed settings allow that
-	// server only (`allowManagedMcpServersOnly`, sandbox/harness/claude/managed-settings.json), so a person's are refused.
+	// Its adapter takes the platform's MCP server itself (platform-tools.ts), and the person's own in `session/new`. Its
+	// image's managed settings (sandbox/harness/claude/managed-settings.json) take MCP servers from no file of the
+	// home's or a repository's and from no plugin, so only what `session/new` declares starts; of those the allowlist
+	// admits a server by its address, and a command only if the image named it exactly, so none started by a command.
+	// It is held to asking: an ask rule written for the session is asked about in every mode, with no "always", and
+	// outranks any allow rule a repository's or the home's settings hold (docs/known-limitations.md).
 	capabilities: acpCapabilities({
 		platformTools: MCP_PLATFORM_TOOLS,
 		modes: "launch",
 		backups: true,
 		reportScreenshots: true,
-		userServers: { withheld: "its image allows only the platform's MCP server" },
+		userServers: {
+			via: "session-new",
+			addressOnly: "its image can allow a command only by naming it in advance",
+		},
 	}),
+	// It names a server's tool `mcp__<server>__<tool>`, which none of its own is: no name of a server can take one.
+	ownTools: { version: "0.109.0", names: [] },
 	keyProviders: ["anthropic"],
 	planProviders: ["anthropic"],
 	ownMachineLogin: true,
@@ -389,16 +402,19 @@ export const CODEX: AcpProfile = {
 	subtasks: true,
 	// Its image's wlp-acp-mcp serves the platform's MCP server on the one URL its requirements.toml allows; an older
 	// image without it says so, and the turn runs without the tools (acp-harness.ts). Its collaboration plan mode is
-	// chosen per prompt. Its modes are the profile's (codex-modes.ts). requirements.toml allows that server only: Codex
-	// starts an MCP server outside its command sandbox (docs/codex.md), so a person's are not handed to it.
+	// chosen per prompt. Its modes are the profile's (codex-modes.ts). requirements.toml allows a server only by its
+	// exact name with its exact address or command (no pattern), and is read from the image alone: nothing a session
+	// declares can be added to it, and without the list Codex would also start a server a repository's skill names
+	// (docs/codex.md). So a person's are not handed to it.
 	capabilities: acpCapabilities({
 		platformTools: MCP_PLATFORM_TOOLS,
 		planMode: true,
 		modes: "profile",
 		backups: true,
 		reportScreenshots: true,
-		// Codex would start any other outside its command sandbox (docs/codex.md), which is why its image allows none.
-		userServers: { withheld: "its image allows only the platform's MCP server" },
+		userServers: {
+			withheld: "its image allows servers only by names fixed when it is built",
+		},
 	}),
 	keyProviders: ["openai"],
 	planProviders: ["openai"],
@@ -923,22 +939,38 @@ export function userServersWithheld(id: HarnessId | undefined): string | null {
 /** Why an agent gets only the person's servers set to run without asking (`userServers`); null where that is not so. */
 export function userServersUnaskedOnly(id: HarnessId | undefined): string | null {
 	const reach = capabilitiesOf(id).userServers;
-	return typeof reach === "object" && "unaskedOnly" in reach ? reach.unaskedOnly : null;
+	return typeof reach === "object" && "via" in reach ? (reach.unaskedOnly ?? null) : null;
 }
 
+/** Why an agent gets none of the person's servers started by a command (`userServers`); null where that is not so. */
+export function userServersAddressOnly(id: HarnessId | undefined): string | null {
+	const reach = capabilitiesOf(id).userServers;
+	return typeof reach === "object" && "via" in reach ? (reach.addressOnly ?? null) : null;
+}
+
+/** Whether the agent asks before a server's tools as the person set: Windlass, and an agent in `session/new` that can be held to it. */
+export const asksAsSet = (caps: HarnessCapabilities): boolean =>
+	caps.userServers === "config-file" ||
+	(typeof caps.userServers === "object" && "via" in caps.userServers && caps.userServers.unaskedOnly === undefined);
+
 /**
- * Which agents are handed the person's own MCP servers, which only those set to run without asking, and which none,
- * by name, with why for each of the last two (`userServers`), for the settings that save them: "every agent" would
- * promise what an agent without them never gets.
+ * Which agents are handed the person's own MCP servers as saved, which only those reached at an address, which only
+ * those set to run without asking, and which none, by name, with why for each of the last three (`userServers`), for
+ * the settings that save them: "every agent" would promise what an agent without them never gets. `asking`: the
+ * agents that ask before a server's tools as the person set.
  */
 export function userServerAgents(): {
 	given: string[];
+	asking: string[];
+	addressOnly: { name: string; why: string }[];
 	unaskedOnly: { name: string; why: string }[];
 	withheld: { name: string; why: string }[];
 } {
 	const ids: HarnessId[] = ["windlass", ...Object.values(machineHarnesses).map(h => h.id)];
 	const out = {
 		given: [] as string[],
+		asking: [] as string[],
+		addressOnly: [] as { name: string; why: string }[],
 		unaskedOnly: [] as { name: string; why: string }[],
 		withheld: [] as { name: string; why: string }[],
 	};
@@ -946,9 +978,12 @@ export function userServerAgents(): {
 		const name = harnessName(id);
 		const withheld = userServersWithheld(id);
 		const unasked = userServersUnaskedOnly(id);
+		const address = userServersAddressOnly(id);
 		if (withheld !== null) out.withheld.push({ name, why: withheld });
 		else if (unasked !== null) out.unaskedOnly.push({ name, why: unasked });
+		else if (address !== null) out.addressOnly.push({ name, why: address });
 		else out.given.push(name);
+		if (withheld === null && asksAsSet(capabilitiesOf(id))) out.asking.push(name);
 	}
 	return out;
 }

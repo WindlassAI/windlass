@@ -126,6 +126,19 @@ details.
   page says so before one is saved; nothing asks again in a session. On Docker with the Windlass
   sandbox profile, Windlass's data is the user's volume, with the records of the user's other sessions
   in it. A `docker-hardened` sandbox has a data volume of its own.
+- **Claude Code gets only the user's own MCP servers reached at an address, and its asking is as firm as its
+  asking about commands.** Its image's allowlist admits a remote server by a URL pattern and a command only by its
+  exact text, which the image cannot know, so a server started by a command is left out. For a server to be asked
+  about, the platform writes an ask rule for the session; Claude Code asks about it in every mode with no "always",
+  and no settings file of a repository's or the home's can allow it instead. A command of its own can still reach
+  the same address itself: a server's `${NAME}` is read only from the secrets the session's commands were given, so
+  where commands run without asking (`bypassPermissions`), the question guards the tool, not the server. Plugins
+  from a marketplace no longer load in Claude Code sessions: the image knows no marketplace, since a plugin's MCP
+  server would otherwise pass the allowlist.
+- **Codex gets none of the user's own MCP servers.** Its `requirements.toml` allows a server only by a name and an
+  address or command written into the image, and Codex reads it from nowhere a session could add to. Handing them
+  over needs either a list written for each session by something the agent's user cannot change, or the list
+  replaced by a rule on where a server comes from, once it is shown that Codex then starts none a repository names.
 - **OpenCode gets only the user's own MCP servers set to run without asking.** On the Open profiles OpenCode's
   commands are not confined, and nothing holds OpenCode to asking before a server's tools: its local server
   (`opencode acp`, 127.0.0.1) takes answers to its permission requests without a password, so a process left by one

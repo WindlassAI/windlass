@@ -972,7 +972,7 @@ and up to 32 model IDs. The Settings screen uses these actions to add, check, re
 
 ### MCP servers of the user's own
 
-Defined once, available to the user's Windlass and OpenCode sessions (an issue tracker, a docs search), never read
+Defined once, available to the user's Windlass, Claude Code and OpenCode sessions (an issue tracker, a docs search), never read
 from a repository (a repository's are in `.windlass/config.json`: [A project's MCP servers](#a-projects-mcp-servers)).
 
 - **Which agents** (`userServers` on each agent's record, `server/src/sandbox/harnesses.ts`; the settings section,
@@ -982,8 +982,26 @@ from a repository (a repository's are in `.windlass/config.json`: [A project's M
   | --- | --- | --- | --- |
   | Windlass | its configuration file (below) | every profile; asked about as the person set | every profile; asked about as the person set |
   | OpenCode | `session/new`'s `mcpServers` (`server/src/sandbox/acp-servers.ts`), not through `wlp-acp-mcp` | Open, hosted and machine: only servers set to run without asking; on a hosted sandbox limited to named hosts, only at a host it reaches (or the sandbox's loopback) | the same, without the host check: OpenCode has no command sandbox of its own, so the server can do no more than its commands |
-  | Claude Code | none | its image's managed settings allow only the platform's server (`allowManagedMcpServersOnly`) | the same |
-  | Codex | none | `requirements.toml` allows only the platform's server: Codex starts an MCP server outside its command sandbox | the same |
+  | Claude Code | `session/new`'s `mcpServers`, with permission rules for the session (`_meta.claudeCode.options.settings`) | asked about as the person set; in a work item's turn only those it need not ask about; the host check as for OpenCode | none: its image's allowlist can name a command only exactly (`allowedMcpServers`) |
+  | Codex | none | `requirements.toml` allows a server only by its exact name and address, and is read from the image alone | the same, by its exact name and command |
+
+  Claude Code is held to asking ([Known limitations](known-limitations.md)). The platform writes it an ask rule
+  (`mcp__<server>`) for each server to be asked about and an allow rule for each of the others
+  (`claudeServerRules`, `server/src/sandbox/acp-harness.ts`): Claude Code 2.1.328 asks about an ask rule's tools in
+  every mode, `bypassPermissions` too, offers no "always", and reads it before any allow rule, so a repository's
+  `.claude/settings.json` cannot answer for the person. Once the conversation holds text from someone else, every
+  server is asked about, as Windlass's are. A work item's turn, where nobody answers, gets none that would be asked
+  about. A name holding a `.` or `__` is left out: Claude Code names a tool `mcp__<server>__<tool>` and reads `.`
+  as `_`, so a rule for it could cover another server. Its image's managed settings
+  (`sandbox/harness/claude/managed-settings.json`) take MCP servers from no file of the home's or a repository's
+  (`strictPluginOnlyCustomization: ["mcp"]`: `.mcp.json`, `~/.claude.json`, a subagent's own), from no plugin
+  (`strictKnownMarketplaces: []`, so a repository's settings can install none) and no claude.ai connector, so only
+  what `session/new` declares starts; the allowlist then admits a server at any address and no command.
+
+  Codex 0.171 enables a server only where `requirements.toml` names it with its exact address or command (a
+  pattern matches nothing), and reads that file from the image, not from a session. Without the list it would also
+  start a server that a repository's skill names ([Codex](codex.md)), so the list stays and a person's servers,
+  whose names the image cannot know, are not handed over.
 
   OpenCode cannot be held to asking before a server's tools ([Known limitations](known-limitations.md)), so it gets
   only the servers set to run without asking, and none while the conversation holds text from someone else the

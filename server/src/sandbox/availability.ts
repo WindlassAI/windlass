@@ -42,6 +42,7 @@ import {
 	reportsScreenshots,
 	selectedKey,
 	signInWords,
+	userServersAddressOnly,
 	userServersUnaskedOnly,
 	userServersWithheld,
 	worksWithoutAsking,
@@ -163,6 +164,7 @@ export type NoteCode =
 	| "publish_asks_every_time"
 	| "own_mcp_servers_not_passed"
 	| "own_mcp_servers_unasked_only"
+	| "own_mcp_servers_address_only"
 	| "first_prompt_refused";
 
 export interface Note {
@@ -378,6 +380,12 @@ function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {
 		notes.push({
 			code: "own_mcp_servers_unasked_only",
 			message: `${name} gets only your MCP servers set to run without asking: ${unaskedOnly}.`,
+		});
+	const addressOnly = userServersAddressOnly(agent);
+	if (addressOnly !== null)
+		notes.push({
+			code: "own_mcp_servers_address_only",
+			message: `${name} gets only your MCP servers reached at an address: ${addressOnly}.`,
 		});
 	const entry = place.kind === "machine" ? place.machine.harnesses?.find(h => h.id === agent) : undefined;
 	if (entry?.signIn === "none")

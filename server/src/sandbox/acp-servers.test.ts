@@ -35,6 +35,57 @@ test("only the servers set to run without asking, and none once text from someon
 	assert.match(outside.left[2]!.why, /^this session holds text from someone else, and The agent would run its tools/);
 });
 
+test("an agent held to asking gets the servers set to be asked about too, named for its rules", () => {
+	const ASKS: AcpServerTerms = {
+		...OPEN,
+		asks: true,
+		addressOnly: "its image names no command",
+	};
+	const saved = [
+		{ name: "asked", definition: { url: "https://a.example/mcp" } },
+		free("free", { url: "https://b.example/mcp" }),
+		free("local", { command: "tracker-mcp" }),
+		free("a.b", { url: "https://c.example/mcp" }),
+		free("a__b", { url: "https://c.example/mcp" }),
+	];
+	const plan = acpServerPlan(saved, ASKS);
+	assert.deepEqual(names(plan), ["asked", "free"]);
+	assert.deepEqual([plan.ask, plan.unasked], [["asked"], ["free"]]);
+	assert.deepEqual(
+		plan.left.map(l => [l.name, l.why]),
+		[
+			[
+				"local",
+				"it is started by a command, and The agent takes only servers reached at an address: its image names no command",
+			],
+			["a.b", 'The agent reads its name as another could be read ("." or "__"): save it under another name'],
+			["a__b", 'The agent reads its name as another could be read ("." or "__"): save it under another name'],
+		],
+	);
+	// Text from someone else in the session: every server is asked about, as Windlass's are.
+	const outside = acpServerPlan(saved, { ...ASKS, outsideText: true });
+	assert.deepEqual([names(outside), outside.ask, outside.unasked], [["asked", "free"], ["asked", "free"], []]);
+	// Nobody answers a work item's questions: none that would be asked about.
+	const item = acpServerPlan(saved, { ...ASKS, unattended: true });
+	assert.deepEqual([names(item), item.ask, item.unasked], [["free"], [], ["free"]]);
+	assert.equal(item.left[0]!.why, "it is set to be asked about, and nobody answers a work item's questions");
+	const itemOutside = acpServerPlan(saved, {
+		...ASKS,
+		unattended: true,
+		outsideText: true,
+	});
+	assert.deepEqual(itemOutside.servers, []);
+	assert.match(
+		itemOutside.left[1]!.why,
+		/^this session holds text from someone else, so its tools would be asked about/,
+	);
+	// A transport the agent does not take drops the server's rule with it.
+	const dropped = withTransports(plan, { http: false });
+	assert.deepEqual([names(dropped), dropped.ask, dropped.unasked], [[], [], []]);
+	// An agent not held to asking is named in no rule.
+	assert.deepEqual([acpServerPlan(saved, OPEN).ask, acpServerPlan(saved, OPEN).unasked], [[], []]);
+});
+
 test("a name that could pass for the platform's server or one of its tools is never handed over", () => {
 	for (const name of [
 		"windlass_platform",

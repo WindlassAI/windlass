@@ -11,7 +11,9 @@ import {
 	hostedKeyMessage,
 	itemHarnessProblem,
 	machineLoginMessage,
+	asksAsSet,
 	takesServersInSessionNew,
+	userServersAddressOnly,
 } from "./harnesses.js";
 import { isTurnSandbox, type KeyTurnRelay, type SandboxProcess } from "./provider.js";
 import { hostedKeyEnv, redactKeyLease } from "./hosted-keys.js";
@@ -335,7 +337,33 @@ interface AcpQuirks {
 	 * characters or more, and at the turn's end otherwise. Closing at once loses either. OpenCode sends no title.
 	 */
 	titleWaitMs?: number;
+	/**
+	 * What `session/new` carries besides the servers so that the agent asks before the tools of the person's servers
+	 * named in `ask` and runs those of `unasked` without asking, where its record holds it to asking (`asksAsSet`).
+	 */
+	serverRules?: (ask: readonly string[], unasked: readonly string[]) => Fields;
 }
+
+/**
+ * Claude Code's permission rules for the person's servers, as settings of the session's own
+ * (`_meta.claudeCode.options.settings`, which claude-agent-acp 0.109.0 hands to the CLI as its flag settings). An ask
+ * rule is asked about in every mode, bypassPermissions too, with no "always" among the answers, and is read before
+ * any allow rule, whichever settings file holds that one: a repository's cannot answer for the person.
+ */
+const claudeServerRules = (ask: readonly string[], unasked: readonly string[]): Fields => ({
+	_meta: {
+		claudeCode: {
+			options: {
+				settings: {
+					permissions: {
+						ask: ask.map(n => `mcp__${n}`),
+						allow: unasked.map(n => `mcp__${n}`),
+					},
+				},
+			},
+		},
+	},
+});
 
 const QUIRKS: Record<AcpProfile["id"], AcpQuirks> = {
 	claude: {
@@ -344,6 +372,7 @@ const QUIRKS: Record<AcpProfile["id"], AcpQuirks> = {
 		wrapsProviderErrors: false,
 		rateLimit: (meta, at) => claudeLimit(meta["_claude/rateLimit"], at),
 		titleWaitMs: 15_000,
+		serverRules: claudeServerRules,
 	},
 	opencode: { mcpNeedsBridge: false, errorInfo: false, wrapsProviderErrors: true },
 	codex: {
@@ -374,9 +403,15 @@ const QUIRKS: Record<AcpProfile["id"], AcpQuirks> = {
  * a server started by a command only on a profile where the agent's commands are not in a sandbox of its own.
  */
 function ownServers(profile: AcpProfile, sandbox: SandboxProfileId, input: RunTurnInput): AcpServerPlan {
-	if (!takesServersInSessionNew(profile.capabilities) || !input.servers?.length) return { servers: [], left: [] };
+	if (!takesServersInSessionNew(profile.capabilities) || !input.servers?.length)
+		return { servers: [], ask: [], unasked: [], left: [] };
+	const reach = userServersAddressOnly(profile.id);
 	return acpServerPlan(input.servers, {
 		agent: profile.name,
+		// Held to asking only where the platform can write the rules that hold it.
+		asks: asksAsSet(profile.capabilities) && QUIRKS[profile.id].serverRules !== undefined,
+		unattended: !!input.unattended,
+		...(reach !== null && { addressOnly: reach }),
 		commands: !profile.sandboxedOn.includes(sandbox),
 		values: input.serverValues ?? {},
 		outsideText: !!input.serverOutsideText,
@@ -792,6 +827,7 @@ export class AcpHarness implements Harness {
 			const settings = {
 				cwd: input.reviewDirectory ?? handle.cwd,
 				mcpServers: [...(served ? [PLATFORM_MCP_SERVER] : []), ...own.servers],
+				...(own.servers.length > 0 && quirks.serverRules?.(own.ask, own.unasked)),
 			};
 			const prior = input.windlassSessionId;
 			// Enable updates synchronously at the open reply. Replay preceding a load reply is

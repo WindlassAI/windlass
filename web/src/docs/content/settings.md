@@ -71,7 +71,11 @@ These keys authorize model requests on your behalf. The platform stores them enc
 
 Add servers of your own with **Add…**. They give your Windlass sessions their tools, whatever the repository. Windlass starts them without asking first. **Run this server's tools without asking** is on for a server you add: the platform answers for you, and each call still shows in the timeline with a line that says it was allowed for you. Turn it off to have Windlass ask before each call. A server saved before keeps its setting.
 
-OpenCode gets the servers set to run without asking; it cannot be made to ask. Its commands could answer its questions themselves, so a server you want to be asked about is left out for OpenCode, and the timeline says so once. Each call shows in its timeline as one of its tool calls. Claude Code and Codex get none: their images allow only the platform's own MCP server, and Codex would start any other outside its command sandbox. The section says this under its title.
+OpenCode gets the servers set to run without asking; it cannot be made to ask. Its commands could answer its questions themselves, so a server you want to be asked about is left out for OpenCode, and the timeline says so once. Each call shows in its timeline as one of its tool calls.
+
+Claude Code gets the servers reached at an address, and asks before each call as you set: with **Run this server's tools without asking** off it asks every time, in every mode, and offers no "always". Once a session holds text from someone else (an issue, a review, CI logs), it asks about every server. A work item's turn, where nobody answers, gets only the servers it need not ask about. It gets no server started by a command: its image can allow a command only by naming it in advance. A server whose name holds a "." or "__" is left out for Claude Code; save it under another name.
+
+Codex gets none: its image allows servers only by names fixed when it is built. The section says each of these under its title.
 
 OpenCode gets a server as Windlass would, or not at all, and the timeline says which it left out and why:
 
