@@ -3,7 +3,8 @@
  * sign-in (`ConnectionInputs`, lib/connections.ts), read again whenever a key or plan changes (`PROVIDERS_CHANGED`),
  * and the Pay-with choices (server/src/pay-with.ts).
  */
-import type { MachineSummary, PayWithChoice, PayWithPatch } from "@contract";
+import type { HarnessId, MachineSummary, PayWithChoice, PayWithPatch } from "@contract";
+import { usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { useCallback, useEffect, useState } from "react";
 import type { Connections } from "../../../server/src/sandbox/connected-default.js";
 import { type ConnectionInputs, connectionsOf } from "../lib/connections";
@@ -84,13 +85,15 @@ export const DEFAULT_READ_MS = 15_000;
 
 /**
  * Which reads the current choice depends on: none where the agent, the place and the model are all chosen; the
- * machines not where Hosted is chosen.
+ * machines not where Hosted is chosen. An agent with models of its own (not `usesAccountModels`) starts on its own
+ * default, so a model left to it depends on nothing read here.
  */
-export function defaultNeeds(chosen: { agent: boolean; place: "hosted" | "machine" | null; model: boolean }): {
+export function defaultNeeds(chosen: { agent: HarnessId | null; place: "hosted" | "machine" | null; model: boolean }): {
 	connections: boolean;
 	machines: boolean;
 } {
-	const all = chosen.agent && chosen.place !== null && chosen.model;
+	const model = chosen.model || (chosen.agent !== null && !usesAccountModels(chosen.agent));
+	const all = chosen.agent !== null && chosen.place !== null && model;
 	return { connections: !all, machines: !all && chosen.place !== "hosted" };
 }
 
@@ -130,10 +133,16 @@ export function useDefaultReads(
 					: late
 						? "Your connections and machines did not answer in time."
 						: null;
+	const keysStale = read.inputs !== null && !!read.error;
+	const machinesStale = !!machines?.list && !!machines.error;
 	const stale =
-		(read.inputs !== null && read.error) || (machines?.list && machines.error)
-			? "Your connections could not be refreshed, so the last ones read are shown."
-			: null;
+		keysStale && machinesStale
+			? "Your keys, plans and machines could not be refreshed, so the last ones read are shown."
+			: keysStale
+				? "Your keys and plans could not be refreshed, so the last ones read are shown."
+				: machinesStale
+					? "Your machines could not be refreshed, so the last ones read are shown."
+					: null;
 	const reloadConnections = read.reload;
 	const reloadMachines = machines?.reload;
 	const retry = useCallback(() => {

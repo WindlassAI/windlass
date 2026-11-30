@@ -471,7 +471,7 @@ export function StartComposer({
 		connectionRead,
 		machinesInfo !== null ? machines : null,
 		defaultNeeds({
-			agent: harnessChoice !== null,
+			agent: harnessChoice,
 			place: placeChoice === undefined ? null : placeChoice === null ? "hosted" : "machine",
 			model: modelChoice !== "",
 		}),
@@ -562,8 +562,10 @@ export function StartComposer({
 		harnessChoice ?? (item ? (destination?.harness ?? DEFAULT_AGENT) : (sessionDefault?.harness ?? defaultRun.agent));
 	const hostedProfile = placeProfiles.find(p => p.available && p.platformKeys);
 	const plansAllowed = connectionRead.inputs?.plans.allowed ?? false;
+	// Keys that could not be read do not turn an agent chosen for Hosted into Windlass: the server judges what pays.
+	const keysUnread = keys === null && !connectionRead.reading;
 	const hostedProblem = (id: Exclude<HarnessId, "windlass">) =>
-		hostedAgentProblem(id, keys, !!hostedProfile, plansAllowed);
+		keysUnread && id === harnessChoice ? null : hostedAgentProblem(id, keys, !!hostedProfile, plansAllowed);
 	/** Why an agent cannot do this work on a machine, in the isolation named or in any, as the server would say it. */
 	const machineProblemOf = item ? itemAgentProblem : sessionAgentProblem;
 	/** Why an agent cannot be used at the chosen place; null when it can. */
@@ -710,7 +712,7 @@ export function StartComposer({
 
 	const accountReading = account.reading && account.settings === null;
 	// Wait for the selected repository and its inherited place before filing.
-	const checkingKeys = !chosenMachine && wantedHarness !== "windlass" && keys === null;
+	const checkingKeys = !chosenMachine && wantedHarness !== "windlass" && keys === null && connectionRead.reading;
 	const reading =
 		checkingKeys ||
 		// The default follows what the account connected and the machines it has: wait for the first read of both.

@@ -14,7 +14,7 @@ import {
 } from "@contract";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { PlatformError, type SessionApi, type UserApi } from "../api/client";
 import { createMockClient, type MockClient, type MockOptions } from "../api/mock";
 import { modelWords } from "../lib/models";
@@ -51,6 +51,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	if (root) act(() => root?.unmount());
 	host.remove();
 	client?.dispose();
@@ -1093,6 +1094,8 @@ describe("what the item composer shows is what is filed", () => {
 	});
 
 	it("says when the machines or the ChatGPT sign-in could not be read, and files nothing", async () => {
+		// The machines are read twice, two seconds apart, before the read counts as failed: those seconds are faked.
+		vi.useFakeTimers({ shouldAdvanceTime: true });
 		await showItems({
 			change: api => ({
 				machines: () => Promise.reject(new PlatformError("network", "No answer.")),
@@ -1100,8 +1103,7 @@ describe("what the item composer shows is what is filed", () => {
 			}),
 		});
 		write("Log the build's duration");
-		// The machines are asked twice, two seconds apart, before the read counts as failed.
-		await act(async () => void (await new Promise(resolve => setTimeout(resolve, 2_100))));
+		await act(async () => void (await vi.advanceTimersByTimeAsync(2_100)));
 		await settle();
 		expect(host.querySelector('.start [role="alert"]')?.textContent).toContain("Your machines could not be read");
 		expect(fileButton().disabled).toBe(true);
@@ -1121,6 +1123,8 @@ describe("what the item composer shows is what is filed", () => {
 	});
 
 	it("holds nothing on machines that cannot be read once Hosted is chosen", async () => {
+		// The machines are read twice, two seconds apart, before the read counts as failed: those seconds are faked.
+		vi.useFakeTimers({ shouldAdvanceTime: true });
 		// Hosted chosen before a visit to GitHub, and brought back in the draft.
 		sessionStorage.setItem(
 			"wlp.new-agent.draft",
@@ -1132,13 +1136,28 @@ describe("what the item composer shows is what is filed", () => {
 				watch: (events: Parameters<UserApi["watch"]>[0]) => api.watch({ ...events, onMachines: undefined }),
 			}),
 		});
-		await act(async () => void (await new Promise(resolve => setTimeout(resolve, 2_100))));
+		await act(async () => void (await vi.advanceTimersByTimeAsync(2_100)));
 		await settle();
 		expect(host.querySelector('.start [role="alert"]')).toBeNull();
 		await launchMenu("File as a draft");
 		await settle();
 		expect(filed).toHaveLength(1);
 		expect(filed[0]).toMatchObject({ place: { kind: "hosted" } });
+	});
+
+	it("holds nothing on keys that cannot be read once a hosted agent with its own models is chosen", async () => {
+		sessionStorage.setItem(
+			"wlp.new-agent.draft",
+			JSON.stringify({ prompt: "Log the build's duration", kind: "item", place: "platform", harness: "claude" }),
+		);
+		const filed = await showItems({
+			change: () => ({ modelPlans: () => Promise.reject(new PlatformError("network", "No answer.")) }),
+		});
+		expect(host.querySelector('.start [role="alert"]')).toBeNull();
+		await launchMenu("File as a draft");
+		await settle();
+		expect(filed).toHaveLength(1);
+		expect(filed[0]).toMatchObject({ harness: "claude", place: { kind: "hosted" } });
 	});
 
 	it("keeps the last connections read when reading them again fails, says so quietly, and files", async () => {
@@ -1154,7 +1173,7 @@ describe("what the item composer shows is what is filed", () => {
 		await act(async () => void window.dispatchEvent(new Event(PROVIDERS_CHANGED)));
 		await settle();
 		expect(host.querySelector('.start [role="alert"]')).toBeNull();
-		expect(host.querySelector(".start")?.textContent).toContain("Your connections could not be refreshed");
+		expect(host.querySelector(".start")?.textContent).toContain("Your keys and plans could not be refreshed");
 		expect(host.querySelector(".run-line")!.textContent).toBe(before);
 		write("Log the build's duration");
 		await launchMenu("File as a draft");
