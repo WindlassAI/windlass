@@ -4,6 +4,7 @@ import {
 	PLAN_NAMES,
 	PROVIDER_NAMES,
 	isModelProvider,
+	isolationName,
 	type CredentialRef,
 	type ModelProvider,
 	type ModelProviderStatus,
@@ -41,7 +42,11 @@ export interface HarnessCapabilities {
 	 * Without `publish`, the person publishes from the side panel.
 	 */
 	platformTools: readonly PlatformToolName[];
-	/** Screenshots with a builder's report (`RunTurnInput.reportScreenshots`, `wlp-shot`). */
+	/**
+	 * Screenshots with a builder's report (`RunTurnInput.reportScreenshots`, `wlp-shot`): the agent has an image
+	 * built on the screenshots sandbox image. Never on a profile where its commands run in its own sandbox
+	 * (`AcpProfile.sandboxedOn`), which has no network, so no loopback server for `wlp-shot`.
+	 */
 	reportScreenshots: boolean;
 	/** The reviewer's restricted session: no subagents, an agent profile of the platform's, required checks, host tools. */
 	restrictedReview: boolean;
@@ -265,7 +270,12 @@ export const CLAUDE: AcpProfile = {
 	items: true,
 	subtasks: true,
 	// Its adapter takes the platform's MCP server itself (platform-tools.ts).
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, modes: "launch", backups: true }),
+	capabilities: acpCapabilities({
+		platformTools: MCP_PLATFORM_TOOLS,
+		modes: "launch",
+		backups: true,
+		reportScreenshots: true,
+	}),
 	keyProviders: ["anthropic"],
 	planProviders: ["anthropic"],
 	ownMachineLogin: true,
@@ -289,7 +299,7 @@ export const OPENCODE: AcpProfile = {
 	items: true,
 	subtasks: true,
 	// Its image's wlp-acp-mcp serves it the platform's MCP server.
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, backups: true }),
+	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, backups: true, reportScreenshots: true }),
 	keyProviders: MODEL_PROVIDERS,
 	planProviders: [],
 	// OpenCode 1.19.6 retries a 429 three times, logs this, and never answers the prompt (wlp-opencode-acp prints its errors).
@@ -320,7 +330,13 @@ export const CODEX: AcpProfile = {
 	// Its image's wlp-acp-mcp serves the platform's MCP server on the one URL its requirements.toml allows; an older
 	// image without it says so, and the turn runs without the tools (acp-harness.ts). Its collaboration plan mode is
 	// chosen per prompt. Its modes are the profile's (codex-modes.ts).
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, planMode: true, modes: "profile", backups: true }),
+	capabilities: acpCapabilities({
+		platformTools: MCP_PLATFORM_TOOLS,
+		planMode: true,
+		modes: "profile",
+		backups: true,
+		reportScreenshots: true,
+	}),
 	keyProviders: ["openai"],
 	planProviders: ["openai"],
 };
@@ -832,6 +848,46 @@ export function harnessName(id: HarnessId | undefined): string {
 /** What an agent can do, by its id; Windlass's for none. Launch and admission decisions precede the sandbox: no capability probe runs. */
 export function capabilitiesOf(id: HarnessId | undefined = "windlass"): HarnessCapabilities {
 	return machineHarness(id)?.capabilities ?? WINDLASS_CAPABILITIES;
+}
+
+/** Whether the agent files screenshots with its report on this profile (`HarnessCapabilities.reportScreenshots`). */
+export function reportsScreenshots(id: HarnessId | undefined, profile: SandboxProfileId): boolean {
+	return capabilitiesOf(id).reportScreenshots && !machineHarness(id)?.sandboxedOn.includes(profile);
+}
+
+/** The first of `profiles` (its preferred first) where the agent files screenshots: a part that needs them runs there. */
+export function screenshotsProfile(
+	id: HarnessId | undefined,
+	profiles: readonly SandboxProfileId[],
+): SandboxProfileId | undefined {
+	return profiles.find(p => reportsScreenshots(id, p));
+}
+
+/**
+ * Why the agent files no screenshots on this profile, with what to do, as a sentence without its full stop; null
+ * when it files them. The isolations it does file them in come from its record.
+ */
+export function profileScreenshotsProblem(id: HarnessId | undefined, profile: SandboxProfileId): string | null {
+	if (reportsScreenshots(id, profile)) return null;
+	const name = harnessName(id);
+	if (!capabilitiesOf(id).reportScreenshots) return `${name} cannot file screenshots. Choose another agent`;
+	const isolations = [
+		...new Set((machineHarness(id)?.profiles ?? []).filter(p => reportsScreenshots(id, p)).map(isolationName)),
+	];
+	return `${name} takes no screenshots in ${isolationName(profile)} isolation. Choose ${isolations.length ? `${anyOf(isolations)} isolation for this part, or ` : ""}another agent`;
+}
+
+/**
+ * Whether a machine makes this agent's sandboxes with screenshots: its runner started with --screenshots, and for
+ * an agent other than Windlass, says it has that agent's screenshots image (runner `harness-screenshots`). A
+ * runner that does not say so, as one released before it, has none.
+ */
+export function machineScreenshots(
+	machine: { screenshots?: boolean; harnesses?: readonly { id: string; screenshots?: true }[] } | undefined,
+	harness: HarnessId | undefined,
+): boolean {
+	if (machine?.screenshots !== true) return false;
+	return !machineHarness(harness) || !!machine.harnesses?.some(h => h.id === harness && h.screenshots);
 }
 
 /**

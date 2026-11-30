@@ -95,6 +95,7 @@ export function createSandboxLayer(options: SandboxLayerOptions = {}): DockerSan
 		sandboxes: new DockerSandboxes({
 			image,
 			shotsImage: options.shotsImage,
+			agentScreenshots: config.hostedAgentScreenshots,
 			machine: null,
 			modelRelay,
 			hostedKeys: !!modelRelay && !!config.modelRelay.url,
@@ -124,10 +125,10 @@ export async function createHostedLayer(settings: NonNullable<typeof config.host
 	if (settings.provider === "daytona") {
 		const { createDaytonaProvider } = await import("./daytona/provider.js");
 		const provider = createDaytonaProvider(settings, process.env.DAYTONA_API_KEY);
-		return hostedLayer(parts, provider, async () => provider.version);
+		return hostedLayer(parts, provider, async () => provider.version, undefined, config.hostedAgentScreenshots);
 	}
 	const { createE2bSandboxLayer } = await import("./e2b/index.js");
-	return createE2bSandboxLayer(parts, { settings });
+	return createE2bSandboxLayer(parts, { settings, agentScreenshots: config.hostedAgentScreenshots });
 }
 
 export { SandboxUserError } from "./api.js";

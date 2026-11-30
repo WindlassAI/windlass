@@ -1620,6 +1620,8 @@ function machineReport(
 }
 import { plannerMachines, machineDetails } from "../server/src/machines/details.js";
 import { choosePlacement } from "../server/src/factory/placement.js";
+import { reportedCodexModes } from "../server/src/sandbox/codex-modes.js";
+import { profileScreenshotsProblem, screenshotsProfile } from "../server/src/sandbox/harnesses.js";
 import type { MachineSummary, PlacementNeeds, SubtaskAgent } from "../server/src/contract.js";
 function placementFeature(
 	machines: MachineSummary[],
@@ -2506,17 +2508,45 @@ test("the planner's proposal cannot pick an agent the place does not offer, has 
 	);
 	const withModel = task({ harness: "claude", model: "sonnet" });
 	assert.match(String(choosePlacement(withModel, hostedRoute, inventory).refused), /model is not offered/);
+	// Claude Code files screenshots where its screenshots image is: hosted where the deployment lists it, on a
+	// machine whose runner says it has it. Elsewhere the part is refused up front, saying what is missing.
 	const withScreenshots = { ...task({ harness: "claude" }), needs: { screenshots: true } };
-	assert.match(String(choosePlacement(withScreenshots, hostedRoute, inventory).refused), /cannot file screenshots/);
-	assert.ok(
+	assert.match(
+		String(choosePlacement(withScreenshots, hostedRoute, inventory).refused),
+		/no Claude Code screenshots image/,
+	);
+	assert.equal(
+		choosePlacement(withScreenshots, hostedRoute, { ...inventory, hostedAgentScreenshots: ["claude"] }).decision?.place
+			.kind,
+		"hosted",
+	);
+	const machineOnly = { preferred: route.preferred, alternatives: [] };
+	const withShots = signedIn.map(h => ({ ...h, screenshots: true as const }));
+	assert.equal(
+		choosePlacement(withScreenshots, machineOnly, {
+			...inventory,
+			machines: plannerMachines([agentMac({ harnesses: withShots })]),
+		}).decision?.name,
+		"Mac",
+	);
+	// A runner that does not say it has the agent's screenshots image, as one released before it, has none.
+	assert.match(
+		String(choosePlacement(withScreenshots, machineOnly, inventory).refused),
+		/update its runner to one with the Claude Code screenshots image/,
+	);
+	const noShots = {
+		...inventory,
+		machines: plannerMachines([agentMac({ screenshots: false, harnesses: withShots })]),
+	};
+	assert.match(String(choosePlacement(withScreenshots, machineOnly, noShots).refused), /--screenshots/);
+	// Hosted without the image, the machine that has it takes the part.
+	assert.equal(
 		choosePlacement(
 			withScreenshots,
 			{ ...hostedRoute, alternatives: [route.preferred] },
-			{
-				...inventory,
-				machines: plannerMachines([agentMac({ screenshots: true })]),
-			},
-		).refused,
+			{ ...inventory, machines: plannerMachines([agentMac({ harnesses: withShots })]) },
+		).decision?.name,
+		"Mac",
 	);
 	assert.equal(
 		choosePlacement(withModel, { ...hostedRoute, alternatives: [route.preferred] }, inventory).decision?.name,
@@ -2702,6 +2732,72 @@ test("a re-plan can't keep a machine agent on a subtask it moves out of the hard
 	assert.equal(fit.decision, undefined);
 	assert.equal(fit.permanent, true);
 	assert.match(String(fit.refused), /Claude Code runs only in Open isolation on “Mac”/);
+});
+
+test("a Codex part that needs screenshots, asked for in Strict, is told to choose Open", () => {
+	// A Codex part may run in Strict, but Codex takes no screenshots there, where its commands run in its own sandbox:
+	// a signed-in machine is refused for the screenshots, not for the isolation.
+	const codex = {
+		id: "codex",
+		adapter: "fixture",
+		image: "fixture",
+		signIn: "token",
+		method: "chatgpt",
+		keyRelay: true,
+		screenshots: true,
+		modes: reportedCodexModes(true),
+	} as const;
+	const fit = choosePlacement(
+		{
+			...mixedPlan().subtasks[0],
+			agent: { harness: "codex" },
+			needs: { profile: "docker-windlass-sandbox" as const, screenshots: true },
+		},
+		{ preferred: { kind: "machine", machineId: macId }, alternatives: [] },
+		{ machines: plannerMachines([agentMac({ harnesses: [codex] as never })]), hostedProfiles: [] },
+	);
+	assert.equal(fit.decision, undefined);
+	assert.equal(fit.permanent, true);
+	assert.equal(
+		fit.refused,
+		"‘Mac’: Codex takes no screenshots in Strict isolation. Choose Open isolation for this part, or another agent.",
+	);
+});
+
+test("a Codex part that needs screenshots runs in a profile where Codex takes them, or is told to choose one", () => {
+	// Judged on the profile itself, so this holds whichever profiles a part may otherwise run in.
+	assert.equal(profileScreenshotsProblem("codex", "docker-hardened"), null);
+	assert.equal(
+		profileScreenshotsProblem("codex", "docker-windlass-sandbox"),
+		"Codex takes no screenshots in Strict isolation. Choose Open isolation for this part, or another agent",
+	);
+	assert.equal(profileScreenshotsProblem("windlass", "docker-windlass-sandbox"), null);
+	assert.equal(screenshotsProfile("codex", ["docker-windlass-sandbox", "docker-hardened"]), "docker-hardened");
+	assert.equal(screenshotsProfile("codex", ["docker-windlass-sandbox"]), undefined);
+	const codex = {
+		id: "codex",
+		adapter: "fixture",
+		image: "fixture",
+		signIn: "token",
+		method: "chatgpt",
+		keyRelay: true,
+		screenshots: true,
+		modes: reportedCodexModes(true),
+	} as const;
+	const part = { ...mixedPlan().subtasks[0], agent: { harness: "codex" as const }, needs: { screenshots: true } };
+	const route = { preferred: { kind: "machine" as const, machineId: macId }, alternatives: [] };
+	const place = (overrides: Partial<MachineSummary> = {}) =>
+		choosePlacement(part, route, {
+			machines: plannerMachines([agentMac({ harnesses: [codex] as never, ...overrides })]),
+			hostedProfiles: [],
+		});
+	// No profile chosen: Open, where Codex takes screenshots, whatever its default.
+	assert.equal(place().decision?.profile, "docker-hardened");
+	// Where the owner allows only Strict, the part is refused for good, told to choose Open.
+	const strictOnly = place({ allowedProfiles: ["docker-windlass-sandbox"] });
+	assert.equal(strictOnly.decision, undefined);
+	assert.equal(strictOnly.permanent, true);
+	assert.match(String(strictOnly.refused), /Open isolation/);
 });
 
 test("a Windlass subtask choosing only an effort is held to the model its place runs at approval", () => {

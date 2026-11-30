@@ -46,7 +46,6 @@
 		"meta.harness !== \"windlass\"": 1
 	},
 	"server/src/actors/internal.ts": {
-		"(harness ?? \"windlass\") === \"windlass\"": 1,
 		"session.harness !== \"windlass\"": 1
 	},
 	"server/src/actors/user-environments.ts": {
@@ -84,10 +83,8 @@
 		"harness === \"windlass\"": 2
 	},
 	"server/src/factory/placement.ts": {
-		"harness !== \"windlass\"": 1,
 		"harness === \"windlass\"": 3,
-		"limit.harness === \"windlass\"": 1,
-		"subtaskHarness(task) === \"windlass\"": 1
+		"limit.harness === \"windlass\"": 1
 	},
 	"server/src/factory/resolve-run.ts": {
 		"agent === \"windlass\"": 2

@@ -504,6 +504,10 @@ const reviewWording = {
 
 const SHA = /^[0-9a-f]{40}$/;
 
+/** How to take screenshots with `wlp-shot`: what a reviewer and an ACP builder with the screenshots image are told. */
+export const WLP_SHOT_USAGE =
+	'Start the app and take the screenshots in one command, because a server started in another command cannot be reached: `wlp-shot --serve "<command that starts the app>" --url http://127.0.0.1:<port>/ --shot /=home.png --shot /<path>=<name>.png`. It waits for the address to answer, writes each file under `.wlp-shots/`, and stops what it started. `wlp-shot --help` lists the options (viewport, full page, clicks, colour scheme). Find how to start the app in the repository\'s scripts.';
+
 export function reviewerTask(input: ReviewerTaskInput, listed?: ReviewRecord[], continuation = ""): string {
 	if (
 		!SHA.test(input.head) ||
@@ -571,7 +575,7 @@ export function reviewerTask(input: ReviewerTaskInput, listed?: ReviewRecord[], 
 	const shots = input.screenshots
 		? [
 				"## Screenshots",
-				'Start the app and take the screenshots in one command, because a server started in another command cannot be reached: `wlp-shot --serve "<command that starts the app>" --url http://127.0.0.1:<port>/ --shot /=home.png --shot /<path>=<name>.png`. It waits for the address to answer, writes each file under `.wlp-shots/`, and stops what it started. `wlp-shot --help` lists the options (viewport, full page, clicks, colour scheme). Find how to start the app in the repository\'s scripts.',
+				WLP_SHOT_USAGE,
 				`For a "before" screenshot, check out the base (\`git checkout -q --detach ${base}\`), take it, and return to the commit under review (\`git checkout -q --detach ${head}\`) before you run anything else.`,
 			].join("\n")
 		: null;

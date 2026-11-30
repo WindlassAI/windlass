@@ -1,7 +1,8 @@
 #!/bin/sh
 # A local build prints its image ID. WLP_RUNNER_PLATFORMS exports an OCI archive.
-# WLP_RUNNER_PUSH is the versioned registry tag. Its five sibling pins must be
-# registry references; the second tag uses the source commit.
+# WLP_RUNNER_PUSH is the versioned registry tag. Its sibling pins (the sandbox, its screenshots
+# variant, each agent and each agent's screenshots image) must be registry references; the second
+# tag uses the source commit.
 set -eu
 cd "$(dirname "$0")/.."
 screenshots=false
@@ -26,10 +27,16 @@ set -f
 for harness in ${WLP_RUNNER_HARNESSES:-}; do
   case "$harness" in
     claude=*@sha256:*|opencode=*@sha256:*|codex=*@sha256:*) set -- "$@" "$harness" ;;
+    claude-shots=*@sha256:*|opencode-shots=*@sha256:*|codex-shots=*@sha256:*) set -- "$@" "$harness" ;;
     *)
       [ -z "$push" ] || { echo "Runner publication requires a registry pin for $harness." >&2; exit 2; }
       id=$(sandbox/harness/build.sh "$harness" "$pin")
-      set -- "$@" "$harness=$id" ;;
+      set -- "$@" "$harness=$id"
+      # With --screenshots, the agent's screenshots image too, on the screenshots sandbox image.
+      if [ "$screenshots" = true ]; then
+        id=$(WLP_SANDBOX_VARIANT=shots sandbox/harness/build.sh "$harness" "$shots")
+        set -- "$@" "$harness-shots=$id"
+      fi ;;
   esac
 done
 node runner/bundle.mjs "$pin" "$context/runner.cjs" "$@"
