@@ -151,7 +151,7 @@
 		"h.id === \"codex\"": 1,
 		"harness !== \"windlass\"": 1,
 		"harness === \"codex\"": 1,
-		"harness === \"windlass\"": 5,
+		"harness === \"windlass\"": 4,
 		"wantedHarness !== \"windlass\"": 2,
 		"wantedHarness === \"windlass\"": 1
 	},
@@ -190,7 +190,6 @@
 		"case \"windlass\":": 1
 	},
 	"web/src/screens/FeaturePlan.tsx": {
-		"choice.id === \"claude\"": 1,
 		"task.resolved.agent === \"windlass\"": 1
 	},
 	"web/src/screens/Item.tsx": {
