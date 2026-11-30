@@ -4643,7 +4643,7 @@ async function memoryChecks(): Promise<void> {
 		},
 	);
 	await check(
-		"memory: a creation tried again under its key with another body is refused, even when the first never reached the index",
+		"memory: a creation tried again under its key with another body is refused, even when the first never reached the index; a planning model nothing pays for is refused at filing and frees the key",
 		async () => {
 			const q = await queue({});
 			await q.db.execute((await import("../server/src/repository-defaults.js")).DEFAULTS_TABLE);
@@ -4714,7 +4714,7 @@ async function memoryChecks(): Promise<void> {
 						unpaidPlanModels(false, false, [{ provider: "anthropic", checkedAt: 1, models: ["claude-sonnet-5"] }])!,
 				},
 			);
-			const file = (title: string) =>
+			const file = (title: string, reviewModel?: string) =>
 				itemActions.createItem(
 					q.c as never,
 					{
@@ -4723,10 +4723,22 @@ async function memoryChecks(): Promise<void> {
 						repository: { id: 1 },
 						profile: "fake" as never,
 						idempotencyKey: "same-key",
+						...(reviewModel && { reviewModel }),
 					},
 					makeSession as never,
 				);
 			try {
+				// A Plan-first item whose chosen planning model nothing pays for (a ChatGPT model, no plan connected) is
+				// refused at filing: no item, no session, and its key is free for the filings below.
+				const sessions = q.c.vars.sessions.size;
+				const refused = await file("Planned on ChatGPT", "gpt-6.1-sol").then(
+					summary => `filed as “${summary.title}”`,
+					(error: { code?: string }) => error.code,
+				);
+				assert(
+					refused === "harness_signed_out" && made === null && q.c.vars.sessions.size === sessions,
+					`refused: ${refused}; item made: ${made !== null}; sessions: ${sessions} → ${q.c.vars.sessions.size}`,
+				);
 				await file("Original").catch(() => undefined);
 				q.c.vars.items = await loadItems(q.db as never);
 				const other = await file("Replacement").then(
@@ -4741,7 +4753,7 @@ async function memoryChecks(): Promise<void> {
 					other === "idempotency_key_reused" && same === "Original",
 					`another body: ${other}; the same body again: ${same}`,
 				);
-				return "another body refused with idempotency_key_reused; the same body again answered with its item";
+				return "an unpaid planning model refused at filing, its key released; another body refused with idempotency_key_reused; the same body again answered with its item";
 			} finally {
 				config.items = items;
 				q.close();

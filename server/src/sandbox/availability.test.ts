@@ -1228,4 +1228,20 @@ test("filing a Plan-first item judges its planner's run as the planner session's
 	);
 	assert.deepEqual([saved.model, saved.effort], [null, null]);
 	assert.equal(windlassLaunchProblem(paying, hosted, saved), null);
+	// A build effort chosen on the item falls to the planner, whose saved model takes none: the sentence says whose
+	// model refuses it, not only its name the person never picked here.
+	const list = {
+		source: "account" as const,
+		models: [
+			{ id: "deep", name: null, efforts: ["high"] },
+			{ id: "plain", name: null, efforts: [] },
+		],
+		defaultModel: "deep",
+		fetchedAt: 1,
+	};
+	assert.deepEqual(windlassLaunchProblem(null, list, { model: "plain", effort: "high" }, "planning"), {
+		message: "Your planning model, plain, takes no reasoning effort. Leave the effort at its default.",
+		code: "bad_effort",
+	});
+	assert.equal(windlassLaunchProblem(null, list, { model: "deep", effort: "high" }, "planning"), null);
 });
