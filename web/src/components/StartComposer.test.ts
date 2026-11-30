@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { PlatformError, type SessionApi, type UserApi } from "../api/client";
 import { createMockClient, type MockClient, type MockOptions } from "../api/mock";
 import { modelWords } from "../lib/models";
+import { PLAN_OFF } from "../../../server/src/sandbox/availability.js";
 import { withChatgpt } from "../test/connected";
 import { saveAuth } from "../lib/authStore";
 import { PROVIDERS_CHANGED } from "../state/hooks";
@@ -1229,9 +1230,12 @@ describe("for an account plans are off for on Hosted, with a ChatGPT sign-in and
 		expect(host.querySelector(".start")?.textContent).not.toMatch(/isn't enabled for hosted runs/);
 		// The menu says why the ChatGPT models are not there, not that ChatGPT is to be connected.
 		open("agent");
-		expect(pop().textContent).toContain("isn’t enabled for hosted runs on this account");
-		expect(pop().textContent).not.toContain("Connect ChatGPT");
-		expect(pop().textContent).toContain("gpt-6-luna, runs on your ChatGPT plan");
+		const menu = pop().textContent ?? "";
+		expect(menu).not.toContain("Connect ChatGPT");
+		// One reason, said once under the list; the default named by its label, not its id.
+		expect(menu.split(PLAN_OFF).length - 1).toBe(1);
+		expect(menu).toContain("default model, GPT-6 Luna, is ignored here.");
+		expect(menu).not.toContain("gpt-6-luna");
 		act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 		write("Run the tests and fix what fails");
 		await enter();

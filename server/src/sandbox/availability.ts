@@ -364,7 +364,7 @@ function windlassPayer(credentials: Credentials, model: string | undefined): Ref
 }
 
 /** `WLP_PLAN_USERS` leaves this user out: the ChatGPT plan pays for no hosted turn of theirs. */
-const PLAN_OFF = "Your ChatGPT plan isn't enabled for hosted runs on this account.";
+export const PLAN_OFF = "Your ChatGPT plan isn't enabled for hosted runs on this account.";
 
 /** `chatgpt_plan_off`'s detail where the account has a key whose models it could choose. */
 const WITH_KEYS = "keys";

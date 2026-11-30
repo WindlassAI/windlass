@@ -13,6 +13,7 @@ import {
 	type GithubId,
 	type ItemFeed,
 	type ItemSummary,
+	PROVIDER_NAMES,
 	type ModelList,
 	type PlatformInfo,
 	type PullRequestInfo,
@@ -22,6 +23,8 @@ import {
 	type SessionSummary,
 } from "@contract";
 import { keyOf } from "../../../server/src/codehost/ref.js";
+import { windlassProvider } from "../../../server/src/sandbox/harnesses.js";
+import { cleanModelName } from "./models";
 
 // ---- the user's own agents, and the sessions of their work items -------------------------------------
 
@@ -276,15 +279,20 @@ export function startingChoices(
 		}
 	}
 	if (defaults.model !== null && models !== null) {
+		const name = cleanModelName(defaults.model);
+		const provider = windlassProvider(defaults.model);
 		if (models.models.some(model => model.id === defaults.model)) choices.model = defaults.model;
+		// A provider's model is left out for its key, whatever the list's source says of the ChatGPT plan's models.
+		else if (provider)
+			choices.ignored.model = `${the} model, ${name}, needs your ${PROVIDER_NAMES[provider]} key, which isn't on Connections, so it is ignored.`;
 		else if (models.source === "account")
-			choices.ignored.model = `${the} model, ${defaults.model}, is not among the models your ChatGPT plan offers now, so it is ignored.`;
-		else if (models.source === "plans-off")
-			choices.ignored.model = `${the} model, ${defaults.model}, runs on your ChatGPT plan, which isn't enabled for hosted runs on this account, so it is ignored here.`;
+			choices.ignored.model = `${the} model, ${name}, is not among the models your ChatGPT plan offers now, so it is ignored.`;
+		// Why the plan's models are not offered here is the list's note (`modelsNote`), said once under it.
+		else if (models.source === "plans-off") choices.ignored.model = `${the} model, ${name}, is ignored here.`;
 		else if (models.source === "demo")
-			choices.ignored.model = `${the} model, ${defaults.model}, is not offered here any more, so it is ignored.`;
+			choices.ignored.model = `${the} model, ${name}, is not offered here any more, so it is ignored.`;
 		else
-			choices.ignored.model = `${the} model, ${defaults.model}, is not in the list that stands in for your plan's models, so it is ignored for now.`;
+			choices.ignored.model = `${the} model, ${name}, is not in the list that stands in for your plan's models, so it is ignored for now.`;
 	}
 	return choices;
 }
