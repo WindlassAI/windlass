@@ -575,7 +575,8 @@ evidence, builder's report and owner's decisions; both sessions count toward the
 A single item's blocking findings go back to its builder, then through checks, CI and review again.
 A request for a person goes to the builder first, once in a run (`RunReview.questioned`): it answers the
 reviewer's questions, and the item asks its person only when the next review still needs them, or when the
-builder asks with `ask_person`. Feedback held during the review that has another writer waits for that fix
+builder asks with `ask_person`. The next round's reviewer is given its earlier questions
+(`RunReview.earlierQuestions`, `ReviewerTaskInput.questions`) and files `needs_person` again only for what is still open. Feedback held during the review that has another writer waits for that fix
 turn and is taken in its own run after its CI (`afterCi`) or at handover; the person's own feedback goes
 first with the reviewer's points. A feature's review is advisory. When there is no
 reviewer, the item hands over with the reason. Auto-merge requires a Windlass host-tool approval

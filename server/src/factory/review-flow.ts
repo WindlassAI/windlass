@@ -1,7 +1,7 @@
 // After CI: the second agent's review, its fixes, the handoff verdict and reading the pull request.
 import { MAX_NOTE_CHARS, type ChoiceId, type ItemReview, type Verdict } from "../contract.js";
 import { CI_POLLING, ciState } from "../codehost/ci.js";
-import { choice } from "./answered.js";
+import { choice, REVIEW_ASKS } from "./answered.js";
 import { feedbackWords } from "./feedback.js";
 import { checkConclusion, checkTitle } from "./verified-check.js";
 import type {
@@ -245,6 +245,7 @@ export function startReview(c: Change, ci: CiProgress): void {
 		previousHead: before?.head ?? null,
 		earlier: before?.open ?? [],
 		lastOpen: before?.lastOpen ?? null,
+		...(before?.questions?.length && { earlierQuestions: before.questions }),
 		...(before?.questioned && { questioned: true as const }),
 		...(last && { before: last }),
 	};
@@ -368,6 +369,7 @@ export function reviewEnded(c: Change, fact: Extract<Fact, { kind: "review_ended
 		...assessment,
 	};
 	pending.open = open;
+	pending.questions = filed.blocks.flatMap(block => (block.kind === "question" ? [block.text] : []));
 	if (filed.recommendation === "approve" || (feature && (filed.recommendation !== "changes_requested" || !blocking)))
 		return readForHandoff(c, ci, { review: filed.id, reviewNone: null, assessment });
 	// Someone pushed to the pull request during the review: a fix on the reviewed head could not be pushed over theirs. The handover says it moved.
@@ -386,8 +388,8 @@ export function reviewEnded(c: Change, fact: Extract<Fact, { kind: "review_ended
 	if (needsPerson) {
 		pendingCheck(c, pending.head, CHECK_TITLES.question);
 		const text = pending.questioned
-			? `The second agent reviewed ${shortSha(pending.head)} and still has questions after the agent tried to answer them. What is left is in its review below, and what the agent settled or could not is in the agent's report. Have the agent change the work, with your note, or hand it over as it is.`
-			: `The second agent reviewed ${shortSha(pending.head)} and has questions only you can answer. Read them in its review below; then have the agent change the work, with your note, or hand it over as it is.`;
+			? `The second agent reviewed ${shortSha(pending.head)} and ${REVIEW_ASKS.tried}. What is left is in its review below, and what the agent settled or could not is in the agent's report. Have the agent change the work, with your note, or hand it over as it is.`
+			: `The second agent reviewed ${shortSha(pending.head)} and ${REVIEW_ASKS.first}. Read them in its review below; then have the agent change the work, with your note, or hand it over as it is.`;
 		return ask(
 			c,
 			"review_question",

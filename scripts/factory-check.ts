@@ -1866,7 +1866,22 @@ print("\n== R4: the second review sends the builder back");
 				`asked ${JSON.stringify(o.item.question)}`,
 			),
 	});
-	const answered = [...reviewing, questioned, ...fixed(H3), nextReview(H3, 2, reviewHead, [])];
+	// Round 2's reviewer is given its own questions of round 1, to say which the builder settled.
+	const settles = nextReview(H3, 2, reviewHead, []);
+	const answered = [
+		...reviewing,
+		questioned,
+		...fixed(H3),
+		{
+			...settles,
+			also: (o: Outcome) =>
+				settles.also!(o) ??
+				holds(
+					isDeepStrictEqual(effect(o, "deliver")?.reviewerInput?.questions, ["Should the range include its end?"]),
+					`round 2 was given ${JSON.stringify(effect(o, "deliver")?.reviewerInput?.questions)}`,
+				),
+		},
+	];
 	drive("R4 6: needs a person goes to the builder first, and round 2 approves and hands over", reviewerOn(), [
 		...answered,
 		refresh(filedAt("approve", 2, H3)),

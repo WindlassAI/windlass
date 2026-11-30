@@ -109,6 +109,8 @@ export interface ReviewerTaskInput {
 	report: ReviewerTaskReport | null;
 	/** From round 2: this reviewer's blocking findings of the round before, by the ids the platform gave them. */
 	earlier: Array<{ id: string; title: string; text: string }>;
+	/** From round 2: this reviewer's questions of the round before, which the builder was given to answer. Absent: none. */
+	questions?: string[];
 	/** The person's decisions since the task was filed, oldest first. Absent: none. */
 	decisions?: PersonDecision[];
 }
@@ -361,6 +363,10 @@ function laterRound(input: ReviewerTaskInput): string {
 		`## Round ${number(input.round)}`,
 		`In round ${number(before)} you reviewed ${previous}. The agent that made the change has since worked on your review and pushed this commit. Review the whole change again at this commit, in the same way.${diff} The author's report below is its account of this round's work.`,
 	];
+	if (input.questions?.length)
+		lines.push(
+			`In round ${number(before)} you asked the ${plural(input.questions.length, "question", "questions")} quoted below under "Your questions of round ${number(before)}", and the agent was given them to answer. For each, say in your summary whether the agent's change or its report settled it. File \`needs_person\` again only for what is still open and only the person can answer, with a \`question\` block for each such question; what the code, the task, the repository or the report settles is not the person's to answer.`,
+		);
 	if (input.earlier.length === 0) {
 		lines.push(`You had no blocking findings in round ${number(before)}: file no \`earlier\` blocks.`);
 		return lines.join("\n");
@@ -381,6 +387,22 @@ function earlierPart(input: ReviewerTaskInput): string {
 	return [
 		`## Your blocking findings of round ${number(before)}`,
 		fence(`YOUR BLOCKING FINDINGS OF ROUND ${number(before)}`, "as you filed them; check each again", body.text),
+	].join("\n");
+}
+
+function questionsPart(input: ReviewerTaskInput): string {
+	const before = input.round - 1;
+	const body = cut(
+		data((input.questions ?? []).map(one => `- ${one.replaceAll("\n", "\n  ")}`).join("\n")),
+		REVIEWER_TASK_LIMITS.earlierChars,
+	);
+	return [
+		`## Your questions of round ${number(before)}`,
+		fence(
+			`YOUR QUESTIONS OF ROUND ${number(before)}`,
+			"as you filed them; say of each whether it is settled",
+			body.text,
+		),
 	].join("\n");
 }
 
@@ -596,7 +618,13 @@ export function reviewerTask(input: ReviewerTaskInput, listed?: ReviewRecord[], 
 		),
 	].join("\n");
 
-	const earlier = later && input.earlier.length ? earlierPart(input) : null;
+	const earlier =
+		[
+			later && input.earlier.length ? earlierPart(input) : null,
+			later && input.questions?.length ? questionsPart(input) : null,
+		]
+			.filter(part => part !== null)
+			.join("\n\n") || null;
 	const followUp = continuation ? cut(continuation, REVIEWER_TASK_LIMITS.continuationChars).text : null;
 	const filingRules = blockLimits(input, transport.filing(input.filings));
 	const bounded = [

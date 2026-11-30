@@ -9,7 +9,7 @@
 
 import type { HostCaps } from "../codehost/capabilities.js";
 import type { ChoiceId, FeaturePlan, ItemQuestion } from "../contract.js";
-import { CHOICES } from "../factory/answered.js";
+import { CHOICES, REVIEW_ASKS } from "../factory/answered.js";
 import { spellUsd } from "../factory/budget.js";
 import { openPlanQuestions } from "../factory/feature-plan.js";
 import { sourceCaps } from "./registry.js";
@@ -102,7 +102,9 @@ export function askWords(
 			};
 		case "review_question":
 			return words(
-				`The code review has questions only you can answer. Read them in the review on ${request}, then decide in Windlass.`,
+				question.text.includes(REVIEW_ASKS.tried)
+					? `The code review ${REVIEW_ASKS.tried}. Read what is left in the review on ${request}, then decide in Windlass.`
+					: `The code review ${REVIEW_ASKS.first}. Read them in the review on ${request}, then decide in Windlass.`,
 			);
 		case "budget":
 			return safe && specifics(question.text)
