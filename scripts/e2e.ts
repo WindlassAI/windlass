@@ -58,6 +58,7 @@ import {
 	type SessionSummary,
 	type TimelineItem,
 } from "../server/src/contract.js";
+import { removeDir, stopEngine } from "./check-cleanup.js";
 
 // ---------------------------------------------------------------------------------------------
 // Setup
@@ -266,7 +267,7 @@ class Server {
 		child.kill("SIGTERM");
 		await waitFor("the server to exit", () => this.child === null, 40_000, 100).catch(() => child.kill("SIGKILL"));
 		await sleep(300);
-		this.reapEngine();
+		await this.reapEngine();
 	}
 
 	/** Kills the server with no chance to shut down, as a crash would. */
@@ -277,24 +278,16 @@ class Server {
 		await waitFor("the server to die", () => this.child === null, 10_000, 50);
 		// The engine is a child of the server; make sure it does not outlive it and keep the port.
 		await sleep(500);
-		this.reapEngine();
+		await this.reapEngine();
 		await waitFor(`ports ${ENGINE_PORT} and ${HTTP_PORT} to be free`, portsFree, 20_000, 200);
 	}
 
-	private reapEngine(): void {
-		try {
-			const runtime = JSON.parse(
-				readFileSync(join(this.storage, ".rivetkit", "var", "engine", "runtime.json"), "utf8"),
-			) as { pid?: number };
-			if (typeof runtime.pid === "number") process.kill(runtime.pid, "SIGKILL");
-		} catch {
-			// No engine left, which is the point.
-		}
+	private async reapEngine(): Promise<void> {
+		await stopEngine(this.storage, { sig: "SIGKILL" });
 	}
 
-	remove(): void {
-		if (tally.failures === 0 && process.env.WLP_E2E_KEEP !== "1")
-			rmSync(this.storage, { recursive: true, force: true });
+	async remove(): Promise<void> {
+		if (tally.failures === 0 && process.env.WLP_E2E_KEEP !== "1") await removeDir(this.storage);
 		else console.log(`\nserver log and state kept in ${this.storage}`);
 	}
 }
@@ -8089,5 +8082,5 @@ if (crashed) tally.failures += 1;
 console.log(
 	`\n${tally.failures === 0 ? "ALL PASSED" : "FAILED"}: ${tally.passes} passed, ${tally.failures} failed, ${tally.skips} skipped (sandbox layer: ${MODE})`,
 );
-server?.remove();
+await server?.remove();
 process.exit(tally.failures === 0 ? 0 : 1);

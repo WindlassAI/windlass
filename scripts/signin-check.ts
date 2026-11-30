@@ -16,7 +16,6 @@ import {
 	mkdtempSync,
 	readFileSync,
 	readdirSync,
-	rmSync,
 	statSync,
 	utimesSync,
 	writeFileSync,
@@ -46,6 +45,7 @@ import { SealError, createSealer, serverSealer } from "../server/src/signin/seal
 import { sleep as wait } from "./check-wait.js";
 import { Report } from "./check-report.js";
 import { connectChatgpt } from "./chatgpt-connect.js";
+import { removeDir, stopEngine } from "./check-cleanup.js";
 
 const run = randomBytes(3).toString("hex");
 /** The Windlass the sections with a real one run: the executable WLP_WINDLASS_BIN names, else the pinned release, which sandbox/fetch-windlass.sh keeps and fetches the first time. */
@@ -1276,16 +1276,7 @@ async function main(): Promise<void> {
 		process.env.RIVET_RUN_ENGINE_PORT = String(enginePort); // Also used by this process's ActorSignInDirectory.
 		let output = "";
 		let child: ChildProcess | null = null;
-		const reapEngine = () => {
-			try {
-				const runtime = JSON.parse(
-					readFileSync(join(storage, ".rivetkit", "var", "engine", "runtime.json"), "utf8"),
-				) as { pid?: number };
-				if (typeof runtime.pid === "number") process.kill(runtime.pid, "SIGKILL");
-			} catch {
-				// No engine left, which is the point.
-			}
-		};
+		const reapEngine = () => stopEngine(storage, { sig: "SIGKILL" });
 		/** A server as a deployment's: fake sandboxes, and the real sign-in with a Windlass of its own, pointed at the stand-in. It shares this process's secret, as two servers share theirs. */
 		const startServer = async () => {
 			const started = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
@@ -1343,7 +1334,7 @@ async function main(): Promise<void> {
 				await wait(500);
 			}
 			// The engine is the server's child and can outlive it; it must not keep the port.
-			reapEngine();
+			await reapEngine();
 			await until(() => {
 				try {
 					execFileSync("sh", ["-c", `! ss -ltn | grep -q ':${enginePort} '`], { stdio: "pipe" });
@@ -1549,7 +1540,7 @@ async function main(): Promise<void> {
 	});
 
 	await section("cleanup", async () => {
-		rmSync(scratch, { recursive: true, force: true });
+		await removeDir(scratch);
 		expect("this check's own files are removed", !existsSync(scratch));
 		const defaultRoot = existsSync("/dev/shm") ? "/dev/shm" : tmpdir();
 		const mine = leftIn(defaultRoot).filter(name => {
@@ -1579,7 +1570,7 @@ main()
 		tally.failures += 1;
 		console.error(error);
 	})
-	.finally(() => {
-		rmSync(scratch, { recursive: true, force: true });
+	.finally(async () => {
+		await removeDir(scratch);
 		process.exit(tally.failures === 0 ? 0 : 1);
 	});

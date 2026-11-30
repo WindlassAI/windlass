@@ -147,6 +147,7 @@
     "actors": {
       "timeout": 20,
       "paths": [
+        "scripts/check-cleanup.ts",
         "scripts/check-sections.ts",
         "server/src/index.ts",
         "server/src/registry.ts",
@@ -201,6 +202,7 @@
     "machines": {
       "timeout": 20,
       "paths": [
+        "scripts/check-cleanup.ts",
         "server/src/runner/**",
         "server/src/machines/**",
         "server/src/runner-routes.ts",
@@ -235,6 +237,7 @@
     "factory": {
       "timeout": 25,
       "paths": [
+        "scripts/check-cleanup.ts",
         "scripts/check-listeners.ts",
         "server/src/factory/**",
         "server/src/github/**",
@@ -281,6 +284,7 @@
     "webhook": {
       "timeout": 20,
       "paths": [
+        "scripts/check-cleanup.ts",
         "scripts/check-listeners.ts",
         "scripts/issue-intake-fixture.ts",
         "server/src/github/**",
@@ -300,6 +304,7 @@
     "gitlab": {
       "timeout": 15,
       "paths": [
+        "scripts/check-cleanup.ts",
         "scripts/gitlab-{check,protocol-check,standin,workspace-fixture}.ts",
         "scripts/{check-listeners,check-sections,issue-intake-fixture,login-http}.ts",
         "server/src/gitlab/**",
@@ -319,6 +324,7 @@
     "linear": {
       "timeout": 20,
       "paths": [
+        "scripts/check-cleanup.ts",
         "scripts/check-listeners.ts",
         "scripts/issue-intake-fixture.ts",
         "server/src/linear/**",
@@ -345,6 +351,7 @@
     "jira": {
       "timeout": 20,
       "paths": [
+        "scripts/check-cleanup.ts",
         "server/src/jira/**",
         "server/src/sources/**",
         "server/src/factory/**",
@@ -365,6 +372,7 @@
     "hooks": {
       "timeout": 15,
       "paths": [
+        "scripts/check-cleanup.ts",
         "server/src/hooks/**",
         "server/src/sources/**",
         "server/src/contract{,/hooks}.ts",
@@ -381,6 +389,7 @@
     "slack": {
       "timeout": 20,
       "paths": [
+        "scripts/check-cleanup.ts",
         "server/src/slack/**",
         "server/src/sources/**",
         "server/src/contract{,/slack}.ts",
@@ -399,6 +408,7 @@
     "schedules": {
       "timeout": 15,
       "paths": [
+        "scripts/check-cleanup.ts",
         "server/src/schedules/**",
         "server/src/sources/**",
         "server/src/contract{,/schedules,/items}.ts",
@@ -491,6 +501,7 @@
       "timeout": 30,
       "images": ["base"],
       "paths": [
+        "scripts/check-cleanup.ts",
         "sandbox/Dockerfile",
         "sandbox/wlp-run",
         "sandbox/seccomp-bwrap.json",
@@ -540,6 +551,7 @@
       "timeout": 25,
       "images": ["base", "shots"],
       "paths": [
+        "scripts/check-cleanup.ts",
         "runner/**",
         "sandbox/Dockerfile",
         "sandbox/wlp-run",

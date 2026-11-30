@@ -6,7 +6,7 @@ import { loginHttp } from "./login-http.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -19,6 +19,7 @@ import { localListeners } from "./check-listeners.js";
 import { isAddressed } from "../server/src/codehost/address.js";
 import { publishRefusal } from "../server/src/contract.js";
 import { edge } from "../server/src/github/events.js";
+import { removeDir, stopChild, stopEngine } from "./check-cleanup.js";
 
 const DAY = 86_400_000;
 const RETRY_INSTALLATION = 91919;
@@ -499,7 +500,6 @@ async function run() {
 	child.stderr.on("data", b => {
 		logs += b.toString();
 	});
-	const exited = new Promise<void>(resolve => child.once("exit", () => resolve()));
 	let offline = false;
 	// A second route process on another port shares only the engine with the platform node.
 	const other = createServer(async (req, res) => {
@@ -4163,18 +4163,10 @@ async function run() {
 	} finally {
 		other.closeAllConnections();
 		await new Promise<void>(resolve => other.close(() => resolve()));
-		if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-		const guard = setTimeout(() => child.kill("SIGKILL"), 15_000);
-		await exited;
-		clearTimeout(guard);
-		try {
-			const { pid } = JSON.parse(readFileSync(join(storage, ".rivetkit/var/engine/runtime.json"), "utf8"));
-			if (Number.isSafeInteger(pid) && pid > 1) process.kill(pid, "SIGTERM");
-		} catch {
-			/* Engine exited with its node. */
-		}
+		await stopChild(child);
+		await stopEngine(storage);
 		await standin.stop();
-		rmSync(storage, { recursive: true, force: true });
+		await removeDir(storage);
 	}
 	if (failed.length) throw new Error(failed.length + " webhook check(s) failed");
 }
