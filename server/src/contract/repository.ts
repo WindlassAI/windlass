@@ -347,13 +347,6 @@ export interface VerifiedFlag {
 	where: string[];
 }
 
-/**
- * Said once where a secret is saved: whom it is given to, and what is and is not kept of its value. An account's
- * secret (`account`) never goes to a repository's setup command.
- */
-export const secretNote = (account = false): string =>
-	`A secret is given to ${account ? "" : "the setup command, "}MCP servers and the agent's commands; its value is hidden in the timeline, but what a command prints goes to the model.`;
-
 /** A secret as it is listed: never with its value, which is not sent to a client once it is saved. */
 export interface RepositorySecret {
 	/** The environment variable it is handed over as. */

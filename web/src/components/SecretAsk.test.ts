@@ -5,7 +5,7 @@
  * storage or the address once it was sent, nor in an error. The timeline's line shows the same request
  * without a field, and the session's store keeps it open until a turn starts.
  */
-import { type AuthResult, type SessionSummary, type TimelineItem, secretNote } from "@contract";
+import type { AuthResult, SessionSummary, TimelineItem } from "@contract";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -147,7 +147,6 @@ describe("the reason", () => {
 		const account = host.querySelector(".secret-ask-account.callout-warn");
 		expect(account?.textContent).toContain("Saved for your account, not one repository.");
 		expect(account?.textContent).toContain("Every agent of yours gets it.");
-		expect(account?.textContent).toContain(secretNote(true));
 		expect(field().getAttribute("aria-describedby")).toContain(account!.id);
 		expect(account!.compareDocumentPosition(field()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});

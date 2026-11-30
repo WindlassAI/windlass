@@ -11,7 +11,7 @@
  * an error is shown with the value taken out of it.
  */
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
-import { MIN_SECRET_VALUE_CHARS, type SecretRequest, secretNote } from "@contract";
+import { MIN_SECRET_VALUE_CHARS, type SecretRequest } from "@contract";
 import { LongText } from "./Fold";
 import { CheckIcon, InfoIcon, LockIcon, WarnIcon } from "./Icons";
 
@@ -207,8 +207,8 @@ export function SecretAsk({
 					<p className="callout callout-warn secret-ask-note secret-ask-account" id={ids.note}>
 						<WarnIcon size={14} />
 						<span>
-							<strong>Saved for your account, not one repository.</strong> Every agent of yours gets it.{" "}
-							{secretNote(true)} It is not shown again.
+							<strong>Saved for your account, not one repository.</strong> Every agent of yours gets it. It is not shown
+							again.
 						</span>
 					</p>
 				)}
@@ -245,12 +245,11 @@ export function SecretAsk({
 				</div>
 				{repository ? (
 					<p className="field-note secret-ask-note" id={ids.note}>
-						Saved for repository <span className="secret-ask-where">{repository}</span>. {secretNote()} It is not shown
-						again.
+						Saved for repository <span className="secret-ask-where">{repository}</span>. It is not shown again.
 					</p>
 				) : warnAccount ? null : (
 					<p className="field-note secret-ask-note" id={ids.note}>
-						Saved for your account: every agent of yours gets it. {secretNote(true)} It is not shown again.
+						Saved for your account: every agent of yours gets it. It is not shown again.
 					</p>
 				)}
 				<div className="item-choices secret-ask-choices">

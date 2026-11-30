@@ -749,8 +749,8 @@ shows them again.
   `server/src/repo-secrets.ts`). A value is 8 characters or more (shorter could not be redacted without ordinary
   words) and at most 16,384 bytes, multi-line allowed. 50 per repository, 2,000 per user.
 - **Whom a secret is given to.** The setup command, MCP servers (read as `${NAME}`) and the agent's commands, on
-  every agent. Where a secret is saved, one sentence says so, and that its value is hidden in the timeline while
-  what a command prints goes to the model (`secretNote`, `server/src/contract/repository.ts`). Secrets had two
+  every agent. Its value is hidden in the timeline, while what a command prints goes to the model; the screens
+  carry no note of this, the user documentation says it. Secrets had two
   scopes once; the stored tables keep the column, new rows write a constant into it, and nothing reads it. A
   client that still sends a scope is not refused: the scope is ignored, and a save without a value changes
   nothing.

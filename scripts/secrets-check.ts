@@ -31,7 +31,6 @@ import {
 	secretEnvironment,
 	windlassEnvironment,
 } from "../server/src/repo-secrets.js";
-import { secretNote } from "../server/src/contract/repository.js";
 import { SealError, createSealer } from "../server/src/signin/seal.js";
 import { OkReport } from "./check-report.js";
 
@@ -172,13 +171,6 @@ const sorted = (names: Iterable<string>) => [...names].sort().join();
 	expect(
 		"Windlass is told to pass every one to the commands it sandboxes, whatever its name looks like",
 		sorted(handed.passEnv) === "DEPLOY_KEY,NPM_TOKEN,PREVIEW_HOST,SENTRY_DSN",
-	);
-	const said =
-		"MCP servers and the agent's commands; its value is hidden in the timeline, but what a command prints goes to the model.";
-	expect(
-		"where a secret is saved it is said whom it is given to, and that a command's output goes to the model",
-		secretNote() === `A secret is given to the setup command, ${said}` &&
-			secretNote(true) === `A secret is given to ${said}`,
 	);
 }
 

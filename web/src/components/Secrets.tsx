@@ -5,8 +5,7 @@
  *
  * A secret is a named value the platform hands to the repository's agents as an environment
  * variable. Its value goes to the server when it is saved and is never sent back: the list has
- * names and dates, and the value's field is empty whenever it is shown. The list and the dialog say
- * once whom a secret is given to (`secretNote`).
+ * names and dates, and the value's field is empty whenever it is shown.
  *
  * The account's secrets are managed with the same list and the same dialog, on the account's settings
  * page. They go to MCP servers and the agent's commands, never to a setup command. Where a repository has a secret of the same name, its agents are handed
@@ -19,7 +18,6 @@ import {
 	MAX_SECRET_VALUE_BYTES,
 	MAX_SECRETS_PER_REPOSITORY,
 	MIN_SECRET_VALUE_CHARS,
-	secretNote,
 	type SessionSummary,
 } from "@contract";
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
@@ -453,7 +451,6 @@ function SecretsDialog({ owner, secrets, start, workspace, initialName, onSaved,
 						)}
 					</p>
 				</div>
-				<p className="field-note">{secretNote(account)}</p>
 				<details className="field-note">
 					<summary>Details</summary>
 					{account ? <p>A repository secret with the same name takes precedence.</p> : null}
@@ -581,9 +578,6 @@ function OwnedSecrets({
 						</p>
 					) : null}
 					<SecretList secrets={list.secrets} owner={owner} onChange={chosen => setOpen({ name: chosen })} />
-					{account || list.secrets.length > 0 ? (
-						<p className="panel-empty secret-applies">{secretNote(account)}</p>
-					) : null}
 					{account ? (
 						<p className="panel-empty secret-applies">
 							A repository secret with the same name takes precedence. Changes apply from the next turn.
