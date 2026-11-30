@@ -207,8 +207,8 @@ interface Words {
  */
 interface Unpaid {
 	planMay: boolean;
-	/** The account's keys, for Windlass: some give it models, all give it none (`others`), or there are none. */
-	keys: "windlass" | "others" | "none";
+	/** The account's keys, for Windlass: some give it models (`models`), all give it none (`others`), or there are none. */
+	keys: "models" | "others" | "none";
 	/** With `keys` "others": the agents that take those keys, by name. */
 	keyAgents: readonly string[];
 	signedIn: boolean;
@@ -363,7 +363,7 @@ function windlassPayer(credentials: Credentials, model: string | undefined): Ref
 	if (provider ? keys.includes(provider) : chatgpt || (!model && keyModels)) return null;
 	const unpaid: Unpaid = {
 		planMay: credentials.chatgptMay ?? true,
-		keys: keys.length === 0 ? "none" : keyModels ? "windlass" : "others",
+		keys: keys.length === 0 ? "none" : keyModels ? "models" : "others",
 		keyAgents: credentials.keyAgents ?? [],
 		signedIn: chatgpt || !!chatgptOff,
 		machines: credentials.machines ?? true,
@@ -385,7 +385,7 @@ const ON_CONNECTIONS: OnPage = " on Connections";
  * where none does, an agent that takes them, else a key that gives Windlass models. Null without keys.
  */
 function keyChoice({ keys, keyAgents }: Unpaid, on: OnPage): string | null {
-	if (keys === "windlass") return "choose a model of one of your keys";
+	if (keys === "models") return "choose a model of one of your keys";
 	if (keys === "none") return null;
 	if (!keyAgents.length) return `add a key${on} that Windlass has models for`;
 	return `run ${keyAgents.join(" or ")}, which ${keyAgents.length === 1 ? "takes" : "take"} your keys`;

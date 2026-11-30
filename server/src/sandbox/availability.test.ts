@@ -1159,3 +1159,33 @@ test("a stand-in list refuses no model and no effort at launch; a real list refu
 	const real = { ...standIn, standIn: undefined, source: "account" as const };
 	assert.throws(() => chosenModel(real, "gpt-real-7"), /not among the ones your ChatGPT plan offers/);
 });
+
+test("a Plan-first item's planner session launches on the key's model with no effort for the plans-off account", async () => {
+	const { standInModels, unpaidPlanModels, chosenModel } = await import("../account-models.js");
+	const { windlassModels } = await import("./harnesses.js");
+	const { runFor, startedOn } = await import("../factory/resolve-run.js");
+	const { windlassLaunchRefusal } = await import("./availability.js");
+	// A ChatGPT sign-in, plans off on Hosted, one Anthropic key, and a saved ChatGPT model and effort.
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	const hosted = unpaidPlanModels(false, false, [key])!;
+	assert.equal(
+		windlassModels({ ...standInModels("unavailable"), source: "account", fetchedAt: 1, standIn: undefined }, [key])
+			.defaultModel,
+		"gpt-6.1-sol",
+	);
+	const context = {
+		account: { model: "gpt-6.1-sol", effort: "high", reviewModel: "gpt-6.1-sol", reviewEffort: "high" },
+	};
+	// The planner's run as user.ts `internalPlanner` makes it: at the item session's place and on its agent.
+	const builder = { place: { kind: "hosted" as const }, harness: "windlass" as const };
+	const run = runFor(startedOn(context, builder), "planner", hosted, "hosted");
+	assert.deepEqual([run.model, run.effort, run.placedFor], [null, null, "hosted"]);
+	// Launch runs Hosted's default, the key's model, and nothing refuses it.
+	assert.equal(chosenModel(hosted, run.model), "anthropic/claude-sonnet-5");
+	const paying = windlassCredentials(
+		{ credentials: [key], chatgpt: { connected: true, plansAllowed: false } },
+		false,
+		true,
+	);
+	assert.equal(windlassLaunchRefusal(paying, hosted, run.model), null);
+});

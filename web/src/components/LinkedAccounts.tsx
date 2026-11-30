@@ -48,6 +48,9 @@ interface Links {
 	busy: boolean;
 	notes: Partial<Record<LinkSurface, Note>>;
 	offer: { ticket: string; offer: LinkOffer } | null;
+	/** The card a return points at: its line scrolls into view and focuses its confirm once it has drawn. */
+	focus: LinkSurface | null;
+	focused(): void;
 	connected: Partial<Record<LinkSurface, string>>;
 	report(surface: LinkSurface, tenant: string | null): void;
 	start(surface: LinkSurface): void;
@@ -79,6 +82,8 @@ function LiveLinks({ children }: { children: ReactNode }) {
 	const [busy, setBusy] = useState(false);
 	const [notes, setNotes] = useState<Partial<Record<LinkSurface, Note>>>({});
 	const [offer, setOffer] = useState<Links["offer"]>(null);
+	const [focus, setFocus] = useState<LinkSurface | null>(null);
+	const focused = useCallback(() => setFocus(null), []);
 	const [connected, setConnected] = useState<Partial<Record<LinkSurface, string>>>({});
 	const note = useCallback((surface: LinkSurface, value: Note | null) => {
 		setNotes(current => {
@@ -127,7 +132,7 @@ function LiveLinks({ children }: { children: ReactNode }) {
 				if (!known) return;
 				const words = ERRORS[value.slice(dot + 1)] ?? "could not be linked. Try again.";
 				note(surface, { tone: "bad", text: `${SURFACE_NAMES[surface]} ${words}` });
-				focusCard(surface);
+				setFocus(surface);
 				return;
 			}
 			if (kind === "link") {
@@ -137,7 +142,7 @@ function LiveLinks({ children }: { children: ReactNode }) {
 				} catch (failure) {
 					note("slack", { tone: "bad", text: explain(failure) });
 				}
-				focusCard("slack");
+				setFocus("slack");
 				return;
 			}
 			if (!known) return;
@@ -148,7 +153,7 @@ function LiveLinks({ children }: { children: ReactNode }) {
 			} catch (failure) {
 				note(surface, { tone: "bad", text: explain(failure) });
 			}
-			focusCard(surface);
+			setFocus(surface);
 		}
 	}, [api, explain, note, returned]);
 
@@ -178,6 +183,8 @@ function LiveLinks({ children }: { children: ReactNode }) {
 		busy,
 		notes,
 		offer,
+		focus,
+		focused,
 		connected,
 		report: useCallback((surface, tenant) => {
 			setConnected(current => {
@@ -223,15 +230,6 @@ function LiveLinks({ children }: { children: ReactNode }) {
 	return <LinksContext.Provider value={value}>{children}</LinksContext.Provider>;
 }
 
-function focusCard(surface: LinkSurface) {
-	// The card may still be loading: look for it once the page has drawn.
-	setTimeout(() => {
-		const line = document.querySelector<HTMLElement>(`[data-link-surface="${surface}"]`);
-		line?.closest("section")?.scrollIntoView?.({ block: "start" });
-		line?.querySelector<HTMLButtonElement>("button[data-link-confirm]")?.focus({ preventScroll: true });
-	}, 0);
-}
-
 /** Tells the notice which tenant this user connected a source in (`"*"`: the source has one), or null when not connected. */
 export function useReportConnection(surface: LinkSurface, tenant: string | null) {
 	const report = useLinks()?.report;
@@ -247,6 +245,16 @@ export function useReportConnection(surface: LinkSurface, tenant: string | null)
  */
 export function LinkLine({ surface, tenant }: { surface: LinkSurface; tenant?: string | null }) {
 	const links = useLinks();
+	const line = useRef<HTMLDivElement>(null);
+	// A return points at this card: wait for the line to draw with the links read, which may be after the return is read.
+	const arrived = !!links?.data && links.focus === surface;
+	const focused = links?.focused;
+	useEffect(() => {
+		if (!arrived || !line.current) return;
+		line.current.closest("section")?.scrollIntoView?.({ block: "start" });
+		line.current.querySelector<HTMLButtonElement>("button[data-link-confirm]")?.focus({ preventScroll: true });
+		focused?.();
+	}, [arrived, focused]);
 	if (!links) return null;
 	// While the links are read, the line keeps its place.
 	if (!links.data)
@@ -264,7 +272,7 @@ export function LinkLine({ surface, tenant }: { surface: LinkSurface; tenant?: s
 	const message = notes[surface];
 	const pending = surface === "slack" ? offer : null;
 	return (
-		<div className="integration-you" data-link-surface={surface} data-testid={`${surface}-link`}>
+		<div ref={line} className="integration-you" data-link-surface={surface} data-testid={`${surface}-link`}>
 			{account ? (
 				<p className="integration-you-line">
 					<span className="integration-you-label">You:</span> linked as{" "}
