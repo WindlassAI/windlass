@@ -134,7 +134,6 @@
 		"harness === \"windlass\"": 1
 	},
 	"web/src/components/RunSettings.tsx": {
-		"agent !== \"windlass\"": 1,
 		"builder === \"windlass\"": 1,
 		"run.agent !== \"windlass\"": 1,
 		"run.agent === \"windlass\"": 2

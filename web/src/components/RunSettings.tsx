@@ -13,12 +13,7 @@ import type {
 } from "@contract";
 import { useId, useState, type ReactNode } from "react";
 import { profilesForItems } from "../../../server/src/factory/default-place";
-import {
-	hostedAgentProblem,
-	itemProfiles,
-	machineHarness,
-	usesAccountModels,
-} from "../../../server/src/sandbox/harnesses.js";
+import { hostedAgentProblem, machineHarness, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import type { ResolvedRun, RunSettings } from "../../../server/src/factory/resolve-run";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "../lib/acp";
 import { hostedItemAgentProblem, itemAgentProblem, windlassModelsAt, windlassProblem } from "../lib/availability";
@@ -376,14 +371,7 @@ function AgentFields({
 									label: agentDefaultWords(inherited?.automatic ?? defaultAgentOf(run)),
 									description: AGENT_DEFAULT_NOTES[(inherited?.automatic ?? defaultAgentOf(run)).from],
 								},
-								...HARNESS_DISPLAY_ORDER.map(agent => {
-									const profiles = run.place !== "hosted" && agent !== "windlass" ? itemProfiles(agent) : [];
-									return {
-										value: agent,
-										label: HARNESS_NAMES[agent],
-										description: profiles.length === 1 ? `Requires ${machineProfileName(profiles[0]!)}` : undefined,
-									};
-								}),
+								...HARNESS_DISPLAY_ORDER.map(agent => ({ value: agent, label: HARNESS_NAMES[agent] })),
 							]}
 						/>
 					</div>
