@@ -1034,14 +1034,24 @@ try {
 					HARNESS_IMAGES: { claude: "fixture-claude", ...(agentShots && { "claude-shots": "fixture-claude-shots" }) },
 				});
 			try {
-				// [asked for screenshots, the runner bundled with Claude Code's screenshots image, what the runner is asked]
-				for (const [asked, bundled, sent] of [
-					[true, true, true],
-					[false, true, undefined],
-					[true, false, undefined],
+				// [asked for screenshots, the runner bundled with Claude Code's screenshots image, started with
+				// --screenshots, what the runner is asked]
+				for (const [asked, bundled, started, sent] of [
+					[true, true, true, true],
+					[false, true, true, undefined],
+					[true, false, true, undefined],
+					[true, true, false, undefined],
 				] as const) {
 					images(bundled);
-					const runner = new Executor({ uid, machineId }, {}, true, true);
+					const runner = new Executor({ uid, machineId }, {}, started, true);
+					// Started without --screenshots, its report says no screenshots for the runner or any agent.
+					const report = runner.report();
+					assert.equal(report.screenshots === true, started, `the report's screenshots, started ${started}`);
+					assert.equal(
+						report.harnesses?.some(h => "screenshots" in h),
+						started && bundled,
+						`an agent's screenshots in the report, started ${started}, bundled ${bundled}`,
+					);
 					Object.assign(runner, {
 						warmSpares: true,
 						sessionVolumes: true,
@@ -1081,7 +1091,7 @@ try {
 						mirrorRepo: "42",
 						spareRecipe: async () => recipe,
 					});
-					assert.equal(received?.screenshots, sent, `asked ${asked}, bundled ${bundled}`);
+					assert.equal(received?.screenshots, sent, `asked ${asked}, bundled ${bundled}, started ${started}`);
 					assert.equal(received?.spare?.url, recipe.url);
 					const claimed = runner.spareSpec({
 						spare: received!.spare!,
