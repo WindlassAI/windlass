@@ -125,9 +125,9 @@ describe("the section's lede and the switch", () => {
 
 	it("says in the dialog, briefly, what the switch does for each kind of agent", () => {
 		expect(unaskedMeans()).toBe(
-			"Windlass asks before each call of the server's tools; with this on, the platform answers for you. " +
-				"OpenCode gets this server only with this on, and never asks. " +
-				"Nothing then stops to ask if something the agent read talks it into misusing them.",
+			"On: the platform answers for you and nothing interrupts you. Off: Windlass asks before each call of this server's tools. " +
+				"OpenCode gets this server only with this on. " +
+				"While it is on, nothing stops to ask if something the agent read talks it into misusing them.",
 		);
 		expect(unaskedKeeps()).toBe(
 			"Windlass still shows each call, with a line that it was allowed for you. Only this server as saved here is covered, never one a repository names.",

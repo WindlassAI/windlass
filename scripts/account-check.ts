@@ -51,6 +51,7 @@ import {
 	MAX_ACCOUNT_SECRETS,
 	MAX_PERSONAL_SERVERS,
 	MAX_SERVER_DEFINITION_BYTES,
+	NEW_SERVER_UNASKED,
 	type SandboxProfile,
 } from "../server/src/contract.js";
 import {
@@ -377,10 +378,12 @@ expect(
 			]),
 	);
 	expect(
-		"the setting is on only for exactly true, off when nothing is said, and anything else is refused",
+		"the setting is what was said, and where nothing is, the fallback (off, or a new server's NEW_SERVER_UNASKED); anything else is refused",
 		cleanUnasked(true) &&
 			!cleanUnasked(false) &&
 			!cleanUnasked(undefined) &&
+			cleanUnasked(undefined, NEW_SERVER_UNASKED) === NEW_SERVER_UNASKED &&
+			!cleanUnasked(false, true) &&
 			[1, "true", null].every(raw => refusedSetting(raw) === "bad_server"),
 	);
 	const taken = await addServer(db, "tracker", { command: "other" }, true, 30).then(
@@ -407,6 +410,11 @@ expect(
 	await changeServer(db, "tracker", { command: "tracker-mcp", args: ["--v2"] }, false, 45);
 	expect(
 		"and switches it off again",
+		(await readServers(db)).find(server => server.name === "tracker")?.unasked === false,
+	);
+	await changeServer(db, "tracker", { command: "tracker-mcp", args: ["--v3"] }, null, 46);
+	expect(
+		"a change that says nothing of the setting keeps the saved one: a server saved asking keeps asking",
 		(await readServers(db)).find(server => server.name === "tracker")?.unasked === false,
 	);
 	const missing = await changeServer(db, "nowhere", { command: "x" }, false, 50).then(

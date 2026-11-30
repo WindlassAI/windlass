@@ -28,7 +28,7 @@
  * says to save one as a secret of the account and to read it as `${NAME}`, and points at a value that
  * looks written out.
  */
-import { MAX_SERVER_NAME_CHARS, type AccountSettings, type PersonalServer } from "@contract";
+import { MAX_SERVER_NAME_CHARS, NEW_SERVER_UNASKED, type AccountSettings, type PersonalServer } from "@contract";
 import { useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { userServerAgents } from "../../../server/src/sandbox/harnesses.js";
@@ -207,11 +207,14 @@ function withheldText(): string {
 		.join(" ");
 }
 
-/** What the switch does, for each kind of agent, from the records (`userServerAgents`): said before it is saved. */
+/**
+ * What the switch does, for each kind of agent, from the records (`userServerAgents`): said before it is saved. It
+ * starts on for a new server (`NEW_SERVER_UNASKED`), so it says what turning it off does.
+ */
 export function unaskedMeans(): string {
 	const { given, unaskedOnly } = userServerAgents();
-	const only = unaskedOnly.map(a => ` ${a.name} gets this server only with this on, and never asks.`).join("");
-	return `${and(given)} ${given.length === 1 ? "asks" : "ask"} before each call of the server's tools; with this on, the platform answers for you.${only} Nothing then stops to ask if something the agent read talks it into misusing them.`;
+	const only = unaskedOnly.map(a => ` ${a.name} gets this server only with this on.`).join("");
+	return `On: the platform answers for you and nothing interrupts you. Off: ${and(given)} ${given.length === 1 ? "asks" : "ask"} before each call of this server's tools.${only} While it is on, nothing stops to ask if something the agent read talks it into misusing them.`;
 }
 
 /** What the switch does not do. */
@@ -272,7 +275,7 @@ function ServerDialog({
 	const [way, setWay] = useState<"json" | "address">(() =>
 		editing && addressForm(editing.definition) !== null ? "address" : "json",
 	);
-	const [unasked, setUnasked] = useState(editing?.unasked ?? false);
+	const [unasked, setUnasked] = useState(editing?.unasked ?? NEW_SERVER_UNASKED);
 	/** The server the definition was last taken from, where a snippet named it. */
 	const [taken, setTaken] = useState<string | null>(null);
 	const [busy, setBusy] = useState<"saving" | "deleting" | null>(null);

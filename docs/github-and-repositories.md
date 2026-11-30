@@ -1040,7 +1040,7 @@ from a repository (a repository's are in `.windlass/config.json`: [A project's M
   network and can read Windlass's own data, including the session's access token, which lasts about an hour and
   cannot be renewed."
 - **Tool calls without a question.** Sandboxed profiles ask before each MCP tool call, and every profile asks
-  once untrusted content (a server's first result) is in the conversation. A per-server setting, off by default,
+  once untrusted content (a server's first result) is in the conversation. A per-server setting, on for a newly added server (`NEW_SERVER_UNASKED`, `server/src/contract/account.ts`; one saved before keeps its own, and a change that leaves it out keeps it),
   lets its tools run without asking (`PersonalServer.unasked`, a column, never a definition key): Windlass still
   asks, and the sandbox layer answers "once" per call as for the publish tool (`permission`,
   `server/src/sandbox/turn.ts`), with a line under the call: "Allowed for you without asking: your settings let
