@@ -72,7 +72,8 @@ import { plannerMachines } from "../machines/details.js";
 import type { ChildPlacement, HostedSize, HostedSplit, ItemFeed, PlanSubtask, SpendUsage } from "../contract.js";
 import { mergeUsage, modelUsageSince } from "../factory/cost.js";
 import { hostedCredentials, readConnections } from "../credentials/index.js";
-import { itemHarnessProblem, knownHarness, subtaskHarnessProblem } from "../sandbox/harnesses.js";
+import { itemHarnessProblem, knownHarness, subtaskHarnessProblem, usesAccountModels } from "../sandbox/harnesses.js";
+import { windlassCredentials, windlassLaunchProblem } from "../sandbox/availability.js";
 import { itemSessionId, plannerSessionId } from "../factory/feature-ids.js";
 import { featureBranch, subtaskBranch } from "../github/feature.js";
 import { githubIntake } from "./github-intake.js";
@@ -1004,6 +1005,15 @@ async function defaultBuilder(
 			job.role === "planner"
 				? await placedRun(owner, job.context, "builder", makeSession, destination.place.kind)
 				: run;
+		// Its planner's session is made later, at the first planning turn: its run is judged now, as that launch will
+		// judge it (`windlassLaunchProblem`), so a planning model nothing here pays for is refused when the item is filed.
+		if (job.role === "planner" && usesAccountModels(run.agent) && paymentJudged(owner)) {
+			const onMachine = run.placedFor === "machine";
+			const paying = windlassCredentials(await accountConnections(c, owner.uid), onMachine, config.machines !== null);
+			const list = await makeSession.accountModels(owner.demo, { onMachine });
+			const problem = windlassLaunchProblem(paying, list, run);
+			if (problem) throw new UserError(problem.message, { code: problem.code });
+		}
 		const session = await makeSession(
 			owner,
 			{
@@ -2207,6 +2217,50 @@ const CHILD_REFUSALS = new Set([
 ]);
 
 export const itemActions = {
+	/**
+	 * The planner's own session of a Plan-first item, made the first time it plans: at the item session's place,
+	 * isolation, repository and agent, on the planning model. The item's own session only ever builds, so a builder
+	 * never goes on from a planner's conversation. Its run is the planner's at the builder's place and on its agent
+	 * (`startedOn`), held to that place's list (`placedRun`), as every session's is: what pays is judged at launch
+	 * (`windlassLaunchRefusal`), and its refusal is the planning turn's sentence (work-item.ts).
+	 */
+	async internalPlanner(
+		c: ItemsCtx,
+		input: { builderId: string; context: RunContext; binding: import("../factory/intake.js").SessionBinding },
+		makeSession: MakeSession,
+	): Promise<void> {
+		requireServiceFor(c, "call");
+		const builder = c.vars.sessions.get(input.builderId),
+			profile = c.vars.profile;
+		if (!profile || !builder?.item || builder.item.role === "reviewer" || !builder.repository)
+			throw new UserError("This item's session is gone, so its planner cannot start.", { code: "session_not_found" });
+		const sessionId = plannerSessionId(builder.item.id);
+		if (c.vars.sessions.has(sessionId)) return;
+		const { id, branch } = builder.repository;
+		const { binding } = input;
+		const run = await placedRun(profile, startedOn(input.context, builder), "planner", makeSession, builder.place.kind);
+		await makeSession(
+			profile,
+			{
+				title: builder.title,
+				place: builder.place,
+				profile: builder.profile,
+				harness: run.agent,
+				repository: { id, branch },
+			},
+			{
+				sessionId,
+				itemId: builder.item.id,
+				role: "builder",
+				planner: true,
+				// The repository is reached as the item's builder reached it: the issue's installation, or the GitLab project.
+				...(binding.issue && { issue: binding.issue }),
+				...(binding.gitlab && { gitlab: binding.gitlab }),
+				run,
+				hostedSize: builder.hostedSize,
+			},
+		);
+	},
 	async internalDefaultBuilder(
 		c: ItemsCtx,
 		input: { id: string; job: DefaultBuilder },

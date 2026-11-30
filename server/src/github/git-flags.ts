@@ -19,7 +19,18 @@ export const TRANSPORT_FLAGS = [
 	"-c core.sshCommand=/bin/false -c core.attributesFile=/dev/null",
 	"-c protocol.allow=never -c protocol.https.allow=always -c protocol.http.allow=always",
 ].join(" ");
-export const SAFE_FLAGS = TRANSPORT_FLAGS + " -c credential.helper=";
+export const SAFE_FLAGS = TRANSPORT_FLAGS + " -c credential.helper= -c core.askPass=";
+
+/**
+ * `SAFE_FLAGS` for every git of the platform's that needs no network (git.ts `LOCAL_GIT`): a workspace's
+ * `.git/config` can make a read fetch (a partial clone's promisor remote fetches a missing object lazily, even for
+ * `cat-file -e`), and a fetch can start a program it names (askpass, `uploadpack`, `core.gitProxy`, an `ext::`
+ * URL). These flags only set defaults: `protocol.<name>.allow` in the repository's own configuration is another key
+ * and wins over `protocol.allow=never`, so what refuses every transport is `LOCAL_GIT`'s `GIT_ALLOW_PROTOCOL=`
+ * (empty), which overrides all of them. `GIT_NO_LAZY_FETCH=1` is a second layer: Ubuntu 24.04's git 2.43.0 (the
+ * images') honours it.
+ */
+export const LOCAL_FLAGS = SAFE_FLAGS + " -c protocol.https.allow=never -c protocol.http.allow=never";
 
 /**
  * The empty repository and first commit of a new sandbox's workspace, as its user, in the workspace.
@@ -28,5 +39,5 @@ export const SAFE_FLAGS = TRANSPORT_FLAGS + " -c credential.helper=";
  * what the image's `~/.gitconfig` gave it (the branch, the author) is said here.
  */
 export const INIT_WORKSPACE =
-	"(export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null; git init -q -b main && " +
-	`git ${SAFE_FLAGS} -c commit.gpgSign=false -c user.name='Windlass agent' -c user.email=agent@windlass-platform.invalid commit -q --no-verify --allow-empty -m 'Empty workspace')`;
+	"(export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL= GIT_NO_LAZY_FETCH=1; git init -q -b main && " +
+	`git ${LOCAL_FLAGS} -c commit.gpgSign=false -c user.name='Windlass agent' -c user.email=agent@windlass-platform.invalid commit -q --no-verify --allow-empty -m 'Empty workspace')`;

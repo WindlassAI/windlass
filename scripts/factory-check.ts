@@ -4691,6 +4691,48 @@ expect(
 				!escaped.effects.some(e => e.kind === "publish" || e.kind === "deliver"),
 			JSON.stringify({ question, effects: escaped.effects.map(e => e.kind) }),
 		);
+		// A part of a Plan-first item on Strict: the person is asked (the part waits for the answer, not stuck). Its only choice is to give up, which
+		// ends the part (its feature decides what follows); the question says how to run it on Open, as no choice can.
+		const part = { ...codexItem("chatgpt"), parent: { itemId: "i_feature", key: "first", title: "Feature" } };
+		let p = advance(part, { kind: "start", at: T0, by: "person:u1" });
+		p = advance(p.item, { kind: "turn_started", at: T0, key: currentKey(p.item)! });
+		const stopped = advance(p.item, {
+			kind: "turn_ended",
+			at: T0 + MINUTE,
+			key: currentKey(p.item)!,
+			outcome: "error",
+			verified: null,
+			flags: [],
+			changes: true,
+			report: null,
+			escaped: note,
+			spend: turnSpend(usage, agentTurn("codex", usage, null, undefined, "chatgpt")),
+		});
+		const asked = stopped.item.question;
+		const gaveUp =
+			asked &&
+			advance(stopped.item, {
+				kind: "answer",
+				at: T0 + 2 * MINUTE,
+				by: "person:u1",
+				question: asked.id,
+				choice: "give_up",
+			});
+		expect(
+			"a Codex part on Strict that asked to leave its sandbox asks the person, who can give it up, and says to file the feature again on Open",
+			stopped.item.state === "waiting" &&
+				asked?.kind === "turn_refused" &&
+				asked.text.includes(note) &&
+				/this part was stopped/.test(asked.text) &&
+				/file the feature again on “Open”/.test(asked.text) &&
+				isDeepStrictEqual(
+					asked.choices.map(choice => choice.id),
+					["give_up"],
+				) &&
+				gaveUp?.item.state === "failed" &&
+				gaveUp.item.question === null,
+			JSON.stringify({ asked, after: gaveUp?.item.state }),
+		);
 	}
 }
 drive("removal while a machine item is still a draft", machineItem, [
@@ -5314,6 +5356,15 @@ const pushedRun = (head: string) => [
 	assert.match(overMcp.item.question!.text, /planner whose tools only it can call/);
 	assert.ok(!effect(overMcp.last, "deliver"), "a plan filed over MCP reached the critic");
 	expect("a plan filed over MCP goes to its owner, never to the critic's automatic approval", true);
+	// The planner's own session refused at launch (nothing pays for its model): the planning turn ends with the
+	// launch's sentence, for its owner to answer (work-item.ts takes it as the turn's refusal).
+	const sentence = "Your ChatGPT plan isn't enabled for hosted runs on this account. Add a key on Connections.";
+	const refusedPlanner = walk(planning, [
+		{ ...turnEnded("succeeded", null), outcome: "error", changes: false, refused: sentence, policyRefusal: true },
+	]).item;
+	assert.equal(refusedPlanner.question?.kind, "turn_refused");
+	assert.ok(refusedPlanner.question!.text.includes(sentence), refusedPlanner.question!.text);
+	expect("a planner session refused at launch ends the planning turn with that sentence, for the owner", true);
 	const filed = walk(planning, [{ kind: "file_plan", plan }]).item;
 	const placed = (problem: string, cannotRun: boolean) => {
 		const item = structuredClone(filed);
@@ -6865,8 +6916,8 @@ const pushedRun = (head: string) => [
 		isolated: true,
 	});
 	await protectedGate.finishNativeTurn(skipped);
-	assert.equal(deniedCommands.length, 1);
-	assert.ok(deniedCommands[0]!.includes("/usr/bin/bwrap") && !deniedCommands[0]!.includes("npm test"));
+	// Nothing answers there, not even the read of the protected names: no command runs in the sandbox (fail closed).
+	assert.ok(!deniedCommands.some(command => command.includes("/usr/bin/bwrap") || command.includes("npm test")));
 	assert.ok(
 		deniedLog.verified(3, saved, undefined, skipped).run?.checks.every(check => check.status === "could_not_start"),
 	);

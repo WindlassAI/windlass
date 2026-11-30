@@ -218,15 +218,14 @@ export function itemAgentLine(harness: Exclude<HarnessId, "windlass">, profile: 
 	const how = worksWithoutAsking(harness, profile)
 		? `${name} works in Open isolation, without asking, and runs Quick.`
 		: `${name} works in its own sandbox, without network, and runs Quick. A request to leave the sandbox ends the step.`;
-	const sentence = checksSentence(harness, machineHarness(harness)?.sandboxedOn.includes(profile));
+	const sentence = checksSentence(harness);
 	return sentence ? `${how} ${sentence}` : how;
 }
 
 export function onPullRequest(harness: HarnessId): string {
-	const checks = capabilitiesOf(harness).checks;
-	if (checks === "platform")
-		return " The platform runs this repository's saved checks when it ends a turn, and CI's result is on the pull request.";
-	return checks === "none" ? " It does not run this repository's checks; CI's result is on the pull request." : "";
+	return capabilitiesOf(harness).checks === "platform"
+		? " The platform runs this repository's saved checks when it ends a turn, and CI's result is on the pull request."
+		: "";
 }
 
 /** The isolations of the machine a work item can run this agent in, as the server decides it (`profilesForItems`). */

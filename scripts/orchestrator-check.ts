@@ -4467,3 +4467,79 @@ test("both sandbox caps exclude a machine with free slots", () => {
 		assert.deepEqual(moved.jobs![0].placement?.place, { kind: "machine", machineId: linuxId });
 	}
 });
+
+test("a Plan-first item's planner session is made from a run placed for the builder's place, or refused in words", async () => {
+	const { itemActions } = await import("../server/src/actors/user-items.js");
+	const { serviceParams, clientError } = await import("../server/src/auth.js");
+	const { isRefusal } = await import("../server/src/actor-errors.js");
+	const { unpaidPlanModels, chosenModel } = await import("../server/src/account-models.js");
+	const { checkPlacedFor } = await import("../server/src/factory/resolve-run.js");
+	const { PLAN_OFF, windlassCredentials, windlassLaunchProblem } = await import(
+		"../server/src/sandbox/availability.js"
+	);
+	const owner = "u_planner";
+	const builder = {
+		id: "s_item",
+		title: "Feature",
+		item: { id: "i_planner", role: "builder" },
+		repository: { provider: "github", id: 42, owner: "u", name: "r", branch: "main", private: true, url: "" },
+		place: { kind: "hosted" },
+		profile: "docker-hardened",
+		harness: "windlass",
+	};
+	// The ordinary account: a ChatGPT sign-in, plans off on Hosted, an Anthropic key; its saved planning model is a
+	// ChatGPT one, with an effort.
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	const context = {
+		account: { model: "gpt-6.1-sol", effort: "high", reviewModel: "gpt-6.1-sol", reviewEffort: "high" },
+	};
+	const plan = async (credentials: (typeof key)[]) => {
+		const list = unpaidPlanModels(false, false, credentials)!;
+		const paying = windlassCredentials({ credentials, chatgpt: { connected: true, plansAllowed: false } }, false, true);
+		const sessions = new Map<string, unknown>([[builder.id, builder]]);
+		const made: {
+			input: { place?: { kind: string } };
+			item: import("../server/src/actors/user-items.js").ItemSessionInput;
+		}[] = [];
+		// What the launch does with an item's run (user.ts `makeSession`): its place checked, then what pays and the model.
+		const makeSession = Object.assign(
+			async (
+				_owner: unknown,
+				input: { place?: { kind: "hosted" | "machine" } },
+				item: (typeof made)[number]["item"],
+			) => {
+				checkPlacedFor(item.run, input.place?.kind);
+				const problem = windlassLaunchProblem(paying, list, item.run);
+				if (problem) throw clientError({ error() {} }, new Error(problem.message), problem.message, problem.code);
+				made.push({ input, item });
+				sessions.set(item.sessionId, { id: item.sessionId });
+				return { id: item.sessionId } as never;
+			},
+			{ accountModels: async () => list },
+		);
+		const ctx = {
+			key: [owner],
+			conn: { params: serviceParams() },
+			vars: { sessions, profile: { uid: owner, email: null, demo: false } },
+		};
+		const done = await itemActions
+			.internalPlanner(ctx as never, { builderId: builder.id, context, binding: {} }, makeSession as never)
+			.then(
+				() => null,
+				(error: unknown) => error,
+			);
+		return { done, made, sessions, list };
+	};
+	// With the key: on Hosted's default, the key's model, with no effort, placed for the builder's place.
+	const paid = await plan([key]);
+	assert.equal(paid.done, null);
+	const run = paid.made[0]!.item.run;
+	assert.deepEqual([run.model, run.effort, run.placedFor, paid.made[0]!.item.planner], [null, null, "hosted", true]);
+	assert.equal(chosenModel(paid.list, run.model), "anthropic/claude-sonnet-5");
+	assert.equal(paid.sessions.size, 2);
+	// With nothing that pays: refused in words, the plan-off sentence, and no planner session made.
+	const unpaid = await plan([]);
+	assert.ok(isRefusal(unpaid.done), String(unpaid.done));
+	assert.match(String((unpaid.done as Error).message), new RegExp(`^${PLAN_OFF.replace(/[.']/g, ".")}`));
+	assert.deepEqual([unpaid.made.length, unpaid.sessions.size], [0, 1]);
+});
