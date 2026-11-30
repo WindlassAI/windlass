@@ -1274,13 +1274,15 @@ describe("agents in a feature's plan", () => {
 		make({ items: "features" }, undefined, false);
 		const feature = await featureNamed("Email tide alerts to subscribers");
 		await show(`/items/${feature.id}`);
-		act(() => pill("Agent: Windlass", row("sender")).click());
+		act(() => pill("Agent: Claude Code", row("sender")).click());
 		// "nas" reports Claude Code only, signed in. Every agent is listed; the ones that cannot build a part there are
 		// disabled, each with why: the runner was not started with Codex or OpenCode, and this account connected
 		// nothing that pays for Windlass.
 		const rows = [...document.querySelectorAll('[role="menuitemradio"]')];
+		// Automatic is the agent the account's connections give a part there: nothing pays for Windlass, and "nas" has
+		// Claude Code signed in, so Claude Code, as the server resolves it from the item's context.
 		expect(rows.map(one => one.querySelector(".ui-item-label")?.textContent)).toEqual([
-			"The default",
+			"Automatic (Claude Code)",
 			"Windlass",
 			"Claude Code",
 			"Codex",
@@ -1290,6 +1292,7 @@ describe("agents in a feature's plan", () => {
 		expect(rows[1]?.textContent).toContain(
 			"Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key",
 		);
+		expect(rows[0]?.textContent).not.toContain("Nothing connected can pay for Windlass.");
 		expect(rows[3]?.textContent).toContain("was not started with Codex");
 		expect(rows[4]?.textContent).toContain("was not started with OpenCode");
 		act(() => menuRow("Claude Code")!.click());
@@ -1302,13 +1305,16 @@ describe("agents in a feature's plan", () => {
 		expect(document.getElementById(button("Approve version 2")!.getAttribute("aria-describedby")!)?.textContent).toBe(
 			"Confirm the 2 agents that work without asking first.",
 		);
-		// Back to the default for the templates: nothing of it is left to confirm.
+		// Back to Automatic for the templates: no agent is named for it, and the automatic agent there is Claude Code,
+		// which works without asking too, so it is still to confirm.
 		act(() => pill("Agent: Claude Code", row("templates")).click());
-		act(() => menuRow("The default")!.click());
+		act(() => menuRow("Automatic")!.click());
 		await act(async () => button("Save as version 3")?.click());
 		await settle();
-		expect((await api().item(feature.id)).plan?.subtasks[0]?.agent).toBeUndefined();
-		expect(confirmBoxes()).toHaveLength(1);
+		const saved = (await api().item(feature.id)).plan?.subtasks[0];
+		expect(saved?.agent).toBeUndefined();
+		expect(saved?.resolved?.agent).toBe("claude");
+		expect(confirmBoxes()).toHaveLength(2);
 	});
 
 	it("asks to confirm the subtasks the server counts as still to run, not the ones its children look done", async () => {

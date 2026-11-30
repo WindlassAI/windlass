@@ -20,6 +20,7 @@ import {
 	feedRepositories,
 	foldGroup,
 	groupSessions,
+	keptModel,
 	lastRepository,
 	layerChoices,
 	openPulls,
@@ -515,5 +516,42 @@ describe("a saved model under a stand-in list", () => {
 		const choices = startingChoices(saved, null, standIn);
 		expect([choices.model, choices.ignored.model]).toEqual(["gpt-real-7", null]);
 		expect(startingModel("", choices, standIn)).toBe("gpt-real-7");
+	});
+});
+
+describe("a model picked, kept whatever agent runs", () => {
+	const windlass: ModelList = {
+		source: "account",
+		models: ["gpt-6.1-sol", "gpt-6-luna"].map(id => ({ id, name: null, efforts: ["low"] })),
+		defaultModel: "gpt-6.1-sol",
+		fetchedAt: 1,
+	};
+	const claude: ModelList = {
+		source: "account",
+		models: [{ id: "opus", name: "Opus", efforts: [] }],
+		defaultModel: "opus",
+		fetchedAt: 1,
+	};
+
+	it("is used where the agent's list offers it, and where the list is not read yet (reads pending)", () => {
+		expect(keptModel("opus", "claude", claude, "claude", "Opus")).toEqual({ model: "opus", note: null });
+		expect(keptModel("opus", "windlass", null, "claude", "Opus")).toEqual({ model: "opus", note: null });
+		expect(keptModel("", "windlass", windlass)).toEqual({ model: "", note: null });
+	});
+
+	it("is not used where the agent's list does not offer it, and says whose it is and what runs instead", () => {
+		expect(keptModel("opus", "windlass", windlass, "claude", "Opus")).toEqual({
+			model: "",
+			note: "Opus is Claude Code's model; Windlass here runs its default. Pick a model or switch back.",
+		});
+		// Picked under the same agent, which no longer lists it here (another place's list).
+		expect(keptModel("gpt-6-sol", "windlass", windlass, "windlass").note).toBe(
+			"GPT-6 Sol is not one of Windlass's models here; it runs its default. Pick a model or switch back.",
+		);
+	});
+
+	it("takes any model of no key's provider on a stand-in list, as the composer's starting model does", () => {
+		const standIn = { ...windlass, source: "unavailable" as const, standIn: true as const, fetchedAt: null };
+		expect(keptModel("gpt-7-nova", "windlass", standIn, "windlass").model).toBe("gpt-7-nova");
 	});
 });

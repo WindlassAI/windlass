@@ -61,6 +61,20 @@ export interface MenuItem {
 	title?: string;
 	/** The description wraps onto more lines instead of being cut short: for a choice whose line says what it means. */
 	wrap?: boolean;
+	/**
+	 * Keys the row takes while it is highlighted, before the menu's own (a row with controls of its own: ←→ over them):
+	 * true when it took the key. The focus stays on the list.
+	 */
+	onKey?(event: KeyboardEvent<HTMLElement>): boolean;
+	/** What ←→ do while the row is highlighted and takes them, for the key hints ("agent"). */
+	keyHint?: string;
+	/** A row that shows or hides controls of its own: whether they show (`aria-expanded`). */
+	expanded?: boolean;
+	/**
+	 * While the row is highlighted, the id of the control of its own that ←→ reached: the list names it as its active
+	 * descendant, so a screen reader says it. The menu's `owns` names where those controls are.
+	 */
+	activeDescendant?: string | null;
 }
 
 export interface MenuGroup {
@@ -99,6 +113,8 @@ export interface MenuSpec {
 	maxHeight?: number;
 	/** A submenu's width. */
 	submenuWidth?: number;
+	/** The id of controls outside the rows that a row reaches with its keys (`MenuItem.activeDescendant`). */
+	owns?: string;
 }
 
 /** The props a menu's trigger takes: spread them on the button. */
@@ -232,6 +248,10 @@ export function MenuList({ spec, surface, onClose, onPush, nested = false, takeF
 		if (event.nativeEvent.isComposing) return;
 		const at = enabled.indexOf(current);
 		const key = event.key;
+		if (activeItem?.onKey?.(event)) {
+			event.preventDefault();
+			return;
+		}
 		if (key === "ArrowDown" || key === "ArrowUp") {
 			event.preventDefault();
 			if (enabled.length === 0) return;
@@ -300,7 +320,7 @@ export function MenuList({ spec, surface, onClose, onPush, nested = false, takeF
 						placeholder={spec.filter.placeholder}
 						aria-label={spec.filter.placeholder}
 						aria-controls={ids.list}
-						aria-activedescendant={activeItem ? optionId(activeItem) : undefined}
+						aria-activedescendant={activeItem ? (activeItem.activeDescendant ?? optionId(activeItem)) : undefined}
 						autoComplete="off"
 						spellCheck={false}
 						onChange={event =>
@@ -317,7 +337,10 @@ export function MenuList({ spec, surface, onClose, onPush, nested = false, takeF
 				role="menu"
 				aria-label={spec.label}
 				tabIndex={spec.filter ? undefined : -1}
-				aria-activedescendant={!spec.filter && activeItem ? optionId(activeItem) : undefined}
+				aria-activedescendant={
+					!spec.filter && activeItem ? (activeItem.activeDescendant ?? optionId(activeItem)) : undefined
+				}
+				aria-owns={spec.owns}
 				aria-busy={spec.filter?.busy || undefined}
 				onKeyDown={spec.filter ? undefined : onKeyDown}
 			>
@@ -361,7 +384,7 @@ export function MenuList({ spec, surface, onClose, onPush, nested = false, takeF
 										aria-checked={item.checked === undefined ? undefined : item.checked}
 										aria-disabled={item.disabled || undefined}
 										aria-haspopup={item.submenu ? "menu" : undefined}
-										aria-expanded={item.submenu && surface === "popover" ? sub?.id === item.id : undefined}
+										aria-expanded={item.submenu && surface === "popover" ? sub?.id === item.id : item.expanded}
 										data-value={item.value ?? item.id}
 										title={item.title}
 										data-highlighted={highlighted || undefined}
@@ -425,6 +448,12 @@ export function MenuList({ spec, surface, onClose, onPush, nested = false, takeF
 					<span>
 						<Kbd>↵</Kbd>choose
 					</span>
+					{activeItem?.keyHint ? (
+						<span>
+							<Kbd>←→</Kbd>
+							{activeItem.keyHint}
+						</span>
+					) : null}
 					{anySub ? (
 						<span>
 							<Kbd>→</Kbd>

@@ -164,7 +164,8 @@ async function screen(name: string, render: () => ReturnType<typeof createElemen
 	};
 	const field = (label: string) =>
 		[...host.querySelectorAll<HTMLButtonElement>(".run-default button.select")].find(
-			el => el.labels?.[0]?.textContent === label,
+			// The label's own words, without an "optional" mark after them.
+			el => el.labels?.[0]?.firstChild?.textContent === label,
 		);
 	const select = async (label: string, value: string) => {
 		await chooseOption(field(label)!, value);
@@ -191,7 +192,14 @@ async function screen(name: string, render: () => ReturnType<typeof createElemen
 it("chooses the default agent in Settings → Models, and says what plans and reviews", async () => {
 	const s = await screen("agent", () => createElement(Settings));
 	try {
-		expect(s.field("Agent")?.dataset.value).toBe("windlass");
+		// Nothing is chosen: the agent follows from what is connected, and the model is the first field.
+		expect(s.field("Agent")?.dataset.value).toBe("");
+		expect(s.field("Agent")?.textContent).toContain("Automatic (Windlass)");
+		expect(s.field("Agent")?.labels?.[0]?.textContent).toBe("Agentoptional");
+		const fields = [...s.host.querySelectorAll(".run-default .run-fields")[0]!.querySelectorAll(".label")];
+		expect(fields.map(label => label.firstChild?.textContent).slice(0, 1)).toEqual(["Model"]);
+		expect(fields.at(-1)?.firstChild?.textContent).toBe("Agent");
+		expect(s.host.textContent).toContain("The model your work uses");
 		expect(s.host.textContent).toContain("Builds with");
 		expect(s.host.textContent).toContain("Plans & reviews with");
 		const planning = [...s.host.querySelectorAll<HTMLButtonElement>('[data-picker="model"]')][1]!;
@@ -204,7 +212,13 @@ it("chooses the default agent in Settings → Models, and says what plans and re
 		expect((await s.user.account()).defaults).toMatchObject({ model: null, reviewModel: "gpt-6-luna" });
 		await s.select("Agent", "claude");
 		expect((await s.user.account()).defaults.harness).toBe("claude");
+		expect(s.field("Agent")?.dataset.value).toBe("claude");
 		expect(planning.textContent).toContain("GPT-6 Luna");
+		// Back to automatic: the named agent is cleared, not replaced by another.
+		await s.select("Agent", "");
+		expect((await s.user.account()).defaults.harness).toBeNull();
+		expect(s.field("Agent")?.dataset.value).toBe("");
+		expect(s.field("Agent")?.textContent).toContain("Automatic (Windlass)");
 		expect(s.host.querySelector("#settings-defaults")).toBeNull();
 	} finally {
 		s.close();

@@ -4419,6 +4419,21 @@ export function createMockItems(deps: MockItemsDeps) {
 
 	/** Each item's settings layers: its plan's parts resolve over them. */
 	const contexts = new WeakMap<ItemView, RunContext>();
+	/**
+	 * An item's run context as the server keeps it (`item.context`): the defaults read now, with what filing fixed, its
+	 * own layer and the connected default it was filed under (`withConnectedDefault`, the deployment layer). A seeded
+	 * item, which was never filed here, takes the connected default now, as a planner's would.
+	 */
+	function itemContext(auth: AuthResult, item: ItemView): RunContext {
+		const kept = contexts.get(item);
+		const read = deps.runContext(auth, item.repository.id);
+		const context: RunContext = {
+			...read,
+			item: kept?.item,
+			deployment: { ...read.deployment, ...kept?.deployment },
+		};
+		return kept?.deployment?.harness ? context : withConnectedDefault(context, deps.connections(auth), "planner");
+	}
 	const pendingPlaces = new WeakMap<
 		ItemView,
 		{ policy: ItemPlaceDefaults; input: CreateItemInput; attempts: number; resolving?: boolean }
@@ -4724,7 +4739,7 @@ export function createMockItems(deps: MockItemsDeps) {
 					}),
 				),
 			});
-			const context = contexts.get(item) ?? deps.runContext(auth, item.repository.id);
+			const context = itemContext(auth, item);
 			const machines = (deps.machines(auth)?.list ?? []).map(m => ({ name: m.name, machineId: m.machineId }));
 			for (const task of plan.subtasks)
 				task.resolved = shownPartRun(context, task, windlassListsOf(auth), "part", machines);
@@ -4900,7 +4915,7 @@ export function createMockItems(deps: MockItemsDeps) {
 			(item.children ?? []).filter(c => c.state === "done" && c.parent).map(c => c.parent!.key),
 		);
 		if (item.plan?.status === "proposed") {
-			const context = { ...deps.runContext(auth, item.repository.id), item: contexts.get(item)?.item };
+			const context = itemContext(auth, item);
 			if (item.repositories)
 				context.repositories = Object.fromEntries(
 					item.repositories.map(r => [r.alias, deps.runContext(auth, r.repositoryId).repository ?? {}]),
@@ -4960,13 +4975,7 @@ export function createMockItems(deps: MockItemsDeps) {
 					throw conflict("That subtask has started or the plan changed.");
 				const task = plan.subtasks.find(s => s.key === action.key)!;
 				const updated = withAgent(task, action.agent);
-				reviewPart(
-					updated,
-					deps.runContext(auth, item.repository.id),
-					item.place,
-					!!plan.overflow,
-					placementInventory(auth),
-				);
+				reviewPart(updated, itemContext(auth, item), item.place, !!plan.overflow, placementInventory(auth));
 				if (updated.placementProblem)
 					throw new PlatformError("user", updated.placementProblem, { reason: "bad_input" });
 				const run = updated.resolved!;
