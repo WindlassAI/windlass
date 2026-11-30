@@ -520,8 +520,8 @@ test("a refusal is one sentence and what to do about it", () => {
 		"On that machine, run: docker exec -it windlass-runner windlass-runner login opencode",
 	);
 
-	const critic = availability({ agent: "claude", role: "critic", place: hosted, credentials: everything });
-	assert.equal(!critic.ok && critic.message, "Windlass does the plan review for now, whatever agent builds.");
+	const setup = availability({ agent: "claude", role: "setup", place: hosted, credentials: everything });
+	assert.equal(!setup.ok && setup.message, "Windlass does the repository setup for now, whatever agent builds.");
 });
 
 test("what pays for Windlass is judged against its model, wherever it runs, in one sentence that names a way to pay", () => {
@@ -776,10 +776,27 @@ test("an agent that can file a review reviews, where it can build", () => {
 	);
 	// Nobody watches a review either: the agent must be paid for there already.
 	assert.equal(review("claude", machines.signedOut), "nothing_pays");
-	// The plan's critic stays Windlass's.
+});
+
+test("an agent that can file a plan review checks plans, and one that builds parts writes the summary, where it can run", () => {
+	for (const role of ["critic", "summary"] as const) {
+		const step = (agent: HarnessId, machine: MachineSummary) =>
+			cell(availability({ agent, role, place: on(machine), credentials: everything }));
+		assert.deepEqual(
+			HARNESS_IDS.map(agent => step(agent, machines.ready)),
+			HARNESS_IDS.map(() => "yes"),
+			role,
+		);
+		// Nobody watches either step: the agent must be paid for there already.
+		assert.equal(step("claude", machines.signedOut), "nothing_pays", role);
+		assert.equal(step("opencode", machines.signedOut), "not_signed_in", role);
+	}
+	// On Hosted, a Claude plan pays for Claude Code's critic where nothing pays for Windlass.
+	const claudePlan: Credentials = { keys: [], plans: ["anthropic"], chatgpt: false };
+	assert.equal(cell(availability({ agent: "claude", role: "critic", place: hosted, credentials: claudePlan })), "yes");
 	assert.equal(
-		cell(availability({ agent: "claude", role: "critic", place: hosted, credentials: everything })),
-		"role_is_windlass_only",
+		cell(availability({ agent: "windlass", role: "critic", place: hosted, credentials: claudePlan })),
+		"windlass_not_connected",
 	);
 });
 

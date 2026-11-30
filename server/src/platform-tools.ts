@@ -47,6 +47,9 @@
  *               the person (`reach` "asked"): never unasked, never "for this session" (agent-session.ts,
  *               `agentPublish`). A rogue call reaches a question the person answers, which says the call
  *               may not be the agent's.
+ *   file_plan_review the plan critic's decision on a proposed plan. Over MCP it is "asked" (below): the review is
+ *               marked as filed that way and only ever advises the owner, who approves the plan. A rogue call can
+ *               file a wrong decision once a turn (`MCP_LIMITS`), which the owner reads beside the plan.
  *
  * The tool replies carry no credentials and are sent only while the turn runs. The timeline says of every push, fetch and
  * publish that came over MCP that any process in the sandbox may have made it (agent-publish.ts,
@@ -103,13 +106,13 @@ export type PlatformToolHandler = (call: TurnPublishRequest, signal: AbortSignal
  * Where a tool may be served from. "sandbox": its worst call by any process in the container is bounded
  * (above), so it may be served over MCP. "asked": served over MCP only because its handler puts every call
  * that came that way to the person (`TurnPublishRequest.via`). "host": only where the model alone can call
- * it (Windlass's host tools):
+ * it (Windlass's host tools).
  *
- *   file_plan_review    the plan critic can approve a plan for automatic execution.
- *
- * `file_plan` is "asked": a plan filed over MCP may come from any process in the planner's container, so it is
- * marked as filed that way and always goes to the owner, never to automatic approval (blueprint.ts,
- * `considerCritic`). A plan only becomes work once the owner approves it.
+ * `file_plan` and `file_plan_review` are "asked": a plan, or a critic's decision on one, filed over MCP may come
+ * from any process in the agent's container, so it is marked as filed that way and the plan always goes to the
+ * owner, never to automatic approval (blueprint.ts, `finishCritic`; work-item.ts). Only the critic's decision filed
+ * through Windlass's host tool, on a plan its planner filed the same way, can approve a plan for automatic execution.
+ * A plan only becomes work once the owner or that critic approves it.
  */
 export const TOOL_REACH: Readonly<Record<PlatformTool, "sandbox" | "asked" | "host">> = Object.freeze({
 	file_repo_setup: "host",
@@ -121,7 +124,7 @@ export const TOOL_REACH: Readonly<Record<PlatformTool, "sandbox" | "asked" | "ho
 	[PUSH_TOOL]: "sandbox",
 	[FETCH_BASE_TOOL]: "sandbox",
 	[PLAN_TOOL]: "asked",
-	[PLAN_REVIEW_TOOL]: "host",
+	[PLAN_REVIEW_TOOL]: "asked",
 	[REVIEW_TOOL]: "sandbox",
 });
 
@@ -140,6 +143,7 @@ export const MCP_LIMITS: Readonly<Partial<Record<PlatformTool, number>>> = Objec
 	[FETCH_BASE_TOOL]: 3,
 	// A plan the platform refuses is answered with why, so the planner files again: a few tries a turn.
 	[PLAN_TOOL]: 3,
+	[PLAN_REVIEW_TOOL]: 1,
 	[REVIEW_TOOL]: 1,
 });
 

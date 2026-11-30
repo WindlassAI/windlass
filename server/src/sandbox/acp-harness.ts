@@ -34,9 +34,9 @@ function unsupported(input: RunTurnInput): string | undefined {
 	if (input.secrets && (input.secrets.withholdEnv.length || input.secrets.passEnv.length))
 		return "saved environment variables";
 	// A tool that must not be served from inside the sandbox is refused, not left out: the turn would run without what its caller counts on.
-	return (
-		["script", "onEvent", "onUnasked", "onServerQuestion", "onServerApproved", "onServers", "onPlanReview"] as const
-	).find(key => input[key] !== undefined);
+	return (["script", "onEvent", "onUnasked", "onServerQuestion", "onServerApproved", "onServers"] as const).find(
+		key => input[key] !== undefined,
+	);
 }
 
 /**
@@ -752,7 +752,7 @@ export class AcpHarness implements Harness {
 			// An adapter that takes no `acp` server gets none: the turn runs without the tools, and says so (`AcpQuirks.mcpNeedsBridge`).
 			const bridged = !quirks.mcpNeedsBridge || object(init._meta)["windlass-platform/acpMcp"] === 1;
 			const served = mcp !== null && bridged && object(caps.mcpCapabilities).acp === true;
-			if (input.onReview && !served)
+			if ((input.onReview || input.onPlanReview) && !served)
 				throw new Error(`${profile.name} needs a harness image with MCP support to file a review.`);
 			if (mcp && !served)
 				input.onAcpNote?.(

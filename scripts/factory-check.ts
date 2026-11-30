@@ -5352,10 +5352,30 @@ const pushedRun = (head: string) => [
 	const byHost = walk(planning, [{ kind: "file_plan", plan }, ended]);
 	assert.equal(effect(byHost.last, "deliver")?.to, "critic");
 	const overMcp = walk(planning, [{ kind: "file_plan", plan, via: "mcp" }, ended]);
-	assert.equal(overMcp.item.question?.kind, "plan_approval");
-	assert.match(overMcp.item.question!.text, /planner whose tools only it can call/);
-	assert.ok(!effect(overMcp.last, "deliver"), "a plan filed over MCP reached the critic");
-	expect("a plan filed over MCP goes to its owner, never to the critic's automatic approval", true);
+	// The critic still checks it (an agent other than Windlass plans where Windlass can't be paid for), but whatever
+	// it decides, the owner approves.
+	assert.equal(effect(overMcp.last, "deliver")?.to, "critic");
+	const mcpApproved = walk(overMcp.item, [finish("approve", ["Covers the requested change."])]);
+	assert.equal(mcpApproved.item.question?.kind, "plan_approval");
+	assert.match(mcpApproved.item.question!.text, /reviewer approved, but the plan still needs your decision/);
+	assert.match(mcpApproved.item.question!.text, /planner whose tools only it can call/);
+	assert.ok(!mcpApproved.item.approvedPlan, "a plan filed over MCP was approved automatically");
+	const mcpRevised = walk(overMcp.item, [finish("revise", ["The consumer lacks its prerequisite."])]);
+	assert.equal(mcpRevised.item.question?.recommended, "revise");
+	expect("a plan filed over MCP goes to the critic, then always to its owner, never to automatic approval", true);
+	// A critic's decision filed over MCP (an agent other than Windlass) advises the owner, even on a plan filed by host.
+	const criticOverMcp = (decision: string, findings: string[]) => {
+		const filed = finish(decision, findings);
+		return { ...filed, planReview: { ...filed.planReview, via: "mcp" } };
+	};
+	const advised = walk(byHost.item, [criticOverMcp("approve", ["Covers the requested change."])]);
+	assert.equal(advised.item.question?.kind, "plan_approval");
+	assert.match(advised.item.question!.text, /filed its decision over MCP/);
+	assert.ok(!advised.item.approvedPlan, "a critic's approval filed over MCP approved the plan");
+	const advisedRevise = walk(byHost.item, [criticOverMcp("revise", ["The consumer lacks its prerequisite."])]);
+	assert.equal(advisedRevise.item.question?.recommended, "revise");
+	assert.match(advisedRevise.item.question!.text, /consumer lacks its prerequisite/);
+	expect("a critic's decision filed over MCP only advises the owner", true);
 	// The planner's own session refused at launch (nothing pays for its model): the planning turn ends with the
 	// launch's sentence, for its owner to answer (work-item.ts takes it as the turn's refusal).
 	// Its fact as work-item.ts builds it from the launch's refusal: for good only where `isLaunchRefusal` says so.

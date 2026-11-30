@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { resolveRun, filedAgentSettings, partRun, type RunContext } from "../server/src/factory/resolve-run.js";
+import {
+	criticContext,
+	resolveRun,
+	filedAgentSettings,
+	partRun,
+	type RunContext,
+} from "../server/src/factory/resolve-run.js";
 
 const context: RunContext = {
 	deployment: { model: "deployment-model", hostedSize: "small" },
@@ -47,8 +53,8 @@ test("each field has its own precedence and source", () => {
 	assert.equal(resolveRun({ deployment: context.deployment }, "planner").model, "deployment-model");
 });
 
-test("the plan's critic, the summary and setup use the Windlass model", () => {
-	for (const role of ["critic", "summary", "setup", "environment"] as const) {
+test("the plan's critic and setup use the Windlass model where no connected default names another agent", () => {
+	for (const role of ["critic", "setup", "environment"] as const) {
 		const { agent, model, effort, sources } = resolveRun(context, role);
 		assert.equal(agent, "windlass");
 		assert.equal(model, "windlass-model");
@@ -57,9 +63,22 @@ test("the plan's critic, the summary and setup use the Windlass model", () => {
 	}
 });
 
-test("the planner and the reviewer run the agent that builds, on that agent's model", () => {
+test("the critic runs the account's connected default, never a saved agent", () => {
+	// The deployment layer is the connected default (`withConnectedDefault`, `criticContext`).
+	const connected = resolveRun({ ...context, deployment: { ...context.deployment, harness: "claude" } }, "critic");
+	assert.equal(connected.agent, "claude");
+	assert.equal(connected.sources.agent, "deployment");
+	assert.notEqual(connected.model, "windlass-model");
+	// The saved agents (the account's Claude Code, the repository's OpenCode) do not steer it.
+	assert.equal(resolveRun(context, "critic").agent, "windlass");
+	// Without connections (the demo) it stays Windlass, whatever the builder's session left in the deployment layer.
+	const started = { ...context, deployment: { ...context.deployment, harness: "opencode" as const } };
+	assert.equal(resolveRun(criticContext(started, null, "hosted"), "critic").agent, "windlass");
+});
+
+test("the planner, the reviewer and the summary run the agent that builds, on that agent's model", () => {
 	const builder = resolveRun(context, "builder");
-	for (const role of ["planner", "reviewer"] as const) {
+	for (const role of ["planner", "reviewer", "summary"] as const) {
 		const run = resolveRun(context, role);
 		assert.deepEqual(
 			[run.agent, run.model, run.effort, run.sources.agent],

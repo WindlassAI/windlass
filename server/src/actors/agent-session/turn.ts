@@ -299,6 +299,8 @@ export interface TurnLaunch extends OpenedTurn {
 	onPush: RunTurnInput["onPush"];
 	onFetchBase: RunTurnInput["onFetchBase"];
 	onReview: RunTurnInput["onReview"];
+	/** The plan critic's `file_plan_review`; one filed over MCP is marked so, and only advises the owner. */
+	onPlanReview: RunTurnInput["onPlanReview"];
 	/**
 	 * A planning turn's `file_plan`. `via` "mcp": the agent takes it over MCP, which any process in its container
 	 * can reach, so the plan is marked and goes to the owner (blueprint.ts, `considerCritic`).
@@ -862,13 +864,9 @@ export async function checkHarness(
 	const caps = await harness.capabilities(sandbox);
 	const profile = layer.sandboxes.profile(meta.profile);
 	const platformTool = (tool: (typeof caps.platformTools)[number]) => caps.platformTools.includes(tool);
-	// The plan critic needs the restricted Windlass profile. Every reviewer needs its filing tool.
-	if (
-		reviewer &&
-		((critic && !caps.restrictedReview) ||
-			(!critic && !checkout) ||
-			!platformTool(critic ? "file_plan_review" : "file_review"))
-	) {
+	// Every reviewer needs its filing tool. A plan critic without Windlass's restricted reviewer checks the plan in its
+	// normal session, and a review it files over MCP only advises the owner (work-item.ts, blueprint.ts `finishCritic`).
+	if (reviewer && ((!critic && !checkout) || !platformTool(critic ? "file_plan_review" : "file_review"))) {
 		const reason = "The reviewer’s filing tool is unavailable.";
 		if (active.item) active.item.refused = reason;
 		throw new TurnProblem(reason);
@@ -1222,6 +1220,17 @@ export async function turnTools(c: Ctx, t: TurnScope, opened: OpenedTurn): Promi
 		onPush,
 		onFetchBase,
 		onReview: undefined,
+		onPlanReview:
+			critic && item
+				? async (request, withdrawn) => {
+						if (withdrawn.aborted || item.planReview) return "This critic filing is closed.";
+						const review = planReviewOf(held.redactor.deep(request.arguments));
+						if (!review)
+							return "File approve or revise and up to twelve concise findings. Revision needs a concrete finding.";
+						item.planReview = request.via ? { ...review, via: request.via } : review;
+						return "Plan review filed. End your turn.";
+					}
+				: undefined,
 		filePlan: via =>
 			planning && item
 				? request =>
@@ -1524,7 +1533,19 @@ export function reviewHandler(c: Ctx, t: TurnScope, l: TurnLaunch): RunTurnInput
 
 function launchInput(t: TurnScope, l: TurnLaunch): RunTurnInput {
 	const { reviewer, active } = t;
-	const { common, notes, planner, held, onReview, onReport, onAsk, onRequestSecret, onPush, onFetchBase } = l;
+	const {
+		common,
+		notes,
+		planner,
+		held,
+		onReview,
+		onPlanReview,
+		onReport,
+		onAsk,
+		onRequestSecret,
+		onPush,
+		onFetchBase,
+	} = l;
 	return {
 		...common,
 		prompt: notes.text + t.text,
@@ -1532,6 +1553,7 @@ function launchInput(t: TurnScope, l: TurnLaunch): RunTurnInput {
 		checks: planner || reviewer ? [] : held.checks,
 		maxSteps: reviewer ? RULES.reviewMaxSteps : active.item?.row.maxSteps,
 		onReview,
+		onPlanReview,
 		onReport,
 		onAsk,
 		onRequestSecret,
@@ -1713,7 +1735,7 @@ function windlassInputOf(
 	servers: ServerQuestionContext,
 	clearPlanner: boolean,
 ): RunTurnInput {
-	const { meta, active, turn, signal, run, reviewer, critic } = t;
+	const { meta, active, turn, signal, run, reviewer } = t;
 	const {
 		sandbox,
 		layer,
@@ -1765,17 +1787,6 @@ function windlassInputOf(
 		...(item && { unaskedUntilTainted: true }),
 		...(setup?.draft?.noteIds.length && { untrusted: ["notes imported from the Repo setup page"] }),
 		reportScreenshots: browser,
-		onPlanReview:
-			critic && item
-				? async (request, withdrawn) => {
-						if (withdrawn.aborted || item.planReview) return "This critic filing is closed.";
-						const review = planReviewOf(held.redactor.deep(request.arguments));
-						if (!review)
-							return "File approve or revise and up to twelve concise findings. Revision needs a concrete finding.";
-						item.planReview = review;
-						return "Plan review filed. End your turn.";
-					}
-				: undefined,
 		planner,
 		repoSetup: !!meta.readiness,
 		clearPlanner,

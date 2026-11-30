@@ -156,6 +156,8 @@ import {
 	singlePlanAlternative,
 	turnCheckEffect,
 	upgradeSubtaskQuestion,
+	CRITIC_OVER_MCP,
+	PLAN_OVER_MCP,
 } from "../factory/blueprint.js";
 import {
 	commentText,
@@ -798,6 +800,9 @@ async function takeSessionFact(c: Ctx, stored: Stored, fact: Fact): Promise<void
 				try {
 					if (enabled === null) throw new PlanError("The repository’s automatic approval setting could not be read.");
 					if (!enabled) throw new PlanError("Automatic approval is turned off for this repository.");
+					// Filed over MCP, by the critic or the planner: any process in that container may have filed it.
+					if (fact.planReview?.via === "mcp") throw new PlanError(CRITIC_OVER_MCP);
+					if (item.filedVia === "mcp") throw new PlanError(PLAN_OVER_MCP);
 					const parts = !item.featurePlan?.singleSuggested;
 					if (parts) fact.inventory = await placementInventory(c, meta.uid);
 					fact = { ...fact, by: "critic" };

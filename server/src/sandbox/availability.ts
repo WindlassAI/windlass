@@ -79,8 +79,15 @@ const acpRoles = (agent: AcpProfile): readonly Role[] => [
 		: []),
 	// An agent that can file a review reviews the work it built.
 	...(agent.items && agent.capabilities.platformTools.includes("file_review") ? (["reviewer"] as const) : []),
+	// An agent that can file a plan review checks a plan where Windlass can't be paid for, in its own normal session:
+	// Windlass's restricted reviewer is Windlass's alone, and a review filed over MCP never approves a plan by itself.
+	...(agent.items && agent.capabilities.platformTools.includes("file_plan_review") ? (["critic"] as const) : []),
+	// An agent that builds Plan-first parts writes the item's final summary with its report, in the item's own session.
+	...(agent.items && agent.subtasks && agent.capabilities.platformTools.includes("report")
+		? (["summary"] as const)
+		: []),
 ];
-/** The work each agent may do, from its record's `items` and `subtasks`. Windlass does every step. */
+/** The work each agent may do, from its record's `items`, `subtasks` and platform tools. Windlass does every step. */
 export const AGENT_ROLES: Readonly<Record<HarnessId, readonly Role[]>> = {
 	windlass: ROLES,
 	claude: acpRoles(machineHarnesses.claude),

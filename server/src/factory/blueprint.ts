@@ -1746,14 +1746,18 @@ function trustedPlanInputs(item: FactoryItem): boolean {
 	return item.run?.planInputsTrusted === true && !thirdParty(item.untrusted).length;
 }
 
+/** Why a plan filed over MCP, or a critic's decision filed that way, does not approve the plan by itself. */
+export const PLAN_OVER_MCP = "Automatic approval requires a plan filed by a planner whose tools only it can call.";
+export const CRITIC_OVER_MCP =
+	"The critic filed its decision over MCP, where any process in its sandbox could have filed it, so you approve the plan.";
+
 function considerCritic(c: Change) {
 	const { item } = c,
 		plan = item.featurePlan;
 	if (!trustedPlanInputs(item)) return askPlan(c, "Automatic approval requires a plan based on trusted inputs.");
 	if (!plan || item.filedTurn !== c.key) return askPlan(c, "The planner did not file a plan for this turn.");
-	// A plan filed over MCP may have come from any process in the planner's container: its owner approves it.
-	if (item.filedVia === "mcp")
-		return askPlan(c, "Automatic approval requires a plan filed by a planner whose tools only it can call.");
+	// A plan filed over MCP may have come from any process in the planner's container: the critic still checks it,
+	// and its owner approves it whatever the critic decides (`finishCritic`).
 	if (unsupportedParts(plan, completedKeys(item)).length) return askPlan(c);
 	// A part whose agent cannot run where it may be placed (nothing pays for it there, a machine that cannot run it)
 	// is the owner's to fix before anyone reviews the plan: named here, its reason said once in the plan's list of
@@ -1827,6 +1831,9 @@ function finishCritic(c: Change, fact: Extract<Fact, { kind: "review_ended" }>) 
 	if (!review) return needsOwner("The reviewer ended its turn without filing a decision.");
 	if (fact.spend.tokens <= 0) return needsOwner("The review turn reported no token spend.");
 	if (review.decision === "revise") return askPlan(c, "The reviewer recommends revision.", review.findings);
+	// Only a decision filed through the critic's own tool, on a plan filed through the planner's, approves by itself.
+	if (review.via === "mcp") return needsOwner(CRITIC_OVER_MCP);
+	if (c.item.filedVia === "mcp") return needsOwner(PLAN_OVER_MCP);
 	if (fact.approvalProblem) return needsOwner(fact.approvalProblem);
 	if (fact.by !== "critic") return needsOwner("The platform could not verify the approval.");
 	const plan = c.item.featurePlan;

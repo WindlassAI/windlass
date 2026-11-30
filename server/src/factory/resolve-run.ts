@@ -171,21 +171,30 @@ const agentLayerOf = (layers: [Source, RunSettings][]) =>
  */
 export const DEFAULT_ROLES: Record<RunRole, readonly Role[]> = {
 	builder: ["quick"],
-	planner: ["planner", "part"],
+	// The item's own session also writes its final summary.
+	planner: ["planner", "part", "summary"],
 	part: ["part"],
 	repair: ["part"],
 	reviewer: ["quick"],
-	critic: ["quick"],
-	summary: ["quick"],
+	critic: ["critic"],
+	summary: ["summary"],
 	setup: ["setup"],
 	environment: ["quick"],
 };
 
 /**
+ * The roles whose agent is the account's connected default alone (the deployment layer's), never a saved agent: the
+ * plan's critic, which is Windlass wherever something pays for it there (`connectedDefault` prefers it), so that its
+ * approval can count, and otherwise whatever agent the account can run there.
+ */
+const CONNECTED_ROLES: ReadonlySet<RunRole> = new Set(["critic"]);
+
+/**
  * The settings with their lowest layer's agent and place the default the account's connections give now, under the
  * agent and the place the layers above fix (`connectedDefault`), so the two always make a pair that can do the
  * item's work (`DEFAULT_ROLES`). It is worked out again wherever an item is placed, never stored as a choice, until
- * the item starts on it: then its lowest layer keeps the agent it started with. Null connections (the demo) leave it as is.
+ * the item starts on it: then its lowest layer keeps the agent it started with. Null connections (the demo) leave it
+ * as is. For a role in `CONNECTED_ROLES` a saved agent fixes nothing.
  */
 export function withConnectedDefault(
 	context: RunContext,
@@ -194,11 +203,22 @@ export function withConnectedDefault(
 ): RunContext {
 	if (!connections || context.deployment?.harness) return context;
 	const above = runLayers(context).filter(([source]) => source !== "deployment");
-	const harness = agentLayerOf(above)?.[1].harness;
+	const harness = CONNECTED_ROLES.has(role) ? undefined : agentLayerOf(above)?.[1].harness;
 	const place = [...above].reverse().find(([, settings]) => settings.place != null)?.[1].place;
 	const found = connectedDefault(connections, { harness, place }, DEFAULT_ROLES[role]);
 	const deployment = { ...context.deployment, harness: found.harness, place: found.place };
 	return { ...context, deployment };
+}
+
+/**
+ * The settings for the plan's critic at `place` (the builder's, where its session runs): the deployment layer's agent
+ * the default the account's connections give there now for that work (`connectedDefault` with the place fixed), in
+ * place of the builder's that the item's context keeps. `resolveRun` takes the critic's agent from that layer only.
+ * Null connections (the demo) leave Windlass.
+ */
+export function criticContext(context: RunContext, connections: Connections | null, place: DefaultPlace): RunContext {
+	const harness = connections ? connectedDefault(connections, { place }, DEFAULT_ROLES.critic).harness : undefined;
+	return { ...context, deployment: { ...context.deployment, harness } };
 }
 
 /**
@@ -411,8 +431,14 @@ export function resolveRun(
 	const placeLayer = priority.find(([, settings]) => settings.place != null);
 	const planning = PLANNING_ROLES.has(role);
 	const implementation = role === "builder" || role === "part" || role === "repair";
-	// The planner and the reviewer run the item's agent, the one that builds. The plan's critic and the summary are Windlass's.
-	const agentLayer = implementation || role === "reviewer" || role === "planner" ? agentLayerOf(layers) : undefined;
+	// The planner, the reviewer and the summary run the item's agent, the one that builds (the summary in the item's own
+	// session). The plan's critic runs the account's connected default (`CONNECTED_ROLES`), never a saved agent.
+	const agentLayer =
+		implementation || role === "reviewer" || role === "planner" || role === "summary"
+			? agentLayerOf(layers)
+			: CONNECTED_ROLES.has(role)
+				? agentLayerOf(layers.slice(0, 1))
+				: undefined;
 	const place = placeLayer?.[1].place ?? "hosted";
 	const agent = agentLayer?.[1].harness ?? "windlass";
 	const values: RunValues = {

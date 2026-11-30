@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HarnessId, MachineSummary } from "../contract.js";
-import { resolveRun, withConnectedDefault } from "../factory/resolve-run.js";
+import { criticContext, resolveRun, withConnectedDefault } from "../factory/resolve-run.js";
 import { machineProfiles } from "../machines/profiles.js";
 import { reportedCodexModes } from "./codex-modes.js";
 import { type Connections, connectedDefault } from "./connected-default.js";
@@ -356,4 +356,23 @@ test("Windlass is the default only where its launch can pay for a model: a key t
 		const list = windlassModels(standInModels("signed-out"), [key(provider)]);
 		assert.equal(windlassLaunchRefusal(windlassCredentials(given, false, true), list, undefined), null, provider);
 	}
+});
+
+test("the plan's critic follows what is connected at the builder's place, whatever agent is saved", () => {
+	const critic = (given: Connections, place: "hosted" | { machine: string } = "hosted") =>
+		resolveRun(criticContext({ account: { harness: "codex" } }, given, place), "critic").agent;
+	// Windlass wherever something pays for it there, so that its approval can count.
+	assert.equal(critic(connections([], [], signedInChatgpt)), "windlass");
+	assert.equal(critic(connections([claudePlan, key("anthropic")])), "windlass");
+	// Only a Claude plan: Claude Code checks the plan on Hosted.
+	assert.equal(critic(connections([claudePlan])), "claude");
+	// On a machine: the agent signed in there, where nothing pays for Windlass on it.
+	const mac = machine("mac", ["claude"]);
+	assert.equal(critic(connections([], [mac]), { machine: "m_mac" }), "claude");
+	// Nothing pays anywhere: Windlass, which the launch refuses with what to connect.
+	assert.equal(critic(connections([])), "windlass");
+	// The settings shown before an item exists (`withConnectedDefault` for the critic) ignore the saved agent too.
+	const shown = withConnectedDefault({ account: { harness: "codex" } }, connections([claudePlan]), "critic");
+	assert.equal(resolveRun(shown, "critic").agent, "claude");
+	assert.equal(resolveRun(shown, "builder").agent, "codex");
 });

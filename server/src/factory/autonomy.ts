@@ -44,6 +44,8 @@ export function smallPlanProblem(plan: FeaturePlan, single: ItemBudget, repos: s
 export interface PlanReview {
 	decision: "approve" | "revise";
 	findings: string[];
+	/** Filed over MCP, where any process in the critic's container may have filed it: it only advises the owner. */
+	via?: "mcp";
 }
 
 export function planReviewOf(value: unknown): PlanReview | null {

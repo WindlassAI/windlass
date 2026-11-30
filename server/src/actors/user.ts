@@ -13,6 +13,7 @@ import {
 } from "../repo-setup/notes.js";
 import type { DraftRequest, NoteInput, NoteDecision, SetupPublication } from "../repo-setup/types.js";
 import {
+	criticContext,
 	deploymentSize,
 	resolveRun,
 	checkPlacedFor,
@@ -1359,7 +1360,7 @@ async function makeSession(
 		// is: a model nothing here pays for is refused for that, whatever its list says.
 		const verdict = availability({
 			agent: harness,
-			role: item ? "quick" : "session",
+			role: item?.planCritic ? "critic" : item ? "quick" : "session",
 			place: machine
 				? { kind: "machine", machine }
 				: { kind: "hosted", profiles, agentScreenshots: config.hostedAgentScreenshots },
@@ -2940,24 +2941,29 @@ export const user = actor({
 			requireServiceFor(c, "call");
 			const builder = c.vars.sessions.get(builderId),
 				profile = c.vars.profile;
-			if (
-				!profile ||
-				!builder?.item ||
-				builder.item.role === "reviewer" ||
-				!builder.repository ||
-				!criticAllowed(builder.place, (await getLayer()).sandboxes.profile(builder.profile))
-			)
-				// The second check of a plan runs only where Windlass's own command sandbox holds it: hosted, in Strict.
-				throw new UserError(
+			const refused = () =>
+				new UserError(
 					`Windlass couldn't double-check this plan automatically ${builder?.place.kind === "machine" ? "on your machine" : "in this sandbox"}. Review it yourself, then approve or ask for changes.`,
 					{ code: "bad_profile" },
 				);
+			if (!profile || !builder?.item || builder.item.role === "reviewer" || !builder.repository) throw refused();
 			const sessionId = criticSessionId(builder.item.id);
 			if (c.vars.sessions.has(sessionId)) return;
 			const { id, branch } = builder.repository;
-			// The critic's run at its place (`runFor`): a saved model or effort that place does not take gives way.
+			// The critic's agent is the account's connected default at the builder's place (`criticContext`): Windlass
+			// wherever something pays for it there, else an agent the account runs there, which the launch judges.
 			const at = builder.place.kind;
-			const run = runFor(context, "critic", await modelsOf(c, profile.demo, { onMachine: at === "machine" }), at);
+			const connections = profile.demo ? null : await accountConnections(c, profile.uid);
+			const critic = criticContext(context, connections, runPlace(builder.place));
+			// The critic's run at its place (`runFor`): a saved model or effort that place does not take gives way.
+			const run = runFor(critic, "critic", await modelsOf(c, profile.demo, { onMachine: at === "machine" }), at);
+			// Windlass's restricted reviewer runs only where its own command sandbox holds it: hosted, in Strict. Another
+			// agent has no restricted reviewer: it checks the plan in its normal session, and its review only advises.
+			if (
+				capabilitiesOf(run.agent).restrictedReview &&
+				!criticAllowed(builder.place, (await getLayer()).sandboxes.profile(builder.profile))
+			)
+				throw refused();
 			await makeSession(
 				c,
 				profile,

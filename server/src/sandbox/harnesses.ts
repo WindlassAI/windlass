@@ -108,6 +108,7 @@ const MCP_PLATFORM_TOOLS = tools(
 	"push",
 	"fetch_base",
 	"file_plan",
+	"file_plan_review",
 	"file_review",
 );
 
