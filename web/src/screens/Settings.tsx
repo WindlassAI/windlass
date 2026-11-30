@@ -109,11 +109,7 @@ export function Settings() {
 					</div>
 				</SettingsGroup>
 
-				<SettingsGroup
-					id="settings-tools"
-					title="Tools"
-					lede="MCP servers every agent gets, and the secrets they read."
-				>
+				<SettingsGroup id="settings-tools" title="Tools" lede="Your own MCP servers, and the secrets they read.">
 					{settings !== null ? (
 						<>
 							<PersonalServers settings={settings} onChanged={account.replace} />
