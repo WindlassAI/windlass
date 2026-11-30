@@ -485,7 +485,9 @@ try {
 	}
 	// What a check of a prepared environment changed goes back.
 	writeFileSync(join(workspace, "a.txt"), "changed by a check\n");
-	for (const [what, script] of [["putting back what an environment's checks changed", WORKSPACE_RESET_COMMAND]] as const) {
+	for (const [what, script] of [
+		["putting back what an environment's checks changed", WORKSPACE_RESET_COMMAND],
+	] as const) {
 		writeFileSync(join(workspace, "a.txt"), "changed\n");
 		const result = await bash(script, workspace);
 		expect(
@@ -513,7 +515,8 @@ try {
 			author,
 		};
 		writeFileSync(join(transport, "input"), commitBuildInput(build));
-		const built = await bash(`private=${transport}\n${commitBuildBody(build)}`, transport);
+		// The transport directory is the script's own (`private`), named from there: the harness rewrites /tmp paths.
+		const built = await bash(`private="$(pwd -P)"\n${commitBuildBody(build)}`, transport);
 		expect(
 			"repository setup's commit is built and listed, and runs nothing configured",
 			built.code === 0 && readListing(built.stdout) !== null && ran() === "",
