@@ -45,6 +45,7 @@ import { optionsDigest } from "../server/src/runner/catalog.js";
 import { GithubStandin, type StandinRepository, type StandinPull } from "./github-standin.js";
 import { sectionMatcher, sectionPrefixes } from "./check-sections.js";
 import { sleep } from "./check-wait.js";
+import { removeDir, stopEngine } from "./check-cleanup.js";
 
 const SERVER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../server");
 const {
@@ -180,14 +181,7 @@ class Server {
 		child.kill(signal);
 		await waitFor("the server to exit", () => this.child === null, 45_000, 100).catch(() => child.kill("SIGKILL"));
 		await sleep(500);
-		try {
-			const runtime = JSON.parse(
-				readFileSync(join(this.storage, ".rivetkit", "var", "engine", "runtime.json"), "utf8"),
-			) as { pid?: number };
-			if (typeof runtime.pid === "number") process.kill(runtime.pid, "SIGKILL");
-		} catch {
-			// No engine left, which is the point.
-		}
+		await stopEngine(this.storage, { sig: "SIGKILL" });
 		await waitFor(
 			"the engine's ports to be free",
 			async () =>
@@ -197,8 +191,8 @@ class Server {
 		);
 	}
 
-	remove(): void {
-		if (failed === 0) rmSync(this.storage, { recursive: true, force: true });
+	async remove(): Promise<void> {
+		if (failed === 0) await removeDir(this.storage);
 		else console.log(`server state and log kept in ${this.storage}`);
 	}
 }
@@ -534,7 +528,7 @@ await check("repo-setup: draft guides with imported notes and delete them on clo
 	} finally {
 		await server.stop();
 		execFileSync("chmod", ["-R", "u+w", server.storage]);
-		server.remove();
+		await server.remove();
 	}
 });
 await check("repo-setup: keep the failed phase on the owner's run", async () => {
@@ -644,7 +638,7 @@ await check("repo-setup: keep the failed phase on the owner's run", async () => 
 	} finally {
 		await server.stop();
 		execFileSync("chmod", ["-R", "u+w", server.storage]);
-		server.remove();
+		await server.remove();
 	}
 });
 if (only.length && only.every(prefix => prefix.startsWith("repo-setup"))) {
@@ -878,7 +872,7 @@ if (!only.length || only.some(name => name.startsWith("user-limits"))) {
 		);
 	} finally {
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 	if (only.length === 1) {
 		await standin.stop();
@@ -968,7 +962,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 		});
 	} finally {
 		await ciServer.stop();
-		ciServer.remove();
+		await ciServer.remove();
 	}
 	const singleServer = new Server();
 	try {
@@ -1065,7 +1059,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 		);
 	} finally {
 		await singleServer.stop();
-		singleServer.remove();
+		await singleServer.remove();
 	}
 	const refusalServer = new Server();
 	try {
@@ -1125,7 +1119,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 		});
 	} finally {
 		await refusalServer.stop();
-		refusalServer.remove();
+		await refusalServer.remove();
 	}
 	const usageServer = new Server();
 	try {
@@ -1181,7 +1175,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 		});
 	} finally {
 		await usageServer.stop();
-		usageServer.remove();
+		await usageServer.remove();
 	}
 	const unknownServer = new Server();
 	try {
@@ -1225,7 +1219,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 		);
 	} finally {
 		await unknownServer.stop();
-		unknownServer.remove();
+		await unknownServer.remove();
 	}
 	if (only.length === 1 && only[0] === "orchestrator usage") {
 		await standin.stop();
@@ -1388,7 +1382,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 		});
 	} finally {
 		await updateServer.stop();
-		updateServer.remove();
+		await updateServer.remove();
 	}
 	const summaryServer = new Server();
 	try {
@@ -1481,7 +1475,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 		});
 	} finally {
 		await summaryServer.stop();
-		summaryServer.remove();
+		await summaryServer.remove();
 	}
 	const server = new Server();
 	try {
@@ -1773,7 +1767,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 		);
 	} finally {
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 	if (only.length === 1) {
 		await standin.stop();
@@ -2156,7 +2150,7 @@ if (!only.length || only.some(name => name.startsWith("cross-repo"))) {
 	} finally {
 		after();
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 	if (only.length === 1) {
 		await standin.stop();
@@ -2217,7 +2211,7 @@ await check("reviewer: hosted egress on a two-part plan", async () => {
 		return "matching egress dispatched both parts; mismatched egress explained the owner handoff";
 	} finally {
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 });
 if (only.length === 1 && only[0] === "reviewer: hosted egress") {
@@ -2289,7 +2283,7 @@ await check("reviewer: plan questions go to the critic only with recommendations
 		await client.dispose();
 	} finally {
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 	return "checked planner guidance, both owner fallbacks and the answer delivered to the first subtask";
 });
@@ -2416,7 +2410,7 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 			return "one charged critic turn, a head-pinned squash with the PR title, and protected-branch refusal handed over";
 		} finally {
 			await server.stop();
-			server.remove();
+			await server.remove();
 		}
 	});
 }
@@ -2848,7 +2842,7 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 		});
 	} finally {
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 }
 await check("reviewer: a pull ref missing the expected commit hands over before Windlass starts", async () => {
@@ -2900,7 +2894,7 @@ await check("reviewer: a pull ref missing the expected commit hands over before 
 		return view.reviewNone ?? undefined;
 	} finally {
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 });
 if (only.length && only.every(name => name.startsWith("reviewer"))) {
@@ -5900,7 +5894,7 @@ async function machineChecks(): Promise<void> {
 	} finally {
 		await runner.setOffline(true);
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 }
 
@@ -6091,7 +6085,7 @@ async function subtaskAgentChecks(): Promise<void> {
 	} finally {
 		await runner.setOffline(true);
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 }
 
@@ -6192,7 +6186,7 @@ async function keptChecks(): Promise<void> {
 	} finally {
 		await runner.setOffline(true);
 		await server.stop();
-		server.remove();
+		await server.remove();
 	}
 }
 
@@ -7282,7 +7276,7 @@ try {
 	});
 } finally {
 	await main.stop();
-	main.remove();
+	await main.remove();
 }
 
 // With one hosted sandbox at once: the second item waits with the sentence, and starts when the first's turn ends.
@@ -7415,7 +7409,7 @@ try {
 	});
 } finally {
 	await narrow.stop();
-	narrow.remove();
+	await narrow.remove();
 }
 
 // With the day's allowance used: an item waits until 00:00 UTC.
@@ -7459,7 +7453,7 @@ try {
 	});
 } finally {
 	await spent.stop();
-	spent.remove();
+	await spent.remove();
 }
 
 // With the switch off (WLP_ITEMS unset, the default): the routes are unknown, the actions refused, and platform info says nothing of items.
@@ -7512,7 +7506,7 @@ try {
 	);
 } finally {
 	await off.stop();
-	off.remove();
+	await off.remove();
 	await standin.stop();
 }
 

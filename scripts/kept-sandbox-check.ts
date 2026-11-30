@@ -1,7 +1,7 @@
 /// <reference lib="es2024.promise" />
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { localListeners } from "./check-listeners.js";
 import { FakeAcpAgent } from "./acp-agent-fake.js";
 import type { E2bCommandOptions } from "../server/src/sandbox/e2b/client.js";
+import { removeDir, stopEngine } from "./check-cleanup.js";
 
 test("a hosted Claude Code prompt can use the place freed during a provider sweep", { timeout: 90_000 }, async t => {
 	const storage = await mkdtemp(join(tmpdir(), "wlp-kept-"));
@@ -63,7 +64,8 @@ test("a hosted Claude Code prompt can use the place freed during a provider swee
 	t.after(async () => {
 		await client.dispose();
 		await registry.shutdown();
-		await rm(storage, { recursive: true, force: true });
+		await stopEngine(storage);
+		await removeDir(storage);
 	});
 	const uid = "u_kept";
 	const params = { token: issueUserToken({ uid, email: null, demo: true }, 0) };

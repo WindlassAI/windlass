@@ -13,7 +13,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,6 +25,7 @@ import type { ApiTokenScope } from "../server/src/contract.js";
 import { localListeners } from "./check-listeners.js";
 import { GithubStandin } from "./github-standin.js";
 import { loginHttp } from "./login-http.js";
+import { removeDir, stopChild, stopEngine } from "./check-cleanup.js";
 
 // The SDK is installed for the server; a script under scripts/ cannot resolve it by name.
 const require = createRequire(new URL("../server/package.json", import.meta.url));
@@ -117,9 +118,10 @@ await test("an MCP client drives work items with an API token", async t => {
 	};
 	t.after(async () => {
 		await Promise.all(clients.map(client => client.close().catch(() => undefined)));
-		child.kill();
+		await stopChild(child);
+		await stopEngine(dir);
 		await github.stop();
-		await rm(dir, { recursive: true, force: true });
+		await removeDir(dir);
 	});
 	try {
 		const until = Date.now() + 90_000;
