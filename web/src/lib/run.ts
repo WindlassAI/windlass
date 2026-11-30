@@ -14,15 +14,18 @@ import {
 } from "@contract";
 import {
 	deploymentSize,
-	resolveRun,
+	withConnectedDefault,
+	shownRun,
 	type ResolvedRun,
 	type RunRole,
 	type RunSettings,
 } from "../../../server/src/factory/resolve-run";
 import { HARNESS_NAMES } from "./acp";
+import { windlassProblem } from "./availability";
 import { type ConnectionInputs, paidByWords } from "./connections";
 import { cleanModelName } from "./models";
 import { usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
+import type { Connections } from "../../../server/src/sandbox/connected-default.js";
 
 export type RunSource = ResolvedRun["sources"]["place"];
 const ORDER: RunSource[] = ["deployment", "account", "repository", "item"];
@@ -33,24 +36,26 @@ export function runOf(
 		repository?: RepositoryDefaults | null;
 		item?: RunSettings;
 		sizes?: readonly HostedSizeOption[];
-		/** The agent the account's connections pay for, used where none is saved or chosen (`connectedAgent`). */
-		connected?: HarnessId;
+		/** What the account connected: where no agent or place is saved or chosen, what it pays for (`withConnectedDefault`). */
+		connections?: Connections;
+		/** Windlass's models where this runs: the run is held to them, as filing and launch hold it (`runFor`). */
+		offered?: ModelList | null;
 	},
 	role: RunRole = "builder",
 ): ResolvedRun {
 	const sizes = layers.sizes?.map(size => size.id) ?? [];
-	return resolveRun(
+	const context = withConnectedDefault(
 		{
-			deployment: {
-				...(sizes.length && { hostedSize: deploymentSize(sizes) }),
-				...(layers.connected && { harness: layers.connected }),
-			},
+			deployment: sizes.length ? { hostedSize: deploymentSize(sizes) } : {},
 			account: layers.account ?? undefined,
 			repository: layers.repository ?? undefined,
 			item: layers.item,
 		},
-		role,
+		layers.connections ?? null,
+		// An item's parts run at its default, which its planner's work decides as much (server: the item's role).
+		role === "part" ? "planner" : role,
 	);
+	return shownRun(context, role, layers.offered);
 }
 
 /** The strongest source among some of the run's parts: an item's choice over a repository's over yours. */
@@ -103,15 +108,19 @@ export function runWords(
 
 /**
  * What pays for the run's turns, in the Connections page's words (`paidByWords`): Pay with's answer, or a login kept
- * on the machine. Windlass's own models say nothing; its `openai/…` models run on your key. Null until `inputs` are
- * read, and for "any of your machines", where it depends on the machine.
+ * on the machine. Windlass's own models say nothing unless nothing connected pays for the model (`windlassProblem`);
+ * its `openai/…` models run on your key. Null until `inputs` are read, and for "any of your machines", where it
+ * depends on the machine.
  */
 export function payerWords(
-	run: Pick<ResolvedRun, "agent" | "payer" | "place">,
+	run: Pick<ResolvedRun, "agent" | "payer" | "place"> & Partial<Pick<ResolvedRun, "model">>,
 	machines: readonly MachineSummary[] | null,
 	inputs: ConnectionInputs | null,
 ): string | null {
-	if (run.agent === "windlass") return run.payer === "key" ? "your key" : null;
+	if (usesAccountModels(run.agent)) {
+		if (windlassProblem(inputs, run.model, run.place !== "hosted")) return "nothing connected pays for it";
+		return run.payer === "key" ? "your key" : null;
+	}
 	if (!inputs) return null;
 	if (run.place === "hosted") return paidByWords(run.agent, "hosted", inputs)?.words ?? null;
 	if (run.place === "any-machine") return null;

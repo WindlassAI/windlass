@@ -1,5 +1,8 @@
 import {
+	HARNESS_IDS,
 	MODEL_PROVIDERS,
+	PLAN_NAMES,
+	PROVIDER_NAMES,
 	isModelProvider,
 	type CredentialRef,
 	type ModelProvider,
@@ -386,21 +389,44 @@ function keyDefault(models: readonly ModelChoice[]): string | undefined {
  * whole list and one of them is the default: a model only a plan pays for is not offered to someone without the plan.
  */
 export function windlassModels(account: ModelList, keys: readonly CheckedProvider[]): ModelList {
-	const checked = hostedCatalog("windlass", keys)?.models.filter(m => m.id !== "default") ?? [];
-	const fallback = account.source === "signed-out" ? keyDefault(checked) : undefined;
-	if (fallback) return { ...account, models: checked, defaultModel: fallback };
+	const checked = windlassKeyModels(keys);
+	const withoutPlan = account.source === "signed-out" || account.source === "plans-off";
+	const fallback = withoutPlan ? keyDefault(checked) : undefined;
+	// The keys' models alone: no stand-in is left in the list.
+	if (fallback) {
+		const { standIn: _standIn, ...keysOnly } = account;
+		return { ...keysOnly, models: checked, defaultModel: fallback };
+	}
 	return { ...account, models: [...account.models, ...checked] };
 }
 
 /**
- * The agent an account runs with nothing chosen: Windlass wherever a plan or key of the account pays for it, else the
- * first agent one of them pays for (a Claude plan pays for Claude Code alone). Windlass too when nothing is connected.
+ * Windlass's models its checked keys pay for (`hostedCatalog`): what keys add to Windlass's list, and all of it where
+ * no ChatGPT plan pays. A key that lists Windlass no model (a Gemini or OpenRouter key whose Windlass models are none,
+ * one with no models listed, one never checked) adds nothing, and pays for no Windlass turn.
  */
-export function connectedAgent(credentials: readonly HostedCredential[], chatgpt: boolean): HarnessId {
-	if (chatgpt || hostedProviders("windlass", credentials).length) return "windlass";
-	return (
-		Object.values(machineHarnesses).find(profile => hostedProviders(profile.id, credentials).length)?.id ?? "windlass"
-	);
+export function windlassKeyModels(keys: readonly CheckedProvider[]): ModelChoice[] {
+	return hostedCatalog("windlass", keys)?.models.filter(m => m.id !== "default") ?? [];
+}
+
+/** The platform's own agent: what a session that records no agent ran, and what runs where nothing else is decided. */
+export const DEFAULT_AGENT = "windlass" satisfies HarnessId;
+
+/**
+ * The ChatGPT sign-in, as what pays for Windlass's own models: whether it is connected, and whether this user's
+ * hosted turns may pay with plans (`WLP_PLAN_USERS`, `plansAllowed`).
+ */
+export interface ChatgptSignIn {
+	connected: boolean;
+	plansAllowed: boolean;
+}
+
+/**
+ * Whether the ChatGPT sign-in pays for Windlass's own models at a place: on Hosted where plans are allowed, on the
+ * user's own machine always (`planAllowed` with `onMachine`). The default, the launch check and the turn ask this.
+ */
+export function chatgptPays(signIn: ChatgptSignIn, onMachine: boolean): boolean {
+	return signIn.connected && (signIn.plansAllowed || onMachine);
 }
 
 type KeyHarness = { id: AcpProfile["id"]; keyRelay?: true };
@@ -450,7 +476,7 @@ export function machinePayerProblem(
 			? itemSignInMessage(profile, itemMachine, entry.signIn)
 			: entry.paysWith
 				? `Nothing can pay for ${profile.name} yet. ${PAY_WITH_HINT}`
-				: `Sign in to ${profile.name} on the machine or add a Settings key.`;
+				: `Sign in to ${profile.name} on the machine or add a key on Connections.`;
 	if (
 		entry.id === "opencode" &&
 		model &&
@@ -460,7 +486,7 @@ export function machinePayerProblem(
 			model.startsWith((p === "free" ? "opencode" : p === "chatgpt" ? "openai" : p) + "/"),
 		)
 	)
-		return `The machine sign-in cannot run ${model}. Sign in to its provider or add a Settings key.`;
+		return `The machine sign-in cannot run ${model}. Sign in to its provider or add a key on Connections.`;
 	return null;
 }
 
@@ -545,12 +571,25 @@ export function hostedProvider(id: AcpProfile["id"], model: string | undefined, 
 	return selectedKey(id, model, keys);
 }
 
-export function hostedKeyMessage(id: HarnessId, model?: string): string {
+/** "an OpenAI key", "a Google key". */
+const keyWords = (provider: ModelProvider) => {
+	const name = PROVIDER_NAMES[provider];
+	return `${/^[AEIOU]/.test(name) ? "an" : "a"} ${name} key`;
+};
+
+/**
+ * What to connect when nothing pays for a hosted turn: the agent's plan or key where either would do, else the key
+ * its model needs. Windlass's own models run on the ChatGPT plan; a key pays for one of the key's models. A plan is
+ * offered only where the user may pay with plans (`plansAllowed`).
+ */
+export function hostedKeyMessage(id: HarnessId, model: string | undefined, plansAllowed: boolean): string {
 	const provider = selectedKey(id, model, MODEL_PROVIDERS);
-	const key = provider
-		? { openai: "an OpenAI", anthropic: "an Anthropic", google: "a Google", openrouter: "an OpenRouter" }[provider]
-		: "an OpenAI, Anthropic, Google or OpenRouter";
-	return `Add ${key} key on the Connections page to run ${harnessName(id)} here.`;
+	const plan =
+		!plansAllowed || (provider && usesAccountModels(id))
+			? undefined
+			: planProviders(id).find(p => !provider || p === provider);
+	const key = provider ? keyWords(provider) : "a key";
+	return `${plan ? `Connect your ${PLAN_NAMES[plan]} or add ${key}` : `Add ${key}`} on Connections to run ${harnessName(id)} here.`;
 }
 
 export type CheckedProvider = Pick<ModelProviderStatus, "provider" | "checkedAt" | "models" | "windlassModels">;
@@ -637,16 +676,28 @@ export function hostedCatalog(
 	};
 }
 
-/** The reason a hosted agent is disabled in a picker. */
+/**
+ * A turn that reached its sandbox with nothing to pay for its model. The actor refuses such a turn first, with what to
+ * connect (`hostedKeyMessage`, `windlassRefusal`); this backstop does not know the account's connections, so it names
+ * no credential, only the page where what pays is shown.
+ */
+export const unpaidTurn = (id: HarnessId) =>
+	`Nothing was handed to this ${harnessName(id)} turn to pay for its model: check what is connected on Connections.`;
+
+/** Hosted has no isolation an agent with its own models can use here, whatever pays for it. */
+export const NO_HOSTED_PROFILE = "This deployment has no supported hosted profile.";
+
+/** The reason a hosted agent is disabled in a picker. A plan is offered only where the user may pay with plans. */
 export function hostedAgentProblem(
 	id: AcpProfile["id"],
 	credentials: readonly HostedCredential[] | null,
 	keyProfile: boolean,
+	plansAllowed: boolean,
 	model?: string,
 ) {
-	if (!credentials) return "Reading your Settings keys…";
-	if (!hostedPayer(id, model, credentials)) return hostedKeyMessage(id, model);
-	return keyProfile ? null : "This deployment has no supported hosted profile.";
+	if (!credentials) return "Reading your keys and plans…";
+	if (!hostedPayer(id, model, credentials)) return hostedKeyMessage(id, model, plansAllowed);
+	return keyProfile ? null : NO_HOSTED_PROFILE;
 }
 
 /** A machine harness by its id, whatever harnesses this build has; null for Windlass and for an id it does not know. */
@@ -850,3 +901,6 @@ export function checksSentence(id: HarnessId, sandboxed = false): string {
 		? "The platform runs your repository's saved checks when it ends a turn, and sends it back with what fails."
 		: "";
 }
+
+/** The agents the account's own plans and keys pay for, wherever they run (`usesAccountModels`): Windlass. */
+export const ACCOUNT_AGENTS: readonly HarnessId[] = HARNESS_IDS.filter(usesAccountModels);

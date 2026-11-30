@@ -79,3 +79,14 @@ describe("partAgentProblem", () => {
 		);
 	});
 });
+
+describe("a hosted agent in the pickers with keys and plans that cannot be read", () => {
+	it("holds nothing on what pays, and still says when Hosted has no isolation for it", async () => {
+		const { hostedPickerProblem } = await import("./availability");
+		const { NO_HOSTED_PROFILE } = await import("../../../server/src/sandbox/harnesses.js");
+		expect(hostedPickerProblem("claude", null, true, true, false)).toBeNull();
+		expect(hostedPickerProblem("claude", null, false, true, false)).toBe(NO_HOSTED_PROFILE);
+		// While the read is still out, it says so.
+		expect(hostedPickerProblem("claude", null, true, true, true)).toMatch(/Reading your keys and plans/);
+	});
+});

@@ -19,6 +19,7 @@ import { machineDetailsProblem, tagsOf } from "../lib/machines";
 import { AppProvider } from "../state/app";
 import { PLAN_QUESTION_WHY_CHARS, validatePlan } from "../../../server/src/factory/feature-plan";
 import { replanChanges, questionParts } from "./FeaturePlan";
+import { withChatgpt } from "../test/connected";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.setConfig({ testTimeout: 30_000 });
@@ -73,8 +74,10 @@ async function settle(steps = 14): Promise<void> {
 		await act(async () => void (await new Promise(resolve => setTimeout(resolve, 2))));
 }
 
-function make(options: MockOptions, page: (item: ItemView) => ItemView = item => item): void {
-	client = createMockClient({ pace: 0, origin: "http://localhost:5173", ...options });
+/** A signed-in mock; `chatgpt` false leaves its account with nothing that pays for Windlass. */
+function make(options: MockOptions, page: (item: ItemView) => ItemView = item => item, chatgpt = true): void {
+	const made = createMockClient({ pace: 0, origin: "http://localhost:5173", ...options });
+	client = chatgpt ? withChatgpt(made) : made;
 	const user = client.user.bind(client);
 	(client as { user: (auth: AuthResult) => UserApi }).user = who => {
 		const api = user(who);
@@ -1268,12 +1271,13 @@ describe("agents in a feature's plan", () => {
 	});
 
 	it("changes a subtask's agent among what its place offers, saves it, and asks to confirm the new one", async () => {
-		make({ items: "features" });
+		make({ items: "features" }, undefined, false);
 		const feature = await featureNamed("Email tide alerts to subscribers");
 		await show(`/items/${feature.id}`);
 		act(() => pill("Agent: Windlass", row("sender")).click());
 		// "nas" reports Claude Code only, signed in. Every agent is listed; the ones that cannot build a part there are
-		// disabled, each with why: the runner was not started with Codex or OpenCode.
+		// disabled, each with why: the runner was not started with Codex or OpenCode, and this account connected
+		// nothing that pays for Windlass.
 		const rows = [...document.querySelectorAll('[role="menuitemradio"]')];
 		expect(rows.map(one => one.querySelector(".ui-item-label")?.textContent)).toEqual([
 			"The default",
@@ -1282,7 +1286,10 @@ describe("agents in a feature's plan", () => {
 			"Codex",
 			"OpenCode",
 		]);
-		expect(rows.map(one => one.getAttribute("aria-disabled") === "true")).toEqual([false, false, false, true, true]);
+		expect(rows.map(one => one.getAttribute("aria-disabled") === "true")).toEqual([false, true, false, true, true]);
+		expect(rows[1]?.textContent).toContain(
+			"Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key",
+		);
 		expect(rows[3]?.textContent).toContain("was not started with Codex");
 		expect(rows[4]?.textContent).toContain("was not started with OpenCode");
 		act(() => menuRow("Claude Code")!.click());

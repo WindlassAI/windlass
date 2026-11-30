@@ -222,6 +222,21 @@ export async function observePlan(
 	return status({ ...row, health });
 }
 
+/**
+ * When a saved plan pays: its last check passed. The one predicate for the turn (`usablePlan`, `planGeneration`), the
+ * launch and the default (`chatgptPlanUsable`), and what Connections lists as working (`ModelPlanStatus.ok`). A plan is
+ * written usable when it is connected (a Claude token Anthropic just accepted; a ChatGPT sign-in Windlass just adopted),
+ * so a freshly connected plan pays at once; only a later check that fails (`claudePlanCheck`) makes it unusable. A
+ * ChatGPT plan has no such check: its sign-in pays until it is replaced or forgotten.
+ */
+export const USABLE_PLAN = "check_ok = 1";
+
+/** Whether the ChatGPT plan is connected and usable (`USABLE_PLAN`): what launch and the default count as signed in. */
+export async function chatgptPlanUsable(db: DefaultsDb): Promise<boolean> {
+	const [row] = await db.execute(`SELECT 1 FROM model_plan WHERE provider = 'openai' AND ${USABLE_PLAN}`);
+	return row !== undefined;
+}
+
 /** The usable plan's status with its generation, for Pay with at a turn's start; null when none is usable or plans are off. */
 export async function usablePlan(
 	db: DefaultsDb,
@@ -231,7 +246,7 @@ export async function usablePlan(
 ): Promise<(ModelPlanStatus & { generation: string }) | null> {
 	if (!planAllowed(uid, provider, onMachine)) return null;
 	const [row] = await db.execute<PlanRow & { generation: string }>(
-		`SELECT ${STATUS_COLUMNS}, generation FROM model_plan WHERE provider = ? AND check_ok = 1`,
+		`SELECT ${STATUS_COLUMNS}, generation FROM model_plan WHERE provider = ? AND ${USABLE_PLAN}`,
 		provider,
 	);
 	return row ? { ...status(row), generation: row.generation } : null;
@@ -251,7 +266,7 @@ export async function planGeneration(
 ): Promise<string | null> {
 	if (!planAllowed(uid, provider, onMachine)) return null;
 	const [row] = await db.execute<{ generation: string }>(
-		"SELECT generation FROM model_plan WHERE provider = ? AND check_ok=1",
+		`SELECT generation FROM model_plan WHERE provider = ? AND ${USABLE_PLAN}`,
 		provider,
 	);
 	return row?.generation ?? null;
@@ -266,7 +281,7 @@ export async function savedPlan(db: DefaultsDb, uid: string, provider: PlanProvi
 	if (provider === "openai") throw new Error("A ChatGPT plan's access token comes from the sign-in holder");
 	if (!plansAllowed(uid)) return null;
 	const [row] = await db.execute<{ sealed: string; generation: string }>(
-		"SELECT sealed, generation FROM model_plan WHERE provider = ? AND (check_ok = 1 OR ?)",
+		`SELECT sealed, generation FROM model_plan WHERE provider = ? AND (${USABLE_PLAN} OR ?)`,
 		provider,
 		usable ? 0 : 1,
 	);

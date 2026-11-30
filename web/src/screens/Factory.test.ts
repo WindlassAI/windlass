@@ -17,6 +17,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UserApi } from "../api/client";
 import { createMockClient, type MockClient, type MockOptions } from "../api/mock";
+import { withChatgpt } from "../test/connected";
 import { App } from "../App";
 import { saveAuth } from "../lib/authStore";
 import { parseRoute } from "../lib/router";
@@ -77,7 +78,7 @@ async function settle(steps = 14): Promise<void> {
 /** Signs in to a mock set up by `options` and shows the app at `path`. */
 async function show(path: string, options: MockOptions = {}): Promise<void> {
 	history.replaceState(null, "", path);
-	client = createMockClient({ pace: 0, origin: "http://localhost:5173", ...options });
+	client = withChatgpt(createMockClient({ pace: 0, origin: "http://localhost:5173", ...options }));
 	const user = client.user.bind(client);
 	(client as { user: (auth: AuthResult) => UserApi }).user = who => {
 		const api = user(who);

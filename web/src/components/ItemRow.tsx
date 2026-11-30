@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { HARNESS_NAMES } from "../lib/acp";
 import { absoluteTime, relativeTime } from "../lib/format";
 import { CI_WORD, inSecondReview, questionLine, verdictWord } from "../lib/items";
+import { agentWhenStarts } from "../lib/item-agent";
 import { originIssue } from "../lib/origin";
 import { ItemSourceTag } from "./ItemSource";
 import { requestNumber } from "../lib/host";
@@ -463,7 +464,7 @@ export function ItemRow({
 						</span>
 					) : null}
 					{origin && !origin.trusted ? <span>from an outside author</span> : null}
-					{item.agent && item.agent.harness !== "windlass" ? (
+					{item.agent && item.agent.harness !== "windlass" && !agentWhenStarts(item) ? (
 						<span>
 							<AgentGlyph harness={item.agent.harness} size={11} inline />
 							{HARNESS_NAMES[item.agent.harness]}
