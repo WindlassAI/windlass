@@ -3,6 +3,7 @@
  * sets a test clock or installs a handler. All HTTP listeners use OS-assigned ports.
  */
 import { loginHttp } from "./login-http.js";
+import { wholeSnapshot } from "./whole-snapshot.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
@@ -1488,10 +1489,10 @@ async function run() {
 				const view = await g2User.item(item.id);
 				assert.ok(view.reviewerSessionId);
 				const reviewer = (
-					await client.agentSession.get([uid, view.reviewerSessionId], { params: { token: ownerToken } }).snapshot()
+					await wholeSnapshot(client.agentSession.get([uid, view.reviewerSessionId], { params: { token: ownerToken } }))
 				).summary;
 				const builder = (
-					await client.agentSession.get([uid, view.sessionId!], { params: { token: ownerToken } }).snapshot()
+					await wholeSnapshot(client.agentSession.get([uid, view.sessionId!], { params: { token: ownerToken } }))
 				).summary;
 				assert.deepEqual(reviewer.place, place);
 				// The reviewer is the builder's agent, on the model it builds with, not Windlass on its own.
@@ -1520,7 +1521,7 @@ async function run() {
 							const reviewer = client.agentSession.get([uid, before.reviewerSessionId!], {
 								params: { token: ownerToken },
 							});
-							const initialTurns = (await reviewer.snapshot()).summary.turns;
+							const initialTurns = (await wholeSnapshot(reviewer)).summary.turns;
 							await prComment(item.pull, commentId, reader, "/windlass review");
 							await prComment(item.pull, commentId + 1, author, "/windlass review");
 							item.pull.headSha = standin.commit(
@@ -1545,7 +1546,7 @@ async function run() {
 								posted.lines.map(line => [line.path, line.line]),
 								[["README.md", 1]],
 							);
-							const reviewed = await reviewer.snapshot();
+							const reviewed = await wholeSnapshot(reviewer);
 							assert.ok(
 								reviewed.timeline.some(
 									e =>
@@ -1563,7 +1564,7 @@ async function run() {
 							// Asked again at the same head: one review for a head.
 							item.pull.headSha = head;
 							await prComment(item.pull, commentId + 2, author, "/windlass review");
-							assert.equal((await reviewer.snapshot()).summary.turns, initialTurns + 1);
+							assert.equal((await wholeSnapshot(reviewer)).summary.turns, initialTurns + 1);
 							const after = await item.view();
 							assert.equal(after.state, before.state);
 							assert.deepEqual(after.run, before.run);
@@ -1592,20 +1593,20 @@ async function run() {
 				const agent = client.agentSession.get([uid, created.id], { params: { token: ownerToken } });
 				try {
 					await agent.prompt({ text: "Write a short program." });
-					await until("first session turn", async () => (await agent.snapshot()).summary.status === "idle");
+					await until("first session turn", async () => (await wholeSnapshot(agent)).summary.status === "idle");
 					const published = await agent.publish({ message: { title: "A session PR", body: "" } });
 					const pr = published.state.pullRequest!.number;
 					const pull = standin.pulls.find(p => p.repository === projectG2.id && p.number === pr)!;
 					const approval = standin.submitReview(projectG2, pull, peer, "approved", "Looks good.");
 					await delivered("pull_request_review", reviewFields(pr, approval.review));
-					assert.equal((await agent.snapshot()).summary.turns, 1);
+					assert.equal((await wholeSnapshot(agent)).summary.turns, 1);
 					await agent.prompt({ text: "Fetch the website headers." });
-					await until("turn awaiting approval", async () => (await agent.snapshot()).summary.status === "waiting");
+					await until("turn awaiting approval", async () => (await wholeSnapshot(agent)).summary.status === "waiting");
 					await prComment(pull, 66001, reader, "/windlass do not take this");
 					assert.ok(!standin.reactions.has("issues:66001"));
 					await prComment(pull, 66002, writer, "/windlass Handle empty input.\u2028Quote this line too.");
 					assert.ok(standin.reactions.has("issues:66002"));
-					assert.equal((await agent.snapshot()).summary.turns, 2);
+					assert.equal((await wholeSnapshot(agent)).summary.turns, 2);
 					await prComment(pull, 66004, writer, "/windlass " + "x".repeat(8001));
 					await prComment(pull, 66005, writer, "/windlass " + "y".repeat(8000));
 					const review = standin.submitReview(projectG2, pull, peer, "changes_requested", "Use a clearer name.", [
@@ -1640,7 +1641,7 @@ async function run() {
 					// The deliveries are merged into one bounded prompt. It quotes another writer, and a session has nobody
 					// to choose "run it anyway" for it, so it is not run: the timeline says so once, and the person can
 					// read the feedback and send their own instructions.
-					const notRun = (view: Awaited<ReturnType<typeof agent.snapshot>>) =>
+					const notRun = (view: Awaited<ReturnType<typeof wholeSnapshot>>) =>
 						view.timeline.filter(
 							e =>
 								e.kind === "platform" &&
@@ -1649,7 +1650,7 @@ async function run() {
 								),
 						);
 					const { timeline } = await until("the merged feedback turn refused", async () => {
-						const view = await agent.snapshot();
+						const view = await wholeSnapshot(agent);
 						return view.summary.status === "idle" && notRun(view).length > 0 ? view : null;
 					});
 					const refusals = notRun({ timeline } as never);
@@ -1790,7 +1791,7 @@ async function run() {
 					);
 					await until("second push", async () => (await item.view()).run?.step.kind === "ci");
 					const timeline = (
-						await client.agentSession.get([uid, view.sessionId], { params: { token: ownerToken } }).snapshot()
+						await wholeSnapshot(client.agentSession.get([uid, view.sessionId], { params: { token: ownerToken } }))
 					).timeline;
 					const turn = timeline.find(e => e.kind === "user" && e.turn === 2);
 					assert.ok(
@@ -2067,10 +2068,10 @@ async function run() {
 			try {
 				await item.clock().checkAdvance("idle", 3 * DAY - 60_000);
 				await item.view();
-				assert.notEqual((await session.snapshot()).summary.sandbox, "none");
+				assert.notEqual((await wholeSnapshot(session)).summary.sandbox, "none");
 				await item.clock().checkAdvance("idle", 60_001);
 				await item.view();
-				await until("three-day sandbox release", async () => (await session.snapshot()).summary.sandbox === "none");
+				await until("three-day sandbox release", async () => (await wholeSnapshot(session)).summary.sandbox === "none");
 				const { review } = standin.submitReview(
 					projectG2,
 					item.pull,
@@ -2083,7 +2084,7 @@ async function run() {
 				await until(
 					"fresh PR branch checkout",
 					async () =>
-						(await session.snapshot()).timeline.some(
+						(await wholeSnapshot(session)).timeline.some(
 							row =>
 								// The turn after the one the feedback's own text stopped.
 								row.turn > 1 &&
@@ -2097,7 +2098,7 @@ async function run() {
 			}
 			await until(
 				"cancelled item frees its builder",
-				async () => (await session.snapshot()).summary.sandbox === "none",
+				async () => (await wholeSnapshot(session)).summary.sandbox === "none",
 			);
 		});
 		await check("G4 reconcile a missed writer review and request that writer at handoff", async () => {
@@ -2267,7 +2268,9 @@ async function run() {
 			await applyLabel(draftFeature, "windlass:orchestrate", writer);
 			const [draftPlan] = await items(draftFeature, account);
 			assert.deepEqual(draftPlan.place, { kind: "machine", machineId: mac });
-			const draftPlanner = await client.agentSession.get([uid, draftPlan.sessionId], { params: { token } }).snapshot();
+			const draftPlanner = await wholeSnapshot(
+				client.agentSession.get([uid, draftPlan.sessionId], { params: { token } }),
+			);
 			assert.equal(draftPlanner.summary.harness, "claude");
 			assert.equal(draftPlanner.summary.profile, "docker-hardened");
 			await machine.checkPlaceMachine(mac, "removed");
@@ -2292,7 +2295,7 @@ async function run() {
 			);
 			const planner = client.agentSession.get([uid, plannerId], { params: { token } });
 			const prompt = await until("planner received the preferred place for parts", async () =>
-				(await planner.snapshot()).timeline.find(e => e.kind === "user" && e.text.includes("place.prefer")),
+				(await wholeSnapshot(planner)).timeline.find(e => e.kind === "user" && e.text.includes("place.prefer")),
 			);
 			assert.ok(prompt.kind === "user");
 			const preference = prompt.text.split("Owner preference (data): ")[1].split("\n")[0];
@@ -2534,7 +2537,7 @@ async function run() {
 				// No prompt is marked for Windlass (its taint rule is off), and no session reports a taint.
 				const marks = async (sessionId: string) =>
 					(
-						await client.agentSession.get([uid, sessionId], { params: { token: ownerToken } }).snapshot()
+						await wholeSnapshot(client.agentSession.get([uid, sessionId], { params: { token: ownerToken } }))
 					).timeline.flatMap(e =>
 						e.kind === "windlass" && (e.event.type === "fake.prompt_untrusted" || e.event.type === "taint.noticed")
 							? [{ type: e.event.type, data: e.event.data }]
@@ -2550,9 +2553,9 @@ async function run() {
 					async () => {
 						const planner = await plannerOf(g2User, mine.id);
 						if (!planner) return null;
-						const { timeline } = await client.agentSession
-							.get([uid, planner], { params: { token: ownerToken } })
-							.snapshot();
+						const { timeline } = await wholeSnapshot(
+							client.agentSession.get([uid, planner], { params: { token: ownerToken } }),
+						);
 						return timeline.some(e => e.kind === "user") ? planner : null;
 					},
 					60_000,
@@ -2566,7 +2569,7 @@ async function run() {
 			"G3 a stranger's issue does not start until its owner runs it anyway, and then goes labelled with no marker",
 			async () => {
 				const timeline = async (sessionId: string) =>
-					(await client.agentSession.get([uid, sessionId], { params: { token: ownerToken } }).snapshot()).timeline;
+					(await wholeSnapshot(client.agentSession.get([uid, sessionId], { params: { token: ownerToken } }))).timeline;
 				try {
 					const stranger = make(92, reader);
 					await change(stranger, "labeled");

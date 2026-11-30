@@ -17,6 +17,7 @@
  */
 
 import { loginHttp } from "./login-http.js";
+import { wholeSnapshot } from "./whole-snapshot.js";
 import { connectChatgpt } from "./chatgpt-connect.js";
 import { commitsBehindBase, subtaskBranch } from "../server/src/github/feature.js";
 import { branchFor } from "../server/src/codehost/branch.js";
@@ -250,7 +251,7 @@ const said = (view: ItemView) => view.events.map(event => event.said);
  */
 const marksIn = (client: Client, auth: Awaited<ReturnType<typeof world>>["auth"]) => async (sessionId: string) => {
 	const timeline = (
-		await client.agentSession.get([auth.profile.uid, sessionId], { params: { token: auth.token } }).snapshot()
+		await wholeSnapshot(client.agentSession.get([auth.profile.uid, sessionId], { params: { token: auth.token } }))
 	).timeline;
 	const prompts: string[] = [];
 	let taint: string | null = null;
@@ -810,7 +811,7 @@ if (!only.length || only.some(name => name.startsWith("user-limits"))) {
 					await own.prompt({ text: "Run two parallel tool calls." });
 					const ownEnd = await waitFor(
 						"the other user's interactive turn",
-						async () => (await own.snapshot()).timeline.find(e => e.kind === "turn.ended"),
+						async () => (await wholeSnapshot(own)).timeline.find(e => e.kind === "turn.ended"),
 						60_000,
 					);
 					assert(ownEnd.usage && ownEnd.usage.inputTokens > 0, "the fixture reported no model usage");
@@ -828,7 +829,7 @@ if (!only.length || only.some(name => name.startsWith("user-limits"))) {
 					const session = client.agentSession.get([uid, item.sessionId], { params: { token: auth.token } });
 					const finished = await waitFor(
 						"the admitted Factory step to finish",
-						async () => (await session.snapshot()).timeline.find(e => e.kind === "turn.ended"),
+						async () => (await wholeSnapshot(session)).timeline.find(e => e.kind === "turn.ended"),
 						60_000,
 					);
 					assert(
@@ -1016,7 +1017,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 					"The planner has no session of its own.",
 				);
 				const timelineOf = async (id: string) =>
-					(await client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } }).snapshot())
+					(await wholeSnapshot(client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } })))
 						.timeline;
 				const opened = (timeline: Awaited<ReturnType<typeof timelineOf>>) =>
 					timeline.flatMap(e => (e.kind === "windlass" && e.event.type === "fake.session_open" ? [e.event] : []));
@@ -1086,7 +1087,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 			const session = client.agentSession.get([auth.profile.uid, view.plannerSessionId], {
 				params: { token: auth.token },
 			});
-			const snapshot = await session.snapshot();
+			const snapshot = await wholeSnapshot(session);
 			const end = snapshot.timeline.find(e => e.kind === "turn.ended");
 			const reason =
 				"HTTP 400: Invalid value: 'ultra'. Supported values are: 'none','minimal','low','medium','high','xhigh','max'. [param: reasoning.effort]";
@@ -1107,7 +1108,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 			);
 			await user.actOnItem({ id: item.id, action: { kind: "answer", question: view.question.id, choice: "again" } });
 			await untilItem(user, item.id, "the retried planner", v => v.spent.turns === 2);
-			const prompts = (await session.snapshot()).timeline.filter(e => e.kind === "user");
+			const prompts = (await wholeSnapshot(session)).timeline.filter(e => e.kind === "user");
 			assert(prompts.length === 2, "expected two planner deliveries");
 			for (const prompt of prompts)
 				assert(
@@ -1146,9 +1147,9 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 				view.wait?.reason === "provider" && !view.question && view.wait.retryAt! >= startedAt + 121 * 60_000,
 				stateOf(view),
 			);
-			const snapshot = await client.agentSession
-				.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } })
-				.snapshot();
+			const snapshot = await wholeSnapshot(
+				client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } }),
+			);
 			assert(
 				!JSON.stringify([snapshot.timeline, view]).includes("canary"),
 				"private Windlass limit fields reached the page",
@@ -1440,7 +1441,8 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 				"Expected one locally verified CI fix before handover.",
 			);
 			const timelineOf = async (id: string) =>
-				(await client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } }).snapshot()).timeline;
+				(await wholeSnapshot(client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } })))
+					.timeline;
 			// The plan was made in the planner's own session; the feature's own session never planned.
 			assert(done.plannerSessionId, "The planner has no session of its own.");
 			const planning = await timelineOf(done.plannerSessionId);
@@ -1640,9 +1642,9 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 						"echo child-setup\n",
 					"The first subtask did not change the setup script.",
 				);
-				const snapshot = await client.agentSession
-					.get([auth.profile.uid, secondChild.sessionId], { params: { token: auth.token } })
-					.snapshot();
+				const snapshot = await wholeSnapshot(
+					client.agentSession.get([auth.profile.uid, secondChild.sessionId], { params: { token: auth.token } }),
+				);
 				const setup = snapshot.timeline.find(e => e.kind === "setup" && e.state === "succeeded");
 				assert(
 					setup?.kind === "setup" && setup.output.trim() === "seed-setup",
@@ -1898,9 +1900,9 @@ if (!only.length || only.some(name => name.startsWith("cross-repo"))) {
 					120_000,
 				);
 				if (page.plan?.status !== "proposed") {
-					const snapshot = await client.agentSession
-						.get([auth.profile.uid, page.sessionId], { params: { token: auth.token } })
-						.snapshot();
+					const snapshot = await wholeSnapshot(
+						client.agentSession.get([auth.profile.uid, page.sessionId], { params: { token: auth.token } }),
+					);
 					throw new Error(
 						"No plan: " +
 							stateOf(page) +
@@ -2248,9 +2250,9 @@ await check("reviewer: plan questions go to the critic only with recommendations
 				v => !!v.question || !!v.children?.length,
 			);
 			assert(view.plannerSessionId, "The planner has no session of its own.");
-			const planner = await client.agentSession
-				.get([auth.profile.uid, view.plannerSessionId], { params: { token: auth.token } })
-				.snapshot();
+			const planner = await wholeSnapshot(
+				client.agentSession.get([auth.profile.uid, view.plannerSessionId], { params: { token: auth.token } }),
+			);
 			const prompt = planner.timeline.find(e => e.kind === "user");
 			assert(
 				prompt?.text.includes("Ask only questions whose answers change the work") === (scenario !== "off"),
@@ -2326,9 +2328,9 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 					JSON.stringify(single.events),
 				);
 				const { criticSessionId } = await import("../server/src/factory/feature-ids.js");
-				const critic = await client.agentSession
-					.get([auth.profile.uid, criticSessionId(feature.id)], { params: { token: auth.token } })
-					.snapshot();
+				const critic = await wholeSnapshot(
+					client.agentSession.get([auth.profile.uid, criticSessionId(feature.id)], { params: { token: auth.token } }),
+				);
 				assert(
 					critic.summary.model === "gpt-6-luna" &&
 						single.ranWith?.critic?.model === critic.summary.model &&
@@ -2417,7 +2419,7 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 			for (const id of [view.sessionId, view.reviewerSessionId]) {
 				const agent = client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } });
 				await refused(() => agent.setMode({ mode: "ask" }), "bad_input");
-				const { summary } = await agent.snapshot();
+				const { summary } = await wholeSnapshot(agent);
 				// An item's Windlass runs commands without asking (Full): nobody is there to answer in Ask.
 				assert(summary.mode === "full" && summary.availableModes.length === 0, JSON.stringify(summary));
 			}
@@ -2465,7 +2467,7 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 				assert(view.reviewerSessionId, "missing reviewer session");
 				const keys = [auth.profile.uid, view.reviewerSessionId];
 				const session = client.agentSession.get(keys, { params: { token: auth.token } });
-				const snapshot = await session.snapshot();
+				const snapshot = await wholeSnapshot(session);
 				const first = snapshot.timeline.find(e => e.kind === "user");
 				const inbox = snapshot.timeline.find(e => e.kind === "windlass" && e.event.type === "inbox.enqueued");
 				assert(
@@ -2675,9 +2677,9 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 					const now = await user.item(item.id);
 					const replies = now.reviewerSessionId
 						? (
-								await client.agentSession
-									.get([auth.profile.uid, now.reviewerSessionId], { params: { token: auth.token } })
-									.snapshot()
+								await wholeSnapshot(
+									client.agentSession.get([auth.profile.uid, now.reviewerSessionId], { params: { token: auth.token } }),
+								)
 							).timeline.flatMap(e =>
 								e.kind === "windlass" && e.event.type === "fake.review_reply"
 									? [JSON.stringify(e.event.data).slice(0, 300)]
@@ -2714,9 +2716,9 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 				);
 				const timeline = JSON.stringify(
 					(
-						await client.agentSession
-							.get([auth.profile.uid, view.reviewerSessionId!], { params: { token: auth.token } })
-							.snapshot()
+						await wholeSnapshot(
+							client.agentSession.get([auth.profile.uid, view.reviewerSessionId!], { params: { token: auth.token } }),
+						)
 					).timeline,
 				);
 				assert(
@@ -2725,9 +2727,9 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 				);
 				const builder = JSON.stringify(
 					(
-						await client.agentSession
-							.get([auth.profile.uid, view.sessionId], { params: { token: auth.token } })
-							.snapshot()
+						await wholeSnapshot(
+							client.agentSession.get([auth.profile.uid, view.sessionId], { params: { token: auth.token } }),
+						)
 					).timeline,
 				);
 				assert(
@@ -2751,7 +2753,9 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 				const { labelledNote, untrustedWords } = await import("../server/src/factory/untrusted.js");
 				const notesOf = async (sessionId: string) =>
 					(
-						await client.agentSession.get([auth.profile.uid, sessionId], { params: { token: auth.token } }).snapshot()
+						await wholeSnapshot(
+							client.agentSession.get([auth.profile.uid, sessionId], { params: { token: auth.token } }),
+						)
 					).timeline.flatMap(entry => (entry.kind === "platform" ? [entry.text] : []));
 				const report = `the builder's report on pull request #${view.pullRequest?.number}`;
 				assert(
@@ -2778,9 +2782,9 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 			});
 			const view = await untilItem(user, item.id, "the networked review", v => v.state === "review", CI_WAIT_MS);
 			assert(view.reviewerSessionId && view.review?.state === "filed", "the networked review did not file");
-			const { summary } = await client.agentSession
-				.get([auth.profile.uid, view.reviewerSessionId!], { params: { token: auth.token } })
-				.snapshot();
+			const { summary } = await wholeSnapshot(
+				client.agentSession.get([auth.profile.uid, view.reviewerSessionId!], { params: { token: auth.token } }),
+			);
 			assert(summary.profile === "docker-hardened", "the reviewer used a different profile");
 			return summary.profile;
 		});
@@ -2796,7 +2800,7 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 			const v = await untilItem(user, item.id, "the text-only review", v => v.state === "review", CI_WAIT_MS);
 			const timeline = async (id: string) =>
 				JSON.stringify(
-					(await client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } }).snapshot())
+					(await wholeSnapshot(client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } })))
 						.timeline,
 				);
 			const builder = await timeline(item.sessionId),
@@ -2846,9 +2850,9 @@ await check("reviewer: a pull ref missing the expected commit hands over before 
 				view.reviewNone?.includes("checkout of aaaaaaa failed"),
 			"missing a reason for the unavailable head",
 		);
-		const snapshot = await client.agentSession
-			.get([auth.profile.uid, view.reviewerSessionId], { params: { token: auth.token } })
-			.snapshot();
+		const snapshot = await wholeSnapshot(
+			client.agentSession.get([auth.profile.uid, view.reviewerSessionId], { params: { token: auth.token } }),
+		);
 		assert(
 			snapshot.summary.turns === 2 &&
 				view.spent.turns === 3 &&
@@ -5187,7 +5191,7 @@ async function machineChecks(): Promise<void> {
 							waitFor(
 								"the session to finish its turn",
 								async () => {
-									const page = await session(id).snapshot();
+									const page = await wholeSnapshot(session(id));
 									return (
 										page.timeline.some(i => i.kind === "windlass") &&
 										page.timeline.some(i => i.kind === "turn.ended") &&
@@ -5589,7 +5593,7 @@ async function machineChecks(): Promise<void> {
 					});
 					const asked = await waitFor(
 						"the Windlass item's prompt",
-						async () => (await session.snapshot()).timeline.find(e => e.kind === "user"),
+						async () => (await wholeSnapshot(session)).timeline.find(e => e.kind === "user"),
 						60_000,
 					);
 					assert(
@@ -5625,7 +5629,7 @@ async function machineChecks(): Promise<void> {
 				await session.prompt({ text: "platformsecret" });
 				const request = await waitFor(
 					"the sandbox request",
-					async () => (await session.snapshot()).secretRequest,
+					async () => (await wholeSnapshot(session)).secretRequest,
 					60_000,
 				);
 				assert(
@@ -5657,7 +5661,7 @@ async function machineChecks(): Promise<void> {
 						"the turn's platform lines",
 						async () => {
 							const timeline = (
-								await client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } }).snapshot()
+								await wholeSnapshot(client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } }))
 							).timeline;
 							return (
 								timeline.some(e => e.kind === "turn.ended") &&
@@ -5707,7 +5711,7 @@ async function machineChecks(): Promise<void> {
 					await session.prompt({ text: "Push and publish (platformpush)." });
 					const question = await waitFor(
 						"the publish question",
-						async () => (await session.snapshot()).question,
+						async () => (await wholeSnapshot(session)).question,
 						60_000,
 					);
 					assert(
@@ -5761,9 +5765,9 @@ async function machineChecks(): Promise<void> {
 				"the selected machine profile was not used",
 			);
 			assert(review.reviewerSessionId, "missing machine reviewer");
-			const reviewer = await client.agentSession
-				.get([auth.profile.uid, review.reviewerSessionId], { params: { token: auth.token } })
-				.snapshot();
+			const reviewer = await wholeSnapshot(
+				client.agentSession.get([auth.profile.uid, review.reviewerSessionId], { params: { token: auth.token } }),
+			);
 			assert(
 				reviewer.summary.place.kind === "machine" && reviewer.summary.place.machineId === place.machineId,
 				"reviewer left the builder’s machine",
@@ -6018,7 +6022,7 @@ async function keptChecks(): Promise<void> {
 			await session(id).prompt({ text: "Write the primes" });
 			return waitFor(
 				"the turn's end",
-				async () => (await session(id).snapshot()).timeline.find(item => item.kind === "turn.ended"),
+				async () => (await wholeSnapshot(session(id))).timeline.find(item => item.kind === "turn.ended"),
 				30_000,
 			);
 		};
@@ -6581,7 +6585,9 @@ try {
 		);
 		const { labelledNote, untrustedWords } = await import("../server/src/factory/untrusted.js");
 		const timeline = (
-			await client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } }).snapshot()
+			await wholeSnapshot(
+				client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } }),
+			)
 		).timeline;
 		assert(
 			timeline.some(e => e.kind === "platform" && e.text === "A secret request was refused.") &&
@@ -6666,7 +6672,7 @@ try {
 		);
 		await session.setRequestedSecret({ requestId: reopened.id, name: q.secret.name, value: requestedValue });
 		const view = await untilItem(user, item.id, "the resumed step", v => !!v.pullRequest, 90_000);
-		const snapshot = await session.snapshot();
+		const snapshot = await wholeSnapshot(session);
 		assert(
 			snapshot.timeline.some(
 				e => e.kind === "windlass" && e.event.type === "fake.secret_checked" && e.event.data?.matches === true,
@@ -6703,7 +6709,7 @@ try {
 				const snapshot = await waitFor(
 					"the refusal",
 					async () => {
-						const s = await session.snapshot();
+						const s = await wholeSnapshot(session);
 						return (
 							s.timeline.some(
 								e =>
@@ -6748,7 +6754,7 @@ try {
 			else {
 				await untilItem(user, item.id, "work continued", v => !!v.pullRequest, 90_000);
 				const session = client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } });
-				const timeline = (await session.snapshot()).timeline;
+				const timeline = (await wholeSnapshot(session)).timeline;
 				assert(
 					timeline.some(e => e.kind === "user" && e.text.includes("Continue without SERVICE_TOKEN.")),
 					"missing skip prompt",
@@ -6777,7 +6783,7 @@ try {
 			const snap = await waitFor(
 				"the end of the request turn",
 				async () => {
-					const s = await session.snapshot();
+					const s = await wholeSnapshot(session);
 					return s.summary.status === "idle" && s.timeline.some(e => e.turn === sent.turn) && s;
 				},
 				90_000,
@@ -6809,7 +6815,7 @@ try {
 		await session.prompt({ text: "Use the service. (secret)" });
 		const request = await waitFor(
 			"the session secret request",
-			async () => (await session.snapshot()).secretRequest,
+			async () => (await wholeSnapshot(session)).secretRequest,
 			90_000,
 		);
 		assert(
@@ -6836,7 +6842,7 @@ try {
 		const snapshot = await waitFor(
 			"the next turn’s sandbox",
 			async () => {
-				const s = await session.snapshot();
+				const s = await wholeSnapshot(session);
 				return (
 					s.timeline.some(
 						e => e.kind === "windlass" && e.event.type === "fake.secret_checked" && e.event.data?.matches === true,
@@ -6888,7 +6894,7 @@ try {
 				`${stateOf(asked)}; ${said(asked).join(" / ")}`,
 			);
 			const session = client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } });
-			const first = (await session.snapshot()).timeline;
+			const first = (await wholeSnapshot(session)).timeline;
 			const opened = first.find(e => e.kind === "windlass" && e.event.type === "fake.session_open");
 			const tools =
 				opened?.kind === "windlass"
@@ -6930,7 +6936,7 @@ try {
 				90_000,
 			);
 			assert(pushed.pullRequest !== null, stateOf(pushed));
-			const prompts = (await session.snapshot()).timeline.flatMap(e => (e.kind === "user" ? [e] : []));
+			const prompts = (await wholeSnapshot(session)).timeline.flatMap(e => (e.kind === "user" ? [e] : []));
 			const resumed = prompts.find(e => e.turn === 2);
 			assert(
 				resumed &&
@@ -6998,9 +7004,9 @@ try {
 			);
 			assert(pushed.report.screenshots.length === 0, "a deployment without a bucket kept an image");
 			const timeline = (
-				await client.agentSession
-					.get([auth.profile.uid, pushed.sessionId], { params: { token: auth.token } })
-					.snapshot()
+				await wholeSnapshot(
+					client.agentSession.get([auth.profile.uid, pushed.sessionId], { params: { token: auth.token } }),
+				)
 			).timeline;
 			assert(
 				JSON.stringify(timeline).includes("your report was filed without them"),
@@ -7119,7 +7125,7 @@ try {
 			await waitFor(
 				"the attempt's prompt in the session",
 				async () => {
-					prompts = (await session.snapshot()).timeline
+					prompts = (await wholeSnapshot(session)).timeline
 						.filter(entry => entry.kind === "user")
 						.map(entry => (entry.kind === "user" ? entry.text : ""));
 					return prompts.some(text => text.startsWith("You were interrupted"));
@@ -7294,9 +7300,9 @@ try {
 			) && !/!\[|X-Amz-|wlp-stand-in/.test(body),
 			`GitHub did not receive just the item page link: ${body}`,
 		);
-		const snapshot = await client.agentSession
-			.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } })
-			.snapshot();
+		const snapshot = await wholeSnapshot(
+			client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } }),
+		);
 		assert(
 			!/wlp-stand-in:\/\/|X-Amz-/i.test(JSON.stringify([view, snapshot.timeline]) + narrow.text),
 			"a signed link appeared in stored output or the server log",

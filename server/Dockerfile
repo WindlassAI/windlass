@@ -75,6 +75,10 @@ USER node
 
 WORKDIR /app/server
 ENV WLP_SANDBOX=e2b
+# The commit the image was built from, for what the server reports about itself (an export's manifest). Last, so a
+# new commit rebuilds no layer above.
+ARG WLP_COMMIT=""
+ENV WLP_COMMIT=$WLP_COMMIT
 # Rivet Cloud serves the port in PORT at the pool's public address; elsewhere WLP_HTTP_PORT or 6440.
 EXPOSE 6440
 CMD ["node", "--import", "tsx", "src/index.ts"]

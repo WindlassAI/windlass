@@ -10,6 +10,9 @@ import { internalConnection, requireServiceFor } from "../auth.js";
 import { postGuideCheck } from "../repo-setup/freshness.js";
 import type { GuideCheckStatus } from "../repo-setup/types.js";
 import { githubApp } from "../github/app.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import { githubRepositorySpec } from "../export/specs/integrations.js";
 
 type Item = {
 	itemId: string;
@@ -84,6 +87,9 @@ export const githubRepository = actor({
 		},
 	}),
 	actions: {
+		internalExportSchema: c => exportSchema(c, githubRepositorySpec),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, githubRepositorySpec, { table, after, options }),
 		internalGuideSettings: async (c, head?: string): Promise<GuideCheckStatus> => {
 			requireServiceFor(c, "call");
 			const [row] = await c.db.execute<{ enabled: number }>("SELECT enabled FROM guide_settings");

@@ -11,7 +11,7 @@ import { NAME } from "../sandbox/provider.js";
 import { compactReport, optionsDigest, type CatalogFrame, type CatalogId } from "../runner/catalog.js";
 import { actor, UserError } from "rivetkit";
 import { db, type RawAccess } from "rivetkit/db";
-import { assertOrigin, requireServiceFor, serviceParams } from "../auth.js";
+import { assertOrigin, requireServiceConnection, requireServiceFor, serviceParams } from "../auth.js";
 import { config } from "../config.js";
 import {
 	isMachineIdName,
@@ -46,6 +46,9 @@ import {
 	type ServerFrame,
 } from "../runner/control.js";
 import { grantIsValid, isSessionGone, sessionActor, type ActorClient } from "./internal.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import { machineSpec } from "../export/specs/machine.js";
 
 const SEEN_INTERVAL = 3 * 60_000;
 // A refused copy has no open socket. Give it time to retry before retiring the warning.
@@ -472,7 +475,7 @@ export const machine = actor({
 	},
 	onBeforeConnect: (c, params) => {
 		assertOrigin(c);
-		if (!controlPath(c.request)) requireServiceFor({ key: c.key, conn: { params } }, "call");
+		if (!controlPath(c.request)) requireServiceConnection({ key: c.key, conn: { params } }, "call");
 	},
 	onWebSocket: (c, raw) => {
 		if (!controlPath(c.request)) {
@@ -689,6 +692,9 @@ export const machine = actor({
 		ws.send({ kind: "challenge", nonce });
 	},
 	actions: {
+		internalExportSchema: c => exportSchema(c, machineSpec),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, machineSpec, { table, after, options }),
 		internalTurnSlot: async (c, session: string, turn: number, size = 1): Promise<TurnSlot> => {
 			requireServiceFor(c, "call");
 			const slot = await ordered(c, () => requestSlot(c, session, turn, size));

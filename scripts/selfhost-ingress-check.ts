@@ -1,5 +1,6 @@
 // Offline cloudflared rule matching, with real HTTP and WebSocket traffic to a loopback demo stack.
 import { loginHttp } from "./login-http.js";
+import { wholeSnapshot } from "./whole-snapshot.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createServer, request } from "node:http";
@@ -144,7 +145,7 @@ try {
 		try {
 			const { turn } = await socket.prompt({ text: "stream" });
 			await until("successful runner turn", async () =>
-				(await socket.snapshot()).timeline.some(
+				(await wholeSnapshot(socket)).timeline.some(
 					i => i.kind === "turn.ended" && i.turn === turn && i.outcome === "succeeded",
 				),
 			);

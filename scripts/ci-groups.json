@@ -122,6 +122,7 @@
         "untrusted": "tsx ../scripts/untrusted-check.ts",
         "sources": "tsx --test src/sources/registry.test.ts src/sources/updates.test.ts src/sources/bindings.test.ts",
         "api-input": "tsx --test src/api-input.test.ts",
+        "session-pages": "tsx --test src/actors/agent-session/pages.test.ts",
         "mcp-tools": "tsx --test src/mcp-tools.test.ts",
         "session-title": "tsx ../scripts/session-title-check.ts",
         "usage": "tsx ../scripts/usage-check.ts",
@@ -426,6 +427,32 @@
       "checks": {
         "schedule-cron": "tsx --test src/schedules/cron.test.ts",
         "schedules": "tsx ../scripts/schedule-check.ts"
+      }
+    },
+    "export": {
+      "timeout": 15,
+      "paths": [
+        "server/src/export.ts",
+        "server/src/export/**",
+        "scripts/export-*.ts",
+        "scripts/{check-listeners,check-cleanup,check-wait,login-http}.ts",
+        "scripts/check-secret.ts",
+        "server/src/{registry,auth,tokens}.ts",
+        "server/src/signin/seal.ts",
+        "server/src/actors/**",
+        "server/src/billing/**",
+        "server/src/credentials/**",
+        "server/src/{account-models,account-secrets,api-tokens,environments,pay-with,personal-servers,repository-checks,repository-defaults,repository-network,usage,user-limits}.ts",
+        "server/src/hooks/store.ts",
+        "server/src/repo-setup/notes.ts",
+        "server/src/runner/journal.ts",
+        "server/src/slack/thread.ts"
+      ],
+      "checks": {
+        "export-coverage": "tsx --test ../scripts/export-coverage-check.ts",
+        "export-tables": "tsx --test ../scripts/export-tables-check.ts",
+        "export-run": "tsx --test ../scripts/export-run-check.ts",
+        "export-e2e": "tsx ../scripts/export-e2e.ts"
       }
     },
     "sandbox-docker": {

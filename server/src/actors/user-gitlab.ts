@@ -2,7 +2,15 @@
 import { actor, UserError } from "rivetkit";
 import { createClient } from "rivetkit/client";
 import { db, type RawAccess } from "rivetkit/db";
-import { assertOrigin, authenticate, checkGeneration, clientError, requireServiceFor, serviceParams } from "../auth.js";
+import {
+	assertOrigin,
+	authenticate,
+	checkGeneration,
+	clientError,
+	requireServiceConnection,
+	requireServiceFor,
+	serviceParams,
+} from "../auth.js";
 import { config, ownEngineEndpoint } from "../config.js";
 import type { GitlabProjectList, GitlabStatus, SessionRepository } from "../contract.js";
 import { challengeOf, GitlabApp, GitlabError, newVerifier, projectAccess, type GitlabToken } from "../gitlab/app.js";
@@ -21,6 +29,9 @@ import { readSignedPayload, signedPayload } from "../signatures.js";
 import { serverSealer } from "../signin/seal.js";
 import { type HasClient, isActorGone, userActor } from "./internal.js";
 import { surfaceAccountsOf } from "./surface-accounts.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import { userGitlabSpec } from "../export/specs/integrations.js";
 
 const STATE_TTL = 10 * 60_000;
 const invalid = () => new UserError("Start connecting GitLab again.", { code: "gitlab_state" });
@@ -244,7 +255,7 @@ export const userGitlab = actor({
 		checkKey(c.key);
 		const caller = authenticate(c.key, params);
 		if (caller.kind === "user") checkGeneration(caller, await userActor(c, c.key[0]!).internalTokenGeneration());
-		else requireServiceFor({ key: c.key, conn: { params } }, "call");
+		else requireServiceConnection({ key: c.key, conn: { params } }, "call");
 	},
 	db: db({
 		onMigrate: async db => {
@@ -261,6 +272,9 @@ export const userGitlab = actor({
 	}),
 	createVars: () => ({ queue: Promise.resolve() }),
 	actions: {
+		internalExportSchema: c => exportSchema(c, userGitlabSpec),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, userGitlabSpec, { table, after, options }),
 		internalGitlabAccess: async (
 			c,
 			projectId: string,

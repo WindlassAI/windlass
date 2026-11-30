@@ -1,5 +1,6 @@
 /** cd server && npx tsx ../scripts/gitlab-check.ts intake refuse untrusted */
 import assert from "node:assert/strict";
+import { wholeSnapshot } from "./whole-snapshot.js";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
@@ -299,7 +300,7 @@ async function intakeChecks(
 			if (sections.includes("untrusted") && via === "note") {
 				const session = client.agentSession.get([uid, row.sessionId], { params: { token: ownerAuth.token } });
 				const mark = await pollUntil(30_000)("GitLab issue and note markers on Windlass's prompt", async () => {
-					const { timeline } = await session.snapshot();
+					const { timeline } = await wholeSnapshot(session);
 					return timeline.flatMap(e =>
 						e.kind === "windlass" && e.event.type === "fake.prompt_untrusted" ? [e.event.data?.source] : [],
 					)[0];

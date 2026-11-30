@@ -328,8 +328,11 @@ import {
 	READINESS_TABLE,
 	READINESS_TICK,
 	SETUP_LEASE_MS,
+	readWeeklyCrons,
 	scheduleName,
-	scheduleSetup,
+	setWeeklySetup,
+	SETUP_WEEKLY_TABLES,
+	weeklySetupOn,
 	setupInputs,
 } from "./user-readiness.js";
 import { applyOffers, offered, type OfferRow } from "../factory/readiness-track.js";
@@ -385,6 +388,9 @@ import {
 import { boundedText, type UserVars, type UserCtx } from "./user/state.js";
 import { chatgptPlan, modelInput, modelsOf, signinActions, writeActorProfile, type ModelsCtx } from "./user/signin.js";
 import { readUsage, sizesOf, queueOverageReport, usageActions } from "./user/usage.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import { userSpec } from "../export/specs/user.js";
 export { itemSharing, readUsage } from "./user/usage.js";
 
 export const DEFAULT_TITLE = "New agent";
@@ -428,12 +434,13 @@ function broadcastSessions(c: UserCtx): void {
 
 async function storeSession(c: UserCtx, summary: SessionSummary, submission: Submission | null = null): Promise<void> {
 	await c.db.execute(
-		"INSERT INTO sessions (id, created_at, summary, key, sent) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET summary = excluded.summary",
+		"INSERT INTO sessions (id, created_at, summary, key, sent, changed) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET summary = excluded.summary, changed = excluded.changed",
 		summary.id,
 		summary.createdAt,
 		JSON.stringify(summary),
 		submission?.key ?? null,
 		submission?.sent ?? null,
+		Date.now(),
 	);
 }
 
@@ -450,9 +457,10 @@ async function storeReport(c: UserCtx, summary: SessionSummary, checkedAt = 0): 
 	}
 	c.vars.sessions.set(summary.id, summary);
 	await c.db.execute(
-		"UPDATE sessions SET summary = ?, launch_until = ? WHERE id = ?",
+		"UPDATE sessions SET summary = ?, launch_until = ?, changed = ? WHERE id = ?",
 		JSON.stringify(summary),
 		c.vars.launchUntil.get(summary.id) ?? null,
+		Date.now(),
 		summary.id,
 	);
 	broadcastSessions(c);
@@ -936,7 +944,7 @@ async function repositoryView(
 		}
 	}
 	const knowledge = await setupKnowledge(c.db, c.vars.profile!.uid, project);
-	const policy = await repoPolicy(c, project, !!(await c.cron.get(scheduleName(repositoryId))), scanError);
+	const policy = await repoPolicy(c, project, await weeklySetupOn(c.cron, c.db, repositoryId), scanError);
 	return {
 		id: repositoryId,
 		name: name === "" ? null : name,
@@ -2121,6 +2129,7 @@ export const user = actor({
 			for (const table of SCHEDULE_TABLES) await db.execute(table);
 			await prepareHookTables(db);
 			await db.execute(READINESS_TABLE);
+			for (const table of SETUP_WEEKLY_TABLES) await db.execute(table);
 			await db.execute(
 				"CREATE TABLE IF NOT EXISTS setup_offer(project TEXT, offer TEXT, earned INTEGER, off INTEGER, PRIMARY KEY(project,offer))",
 			);
@@ -2132,6 +2141,8 @@ export const user = actor({
 				["api_token", "window_count", "INTEGER NOT NULL DEFAULT 0"],
 				["items", "changed", "INTEGER NOT NULL DEFAULT 0"],
 				["sessions", "launch_claim", "INTEGER"],
+				// When the session last reported to this index: an export can skip a session that has not since its last run.
+				["sessions", "changed", "INTEGER"],
 				["setup_command", "snapshot_connection", "INTEGER"],
 				["model_provider", "windlass_models", "TEXT"],
 				...MODEL_PLAN_COLUMNS,
@@ -2275,6 +2286,9 @@ export const user = actor({
 		queueChanged(c);
 		await notifyRemovedMachines(c);
 		await notifyProviderWaits(c, c.vars.items.items.values());
+		await readWeeklyCrons(c.cron, c.db).catch(error =>
+			c.log.warn({ msg: "could not read the weekly setup jobs", error: String(error) }),
+		);
 		await wakeSchedules(c, itemSession(c)).catch(error =>
 			c.log.warn({ msg: "could not set the schedules' timer again", error: String(error) }),
 		);
@@ -2291,6 +2305,9 @@ export const user = actor({
 	},
 
 	actions: {
+		internalExportSchema: c => exportSchema(c, userSpec),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, userSpec, { table, after, options }),
 		[RETRY_DISCONNECT]: async (c, attempt = 1): Promise<void> => {
 			if (!c.scheduledFire) throw new UserError("This action is internal.", { code: "forbidden" });
 			const [pending] = await c.db.execute<{ gen: number; disconnect_job: string | null }>(
@@ -3554,7 +3571,7 @@ export const user = actor({
 		[READINESS_TICK]: async (c, id: GithubId): Promise<void> => {
 			const fire = c.scheduledFire;
 			if (fire?.name !== scheduleName(id)) throw new UserError("This action is internal.", { code: "forbidden" });
-			if (!c.vars.profile || !(await c.cron.get(fire.name))) return;
+			if (!c.vars.profile || !(await weeklySetupOn(c.cron, c.db, id))) return;
 			const session = "s_" + digest(["readiness", id, fire.scheduledAt]).slice(0, 16);
 			await assessRepository(c, c.vars.profile, id, session);
 		},
@@ -3570,7 +3587,7 @@ export const user = actor({
 			setupKeyOf(id);
 			if (typeof enabled !== "boolean") throw new UserError("Choose whether to run weekly.", { code: "bad_input" });
 			if (enabled) await resolveRepository(requireGithub(), requireConnection(c), id, "read");
-			await scheduleSetup(c.cron, id, enabled);
+			await setWeeklySetup(c.cron, c.db, id, enabled);
 		},
 		addSetupNotes: async (c, id: GithubId, files: NoteInput[]) => {
 			const user = requireUser(c),
@@ -3844,7 +3861,7 @@ export const user = actor({
 				await c.db.execute("DELETE FROM repository_defaults WHERE project = ?", project);
 				await c.db.execute("DELETE FROM repository_network WHERE project = ?", project);
 				await c.db.execute("DELETE FROM network_request WHERE project = ?", project);
-				await scheduleSetup(c.cron, repositoryId, false);
+				await setWeeklySetup(c.cron, c.db, repositoryId, false);
 				await c.cron.delete("setup-note-cleanup-" + repositoryId);
 				await c.db.execute("DELETE FROM setup_scan WHERE project=?", project);
 				await c.db.execute("DELETE FROM setup_offer WHERE project=?", project);

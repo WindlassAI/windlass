@@ -659,6 +659,7 @@ export function createRivetClient(
 			forgetServer: name => act("forgetServer", { name }),
 			allowHost: host => act("allowHost", { host }),
 			setRequestedSecret: input => act("setRequestedSecret", input),
+			timelineBefore: before => act("timelineBefore", { before }),
 			resync() {
 				for (const reload of reloads) reload();
 			},
@@ -799,7 +800,9 @@ export function createRivetClient(
  *    RivetError whose `code` is the UserError's code (its message may be "Connection closed: ...").
  * 7. Ordering. The response of `snapshot()` called over the connection is delivered before the
  *    events broadcast after the actor computed it. Items that arrive earlier are buffered and
- *    replayed (deduplicated by `seq`), deltas that arrive earlier are dropped.
+ *    replayed (deduplicated by `seq`), deltas that arrive earlier are dropped. The snapshot holds the
+ *    newest part of the timeline, up to its last item, so the items after it follow without a gap; the
+ *    items before that part come from `timelineBefore` (a stateless call), which never change once stored.
  * 8. Encoding. The default ("bare") carries the contract's plain JSON values unchanged, including
  *    `null`, nested objects with unknown fields (`WindlassEvent`) and numbers above 2^31 (`at`).
  * 9. Questions. The event is named "question" and carries the `PendingQuestion`, or `null` (an

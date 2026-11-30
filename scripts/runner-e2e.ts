@@ -14,6 +14,7 @@
  * Docker. Prints one PASS/FAIL line per check and exits 1 if any failed.
  */
 import { loginHttp } from "./login-http.js";
+import { wholeSnapshot } from "./whole-snapshot.js";
 import { localListeners, portFree } from "./check-listeners.js";
 import { type ChildProcess, spawn } from "node:child_process";
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
@@ -895,7 +896,7 @@ async function claudeChecks(
 		);
 		const session = await user.createSession(launch);
 		let watch = new Watch(client, uid, session.id, token);
-		const snapshot = () => watch.conn.snapshot();
+		const snapshot = () => wholeSnapshot(watch.conn);
 		const play = async (text: string, model?: string, effort?: string) => {
 			const { turn } = await watch.conn.prompt({ text, model, effort });
 			const end = await watch.untilEnded(turn);
@@ -995,7 +996,7 @@ async function claudeChecks(
 						const since = runner.acpInput.length;
 						const switched = await seen.conn.prompt({ text: "plain", model: "sonnet", effort: "high" });
 						assert((await seen.untilEnded(switched.turn)).outcome === "succeeded", "model switch failed");
-						const file = join(stateDir, "wlp-fake-acp-" + (await seen.conn.snapshot()).windlassSessionId + ".json");
+						const file = join(stateDir, "wlp-fake-acp-" + (await wholeSnapshot(seen.conn)).windlassSessionId + ".json");
 						assert(JSON.parse(readFileSync(file, "utf8")).effort === "default", "new model missed its default effort");
 						assert(
 							!runner.acpInput
@@ -1009,7 +1010,7 @@ async function claudeChecks(
 								.length === 1,
 							"missing or repeated effort fallback",
 						);
-						const models = (await seen.conn.snapshot()).summary.harnessModels?.models;
+						const models = (await wholeSnapshot(seen.conn)).summary.harnessModels?.models;
 						assert(
 							models?.some(m => m.id === "opus" && m.efforts.includes("high")) &&
 								models.some(m => m.id === "sonnet" && !m.efforts.includes("high")),
@@ -1065,7 +1066,7 @@ async function claudeChecks(
 						seen.items.some(i => i.kind === "acp" && i.update.title === "Inspect the files"),
 						"missing title update",
 					);
-					const titles = [(await seen.conn.snapshot()).summary.title, (await snapshot()).summary.title];
+					const titles = [(await wholeSnapshot(seen.conn)).summary.title, (await snapshot()).summary.title];
 					assert(titles[0] === "My notes" && titles[1] === "Inspect the files", titles.join(" / "));
 				} finally {
 					await seen.conn.dispose();
@@ -1165,7 +1166,7 @@ async function claudeChecks(
 					await seen.untilEnded(turn);
 					assert(other.mode === "plan" && sentModes(before).join() === "plan", JSON.stringify(sentModes(before)));
 					assert((await refusal(seen.conn.setMode({ mode: "unknown" }))) === "bad_input", "accepted an unlisted mode");
-					assert((await seen.conn.snapshot()).summary.mode === "plan", "refusal changed the selected mode");
+					assert((await wholeSnapshot(seen.conn)).summary.mode === "plan", "refusal changed the selected mode");
 				} finally {
 					await seen.conn.dispose();
 					await user.deleteSession(other.id);
@@ -1183,7 +1184,10 @@ async function claudeChecks(
 					const notes = seen.items.filter(
 						i => i.kind === "platform" && i.text.includes("no-longer-offered") && i.text.includes("default"),
 					);
-					assert(notes.length === 1 && (await seen.conn.snapshot()).summary.mode === "default", JSON.stringify(notes));
+					assert(
+						notes.length === 1 && (await wholeSnapshot(seen.conn)).summary.mode === "default",
+						JSON.stringify(notes),
+					);
 				} finally {
 					await seen.conn.dispose();
 					await user.deleteSession(other.id);
@@ -1460,7 +1464,7 @@ async function claudeChecks(
 						await until("a steerable turn", () => seen.deltas.find(d => d.turn === steering.turn && "acp" in d));
 						assert((await seen.conn.prompt({ text: value })).steered, "the fixture did not accept the steer");
 						await seen.untilEnded(steering.turn);
-						const saved = await seen.conn.snapshot();
+						const saved = await wholeSnapshot(seen.conn);
 						// Cut to 80 characters at the last whole word, the run of x's is too long to keep.
 						const expected = "Check [secret:HARBOR_KEY] [secret:HARBOR_KEY]…";
 						assert(
@@ -1805,7 +1809,7 @@ async function main(): Promise<void> {
 					const created = await user.createSession({ place, harness: "claude" });
 					const seen = new Watch(client, uid, created.id, token);
 					try {
-						const before = await seen.conn.snapshot();
+						const before = await wholeSnapshot(seen.conn);
 						assert(before.windlassSessionId === null && before.summary.turns === 0, "session already opened");
 						for (const summary of [created, before.summary]) {
 							deepStrictEqual(summary.harnessModels, {
@@ -1819,7 +1823,7 @@ async function main(): Promise<void> {
 						}
 						const { turn } = await seen.conn.prompt({ text: "plain" });
 						assert((await seen.untilEnded(turn)).outcome === "succeeded", "first turn failed");
-						const after = (await seen.conn.snapshot()).summary;
+						const after = (await wholeSnapshot(seen.conn)).summary;
 						assert(
 							after.harnessModels?.defaultModel === "default" &&
 								after.harnessModels.models.some(m => m.id === "default"),
@@ -1880,7 +1884,7 @@ async function main(): Promise<void> {
 				const created = await user.createSession({ place, harness: "codex" });
 				const seen = new Watch(client, uid, created.id, token);
 				try {
-					const summary = (await seen.conn.snapshot()).summary;
+					const summary = (await wholeSnapshot(seen.conn)).summary;
 					assert(
 						summary.mode === "agent-full-access" &&
 							summary.availableModes.map(m => m.id).join() === "agent-full-access",
@@ -2511,7 +2515,7 @@ async function main(): Promise<void> {
 				const session = client.agentSession.get([uid, id], { params: { token } });
 				try {
 					await until("the item's first turn to produce output", async () =>
-						(await session.snapshot()).timeline.some(i => i.turn === 1 && i.kind === "windlass"),
+						(await wholeSnapshot(session)).timeline.some(i => i.turn === 1 && i.kind === "windlass"),
 					);
 					await server.stop();
 					await runner.setOffline(true);
@@ -2532,7 +2536,7 @@ async function main(): Promise<void> {
 					try {
 						await until(
 							"the replacement server to see the machine pause",
-							async () => (await conn.snapshot()).summary.paused?.reason === "machine",
+							async () => (await wholeSnapshot(conn)).summary.paused?.reason === "machine",
 						);
 						if (scenario === "second restart and missed hello") {
 							// Keep the session awake after its offline startup check. The item's
@@ -2548,11 +2552,11 @@ async function main(): Promise<void> {
 						await machineIs("online");
 						const ended = await until(
 							"the resumed item turn to end",
-							async () => (await conn.snapshot()).timeline.find(i => i.turn === 1 && i.kind === "turn.ended"),
+							async () => (await wholeSnapshot(conn)).timeline.find(i => i.turn === 1 && i.kind === "turn.ended"),
 							60_000,
 						);
 						assert(ended.kind === "turn.ended" && ended.outcome === "succeeded", JSON.stringify(ended));
-						const notes = (await conn.snapshot()).timeline.filter(
+						const notes = (await wholeSnapshot(conn)).timeline.filter(
 							i => i.turn === 1 && i.kind === "platform" && i.code === "turn_resumed",
 						);
 						assert(notes.length === 1, "expected exactly one resumed segment");
@@ -2615,7 +2619,7 @@ async function main(): Promise<void> {
 				await runner.setOffline(false);
 				const end = await until(
 					"the item to recover the lost process",
-					async () => (await session.snapshot()).timeline.find(i => i.turn === 1 && i.kind === "turn.ended"),
+					async () => (await wholeSnapshot(session)).timeline.find(i => i.turn === 1 && i.kind === "turn.ended"),
 					60_000,
 				);
 				assert(
@@ -3127,7 +3131,7 @@ async function forceSleep(sessionId: string): Promise<void> {
 }
 
 function snapshotOf(client: Client, uid: string, id: string, token: string): Promise<SessionSnapshot> {
-	return client.agentSession.get([uid, id], { params: { token } }).snapshot();
+	return wholeSnapshot(client.agentSession.get([uid, id], { params: { token } }));
 }
 
 if (process.argv[2] === "node") await serverNode();

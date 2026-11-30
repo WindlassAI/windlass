@@ -6,6 +6,9 @@ import { githubIdKey } from "../github/events.js";
 import { internalConnection, requireServiceFor, serviceParams } from "../auth.js";
 import type { StoredConnection } from "../github/repos.js";
 import type { ActorClient } from "./internal.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import { githubAccountSpec } from "../export/specs/integrations.js";
 
 type Link = { uid: string; login: string; installations: GithubId[]; at: number };
 
@@ -24,6 +27,9 @@ export const githubAccount = actor({
 		},
 	}),
 	actions: {
+		internalExportSchema: c => exportSchema(c, githubAccountSpec),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, githubAccountSpec, { table, after, options }),
 		internalLink: async (c, link: Link) => {
 			requireServiceFor(c, "call");
 			const old = await c.db.transaction(async tx => {

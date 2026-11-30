@@ -12,6 +12,7 @@ import {
 import { cleanDefaults, DefaultsProblem } from "../../../server/src/repository-defaults";
 import { changedPlace, changesPlace, placeProblem, savedPlace } from "../../../server/src/factory/default-place";
 import { PAY_WITH_HARNESSES, payWithPatchOf, PayWithProblem } from "../../../server/src/pay-with.js";
+import { pageOf } from "../../../server/src/actors/agent-session/pages.js";
 import type { AccountDefaultsPatch, RepositoryDefaultsPatch } from "@contract";
 import { shiftMonths } from "../../../server/src/billing/meter.js";
 import { machineDetails } from "../../../server/src/machines/details.js";
@@ -299,6 +300,8 @@ export interface MockOptions {
 	blocked?: boolean;
 	/** True seeds a turn paused by a server restart, with a message held for it, and one that resumed after a restart (`?resume=1`). */
 	resume?: boolean;
+	/** True seeds an agent with a long timeline (`?timeline=long`, at /agents/long): its page opens on the newest part, with the rest in pages before it. */
+	longTimeline?: boolean;
 	/** False plays a deployment with screenshots turned off (WLP_FACTORY_SCREENSHOTS=off): platform info says so. Default true. */
 	screenshots?: boolean;
 	/**
@@ -4044,6 +4047,19 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			{ repository: sessionRepository("acme", "signal-flags") },
 		);
 
+		// `?timeline=long`: many turns, so that a snapshot holds only the newest part and the rest comes in pages.
+		if (options.longTimeline)
+			history(
+				"long",
+				"Move the build to the new toolchain",
+				"docker-hardened",
+				6 * HOUR,
+				Array.from({ length: 36 }, (_, index) => ({
+					text: `Step ${index + 1} of the move: ${["fix what fails", "run the build", "check the result"][index % 3]}.`,
+					script: ROTATION[index % ROTATION.length] as ScriptName,
+				})),
+			);
+
 		// `?resume=1`: a turn paused by a server restart, with a message held for it, and one that resumed after a restart and finished.
 		if (options.resume) {
 			const resumed = history(
@@ -6861,11 +6877,16 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		};
 	}
 
-	const snapshotOf = (session: MockSession): SessionSnapshot => ({
+	// As the server: the newest page of the timeline, and what the items before it add up to.
+	const snapshotOf = (session: MockSession): SessionSnapshot => {
+		const page = pageOf(session.timeline, Number.POSITIVE_INFINITY);
+		const { items: timeline, olderBefore, earlier } = page;
+		return { ...snapshotFacts(session), timeline, olderBefore, ...(earlier && { earlier }) };
+	};
+	const snapshotFacts = (session: MockSession): Omit<SessionSnapshot, "timeline" | "olderBefore" | "earlier"> => ({
 		summary: session.summary,
 		profile: profileOf(session),
 		windlassSessionId: session.windlassSessionId,
-		timeline: [...session.timeline],
 		pending: [...session.pending],
 		question: session.question,
 		...(!session.summary.item && session.secretRequest && { secretRequest: session.secretRequest }),
@@ -6910,6 +6931,10 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					const session = worlds.get(auth.profile.uid)?.sessions.get(id);
 					if (session) for (const feed of session.feeds) feed.onSnapshot(snapshotOf(session));
 				});
+			},
+			async timelineBefore(before: number) {
+				await latency(140);
+				return pageOf(find().session.timeline, before);
 			},
 			async prompt(input: PromptInput) {
 				await latency(180);

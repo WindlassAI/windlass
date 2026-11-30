@@ -207,7 +207,8 @@ Use a Linux amd64 or arm64 host with Docker, curl, GNU tar and coreutils, `flock
 |---|---|
 | [`backup.sh`](backup.sh) | Copies the engine's data, from an LVM snapshot with the engine running when the data is on its own disk, otherwise by stopping and restarting the stack, and publishes an encrypted archive with a `.sha256` file to `SELFHOST_BACKUP_DIR/<project>/`. |
 | [`data-disk.sh`](data-disk.sh) | Prepares a disk of its own for the engine's data (see [Engine data on its own disk](#engine-data-on-its-own-disk)). |
-| [`offsite.sh`](offsite.sh) | Uploads every local archive not yet off the host to the bucket, verifies it, applies remote retention and prunes local copies. |
+| [`export.sh`](export.sh) | Reads every actor's state through the running server into the platform's own export format, encrypts it and publishes it beside the engine archives. Nothing is stopped. |
+| [`offsite.sh`](offsite.sh) | Uploads every local archive (engine backups and exports) not yet off the host to the bucket, verifies it, applies remote retention and prunes local copies. |
 | [`restore.sh`](restore.sh) | Loads one archive into a newly generated volume and prints its name. |
 | [`drill.sh`](drill.sh) | Restores an archive into a throwaway loopback stack, checks it and removes it. |
 
@@ -219,6 +220,7 @@ Use a Linux amd64 or arm64 host with Docker, curl, GNU tar and coreutils, `flock
 | Remote retention | `SELFHOST_BACKUP_REMOTE_KEEP_HOURS` (48), `_DAILY` (14), `_WEEKLY` (8), `_MIN` (7) |
 | Local retention | `SELFHOST_BACKUP_LOCAL_KEEP` (2) with a bucket; `SELFHOST_BACKUP_KEEP` (7 daily), `SELFHOST_BACKUP_KEEP_HOURS` (48), `SELFHOST_BACKUP_KEEP_WEEKLY` (0), `SELFHOST_BACKUP_KEEP_MIN` (2) without one |
 | Settings file and status | `SELFHOST_BACKUP_ENV` (path of the settings file), `SELFHOST_BACKUP_STATUS_DIR` (default: beside the stack env file) |
+| Export pacing | `SELFHOST_BACKUP_EXPORT_MAX_MINUTES` (60), `SELFHOST_BACKUP_EXPORT_CONCURRENCY` (1, at most 2), `SELFHOST_BACKUP_EXPORT_PAUSE_MS` (50) |
 | Snapshot mode | `SELFHOST_BACKUP_MODE` (`auto`, `snapshot` or `stop`; default `auto`), `SELFHOST_BACKUP_SNAPSHOT_RESERVE` (100: the percentage of the LV's size that must be free in the thin pool) |
 | Restart pacing | `SELFHOST_ENGINE_SETTLE_TIMEOUT` (1,500 s; `SELFHOST_ENGINE_READY_TIMEOUT` is read when it is unset), `SELFHOST_ENGINE_SETTLE_SECONDS` (120 s, the readiness window when the clean-up is not seen to finish), `SELFHOST_SERVER_HEALTH_TIMEOUT` (300 s); `backup.sh` waits `SELFHOST_BACKUP_ENGINE_WAIT` (300 s) for engine readiness, then starts the server anyway |
 
@@ -312,6 +314,19 @@ To check a copy on the owner's machine, download the object and its checksum fil
 ```sh
 sha256sum -c engine-….tar.gz.age.sha256
 age -d -i windlass-backup.agekey engine-….tar.gz.age | tar -tz | wc -l
+```
+
+### Application export
+
+`export.sh stack.env` is a second backup layer, independent of the engine's files: the platform's own versioned export of every actor's SQLite tables (`server/src/export/`), and a future migration path. It runs `server/src/export.ts` in the running server container with `docker exec`. The script lists the actors through the engine's admin API and reads each one through service-only export actions, one actor at a time (`SELFHOST_BACKUP_EXPORT_CONCURRENCY`), pausing between pages. It is niced. It streams a tar back to the host, which compresses it, encrypts it to the same age recipients (always: an export holds prompts, timelines and emails in clear) and publishes `export-<time>-<uuid>.tar.gz.age` with its `.sha256` file to `SELFHOST_BACKUP_DIR/<project>/`. It takes its own lock, so it never holds up `backup.sh`, and takes the archive lock only while it publishes. `offsite.sh` uploads exports with the engine archives and keeps them by the same tiers, counted separately, so neither kind takes the other's slots. Without a bucket, `export.sh` applies the local retention settings to exports. It writes `<project>.export.status` like the other jobs.
+
+Inside the archive: `manifest.json`, then one JSON-lines file per actor under `actors/<type>/<key parts>.jsonl`, starting with the actor's schema as SQLite reports it and ending with per-table counts and SHA-256s. It also holds `bucket.jsonl`, the bucket objects rows point at (listed, not copied), and `errors.jsonl`, with actors that could not be read, tables that changed while they were read, and index rows with no actor or the reverse. The manifest names the platform commit, the engine version, per-type counts and every file's hash. It also lists the sealing key ids in use: a restore needs a sealing ring holding all of them. Sealed values stay ciphertext; the keys are never in an export. Live, transient and derived tables (running turns, nonces, caches) are left out. Each actor is consistent on its own: a session up to the timeline position recorded when its read began, an item's row, effects and events from one transaction. Different actors are read minutes apart. The engine archive remains the consistent copy.
+
+Reading an asleep actor wakes it, and a wake does its usual recovery work (due effects, webhook re-sync, timers). Measure a run on a drill stack before scheduling one nightly. A run stops starting new actors after `SELFHOST_BACKUP_EXPORT_MAX_MINUTES`, and its manifest then says `"complete": false` and where it stopped. Import is not built yet.
+
+```sh
+export SELFHOST_BACKUP_ENV=/home/ops/.config/windlass-platform/live/backup.env
+deploy/selfhost/export.sh "$stack" && deploy/selfhost/offsite.sh "$stack"
 ```
 
 ### Restore
