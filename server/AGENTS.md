@@ -76,6 +76,8 @@ Admin CLIs (run in the server environment):
 - `server/src/link-identity.ts` links a provider identity to a user.
 - `server/src/revoke-user-tokens.ts` revokes a user's tokens.
 - `server/src/set-user-limit.ts` sets or lists a user's limits.
+- `server/src/machine-orphans.ts` reports `machine` actors no index row names and, with `--remove`, destroys them (`server/src/machines/orphans.ts`).
+- `server/src/engine-actors.ts` lists an actor type through the engine's admin API, for these CLIs and the export.
 
 Usage, limits and provider refusals:
 
