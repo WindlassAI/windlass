@@ -78,9 +78,13 @@ const connectLink = (words: string) => (
 
 /**
  * Who is signed in, and whether what they connected runs anything: as the server's default agent reads it, whichever
- * plan, key or machine that is, so no one of them is asked for by name. `machines` is null while they are read.
+ * plan, key or machine that is, so no one of them is asked for by name. `machines` as read; null where there are none.
  */
-function AccountLine({ machines }: { machines: readonly MachineSummary[] | null }) {
+function AccountLine({
+	machines,
+}: {
+	machines: { list: readonly MachineSummary[] | null; error: string | null } | null;
+}) {
 	const auth = useAuth();
 	const runs = useWhatRuns(machines);
 	const identity = useIdentity();
@@ -259,8 +263,11 @@ export interface HomeProps {
 	filters: Filters;
 	onFilters(filters: Filters): void;
 	machines: readonly MachineSummary[];
-	/** The machines as read: null while they are, so the account line waits for them. Defaults to `machines`. */
-	machinesRead?: readonly MachineSummary[] | null;
+	/**
+	 * The machines as read (`useMachines`), null where the deployment has none: the account line waits for them, and
+	 * says when they could not be read. Defaults to `machines`, as read.
+	 */
+	machinesRead?: { list: readonly MachineSummary[] | null; error: string | null } | null;
 	/** The first-run setup is on the page: the header's counts, ChatGPT line and meter are left out, having nothing in them yet. */
 	firstRun?: boolean;
 	onFirstRun?(showing: boolean): void;
@@ -274,7 +281,7 @@ export function Home({
 	filters,
 	onFilters,
 	machines,
-	machinesRead = machines,
+	machinesRead = { list: machines, error: null },
 	firstRun = false,
 	onFirstRun,
 }: HomeProps) {

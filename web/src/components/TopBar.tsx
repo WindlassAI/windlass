@@ -65,7 +65,7 @@ function StatusRow({
 function ConnectionsStatus({ onFollow }: { onFollow(): void }) {
 	const offered = useApp().platform.info?.machines != null;
 	const machines = useMachines(offered);
-	const runs = useWhatRuns(offered ? (machines.list ?? (machines.error ? [] : null)) : []);
+	const runs = useWhatRuns(offered ? machines : null);
 	const row: { tone: Tone; state: string } =
 		runs.state === "reading"
 			? { tone: "quiet", state: "checking…" }
@@ -78,6 +78,7 @@ function ConnectionsStatus({ onFollow }: { onFollow(): void }) {
 		<>
 			<StatusRow name="Plans and keys" to={{ name: "connections" }} onFollow={onFollow} {...row} />
 			{runs.state === "refused" ? <p className="menu-note">{runs.why}</p> : null}
+			{runs.state === "error" ? <p className="menu-note">Your connections could not be checked: {runs.error}</p> : null}
 		</>
 	);
 }

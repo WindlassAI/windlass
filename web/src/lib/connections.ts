@@ -20,6 +20,7 @@ import {
 	hostedPayer,
 	keyProviders,
 	machineHarness,
+	usesAccountModels,
 	WINDLASS_KEY_PROVIDERS,
 } from "../../../server/src/sandbox/harnesses.js";
 import { payWithFor } from "../../../server/src/pay-with.js";
@@ -345,6 +346,7 @@ export function anyAgentConnected(inputs: ConnectionInputs, machines: readonly M
  */
 export function defaultRefusal(connections: Connections, machinesOffered: boolean): string | null {
 	const chosen = connectedDefault(connections);
-	if (chosen.harness !== "windlass" || chosen.place) return null;
+	// Only an agent on the account's own models (Windlass) is the fallback; any other was picked because it runs.
+	if (!usesAccountModels(chosen.harness) || chosen.place) return null;
 	return windlassRefusal(windlassCredentials(connections, false, machinesOffered));
 }

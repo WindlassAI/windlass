@@ -94,23 +94,66 @@ export type WhatRuns =
 	| { state: "runs" }
 	/** No plan, key, ChatGPT sign-in or signed-in machine agent. */
 	| { state: "none" }
-	/** Something is connected, but nothing it pays for launches anywhere: the launch check's sentence. */
+	/**
+	 * Something is connected, but nothing it pays for launches anywhere: the launch check's sentence where it is about
+	 * what was connected (the ChatGPT sign-in), else a plain line that sends the person to Connections.
+	 */
 	| { state: "refused"; why: string };
 
 /**
- * Whether anything the account connected launches an agent at any place, from the one read the default agent is worked
- * out from (`useConnections`, `connectedDefault`): `machines` is null while they are read.
+ * Said where something is connected and nothing it pays for runs, and the launch check's sentence would not be about
+ * it: a plan listed while plans are off for the account, which that sentence does not name.
  */
-export function useWhatRuns(machines: readonly MachineSummary[] | null): WhatRuns {
+export const NOTHING_RUNS = "Nothing you connected can run an agent yet.";
+
+/** The last answer per account, so a screen opened later (the account menu) starts on it while it reads again. */
+const lastWhatRuns = new Map<string, WhatRuns>();
+
+/**
+ * Whether anything the account connected launches an agent at any place, as the server's default reads it
+ * (`connectedDefault` over `connectionsOf`). `machines` is the machines read (`useMachines`), null where the deployment
+ * has none: a failed read of them is said, never taken for no machines. A read that has not answered in
+ * `DEFAULT_READ_MS` is said too.
+ */
+export function useWhatRuns(
+	machines: { list: readonly MachineSummary[] | null; error: string | null } | null,
+): WhatRuns {
 	const read = useConnectionInputs();
-	const connections = useConnections(machines, read);
-	const machinesOffered = useApp().platform.info?.machines != null;
-	if (!read.inputs && read.error) return { state: "error", error: read.error };
-	if (read.chatgptError) return { state: "error", error: read.chatgptError };
-	if (!connections || !read.inputs) return { state: "reading" };
-	const why = defaultRefusal(connections, machinesOffered);
-	if (why === null) return { state: "runs" };
-	return anyAgentConnected(read.inputs, connections.machines) ? { state: "refused", why } : { state: "none" };
+	const { platform } = useApp();
+	const uid = useAuth().profile.uid;
+	const info = platform.info;
+	const now = ((): WhatRuns => {
+		if (!read.inputs && read.error) return { state: "error", error: read.error };
+		if (read.chatgptError) return { state: "error", error: read.chatgptError };
+		if (machines && machines.list === null && machines.error) return { state: "error", error: machines.error };
+		const list = machines ? machines.list : [];
+		if (!read.inputs || read.chatgptUnknown || list === null || !info) return { state: "reading" };
+		// A deployment that lists no hosted profiles runs nothing on Hosted.
+		const connections = connectionsOf(read.inputs, list, info.profiles ?? []);
+		const why = defaultRefusal(connections, info.machines != null);
+		if (why === null) return { state: "runs" };
+		const connected = anyAgentConnected(read.inputs, list) || read.inputs.plans.plans.some(plan => plan.ok);
+		if (!connected) return { state: "none" };
+		return { state: "refused", why: read.inputs.chatgpt ? why : NOTHING_RUNS };
+	})();
+	const [late, setLate] = useState(false);
+	const reading = now.state === "reading";
+	useEffect(() => {
+		if (!reading) {
+			setLate(false);
+			return;
+		}
+		const timer = setTimeout(() => setLate(true), DEFAULT_READ_MS);
+		return () => clearTimeout(timer);
+	}, [reading]);
+	if (!reading) {
+		lastWhatRuns.set(uid, now);
+		return now;
+	}
+	return (
+		lastWhatRuns.get(uid) ??
+		(late ? { state: "error", error: "Your connections and machines did not answer in time." } : now)
+	);
 }
 
 /** How long a first read of what the default reads may take before it is said not to have answered. */
