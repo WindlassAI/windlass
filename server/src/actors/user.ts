@@ -395,7 +395,8 @@ import { boundedText, type UserVars, type UserCtx } from "./user/state.js";
 import { chatgptPlan, modelInput, modelsOf, signinActions, writeActorProfile, type ModelsCtx } from "./user/signin.js";
 import { readUsage, sizesOf, queueOverageReport, usageActions } from "./user/usage.js";
 import { exportPage, exportSchema } from "../export/actions.js";
-import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { importFinish, importRows } from "../import/actor-rows.js";
 import { userSpec } from "../export/specs/user.js";
 import {
 	hasAlarm,
@@ -408,6 +409,7 @@ import {
 	releaseActor,
 	startsWork,
 } from "../import/hold.js";
+import { holdOnCreate, type RestoreInput } from "../import/restore.js";
 export { itemSharing, readUsage } from "./user/usage.js";
 
 export const DEFAULT_TITLE = "New agent";
@@ -2298,6 +2300,8 @@ export const user = actor({
 		},
 	}),
 
+	// Only an import gives an input: it holds the account from its first start (import/restore.ts).
+	onCreate: (c, input?: RestoreInput) => holdOnCreate(c, "user", input),
 	createVars: loadUserState,
 	// Actions do not receive the handshake request. Retain its origin for OAuth ticket redemption.
 	createConnState: c => ({ origin: c.request?.headers.get("origin") ?? null }),
@@ -2377,6 +2381,9 @@ export const user = actor({
 		internalExportSchema: c => exportSchema(c, userSpec),
 		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
 			exportPage(c, userSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, userSpec, { exportId, table, rows }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, userSpec, exportId),
 		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
 		internalImportStatus: c => holdStatus(c),
 		// The release wakes the account, and its wake re-syncs GitHub, sets the schedules' timer, the turn queue and the

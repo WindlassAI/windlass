@@ -47,7 +47,8 @@ import {
 } from "../runner/control.js";
 import { grantIsValid, isSessionGone, sessionActor, type ActorClient } from "./internal.js";
 import { exportPage, exportSchema } from "../export/actions.js";
-import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { importFinish, importRows } from "../import/actor-rows.js";
 import { machineSpec } from "../export/specs/machine.js";
 import {
 	hasAlarm,
@@ -730,6 +731,9 @@ export const machine = actor({
 		internalExportSchema: c => exportSchema(c, machineSpec),
 		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
 			exportPage(c, machineSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, machineSpec, { exportId, table, rows }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, machineSpec, exportId),
 		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
 		internalImportStatus: c => holdStatus(c),
 		// Its expiry has no row and no wake sets it again: set here, from when the runner was last seen (or now). The

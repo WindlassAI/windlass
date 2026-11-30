@@ -434,6 +434,7 @@
       "paths": [
         "server/src/export.ts",
         "server/src/export/**",
+        "server/src/import.ts",
         "server/src/import/**",
         "scripts/export-*.ts",
         "scripts/import-*.ts",
@@ -457,6 +458,8 @@
         "export-e2e": "tsx ../scripts/export-e2e.ts",
         "import-hold": "tsx --test ../scripts/import-hold-check.ts",
         "import-restore": "tsx --test ../scripts/import-restore-check.ts",
+        "import-rows": "tsx --test ../scripts/import-rows-check.ts",
+        "import-roundtrip": "tsx ../scripts/import-roundtrip-e2e.ts",
         "import-hold-e2e": "tsx ../scripts/import-hold-e2e.ts"
       }
     },

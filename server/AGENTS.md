@@ -22,7 +22,7 @@ Start with the area guide below before editing its code. Paths are repository-ro
 - `server/src/billing/` holds plans, metering and the payment provider; see `server/src/billing/AGENTS.md`.
 - `server/src/contract/` holds the topic modules re-exported by `server/src/contract.ts`.
 - `server/src/export/` is the application-level export of actor state: a rule for every table of every actor (`server/src/export/specs/`), checked by `scripts/export-coverage-check.ts`.
-- `server/src/import/` is its import side. `server/src/import/hold.ts` holds a restored actor's outbound work until an operator releases it.
+- `server/src/import/` is its import side, run as `server/src/import.ts`: each actor created with its key (`restore.ts`) and held (`hold.ts`) until an operator releases it, its rows written by its export spec and the restore's rules (`policy.ts`) and read back (`actor-rows.ts`).
 - `server/src/bucket/` is the object store for backups and screenshots (`server/src/bucket/store.ts`, with S3 and stand-in backends).
 - `server/src/machines/` validates machine details and profiles and issues runner attach tickets (`server/src/machines/ticket.ts`).
 - `server/src/registry.ts` wires actors; `server/src/index.ts` is the server entry point.

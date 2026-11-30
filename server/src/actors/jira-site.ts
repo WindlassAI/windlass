@@ -6,7 +6,8 @@ import type { JiraDelivery, JiraDispatch } from "../jira/webhook.js";
 import { isActorGone } from "./internal.js";
 import { existingItem, isEnded } from "./issue-intake.js";
 import { exportPage, exportSchema } from "../export/actions.js";
-import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { importFinish, importRows } from "../import/actor-rows.js";
 import { jiraSiteSpec } from "../export/specs/integrations.js";
 
 export type Registration = { mapping: JiraMapping; hook: number; digest: string; expires: number; siteUrl: string };
@@ -39,6 +40,9 @@ export const jiraSite = actor({
 		internalExportSchema: c => exportSchema(c, jiraSiteSpec),
 		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
 			exportPage(c, jiraSiteSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, jiraSiteSpec, { exportId, table, rows }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, jiraSiteSpec, exportId),
 		async internalProjects(c, uid: string): Promise<Registration[]> {
 			requireServiceFor(c, "call");
 			return (await c.db.execute<ProjectRow>("SELECT registration FROM project WHERE uid=?", uid)).map(row =>

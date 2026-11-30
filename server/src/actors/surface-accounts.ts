@@ -18,7 +18,8 @@ import { db } from "rivetkit/db";
 import { internalConnection, requireServiceFor, serviceParams } from "../auth.js";
 import type { HasClient } from "./internal.js";
 import { exportPage, exportSchema } from "../export/actions.js";
-import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { importFinish, importRows } from "../import/actor-rows.js";
 import { surfaceAccountsSpec } from "../export/specs/integrations.js";
 
 export type Surface = "slack" | "linear" | "jira" | "gitlab";
@@ -52,6 +53,9 @@ export const surfaceAccounts = actor({
 		internalExportSchema: c => exportSchema(c, surfaceAccountsSpec),
 		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
 			exportPage(c, surfaceAccountsSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, surfaceAccountsSpec, { exportId, table, rows }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, surfaceAccountsSpec, exportId),
 		/** A new one-time code for this person, replacing any earlier one. Only its digest is kept. */
 		async internalOffer(c, externalId: string, name: string, tenantName: string): Promise<string> {
 			requireServiceFor(c, "call");

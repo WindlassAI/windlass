@@ -6,7 +6,8 @@ import { actor } from "rivetkit";
 import { db } from "rivetkit/db";
 import { assertOrigin, requireServiceConnection, requireServiceFor } from "../auth.js";
 import { exportPage, exportSchema } from "../export/actions.js";
-import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { importFinish, importRows } from "../import/actor-rows.js";
 import { billingCustomersSpec } from "../export/specs/directories.js";
 
 export const billingCustomers = actor({
@@ -23,6 +24,9 @@ export const billingCustomers = actor({
 		internalExportSchema: c => exportSchema(c, billingCustomersSpec),
 		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
 			exportPage(c, billingCustomersSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, billingCustomersSpec, { exportId, table, rows }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, billingCustomersSpec, exportId),
 		lookup: async (c, customer: string): Promise<string | null> => {
 			requireServiceFor(c, "billing");
 			const [row] = await c.db.execute<{ uid: string }>("SELECT uid FROM customers WHERE customer = ?", customer);

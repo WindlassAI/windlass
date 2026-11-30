@@ -10,7 +10,7 @@
 import type { RawAccess } from "rivetkit/db";
 import { IMPORT_SUBJECT } from "../auth.js";
 import type { ExportRow } from "../export/actor-tables.js";
-import { type ActorClient, createGrant, isDuplicateKey } from "../actors/internal.js";
+import { type ActorClient, createGrant, grantIsValid, isDuplicateKey } from "../actors/internal.js";
 import { issueServiceToken } from "../tokens.js";
 import { isRecord } from "../util.js";
 import { EXPORT_ID, writeHold } from "./hold.js";
@@ -19,7 +19,8 @@ import { insertRows } from "./rows.js";
 export type RestoreInput = {
 	/** `createGrant(kind, key)`, as for an ordinary creation. */
 	grant: string;
-	restore: { exportId: string; row: ExportRow };
+	/** `row` is the singleton row of a type that only exists with a grant; the others are only held. */
+	restore: { exportId: string; row?: ExportRow };
 };
 
 export function isRestoreInput(input: unknown): input is RestoreInput {
@@ -84,4 +85,24 @@ export async function createRestored(
 		if (isDuplicateKey(error)) return "existed";
 		throw error;
 	}
+}
+
+/**
+ * For a type made by `getOrCreate` (user, the inboxes, githubHooks, slackWorkspace): an import's create input holds it
+ * from its very first start, before its first wake. Any other input, or none, does nothing.
+ */
+export async function holdOnCreate(c: { key: string[]; db: RawAccess }, kind: string, input: unknown): Promise<void> {
+	if (!isRestoreInput(input)) return;
+	const exportId = input.restore?.exportId;
+	if (typeof exportId === "string" && EXPORT_ID.test(exportId) && grantIsValid(input.grant, c.key, kind))
+		await writeHold(c.db, exportId);
+}
+
+/** The import's handle on a held type made by `getOrCreate`: created held, or held now if it was there already. */
+export async function createHeld(client: ActorClient, kind: string, key: string[], exportId: string) {
+	const params = { token: issueServiceToken(IMPORT_SUBJECT) };
+	const input: RestoreInput = { grant: createGrant(kind, key), restore: { exportId } };
+	const actor = client[kind].getOrCreate(key, { createWithInput: input, params });
+	await actor.internalImportHold(exportId);
+	return actor;
 }

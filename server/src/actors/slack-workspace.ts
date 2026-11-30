@@ -37,7 +37,8 @@ import { type ActorClient, userActor } from "./internal.js";
 import { resolveFiler } from "./issue-intake.js";
 import { surfaceAccountsOf } from "./surface-accounts.js";
 import { exportPage, exportSchema } from "../export/actions.js";
-import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { importFinish, importRows } from "../import/actor-rows.js";
 import { slackWorkspaceSpec } from "../export/specs/integrations.js";
 import {
 	holdActor,
@@ -48,6 +49,7 @@ import {
 	refuseWhileHeld,
 	releaseActor,
 } from "../import/hold.js";
+import { holdOnCreate, type RestoreInput } from "../import/restore.js";
 
 type Install = { owner: string; name: string; bot: string; sealed: string };
 type Mapping = { id: string; name: string; repository: string; generation: string; details: number };
@@ -240,6 +242,7 @@ async function toldNotDone(c: Ctx, payload: SlackDelivery | SlackInteraction) {
 
 export const slackWorkspace = actor({
 	onBeforeConnect: internalConnection,
+	onCreate: (c, input?: RestoreInput) => holdOnCreate(c, "slackWorkspace", input),
 	db: db({
 		onMigrate: async db => {
 			await db.execute(
@@ -267,6 +270,9 @@ export const slackWorkspace = actor({
 		internalExportSchema: c => exportSchema(c, slackWorkspaceSpec),
 		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
 			exportPage(c, slackWorkspaceSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, slackWorkspaceSpec, { exportId, table, rows }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, slackWorkspaceSpec, exportId),
 		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
 		internalImportStatus: c => holdStatus(c),
 		// A delivery is sent on by its own schedule, which no wake sets again: one is set for each that waits.
