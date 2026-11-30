@@ -237,7 +237,7 @@ export interface AcpProfile {
 
 /**
  * How an agent names a model, against the one id the platform saves for it (`canonicalModelId`).
- * `agentModelId` and `canonicalModelId` translate by these facts alone.
+ * `canonicalModelId`, `agentModelIds` and `runnableModelId` translate by these facts alone.
  */
 export interface ModelSpelling {
 	/** The provider whose models it names bare, without `provider/`: Windlass's and Codex's OpenAI, Claude Code's Anthropic. */
@@ -483,8 +483,11 @@ export function agentModelId(harness: HarnessId | undefined, canonical: string |
  * whether the account has the agent's plan connected.
  * - A plan id (a bare saved id, Windlass's bare spelling) runs only with the plan: on a key the model would be paid by
  *   another payer than the one saved.
- * - Where the agent names families, a full id also runs when its family is listed with the same variant: a key's
- *   catalog lists `opus` for the key's Opus models, and the agent takes `claude-opus-4-7` itself.
+ * - Where the agent names families and the full id is not listed but its family is with the same variant, the family
+ *   alias runs (`opus`, `sonnet[1m]`), the family's current model: a Claude key's catalog lists only families. This
+ *   is the single case where the result is not the saved model itself, and it is the only case where the result is
+ *   neither `default` nor an entry of `agentModelIds`, so a caller can tell the person by that test. Everything else
+ *   not listed exactly falls to `default`. The result is always `default` or an entry of `offered`.
  */
 export function runnableModelId(
 	harness: HarnessId | undefined,
@@ -497,7 +500,9 @@ export function runnableModelId(
 		if (id === "default") break;
 		if (!plan && (savedOnPlan || (spelling?.barePlan && !id.includes("/")))) continue;
 		const family = spelling && familyOf(id, spelling);
-		if (offered.includes(id) || (family && offered.includes(family + (VARIANT.exec(id)?.[0] ?? "")))) return id;
+		if (offered.includes(id)) return id;
+		const alias = family && family + (VARIANT.exec(id)?.[0] ?? "");
+		if (alias && offered.includes(alias)) return alias;
 	}
 	return "default";
 }

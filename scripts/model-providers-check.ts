@@ -806,7 +806,7 @@ test("what an agent runs for a saved model on a plan-only, key-only and plan-and
 			"anthropic/claude-opus-4-7",
 			only({
 				windlass: keyed("anthropic/claude-opus-4-7"),
-				claude: all("claude-opus-4-7"),
+				claude: all("opus"),
 				opencode: keyed("anthropic/claude-opus-4-7"),
 			}),
 		],
@@ -822,13 +822,13 @@ test("what an agent runs for a saved model on a plan-only, key-only and plan-and
 		],
 		["claude", "sonnet", only({ claude: all("sonnet") })],
 		["claude", "opus[1m]", only({ claude: ["opus[1m]", "default", "opus[1m]"] })],
-		// A full id runs on Claude Code where its family is listed: a key's catalog lists only families.
+		// A full id Claude Code's catalog does not list runs as its listed family (its current model), else the default.
 		[
 			"claude",
 			"claude-opus-4-7",
 			only({
 				windlass: keyed("anthropic/claude-opus-4-7"),
-				claude: all("claude-opus-4-7"),
+				claude: all("opus"),
 				opencode: keyed("anthropic/claude-opus-4-7"),
 			}),
 		],
@@ -837,7 +837,7 @@ test("what an agent runs for a saved model on a plan-only, key-only and plan-and
 			"claude-3-5-haiku-20241022",
 			only({
 				windlass: keyed("anthropic/claude-3-5-haiku-20241022"),
-				claude: keyed("claude-3-5-haiku-20241022"),
+				claude: keyed("haiku"),
 				opencode: keyed("anthropic/claude-3-5-haiku-20241022"),
 			}),
 		],
@@ -871,7 +871,7 @@ test("what an agent runs for a saved model on a plan-only, key-only and plan-and
 			"anthropic/claude-sonnet-4-5",
 			only({
 				windlass: keyed("anthropic/claude-sonnet-4-5"),
-				claude: all("claude-sonnet-4-5"),
+				claude: all("sonnet"),
 				opencode: keyed("anthropic/claude-sonnet-4-5"),
 			}),
 		],
@@ -890,7 +890,29 @@ test("what an agent runs for a saved model on a plan-only, key-only and plan-and
 				runs[agent],
 				`${from} ${native}: ${agent} runs`,
 			);
+		// Only ever an id the catalog lists, and only a family alias stands in for another saved model.
+		for (const agent of agents)
+			for (const account of accounts) {
+				const { offered, plan } = on(agent, account);
+				const runs = runnableModelId(agent, saved, { offered, plan });
+				assert.ok(runs === "default" || offered.includes(runs), `${from} ${native}: ${agent} runs a listed ${runs}`);
+				if (runs !== "default" && !agentModelIds(agent, saved).includes(runs))
+					assert.ok(agent === "claude" && ["sonnet", "opus", "haiku"].includes(runs), `${agent} ${runs}`);
+			}
 	}
+	// Where the catalog lists the exact full id (a plan that reports it), that id runs, not its family.
+	const exact = { offered: ["default", "opus", "claude-opus-4-7"], plan: true };
+	assert.equal(runnableModelId("claude", "anthropic/claude-opus-4-7", exact), "claude-opus-4-7");
+	assert.equal(runnableModelId("claude", "anthropic/claude-opus-4-8", exact), "opus");
+	assert.equal(
+		runnableModelId("claude", "anthropic/claude-sonnet-4-5[1m]", { offered: ["sonnet[1m]"], plan: true }),
+		"sonnet[1m]",
+	);
+	assert.equal(
+		runnableModelId("claude", "anthropic/claude-sonnet-4-5[1m]", { offered: ["sonnet"], plan: false }),
+		"default",
+	);
+	assert.equal(runnableModelId("claude", "anthropic/claude-x-1", exact), "default");
 	// A machine's own list: OpenCode runs its Zen, login and own providers' ids, bracketed ones included.
 	const machine = { offered: ["opencode/big-pickle", "MyProv/x", "MyProv/m[beta]"], plan: false };
 	for (const id of machine.offered)
