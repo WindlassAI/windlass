@@ -714,6 +714,11 @@ export interface PlanSubtask {
 		hosted?: { saved: HostedSize; size: HostedSize; rate: number; usdPerHour: number | null };
 	};
 	placementProblem?: string;
+	/**
+	 * Every place allowed refuses the part's agent itself (it cannot run there, or nothing connected pays for it):
+	 * unlike a network, size or place request, no choice at approval cures it, so the owner hears it before review.
+	 */
+	placementCannotRun?: true;
 	placementWait?: string;
 	requestedLargerSize?: HostedSize;
 	resolved?: import("../factory/resolve-run.js").ResolvedRun;

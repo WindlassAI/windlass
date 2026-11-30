@@ -5,19 +5,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HarnessId, MachineSummary } from "../contract.js";
-import { drafterRefusal, resolveRun, setupRun, withConnectedDefault } from "../factory/resolve-run.js";
+import { drafterRefusal, resolveRun, setupContext, withConnectedDefault } from "../factory/resolve-run.js";
 import { machineProfiles } from "../machines/profiles.js";
 import { reportedCodexModes } from "./codex-modes.js";
 import { type Connections, connectedDefault } from "./connected-default.js";
-import { availability, credentialsOf, refusalText } from "./availability.js";
+import { windlassCredentials, windlassLaunchRefusal } from "./availability.js";
 import { type HostedCredential, listedHarness } from "./harnesses.js";
 
 const claudePlan: HostedCredential = { provider: "anthropic", plan: true, checkedAt: 2 };
 const chatgptPlan: HostedCredential = { provider: "openai", plan: true, checkedAt: 2, models: ["gpt-5.5-codex"] };
+/** A checked key whose models Windlass lists (an OpenAI key's chat model; Windlass hides the rest of OpenAI's catalog). */
 const key = (provider: "anthropic" | "openai" | "google" | "openrouter"): HostedCredential => ({
 	provider,
 	checkedAt: 1,
-	models: ["m"],
+	models: [provider === "openai" ? "gpt-5.5" : "m"],
 	windlassModels: ["m"],
 });
 
@@ -318,8 +319,10 @@ test("a model chosen with no agent is filed under the agent the default resolves
 	assert.deepEqual(filedAgentSettings(current, null, null), { machineModel: null, machineEffort: null });
 });
 
-test("repository setup runs the connected agent at the saved place or Hosted, never a saved agent, never a machine the default picks", () => {
-	const run = (given: Connections | null, saved: Parameters<typeof setupRun>[0] = {}) => {
+test("repository setup runs the connected agent at the saved place or Hosted, never a saved agent, never a machine the default picks", async () => {
+	const setupRun = (saved: Parameters<typeof setupContext>[0], given: Connections | null) =>
+		resolveRun(setupContext(saved, given), "setup");
+	const run = (given: Connections | null, saved: Parameters<typeof setupContext>[0] = {}) => {
 		const found = setupRun(saved, given);
 		return [found.agent, found.place];
 	};
@@ -335,27 +338,25 @@ test("repository setup runs the connected agent at the saved place or Hosted, ne
 	// One key per provider: each pays for Windlass.
 	for (const provider of ["anthropic", "openai", "google", "openrouter"] as const)
 		assert.deepEqual(run(connections([key(provider)])), ["windlass", "hosted"]);
-	// A Gemini key that gives Windlass no model: setup takes what the shared default gives on Hosted, no rule of its own.
+	// A Gemini key that gives Windlass no model pays for another agent (the shared default's rule): OpenCode.
 	const gemini = connections([{ ...key("google"), windlassModels: [] }]);
-	assert.deepEqual(run(gemini), [connectedDefault(gemini, { place: "hosted" }, "setup").harness, "hosted"]);
+	assert.deepEqual(run(gemini), ["opencode", "hosted"]);
 	// Nothing paying on Hosted, an agent signed in on a machine: setup stays on Hosted with Windlass, which nothing
-	// pays for there, so its session is refused with what to connect; it does not start on the machine.
+	// pays for there, so its launch is refused with what to connect (`windlassLaunchRefusal`, as `makeSession` judges
+	// it); it does not start on the machine.
 	const mac = machine("mac", ["claude"]);
-	const refused = (given: Connections) => {
+	const refused = async (given: Connections) => {
+		const { standInModels } = await import("../account-models.js");
+		const { windlassModels } = await import("./harnesses.js");
 		const found = setupRun({}, given);
-		const verdict = availability({
-			agent: found.agent,
-			role: "setup",
-			place: { kind: "hosted", profiles: given.hosted },
-			credentials: { ...credentialsOf(given.credentials), chatgpt: false },
-		});
-		return [found.agent, found.place, verdict.ok ? null : refusalText(verdict)];
+		const list = windlassModels(standInModels("signed-out"), [...given.credentials]);
+		return [found.agent, found.place, windlassLaunchRefusal(windlassCredentials(given, false, true), list, undefined)];
 	};
-	const unpaid = refused(connections([], [mac]));
+	const unpaid = await refused(connections([], [mac]));
 	assert.deepEqual(unpaid.slice(0, 2), ["windlass", "hosted"]);
-	assert.match(String(unpaid[2]), /Windlass needs your ChatGPT plan or a key to run/);
+	assert.match(String(unpaid[2]), /Connections/);
 	// Nothing connected: the same.
-	assert.deepEqual(refused(connections([])), unpaid);
+	assert.deepEqual(await refused(connections([])), unpaid);
 	// A saved machine place is kept (as before), with the agent signed in there.
 	assert.deepEqual(run(connections([], [mac]), { repository: { place: { machine: "m_mac" } } }), [
 		"claude",
@@ -386,4 +387,44 @@ test("an answer to a setup question runs in the drafter's session only while set
 		}),
 		"Setup now runs in another isolation or place. Run setup again.",
 	);
+});
+
+test("Windlass is the default only where its launch can pay for a model: a key that gives Windlass none leaves it out", async () => {
+	const { standInModels } = await import("../account-models.js");
+	const { windlassModels } = await import("./harnesses.js");
+	const { windlassCredentials, windlassLaunchRefusal } = await import("./availability.js");
+	// Gemini and OpenRouter keys pay for Windlass only with the models their check listed for it.
+	const unpaid: Record<string, HostedCredential> = {
+		"a Gemini key listing Windlass no model": { provider: "google", checkedAt: 1, models: ["g"], windlassModels: [] },
+		"an OpenRouter key listing Windlass no model": {
+			provider: "openrouter",
+			checkedAt: 1,
+			models: ["a/b"],
+			windlassModels: [],
+		},
+		"a key listing no model": { provider: "google", checkedAt: 1, models: [] },
+		"a key never checked": { provider: "anthropic", checkedAt: null, models: ["m"] },
+		"an OpenAI key listing no chat model": { provider: "openai", checkedAt: 1, models: ["text-embedding-3"] },
+	};
+	for (const [name, credential] of Object.entries(unpaid)) {
+		const given = connections([credential]);
+		// What its launch on Hosted would run with nothing chosen, and that nothing pays for it.
+		const list = windlassModels(standInModels("signed-out"), [credential]);
+		assert.ok(windlassLaunchRefusal(windlassCredentials(given, false, true), list, undefined), name);
+		assert.notEqual(connectedDefault(given).harness, "windlass", name);
+		// Nor on a machine, where only the ChatGPT plan or a key's model pays for it too.
+		const mac = machine("mac", ["claude"]);
+		assert.deepEqual(connectedDefault(connections([credential], [mac]), { place: { machine: "m_mac" } }), {
+			harness: "claude",
+		});
+	}
+	// OpenCode takes a Gemini or OpenRouter key whatever Windlass lists for it, and is the default there.
+	assert.equal(connectedDefault(connections([unpaid["a Gemini key listing Windlass no model"]!])).harness, "opencode");
+	// Every provider's key with a model Windlass lists: Windlass, and its launch pays.
+	for (const provider of ["anthropic", "openai", "google", "openrouter"] as const) {
+		const given = connections([key(provider)]);
+		assert.equal(connectedDefault(given).harness, "windlass", provider);
+		const list = windlassModels(standInModels("signed-out"), [key(provider)]);
+		assert.equal(windlassLaunchRefusal(windlassCredentials(given, false, true), list, undefined), null, provider);
+	}
 });

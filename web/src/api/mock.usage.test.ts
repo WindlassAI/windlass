@@ -7,6 +7,7 @@ import type { UsageNumbers } from "@contract";
 import { allowanceRefusal, freedNote, sandboxRefusal, spellSeconds } from "../../../server/src/usage";
 import { sandboxTime } from "../lib/format";
 import { MOCK_FREED_NOTE, createMockClient, mockAllowanceRefusal, mockSandboxRefusal } from "./mock";
+import { withChatgpt } from "../test/connected";
 
 const day = Date.UTC(2026, 10, 17);
 const numbers = (patch: Partial<UsageNumbers>): UsageNumbers => ({
@@ -52,7 +53,7 @@ describe("the mock's usage", () => {
 	};
 
 	it("adds up: what the agents ran is the day's total, and the day is the last of the history", async () => {
-		const client = createMockClient({ pace: 0 });
+		const client = withChatgpt(createMockClient({ pace: 0 }));
 		const view = await client.user(auth).usage();
 		expect(view.today.reduce((sum, row) => sum + row.seconds, 0)).toBe(view.usedSeconds);
 		expect(view.today.reduce((sum, row) => sum + row.heldSeconds, 0)).toBe(view.heldSeconds);
@@ -64,12 +65,14 @@ describe("the mock's usage", () => {
 	});
 
 	it("refuses a prompt on a day that is used up, and an agent without a sandbox when no place is left", async () => {
-		const used = createMockClient({ pace: 0, usage: "used" });
+		const used = withChatgpt(createMockClient({ pace: 0, usage: "used" }));
+		used.mockChatgpt(auth);
 		await expect(used.session(auth, "suite").prompt({ text: "go on" })).rejects.toMatchObject({
 			reason: "allowance_used",
 		});
 		used.dispose();
-		const full = createMockClient({ pace: 0, usage: "full" });
+		const full = withChatgpt(createMockClient({ pace: 0, usage: "full" }));
+		full.mockChatgpt(auth);
 		await expect(full.session(auth, "scratch").prompt({ text: "start" })).rejects.toMatchObject({
 			reason: "too_many_sandboxes",
 		});

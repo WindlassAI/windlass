@@ -32,6 +32,7 @@ import { createMockClient, MOCK_FORGETTING, type MockClient } from "../api/mock"
 import { saveAuth } from "../lib/authStore";
 import { AppProvider } from "../state/app";
 import { ServersSection, serverState } from "./Servers";
+import { withChatgpt } from "../test/connected";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -413,7 +414,7 @@ describe("the mock's servers", () => {
 	beforeEach(async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date(NOW));
-		client = createMockClient({ origin: "http://localhost:5173" });
+		client = withChatgpt(createMockClient({ origin: "http://localhost:5173" }));
 		const started = await after(1000, client.login.start());
 		auth = await after(
 			1000,
@@ -730,7 +731,7 @@ describe("the panel's section", () => {
 			HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) {
 				this.removeAttribute("open");
 			};
-			client = createMockClient({ origin: "http://localhost:5173" });
+			client = withChatgpt(createMockClient({ origin: "http://localhost:5173" }));
 			const started = client.login.start();
 			await vi.advanceTimersByTimeAsync(1000);
 			const finished = client.login.finish(
