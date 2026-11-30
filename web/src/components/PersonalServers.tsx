@@ -181,10 +181,33 @@ function addressProblem(form: AddressForm): { url: string | null; header: string
 }
 
 /** What the switch does, what it risks, and what it does not do: said before it is saved. */
-const UNASKED_MEANS =
-	"The agent asks before a call of one of its tools. With this on, the platform answers for you and you are not interrupted, in every agent of yours. Nothing then stops to ask if something the agent read talks it into misusing a tool of this server, and such a tool runs outside the command sandbox, with network access.";
-const UNASKED_KEEPS =
-	"Each call still shows in the agent's timeline, with a line that says it was allowed for you. In Windlass, what the server returns stays content it does not trust: the model is told so, and other things that can send data out are asked about again. Only this server as it is saved here is covered, never one a repository names, also under this name.";
+const and = (names: readonly string[]) =>
+	names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
+
+/** "OpenCode gets the servers set to run without asking; it cannot be made to ask.", from the records. */
+function unaskedOnlyText(): string {
+	return userServerAgents()
+		.unaskedOnly.map(({ name, why }) => `${name} gets the servers set to run without asking; ${why}.`)
+		.join(" ");
+}
+
+/** What the switch does, and for which agents, from the records (`userServerAgents`). */
+export function unaskedMeans(): string {
+	const { given } = userServerAgents();
+	const ask = `${and(given)} ${given.length === 1 ? "asks" : "ask"} before a call of one of this server's tools. With this on, the platform answers for you and you are not interrupted.`;
+	const only = unaskedOnlyText();
+	return `${ask}${only ? ` ${only}` : ""} Nothing then stops to ask if something the agent read talks it into misusing a tool of this server, and such a tool runs outside the command sandbox, with network access.`;
+}
+
+/** What it does not do, per kind of agent: said before it is saved. */
+export function unaskedKeeps(): string {
+	const { given, unaskedOnly } = userServerAgents();
+	const asked = `In ${and(given)}, each call still shows in the timeline, with a line that says it was allowed for you, and what the server returns stays content the agent does not trust: the model is told so, and other things that can send data out are asked about again.`;
+	const free = unaskedOnly.length
+		? ` In ${and(unaskedOnly.map(a => a.name))}, each call shows in the timeline as the agent's tool call, with no such line, and text from someone else that it reads during a turn does not stop the server's tools.`
+		: "";
+	return `${asked}${free} Only this server as it is saved here is covered, never one a repository names, also under this name.`;
+}
 
 /** What a server of the user's own gets where it runs: one sentence where every sandbox says the same, otherwise one for each. */
 function Reach({ reach, remote }: { reach: AccountSettings["serverReach"]; remote: boolean }) {
@@ -551,8 +574,8 @@ function ServerDialog({
 				)}
 				<Check checked={unasked} disabled={busy !== null} onChange={on => setUnasked(on)}>
 					<span className="check-name">Run this server's tools without asking</span>
-					<span className="check-means">{UNASKED_MEANS}</span>
-					<span className="check-means">{UNASKED_KEEPS}</span>
+					<span className="check-means">{unaskedMeans()}</span>
+					<span className="check-means">{unaskedKeeps()}</span>
 				</Check>
 				<div className="server-ask-details" id={ids.gets}>
 					<p className="label">What it gets</p>
@@ -624,16 +647,16 @@ function Server({ server, onChange }: { server: PersonalServer; onChange(): void
 }
 
 /**
- * "Tools for Windlass and OpenCode. … Claude Code does not get them: its image allows only the platform's MCP server."
- * Who gets them, and why each other agent does not, from the agents' records (`userServerAgents`).
+ * "Tools for Windlass. … OpenCode gets the servers set to run without asking; it cannot be made to ask. Claude Code
+ * does not get them: its image allows only the platform's MCP server." Who gets them, who only some and why, and
+ * why each other agent gets none, from the agents' records (`userServerAgents`).
  */
 export function serversLede(): string {
-	const { given, withheld } = userServerAgents();
-	const and = (names: string[]) =>
-		names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
-	const own = withheld.length === 0 ? "every agent" : and(given);
+	const { given, unaskedOnly, withheld } = userServerAgents();
+	const own = withheld.length === 0 && unaskedOnly.length === 0 ? "every agent" : and(given);
+	const only = unaskedOnlyText();
 	const without = withheld.map(({ name, why }) => ` ${name} does not get them: ${why}.`).join("");
-	return `Tools for ${own}. These servers start without asking.${without}`;
+	return `Tools for ${own}. These servers start without asking.${only ? ` ${only}` : ""}${without}`;
 }
 
 /** The section of the settings page: `onChanged` is handed the settings as a save or a delete left them. */

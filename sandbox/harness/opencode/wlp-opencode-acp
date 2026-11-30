@@ -5,6 +5,11 @@ export no_proxy="$NO_PROXY"
 export OPENCODE_DISABLE_PROJECT_CONFIG=true OPENCODE_DISABLE_MODELS_FETCH=true OPENCODE_DISABLE_AUTOUPDATE=true
 export OPENCODE_PURE=true OPENCODE_DISABLE_EXTERNAL_SKILLS=true OPENCODE_DISABLE_CLAUDE_CODE=true OPENCODE_DISABLE_LSP_DOWNLOAD=true
 export XDG_CONFIG_HOME=/etc/wlp-opencode
+# OpenCode 1.19.6 also reads a .opencode/ under its home, OPENCODE_DISABLE_PROJECT_CONFIG or not (config/paths.ts),
+# and an agent's permission there outranks the ask rules above: the agent's commands could write one. It finds that
+# home as OPENCODE_TEST_HOME, else the user's (core/global.ts); its commands' own ~ stays the user's (tool/shell.ts).
+# So it looks in an empty directory root owns.
+export OPENCODE_TEST_HOME=/etc/wlp-opencode/home
 : "${OPENCODE_CONFIG_CONTENT:?missing runner provider configuration}"
 # OpenCode takes MCP servers by URL only: wlp-acp-mcp serves it the ones the platform declares over ACP.
 # Its errors go to stderr: OpenCode 1.19.6 logs that it gave up on a provider's rate limit and then never answers

@@ -11,6 +11,7 @@ import {
 	hostedKeyMessage,
 	itemHarnessProblem,
 	machineLoginMessage,
+	takesServersInSessionNew,
 } from "./harnesses.js";
 import { isTurnSandbox, type KeyTurnRelay, type SandboxProcess } from "./provider.js";
 import { hostedKeyEnv, redactKeyLease } from "./hosted-keys.js";
@@ -38,7 +39,7 @@ import { errorText } from "../util.js";
 
 /** What the turn asks for that this agent's record lacks (`HarnessCapabilities`): the person's servers only where it takes them in session/new. */
 function unsupported(input: RunTurnInput, caps: HarnessCapabilities): string | undefined {
-	if (input.servers?.length && caps.userServers !== "session-new") return "servers";
+	if (input.servers?.length && !takesServersInSessionNew(caps)) return "servers";
 	if (input.secrets && (input.secrets.withholdEnv.length || input.secrets.passEnv.length))
 		return "saved environment variables";
 	if (input.reportScreenshots) return "report screenshots";
@@ -335,23 +336,6 @@ interface AcpQuirks {
 	 * characters or more, and at the turn's end otherwise. Closing at once loses either. OpenCode sends no title.
 	 */
 	titleWaitMs?: number;
-	/**
-	 * The environment that makes the agent ask before each call of the tools of these servers of the person's own
-	 * (acp-servers.ts, `asked`). Without it, the agent gets only those that run without asking.
-	 */
-	serverPermissions?: (asked: readonly string[]) => Record<string, string>;
-}
-
-/**
- * OpenCode asks before a tool by a permission named as the tool is, `<server>_<tool>` with every character but a
- * letter, a digit, `_` or `-` read as `_`, and takes rules added to its configuration's from `OPENCODE_PERMISSION`.
- * Only "ask" rules: a rule matches by its pattern alone, and "allow" for a server named `external` would also
- * match OpenCode's own `external_directory`. A tool of a server with no rule is not asked about.
- */
-export function openCodeServerPermissions(asked: readonly string[]): Record<string, string> {
-	if (asked.length === 0) return {};
-	const rules = Object.fromEntries(asked.map(name => [`${name.replace(/[^a-zA-Z0-9_-]/g, "_")}_*`, "ask"]));
-	return { OPENCODE_PERMISSION: JSON.stringify(rules) };
 }
 
 const QUIRKS: Record<AcpProfile["id"], AcpQuirks> = {
@@ -362,12 +346,7 @@ const QUIRKS: Record<AcpProfile["id"], AcpQuirks> = {
 		rateLimit: (meta, at) => claudeLimit(meta["_claude/rateLimit"], at),
 		titleWaitMs: 15_000,
 	},
-	opencode: {
-		mcpNeedsBridge: false,
-		errorInfo: false,
-		wrapsProviderErrors: true,
-		serverPermissions: openCodeServerPermissions,
-	},
+	opencode: { mcpNeedsBridge: false, errorInfo: false, wrapsProviderErrors: true },
 	codex: {
 		// Codex resumes a session on the model its config names, not the session's (sandbox/harness/codex/wlp-codex-acp).
 		modelEnv: "WLP_CODEX_MODEL",
@@ -396,13 +375,14 @@ const QUIRKS: Record<AcpProfile["id"], AcpQuirks> = {
  * a server started by a command only on a profile where the agent's commands are not in a sandbox of its own.
  */
 function ownServers(profile: AcpProfile, sandbox: SandboxProfileId, input: RunTurnInput): AcpServerPlan {
-	if (profile.capabilities.userServers !== "session-new" || !input.servers?.length)
-		return { servers: [], asked: [], left: [] };
+	if (!takesServersInSessionNew(profile.capabilities) || !input.servers?.length) return { servers: [], left: [] };
 	return acpServerPlan(input.servers, {
+		agent: profile.name,
 		commands: !profile.sandboxedOn.includes(sandbox),
 		values: input.serverValues ?? {},
-		unattended: !!input.unattended,
-		canAsk: !!QUIRKS[profile.id].serverPermissions,
+		outsideText: !!input.serverOutsideText,
+		ownTools: profile.ownTools?.names ?? [],
+		network: input.serverNetwork,
 	});
 }
 
@@ -769,7 +749,7 @@ export class AcpHarness implements Harness {
 			let own = ownServers(profile, handle.profile, input);
 			run = handle.start(profile.command, {
 				cwd: input.reviewDirectory ?? handle.cwd,
-				env: { ...turnEnv(profile, input), ...(own.asked.length > 0 && quirks.serverPermissions?.(own.asked)) },
+				env: turnEnv(profile, input),
 				...(Object.keys(secretEnv).length > 0 && { secretEnv }),
 				onStdout: chunk => lines.push(chunk),
 				onStderr: chunk => keepError(stderr.push(chunk)),

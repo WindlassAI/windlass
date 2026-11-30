@@ -1,25 +1,32 @@
 /**
  * The person's own MCP servers (Settings) for an ACP agent that takes them in `session/new` (`userServers`
- * "session-new", harnesses.ts): what each saved definition becomes there, and which are left out and why.
+ * `{ via: "session-new" }`, harnesses.ts): what each saved definition becomes there, and which are left out and why.
  *
  * What the agent is given is held to what Windlass is given of the same servers, or less:
  *
+ *   asking     Such an agent cannot be held to asking before a server's tools run (OpenCode: its commands can
+ *              answer or rewrite its permission rules; docs/known-limitations.md). So it gets only the servers the
+ *              person set to run without asking, and none in a turn that starts with text from someone else in the
+ *              session. Text it reads later in the turn does not cut them off, as Windlass's taint does.
  *   names      A name that could pass for the platform's server or one of its tools is left out
- *              (`shadowsPlatformServer`). The platform's server is declared first and keeps its name.
+ *              (`shadowsPlatformServer`), and so is one under which a tool would take the name of one of the agent's
+ *              own (`AcpProfile.ownTools`): `<server>_<tool>` replaces the agent's tool of that name. A remote server
+ *              picks its own tools, so the name is what is checked.
  *   commands   A server started by a command runs as the agent's child, outside any command sandbox of the agent's
  *              own. Where the agent's commands are held in one (`AcpProfile.sandboxedOn`), it is left out; where they
  *              are not, it can do no more than the agent's commands can.
  *   secrets    `${NAME}` in `env` and `headers` is read from the secrets that reach MCP servers in this sandbox, as
  *              Windlass's are (`windlassEnvironment`, repo-secrets.ts). A server that reads one that does not is left
- *              out, as Windlass does not start it.
- *   asking     A server's tools are asked about before each call unless its setting lets them run without asking,
- *              and every one is once text from someone else is in the session (the caller clears `unasked`). An
- *              agent that cannot be made to ask gets only servers that run without asking. In a work item nobody
- *              answers, and the platform allows what the agent asks (acp-harness.ts, `permission`): only servers that
- *              run without asking are given there.
+ *              out, as Windlass does not start it. `${NAME}` anywhere else (`command`, `args`, `url`) is not read by
+ *              the platform either (`definitionReads`): such a server is left out rather than handed the text as written.
+ *   network    On a hosted sandbox whose network is limited to named hosts, a server reached at a host the sandbox
+ *              cannot reach is left out with where to allow it: the agent would drop it without a word.
  *   the rest   What ACP cannot carry is not dropped silently: a server whose definition names a working directory
- *              (`cwd`) or limits its tools (`tools`) is left out, since the agent would start it elsewhere or offer
- *              every tool. `timeoutSeconds`, `startupTimeoutSeconds` and `untrusted` are Windlass's and not passed.
+ *              (`cwd`) or limits its tools (`tools`) is left out. `timeoutSeconds`, `startupTimeoutSeconds` and
+ *              `untrusted` are Windlass's and not passed.
+ *
+ * A person's servers are declared as ACP's `stdio` and `http`/`sse` entries: the agent reaches them itself, not
+ * through the image's wlp-acp-mcp, which serves only the platform's `"type": "acp"` server.
  */
 import { shadowsPlatformServer } from "../personal-server-definition.js";
 import type { TurnPersonalServer } from "./api.js";
@@ -33,28 +40,44 @@ export type AcpMcpServer =
 
 export interface AcpServerPlan {
 	servers: AcpMcpServer[];
-	/** The given servers whose tools the agent is to ask about before each call. */
-	asked: string[];
 	/** The saved servers not given, each with why in one clause. Disabled ones are not listed. */
 	left: { name: string; why: string }[];
 }
 
+/** A hosted sandbox's network where it is limited: the hosts it reaches ("restricted"), or only the model API ("none"). */
+export type ServerNetwork = { mode: "restricted" | "none"; hosts: readonly string[] };
+
 export interface AcpServerTerms {
+	/** The agent, by name, for the reasons. */
+	agent: string;
 	/** Whether a server started by a command may be given: not where the agent's commands are in a sandbox of its own. */
 	commands: boolean;
 	/** What `${NAME}` reads: the values that reach MCP servers in this sandbox. */
 	values: Readonly<Record<string, string>>;
-	/** A work item's turn, where nobody answers the agent's questions. */
-	unattended: boolean;
-	/** Whether the agent can be made to ask before a server's tools run (acp-harness.ts, `serverPermissions`). */
-	canAsk: boolean;
+	/** Whether the session holds text from someone else as the turn starts: then no server is given. */
+	outsideText: boolean;
+	/** The agent's own tool names and permission keys (`AcpProfile.ownTools`). */
+	ownTools: readonly string[];
+	/** A hosted sandbox's limited network; absent where the sandbox's network is not limited by host. */
+	network?: ServerNetwork;
 }
 
 /** `${NAME}`, as Windlass reads it in a definition (personal-server-definition.ts, `definitionReads`). */
 const VARIABLE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+const HAS_VARIABLE = /\$\{[A-Za-z_][A-Za-z0-9_]*\}/;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * Whether a server of this name could take the name of one of the agent's own tools or permission keys: the agent
+ * names its tools `<name>_<tool>` with every character but a letter, a digit, `_` or `-` read as `_` (read here in
+ * lower case as well), so a name that is one of them, or that with `_` begins one, could.
+ */
+export function shadowsOwnTool(name: string, ownTools: readonly string[]): boolean {
+	const read = name.toLowerCase().replace(/[^a-z0-9_-]/g, "_");
+	return ownTools.some(tool => tool === read || tool.startsWith(`${read}_`));
+}
 
 /** The pairs of `env` or `headers` with each `${NAME}` read; the first name with no value instead, where one has none. */
 function pairs(raw: unknown, values: Readonly<Record<string, string>>): Pair[] | { missing: string } {
@@ -73,37 +96,73 @@ function pairs(raw: unknown, values: Readonly<Record<string, string>>): Pair[] |
 	return out;
 }
 
+/** The host a server's address names, in lower case without a trailing dot; null for one that cannot be read. */
+function hostOf(url: string): string | null {
+	try {
+		return new URL(url).hostname.toLowerCase().replace(/\.$/, "") || null;
+	} catch {
+		return null;
+	}
+}
+
+/** The sandbox's own loopback: reached inside it whatever its network allows. */
+const LOOPBACK = (host: string) => host === "localhost" || host === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(host);
+
+/** Why a server reached at `url` is not reachable on `network`; null where it is. */
+function unreachable(url: string, network: ServerNetwork | undefined): string | null {
+	if (!network) return null;
+	const host = hostOf(url);
+	if (host !== null && LOOPBACK(host)) return null;
+	if (network.mode === "none")
+		return `it is reached at ${host ?? "its address"}, and this deployment's hosted sandboxes reach no host but the model API`;
+	if (host !== null && network.hosts.includes(host)) return null;
+	return `it is reached at ${host ?? "its address"}, which this sandbox's network does not allow: allow that host in the repository's network settings, or ask the deployment's operator`;
+}
+
 /** What the saved servers become in `session/new` for one turn of an agent, by `terms`. */
 export function acpServerPlan(saved: readonly TurnPersonalServer[], terms: AcpServerTerms): AcpServerPlan {
-	const plan: AcpServerPlan = { servers: [], asked: [], left: [] };
+	const plan: AcpServerPlan = { servers: [], left: [] };
 	const leave = (name: string, why: string) => plan.left.push({ name, why });
+	const agent = terms.agent;
 	for (const { name, definition, unasked } of saved) {
 		if (definition.enabled === false) continue;
-		if (shadowsPlatformServer(name)) {
-			leave(name, "its name could pass for the platform's own tools");
-			continue;
-		}
 		const command = typeof definition.command === "string" ? definition.command : null;
 		const url = typeof definition.url === "string" ? definition.url : null;
 		if (command === null && url === null) continue;
+		const args = Array.isArray(definition.args) ? definition.args.map(String) : [];
+		if (unasked !== true) {
+			leave(name, `${agent} cannot be made to ask before its tools run, and it is set to be asked about`);
+			continue;
+		}
+		if (terms.outsideText) {
+			leave(name, `this session holds text from someone else, and ${agent} would run its tools without asking`);
+			continue;
+		}
+		if (shadowsPlatformServer(name)) {
+			leave(name, "its name could pass for the platform's own tools: save it under another name");
+			continue;
+		}
+		if (shadowsOwnTool(name, terms.ownTools)) {
+			leave(name, `its tools could take the names of ${agent}'s own: save it under another name`);
+			continue;
+		}
 		if (command !== null && !terms.commands) {
-			leave(name, "it is started by a command, which would run outside the agent's command sandbox");
+			leave(name, `it is started by a command, which would run outside ${agent}'s command sandbox`);
 			continue;
 		}
 		if (definition.cwd !== undefined) {
-			leave(name, "the agent cannot be told its working directory (cwd)");
+			leave(name, `${agent} cannot be told its working directory (cwd)`);
 			continue;
 		}
 		if (definition.tools !== undefined) {
-			leave(name, "the agent cannot be kept to the tools it allows (tools)");
+			leave(name, `${agent} cannot be kept to the tools it allows (tools)`);
 			continue;
 		}
-		if (unasked !== true && terms.unattended) {
-			leave(name, "nobody answers a work item's questions, and its tools are set to be asked about");
-			continue;
-		}
-		if (unasked !== true && !terms.canAsk) {
-			leave(name, "the agent cannot be made to ask before its tools run");
+		if ([command ?? "", ...args, url ?? ""].some(text => HAS_VARIABLE.test(text))) {
+			leave(
+				name,
+				"it reads a ${NAME} in its command, arguments or address, where none is read: only env and headers are",
+			);
 			continue;
 		}
 		const read = pairs(command !== null ? definition.env : definition.headers, terms.values);
@@ -111,17 +170,21 @@ export function acpServerPlan(saved: readonly TurnPersonalServer[], terms: AcpSe
 			leave(name, `it reads ${read.missing}, and no saved secret of that name reaches MCP servers in this sandbox`);
 			continue;
 		}
-		if (command !== null) {
-			const args = Array.isArray(definition.args) ? definition.args.map(String) : [];
-			plan.servers.push({ name, command, args, env: read });
-		} else
+		if (url !== null) {
+			const why = unreachable(url, terms.network);
+			if (why !== null) {
+				leave(name, why);
+				continue;
+			}
+		}
+		if (command !== null) plan.servers.push({ name, command, args, env: read });
+		else
 			plan.servers.push({
 				type: definition.protocol === "legacy" ? "sse" : "http",
 				name,
 				url: url!,
 				headers: read,
 			});
-		if (unasked !== true) plan.asked.push(name);
 	}
 	return plan;
 }
@@ -136,7 +199,6 @@ export function withTransports(plan: AcpServerPlan, mcp: { http?: unknown; sse?:
 	if (dropped.length === 0) return plan;
 	return {
 		servers: plan.servers.filter(takes),
-		asked: plan.asked.filter(name => !dropped.includes(name)),
 		left: [
 			...plan.left,
 			...dropped.map(name => ({ name, why: "the agent takes no MCP server reached at an address" })),

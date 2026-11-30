@@ -405,6 +405,10 @@ export interface RunTurnInput {
 	 * `${NAME}`, those of the secrets that reach MCP servers in this sandbox. Windlass reads them from its environment.
 	 */
 	serverValues?: Record<string, string>;
+	/** For such an agent: the session holds text from someone else as the turn starts, so none of `servers` is given. */
+	serverOutsideText?: boolean;
+	/** For such an agent on a hosted sandbox whose network is limited by host: what it reaches (acp-servers.ts). */
+	serverNetwork?: import("./acp-servers.js").ServerNetwork;
 	/** Required repository checks for this session. The platform runs them at prompt end for agents using platform checks. */
 	checks?: RepositoryCheck[];
 	/** A checks-only builder turn runs all saved platform checks, even on an unchanged tree. */

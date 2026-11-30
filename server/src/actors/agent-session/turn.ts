@@ -92,6 +92,8 @@ import {
 	itemSignInMessage,
 	machineHarness,
 	machineHarnesses,
+	takesServersInSessionNew,
+	turnTakesOwnServers,
 	withSettingsKeys,
 } from "../../sandbox/harnesses.js";
 import { stepLimitNote } from "../../sandbox/platform-steps.js";
@@ -1544,19 +1546,31 @@ function launchInput(t: TurnScope, l: TurnLaunch): RunTurnInput {
 /** Runs an ACP agent's prompt. */
 export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<void> {
 	const { meta, active, turn, reviewer } = t;
-	const { harness, sandbox, item, repoTools, platformTool, held, notes, profile } = l;
-	// The person's own MCP servers, where the agent's record takes them in session/new (acp-servers.ts), as Windlass is
-	// given them: not to a reviewer, and asked about once text from someone else is in the session.
-	const outsideText = t.untrusted.length > 0 || !!meta.tainted || !!meta.untrustedUnmarkedNoted;
-	const ownServers = capabilitiesOf(meta.harness).userServers === "session-new" && !reviewer;
+	const { harness, sandbox, item, repoTools, platformTool, held, notes, profile, layer, planner } = l;
+	// The person's own MCP servers, where the agent's record takes them in session/new (acp-servers.ts): to the turns
+	// Windlass would give them (`turnTakesOwnServers`), never where Windlass's sandbox would keep a secret for MCP
+	// servers from commands (`commandSandbox` "windlass": such an agent has no such sandbox to keep it from its own),
+	// and none once text from someone else is in the session as the turn starts.
+	const ownServers =
+		takesServersInSessionNew(capabilitiesOf(meta.harness)) &&
+		turnTakesOwnServers({ planner, reviewer }) &&
+		commandSandbox(profile) !== "windlass";
+	const egress = meta.place.kind === "hosted" ? layer.sandboxes.egress?.() : undefined;
 	// These agents take no marker: the text is labelled in the prompt, and the timeline says so once.
 	if (t.handling.kind === "labelled") unmarked(c, t, t.handling.note);
 	const result = (t.result = await harness.runTurn(sandbox, {
 		...launchInput(t, l),
 		...(item && { unattended: true }),
 		...(ownServers && {
-			servers: held.servers.map(server => (outsideText ? { ...server, unasked: false } : server)),
+			servers: held.servers,
 			serverValues: turnEnvironment(held.opened, held.account, profile).env,
+			serverOutsideText: t.untrusted.length > 0 || !!meta.tainted || !!meta.untrustedUnmarkedNoted,
+			...((egress === "restricted" || egress === "none") && {
+				serverNetwork: {
+					mode: egress,
+					hosts: [...(layer.sandboxes.allowedHosts?.() ?? []), ...(meta.networkHosts ?? [])],
+				},
+			}),
 		}),
 		// Over MCP a publish is always put to the person, never "for this session": any process in the container may have asked.
 		onPublish:
@@ -1737,16 +1751,19 @@ function windlassInputOf(
 		...launchInput(t, l),
 		// Windlass gets the secrets that keep to their scope in this sandbox, the repository's and the account's, with the names its commands are and are not to have; every saved value is taken out of what it says.
 		secrets: {
-			...turnEnvironment(planner || reviewer ? [] : held.opened, planner || reviewer ? [] : held.account, profile),
+			...turnEnvironment(
+				turnTakesOwnServers({ planner, reviewer }) ? held.opened : [],
+				turnTakesOwnServers({ planner, reviewer }) ? held.account : [],
+				profile,
+			),
 			redactor: held.redactor,
 		},
 		// Disable unasked personal-server calls once outside text taints the session.
-		servers:
-			planner || reviewer
-				? []
-				: t.untrusted.length || meta.tainted
-					? held.servers.map(server => ({ ...server, unasked: false }))
-					: held.servers,
+		servers: !turnTakesOwnServers({ planner, reviewer })
+			? []
+			: t.untrusted.length || meta.tainted
+				? held.servers.map(server => ({ ...server, unasked: false }))
+				: held.servers,
 		// Windlass's question about a tool of one whose tools run without asking: the layer answers it, and the timeline says for whom and why.
 		onUnasked: call => {
 			if (t.open)

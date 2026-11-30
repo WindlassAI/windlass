@@ -91,6 +91,29 @@ https.createServer({key:fs.readFileSync('/fixture/key.pem'),cert:fs.readFileSync
 			for (const [delta,finish_reason] of steps) res.write('data: '+JSON.stringify({id:'msg-push',created:1,model:request.model,object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason}]})+'\n\n');
 			return res.end('data: [DONE]\n\n');
 		}
+		// A person's own MCP servers (scripts/opencode-docker-check.mjs): say which tools were offered, then call each
+		// server's echo and a tool of OpenCode's own, then close. With no echo offered, only say what was.
+		// OpenCode's title request carries the prompt too, without tools: it falls through to the plain answer.
+		if (body.includes('Own servers check.') && (request.tools ?? []).length > 0) {
+			const offered = (request.tools ?? []).map(tool => tool.function?.name).filter(Boolean).sort();
+			const results = (request.messages ?? []).filter(m => m.role === 'tool');
+			if (results.length === 0) console.log('own tools ' + JSON.stringify(offered));
+			console.log('own servers', 'results=' + results.length, 'told=' + JSON.stringify(results.map(m => typeof m.content === 'string' ? m.content : JSON.stringify(m.content)).join(' | ')));
+			const calls = offered.includes('tracker_echo') ? [['tracker_echo', { text: 'stdio' }], ['docs_echo', { text: 'remote' }], ['glob', { pattern: '*.own-check' }]] : [];
+			const next = calls[results.length];
+			const steps = next ? [[{role:'assistant',tool_calls:[{index:0,id:'call_o'+results.length,type:'function',function:{name:next[0],arguments:JSON.stringify(next[1])}}]},null],[{},'tool_calls']]
+				: [[{role:'assistant',content:calls.length ? 'own servers passed' : 'own servers absent'},null],[{},'stop']];
+			for (const [delta,finish_reason] of steps) res.write('data: '+JSON.stringify({id:'msg-own',created:1,model:request.model,object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason}]})+'\n\n');
+			return res.end('data: [DONE]\n\n');
+		}
+		// One command through OpenCode's bash tool, to see whether it asks first (a record of the image, not a rule).
+		if (body.includes('Bash ask check.') && (request.tools ?? []).some(tool => tool.function?.name === 'bash')) {
+			const results = (request.messages ?? []).filter(m => m.role === 'tool');
+			const steps = results.length === 0 ? [[{role:'assistant',tool_calls:[{index:0,id:'call_b0',type:'function',function:{name:'bash',arguments:JSON.stringify({ command: 'true', description: 'Check' })}}]},null],[{},'tool_calls']]
+				: [[{role:'assistant',content:'bash checked'},null],[{},'stop']];
+			for (const [delta,finish_reason] of steps) res.write('data: '+JSON.stringify({id:'msg-bash',created:1,model:request.model,object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason}]})+'\n\n');
+			return res.end('data: [DONE]\n\n');
+		}
 		for (const [delta,finish_reason] of [[{role:'assistant',content:'relay proof'},null],[{},'stop']]) {
 			res.write('data: '+JSON.stringify({id:'msg-free',created:1,model:JSON.parse(body).model,
 				object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason}]})+'\n\n');

@@ -568,7 +568,9 @@
         "scripts/{claude-relay,opencode}-docker-check.mjs",
         "scripts/machine-backup-check.ts",
         "server/src/sandbox/{backup-scripts,machine-backups,session-files}.ts",
-        "scripts/opencode-provider-registry.mjs"
+        "scripts/opencode-provider-registry.mjs",
+        "server/src/sandbox/acp-servers.ts",
+        "sandbox/harness/opencode/**"
       ],
       "shards": {
         "runner": { "only": ["runner"], "images": ["base"] },

@@ -69,16 +69,17 @@ These keys authorize model requests on your behalf. The platform stores them enc
 
 ### MCP servers
 
-Add servers of your own with **Add…**. They give your Windlass and OpenCode sessions their tools, whatever the repository. The agent starts them without asking first, and asks before a call of one of their tools. Tick **Run this server's tools without asking** to have the platform answer for you (Windlass), or to have OpenCode not ask. Each call still shows in the timeline.
+Add servers of your own with **Add…**. They give your Windlass sessions their tools, whatever the repository. Windlass starts them without asking first, and asks before a call of one of their tools. Tick **Run this server's tools without asking** to have the platform answer for you. Each call still shows in the timeline, with a line that says it was allowed for you.
 
-Claude Code and Codex do not get them: their images allow only the platform's own MCP server, and Codex would start any other outside its command sandbox. The section says so under its title.
+OpenCode gets the servers set to run without asking; it cannot be made to ask. Its commands could answer its questions themselves, so a server you want to be asked about is left out for OpenCode. Each call shows in its timeline as one of its tool calls. Claude Code and Codex get none: their images allow only the platform's own MCP server, and Codex would start any other outside its command sandbox. The section says this under its title.
 
 OpenCode gets a server as Windlass would, or not at all, and the timeline says which it left out and why:
 
-- A server that reads a secret OpenCode is not given in that sandbox, that names a working directory (`cwd`), or that limits its tools (`tools`) is left out.
-- Once text from someone else is in the session, every call is asked about, whatever the setting.
-- In a work item nobody answers, so OpenCode gets only the servers set to run without asking, and none once text from someone else is in the session.
-- A server whose name could pass for the platform's own tools, such as `windlass`, is never given to it.
+- None in a turn that starts with text from someone else in the session. Text it reads later in the turn does not stop them, as it does in Windlass.
+- None in planning or review turns.
+- Not a server that reads a secret OpenCode is not given in that sandbox, reads `${NAME}` anywhere but `env` and `headers`, names a working directory (`cwd`) or limits its tools (`tools`).
+- Not a server whose name could pass for the platform's tools or OpenCode's own, such as `windlass`, `apply` or `read`. Save it under another name.
+- On Hosted, where the network is limited to named hosts, not a server at a host the sandbox cannot reach. Allow the host in the repository's network settings.
 
 > **Careful** With this on, nothing stops to ask if something the agent read talks it into misusing a tool of this server. Such a tool runs outside the command sandbox, with network access.
 

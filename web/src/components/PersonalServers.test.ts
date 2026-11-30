@@ -6,7 +6,15 @@
 import { describe, expect, it } from "vitest";
 import { ServerProblem, cleanServerDefinition } from "../../../server/src/personal-servers";
 import { userServerAgents } from "../../../server/src/sandbox/harnesses";
-import { addressDefinition, addressForm, pastedServers, readDefinition, serversLede } from "./PersonalServers";
+import {
+	addressDefinition,
+	addressForm,
+	pastedServers,
+	readDefinition,
+	serversLede,
+	unaskedKeeps,
+	unaskedMeans,
+} from "./PersonalServers";
 
 const TRACKER = { command: "npx", args: ["-y", "@acme/tracker-mcp"], env: { TRACKER_TOKEN: "${TRACKER_TOKEN}" } };
 const DOCS = { url: "https://docs.example.com/mcp", headers: { Authorization: "Bearer ${DOCS_TOKEN}" } };
@@ -101,15 +109,29 @@ describe("the form for a server that is reached at an address", () => {
 	});
 });
 
-describe("the section's lede", () => {
-	it("names the agents that get the servers, and says of each other why it does not, from the records", () => {
+describe("the section's lede and the switch", () => {
+	it("names who gets the servers, who only those set to run without asking and why, and why each other gets none", () => {
 		expect(serversLede()).toBe(
-			"Tools for Windlass and OpenCode. These servers start without asking. " +
+			"Tools for Windlass. These servers start without asking. " +
+				"OpenCode gets the servers set to run without asking; it cannot be made to ask. " +
 				"Claude Code does not get them: its image allows only the platform's MCP server. " +
 				"Codex does not get them: its image allows only the platform's MCP server, since Codex would start any other outside its command sandbox.",
 		);
-		for (const { name, why } of userServerAgents().withheld)
-			expect(serversLede()).toContain(`${name} does not get them: ${why}.`);
+		const { unaskedOnly, withheld } = userServerAgents();
+		for (const { name, why } of withheld) expect(serversLede()).toContain(`${name} does not get them: ${why}.`);
+		for (const { name, why } of unaskedOnly)
+			expect(serversLede()).toContain(`${name} gets the servers set to run without asking; ${why}.`);
 		expect(serversLede()).not.toMatch(/every agent/);
+	});
+
+	it("says in the dialog what the switch does for each kind of agent, and promises no line where there is none", () => {
+		expect(unaskedMeans()).toBe(
+			"Windlass asks before a call of one of this server's tools. With this on, the platform answers for you and you are not interrupted. " +
+				"OpenCode gets the servers set to run without asking; it cannot be made to ask. " +
+				"Nothing then stops to ask if something the agent read talks it into misusing a tool of this server, and such a tool runs outside the command sandbox, with network access.",
+		);
+		expect(unaskedKeeps()).toMatch(
+			/^In Windlass, each call still shows in the timeline, with a line that says it was allowed for you, .* In OpenCode, each call shows in the timeline as the agent's tool call, with no such line, and text from someone else that it reads during a turn does not stop the server's tools\./,
+		);
 	});
 });

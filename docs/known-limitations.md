@@ -126,10 +126,28 @@ details.
   page says so before one is saved; nothing asks again in a session. On Docker with the Windlass
   sandbox profile, Windlass's data is the user's volume, with the records of the user's other sessions
   in it. A `docker-hardened` sandbox has a data volume of its own.
-- **OpenCode is made to ask about a user's own MCP server by a permission rule.** OpenCode names such a tool
-  `<server>_<tool>` and asks before it only by the rules the platform adds for the turn (`OPENCODE_PERMISSION`,
-  `server/src/sandbox/acp-harness.ts`); a later OpenCode that named or matched tools otherwise would run them without
-  asking. A server's `cwd` and `tools` cannot be passed over ACP, so such a server is not given to OpenCode at all.
+- **OpenCode gets only the user's own MCP servers set to run without asking.** On the Open profiles OpenCode's
+  commands are not confined, and nothing holds OpenCode to asking before a server's tools: its local server
+  (`opencode acp`, 127.0.0.1) takes answers to its permission requests without a password, so a process left by one
+  approved command can answer the next; an "always" answer outranks the rules for the rest of the turn; and before
+  the image pointed OpenCode's home elsewhere (below), a `~/.opencode/opencode.json` written by a command could grant
+  everything. Those commands can already do whatever such a server's credentials allow (a secret for the agent's
+  commands reaches them anyway), so a server set to be asked about is left out for OpenCode, with a line in the
+  timeline, rather than handed over with a promise that cannot be kept (`server/src/sandbox/acp-servers.ts`). Text
+  from someone else that is in the session when a turn starts leaves out every server for that turn, but text OpenCode
+  reads during the turn does not cut them off, as Windlass's taint does: OpenCode reports none.
+- **OpenCode's local server has no password.** `opencode acp` listens on 127.0.0.1 and takes requests without one
+  unless `OPENCODE_SERVER_PASSWORD` is set (OpenCode 1.19.6 `server/auth.ts`). Setting it would not keep it from the
+  agent's commands: OpenCode reads it from its environment, and its commands run as the same user, as its children,
+  so they can read that environment (`/proc/<pid>/environ`) or its memory. Keeping it from them would need OpenCode to
+  run as another user than its commands, or to serve its API on a socket only the adapter holds. This also lets such a
+  process answer OpenCode's questions about `bash` and edits, which the image asks before.
+- **OpenCode's home is an empty directory root owns.** OpenCode 1.19.6 reads a `.opencode/` under its home even with
+  project config off (`config/paths.ts`), and an agent's `permission` there outranks the image's ask rules for `bash`
+  and edits. `wlp-opencode-acp` sets `OPENCODE_TEST_HOME=/etc/wlp-opencode/home` (empty, root's), the only home
+  OpenCode then reads it from (`core/global.ts`); its commands keep the agent user's own `~` (`tool/shell.ts`). The
+  variable is one OpenCode's tests use: a newer OpenCode may drop it, and `scripts/opencode-docker-check.mjs` records
+  whether a home config still changes whether `bash` asks.
 - **An account's secret reaches no MCP server where commands are not sandboxed.** In `docker-hardened`,
   `e2b-open` and E2B before its check, a server of the user's own that reads a secret does not start
   ([Account settings](github-and-repositories.md#account-settings)), for the reason a repository's secret for MCP servers is not handed over there.

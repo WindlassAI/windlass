@@ -975,27 +975,36 @@ and up to 32 model IDs. The Settings screen uses these actions to add, check, re
 Defined once, available to the user's Windlass and OpenCode sessions (an issue tracker, a docs search), never read
 from a repository (a repository's are in `.windlass/config.json`: [A project's MCP servers](#a-projects-mcp-servers)).
 
-- **Which agents** (`userServers` on each agent's record, `server/src/sandbox/harnesses.ts`; the settings section and
-  the launch form name each agent that does not get them, with the record's reason):
+- **Which agents** (`userServers` on each agent's record, `server/src/sandbox/harnesses.ts`; the settings section,
+  the dialog and the launch form say each agent's clause from the record):
 
   | Agent | How | Remote (`url`) | Local (`command`) |
   | --- | --- | --- | --- |
-  | Windlass | its configuration file (below) | every profile | every profile |
-  | OpenCode | `session/new`'s `mcpServers` (`server/src/sandbox/acp-servers.ts`) | every profile it runs on (Open, hosted and machine) | the same: OpenCode has no command sandbox of its own, so the server can do no more than its commands |
+  | Windlass | its configuration file (below) | every profile; asked about as the person set | every profile; asked about as the person set |
+  | OpenCode | `session/new`'s `mcpServers` (`server/src/sandbox/acp-servers.ts`), not through `wlp-acp-mcp` | Open, hosted and machine: only servers set to run without asking; on a hosted sandbox limited to named hosts, only at a host it reaches (or the sandbox's loopback) | the same, without the host check: OpenCode has no command sandbox of its own, so the server can do no more than its commands |
   | Claude Code | none | its image's managed settings allow only the platform's server (`allowManagedMcpServersOnly`) | the same |
   | Codex | none | `requirements.toml` allows only the platform's server: Codex starts an MCP server outside its command sandbox | the same |
 
-  An agent that takes them in `session/new` is given a local server only on a profile where its commands are not
-  held in a sandbox of its own (`AcpProfile.sandboxedOn`); none is today. For OpenCode the platform declares its own
-  server first, then the person's, each with `${NAME}` read from the secrets that reach MCP servers in that sandbox
-  (`windlassEnvironment`), and leaves out, with a line in the timeline, a server that reads one that does not, that
-  names `cwd` or `tools` (ACP carries neither), or whose name read as OpenCode names tools (`<server>_<tool>`, any
-  character but a letter, digit, `_` or `-` as `_`) is `windlass` or begins with `windlass_platform`
-  (`shadowsPlatformServer`): a tool `platform_report` of a server `windlass` would replace the platform's `report`.
-  OpenCode asks before each call of a server's tools by "ask" rules the platform adds for the turn
-  (`OPENCODE_PERMISSION`, `<server>_*`), except for a server set to run without asking; every server is asked about
-  once labelled text from someone else is in the session. In a work item the platform allows whatever OpenCode asks,
-  so only servers set to run without asking are given, and none once such text is in the session.
+  OpenCode cannot be held to asking before a server's tools ([Known limitations](known-limitations.md)), so it gets
+  only the servers set to run without asking, and none in a turn that starts with text from someone else in the
+  session. Planning, plan critic, summary, readiness and review turns get none for any agent, nor the values they read
+  (`turnTakesOwnServers`). For OpenCode the platform declares its own server first, then the person's, each with
+  `${NAME}` in `env` and `headers` read from the secrets that reach MCP servers in that sandbox (`windlassEnvironment`;
+  never on a profile whose command sandbox is Windlass's, where that rule would hand OpenCode a secret its commands are
+  meant not to have), and leaves out, with a line in the timeline:
+  - a server set to be asked about;
+  - one whose name could pass for the platform's (`windlass`, or beginning with `windlass_platform`, read as OpenCode
+    names tools: `<server>_<tool>`, any character but a letter, digit, `_` or `-` as `_`), or under which a tool would
+    take the name of one of OpenCode's own or a permission key (`AcpProfile.ownTools`: `apply` offering `patch` would
+    replace `apply_patch`, `external` offering `directory` would answer for `external_directory`). The list is read
+    from the source of the OpenCode version the image pins; `scripts/harness-check.ts` fails when the pinned version
+    changes until it is read again. A remote server picks its own tools, so the name is what is checked;
+  - one that reads a secret that does not reach MCP servers there, or a `${NAME}` in `command`, `args` or `url`, which
+    the platform does not read for Windlass either and does not hand over as written;
+  - one that names `cwd` or `tools` (ACP carries neither);
+  - on a hosted sandbox limited to named hosts, one at a host the sandbox cannot reach (the deployment's list and the
+    repository's): OpenCode would drop it without a word. The line names the host and says to allow it in the
+    repository's network settings.
 
 - **A server** is a name and a definition as Windlass takes one (its docs/mcp.md): `command` with `args`, `cwd`,
   `env`, or `url` with `headers`, plus `tools`, `timeoutSeconds`, `startupTimeoutSeconds`, `untrusted`,
