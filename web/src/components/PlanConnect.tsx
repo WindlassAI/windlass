@@ -5,6 +5,7 @@ import { planBadge } from "../lib/connections";
 import { PROVIDERS_CHANGED, useNow } from "../state/hooks";
 import { AnthropicLogo, OpenAILogo } from "./AgentLogos";
 import { Command } from "./Command";
+import { ConnectionRow } from "./ConnectionRow";
 import { SkeletonBadge, SkeletonButton, SkeletonText } from "./ui/Skeleton";
 import { StatusTag, Waiting } from "./ui/StatusTag";
 
@@ -169,8 +170,9 @@ export function PlanState({ connected, plan }: { connected: boolean; plan: Model
 }
 
 /**
- * A plan's row on Connections (ClaudePlan, ChatgptPlan): its name and who it is connected as, its state, and its
- * actions; while it waits for the plan, the command to run.
+ * A plan's row on Connections (ClaudePlan, ChatgptPlan), in the shape of a key's (`ConnectionRow`): its name and who
+ * it is connected as, what it is used for, its state, and its actions (Check again where `onCheck` is given); while it
+ * waits for the plan, the command to run.
  */
 export function PlanRow({
 	provider,
@@ -178,7 +180,7 @@ export function PlanRow({
 	dataProvider,
 	title,
 	line,
-	extra,
+	uses,
 	target = false,
 	connected,
 	plan,
@@ -186,6 +188,8 @@ export function PlanRow({
 	busy,
 	error,
 	loading = false,
+	checking = false,
+	onCheck,
 	onConnect,
 	onCancel,
 	onDisconnect,
@@ -196,7 +200,8 @@ export function PlanRow({
 	dataProvider: string;
 	title: string;
 	line: string;
-	extra?: ReactNode;
+	/** What it is used for, once connected. */
+	uses?: ReactNode;
 	/** Whether a link names this row (`/connections#plan-openai`): it is marked. */
 	target?: boolean;
 	connected: boolean;
@@ -206,36 +211,32 @@ export function PlanRow({
 	error: string | null;
 	/** Whether what the row shows is still being read: its line, state and action are shapes until it is. */
 	loading?: boolean;
+	checking?: boolean;
+	/** Checks the connected plan again, as a key's Check does. */
+	onCheck?(): void;
 	onConnect(): void;
 	onCancel(): void;
 	onDisconnect(): void;
 }) {
 	return (
-		<li
-			className={`usage-kept-row provider-row plan-row ${className}${target ? " conn-target" : ""}`}
+		<ConnectionRow
 			id={`plan-${provider}`}
-			data-provider={dataProvider}
-			data-state={loading ? undefined : connected ? "on" : "off"}
-			aria-current={target || undefined}
-			aria-busy={loading || undefined}
-		>
-			<div className="usage-kept-main">
-				<span className="usage-kept-title provider-name">
+			provider={dataProvider}
+			className={`plan-row ${className}`}
+			state={loading ? undefined : connected ? "on" : "off"}
+			target={target}
+			loading={loading}
+			title={
+				<>
 					{provider === "anthropic" ? <AnthropicLogo /> : <OpenAILogo />}
 					{title}
-				</span>
-				<p className="plan-row-line">{loading ? <SkeletonText lines={1} width={45} /> : line}</p>
-				{loading ? null : extra}
-				{waiting ? <PlanCommand provider={provider}>{CONNECT_NOTES[provider]}</PlanCommand> : null}
-				{error ? (
-					<p className="field-note tone-bad" role="alert">
-						{error}
-					</p>
-				) : null}
-			</div>
-			{loading ? <SkeletonBadge /> : <PlanState connected={connected} plan={plan} />}
-			<div className="provider-actions">
-				{loading ? (
+				</>
+			}
+			meta={loading ? <SkeletonText lines={1} width={45} /> : line}
+			uses={loading || !connected ? null : uses}
+			tag={loading ? <SkeletonBadge /> : <PlanState connected={connected} plan={plan} />}
+			actions={
+				loading ? (
 					<SkeletonButton />
 				) : waiting ? (
 					<button type="button" className="button button-quiet button-small" onClick={onCancel}>
@@ -243,6 +244,17 @@ export function PlanRow({
 					</button>
 				) : connected ? (
 					<>
+						{onCheck ? (
+							<button
+								type="button"
+								className="button button-outline button-small"
+								disabled={checking}
+								onClick={onCheck}
+							>
+								{checking ? "Checking…" : "Check"}
+								<span className="visually-hidden"> {title}</span>
+							</button>
+						) : null}
 						<button type="button" className="button button-outline button-small" disabled={busy} onClick={onConnect}>
 							Reconnect
 						</button>
@@ -254,8 +266,15 @@ export function PlanRow({
 					<button type="button" className="button button-outline button-small" disabled={busy} onClick={onConnect}>
 						Connect
 					</button>
-				)}
-			</div>
-		</li>
+				)
+			}
+		>
+			{waiting ? <PlanCommand provider={provider}>{CONNECT_NOTES[provider]}</PlanCommand> : null}
+			{error ? (
+				<p className="field-note tone-bad" role="alert">
+					{error}
+				</p>
+			) : null}
+		</ConnectionRow>
 	);
 }

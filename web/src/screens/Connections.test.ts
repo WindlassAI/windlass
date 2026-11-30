@@ -130,7 +130,10 @@ it("lists what is connected first, says what it is used for, and lands an agent'
 		"key-openrouter",
 	]);
 	expect(tag("key-anthropic")).toBe("Connected");
-	expect(uses("key-anthropic")).toEqual(["Used by Windlass · 1 model", "Also runs Claude Code and OpenCode"]);
+	expect(uses("key-anthropic")).toEqual([
+		"Used by Windlass",
+		"Also runs Claude Code and OpenCode · 1 model on this key",
+	]);
 	// Nothing else reads as missing: the rest are plain actions, with no state of their own.
 	expect(section("yours")?.textContent).not.toMatch(/not connected|no key/i);
 	expect(tag("plan-anthropic")).toBe("");
@@ -166,7 +169,7 @@ it("adds a key from its row, which moves up and says what it is for; a plan's ro
 	expect(listIds()[0]).toBe("key-openai");
 	expect(tag("key-openai")).toBe("Connected");
 	expect(row("key-openai")?.textContent).toContain("…1234");
-	expect(uses("key-openai")).toEqual(["Used by Windlass · 1 model", "Also runs Codex and OpenCode"]);
+	expect(uses("key-openai")).toEqual(["Used by Windlass", "Also runs Codex and OpenCode · 1 model on this key"]);
 	expect(runLine()).toMatch(/^Windlass on .+, paid by your OpenAI key\.$/);
 
 	await act(async () => button(row("plan-anthropic"), "Connect")!.click());
@@ -210,7 +213,7 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	);
 	expect(row("plan-openai")?.getAttribute("aria-current")).toBe("true");
 	expect(host.textContent).not.toMatch(/no openai key/i);
-	expect(uses("plan-openai")).toEqual(["Used by Windlass · 2 models", "Also runs Codex"]);
+	expect(uses("plan-openai")).toEqual(["Used by Windlass", "Also runs Codex · 2 models on this plan"]);
 	expect(row("plan-openai")?.textContent).toContain("Connected as ada@example.com · Plus");
 	expect(runLine()).toMatch(/^Windlass on .+, paid by your ChatGPT plan\.$/);
 
@@ -264,7 +267,10 @@ it("pays as the saved Pay with choice says: a Claude plan and a key, key only, C
 	expect(runLine()).toBe("Claude Code on its default model, paid by your Anthropic key.");
 	expect(section("runs")?.textContent).toContain("You chose this agent.");
 	// The key pays, so the key is what Claude Code uses; the plan, which key only rules out, claims nothing.
-	expect(uses("key-anthropic")).toEqual(["Used by Claude Code · 1 model", "Also runs Windlass and OpenCode"]);
+	expect(uses("key-anthropic")).toEqual([
+		"Used by Claude Code",
+		"Also runs Windlass and OpenCode · 1 model on this key",
+	]);
 	expect(uses("plan-anthropic")).toEqual([]);
 	// A machine's Claude Code that pays as Hosted says the key, not the plan.
 	const [mac] = await client.user(ada).machines();
@@ -277,7 +283,7 @@ it("pays as the saved Pay with choice says: a Claude plan and a key, key only, C
 	// The saved choice is not the default, so the card stays to undo it.
 	expect(host.querySelector("#pay-claude-with")?.getAttribute("data-value")).toBe("key");
 	expect(host.querySelector("#pay-claude .conn-pay-meaning")?.textContent).toBe(
-		"Only your Anthropic key pays. The plan is not used.",
+		"When Claude Code runs, only your Anthropic key pays. The plan is not used.",
 	);
 });
 
@@ -290,15 +296,15 @@ it("keeps a saved Plan only in view once the plan is gone, says nothing pays, an
 	render("/connections#claude-hosted");
 	await settle();
 	expect(runLine()).toBe(
-		"Claude Code on its default model. Right now it is set to plan only, and no Claude plan can pay.",
+		"Claude Code on its default model. Nothing connected can pay for Claude Code on Hosted. Connect a plan or add a key on Connections.",
 	);
 	// The key does not claim Claude Code, which its saved choice rules out.
-	expect(uses("key-anthropic")).toEqual(["Runs Windlass and OpenCode · 1 model"]);
+	expect(uses("key-anthropic")).toEqual(["Runs Windlass and OpenCode", "1 model on this key"]);
 	const card = host.querySelector<HTMLElement>("#pay-claude")!;
 	expect(card.className).toContain("conn-target");
 	expect(card.querySelector(".conn-pay-what")?.textContent).toContain("Not connected");
 	expect(card.querySelector(".conn-pay-meaning")?.textContent).toBe(
-		"It is set to plan only, but no Claude plan can pay, so nothing does. Choose your key.",
+		"When Claude Code runs, it is set to plan only, and no Claude plan can pay. Connect your plan on the Connections page to run this agent here.",
 	);
 	await chooseOption(card.querySelector<HTMLButtonElement>("#pay-claude-with")!, "plan-then-key");
 	await settle();
@@ -354,36 +360,58 @@ it("keeps the list after a failed reload, and says the reload failed", async () 
 	expect(tag("key-openai")).toBe("Connected");
 });
 
-it("says what could not be read, section by section", async () => {
-	const base = createMockClient({ pace: 0, machine: "none" });
+it("says what could not be read, section by section, and tells what runs only once it has all it needs", async () => {
+	const base = createMockClient({ pace: 0, machine: "sources" });
 	await base.user(ada).saveModelProvider({ provider: "openai", key: `sk-proj-${"x".repeat(20)}1234` });
 	const fail = async () => {
 		throw new Error("The server did not answer.");
 	};
-	client = {
-		...base,
-		user: (a: AuthResult) => ({ ...base.user(a), payWith: fail, account: fail }),
-	} as unknown as MockClient;
+	/** The run line's problem: the read that failed, with Retry. */
+	const problem = () => section("runs")?.querySelector<HTMLElement>("[role=alert]");
+	const failing = (over: Record<string, unknown>) =>
+		({ ...base, user: (a: AuthResult) => ({ ...base.user(a), ...over }) }) as unknown as MockClient;
+
+	client = failing({ payWith: fail });
 	render("/connections");
 	await settle();
 	expect(section("pay")?.textContent).toContain("What pays at a plan's limit could not be loaded");
-	expect(section("runs")?.querySelector(".callout")?.textContent).toContain("The server did not answer.");
+	// Without the Pay with choices the line is not guessed from the defaults.
+	expect(runLine()).toBe("");
+	expect(problem()?.textContent).toContain("Your Pay with choices could not be read: The server did not answer.");
+	expect(button(problem() ?? null, "Retry")).toBeDefined();
 
 	act(() => root.unmount());
-	client = { ...base, user: (a: AuthResult) => ({ ...base.user(a), modelProviders: fail }) } as MockClient;
+	client = failing({ machines: fail });
+	render("/connections");
+	await settle();
+	// The machines are read twice, two seconds apart, before the read is said to have failed.
+	for (let i = 0; i < 30 && !problem(); i++) await act(async () => void (await new Promise(r => setTimeout(r, 100))));
+	// Without the machines the default place cannot be told: no line computed as if there were none.
+	expect(runLine()).toBe("");
+	expect(problem()?.textContent).toContain("Your machines could not be read");
+
+	act(() => root.unmount());
+	client = failing({ models: fail });
+	render("/connections");
+	await settle();
+	expect(runLine()).toBe("");
+	expect(problem()?.textContent).toContain("Your models could not be read: The server did not answer.");
+
+	act(() => root.unmount());
+	client = failing({ modelProviders: fail });
 	render("/connections");
 	await settle();
 	expect(section("yours")?.textContent).toContain("Your connections could not be loaded");
 	// Without the connections, what runs says why it cannot tell rather than loading for ever.
 	expect(section("runs")?.querySelector('[aria-label="Loading what runs your work"]')).toBeNull();
-	expect(section("runs")?.querySelector(".callout")?.textContent).toContain("The server did not answer.");
+	expect(problem()?.textContent).toContain("The server did not answer.");
 
 	// The deployment's own information: what runs says why it cannot tell, rather than loading for ever.
 	act(() => root.unmount());
 	client = { ...base, info: fail } as MockClient;
 	render("/connections");
 	await settle();
-	expect(section("runs")?.querySelector(".callout")?.textContent).toContain("The server did not answer.");
+	expect(problem()?.textContent).toContain("The server did not answer.");
 });
 
 it("leaves only the model defaults in Settings, with the way to Connections", async () => {
@@ -554,21 +582,17 @@ it("shows a ChatGPT plan whose check failed as such, with Check again, and the r
 	await settle();
 	expect(tag("plan-openai")).toBe("Check failed");
 	expect(row("plan-openai")?.querySelector(".provider-state")?.className).toContain("ui-status-bad");
-	expect(button(row("plan-openai"), "Check again")).toBeDefined();
+	expect(button(row("plan-openai"), "Check")).toBeDefined();
 	expect(uses("plan-openai")).toEqual([]);
-	expect(runLine()).toBe(
-		"Windlass on GPT-6.1 Sol. Right now your ChatGPT plan failed its check: check it again above.",
-	);
+	expect(runLine()).toBe("Windlass on GPT-6.1 Sol. Connect your plan on the Connections page to run this agent here.");
 
 	// With a key connected, the model needs the plan, and the key's own models would run.
 	act(() => root.unmount());
 	await client.user(ada).saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(32)}` });
 	render("/connections");
 	await settle();
-	expect(runLine()).toBe(
-		"Windlass on GPT-6.1 Sol. Right now this model needs your ChatGPT plan, whose check failed: check it again above, or choose one of your Anthropic key's models.",
-	);
-	expect(uses("key-anthropic")).toEqual(["Runs Windlass, Claude Code and OpenCode · 1 model"]);
+	expect(runLine()).toBe("Windlass on GPT-6.1 Sol. Connect your plan on the Connections page to run this agent here.");
+	expect(uses("key-anthropic")).toEqual(["Runs Windlass, Claude Code and OpenCode", "1 model on this key"]);
 });
 
 it("shows a plan's badge on a machine's agent whose answer there differs from Hosted", async () => {

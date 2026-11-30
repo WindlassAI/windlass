@@ -54,6 +54,7 @@ export function useConnectionInputs(): {
 					canConnectChatgpt: !demo,
 					chatgptAccount: chatgpt.status?.email ?? null,
 					machinesOffered: platform.info?.machines != null,
+					hostedProfiles: platform.info?.profiles,
 				}
 			: null;
 	return {

@@ -62,23 +62,7 @@ export function ChatgptPlan({ uses, target, plans }: { uses?: ReactNode; target?
 			line={
 				connected ? (account ? `Connected as ${account}` : "Connected") : "Use your ChatGPT Plus, Pro or Business plan"
 			}
-			extra={
-				connected ? (
-					<div className="plan-row-line chatgpt-plan-codex">
-						{uses}
-						{allowed || plan?.ok === false ? (
-							<button
-								type="button"
-								className="button button-quiet button-small"
-								disabled={checking}
-								onClick={() => void checkAgain()}
-							>
-								{checking ? "Checking…" : "Check again"}
-							</button>
-						) : null}
-					</div>
-				) : null
-			}
+			uses={uses}
 			target={target}
 			connected={connected}
 			plan={plan}
@@ -86,6 +70,8 @@ export function ChatgptPlan({ uses, target, plans }: { uses?: ReactNode; target?
 			busy={busy}
 			error={error || statusError || plansError || null}
 			loading={(status === null && !statusError) || (!loaded && !plansError)}
+			checking={checking}
+			onCheck={allowed || plan?.ok === false ? () => void checkAgain() : undefined}
 			onConnect={connect}
 			onCancel={cancel}
 			onDisconnect={() => void disconnect()}

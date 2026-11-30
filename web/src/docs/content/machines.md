@@ -336,21 +336,21 @@ None of these agents has a tool to publish: open the pull request from the sessi
 
 ## What pays on your machine
 
-Claude Code and Codex follow **Connections → Pay with**, as hosted agents do. With a key, the machine receives a temporary relay credential: the saved key stays on the platform, and the provider bills the key owner. Claude Code and Codex work items count API-key tokens toward their budget. Plan turns show token usage separately. The Machines page says what pays for each agent and links to its cell on **Connections**. Where neither a plan nor a key is connected, it says "no plan or key connected": connect one on **Connections**.
+Claude Code and Codex follow **Connections → Pay with**, as hosted agents do. With a key, the machine receives a temporary relay credential: the saved key stays on the platform, and the provider bills the key owner. Claude Code and Codex work items count API-key tokens toward their budget. Plan turns show token usage separately. The Machines page says what pays for each agent and links to that agent's line in the machine's block on **Connections**. Where neither a plan nor a key is connected, it says "no plan or key connected": connect one on **Connections**.
 
 ### Claude Code's own login on this machine
 
-Instead of your plan from Windlass, Claude Code on one machine can use a Claude login kept on that machine only. It never leaves the machine: Windlass never receives it. On **Connections**, the machine's Claude Code cell offers two ways: **Your Claude plan, from Windlass** (the default) and **This machine's own login — it never leaves this machine**. Choose the second, then run the command it shows in a terminal on that machine, once it is paired:
+Instead of your plan from Windlass, Claude Code on one machine can use a Claude login kept on that machine only. It never leaves the machine: Windlass never receives it. On **Connections**, Claude Code's line in the machine's block offers two ways: **Your Claude plan, from Windlass** (the default) and **This machine's own login — it never leaves this machine**. Choose the second, then run the command it shows in a terminal on that machine, once it is paired:
 
 ```sh
 npx @windlassai/cli connect claude --this-machine
 ```
 
-It runs `claude setup-token` there. Sign in to Claude, and the command hands the token straight to the machine's runner, which keeps it in its Claude login volume. Nothing goes to Windlass: the runner reports that it has a login, and the cell turns to **This machine's own login · stays on this machine** by itself. Without a runner on the computer, the command says "Pair this machine first: npx @windlassai/cli connect --machine".
+It runs `claude setup-token` there. Sign in to Claude, and the command hands the token straight to the machine's runner, which keeps it in its Claude login volume. Nothing goes to Windlass: the runner reports that it has a login, and the line turns to **This machine's own login · Stays on this machine** by itself. Without a runner on the computer, the command says "Pair this machine first: npx @windlassai/cli connect --machine".
 
-While the login is kept, it pays for Claude Code on that machine, whatever **Pay with** says. Your plan and keys on Windlass still pay for Claude Code on Hosted and on your other machines. If nothing on Windlass pays for Claude Code, the Hosted cell says "Hosted Claude Code needs your plan or a key on Windlass."
+While the login is kept, it pays for Claude Code on that machine, whatever **Pay with** says. Your plan and keys on Windlass still pay for Claude Code on Hosted and on your other machines. If nothing on Windlass pays for Claude Code, Hosted Claude Code needs your Claude plan or an Anthropic key on Windlass.
 
-**Switch back to your plan** in the cell removes the login from the machine; its runner must be online. Claude Code there then pays through **Pay with** again. On the machine itself, `docker exec windlass-runner windlass-runner logout claude` does the same.
+**Switch back to your plan** on that line removes the login from the machine; its runner must be online. Claude Code there then pays through **Pay with** again. On the machine itself, `docker exec windlass-runner windlass-runner logout claude` does the same.
 
 ## Sign OpenCode in
 

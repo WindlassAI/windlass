@@ -4,10 +4,11 @@
  * `KeyDialog` is also opened from the first-run setup.
  */
 import type { ModelProvider, ModelProviderCheck, ModelProviderStatus } from "@contract";
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { absoluteTime, day, relativeTime } from "../lib/format";
 import { useApp, useAuth } from "../state/app";
 import { PROVIDERS_CHANGED, useNow } from "../state/hooks";
+import { ConnectionRow } from "./ConnectionRow";
 import { Dialog } from "./Dialog";
 import { AnthropicLogo, GeminiLogo, OpenAILogo, OpenRouterLogo } from "./AgentLogos";
 import { ExternalIcon } from "./Icons";
@@ -223,6 +224,14 @@ export function KeyRow({
 	const [last, setLast] = useState<{ busy?: boolean; message?: string }>({});
 	const [editing, setEditing] = useState<{ replacing: boolean } | null>(null);
 	const [removing, setRemoving] = useState(false);
+	const addRef = useRef<HTMLButtonElement>(null);
+	/** Set once the key is removed: focus goes to Add key… when the row shows it. */
+	const focusAdd = useRef(false);
+	useEffect(() => {
+		if (saved || !focusAdd.current || !addRef.current) return;
+		focusAdd.current = false;
+		addRef.current.focus();
+	});
 	const { name } = PROVIDERS[provider];
 	const changed = (status: ModelProviderCheck | null) => {
 		setLast(status?.message ? { message: status.message } : {});
@@ -239,45 +248,35 @@ export function KeyRow({
 	const failed =
 		last.message ?? (saved && saved.checkedAt !== null && !saved.ok ? "The last check failed." : undefined);
 	return (
-		<li
+		<ConnectionRow
 			id={`key-${provider}`}
-			className={`usage-kept-row provider-row${target ? " conn-target" : ""}`}
-			data-provider={provider}
-			data-state={saved ? (saved.ok ? "on" : "bad") : "off"}
-			aria-current={target || undefined}
-		>
-			<div className="usage-kept-main">
-				<span className="usage-kept-title">
-					<ProviderName provider={provider} kind="API key" />
-				</span>
-				{saved ? (
-					<p className="agent-meta">
+			provider={provider}
+			state={saved ? (saved.ok ? "on" : "bad") : "off"}
+			target={target}
+			title={<ProviderName provider={provider} kind="API key" />}
+			meta={
+				saved ? (
+					<>
 						<span className="provider-last4">…{saved.last4}</span>
 						<span>added {day(saved.addedAt)}</span>
 						{saved.checkedAt !== null ? (
 							<span title={absoluteTime(saved.checkedAt)}>checked {relativeTime(saved.checkedAt, now)}</span>
 						) : null}
-					</p>
-				) : null}
-				{saved?.ok ? uses : null}
-				{saved?.needsWindlassCheck && (
-					<p className="field-note">Recheck this key to find its Windlass-compatible models.</p>
-				)}
-				{failed ? (
-					<p className="field-note tone-bad" role="status">
-						{failed}
-					</p>
-				) : null}
-			</div>
-			{saved ? (
-				<StatusTag tone={saved.ok ? "good" : "bad"} className="provider-state">
-					{saved.ok ? "Connected" : "Check failed"}
-				</StatusTag>
-			) : (
-				<span className="provider-state" />
-			)}
-			<div className="provider-actions">
-				{saved ? (
+					</>
+				) : null
+			}
+			uses={saved?.ok ? uses : null}
+			tag={
+				saved ? (
+					<StatusTag tone={saved.ok ? "good" : "bad"} className="provider-state">
+						{saved.ok ? "Connected" : "Check failed"}
+					</StatusTag>
+				) : (
+					<span className="provider-state" />
+				)
+			}
+			actions={
+				saved ? (
 					<>
 						<button
 							type="button"
@@ -307,6 +306,7 @@ export function KeyRow({
 					</>
 				) : (
 					<button
+						ref={addRef}
 						type="button"
 						className="button button-outline button-small"
 						onClick={() => setEditing({ replacing: false })}
@@ -315,8 +315,17 @@ export function KeyRow({
 							Add key<span className="visually-hidden"> for {name}</span>…
 						</span>
 					</button>
-				)}
-			</div>
+				)
+			}
+		>
+			{saved?.needsWindlassCheck && (
+				<p className="field-note">Recheck this key to find its Windlass-compatible models.</p>
+			)}
+			{failed ? (
+				<p className="field-note tone-bad" role="status">
+					{failed}
+				</p>
+			) : null}
 			{editing ? (
 				<KeyDialog
 					provider={provider}
@@ -326,8 +335,16 @@ export function KeyRow({
 				/>
 			) : null}
 			{removing ? (
-				<RemoveDialog provider={provider} onClose={() => setRemoving(false)} onRemoved={() => changed(null)} />
+				<RemoveDialog
+					provider={provider}
+					onClose={() => setRemoving(false)}
+					onRemoved={() => {
+						// The row becomes "Add key…": focus goes to that button, not to the page.
+						focusAdd.current = true;
+						changed(null);
+					}}
+				/>
 			) : null}
-		</li>
+		</ConnectionRow>
 	);
 }

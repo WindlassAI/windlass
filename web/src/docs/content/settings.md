@@ -15,31 +15,36 @@ An item's own choice comes first, then the repository's, then yours, then the de
 
 ### Connections
 
-Choose **Connections** in the top bar (in the account menu on a phone). The grid has a row for each agent (Windlass, Claude Code, Codex, OpenCode) and a column for **Hosted** and for each paired machine. Each cell says what pays for that agent there now: a plan, one of your API keys, the agent's own login on that machine, or **Not connected**. A cell that is not connected has one button that leads to the right connect: the plan's command, the key's entry, or the Machines page. On a machine, Claude Code and Codex pay as on Hosted, by **Who pays** below, unless Claude Code's own login is kept on that machine. A machine's Claude Code cell offers both: **Your Claude plan, from Windlass**, or **This machine's own login — it never leaves this machine**, with the command to run there and **Switch back to your plan** while that login is kept. See [Claude Code's own login on this machine](/docs/machines#claude-codes-own-login-on-this-machine).
+Choose **Connections** in the top bar (in the account menu on a phone). The page has four parts:
 
-Hosted uses a connected plan first, then a key. **Who pays** has, for Claude Code and Codex, two choices that every turn follows from its start, hosted and on your machines:
+- **Your connections**: one row for each plan and API key, connected ones first. A connected row says which agents it runs on Hosted, for example "Runs Windlass, Claude Code and OpenCode" on an Anthropic key, and how many models it offers. Only the row that pays for what runs your work says **Used by**. A key that stands behind a plan says **Backup for Claude Code when the plan can't pay**. A ChatGPT plan with plans off for your account says **Pays only on your own machines** where the deployment lets you pair machines. Every row has the same actions: **Check**, and **Reconnect** and **Disconnect** for a plan, or **Replace…** and **Remove…** for a key. A row that is not connected has one button: **Connect** or **Add key…**. One plan or key is enough.
+- **What runs your work**: one line with the agent, model and payer used when nothing is chosen, for example "Windlass on GPT-6.1 Sol, paid by your ChatGPT plan." Where nothing pays, the line gives the reason that starting the work would give. It appears once your connections, machines, Pay with choices and models have been read; a read that failed says so, with **Retry**. Change the agent in **Settings → Models**, or for one item when you start it.
+- **Machines** (once you have paired one): each machine's agents, and what pays for each there. **Same as Hosted** means it pays as on Hosted; otherwise **This machine's own login**, **Own sign-in**, **Sign in needed** or **Couldn't check**. Claude Code can keep a login of its own on a machine: see [Claude Code's own login on this machine](/docs/machines#claude-codes-own-login-on-this-machine).
+- **When a plan hits its limit**: one card per plan, described below.
+
+Hosted uses a connected plan first, then a key. For a plan with a key of the same provider, its card under **When a plan hits its limit** has, for Claude Code or Codex, two choices that every turn follows from its start, hosted and on your machines:
 
 - **Pay with**: **Plan first, then key** (the default), **Plan only**, or **Key only**.
-- **When limited**: what a turn does when the plan hits its limit: **Wait for the reset**, **Use my key**, or **Ask me**. By default work items wait and your own sessions ask. Without a saved key a limited plan always waits.
+- **At the plan's limit**: what a turn does when the plan hits its limit: **Wait for the reset**, **Use my key**, or **Ask me**. By default work items wait and your own sessions ask. Without a saved key a limited plan always waits.
 
 A plan pays only for your own work, never a teammate's, and only for the real Claude Code or Codex. An item filed from Slack, Linear or Jira by someone whose account there is not linked to yours never runs on your plan: it uses your key, or asks. A plan runs a few turns at once (three by default); more wait for one to finish, like a limit.
 
-A plan's cell shows how the platform last saw it:
+A plan's row shows how the platform last saw it:
 
 - **Limited until 14:00**: the plan reached its 5-hour or weekly limit, and the provider said when it resets. **Limited · trying again at 14:00**: the provider named no time, so the platform tries again then, and waits longer each time it is still limited.
 - **Stopped working**: the provider refused the plan's token twice in a row. Choose **Reconnect** and run the command again. Until then, turns use your key where Pay with allows, or say so.
 
-A work item waiting for a limited plan says so on its page, for example "Your Claude plan is limited until 14:00 UTC. This item starts by itself then." It starts by itself at that time. Where a saved key could pay, **Use my key now** runs its next turn on the key instead, once; **Change rule** leads to Who pays.
+A work item waiting for a limited plan says so on its page, for example "Your Claude plan is limited until 14:00 UTC. This item starts by itself then." It starts by itself at that time. Where a saved key could pay, **Use my key now** runs its next turn on the key instead, once; **Change rule** leads to the plan's card.
 
 In your own session, a prompt sent while the plan is limited asks first when your rule is **Ask me** (the default): **Use my key this time** sends it on your key, and **Wait** keeps it in the composer so you can send it after the reset. With **Wait for the reset** the composer says until when and keeps your message.
 
-Windlass has no **Who pays** choice: the model you pick decides. Its ChatGPT models run on your ChatGPT plan, and a model under a provider (such as `openai/gpt-5`) runs on that key. When the ChatGPT plan is limited, hosted Windlass does what the defaults say: a work item waits for the reset, and your own session asks. **Use my key this time** (or **Use my key now** on an item) runs that one turn on your OpenAI key's version of the same model, such as `openai/gpt-5` for `gpt-5`, where your OpenAI key offers it; the next turn is on the plan again. Without such a key, it always waits. Windlass's turns do not count toward the plan's few turns at once. Windlass's limits on the ChatGPT plan show in the plan's cell, as Codex's do.
+Windlass has no Pay with choice: the model you pick decides. The ChatGPT plan's card says first what Windlass does at the limit. Its ChatGPT models run on your ChatGPT plan, and a model under a provider (such as `openai/gpt-5`) runs on that key. When the ChatGPT plan is limited, hosted Windlass does what the defaults say: a work item waits for the reset, and your own session asks. **Use my key this time** (or **Use my key now** on an item) runs that one turn on your OpenAI key's version of the same model, such as `openai/gpt-5` for `gpt-5`, where your OpenAI key offers it; the next turn is on the plan again. Without such a key, it always waits. Windlass's turns do not count toward the plan's few turns at once. Windlass's limits on the ChatGPT plan show in the plan's row, as Codex's do.
 
-When a hosted agent in the composer is not connected, it says so and links to its cell.
+When a hosted agent in the composer is not connected, it says so and links to the plan or key row that would pay for it.
 
 ### Model providers
 
-**Connect**, on the ChatGPT plan row under **Connections → Plans**, shows a command to run in a terminal on your own computer (Node 18 or later):
+**Connect**, on the ChatGPT plan row under **Connections → Your connections**, shows a command to run in a terminal on your own computer (Node 18 or later):
 
 ```sh
 npx @windlassai/cli connect codex
@@ -47,7 +52,7 @@ npx @windlassai/cli connect codex
 
 The command shows a code and opens a Windlass page in your browser. Check that the page shows the same code, then choose **Approve**. The command then runs Windlass's sign-in, which opens ChatGPT's sign-in in your browser. On a computer without a browser it prints a link instead: open it anywhere, approve, and paste the address the browser ends on back into the terminal. The command hands the sign-in to your account; your own Windlass sign-in on that computer is untouched. The platform keeps the sign-in encrypted and refreshes it itself. **Reconnect** replaces it and **Disconnect** removes it. Your platform login and sessions stay with your GitHub or Google identity.
 
-This connection is your **ChatGPT plan**. Windlass's ChatGPT models run on it. Where the platform offers plans, hosted Codex runs on it too, before an OpenAI key, and the row says "Also pays for hosted Codex". Codex's models on the plan come from ChatGPT's own list, read when you connect; **Check again** reads it anew. Until it has been read, Codex offers only **Agent default**. The plan's tokens never enter a sandbox, and turns already running on an old connection stop within a minute of a reconnect or disconnect.
+This connection is your **ChatGPT plan**. Windlass's ChatGPT models run on it. Where the platform offers plans, hosted Codex runs on it too, before an OpenAI key, and the row says it runs Codex too. Codex's models on the plan come from ChatGPT's own list, read when you connect; **Check** reads it anew. Until it has been read, Codex offers only **Agent default**. The plan's tokens never enter a sandbox, and turns already running on an old connection stop within a minute of a reconnect or disconnect.
 
 ### Connect your Claude plan
 

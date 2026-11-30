@@ -20,6 +20,7 @@ import type { ResolvedRun } from "../../../server/src/factory/resolve-run";
 import { usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { ChatgptPlan } from "../components/ChatgptPlan";
 import { ClaudePlan } from "../components/ClaudePlan";
+import { DefaultsProblem } from "../components/StartComposer";
 import { Command } from "../components/Command";
 import { MachineIcon } from "../components/Icons";
 import { KeyRow } from "../components/ModelProviders";
@@ -52,7 +53,7 @@ import { harnessOptions, SOURCE_NAMES } from "../lib/models";
 import { linkProps, useHash } from "../lib/router";
 import { placeName, runModelName, runOf } from "../lib/run";
 import { useApp, useAuth } from "../state/app";
-import { useConnectionInputs, usePayWith } from "../state/connections";
+import { useConnectionInputs, useDefaultReads, usePayWith } from "../state/connections";
 import { useAccount, useModels } from "../state/hooks";
 import { useMachines } from "../state/machines";
 
@@ -155,53 +156,72 @@ function ListSkeleton() {
 /** What runs work with nothing chosen, once it can be told: the run, its line, and the row that pays for it. */
 type RunNow =
 	| { state: "loading" }
-	| { state: "error"; error: string; reload(): void }
+	| { state: "problem"; problem: string; retry(): void }
 	| { state: "none" }
 	| { state: "ready"; run: ResolvedRun; line: string; row: CredentialRowId | null };
 
 /**
- * The agent, model and payer that run work with nothing chosen: the account's defaults over what it connected.
- * `failed`: why the connections could not be read, which this cannot tell without.
+ * The agent, model and payer that run work with nothing chosen: the account's defaults over what it connected. Told
+ * only once everything it depends on has been read, as the composer holds it (`useDefaultReads`): the keys and plans,
+ * the ChatGPT sign-in, the machines, the Pay with choices and the models. A read that failed is said, with Retry.
  */
 function useRunNow(
+	read: ReturnType<typeof useConnectionInputs>,
 	inputs: ConnectionInputs | null,
-	machines: readonly MachineSummary[] | null,
-	failed: { error: string; reload(): void } | null,
+	machines: { list: readonly MachineSummary[] | null; error: string | null; reload(): void } | null,
+	payWith: ReturnType<typeof usePayWith>,
 	models: ReturnType<typeof useModels>,
 ): RunNow {
 	const { platform } = useApp();
 	const auth = useAuth();
 	const account = useAccount();
-	if (!platform.info && platform.error) return { state: "error", error: platform.error, reload: platform.reload };
-	if (!inputs && failed) return { state: "error", ...failed };
-	if (!inputs || !machines) return { state: "loading" };
-	if (!anyAgentConnected(inputs, machines)) return { state: "none" };
-	if (account.error) return { state: "error", error: account.error, reload: account.reload };
+	const reads = useDefaultReads(read, machines);
+	if (!platform.info && platform.error) return { state: "problem", problem: platform.error, retry: platform.reload };
+	if (reads.problem) return { state: "problem", problem: reads.problem, retry: reads.retry };
+	if (payWith.error && !payWith.choices)
+		return {
+			state: "problem",
+			problem: `Your Pay with choices could not be read: ${payWith.error}`,
+			retry: payWith.reload,
+		};
+	if (account.error)
+		return { state: "problem", problem: `Your defaults could not be read: ${account.error}`, retry: account.reload };
+	const list = machines ? machines.list : [];
+	if (reads.pending || !inputs || !list || !payWith.choices) return { state: "loading" };
+	if (!anyAgentConnected(inputs, list)) return { state: "none" };
 	const defaults = account.settings?.defaults ?? null;
 	if (!defaults || !platform.info || (models.list === null && models.reading)) return { state: "loading" };
+	if (models.list === null)
+		return {
+			state: "problem",
+			problem: `Your models could not be read: ${models.error ?? "no answer"}`,
+			retry: reads.retry,
+		};
 	const credentials = hostedCredentialsFrom(inputs);
 	const layers = {
 		account: defaults,
 		sizes: platform.info.hostedSizes,
 		// As everywhere else (`useConnections`): the demo user starts on the deployment's agent.
-		connections: auth.profile.demo ? undefined : connectionsOf(inputs, machines, platform.info.profiles),
+		connections: auth.profile.demo ? undefined : connectionsOf(inputs, list, platform.info.profiles),
 	};
 	const placed = runOf(layers);
 	// Windlass's models as the server lists them at the run's place (`windlassModelsAt`), and the run held to them.
 	const offered = windlassModelsAt(models.list, inputs, placed.place !== "hosted");
 	const run = runOf({ ...layers, offered });
-	const list = usesAccountModels(run.agent) ? offered : harnessOptions(null, run.agent, undefined, credentials).models;
-	const modelId = run.model ?? (usesAccountModels(run.agent) ? (list?.defaultModel ?? null) : null);
+	const runList = usesAccountModels(run.agent)
+		? offered
+		: harnessOptions(null, run.agent, undefined, credentials).models;
+	const modelId = run.model ?? (usesAccountModels(run.agent) ? (runList?.defaultModel ?? null) : null);
 	const machine =
 		run.place === "hosted" || run.place === "any-machine"
 			? null
-			: (machines.find(one => one.machineId === (run.place as { machine: string }).machine) ?? null);
+			: (list.find(one => one.machineId === (run.place as { machine: string }).machine) ?? null);
 	const payer = runPayer(run.agent, modelId, run.place === "hosted" ? "hosted" : machine, inputs);
 	const line = runLine(
 		{
 			agent: run.agent,
-			model: runModelName(run, list),
-			place: run.place === "hosted" ? null : placeName(run.place, machines),
+			model: runModelName(run, runList),
+			place: run.place === "hosted" ? null : placeName(run.place, list),
 		},
 		payer.paid,
 	);
@@ -220,7 +240,7 @@ function RunsYourWork({ now }: { now: RunNow }) {
 				Connect a plan or add a key above, and your work runs on it. To pick an agent yourself, use {settingsLink}.
 			</p>
 		);
-	if (now.state === "error") return <LoadError inline error={now.error} reload={now.reload} />;
+	if (now.state === "problem") return <DefaultsProblem problem={now.problem} retry={now.retry} />;
 	if (now.state === "loading")
 		return (
 			<Loading label="Loading what runs your work" className="conn-runs">
@@ -490,15 +510,11 @@ function LimitCard({
 	// nothing else is offered.
 	const limitedFixed = !limitedApplies && choice.whenLimited === null;
 	const ids = { pay: `pay-${harness}-with`, limited: `pay-${harness}-limited` };
-	// Agents that run on the plan with no choice of their own (Windlass on the ChatGPT plan) follow their own rule:
-	// the choice below is the plan agent's, named where the card covers more than one.
-	const name = fixed.length ? HARNESS_NAMES[harness] : undefined;
+	// Agents that run on the plan with no choice of their own (Windlass on the ChatGPT plan) follow their own rule,
+	// said first; the choice below is the plan agent's, named on every card so that both read the same.
+	const name = HARNESS_NAMES[harness];
 	return (
-		<div
-			className={`conn-pay${fixed.length ? " conn-pay-windlass-first" : ""}${target ? " conn-target" : ""}`}
-			id={`pay-${harness}`}
-			aria-current={target || undefined}
-		>
+		<div className={`conn-pay${target ? " conn-target" : ""}`} id={`pay-${harness}`} aria-current={target || undefined}>
 			<div className="conn-pay-who">
 				<h3 className="conn-limit-name">{PLAN_NAMES[provider]}</h3>
 				<p className="conn-pay-what">
@@ -514,7 +530,7 @@ function LimitCard({
 			))}
 			<div className="conn-pay-field conn-pay-with">
 				<label className="label" htmlFor={ids.pay}>
-					{name ? `When ${name} runs: pay with` : "Pay with"}
+					{`When ${name} runs: pay with`}
 				</label>
 				<Select<PayWith>
 					id={ids.pay}
@@ -581,7 +597,8 @@ function useScrollTo(fragment: string, target: string | null) {
 export function Connections() {
 	const { platform } = useApp();
 	const auth = useAuth();
-	const { inputs: read, error, reload } = useConnectionInputs();
+	const connectionRead = useConnectionInputs();
+	const { inputs: read, error, reload } = connectionRead;
 	const machinesOffered = Boolean(platform.info?.machines);
 	const machines = useMachines(machinesOffered);
 	const list = machinesOffered ? (machines.list ?? []) : [];
@@ -592,7 +609,7 @@ export function Connections() {
 	const unpriced = read && auth.profile.demo ? { ...read, plans: { allowed: false, plans: [] } } : read;
 	const inputs = unpriced && payWith.choices ? { ...unpriced, payWith: payWith.choices } : unpriced;
 	const models = useModels();
-	const now = useRunNow(inputs, machinesKnown ? list : null, error ? { error, reload } : null, models);
+	const now = useRunNow(connectionRead, inputs, machinesOffered ? machines : null, payWith, models);
 	const using = now.state === "ready" && now.row ? { agent: now.run.agent, row: now.row } : null;
 	const limitContext = { machines: list, model: models.list?.defaultModel ?? null };
 	const limits = inputs && payWith.choices ? limitRows(inputs, payWith.choices, limitContext) : null;

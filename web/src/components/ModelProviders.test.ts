@@ -91,7 +91,8 @@ it("adds, checks, replaces and removes a provider key", async () => {
 		expect(document.querySelector("dialog")).toBeNull();
 		expect(state("openai")).toBe("Connected");
 		expect(row("openai").textContent).toContain("…1234");
-		expect(row("openai").textContent).toContain("Used by Windlass · 1 model");
+		expect(row("openai").textContent).toContain("Used by Windlass");
+		expect(row("openai").textContent).toContain("1 model on this key");
 		expect(host.textContent).not.toContain("abcdefghijklmnop");
 
 		await press(row("openai"), "Check");
@@ -110,6 +111,8 @@ it("adds, checks, replaces and removes a provider key", async () => {
 		await press(row("openai"), "Remove");
 		await press(document.querySelector("dialog")!, "Remove key");
 		expect(state("openai")).toBe("");
+		// The row now offers Add key…, and focus is on it rather than lost to the page.
+		expect(document.activeElement?.textContent).toBe("Add key for OpenAI…");
 		expect(await client.user(auth).modelProviders()).toEqual([]);
 	} finally {
 		act(() => root.unmount());
@@ -164,9 +167,10 @@ it("connects the ChatGPT plan from a terminal, and says it runs only on the user
 		expect(state()).toBe("Connected");
 		expect(row().querySelector(".plan-connect")).toBeNull();
 		expect(row().textContent).toContain("Connected as ada@example.com · Plus");
-		expect(row().textContent).toContain("Used by Windlass · 2 models");
+		expect(row().textContent).toContain("Used by Windlass");
+		expect(row().textContent).toContain("2 models on this plan");
 		expect(row().textContent).toContain("Also runs Codex");
-		const check = [...row().querySelectorAll("button")].find(b => b.textContent === "Check again")!;
+		const check = [...row().querySelectorAll("button")].find(b => b.textContent === "Check ChatGPT plan")!;
 		await act(async () => check.click());
 		await settle();
 		expect(rechecked).toBe(1);
@@ -180,7 +184,7 @@ it("connects the ChatGPT plan from a terminal, and says it runs only on the user
 		// Plans off for the account: no hosted turn pays with the sign-in, a turn on the user's own machine does.
 		expect(row().textContent).toContain("Pays only on your own machines");
 		expect(row().textContent).not.toContain("Used by");
-		expect(row().textContent).not.toContain("Check again");
+		expect(row().textContent).not.toContain("Check ChatGPT plan");
 		act(() => again.unmount());
 	} finally {
 		host.remove();

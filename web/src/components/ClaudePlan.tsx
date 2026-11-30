@@ -55,7 +55,7 @@ export function ClaudePlan({ uses, target, plans }: { uses?: ReactNode; target?:
 			dataProvider="claude-plan"
 			title="Claude plan"
 			line={connected ? `Connected as ${plan.account ?? "your Claude account"}` : "Use your Claude Pro or Max plan"}
-			extra={connected ? uses : null}
+			uses={uses}
 			target={target}
 			connected={connected}
 			plan={plan}

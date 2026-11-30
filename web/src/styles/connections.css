@@ -13,15 +13,6 @@
 .conn-uses-also {
 	color: var(--ink-faint);
 }
-.chatgpt-plan-codex .conn-uses {
-	margin-top: 0;
-}
-/* Below the line with Check again, on a line of its own. */
-.chatgpt-plan-codex .conn-limit-note {
-	order: 1;
-	flex-basis: 100%;
-	margin-top: 0;
-}
 .provider-kind {
 	color: var(--ink-faint);
 }
@@ -217,7 +208,10 @@ h3.conn-agent {
 .conn-pay {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 220px) minmax(0, 220px);
+	/* One form for every plan: what agents with no choice of their own do (the ChatGPT plan's Windlass), the two
+	   choices, what they mean. */
 	grid-template-areas:
+		"who windlass windlass"
 		"who pay limited"
 		"who meaning meaning";
 	align-items: start;
@@ -231,7 +225,6 @@ h3.conn-agent {
 .conn-pay-who {
 	grid-area: who;
 	min-width: 0;
-	padding-top: 22px;
 }
 .conn-pay-field {
 	display: grid;
@@ -268,13 +261,6 @@ h3.conn-agent {
 	font-weight: var(--weight-strong);
 	color: var(--ink);
 }
-/* The ChatGPT plan: what Windlass does first, then Codex's choices. */
-.conn-pay.conn-pay-windlass-first {
-	grid-template-areas:
-		"who windlass windlass"
-		"who pay limited"
-		"who meaning meaning";
-}
 .conn-pay-windlass {
 	grid-area: windlass;
 	padding-bottom: 6px;
@@ -288,22 +274,12 @@ h3.conn-agent {
 	grid-template-areas: "who meaning";
 	align-items: center;
 }
-.conn-pay-plain .conn-pay-who,
-.conn-pay-windlass-first .conn-pay-who {
-	padding-top: 0;
-}
 .conn-pays > .field-note {
 	padding: 0 var(--card-gutter) 14px;
 }
 @media (max-width: 760px) {
 	.conn-pay {
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-		grid-template-areas:
-			"who who"
-			"pay limited"
-			"meaning meaning";
-	}
-	.conn-pay.conn-pay-windlass-first {
 		grid-template-areas:
 			"who who"
 			"windlass windlass"
@@ -322,35 +298,27 @@ h3.conn-agent {
 @media (max-width: 480px) {
 	.conn-pay {
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-areas: "who" "pay" "limited" "meaning";
-	}
-	.conn-pay.conn-pay-windlass-first {
 		grid-template-areas: "who" "windlass" "pay" "limited" "meaning";
 	}
 }
 
 /* ---- plan rows: the name and who it is connected as, its state, its actions ---------------------- */
 
-.plan-row-line {
+/* One shape for plan and key rows (components/ConnectionRow.tsx): the line under the name, parts split by dots. */
+.conn-row-meta {
 	margin-top: 3px;
 	font-size: var(--text-13);
 	color: var(--ink-dim);
 }
-.plan-row .usage-kept-title {
-	font-weight: var(--weight-medium);
-}
-.chatgpt-plan-codex {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 4px 8px;
-	font-size: var(--text-12);
+.conn-row-meta > span:not(:last-child)::after {
+	content: " · ";
 	color: var(--ink-faint);
 }
-.chatgpt-plan-codex .button {
-	min-width: 0;
-	min-height: var(--h-xs);
-	padding-inline: 6px;
+.conn-row .usage-kept-title {
+	font-weight: var(--weight-medium);
+}
+.conn-row .conn-limit-note {
+	margin-top: 3px;
 }
 
 /* ---- the first-run setup: four cards in a row, the open step as the panel under them, the outcome below ---- */
