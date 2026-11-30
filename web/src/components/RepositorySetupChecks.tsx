@@ -6,10 +6,14 @@
  * - running: the same steps, with setup running; the page asks again every few seconds.
  * - review: the guide pull request to review, the files in it, the skills kept and left out with the reason,
  *   and any question a note raised.
+ * - failed: the latest run ended with an error and no guide pull request is open: the server's error and
+ *   "Run setup again".
+ * - closed: the last guide pull request was closed without merging: "Run setup again".
  * - ready: "Agents can work here", the trust level, four health tiles and what is worth fixing, each with
  *   one action.
  *
- * The numbers the old section led with (track record, CI history, skill filings) sit in the fold under the card.
+ * The numbers the old section led with (track record, CI history), the weekly and guide check switches and the
+ * notes sit in the fold under the card.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { offered } from "../../../server/src/factory/readiness-track";
@@ -119,6 +123,58 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 		guide:
 			"A short guide for agents with the commands to run, change recipes and traps. A second reviewer checks every line first.",
 	};
+	// The wiring pass's read-only kind (`diagnosis.wiring.readOnly`): by the agent's tools, or by instruction only.
+	const wiring = data.diagnosis?.wiring;
+	const readOnlyLine = wiring?.readOnly ? (
+		<p className="usage-note rob-readonly">
+			{wiring.readOnly === "tools"
+				? "Code reading was read-only by its tools: the agent could only list and read files."
+				: "Code reading was read-only by instruction only: the agent could run commands."}
+			{wiring.outcome !== "ran" && wiring.reason ? ` It did not finish: ${wiring.reason}` : null}
+		</p>
+	) : wiring && wiring.outcome !== "ran" && wiring.reason ? (
+		<p className="usage-note rob-readonly">Code reading did not run: {wiring.reason}</p>
+	) : null;
+	// What the server said went wrong: the latest run's own error (the failed card shows it itself), and a failed
+	// read of the default branch for this page.
+	const runProblem = stage === "failed" || stage === "running" ? null : data.runError;
+	const pageProblem = data.error && data.error !== data.runError ? data.error : null;
+	const runAgain = (
+		<button
+			className={`button ${stage === "failed" || stage === "closed" ? "button-primary" : "button-outline"}`}
+			type="button"
+			disabled={disabled}
+			onClick={start}
+		>
+			{busy === "run" ? "Starting…" : "Run setup again"}
+		</button>
+	);
+	const weeklySwitch = (
+		<label className="check setup-weekly">
+			<input
+				role="switch"
+				type="checkbox"
+				checked={data.weekly}
+				disabled={busy !== null || (!data.weekly && page.access.state !== "usable")}
+				onChange={event =>
+					submit("weekly", async () => {
+						await client.user(auth).setSetupWeekly(page.id, event.target.checked);
+						if (mounted.current) reload();
+					})
+				}
+			/>{" "}
+			Run setup weekly
+		</label>
+	);
+	// Why agents still ask first once the guide is in: what is missing or not passing, one case each.
+	const trustBlocker = !view.saved.setup
+		? !view.saved.checks
+			? "Save a setup command and a check, then run setup again so agents can earn more trust here."
+			: "Save a setup command, then run setup again so agents can earn more trust here."
+		: !view.saved.checks
+			? "Save a check, such as the test command your CI runs, then run setup again so agents can earn more trust here."
+			: "Your saved setup command and checks have not both passed yet. Fix what fails, then run setup again so agents can earn more trust here.";
+
 	// While running, the steps before the reported one are done and the reported one spins; without a report, all wait.
 	const current = running && data.phase ? ONBOARDING_STEPS.findIndex(step => step.id === data.phase) : -1;
 	const steps = (state: "todo" | "running") => (
@@ -403,6 +459,42 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 						<span>You can close this page. The guide waits here for your review when it is ready.</span>
 					</footer>
 				</div>
+			) : stage === "failed" ? (
+				<div className="rob-card">
+					<header className="rob-head">
+						<p className="rob-kicker rob-kicker-warn">Setup failed</p>
+						<h2 id="setup-title">Setup did not finish</h2>
+						<p>No guide pull request is open for this repository. Fix what the message says, then run setup again.</p>
+					</header>
+					<p className="rob-missing rob-failure" role="alert">
+						{data.runError}
+					</p>
+					<footer className="rob-foot">
+						{runAgain}
+						<a className="link" {...linkProps(settings)}>
+							Open saved settings
+						</a>
+					</footer>
+				</div>
+			) : stage === "closed" ? (
+				<div className="rob-card">
+					<header className="rob-head">
+						<p className="rob-kicker rob-kicker-warn">Guide not merged</p>
+						<h2 id="setup-title">The last guide pull request was closed without merging</h2>
+						<p>
+							No guide reached the default branch, so agents work here without one. Run setup again to draft a new one.
+						</p>
+					</header>
+					<footer className="rob-foot">
+						{runAgain}
+						{publication ? (
+							<a className="link" href={publication.pull.url} target="_blank" rel="noreferrer">
+								Closed pull request #{publication.pull.number}
+								<ExternalIcon size={12} />
+							</a>
+						) : null}
+					</footer>
+				</div>
 			) : stage === "review" ? (
 				<div className="rob-card">
 					<header className="rob-head rob-head-row">
@@ -468,6 +560,7 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 								</>
 							) : null}
 							{overMcp}
+							{readOnlyLine}
 						</div>
 						{questionsBox}
 					</div>
@@ -479,9 +572,7 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 								<ExternalIcon size={12} />
 							</a>
 						) : null}
-						<button className="button button-outline" type="button" disabled={disabled} onClick={start}>
-							{busy === "run" ? "Starting…" : "Run setup again"}
-						</button>
+						{runAgain}
 						<span>{plural(publication?.files.length ?? 0, "file")} in the pull request.</span>
 					</footer>
 				</div>
@@ -490,13 +581,13 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 					<header className="rob-head rob-head-row">
 						<div>
 							<h2 id="setup-title">
-								{levelIndex >= 0 ? "Agents can work here" : "Guide merged; agents still ask first"}
-							</h2>
-							<p>
 								{levelIndex >= 0
-									? report?.record.progress
-									: `Save ${!view.saved.setup ? "a setup command" : ""}${!view.saved.setup && !view.saved.checks ? " and " : ""}${!view.saved.checks ? "a check" : ""}${view.saved.setup && view.saved.checks ? "a setup command and checks that pass" : ""}, then run setup again so agents can earn more trust here.`}
-							</p>
+									? "Agents can work here"
+									: publication
+										? "Guide merged; agents still ask first"
+										: "Guides up to date; agents still ask first"}
+							</h2>
+							<p>{levelIndex >= 0 ? report?.record.progress : trustBlocker}</p>
 						</div>
 						{levelIndex >= 0 ? (
 							<div className="rob-level" aria-label={`Trust level: ${report!.level}`}>
@@ -531,8 +622,8 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 						</li>
 						<li>
 							<span>Guide</span>
-							<strong className={publication?.pull.state === "merged" ? "ok" : "warn"}>
-								{publication?.pull.state === "merged" ? "Merged" : publication ? "Not merged" : "None"}
+							<strong className={!publication || publication.pull.state === "merged" ? "ok" : "warn"}>
+								{publication?.pull.state === "merged" ? "Merged" : publication ? "Not merged" : "Up to date"}
 							</strong>
 							{publication ? (
 								<a className="link" href={publication.pull.url} target="_blank" rel="noreferrer">
@@ -592,12 +683,15 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 				</div>
 			)}
 
-			{error ? (
-				<p className="callout callout-warn rob-error" role="alert">
-					{error}
-				</p>
+			{error || runProblem || pageProblem ? (
+				<div className="callout callout-warn rob-error" role="alert">
+					{error ? <p>{error}</p> : null}
+					{runProblem ? <p>The last setup run did not finish: {runProblem}</p> : null}
+					{pageProblem ? <p>{pageProblem}</p> : null}
+				</div>
 			) : null}
 
+			{stage === "new" && data.weekly ? weeklySwitch : null}
 			{stage !== "new" ? (
 				<details className="rob-more">
 					<summary>Notes, history and settings</summary>
@@ -628,6 +722,7 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 								)}
 							</div>
 						) : null}
+						{weeklySwitch}
 						{check && (
 							<label className="check setup-weekly">
 								<input
@@ -644,6 +739,7 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 								Check pull requests for broken guide references
 							</label>
 						)}
+						{stage !== "review" ? readOnlyLine : null}
 						{notesFold}
 						{stage !== "review" && !!data.diagnosis?.leftOut?.length && (
 							<div className="setup-result">

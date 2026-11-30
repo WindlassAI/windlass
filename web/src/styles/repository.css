@@ -788,6 +788,10 @@ a.agent-group-name:hover .agent-group-owner {
 	overflow: hidden;
 }
 .rob-new .rob-card { border-color: var(--accent-edge); }
+.rob-failed .rob-card,
+.rob-closed .rob-card { border-color: var(--warn); }
+.rob-readonly { margin: 0; }
+.rob-failure { margin-top: 8px; }
 .rob-head { display: grid; gap: 6px; padding: 20px 24px 8px; }
 .rob-head h2 { margin: 0; font-size: var(--text-16); font-weight: var(--weight-strong); letter-spacing: var(--tracking-tight); }
 .rob-head p { margin: 0; color: var(--ink-dim); line-height: 1.5; }
@@ -860,7 +864,8 @@ a.agent-group-name:hover .agent-group-owner {
 .rob-fix li > div { flex: 1; min-width: 240px; display: grid; gap: 3px; }
 .rob-fix li strong { font-weight: var(--weight-regular); }
 .rob-fix li span { color: var(--ink-faint); font-size: var(--text-13); }
-.rob-error { margin-top: 12px; }
+.rob-error { margin-top: 12px; display: grid; gap: 4px; }
+.rob-error p { margin: 0; }
 .rob-more { margin-top: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius-l); font-size: var(--text-13); }
 .rob-more > summary { cursor: pointer; color: var(--ink-dim); }
 .rob-more-body { display: grid; gap: 10px; padding-top: 10px; justify-items: start; }

@@ -2,29 +2,41 @@
  * Where a repository stands in onboarding, from its page's view: one word the setup card, the Home card
  * and the repository rows switch on, so they never disagree.
  *
- * - "new": nothing has run yet, or the last run left no guide pull request.
+ * - "new": nothing has run yet.
  * - "running": setup is running now.
  * - "review": the guide pull request is open and waits for the user.
- * - "ready": setup finished and the guide pull request was merged or closed, or none was needed.
+ * - "failed": the latest run ended with an error (refused, interrupted, a push that may not have completed) and no
+ *   guide pull request is open.
+ * - "closed": the last guide pull request was closed without merging, so no guide reached the default branch.
+ * - "ready": the latest run finished without an error, and its guide pull request was merged or none was needed
+ *   (the guides on the default branch were already up to date).
  */
 import type { GithubId, RepositoryView } from "@contract";
 
-export type OnboardingStage = "new" | "running" | "review" | "ready";
+export type OnboardingStage = "new" | "running" | "review" | "failed" | "closed" | "ready";
 
 export function onboardingStage(view: Pick<RepositoryView, "readiness" | "knowledge">): OnboardingStage {
-	const { run } = view.readiness;
+	const { run, runError } = view.readiness;
 	if (run === "running") return "running";
 	const pull = view.knowledge.publication?.pull;
 	if (pull?.state === "open" || pull?.state === "draft") return "review";
-	if (run === "finished") return "ready";
-	return "new";
+	if (run === "new") return "new";
+	// A finished run that has an error left no guide (a guide pull request still open is "review" above).
+	if (runError) return "failed";
+	if (pull?.state === "closed") return "closed";
+	return "ready";
 }
+
+/** Stages Home offers to set up: nothing has run, or setup ran and left no guide on the default branch. */
+export const NEEDS_SETUP: readonly OnboardingStage[] = ["new", "failed", "closed"];
 
 /** The chip a repository's head and rows show for each stage. */
 export const STAGE_CHIP: Record<OnboardingStage, { label: string; tone: "warn" | "accent" | "ok" }> = {
 	new: { label: "Needs onboarding", tone: "warn" },
 	running: { label: "Setting up", tone: "accent" },
 	review: { label: "Guide to review", tone: "accent" },
+	failed: { label: "Setup failed", tone: "warn" },
+	closed: { label: "Guide not merged", tone: "warn" },
 	ready: { label: "Ready", tone: "ok" },
 };
 

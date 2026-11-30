@@ -1,17 +1,33 @@
 /**
- * Home's card for a repository the user works in that is not onboarded yet: what onboarding gives, with the way
- * to the repository's setup card and "Not now". The repositories come from the user's agents and from what is
- * saved for them; the first not onboarded and not put off in this browser gets the card, and the rest are counted.
+ * Home's card for a repository the user works in that is not onboarded yet: nothing has run, its setup failed, or
+ * its guide pull request was closed without merging (`NEEDS_SETUP`). It says what onboarding gives, with the way to
+ * the repository's setup card and "Not now". The repositories come from the user's agents and from what is saved
+ * for them; the first not onboarded and not put off in this browser gets the card, and the rest are counted.
  */
 import type { GithubId, SavedRepository, SessionSummary } from "@contract";
 import { useEffect, useState } from "react";
-import { dismissRepository, dismissedRepositories, onboardingStage } from "../lib/repo-onboarding";
+import {
+	dismissRepository,
+	dismissedRepositories,
+	NEEDS_SETUP,
+	onboardingStage,
+	type OnboardingStage,
+} from "../lib/repo-onboarding";
 import { linkProps } from "../lib/router";
 import { useApp, useAuth } from "../state/app";
 import { FileIcon } from "./Icons";
 
 /** How many repositories Home asks about: the ones the user's latest agents worked in come first. */
 const ASKED = 6;
+
+type Waiting = { id: GithubId; name: string; stage: OnboardingStage };
+
+/** The line above the card's heading: why this repository is still not onboarded. */
+const KICKER: Partial<Record<OnboardingStage, string>> = {
+	new: "One step left for this repository",
+	failed: "The last setup of this repository failed",
+	closed: "Its last guide pull request was closed without merging",
+};
 
 export function RepoOnboardingCard({
 	sessions,
@@ -22,7 +38,7 @@ export function RepoOnboardingCard({
 }) {
 	const { client } = useApp();
 	const auth = useAuth();
-	const [waiting, setWaiting] = useState<{ id: GithubId; name: string }[]>([]);
+	const [waiting, setWaiting] = useState<Waiting[]>([]);
 	const [dismissed, setDismissed] = useState(dismissedRepositories);
 
 	const candidates: { id: GithubId; name: string }[] = [];
@@ -48,11 +64,14 @@ export function RepoOnboardingCard({
 					.user(auth)
 					.repository(c.id)
 					.then(
-						view => (onboardingStage(view) === "new" ? c : null),
+						view => {
+							const stage = onboardingStage(view);
+							return NEEDS_SETUP.includes(stage) ? { ...c, stage } : null;
+						},
 						() => null,
 					),
 			),
-		).then(found => current && setWaiting(found.filter((c): c is { id: GithubId; name: string } => c !== null)));
+		).then(found => current && setWaiting(found.filter((c): c is Waiting => c !== null)));
 		return () => {
 			current = false;
 		};
@@ -69,7 +88,7 @@ export function RepoOnboardingCard({
 					<FileIcon size={18} />
 				</span>
 				<div>
-					<p className="rob-kicker">One step left for this repository</p>
+					<p className={`rob-kicker${first.stage === "new" ? "" : " rob-kicker-warn"}`}>{KICKER[first.stage]}</p>
 					<h2 id="home-onboard-title">
 						Onboard <code>{first.name}</code> so agents can work in it
 					</h2>
