@@ -681,7 +681,9 @@ function apply(c: Change, fact: Fact): boolean {
 			item.agent = fact.agent;
 			// The default it waited under was the account's then; it starts on today's, kept from here on.
 			if (item.context && fact.defaults) item.context = { ...item.context, deployment: fact.defaults };
-			if (item.context && (item.useHosted || fact.defaults)) {
+			// What the builder was made from, held to its place: what the item shows is what runs.
+			if (fact.resolved) item.resolved = structuredClone(fact.resolved);
+			else if (item.context && (item.useHosted || fact.defaults)) {
 				const context = item.useHosted ? contextAtPlace(item.context, "hosted") : item.context;
 				item.resolved = resolveRun(context, item.runRole ?? "builder");
 			}

@@ -2045,7 +2045,7 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 					);
 				sessionOrigin = origin;
 				delivered.push({ place: input.place, size: origin.size, profile: input.profile });
-				sessions.push({ harness: input.harness, model: input.model, effort: origin.effort });
+				sessions.push({ harness: input.harness, model: input.model, effort: origin.run.effort ?? undefined });
 				return { ...input, model: input.model ?? "default", repository, id: origin.sessionId } as never;
 			},
 			async () => options.models ?? {},

@@ -600,9 +600,15 @@ export function choosePlacement(
 	const candidates = [route.preferred, ...route.alternatives].map((place, i) => {
 		// The run as it is at this place (`runAtPlace`): a saved model or effort its list does not take gives way to
 		// its default; one chosen for the item or the part is judged.
-		const placed =
-			task.resolved && runAtPlace(task.resolved, windlassListAt(inventory.models, place.kind === "machine"));
-		const own = placed ? { ...task, agent: runAgent(placed) } : task;
+		const list = windlassListAt(inventory.models, place.kind === "machine");
+		const placed = task.resolved && runAtPlace(task.resolved, list);
+		// With no list (it could not be read), a saved model or effort is not judged as if chosen: launch decides.
+		const judged = placed && {
+			...runAgent(placed),
+			...(!list && placed.sources.model !== "item" && { model: undefined }),
+			...(!list && placed.sources.effort !== "item" && { effort: undefined }),
+		};
+		const own = judged ? { ...task, agent: judged } : task;
 		let profile = task.resolved?.profile;
 		if (task.resolved && (task.resolved.place === "hosted") !== (place.kind === "hosted")) {
 			const prefer = place.kind === "hosted" ? "hosted" : place.machineId;
@@ -694,7 +700,12 @@ export function reviewPart(
 	delete task.placementProblem;
 	delete task.placementCannotRun;
 	delete task.placementWait;
-	if (context) task.resolved = partRun(context, task, "part", inventory.machines, inventory.connections);
+	if (context) {
+		// Held to the list of the place it resolves to (`runFor`), as its session would be made there.
+		const at = partRun(context, task, "part", inventory.machines, inventory.connections);
+		const list = windlassListAt(inventory.models, at.place !== "hosted");
+		task.resolved = partRun(context, task, "part", inventory.machines, inventory.connections, list);
+	}
 	try {
 		const route = bindRoute(task, parent, overflow, inventory.machines);
 		const fit = choosePlacement(task, route, { ...inventory, defaults: context });

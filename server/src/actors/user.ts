@@ -12,7 +12,14 @@ import {
 	setupKnowledge,
 } from "../repo-setup/notes.js";
 import type { DraftRequest, NoteInput, NoteDecision, SetupPublication } from "../repo-setup/types.js";
-import { deploymentSize, resolveRun, runPlace, type RunContext } from "../factory/resolve-run.js";
+import {
+	deploymentSize,
+	launchSettings,
+	resolveRun,
+	runFor,
+	runPlace,
+	type RunContext,
+} from "../factory/resolve-run.js";
 import { checkRunPlace, changesPlace, changedPlace, hasRoom, placeProblem } from "../factory/default-place.js";
 import type {
 	AccountDefaultsPatch,
@@ -1226,6 +1233,8 @@ async function makeSession(
 ): Promise<SessionSummary> {
 	if (input.size !== undefined && ![1, 2, 4].includes(input.size))
 		throw new UserError("Choose a sandbox size of 1, 2 or 4 slots.", { code: "bad_input" });
+	// An item's session runs its run, held to its place (`runFor`): the model asked for is that run's, whatever was sent.
+	if (item) input = { ...input, model: item.run.model ?? undefined };
 	const size = item?.size ?? input.size ?? 1;
 	// With no agent or no place named, what the account's connections pay for, under what was named
 	// (`connectedDefault`): the person's choice is honoured or refused, never replaced.
@@ -1390,8 +1399,8 @@ async function makeSession(
 				code: "harness_signed_out",
 			});
 		// An item's effort runs every turn, unwatched: only one its agent reported is taken.
-		if (item?.effort !== undefined)
-			modelInput(() => checkItemEffort(models, model, item.effort, caps.models === "harness"));
+		if (item?.run.effort != null)
+			modelInput(() => checkItemEffort(models, model, item.run.effort, caps.models === "harness"));
 
 		// Saved before the session exists, so that its first sandbox finds it. It stays if the session cannot be made.
 		if (repo?.provider === "github" && setupCommand !== null)
@@ -1455,12 +1464,15 @@ async function makeSession(
 							itemId: item.itemId,
 							...itemRole,
 							...(item.afterPlanning && {
-								afterPlanning: { ...item.afterPlanning, model: item.afterPlanning.model ?? models.defaultModel },
+								afterPlanning: {
+									model: item.afterPlanning.model ?? models.defaultModel,
+									effort: item.afterPlanning.effort,
+								},
 							}),
 							...(item.owns && { owns: item.owns }),
 							...(item.childBranch && { childBranch: item.childBranch }),
 							...(size > 1 && { size }),
-							...(item.effort && { effort: item.effort }),
+							...(item.run.effort && { effort: item.run.effort }),
 							...(offered && {
 								payer: "machine" as const,
 								payerSource: "deployment" as const,
@@ -1650,9 +1662,12 @@ async function assessRepository(
 		);
 		const repoDefaults = await readDefaults(c.db, project),
 			account = await readAccountDefaults(c.db);
-		const run = resolveRun({ account, repository: repoDefaults }, "setup");
-		const destination = checkRunPlace(run, itemMachines(c.vars.machines));
+		const layers = { account, repository: repoDefaults };
+		const destination = checkRunPlace(resolveRun(layers, "setup"), itemMachines(c.vars.machines));
 		if (destination.wait) throw new UserError(destination.wait, { code: "place_unavailable" });
+		// Setup's run at the place it goes to (`runFor`): a saved model or effort that place does not take gives way.
+		const onMachine = destination.place.kind === "machine";
+		const run = runFor(layers, "setup", await modelsOf(c, profile.demo, { onMachine }).catch(() => null));
 		let profileId = destination.profile;
 		if (destination.place.kind === "hosted") {
 			const profiles = (await getLayer()).sandboxes.profiles().filter(p => p.available);
@@ -1687,8 +1702,7 @@ async function assessRepository(
 			attempt: session,
 			commit: scan.commit,
 			draft,
-			model: run.model ?? undefined,
-			effort: run.effort ?? undefined,
+			...launchSettings(run),
 		};
 		const firstAnswer = answers && Object.keys(answers)[0];
 		if (firstAnswer) {
@@ -1711,7 +1725,7 @@ async function assessRepository(
 				profile: profileId,
 				// Setup's tools are the setup agent's alone: it is named, never the account's default.
 				harness: run.agent,
-				model: run.model ?? undefined,
+				model: launchSettings(run).model,
 				...(run.sources.size !== "deployment" && destination.place.kind === "hosted" && { hostedSize: run.size }),
 			},
 			null,
@@ -2930,9 +2944,13 @@ export const user = actor({
 			const sessionId = criticSessionId(builder.item.id);
 			if (c.vars.sessions.has(sessionId)) return;
 			const { id, branch } = builder.repository;
-			const run = resolveRun(context, "critic");
-			// None resolved: the session's own default at its place (`makeSession`), never one read elsewhere.
-			const model = run.model ?? undefined;
+			// The critic's run at its place (`runFor`): a saved model or effort that place does not take gives way.
+			const run = runFor(
+				context,
+				"critic",
+				await modelsOf(c, profile.demo, { onMachine: builder.place.kind === "machine" }).catch(() => null),
+			);
+			const { model } = launchSettings(run);
 			await makeSession(
 				c,
 				profile,
@@ -2949,7 +2967,7 @@ export const user = actor({
 					sessionId,
 					itemId: builder.item.id,
 					role: "reviewer",
-					effort: run.effort ?? undefined,
+					run,
 					planCritic: true,
 					hostedSize: builder.hostedSize,
 				},

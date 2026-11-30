@@ -876,7 +876,7 @@ test("a part refused for good at review waits for nothing, whether or not its ag
 test("a saved model and effort that a place's list does not take give way there; one chosen for the item is judged", async () => {
 	const { standInModels, unpaidPlanModels, checkItemEffort } = await import("../account-models.js");
 	const { windlassModels } = await import("./harnesses.js");
-	const { partRun, runAtPlace, withoutUnofferedModels } = await import("../factory/resolve-run.js");
+	const { partRun, runAtPlace, runFor } = await import("../factory/resolve-run.js");
 	// The ordinary account: a ChatGPT sign-in, plans off on Hosted, one Anthropic key. Its saved default is a ChatGPT
 	// model with an effort, natural for someone who runs Windlass on their machine.
 	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
@@ -885,17 +885,18 @@ test("a saved model and effort that a place's list does not take give way there;
 	const saved = { model: "gpt-6.1-sol", effort: "high" };
 	for (const layer of ["account", "repository"] as const) {
 		const context = { [layer]: saved, item: { place: "hosted" as const } };
-		// Filing holds each saved layer to the list (`withoutUnofferedModels`): the effort goes with its model.
-		assert.deepEqual(withoutUnofferedModels(saved, hosted), { model: null, effort: null });
-		// The run, from the saved layers as they are, is the same at the place (`runAtPlace`).
-		const run = runAtPlace(resolveRun(context, "builder"), hosted);
+		// The run at the place (`runFor`): the saved model goes, and the effort saved with it.
+		const run = runFor(context, "builder", hosted);
 		assert.deepEqual([run.model, run.effort], [null, null], layer);
+		// The same rule on a run whose layers are gone (`runAtPlace`) agrees.
+		const stored = runAtPlace(resolveRun(context, "builder"), hosted);
+		assert.deepEqual([stored.model, stored.effort], [null, null], layer);
 		// On a machine the sign-in pays: the saved model and effort run as saved.
-		const there = runAtPlace(resolveRun({ [layer]: saved, item: { place: { machine: "m" } } }, "builder"), account);
+		const there = runFor({ [layer]: saved, item: { place: { machine: "m" } } }, "builder", account);
 		assert.deepEqual([there.model, there.effort], ["gpt-6.1-sol", "high"], layer);
 	}
 	// A saved effort alone, which the key's model does not take, is dropped, not refused.
-	const effortOnly = runAtPlace(resolveRun({ account: { effort: "high" } }, "builder"), hosted);
+	const effortOnly = runFor({ account: { effort: "high" } }, "builder", hosted);
 	assert.equal(effortOnly.effort, null);
 	// An effort the person chose for this item stays, and launch refuses it in words.
 	const chosen = runAtPlace(resolveRun({ account: saved, item: { effort: "high" } }, "builder"), hosted);
@@ -935,4 +936,55 @@ test("a saved model and effort that a place's list does not take give way there;
 	assert.ok("decision" in inherited && inherited.decision, JSON.stringify(inherited));
 	const named = place({ model: "gpt-6.1-sol" });
 	assert.ok("refused" in named && /isn't enabled for hosted runs/.test(String(named.refused)), JSON.stringify(named));
+});
+
+test("every role's run at a place is held to that place's list: reviewer, critic, setup and the build after planning", async () => {
+	const { standInModels, unpaidPlanModels } = await import("../account-models.js");
+	const { windlassModels } = await import("./harnesses.js");
+	const { partRun, runFor } = await import("../factory/resolve-run.js");
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	const hosted = unpaidPlanModels(false, false, [key])!;
+	// Plans off on Hosted, an Anthropic key, and a saved effort with no model, or with a ChatGPT model.
+	const accounts = { effortOnly: { effort: "high" }, chatgptModel: { model: "gpt-6.1-sol", effort: "high" } };
+	for (const [name, saved] of Object.entries(accounts))
+		for (const role of ["reviewer", "critic", "setup", "builder"] as const) {
+			const run = runFor({ account: saved, item: { place: "hosted" } }, role, hosted);
+			assert.deepEqual([run.model, run.effort], [null, null], `${name} ${role}`);
+			// Its session runs Hosted's default, the key's model, with no effort to refuse (`makeSession` checks one given).
+			assert.ok(hosted.models.some(m => m.id === (run.model ?? hosted.defaultModel)));
+		}
+
+	// (a) An unoffered repository model gives way to the account's offered one, not to the place's default.
+	const account = windlassModels({ ...standInModels("unavailable"), source: "account", fetchedAt: 1 }, [key]);
+	const keyModel = "anthropic/claude-sonnet-5";
+	const a = runFor({ account: { model: keyModel }, repository: { model: "gpt-6.1-sol" } }, "builder", hosted);
+	assert.equal(a.model, keyModel);
+	// (b) A saved effort goes with its unoffered saved model, though the model chosen on the item would take it; an
+	// effort set on the item stays.
+	const reasoning = { ...account, models: account.models.map(m => ({ ...m, efforts: ["high"] })) };
+	const b = runFor({ account: { model: "gone", effort: "high" }, item: { model: keyModel } }, "builder", reasoning);
+	assert.deepEqual([b.model, b.effort], [keyModel, null]);
+	const own = runFor({ account: { model: "gone" }, item: { model: keyModel, effort: "high" } }, "builder", reasoning);
+	assert.deepEqual([own.model, own.effort], [keyModel, "high"]);
+
+	// With no list at approval, a part inheriting a saved ChatGPT model sent to Hosted is not refused for good: launch
+	// decides at its place.
+	const connections = {
+		credentials: [key],
+		chatgpt: { connected: true, plansAllowed: false },
+		machines: [],
+		hosted: [],
+	};
+	const feature = { account: { model: "gpt-6.1-sol" }, item: { place: { machine: "m_mac" } } };
+	const task = {
+		...(part("windlass", "docker-hardened") as object),
+		needs: {},
+		place: { prefer: "hosted", reason: "" },
+	} as never as Parameters<typeof partRun>[1];
+	const unread = choosePlacement(
+		{ ...(task as object), resolved: partRun(feature, task) } as never,
+		{ preferred: { kind: "hosted" }, alternatives: [] },
+		{ machines: [], hostedProfiles: ["docker-hardened"], hostedCredentials: [key], connections, defaults: feature },
+	);
+	assert.ok(!("permanent" in unread && unread.permanent), JSON.stringify(unread));
 });

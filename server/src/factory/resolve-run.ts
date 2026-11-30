@@ -83,7 +83,8 @@ export function contextAtPlace(context: RunContext, place: DefaultPlace): RunCon
 /**
  * A part's run. A part that names its own agent and no place runs where that agent can (`connectedDefault` with the
  * part's agent fixed), not at the item's default place, which is its own agent's; a place saved or chosen above the
- * default still holds. Without connections (where none were read) it inherits the item's place.
+ * default still holds. Without connections (where none were read) it inherits the item's place. With `list`, Windlass's
+ * at the part's place, the run is held to it (`runFor`).
  */
 export function partRun(
 	context: RunContext,
@@ -91,28 +92,30 @@ export function partRun(
 	role: "part" | "repair" = "part",
 	machines?: readonly { name: string; machineId: string }[],
 	connections?: Connections | null,
-) {
+	list?: ModelList | null,
+): ResolvedRun {
 	const repository = task.repo ? (context.repositories?.[task.repo] ?? context.repository) : context.repository;
 	const place = task.place?.prefer;
 	const layers = { ...context, repository };
 	const own = task.agent?.harness;
 	if (place)
-		return resolveRun(
+		return runFor(
 			contextAtPlace(
 				layers,
 				place === "hosted" ? "hosted" : { machine: machines?.find(m => m.name === place)?.machineId ?? place },
 			),
 			role,
+			list,
 			task,
 		);
-	if (!own || !connections || resolveRun(layers, role).agent === own) return resolveRun(layers, role, task);
+	if (!own || !connections || resolveRun(layers, role).agent === own) return runFor(layers, role, list, task);
 	const { harness: _harness, place: _place, ...rest } = layers.deployment ?? {};
 	const found = withConnectedDefault(
 		{ ...layers, deployment: rest, item: { ...layers.item, harness: own } },
 		connections,
 		role,
 	);
-	return resolveRun({ ...found, item: layers.item }, role, task);
+	return runFor({ ...found, item: layers.item }, role, list, task);
 }
 
 export function deploymentSize(offered: readonly HostedSize[], preferred = ITEM_HOSTED_SIZE) {
@@ -183,13 +186,8 @@ export function startedOn(context: RunContext, builder: { place: SandboxPlace; h
 	return { ...context, deployment };
 }
 
-/**
- * A saved default with any Windlass model the account's list no longer offers left out, so the next layer's model
- * applies, and the effort saved with it too: a saved effort belongs to its saved model. The repository and Settings
- * pages already say such a default is ignored (web/src/lib/repositories.ts, `startingChoices`); without this, an item
- * filed under it would wait on a model that cannot be had.
- */
-export function withoutUnofferedModels(settings: RunSettings | undefined, list: ModelList): RunSettings | undefined {
+/** A saved layer held to `list`: a model it does not offer is left out, with the effort saved beside it. */
+function offeredLayer(settings: RunSettings | undefined, list: ModelList): RunSettings | undefined {
 	if (!settings) return settings;
 	const offered = (model: string | null | undefined) => !model || list.models.some(candidate => candidate.id === model);
 	if (offered(settings.model) && offered(settings.reviewModel)) return settings;
@@ -200,29 +198,84 @@ export function withoutUnofferedModels(settings: RunSettings | undefined, list: 
 	};
 }
 
+declare const PLACED: unique symbol;
 /**
- * Windlass's run as it is at a place whose model list is `list` (`modelsOf` there): the one rule for filing, plan
- * approval and launch. What the person chose for this item or part (`sources` "item") stays, to be judged. What came
- * from a saved default gives way:
- * - a saved model the list does not offer falls to the place's default, and the saved effort goes with it;
- * - a saved effort the model that runs does not take is dropped.
- * Another agent's run, and any run where the list is not known, is as resolved.
+ * A run held to the place it launches at (`runFor`, `runAtPlace`). Sessions are made only from one: the item, reviewer,
+ * critic, setup and after-planning settings all take this type, so no launch can skip the place's list.
  */
-export function runAtPlace(run: ResolvedRun, list: ModelList | null | undefined): ResolvedRun {
-	if (!list || !usesAccountModels(run.agent)) return run;
-	const sources = { ...run.sources };
-	let { model, effort, payer } = run;
-	if (model && sources.model !== "item" && !list.models.some(candidate => candidate.id === model)) {
-		model = null;
-		sources.model = "deployment";
-		payer = windlassProvider(list.defaultModel) ? "key" : "windlass";
-		sources.payer = "deployment";
-		if (sources.effort !== "item") effort = null;
-	}
-	const takes = list.models.find(candidate => candidate.id === (model ?? list.defaultModel))?.efforts;
-	if (effort && sources.effort !== "item" && takes && !takes.includes(effort)) effort = null;
-	if (effort === null && run.effort !== null) sources.effort = "deployment";
-	return { ...run, model, effort, payer, sources };
+export type PlacedRun = ResolvedRun & { readonly [PLACED]: true };
+
+/** The model and effort a session is made with, from a run held to its place. */
+export const launchSettings = (run: PlacedRun) => ({ model: run.model ?? undefined, effort: run.effort ?? undefined });
+
+/**
+ * A saved effort as it is beside the model that runs: dropped where that model does not take it, or where it was saved
+ * with another model (`ownModel`: the model of the layer it came from). One the person set on the item stays, to be
+ * judged.
+ */
+function placedEffort(run: ResolvedRun, list: ModelList, ownModel?: string | null): PlacedRun {
+	if (!usesAccountModels(run.agent) || !run.effort || run.sources.effort === "item") return run as PlacedRun;
+	const takes = list.models.find(candidate => candidate.id === (run.model ?? list.defaultModel))?.efforts;
+	const withAnother = !!ownModel && ownModel !== run.model;
+	if (!withAnother && (!takes || takes.includes(run.effort))) return run as PlacedRun;
+	return { ...run, effort: null, sources: { ...run.sources, effort: "deployment" } } as PlacedRun;
+}
+
+/**
+ * The run for `role` at the place whose Windlass model list is `list` (`modelsOf` there): the one way settings are
+ * turned into a session's. What the person chose for this item or part (`sources` "item") stays, to be judged. What
+ * came from a saved default gives way:
+ * - a saved model the list does not offer is left out, with the effort saved beside it, so the next saved layer's
+ *   model applies, else the place's default;
+ * - a saved effort goes where the model that runs does not take it, or is not the one it was saved with.
+ * With no list (it could not be read), nothing saved is judged: launch holds it to the list it reads.
+ */
+export function runFor(
+	context: RunContext,
+	role: RunRole,
+	list: ModelList | null | undefined,
+	part?: Pick<PlanSubtask, "agent" | "needs">,
+): PlacedRun {
+	if (!list) return resolveRun(context, role, part) as PlacedRun;
+	const held: RunContext = {
+		...context,
+		deployment: offeredLayer(context.deployment, list),
+		account: offeredLayer(context.account, list),
+		repository: offeredLayer(context.repository, list),
+		...(context.repositories && {
+			repositories: Object.fromEntries(
+				Object.entries(context.repositories).map(([alias, layer]) => [alias, offeredLayer(layer, list)!]),
+			),
+		}),
+	};
+	const run = resolveRun(held, role, part);
+	const from = runLayers(held).find(([source]) => source === run.sources.effort)?.[1];
+	return placedEffort(run, list, from?.model);
+}
+
+/**
+ * `runFor`'s rule for a run already resolved, whose layers are gone (a part's stored run, judged at another place):
+ * a saved model the list does not offer falls to the place's default, with its saved effort; a saved effort the model
+ * that runs does not take goes. With no list, nothing saved is judged.
+ */
+export function runAtPlace(run: ResolvedRun, list: ModelList | null | undefined): PlacedRun {
+	if (!list || !usesAccountModels(run.agent)) return run as PlacedRun;
+	const model = run.model;
+	if (!model || run.sources.model === "item" || list.models.some(candidate => candidate.id === model))
+		return placedEffort(run, list);
+	const dropped: ResolvedRun = {
+		...run,
+		model: null,
+		payer: windlassProvider(list.defaultModel) ? "key" : "windlass",
+		effort: run.sources.effort === "item" ? run.effort : null,
+		sources: {
+			...run.sources,
+			model: "deployment",
+			payer: "deployment",
+			...(run.sources.effort !== "item" && { effort: "deployment" as const }),
+		},
+	};
+	return placedEffort(dropped, list);
 }
 
 /**

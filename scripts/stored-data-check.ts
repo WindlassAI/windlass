@@ -313,6 +313,26 @@ test("C2 keeps the defaults a waiting item started on, from a ready place or a w
 	}).item;
 	assert.deepEqual(ready.context?.deployment, defaults);
 	assert.deepEqual([ready.resolved?.agent, ready.resolved?.model], ["claude", "opus"]);
+	// With the run its builder was made from, the item shows that run, not one worked out again from its settings.
+	const made = { ...resolveRun({ item: { harness: "windlass", place: "hosted" } }, "builder"), effort: null };
+	const shown = advance(loaded, {
+		kind: "default_place_ready",
+		at: 4,
+		reviewer: { off: "deployment" },
+		reviewerSessionId: null,
+		place: { kind: "hosted" },
+		agent: {
+			harness: "windlass",
+			model: "anthropic/claude-sonnet-5",
+			tokens: "counted",
+			reportedTokens: 0,
+			cost: null,
+			fiveHour: null,
+		},
+		defaults: { ...defaults, effort: "high" },
+		resolved: made,
+	}).item;
+	assert.deepEqual([shown.resolved?.agent, shown.resolved?.effort], ["windlass", null]);
 });
 
 test("C2 recovers the bound planner and the approved route for an already queued part", async t => {

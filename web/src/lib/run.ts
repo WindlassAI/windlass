@@ -14,10 +14,8 @@ import {
 } from "@contract";
 import {
 	deploymentSize,
-	resolveRun,
 	withConnectedDefault,
-	runAtPlace,
-	withoutUnofferedModels,
+	runFor,
 	type ResolvedRun,
 	type RunRole,
 	type RunSettings,
@@ -40,26 +38,24 @@ export function runOf(
 		sizes?: readonly HostedSizeOption[];
 		/** What the account connected: where no agent or place is saved or chosen, what it pays for (`withConnectedDefault`). */
 		connections?: Connections;
-		/** Windlass's models for the account: a saved model it no longer offers is left out, as filing does (`withoutUnofferedModels`). */
+		/** Windlass's models where this runs: the run is held to them, as filing and launch hold it (`runFor`). */
 		offered?: ModelList | null;
 	},
 	role: RunRole = "builder",
 ): ResolvedRun {
 	const sizes = layers.sizes?.map(size => size.id) ?? [];
-	const offered = (saved: RunSettings | undefined) =>
-		layers.offered ? withoutUnofferedModels(saved, layers.offered) : saved;
 	const context = withConnectedDefault(
 		{
 			deployment: sizes.length ? { hostedSize: deploymentSize(sizes) } : {},
-			account: offered(layers.account ?? undefined),
-			repository: offered(layers.repository ?? undefined),
+			account: layers.account ?? undefined,
+			repository: layers.repository ?? undefined,
 			item: layers.item,
 		},
 		layers.connections ?? null,
 		// An item's parts run at its default, which its planner's work decides as much (server: the item's role).
 		role === "part" ? "planner" : role,
 	);
-	return layers.offered ? runAtPlace(resolveRun(context, role), layers.offered) : resolveRun(context, role);
+	return runFor(context, role, layers.offered);
 }
 
 /** The strongest source among some of the run's parts: an item's choice over a repository's over yours. */

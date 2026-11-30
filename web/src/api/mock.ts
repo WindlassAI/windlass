@@ -12,7 +12,6 @@ import {
 import { cleanDefaults, DefaultsProblem } from "../../../server/src/repository-defaults";
 import { changedPlace, changesPlace, placeProblem, savedPlace } from "../../../server/src/factory/default-place";
 import { PAY_WITH_HARNESSES, payWithPatchOf, PayWithProblem } from "../../../server/src/pay-with.js";
-import { withoutUnofferedModels } from "../../../server/src/factory/resolve-run.js";
 import type { AccountDefaultsPatch, RepositoryDefaultsPatch } from "@contract";
 import { shiftMonths } from "../../../server/src/billing/meter.js";
 import { machineDetails } from "../../../server/src/machines/details.js";
@@ -1355,15 +1354,12 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		},
 		defaultPlace: (auth, repositoryId) =>
 			savedPlace(defaultsOf(worldOf(auth), repositoryId), accountDefaultsOf(worldOf(auth))),
-		runContext: (auth, repositoryId) => {
-			// A saved model the account no longer offers is left out, as user-items.ts `savedContext` does.
-			const models = modelsFor(auth.profile);
-			return {
-				deployment: { hostedSize: "standard" },
-				account: withoutUnofferedModels(accountDefaultsOf(worldOf(auth)), models),
-				repository: withoutUnofferedModels(defaultsOf(worldOf(auth), repositoryId), models),
-			};
-		},
+		// The saved layers as saved: filing holds them to the list where the item runs (`runFor`), as the server does.
+		runContext: (auth, repositoryId) => ({
+			deployment: { hostedSize: "standard" },
+			account: accountDefaultsOf(worldOf(auth)),
+			repository: defaultsOf(worldOf(auth), repositoryId),
+		}),
 		connections: auth => {
 			const world = worldOf(auth);
 			if (world.profile.demo) return null;

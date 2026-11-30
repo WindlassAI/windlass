@@ -28,12 +28,13 @@ import {
 	resolveRun,
 	runPlace,
 	withConnectedDefault,
-	withoutUnofferedModels,
 	type ResolvedRun,
 	type RunContext,
 	type RunRole,
 	type RunSettings,
 	runAtPlace,
+	runFor,
+	type PlacedRun,
 	runsOnMachine,
 	startedOn,
 } from "../factory/resolve-run.js";
@@ -425,7 +426,10 @@ export interface ItemsCtx {
 
 export interface ItemSessionInput {
 	payer?: ResolvedRun["payer"];
-	afterPlanning?: Pick<ResolvedRun, "model" | "effort">;
+	/** The run its session is made with, held to its place (`runFor`): its model and effort come from here only. */
+	run: PlacedRun;
+	/** A one-implementer plan's build, held to the same place. */
+	afterPlanning?: PlacedRun;
 	sessionId: string;
 	itemId: string;
 	role: "builder" | "reviewer";
@@ -437,7 +441,6 @@ export interface ItemSessionInput {
 	childBranch?: { name: string; start: string };
 	issue?: { number: number; installationId: GithubId };
 	gitlab?: { project: SessionRepository; iid: string };
-	effort?: string;
 }
 export interface MakeSession {
 	(owner: UserProfile, input: CreateSessionInput, item: ItemSessionInput): Promise<SessionSummary>;
@@ -964,7 +967,7 @@ async function defaultBuilder(
 	owner: UserProfile,
 	itemId: string,
 	job: DefaultBuilder,
-	run: ResolvedRun,
+	run: PlacedRun,
 	makeSession: MakeSession,
 	phase: "file" | "retry",
 	child?: Pick<ItemSessionInput, "owns" | "size" | "subtaskScreenshots" | "childBranch">,
@@ -1002,7 +1005,10 @@ async function defaultBuilder(
 		if (!profile) throw new UserError("Choose an available sandbox profile.", { code: "bad_profile" });
 		// A one-implementer plan reuses the planner's workspace, its agent switching to the build model: the planner
 		// runs the item's agent, which is the one that builds.
-		const builder = job.role === "planner" ? resolveRun(job.context, "builder") : null;
+		const builder =
+			job.role === "planner"
+				? runFor(job.context, "builder", await placeList(owner, destination.place.kind === "machine", makeSession))
+				: null;
 		const build = builder && builder.agent === run.agent ? builder : null;
 		const session = await makeSession(
 			owner,
@@ -1023,8 +1029,8 @@ async function defaultBuilder(
 				payer: run.payer,
 				issue: job.issue,
 				gitlab: job.gitlab,
-				effort: run.effort ?? undefined,
-				...(build && { afterPlanning: { model: build.model, effort: build.effort } }),
+				run,
+				...(build && { afterPlanning: build }),
 				...child,
 			},
 		);
@@ -1055,7 +1061,7 @@ async function bindReviewer(
 	const reviewerSessionId = `s_${hex16(`review\n${itemId}`)}`;
 	if (!c.vars.sessions.has(reviewerSessionId)) {
 		const { id, branch } = session.repository!;
-		const run = resolveRun(job.context, "reviewer");
+		const run = runFor(job.context, "reviewer", await placeList(owner, session.place.kind === "machine", makeSession));
 		try {
 			await makeSession(
 				owner,
@@ -1073,7 +1079,7 @@ async function bindReviewer(
 					role: "reviewer",
 					issue: job.issue,
 					gitlab: job.gitlab,
-					effort: run.effort ?? undefined,
+					run,
 					...(session.hostedSize && { hostedSize: session.hostedSize }),
 				},
 			);
@@ -1113,6 +1119,11 @@ async function waitingRepository(c: ItemsCtx, job: DefaultBuilder): Promise<Sess
  * before anything is asked of the engine, and one that exists already is taken as made: a creation
  * that is tried again after a lost answer, or after the server stopped half way, finishes the first.
  */
+/** Windlass's model list at a place (`modelsOf` there), for the run of a session made there (`runFor`). */
+async function placeList(owner: UserProfile, onMachine: boolean, makeSession: MakeSession): Promise<ModelList | null> {
+	return (await makeSession.accountModels?.(owner.demo, { onMachine }).catch(() => null)) ?? null;
+}
+
 /**
  * Windlass's model list where an item resolves to run (`modelsOf` with its place: a ChatGPT model where only a key
  * pays is not offered), to hold its saved defaults to (`withoutUnofferedModels`, `runAtPlace`). Null where nothing
@@ -1167,7 +1178,7 @@ async function makeItem(
 	makeSession: MakeSession,
 	intake?: Intake,
 	child?: {
-		resolved: ResolvedRun;
+		resolved: PlacedRun;
 		context: RunContext;
 		role: "part" | "repair";
 		screenshots: boolean;
@@ -1231,19 +1242,10 @@ async function makeItem(
 	}
 	// Where nothing is saved or chosen, what the account's connections give now; kept once the item starts on it.
 	const current = child ? context : await withConnections(c, profile, context, role);
-	// The place resolved, a saved model its list does not offer is left out, with its effort (`placedList`).
-	const list = child ? null : await placedList(profile, current, role, makeSession);
-	if (list) {
-		const offered = {
-			account: withoutUnofferedModels(current.account, list),
-			repository: withoutUnofferedModels(current.repository, list),
-		};
-		Object.assign(context, offered);
-		Object.assign(current, offered);
-	}
 	// A model and effort chosen belong to the agent that runs them: the one the item resolves to, the default included.
 	if (context.item && !child) Object.assign(context.item, filedAgentSettings(current, input.model, input.effort));
-	const run = child?.resolved ?? runAtPlace(resolveRun(current, role), list);
+	// The run at the place it resolves to, held to that place's list (`runFor`, `placedList`).
+	const run = child?.resolved ?? runFor(current, role, await placedList(profile, current, role, makeSession));
 	const job: DefaultBuilder = {
 		context,
 		role,
@@ -2229,6 +2231,8 @@ export const itemActions = {
 				reviewer: NonNullable<import("../factory/types.js").FactoryItem["reviewer"]>;
 				reviewerSessionId: string | null;
 				defaults: RunSettings;
+				/** The run its builder was made from, held to its place (`runFor`). */
+				run: PlacedRun;
 		  }
 		| null
 	> {
@@ -2246,10 +2250,7 @@ export const itemActions = {
 				? startedOn(input.job.context, builder)
 				: await withConnections(c, owner, input.job.context, input.job.role);
 			const job = { ...input.job, context };
-			const run = runAtPlace(
-				resolveRun(job.context, job.role),
-				await placedList(owner, context, job.role, makeSession),
-			);
+			const run = runFor(job.context, job.role, await placedList(owner, context, job.role, makeSession));
 			const { session, destination } = await defaultBuilder(c, owner, input.id, job, run, makeSession, "retry");
 			if (!session) return { wait: destination.wait! };
 			const review = await bindReviewer(c, owner, session, input.id, false, job, makeSession);
@@ -2257,7 +2258,7 @@ export const itemActions = {
 			const started = { defaults: job.context.deployment ?? {} };
 			return review.wait
 				? { wait: review.wait, reviewer: true, ...started }
-				: { session, reviewerSessionId: review.reviewerSessionId, reviewer: review.reviewer!, ...started };
+				: { session, reviewerSessionId: review.reviewerSessionId, reviewer: review.reviewer!, ...started, run };
 		});
 	},
 	async internalDiscardPlacement(c: ItemsCtx, itemId: string, remove: (id: string) => Promise<void>) {

@@ -3467,13 +3467,9 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 					place: session.place,
 					reviewer: result.reviewer,
 					reviewerSessionId: result.reviewerSessionId,
-					agent: newAgent(
-						session.harness ?? "windlass",
-						session.model,
-						resolveRun({ ...job.context, deployment: result.defaults }, job.role).effort,
-						session.item?.signIn,
-					),
+					agent: newAgent(session.harness ?? "windlass", session.model, result.run.effort, session.item?.signIn),
 					defaults: result.defaults,
+					resolved: result.run,
 				});
 			}
 			return true;

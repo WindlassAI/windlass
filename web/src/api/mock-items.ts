@@ -14,8 +14,7 @@ import {
 	resolveRun,
 	runPlace,
 	withConnectedDefault,
-	runAtPlace,
-	withoutUnofferedModels,
+	runFor,
 	type RunContext,
 } from "../../../server/src/factory/resolve-run";
 import type { Connections } from "../../../server/src/sandbox/connected-default.js";
@@ -5547,21 +5546,19 @@ export function createMockItems(deps: MockItemsDeps) {
 					deps.connections(auth),
 					role,
 				);
-				// A saved model the list where it runs does not offer is left out (user-items.ts `placedList`).
+				// The run is held to the list where it runs (user-items.ts `placedList`, `runFor`).
 				const filedAt = resolveRun(context, role).place;
 				const offered = deps.models(
 					auth,
 					"windlass",
 					filedAt === "hosted" ? null : typeof filedAt === "object" ? filedAt.machine : "any-machine",
 				);
-				context.account = withoutUnofferedModels(context.account, offered);
-				context.repository = withoutUnofferedModels(context.repository, offered);
 				Object.assign(
 					filed,
 					{ reviewModel: input.reviewModel },
 					filedAgentSettings(context, input.model ?? null, input.effort ?? null),
 				);
-				const resolved = runAtPlace(resolveRun(context, role), offered);
+				const resolved = runFor(context, role, offered);
 				input.model = resolved.model ?? undefined;
 				input.effort = resolved.effort ?? undefined;
 				const policy = !input.place ? deps.defaultPlace(auth, input.repository.id) : undefined;
