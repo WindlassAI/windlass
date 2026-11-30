@@ -30,7 +30,7 @@ import {
 } from "../../../server/src/sandbox/harnesses.js";
 import { hostedItemAgentProblem, sessionAgentProblem } from "../lib/availability";
 import { workspaceNetwork } from "../lib/machines";
-import { connectionsOf } from "../lib/connections";
+import { chatgptPlanUsable, connectionsOf } from "../lib/connections";
 import { applyOffers, offered, type OfferRow } from "../../../server/src/factory/readiness-track";
 import { setupReport } from "../../../server/src/factory/readiness";
 import type { SetupDiagnosis } from "../../../server/src/repo-setup/types";
@@ -300,6 +300,11 @@ export interface MockOptions {
 	plans?: "ok" | "limited" | "invalid";
 	/** True plays an account plans are off for (`?plans=off`, `WLP_PLAN_USERS` not naming it): its ChatGPT sign-in pays only on its machines. */
 	plansOff?: boolean;
+	/**
+	 * True plays a connected Claude plan whose last check Anthropic refused (`?claudePlan=refused`, `claudePlanCheck`
+	 * writing `check_ok = 0`): connected, but it pays for nothing until a check passes.
+	 */
+	claudePlanRefused?: boolean;
 	/** How the agent on the user's machine finds that machine when its page opens (`MockMachineSession`). Default "answering". */
 	machineSession?: MockMachineSession;
 	/** How the user's work items and API tokens stand when the page loads (mock-items.ts, `MockItemsState`). Default "all". */
@@ -1345,7 +1350,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			const inputs = {
 				keys: [...world.account.providers.values()],
 				plans: { allowed: !options.plansOff, plans: plansOf(world) },
-				chatgpt: world.planConnected || !!world.chatgptOnly,
+				// As the server's `chatgptSignIn`: signed in, and the plan usable (`chatgptPlanUsable`).
+				chatgpt: chatgptPlanUsable(world.planConnected || !!world.chatgptOnly, {
+					allowed: true,
+					plans: plansOf(world),
+				}),
 				canConnectChatgpt: true,
 			};
 			return connectionsOf(inputs, machineState === "off" ? [] : machinesView(auth), hostedProfile);
@@ -1437,7 +1446,8 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	function hostedCredentialsOf(world: World): HostedCredential[] {
 		return [
 			...world.account.providers.values(),
-			...(options.plansOff ? [] : plansOf(world)).map(p => ({
+			// Plans whose check passed, as the server counts them.
+			...(options.plansOff ? [] : plansOf(world).filter(p => p.ok)).map(p => ({
 				provider: p.provider,
 				plan: true as const,
 				checkedAt: p.checkedAt,
@@ -1500,6 +1510,21 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				world.github = connectionFor(world.profile);
 			worlds.set(uid, world);
 			if (options.keys && kind === "user") seedKeys(world);
+			if (options.claudePlanRefused && kind === "user") {
+				const at = realNow() - 3 * HOUR;
+				world.account.plans.set("anthropic", {
+					provider: "anthropic",
+					account: null,
+					addedAt: at,
+					checkedAt: at,
+					ok: false,
+					health: "ok",
+					limitedUntil: null,
+					resetKnown: false,
+					windows: [],
+					healthAt: null,
+				});
+			}
 			if (!options.fresh) seed(world);
 			// The items, each with its agent session, are there with the agents (`seedItemSession`).
 			items.prepare(auth);
@@ -5118,7 +5143,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	/** What pays for Windlass at a place, as the server reads it (`windlassCredentials`); null for the demo. */
 	function windlassPaying(world: World, onMachine: boolean) {
 		if (world.profile.demo) return null;
-		const chatgpt = { connected: world.planConnected || !!world.chatgptOnly, plansAllowed };
+		// Signed in counts only while the plan is usable, as launch and the turn judge it (`chatgptPlanUsable`).
+		const signedIn = world.planConnected || !!world.chatgptOnly;
+		const chatgpt = { connected: chatgptPlanUsable(signedIn, { allowed: true, plans: plansOf(world) }), plansAllowed };
 		return windlassCredentials({ credentials: hostedCredentialsOf(world), chatgpt }, onMachine, machineState !== "off");
 	}
 	/** Why Windlass cannot launch on `asked` at a place, as the server judges it first (`windlassLaunchRefusal`). */

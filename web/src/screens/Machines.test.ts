@@ -183,7 +183,9 @@ it("offers no payer choice on Connections: an agent the account pays for follows
 	expect(host.querySelector('[role="radiogroup"] label[data-source]')).toBeNull();
 	// Codex keeps no login on the machine: it pays as hosted does.
 	expect(mac!.harnesses?.find(h => h.id === "codex")).toMatchObject({ paysWith: true });
-	expect(host.querySelector(`#codex-${mac!.machineId} .conn-detail`)?.textContent).toBe("Same as Hosted");
+	const codex = host.querySelector(`#codex-${mac!.machineId}`);
+	expect(codex?.querySelector(".conn-state")?.textContent).toBe("Same as Hosted");
+	expect(codex?.querySelector(".conn-detail")?.textContent).toBe("OpenAI key");
 
 	act(() => root.unmount());
 	history.replaceState(null, "", "/machines");

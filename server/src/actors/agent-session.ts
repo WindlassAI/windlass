@@ -49,7 +49,6 @@ import {
 	SESSION_HOSTED_SIZE,
 	PLAN_ASK,
 	PLAN_LIMITED,
-	type HarnessId,
 	publishRefusal,
 } from "../contract.js";
 import { billing } from "../billing/config.js";
@@ -107,7 +106,6 @@ import { plansAllowed } from "../credentials/plans.js";
 import { AcpPromptRequired } from "../sandbox/acp-harness.js";
 import { initialSessionModes } from "../sandbox/profiles.js";
 import {
-	chatgptPays,
 	windlassProvider,
 	hostedKeyMessage,
 	selectedKey,
@@ -184,8 +182,8 @@ import {
 	busy,
 	PlanWaitError,
 } from "./agent-session/common.js";
-import { PAY_WITH_HARNESSES } from "../pay-with.js";
 import type { PayerAnswer } from "./user-payer.js";
+import { hostedChatgptStep, machineChatgptPays, machinePaysWith, payWithChoseKey } from "../paying.js";
 import { readSecrets, sessionRedactor } from "./agent-session/secrets.js";
 import { childSetupSeed } from "./agent-session/setup.js";
 import {
@@ -380,19 +378,21 @@ async function chatgptPlanCredential(
 ): Promise<TurnCredential> {
 	if (meta.demo || meta.environmentBuild) return { model };
 	const answer = await userActor(c, meta.uid).internalTurnPayer({ sessionId: meta.sessionId, model, keyOnce });
-	// The key Pay with chose ("use my key" this once, or the rule) pays whether or not the plan could.
-	if (answer && "pay" in answer.decision && answer.ref && !answer.ref.plan) return payerCredential(meta, answer, model);
+	// The key Pay with chose ("use my key" this once, or the rule) pays whether or not the plan could (paying.ts
+	// `payWithChoseKey`, the first step of `hostedChatgptStep`, which the Connections page reads too).
+	if (answer && payWithChoseKey(answer)) return payerCredential(meta, answer, model);
 	const ref = { provider: "openai", plan: true } as const;
 	// The sign-in, whether or not it may pay on Hosted; `chatgptPays` decides, as for the default and at launch.
 	const generation = await modelKeyActor(c, meta.uid).internalCredentialGeneration(ref, true);
-	if (!generation || !chatgptPays({ connected: true, plansAllowed: plansAllowed(meta.uid) }, false)) {
+	const step = hostedChatgptStep(answer, generation, plansAllowed(meta.uid));
+	if (step === "unpaid") {
 		// The person hears what the launch check says; the operator, the setting that decides it.
 		if (generation)
 			console.log(`[wlp] plan.off uid=${meta.uid} session=${meta.sessionId}: WLP_PLAN_USERS does not name this user`);
 		throw await windlassUnpaid(c, meta, model);
 	}
 	if (answer) return payerCredential(meta, answer, model);
-	return { model, key: { ...ref, generation } };
+	return { model, key: { ...ref, generation: generation! } };
 }
 
 /**
@@ -421,17 +421,12 @@ async function machineChatgptPlan(c: Ctx, meta: SessionMeta, model: string): Pro
 	if (meta.demo || meta.environmentBuild) return { model };
 	const ref = { provider: "openai", plan: true } as const;
 	const generation = await modelKeyActor(c, meta.uid).internalCredentialGeneration(ref, true);
-	if (!generation) throw await windlassUnpaid(c, meta, model);
+	if (!machineChatgptPays(generation)) throw await windlassUnpaid(c, meta, model);
 	return { model, key: { ...ref, generation } };
 }
 
-/**
- * Whether Pay with decides a plan agent's turn on a machine, as it does hosted: a plan's token goes to the plan relay
- * there. Only a login of the agent's own kept on the machine wins (Claude Code's `windlass-runner login claude`).
- */
-export function machinePaysWith(harness: HarnessId, offered: Pick<OfferedHarness, "signIn"> | undefined): boolean {
-	return PAY_WITH_HARNESSES.includes(harness) && offered?.signIn !== "token";
-}
+/** Whether Pay with decides a plan agent's turn on a machine (paying.ts, where the page and its test read it too). */
+export { machinePaysWith };
 
 /**
  * What pays for a turn. Hosted, Pay with decides for every agent (user-payer.ts), and Windlass's ChatGPT models pay

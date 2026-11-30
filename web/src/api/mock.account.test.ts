@@ -411,6 +411,27 @@ describe("the mock's Windlass launch and turn, as the server judges them", () =>
 		plansOff.dispose();
 	});
 
+	it("refuses hosted Claude Code on a Claude plan whose check Anthropic refused, and runs it on a key, as the server does", async () => {
+		const anthropicKey = ["sk", "ant", "api03", "x".repeat(32)].join("-");
+		for (const plansOff of [false, true]) {
+			const refused = createMockClient({ pace: 0, claudePlanRefused: true, plansOff });
+			const user = refused.user(off);
+			await expect(
+				user.createSession({ harness: "claude", profile: "docker-hardened", place: { kind: "hosted" } }),
+			).rejects.toMatchObject({
+				reason: "harness_signed_out",
+			});
+			await user.saveModelProvider({ provider: "anthropic", key: anthropicKey });
+			const made = await user.createSession({
+				harness: "claude",
+				profile: "docker-hardened",
+				place: { kind: "hosted" },
+			});
+			expect(made.harness).toBe("claude");
+			refused.dispose();
+		}
+	});
+
 	it("launches Windlass on a key's model with plans off, and with a key alone, as the server does", async () => {
 		// Built, not written out: the key's shape without a literal key in the source.
 		const anthropicKey = ["sk", "ant", "api03", "x".repeat(32)].join("-");

@@ -20,6 +20,25 @@ import { PROVIDERS_CHANGED, readKeysAndPlans, useChatgpt, watchModelChanges } fr
 /** Reads the keys and plans again, wherever they are shown. */
 const rereadProviders = () => window.dispatchEvent(new Event(PROVIDERS_CHANGED));
 
+/**
+ * The connections as every page reads them (`useConnectionInputs`), from the keys and plans read, the ChatGPT sign-in's
+ * status and the deployment's info: null until both are read (the demo user has no ChatGPT sign-in to wait for).
+ */
+export function connectionInputsOf(
+	read: Pick<ConnectionInputs, "keys" | "plans"> | null,
+	chatgpt: { status: { connected: boolean } | null; error: string | null },
+	demo: boolean,
+	machinesOffered: boolean,
+): ConnectionInputs | null {
+	if (!read || !(demo || chatgpt.status || chatgpt.error)) return null;
+	return {
+		...read,
+		chatgpt: chatgptPlanUsable(Boolean(chatgpt.status?.connected), read.plans),
+		canConnectChatgpt: !demo,
+		machinesOffered,
+	};
+}
+
 export function useConnectionInputs(): {
 	inputs: ConnectionInputs | null;
 	error: string | null;
@@ -51,16 +70,7 @@ export function useConnectionInputs(): {
 		[client, auth, explain],
 	);
 	const demo = auth.profile.demo;
-	// The demo user has no ChatGPT sign-in to wait for.
-	const inputs =
-		read && (demo || chatgpt.status || chatgpt.error)
-			? {
-					...read,
-					chatgpt: chatgptPlanUsable(Boolean(chatgpt.status?.connected), read.plans),
-					canConnectChatgpt: !demo,
-					machinesOffered: platform.info?.machines != null,
-				}
-			: null;
+	const inputs = connectionInputsOf(read, chatgpt, demo, platform.info?.machines != null);
 	return {
 		inputs,
 		error,
