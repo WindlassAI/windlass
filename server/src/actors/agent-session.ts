@@ -272,7 +272,7 @@ export {
 } from "./agent-session/sandbox.js";
 import { exportPage, exportSchema } from "../export/actions.js";
 import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
-import { importFinish, importRows } from "../import/actor-rows.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
 import { agentSessionSpec } from "../export/specs/agent-session.js";
 import {
 	heldWake,
@@ -2441,6 +2441,8 @@ export const agentSession = actor({
 			exportPage(c, agentSessionSpec, { table, after, options }, read => serial(c, () => read(c.db))),
 		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
 			importRows(c, agentSessionSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, agentSessionSpec, { exportId, table, part }),
 		internalImportFinish: (c, exportId: string) => importFinish(c, agentSessionSpec, exportId),
 		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
 		internalImportStatus: c => holdStatus(c),

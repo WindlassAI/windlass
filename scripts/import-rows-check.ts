@@ -3,25 +3,44 @@
  * what the import script expects to read back is what the actor writes, table by table, for every rule a restore
  * applies (the token generation, idle sessions, cleared NOT NULL columns, billing marked sent, machines removed or
  * kept); schedule-handle tables are refused; a held type takes rows only for the export that holds it; and only the
- * import's token reaches the actions.
+ * import's token reaches the actions. Every write goes through the import's own sender (`writeRows`), each call
+ * measured as RivetKit encodes it against the registry's incoming limit, at the sizes of a live export: a session with
+ * thousands of timeline items and items larger than one call, an account with many sessions, and a session's inbox
+ * whose columns were added by later migrations (so its rows come out in another column order than a new table's).
  *
  *   cd server && npx tsx --test ../scripts/import-rows-check.ts
  */
 import "./check-secret.js";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { IMPORT_SUBJECT } from "../server/src/auth.js";
 import type { ExportRow } from "../server/src/export/actor-tables.js";
 import { EXPORT_SPECS } from "../server/src/export/specs/index.js";
-import { expected, orphanIndexRows, pages } from "../server/src/import/cli.js";
-import { importFinish, importRows, importedTables } from "../server/src/import/actor-rows.js";
+import { CALL_BYTES, expected, orphanIndexRows, pages, writeRows } from "../server/src/import/cli.js";
+import {
+	type ColumnInfo,
+	type ImportPart,
+	importFinish,
+	importPart,
+	importRows,
+	importedTables,
+} from "../server/src/import/actor-rows.js";
+import { rowParts, wireBytes } from "../server/src/import/wire.js";
 import { type ImportPolicy, importRow } from "../server/src/import/policy.js";
 import { migratedColumns } from "../server/src/import/schema.js";
 import { registry } from "../server/src/registry.js";
 import { issueServiceToken } from "../server/src/tokens.js";
 
 const EXPORT_ID = "x_aabbccddeeff0011";
+/** RivetKit's limit on an incoming action (registry.ts), and its encoder for an action's arguments. */
+const LIMIT = (registry.config as { maxIncomingMessageSize: number }).maxIncomingMessageSize;
+const rivetkit = createRequire(createRequire(import.meta.url).resolve("../server/node_modules/rivetkit/package.json"));
+const cbor = rivetkit("cbor-x") as { encode(value: unknown): Uint8Array };
+/** An action's request as the client sends it: the arguments as CBOR (in a BARE envelope of a few bytes). */
+const requestBytes = (args: unknown[]) => cbor.encode(args).byteLength;
 const POLICY: ImportPolicy = { at: 1_000_000, keepPairings: false, revokeApiTokens: false };
 
 async function actor(t: TestContext, type: string, opts: { held?: string | null; subject?: string } = {}) {
@@ -62,19 +81,59 @@ async function actor(t: TestContext, type: string, opts: { held?: string | null;
 	return { c, sql, slept: () => slept };
 }
 
+type Calls = { rows: number; parts: number; largest: number };
+/** The calls of the last `roundTrip`. */
+let lastCalls: Calls = { rows: 0, parts: 0, largest: 0 };
+
+/** The actor's import actions called directly, each call's request measured and refused past the limit as RivetKit does. */
+function direct(c: Awaited<ReturnType<typeof actor>>["c"], type: string, calls: Calls) {
+	const spec = EXPORT_SPECS[type]!;
+	const measure = (args: unknown[]) => {
+		const bytes = requestBytes(args);
+		calls.largest = Math.max(calls.largest, bytes);
+		if (bytes > LIMIT) throw new Error(`Incoming message too long. Exceeded limit of ${LIMIT} bytes (${bytes})`);
+		assert.ok(wireBytes(args) >= bytes, "the import's bound is above the encoded size");
+	};
+	return {
+		internalImportRows: async (exportId: string, table: string, rows: ExportRow[]) => {
+			measure([exportId, table, rows]);
+			calls.rows++;
+			return importRows(c, spec, { exportId, table, rows });
+		},
+		internalImportPart: async (exportId: string, table: string, part: ImportPart) => {
+			measure([exportId, table, part]);
+			calls.parts++;
+			return importPart(c, spec, { exportId, table, part });
+		},
+	};
+}
+
 /** Writes rows as the import does and compares what the actor reads back with what the import expects. */
 async function roundTrip(t: TestContext, type: string, table: string, rows: ExportRow[], policy = POLICY) {
 	const { c, slept } = await actor(t, type);
 	const columns = (await migratedColumns(type))[table]!;
 	const formed = rows.map(row => importRow(type, table, row, policy, columns)).filter((r): r is ExportRow => !!r);
-	for (const page of pages(formed))
-		await importRows(c, EXPORT_SPECS[type]!, { exportId: EXPORT_ID, table, rows: page });
+	const calls: Calls = { rows: 0, parts: 0, largest: 0 };
+	await writeRows(direct(c, type, calls), EXPORT_ID, table, formed);
 	const back = await importFinish(c, EXPORT_SPECS[type]!, EXPORT_ID);
-	const want = expected(formed);
+	const want = expected(formed, columns);
 	assert.equal(back.counts[table], want.count, `${type}.${table}: rows read back`);
 	assert.equal(back.sha256[table], want.sha256, `${type}.${table}: hash read back`);
 	assert.equal(slept(), 1, "finishing puts the actor to sleep");
+	lastCalls = calls;
 	return formed;
+}
+
+/** A timeline item of about `bytes` bytes of JSON, with text outside the BMP so pieces may fall inside a pair. */
+function timelineItem(seq: number, bytes: number): ExportRow {
+	const text = "Ran the tests 🧪 and read the log. ".repeat(Math.max(1, Math.ceil(bytes / 36)));
+	return {
+		seq,
+		turn: Math.floor(seq / 40) + 1,
+		kind: "tool.result",
+		at: 1_760_000_000_000 + seq,
+		item: JSON.stringify({ kind: "tool.result", seq, output: text.slice(0, bytes) }),
+	};
 }
 
 test("the token generation goes up by one, over the seed migration writes", async t => {
@@ -259,4 +318,175 @@ test("pages and orphan index rows", () => {
 		]),
 		[{ type: "agentSession", key: ["u", "s_2"], detail: "user.sessions names an actor the export lacks" }],
 	);
+});
+
+test("a long timeline with items larger than one call: every call under the limit, read back as written", async t => {
+	// A live session: 3,600 items, 7 MB in all, a few of 100 KB and two larger than one call (400 KB and 1.5 MB).
+	const sizes = new Map([
+		[100, 100_000],
+		[900, 100_000],
+		[1_800, 400_000],
+		[2_700, 1_500_000],
+		[3_599, 120_000],
+	]);
+	const rows = Array.from({ length: 3_600 }, (_, i) => timelineItem(i + 1, sizes.get(i) ?? 1_200));
+	const total = rows.reduce((sum, row) => sum + Buffer.byteLength(JSON.stringify(row)), 0);
+	assert.ok(total > 6_000_000, `${total} bytes`);
+	await roundTrip(t, "agentSession", "timeline", rows);
+	assert.ok(lastCalls.parts >= 2 + 8, `the two large items went as parts (${lastCalls.parts} parts)`);
+	assert.ok(lastCalls.largest <= LIMIT, `largest call ${lastCalls.largest} bytes`);
+	assert.ok(lastCalls.rows + lastCalls.parts > total / LIMIT, `${lastCalls.rows} pages, ${lastCalls.parts} parts`);
+});
+
+test("an account with many sessions: its index goes in pages under the limit", async t => {
+	// 136 sessions, each summary as a busy account's: title, repository, pull request, last outcome, usage.
+	const rows = Array.from({ length: 136 }, (_, i) => ({
+		id: `s_${i.toString(16).padStart(20, "0")}`,
+		created_at: 1_750_000_000_000 + i,
+		summary: JSON.stringify({
+			id: `s_${i}`,
+			status: i % 3 ? "idle" : "running",
+			title: `Session ${i}: ${"fix the flaky deploy check and tidy the runner logs ".repeat(8)}`,
+			repository: { owner: "acme", name: "platform", branch: `fix/${i}` },
+			pullRequest: { number: 1000 + i, url: `https://github.com/acme/platform/pull/${1000 + i}` },
+			lastPrompt: "x".repeat(2_000),
+		}),
+		key: null,
+		sent: null,
+		launch_until: null,
+		launch_claim: null,
+		disconnect_pending: 0,
+		changed: i,
+	}));
+	assert.ok(Buffer.byteLength(JSON.stringify(rows)) > LIMIT, "the index alone is larger than one call");
+	const formed = await roundTrip(t, "user", "sessions", rows);
+	assert.ok(lastCalls.rows >= 2, `${lastCalls.rows} pages`);
+	assert.ok(formed.every(row => JSON.parse(String(row.summary)).status === "idle"));
+});
+
+/** A session's inbox as an old session holds it: the columns later migrations added come last. */
+const OLD_INBOX_ORDER = [
+	"key",
+	"item",
+	"title",
+	"text",
+	"agent",
+	"max_steps",
+	"fetch_base",
+	"starts_run",
+	"state",
+	"turn",
+	"slot",
+	"ended",
+	"at",
+	"checkout",
+	"asks_left",
+	"untrusted",
+	"unsandboxed",
+	"fresh",
+	"budget",
+];
+
+test("inbox rows of a session whose columns were added later read back as written", async t => {
+	const columns = (await migratedColumns("agentSession")).inbox!;
+	const values: ExportRow = {
+		key: "deliver:i_1:1",
+		item: "i_1",
+		title: "Fix the light",
+		text: "Build the change the plan describes. ".repeat(40),
+		agent: "builder",
+		max_steps: 60,
+		fetch_base: "main",
+		starts_run: 1,
+		state: "ended",
+		turn: 3,
+		slot: "slot-1",
+		ended: JSON.stringify({ kind: "turn.ended", outcome: "done" }),
+		at: 1_760_000_000_000,
+		checkout: null,
+		asks_left: 2,
+		untrusted: JSON.stringify(["an issue comment"]),
+		unsandboxed: 0,
+		fresh: JSON.stringify({ text: "The whole task.", untrusted: [], unsandboxed: false }),
+		budget: JSON.stringify({ tokens: 1_000_000 }),
+	};
+	const old = (row: ExportRow) => Object.fromEntries(OLD_INBOX_ORDER.map(name => [name, row[name]!])) as ExportRow;
+	const rows = [1, 2, 3].map(n => old({ ...values, key: `deliver:i_1:${n}`, turn: n }));
+	assert.notDeepEqual(
+		Object.keys(rows[0]!),
+		columns.map(column => column.name),
+		"the exported rows' columns are in another order than a new table's",
+	);
+	// And one from before the later columns, exported by an older build: the target fills their defaults. (In key
+	// order, as an export reads a table and the actor reads it back.)
+	const { checkout, asks_left, untrusted, unsandboxed, fresh, budget, ...before } = old({ ...values, key: "d:0" });
+	void [checkout, asks_left, untrusted, unsandboxed, fresh, budget];
+	await roundTrip(t, "agentSession", "inbox", [before, ...rows]);
+	// The hash of the rows as sent, in their own column order, is what the import compared before: not what reads back.
+	const naive = createHash("sha256");
+	for (const row of rows) naive.update(`${JSON.stringify(row)}\n`);
+	assert.notEqual(naive.digest("hex"), expected(rows, columns).sha256);
+});
+
+test("every table of every type, its rows in reverse column order, reads back as written", async t => {
+	for (const [type, spec] of Object.entries(EXPORT_SPECS)) {
+		const schema = await migratedColumns(type);
+		for (const table of importedTables(spec)) {
+			if (!schema[table]) continue;
+			const row = Object.fromEntries(schema[table].map(column => [column.name, sample(column)]).reverse()) as ExportRow;
+			if (type === "user" && table === "token_generation") row.id = 1;
+			try {
+				await roundTrip(t, type, table, [row]);
+			} catch (error) {
+				throw new Error(`${type}.${table}: ${(error as Error).message}`);
+			}
+		}
+	}
+});
+
+/** A value a column takes: a number for a numeric column (1 for a CHECK (id = 1) key), text otherwise. */
+function sample(column: ColumnInfo): ExportRow[string] {
+	if (/INT|REAL|FLOA|DOUB|NUM/i.test(column.type)) return 1;
+	return column.notnull || column.pk ? `${column.name}-value` : null;
+}
+
+test("parts: joined whole once the last is in, nothing written before; out of order or lost, the row is refused", async t => {
+	const spec = EXPORT_SPECS.agentSession!;
+	const { c } = await actor(t, "agentSession");
+	const row = timelineItem(1, 700_000);
+	const parts = rowParts(row, CALL_BYTES, "p1");
+	assert.ok(parts.length >= 3, `${parts.length} parts`);
+	assert.equal(parts.map(part => part.data).join(""), JSON.stringify(row), "the parts join to the row");
+	for (const part of parts) assert.ok(requestBytes([EXPORT_ID, "timeline", part]) <= LIMIT);
+	for (const part of parts.slice(0, -1)) await importPart(c, spec, { exportId: EXPORT_ID, table: "timeline", part });
+	const half = await importFinish(c, spec, EXPORT_ID);
+	assert.equal(half.counts.timeline, 0, "nothing of the row is written before its last part");
+	await assert.rejects(
+		importPart(c, spec, { exportId: EXPORT_ID, table: "timeline", part: { ...parts.at(-1)!, id: "other" } }),
+		code("bad_request"),
+	);
+	// The parts were dropped with the refusal: the last one alone is refused too.
+	await assert.rejects(
+		importPart(c, spec, { exportId: EXPORT_ID, table: "timeline", part: parts.at(-1)! }),
+		code("bad_request"),
+	);
+	for (const part of parts) await importPart(c, spec, { exportId: EXPORT_ID, table: "timeline", part });
+	assert.equal((await importFinish(c, spec, EXPORT_ID)).counts.timeline, 1);
+	await assert.rejects(
+		importPart(c, spec, { exportId: "x_ffffffffffffffff", table: "timeline", part: parts[0]! }),
+		code("import_conflict"),
+	);
+	await assert.rejects(
+		importPart(c, spec, { exportId: EXPORT_ID, table: "outbox_schedule", part: parts[0]! }),
+		code("bad_request"),
+	);
+	// A piece never ends inside a surrogate pair, at any budget.
+	const emoji = { item: "🧪".repeat(5_000) };
+	for (const budget of [20_000, 20_001, 20_002])
+		assert.equal(
+			rowParts(emoji, budget, "e")
+				.map(part => part.data)
+				.join(""),
+			JSON.stringify(emoji),
+		);
 });

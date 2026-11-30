@@ -1,5 +1,5 @@
 /** The import run behind src/import.ts: options, preflight, each actor written and read back, the release. */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,18 +15,22 @@ import { registry } from "../registry.js";
 import { serverSealingKeyIds } from "../signin/seal.js";
 import { issueServiceToken } from "../tokens.js";
 import { errorText } from "../util.js";
-import { type ImportCheck, importedTables } from "./actor-rows.js";
+import { type ColumnInfo, type ImportCheck, importedTables, rowLine, storedForm } from "./actor-rows.js";
 import { EXPORT_ID, HELD_TYPES, type HoldStatus } from "./hold.js";
 import { type ImportPolicy, importRow } from "./policy.js";
 import { migratedColumns } from "./schema.js";
 import { type ActorFile, actorFiles, ExportProblem, type Manifest, readActor, readManifest, untar } from "./read.js";
 import { createHeld, createRestored, RESTORED_KINDS, type RestoredKind } from "./restore.js";
+import { callBudget, type ImportPart, pageRows, rowParts, wireBytes } from "./wire.js";
 
 /** Accounts first, then what they index, then the directories that name them. */
 const ORDER = ["user", "agentSession", "workItem", "machine", "userGitlab", "gitlabInbox"];
 const SINGLETON: Record<RestoredKind, string> = { agentSession: "meta", workItem: "item", machine: "machine" };
 const PAGE_ROWS = 500;
-const PAGE_BYTES = 2 * 1024 * 1024;
+/** What one import call's rows may take, under RivetKit's limit on an incoming action (registry.ts, import/wire.ts). */
+export const CALL_BYTES = callBudget(
+	(registry.config as { maxIncomingMessageSize?: number }).maxIncomingMessageSize ?? 64 * 1024,
+);
 
 export type ActorResult = {
 	type: string;
@@ -56,6 +60,7 @@ type Handle = {
 		table: string,
 		rows: ExportRow[],
 	): Promise<{ inserted: number; skipped: number }>;
+	internalImportPart(exportId: string, table: string, part: ImportPart): Promise<{ inserted: number; skipped: number }>;
 	internalImportFinish(exportId: string): Promise<ImportCheck>;
 	internalImportStatus(): Promise<HoldStatus>;
 	internalImportRelease(exportId: string): Promise<{ released: boolean }>;
@@ -64,30 +69,43 @@ type Handle = {
 const log = (line: string) => process.stderr.write(`[import] ${line}\n`);
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-/** What the import expects to read back: the rows it sends, counted and hashed as the export hashes. */
-export function expected(rows: readonly ExportRow[]) {
+/**
+ * What the import expects to read back: the rows it sends (after the policy) as the target table holds them, columns
+ * the rows leave out at the table's defaults (`storedForm`), counted and hashed as the actor hashes them (`rowLine`).
+ */
+export function expected(rows: readonly ExportRow[], columns: readonly ColumnInfo[] = []) {
 	const hash = createHash("sha256");
-	for (const row of rows) hash.update(`${JSON.stringify(row)}\n`);
+	for (const row of rows) hash.update(rowLine(storedForm(row, columns)));
 	return { count: rows.length, sha256: hash.digest("hex") };
 }
 
-/** Pages of at most PAGE_ROWS rows and, past the first row, PAGE_BYTES bytes. */
-export function pages(rows: readonly ExportRow[]): ExportRow[][] {
-	const out: ExportRow[][] = [];
-	let page: ExportRow[] = [];
-	let bytes = 0;
-	for (const row of rows) {
-		const size = Buffer.byteLength(JSON.stringify(row));
-		if (page.length && (page.length >= PAGE_ROWS || bytes + size > PAGE_BYTES)) {
-			out.push(page);
-			page = [];
-			bytes = 0;
-		}
-		page.push(row);
-		bytes += size;
-	}
-	if (page.length) out.push(page);
-	return out;
+/** Pages of at most PAGE_ROWS rows and `budget` bytes; a row larger than the budget alone, for `writeRows` to cut. */
+export function pages(rows: readonly ExportRow[], budget = CALL_BYTES): ExportRow[][] {
+	return pageRows(rows, budget, PAGE_ROWS);
+}
+
+/**
+ * Sends one table's rows to an actor, every call under the incoming limit: pages of rows, and each row larger than a
+ * call in parts (`internalImportPart`), which the actor writes whole once the last part is in.
+ */
+export async function writeRows(
+	actor: Pick<Handle, "internalImportRows" | "internalImportPart">,
+	exportId: string,
+	table: string,
+	rows: readonly ExportRow[],
+	budget = CALL_BYTES,
+): Promise<{ inserted: number; skipped: number }> {
+	const total = { inserted: 0, skipped: 0 };
+	const add = (done: { inserted: number; skipped: number }) => {
+		total.inserted += done.inserted;
+		total.skipped += done.skipped;
+	};
+	for (const page of pages(rows, budget))
+		if (page.length === 1 && wireBytes(page[0]) > budget)
+			for (const part of rowParts(page[0]!, budget, randomUUID()))
+				add(await actor.internalImportPart(exportId, table, part));
+		else add(await actor.internalImportRows(exportId, table, page));
+	return total;
 }
 
 /** Index rows of imported users whose actor is not in the export: reported, as the export reports them. */
@@ -341,9 +359,9 @@ export async function main(argv: string[], stdin: () => Promise<Buffer>): Promis
 		for (const table of importedTables(spec)) {
 			if (!(table in file.tables)) continue;
 			const written = formed(table);
-			want[table] = expected(written);
+			want[table] = expected(written, schema[table] ?? []);
 			rows += written.length;
-			for (const page of pages(written)) await actor.internalImportRows(exportId, table, page);
+			await writeRows(actor, exportId, table, written);
 		}
 		const got = await actor.internalImportFinish(exportId);
 		const differ = Object.entries(want)

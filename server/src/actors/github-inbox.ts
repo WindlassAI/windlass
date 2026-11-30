@@ -24,7 +24,7 @@ import type { ActorClient } from "./internal.js";
 import { resolveFiler } from "./issue-intake.js";
 import { exportPage, exportSchema } from "../export/actions.js";
 import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
-import { importFinish, importRows } from "../import/actor-rows.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
 import { githubHooksSpec, githubInboxSpec } from "../export/specs/integrations.js";
 import {
 	heldWake,
@@ -756,6 +756,8 @@ export const githubInbox = actor({
 			exportPage(c, githubInboxSpec, { table, after, options }),
 		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
 			importRows(c, githubInboxSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, githubInboxSpec, { exportId, table, part }),
 		internalImportFinish: (c, exportId: string) => importFinish(c, githubInboxSpec, exportId),
 		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
 		internalImportStatus: c => holdStatus(c),
@@ -977,6 +979,8 @@ export const githubHooks = actor({
 			exportPage(c, githubHooksSpec, { table, after, options }),
 		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
 			importRows(c, githubHooksSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, githubHooksSpec, { exportId, table, part }),
 		internalImportFinish: (c, exportId: string) => importFinish(c, githubHooksSpec, exportId),
 		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
 		internalImportStatus: c => holdStatus(c),

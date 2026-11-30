@@ -7,7 +7,7 @@ import { isActorGone } from "./internal.js";
 import { existingItem, isEnded } from "./issue-intake.js";
 import { exportPage, exportSchema } from "../export/actions.js";
 import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
-import { importFinish, importRows } from "../import/actor-rows.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
 import { jiraSiteSpec } from "../export/specs/integrations.js";
 
 export type Registration = { mapping: JiraMapping; hook: number; digest: string; expires: number; siteUrl: string };
@@ -42,6 +42,8 @@ export const jiraSite = actor({
 			exportPage(c, jiraSiteSpec, { table, after, options }),
 		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
 			importRows(c, jiraSiteSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, jiraSiteSpec, { exportId, table, part }),
 		internalImportFinish: (c, exportId: string) => importFinish(c, jiraSiteSpec, exportId),
 		async internalProjects(c, uid: string): Promise<Registration[]> {
 			requireServiceFor(c, "call");

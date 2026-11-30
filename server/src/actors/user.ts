@@ -396,7 +396,7 @@ import { chatgptPlan, modelInput, modelsOf, signinActions, writeActorProfile, ty
 import { readUsage, sizesOf, queueOverageReport, usageActions } from "./user/usage.js";
 import { exportPage, exportSchema } from "../export/actions.js";
 import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
-import { importFinish, importRows } from "../import/actor-rows.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
 import { userSpec } from "../export/specs/user.js";
 import {
 	hasAlarm,
@@ -2383,6 +2383,8 @@ export const user = actor({
 			exportPage(c, userSpec, { table, after, options }),
 		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
 			importRows(c, userSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, userSpec, { exportId, table, part }),
 		internalImportFinish: (c, exportId: string) => importFinish(c, userSpec, exportId),
 		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
 		internalImportStatus: c => holdStatus(c),

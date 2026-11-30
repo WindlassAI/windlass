@@ -7,7 +7,7 @@ import { db } from "rivetkit/db";
 import { assertOrigin, requireServiceConnection, requireServiceFor } from "../auth.js";
 import { exportPage, exportSchema } from "../export/actions.js";
 import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
-import { importFinish, importRows } from "../import/actor-rows.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
 import { billingCustomersSpec } from "../export/specs/directories.js";
 
 export const billingCustomers = actor({
@@ -26,6 +26,8 @@ export const billingCustomers = actor({
 			exportPage(c, billingCustomersSpec, { table, after, options }),
 		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
 			importRows(c, billingCustomersSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, billingCustomersSpec, { exportId, table, part }),
 		internalImportFinish: (c, exportId: string) => importFinish(c, billingCustomersSpec, exportId),
 		lookup: async (c, customer: string): Promise<string | null> => {
 			requireServiceFor(c, "billing");
