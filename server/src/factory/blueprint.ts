@@ -1529,9 +1529,17 @@ function finishGate(
 /** Keep the agent's words in Question.asked, separate from the platform message. */
 const AGENT_ASKS = "The agent stopped to ask you a question before it goes on.";
 
-export function sandboxEscapeQuestion(item: Pick<FactoryItem, "agent">, note: string): string {
+/**
+ * The question when the agent asked to leave its sandbox in "Strict" (`sandboxedOn`). A part of a Plan-first item
+ * runs as a child item placed when it started, and cannot move to another isolation: it is given up, and the
+ * feature filed again on "Open" (a part takes Open unless Strict is chosen, availability.ts `unattendedProfiles`).
+ */
+export function sandboxEscapeQuestion(item: Pick<FactoryItem, "agent" | "parent">, note: string): string {
 	const name = harnessName(item.agent?.harness ?? "windlass");
-	return `${name} asked to leave its sandbox, which “Strict” never allows, so the step was stopped. ${note} File the work again on “Open”, where ${name}'s commands run in the container without asking, or give up.`;
+	const open = `“Open”, where ${name}'s commands run in the container without asking`;
+	return item.parent
+		? `${name} asked to leave its sandbox, which “Strict” never allows, so this part was stopped. ${note} A part cannot move to another isolation once it has started: give up, and file the feature again on ${open}.`
+		: `${name} asked to leave its sandbox, which “Strict” never allows, so the step was stopped. ${note} File the work again on ${open}, or give up.`;
 }
 
 const answeredText = (note: string) => `The person answered your question:\n\n${note}\n\nGo on with the task.`;
