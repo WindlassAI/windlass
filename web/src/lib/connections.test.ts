@@ -9,20 +9,16 @@ import {
 	cellId,
 	chatgptPlanUsable,
 	type ConnectionInputs,
-	connectionsTarget,
-	credentialRowFor,
-	credentialRows,
 	hostedCell,
-	limitMeaning,
-	limitRows,
 	machineCell,
 	paidBy,
 	paidByWords,
 	planBadge,
 	runLine,
 	runPayer,
-	usedByWords,
 } from "./connections";
+import { connectionsTarget, credentialRowFor, credentialRows, usedByWords } from "./connection-rows";
+import { limitMeaning, limitRows } from "./connection-limits";
 import { clockTime } from "./format";
 
 const key = (provider: ModelProviderStatus["provider"], ok = true): ModelProviderStatus => ({

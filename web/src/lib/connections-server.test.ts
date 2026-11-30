@@ -22,7 +22,8 @@ import { hostedCredentialsOf, type Paying, type PayingAccount, whatPays } from "
 import { connectedDefault } from "../../../server/src/sandbox/connected-default.js";
 import { windlassModels } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_DISPLAY_ORDER } from "./acp";
-import { type ConnectionInputs, credentialRows, hostedCell, machineCell, paidBy, runPayer } from "./connections";
+import { type ConnectionInputs, hostedCell, machineCell, paidBy, runPayer } from "./connections";
+import { credentialRows } from "./connection-rows";
 
 const HOUR = 60 * 60 * 1000;
 const NOW = Date.now();
