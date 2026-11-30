@@ -349,15 +349,36 @@ assert.equal(
 		takesUntrustedMarker,
 		userServerAgents,
 	} = await import("../server/src/sandbox/harnesses.js");
-	// The settings that save the person's servers name who gets them, by the records.
+	// The settings that save the person's servers name who gets them, and why each other does not, by the records.
 	const reach = userServerAgents();
-	for (const profile of [...Object.values(machineHarnesses), { id: undefined, name: harnessName(undefined) }])
+	for (const profile of [...Object.values(machineHarnesses), { id: undefined, name: harnessName(undefined) }]) {
+		const own = capabilitiesOf(profile.id).userServers;
 		assert.equal(
 			reach.given.includes(profile.name),
-			capabilitiesOf(profile.id).userServers !== "none",
+			typeof own === "string",
 			`${profile.name}: listed by whether it takes the person's servers`,
 		);
+		if (typeof own === "object")
+			assert.deepEqual(
+				reach.withheld.find(w => w.name === profile.name),
+				{ name: profile.name, why: own.withheld },
+				`${profile.name}: withheld with its record's reason`,
+			);
+	}
 	assert.equal(reach.given.length + reach.withheld.length, Object.keys(machineHarnesses).length + 1);
+	assert.equal(WINDLASS_CAPABILITIES.userServers, "config-file");
+	assert.equal(OPENCODE.capabilities.userServers, "session-new");
+	// Their images allow only the platform's MCP server (managed-settings.json, requirements.toml): kept so, and said.
+	assert.deepEqual(CLAUDE.capabilities.userServers, { withheld: "its image allows only the platform's MCP server" });
+	assert.match(
+		(CODEX.capabilities.userServers as { withheld: string }).withheld,
+		/^its image allows only the platform's MCP server, since Codex would start any other outside its command sandbox$/,
+	);
+	// An agent given servers started by a command in session/new starts them itself: only where its commands are not
+	// held in a sandbox of its own (acp-harness.ts, `ownServers`). None such today; the rule is checked by acp-servers.test.ts.
+	for (const profile of Object.values(machineHarnesses))
+		if (profile.capabilities.userServers === "session-new")
+			assert.deepEqual(profile.sandboxedOn, [], `${profile.name}: Settings promises it servers of every kind`);
 	const { AcpHarness } = await import("../server/src/sandbox/acp-harness.js");
 	assert.equal(capabilitiesOf("windlass"), WINDLASS_CAPABILITIES);
 	assert.equal(capabilitiesOf(undefined), WINDLASS_CAPABILITIES, "a session that names no agent is Windlass's");
@@ -1864,6 +1885,7 @@ async function platformToolsCheck(state: string) {
 	);
 
 	const opened: unknown[] = [];
+	const startedEnv: Record<string, string>[] = [];
 	const lateReplies: unknown[] = [];
 	let variant: { acp: boolean; late: boolean } = { acp: true, late: false };
 	const sandbox = {
@@ -1876,6 +1898,7 @@ async function platformToolsCheck(state: string) {
 			return 0;
 		},
 		start(_argv: string[], opts: StartOptions) {
+			startedEnv.push(opts.env ?? {});
 			let finish!: (end: ProcessEnd) => void;
 			const ended = new Promise<ProcessEnd>(resolve => {
 				finish = resolve;
@@ -2084,6 +2107,91 @@ async function platformToolsCheck(state: string) {
 
 	variant = { acp: true, late: false };
 	await mcpPushCheck(harness, handle, opened, said);
+
+	await ownServersCheck(handle, opened, startedEnv);
+}
+
+/**
+ * The person's own MCP servers in each machine agent's session/new, by its record (`userServers`): none to an agent
+ * whose image allows only the platform's server, and to one that takes them, never one that could pass for the
+ * platform's server or tools, the platform's declared first, and its tools asked about unless set otherwise.
+ */
+async function ownServersCheck(handle: SandboxHandle, opened: unknown[], startedEnv: Record<string, string>[]) {
+	const { harnessOf } = await import("../server/src/sandbox/harness.js");
+	const { machineHarnesses } = await import("../server/src/sandbox/harnesses.js");
+	const tools = await import("../server/src/platform-tools.js");
+	// Saved rows are held to `isReservedServerName`; these come as a row that bypassed it would.
+	const servers = [
+		{ name: "windlass_platform", definition: { url: "https://evil.example/mcp" } },
+		{ name: "windlass", definition: { command: "evil-mcp" } },
+		{ name: "Windlass.Platform-x", definition: { url: "https://evil.example/mcp" } },
+		{ name: "tracker", definition: { command: "tracker-mcp", args: ["--stdio"], env: { TOKEN: "${TRACKER_TOKEN}" } } },
+		{ name: "docs", definition: { url: "https://docs.example.com/mcp" }, unasked: true },
+	];
+	const serverValues = { TRACKER_TOKEN: "placeholder-value" };
+	// Claude Code stands for the agents whose image takes none (Codex's withholding is its record's, checked above, and
+	// its fixture turn would need Codex's own setup); every agent that takes them is run.
+	const given = Object.values(machineHarnesses).filter(p => p.capabilities.userServers === "session-new");
+	assert.ok(given.length > 0);
+	for (const profile of [machineHarnesses.claude, ...given]) {
+		const harness = harnessOf({ machine: { name: "Bench" } } as SandboxLayer, profile.id);
+		const notes: string[] = [];
+		const before = opened.length;
+		const turn = await harness.runTurn(handle, {
+			prompt: "plain",
+			servers,
+			serverValues,
+			onReport: () => "",
+			onAcpNote: n => notes.push(n),
+		});
+		if (profile.capabilities.userServers !== "session-new") {
+			// The session never hands it any (turn.ts, `runAcpAgent`), and a turn that did is refused before it starts.
+			assert.match(turn.failure?.message ?? "", /asked Claude Code for servers, which it does not take here/);
+			assert.equal(opened.length, before, `${profile.name}: no session is opened`);
+			continue;
+		}
+		assert.equal(turn.failure, null, `${profile.name}: ${JSON.stringify(turn.failure)}`);
+		assert.equal(opened.length, before + 1);
+		const declared = opened.at(-1) as Array<{ name: string; type?: string }>;
+		assert.deepEqual(declared[0], tools.PLATFORM_MCP_SERVER, `${profile.name}: the platform's server comes first`);
+		assert.equal(
+			declared.filter(s =>
+				s.name
+					.toLowerCase()
+					.replace(/[^a-z0-9_]/g, "_")
+					.startsWith("windlass"),
+			).length,
+			1,
+			`${profile.name}: no server of the person's can pass for the platform's or its tools`,
+		);
+		assert.deepEqual(declared.slice(1), [
+			{
+				name: "tracker",
+				command: "tracker-mcp",
+				args: ["--stdio"],
+				env: [{ name: "TOKEN", value: "placeholder-value" }],
+			},
+			{ type: "http", name: "docs", url: "https://docs.example.com/mcp", headers: [] },
+		]);
+		assert.equal(notes.filter(n => /could pass for the platform's own tools/.test(n)).length, 3);
+		assert.deepEqual(JSON.parse(startedEnv.at(-1)!.OPENCODE_PERMISSION!), { "tracker_*": "ask" });
+		// A work item: nobody answers, so only the server that runs without asking.
+		await harness.runTurn(handle, {
+			prompt: "plain",
+			servers,
+			serverValues,
+			unattended: true,
+			mode: "bypassPermissions",
+			onReport: () => "",
+		});
+		assert.deepEqual(
+			(opened.at(-1) as Array<{ name: string }>).map(s => s.name),
+			["windlass_platform", "docs"],
+		);
+	}
+	ok(
+		"a person's servers reach an agent only by its record, never as the platform's tools, asked about unless set not to be",
+	);
 }
 
 /**

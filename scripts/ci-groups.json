@@ -94,6 +94,7 @@
         "continue-session": "tsx ../scripts/continue-session-check.ts",
         "harness": "tsx ../scripts/harness-check.ts",
         "availability": "tsx --test src/sandbox/availability.test.ts",
+        "acp-servers": "tsx --test src/sandbox/acp-servers.test.ts",
         "platform-checks": "tsx --test src/sandbox/platform-checks.test.ts",
         "resolve-run": "tsx --test ../scripts/resolve-run-check.ts",
         "models": "tsx ../scripts/models-check.ts",

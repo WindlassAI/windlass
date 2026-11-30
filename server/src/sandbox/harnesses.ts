@@ -41,8 +41,14 @@ export interface HarnessCapabilities {
 	reportScreenshots: boolean;
 	/** The reviewer's restricted session: no subagents, an agent profile of the platform's, required checks, host tools. */
 	restrictedReview: boolean;
-	/** How the user's own MCP servers reach it. */
-	userServers: "config-file" | "session-new" | "none";
+	/**
+	 * How the person's own MCP servers (Settings) reach it: written into its configuration file in the sandbox
+	 * ("config-file", Windlass's); declared in its `session/new` (ACP's `mcpServers`, acp-servers.ts), a server
+	 * started by a command only where the agent's commands are not held in a sandbox of its own (`sandboxedOn`),
+	 * since the agent would start it outside that sandbox; or not at all, with why in one clause (Settings and
+	 * the launch form say it after the agent's name).
+	 */
+	userServers: "config-file" | "session-new" | { withheld: string };
 	/** Whether a project's own MCP servers wait for the person's approval before they start. */
 	projectServerApproval: boolean;
 	/** The user's saved checks, run before the turn is called done: by Windlass as required checks, or by the platform between the agent's prompts (platform-checks.ts). */
@@ -152,7 +158,8 @@ const ACP_BASE: HarnessCapabilities = Object.freeze({
 	platformTools: tools(),
 	reportScreenshots: false,
 	restrictedReview: false,
-	userServers: "none",
+	// Each agent's record says whether it takes them, once it is known that it can do so safely.
+	userServers: { withheld: "it has not been shown to take them safely" },
 	projectServerApproval: false,
 	checks: "platform",
 	envLists: false,
@@ -260,8 +267,14 @@ export const CLAUDE: AcpProfile = {
 	itemSignIns: ["subscription", "api-key"],
 	items: true,
 	subtasks: true,
-	// Its adapter takes the platform's MCP server itself (platform-tools.ts).
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, modes: "launch", backups: true }),
+	// Its adapter takes the platform's MCP server itself (platform-tools.ts). Its image's managed settings allow that
+	// server only (`allowManagedMcpServersOnly`, sandbox/harness/claude/managed-settings.json), so a person's are refused.
+	capabilities: acpCapabilities({
+		platformTools: MCP_PLATFORM_TOOLS,
+		modes: "launch",
+		backups: true,
+		userServers: { withheld: "its image allows only the platform's MCP server" },
+	}),
 	keyProviders: ["anthropic"],
 	planProviders: ["anthropic"],
 	ownMachineLogin: true,
@@ -284,8 +297,10 @@ export const OPENCODE: AcpProfile = {
 	itemTokens: "budget",
 	items: true,
 	subtasks: true,
-	// Its image's wlp-acp-mcp serves it the platform's MCP server.
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, backups: true }),
+	// Its image's wlp-acp-mcp serves it the platform's MCP server. It takes the person's own in `session/new`, a
+	// command or an address (OpenCode's ACP agent adds each as a local or remote server), and asks before each call
+	// of their tools by the permission rules the platform sets for the turn (acp-harness.ts, `serverPermissions`).
+	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, backups: true, userServers: "session-new" }),
 	keyProviders: MODEL_PROVIDERS,
 	planProviders: [],
 	// OpenCode 1.19.6 retries a 429 three times, logs this, and never answers the prompt (wlp-opencode-acp prints its errors).
@@ -315,8 +330,18 @@ export const CODEX: AcpProfile = {
 	subtasks: true,
 	// Its image's wlp-acp-mcp serves the platform's MCP server on the one URL its requirements.toml allows; an older
 	// image without it says so, and the turn runs without the tools (acp-harness.ts). Its collaboration plan mode is
-	// chosen per prompt. Its modes are the profile's (codex-modes.ts).
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, planMode: true, modes: "profile", backups: true }),
+	// chosen per prompt. Its modes are the profile's (codex-modes.ts). requirements.toml allows that server only: Codex
+	// starts an MCP server outside its command sandbox (docs/codex.md), so a person's are not handed to it.
+	capabilities: acpCapabilities({
+		platformTools: MCP_PLATFORM_TOOLS,
+		planMode: true,
+		modes: "profile",
+		backups: true,
+		userServers: {
+			withheld:
+				"its image allows only the platform's MCP server, since Codex would start any other outside its command sandbox",
+		},
+	}),
 	keyProviders: ["openai"],
 	planProviders: ["openai"],
 };
@@ -733,14 +758,26 @@ export function capabilitiesOf(id: HarnessId | undefined = "windlass"): HarnessC
 	return machineHarness(id)?.capabilities ?? WINDLASS_CAPABILITIES;
 }
 
+/** Why an agent is not handed the person's own MCP servers, as its record says (`userServers`); null where it is. */
+export function userServersWithheld(id: HarnessId | undefined): string | null {
+	const reach = capabilitiesOf(id).userServers;
+	return typeof reach === "object" ? reach.withheld : null;
+}
+
 /**
- * Which agents are handed the person's own MCP servers and which are not, by name (`userServers`), for the
- * settings that save them: "every agent" would promise what an agent without them never gets.
+ * Which agents are handed the person's own MCP servers and which are not, by name, with why for each that is not
+ * (`userServers`), for the settings that save them: "every agent" would promise what an agent without them never gets.
  */
-export function userServerAgents(): { given: string[]; withheld: string[] } {
+export function userServerAgents(): { given: string[]; withheld: { name: string; why: string }[] } {
 	const ids: HarnessId[] = ["windlass", ...Object.values(machineHarnesses).map(h => h.id)];
-	const given = ids.filter(id => capabilitiesOf(id).userServers !== "none");
-	return { given: given.map(harnessName), withheld: ids.filter(id => !given.includes(id)).map(harnessName) };
+	const given: string[] = [];
+	const withheld: { name: string; why: string }[] = [];
+	for (const id of ids) {
+		const why = userServersWithheld(id);
+		if (why === null) given.push(harnessName(id));
+		else withheld.push({ name: harnessName(id), why });
+	}
+	return { given, withheld };
 }
 
 /** The part of an agent's record the screens read (`SessionSummary.capabilities`). */

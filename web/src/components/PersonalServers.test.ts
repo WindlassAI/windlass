@@ -5,7 +5,8 @@
  */
 import { describe, expect, it } from "vitest";
 import { ServerProblem, cleanServerDefinition } from "../../../server/src/personal-servers";
-import { addressDefinition, addressForm, pastedServers, readDefinition } from "./PersonalServers";
+import { userServerAgents } from "../../../server/src/sandbox/harnesses";
+import { addressDefinition, addressForm, pastedServers, readDefinition, serversLede } from "./PersonalServers";
 
 const TRACKER = { command: "npx", args: ["-y", "@acme/tracker-mcp"], env: { TRACKER_TOKEN: "${TRACKER_TOKEN}" } };
 const DOCS = { url: "https://docs.example.com/mcp", headers: { Authorization: "Bearer ${DOCS_TOKEN}" } };
@@ -97,5 +98,18 @@ describe("the form for a server that is reached at an address", () => {
 			expect(addressForm(more)).toBeNull();
 		// There and back again changes nothing.
 		expect(addressDefinition(addressForm(DOCS) ?? { url: "", header: "", value: "" })).toEqual(DOCS);
+	});
+});
+
+describe("the section's lede", () => {
+	it("names the agents that get the servers, and says of each other why it does not, from the records", () => {
+		expect(serversLede()).toBe(
+			"Tools for Windlass and OpenCode. These servers start without asking. " +
+				"Claude Code does not get them: its image allows only the platform's MCP server. " +
+				"Codex does not get them: its image allows only the platform's MCP server, since Codex would start any other outside its command sandbox.",
+		);
+		for (const { name, why } of userServerAgents().withheld)
+			expect(serversLede()).toContain(`${name} does not get them: ${why}.`);
+		expect(serversLede()).not.toMatch(/every agent/);
 	});
 });

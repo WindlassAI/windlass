@@ -1544,12 +1544,20 @@ function launchInput(t: TurnScope, l: TurnLaunch): RunTurnInput {
 /** Runs an ACP agent's prompt. */
 export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<void> {
 	const { meta, active, turn, reviewer } = t;
-	const { harness, sandbox, item, repoTools, platformTool, held, notes } = l;
+	const { harness, sandbox, item, repoTools, platformTool, held, notes, profile } = l;
+	// The person's own MCP servers, where the agent's record takes them in session/new (acp-servers.ts), as Windlass is
+	// given them: not to a reviewer, and asked about once text from someone else is in the session.
+	const outsideText = t.untrusted.length > 0 || !!meta.tainted || !!meta.untrustedUnmarkedNoted;
+	const ownServers = capabilitiesOf(meta.harness).userServers === "session-new" && !reviewer;
 	// These agents take no marker: the text is labelled in the prompt, and the timeline says so once.
 	if (t.handling.kind === "labelled") unmarked(c, t, t.handling.note);
 	const result = (t.result = await harness.runTurn(sandbox, {
 		...launchInput(t, l),
 		...(item && { unattended: true }),
+		...(ownServers && {
+			servers: held.servers.map(server => (outsideText ? { ...server, unasked: false } : server)),
+			serverValues: turnEnvironment(held.opened, held.account, profile).env,
+		}),
 		// Over MCP a publish is always put to the person, never "for this session": any process in the container may have asked.
 		onPublish:
 			repoTools && !item && platformTool("publish")

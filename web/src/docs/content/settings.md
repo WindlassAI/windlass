@@ -69,7 +69,16 @@ These keys authorize model requests on your behalf. The platform stores them enc
 
 ### MCP servers
 
-Add servers of your own with **Add…**. They give your Windlass sessions their tools, whatever the repository. Windlass starts them without asking first. Windlass asks before a call of an MCP tool. Tick **Run this server's tools without asking** to have the platform answer for you, in every agent of yours. Each call still shows in the timeline.
+Add servers of your own with **Add…**. They give your Windlass and OpenCode sessions their tools, whatever the repository. The agent starts them without asking first, and asks before a call of one of their tools. Tick **Run this server's tools without asking** to have the platform answer for you (Windlass), or to have OpenCode not ask. Each call still shows in the timeline.
+
+Claude Code and Codex do not get them: their images allow only the platform's own MCP server, and Codex would start any other outside its command sandbox. The section says so under its title.
+
+OpenCode gets a server as Windlass would, or not at all, and the timeline says which it left out and why:
+
+- A server that reads a secret OpenCode is not given in that sandbox, that names a working directory (`cwd`), or that limits its tools (`tools`) is left out.
+- Once text from someone else is in the session, every call is asked about, whatever the setting.
+- In a work item nobody answers, so OpenCode gets only the servers set to run without asking, and none once text from someone else is in the session.
+- A server whose name could pass for the platform's own tools, such as `windlass`, is never given to it.
 
 > **Careful** With this on, nothing stops to ask if something the agent read talks it into misusing a tool of this server. Such a tool runs outside the command sandbox, with network access.
 

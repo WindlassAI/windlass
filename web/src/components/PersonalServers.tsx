@@ -16,8 +16,8 @@
  * A server has one setting besides: its tools run without asking. The dialog says what that does,
  * what it does not, and what it risks, before it is saved.
  *
- * Only the agents whose record takes the person's servers get them (`userServerAgents`), and the list
- * names the others.
+ * Only the agents whose record takes the person's servers get them (`userServerAgents`), and the section
+ * names each other agent with why it does not.
  *
  * Windlass starts a server of its user's own configuration without asking, in every session. There
  * is no question to say what such a server gets, as there is for one a repository names, so the
@@ -182,9 +182,9 @@ function addressProblem(form: AddressForm): { url: string | null; header: string
 
 /** What the switch does, what it risks, and what it does not do: said before it is saved. */
 const UNASKED_MEANS =
-	"Windlass asks before a call of an MCP tool. With this on, the platform answers for you and you are not interrupted, in every agent of yours. Nothing then stops to ask if something the agent read talks it into misusing a tool of this server, and such a tool runs outside the command sandbox, with network access.";
+	"The agent asks before a call of one of its tools. With this on, the platform answers for you and you are not interrupted, in every agent of yours. Nothing then stops to ask if something the agent read talks it into misusing a tool of this server, and such a tool runs outside the command sandbox, with network access.";
 const UNASKED_KEEPS =
-	"Each call still shows in the agent's timeline, with a line that says it was allowed for you. What the server returns stays content Windlass does not trust: the model is told so, and other things that can send data out are asked about again. Only this server as it is saved here is covered, never one a repository names, also under this name.";
+	"Each call still shows in the agent's timeline, with a line that says it was allowed for you. In Windlass, what the server returns stays content it does not trust: the model is told so, and other things that can send data out are asked about again. Only this server as it is saved here is covered, never one a repository names, also under this name.";
 
 /** What a server of the user's own gets where it runs: one sentence where every sandbox says the same, otherwise one for each. */
 function Reach({ reach, remote }: { reach: AccountSettings["serverReach"]; remote: boolean }) {
@@ -557,8 +557,8 @@ function ServerDialog({
 				<div className="server-ask-details" id={ids.gets}>
 					<p className="label">What it gets</p>
 					<p>
-						Windlass starts it without asking, in every agent of yours, from each agent's next turn. No question is put
-						first, as one is put for a server a repository names.
+						It starts without asking, in every agent of yours that gets these servers, from each agent's next turn. No
+						question is put first, as one is put for a server a repository names.
 					</p>
 					<Reach reach={settings.serverReach} remote={remote} />
 					<p>
@@ -623,17 +623,20 @@ function Server({ server, onChange }: { server: PersonalServer; onChange(): void
 	);
 }
 
-/** The section of the settings page: `onChanged` is handed the settings as a save or a delete left them. */
-/** "Tools for Windlass. … Claude Code, OpenCode and Codex do not get them." */
-function serversLede(): string {
+/**
+ * "Tools for Windlass and OpenCode. … Claude Code does not get them: its image allows only the platform's MCP server."
+ * Who gets them, and why each other agent does not, from the agents' records (`userServerAgents`).
+ */
+export function serversLede(): string {
 	const { given, withheld } = userServerAgents();
 	const and = (names: string[]) =>
 		names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
 	const own = withheld.length === 0 ? "every agent" : and(given);
-	const without = withheld.length ? ` ${and(withheld)} do${withheld.length === 1 ? "es" : ""} not get them.` : "";
+	const without = withheld.map(({ name, why }) => ` ${name} does not get them: ${why}.`).join("");
 	return `Tools for ${own}. These servers start without asking.${without}`;
 }
 
+/** The section of the settings page: `onChanged` is handed the settings as a save or a delete left them. */
 export function PersonalServers({
 	settings,
 	onChanged,

@@ -40,6 +40,7 @@ import {
 	machinePayerProblem,
 	selectedKey,
 	signInWords,
+	userServersWithheld,
 	worksWithoutAsking,
 } from "./harnesses.js";
 
@@ -343,8 +344,12 @@ function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {
 		notes.push({ code: "no_screenshots", message: `${name} files no screenshots with its report.` });
 	if (acp && caps.platformTools.includes("publish"))
 		notes.push({ code: "publish_asks_every_time", message: `${name} asks you every time it wants to publish.` });
-	if (caps.userServers === "none")
-		notes.push({ code: "own_mcp_servers_not_passed", message: `Your own MCP servers are not passed to ${name}.` });
+	const withheld = userServersWithheld(agent);
+	if (withheld !== null)
+		notes.push({
+			code: "own_mcp_servers_not_passed",
+			message: `Your own MCP servers are not passed to ${name}: ${withheld}.`,
+		});
 	const entry = place.kind === "machine" ? place.machine.harnesses?.find(h => h.id === agent) : undefined;
 	if (entry?.signIn === "none")
 		notes.push({

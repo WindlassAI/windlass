@@ -972,8 +972,30 @@ and up to 32 model IDs. The Settings screen uses these actions to add, check, re
 
 ### MCP servers of the user's own
 
-Defined once, available to the user's Windlass sessions (an issue tracker, a docs search), never read from a
-repository (a repository's are in `.windlass/config.json`: [A project's MCP servers](#a-projects-mcp-servers)).
+Defined once, available to the user's Windlass and OpenCode sessions (an issue tracker, a docs search), never read
+from a repository (a repository's are in `.windlass/config.json`: [A project's MCP servers](#a-projects-mcp-servers)).
+
+- **Which agents** (`userServers` on each agent's record, `server/src/sandbox/harnesses.ts`; the settings section and
+  the launch form name each agent that does not get them, with the record's reason):
+
+  | Agent | How | Remote (`url`) | Local (`command`) |
+  | --- | --- | --- | --- |
+  | Windlass | its configuration file (below) | every profile | every profile |
+  | OpenCode | `session/new`'s `mcpServers` (`server/src/sandbox/acp-servers.ts`) | every profile it runs on (Open, hosted and machine) | the same: OpenCode has no command sandbox of its own, so the server can do no more than its commands |
+  | Claude Code | none | its image's managed settings allow only the platform's server (`allowManagedMcpServersOnly`) | the same |
+  | Codex | none | `requirements.toml` allows only the platform's server: Codex starts an MCP server outside its command sandbox | the same |
+
+  An agent that takes them in `session/new` is given a local server only on a profile where its commands are not
+  held in a sandbox of its own (`AcpProfile.sandboxedOn`); none is today. For OpenCode the platform declares its own
+  server first, then the person's, each with `${NAME}` read from the secrets that reach MCP servers in that sandbox
+  (`windlassEnvironment`), and leaves out, with a line in the timeline, a server that reads one that does not, that
+  names `cwd` or `tools` (ACP carries neither), or whose name read as OpenCode names tools (`<server>_<tool>`, any
+  character but a letter, digit, `_` or `-` as `_`) is `windlass` or begins with `windlass_platform`
+  (`shadowsPlatformServer`): a tool `platform_report` of a server `windlass` would replace the platform's `report`.
+  OpenCode asks before each call of a server's tools by "ask" rules the platform adds for the turn
+  (`OPENCODE_PERMISSION`, `<server>_*`), except for a server set to run without asking; every server is asked about
+  once labelled text from someone else is in the session. In a work item the platform allows whatever OpenCode asks,
+  so only servers set to run without asking are given, and none once such text is in the session.
 
 - **A server** is a name and a definition as Windlass takes one (its docs/mcp.md): `command` with `args`, `cwd`,
   `env`, or `url` with `headers`, plus `tools`, `timeoutSeconds`, `startupTimeoutSeconds`, `untrusted`,
@@ -993,7 +1015,7 @@ repository (a repository's are in `.windlass/config.json`: [A project's MCP serv
   other; definitions up to 8,192 bytes of JSON; names of letters, digits, `_`, `.`, `-`, up to 64 characters.
 - **`windlass_platform` is reserved**, as is any name starting with it: the platform's server is written last,
   and anything under that name it did not write is removed.
-- **Delivery** (`server/src/windlass-config.ts`, `server/src/sandbox/turn.ts`). Read with the secrets in one
+- **Delivery to Windlass** (`server/src/windlass-config.ts`, `server/src/sandbox/turn.ts`). Read with the secrets in one
   answer when a turn starts, written into Windlass's configuration file in the sandbox
   (`~/.config/windlass/config.json`) before the session opens, and removed when the
   turn ends. Other content stays; a same-named definition steps aside for the turn. The platform tracks what it

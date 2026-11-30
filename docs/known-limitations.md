@@ -126,6 +126,10 @@ details.
   page says so before one is saved; nothing asks again in a session. On Docker with the Windlass
   sandbox profile, Windlass's data is the user's volume, with the records of the user's other sessions
   in it. A `docker-hardened` sandbox has a data volume of its own.
+- **OpenCode is made to ask about a user's own MCP server by a permission rule.** OpenCode names such a tool
+  `<server>_<tool>` and asks before it only by the rules the platform adds for the turn (`OPENCODE_PERMISSION`,
+  `server/src/sandbox/acp-harness.ts`); a later OpenCode that named or matched tools otherwise would run them without
+  asking. A server's `cwd` and `tools` cannot be passed over ACP, so such a server is not given to OpenCode at all.
 - **An account's secret reaches no MCP server where commands are not sandboxed.** In `docker-hardened`,
   `e2b-open` and E2B before its check, a server of the user's own that reads a secret does not start
   ([Account settings](github-and-repositories.md#account-settings)), for the reason a repository's secret for MCP servers is not handed over there.
