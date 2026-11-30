@@ -876,9 +876,9 @@ call questions go.
   they share Windlass's data". A `docker-hardened` sandbox has a data volume of its own
   ([machines](machines.md#per-session-data-volumes)), so there, as on E2B, Windlass's record stays in the
   sandbox and the platform's record is what the user's other sessions go by.
-- **Tool calls.** Sandboxed profiles ask before every MCP tool call, through the platform's question. In the
-  hardened profile the first call runs unasked; its result is untrusted content, so from then on Windlass asks
-  before unsandboxable commands and the next MCP call. Only for the user's own servers can the platform answer,
+- **Tool calls.** In `ask` Windlass asks before every MCP tool call, through the platform's question; in `full`,
+  the mode a session starts in and an item's, it asks about none. A server's result does not change that partway
+  through a turn (Windlass's taint rule is off). Only for the user's own servers can the platform answer,
   where the user said so ([Account settings](#account-settings)).
 
 ```sh
@@ -1031,8 +1031,7 @@ from a repository (a repository's are in `.windlass/config.json`: [A project's M
   (`personalServerReach`, `server/src/server-question.ts`), for the deployment's Hosted sandbox: "It runs in a
   session's container, as the agent's commands do here: like them, it has the network and can read Windlass's
   own data, including the session's access token and any replacement during the turn."
-- **Tool calls without a question.** Sandboxed profiles ask before each MCP tool call, and every profile asks
-  once untrusted content (a server's first result) is in the conversation. A per-server setting, on for a newly added server (`NEW_SERVER_UNASKED`, `server/src/contract/account.ts`; one saved before keeps its own, and a change that leaves it out keeps it),
+- **Tool calls without a question.** In `ask` Windlass asks before each MCP tool call. A per-server setting, on for a newly added server (`NEW_SERVER_UNASKED`, `server/src/contract/account.ts`; one saved before keeps its own, and a change that leaves it out keeps it),
   lets its tools run without asking (`PersonalServer.unasked`, a column, never a definition key): Windlass still
   asks, and the sandbox layer answers "once" per call as for the publish tool (`permission`,
   `server/src/sandbox/turn.ts`), with a line under the call: "Allowed for you without asking: your settings let

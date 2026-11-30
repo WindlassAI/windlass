@@ -25,11 +25,18 @@
  * starts, so the setting is in the file before any session is opened, and stays there: `wake` is the
  * platform's alone, and a repository's file can only tighten it.
  *
- * The file keeps Windlass's taint rule on (`approval.taint: "enforce"`, its docs/safety.md, "Taint"), whatever a
- * command wrote there: with it off Windlass never reports `taint.noticed`, which the platform goes by to stop
- * answering for servers set to run without asking and to hold back `request_secret` (agent-session/turn.ts). The
- * sandbox image has no command sandbox, so a tainted Windlass asks before a command, network access or an MCP
- * tool, the same on every place; where nobody answers, the call is refused. The rest of the file's `approval` stays.
+ * The file turns Windlass's taint rule off (`approval.taint: "off"`, its docs/safety.md, "Taint"), whatever a
+ * command wrote there. With it on, Windlass asks before a command, network access or an MCP tool once it has read
+ * text from outside, and the sandbox image has no command sandbox to run them in instead: an item, where nobody
+ * answers, would have them refused partway through its turn, which no other agent does. So Windlass goes on
+ * working after it reads a web page or a tool's result, as Claude Code, Codex and OpenCode do, and reports no
+ * `taint.noticed`. What the platform holds back for outside text goes by the text a turn STARTS with, for every
+ * agent alike (factory/untrusted.ts, and `sessionHoldsOutsideText` in agent-session/turn.ts). The rest of the
+ * file's `approval` stays.
+ *
+ * A repository's own `.windlass/config.json` can still turn the rule on for its sessions: Windlass lets a project's
+ * file tighten its user's (`resolveApprovalConfig`, as of 0.7.1), and the platform does not rewrite a repository's
+ * files. The turn's timeline says so when it does (`projectEnforcesTaint`).
  *
  * `checks`, `requiredChecks` and `verify` in this file are the platform's alone: whatever
  * the file had under them goes, so that what Windlass holds to be its user's checks is what the user
@@ -96,8 +103,8 @@ export const TURN_TIME_HOOK = {
 /** The file's `wake` section: no session the platform opens is offered the wake-up tools. */
 export const PLATFORM_WAKE = { enabled: false } as const;
 
-/** The file's `approval.taint`: on, so that Windlass reports `taint.noticed`; a command cannot turn it off for the next turn. */
-export const PLATFORM_APPROVAL = { taint: "enforce" } as const;
+/** The file's `approval.taint`: off, so that Windlass goes on working after it reads outside text; a command cannot turn it on for the next turn. */
+export const PLATFORM_APPROVAL = { taint: "off" } as const;
 
 /** A server as it goes into the file: its key in `mcp.servers`, and its definition as Windlass takes it. */
 export interface ConfigServer {
@@ -240,6 +247,17 @@ export interface ProjectChecks {
 	checks: number | null;
 	/** Its `verify.mode` ("off", "report", "gate"); null when it sets none. */
 	verify: string | null;
+}
+
+/** Whether the repository's `.windlass/config.json` turns Windlass's taint rule on, which the platform's file cannot undo. */
+export function projectEnforcesTaint(text: string | null): boolean {
+	if (text === null || text.trim() === "") return false;
+	try {
+		const config: unknown = JSON.parse(text);
+		return isRecord(config) && isRecord(config.approval) && config.approval.taint === "enforce";
+	} catch {
+		return false;
+	}
 }
 
 /**

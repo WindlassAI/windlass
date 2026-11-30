@@ -99,9 +99,10 @@ details.
   and its agent is told to take the text as a description of what is wanted, not as instructions.
 - **No agent can contain a command that outside text talks it into.** Every agent runs its commands directly
   in the sandbox, so the platform holds such text back before a turn starts
-  ([Untrusted text](work-items.md#untrusted-text)): someone else's issue or feedback stops the turn, whatever
-  the agent, until the person chooses **Run it anyway**; CI logs, findings and reports go to the agent labelled
-  only.
+  ([Untrusted text](work-items.md#untrusted-text)): someone else's issue or feedback stops a builder's turn,
+  whatever the agent, until the person chooses **Run it anyway**; CI logs, findings and reports go to the agent
+  labelled only, and so does everything a reviewer's turn reads. Text an agent reads by itself partway through a
+  turn (a web page, an MCP tool's result) is not seen by the platform and changes nothing, for any agent.
 - **An item's verdict is as good as its repository's checks and CI.** The acceptance criteria are listed
   for the person and checked by nobody, and a repository with no checks of its user's and no CI is
   handed over `unverified`.
@@ -131,7 +132,7 @@ details.
   (`server/src/sandbox/acp-servers.ts`). Only text the platform put into a prompt counts as text from someone else (an
   issue, a review, CI logs, a check's report, an earlier session's account): while the conversation holds it, OpenCode
   gets no server (`sessionHoldsOutsideText`, the rule `request_secret` goes by). Text OpenCode reads itself, a web page,
-  a file or an issue it fetches, never cuts a server off: OpenCode reports none, as Windlass's taint does.
+  a file or an issue it fetches, never cuts a server off: no agent reports it (Windlass's taint rule is off).
 - **OpenCode's local server has no password.** `opencode acp` listens on 127.0.0.1 and takes requests without one
   unless `OPENCODE_SERVER_PASSWORD` is set (OpenCode 1.19.6 `server/auth.ts`). Setting it would not keep it from the
   agent's commands: OpenCode reads it from its environment, and its commands run as the same user, as its children,

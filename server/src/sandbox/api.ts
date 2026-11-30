@@ -389,13 +389,8 @@ export interface RunTurnInput {
 	/** Unattended turns require the requested mode and grant individual permissions once. */
 	unattended?: boolean;
 	prompt: string;
-	/** Outside sources taint the session before the first step. Engines without marker support receive the prompt and trigger onUntrustedUnmarked. */
-	untrusted?: string[];
-	onUntrustedUnmarked?: () => void;
-	/** Full replacement task and its own outside sources if the saved conversation cannot resume. Then resumed is false. */
-	fresh?: { prompt: string; untrusted?: string[] };
-	/** Stop automatic personal-server tool approvals as soon as the session reports taint. */
-	unaskedUntilTainted?: boolean;
+	/** Full replacement task if the saved conversation cannot resume. Then resumed is false. */
+	fresh?: { prompt: string };
 	/** Windlass's own session to continue (`session/resume`); omitted for the first turn. */
 	windlassSessionId?: string;
 	model?: string;

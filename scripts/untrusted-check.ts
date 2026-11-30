@@ -2,18 +2,14 @@
 /**
  * Text from someone else, from the inbox row to the frame Windlass reads (factory/untrusted.ts). No
  * Docker: the turn code runs against a stand-in engine in this process, which answers `initialize` as
- * Windlass 0.6.0 does (`promptMeta` lists `windlass/untrusted`) or as an older one does (it lists
- * nothing), and records every frame it is sent.
+ * Windlass does and records every frame it is sent.
  *
- *   - a marked turn's `session/prompt` carries `_meta["windlass/untrusted"].source`, with its step limit;
- *   - an older engine gets no marker, and the session is told once (`onUntrustedUnmarked`);
- *   - a turn without sources has no marker on either;
- *   - sources over 200 characters are cut, never refused;
+ *   - no prompt is marked as outside text for Windlass (its taint rule is off, windlass-config.ts);
  *   - the inbox keeps the sources of a delivery and whether the person chose to run someone else's text
  *     anyway, and a row stored before them reads as none and not;
  *   - the one rule for every agent and place (`untrustedTurn`), read from that row: someone else's text stops
- *     the turn for Windlass, Claude Code, OpenCode and Codex until the person runs it anyway, and then goes
- *     labelled only, with no marker in the frame; the run's own text goes labelled.
+ *     a builder's turn for Windlass, Claude Code, OpenCode and Codex until the person runs it anyway, and then goes
+ *     labelled only; the run's own text goes labelled; a reviewer's turn is never stopped.
  */
 import assert from "node:assert/strict";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -123,67 +119,27 @@ const script = {
 	],
 } as RunTurnInput["script"];
 
-async function turn(promptMeta: string[] | null, input: Partial<RunTurnInput>) {
+async function turn(promptMeta: string[] | null) {
 	const { handle, frames } = standIn(promptMeta);
-	let told = 0;
-	const result = await new SandboxWindlass(host).runTurn(handle, {
-		prompt: "Fix the build.",
-		script,
-		maxSteps: 60,
-		onUntrustedUnmarked: () => {
-			told += 1;
-		},
-		...input,
-	});
+	const result = await new SandboxWindlass(host).runTurn(handle, { prompt: "Fix the build.", script, maxSteps: 60 });
 	const prompt = frames.find(frame => frame.method === "session/prompt");
-	return { result, told, meta: prompt?.params?._meta as Record<string, unknown> | undefined };
+	return { result, meta: prompt?.params?._meta as Record<string, unknown> | undefined };
 }
 
-const MARKER = "windlass/untrusted";
-const CURRENT = ["windlass/maxSteps", MARKER];
-
 {
-	const marked = await turn(CURRENT, { untrusted: ["CI logs of 1111111", "issue #42 by @someone"] });
-	expect(
-		"0.6.0: the prompt carries the sources as one, with its step limit",
-		JSON.stringify(marked.meta) ===
-			JSON.stringify({ "windlass/maxSteps": 60, [MARKER]: { source: "CI logs of 1111111; issue #42 by @someone" } }),
-		JSON.stringify(marked.meta),
-	);
-	expect(
-		"0.6.0: the session is not told the marker was missing",
-		marked.told === 0 && marked.result.failure === null,
-		`${marked.told} ${JSON.stringify(marked.result.failure)}`,
-	);
-
-	const plain = await turn(CURRENT, { untrusted: [] });
-	expect(
-		"0.6.0: a turn without sources has no marker",
-		plain.meta !== undefined && !(MARKER in plain.meta) && plain.told === 0,
-		JSON.stringify(plain.meta),
-	);
-
-	const older = await turn(null, { untrusted: ["CI logs of 1111111"] });
-	expect(
-		"an engine that does not list the marker gets none, and the session is told once",
-		older.meta !== undefined && !(MARKER in older.meta) && older.meta["windlass/maxSteps"] === 60 && older.told === 1,
-		`${JSON.stringify(older.meta)}, told ${older.told}`,
-	);
-
-	const olderPlain = await turn(null, {});
-	expect("and nothing is said for a turn without sources", olderPlain.told === 0);
-
-	const long = Array.from({ length: 10 }, (_, i) => `GitHub feedback from @a-writer-whose-name-is-long-${i}`);
-	const cut = await turn(CURRENT, { untrusted: long });
-	const source = (cut.meta?.[MARKER] as { source?: string } | undefined)?.source ?? "";
-	expect(
-		"sources over 200 characters are cut, not refused",
-		source.length === UNTRUSTED_SOURCE_MAX &&
-			source.endsWith("…") &&
-			source.startsWith(long[0]!) &&
-			cut.result.failure === null,
-		`${source.length} characters`,
-	);
+	// Windlass's taint rule is off in the file the platform writes, so a prompt is never marked as outside text,
+	// whether the engine lists the marker or not: the frame carries the step limit and nothing else.
+	for (const [name, keys] of [
+		["an engine that lists the marker", ["windlass/maxSteps", "windlass/untrusted"]],
+		["an engine that lists nothing", null],
+	] as const) {
+		const sent = await turn(keys === null ? null : [...keys]);
+		expect(
+			`${name}: the prompt carries its step limit and no marker`,
+			JSON.stringify(sent.meta) === JSON.stringify({ "windlass/maxSteps": 60 }) && sent.result.failure === null,
+			`${JSON.stringify(sent.meta)} ${JSON.stringify(sent.result.failure)}`,
+		);
+	}
 }
 
 {
@@ -303,8 +259,8 @@ const CURRENT = ["windlass/maxSteps", MARKER];
 	const issueRow = await rowOf("i_2:1:1:1", [ISSUE], false);
 	const anywayRow = await rowOf("i_2:1:2:1", [ISSUE], true);
 	const ciRow = await rowOf("i_2:1:3:1", ["CI logs of 1111111"], false);
-	const decide = (agent: "windlass" | "claude" | "opencode" | "codex", row: typeof issueRow) =>
-		untrustedTurn({ agent, untrusted: row.untrusted, unsandboxed: row.unsandboxed });
+	const decide = (agent: "windlass" | "claude" | "opencode" | "codex", row: typeof issueRow, reviewer = false) =>
+		untrustedTurn({ agent, reviewer, untrusted: row.untrusted, unsandboxed: row.unsandboxed });
 	// One rule for every agent, wherever it runs.
 	for (const agent of ["windlass", "claude", "opencode", "codex"] as const) {
 		const name = harnessName(agent);
@@ -313,7 +269,7 @@ const CURRENT = ["windlass/maxSteps", MARKER];
 			`${name}: someone else's issue stops the turn, naming ${name} and the source, to run anyway or give up`,
 			stop.kind === "stop" &&
 				stop.sources.join() === ISSUE &&
-				stop.reason.includes(`${name} runs its commands directly in the sandbox`) &&
+				stop.reason.includes(`${name} runs commands without asking, and that text could steer them.`) &&
 				stop.reason.includes(ISSUE) &&
 				stop.reason.endsWith("Run it anyway, or give up."),
 			JSON.stringify(stop),
@@ -325,14 +281,14 @@ const CURRENT = ["windlass/maxSteps", MARKER];
 			JSON.stringify(anyway),
 		);
 		expect(`${name}: the run's own text goes labelled only`, decide(agent, ciRow).kind === "labelled");
+		// A reviewer reads someone else's text as its work, holds no secrets or servers of the person's, and only advises.
+		const review = decide(agent, issueRow, true);
+		expect(
+			`${name}: a reviewer's turn is not stopped for someone else's issue: it goes labelled, said once`,
+			review.kind === "labelled" && review.note === labelledNote(agent, [ISSUE]),
+			JSON.stringify(review),
+		);
 	}
-	// What reaches Windlass's frame: no marker, since no turn is marked.
-	const frame = (await turn(CURRENT, {})).meta;
-	expect(
-		"Windlass, run anyway: the frame carries no marker",
-		frame !== undefined && !(MARKER in frame),
-		JSON.stringify(frame),
-	);
 }
 
 {
@@ -353,7 +309,7 @@ const CURRENT = ["windlass/maxSteps", MARKER];
 		linearSources({ linear: { ...outsider, trusted: true } }).length === 0,
 	);
 	for (const agent of ["windlass", "claude", "opencode", "codex"] as const) {
-		const stop = untrustedTurn({ agent, untrusted: [source!], unsandboxed: false });
+		const stop = untrustedTurn({ agent, reviewer: false, untrusted: [source!], unsandboxed: false });
 		expect(
 			`${harnessName(agent)}: someone else's Linear issue stops the turn until the person runs it anyway`,
 			stop.kind === "stop" && stop.sources.join() === source && stop.reason.includes(source!),
@@ -361,7 +317,7 @@ const CURRENT = ["windlass/maxSteps", MARKER];
 		);
 		expect(
 			`${harnessName(agent)}: run anyway, it goes labelled only`,
-			untrustedTurn({ agent, untrusted: [source!], unsandboxed: true }).kind === "labelled",
+			untrustedTurn({ agent, reviewer: false, untrusted: [source!], unsandboxed: true }).kind === "labelled",
 		);
 	}
 	const task = taskOfTracker(

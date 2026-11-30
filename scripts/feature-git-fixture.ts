@@ -180,7 +180,6 @@ FakeWindlass.prototype.runTurn = async function (sandbox, input) {
 			!host.has("file_repo_setup") ||
 			mcp.size !== 1 ||
 			!mcp.has("file_repo_setup") ||
-			!input.untrusted?.length ||
 			input.onQuestion ||
 			!input.reviewDirectory
 		)

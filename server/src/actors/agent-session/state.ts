@@ -64,7 +64,7 @@ export interface SessionMeta {
 	secretAsks?: number;
 	secretRefusalRun?: string;
 	declinedSecrets?: string[];
-	/** The current conversation has seen outside text, including turns on harnesses without a taint marker. */
+	/** The current conversation holds outside text a turn started with, whatever the agent (`sessionHoldsOutsideText`). */
 	secretRequestBlocked?: boolean;
 	/** The person's servers the timeline said once were left out for this session's agent, with why (acp-servers.ts `repeats`). */
 	ownServersNoted?: string[];
@@ -149,7 +149,10 @@ export interface SessionMeta {
 	freshWorkspace?: boolean;
 	/** The timeline said once that text from someone else went to this session's agent as labelled text only (factory/untrusted.ts). */
 	untrustedUnmarkedNoted?: boolean;
-	/** Windlass said this session's conversation holds untrusted content (`taint.noticed`), and has not cleared it since. */
+	/**
+	 * Stored by releases that kept Windlass's own `taint.noticed`: read into `secretRequestBlocked` at the session's
+	 * next turn and never written. Remove once no stored session can still carry it.
+	 */
 	tainted?: boolean;
 	// Project server definitions from the most recent Windlass report.
 	servers?: KnownServer[];

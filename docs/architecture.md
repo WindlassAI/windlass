@@ -294,12 +294,14 @@ agent's, name it still (`docker-windlass-sandbox`, `e2b`). They are read as the 
 
 The sandbox image installs no command sandbox (`sandbox/Dockerfile`: no bubblewrap), so Windlass has none on any
 place. In `full`, the mode a session starts in, commands run directly in the sandbox machine. In `ask` Windlass asks
-before a command and then runs it the same way. Windlass's taint rule stays on (`approval.taint: "enforce"`, forced in
-the file the platform writes, `windlass-config.ts`): once its conversation holds content from outside (an MCP tool's
-result, a file read outside the workspace), it asks before a command, network access or an MCP tool, and where nobody
-answers (a work item) the call is refused. It reports this once as `taint.noticed`, which the platform goes by to stop
-answering for servers set to run without asking and to hold back `request_secret`. The image keeps the package
-managers' caches under `/tmp/.cache`.
+before a command and then runs it the same way. Windlass's taint rule is off (`approval.taint: "off"`, forced in
+the file the platform writes, `windlass-config.ts`): content it reads partway through a turn (an MCP tool's result,
+a web page, a file outside the workspace) does not change what its commands and tools may do, as for Claude Code,
+Codex and OpenCode, and it reports no `taint.noticed`. What the platform holds back for outside text goes by the
+text a turn starts with ([Untrusted text](work-items.md#untrusted-text)). A repository whose own
+`.windlass/config.json` sets `approval.taint: "enforce"` still turns the rule on for its sessions: Windlass 0.7.1
+lets a project's file tighten it, and the turn's timeline says so. The image keeps the package managers' caches
+under `/tmp/.cache`.
 
 ## Sign-ins
 

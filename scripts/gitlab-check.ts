@@ -409,7 +409,7 @@ async function intakeChecks(
 				console.log("PASS intake: an issue whose item ended is filed again, once");
 			}
 			const turn = { agent: "windlass" as const, untrusted: kept.untrusted, unsandboxed: false };
-			assert.equal(untrustedTurn(turn).kind, "stop");
+			assert.equal(untrustedTurn({ ...turn, reviewer: false }).kind, "stop");
 		}
 		console.log("PASS intake/untrusted: canonical label and note tasks file once with GitLab sources");
 	}

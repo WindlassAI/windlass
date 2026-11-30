@@ -8,8 +8,12 @@
  * turn: each `TurnPlan` and `deliver` effect carries `untrusted`, the sources in the person's words.
  *
  * Every agent runs its commands directly in the sandbox, so none can contain a command the text talks it
- * into. One rule holds for all of them (`untrustedTurn`): text someone else wrote stops the turn until the
- * person chooses to run it anyway, and the run's own text goes to the agent labelled.
+ * into. One rule holds for all of them (`untrustedTurn`), by the text a turn STARTS with: text someone else
+ * wrote stops a builder's turn until the person chooses to run it anyway, and the run's own text goes to the
+ * agent labelled. A reviewer's turn is never stopped: it runs with all of it labelled (see `UntrustedTurn.reviewer`).
+ *
+ * Text an agent reads itself partway through a turn (a web page, a file, a tool's result) changes nothing here
+ * or in the agent: the platform does not see it, and Windlass's own taint rule is off (windlass-config.ts).
  *
  * Trusted: the platform's own sentences, the item's body when the person wrote it (on
  * the page, through the API, or as the issue's own author), the person's notes and answers (an
@@ -28,7 +32,7 @@ import { harnessName } from "../sandbox/harnesses.js";
 import { sourceCaps } from "../sources/registry.js";
 import { SOURCE_IDS, type SourceId } from "../sources/types.js";
 
-/** The longest source Windlass takes (its docs/acp.md, `_meta["windlass/untrusted"]`). */
+/** The longest one source is kept at, on a delivery or a stored row (session-inbox.ts `untrustedOf`). */
 export const UNTRUSTED_SOURCE_MAX = 200;
 
 /** A commit as the person reads it; a head that is no commit id (a branch git named instead) as it is. */
@@ -84,13 +88,6 @@ export function sources(...lists: Array<readonly string[] | undefined | null>): 
 	];
 }
 
-/** One source for Windlass: the sources joined, cut to its limit (never refused for length). Null for none. */
-export function untrustedSource(list: readonly string[] | undefined): string | null {
-	const joined = sources(list).join("; ");
-	if (!joined) return null;
-	return joined.length <= UNTRUSTED_SOURCE_MAX ? joined : joined.slice(0, UNTRUSTED_SOURCE_MAX - 1).trimEnd() + "…";
-}
-
 /**
  * What a turn does with its outside text: the one rule for every agent (`untrustedTurn`).
  *
@@ -108,6 +105,13 @@ export type UntrustedHandling =
 export interface UntrustedTurn {
 	/** The agent (`HarnessId`): its name goes in the refusal and the notes (`harnessName`). */
 	agent: HarnessId;
+	/**
+	 * The turn is a reviewer's (the second review, a requested review, the plan critic): never stopped. A reviewer
+	 * is handed no secrets and none of the person's MCP servers, and its verdict only advises the person, who
+	 * merges: nothing merges by itself. So text from someone else, which a review exists to read (the pull
+	 * request, its comments, another writer's commits), goes labelled, and the timeline says so once.
+	 */
+	reviewer: boolean;
 	/** The turn's sources (`TurnPlan.untrusted`), the run's own and someone else's. */
 	untrusted: readonly string[] | undefined;
 	/** A reconstructed session prompt also quotes earlier turns. Only this turn's own sources can stop it. */
@@ -118,13 +122,13 @@ export interface UntrustedTurn {
 
 /**
  * The one decision, for every agent and place, of how a turn takes its outside text. The run's own text
- * (CI logs, findings, reports) goes labelled; someone else's (`thirdParty`) stops the turn until the
- * person chooses to run it anyway, then goes labelled too.
+ * (CI logs, findings, reports) goes labelled; someone else's (`thirdParty`) stops a builder's turn until the
+ * person chooses to run it anyway, then goes labelled too; a reviewer's turn takes both labelled.
  */
 export function untrustedTurn(turn: UntrustedTurn): UntrustedHandling {
 	const list = sources(turn.untrusted);
 	if (!list.length) return { kind: "none" };
-	const outside = turn.unsandboxed ? [] : thirdParty(turn.currentSources ?? list);
+	const outside = turn.unsandboxed || turn.reviewer ? [] : thirdParty(turn.currentSources ?? list);
 	if (outside.length) return { kind: "stop", sources: outside, reason: stopReason(turn.agent, outside) };
 	return { kind: "labelled", sources: list, note: labelledNote(turn.agent, list) };
 }

@@ -532,7 +532,7 @@ For a missing environment variable, the builder can request a secret by name and
 
 You can ask for changes on the item's pull request at GitHub instead of on its page.
 
-**Request a review.** On an item or feature PR, you or another person with write access can comment `/windlass review` on its own. The reviewer inspects a read-only checkout of the current head, including commits you pushed. It posts a comment-only GitHub review with its summary and inline findings on lines GitHub can display in the diff, and the full review appears on the item. The item stays on its current step. The reviewer runs once per head, within the item’s budget. Further requests are skipped while a review is pending or after the item ends. Requests from another writer and heads containing changes the platform did not verify use the untrusted-input policy.
+**Request a review.** On an item or feature PR, you or another person with write access can comment `/windlass review` on its own. The reviewer inspects a read-only checkout of the current head, including commits you pushed. It posts a comment-only GitHub review with its summary and inline findings on lines GitHub can display in the diff, and the full review appears on the item. The item stays on its current step. The reviewer runs once per head, within the item’s budget. Further requests are skipped while a review is pending or after the item ends. A request from another writer, or for a head with changes the platform did not verify, runs too: what the reviewer reads there is labelled as text from someone else.
 
 **What is read.** A review that requests changes is read whole, with its line comments. A conversation comment, a line comment on its own or a comment-only review is read only when it starts with the App's mention or `/windlass`. An approval adds a line to the item's log and starts nothing.
 
@@ -578,7 +578,8 @@ Every agent runs its commands directly in its sandbox, with the sandbox's networ
 | Text | What the turn does |
 |---|---|
 | From the run (CI logs, findings, reports) | It goes to the agent labelled, and the timeline says so once. Commands run as on any turn. |
-| From someone else (an issue, feedback) | The turn does not start. The item asks you, naming the text and the agent. **Run it anyway** sends that turn labelled, as for text from the run. Or give up. |
+| From someone else (an issue, feedback), on a turn that builds | The turn does not start. The item asks you, naming the text and the agent. **Run it anyway** sends that turn labelled, as for text from the run. Or give up. |
+| From someone else, on a reviewer's turn | It goes to the reviewer labelled, and the review runs. A reviewer gets no secrets and none of your MCP servers, and its verdict only advises you. |
 
 After **Run it anyway**, later turns of the item, and its subtasks, that carry no other text from someone else go the same way. Text from someone new asks again. Where the choice is offered, **Hand it over as it is** is there too, once the item has a pull request this run pushed. Read an issue someone else wrote before you choose **Run it anyway**.
 

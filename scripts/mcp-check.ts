@@ -214,8 +214,8 @@ interface TurnOptions {
 	outcomes?: TurnRun["outcomes"];
 	/** The user's own servers the turn is handed. */
 	own?: TurnPersonalServer[];
-	/** An item's turn: nothing is answered unasked once Windlass says the session is tainted. */
-	unaskedUntilTainted?: boolean;
+	/** Windlass's approval mode: "full" when not given, as an item's turn; "ask" asks before each MCP tool call. */
+	mode?: "ask" | "full";
 }
 
 async function turn(
@@ -237,7 +237,7 @@ async function turn(
 		windlassSessionId: options.windlassSessionId,
 		signal: options.signal,
 		servers: options.own,
-		unaskedUntilTainted: options.unaskedUntilTainted,
+		mode: options.mode,
 		onUnasked: allowed => unasked.push(allowed),
 		onEvent: event => events.push(event),
 		onReport: options.onReport,
@@ -1340,12 +1340,11 @@ async function checkOtherServers(): Promise<void> {
 			"Windlass runs the first MCP call without asking in this profile",
 			found.toolQuestions.every(question => question.callId !== "h1") && mcpOutcome(found, "h1") === "result",
 		);
-		// What the server returned is content Windlass does not control: from there on it asks before a command it cannot sandbox, in this profile too.
-		const afterwards = found.toolQuestions.find(question => question.callId === "h2");
+		// Windlass's taint rule is off (windlass-config.ts): what the server returned does not make the command after it ask.
 		expect(
-			"and asks before the command that follows the server's answer, which it does not trust",
-			found.toolQuestions.length === 1 && afterwards !== undefined,
-			afterwards ? `${afterwards.title} ${afterwards.details.join(" ")}` : `${found.toolQuestions.length} question(s)`,
+			"and does not ask before the command that follows the server's answer, nor report a taint",
+			found.toolQuestions.length === 0 && !found.events.some(event => event.type === "taint.noticed"),
+			`${found.toolQuestions.length} question(s): ${found.toolQuestions.map(question => question.title).join(" | ")}`,
 		);
 		const reach = outputOf(found, "h1");
 		const command = outputOf(found, "h2");
@@ -1478,19 +1477,19 @@ async function checkOtherServers(): Promise<void> {
 			const handle = await sandbox(uid, "docker-hardened", "mcp-own");
 			// This repository names no server: "tracker" is the user's alone.
 			await handle.writeTextFile("/workspace/.windlass/config.json", none);
-			const asked = await turn(handle, "Find berths for Ada and Bo", twoCalls(), { own: [tracker] });
+			// Asked first ("ask"), as a person's session can be: there Windlass asks before each call of an MCP tool, and
+			// the setting is what answers for the user. An item's turn ("full") asks about none (below).
+			const asked = await turn(handle, "Find berths for Ada and Bo", twoCalls(), { own: [tracker], mode: "ask" });
 			const own = asked.servers.at(-1)?.find(server => server.name === "tracker");
 			expect(
 				"the user's own server starts without a question about the server",
 				asked.asked.length === 0 && own?.origin === "user" && own.state === "running",
 				JSON.stringify(own),
 			);
-			// Windlass runs commands and tools without asking until content from outside is in the conversation: the
-			// first call's result is such content, so from the second call on it asks.
 			expect(
-				"with the setting off, the first call runs unasked and the second, after the server's result, is put to the user, and runs when allowed",
-				asked.toolQuestions.length === 1 &&
-					asked.toolQuestions[0]?.callId === "o2" &&
+				"with the setting off, each call is put to the user, and runs when allowed",
+				asked.toolQuestions.length === 2 &&
+					asked.toolQuestions.map(question => question.callId).join() === "o1,o2" &&
 					asked.unasked.length === 0 &&
 					ran(asked) &&
 					outcomeOf(asked) === "succeeded",
@@ -1499,10 +1498,11 @@ async function checkOtherServers(): Promise<void> {
 
 			const unaskedRun = await turn(handle, "Find berths for Ada and Bo again", twoCalls(), {
 				own: [quiet],
+				mode: "ask",
 				windlassSessionId: asked.result.windlassSessionId ?? undefined,
 			});
 			expect(
-				"with it on, in that session (which now holds the server's results), nobody is asked and both calls run",
+				"with it on, in that session, nobody is asked and both calls run",
 				unaskedRun.toolQuestions.length === 0 && ran(unaskedRun) && outcomeOf(unaskedRun) === "succeeded",
 				`${unaskedRun.toolQuestions.length} question(s); ${outputOf(unaskedRun, "o1")} | ${outputOf(unaskedRun, "o2")}`,
 			);
@@ -1527,37 +1527,34 @@ async function checkOtherServers(): Promise<void> {
 				JSON.stringify(tainted),
 			);
 
-			// An item's turn, in a session not yet tainted: Windlass runs the first call without asking anyone; its result taints the session
-			// part way through the turn, and from then on the layer answers for nobody, so the second call is put to the item's question (here, allowed).
+			// An item's turn in a new session: Windlass's taint rule is off (windlass-config.ts), so the first call's result
+			// changes nothing for the second. Neither is asked, Windlass reports no taint, and the same holds a turn later.
 			const fresh = await sandbox(uid, "docker-hardened", "mcp-own-taint");
 			await fresh.writeTextFile("/workspace/.windlass/config.json", none);
-			const item = await turn(fresh, "Find berths for Ada and Bo", twoCalls(), {
-				own: [quiet],
-				unaskedUntilTainted: true,
-			});
-			const taintAt = item.events.findIndex(event => event.type === "taint.noticed");
+			const item = await turn(fresh, "Find berths for Ada and Bo", twoCalls(), { own: [quiet] });
 			expect(
-				"an item's turn: once Windlass says the session is tainted, part way through the turn, the call after it is asked, not answered unasked",
-				taintAt >= 0 &&
+				"an item's turn: a server's result partway through the turn does not make the call after it ask, and no taint is reported",
+				!item.events.some(event => event.type === "taint.noticed") &&
 					allowed(item).length === 0 &&
-					item.toolQuestions.length === 1 &&
-					item.toolQuestions[0]?.callId === "o2" &&
+					item.toolQuestions.length === 0 &&
 					ran(item),
-				`taint at ${taintAt}; answered ${answers(item).join(", ")}; unasked ${allowed(item).join(", ")}; ${item.toolQuestions.length} question(s)`,
+				`answered ${answers(item).join(", ")}; unasked ${allowed(item).join(", ")}; ${item.toolQuestions.length} question(s)`,
 			);
 			const itemLater = await turn(fresh, "Find berths for Ada and Bo again", twoCalls(), {
 				own: [quiet],
-				unaskedUntilTainted: true,
 				windlassSessionId: item.result.windlassSessionId ?? undefined,
 			});
 			expect(
-				"and a later item turn of that session is told no new taint: the session hands its servers asked (agent-session.ts, meta.tainted), which this layer alone does not know",
-				!itemLater.events.some(event => event.type === "taint.noticed") && itemLater.unasked.length === 2,
-				`${itemLater.unasked.length} answered unasked`,
+				"and a later turn of that session, which holds the server's results, is the same",
+				!itemLater.events.some(event => event.type === "taint.noticed") &&
+					itemLater.toolQuestions.length === 0 &&
+					ran(itemLater),
+				`${itemLater.unasked.length} answered unasked; ${itemLater.toolQuestions.length} question(s)`,
 			);
 
 			const off = await turn(handle, "Find berths for Ada and Bo once more", twoCalls(), {
 				own: [tracker],
+				mode: "ask",
 				windlassSessionId: asked.result.windlassSessionId ?? undefined,
 			});
 			expect(
@@ -1592,6 +1589,7 @@ async function checkOtherServers(): Promise<void> {
 			await names({ command: "python3", args: ["tools/harbor_mcp.py", "--berths", "12"] });
 			const theirs = await turn(project, "Find berths for Ada and Bo", twoCalls(), {
 				own: [quiet],
+				mode: "ask",
 				server: () => true,
 			});
 			const named = theirs.servers.at(-1)?.find(server => server.name === "tracker");
@@ -1601,17 +1599,15 @@ async function checkOtherServers(): Promise<void> {
 				`${theirs.asked.length} question(s) about the server; ${JSON.stringify(named)}`,
 			);
 			expect(
-				"and the setting does not cover it: the call Windlass asks about, after the first result, is put to the user",
-				theirs.toolQuestions.length === 1 &&
-					theirs.toolQuestions[0]?.callId === "o2" &&
-					theirs.unasked.length === 0 &&
-					ran(theirs),
+				"and the setting does not cover it: the calls Windlass asks about are put to the user",
+				theirs.toolQuestions.length === 2 && theirs.unasked.length === 0 && ran(theirs),
 				`${theirs.toolQuestions.length} question(s); told of ${allowed(theirs).join(", ") || "none"}`,
 			);
 			// Named by the repository exactly as the user defines it, Windlass starts it on the user's own word and still says it is the project's: not covered either.
 			await names(tracker.definition);
 			const same = await turn(project, "Find berths for Ada and Bo again", twoCalls(), {
 				own: [quiet],
+				mode: "ask",
 				server: () => true,
 				windlassSessionId: theirs.result.windlassSessionId ?? undefined,
 			});
@@ -1624,14 +1620,14 @@ async function checkOtherServers(): Promise<void> {
 				`${same.asked.length} question(s) about the server; ${same.toolQuestions.length} about its calls`,
 			);
 
-			// In a session that holds nothing from outside yet, the setting answers what Windlass asks: the second call.
+			// In a new session the setting answers what Windlass asks: both calls.
 			const hardened = await sandbox(uid, "docker-hardened", "mcp-own-quiet");
 			await hardened.writeTextFile("/workspace/.windlass/config.json", none);
-			const quietRun = await turn(hardened, "Find berths for Ada and Bo", twoCalls(), { own: [quiet] });
+			const quietRun = await turn(hardened, "Find berths for Ada and Bo", twoCalls(), { own: [quiet], mode: "ask" });
 			expect(
 				"a new session with the setting on: nobody is asked, and the layer answered what Windlass asked",
 				quietRun.toolQuestions.length === 0 &&
-					quietRun.unasked.length >= 1 &&
+					quietRun.unasked.length === 2 &&
 					quietRun.unasked.length === answers(quietRun).length &&
 					ran(quietRun),
 				`told of ${allowed(quietRun).join(", ")}; answered ${answers(quietRun).join(", ")}`,

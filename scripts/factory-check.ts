@@ -7442,7 +7442,7 @@ const pushedRun = (head: string) => [
 print("\n== untrusted text: each turn says where its outside text came from");
 
 {
-	const { untrustedSource, UNTRUSTED_SOURCE_MAX, untrustedWords } = await import("../server/src/factory/untrusted.js");
+	const { untrustedWords } = await import("../server/src/factory/untrusted.js");
 	const sourcesOf = (o: Outcome) => effect(o, "deliver")?.untrusted ?? [];
 	const same = (o: Outcome, want: string[]) => isDeepStrictEqual(sourcesOf(o), want);
 	const ISSUE = untrustedWords.source("github", "#42", "someone");
@@ -7628,7 +7628,8 @@ print("\n== untrusted text: each turn says where its outside text came from");
 	const decide = (
 		agent: "windlass" | "claude" | "opencode" | "codex",
 		d: { untrusted?: string[]; unsandboxed?: true } | undefined,
-	) => untrustedTurn({ agent, untrusted: d?.untrusted, unsandboxed: d?.unsandboxed });
+		reviewer = false,
+	) => untrustedTurn({ agent, reviewer, untrusted: d?.untrusted, unsandboxed: d?.unsandboxed });
 	const runOwn = [
 		untrustedWords.ci(H(1)),
 		untrustedWords.review(H(1)),
@@ -7730,11 +7731,11 @@ print("\n== untrusted text: each turn says where its outside text came from");
 		const first = effect(walk(agentItem(fromIssue()), [{ kind: "start" }]).last, "deliver");
 		const stop = decide(harness, first);
 		expect(
-			`${name} on Open: someone else's issue stops the turn, its refusal naming ${name}`,
+			`${name}: someone else's issue stops the turn, its refusal naming ${name}`,
 			stop.kind === "stop" &&
 				isDeepStrictEqual(stop.sources, [ISSUE]) &&
 				stop.reason.includes(ISSUE) &&
-				stop.reason.includes(`${name} runs its commands directly in the sandbox`) &&
+				stop.reason.includes(`${name} runs commands without asking, and that text could steer them.`) &&
 				stop.reason.endsWith("Run it anyway, or give up."),
 			JSON.stringify(stop),
 		);
@@ -7750,7 +7751,7 @@ print("\n== untrusted text: each turn says where its outside text came from");
 			},
 		]);
 		expect(
-			`${name} on hardened: the person is asked with Give up and Run it anyway last`,
+			`${name}: the person is asked with Give up and Run it anyway last`,
 			refusedHere.item.question?.kind === "turn_refused" &&
 				refusedHere.item.question.choices.map(o => o.id).join() === "give_up,run_anyway" &&
 				refusedHere.item.question.text.includes(reason),
@@ -7759,23 +7760,23 @@ print("\n== untrusted text: each turn says where its outside text came from");
 		const again = effect(ranAnyway.last, "deliver");
 		const goes = decide(harness, again);
 		expect(
-			`${name} on hardened: Run it anyway runs the same turn labelled only`,
+			`${name}: Run it anyway runs the same turn labelled only`,
 			again?.unsandboxed === true && goes.kind === "labelled" && goes.note === labelledNote(harness, [ISSUE]),
 			JSON.stringify(goes),
 		);
 		expect(
-			`${name} on hardened: the item says what was chosen, naming ${name}`,
+			`${name}: the item says what was chosen, naming ${name}`,
 			ranAnyway.last.events.some(e => e.said === runAnywayWords(harness, [ISSUE])) &&
 				runAnywayWords(harness, [ISSUE]).includes(name),
 		);
 		const ownText = decide(harness, effect(ciFix.last, "deliver"));
 		expect(
-			`${name} on hardened: the run's own text is not stopped, and goes labelled only`,
+			`${name}: the run's own text is not stopped, and goes labelled only`,
 			ownText.kind === "labelled",
 			ownText.kind,
 		);
 		expect(
-			`${name} on hardened: a turn with no outside text is untouched`,
+			`${name}: a turn with no outside text is untouched`,
 			decide(harness, effect(trusted.last, "deliver")).kind === "none",
 		);
 	}
@@ -7792,18 +7793,19 @@ print("\n== untrusted text: each turn says where its outside text came from");
 		notOutside.item.question?.kind === "turn_refused" && !notOutside.item.unsandboxed,
 	);
 
-	const long = Array.from({ length: 12 }, (_, i) => `GitHub feedback from @writer-with-a-long-name-${i}`);
-	const joined = untrustedSource(long);
+	// A reviewer's turn is never stopped: someone else's text goes to it labelled, with the one note.
+	const outsideFeedback = [ISSUE, untrustedWords.feedback("@peer"), untrustedWords.push(H(2), "peer")];
 	expect(
-		"sources over 200 characters are cut for Windlass, not refused",
-		joined !== null && joined.length === UNTRUSTED_SOURCE_MAX && joined.endsWith("…") && joined.startsWith(long[0]),
-		`${joined?.length}`,
-	);
-	expect(
-		"each source once, joined; none is null",
-		untrustedSource([ISSUE, " ", ISSUE, "CI logs of 1111111"]) === `${ISSUE}; CI logs of 1111111` &&
-			untrustedSource([]) === null &&
-			untrustedSource(undefined) === null,
+		"a reviewer's turn runs someone else's text labelled, for every agent; the same turn stops a builder",
+		(["windlass", "claude", "opencode", "codex"] as const).every(agent => {
+			const review = decide(agent, { untrusted: outsideFeedback }, true);
+			return (
+				review.kind === "labelled" &&
+				isDeepStrictEqual(review.sources, outsideFeedback) &&
+				review.note === labelledNote(agent, outsideFeedback) &&
+				decide(agent, { untrusted: outsideFeedback }).kind === "stop"
+			);
+		}),
 	);
 }
 

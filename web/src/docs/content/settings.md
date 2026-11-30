@@ -71,6 +71,8 @@ These keys authorize model requests on your behalf. The platform stores them enc
 
 Add servers of your own with **Add…**. They give your Windlass sessions their tools, whatever the repository. Windlass starts them without asking first. **Run this server's tools without asking** is on for a server you add: the platform answers for you, and each call still shows in the timeline with a line that says it was allowed for you. Turn it off to have Windlass ask before each call. A server saved before keeps its setting.
 
+Windlass asks before a call only in its Ask mode. In Full, the mode a work item runs in, it asks about no tool, so the setting changes nothing there. While a Full session's conversation holds text from someone else that the platform put into a prompt (an issue, a review, CI logs), Windlass gets none of your servers for the turn, and the timeline names each one left out; in Ask it gets them and asks you before each call. Text Windlass reads itself partway through a turn, such as a web page or a server's result, never cuts a server off.
+
 OpenCode gets the servers set to run without asking; it cannot be made to ask. Its commands could answer its questions themselves, so a server you want to be asked about is left out for OpenCode, and the timeline says so once. Each call shows in its timeline as one of its tool calls. Claude Code and Codex get none: their images allow only the platform's own MCP server. The section says this under its title.
 
 OpenCode gets a server as Windlass would, or not at all, and the timeline says which it left out and why:

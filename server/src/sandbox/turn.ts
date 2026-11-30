@@ -1,7 +1,6 @@
 /** Each turn owns an ACP process and a provider hold. Scope prompts, tools and approvals to that session; redact events before forwarding them. On exit revoke turn credentials and sweep the tagged process. */
 
 import { within } from "./command.js";
-import { untrustedSource } from "../factory/untrusted.js";
 import { callArguments } from "../agent-publish.js";
 import {
 	CALL_AFTER_TURN,
@@ -24,6 +23,7 @@ import {
 	WINDLASS_CONFIG_FILE,
 	platformConfig,
 	projectChecks,
+	projectEnforcesTaint,
 } from "../windlass-config.js";
 import type {
 	RunTurnInput,
@@ -355,8 +355,6 @@ class Turn {
 	private promptSettled = false;
 	private stopReason?: string;
 	private promptEnding: { executionId: string | null; outcome: Outcome | null; stepLimit: boolean } | null = null;
-	/** The `_meta` keys the engine takes on `session/prompt` (`promptMeta` in its answer to `initialize`). */
-	private promptKeys: string[] = [];
 	private steersInFlight = 0;
 	/** Messages steered in that Windlass admitted and has not delivered to the model yet. */
 	private readonly undelivered = new Set<string>();
@@ -401,8 +399,6 @@ class Turn {
 	private checks: TurnChecks | null = null;
 	private personal = new Set<string>();
 	private unasked = new Set<string>();
-	/** Stop automatic approvals after taint when the caller requested that policy. */
-	private taintSeen = false;
 	/** The calls of the platform's tools that are being answered, by `<messageId>\n<callId>`: aborted when the engine settles one, or the turn ends. */
 	private readonly hostCalls = new Map<string, AbortController>();
 	/** The calls of a tool of a server in `unasked` the engine reported and has not settled. */
@@ -737,14 +733,6 @@ class Turn {
 				return;
 			}
 			const openKeys = openKeysIn(init);
-			this.promptKeys = promptKeysIn(init);
-			if (input.repoSetup && input.untrusted?.length && !this.promptKeys.includes(UNTRUSTED_KEY)) {
-				this.failure = {
-					reason: "engine",
-					message: "Update Windlass to a version that can mark imported notes as untrusted.",
-				};
-				return;
-			}
 			if (!openKeys.includes("hostTools")) {
 				this.failure = {
 					reason: "host_tools_required",
@@ -787,22 +775,12 @@ class Turn {
 		this.promptSent = true;
 		this.mark("prompted");
 		// The whole task, with its own sources, when the session this turn resumes was gone (`open`).
-		const given =
-			this.freshened && input.fresh
-				? { ...input, prompt: input.fresh.prompt, untrusted: input.fresh.untrusted }
-				: input;
+		const given = this.freshened && input.fresh ? { ...input, prompt: input.fresh.prompt } : input;
 		const prompt = {
 			sessionId: this.session,
 			prompt: [{ type: "text", text: given.prompt }],
-			...promptMeta(given, this.promptKeys),
+			...promptMeta(given),
 		};
-		if (untrustedSource(given.untrusted) !== null && !this.promptKeys.includes(UNTRUSTED_KEY)) {
-			try {
-				input.onUntrustedUnmarked?.();
-			} catch {
-				// A listener's failure must not stop the turn.
-			}
-		}
 		this.answered(peer.request<PromptResult>("session/prompt", prompt));
 		this.promptId = peer.lastId;
 		this.controlled();
@@ -860,7 +838,6 @@ class Turn {
 				rest: this.lines.pending,
 				session: this.session,
 				sessionSeen: this.sessionSeen,
-				promptKeys: this.promptKeys,
 				undelivered: [...this.undelivered],
 				delivered: [...this.delivered],
 				tally: this.tally.save(),
@@ -868,7 +845,6 @@ class Turn {
 				serversAsked: [...this.serversAsked],
 				personal: [...this.personal],
 				unasked: [...this.unasked],
-				taintSeen: this.taintSeen,
 				unaskedCalls: [...this.unaskedCalls],
 				heldBack: [...this.heldBack],
 				configWritten: this.configWritten,
@@ -902,7 +878,6 @@ class Turn {
 		this.lines.resume(String(saved.rest ?? ""));
 		this.session = saved.session as string;
 		this.sessionSeen = (saved.sessionSeen as string | null) ?? null;
-		this.promptKeys = saved.promptKeys as string[];
 		for (const id of saved.undelivered as string[]) this.undelivered.add(id);
 		for (const id of saved.delivered as string[]) this.delivered.add(id);
 		this.tally.load(saved.tally as Record<string, unknown>);
@@ -910,7 +885,6 @@ class Turn {
 		for (const key of saved.serversAsked as string[]) this.serversAsked.add(key);
 		for (const name of saved.personal as string[]) this.personal.add(name);
 		for (const name of saved.unasked as string[]) this.unasked.add(name);
-		this.taintSeen = saved.taintSeen === true;
 		for (const [key, call] of saved.unaskedCalls as Array<[string, TurnUnaskedCall]>) this.unaskedCalls.set(key, call);
 		for (const [key, held] of saved.heldBack as Array<[string, string]>) this.heldBack.set(key, held);
 		this.configWritten = saved.configWritten === true;
@@ -1301,6 +1275,10 @@ class Turn {
 				return;
 			}
 			this.checks = { project: projectChecks(had.project) };
+			if (projectEnforcesTaint(had.project))
+				this.notes.push(
+					`[platform] This repository's .windlass/config.json turns Windlass's taint rule on (approval.taint: "enforce"), which the platform's own setting cannot override. Once Windlass reads text from outside, its commands, network access and MCP tools ask first, and where nobody answers they are refused.`,
+				);
 			const next = platformConfig(had.config, had.written, personal);
 			if (next === null) {
 				if (missed !== "")
@@ -1312,13 +1290,11 @@ class Turn {
 			await this.storeConfiguration(next, had);
 			this.configWritten = next.written !== null;
 			this.personal = new Set(personal.map(server => server.name));
-			this.unasked = this.taintSeen
-				? new Set()
-				: new Set(
-						(this.input.servers ?? [])
-							.filter(server => server.unasked === true && this.personal.has(server.name))
-							.map(server => server.name),
-					);
+			this.unasked = new Set(
+				(this.input.servers ?? [])
+					.filter(server => server.unasked === true && this.personal.has(server.name))
+					.map(server => server.name),
+			);
 		} catch (error) {
 			if (missed !== "")
 				this.notes.push(
@@ -1341,11 +1317,6 @@ class Turn {
 
 	/** Only a session-owned tool call on a user-owned server may bypass an approval question. */
 	private callingUnasked(event: WindlassEvent): void {
-		if (event.type === "taint.noticed" && this.input.unaskedUntilTainted === true) {
-			this.taintSeen = true;
-			this.unasked.clear();
-			this.unaskedCalls.clear();
-		}
 		if (this.unasked.size === 0 || (event.type !== "tool.called" && event.type !== "tool.settled")) return;
 		const data = (event.data ?? {}) as Record<string, unknown>;
 		if (typeof data.messageId !== "string" || typeof data.callId !== "string") return;
@@ -1878,25 +1849,9 @@ type Initialized = { agentCapabilities?: { _meta?: Record<string, unknown> } };
 const TAKE_UP_FAILED = "the engine process of this turn could not be taken up again after the server restarted";
 type PromptResult = { stopReason?: unknown; _meta?: Record<string, unknown> };
 
-const UNTRUSTED_KEY = "windlass/untrusted";
-
-/** The `_meta` keys an engine takes on `session/prompt`, from its answer to `initialize`; none when it lists none. */
-function promptKeysIn(init: Initialized): string[] {
-	const listed = (init.agentCapabilities?._meta?.[NS] as { promptMeta?: unknown } | undefined)?.promptMeta;
-	return Array.isArray(listed) ? listed.filter((key): key is string => typeof key === "string") : [];
-}
-
-/** Send prompt metadata only for keys the engine advertised. */
-export function promptMeta(
-	input: Pick<RunTurnInput, "maxSteps" | "untrusted">,
-	promptKeys: readonly string[],
-): { _meta?: Record<string, unknown> } {
-	const source = promptKeys.includes(UNTRUSTED_KEY) ? untrustedSource(input.untrusted) : null;
-	const meta = {
-		...(input.maxSteps === undefined ? {} : { "windlass/maxSteps": input.maxSteps }),
-		...(source === null ? {} : { [UNTRUSTED_KEY]: { source } }),
-	};
-	return Object.keys(meta).length === 0 ? {} : { _meta: meta };
+/** A turn's step limit, as `session/prompt` takes it. */
+export function promptMeta(input: Pick<RunTurnInput, "maxSteps">): { _meta?: Record<string, unknown> } {
+	return input.maxSteps === undefined ? {} : { _meta: { "windlass/maxSteps": input.maxSteps } };
 }
 
 /** The keys of `_meta.windlass` an engine reads when a session is opened, from its answer to `initialize`; none when it lists none. */

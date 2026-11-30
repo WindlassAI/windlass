@@ -306,10 +306,8 @@ in `agent-publish.ts`), how a call runs (`runPlatformTool`), and where each may 
 `pushRequest`, `publishRequest`). Only the transport differs:
 
 - **Windlass** takes every tool as a host tool (`_meta.windlass.hostTools`, `_windlass/host_call` on the
-  engine's connection). Windlass 0.6.0 ignores the MCP servers a client passes in `session/new`, and an MCP
-  tool's result taints its session, after which an unattended turn's calls that send data out are refused.
-  A host tool declared `read` with a trusted result runs in every approval mode, after taint, on every
-  profile, so Windlass keeps host tools for all of them.
+  engine's connection). Windlass ignores the MCP servers a client passes in `session/new`. A host tool
+  declared `read` with a trusted result runs in every approval mode, so Windlass keeps host tools for all of them.
 - **Claude Code, OpenCode and Codex** are given one MCP server, `windlass_platform`, declared `"type": "acp"` in
   `session/new` (MCP over ACP): each MCP request comes back as an `mcp/message` request on the agent's own
   ACP connection, which the platform answers (`PlatformMcpServer`). Claude Code's adapter (0.109.0) takes
@@ -479,11 +477,8 @@ cd server && npx tsx ../scripts/orchestrator-check.ts   # mixed agents through a
 
 `server/src/factory/untrusted.ts`. Every turn that hands the agent text the platform does not vouch for
 names its sources: `TurnPlan.untrusted`, then the `deliver` effect's `untrusted`, the inbox row's
-`untrusted` column (JSON, default `'[]'`). The agent gets them labelled in its prompt and no more: the platform
-does not mark its own text for Windlass's taint rule (`_meta["windlass/untrusted"]`), since a tainted Windlass
-with no command sandbox would refuse every command of an item. One turn still does: repository setup's draft
-passes the notes imported from the Repo setup page as `RunTurnInput.untrusted`, which `turn.ts` sends as that
-marker where the engine lists it (Windlass 0.6.0), and `onUntrustedUnmarked` says once where it does not.
+`untrusted` column (JSON, default `'[]'`). The agent gets them labelled in its prompt and no more: no prompt is
+marked for Windlass's taint rule (`_meta["windlass/untrusted"]`), which is off.
 
 | Source | Set by | Words |
 |---|---|---|
@@ -519,11 +514,16 @@ One rule decides, for every agent and every place, what a turn does with its sou
 |---|---|
 | labelled | `stop`; run anyway: labelled |
 
+A reviewer's turn (the second review, a requested `/windlass review`, the plan critic) is never stopped
+(`UntrustedTurn.reviewer`): someone else's text goes to it labelled, with the same one note. A reviewer is handed
+no secrets and none of the person's MCP servers, and its verdict only advises the person, who merges. A builder's
+turn keeps the stop, a fix turn that carries someone else's text included.
+
 No agent can contain what such text talks it into: each runs its commands directly in the sandbox, and the image
-has no command sandbox for Windlass to put them in. Windlass's own taint rule stays on, forced in the configuration
-the platform writes (`approval.taint: "enforce"`, `windlass-config.ts`): it is what reports `taint.noticed` below,
-for content Windlass takes in by itself (an MCP tool's result, a file outside the workspace). A tainted Windlass
-asks before a command, network access or an MCP tool; in an item nobody answers, so the call is refused. A `stop` turn is refused before the
+has no command sandbox for Windlass to put them in. Windlass's own taint rule is off, forced in the configuration
+the platform writes (`approval.taint: "off"`, `windlass-config.ts`): text an agent reads by itself partway through
+a turn (a web page, an MCP tool's result, a file outside the workspace) changes nothing, for any agent, and
+Windlass reports no `taint.noticed`. Everything here goes by the text a turn STARTS with. A `stop` turn is refused before the
 sandbox opens, with `stopReason(agent, sources)`, worded for its agent (`harnessName`), and the
 `turn_ended` fact carries `untrustedRefusal`: those sources and the delivered row's text. The item asks
 `turn_refused` with **Run it anyway** (`run_anyway`) and give up; the choice adds the sources to
@@ -532,17 +532,19 @@ A delivery whose sources of someone else's are all in `unsandboxed` carries `uns
 inbox's `unsandboxed` column), which the rule lets through, labelled only. A subtask starts with its
 feature's (`internalChildRequest`).
 
-An item turn with sources, or in a session Windlass has reported tainted (`meta.tainted`, from
-`taint.noticed` and `taint.cleared`), hands the user's servers with `unasked` off. Every item turn
-also sets `unaskedUntilTainted`: the layer stops answering for `unasked` servers at the turn's own
-`taint.noticed` (`turn.ts`), so a call after the taint goes to the item's question and is refused.
+A session holds outside text when a turn of its conversation started with sources (`sessionHoldsOutsideText`,
+`SessionMeta.secretRequestBlocked`), for every agent alike. While it does, `request_secret` is refused, and the
+person's own MCP servers are held back at the start of each turn: an agent that asks about no MCP tool gets none
+of them (Claude Code, Codex, OpenCode, and Windlass in `full`, an item's mode; the timeline names each server left
+out), and Windlass in `ask` gets them with none answered for the person (`unasked` off), so each call is put to
+them. Nothing is cut off partway through a turn.
 
 ```sh
 cd server && npx tsx ../scripts/factory-check.ts      # "untrusted text": each turn's sources, by input; the stop and Run it anyway for each agent
-cd server && npx tsx ../scripts/untrusted-check.ts    # the session/prompt frame against a stand-in 0.6.0 and an older engine; the inbox column; the rule for every agent
+cd server && npx tsx ../scripts/untrusted-check.ts    # the session/prompt frame carries no marker; the inbox column; the rule for every agent, and for a reviewer
 cd server && FACTORY_ONLY=ci,untrusted,reviewer npx tsx ../scripts/factory-e2e.ts   # CI fix, reviewer and review fix reach the agent labelled, with no marker
 cd server && WEBHOOK_ONLY="G3 a stranger" npx tsx ../scripts/webhook-check.ts       # someone else's issue, started by its owner: refused, then run anyway
-cd server && npx tsx ../scripts/mcp-check.ts                                         # (Docker) an item turn stops answering for unasked servers at its own taint
+cd server && npx tsx ../scripts/mcp-check.ts                                         # (Docker) a server's result partway through a turn changes nothing; "ask" puts each call to the person or the setting
 ```
 
 ## The second review
@@ -561,7 +563,9 @@ person. An item a server from before left waiting to merge itself is handed over
 
 On an open item or feature PR, an owner or writer can comment `/windlass review` on its own to
 request a review of the current head, once per head and within budget. It posts a comment-only
-GitHub review, with inline findings where possible, and leaves the item's step unchanged.
+GitHub review, with inline findings where possible, and leaves the item's step unchanged. A request from
+another writer, or for a head the item's own review did not pin, carries text from someone else: the review
+runs all the same, with that text labelled ([Untrusted text](#untrusted-text)).
 
 ## Limits
 

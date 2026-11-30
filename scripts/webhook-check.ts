@@ -1531,36 +1531,50 @@ async function run() {
 								item.pull.head,
 							);
 							await delivered("issue_comment", commentFields(item.pr, commentId + 1, author));
-							// The pull request's head is not one this item's own review pinned (and, on the feature, the request
-							// comes from another writer), so what the reviewer would read is someone else's. A reviewer runs its
-							// commands directly in its sandbox, so the review does not run, nothing is posted, and the item says why.
+							// The request carries text from someone else (on the feature it comes from another writer, and the head
+							// is not one the item's own review pinned). A reviewer's turn is never stopped for that: the review
+							// runs with the text labelled, and posts.
 							const posts = () =>
 								standin.reviews.filter(r => r.pr === item.pr && r.review.body.startsWith("<!-- windlass-review:"));
-							const said = async () =>
-								(await item.view()).events.filter(e => e.said.startsWith(`Requested review of PR #${item.pr} at `));
-							const refused = await until(
-								"the requested review not run for someone else's text",
-								async () => (await said())[0],
-								30_000,
+							const posted = await until("requested review on the updated head", async () => posts()[0], 30_000);
+							assert.equal(posted.review.state, "commented");
+							assert.equal(posted.review.commit_id, head);
+							assert.match(posted.review.body, /The README needs a correction/);
+							assert.match(posted.review.body, /Correct the heading/);
+							assert.deepEqual(
+								posted.lines.map(line => [line.path, line.line]),
+								[["README.md", 1]],
+							);
+							const reviewed = await reviewer.snapshot();
+							assert.ok(
+								reviewed.timeline.some(
+									e =>
+										e.kind === "platform" &&
+										/^This turn carries text that is not yours \(.*\)\. It went to .+ as labelled text only/.test(
+											e.text,
+										),
+								),
+								"the reviewer's timeline does not say the text went labelled only",
 							);
 							assert.ok(
-								refused.said.startsWith(`Requested review of PR #${item.pr} at ${head.slice(0, 7)}: `),
-								refused.said + " / " + head,
+								!(await item.view()).events.some(e => /text from someone else/.test(e.said)),
+								"the requested review was refused for someone else's text",
 							);
-							assert.match(refused.said, /text from someone else \(GitHub feedback from @/);
-							assert.match(refused.said, /runs commands without asking, and that text could steer them/);
-							// Asked again at the same head: one request for a head, so nothing more is said or run.
+							// Asked again at the same head: one review for a head.
 							item.pull.headSha = head;
 							await prComment(item.pull, commentId + 2, author, "/windlass review");
-							assert.equal((await said()).length, 1);
-							// The one turn the session refused before the agent ran, and none for the repeat.
 							assert.equal((await reviewer.snapshot()).summary.turns, initialTurns + 1);
 							const after = await item.view();
 							assert.equal(after.state, before.state);
 							assert.deepEqual(after.run, before.run);
 							assert.equal(after.head, before.head);
-							assert.equal(after.reviews.filter(r => r.requestedPull).length, 0);
-							assert.equal(posts().length, 0);
+							assert.equal(after.feedback.batches.length, 0);
+							assert.equal(after.feedback.notTaken, 1);
+							assert.deepEqual(
+								after.reviews.filter(r => r.requestedPull).map(r => [r.head, r.recommendation]),
+								[[head, "changes_requested"]],
+							);
+							assert.equal(posts().length, 1);
 						} finally {
 							await stop(item.id);
 						}

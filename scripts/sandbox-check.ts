@@ -1310,7 +1310,6 @@ async function main(): Promise<void> {
 				planner: true,
 				repoSetup: true,
 				reviewDirectory: box.cwd,
-				untrusted: ["setup inputs"],
 				onHostTools: names => {
 					offered = names;
 				},
