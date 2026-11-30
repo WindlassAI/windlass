@@ -428,6 +428,26 @@
         "schedules": "tsx ../scripts/schedule-check.ts"
       }
     },
+    "export": {
+      "timeout": 10,
+      "paths": [
+        "server/src/export/**",
+        "scripts/export-*-check.ts",
+        "scripts/check-secret.ts",
+        "server/src/registry.ts",
+        "server/src/actors/**",
+        "server/src/billing/**",
+        "server/src/credentials/**",
+        "server/src/{account-models,account-secrets,api-tokens,environments,pay-with,personal-servers,repository-checks,repository-defaults,repository-network,usage,user-limits}.ts",
+        "server/src/hooks/store.ts",
+        "server/src/repo-setup/notes.ts",
+        "server/src/runner/journal.ts",
+        "server/src/slack/thread.ts"
+      ],
+      "checks": {
+        "export-coverage": "tsx --test ../scripts/export-coverage-check.ts"
+      }
+    },
     "sandbox-docker": {
       "timeout": 25,
       "images": ["base"],

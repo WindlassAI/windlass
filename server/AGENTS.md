@@ -21,6 +21,7 @@ Start with the area guide below before editing its code. Paths are repository-ro
 - `server/src/credentials/` keeps what pays for model requests: Settings keys and connected plans; see `server/src/credentials/AGENTS.md`.
 - `server/src/billing/` holds plans, metering and the payment provider; see `server/src/billing/AGENTS.md`.
 - `server/src/contract/` holds the topic modules re-exported by `server/src/contract.ts`.
+- `server/src/export/` is the application-level export of actor state: a rule for every table of every actor (`server/src/export/specs/`), checked by `scripts/export-coverage-check.ts`.
 - `server/src/bucket/` is the object store for backups and screenshots (`server/src/bucket/store.ts`, with S3 and stand-in backends).
 - `server/src/machines/` validates machine details and profiles and issues runner attach tickets (`server/src/machines/ticket.ts`).
 - `server/src/registry.ts` wires actors; `server/src/index.ts` is the server entry point.

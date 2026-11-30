@@ -148,7 +148,7 @@ if [[ -n $image ]]; then use_image; fi
 if [[ $dry == 1 ]]; then say "dry run: the stack is unchanged"; exit 0; fi
 
 if [[ -z $image ]]; then
-  dc "$next" build server > "$logs/build-$rel.log" 2>&1 || die "build failed, see $logs/build-$rel.log"
+  WLP_COMMIT=$(git rev-parse HEAD) dc "$next" build server > "$logs/build-$rel.log" 2>&1 || die "build failed, see $logs/build-$rel.log"
 fi
 docker image inspect "$project-server:$rel" >/dev/null || die "the build left no $project-server:$rel"
 

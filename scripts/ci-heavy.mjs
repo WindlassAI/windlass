@@ -54,6 +54,7 @@ const TITLES = {
 	"machines/machines": "Server: machines and item recovery",
 	"machines/protocol": "Server: runner protocol and sessions",
 	webhook: "GitHub webhooks",
+	export: "Export rules",
 	"factory/1": "Factory 1 of 4",
 	"factory/2": "Factory 2 of 4",
 	"factory/3": "Factory 3 of 4",
