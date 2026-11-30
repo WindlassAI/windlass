@@ -58,6 +58,15 @@ export interface DaytonaClient {
 	list(query: { labels: Record<string, string>; targets?: string[] }): AsyncIterable<Machine>;
 }
 
+/** Whether Daytona's message says this snapshot, by its whole name, is not found or does not exist. */
+function namesMissing(message: string, snapshot: string): boolean {
+	const name = snapshot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	return (
+		new RegExp(`(?<![\\w.-])${name}(?![\\w.-])`).test(message) &&
+		/not.?found|does not exist|doesn't exist/i.test(message)
+	);
+}
+
 function missing(error: unknown): undefined {
 	if (error instanceof DaytonaNotFoundError || error instanceof DaytonaGoneError) return undefined;
 	throw error;
@@ -253,10 +262,13 @@ export class DaytonaProvider implements HostedSandboxProvider {
 					if (pending?.name === name && Object.entries(labels).every(([key, value]) => pending.labels[key] === value))
 						await pending.delete(60, true);
 				}
-				// An agent the deployment lists without its snapshot made at Daytona: said with what to do, as E2B and Docker say it.
-				if (input.harness && /not.?found|snapshot/i.test(error instanceof Error ? error.message : String(error)))
+				// An agent the deployment lists without its snapshot made at Daytona: said with what to do, as E2B and Docker
+				// say it, and in Daytona's words. Only a "not found" that names this snapshot is that; a snapshot still
+				// building, a failed pull or a missing region is Daytona's error as it is.
+				const message = error instanceof Error ? error.message : String(error);
+				if (input.harness && namesMissing(message, snapshot))
 					throw new Error(
-						`Missing snapshot "${snapshot}". Create it at Daytona from the published ${machineHarnesses[input.harness].name} ${input.screenshots ? "screenshots " : ""}image (docs/operating.md, "Daytona")${input.screenshots ? `, or remove ${input.harness} from WLP_HOSTED_AGENT_SCREENSHOTS` : ""}.`,
+						`Missing snapshot "${snapshot}". Create it at Daytona from the published ${machineHarnesses[input.harness].name} ${input.screenshots ? "screenshots " : ""}image (docs/operating.md, "Daytona")${input.screenshots ? `, or remove ${input.harness} from WLP_HOSTED_AGENT_SCREENSHOTS` : ""}. Daytona said: ${message}`,
 					);
 				throw error;
 			});

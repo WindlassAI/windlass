@@ -202,8 +202,24 @@ try {
 	};
 	await assert.rejects(
 		new DaytonaProvider(unbuilt, settings).provision({ ...input, harness: "claude", screenshots: true }),
-		/^Error: Missing snapshot "windlass-platform-sandbox-standard-shots-claude"\. Create it at Daytona from the published Claude Code screenshots image \(docs\/operating\.md, "Daytona"\), or remove claude from WLP_HOSTED_AGENT_SCREENSHOTS\.$/,
+		/^Error: Missing snapshot "windlass-platform-sandbox-standard-shots-claude"\. Create it at Daytona from the published Claude Code screenshots image \(docs\/operating\.md, "Daytona"\), or remove claude from WLP_HOSTED_AGENT_SCREENSHOTS\. Daytona said: Snapshot windlass-platform-sandbox-standard-shots-claude not found$/,
 	);
+	// Anything else about it, or a "not found" about something else, is Daytona's error as it is.
+	for (const said of [
+		"Snapshot windlass-platform-sandbox-standard-shots-claude is in state error",
+		"Snapshot windlass-platform-sandbox-standard-shots-claude is still building",
+		"Region eu not found",
+		"Snapshot windlass-platform-sandbox-standard-shots-claude-old not found",
+	]) {
+		const other = new FakeDaytona(openPty);
+		other.create = async () => {
+			throw new Error(said);
+		};
+		await assert.rejects(
+			new DaytonaProvider(other, settings).provision({ ...input, harness: "claude", screenshots: true }),
+			(error: Error) => error.message === said,
+		);
+	}
 	assert.equal(vm.target, "eu");
 	assert.equal(vm.disk, 8);
 	vm.disk = 3;
