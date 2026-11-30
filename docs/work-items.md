@@ -532,12 +532,12 @@ A delivery whose sources of someone else's are all in `unsandboxed` carries `uns
 inbox's `unsandboxed` column), which the rule lets through, labelled only. A subtask starts with its
 feature's (`internalChildRequest`).
 
-A session holds outside text when a turn of its conversation started with sources (`sessionHoldsOutsideText`,
-`SessionMeta.secretRequestBlocked`), for every agent alike. While it does, `request_secret` is refused, and the
-person's own MCP servers are held back at the start of each turn: an agent that asks about no MCP tool gets none
-of them (Claude Code, Codex, OpenCode, and Windlass in `full`, an item's mode; the timeline names each server left
-out), and Windlass in `ask` gets them with none answered for the person (`unasked` off), so each call is put to
-them. Nothing is cut off partway through a turn.
+The stop is the one gate for text from someone else. Once the person chose **Run it anyway**, the turn runs with
+everything a building turn has: the person's own MCP servers as they set them, and `request_secret`. Nothing
+else is held back for a turn's text, on any agent, and the run's own logs and reviews hold nothing back at all.
+The stop's question says so in one clause (`stopReason`): the agent acts on that text with its commands and, where
+the agent takes them, with the person's MCP servers. Which turns get the servers at all goes by the turn's role
+(`turnTakesOwnServers`: no planning, critic, summary, setup or review turn).
 
 ```sh
 cd server && npx tsx ../scripts/factory-check.ts      # "untrusted text": each turn's sources, by input; the stop and Run it anyway for each agent

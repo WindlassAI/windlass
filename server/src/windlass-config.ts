@@ -30,8 +30,8 @@
  * text from outside, and the sandbox image has no command sandbox to run them in instead: an item, where nobody
  * answers, would have them refused partway through its turn, which no other agent does. So Windlass goes on
  * working after it reads a web page or a tool's result, as Claude Code, Codex and OpenCode do, and reports no
- * `taint.noticed`. What the platform holds back for outside text goes by the text a turn STARTS with, for every
- * agent alike (factory/untrusted.ts, and `sessionHoldsOutsideText` in agent-session/turn.ts). The rest of the
+ * `taint.noticed`. Text from someone else is held at one gate, before a building turn starts, for every agent
+ * alike (factory/untrusted.ts). The rest of the
  * file's `approval` stays.
  *
  * A repository's own `.windlass/config.json` can still turn the rule on for its sessions: Windlass lets a project's

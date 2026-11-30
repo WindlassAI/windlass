@@ -6,8 +6,8 @@
  *
  *   asking     Such an agent cannot be held to asking before a server's tools run (OpenCode: its commands can
  *              answer or rewrite its permission rules; docs/known-limitations.md). So it gets only the servers the
- *              person set to run without asking, and none in a turn that starts with text from someone else in the
- *              session. Text it reads later in the turn does not cut them off, as Windlass's taint does.
+ *              person set to run without asking. Text from someone else does not change that: a turn that carries
+ *              it does not start until the person chose to run it (factory/untrusted.ts), the one gate for it.
  *   names      A name that could pass for the platform's server or one of its tools is left out
  *              (`shadowsPlatformServer`), and so is one under which a tool would take the name of one of the agent's
  *              own (`AcpProfile.ownTools`): `<server>_<tool>` replaces the agent's tool of that name. A remote server
@@ -57,8 +57,6 @@ export interface AcpServerTerms {
 	agent: string;
 	/** What `${NAME}` reads: the values that reach MCP servers in this sandbox. */
 	values: Readonly<Record<string, string>>;
-	/** Whether the session holds text from someone else as the turn starts: then no server is given. */
-	outsideText: boolean;
 	/** The agent's own tool names and permission keys (`AcpProfile.ownTools`). */
 	ownTools: readonly string[];
 	/** A hosted sandbox's limited network; absent where the sandbox's network is not limited by host. */
@@ -182,10 +180,6 @@ export function acpServerPlan(saved: readonly TurnPersonalServer[], terms: AcpSe
 		const args = Array.isArray(definition.args) ? definition.args.map(String) : [];
 		if (unasked !== true) {
 			leave(name, `${agent} cannot be made to ask before its tools run, and it is set to be asked about`, true);
-			continue;
-		}
-		if (terms.outsideText) {
-			leave(name, `this session holds text from someone else, and ${agent} would run its tools without asking`);
 			continue;
 		}
 		if (shadowsPlatformServer(name)) {

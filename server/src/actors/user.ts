@@ -1187,8 +1187,6 @@ async function continueFrom(
 					machineCopy: source.place.kind === "machine" && source.copy ? { from: parent.id, ...source.copy } : null,
 					// Kept beside a copy: should the copy not come back in the new sandbox, the agent still learns what came before.
 					handoff: source.handoff,
-					tainted: source.tainted,
-					secretRequestBlocked: source.secretRequestBlocked,
 				},
 			},
 		});

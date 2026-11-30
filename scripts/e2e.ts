@@ -5395,7 +5395,7 @@ async function resumeChecks(
 			} finally {
 				await first.conn.dispose().catch(() => undefined);
 			}
-			const turn = await startLong(id, `Now add a flag for the time zone. ${LONG}${FAKE ? " (secret)" : ""}`);
+			const turn = await startLong(id, `Now add a flag for the time zone. ${LONG}`);
 			// The copy of its memory goes too: the new sandbox has none to restore.
 			rmSync(join(bucket, "sessions", uid, `${id}.tgz`), { force: true });
 			await restart("stop", memory);
@@ -5421,31 +5421,6 @@ async function resumeChecks(
 				"reconstructed by the platform from the session's timeline",
 			]) {
 				assert(given.includes(part), `the agent's whole task lacks "${part}": ${given.slice(0, 400)}`);
-			}
-			if (FAKE) {
-				const events = snap.timeline.filter(
-					item => item.turn === turn && item.seq > resumed[0]!.seq && item.kind === "windlass",
-				);
-				const source = (await import("../server/src/factory/untrusted.js")).untrustedWords.conversation;
-				assert(
-					events.some(
-						item =>
-							item.kind === "windlass" &&
-							item.event.type === "fake.prompt_untrusted" &&
-							item.event.data?.source === source,
-					),
-					"rebuilt prompt missing its earlier-agent source",
-				);
-				assert(
-					!snap.secretRequest &&
-						events.some(
-							item =>
-								item.kind === "windlass" &&
-								item.event.type === "tool.settled" &&
-								item.event.data?.output === "A request coming from third-party text was not shown as a secret prompt.",
-						),
-					"rebuilt conversation did not block the secret request",
-				);
 			}
 			return "this turn's message, the first prompt and a reconstruction of the earlier turn";
 		});

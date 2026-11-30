@@ -407,8 +407,6 @@ export interface RunTurnInput {
 	 * `${NAME}`, those of the secrets that reach MCP servers in this sandbox. Windlass reads them from its environment.
 	 */
 	serverValues?: Record<string, string>;
-	/** For such an agent: the session holds text from someone else as the turn starts, so none of `servers` is given. */
-	serverOutsideText?: boolean;
 	/** For such an agent: each of `servers` left out, with why (acp-servers.ts); without it, each goes to `onAcpNote`. */
 	onServerLeft?: (left: import("./acp-servers.js").LeftServer) => void;
 	/** For such an agent on a hosted sandbox whose network is limited by host: what it reaches (acp-servers.ts). */

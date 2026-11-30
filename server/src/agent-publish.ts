@@ -703,10 +703,8 @@ export function secretRequestNotice(sandbox: boolean, account: boolean): string 
 export function requestSecret(
 	given: Record<string, unknown>,
 	already: boolean,
-	untrusted: boolean,
 	redactor: Redactor,
 ): { request?: SecretRequest; told: string } {
-	if (untrusted) return { told: "A request coming from third-party text was not shown as a secret prompt." };
 	if (already) return { told: ASK_AGAIN };
 	const { name, why } = given;
 	if (!validRequestedSecretName(name) || redactor.text(name) !== name)

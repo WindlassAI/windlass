@@ -11,11 +11,11 @@ import { acpServerPlan, serverSecrets, shadowsOwnTool, withTransports, type AcpS
 import { OPENCODE, turnTakesOwnServers } from "./harnesses.js";
 
 const OWN = OPENCODE.ownTools!.names;
-const OPEN: AcpServerTerms = { agent: "The agent", values: {}, outsideText: false, ownTools: OWN };
+const OPEN: AcpServerTerms = { agent: "The agent", values: {}, ownTools: OWN };
 const names = (plan: { servers: { name: string }[] }) => plan.servers.map(s => s.name);
 const free = (name: string, definition: Record<string, unknown>) => ({ name, definition, unasked: true });
 
-test("only the servers set to run without asking, and none once text from someone else is in the session", () => {
+test("only the servers set to run without asking", () => {
 	const saved = [
 		{ name: "asked", definition: { url: "https://a.example/mcp" } },
 		{ name: "also-asked", definition: { url: "https://a.example/mcp" }, unasked: false },
@@ -30,9 +30,6 @@ test("only the servers set to run without asking, and none once text from someon
 			["also-asked", "The agent cannot be made to ask before its tools run, and it is set to be asked about"],
 		],
 	);
-	const outside = acpServerPlan(saved, { ...OPEN, outsideText: true });
-	assert.deepEqual(outside.servers, []);
-	assert.match(outside.left[2]!.why, /^this session holds text from someone else, and The agent would run its tools/);
 });
 
 test("a name that could pass for the platform's server or one of its tools is never handed over", () => {

@@ -7727,6 +7727,8 @@ print("\n== untrusted text: each turn says where its outside text came from");
 	// only; the run's own text goes labelled only.
 	for (const harness of ["windlass", "claude", "opencode", "codex"] as const) {
 		const name = harnessName(harness);
+		// The question names the person's MCP servers only for an agent that is handed them.
+		const agentTakesServers = harness === "windlass" || harness === "opencode";
 		const agentItem = (item: FactoryItem): FactoryItem => ({ ...item, agent: newAgent(harness, "default") });
 		const first = effect(walk(agentItem(fromIssue()), [{ kind: "start" }]).last, "deliver");
 		const stop = decide(harness, first);
@@ -7735,7 +7737,9 @@ print("\n== untrusted text: each turn says where its outside text came from");
 			stop.kind === "stop" &&
 				isDeepStrictEqual(stop.sources, [ISSUE]) &&
 				stop.reason.includes(ISSUE) &&
-				stop.reason.includes(`${name} runs commands without asking, and that text could steer them.`) &&
+				stop.reason.includes(
+					`If you run it, ${name} acts on that text with its commands${agentTakesServers ? " and with your MCP servers" : ""}.`,
+				) &&
 				stop.reason.endsWith("Run it anyway, or give up."),
 			JSON.stringify(stop),
 		);

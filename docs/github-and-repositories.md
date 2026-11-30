@@ -980,9 +980,7 @@ from a repository (a repository's are in `.windlass/config.json`: [A project's M
   | Codex | none | `requirements.toml` allows only the platform's server | the same |
 
   OpenCode cannot be held to asking before a server's tools ([Known limitations](known-limitations.md)), so it gets
-  only the servers set to run without asking, and none while the conversation holds text from someone else the
-  platform put into a prompt (`sessionHoldsOutsideText`, the rule `request_secret` goes by; text OpenCode reads
-  itself is not seen). Planning, plan critic, summary, readiness and review turns get none for any agent, nor the values they read
+  only the servers set to run without asking. Planning, plan critic, summary, readiness and review turns get none for any agent, nor the values they read
   (`turnTakesOwnServers`). For OpenCode the platform declares its own server first, then the person's, each with
   `${NAME}` in `env` and `headers` read only from the secrets its commands get: those for commands granted to the
   session (`request_secret`), the repository's in a repository's session. It leaves out, with a line in the timeline:

@@ -220,7 +220,6 @@ export interface TurnScope {
 	text: string;
 	// Apply the same untrusted-source policy to an original prompt and its resume fallback.
 	untrusted: string[];
-	outsideText: boolean;
 	handling: Handling;
 	readonly signal: AbortSignal;
 	/** The turn's own record (WLP_TURN_RESUME): its segments, its limit across pauses, and what pausing it needs. */
@@ -333,7 +332,6 @@ export function newTurnScope(
 	const requested = checkout?.requested;
 	const critic = reviewer && active.item?.row.agent === "critic";
 	const untrusted = active.item?.row.untrusted ?? active.untrusted ?? meta.run?.untrusted ?? [];
-	const outsideText = untrusted.length > 0 || !!active.item?.row.fresh?.untrusted.length;
 	const handling = untrustedTurn({
 		agent: meta.harness ?? "windlass",
 		reviewer: meta.origin?.role === "reviewer",
@@ -372,7 +370,6 @@ export function newTurnScope(
 		critic,
 		text,
 		untrusted,
-		outsideText,
 		handling,
 		signal,
 		run,
@@ -626,8 +623,7 @@ function secretRequestHandler(
 			}
 			return message;
 		};
-		const validate = () =>
-			requestSecret(request.arguments, !!item?.asked || !!meta.secretRequest, sessionHoldsOutsideText(meta), redactor);
+		const validate = () => requestSecret(request.arguments, !!item?.asked || !!meta.secretRequest, redactor);
 		if (!isOpen() || withdrawn.aborted) return "The call ended. Nothing was recorded.";
 		const taken = validate();
 		const name = taken.request?.name ?? "";
@@ -916,7 +912,6 @@ function handOver(c: Ctx, t: TurnScope, handoff: Handoff): void {
 	});
 	// What the earlier conversation had seen counts as seen in this one: its copied memory holds it when it resumes, and
 	// the account given to a new conversation, should it not, holds it too.
-	t.outsideText ||= handoff.untrusted.length > 0 || !!meta.secretRequestBlocked;
 	if (t.resumed) {
 		if (handling.kind !== "stop") t.fresh = { prompt: text };
 		return;
@@ -949,7 +944,6 @@ export async function choosePrompt(c: Ctx, t: TurnScope): Promise<boolean> {
 	// Reuse the task when its saved conversation did not survive replacement.
 	if (active.resume && run?.prompted) {
 		const whole = await wholeTask(c, meta, active, turn);
-		t.outsideText ||= whole.untrusted.length > 0;
 		const wholeHandling = untrustedTurn({
 			agent: meta.harness ?? "windlass",
 			reviewer: meta.origin?.role === "reviewer",
@@ -1177,11 +1171,6 @@ export async function turnTools(c: Ctx, t: TurnScope, opened: OpenedTurn): Promi
 						return tracked(t, filings.chain);
 					}
 				: undefined;
-	// `tainted` is what an earlier release kept from Windlass's own `taint.noticed`: read once here, into the one flag.
-	// Remove the read once no stored session can still carry it (a session's records are kept 30 days).
-	meta.secretRequestBlocked =
-		t.outsideText || ((!!t.resumed || !!active.resume) && (!!meta.secretRequestBlocked || !!meta.tainted));
-	delete meta.tainted;
 	const onRequestSecret: RunTurnInput["onRequestSecret"] =
 		!planner && !reviewer && (!item || typeof item.row.asksLeft === "number") && platformTool("request_secret")
 			? secretRequestHandler(c, meta, turn, item, held.redactor, caps.events === "acp", () => t.open)
@@ -1564,18 +1553,6 @@ function launchInput(t: TurnScope, l: TurnLaunch): RunTurnInput {
 	};
 }
 
-/**
- * Whether this session's conversation holds text from someone else that the platform put into a prompt (an issue,
- * a review, CI logs, a check's report, an earlier session's account), as the turn's tools are set up: the flag the
- * turn sets from the text it starts with and keeps while the conversation continues (`secretRequestBlocked`), for
- * every agent alike. `request_secret` and a person's servers that run without asking go by it. Text the agent reads
- * itself partway through a turn (a web page, a file, a tool's result) is not counted: the platform does not see it,
- * and no agent reports it (Windlass's taint rule is off, windlass-config.ts).
- */
-export function sessionHoldsOutsideText(meta: Pick<SessionMeta, "secretRequestBlocked" | "tainted">): boolean {
-	return !!meta.secretRequestBlocked || !!meta.tainted;
-}
-
 /** Runs an ACP agent's prompt (or the repo setup phases over it), then publishes accepted setup guides. */
 export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<void> {
 	const { meta, active, turn, reviewer } = t;
@@ -1607,7 +1584,6 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 		...(ownServers && {
 			servers: held.servers,
 			serverValues: forServers,
-			serverOutsideText: sessionHoldsOutsideText(meta),
 			// A reason that is the same every turn (a server set to be asked about) is said once a session.
 			onServerLeft: left => {
 				if (!t.open) return;
@@ -1639,8 +1615,6 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 		// ACP checks are run by the platform after the agent's prompt ends.
 		forceChecks: item?.row.agent === "run_checks",
 		onChecks: (event, said) => {
-			if (event.type === "synthetic.appended" && event.data?.origin === "check_report")
-				meta.secretRequestBlocked = true;
 			active.checks.note(event);
 			if (t.open && said) note(c, turn, said.level, said.text);
 		},
@@ -1811,33 +1785,6 @@ export async function runWindlassAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Pro
 	await publishSetupGuides(c, t, l);
 }
 
-/**
- * The person's own MCP servers for a Windlass turn, by the text the turn STARTS with (`sessionHoldsOutsideText`),
- * the rule the other agents' servers go by (acp-servers.ts, "asking"). Without outside text: as saved. With it,
- * Windlass asks before each call where its mode asks ("ask"), so the servers are handed with none answered for the
- * person; in "full", an item's mode, it asks about no MCP tool, so none is handed and the timeline says which.
- * Text Windlass reads partway through a turn changes none of this (its taint rule is off, windlass-config.ts).
- */
-function windlassServers(c: Ctx, t: TurnScope, l: TurnLaunch): NonNullable<RunTurnInput["servers"]> {
-	const { meta, reviewer } = t;
-	const { planner, held, setup } = l;
-	if (!turnTakesOwnServers({ planner, reviewer })) return [];
-	if (!t.untrusted.length && !sessionHoldsOutsideText(meta) && !setup?.draft?.noteIds.length) return held.servers;
-	if (t.mode === "ask") return held.servers.map(server => ({ ...server, unasked: false }));
-	for (const server of held.servers)
-		if (server.definition.enabled !== false && t.open)
-			note(
-				c,
-				t.turn,
-				"warn",
-				leftNote(harnessName(meta.harness), {
-					name: server.name,
-					why: "this session holds text from someone else, and Windlass would run its tools without asking",
-				}),
-			);
-	return [];
-}
-
 function windlassInputOf(
 	c: Ctx,
 	t: TurnScope,
@@ -1859,7 +1806,9 @@ function windlassInputOf(
 			),
 			redactor: held.redactor,
 		},
-		servers: windlassServers(c, t, l),
+		// The person's own servers, as they set them: a turn that carries someone else's text does not start until the
+		// person chose to run it (factory/untrusted.ts), and that choice is the one gate for it.
+		servers: turnTakesOwnServers({ planner, reviewer }) ? held.servers : [],
 		// Windlass's question about a tool of one whose tools run without asking: the layer answers it, and the timeline says for whom and why.
 		onUnasked: call => {
 			if (t.open)

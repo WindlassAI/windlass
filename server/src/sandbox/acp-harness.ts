@@ -333,7 +333,6 @@ function ownServers(profile: AcpProfile, input: RunTurnInput): AcpServerPlan {
 	return acpServerPlan(input.servers, {
 		agent: profile.name,
 		values: input.serverValues ?? {},
-		outsideText: !!input.serverOutsideText,
 		ownTools: profile.ownTools?.names ?? [],
 		network: input.serverNetwork,
 	});

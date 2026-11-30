@@ -129,8 +129,6 @@ export interface Continuation {
 	 */
 	machineCopy?: MachineCopy | null;
 	handoff: Handoff | null;
-	tainted: boolean;
-	secretRequestBlocked: boolean;
 }
 
 /** The earlier session's copy on a machine, still to be copied to the continuing session's name (`Continuation.machineCopy`). */
@@ -155,8 +153,6 @@ export interface ForkSource {
 	/** The branch the session pushed to, once it has pushed. */
 	pushedBranch: string | null;
 	pull: number | null;
-	tainted: boolean;
-	secretRequestBlocked: boolean;
 	/** The agent's session and its saved copy, when the copy is of that session and up to date. */
 	copy: { windlassSessionId: string; backup: SavedBackup } | null;
 	handoff: Handoff | null;

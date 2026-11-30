@@ -264,12 +264,16 @@ async function turn(promptMeta: string[] | null) {
 	// One rule for every agent, wherever it runs.
 	for (const agent of ["windlass", "claude", "opencode", "codex"] as const) {
 		const name = harnessName(agent);
+		// The question names the person's MCP servers only for an agent that is handed them.
+		const agentTakesServers = agent === "windlass" || agent === "opencode";
 		const stop = decide(agent, issueRow);
 		expect(
 			`${name}: someone else's issue stops the turn, naming ${name} and the source, to run anyway or give up`,
 			stop.kind === "stop" &&
 				stop.sources.join() === ISSUE &&
-				stop.reason.includes(`${name} runs commands without asking, and that text could steer them.`) &&
+				stop.reason.includes(
+					`If you run it, ${name} acts on that text with its commands${agentTakesServers ? " and with your MCP servers" : ""}.`,
+				) &&
 				stop.reason.includes(ISSUE) &&
 				stop.reason.endsWith("Run it anyway, or give up."),
 			JSON.stringify(stop),

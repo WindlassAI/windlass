@@ -49,13 +49,9 @@ RUN set -eu; cd /tmp; \
 # A non-root user. The data directory exists in the image owned by `agent`, so an empty named volume
 # mounted there takes that ownership.
 #
-# Windlass's command sandbox lets a command write in the workspace and in /tmp, and under the home
-# directory only what is not there yet (a home of the session's own).
-# The package managers keep their caches in the home directory: in a read-only one npm and uv fail, pip
-# goes without a cache and pnpm puts its store into the project, and a cache that a command outside the
-# sandbox made there (the repository's setup command) is read-only for the sandboxed ones. So each is
-# told, in its own configuration file, to keep its cache under /tmp/.cache, which a command can write
-# with the sandbox and without it.
+# The package managers would keep their caches in the home directory. Each is told, in its own
+# configuration file, to keep its cache under /tmp/.cache instead, so that the home directory holds no
+# cache to save with a session's files.
 RUN useradd --create-home --uid 1000 --shell /bin/bash agent \
  && install -d -o agent -g agent /tmp/.cache \
  && mkdir -p /workspace /home/agent/.local/share/windlass /home/agent/.config/pnpm /etc/uv /usr/local/etc \
@@ -73,8 +69,8 @@ RUN version="$(windlass --version)" && \
     release="$(echo "$version" | awk '$1 == "Windlass" { sub(/\+.*/, "", $2); if ($2 ~ /^[0-9]+\.[0-9]+\.[0-9]+$/) print $2 }')" && \
     { dpkg --compare-versions "$release" ge 0.4.0 || { echo "Windlass 0.4.0 or later is required; found $version" >&2; exit 1; }; }
 COPY --chmod=0755 wlp-run /usr/local/bin/wlp-run
-# `pnpm` runs the image's pnpm, or the version a project pins where a setup command put it in corepack's cache:
-# Windlass's command sandbox has no network to fetch a pinned pnpm (wlp-pnpm says how it chooses).
+# `pnpm` runs the image's pnpm, or the version a project pins where a setup command put it in corepack's cache
+# (wlp-pnpm says how it chooses).
 ENV WLP_IMAGE_PNPM_VERSION=${PNPM_VERSION}
 COPY --chmod=0755 wlp-pnpm /usr/local/bin/pnpm
 RUN test "$(pnpm --version)" = "${PNPM_VERSION}"

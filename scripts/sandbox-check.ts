@@ -1268,7 +1268,7 @@ async function main(): Promise<void> {
 		if (!box) throw new Error("reviewer sandbox unavailable");
 		const script: ScriptedModel = {
 			responses: [
-				shell("pnpm", 'pnpm config get store-dir && test ! -w "$HOME/.config/pnpm/config.yaml" && echo read-only'),
+				shell("pnpm", "pnpm config get store-dir"),
 				[
 					{ type: "tool_call", callId: "delegate", name: "subagent", input: { task: "Say hello." } },
 					{ type: "finish", reason: "tool_calls" },
@@ -1284,8 +1284,9 @@ async function main(): Promise<void> {
 				onReview: async () => "Filed.",
 			});
 			expect(
-				`reviewer ${open}: pnpm reads the image's read-only configuration`,
-				outputOf(settled(attempt.events, "pnpm")).includes("/tmp/.cache/pnpm-store\nread-only"),
+				// The file is the agent's own to write: commands run directly, with no read-only home around them.
+				`reviewer ${open}: pnpm reads the image's configuration`,
+				outputOf(settled(attempt.events, "pnpm")).includes("/tmp/.cache/pnpm-store"),
 				outputOf(settled(attempt.events, "pnpm")),
 			);
 			const denied = outputOf(settled(attempt.events, "delegate"));

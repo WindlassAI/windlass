@@ -6556,7 +6556,8 @@ try {
 		},
 	);
 
-	await check("untrusted: a CI fix turn runs, labelled only, and the timeline says so once", async () => {
+	await check("untrusted: a CI fix turn runs, labelled only, with the person's MCP server", async () => {
+		await user.savePersonalServer({ name: "fix-notes", definition: { command: "cat" } });
 		const item = await user.createItem({
 			mode: "single",
 			repository: { id: harbor.id },
@@ -6567,7 +6568,7 @@ try {
 		const pushed = await untilItem(user, item.id, "the push", view => view.pullRequest !== null, 60_000);
 		const pull = standin.pulls.find(one => one.repository === harbor.id && one.number === pushed.pullRequest?.number);
 		assert(pull, "no pull request");
-		setCi(harbor, pull.head, "failure", "service test (secret)");
+		setCi(harbor, pull.head, "failure", "service test");
 		const asked = await untilItem(user, item.id, "the question", view => view.question !== null, CI_WAIT_MS * 2);
 		const fixes = said(asked).filter(line => line.startsWith("CI failed")).length;
 		// The fix turn ran (the same failure came back after it).
@@ -6589,10 +6590,14 @@ try {
 				client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } }),
 			)
 		).timeline;
+		// The run's own logs hold nothing back: the fix turn has the person's own MCP server, as its first turn had.
+		const handed = (
+			await client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } }).servers()
+		).servers;
 		assert(
-			timeline.some(e => e.kind === "platform" && e.text === "A secret request was refused.") &&
-				!timeline.some(e => e.kind === "platform" && e.secretRequest),
-			"outside text produced a secret prompt or no refusal notice",
+			handed.some(server => server.name === "fix-notes" && server.origin === "user" && server.state === "running") &&
+				!timeline.some(e => e.kind === "platform" && /^Your MCP server "fix-notes" was not given/.test(e.text)),
+			`the CI fix turn's servers: ${JSON.stringify(handed)}`,
 		);
 		const notes = timeline.filter(
 			entry => entry.kind === "platform" && entry.text === labelledNote("windlass", [untrustedWords.ci(pull.head)]),

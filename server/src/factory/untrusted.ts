@@ -12,6 +12,10 @@
  * wrote stops a builder's turn until the person chooses to run it anyway, and the run's own text goes to the
  * agent labelled. A reviewer's turn is never stopped: it runs with all of it labelled (see `UntrustedTurn.reviewer`).
  *
+ * The stop is the one gate for someone else's text. Once the person chose to run it, the turn has everything a
+ * building turn has, the person's own MCP servers as they set them and `request_secret` included: nothing else is
+ * held back for a turn's text, and the stop's question says what running it means (`stopReason`).
+ *
  * Text an agent reads itself partway through a turn (a web page, a file, a tool's result) changes nothing here
  * or in the agent: the platform does not see it, and Windlass's own taint rule is off (windlass-config.ts).
  *
@@ -28,7 +32,7 @@
  */
 
 import type { HarnessId } from "../contract.js";
-import { harnessName } from "../sandbox/harnesses.js";
+import { harnessName, userServersWithheld } from "../sandbox/harnesses.js";
 import { sourceCaps } from "../sources/registry.js";
 import { SOURCE_IDS, type SourceId } from "../sources/types.js";
 
@@ -135,7 +139,7 @@ export function untrustedTurn(turn: UntrustedTurn): UntrustedHandling {
 
 /** Why a turn with someone else's text does not start (`untrustedTurn`). */
 export const stopReason = (agent: HarnessId, list: readonly string[]) =>
-	`This turn carries text from someone else (${sources(list).join("; ")}). ${harnessName(agent)} runs commands without asking, and that text could steer them. Run it anyway, or give up.`;
+	`This turn carries text from someone else (${sources(list).join("; ")}). If you run it, ${harnessName(agent)} acts on that text with its commands${userServersWithheld(agent) === null ? " and with your MCP servers" : ""}. Run it anyway, or give up.`;
 
 /** What the item says once the person chose to run someone else's text anyway. */
 export const runAnywayWords = (agent: HarnessId, list: readonly string[]) =>

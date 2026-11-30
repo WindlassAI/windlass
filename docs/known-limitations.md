@@ -129,10 +129,8 @@ details.
   everything. A server's `${NAME}` is read only from the secrets the session's commands were given, so those commands
   can already do whatever its credentials allow; a server set to be asked about is left out for OpenCode, once a
   session in the timeline, rather than handed over with a promise that cannot be kept
-  (`server/src/sandbox/acp-servers.ts`). Only text the platform put into a prompt counts as text from someone else (an
-  issue, a review, CI logs, a check's report, an earlier session's account): while the conversation holds it, OpenCode
-  gets no server (`sessionHoldsOutsideText`, the rule `request_secret` goes by). Text OpenCode reads itself, a web page,
-  a file or an issue it fetches, never cuts a server off: no agent reports it (Windlass's taint rule is off).
+  (`server/src/sandbox/acp-servers.ts`). Text from someone else does not take a server away: a turn that carries it
+  does not start until the person chooses **Run it anyway**, and then runs with the servers as they are set.
 - **OpenCode's local server has no password.** `opencode acp` listens on 127.0.0.1 and takes requests without one
   unless `OPENCODE_SERVER_PASSWORD` is set (OpenCode 1.19.6 `server/auth.ts`). Setting it would not keep it from the
   agent's commands: OpenCode reads it from its environment, and its commands run as the same user, as its children,

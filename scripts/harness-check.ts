@@ -624,7 +624,7 @@ assert.equal(
 		assert.match(notice, /saved for your account: every agent of yours will have it/);
 	}
 	const args = { name: "SERVICE_TOKEN", why: "Run the integration test." };
-	assert.deepEqual(requestSecret(args, false, false, redactor), {
+	assert.deepEqual(requestSecret(args, false, redactor), {
 		request: args,
 		told: "Asked your person for SERVICE_TOKEN; stop here and say what you will do once it is set.",
 	});
@@ -667,14 +667,11 @@ assert.equal(
 		"GIT_SSL_CAINFO",
 		"SSH_ASKPASS",
 	]) {
-		assert.equal(requestSecret({ ...args, name }, false, false, redactor).request, undefined);
+		assert.equal(requestSecret({ ...args, name }, false, redactor).request, undefined);
 	}
-	assert.deepEqual(requestSecret(args, false, true, redactor), {
-		told: "A request coming from third-party text was not shown as a secret prompt.",
-	});
-	assert.equal(requestSecret(args, true, false, redactor).request, undefined);
-	assert.equal(requestSecret({ ...args, why: "" }, false, false, redactor).request, undefined);
-	assert.equal(requestSecret({ ...args, why: "x".repeat(241) }, false, false, redactor).request, undefined);
+	assert.equal(requestSecret(args, true, redactor).request, undefined);
+	assert.equal(requestSecret({ ...args, why: "" }, false, redactor).request, undefined);
+	assert.equal(requestSecret({ ...args, why: "x".repeat(241) }, false, redactor).request, undefined);
 	for (const reach of ["host", "sandbox"] as const) {
 		const tools = (await import("../server/src/platform-tools.js")).turnPlatformTools(
 			{ onRequestSecret: call } as never,
@@ -2250,18 +2247,6 @@ async function ownServersCheck(handle: SandboxHandle, opened: unknown[]) {
 			assert.match(why(name), new RegExp(`could take the names of ${profile.name}'s own: save it under another name`));
 		assert.match(why("asked"), new RegExp(`${profile.name} cannot be made to ask before its tools run`));
 		assert.equal(notes.length, 6);
-		// Text from someone else in the session as the turn starts: none at all.
-		await harness.runTurn(handle, {
-			prompt: "plain",
-			servers,
-			serverValues,
-			serverOutsideText: true,
-			onReport: () => "",
-		});
-		assert.deepEqual(
-			(opened.at(-1) as Array<{ name: string }>).map(s => s.name),
-			["windlass_platform"],
-		);
 		// On a hosted sandbox limited to named hosts, a server at a host it cannot reach is left out, and said.
 		const limited: string[] = [];
 		await harness.runTurn(handle, {

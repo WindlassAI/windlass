@@ -945,6 +945,7 @@ async function run() {
 			async () => {
 				await ensureWritebackMapping();
 				const updatesBefore = linear.writes.filter(w => w === "issueUpdate").length;
+				await owner.savePersonalServer({ name: "notes", definition: { command: "cat" } });
 				const { issue, payload } = created(eng, {
 					labels: ["windlass:quick"],
 					title: "Print hello",
@@ -953,7 +954,22 @@ async function run() {
 				const { itemId } = await qualifying(payload);
 				const id = itemId!;
 				await owner.actOnItem({ id, action: { kind: "start" } });
+				// The stop is the one gate for the issue's text: before the choice the turn does not run, so nothing of the
+				// person's has started; after it, the building turn has their own MCP server as they saved it.
+				const session = client.agentSession.get([uid, (await owner.item(id)).sessionId], {
+					params: { token: auth.token },
+				});
+				await until(
+					"the stop before any server starts",
+					async () => (await owner.item(id)).question?.kind === "turn_refused",
+				);
+				assert.deepEqual((await session.servers()).servers, []);
 				await runAnyway(id, true);
+				await until("the person's server in the turn run anyway", async () =>
+					(await session.servers()).servers.some(
+						server => server.name === "notes" && server.origin === "user" && server.state === "running",
+					),
+				);
 				const pr = await until(
 					"the Linear item's pull request",
 					async () => (await owner.item(id)).pullRequest,
