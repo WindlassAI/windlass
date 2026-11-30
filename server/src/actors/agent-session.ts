@@ -1763,8 +1763,9 @@ async function itemTurnStarted(
 		}
 	}
 	await planningInputs(c, meta, item, sandbox, turn);
+	// The final summary is a turn of the item's own session: it is recorded as that session's run, the builder's.
 	const role =
-		item.row.agent === "summary" || item.row.agent === "critic" || item.row.agent === "planner"
+		item.row.agent === "critic" || item.row.agent === "planner"
 			? item.row.agent
 			: meta.origin?.role === "reviewer"
 				? "reviewer"

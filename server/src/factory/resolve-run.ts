@@ -24,16 +24,7 @@ import { type Connections, connectedDefault } from "../sandbox/connected-default
 import type { Role } from "../sandbox/availability.js";
 import { ITEM_HOSTED_SIZE } from "../contract/hosted-sizes.js";
 
-export type RunRole =
-	| "builder"
-	| "planner"
-	| "part"
-	| "repair"
-	| "reviewer"
-	| "critic"
-	| "summary"
-	| "setup"
-	| "environment";
+export type RunRole = "builder" | "planner" | "part" | "repair" | "reviewer" | "critic" | "setup" | "environment";
 type Source = "deployment" | "account" | "repository" | "item";
 export interface RunSettings extends ItemPlaceDefaults {
 	reviewModel?: string | null;
@@ -176,7 +167,6 @@ export const DEFAULT_ROLES: Record<RunRole, readonly Role[]> = {
 	repair: ["part"],
 	reviewer: ["quick"],
 	critic: ["quick"],
-	summary: ["quick"],
 	setup: ["setup"],
 	environment: ["quick"],
 };
@@ -294,7 +284,7 @@ export function checkPlacedFor(run: PlacedRun, place: PlacedAt | undefined): voi
 }
 
 /** The roles that plan or review: their model is a layer's `reviewModel`, their effort its `reviewEffort`. */
-const PLANNING_ROLES: ReadonlySet<RunRole> = new Set(["planner", "reviewer", "critic", "summary"]);
+const PLANNING_ROLES: ReadonlySet<RunRole> = new Set(["planner", "reviewer", "critic"]);
 
 /**
  * A saved effort as it is beside the model that runs: dropped where that model does not take it, or where it was saved
@@ -441,7 +431,8 @@ export function resolveRun(
 	const planning = PLANNING_ROLES.has(role);
 	const implementation = role === "builder" || role === "part" || role === "repair";
 	// The planner and the reviewer run the item's agent, the one that builds. Setup runs the agent the account's
-	// connections pay for (the deployment layer's), never a saved one. The plan's critic and the summary are Windlass's.
+	// connections pay for (the deployment layer's), never a saved one. The plan's critic is Windlass's. (The final
+	// summary is a turn of the item's own session, so it runs the builder's agent and has no run of its own.)
 	const agentLayer =
 		implementation || role === "reviewer" || role === "planner"
 			? agentLayerOf(layers)

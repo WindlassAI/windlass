@@ -134,9 +134,7 @@
 		"harness === \"windlass\"": 1
 	},
 	"web/src/components/RunSettings.tsx": {
-		"builder === \"windlass\"": 1,
-		"run.agent !== \"windlass\"": 1,
-		"run.agent === \"windlass\"": 2
+		"run.agent === \"windlass\"": 1
 	},
 	"web/src/components/SidePanel.tsx": {
 		"summary.harness !== \"windlass\"": 1,
