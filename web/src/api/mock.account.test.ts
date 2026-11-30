@@ -16,12 +16,14 @@ import {
 import { personalServerReach } from "../../../server/src/server-question";
 import { PlatformError } from "./client";
 import { MOCK_E2B_PROFILES, MOCK_PROFILES, createMockClient, mockCleanServer, mockPersonalReach } from "./mock";
+import { withChatgpt } from "../test/connected";
 
 const ada = {
 	token: "mock:user:u_account:ada@example.com",
 	profile: { uid: "u_account", email: "ada@example.com", demo: false },
 };
-const make = (options: Parameters<typeof createMockClient>[0] = {}) => createMockClient({ pace: 0, ...options });
+const make = (options: Parameters<typeof createMockClient>[0] = {}) =>
+	withChatgpt(createMockClient({ pace: 0, ...options }));
 
 async function refusal(call: Promise<unknown>): Promise<PlatformError> {
 	try {
@@ -441,6 +443,61 @@ describe("the mock's account settings", () => {
 			"issues:user",
 			"wiki:user",
 		]);
+		mock.dispose();
+	});
+});
+
+describe("the mock's Windlass launch and turn, as the server judges them", () => {
+	const off = {
+		token: "mock:user:u_payoff:ada@example.com",
+		profile: { uid: "u_payoff", email: "ada@example.com", demo: false },
+	};
+
+	it("refuses Windlass at launch with nothing connected, and with plans off and no key, naming no model", async () => {
+		const nothing = createMockClient({ pace: 0 });
+		await expect(nothing.user(off).createSession({ profile: "docker-windlass-sandbox" })).rejects.toMatchObject({
+			reason: "harness_signed_out",
+			message: "Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key on Connections.",
+		});
+		nothing.dispose();
+		const plansOff = createMockClient({ pace: 0, plansOff: true });
+		plansOff.mockChatgpt(off);
+		await expect(plansOff.user(off).createSession({ profile: "docker-windlass-sandbox" })).rejects.toMatchObject({
+			reason: "harness_signed_out",
+			message: expect.stringMatching(/^Your ChatGPT plan isn't enabled for hosted runs on this account\./),
+		});
+		plansOff.dispose();
+	});
+
+	it("launches Windlass on a key's model with plans off, and with a key alone, as the server does", async () => {
+		// Built, not written out: the key's shape without a literal key in the source.
+		const anthropicKey = ["sk", "ant", "api03", "x".repeat(32)].join("-");
+		const plansOff = createMockClient({ pace: 0, plansOff: true });
+		plansOff.mockChatgpt(off);
+		await plansOff.user(off).saveModelProvider({ provider: "anthropic", key: anthropicKey });
+		const placed = await plansOff.user(off).createSession({ profile: "docker-windlass-sandbox" });
+		expect(placed.model).toMatch(/^anthropic\//);
+		plansOff.dispose();
+		const keyOnly = createMockClient({ pace: 0 });
+		await keyOnly.user(off).saveModelProvider({ provider: "anthropic", key: anthropicKey });
+		const made = await keyOnly.user(off).createSession({ profile: "docker-windlass-sandbox" });
+		expect(made.model).toMatch(/^anthropic\//);
+		// And its turn on that model starts.
+		await expect(keyOnly.session(off, made.id).prompt({ text: "Go on." })).resolves.toBeDefined();
+		keyOnly.dispose();
+	});
+
+	it("refuses a turn whose model nothing pays for in the launch check's words", async () => {
+		const mock = withChatgpt(createMockClient({ pace: 0 }));
+		const made = await mock.user(off).createSession({ profile: "docker-windlass-sandbox" });
+		// A provider's model without its key: the same sentence the server's turn gives (`windlassRefusal`).
+		await expect(
+			mock.session(off, made.id).prompt({ text: "Go on.", model: "google/gemini-2.5-flash" }),
+		).rejects.toMatchObject({
+			reason: "harness_signed_out",
+			message:
+				"Nothing connected can pay for google/gemini-2.5-flash with Windlass. Add a key for its provider on Connections, or choose another model.",
+		});
 		mock.dispose();
 	});
 });

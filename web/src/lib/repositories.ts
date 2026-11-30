@@ -22,6 +22,9 @@ import {
 	type SessionSummary,
 } from "@contract";
 import { keyOf } from "../../../server/src/codehost/ref.js";
+import { windlassProvider } from "../../../server/src/sandbox/harnesses.js";
+import { uncheckedProviderModel } from "../../../server/src/account-models.js";
+import { cleanModelName } from "./models";
 
 // ---- the user's own agents, and the sessions of their work items -------------------------------------
 
@@ -276,13 +279,22 @@ export function startingChoices(
 		}
 	}
 	if (defaults.model !== null && models !== null) {
-		if (models.models.some(model => model.id === defaults.model)) choices.model = defaults.model;
+		const name = cleanModelName(defaults.model);
+		const provider = windlassProvider(defaults.model);
+		// A stand-in in place of a plan's list that could not be read judges none of the plan's models: it runs as saved.
+		const unknown = models.standIn && !provider;
+		if (unknown || models.models.some(model => model.id === defaults.model)) choices.model = defaults.model;
+		// A provider's model is left out for its key, whatever the list's source says of the ChatGPT plan's models.
+		else if (provider)
+			choices.ignored.model = `${the} model, ${name}, ${uncheckedProviderModel(provider)} It is ignored until then.`;
 		else if (models.source === "account")
-			choices.ignored.model = `${the} model, ${defaults.model}, is not among the models your ChatGPT plan offers now, so it is ignored.`;
+			choices.ignored.model = `${the} model, ${name}, is not among the models your ChatGPT plan offers now, so it is ignored.`;
+		// Why the plan's models are not offered here is the list's note (`modelsNote`), said once under it.
+		else if (models.source === "plans-off") choices.ignored.model = `${the} model, ${name}, is ignored here.`;
 		else if (models.source === "demo")
-			choices.ignored.model = `${the} model, ${defaults.model}, is not offered here any more, so it is ignored.`;
+			choices.ignored.model = `${the} model, ${name}, is not offered here any more, so it is ignored.`;
 		else
-			choices.ignored.model = `${the} model, ${defaults.model}, is not in the list that stands in for your plan's models, so it is ignored for now.`;
+			choices.ignored.model = `${the} model, ${name}, is not in the list that stands in for your plan's models, so it is ignored for now.`;
 	}
 	return choices;
 }
@@ -337,7 +349,8 @@ export function startingModel(
 	choices: Pick<StartingChoices, "model">,
 	models: ModelList | null,
 ): string {
-	if (chosen !== "" && (models === null || models.models.some(model => model.id === chosen))) return chosen;
+	const unknown = models?.standIn && !windlassProvider(chosen);
+	if (chosen !== "" && (models === null || unknown || models.models.some(model => model.id === chosen))) return chosen;
 	if (choices.model !== null) return choices.model;
 	return models?.defaultModel ?? "";
 }

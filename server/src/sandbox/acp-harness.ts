@@ -8,10 +8,10 @@ import type { Harness } from "./harness.js";
 import {
 	type AcpProfile,
 	type HarnessCapabilities,
-	hostedKeyMessage,
 	itemHarnessProblem,
 	machineLoginMessage,
 	takesServersInSessionNew,
+	unpaidTurn,
 } from "./harnesses.js";
 import { isTurnSandbox, type KeyTurnRelay, type SandboxProcess } from "./provider.js";
 import { hostedKeyEnv, redactKeyLease } from "./hosted-keys.js";
@@ -415,7 +415,7 @@ export class AcpHarness implements Harness {
 	async runTurn(handle: SandboxHandle, input: RunTurnInput): Promise<RunTurnResult> {
 		const ref = input.modelKey;
 		if (!ref) {
-			if (!this.machine) throw new Error(hostedKeyMessage(this.id, input.model));
+			if (!this.machine) throw new Error(unpaidTurn(this.id));
 			return this.run(handle, input);
 		}
 		if (!isTurnSandbox(handle)) throw new Error("A Settings key requires a turn sandbox.");

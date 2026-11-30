@@ -13,6 +13,7 @@
 import type { HarnessId, MachineSummary, ModelList, PlanSubtask, SubtaskAgent } from "@contract";
 import type { AgentModels } from "../../../server/src/factory/placement.js";
 import {
+	ACCOUNT_AGENTS,
 	hostedAgentProblem,
 	subtaskHarnessProblem,
 	usesAccountModels,
@@ -39,15 +40,18 @@ export interface AgentChoice {
 }
 
 /**
- * The agents a subtask may run at a place: Windlass everywhere, and every other agent, each with why it cannot
- * build a part there where it cannot (availability.ts). Null machine: this platform.
+ * The agents a subtask may run at a place: those the account's own plans and keys pay for (Windlass), with why nothing
+ * connected pays for them there (`windlass`), and every other agent, each with why it cannot build a part there where
+ * it cannot (availability.ts). Null machine: this platform.
  */
 export function agentChoices(
 	machine: MachineSummary | null,
 	keys: readonly import("../../../server/src/sandbox/harnesses.js").HostedCredential[] | null = [],
 	keyProfile = false,
+	plansAllowed = false,
+	windlass: string | null = null,
 ): AgentChoice[] {
-	const choices: AgentChoice[] = [{ id: "windlass", name: HARNESS_NAMES.windlass, problem: null }];
+	const choices: AgentChoice[] = ACCOUNT_AGENTS.map(id => ({ id, name: HARNESS_NAMES[id], problem: windlass }));
 	// Every agent is listed. One that cannot build a part here says why, as the server will when the plan is checked.
 	for (const id of MACHINE_HARNESS_ORDER)
 		choices.push({
@@ -55,7 +59,7 @@ export function agentChoices(
 			name: HARNESS_NAMES[id],
 			problem:
 				subtaskHarnessProblem(id) ??
-				(machine ? partAgentProblem(machine, id) : hostedAgentProblem(id, keys, keyProfile)),
+				(machine ? partAgentProblem(machine, id) : hostedAgentProblem(id, keys, keyProfile, plansAllowed)),
 		});
 	return choices;
 }
@@ -136,7 +140,16 @@ export function cleanAgent(agent: SubtaskAgent | null | undefined): SubtaskAgent
 
 /** A subtask with the person's choice of agent applied. */
 export function withAgent(task: PlanSubtask, agent: SubtaskAgent | null | undefined): PlanSubtask {
-	const { agent: _agent, resolved, review, placementProblem, placementWait, requestedLargerSize, ...rest } = task;
+	const {
+		agent: _agent,
+		resolved,
+		review,
+		placementProblem,
+		placementCannotRun,
+		placementWait,
+		requestedLargerSize,
+		...rest
+	} = task;
 	const chosen = cleanAgent(agent);
 	return chosen ? { ...rest, agent: chosen } : rest;
 }
