@@ -301,25 +301,57 @@ function fromTurn(
 }
 
 /**
- * What pays for `agent` at a place for this account, as the server decides it: the launch check first, then the turn's
- * start. Hosted: `availability` (Windlass: `windlassRefusal`), then Pay with (`turnPayerDecision`); Windlass's
- * ChatGPT models need the sign-in where it may pay (`chatgptPays`), a qualified model its key. On a machine: Windlass's
- * ChatGPT models run on the usable sign-in whatever its health (agent-session.ts `machineChatgptPlan`); a plan agent
- * with no login of its own there follows Pay with (`machinePaysWith`); any other agent pays with its own sign-in there.
+ * Hosted Windlass's ChatGPT models at the turn's start (agent-session.ts `chatgptPlanCredential`): Pay with's answer
+ * where a key it chose pays ("answer"); else nothing where the sign-in has no usable generation or may not pay on
+ * Hosted ("unpaid"); else Pay with's answer, or, with none, the plan itself ("plan").
+ */
+export function hostedChatgptStep(
+	answer: Pick<TurnPayerAnswer, "decision" | "ref"> | null,
+	generation: string | null,
+	plansAllowed: boolean,
+): "answer" | "unpaid" | "plan" {
+	if (answer && "pay" in answer.decision && answer.ref && !answer.ref.plan) return "answer";
+	if (!generation || !chatgptPays({ connected: true, plansAllowed }, false)) return "unpaid";
+	return answer ? "answer" : "plan";
+}
+
+/** Windlass's ChatGPT models on a machine (agent-session.ts `machineChatgptPlan`): the usable sign-in pays, whatever its health. */
+export const machineChatgptStep = (generation: string | null): "plan" | "unpaid" => (generation ? "plan" : "unpaid");
+
+/**
+ * Whether Pay with decides a machine agent's turns, read from the machine as the server lists it (`listedHarness`):
+ * it marks `paysWith` exactly where the runner's own report leaves Pay with to decide (`machinePaysWith`: a plan agent
+ * with no login of its own there).
+ */
+export const listedPaysWith = (entry: { paysWith?: true } | undefined): boolean => entry?.paysWith === true;
+
+/**
+ * What pays for `agent` at a place for this account, as the server decides it today: the launch check with the inputs
+ * the launch passes (user.ts `createSession`: Windlass's `windlassCredentials`; a hosted agent the plans and keys that
+ * pay on Hosted, with no Pay with; a machine agent the machine as the server lists it), then Windlass's model's payer
+ * (`windlassRefusal`), then the turn's start: Pay with (`turnPayerDecision`), Windlass's ChatGPT models by
+ * `hostedChatgptStep` / `machineChatgptStep`, a machine agent with a login of its own by that login. A place "machine"
+ * with no machine judges what pays through the platform there: the turn only.
  */
 export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
 	const { agent, place } = ask;
 	const onMachine = place.kind === "machine";
+	const machine = place.kind === "machine" ? place.machine : undefined;
 	const model = ask.model ?? "default";
 	const origin = ask.origin ?? "item";
 	const role = ask.role ?? "quick";
 	const at = ask.at ?? Date.now();
 	const credentials = hostedCredentialsOf(account.keys, account.plans, account.plansAllowed);
 	const signIn = { connected: chatgptUsable(account), plansAllowed: account.plansAllowed };
-	const refusedAtLaunch = (sentence: string): Paying => ({
+	const windlass = !machineHarness(agent);
+	const windlassPaying = windlassCredentials({ credentials, chatgpt: signIn }, onMachine, account.machinesOffered);
+	/** Windlass's refusal, in the Connections page's form where asked (it does not send the person to that page). */
+	const windlassSays = (asked?: string) =>
+		windlassRefusal(windlassPaying, asked, { onConnections: !!ask.onConnections });
+	const refused = (sentence: string, step: "launch" | "turn", rule?: PayRule): Paying => ({
 		refused: sentence,
-		at: "launch",
-		cause: causeOf(account, agent, model, onMachine, payWithFor(account.payWith, agent, origin, true)),
+		at: step,
+		cause: causeOf(account, agent, model, onMachine, rule),
 	});
 	const turn = () =>
 		turnPayerDecision(turnContextOf(account, onMachine, at), {
@@ -333,58 +365,53 @@ export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
 			keyOnce: false,
 		});
 
-	if (!machineHarness(agent)) {
-		// Windlass: the launch check, then the model's own payer. Where the turn refuses what the launch let through, it
-		// says the launch's sentence for the model, else its own (agent-session.ts `windlassUnpaid`).
-		const asked = ask.model;
-		const says = () =>
-			windlassRefusal(
-				windlassCredentials({ credentials, chatgpt: signIn }, onMachine, account.machinesOffered),
-				asked,
-				{
-					onConnections: !!ask.onConnections,
-				},
-			);
-		const launch = says();
-		if (launch) return refusedAtLaunch(launch);
-		const unpaid = (): Paying => ({
-			refused:
-				says() ??
-				`Nothing connected could be found to pay for ${model} with Windlass here. Check Connections, then try again.`,
-			at: "turn",
-			cause: causeOf(account, agent, model, onMachine),
+	// The launch check, as the launch passes it (no Pay with: a choice that leaves nothing is refused at the turn).
+	const judgedHosted = place.kind === "hosted" && !!account.hostedProfiles;
+	if (machine || judgedHosted) {
+		const verdict = availability({
+			agent,
+			role,
+			place: machine ? { kind: "machine", machine } : { kind: "hosted", profiles: account.hostedProfiles ?? [] },
+			credentials: windlass ? windlassPaying : credentialsOf(machine ? [] : credentials),
+			repo: false,
 		});
+		if (!verdict.ok) {
+			// Windlass's own payment rule, said in the form asked for; every other rule as the launch says it.
+			const own = verdict.code === "windlass_not_connected" || verdict.code === "chatgpt_plan_off";
+			return refused((own && windlassSays()) || refusalText(verdict), "launch");
+		}
+	}
+
+	if (windlass) {
+		// The model's payer, judged once the model is known (`windlassLaunchRefusal`).
+		const asked = ask.model;
+		const launch = windlassSays(asked);
+		if (launch) return refused(launch, "launch");
+		// Where the turn refuses what the launch let through: the launch's sentence for the model, else its own
+		// (agent-session.ts `windlassUnpaid`).
+		const unpaid = () =>
+			refused(
+				windlassSays(asked) ??
+					`Nothing connected could be found to pay for ${model} with Windlass here. Check Connections, then try again.`,
+				"turn",
+			);
 		const provider = windlassProvider(asked);
 		if (provider) return account.keys.some(k => k.ok && k.provider === provider) ? { pays: { provider } } : unpaid();
-		// On a machine the usable sign-in pays, whatever its health (agent-session.ts `machineChatgptPlan`).
-		if (onMachine) return chatgptPays(signIn, true) ? { pays: { provider: "openai", plan: true } } : unpaid();
-		// Hosted: Pay with's answer (agent-session.ts `chatgptPlanCredential`): a key it chose pays; else the sign-in where
-		// it may pay here, under Pay with's health rule.
+		// The sign-in's usable generation (credentials/plans.ts `planGeneration` on a machine: the usable row).
+		const generation = signIn.connected ? "usable" : null;
+		if (onMachine)
+			return machineChatgptStep(generation) === "plan" ? { pays: { provider: "openai", plan: true } } : unpaid();
 		const answer = turn();
-		if ("pay" in answer.decision && answer.ref && !answer.ref.plan)
-			return fromTurn(account, agent, model, false, answer);
-		if (!chatgptPays(signIn, false)) return unpaid();
+		const step = hostedChatgptStep(answer, generation, account.plansAllowed);
+		if (step === "unpaid") return unpaid();
 		return fromTurn(account, agent, model, false, answer);
 	}
 
-	if (place.kind === "hosted") {
-		const launch = availability({
-			agent,
-			role,
-			place: { kind: "hosted", profiles: account.hostedProfiles ?? [] },
-			credentials: { ...credentialsOf(credentials), payWith: account.payWith },
-		});
-		if (!launch.ok && account.hostedProfiles) return refusedAtLaunch(refusalText(launch));
-		return fromTurn(account, agent, model, false, turn());
-	}
+	if (place.kind === "hosted") return fromTurn(account, agent, model, false, turn());
 
-	const machine = place.machine;
+	// A machine agent with a login of its own there pays with it; Pay with decides for a plan agent with none.
 	const entry = machine?.harnesses?.find(h => h.id === agent);
-	if (machine && !machinePaysWith(agent, entry)) {
-		const launch = availability({ agent, role, place: { kind: "machine", machine }, credentials: { keys: [] } });
-		if (!launch.ok) return refusedAtLaunch(refusalText(launch));
-		return { pays: "machine" };
-	}
-	if (!PAY_WITH_HARNESSES.includes(agent)) return refusedAtLaunch("Nothing connected can pay for this agent here.");
+	if (machine && !listedPaysWith(entry)) return { pays: "machine" };
+	if (!PAY_WITH_HARNESSES.includes(agent)) return refused("Nothing connected can pay for this agent here.", "launch");
 	return fromTurn(account, agent, model, true, turn());
 }

@@ -18,6 +18,7 @@ import {
 	type Paying,
 	type PayingAccount,
 	type UnpaidCause,
+	listedPaysWith,
 	turnContextOf,
 	whatPays,
 } from "../../../server/src/paying.js";
@@ -91,7 +92,6 @@ export interface CellBadge {
 	tone: "warn" | "bad";
 	text: string;
 }
-
 
 /** A plan cell with its badge, where the plan is not simply usable. */
 function withHealth(cell: ConnectionCell, plan: ModelPlanStatus | undefined, now: number): ConnectionCell {
@@ -228,7 +228,7 @@ const ON_THE_PLAN_ROW = " above";
 export function whyUnpaid(
 	harness: HarnessId,
 	model: string | undefined,
-	place: "hosted" | MachineSummary,
+	place: PayPlace | MachineSummary,
 	inputs: ConnectionInputs,
 	now = Date.now(),
 ): { cause: UnpaidCause; words: string } | null {
@@ -257,15 +257,15 @@ function machineWhy(harness: HarnessId, machine: MachineSummary, inputs: Connect
  */
 export function accountCell(
 	harness: HarnessId,
-	place: "hosted" | MachineSummary,
+	place: PayPlace | MachineSummary,
 	inputs: ConnectionInputs,
 	now = Date.now(),
 ): ConnectionCell {
-	const where: PayPlace = place === "hosted" ? "hosted" : "machine";
 	const id = cellId(harness, "hosted");
 	const ownKeys = keyProviders(harness).filter(provider => inputs.keys.some(key => key.provider === provider));
 	const okKeys = inputs.keys.filter(key => key.ok && ownKeys.includes(key.provider));
-	const payer = paidBy(harness, undefined, where, inputs, now);
+	// The server's answer at this place: on a machine, with the machine as the server lists it (its launch check too).
+	const payer = payerOf(decided(harness, undefined, place, inputs, now));
 	if (payer?.plan) {
 		const plan = inputs.plans.plans.find(one => one.provider === payer.provider);
 		// The agent on the account's models runs any of them: its plan's, or any key's.
@@ -295,7 +295,7 @@ export function accountCell(
 	if (provider && unpaid?.cause === "invalid")
 		return withHealth(
 			{ id, state: "bad", label: PLAN_NAMES[provider], detail: null, action: null, why: unpaid.words },
-			usablePlan(provider, where, inputs) ?? undefined,
+			usablePlan(provider, place === "hosted" ? "hosted" : "machine", inputs) ?? undefined,
 			now,
 		);
 	if (provider && unpaid?.cause === "check-failed")
@@ -372,9 +372,9 @@ export function machineCell(
 	const entry = machine.harnesses?.find(one => one.id === harness);
 	if (!entry) return { id, state: "absent", label: "Not on this machine", detail: null, action: { kind: "machines" } };
 	const ownLogin = machineHarness(harness)?.ownMachineLogin === true;
-	// No login of its own there: Pay with decides as for the account (agent-session.ts `machinePaysWith`). A login kept
-	// on the machine wins for that machine.
-	if (entry.paysWith) {
+	// No login of its own there: Pay with decides as for the account, as the server reads the listed machine
+	// (paying.ts `listedPaysWith`). A login kept on the machine wins for that machine.
+	if (listedPaysWith(entry)) {
 		const cell = asAccount();
 		return ownLogin ? { ...cell, ownLogin: { state: "offered", machineId: machine.machineId, otherwise: cell } } : cell;
 	}
@@ -385,7 +385,12 @@ export function machineCell(
 			label: "This machine's own login",
 			detail: "Stays on this machine",
 			action: null,
-			ownLogin: { state: "kept", machineId: machine.machineId, otherwise: asAccount() },
+			// Without that login: what the account pays with through the platform on a machine (the turn's rule there).
+			ownLogin: {
+				state: "kept",
+				machineId: machine.machineId,
+				otherwise: { ...accountCell(harness, "machine", inputs, now), id, action: null, account: true },
+			},
 		};
 	// Quiet: the agent is there, unused. The page asks for the sign-in only where that agent is the one that runs.
 	// Not signed in, or not checked: why, as the launch check says it there.

@@ -3,6 +3,7 @@
  * for, the row an agent's link lands on, the line saying what runs work, and the plans whose limit has a choice.
  */
 import type { MachineSummary, ModelPlanStatus, ModelProviderStatus } from "@contract";
+import { listedHarness, planAllowedAt } from "../../../server/src/sandbox/harnesses.js";
 import { describe, expect, it } from "vitest";
 import {
 	anyAgentConnected,
@@ -140,6 +141,20 @@ const machine = (harnesses: NonNullable<MachineSummary["harnesses"]>): MachineSu
 		harnesses,
 	}) as unknown as MachineSummary;
 
+type RawAgent = Omit<NonNullable<MachineSummary["harnesses"]>[number], "paysWith">;
+/**
+ * A machine as the server lists it for `given` (harnesses.ts `listedHarness`): from the runner's report of each agent,
+ * with the account's saved keys and the plans usable on a machine applied, as the Machines page receives it.
+ */
+const listedFor = (given: ConnectionInputs, raw: RawAgent[], name = "mac"): MachineSummary => {
+	const saved = given.keys.filter(one => one.ok).map(one => one.provider);
+	const usable = given.plans.plans
+		.filter(one => one.ok && planAllowedAt(one.provider, given.plans.allowed, true))
+		.filter(one => one.provider !== "openai" || given.chatgpt)
+		.map(one => one.provider);
+	return { ...machine(raw.map(entry => listedHarness(entry, saved, usable))), name };
+};
+
 describe("a machine's cell", () => {
 	const hosted = inputs(signedIn());
 
@@ -181,8 +196,9 @@ describe("a machine's cell", () => {
 	it("follows Pay with as Hosted for an agent with no login of its own on the machine; a login kept there wins", () => {
 		const claudeHosted = inputs({ plans: { allowed: true, plans: [plan("anthropic")] } });
 		const entry = { id: "claude" as const, adapter: "a", image: "i" };
-		for (const signIn of ["token", "none"] as const)
-			expect(machineCell("claude", machine([{ ...entry, signIn, paysWith: true }]), claudeHosted)).toMatchObject({
+		// No login of its own on the machine, as the runner reports it: the server lists it as paying through Pay with.
+		for (const signIn of ["none", "unknown"] as const)
+			expect(machineCell("claude", listedFor(claudeHosted, [{ ...entry, signIn }]), claudeHosted)).toMatchObject({
 				id: "claude-m_mac",
 				state: "plan",
 				label: "Claude plan",
@@ -207,7 +223,7 @@ describe("a machine's cell", () => {
 		);
 		// Codex keeps no login on a machine: nothing to offer.
 		expect(
-			machineCell("codex", machine([{ ...entry, id: "codex", signIn: "none", paysWith: true }]), inputs()).ownLogin,
+			machineCell("codex", listedFor(inputs(), [{ ...entry, id: "codex", signIn: "none" }]), inputs()).ownLogin,
 		).toBeUndefined();
 		// No plan pays for OpenCode: its machine logins, as before.
 		expect(
@@ -259,7 +275,7 @@ describe("what pays, in words, wherever a run is shown", () => {
 
 	it("says Pay with's answer, hosted and on a machine with no login of its own: never a payer saved on the item", () => {
 		expect(paidByWords("codex", "hosted", both)).toEqual({ words: "ChatGPT plan · key as backup", paying: true });
-		const onPlan = machine([{ ...codex, signIn: "none", paysWith: true, platformKeys: ["openai"] }]);
+		const onPlan = listedFor(both, [{ ...codex, signIn: "none" }]);
 		expect(paidByWords("codex", onPlan, both)).toEqual({ words: "ChatGPT plan · key as backup", paying: true });
 		const keyOnly = {
 			...both,
@@ -326,7 +342,7 @@ describe("the Connections rows: each plan and key, and what it is used for", () 
 		expect(words(credentialRows(inputs({ ...signedIn(false), machinesOffered: false })))).toEqual([
 			["plan-openai", { used: "Your ChatGPT plan isn't enabled for hosted runs on this account", also: [] }],
 		]);
-		const codexMac = machine([{ id: "codex", adapter: "", image: "", signIn: "none", paysWith: true }]);
+		const codexMac = listedFor(inputs(signedIn(false)), [{ id: "codex", adapter: "", image: "", signIn: "none" }]);
 		expect(words(credentialRows(inputs(signedIn(false)), null, [codexMac]))).toEqual([
 			["plan-openai", { used: "Runs Windlass and Codex on your own machines only", also: [] }],
 		]);
@@ -549,7 +565,7 @@ describe("what pays, as the turn's start decides it", () => {
 			"Windlass on the model. Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or choose a model of one of your keys.",
 		);
 		expect(paidBy("codex", undefined, "hosted", off)).toBeNull();
-		const mac = { ...machine([{ id: "codex", adapter: "", image: "", signIn: "none", paysWith: true }]), name: "mac" };
+		const mac = listedFor(off, [{ id: "codex", adapter: "", image: "", signIn: "none" }]);
 		expect(line("windlass", off, mac, "gpt-6.2-sol")).toBe("Windlass on the model, on mac, paid by your ChatGPT plan.");
 		expect(line("codex", off, mac)).toBe("Codex on the model, on mac, paid by your ChatGPT plan.");
 		// Not the same as Hosted there, so the machine says so itself.
@@ -716,7 +732,7 @@ describe("a plan that does not pay, said the same way in its row and the run lin
 
 	it("judges Windlass on a machine as the server does: the plan whose check passed pays, stopped working or not", () => {
 		const invalid = inputs(signedIn(true, { health: "invalid" }));
-		const mac = { ...machine([{ id: "codex", adapter: "", image: "", signIn: "none", paysWith: true }]), name: "mac" };
+		const mac = listedFor(invalid, [{ id: "codex", adapter: "", image: "", signIn: "none" }]);
 		expect(paidBy("windlass", gpt, "machine", invalid)).toEqual({ provider: "openai", plan: true });
 		expect(runWords("windlass", invalid, mac)).toEqual({ words: "ChatGPT plan", paying: true });
 		expect(machineCell("windlass", mac, invalid)).toMatchObject({
@@ -758,7 +774,7 @@ describe("a limit card says only what can be done", () => {
 	it("has a card for Codex on a machine where plans are off and it pays through the platform there", () => {
 		const off = inputs({ ...signedIn(false), keys: [key("openai")] });
 		expect(limitRows(off, [])).toEqual([]);
-		const mac = machine([{ id: "codex", adapter: "", image: "", signIn: "none", paysWith: true }]);
+		const mac = listedFor(off, [{ id: "codex", adapter: "", image: "", signIn: "none" }]);
 		const [row] = limitRows(off, [], { machines: [mac] });
 		expect(row).toMatchObject({ provider: "openai", harness: "codex", fixed: [], where: "machine", choosable: true });
 		expect(limitMeaning([], "codex", row!)).toBe(
@@ -777,7 +793,8 @@ describe("a limit card says only what can be done", () => {
 		const limits = limitRows(broken, broken.payWith!);
 		expect(limits[0]?.choosable).toBe(true);
 		expect(connectionsTarget("claude-hosted", broken, limits)).toBe("plan-anthropic");
+		// With nothing connected at all, the launch refuses before Pay with is read: the plan row, to connect it.
 		const gone = inputs({ payWith: planOnly("claude") });
-		expect(connectionsTarget("claude-hosted", gone, limitRows(gone, gone.payWith!))).toBe("pay-claude");
+		expect(connectionsTarget("claude-hosted", gone, limitRows(gone, gone.payWith!))).toBe("plan-anthropic");
 	});
 });

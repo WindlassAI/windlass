@@ -104,7 +104,6 @@ import { AcpPromptRequired } from "../sandbox/acp-harness.js";
 import { initialSessionModes } from "../sandbox/profiles.js";
 import { codexModes, innerModesReason } from "../sandbox/codex-modes.js";
 import {
-	chatgptPays,
 	windlassProvider,
 	hostedKeyMessage,
 	selectedKey,
@@ -180,7 +179,7 @@ import {
 	PlanWaitError,
 } from "./agent-session/common.js";
 import type { PayerAnswer } from "./user-payer.js";
-import { machinePaysWith } from "../paying.js";
+import { hostedChatgptStep, machineChatgptStep, machinePaysWith } from "../paying.js";
 import { readSecrets, sessionRedactor } from "./agent-session/secrets.js";
 import { childSetupSeed } from "./agent-session/setup.js";
 import {
@@ -353,19 +352,21 @@ async function chatgptPlanCredential(
 ): Promise<TurnCredential> {
 	if (meta.demo || meta.environmentBuild) return { model };
 	const answer = await userActor(c, meta.uid).internalTurnPayer({ sessionId: meta.sessionId, model, keyOnce });
-	// The key Pay with chose ("use my key" this once, or the rule) pays whether or not the plan could.
-	if (answer && "pay" in answer.decision && answer.ref && !answer.ref.plan) return payerCredential(meta, answer, model);
+	// The key Pay with chose ("use my key" this once, or the rule) pays whether or not the plan could (paying.ts
+	// `hostedChatgptStep`, which the Connections page reads too).
+	if (answer && hostedChatgptStep(answer, null, false) === "answer") return payerCredential(meta, answer, model);
 	const ref = { provider: "openai", plan: true } as const;
 	// The sign-in, whether or not it may pay on Hosted; `chatgptPays` decides, as for the default and at launch.
 	const generation = await modelKeyActor(c, meta.uid).internalCredentialGeneration(ref, true);
-	if (!generation || !chatgptPays({ connected: true, plansAllowed: plansAllowed(meta.uid) }, false)) {
+	const step = hostedChatgptStep(answer, generation, plansAllowed(meta.uid));
+	if (step === "unpaid") {
 		// The person hears what the launch check says; the operator, the setting that decides it.
 		if (generation)
 			console.log(`[wlp] plan.off uid=${meta.uid} session=${meta.sessionId}: WLP_PLAN_USERS does not name this user`);
 		throw await windlassUnpaid(c, meta, model);
 	}
 	if (answer) return payerCredential(meta, answer, model);
-	return { model, key: { ...ref, generation } };
+	return { model, key: { ...ref, generation: generation! } };
 }
 
 /**
@@ -394,7 +395,7 @@ async function machineChatgptPlan(c: Ctx, meta: SessionMeta, model: string): Pro
 	if (meta.demo || meta.environmentBuild) return { model };
 	const ref = { provider: "openai", plan: true } as const;
 	const generation = await modelKeyActor(c, meta.uid).internalCredentialGeneration(ref, true);
-	if (!generation) throw await windlassUnpaid(c, meta, model);
+	if (machineChatgptStep(generation) === "unpaid" || !generation) throw await windlassUnpaid(c, meta, model);
 	return { model, key: { ...ref, generation } };
 }
 
