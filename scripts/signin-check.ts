@@ -1358,10 +1358,10 @@ async function main(): Promise<void> {
 			output.split("\n").filter(line => line.includes(`[wlp] ${what}`) && line.includes(`uid=${uid}`));
 
 		const client = createClient<Registry>(endpoint);
-		// This user may pay with plans on Hosted on the first server (WLP_PLAN_USERS); the second leaves them out.
+		// WLP_PLAN_USERS names this user on the second server only.
 		const uid = "u_existing";
 		try {
-			await startServer({ WLP_PLAN_USERS: uid });
+			await startServer();
 			info(
 				`a server with fake sandboxes and the real sign-in: Windlass at ${binary}, its sign-in service the stand-in in this process`,
 			);
@@ -1450,39 +1450,12 @@ async function main(): Promise<void> {
 					linesOf("models.listed", uid).length === 1,
 				`${standin.count("models")} listing, ${standin.count("refresh_token")} refresh; ${JSON.stringify(lists[0]).slice(0, 200)}`,
 			);
-			const unknownModel = await caught(user.createSession({ profile: "docker-windlass-sandbox", model: "gpt-6-sol" }));
-			expect(
-				"a model the account does not offer is refused, though the platform's stand-in list has it",
-				(unknownModel as { code?: string } | null)?.code === "bad_model" && standin.count("models") === 1,
-				String((unknownModel as Error | null)?.message),
-			);
-
-			// ---- a hosted session, made while the ChatGPT plan pays for this user's hosted turns
+			// ---- WLP_PLAN_USERS is unset on this server: the ChatGPT plan pays for nobody's hosted turns. What pays is judged
+			// before the model: whichever model is named, nothing pays for it here, and that is what the person can act on.
 			const profiles = (await (await fetch(`http://127.0.0.1:${httpPort}/platform/info`)).json()) as {
 				profiles?: Array<{ id: string; available: boolean }>;
 			};
 			const profile = profiles.profiles?.find(entry => entry.available)?.id ?? "docker-windlass-sandbox";
-			const session = await user.createSession({ profile: profile as never });
-
-			// ---- the server dies; another takes its place, with WLP_PLAN_USERS unset: plans pay for nobody's hosted turns
-			await killServer("SIGKILL");
-			await startServer();
-			const afterDeath = await second.accessToken(uid);
-			expect(
-				"the server is killed and another is started over the same actor storage: the user's actor wakes with the refreshed sign-in and hands out the same token, without a refresh",
-				afterDeath.accessToken === many[0]!.accessToken &&
-					afterDeath.expiresAt === many[0]!.expiresAt &&
-					standin.count("refresh_token") === 1,
-				`${standin.count("refresh_token")} refresh in all`,
-			);
-			const afterWake = await user.models();
-			expect(
-				"and it wakes with the account's models: they are served from the actor's storage, and Windlass is not asked again",
-				afterWake.source === "account" && afterWake.fetchedAt === lists[0]!.fetchedAt && standin.count("models") === 1,
-			);
-
-			// ---- the ChatGPT plan no longer pays for this user's hosted turns. What pays is judged before the model:
-			// whichever model is named, nothing pays for it here, and that is what the person can act on.
 			const planOff = /^Your ChatGPT plan isn't enabled for hosted runs on this account\./;
 			const launched = (await caught(user.createSession({ profile: profile as never }))) as
 				| (Error & { code?: string })
@@ -1498,7 +1471,34 @@ async function main(): Promise<void> {
 					planOff.test(unknownHere.message),
 				`${launched?.code}: ${launched?.message}; ${unknownHere?.code}: ${unknownHere?.message}`,
 			);
-			// The session made while plans paid: its turn finds the same, and is handed no token.
+
+			// ---- the server dies; another takes its place, naming this user in WLP_PLAN_USERS: the plan pays on Hosted
+			await killServer("SIGKILL");
+			await startServer({ WLP_PLAN_USERS: uid });
+			const afterDeath = await second.accessToken(uid);
+			expect(
+				"the server is killed and another is started over the same actor storage: the user's actor wakes with the refreshed sign-in and hands out the same token, without a refresh",
+				afterDeath.accessToken === many[0]!.accessToken &&
+					afterDeath.expiresAt === many[0]!.expiresAt &&
+					standin.count("refresh_token") === 1,
+				`${standin.count("refresh_token")} refresh in all`,
+			);
+			const afterWake = await user.models();
+			expect(
+				"and it wakes with the account's models: they are served from the actor's storage, and Windlass is not asked again",
+				afterWake.source === "account" && afterWake.fetchedAt === lists[0]!.fetchedAt && standin.count("models") === 1,
+			);
+			const unknownModel = await caught(user.createSession({ profile: "docker-windlass-sandbox", model: "gpt-6-sol" }));
+			expect(
+				"a model the account does not offer is refused, though the platform's stand-in list has it",
+				(unknownModel as { code?: string } | null)?.code === "bad_model" && standin.count("models") === 1,
+				String((unknownModel as Error | null)?.message),
+			);
+			const session = await user.createSession({ profile: profile as never });
+
+			// ---- and once more, with WLP_PLAN_USERS unset: the session made while the plan paid finds it no longer does
+			await killServer("SIGKILL");
+			await startServer();
 			const sessionHandle = client.agentSession.get([uid, session.id], { params: { token: auth.token } });
 			const refused = (await caught(sessionHandle.prompt({ text: "hello" }))) as (Error & { code?: string }) | null;
 			await wait(500);
