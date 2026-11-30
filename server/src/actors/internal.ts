@@ -85,7 +85,6 @@ export interface SessionCreateInput {
 		planCritic?: true;
 		/** The planner's own session: it takes planning turns only. */
 		planner?: true;
-		afterPlanning?: { model: string; effort: string | null };
 		subtaskScreenshots?: boolean;
 		owns?: string[];
 		childBranch?: { name: string; start: string };

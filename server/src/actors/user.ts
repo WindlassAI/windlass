@@ -1418,9 +1418,6 @@ async function makeSession(
 							kind: "item" as const,
 							itemId: item.itemId,
 							...itemRole,
-							...(item.afterPlanning && {
-								afterPlanning: { ...item.afterPlanning, model: item.afterPlanning.model ?? models.defaultModel },
-							}),
 							...(item.owns && { owns: item.owns }),
 							...(item.childBranch && { childBranch: item.childBranch }),
 							...(size > 1 && { size }),

@@ -1519,6 +1519,7 @@ async function takeDelivered(c: Ctx, meta: SessionMeta, key: string, slot: strin
 		// The owner approved one implementer in the planner's workspace. It builds in a conversation of its own:
 		// an agent keeps the instructions and the tools of its conversation's first prompt, so one that went on
 		// from the planner's would still be told it plans and may not write, and would lack the builder's tools.
+		// Only a session stored before the planner had its own still holds `afterPlanning`.
 		if (meta.origin?.afterPlanning && !row.agent && !row.checkout) {
 			const build = meta.origin.afterPlanning;
 			meta.windlassSessionId = null;

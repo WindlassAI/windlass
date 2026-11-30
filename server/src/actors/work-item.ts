@@ -2538,6 +2538,9 @@ export function live(item: FactoryItem, effect: Effect): boolean {
 		return !ENDED.has(item.state) && item.head === effect.head && item.pr?.number === effect.pr;
 	// The managed PR sections say where the feature stands while it runs; an ended feature writes no more.
 	if (effect.kind === "link_prs") return crossRepo(item) && item.state !== "draft" && !ENDED.has(item.state);
+	// A planner's release left from an earlier run would free the sandbox a later run plans in, in the same session.
+	if (effect.kind === "release_review" && effect.to === "planner" && item.run && item.run.n !== effect.run)
+		return ENDED.has(item.state) || (item.run.step.kind !== "refine" && item.run.step.kind !== "plan_review");
 	if (effect.kind === "release_review" || effect.kind === "withdraw" || effect.kind === "ask") return true;
 	const run = item.run;
 	if (item.question?.kind === "machine_removed" || ENDED.has(item.state) || run === null) return false;
@@ -2937,7 +2940,9 @@ async function steerNote(c: Ctx, stored: Stored, note: string): Promise<boolean>
 		stored.item.state !== "working" ||
 		step?.turn !== "started" ||
 		step.kind === "review" ||
-		step.kind === "plan_review"
+		step.kind === "plan_review" ||
+		// A planner with a session of its own takes no note from the owner; it waits for the next builder turn.
+		(step.kind === "refine" && !!stored.meta.plannerSessionId)
 	)
 		return false;
 	return await sessionActor(c, stored.meta.uid, stored.meta.sessionId)
@@ -3941,6 +3946,11 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 				try {
 					await userActor(c, meta.uid).internalPlanner(meta.sessionId, item.context!, sessionBinding(meta));
 				} catch (error) {
+					// The item's own session is gone: the planner is never made, as a deleted session says.
+					if (isSessionGone(error)) {
+						await onGone(error);
+						return true;
+					}
 					// A refusal in words is the owner's to answer; anything else (GitHub, a machine reconnecting) is tried again.
 					if (!isRefusal(error)) throw error;
 					await take(c, {
@@ -4180,6 +4190,11 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			await session.internalWithdraw(effect.key).catch(onGone);
 			return true;
 		case "check_turn": {
+			// A planner not made yet has no turn to answer for: its delivery is still being tried, and the check waits for it.
+			if (effect.to === "planner" && meta.plannerSessionId && !meta.plannerMade) {
+				await take(c, { kind: "turn_running", at: Date.now(), key: effect.key });
+				return true;
+			}
 			const fact = await session.internalCheckTurn({ turn: effect.turn, check: effect.key }).catch(onGone);
 			if (fact === gone) return true;
 			// No receipt yet (including a started turn draining its network outbox). Keep the

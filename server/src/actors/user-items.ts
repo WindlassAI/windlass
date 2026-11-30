@@ -418,7 +418,6 @@ export interface ItemsCtx {
 
 export interface ItemSessionInput {
 	payer?: ResolvedRun["payer"];
-	afterPlanning?: Pick<ResolvedRun, "model" | "effort">;
 	sessionId: string;
 	itemId: string;
 	role: "builder" | "reviewer";

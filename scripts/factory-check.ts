@@ -5547,6 +5547,20 @@ const pushedRun = (head: string) => [
 }
 
 {
+	const { live } = await import("../server/src/actors/work-item.js");
+	const base = walk(newItem({ mode: "orchestrate" }), pushedRun(H(1))).item;
+	const at = (n: number, kind: string, state: FactoryItem["state"] = "working") =>
+		({ ...base, state, run: { ...base.run!, n, step: { ...base.run!.step, kind } } }) as FactoryItem;
+	const release = { kind: "release_review", key: "planner/1", run: 1, to: "planner" } as Effect;
+	assert.ok(live(at(1, "refine"), release));
+	assert.ok(!live(at(2, "refine"), release), "a later run plans in the planner's sandbox");
+	assert.ok(!live(at(2, "plan_review"), release));
+	assert.ok(live(at(2, "subtasks"), release));
+	assert.ok(live(at(2, "refine", "failed"), release));
+	expect("a planner's sandbox release left from an earlier run does not free the sandbox a later run plans in", true);
+}
+
+{
 	const { repositoryDefaultsLog } = await import("../server/src/repository-defaults.js");
 	const prefix = "[wlp] defaults.saved uid=u1 project=github:7101";
 	const log = (change: Parameters<typeof repositoryDefaultsLog>[2]) =>
