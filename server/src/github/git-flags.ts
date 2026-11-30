@@ -19,7 +19,16 @@ export const TRANSPORT_FLAGS = [
 	"-c core.sshCommand=/bin/false -c core.attributesFile=/dev/null",
 	"-c protocol.allow=never -c protocol.https.allow=always -c protocol.http.allow=always",
 ].join(" ");
-export const SAFE_FLAGS = TRANSPORT_FLAGS + " -c credential.helper=";
+export const SAFE_FLAGS = TRANSPORT_FLAGS + " -c credential.helper= -c core.askPass=";
+
+/**
+ * `SAFE_FLAGS` with no transport at all, for every git of the platform's that needs no network (git.ts
+ * `LOCAL_GIT`): a workspace's `.git/config` can make a read fetch (a partial clone's promisor remote fetches a
+ * missing object lazily, even for `cat-file -e`), and a fetch can start the askpass program it names. git 2.43
+ * (Ubuntu 24.04, the images') has no `GIT_NO_LAZY_FETCH`, so refusing HTTP(S) here is what stops such a fetch;
+ * `LOCAL_GIT` also empties the askpass variables and sets `GIT_NO_LAZY_FETCH` for a newer git.
+ */
+export const LOCAL_FLAGS = SAFE_FLAGS + " -c protocol.https.allow=never -c protocol.http.allow=never";
 
 /**
  * The empty repository and first commit of a new sandbox's workspace, as its user, in the workspace.

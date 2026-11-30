@@ -14,12 +14,15 @@
 
 import { execFile, execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INIT_WORKSPACE } from "../server/src/github/git-flags.js";
 import {
 	WORKSPACE_HEAD_COMMAND,
 	WORKSPACE_RESET_COMMAND,
+	WORKSPACE_STATUS_COMMAND,
 	commitScript,
 	probeScript,
 	restorePathsScript,
@@ -30,7 +33,7 @@ import {
 	workCheckoutScript,
 	workScript,
 } from "../server/src/github/git.js";
-import { DIFF_COMMAND, STATUS_COMMAND } from "../server/src/actors/agent-session.js";
+import { DIFF_COMMAND } from "../server/src/actors/agent-session.js";
 import { snapshotScript } from "../server/src/sandbox/platform-checks.js";
 
 let failed = 0;
@@ -191,7 +194,7 @@ try {
 	const author = { name: "Platform", email: "platform@example.invalid" };
 	const scripts: Array<[string, string, string?]> = [
 		["the workspace's HEAD", WORKSPACE_HEAD_COMMAND],
-		["the session's status", STATUS_COMMAND],
+		["the session's status", WORKSPACE_STATUS_COMMAND],
 		["the session's diff", DIFF_COMMAND],
 		["the snapshot before a turn's checks", snapshotScript()],
 		["the snapshot after a turn, against its start", snapshotScript(base)],
@@ -228,6 +231,61 @@ try {
 		`exit ${critic.code}: ${JSON.stringify(listed)} ${critic.stderr.slice(-300)} ${ran()}`,
 	);
 	clearMarks();
+	// A workspace made a partial clone with a promisor remote on loopback and an askpass program: a read of a missing
+	// object would fetch it lazily, and a 401 would start the askpass program. The platform's reads do neither.
+	{
+		const hits: string[] = [];
+		const listener = createServer((request, response) => {
+			hits.push(request.url ?? "");
+			response.writeHead(401, { "WWW-Authenticate": 'Basic realm="x"' }).end();
+		});
+		await new Promise<void>(resolve => listener.listen(0, "127.0.0.1", resolve));
+		const port = (listener.address() as AddressInfo).port;
+		const askpass = join(root, "askpass");
+		writeFileSync(askpass, `#!/bin/sh\necho askpass >> ${join(marks, "ran")}\necho secret\n`);
+		chmodSync(askpass, 0o755);
+		const promisor = join(root, "promisor");
+		execFileSync("git", ["init", "-q", promisor]);
+		execFileSync("git", [
+			"-C",
+			promisor,
+			"-c",
+			"user.name=t",
+			"-c",
+			"user.email=t@example.invalid",
+			"commit",
+			"-q",
+			"--allow-empty",
+			"-m",
+			"x",
+		]);
+		for (const [key, value] of [
+			["core.repositoryformatversion", "1"],
+			["extensions.partialClone", "origin"],
+			["remote.origin.promisor", "true"],
+			["remote.origin.url", `http://127.0.0.1:${port}/x.git`],
+			["core.askPass", askpass],
+		])
+			execFileSync("git", ["-C", promisor, "config", key, value]);
+		const missing = "0123456789abcdef0123456789abcdef01234567";
+		clearMarks();
+		const has = await bash(workspaceHasCommit("promisor", missing), root, "", 20_000);
+		const tree = await bash(trackedFilesCommand("promisor"), root, "", 20_000);
+		expect(
+			"a promisor remote and an askpass program in .git/config: the platform's reads fetch nothing and start nothing",
+			has.code !== 0 && tree.code === 0 && hits.length === 0 && ran() === "",
+			`cat-file ${has.code} ls-tree ${tree.code} requests ${JSON.stringify(hits)} ran ${ran()}`,
+		);
+		// The check itself: a plain git with that configuration fetches, and asks.
+		await bash(`git -C promisor cat-file -e ${missing}`, root, "", 20_000);
+		expect(
+			"the fixture is hostile: a plain cat-file fetches from the promisor remote",
+			hits.length > 0,
+			JSON.stringify(hits),
+		);
+		clearMarks();
+		listener.close();
+	}
 	// What a check of a prepared environment changed goes back, and a repository setup's dropped draft file is restored.
 	writeFileSync(join(workspace, "a.txt"), "changed by a check\n");
 	for (const [what, script] of [
@@ -264,7 +322,7 @@ try {
 		["include.path", `[include]\n\tpath = ${join(home, "included")}\n`],
 	] as const) {
 		writeFileSync(join(workspace, ".git", "config"), workspaceConfig + text);
-		const status = await bash(STATUS_COMMAND, workspace);
+		const status = await bash(WORKSPACE_STATUS_COMMAND, workspace);
 		const snapshot = await bash(snapshotScript(), workspace);
 		const commit = await bash(
 			commitScript({ sessionId: "s2", branch: "work", baseSha: base, pushed: null, author }),
