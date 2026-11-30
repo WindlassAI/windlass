@@ -1237,7 +1237,7 @@ async function clientCheck(state: string) {
 		{ onServerApproved() {} },
 		{ onServers() {} },
 		{ onServerQuestion: async () => false },
-		// A plan may be filed over MCP (`file_plan` is "asked"); the plan critic's decision may not.
+		// A plan may be filed over MCP; the plan critic's decision may not.
 		{ onPlanReview: async () => "" },
 	];
 	for (const guard of guards) {
@@ -1776,6 +1776,19 @@ async function clientCheck(state: string) {
 	assert(waited.ms < 10_000, `waited ${waited.ms} ms, not the whole wait`);
 	assert.equal((await lateTitles(false)).titled, false);
 	ok("a turn that wants a title waits for the one the adapter sends after the turn, and only then");
+	// A signed-out agent, as its turn finds it where the runner could not check: the error, or only a message and no tokens.
+	for (const [prompt, said] of [
+		["signedout", "Authentication required"],
+		["loggedout", "Not logged in. Please run /login."],
+	] as const) {
+		const out = await harnessOf(machine, "claude").runTurn(handle, { prompt, unattended: true });
+		assert.equal(out.failure?.reason, "harness_signed_out", prompt);
+		assert.equal(
+			out.failure.message,
+			`${said} Nothing can pay for Claude Code on “Bench” yet. Connect a plan or add a key on Connections.`,
+		);
+	}
+	ok("a signed-out agent's error, or its bare message with no tokens, fails the turn with the login hint");
 	variant = "wrong-version";
 	methods.length = 0;
 	const wrongVersion = await harness.runTurn(handle, { prompt: "plain" });
@@ -1931,15 +1944,11 @@ async function platformToolsCheck(state: string) {
 		"request_secret",
 		"push",
 		"fetch_base",
+		"file_plan",
 		"file_review",
 	] as const)
 		assert.equal(tools.TOOL_REACH[tool], "sandbox", `${tool} may be called by any process`);
 	assert.equal(tools.TOOL_REACH.publish, "asked", "publish is served over MCP only because it asks every time");
-	assert.equal(
-		tools.TOOL_REACH.file_plan,
-		"asked",
-		"file_plan is served over MCP only because a plan filed that way always goes to the owner",
-	);
 	assert.equal(tools.TOOL_REACH.file_plan_review, "host", "file_plan_review stays a host tool");
 	assert.deepEqual({ ...tools.MCP_LIMITS }, { push: 5, fetch_base: 3, file_plan: 3, file_review: 1 });
 

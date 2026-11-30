@@ -20,7 +20,6 @@ import { ciPollEvery } from "../codehost/ci.js";
 import { spellSeconds } from "../usage.js";
 import { contextAtPlace, partRun, resolveRun, runPlace } from "./resolve-run.js";
 import {
-	hostedTerms,
 	reviewPart,
 	bindRoute,
 	choosePlacement,
@@ -42,7 +41,6 @@ import {
 	editablePartAgents,
 	subtaskHarness,
 	unsupportedParts,
-	unattendedKeys,
 	agentOf,
 } from "./feature-plan.js";
 import {
@@ -75,8 +73,8 @@ import type {
 	TurnPlan,
 	TurnStepKind,
 } from "./types.js";
-import { runAnywayWords, sources, thirdParty, untrustedWords } from "./untrusted.js";
-import { harnessName, worksWithoutAsking } from "../sandbox/harnesses.js";
+import { plannerStopReason, runAnywayWords, sources, thirdParty, untrustedWords } from "./untrusted.js";
+import { harnessName } from "../sandbox/harnesses.js";
 import { gateFingerprint, gateResult } from "./verdict.js";
 import {
 	CHECK_TITLES,
@@ -592,7 +590,7 @@ function apply(c: Change, fact: Fact): boolean {
 			return refreshPlan(c, fact.inventory) !== null;
 		case "approve_plan":
 			if (!planQuestion(item) || item.featurePlan?.version !== fact.version) return false;
-			return approveFeature(c, fact.inventory, fact.agents, fact.bases);
+			return approveFeature(c, fact.inventory, fact.bases);
 		case "set_subtask_agent": {
 			const plan = item.featurePlan;
 			if (
@@ -818,23 +816,6 @@ function stepFact(c: Change, fact: StepFact): boolean {
 			const fit = choosePlacement(job.task, job.route, { ...fact.inventory, defaults: c.item.context }, job.warm, c.at);
 			if (fit.decision) {
 				delete job.placementWaitSince;
-				const run = job.task.resolved;
-				if (repair(job) && run && worksWithoutAsking(run.agent)) {
-					const place = fit.decision;
-					job.repairOffer = place;
-					const agent = [harnessName(run.agent), run.model, run.effort].filter(Boolean).join(" · ");
-					run.place = runPlace(place.place);
-					run.payer = place.payer ?? run.payer;
-					const hosted = place.hostedSize && hostedTerms(run.size, place.hostedSize, fact.inventory);
-					job.task.review = {
-						inherited: run,
-						places: [{ place: place.place, name: place.name, sendSecrets: place.sendSecrets, payer: run.payer }],
-						...(hosted && { hosted }),
-					};
-					const size = hosted ? `, ${hosted.size} at ${hosted.rate}× the standard hosted rate` : "";
-					job.placementRefusal = `Run this repair with ${agent} on ${place.name}${size}? It works without asking and ${place.sendSecrets ? "gets" : "does not get"} repository secrets.`;
-					return askPlacement(c, job);
-				}
 				job.placement = fit.decision;
 				delete job.wait;
 				dispatchJob(c, job);
@@ -1343,10 +1324,11 @@ function turnEnded(c: Change, fact: Extract<Fact, { kind: "turn_ended" }>): void
 	// Refused for someone else's text: the person may run that very turn anyway, labelled only.
 	if (fact.refused && fact.untrustedRefusal?.sources.length) {
 		const resume: TurnPlan = { ...IMPLEMENT, kind, ...fact.untrustedRefusal.retry, newStep: false };
+		const reason = kind === "refine" && fact.autoApprovePlans ? plannerStopReason(fact.refused) : fact.refused;
 		return ask(
 			c,
 			"turn_refused",
-			`The agent's turn could not start. ${fact.refused}`,
+			`The agent's turn could not start. ${reason}`,
 			[...handOver(item), choice("give_up"), choice("run_anyway")],
 			null,
 			resume,
@@ -1674,8 +1656,6 @@ function proposePlan(c: Change, fact: Extract<Fact, { kind: "edit_plan" | "file_
 	item.featurePlan = proposed;
 	if (fact.kind === "file_plan") {
 		item.filedTurn = fact.key;
-		if (fact.via) item.filedVia = fact.via;
-		else delete item.filedVia;
 	} else askPlan(c);
 	return true;
 }
@@ -1700,18 +1680,10 @@ export function singlePlanAlternative(item: FactoryItem) {
 		return { id: "run_single" as const, label: "Use the current session as one implementer" };
 }
 
-function trustedPlanInputs(item: FactoryItem): boolean {
-	return item.run?.planInputsTrusted === true && !thirdParty(item.untrusted).length;
-}
-
 function considerCritic(c: Change) {
 	const { item } = c,
 		plan = item.featurePlan;
-	if (!trustedPlanInputs(item)) return askPlan(c, "Automatic approval requires a plan based on trusted inputs.");
 	if (!plan || item.filedTurn !== c.key) return askPlan(c, "The planner did not file a plan for this turn.");
-	// A plan filed over MCP may have come from any process in the planner's container: its owner approves it.
-	if (item.filedVia === "mcp")
-		return askPlan(c, "Automatic approval requires a plan filed by a planner whose tools only it can call.");
 	if (unsupportedParts(plan, completedKeys(item)).length) return askPlan(c);
 	// A part whose agent cannot run where it may be placed (nothing pays for it there, a machine that cannot run it)
 	// is the owner's to fix before anyone reviews the plan: named here, its reason said once in the plan's list of
@@ -1720,11 +1692,7 @@ function considerCritic(c: Change) {
 	const done = completedKeys(item);
 	const stuck = plan.subtasks.find(s => !done.has(s.key) && s.placementCannotRun && s.placementProblem);
 	if (stuck) return askPlan(c, `The part “${stuck.key}” can't run as placed.`);
-	if (
-		plan.singleSuggested &&
-		item.context &&
-		(resolveRun(item.context, "builder").agent !== "windlass" || item.useHosted)
-	)
+	if (plan.singleSuggested && item.useHosted)
 		return askPlan(c, "Confirm the current session before it implements this item.");
 	const context = item.context;
 	if (
@@ -1741,8 +1709,6 @@ function considerCritic(c: Change) {
 	if (!item.singleBudget) return askPlan(c, "The item has no budget to check the plan against.");
 	const problem = smallPlanProblem(plan, item.singleBudget, aliases(item));
 	if (problem) return askPlan(c, problem);
-	if (unattendedKeys(plan, completedKeys(item)).length)
-		return askPlan(c, "You need to confirm the subtasks whose agents work without asking.");
 	if (backstopTurns(item) >= RULES.turnBackstop)
 		return askPlan(c, "The item reached its turn limit before the reviewer could start.");
 	const stop = budgetStop({ ...item.budget, tokens: ownTokens(item) }, ownSpent(item, item.spent), item.place);
@@ -1775,7 +1741,6 @@ function finishCritic(c: Change, fact: Extract<Fact, { kind: "review_ended" }>) 
 				? "The reviewer approved, but the plan still needs your decision. " + reason
 				: reason,
 		);
-	if (!trustedPlanInputs(c.item)) return needsOwner("Automatic approval requires a plan based on trusted inputs.");
 	if (fact.refused) return needsOwner(fact.refused);
 	if (fact.providerRefusal) return needsOwner(refusalMessage(fact.providerRefusal));
 	if (fact.sandboxFailed) return needsOwner("The reviewer’s sandbox failed. " + fact.sandboxFailed);
@@ -1996,13 +1961,10 @@ function takeChoice(
 				item.jobs?.find(j => j.placementRefusal && activeJob(j)) ??
 				item.jobs?.at(-1))
 			: undefined;
-	if (refused?.repairOffer && fact.choice === "approve") {
-		const place = refused.repairOffer;
-		refused.route = { preferred: place.place, alternatives: [] };
-		refused.placement = place;
-		delete refused.repairOffer;
+	// A repair's question from before repairs stopped asking is still open on some items: its Approve starts the repair.
+	if (refused && fact.choice === "approve") {
 		delete refused.placementRefusal;
-		c.state("waiting", { reason: "children", sentence: "Running the approved repair.", retryAt: null });
+		c.state("waiting", { reason: "children", sentence: "Running the repair.", retryAt: null });
 		dispatchJob(c, refused);
 		return true;
 	}
@@ -2191,7 +2153,7 @@ function takeChoice(
 			break;
 		case "approve":
 			if (item.mode !== "orchestrate") throw new PlanError("Only a planned feature has a plan to approve.");
-			return approveFeature(c, fact.inventory, fact.agents);
+			return approveFeature(c, fact.inventory);
 		case "revise":
 			if (question.kind === "placement_refused") {
 				for (const job of item.jobs!.filter(activeJob)) job.state = "cancelled";

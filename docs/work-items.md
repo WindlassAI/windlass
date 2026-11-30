@@ -115,7 +115,7 @@ passed while no server ran runs once, not once for each time it missed. Each fir
 
 ## Where an item runs
 
-For issue intake and the Factory composer, **Where work items run** takes the repository's setting, then the account's, then Hosted. A machine choice can save its agent, model, effort, profile and whether to wait or fall back to hosted Windlass. Any machine takes the first compatible online machine with room. Plan first plans with the item's agent (`resolve-run.ts`: the planner, like the reviewer, resolves the builder's agent and model; Windlass keeps the planning model for itself, the plan's critic and the summary) and can pass the saved machine agent and its model and effort to parts. A plan another agent files over MCP always goes to its owner. A caller can also choose the place explicitly. With `WLP_MACHINES=1`, send `"place": {"kind": "machine", "machineId": "…"}` with the item. Its session
+For issue intake and the Factory composer, **Where work items run** takes the repository's setting, then the account's, then Hosted. A machine choice can save its agent, model, effort, profile and whether to wait or fall back to hosted Windlass. Any machine takes the first compatible online machine with room. Plan first plans with the item's agent (`resolve-run.ts`: the planner, like the reviewer, resolves the builder's agent and model; Windlass keeps the planning model for itself, the plan's critic and the summary) and can pass the saved machine agent and its model and effort to parts. A caller can also choose the place explicitly. With `WLP_MACHINES=1`, send `"place": {"kind": "machine", "machineId": "…"}` with the item. Its session
 uses the requested `profile` if the machine offers it, otherwise the first available profile in its
 last report. The runner must have reported an available profile at least once. When a turn is due
 and the machine is offline or does not answer, the item waits without spending its budget and resumes
@@ -217,10 +217,12 @@ It is kept on the session's `origin.effort` and on `ItemAgent.effort`; a Plan-fi
 take their subtask's agent choice, or the feature's (see [Subtask agents](#subtask-agents)). Left out, a builder runs at its agent's default and a planner at `plannerEffort`.
 
 `CreateItemInput.harness` picks the builder: `windlass` (the default), or a machine harness by id
-(`machineHarnesses` in `server/src/sandbox/harnesses.ts`) that the item's machine reports signed in (`signIn: "token"`; `makeSession` refuses
-"none" and "unknown"). Each item turn checks the machine's report again before its sandbox opens
-(`itemSignInRefusal` in `agent-session.ts`): a signed-out agent refuses the turn, and the item asks
-with the login hint.
+(`machineHarnesses` in `server/src/sandbox/harnesses.ts`) that the item's machine does not report signed out (`makeSession` refuses `signIn: "none"`). Each item
+turn checks the machine's report again before its sandbox opens (`itemSignInRefusal` in
+`agent-session/turn.ts`): a signed-out agent refuses the turn, and the item asks with the login hint.
+Where the runner could not check (`"unknown"`), the item is filed and its turn starts; an agent that is
+in fact signed out fails that one turn as `harness_signed_out`, by its own error or by ending with no
+tokens and no step (`acp-harness.ts`), and the item asks with the same hint.
 A machine harness runs Quick items and Plan-first subtasks ([Subtask agents](#subtask-agents)),
 never a planner, only on a machine. It starts every turn in its item mode (`itemMode`), which never
 asks (Claude Code `bypassPermissions`, OpenCode `build`, Codex `agent-full-access`), and the ACP
@@ -234,7 +236,8 @@ holds the turn to its step limit ([Checks and steps for Claude Code, OpenCode an
 and the verdict reads them as it reads Windlass's gate.
 Where the sign-in method decides how tokens count (Codex, `itemTokens: "sign-in"`), the filing keeps
 the machine's method (`ItemAgent.signIn`), takes only `itemSignIns` (ChatGPT for now), and refuses a turn
-when the machine reports another (`itemSignInChanged`).
+when the machine reports another (`itemSignInChanged`). An item filed while the runner could not check
+has no method yet: its session takes the one reported at a turn (`itemTurnSignIn`), with no refusal.
 `ItemSummary.agent` holds the harness, the model and what the agent reported: tokens counted against
 the budget (`itemTokens: "budget"`), shown but not counted for a subscription, or "not reported";
 the conversation's cost; Claude Code's 5h window at the first and latest turn, which it reports only
@@ -329,8 +332,8 @@ in `agent-publish.ts`), how a call runs (`runPlatformTool`), and where each may 
 A builder gets `report`, `ask_person`, `push` and `fetch_base`. A person's session on a connected
 repository gets `publish`, `push` and `fetch_base`. Both can get `request_secret`: supplying a value
 takes a separate owner action. A summary can file a report. A planner files a plan, through a host tool
-on Windlass or up to three times a turn over MCP on another agent; a plan filed over MCP is marked so and always
-goes to its owner, never to automatic approval. The critic files its decision through a host tool only. A reviewer gets `file_review`, through a host tool on Windlass
+on Windlass or up to three times a turn over MCP on another agent; either way it is taken only while its planning
+turn runs, and automatic approval judges it the same. The critic files its decision through a host tool only. A reviewer gets `file_review`, through a host tool on Windlass
 or once per turn over MCP on a machine agent. A call is answered only
 while the turn's prompt runs; one before it or after it reaches no handler. Over MCP one turn may push
 at most 5 times and fetch the base at most 3 times (`MCP_LIMITS`); a call past that reaches no handler,
@@ -420,7 +423,7 @@ need answers. Completed parts stay done. Cancelling the feature cancels its chil
 
 A repository can enable `autoApprovePlans` for small plans. The independent critic, a Windlass session on
 Hosted with no shell, write, edit or subagent tool, no MCP servers and no secrets, must approve,
-the usual preflight must pass, and parts needing explicit confirmation still go to the owner.
+and the usual preflight must pass. No agent's parts need a confirmation of their own.
 For a two-repository feature each repository must opt in. Each gets its own draft PR and CI policy.
 The combined Actions run checks both pinned heads and records the approved merge order. See
 [Cross-repo features](../web/src/docs/content/factory.md#cross-repo-features).
@@ -442,8 +445,8 @@ An older plan's `needs.harness` is read as the agent. A machine harness with `ne
 `docker-hardened` is refused.
 
 Placement (`agentFit` in `server/src/factory/placement.ts`) refuses permanently, at approval and at
-dispatch: a machine harness on hosted; a machine that does not report it, reports it not signed in
-(`signIn` other than `"token"`) or does not allow `docker-hardened`; and a model or effort outside the
+dispatch: a machine harness on hosted; a machine that does not report it, reports it signed out
+(`signIn: "none"`) or does not allow `docker-hardened`; and a model or effort outside the
 lists in `PlacementInventory.models` (`agentModelProblem`, the same `chosenModel` and `checkItemEffort` a
 session is held to). `work-item.ts` fills those lists from the user actor's `internalAgentModels`: the
 account's models for Windlass, each machine harness's catalog, or only its default where it reported none.
@@ -460,13 +463,8 @@ pin and sends `placement_wait` with `refused`, so the feature asks `placement_re
 any other failure is retried. The child's budget counts by its agent (`itemTokens`, `unmeasuredTurn`), and
 only counted tokens reach the feature through `child_update`.
 
-Approval: `approve_plan` (and `answer` with `approve`) carries `agents`, the keys the owner confirmed.
-`approveFeature` refuses (`bad_input`, "<title>: confirm that it runs Claude Code, which works without
-asking.") unless it names every subtask still to run whose agent works without asking
-(`unattendedKeys`, `worksWithoutAsking`). The planner reads untrusted issue text, so its choice of such an
-agent is never approved without that confirmation; `approvalText` names each subtask's agent and says so.
-The web card lists them under **Agents that work without asking** and keeps **Approve** disabled until
-each is ticked. A re-plan's `file_plan` copies each approved subtask's agent, by key, over the
+Approval: `approve_plan` (and `answer` with `approve`) approves every part alike, whatever its agent;
+`approvalText` names each subtask's agent. A re-plan's `file_plan` copies each approved subtask's agent, by key, over the
 planner's. After approval, `set_subtask_agent` can change an unstarted part's agent, model and effort while the feature dispatches subtasks. Placement is checked again.
 
 ```sh

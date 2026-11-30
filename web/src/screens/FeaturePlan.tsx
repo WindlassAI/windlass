@@ -28,7 +28,6 @@ import { Menu, type MenuItem, type MenuSpec } from "../components/ui/Menu";
 import { AgentGlyph, Pill } from "../components/ui/Pill";
 import { machineLabel } from "../lib/machines";
 import { useConnectionInputs, usePayerInputs } from "../state/connections";
-import { HARNESS_NAMES } from "../lib/acp";
 import {
 	SOURCE_WORDS,
 	agentDefaultWords,
@@ -70,9 +69,6 @@ import {
 	cleanAgent,
 	machineModels,
 	preferredMachine,
-	UNATTENDED_MEANS,
-	UNATTENDED_WORDS,
-	worksWithoutAsking,
 	type Catalogs,
 } from "../lib/subtask-agents";
 import { subtaskFloor, sumBudgets } from "../lib/feature";
@@ -87,13 +83,11 @@ import { Segmented } from "../components/ui/Segmented";
 import { useDefaults } from "../components/StartComposer";
 import { useApp, useAuth } from "../state/app";
 
-function approvalProblem(review: PlanReview, unconfirmed: number): string | null {
+function approvalProblem(review: PlanReview): string | null {
 	if (review.problems.any) return "Fix the figures marked below first.";
 	if (review.edits) return "Save your changes, then approve this version.";
 	const unanswered = review.unansweredLeft;
 	if (unanswered) return `Answer ${unanswered === 1 ? "the question" : `the ${unanswered} questions`} first.`;
-	if (unconfirmed)
-		return `Confirm ${unconfirmed === 1 ? "the agent that works" : `the ${unconfirmed} agents that work`} without asking first.`;
 	return null;
 }
 
@@ -142,8 +136,7 @@ export function PlanQuestion({
 	const unplaceable = single
 		? []
 		: plan.subtasks.filter(task => !view.completedSubtasks?.includes(task.key) && task.placementProblem);
-	const unconfirmed = single ? 0 : review.unconfirmed;
-	const blocked = approvalProblem(review, unconfirmed);
+	const blocked = approvalProblem(review);
 	// Only a permanent placement refusal blocks approval.
 	const placeBlocked = blocked === null && unplaceable.length > 0 ? unplaceable[0]! : null;
 	return (
@@ -178,10 +171,6 @@ export function PlanQuestion({
 					accountModels={review.accountModels}
 					refusal={refused}
 				/>
-			) : null}
-
-			{!single && review.unattended.length > 0 ? (
-				<UnattendedConfirm plan={plan} review={review} disabled={busy || review.edits} />
 			) : null}
 
 			{plan.questions.length > 0 ? (
@@ -1329,17 +1318,6 @@ interface AgentRow {
 	onAgent(agent: SubtaskAgent | null): void;
 }
 
-function UnattendedTag() {
-	return (
-		<>
-			{" "}
-			<span className="plan-unattended" title={UNATTENDED_MEANS}>
-				{UNATTENDED_WORDS}
-			</span>
-		</>
-	);
-}
-
 function agentMenu(row: AgentRow, title: string): MenuSpec {
 	const current = row.draft?.harness ?? null;
 	const inherited = row.inherited;
@@ -1371,13 +1349,7 @@ function agentMenu(row: AgentRow, title: string): MenuSpec {
 				items: choices.map(choice => ({
 					id: choice.id,
 					label: choice.name,
-					description:
-						choice.problem ??
-						(worksWithoutAsking(choice.id)
-							? row.machine
-								? `Runs on ${machineLabel(row.machine)} without asking.`
-								: "Runs on your connected plan or key."
-							: undefined),
+					description: choice.problem ?? undefined,
 					disabled: choice.problem !== null,
 					wrap: true,
 					checked: current === choice.id,
@@ -1466,7 +1438,6 @@ function SubtaskAgentFact({
 						· {modelWords(child.agent.model)}
 						{child.agent.effort ? ` · ${child.agent.effort} effort` : ""}
 					</span>
-					{words.unattended ? <UnattendedTag /> : null}
 				</dd>
 			</div>
 		);
@@ -1529,7 +1500,6 @@ function SubtaskAgentFact({
 							/>
 						) : null}
 						{why}
-						{parts.unattended ? <UnattendedTag /> : null}
 					</span>
 				) : (
 					<>
@@ -1541,49 +1511,9 @@ function SubtaskAgentFact({
 							{parts.effort ? ` · ${parts.effort} effort` : ""}
 						</span>
 						{why}
-						{parts.unattended ? <UnattendedTag /> : null}
 					</>
 				)}
 			</dd>
-		</div>
-	);
-}
-
-function UnattendedConfirm({ plan, review, disabled }: { plan: FeaturePlan; review: PlanReview; disabled: boolean }) {
-	const heading = useId();
-	const tasks = plan.subtasks.filter(task => review.unattended.includes(task.key));
-	return (
-		<div className="plan-unattended-confirm" role="group" aria-labelledby={heading}>
-			<p className="plan-routes-head" id={heading}>
-				Agents that work without asking
-			</p>
-			<p className="plan-unattended-note">
-				{UNATTENDED_MEANS}{" "}
-				{tasks.every(task => task.agent)
-					? `The planner proposed ${tasks.length === 1 ? "this one" : "these"} from the item's text, which may come from an issue anyone could file.`
-					: "These parts use an agent chosen in the plan or inherited from your settings."}{" "}
-				Confirm each one, or choose Windlass for it below and save.
-			</p>
-			<ul className="plan-unattended-list">
-				{tasks.map(task => {
-					const name = HARNESS_NAMES[subtaskHarness(task)];
-					return (
-						<li key={task.key}>
-							<Check
-								className="plan-unattended-row"
-								checked={review.confirmed.includes(task.key)}
-								disabled={disabled}
-								onChange={on => review.setConfirmed(task.key, on)}
-								label={
-									<>
-										Run <strong>{task.title}</strong> on {name}, which {UNATTENDED_WORDS}
-									</>
-								}
-							/>
-						</li>
-					);
-				})}
-			</ul>
 		</div>
 	);
 }
@@ -1672,7 +1602,6 @@ function PlanRoutes({
 										· {agent.model}
 										{agent.effort ? ` · ${agent.effort} effort` : ""}
 									</span>
-									{agent.unattended ? <UnattendedTag /> : null}
 								</p>
 								{problem ? <p className="plan-route-problem">Can't be placed: {problem}</p> : null}
 								{wait ? <p className="plan-route-wait">If approved now: {wait}</p> : null}

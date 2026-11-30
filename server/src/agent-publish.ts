@@ -414,7 +414,7 @@ export function platformTools(offer: PlatformToolOffer, questionTimeoutMs: numbe
 					.replace(
 						/, ([^,]*)$/,
 						" and $1",
-					)} run on the owner's machines or hosted, paid by a connected plan or a Settings key. On hosted choose their default model. They work without asking: the owner confirms each one before it runs, so propose one only where the subtask needs it. Overflow defaults to false and waits for the preferred place. Only approved alternatives may be used when overflow is true. To suggest single mode, give singleSuggested and an empty subtask list.` +
+					)} run on the owner's machines or hosted, paid by a connected plan or a Settings key. On hosted choose their default model. Propose one only where the subtask needs it. Overflow defaults to false and waits for the preferred place. Only approved alternatives may be used when overflow is true. To suggest single mode, give singleSuggested and an empty subtask list.` +
 					(offer.crossRepo
 						? " For a feature over two repositories (the prompt names them), also give repos[], each subtask's repo alias, mergeOrder [{repo, prerequisite[], intermediate, evidence, fallback}], releaseGate request and finalIntegration {runFrom, command, inputs[], profile: actions, timeoutSeconds, requiredCases[], artifactOutputs[]}."
 						: ""),

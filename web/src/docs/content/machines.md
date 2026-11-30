@@ -344,7 +344,7 @@ While the login is kept, it pays for Claude Code on that machine, whatever **Pay
 
 ## Sign OpenCode in
 
-OpenCode keeps its own logins on the machine. A key in **Settings → Model providers** serves the providers it is not signed in to. The Machines page shows **signed in**, **sign in needed** or **couldn't check the sign-in**, with the runner's reason when it gives one. The last is the runner's check failing, not a sign-out: turns still run if OpenCode is signed in, and the runner checks again after 10 s, 30 s and 60 s, then every minute. Beside it is the command that signs it in, with a copy button:
+OpenCode keeps its own logins on the machine. A key in **Settings → Model providers** serves the providers it is not signed in to. The Machines page shows **signed in**, **sign in needed** or **couldn't check the sign-in**, with the runner's reason when it gives one. The last is the runner's check failing, not a sign-out: work items and turns still start, a signed-out agent then says so itself, and the runner checks again after 10 s, 30 s and 60 s, then every minute. Beside it is the command that signs it in, with a copy button:
 
 ```sh
 docker exec -it windlass-runner windlass-runner login opencode

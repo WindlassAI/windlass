@@ -89,8 +89,7 @@ import { StartClock, keepStartTimes, startTimesLog } from "../../start-times.js"
 import {
 	harnessName,
 	itemModeOf,
-	itemSignInChanged,
-	itemSignInMessage,
+	itemTurnSignIn,
 	machineHarness,
 	machineHarnesses,
 	machineScreenshots,
@@ -302,11 +301,8 @@ export interface TurnLaunch extends OpenedTurn {
 	onPush: RunTurnInput["onPush"];
 	onFetchBase: RunTurnInput["onFetchBase"];
 	onReview: RunTurnInput["onReview"];
-	/**
-	 * A planning turn's `file_plan`. `via` "mcp": the agent takes it over MCP, which any process in its container
-	 * can reach, so the plan is marked and goes to the owner (blueprint.ts, `considerCritic`).
-	 */
-	filePlan: (via?: "mcp") => RunTurnInput["onPlan"];
+	/** A planning turn's `file_plan`. */
+	filePlan: RunTurnInput["onPlan"];
 }
 
 export function newTurnScope(
@@ -475,11 +471,8 @@ function itemSignInRefusal(
 	// A plan or a key pays: the machine's own sign-in is not asked for.
 	if (!machine || !facts.report || credential.key) return null;
 	if (!offered) return `This machine does not offer ${machine.name}.`;
-	const effective = withSettingsKeys(offered, []);
-	return (
-		itemSignInMessage(machine, facts.name, effective.signIn) ??
-		itemSignInChanged(machine, facts.name, credential.itemSignIn ?? meta.origin?.signIn, effective.method)
-	);
+	const filed = credential.itemSignIn ?? meta.origin?.signIn;
+	return itemTurnSignIn(machine, facts.name, filed, withSettingsKeys(offered, [])).refusal;
 }
 
 function usageOf(value: unknown): TurnUsage | null {
@@ -763,6 +756,15 @@ export async function takeCredential(
 			return refuseItemPolicy(active.item, error.message);
 		}));
 	const { key } = credential;
+	// Filed while the runner could not check the sign-in: the method it reports at a turn is the item's from then on.
+	const machine = machineHarness(meta.harness);
+	if (active.item && meta.origin && !meta.origin.signIn && !credential.itemSignIn && !key && machine && offered) {
+		const { method } = itemTurnSignIn(machine, facts?.name ?? "", undefined, withSettingsKeys(offered, []));
+		if (method) {
+			meta.origin.signIn = method;
+			await writeMeta(c, meta);
+		}
+	}
 	t.itemSignIn = credential.itemSignIn ?? meta.origin?.signIn;
 	t.credential = credential;
 	// The blueprint's budget for this turn: its spend is watched from here, to stop it there (#100a).
@@ -1226,7 +1228,7 @@ export async function turnTools(c: Ctx, t: TurnScope, opened: OpenedTurn): Promi
 		onPush,
 		onFetchBase,
 		onReview: undefined,
-		filePlan: via =>
+		filePlan:
 			planning && item
 				? request =>
 						tracked(
@@ -1234,7 +1236,6 @@ export async function turnTools(c: Ctx, t: TurnScope, opened: OpenedTurn): Promi
 							itemActor(c, meta.uid, item.row.itemId).internalFilePlan({
 								key: item.row.key,
 								plan: held.redactor.deep(request.arguments),
-								...(via && { via }),
 							}),
 						)
 				: undefined,
@@ -1581,7 +1582,7 @@ function launchInput(t: TurnScope, l: TurnLaunch): RunTurnInput {
 		...(l.planning &&
 			l.platformTool("file_plan") && {
 				crossRepoPlan: active.item?.crossRepoPlan === true,
-				onPlan: l.filePlan("mcp"),
+				onPlan: l.filePlan,
 			}),
 	};
 }
@@ -1852,7 +1853,7 @@ function windlassInputOf(
 		repoSetup: !!meta.readiness,
 		clearPlanner,
 		crossRepoPlan: planning && item?.crossRepoPlan === true,
-		onPlan: l.filePlan(),
+		onPlan: l.filePlan,
 		script: meta.demo ? layer.windlass.demoScript(t.text, turn) : undefined,
 		onEvent: event => {
 			if (!t.open) return;

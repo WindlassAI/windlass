@@ -271,14 +271,10 @@ test("on the session/set_mode path Codex's mode counts only once Codex opened in
 });
 
 test("a work item runs Codex in Container access, which never asks", async () => {
-	const { itemModeOf, worksWithoutAsking } = await import("../server/src/sandbox/harnesses.js");
+	const { itemModeOf } = await import("../server/src/sandbox/harnesses.js");
 	assert.equal(itemModeOf("codex"), "agent-full-access");
 	assert.equal(itemModeOf("windlass"), undefined);
 	assert.equal(initialSessionModes("codex", true).mode, "agent-full-access");
-	assert.deepEqual(
-		[worksWithoutAsking("codex"), worksWithoutAsking("claude"), worksWithoutAsking("windlass")],
-		[true, true, false],
-	);
 	const chosen: string[] = [];
 	const end = (emit: (frame: unknown) => void, _: string, id: unknown) =>
 		emit({ id, result: { stopReason: "end_turn" } });

@@ -622,8 +622,6 @@ export interface ItemView extends ItemSummary {
 	} | null;
 	canRetry?: boolean;
 	plan?: FeaturePlan | null;
-	/** Remaining unattended subtask keys that each require confirmation at approval. */
-	unattended?: string[];
 	/** Approved parts whose agent can still be changed before job reservation. */
 	editableAgents?: string[];
 	/** With a plan: the keys of its subtasks whose work is integrated, which approval neither places nor confirms again. */
@@ -675,10 +673,7 @@ export interface PlacementNeeds {
 	memoryGiB?: number;
 }
 
-/**
- * A part inherits its resolved implementation agent unless the plan specifies one.
- * Claude Code and OpenCode require per-part unattended consent on machines and Hosted.
- */
+/** A part inherits its resolved implementation agent unless the plan specifies one. */
 export interface SubtaskAgent {
 	harness: HarnessId;
 	/** One the place offers for this agent. Left out: the feature's model for Windlass, the agent's own default otherwise. */
@@ -881,8 +876,8 @@ export type ItemAction =
 	| { kind: "update_feature" }
 	| { kind: "cancel_subtask"; key: string }
 	| { kind: "edit_plan"; version: number; plan: FeaturePlanEdit }
-	/** Approval requires every remaining unattended subtask key. Cross-repo base changes require confirmation at the current heads. */
-	| { kind: "approve_plan"; version: number; agents?: string[]; bases?: Record<string, string> }
+	/** Cross-repo base changes require confirmation at the current heads. */
+	| { kind: "approve_plan"; version: number; bases?: Record<string, string> }
 	| { kind: "run_single" }
 	/** After approval: the agent a subtask that has not started runs; null runs Windlass on the feature's model. */
 	| { kind: "set_subtask_agent"; key: string; agent: SubtaskAgent | null }
@@ -902,5 +897,4 @@ export type ItemAction =
 			choice: ChoiceId;
 			note?: string;
 			budget?: Partial<ItemBudget>;
-			agents?: string[];
 	  };

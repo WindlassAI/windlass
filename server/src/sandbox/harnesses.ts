@@ -533,6 +533,8 @@ export function machinePayerProblem(
 	itemMachine?: string,
 ) {
 	const profile = machineHarnesses[entry.id];
+	// An item's turn starts where the runner could not check the sign-in (`itemSignInMessage`).
+	if (itemMachine && entry.signIn === "unknown") return null;
 	if (entry.signIn !== "token")
 		return itemMachine
 			? itemSignInMessage(profile, itemMachine, entry.signIn)
@@ -838,6 +840,24 @@ export function itemSignInChanged(
 	return `${profile.name} on “${machine}” now pays with ${signInWords(now)}, not ${signInWords(filed)} as when this item was filed. File the work again.`;
 }
 
+/**
+ * An item's turn on the machine's own sign-in: the method its tokens count by, and why it cannot run. An item filed
+ * while the runner could not check the sign-in has no method yet: it takes the one reported at a turn, and is never
+ * refused for that change. While the runner still cannot check, nothing is compared.
+ */
+export function itemTurnSignIn(
+	profile: AcpProfile,
+	machine: string,
+	filed: SignInMethod | undefined,
+	entry: { signIn: "token" | "none" | "unknown"; method?: SignInMethod },
+): { method: SignInMethod | undefined; refusal: string | null } {
+	if (entry.signIn === "unknown") return { method: filed, refusal: null };
+	const method = filed ?? entry.method;
+	const refusal =
+		itemSignInMessage(profile, machine, entry.signIn) ?? itemSignInChanged(profile, machine, method, entry.method);
+	return { method, refusal };
+}
+
 /** How an item counts its agent's tokens, by the sign-in method it was filed with where that decides. */
 export function itemTokensOf(profile: AcpProfile, signIn: SignInMethod | undefined): "budget" | "subscription" {
 	if (profile.itemTokens !== "sign-in") return profile.itemTokens;
@@ -970,35 +990,16 @@ export function machineLoginMessage(profile: AcpProfile, machine: string): strin
 	return `${profile.name} on “${machine}” is not signed in. Run windlass-runner login ${profile.id} there.`;
 }
 
-/** Why a work item cannot run this agent, by the machine's reported sign-in: only "token" is known to be signed in. */
+/**
+ * Why a work item cannot run this agent, by the machine's reported sign-in: refused only where the runner says it
+ * is signed out. Where the runner could not check, the turn starts, and a signed-out agent says so itself.
+ */
 export function itemSignInMessage(
 	profile: AcpProfile,
 	machine: string,
 	signIn: "token" | "none" | "unknown",
 ): string | null {
-	if (signIn === "token") return null;
-	if (signIn === "none") return machineLoginMessage(profile, machine);
-	if (profile.planProviders.length)
-		return `“${machine}” could not say whether ${profile.name} has a login of its own there, and nothing else can pay for it. ${PAY_WITH_HINT}`;
-	return `“${machine}” could not say whether ${profile.name} is signed in there, and a work item runs only where it is. Check that Docker runs there, or run windlass-runner login ${profile.id} there.`;
-}
-
-/**
- * Whether a work item's agent is one whose every command and edit the item answers for: each machine harness a
- * work item may run, since nobody answers an item's questions (`itemMode`).
- */
-export function worksWithoutAsking(id: HarnessId | undefined): boolean {
-	return machineHarness(id)?.items === true;
-}
-
-/**
- * What the platform does with the repository's saved checks for this agent, in one sentence after a line about
- * it (`HarnessCapabilities.checks`); "" where its engine runs them.
- */
-export function checksSentence(id: HarnessId): string {
-	return capabilitiesOf(id).checks === "platform"
-		? "The platform runs your repository's saved checks when it ends a turn, and sends it back with what fails."
-		: "";
+	return signIn === "none" ? machineLoginMessage(profile, machine) : null;
 }
 
 /** The agents the account's own plans and keys pay for, wherever they run (`usesAccountModels`): Windlass. */

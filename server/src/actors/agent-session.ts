@@ -493,10 +493,15 @@ export async function turnCredential(
 			keyOnce,
 			machine: true,
 		});
-		if (answer) return payerCredential(meta, answer, model);
-		throw new UserError(machineLoginMessage(machineHarnesses[harness as keyof typeof machineHarnesses], machineName), {
-			code: "harness_signed_out",
-		});
+		// The runner could not check for a login of the agent's own there: where nothing connected pays, an item's turn
+		// starts on that login, and the agent says so if it has none.
+		const unchecked = offered?.signIn === "unknown" && meta.origin?.kind === "item";
+		if (answer && !(unchecked && "refuse" in answer.decision)) return payerCredential(meta, answer, model);
+		if (!unchecked)
+			throw new UserError(
+				machineLoginMessage(machineHarnesses[harness as keyof typeof machineHarnesses], machineName),
+				{ code: "harness_signed_out" },
+			);
 	}
 	// Its own login on the machine pays; OpenCode's Settings keys pay for the providers it has no login for there.
 	const keys = offered?.keyRelay ? await modelKeyActor(c, meta.uid).internalModelKeys() : [];

@@ -200,30 +200,30 @@ no repository; every other kind of work has one.
 | quick | sign-in-unknown | codex-method-unknown |
 | --- | --- | --- |
 | windlass | yes | yes |
-| claude | sign_in_unknown | yes |
-| opencode | sign_in_unknown | yes |
-| codex | sign_in_unknown | sign_in_method |
+| claude | yes | yes |
+| opencode | yes | yes |
+| codex | yes | sign_in_method |
 
 | part | sign-in-unknown | codex-method-unknown |
 | --- | --- | --- |
 | windlass | yes | yes |
-| claude | sign_in_unknown | yes |
-| opencode | sign_in_unknown | yes |
-| codex | sign_in_unknown | sign_in_method |
+| claude | yes | yes |
+| opencode | yes | yes |
+| codex | yes | sign_in_method |
 
 | planner | sign-in-unknown | codex-method-unknown |
 | --- | --- | --- |
 | windlass | yes | yes |
-| claude | sign_in_unknown | yes |
-| opencode | sign_in_unknown | yes |
-| codex | sign_in_unknown | sign_in_method |
+| claude | yes | yes |
+| opencode | yes | yes |
+| codex | yes | sign_in_method |
 
 | setup | sign-in-unknown | codex-method-unknown |
 | --- | --- | --- |
 | windlass | yes | yes |
-| claude | sign_in_unknown | yes |
-| opencode | sign_in_unknown | yes |
-| codex | sign_in_unknown | sign_in_method |
+| claude | yes | yes |
+| opencode | yes | yes |
+| codex | yes | sign_in_method |
 
 ## Machines: no network; runner too old
 
@@ -274,19 +274,19 @@ no repository; every other kind of work has one.
 | windlass | part | machine | none |
 | claude | session | Hosted | publish_asks_every_time, own_mcp_servers_not_passed |
 | claude | session | machine | publish_asks_every_time, own_mcp_servers_not_passed |
-| claude | quick | Hosted | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| claude | quick | machine | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| claude | part | Hosted | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| claude | part | machine | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| claude | quick | Hosted | no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| claude | quick | machine | no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| claude | part | Hosted | no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| claude | part | machine | no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
 | opencode | session | Hosted | publish_asks_every_time, own_mcp_servers_unasked_only |
 | opencode | session | machine | publish_asks_every_time, own_mcp_servers_unasked_only |
-| opencode | quick | Hosted | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
-| opencode | quick | machine | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
-| opencode | part | Hosted | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
-| opencode | part | machine | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
+| opencode | quick | Hosted | no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
+| opencode | quick | machine | no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
+| opencode | part | Hosted | no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
+| opencode | part | machine | no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
 | codex | session | Hosted | publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | session | machine | publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | quick | Hosted | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | quick | machine | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | part | Hosted | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | part | machine | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| codex | quick | Hosted | no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| codex | quick | machine | no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| codex | part | Hosted | no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| codex | part | machine | no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |

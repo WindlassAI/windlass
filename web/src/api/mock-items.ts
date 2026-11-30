@@ -23,9 +23,7 @@ import {
 	editablePartAgents,
 	planTokens,
 	singleAfterPlanning,
-	subtaskHarness,
 	unsupportedParts,
-	unattendedKeys,
 	validatePlan,
 } from "../../../server/src/factory/feature-plan.js";
 import { newAgent, slotWait as slotWaitSentence } from "../../../server/src/factory/budget.js";
@@ -3701,7 +3699,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 		null,
 	);
 
-	// 9. Mixed agents: the planner proposes Claude Code on Opus for the templates, which works without asking, and leaves the sender on the feature's Windlass model.
+	// 9. Mixed agents: the planner proposes Claude Code on Opus for the templates and leaves the sender on the feature's Windlass model.
 	const mailPlan = featurePlan(
 		1,
 		"proposed",
@@ -5042,20 +5040,6 @@ export function createMockItems(deps: MockItemsDeps) {
 				if (action.version !== plan.version || plan.singleSuggested || plan.questions.some(q => !q.answer))
 					throw conflict("Answer all questions on the current plan first.");
 				if (planRecovery(plan, completed)) throw conflict("Review the requested changes before approval.");
-				// An agent that works without asking runs only where the person confirmed it (blueprint.ts, `approveFeature`).
-				const unconfirmed = plan.subtasks.filter(
-					s => unattendedKeys(plan, completed).includes(s.key) && !action.agents?.includes(s.key),
-				);
-				if (unconfirmed.length)
-					throw new PlatformError(
-						"user",
-						unconfirmed
-							.map(
-								s => `${s.title}: confirm that it runs ${harnessName(subtaskHarness(s))}, which works without asking.`,
-							)
-							.join(" "),
-						{ reason: "bad_input" },
-					);
 				if (deps.checks && deps.checks(auth, item.repository.id) === 0)
 					throw new PlatformError(
 						"user",
@@ -5217,7 +5201,7 @@ export function createMockItems(deps: MockItemsDeps) {
 					if (action.choice === "orchestrate_anyway") return beginRun(auth, item, "Requested a split.");
 				}
 				if (current && action.choice === "approve")
-					return act(auth, item, { kind: "approve_plan", version: plan.version, agents: action.agents });
+					return act(auth, item, { kind: "approve_plan", version: plan.version });
 				if (
 					current &&
 					question.choices.some(c => c.id === action.choice) &&
@@ -5401,7 +5385,6 @@ export function createMockItems(deps: MockItemsDeps) {
 			canRetry: canRetry(item),
 			...(item.plan && {
 				editableAgents: editableAgents(item, item.plan),
-				unattended: unattendedKeys(item.plan, completed),
 				completedSubtasks: [...completed],
 			}),
 		});

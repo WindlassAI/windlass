@@ -5448,7 +5448,7 @@ async function machineChecks(): Promise<void> {
 		});
 
 		await check(
-			"machine: a Claude Code item is filed only where it is known to be signed in, and its turn checks again",
+			"machine: a Claude Code item is filed unless its runner says it is signed out, and its turn checks again",
 			async () => {
 				const reported = async (signIn: "token" | "none" | "unknown") => {
 					runner.fake.report.harnesses = [
@@ -5463,11 +5463,29 @@ async function machineChecks(): Promise<void> {
 				};
 				try {
 					await reported("unknown");
-					const unknown = await refused(
-						() => user.createItem({ ...task, title: "Claude, sign-in unknown", harness: "claude" }),
-						"harness_signed_out",
-					);
-					assert(/could not say whether Claude Code has a login of its own there/.test(unknown), unknown);
+					// The runner could not check: the item is filed and its turn starts. A signed-out agent then says so itself,
+					// by its error or by a bare message with no tokens, and the item asks once with what to do.
+					const unchecked: string[] = [];
+					for (const [word, said] of [
+						["signedout", "Authentication required"],
+						["loggedout", "Not logged in. Please run /login."],
+					] as const) {
+						const filed = await user.createItem({
+							...task,
+							title: "Claude, sign-in unknown",
+							body: `Fix the program (${word}).`,
+							harness: "claude",
+						});
+						const from = runner.acpInput.length;
+						if (filed.state === "draft") await user.actOnItem({ id: filed.id, action: { kind: "start" } });
+						const stopped = await untilItem(user, filed.id, `the sign-in question (${word})`, view => !!view.question);
+						assert(stopped.question!.text.includes(said), stopped.question!.text);
+						assert(/Connect a plan or add a key on Connections\./.test(stopped.question!.text), stopped.question!.text);
+						const prompts = runner.acpInput.slice(from).join("").split('"session/prompt"').length - 1;
+						assert(prompts === 1, `${word}: ${prompts} prompts reached the agent before the item asked`);
+						unchecked.push(stopped.question!.text);
+						await user.actOnItem({ id: filed.id, action: { kind: "cancel" } });
+					}
 					await reported("token");
 					const draft = await user.createItem({
 						...task,
@@ -5497,7 +5515,7 @@ async function machineChecks(): Promise<void> {
 						JSON.stringify({ spent: asked.spent, agent: asked.agent }),
 					);
 					await user.actOnItem({ id: draft.id, action: { kind: "cancel" } });
-					return `refused at filing (${unknown}); paused at its turn (${asked.question!.text})`;
+					return `sign-in unchecked: started and asked once (${unchecked.join(" | ")}); signed out: paused at its turn (${asked.question!.text})`;
 				} finally {
 					await reported("token");
 				}
@@ -5851,7 +5869,7 @@ async function subtaskAgentChecks(): Promise<void> {
 		await waitFor("available machine profiles", async () => (await user.machines())[0]?.profile?.available, 15_000);
 		const place = { kind: "machine" as const, machineId: runner.id.machineId };
 		await check(
-			"machine: a Plan-first plan with mixed agents is approved only with the owner's confirmation, and its Claude Code child starts on its own model",
+			"machine: a Plan-first plan with mixed agents is approved like any other, and its Claude Code child starts on its own model",
 			async () => {
 				const options = {
 					defaultModel: "default",
@@ -5927,7 +5945,7 @@ async function subtaskAgentChecks(): Promise<void> {
 						() =>
 							user.actOnItem({
 								id: filed.id,
-								action: { kind: "approve_plan", version: off.plan!.version, agents: [plan.subtasks[0]!.key] },
+								action: { kind: "approve_plan", version: off.plan!.version },
 							}),
 						"bad_input",
 					);
@@ -5936,21 +5954,9 @@ async function subtaskAgentChecks(): Promise<void> {
 						id: filed.id,
 						action: { kind: "edit_plan", version: off.plan!.version, plan },
 					});
-					assert(
-						/works without asking/.test(edited.question?.text ?? ""),
-						"the approval text does not name the agent that works without asking: " + edited.question?.text,
-					);
-					// The planner's choice of an agent that works without asking is never approved without the owner naming it.
-					const unconfirmed = await refused(
-						() => user.actOnItem({ id: filed.id, action: { kind: "approve_plan", version: edited.plan!.version } }),
-						"bad_input",
-					);
-					assert(/confirm that it runs Claude Code, which works without asking/.test(unconfirmed), unconfirmed);
+					// A Claude Code part is approved like any other: nothing more to confirm.
 					const sent = runner.acpInput.length;
-					await user.actOnItem({
-						id: filed.id,
-						action: { kind: "approve_plan", version: edited.plan!.version, agents: [plan.subtasks[0]!.key] },
-					});
+					await user.actOnItem({ id: filed.id, action: { kind: "approve_plan", version: edited.plan!.version } });
 					const running = await untilItem(user, filed.id, "the first child", v => v.children?.length === 1, 60_000);
 					// The index keeps no agent: the child's own page has it.
 					const child = await user.item(running.children![0]!.id);
@@ -6001,7 +6007,7 @@ async function subtaskAgentChecks(): Promise<void> {
 						),
 						"the subtask's effort was not set",
 					);
-					return `approval refused without the owner's confirmation ("${unconfirmed}"); child on Claude Code ${builder.model} in ${builder.profile}`;
+					return `approved with nothing more to confirm; child on Claude Code ${builder.model} in ${builder.profile}`;
 				} finally {
 					if (feature) await user.actOnItem({ id: feature.id, action: { kind: "cancel" } }).catch(() => undefined);
 					runner.fake.report.harnesses = harnesses;

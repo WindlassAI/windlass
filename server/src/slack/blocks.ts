@@ -1,7 +1,7 @@
 import type { ChoiceId, FeaturePlan, ItemQuestion } from "../contract.js";
 import { CHOICES, shortLabel } from "../factory/answered.js";
 import { spellUsd } from "../factory/budget.js";
-import { APPROVALS, approvalHeld, openPlanQuestions, unattendedKeys } from "../factory/feature-plan.js";
+import { APPROVALS, approvalHeld, openPlanQuestions } from "../factory/feature-plan.js";
 import { hostCaps, type HostCaps } from "../codehost/capabilities.js";
 import { askWords, planHeadings } from "../sources/asking.js";
 
@@ -97,16 +97,12 @@ const PLAN_KINDS: ReadonlySet<string> = new Set(["plan_approval", "replan_approv
 export const slackMayAnswerPlan = (question: ItemQuestion): boolean =>
 	PLAN_KINDS.has(question.kind) && !question.secret && !question.asked;
 /**
- * What Slack offers of the choices the web shows. Unattended parts are confirmed on the web, and an approval the
- * web holds back (open plan questions, an approval block) is not offered at all.
+ * What Slack offers of the choices the web shows. An approval the web holds back (open plan questions, an
+ * approval block) is not offered at all.
  */
 export function slackChoices(question: ItemQuestion, plan?: FeaturePlan | null): ItemQuestion["choices"] {
-	const confirmUnattended = !!plan && unattendedKeys(plan).length > 0;
 	return question.choices.filter(
-		choice =>
-			slackMayAnswer(question, choice.id) &&
-			!(choice.id === "approve" && confirmUnattended) &&
-			!(plan && approvalHeld(plan, question, choice.id)),
+		choice => slackMayAnswer(question, choice.id) && !(plan && approvalHeld(plan, question, choice.id)),
 	);
 }
 
@@ -330,8 +326,6 @@ export function planPost(
 	if (plan.budget.usd !== undefined) blocks.push(labelled("Budget", `Up to about ${spellUsd(plan.budget.usd)}`));
 	if (question.criticReason) blocks.push(note(question.criticReason));
 	if (!open.length && question.approvalBlock) blocks.push(note(question.approvalBlock));
-	if (unattendedKeys(plan).length)
-		blocks.push(context("Some parts run an agent that works without asking. Confirm and approve them in Windlass."));
 	return { brief, full: { text, blocks } };
 }
 
