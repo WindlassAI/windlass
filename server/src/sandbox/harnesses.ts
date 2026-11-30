@@ -197,13 +197,16 @@ export interface AcpProfile {
 	 * (`sandboxChecked`, Claude Code). A runner's report is read only in the form its record names (runner/control.ts).
 	 */
 	sandboxCheck?: "modes" | "whole";
-	/**
-	 * Variables its container is started with on each profile (sandboxes.ts `create`, and the runner's checks of
-	 * the image). Codex: the mode it starts in. Claude Code: on Open only, the folder of Open's policy; Strict's
-	 * policy is the image's default, so a CLI that stopped reading the variable would run Open sandboxed rather
-	 * than Strict without its sandbox (sandbox/harness/claude/Dockerfile).
-	 */
+	/** Variables its container is started with on each profile (sandboxes.ts `create`, and the runner's checks of the image). Codex: the mode it starts in. */
 	launchEnv?: Partial<Record<SandboxProfileId, Record<string, string>>>;
+	/**
+	 * A command run as root in its container on each profile once the container is created, before anything of the
+	 * agent's starts (sandboxes.ts `create`); the container is removed if it fails. Claude Code on Open: Open's policy
+	 * is put at the only managed-settings path its CLI reads, where the image leaves Strict's, so a container whose
+	 * step was skipped runs sandboxed, and the agent's user, which can neither run the step nor write the policy,
+	 * cannot change which applies (sandbox/harness/claude/wlp-claude-policy).
+	 */
+	rootSetup?: Partial<Record<SandboxProfileId, readonly string[]>>;
 	/**
 	 * `_meta` of its `session/new`, `session/resume` and `session/load` on each profile (acp-harness.ts). Claude
 	 * Code on Strict: its SDK options read the managed policy only (no user, project or local settings, so no
@@ -279,7 +282,7 @@ export const CLAUDE: AcpProfile = {
 	itemModes: { "docker-hardened": "bypassPermissions", "docker-windlass-sandbox": "bypassPermissions" },
 	sandboxedOn: ["docker-windlass-sandbox"],
 	sandboxCheck: "whole",
-	launchEnv: { "docker-hardened": { CLAUDE_CODE_MANAGED_SETTINGS_PATH: "/etc/claude-code-open" } },
+	rootSetup: { "docker-hardened": ["wlp-claude-policy", "open"] },
 	sessionMeta: {
 		"docker-windlass-sandbox": { claudeCode: { options: { settingSources: [], strictMcpConfig: true } } },
 	},

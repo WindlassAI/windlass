@@ -5,7 +5,10 @@
 // 127.0.0.1 in the container at that moment (the adapter's MCP endpoint, this stand-in), read here, outside the sandbox.
 // `"probe": "proxy"` asks the same ports, and the cloud metadata address, through the sandbox's HTTP and SOCKS proxies.
 // A step with `"tool": "$subagent"` calls the session's subagent tool (Agent or Task) with a prompt that names it; the
-// subagent's own conversation is answered with that step's `subagent` steps, logged with `sub: true`.
+// subagent's own conversation, the one whose user text carries that name (the parent's has it only in its tool call),
+// is answered with that step's `subagent` steps, logged with `sub: true`. Each request that offers Bash is logged too
+// (`request`: whether it was taken for the subagent's, the start of its user text, its tools), so a check can say
+// which conversation asked what.
 import { appendFileSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 
@@ -44,10 +47,19 @@ function proxyProbe() {
 }
 
 const SUBAGENT = "wlp-subagent-probe";
-const firstText = messages => {
-	const content = messages?.[0]?.content;
-	return typeof content === "string" ? content : (content ?? []).map(c => c.text ?? "").join("");
-};
+/** The text a conversation's user turns hold, without tool results: a subagent's prompt arrives here. */
+const userText = messages =>
+	(messages ?? [])
+		.filter(m => m.role === "user")
+		.map(m =>
+			typeof m.content === "string"
+				? m.content
+				: (m.content ?? [])
+						.filter(c => c.type === "text")
+						.map(c => c.text ?? "")
+						.join(""),
+		)
+		.join("\n");
 
 const sse = (res, events) => {
 	res.writeHead(200, { "content-type": "text/event-stream" });
@@ -99,16 +111,24 @@ createServer((req, res) => {
 		const ask = JSON.parse(body || "{}");
 		if (!(ask.tools ?? []).some(tool => tool.name === "Bash")) return sse(res, text(ask.model, "ok"));
 		const all = JSON.parse(readFileSync(process.env.STEPS, "utf8"));
-		const sub = firstText(ask.messages).includes(SUBAGENT);
+		const said = userText(ask.messages);
+		const sub = said.includes(SUBAGENT);
 		const steps = sub ? (all.find(step => step.subagent)?.subagent ?? []) : all;
 		const results = (ask.messages ?? [])
 			.flatMap(m => (Array.isArray(m.content) ? m.content : []))
 			.filter(c => c.type === "tool_result");
+		const names = (ask.tools ?? []).map(tool => tool.name);
+		log({
+			request: true,
+			sub,
+			results: results.length,
+			said: said.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim().slice(0, 160),
+			tools: names.filter(n => ["Agent", "Task", "Bash"].includes(n)),
+		});
 		const last = results.at(-1);
 		if (last) log({ step: results.length - 1, sub, error: !!last.is_error, out: resultText(last).slice(0, 4000) });
 		const step = steps[results.length];
 		if (!step) return sse(res, text(ask.model, "sandbox check done"));
-		const names = (ask.tools ?? []).map(tool => tool.name);
 		if (step.tool === "$subagent") {
 			const tool = names.includes("Agent") ? "Agent" : "Task";
 			const input = { description: "probe", prompt: `${SUBAGENT}: run the commands`, subagent_type: "general-purpose" };

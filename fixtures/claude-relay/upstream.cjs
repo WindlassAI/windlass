@@ -36,6 +36,13 @@ https.createServer({ key: fs.readFileSync('/fixture/key.pem'), cert: fs.readFile
 		const extras = request.tools?.some(tool => ['Workflow', 'ReportFindings', 'ScheduleWakeup'].includes(tool.name));
 		console.log('first-turn input bytes=' + Buffer.byteLength(input), 'instructions=' + input.includes('plum-quartz'),
 			'language=' + input.includes('Icelandic'), 'repoCommand=' + input.includes('repo-fixture'), 'extras=' + extras);
+		// Where those bytes are: the system prompt, the messages and the tools, with the largest tools by name.
+		const size = value => Buffer.byteLength(JSON.stringify(value ?? null));
+		const tools = (request.tools ?? []).map(tool => [tool.name, size(tool)]).sort((a, b) => b[1] - a[1]);
+		const sandboxed = /sandbox/i.test(JSON.stringify(request.tools ?? []));
+		console.log('first-turn breakdown system=' + size(request.system), 'messages=' + size(request.messages),
+			'tools=' + size(request.tools), 'count=' + tools.length, 'sandboxText=' + sandboxed,
+			'top=' + tools.slice(0, 8).map(([name, bytes]) => name + ':' + bytes).join(','));
 	}
 	// A prompt that asks for the platform's tools, offered over MCP: a call of report, then of ask_person, then a closing text.
 	if (body.includes('Platform tool check.') && (request.tools ?? []).some(tool => tool.name === 'mcp__windlass_platform__report')) {

@@ -817,7 +817,7 @@ export class DockerSandboxes implements Sandboxes {
 				...(!harness ? ["--ipc", "private"] : []),
 				...(harness ? ["--label", `${LABEL}.harness=${harness}`] : []),
 				...(relay ? ["--label", `${LABEL}.relay-session=${relay.nonce}`, ...relay.env] : []),
-				// The agent's own variables for this profile (harnesses.ts `launchEnv`): Codex's starting mode, Claude Code's Open policy.
+				// The agent's own variables for this profile (harnesses.ts `launchEnv`): Codex's starting mode.
 				...launchFlags(harness, input.profile),
 				...(mirror ? ["--mount", mirror] : []),
 				...(volume ? ["-v", `${volume}:${DATA_DIR}`] : []),
@@ -847,6 +847,15 @@ export class DockerSandboxes implements Sandboxes {
 					`the sandbox image ${image} is missing; run ${input.screenshots ? "WLP_SANDBOX_VARIANT=shots " : ""}sandbox/build.sh (${message})`,
 				);
 			throw new Error(`could not create the sandbox: ${message}`);
+		}
+		// Its harness's step as root on this profile (harnesses.ts `rootSetup`: Claude Code's Open policy), before anything of the agent's.
+		const setup = harness ? machineHarness(harness)?.rootSetup?.[input.profile] : undefined;
+		if (setup) {
+			const done = await docker(["exec", "-u", "0", name, ...setup], { timeoutMs: 60_000 });
+			if (done.code !== 0) {
+				await docker(["rm", "-f", name]);
+				throw new Error(`could not set up ${agent.name}'s container: ${done.stderr.trim()}`);
+			}
 		}
 		if (selected?.hit) return id;
 		const init = await docker(["exec", "-w", WORKSPACE, name, "sh", "-c", INIT_WORKSPACE], { timeoutMs: 60_000 });

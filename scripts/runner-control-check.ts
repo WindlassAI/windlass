@@ -372,17 +372,18 @@ expect(
 	}
 }
 {
-	// Every container of an agent takes its record's variables for its profile: the session and its spares
-	// (sandboxes.ts), the options probe and the setup-token container (docker-hardened) and the runner's check of its
-	// own sandbox (Strict). Claude Code names Open's policy on Open only; Strict reads the image's default.
+	// No variable chooses Claude Code's policy (its CLI reads one managed-settings path and no variable names another):
+	// a session's container on Open has Open's put there by root once it is created (sandboxes.ts, `rootSetup`), and
+	// every other container, Strict's and the runner's throwaway ones among them, keeps the image's Strict policy.
 	const { launchFlags } = await import("../server/src/sandbox/docker-flags.js");
-	const open = ["-e", "CLAUDE_CODE_MANAGED_SETTINGS_PATH=/etc/claude-code-open"];
+	const { CLAUDE } = await import("../server/src/sandbox/harnesses.js");
 	expect(
-		"Claude Code's containers name Open's policy on Open and nothing on Strict",
-		JSON.stringify(launchFlags("claude", "docker-hardened")) === JSON.stringify(open) &&
+		"Claude Code's containers choose Open's policy as root on Open only, and by no variable",
+		launchFlags("claude", "docker-hardened").length === 0 &&
 			launchFlags("claude", "docker-windlass-sandbox").length === 0 &&
 			launchFlags("opencode", "docker-hardened").length === 0 &&
-			launchFlags(undefined, "docker-hardened").length === 0,
+			launchFlags(undefined, "docker-hardened").length === 0 &&
+			JSON.stringify(CLAUDE.rootSetup) === JSON.stringify({ "docker-hardened": ["wlp-claude-policy", "open"] }),
 	);
 }
 for (const op of ["start", "finish", "cancel"]) {

@@ -1,0 +1,24 @@
+#!/bin/sh
+# Puts one of the image's two root-owned Claude Code policies at the only managed-settings path the CLI reads,
+# /etc/claude-code/managed-settings.json (it has no variable or flag that names another in this version). The image
+# leaves Strict's there; the platform runs `wlp-claude-policy open` as root in an Open container once it is created,
+# before anything of the agent's starts (server/src/sandbox/harnesses.ts `rootSetup`, sandboxes.ts `create`). The
+# agent's user can neither run this nor write any of the three folders, so it cannot change which policy applies.
+set -eu
+if [ "$(id -u)" != 0 ]; then
+	echo "wlp-claude-policy: only root chooses the policy" >&2
+	exit 1
+fi
+case "${1:-}" in
+open) src=/etc/claude-code-open/managed-settings.json ;;
+strict) src=/etc/claude-code-strict/managed-settings.json ;;
+*)
+	echo "usage: wlp-claude-policy open|strict" >&2
+	exit 2
+	;;
+esac
+dst=/etc/claude-code/managed-settings.json
+cp "$src" "$dst.new"
+chmod 0644 "$dst.new"
+mv -f "$dst.new" "$dst"
+cmp -s "$src" "$dst"

@@ -38,20 +38,24 @@ RUN --network=none set -eu; \
     mv /tmp/wlp-claude-cli "$cli"; \
     chown root:root /opt/wlp-claude/claude-cli "$cli"; \
     chmod 0755 /opt/wlp-claude/claude-cli "$cli"
-# Two policies, both root-owned. Strict's is in the CLI's default folder, so a CLI that ignored the variable naming
-# Open's would run Open sandboxed, never Strict without its sandbox. An Open container names its folder in
-# CLAUDE_CODE_MANAGED_SETTINGS_PATH (server/src/sandbox/harnesses.ts, `launchEnv`). Strict's is Open's, the image's
-# user-scope defaults (Strict reads no user settings) and strict-settings.json, with their deny lists joined.
+# Two policies, both root-owned, and the CLI reads only /etc/claude-code/managed-settings.json (version 2.1.328 has no
+# variable or flag naming another). The image leaves Strict's there, so a container whose policy nobody chose runs
+# sandboxed. The platform puts Open's there as root once an Open container is created (wlp-claude-policy,
+# server/src/sandbox/harnesses.ts `rootSetup`); the agent's user can write none of these folders. Strict's is Open's,
+# the image's user-scope defaults (Strict reads no user settings) and strict-settings.json, with their deny lists joined.
 COPY --chmod=0644 managed-settings.json /etc/claude-code-open/managed-settings.json
 COPY --chmod=0644 settings.json /tmp/wlp-claude-user.json
 COPY --chmod=0644 strict-settings.json /tmp/wlp-claude-strict.json
-RUN mkdir -p /etc/claude-code \
+COPY --chmod=0755 wlp-claude-policy /usr/local/sbin/wlp-claude-policy
+RUN mkdir -p /etc/claude-code /etc/claude-code-strict \
  && jq -s '. as $all | (.[0] * .[1] * .[2]) | .permissions.deny = ([$all[].permissions.deny // []] | add | unique)' \
       /etc/claude-code-open/managed-settings.json /tmp/wlp-claude-user.json /tmp/wlp-claude-strict.json \
-      > /etc/claude-code/managed-settings.json \
+      > /etc/claude-code-strict/managed-settings.json \
+ && cp /etc/claude-code-strict/managed-settings.json /etc/claude-code/managed-settings.json \
  && rm /tmp/wlp-claude-user.json /tmp/wlp-claude-strict.json \
- && chmod 0755 /etc/claude-code /etc/claude-code-open \
- && chmod 0644 /etc/claude-code/managed-settings.json
+ && chown -R root:root /etc/claude-code /etc/claude-code-open /etc/claude-code-strict /usr/local/sbin/wlp-claude-policy \
+ && chmod 0755 /etc/claude-code /etc/claude-code-open /etc/claude-code-strict \
+ && chmod 0644 /etc/claude-code/managed-settings.json /etc/claude-code-strict/managed-settings.json
 # The agent's shell startup files as the image made them, which wlp-claude-cli puts back on Strict.
 RUN mkdir -p /opt/wlp-claude/home \
  && for f in .bashrc .bash_profile .bash_login .bash_logout .bash_aliases .profile .zshenv .zprofile .zshrc .zlogin .zlogout .envrc; do \
@@ -66,8 +70,10 @@ COPY --chown=agent:agent --chmod=0644 settings.json /home/agent/.claude/settings
 RUN --network=none set -eu; \
     jq -e '.sandbox.enabled and .sandbox.failIfUnavailable and .sandbox.allowUnsandboxedCommands == false and .allowManagedMcpServersOnly and .strictKnownMarketplaces == [] and .disableBundledSkills and (.permissions.deny | index("ReportFindings")) and (.permissions.deny | index("WebFetch"))' /etc/claude-code/managed-settings.json >/dev/null; \
     jq -e '.sandbox == null and .allowManagedMcpServersOnly' /etc/claude-code-open/managed-settings.json >/dev/null; \
+    cmp -s /etc/claude-code/managed-settings.json /etc/claude-code-strict/managed-settings.json; \
+    if wlp-claude-policy open 2>/dev/null; then echo 'the agent user chose a policy' >&2; exit 1; fi; \
+    cmp -s /etc/claude-code/managed-settings.json /etc/claude-code-strict/managed-settings.json; \
     command -v socat >/dev/null; \
     test "$(wlp-claude-acp --version)" = '0.109.0'; \
-    test "$(CLAUDE_CODE_MANAGED_SETTINGS_PATH=/etc/claude-code-open wlp-claude-acp --cli --version)" = '2.1.328 (Claude Code)'; \
     test "$(wlp-claude-acp --cli --version)" = '2.1.328 (Claude Code)'
 LABEL dev.windlass-platform=1 dev.windlass-platform.harness=claude dev.windlass-platform.adapter="claude-agent-acp 0.109.0"

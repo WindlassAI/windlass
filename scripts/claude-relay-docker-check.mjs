@@ -58,6 +58,10 @@ async function create(session, machine = owner) {
 	const [box] = JSON.parse(await cmd(["container", "inspect", name]));
 	assert.equal(box.Mounts.length, 0);
 	assert.ok(!box.Config.Env.some(s => /^(ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN)=/.test(s)));
+	// An Open session's container has Open's policy at the CLI's managed-settings path (harnesses.ts `rootSetup`).
+	const policy =
+		"cmp -s /etc/claude-code/managed-settings.json /etc/claude-code-open/managed-settings.json && echo open";
+	assert.equal(await cmd(["exec", name, "sh", "-c", policy + " || echo other"]), "open");
 	const { env } = await machine.turnCredentials("claude-" + id.slice(-12), "claude", {});
 	const placeholder = env.CLAUDE_CODE_OAUTH_TOKEN;
 	saved.set(name, { id, placeholder, env });
@@ -484,7 +488,9 @@ async function check() {
 		fs.writeFileSync('/workspace/.claude/settings.json', JSON.stringify({ language: 'Icelandic' }));`,
 	]);
 	await turn(first, [], true, "Hello");
-	const input = (await cmd(["logs", upstream])).match(
+	const upstreamLog = await cmd(["logs", upstream]);
+	console.log(upstreamLog.match(/^first-turn breakdown .*$/m)?.[0] ?? "first-turn breakdown missing");
+	const input = upstreamLog.match(
 		/^first-turn input bytes=(\d+) instructions=true language=true repoCommand=true extras=false$/m,
 	);
 	assert.ok(

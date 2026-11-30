@@ -75,7 +75,9 @@ export async function probeHarnessOptions(
 				? flags
 				: ["-e", "ANTHROPIC_BASE_URL=" + relayUrl, "-e", "CLAUDE_CODE_OAUTH_TOKEN=options-only"]),
 			...PROFILE_RUN_FLAGS["docker-hardened"]!,
-			// As a session on this profile starts (harnesses.ts `launchEnv`): Claude Code reads Open's policy.
+			// As a session on this profile starts (harnesses.ts `launchEnv`: Codex's mode). Claude Code's Open policy is put
+			// in place only in a session's container (`rootSetup`), so this one reads the image's Strict policy, which
+			// changes nothing it reports.
 			...launchFlags(codex ? "codex" : provider ? "opencode" : "claude", "docker-hardened"),
 			pin,
 			...(codex ? ["wlp-codex-acp"] : [provider ? "wlp-opencode-acp" : "wlp-claude-acp"]),

@@ -388,11 +388,13 @@ machine's Claude Code: Pay with is not asked (`machinePaysWith` in `server/src/a
 machine's listing has no `paysWith` for it. Build the runner with `WLP_RUNNER_HARNESSES=claude scripts/runner-build.sh`.
 The hardened Docker profile offers Claude Code; the Windlass sandbox profile does too once the runner's check of Claude
 Code's own sandbox passed (`innerProbe` in `runner/src/machine-harnesses.ts`, reported as `sandboxChecked`; a failed
-check is tried again later, each wait twice the last). The image holds two root-owned policies. Strict's is the CLI's
-default, `/etc/claude-code/managed-settings.json`: the shared policy, the image's user-scope defaults and
-`sandbox/harness/claude/strict-settings.json`. An Open container is started with
-`CLAUDE_CODE_MANAGED_SETTINGS_PATH=/etc/claude-code-open` (`launchEnv` in `server/src/sandbox/harnesses.ts`), so a CLI
-that stopped reading that variable would run Open sandboxed, never Strict without its sandbox.
+check is tried again later, each wait twice the last). The image holds two root-owned policies, and the pinned CLI
+reads only `/etc/claude-code/managed-settings.json` (no variable or flag names another). The image leaves Strict's
+there: the shared policy, the image's user-scope defaults and `sandbox/harness/claude/strict-settings.json`. Once an
+Open session's container is created, the platform runs `wlp-claude-policy open` in it as root, before anything of the
+agent's starts, which puts Open's policy there (`rootSetup` in `server/src/sandbox/harnesses.ts`). The agent's user can
+neither run that nor write the policy folders, and a container whose step was skipped runs sandboxed, never Strict
+without its sandbox. The runner's throwaway containers (its model list, `setup-token`) keep Strict's.
 
 On Strict:
 

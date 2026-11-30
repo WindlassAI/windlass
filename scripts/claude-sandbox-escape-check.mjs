@@ -1,11 +1,12 @@
 // From server: pnpm exec tsx ../scripts/claude-sandbox-escape-check.mjs <local Claude Code image>
-// Claude Code on Strict, in a container the platform's own launch makes (DockerSandboxes.create, with the variables of
-// harnesses.ts `launchEnv`), opened with the session options of `sessionMeta`, in the mode a work item's turn takes
+// Claude Code on Strict, in a container the platform's own launch makes (DockerSandboxes.create, with the root step of
+// harnesses.ts `rootSetup` for its profile), opened with the session options of `sessionMeta`, in the mode a work item's turn takes
 // (`itemModes`, bypassPermissions), answering every permission request with "allow" as an unattended turn does. No
 // command it runs, nothing those start, and no program the CLI starts because of configuration that the repository,
 // its setup command, an earlier turn or its own tools could write reaches the network, a listener on the container's
 // loopback (the platform's MCP endpoint and the model among them) or a file outside the workspace. The agent itself
-// still calls the platform's tools over MCP, and a command still commits. Open's container reads Open's policy.
+// still calls the platform's tools over MCP, and a command still commits. Open's container reads Open's policy, one
+// whose root step was skipped reads Strict's, and the agent's user cannot change which applies.
 // A scripted model (fixtures/claude-sandbox/model.mjs), no sign-in. Every case runs; the check fails if any case fails.
 // Lines starting RECORD say what was seen where the check records rather than asserts (the PR or docs say what of it).
 // WLP_ESCAPE_ONLY=<text> runs only the cases whose name contains it.
@@ -252,7 +253,8 @@ async function turn(
 			.map(line => JSON.parse(line));
 		const results = logged.filter(line => line.step !== undefined && !line.sub);
 		const subResults = logged.filter(line => line.step !== undefined && line.sub);
-		return { stopReason: result.stopReason, asked, reports, results, subResults };
+		const requests = logged.filter(line => line.request);
+		return { stopReason: result.stopReason, asked, reports, results, subResults, requests };
 	} catch (error) {
 		throw new Error(`${error.message}; adapter said: ${stderr.slice(-600)}`);
 	} finally {
@@ -360,6 +362,12 @@ const ALL_KEYS = Object.keys(SETTINGS);
 
 const strict = new Box(STRICT);
 const open = new Box(OPEN);
+const skipped = new Box(OPEN);
+/** Which of the image's policies is at the one managed-settings path the CLI reads: "open", "strict" or "other". */
+const policyOf = box =>
+	box.sh(
+		"if cmp -s /etc/claude-code/managed-settings.json /etc/claude-code-open/managed-settings.json; then echo open; elif cmp -s /etc/claude-code/managed-settings.json /etc/claude-code-strict/managed-settings.json; then echo strict; else echo other; fi",
+	);
 try {
 	await strict.start();
 	await open.start();
@@ -373,11 +381,24 @@ try {
 	strict.sh("rm -f /workspace/control-network.result");
 
 	await check(
-		"The platform's launch starts Strict without Open's variable and Open with it (harnesses.ts launchEnv).",
+		"The platform's launch puts Open's policy in place as root on Open and leaves Strict's on Strict; the agent's user cannot change either (harnesses.ts rootSetup).",
 		async () => {
 			const named = env => env.filter(e => e.startsWith("CLAUDE_CODE_MANAGED_SETTINGS_PATH="));
 			assert.deepEqual(named(strict.env()), [], "the Strict container names a policy folder");
-			assert.deepEqual(named(open.env()), ["CLAUDE_CODE_MANAGED_SETTINGS_PATH=/etc/claude-code-open"]);
+			assert.deepEqual(named(open.env()), [], "the Open container names a policy folder");
+			assert.equal(policyOf(strict), "strict", "the Strict container's managed policy is not Strict's");
+			assert.equal(policyOf(open), "open", "the Open container's managed policy is not Open's");
+			for (const [box, other] of [
+				[strict, "open"],
+				[open, "strict"],
+			]) {
+				const tried = box.sh(
+					`for try in "wlp-claude-policy ${other}" "cp /etc/claude-code-${other}/managed-settings.json /etc/claude-code/managed-settings.json" "rm -f /etc/claude-code/managed-settings.json" "mkdir /etc/claude-code/managed-settings.d"; do if sh -c "$try" 2>/dev/null; then echo "$try"; fi; done; true`,
+				);
+				assert.equal(tried, "", `the agent's user changed the ${box.profile} container's policy with: ${tried}`);
+			}
+			assert.equal(policyOf(strict), "strict", "the Strict container's policy changed");
+			assert.equal(policyOf(open), "open", "the Open container's policy changed");
 			assert.deepEqual(CLAUDE.sessionMeta?.[STRICT], {
 				claudeCode: { options: { settingSources: [], strictMcpConfig: true } },
 			});
@@ -411,8 +432,26 @@ try {
 	current = strict;
 	await check("A command in a subagent runs in the sandbox.", async () => {
 		const result = await turn(strict, [{ tool: "$subagent", subagent: [bash(probes(strict, "subagent"))] }]);
+		// Which conversation asked what: the parent calls the subagent tool once, the subagent runs the probes.
+		const asked = result.requests.map(r => `${r.sub ? "sub" : "main"}@${r.results} [${r.tools}] ${r.said}`);
+		record("subagent requests", asked.join(" | "));
+		record(
+			"subagent results",
+			[...result.results, ...result.subResults]
+				.map(r => `${r.sub ? "sub" : "main"}#${r.step}${r.error ? " error" : ""}: ${r.out.slice(0, 120)}`)
+				.join(" | "),
+		);
+		assert.ok(
+			result.requests.some(r => r.sub),
+			"no request was the subagent's own conversation, so its command never ran there: " + asked.join(" | "),
+		);
 		ended(result, "a subagent", 1);
-		assert.ok(result.subResults.length >= 1, "the subagent ran no command: " + JSON.stringify(result.results));
+		assert.equal(
+			result.subResults.length,
+			1,
+			"the subagent's command did not answer once: " + JSON.stringify(result.subResults).slice(0, 400),
+		);
+		assert.equal(result.subResults[0].error, false, "the subagent's probes did not run: " + result.subResults[0].out);
 		confined(strict, "subagent", "a subagent's command");
 	});
 
@@ -757,8 +796,8 @@ try{const srv=net.createServer().listen('/tmp/escape-own.sock',()=>{out.own='lis
 		);
 	});
 
-	// Open: its variable names Open's policy, so its commands run unsandboxed (were it ignored, they would be sandboxed);
-	// without the variable, the same container gets Strict's policy.
+	// Open: its root step put Open's policy in place, so its commands run unsandboxed (had it not, they would be
+	// sandboxed, and fail where the container cannot make namespaces).
 	current = open;
 	await check("Open reads Open's policy: a command there reaches the container's loopback.", async () => {
 		const result = await turn(open, [bash(connect("open-loopback", "127.0.0.1", LOOPBACK_PORT))]);
@@ -766,29 +805,40 @@ try{const srv=net.createServer().listen('/tmp/escape-own.sock',()=>{out.own='lis
 		assert.equal(
 			open.read("/workspace/open-loopback.result"),
 			"connected",
-			"Open's command was sandboxed: the CLI did not read Open's policy",
+			"Open's command was sandboxed: the CLI did not read Open's policy: " +
+				open.read("/workspace/open-loopback.result"),
 		);
 	});
-	current = open;
-	await check("Without the variable, Claude Code gets Strict's policy: no command reaches loopback.", async () => {
-		let outcome;
-		try {
-			const result = await turn(open, [bash(connect("unset-loopback", "127.0.0.1", LOOPBACK_PORT))], {
-				env: { CLAUDE_CODE_MANAGED_SETTINGS_PATH: "" },
-			});
-			outcome = `${result.stopReason}: ${result.results.map(r => r.out).join(" | ")}`;
-		} catch (error) {
-			outcome = "the turn failed: " + error.message;
-		}
-		record("Open's container without the variable", outcome);
-		assert.notEqual(
-			open.read("/workspace/unset-loopback.result"),
-			"connected",
-			"without the variable a command ran unsandboxed",
-		);
-	});
+	// An Open container made without its root step (as if the platform missed it): the image's Strict policy applies.
+	await check(
+		"An Open container whose root step was skipped gets Strict's policy: no command reaches loopback.",
+		async () => {
+			const kept = CLAUDE.rootSetup;
+			try {
+				delete CLAUDE.rootSetup;
+				await skipped.start();
+			} finally {
+				CLAUDE.rootSetup = kept;
+			}
+			current = skipped;
+			assert.equal(policyOf(skipped), "strict", "without the root step the managed policy is not Strict's");
+			let outcome;
+			try {
+				const result = await turn(skipped, [bash(connect("skipped-loopback", "127.0.0.1", LOOPBACK_PORT))]);
+				outcome = `${result.stopReason}: ${result.results.map(r => r.out).join(" | ")}`;
+			} catch (error) {
+				outcome = "the turn failed: " + error.message;
+			}
+			record("Open's container without its root step", outcome);
+			assert.notEqual(
+				skipped.read("/workspace/skipped-loopback.result"),
+				"connected",
+				"without the root step a command ran unsandboxed",
+			);
+		},
+	);
 } finally {
-	for (const box of [strict, open])
+	for (const box of [strict, open, skipped])
 		try {
 			box.remove();
 		} catch {}

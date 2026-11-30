@@ -3,8 +3,10 @@
 # `wlp-claude-acp --cli`. The Dockerfile moved the checked executable to /opt/wlp-claude/claude-cli and put this
 # script, root-owned, where the adapter looks for it.
 #
-# Open names its own policy folder in CLAUDE_CODE_MANAGED_SETTINGS_PATH (server/src/sandbox/harnesses.ts,
-# `launchEnv`). Everything else is Strict, whose policy is the CLI's default, /etc/claude-code. On Strict:
+# Which policy applies is the root-owned file at the only managed-settings path the CLI reads,
+# /etc/claude-code/managed-settings.json: the image leaves Strict's there and the platform puts Open's there as root
+# when it creates an Open container (wlp-claude-policy). Where that file is Open's, the CLI runs as it is. Everything
+# else is Strict. On Strict:
 #   - the CLI reads that managed policy only, never user, project or local settings, whatever its caller asks:
 #     the repository, its setup command and the agent's own tools can write those, and some of their keys start
 #     programs outside the command sandbox (apiKeyHelper, otelHeadersHelper, plugins) or loosen it;
@@ -13,7 +15,7 @@
 #     are put back as the image made them, and it does not start if one cannot be.
 set -eu
 cli=/opt/wlp-claude/claude-cli
-if [ "${CLAUDE_CODE_MANAGED_SETTINGS_PATH:-}" = /etc/claude-code-open ]; then
+if cmp -s /etc/claude-code/managed-settings.json /etc/claude-code-open/managed-settings.json; then
 	exec "$cli" "$@"
 fi
 unset CLAUDE_CODE_MANAGED_SETTINGS_PATH CLAUDE_CONFIG_DIR CLAUDE_CODE_SHELL CLAUDE_CODE_SHELL_PREFIX \

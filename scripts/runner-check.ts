@@ -970,9 +970,8 @@ for (const method of ["spawn", "spawnSync"]) {
     const flags = ${JSON.stringify(commonRunFlags(1, "none"))};
     if (!JSON.stringify(args).includes(JSON.stringify(flags).slice(1,-1))
       || args.includes("--mount") || !args.includes("CLAUDE_CODE_OAUTH_TOKEN=options-only")
-      // As an Open session starts (harnesses.ts launchEnv): Open's policy, named once.
-      || args.filter(a => a.startsWith("CLAUDE_CODE_MANAGED_SETTINGS_PATH=")).length !== 1
-      || !JSON.stringify(args).includes('"-e","CLAUDE_CODE_MANAGED_SETTINGS_PATH=/etc/claude-code-open"')) throw Error("unsafe options probe");
+      // No variable chooses Claude Code's policy: the CLI reads one path, which only root sets (harnesses.ts rootSetup).
+      || args.some(a => a.startsWith("CLAUDE_CODE_MANAGED_SETTINGS_PATH="))) throw Error("unsafe options probe");
     fs.appendFileSync(${JSON.stringify(probeLog)}, args.at(-2) + "\\n");
     // Run the fixture in the actual probe container with its offline flags.
     const fixture = ${JSON.stringify(join(root, "fixtures/acp-agent"))};
@@ -993,8 +992,6 @@ for (const method of ["spawn", "spawnSync"]) {
    if (args.includes("setup-token")) {
     const approved = ["run", "--rm", "-it", "--log-driver", "none", "--pull", "never",
      ...${JSON.stringify(["--label", LABEL_ARG, "--label", MACHINE_LABEL + "=" + machineId, "--label", "dev.windlass-platform.uid=" + uid, ...COMMON_RUN_FLAGS])},
-     // Open's policy: the container has no command sandbox to start, and holds no repository.
-     "-e", "CLAUDE_CODE_MANAGED_SETTINGS_PATH=/etc/claude-code-open",
      ${JSON.stringify(claudePin)}, "/opt/wlp-claude/node_modules/.bin/claude-agent-acp", "--cli", "setup-token"];
     if (JSON.stringify(args) !== JSON.stringify(approved) || opts.stdio !== "inherit") throw Error("unsafe setup invocation");
     fs.appendFileSync(${JSON.stringify(calls)}, "private-setup\\n");
@@ -1297,13 +1294,8 @@ require("node:module").syncBuiltinESMExports();`,
 			assert.equal(setup.Config.Labels[MACHINE_LABEL], machineId);
 			assert.equal(setup.Config.Labels["dev.windlass-platform.uid"], uid);
 			assert.deepEqual(setup.Mounts, []);
-			assert.deepEqual(
-				setup.Config.Env.filter((e: string) => e.startsWith("CLAUDE_CODE_MANAGED_SETTINGS_PATH=")),
-				["CLAUDE_CODE_MANAGED_SETTINGS_PATH=/etc/claude-code-open"],
-			);
-			ok(
-				"The setup CLI has session hardening, pairing labels, Open's policy and no login mount. The paste has echo off.",
-			);
+			assert.ok(!setup.Config.Env.some((e: string) => e.startsWith("CLAUDE_CODE_MANAGED_SETTINGS_PATH=")));
+			ok("The setup CLI has session hardening, pairing labels and no login mount. The paste has echo off.");
 
 			await until(async () => (await probes()).length >= 3, "Login rotation did not refresh options.");
 			const beforeLaunch = await probes();

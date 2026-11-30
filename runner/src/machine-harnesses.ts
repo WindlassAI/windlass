@@ -19,8 +19,8 @@ export interface MachineHarnessRecord {
 	notEnabled: string;
 	/**
 	 * Commands that check its own command sandbox, each run in a throwaway container of its image on the Windlass sandbox
-	 * profile, with the variables its record gives that profile (`launchEnv`). Where all pass it may also run there (Codex,
-	 * Claude Code); without any, docker-hardened only.
+	 * profile, with the variables its record gives that profile (`launchEnv`) and no `rootSetup` (Strict has none). Where
+	 * all pass it may also run there (Codex, Claude Code); without any, docker-hardened only.
 	 */
 	innerProbe?: readonly (readonly string[])[];
 	/** Refusal for a profile it cannot run on. */
@@ -54,13 +54,13 @@ export interface MachineHarnessRecord {
 }
 
 /**
- * On Strict: no variable points Claude Code at Open's policy, so it reads the image's default, which turns its sandbox
- * on and fails rather than run a command unsandboxed; the CLI every program starts is the image's wrapper, which
- * reads that policy only (sandbox/harness/claude/wlp-claude-cli); socat is there for its network bridge; and
- * bubblewrap starts (the arguments after the script).
+ * On Strict: the managed-settings path the CLI reads holds Strict's policy as the image left it (nothing chose Open's,
+ * harnesses.ts `rootSetup`), which turns its sandbox on and fails rather than run a command unsandboxed; the CLI every
+ * program starts is the image's wrapper, which reads that policy only (sandbox/harness/claude/wlp-claude-cli); socat
+ * is there for its network bridge; and bubblewrap starts (the arguments after the script).
  */
 const CLAUDE_SANDBOX_PROBE = [
-	'test -z "${CLAUDE_CODE_MANAGED_SETTINGS_PATH:-}"',
+	"cmp -s /etc/claude-code/managed-settings.json /etc/claude-code-strict/managed-settings.json",
 	"command -v socat >/dev/null",
 	'jq -e ".sandbox.enabled == true and .sandbox.failIfUnavailable == true and .sandbox.allowUnsandboxedCommands == false and .strictKnownMarketplaces == []" /etc/claude-code/managed-settings.json >/dev/null',
 	"cli=$(echo /opt/wlp-claude/node_modules/@anthropic-ai/claude-agent-sdk-linux-*/claude)",
