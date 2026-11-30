@@ -68,7 +68,7 @@ import {
 	queueChanged,
 } from "./user-items.js";
 import type { EnvironmentPlace, EnvironmentSchedule, RepositoryEnvironments } from "../contract.js";
-import { ENVIRONMENT_SCHEDULES } from "../contract.js";
+import { CODEX_MODE, ENVIRONMENT_SCHEDULES, readStored } from "../contract.js";
 import {
 	HOSTED_SIZE_NAMES,
 	HOSTED_SIZES,
@@ -211,7 +211,6 @@ import {
 	windlassLaunchRefusal,
 	windlassRefusal,
 } from "../sandbox/availability.js";
-import { codexModes } from "../sandbox/codex-modes.js";
 import {
 	DEFAULT_AGENT,
 	capabilitiesOf,
@@ -245,7 +244,6 @@ import {
 	listedAccountSecrets,
 	saveAccountSecret,
 } from "../account-secrets.js";
-import { publishAsksEveryTime, publishUnaskedProblem } from "../agent-publish.js";
 import {
 	PERSONAL_SERVERS_TABLE,
 	ServerProblem,
@@ -259,7 +257,7 @@ import {
 	readServers,
 } from "../personal-servers.js";
 import { refreshSecretRows } from "../signin/secret-rows.js";
-import { criticAllowed } from "../factory/review.js";
+import { PLAN_CRITIC_RUNS } from "../factory/review.js";
 import {
 	MAX_SECRETS_PER_USER,
 	SecretProblem,
@@ -268,7 +266,6 @@ import {
 	cleanSecretName,
 	cleanSecretScope,
 	cleanSecretValue,
-	commandSandbox,
 	listedSecrets,
 	saveRepoSecret,
 	sealSecret,
@@ -651,13 +648,6 @@ function setupKeyOf(repositoryId: unknown): string {
 	return key;
 }
 
-async function secretProfile(id: unknown): Promise<SandboxProfile> {
-	const { sandboxes } = await getLayer();
-	const profile = sandboxes.profiles().find(item => item.id === id);
-	if (!profile) throw new UserError("Choose one of the listed sandboxes.", { code: "bad_input" });
-	return profile;
-}
-
 /** Check both stores by name alone, including secrets withheld from this session. */
 async function requestedSecretConflict(
 	db: Pick<RawAccess, "execute">,
@@ -677,12 +667,12 @@ async function requestedSecretConflict(
 		: `${name} already exists for this ${row.source}, so nothing was saved. To let agents use it, change its scope under Secrets.`;
 }
 
-async function listSecrets(db: RawAccess, project: string, profile: SandboxProfile): Promise<RepositorySecrets> {
+async function listSecrets(db: RawAccess, project: string): Promise<RepositorySecrets> {
 	const rows = await db.execute<{ name: string; scope: string; updated_at: number }>(
 		"SELECT name, scope, updated_at FROM repo_secret WHERE project = ? ORDER BY name",
 		project,
 	);
-	const listed = listedSecrets(rows, profile);
+	const listed = listedSecrets(rows);
 	// A secret of the account under the same name is not used in this repository's sessions: the list says where that is so.
 	const account = rows.length === 0 ? new Set<string>() : await accountSecretNames(db);
 	return account.size === 0
@@ -1022,7 +1012,7 @@ async function accountView(db: RawAccess): Promise<AccountSettings> {
  * sandbox of `profile`, and which repositories have a secret of their own under its name. The value's
  * column is not read, of either table, so no value can be in the answer.
  */
-async function listAccountSecrets(db: RawAccess, profile: SandboxProfile): Promise<AccountSecrets> {
+async function listAccountSecrets(db: RawAccess): Promise<AccountSecrets> {
 	const rows = await db.execute<{ name: string; scope: string; updated_at: number }>(
 		"SELECT name, scope, updated_at FROM account_secret ORDER BY name",
 	);
@@ -1032,7 +1022,7 @@ async function listAccountSecrets(db: RawAccess, profile: SandboxProfile): Promi
 			: await db.execute<{ name: string; project: string; label: string }>(
 					"SELECT name, project, label FROM repo_secret WHERE name IN (SELECT name FROM account_secret)",
 				);
-	return listedAccountSecrets(rows, shared, profile);
+	return listedAccountSecrets(rows, shared);
 }
 
 function serverInput<T>(clean: () => T): T {
@@ -1202,10 +1192,8 @@ const REFUSAL_CODES: Record<Code, string> = {
 	role_is_windlass_only: "bad_input",
 	agent_quick_only: "bad_input",
 	agent_sessions_only: "bad_input",
-	agent_needs_isolation: "bad_input",
 	profile_unknown: "bad_profile",
 	profile_unavailable: "profile_unavailable",
-	profile_not_allowed: "profile_unavailable",
 	no_relay: "profile_unavailable",
 	nothing_pays: "harness_signed_out",
 	windlass_not_connected: "harness_signed_out",
@@ -1214,7 +1202,6 @@ const REFUSAL_CODES: Record<Code, string> = {
 	runner_signing_disabled: "runner_signing_disabled",
 	machine_not_connected: "machine_not_connected",
 	machine_lacks_agent: "bad_input",
-	sandbox_check_missing: "bad_input",
 	not_signed_in: "harness_signed_out",
 	sign_in_unknown: "harness_signed_out",
 	sign_in_method: "bad_input",
@@ -1269,10 +1256,8 @@ async function makeSession(
 	// The ACP agent's record; null for Windlass.
 	const acp = machineHarness(harness);
 	const caps = capabilitiesOf(harness);
-	// An ACP agent whose modes its profile decides, as far as the machine probed them (Codex's, codex-modes.ts).
-	const profileModes = acp?.capabilities.modes === "profile";
-	// Its publish comes over MCP, which any process in the container may reach (platform-tools.ts): it asks every time.
-	if (acp && input.publishUnasked) throw new UserError(publishAsksEveryTime(acp.name), { code: "bad_input" });
+	// An ACP agent held to modes of the platform's (Codex's one, contract/profiles.ts).
+	const fixedModes = acp?.capabilities.modes === "fixed";
 	let repoUrl = cleanRepoUrl(input.repoUrl);
 	const givenTitle = input.title === undefined || input.title === null ? null : cleanTitle(input.title);
 	// A setup command is saved for a repository of the GitHub connection, and is checked before GitHub is asked anything.
@@ -1281,14 +1266,6 @@ async function makeSession(
 	if (setupCommand !== null && (input.repository === undefined || input.repository === null)) {
 		throw new UserError(
 			"A setup command is saved for a repository of your GitHub connection. Choose one, or leave the setup command out.",
-			{ code: "bad_input" },
-		);
-	}
-	if (input.publishUnasked !== undefined && input.publishUnasked !== null && typeof input.publishUnasked !== "boolean")
-		throw new UserError("Say yes or no to letting the agent publish without asking.", { code: "bad_input" });
-	if (input.publishUnasked === true && (input.repository === undefined || input.repository === null)) {
-		throw new UserError(
-			"An agent can publish only to a repository of your GitHub connection. Choose one, or leave that setting off.",
 			{ code: "bad_input" },
 		);
 	}
@@ -1363,7 +1340,6 @@ async function makeSession(
 			place: machine
 				? { kind: "machine", machine }
 				: { kind: "hosted", profiles, agentScreenshots: config.hostedAgentScreenshots },
-			profile: input.profile,
 			credentials: windlass ?? credentialsOf(credentials ?? []),
 			repo: false,
 		});
@@ -1373,10 +1349,8 @@ async function makeSession(
 			place.kind === "hosted"
 				? await sessionHostedSize(c, input.hostedSize, repo?.provider === "github" ? setupKeyOf(repo.id) : null, item)
 				: undefined;
-		const chosen = profiles.find(candidate => candidate.id === input.profile)!;
-		// Letting the agent publish unasked is for sandboxes whose commands cannot ask in its name.
-		const unaskedProblem = repo && input.publishUnasked === true ? publishUnaskedProblem(commandSandbox(chosen)) : null;
-		if (unaskedProblem !== null) throw new UserError(unaskedProblem, { code: "bad_input" });
+		// The place's one profile: a `profile` a client still sends is not read.
+		const chosen = { id: verdict.profile };
 		const catalog =
 			offered?.optionsDigest && place.kind === "machine"
 				? await machineCatalog(c, place.machineId, offered.id).catch(() => null)
@@ -1385,16 +1359,15 @@ async function makeSession(
 			throw new UserError("The machine’s current model list could not be read. Try again.", { code: "bad_input" });
 		const options = credentials ? hostedCatalog(harness, credentials) : availableCatalog(catalog ?? undefined, offered);
 		const modes = initialSessionModes(
-			chosen.id,
 			harness,
 			!!item,
-			profileModes ? codexModes(chosen.id, machine ? (offered?.modes ?? []) : undefined) : options?.modes,
+			fixedModes ? [CODEX_MODE] : options?.modes,
 		);
 		if (input.mode !== undefined) {
 			if (
 				typeof input.mode !== "string" ||
 				!input.mode.trim() ||
-				(caps.modes === "profile" && !modes.availableModes.some(m => m.id === input.mode))
+				(caps.modes === "fixed" && !modes.availableModes.some(m => m.id === input.mode))
 			)
 				throw new UserError("Choose a mode offered by this agent.", { code: "bad_input" });
 			modes.mode = input.mode;
@@ -1456,7 +1429,6 @@ async function makeSession(
 							url: repo.url,
 						},
 						pullRequest: null,
-						publishUnasked: input.publishUnasked === true,
 					}
 				: {}),
 			createdAt: now,
@@ -1512,13 +1484,12 @@ async function makeSession(
 			...(machine ? { machineName: machine.name } : {}),
 			profile: summary.profile,
 			// An item's session takes its profile's mode for its agent in the actor (`itemModeOf`): none is passed for it.
-			...(!item && { mode: profileModes ? modes.mode : input.mode }),
-			...(profileModes && { codexModes: modes.availableModes }),
+			...(!item && { mode: fixedModes ? modes.mode : input.mode }),
+			...(fixedModes && { codexModes: modes.availableModes }),
 			...(options && { harnessOptions: options }),
 			model,
 			repoUrl,
 			repo,
-			publishUnasked: repo !== null && input.publishUnasked === true,
 			demo: caps.demo && profile.demo,
 			createdAt: now,
 		}).catch(async (error: unknown) => {
@@ -1581,7 +1552,6 @@ async function cleanRunDefaults(
 	const layer = await getLayer();
 	return cleanDefaults(
 		input,
-		layer.sandboxes.profiles(),
 		await modelsOf(c, profile.demo),
 		sizesOf(c, layer).map(size => size.id),
 		itemMachines(c.vars.machines),
@@ -1987,7 +1957,7 @@ async function loadUserState(c: { key: string[]; db: RawAccess }): Promise<UserV
 	const created = new Map<string, Submission & { id: string }>();
 	for (const { summary, key, sent, launch_until, launch_claim } of rows) {
 		// A summary stored before it carried its agent's capabilities, or with those of an older build, takes this build's.
-		const parsed = { ...(JSON.parse(summary) as SessionSummary) };
+		const parsed = { ...readStored<SessionSummary>(summary) };
 		parsed.capabilities = sessionCapabilities(parsed.harness);
 		sessions.set(parsed.id, parsed);
 		if (launch_until !== null) launchUntil.set(parsed.id, launch_until);
@@ -2945,9 +2915,8 @@ export const user = actor({
 				!builder?.item ||
 				builder.item.role === "reviewer" ||
 				!builder.repository ||
-				!criticAllowed(builder.place, (await getLayer()).sandboxes.profile(builder.profile))
+				!PLAN_CRITIC_RUNS
 			)
-				// The second check of a plan runs only where Windlass's own command sandbox holds it: hosted, in Strict.
 				throw new UserError(
 					`Windlass couldn't double-check this plan automatically ${builder?.place.kind === "machine" ? "on your machine" : "in this sandbox"}. Review it yourself, then approve or ask for changes.`,
 					{ code: "bad_profile" },
@@ -3333,12 +3302,11 @@ export const user = actor({
 			return readSetup(c.db, boundedText(project, 600));
 		},
 
-		repositorySecrets: async (c, input: { repositoryId: GithubId; profile: string }): Promise<RepositorySecrets> => {
+		repositorySecrets: async (c, input: { repositoryId: GithubId }): Promise<RepositorySecrets> => {
 			requireUser(c);
 			const project = setupKeyOf(input?.repositoryId);
-			const profile = await secretProfile(input?.profile);
 			try {
-				return await listSecrets(c.db, project, profile);
+				return await listSecrets(c.db, project);
 			} catch (error) {
 				throw clientError(c.log, error, "The repository's secrets could not be read. Try again.");
 			}
@@ -3346,11 +3314,10 @@ export const user = actor({
 
 		saveRepositorySecret: async (
 			c,
-			input: { repositoryId: GithubId; profile: string; name: string; value?: string; scope: SecretScope },
+			input: { repositoryId: GithubId; name: string; value?: string; scope: SecretScope },
 		): Promise<RepositorySecrets> => {
 			const user = requireUser(c);
 			const project = setupKeyOf(input?.repositoryId);
-			const profile = await secretProfile(input?.profile);
 			const name = secretInput(() => cleanSecretName(input?.name));
 			const scope = secretInput(() => cleanSecretScope(input?.scope));
 			const value =
@@ -3359,7 +3326,7 @@ export const user = actor({
 					: secretInput(() => cleanSecretValue(input.value));
 			try {
 				await saveSecret(c, user.uid, project, await labelFor(c, input.repositoryId, project), name, value, scope);
-				return await listSecrets(c.db, project, profile);
+				return await listSecrets(c.db, project);
 			} catch (error) {
 				throw clientError(c.log, error, "The secret could not be saved. Try again.");
 			}
@@ -3367,18 +3334,17 @@ export const user = actor({
 
 		deleteRepositorySecret: async (
 			c,
-			input: { repositoryId: GithubId; profile: string; name: string },
+			input: { repositoryId: GithubId; name: string },
 		): Promise<RepositorySecrets> => {
 			const user = requireUser(c);
 			const project = setupKeyOf(input?.repositoryId);
-			const profile = await secretProfile(input?.profile);
 			const name = boundedText(input?.name, 200);
 			try {
 				await c.db.execute("DELETE FROM repo_secret WHERE project = ? AND name = ?", project, name);
 				console.log(
 					`[wlp] secret.deleted uid=${user.uid} project=${project} name=${name.replace(/[^A-Za-z0-9_]/g, "?")}`,
 				);
-				return await listSecrets(c.db, project, profile);
+				return await listSecrets(c.db, project);
 			} catch (error) {
 				throw clientError(c.log, error, "The secret could not be deleted. Try again.");
 			}
@@ -3541,7 +3507,7 @@ export const user = actor({
 					: undefined;
 			const screenshots = (await readDefaults(c.db, project)).screenshots && config.factory.screenshots;
 			const browserImage =
-				itemScreenshots(session.item, session.harness, session.profile, screenshots) &&
+				itemScreenshots(session.item, session.harness, screenshots) &&
 				(session.place.kind === "hosted"
 					? hostedAgentScreenshots(session.harness, config.hostedAgentScreenshots)
 					: machineScreenshots(c.vars.machines.get(session.place.machineId), session.harness));
@@ -3913,7 +3879,7 @@ export const user = actor({
 					return saveAccountDefaults(tx, change, Date.now());
 				});
 				console.log(
-					`[wlp] defaults.saved uid=${profile.uid} project=account${change.profile === undefined ? "" : ` profile=${change.profile ?? "none"}`}${change.model === undefined ? "" : ` model=${change.model ?? "none"}`}`,
+					`[wlp] defaults.saved uid=${profile.uid} project=account${change.model === undefined ? "" : ` model=${change.model ?? "none"}`}`,
 				);
 				return saved;
 			} catch (error) {
@@ -4065,11 +4031,10 @@ export const user = actor({
 			if (after && (after.health !== before?.health || after.limitedUntil !== before?.limitedUntil)) queueChanged(c);
 		},
 
-		accountSecrets: async (c, input: { profile: string }): Promise<AccountSecrets> => {
+		accountSecrets: async (c): Promise<AccountSecrets> => {
 			requireUser(c);
-			const profile = await secretProfile(input?.profile);
 			try {
-				return await listAccountSecrets(c.db, profile);
+				return await listAccountSecrets(c.db);
 			} catch (error) {
 				throw clientError(c.log, error, "Your account's secrets could not be read. Try again.");
 			}
@@ -4077,10 +4042,9 @@ export const user = actor({
 
 		saveAccountSecret: async (
 			c,
-			input: { profile: string; name: string; value?: string; scope: SecretScope },
+			input: { name: string; value?: string; scope: SecretScope },
 		): Promise<AccountSecrets> => {
 			const user = requireUser(c);
-			const profile = await secretProfile(input?.profile);
 			const name = secretInput(() => cleanSecretName(input?.name));
 			const scope = secretInput(() => cleanSecretScope(input?.scope));
 			const value =
@@ -4104,22 +4068,21 @@ export const user = actor({
 				`[wlp] secret.saved uid=${user.uid} project=${ACCOUNT_SECRET_PROJECT} name=${name} scope=${scope} value=${value === undefined ? "kept" : "saved"}`,
 			);
 			try {
-				return await listAccountSecrets(c.db, profile);
+				return await listAccountSecrets(c.db);
 			} catch (error) {
 				throw clientError(c.log, error, "The secret was saved, but the list could not be read again. Reload the page.");
 			}
 		},
 
-		deleteAccountSecret: async (c, input: { profile: string; name: string }): Promise<AccountSecrets> => {
+		deleteAccountSecret: async (c, input: { name: string }): Promise<AccountSecrets> => {
 			const user = requireUser(c);
-			const profile = await secretProfile(input?.profile);
 			const name = boundedText(input?.name, 200);
 			try {
 				await deleteAccountSecret(c.db, name);
 				console.log(
 					`[wlp] secret.deleted uid=${user.uid} project=${ACCOUNT_SECRET_PROJECT} name=${name.replace(/[^A-Za-z0-9_]/g, "?")}`,
 				);
-				return await listAccountSecrets(c.db, profile);
+				return await listAccountSecrets(c.db);
 			} catch (error) {
 				throw clientError(c.log, error, "The secret could not be deleted. Try again.");
 			}

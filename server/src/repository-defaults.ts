@@ -10,14 +10,16 @@ import {
 	type ModelList,
 	type RepositoryAutonomy,
 	type RepositoryDefaults,
-	type SandboxProfile,
-	type SandboxProfileId,
 	HOSTED_SIZE_NAMES,
+	currentProfile,
+	readStored,
 	isHostedSize,
 } from "./contract.js";
 import { startPlaceProblem } from "./start-place.js";
 
 const ACCOUNT = "account";
+/** What a saved start place on a machine keeps as its profile: the one a machine has. It marks the place as one chosen for personal launches too (`personalPlace`). */
+const MACHINE_START = "docker-hardened";
 const AUTONOMY_FIELDS = ["autoApprovePlans", "autoMergeSingles", "waitForCiOnEachPart"] as const;
 
 /** This module is bundled by the web app too, so it throws a plain error that the server's clientError turns into a `limit` refusal. */
@@ -61,14 +63,12 @@ export interface DefaultsChange extends RepositoryAutonomy {
 	item_place?: ItemPlaceDefaults | null;
 	previousStartPlace?: null;
 	screenshots?: boolean;
-	profile?: SandboxProfileId | null;
 	model?: string | null;
 	hostedSize?: HostedSize | null;
 }
 
 export function repositoryDefaultsLog(uid: string, project: string, change: DefaultsChange): string {
 	const fields = [`[wlp] defaults.saved uid=${uid} project=${project}`];
-	if (change.profile !== undefined) fields.push(`profile=${change.profile ?? "none"}`);
 	if (change.model !== undefined) fields.push(`model=${change.model ?? "none"}`);
 	if (change.hostedSize !== undefined) fields.push(`hosted_size=${change.hostedSize ?? "none"}`);
 	for (const field of AUTONOMY_FIELDS) {
@@ -79,13 +79,12 @@ export function repositoryDefaultsLog(uid: string, project: string, change: Defa
 }
 
 /**
- * What a client sent, as a change: `screenshots` is an optional boolean; `profile` and `model` may be omitted,
- * null, or a sandbox this deployment can run and one of the user's models (account-models.ts). Throws
- * DefaultsProblem otherwise.
+ * What a client sent, as a change: `screenshots` is an optional boolean; `model` may be omitted,
+ * null, or one of the user's models (account-models.ts). Throws DefaultsProblem otherwise. A `profile` a
+ * client still sends is not read: a place has one profile, so there is none to save.
  */
 export function cleanDefaults(
 	raw: unknown,
-	profiles: readonly SandboxProfile[],
 	models: ModelList,
 	sizes: readonly HostedSize[] = [],
 	machines: readonly MachineSummary[] = [],
@@ -101,7 +100,7 @@ export function cleanDefaults(
 		if (problem) throw new DefaultsProblem("bad_input", problem);
 		change.item_place =
 			place?.kind === "machine"
-				? { place: { machine: place.machineId }, machineProfile: place.profile }
+				? { place: { machine: place.machineId }, machineProfile: MACHINE_START }
 				: { place: place ? "hosted" : null, machineProfile: null };
 	}
 	for (const field of AUTONOMY_FIELDS) {
@@ -115,19 +114,6 @@ export function cleanDefaults(
 		if (typeof input.screenshots !== "boolean")
 			throw new DefaultsProblem("bad_input", "Screenshots must be true or false.");
 		change.screenshots = input.screenshots;
-	}
-	if (input.profile !== undefined) {
-		if (input.profile === null) change.profile = null;
-		else {
-			const chosen = profiles.find(profile => profile.id === input.profile);
-			if (!chosen) throw new DefaultsProblem("bad_input", "Choose one of the listed sandboxes.");
-			if (!chosen.available)
-				throw new DefaultsProblem(
-					"bad_input",
-					`${chosen.name} cannot be chosen yet. ${chosen.unavailableReason ?? ""}`.trim(),
-				);
-			change.profile = chosen.id;
-		}
 	}
 	for (const key of ["effort", "reviewEffort"] as const) {
 		const effort = input[key];
@@ -221,18 +207,18 @@ export async function migrateDefaults(db: DefaultsDb): Promise<void> {
 }
 
 function migratedSettings(row: Record<string, unknown>, hadSettings: boolean, adoptStart = true): string {
-	const item = JSON.parse(String(row.item_place ?? "{}")) as ItemPlaceDefaults;
+	const item = readStored<ItemPlaceDefaults>(String(row.item_place ?? "{}"));
 	const settings: Partial<RepositoryDefaults> = hadSettings
-		? JSON.parse(String(row.settings))
+		? readStored(String(row.settings))
 		: Object.fromEntries(
 				Object.entries({
 					...item,
-					profile: row.profile,
+					profile: typeof row.profile === "string" ? currentProfile(row.profile) : row.profile,
 					model: row.model,
 					hostedSize: row.hosted_size,
 				}).filter(([, value]) => value != null),
 			);
-	const start: StartPlace | null = JSON.parse(String(row.start_place ?? "null"));
+	const start = readStored<StartPlace | null>(String(row.start_place ?? "null"));
 	if (start) {
 		const place = start.kind === "hosted" ? "hosted" : { machine: start.machineId };
 		const profile = start.kind === "machine" ? start.profile : null;
@@ -270,7 +256,7 @@ export async function readDefaults(db: DefaultsDb, project: string): Promise<Rep
 		`SELECT settings, screenshots, updated_at, ${AUTONOMY_FIELDS.join(", ")} FROM repository_defaults WHERE project=?`,
 		project,
 	);
-	const settings = JSON.parse(row?.settings ?? "{}") as Partial<RepositoryDefaults>;
+	const settings = readStored<Partial<RepositoryDefaults>>(row?.settings ?? "{}");
 	return {
 		place: null,
 		harness: null,
@@ -294,9 +280,8 @@ export async function saveDefaults(
 	change: DefaultsChange,
 	now: number,
 ): Promise<RepositoryDefaults> {
-	const { profile, model, effort, reviewModel, reviewEffort, hostedSize } = change;
+	const { model, effort, reviewModel, reviewEffort, hostedSize } = change;
 	const patch = JSON.stringify({
-		profile,
 		model,
 		effort,
 		reviewModel,

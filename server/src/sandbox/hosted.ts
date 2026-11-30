@@ -27,7 +27,6 @@ export interface HostedSandboxProvider {
 	sizes(): HostedSizeOption[];
 	price(): SandboxPrice;
 	profiles(): SandboxProfile[];
-	readonly openProfileId: SandboxProfileId;
 	provision(input: CreateSandboxInput): Promise<string>;
 	acquire(id: string, options?: ConnectOptions): Promise<TurnSandbox | undefined>;
 	inspect(id: string): Promise<SandboxObservation>;
@@ -84,25 +83,15 @@ export class HostedSandboxes implements Sandboxes {
 	}
 
 	profiles(): SandboxProfile[] {
-		if (this.provider.supportsAllowList) return this.provider.profiles();
-		return this.provider
-			.profiles()
-			.map(profile =>
-				profile.available && profile.id !== this.provider.openProfileId
-					? { ...profile, available: false, unavailableReason: ALLOW_LIST_UNAVAILABLE }
-					: profile,
-			);
+		return this.provider.profiles();
 	}
 
-	profile(id: SandboxProfileId) {
-		const profile = this.profiles().find(item => item.id === id);
-		if (!profile) throw new Error(`unknown sandbox profile: ${String(id)}`);
-		return profile;
+	/** The deployment's one profile. */
+	profile() {
+		return this.profiles()[0]!;
 	}
 
 	async create(input: CreateSandboxInput) {
-		if (!this.provider.supportsAllowList && input.profile !== this.provider.openProfileId)
-			throw new SandboxUserError(ALLOW_LIST_UNAVAILABLE);
 		// An agent whose screenshots template or snapshot the deployment does not list gets its base one (hosted-settings.ts).
 		return this.provider.provision({
 			...input,

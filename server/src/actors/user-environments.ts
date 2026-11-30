@@ -246,7 +246,7 @@ async function buildSandbox(host: EnvironmentHost, project: string, place: Envir
 	if (!profile) return null;
 	return {
 		profile,
-		screenshots: latest ? itemScreenshots(latest.item, latest.harness, latest.profile, allowed) : allowed,
+		screenshots: latest ? itemScreenshots(latest.item, latest.harness, allowed) : allowed,
 		...(place === HOSTED && (run.sources.size !== "deployment" || deployment.hostedSize) && { hostedSize: run.size }),
 	};
 }

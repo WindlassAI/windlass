@@ -4,7 +4,6 @@ import {
 	PLAN_NAMES,
 	PROVIDER_NAMES,
 	isModelProvider,
-	isolationName,
 	type CredentialRef,
 	type ModelProvider,
 	type ModelProviderStatus,
@@ -44,8 +43,7 @@ export interface HarnessCapabilities {
 	platformTools: readonly PlatformToolName[];
 	/**
 	 * Screenshots with a builder's report (`RunTurnInput.reportScreenshots`, `wlp-shot`): the agent has an image
-	 * built on the screenshots sandbox image. Never on a profile where its commands run in its own sandbox
-	 * (`AcpProfile.sandboxedOn`), which has no network, so no loopback server for `wlp-shot`.
+	 * built on the screenshots sandbox image.
 	 */
 	reportScreenshots: boolean;
 	/** The reviewer's restricted session: no subagents, an agent profile of the platform's, required checks, host tools. */
@@ -79,22 +77,16 @@ export interface HarnessCapabilities {
 	 * platform counting the turn's tool calls (platform-steps.ts), or nobody.
 	 */
 	steps: "engine" | "platform" | "none";
-	/**
-	 * How the agent is told which text of a turn is not the person's (factory/untrusted.ts): "taint", Windlass's
-	 * marker with the prompt (`_meta["windlass/untrusted"]`), after which the session asks again before what could
-	 * send data out; "none", the labelled prompt only.
-	 */
-	untrustedMarker: "taint" | "none";
 	/** A plan mode of the agent's own, chosen per prompt (`RunTurnInput.planMode`): Codex's collaboration plan mode. */
 	planMode: boolean;
 	/** A scripted model for a demo session (`Windlass.demoScript`). */
 	demo: boolean;
 	/**
-	 * Who decides the modes a session may be put in: the sandbox profile ("profile": Windlass's approval, Codex's
-	 * sandbox in codex-modes.ts), so a chosen mode is checked against that list before launch; a fixed list it is
+	 * Who decides the modes a session may be put in: the platform ("fixed": Windlass's `WINDLASS_MODES`, Codex's
+	 * one mode in codex-modes.ts), so a chosen mode is checked against that list before launch; a fixed list it is
 	 * launched with until it reports its own ("launch", Claude's `CLAUDE_LAUNCH_MODES`); or only its own report ("agent").
 	 */
-	modes: "profile" | "launch" | "agent";
+	modes: "fixed" | "launch" | "agent";
 }
 
 /** The platform's tools by name (platform-tools.ts); literal here so that this file imports nothing of the server's. */
@@ -141,10 +133,9 @@ export const WINDLASS_CAPABILITIES: HarnessCapabilities = Object.freeze({
 	signIn: ["chatgpt", "platform-key"] as const,
 	backups: true,
 	steps: "engine",
-	untrustedMarker: "taint",
 	planMode: false,
 	demo: true,
-	modes: "profile",
+	modes: "fixed",
 });
 
 /**
@@ -171,7 +162,6 @@ const ACP_BASE: HarnessCapabilities = Object.freeze({
 	signIn: ["machine", "platform-key"] as const,
 	backups: false,
 	steps: "platform",
-	untrustedMarker: "none",
 	planMode: false,
 	demo: false,
 	modes: "agent",
@@ -185,29 +175,10 @@ export interface AcpProfile {
 	name: string;
 	command: string[];
 	leftovers: string;
-	profiles: SandboxProfileId[];
 	steering: string;
 	signedOutCodes: number[];
-	/**
-	 * The profiles a work item may run this agent in, each with the mode its session starts in, every turn:
-	 * one that never asks, since nobody answers an item's questions. The first is the one an item takes when
-	 * its filing names none (`itemProfileOf`).
-	 */
-	itemModes: Partial<Record<SandboxProfileId, string>>;
-	/**
-	 * The profiles where the agent's commands run in its own sandbox and every request to leave it is refused
-	 * (Codex on the Windlass sandbox profile). An item there does not "work without asking": a request ends
-	 * the step (acp-harness.ts). The platform runs its checks there in its own command sandbox (platform-checks.ts).
-	 */
-	sandboxedOn: SandboxProfileId[];
-	/**
-	 * What the agent's own command sandbox keeps read-only in the workspace on `sandboxedOn` (names at the
-	 * workspace's top). The platform's command sandbox for its checks keeps them read-only too, so that a check
-	 * can change no more than the agent's own commands can (platform-checks.ts, `isolatedCommand`).
-	 */
-	readOnlyInWorkspace: readonly string[];
-	/** Where, under the agent user's home, the agent keeps its sign-in and session data: hidden from the platform's checks (platform-checks.ts `HOME_MASKS`). */
-	homeData: readonly string[];
+	/** The mode a work item's session starts in, every turn: one that never asks, since nobody answers an item's questions. */
+	itemMode: string;
 	/**
 	 * How a work item counts the tokens this agent reports. "budget": against the item's token budget (an
 	 * API key, billed by token). "subscription": shown, never counted, since a subscription is not billed by
@@ -257,14 +228,10 @@ export const CLAUDE: AcpProfile = {
 	name: "Claude Code",
 	command: ["wlp-claude-acp"],
 	leftovers: "claude-agent-acp",
-	profiles: ["docker-hardened"],
 	steering: "_session/steering",
 	signedOutCodes: [-32000],
 	// Offered where the adapter is not root (the container's agent user is uid 1000) and the managed settings do not disable it.
-	itemModes: { "docker-hardened": "bypassPermissions" },
-	sandboxedOn: [],
-	readOnlyInWorkspace: [],
-	homeData: [".claude", ".claude.json"],
+	itemMode: "bypassPermissions",
 	itemTokens: "sign-in",
 	itemSignIns: ["subscription", "api-key"],
 	items: true,
@@ -287,14 +254,10 @@ export const OPENCODE: AcpProfile = {
 	name: "OpenCode",
 	command: ["wlp-opencode-acp"],
 	leftovers: "opencode",
-	profiles: ["docker-hardened"],
 	steering: "_session/steering",
 	signedOutCodes: [-32000],
 	// Its permission config asks before edits and commands; an item's turn answers those itself (acp-harness.ts, `unattended`).
-	itemModes: { "docker-hardened": "build" },
-	sandboxedOn: [],
-	readOnlyInWorkspace: [],
-	homeData: [".local/share/opencode", ".config/opencode"],
+	itemMode: "build",
 	itemTokens: "budget",
 	items: true,
 	subtasks: true,
@@ -312,28 +275,21 @@ export const CODEX: AcpProfile = {
 	name: "Codex",
 	command: ["wlp-codex-acp"],
 	leftovers: "codex",
-	profiles: ["docker-hardened", "docker-windlass-sandbox"],
 	steering: "_session/steering",
 	signedOutCodes: [-32000],
-	// Workspace access asks before anything outside Codex's sandbox, and on this profile every such request is
-	// refused (codex-modes.ts); Container access asks nothing, the container being the boundary.
-	itemModes: { "docker-windlass-sandbox": "workspace-write", "docker-hardened": "agent-full-access" },
-	sandboxedOn: ["docker-windlass-sandbox"],
-	// Workspace access: Codex's commands can change the workspace but these (docs/codex.md).
-	readOnlyInWorkspace: [".git", ".agents", ".codex", ".aws"],
-	// CODEX_HOME is root's, outside the home (/opt/wlp-codex/home); a ~/.codex would be its default.
-	homeData: [".codex"],
+	// Container access asks nothing, the container being the boundary (codex-modes.ts).
+	itemMode: "agent-full-access",
 	itemTokens: "sign-in",
 	itemSignIns: ["chatgpt", "api-key"],
 	items: true,
 	subtasks: true,
 	// Its image's wlp-acp-mcp serves the platform's MCP server on the one URL its requirements.toml allows; an older
 	// image without it says so, and the turn runs without the tools (acp-harness.ts). Its collaboration plan mode is
-	// chosen per prompt. Its modes are the profile's (codex-modes.ts).
+	// chosen per prompt. Its one mode is the platform's (codex-modes.ts).
 	capabilities: acpCapabilities({
 		platformTools: MCP_PLATFORM_TOOLS,
 		planMode: true,
-		modes: "profile",
+		modes: "fixed",
 		backups: true,
 		reportScreenshots: true,
 	}),
@@ -585,16 +541,10 @@ export const machineHarnesses = { claude: CLAUDE, opencode: OPENCODE, codex: COD
 /** The machine agents a Plan-first subtask may run (`subtasks`). */
 export const SUBTASK_HARNESSES: readonly AcpProfile[] = Object.values(machineHarnesses).filter(h => h.subtasks);
 
-export const hostedProfiles: SandboxProfileId[] = ["docker-hardened", "e2b-open", "daytona"];
-
+/** The agent as Hosted runs it: paid by what the account connected, never by a sign-in of the sandbox's own. */
 export function hostedHarness(id: AcpProfile["id"]): AcpProfile {
 	const agent = machineHarnesses[id];
-	return {
-		...agent,
-		profiles: hostedProfiles,
-		sandboxedOn: [],
-		capabilities: { ...agent.capabilities, signIn: ["platform-key"] },
-	};
+	return { ...agent, capabilities: { ...agent.capabilities, signIn: ["platform-key"] } };
 }
 
 /** A fresh OpenCode session has no model catalog yet. Limit its adapter to one saved provider. */
@@ -767,22 +717,9 @@ export function subtaskHarnessProblem(id: HarnessId): string | null {
 	])} for now. ${machine.name} runs Quick items only.`;
 }
 
-/** The profiles a work item may run a machine harness in; the first is its default. */
-export function itemProfiles(id: HarnessId): SandboxProfileId[] {
-	return Object.keys(machineHarness(id)?.itemModes ?? {}) as SandboxProfileId[];
-}
-
-/** The mode an item's session of a machine harness runs in on a profile; undefined for Windlass or a profile it has none for. */
-export function itemModeOf(id: HarnessId | undefined, profile: SandboxProfileId): string | undefined {
-	return machineHarness(id)?.itemModes[profile === "e2b-open" || profile === "daytona" ? "docker-hardened" : profile];
-}
-
-/** Why a work item cannot run this agent in this profile, or null when it can. Windlass is the profile's to judge. */
-export function itemProfileProblem(id: HarnessId, profile: SandboxProfileId): string | null {
-	const machine = machineHarness(id);
-	if (!machine || itemModeOf(id, profile) !== undefined) return null;
-	const names: Record<string, string> = { "docker-hardened": "“Open”", "docker-windlass-sandbox": "“Strict”" };
-	return `A work item runs ${machine.name} only on ${anyOf(itemProfiles(id).map(p => names[p] ?? p)).replace(/ or /, " or on ")}.`;
+/** The mode an item's session of a machine harness runs in; undefined for Windlass. */
+export function itemModeOf(id: HarnessId | undefined): string | undefined {
+	return machineHarness(id)?.itemMode;
 }
 
 /** A sign-in method in words. */
@@ -850,31 +787,9 @@ export function capabilitiesOf(id: HarnessId | undefined = "windlass"): HarnessC
 	return machineHarness(id)?.capabilities ?? WINDLASS_CAPABILITIES;
 }
 
-/** Whether the agent files screenshots with its report on this profile (`HarnessCapabilities.reportScreenshots`). */
-export function reportsScreenshots(id: HarnessId | undefined, profile: SandboxProfileId): boolean {
-	return capabilitiesOf(id).reportScreenshots && !machineHarness(id)?.sandboxedOn.includes(profile);
-}
-
-/** The first of `profiles` (its preferred first) where the agent files screenshots: a part that needs them runs there. */
-export function screenshotsProfile(
-	id: HarnessId | undefined,
-	profiles: readonly SandboxProfileId[],
-): SandboxProfileId | undefined {
-	return profiles.find(p => reportsScreenshots(id, p));
-}
-
-/**
- * Why the agent files no screenshots on this profile, with what to do, as a sentence without its full stop; null
- * when it files them. The isolations it does file them in come from its record.
- */
-export function profileScreenshotsProblem(id: HarnessId | undefined, profile: SandboxProfileId): string | null {
-	if (reportsScreenshots(id, profile)) return null;
-	const name = harnessName(id);
-	if (!capabilitiesOf(id).reportScreenshots) return `${name} cannot file screenshots. Choose another agent`;
-	const isolations = [
-		...new Set((machineHarness(id)?.profiles ?? []).filter(p => reportsScreenshots(id, p)).map(isolationName)),
-	];
-	return `${name} takes no screenshots in ${isolationName(profile)} isolation. Choose ${isolations.length ? `${anyOf(isolations)} isolation for this part, or ` : ""}another agent`;
+/** Why the agent files no screenshots, with what to do, as a sentence without its full stop; null when it files them. */
+export function screenshotsProblem(id: HarnessId | undefined): string | null {
+	return capabilitiesOf(id).reportScreenshots ? null : `${harnessName(id)} cannot file screenshots. Choose another agent`;
 }
 
 /**
@@ -916,14 +831,6 @@ export function sessionCapabilities(id: HarnessId | undefined): SessionCapabilit
 	};
 }
 
-/**
- * Whether the agent takes Windlass's marker for outside text (`_meta["windlass/untrusted"]`, factory/untrusted.ts),
- * by its record (`HarnessCapabilities.untrustedMarker`). An agent without one gets the labelled prompt only.
- */
-export function takesUntrustedMarker(id: HarnessId | undefined): boolean {
-	return capabilitiesOf(id).untrustedMarker === "taint";
-}
-
 export function initialHarnessModels(options?: HarnessOptions): ModelList {
 	if (options)
 		return {
@@ -960,14 +867,11 @@ export function itemSignInMessage(
 }
 
 /**
- * Whether a work item's agent works without asking: every machine harness a work item may run does, since
- * nobody answers an item's questions (`itemModes`), except where its commands run in its own sandbox and
- * a request to leave it ends the step (`sandboxedOn`). Windlass asks before what its sandbox cannot contain.
- * A subtask runs on "Docker, hardened", the default here.
+ * Whether a work item's agent is one whose every command and edit the item answers for: each machine harness a
+ * work item may run, since nobody answers an item's questions (`itemMode`).
  */
-export function worksWithoutAsking(id: HarnessId | undefined, profile: SandboxProfileId = "docker-hardened"): boolean {
-	const machine = machineHarness(id);
-	return machine?.items === true && itemModeOf(id, profile) !== undefined && !machine.sandboxedOn.includes(profile);
+export function worksWithoutAsking(id: HarnessId | undefined): boolean {
+	return machineHarness(id)?.items === true;
 }
 
 /**

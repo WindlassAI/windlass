@@ -25,6 +25,12 @@
  * starts, so the setting is in the file before any session is opened, and stays there: `wake` is the
  * platform's alone, and a repository's file can only tighten it.
  *
+ * The file turns Windlass's taint rule off (`approval.taint: "off"`, its docs/safety.md, "Taint"). With it
+ * on, Windlass would put commands back into its own command sandbox once outside content is in the
+ * conversation. No sandbox here confines commands, for any agent: outside text is the platform's to hold
+ * back before a turn starts (factory/untrusted.ts), the same for every agent. The rest of the file's
+ * `approval` stays, and a repository's own file can still turn the rule on for itself.
+ *
  * `checks`, `requiredChecks` and `verify` in this file are the platform's alone: whatever
  * the file had under them goes, so that what Windlass holds to be its user's checks is what the user
  * saved and nothing a command left there, and its own defaults decide what is done with them (the
@@ -89,6 +95,9 @@ export const TURN_TIME_HOOK = {
 
 /** The file's `wake` section: no session the platform opens is offered the wake-up tools. */
 export const PLATFORM_WAKE = { enabled: false } as const;
+
+/** The file's `approval.taint`: commands are never put back into Windlass's own command sandbox. */
+export const PLATFORM_APPROVAL = { taint: "off" } as const;
 
 /** A server as it goes into the file: its key in `mcp.servers`, and its definition as Windlass takes it. */
 export interface ConfigServer {
@@ -198,7 +207,7 @@ export function platformConfig(
 	const hooksNow = { ...hooks, beforeTool: [TURN_TIME_HOOK, ...theirs] };
 
 	const { servers: _servers, ...restOfMcp } = mcp;
-	// `checks`, `requiredChecks`, `verify` and `wake` are the platform's: what the file had under them goes.
+	// `checks`, `requiredChecks`, `verify`, `wake` and `approval.taint` are the platform's: what the file had under them goes.
 	const {
 		mcp: _mcp,
 		checks: _checks,
@@ -206,6 +215,7 @@ export function platformConfig(
 		verify: _verify,
 		wake: _wake,
 		hooks: _hooks,
+		approval,
 		...rest
 	} = config;
 	const mcpNow = Object.keys(next).length > 0 ? { ...restOfMcp, servers: next } : restOfMcp;
@@ -214,6 +224,7 @@ export function platformConfig(
 		...(Object.keys(mcpNow).length > 0 ? { mcp: mcpNow } : {}),
 		hooks: hooksNow,
 		wake: PLATFORM_WAKE,
+		approval: { ...(isRecord(approval) ? approval : {}), ...PLATFORM_APPROVAL },
 	};
 	return {
 		config: `${JSON.stringify(configNow, null, 2)}\n`,

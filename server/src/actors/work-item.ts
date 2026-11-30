@@ -34,7 +34,7 @@ import {
 	MOST_MS,
 } from "../factory/feedback.js";
 import { isAddressed } from "../codehost/address.js";
-import type { FeedbackBatch, FeedbackEntry, HostedSplit } from "../contract.js";
+import { readStored, type FeedbackBatch, type FeedbackEntry, type HostedSplit } from "../contract.js";
 import { GithubProblem } from "../github/repos.js";
 import { mergeCandidate, requiredCiBranches } from "../factory/autonomy.js";
 import {
@@ -607,7 +607,7 @@ async function feedbackView(db: RawAccess): Promise<ItemView["feedback"]> {
 					reason: r.reason,
 					run: r.run,
 					plan: r.plan,
-					...(r.saved_plan && { savedPlan: JSON.parse(r.saved_plan) }),
+					...(r.saved_plan && { savedPlan: readStored(r.saved_plan) }),
 				}),
 			);
 		batch.entries.push(JSON.parse(r.data));
@@ -1076,7 +1076,7 @@ async function take(
 					for (const old of await tx.execute<{ id: string; effect: string }>("SELECT id, effect FROM effects")) {
 						if (
 							(issue?.subject === "gone" && old.id === "issue_comment:link") ||
-							!live(next, JSON.parse(old.effect) as Effect)
+							!live(next, readStored<Effect>(old.effect))
 						)
 							await tx.execute("DELETE FROM effects WHERE id = ? AND effect = ?", old.id, old.effect);
 					}
@@ -1270,7 +1270,7 @@ function saveClaimedSecret(c: Ctx, input: RequestedSecretSave, recover = false):
 async function load(db: RawAccess): Promise<Stored | null> {
 	const [row] = await db.execute<{ data: string }>("SELECT data FROM item WHERE id = 1");
 	if (!row) return null;
-	const stored = JSON.parse(row.data) as Stored;
+	const stored = readStored<Stored>(row.data);
 	// Older rows stamped every poll. Recover their last activity from the event log and recorded transitions.
 	if (stored.meta.activityAt === undefined) {
 		const [last] = await db.execute<{ at: number | null }>("SELECT MAX(at) AS at FROM events");
@@ -1418,7 +1418,7 @@ async function performRow(c: Ctx, row: EffectRow): Promise<void> {
 			// is queued before this one, so it has gone through or failed by now.
 			if (!done) {
 				const durable = await load(c.db);
-				if (durable && live(durable.item, JSON.parse(row.effect) as Effect)) return;
+				if (durable && live(durable.item, readStored<Effect>(row.effect))) return;
 			}
 			await c.db.execute("DELETE FROM effects WHERE id = ? AND effect = ?", row.id, row.effect);
 		});
@@ -1728,7 +1728,7 @@ async function nudge(c: Ctx, input: GithubNudge, provider: SessionRepository["pr
 			: `poll_${input.kind}:${input.kind === "pr" ? prPollKey(item) : (ciKey ?? currentKey(item))}`;
 	const [row] = await c.db.execute<EffectRow>("SELECT * FROM effects WHERE id = ?", id);
 	if (!row || c.vars.performing.has(row.id)) return false;
-	const poll: Effect = JSON.parse(row.effect);
+	const poll = readStored<Effect>(row.effect);
 	const matches =
 		input.kind === "ci"
 			? poll.kind === "poll_ci" &&
@@ -3393,7 +3393,7 @@ const pullTitle = (c: Ctx, meta: ItemMeta, n: number): Promise<string | null> =>
 
 // A throw retries the effect. False rechecks the durable item before dropping a stale effect.
 async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
-	const effect: Effect = JSON.parse(row.effect);
+	const effect = readStored<Effect>(row.effect);
 	const stored = c.vars.stored;
 	// Checked in the step that sends it: a cancel stored since the row was read leaves it undone.
 	if (!stored || !live(stored.item, effect)) return false;

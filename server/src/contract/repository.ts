@@ -350,14 +350,13 @@ export interface VerifiedFlag {
 /** Repository secrets always reach setup. Agent scope also exposes them to agent commands; account secrets never go to repository setup. */
 export type SecretScope = "setup" | "agent";
 
-/** Where commands are unisolated, withholding a secret from them also requires withholding it from Windlass and its MCP servers. */
-export interface SecretReach {
-	/** Whether the MCP servers the repository names can be given it (`${NAME}` in their definitions). */
-	servers: boolean;
-	commands: "yes" | "no";
-	/** Set when that is less than the scope says, or needs a word: a sentence fit to show under the secret. */
-	note: string | null;
-}
+/**
+ * Said once where secrets are saved. A secret that is not for the agent's commands is kept out of their
+ * environment and handed to MCP servers only, but nothing in a sandbox confines a command: it runs as the
+ * same user as the agent and its servers, and can read what they were handed.
+ */
+export const SERVER_SECRET_NOTE =
+	"A secret that is not for the agent's commands is given to the setup command and to MCP servers only, and kept out of the commands' environment. Commands run in the same sandbox as those servers, so a command could still read it.";
 
 /** A secret as it is listed: never with its value, which is not sent to a client once it is saved. */
 export interface RepositorySecret {
@@ -366,8 +365,6 @@ export interface RepositorySecret {
 	scope: SecretScope;
 	/** When its value or scope was last changed, ms since the epoch. */
 	updatedAt: number;
-	/** What it reaches in the sandbox the list was asked for: its profile, and the Windlass in it. */
-	reach: SecretReach;
 	/** True when the user's account has a secret of this name too (`AccountSecret`): in this repository's sessions this one is used in its place. */
 	account?: boolean;
 }
@@ -375,8 +372,6 @@ export interface RepositorySecret {
 /** The secrets a user saved for one repository of their GitHub connection, by name. */
 export interface RepositorySecrets {
 	secrets: RepositorySecret[];
-	/** The profile `reach` is said for. */
-	profile: SandboxProfileId;
 }
 
 // A repository's page
@@ -403,7 +398,8 @@ export interface ItemPlaceDefaults {
 	machineEffort?: string | null;
 }
 
-export type StartPlace = { kind: "hosted" } | { kind: "machine"; machineId: string; profile: SandboxProfileId };
+/** `profile`: the machine's one profile, kept so that records and clients from before it stopped being a choice still read. */
+export type StartPlace = { kind: "hosted" } | { kind: "machine"; machineId: string; profile?: SandboxProfileId };
 
 export interface RepositoryDefaults extends RepositoryAutonomy, ItemPlaceDefaults {
 	/** The default place projected into the interactive launch controls. */
@@ -412,7 +408,7 @@ export interface RepositoryDefaults extends RepositoryAutonomy, ItemPlaceDefault
 	previousStartPlace?: StartPlace;
 	/** Allow item agents to file screenshots for this repository. Defaults to false. */
 	screenshots: boolean;
-	/** The sandbox profile, by its id; null when none is saved. */
+	/** Read from records saved while a profile was a choice, and never written: a place has one profile. */
 	profile: SandboxProfileId | null;
 	reviewModel?: string | null;
 	reviewEffort?: string | null;

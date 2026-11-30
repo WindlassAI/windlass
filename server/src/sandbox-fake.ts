@@ -170,38 +170,12 @@ const SLOW_STOP_MS = 800;
 
 const PROFILES: SandboxProfile[] = [
 	{
-		id: "docker-windlass-sandbox",
-		name: "Strict",
-		summary: "Fake layer: stands in for a container whose commands Windlass sandboxes again.",
-		layers: ["In-memory sandbox (fake layer)", "Windlass's sandbox around each command (simulated)"],
-		approval: "auto",
-		commandNetwork: false,
-		commandsCanReadAccessToken: false,
-		available: true,
-	},
-	{
 		id: "docker-hardened",
-		name: "Open",
 		summary: "Fake layer: stands in for a container under Docker's default profiles.",
 		layers: ["In-memory sandbox (fake layer)"],
-		approval: "full",
 		commandNetwork: true,
-		commandsCanReadAccessToken: true,
 		available: true,
 	},
-	...(["e2b", "e2b-open", "daytona", "firecracker", "agentos"] as const).map(
-		(id): SandboxProfile => ({
-			id,
-			name: id,
-			summary: "Not available in the fake layer.",
-			layers: [id],
-			approval: "auto",
-			commandNetwork: true,
-			commandsCanReadAccessToken: false,
-			available: false,
-			unavailableReason: "The fake sandbox layer only stands in for the two Docker profiles.",
-		}),
-	),
 ];
 
 interface FakeSandbox {
@@ -506,16 +480,14 @@ class FakeSandboxes implements Sandboxes {
 		return PROFILES;
 	}
 
-	profile(id: SandboxProfileId): SandboxProfile {
-		const found = PROFILES.find(profile => profile.id === id);
-		if (!found) throw new Error(`unknown sandbox profile: ${id}`);
-		return found;
+	profile(): SandboxProfile {
+		return PROFILES[0]!;
 	}
 
 	async create(input: CreateSandboxInput): Promise<string> {
 		if (input.harness)
 			throw new SandboxUserError(`The fake sandbox does not run ${machineHarnesses[input.harness].name}.`);
-		if (!this.profile(input.profile).available) throw new Error(`sandbox profile ${input.profile} is not available`);
+		if (input.profile !== PROFILES[0]!.id) throw new Error(`sandbox profile ${input.profile} is not available`);
 		await delay(20);
 		const id = `fake-${randomBytes(6).toString("hex")}`;
 		this.all.set(id, {

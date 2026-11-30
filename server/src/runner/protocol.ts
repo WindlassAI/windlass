@@ -99,12 +99,16 @@ const env = is<Record<string, string>>(
 		plain(v) &&
 		Object.entries(v).every(([k, value]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && typeof value === "string"),
 );
-/** A machine serves the two Docker profiles; E2B's and the rest are the deployment's. */
-export const MACHINE_PROFILES = ["docker-hardened", "docker-windlass-sandbox"] as const;
-export type MachineProfile = (typeof MACHINE_PROFILES)[number];
-export const machineProfile = oneOf(...MACHINE_PROFILES);
-export const PROFILE_DENIED =
-	"This machine’s owner has not allowed the Windlass sandbox profile. Start the runner with --allow-profile docker-windlass-sandbox to allow it.";
+/** The profile a machine makes its sandboxes with. */
+export const MACHINE_PROFILE = "docker-hardened";
+/**
+ * A profile as the wire names it. A runner or server released before every sandbox ran its commands directly
+ * may still name the former one: in a report, for a container it made then, or asking for one. It is read as
+ * `MACHINE_PROFILE` (contract/profiles.ts), and the server replaces a container made with it (runner-layer.ts).
+ */
+export const FORMER_MACHINE_PROFILE = "docker-windlass-sandbox";
+export type MachineProfile = typeof MACHINE_PROFILE | typeof FORMER_MACHINE_PROFILE;
+export const machineProfile = oneOf(MACHINE_PROFILE, FORMER_MACHINE_PROFILE);
 const harness = optional(oneOf(...MACHINE_HARNESS_IDS));
 const sandbox = { id };
 const relayLease = is<string>(v => typeof v === "string" && /^[a-f0-9]{32}$/.test(v));
@@ -444,6 +448,6 @@ export type Drift = [
 	Assert<Same<Value<"ask">, Answer | null>>,
 	Assert<Same<Args<"sweep">["options"], Parameters<TurnSandbox["sweep"]>[1]>>,
 	Assert<Same<Args<"signal">["sig"] | Args<"signal">["who"], Parameters<SandboxProcess["signal"]>[number]>>,
-	Assert<Same<Args<"create">["profile"], Extract<SandboxProfileId, `docker-${string}`>>>,
+	Assert<Same<Exclude<Args<"create">["profile"], typeof FORMER_MACHINE_PROFILE>, Extract<SandboxProfileId, `docker-${string}`>>>,
 	Assert<Same<Args<"backupCopy">["from"], BackupOwner>>,
 ];

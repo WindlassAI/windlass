@@ -3,7 +3,7 @@
 import { runCommand, within } from "../command.js";
 import { readsModelRelay, SETTINGS_KEY_WINDLASS } from "../../model-relay-url.js";
 import { INIT_WORKSPACE } from "../../github/git-flags.js";
-import { hostedProfiles, machineHarnesses } from "../harnesses.js";
+import { machineHarnesses } from "../harnesses.js";
 import type { SandboxProfile, SandboxProfileId } from "../../contract.js";
 import {
 	type ConnectOptions,
@@ -19,9 +19,9 @@ import {
 	SandboxUserError,
 } from "../api.js";
 import { HostedSandboxes, type HostedSandboxProvider } from "../hosted.js";
-import { findProfile, profilesFor } from "../profiles.js";
+import { profilesFor } from "../profiles.js";
+import { currentProfile } from "../../contract/profiles.js";
 import {
-	BWRAP_PROBE,
 	DATA_DIR,
 	type Answer,
 	type InternalExecResult,
@@ -199,13 +199,12 @@ export interface E2bProviderOptions {
 	hardeningMs?: number;
 }
 
-/** The profiles a sandbox on E2B can be made with. */
-const E2B_PROFILES: readonly SandboxProfileId[] = ["e2b", "e2b-open"];
+/** The profile a sandbox on E2B is made with. One made with the former profile is read as it (contract/profiles.ts). */
+const E2B_PROFILE: SandboxProfileId = "e2b-open";
 
 function sandboxProfile(metadata: Record<string, string>) {
-	const named = E2B_PROFILES.find(id => id === metadata[META.profile]);
-	if (!named) throw new Error("Invalid E2B sandbox profile metadata");
-	return named;
+	if (currentProfile(metadata[META.profile] ?? "") !== E2B_PROFILE) throw new Error("Invalid E2B sandbox profile metadata");
+	return E2B_PROFILE;
 }
 
 export type GuestCommand = Omit<E2bCommand, "pid">;
@@ -222,7 +221,6 @@ export abstract class HostedGuest implements TurnSandbox {
 		readonly id: string,
 		readonly uid: string,
 		readonly profile: SandboxProfileId,
-		readonly approval: "auto" | "full",
 		relaySettings: Pick<E2bSettings, "windlassVersion" | "modelRelayOrigin" | "turnLimitMs">,
 		session?: string,
 	) {
@@ -492,11 +490,10 @@ export class E2bSandboxHandle extends HostedGuest {
 		id: string,
 		uid: string,
 		profile: SandboxProfileId,
-		approval: "auto" | "full",
 		private readonly network: Pick<E2bNetwork, "mode" | "hosts"> = { mode: "open", hosts: [] },
 		session?: string,
 	) {
-		super(id, uid, profile, approval, owner.settings, session);
+		super(id, uid, profile, owner.settings, session);
 	}
 
 	/** Made from a post-setup snapshot (snapshots.ts): what it was saved from. Set by `E2bProvider` before the handle is handed out. */
@@ -622,7 +619,6 @@ export function e2bSandboxes(client: E2bClient, settings: E2bSettings, options?:
 
 export class E2bProvider implements HostedSandboxProvider {
 	readonly supportsAllowList = true;
-	readonly openProfileId = "e2b-open";
 	/** A sandbox nobody uses is paused by E2B when its idle timeout runs out ("The dead-man switch"). */
 	readonly idleStopMs: number;
 	private readonly known = new Map<string, Known>();
@@ -753,11 +749,9 @@ export class E2bProvider implements HostedSandboxProvider {
 	}
 
 	profiles(): SandboxProfile[] {
-		return profilesFor(
-			"e2b",
-			{ ...this.settings, network: this.network.mode },
-			this.settings.modelRelayOrigin !== null,
-		).map(p => (this.settings.modelRelayOrigin && p.id === "e2b-open" ? { ...p, platformKeys: true } : p));
+		return profilesFor("e2b", this.network.mode, this.settings.modelRelayOrigin !== null).map(p =>
+			this.settings.modelRelayOrigin ? { ...p, platformKeys: true } : p,
+		);
 	}
 
 	/** WLP_E2B_NETWORK: what every sandbox of the deployment may reach (network.ts). */
@@ -994,20 +988,13 @@ export class E2bProvider implements HostedSandboxProvider {
 	}
 
 	async provision(input: CreateSandboxInput): Promise<string> {
-		if (input.harness && (!hostedProfiles.includes(input.profile) || !this.settings.modelRelayOrigin))
-			throw new SandboxUserError(
-				`${machineHarnesses[input.harness].name} needs the microVM-only profile and a configured model relay.`,
-			);
+		if (input.harness && !this.settings.modelRelayOrigin)
+			throw new SandboxUserError(`${machineHarnesses[input.harness].name} needs a configured model relay.`);
 		if (typeof input.uid !== "string" || !NAME.test(input.uid))
 			throw new Error(
 				'invalid user id: it must be 1 to 64 letters, digits, "_" or "-", starting with a letter or digit',
 			);
-		const profile = this.profiles().find(profile => profile.id === input.profile);
-		if (!profile) throw new Error(`unknown sandbox profile: ${String(input.profile)}`);
-		if (!profile.available || !E2B_PROFILES.includes(profile.id))
-			throw new SandboxUserError(
-				`The sandbox "${profile.name}" is not available: ${profile.unavailableReason ?? "not supported here"}`,
-			);
+		if (input.profile !== E2B_PROFILE) throw new Error(`unknown sandbox profile: ${String(input.profile)}`);
 		const network = this.networkFor(`session=${input.sessionId}`, input.network, input.harness);
 		const config = networkConfig(network);
 		await this.assertRoom();
@@ -1101,8 +1088,7 @@ export class E2bProvider implements HostedSandboxProvider {
 			connection,
 			id,
 			input.uid,
-			profile.id,
-			profile.approval,
+			E2B_PROFILE,
 			network,
 			input.sessionId,
 		);
@@ -1142,14 +1128,6 @@ export class E2bProvider implements HostedSandboxProvider {
 			// "Windlass 0.4.0 (linux-x64)"
 			const version = /^\S+\s+(\S+)/.exec(init.stdout.trim().split("\n").pop() ?? "")?.[1];
 			if (version !== undefined) this.options.onVersion?.(version);
-			if (profile.id === "e2b" && this.settings.windlassSandbox) {
-				// The profile promises Windlass's sandbox, so a sandbox in which it cannot work is not handed out. `e2b-open` promises none.
-				const probe = await handle.ask(BWRAP_PROBE, { timeoutMs: 20_000 });
-				if (probe === null || probe.code !== 0)
-					throw new Error(
-						`bubblewrap does not work in this sandbox, so Windlass could not sandbox commands in it as WLP_E2B_WINDLASS_SANDBOX=1 promises (${probe === null ? "the probe could not be run" : probe.stderr.trim().slice(-300) || `exit ${probe.code}`}). Unset it, or rebuild the template`,
-					);
-			}
 		} catch (error) {
 			await discard();
 			throw error;
@@ -1226,7 +1204,6 @@ export class E2bProvider implements HostedSandboxProvider {
 			id,
 			known.uid,
 			made,
-			findProfile(made).approval,
 			network,
 			info.metadata[META.session],
 		);
@@ -1313,7 +1290,6 @@ export class E2bProvider implements HostedSandboxProvider {
 				id,
 				info.metadata[META.uid] ?? "",
 				made,
-				findProfile(made).approval,
 			).removeFiles(tokenFilePaths(path));
 		}
 		for (let attempt = 1; ; attempt += 1) {
@@ -1438,7 +1414,7 @@ export class E2bProvider implements HostedSandboxProvider {
 				if (connection === undefined) return;
 				const path = tokenFilePath(info.sandboxId, DATA_DIR);
 				const made = sandboxProfile(info.metadata);
-				await new E2bSandboxHandle(this, connection, info.sandboxId, uid, made, findProfile(made).approval).removeFiles(
+				await new E2bSandboxHandle(this, connection, info.sandboxId, uid, made).removeFiles(
 					tokenFilePaths(path),
 				);
 			}),
@@ -1512,7 +1488,7 @@ export class E2bProvider implements HostedSandboxProvider {
 				return refused("its setup is not the one it was made for");
 			const connection = await this.client.connect(id, this.settings.idleTimeoutMs);
 			if (connection === undefined) return false;
-			const handle = new E2bSandboxHandle(this, connection, id, uid, profile, findProfile(profile).approval);
+			const handle = new E2bSandboxHandle(this, connection, id, uid, profile);
 			// E2B writes the image while the sandbox is paused for a moment; its own short timeout must not run out meanwhile.
 			const release = await this.holdFor(handle, { refresh: false });
 			try {

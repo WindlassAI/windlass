@@ -38,8 +38,6 @@ export function plannerMachines(machines: MachineSummary[], screenshots = true) 
 		turns: m.turns,
 		host: m.host,
 		freeDiskBytes: m.freeDiskBytes,
-		allowedProfiles: m.allowedProfiles,
-		commandSandbox: m.commandSandbox,
 		egress: m.egress,
 		screenshots: screenshots && m.screenshots,
 		harnesses: m.harnesses?.map(

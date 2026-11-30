@@ -18,15 +18,7 @@ import {
 import { PlatformChecks } from "./platform-checks.js";
 import { StepCounter } from "./platform-steps.js";
 
-import {
-	allCodexModes,
-	codexDefaultMode,
-	codexModes,
-	innerModesReason,
-	refusesSandboxEscape,
-	SANDBOX_ESCAPE_REFUSED,
-	sandboxEscapeNote,
-} from "./codex-modes.js";
+import { CODEX_MODE } from "../contract/profiles.js";
 import { errorText } from "../util.js";
 
 function unsupported(input: RunTurnInput): string | undefined {
@@ -39,20 +31,7 @@ function unsupported(input: RunTurnInput): string | undefined {
 	).find(key => input[key] !== undefined);
 }
 
-/**
- * Refuses without asking. codex-acp 2.9.0 offers "decline" (go on without it) for some commands and only
- * "cancel" (end the turn) for others and for edits; either is a refusal.
- */
-function refuse(params: Fields) {
-	const options = objects(params.options);
-	const chosen = (
-		options.find(o => o.optionId === "decline" && o.kind === "reject_once") ??
-		options.find(o => o.kind === "reject_once")
-	)?.optionId;
-	return { outcome: typeof chosen === "string" ? { outcome: "selected", optionId: chosen } : { outcome: "cancelled" } };
-}
-
-/** The answer to an agent's permission request outside the Codex sandbox-escape refusal; exported for scripts/harness-check.ts. */
+/** The answer to an agent's permission request; exported for scripts/harness-check.ts. */
 export async function permission(params: Fields, input: RunTurnInput, signal: AbortSignal, profile: AcpProfile) {
 	const name = profile.name;
 	const tool = object(params.toolCall);
@@ -283,18 +262,6 @@ function codexModelError(update: Fields): { status?: number; final: boolean } | 
 	return { ...(status !== undefined && { status }), final: error.willRetry === false };
 }
 
-/** Modes the sandbox profile decides (Codex): a mode the agent did not take, or one the profile does not allow, ends the turn. */
-interface ProfileModes {
-	/** The modes this profile allows, in the order shown. */
-	allowed: (profile: SandboxProfileId) => SessionMode[];
-	/** The mode a turn asks for when none was chosen. */
-	initial: (profile: SandboxProfileId) => string;
-	/** Every mode by its name, for the note when the agent switches to one the profile does not allow. */
-	all: readonly SessionMode[];
-	/** Why the turn cannot run when the agent did not open in or switch to the requested mode. */
-	refusal: string;
-}
-
 /** One agent's departures from plain ACP, so that the turn below reads what each does instead of comparing ids. */
 interface AcpQuirks {
 	/** The variable naming the turn's model before the process starts (`turnEnv`). */
@@ -308,9 +275,8 @@ interface AcpQuirks {
 	 * fronts the adapter. codex-acp takes an `acp` server itself, on a random port Codex's requirements.toml cannot allow.
 	 */
 	mcpNeedsBridge: boolean;
-	profileModes?: ProfileModes;
-	/** Permission requests refused without asking where each would leave the agent's own sandbox, with the timeline's note. */
-	escape?: { refuses: (profile: SandboxProfileId) => boolean; note: (kind: unknown) => string };
+	/** The modes the platform holds the agent to, in the order shown (Codex): a mode it did not take, or another it switched to, ends the turn. */
+	fixedModes?: readonly SessionMode[];
 	/** A model error that ended the prompt, read from a `session_info_update`: the agent shows it only as text and answers `end_turn`. */
 	modelError?: (update: Fields) => { status?: number; final: boolean } | null;
 	/** The provider's rate-limit window, read from a `usage_update`'s `_meta`. */
@@ -346,13 +312,8 @@ const QUIRKS: Record<AcpProfile["id"], AcpQuirks> = {
 			params: { providerId: "openai", apiType: "openai", baseUrl: "http://127.0.0.1:17892/codex/v1", headers: {} },
 		},
 		mcpNeedsBridge: true,
-		profileModes: {
-			allowed: profile => codexModes(profile),
-			initial: codexDefaultMode,
-			all: allCodexModes,
-			refusal: innerModesReason,
-		},
-		escape: { refuses: refusesSandboxEscape, note: sandboxEscapeNote },
+		// Its own sandbox stays off: the container is the boundary, and nothing inside it lets a second one start.
+		fixedModes: [CODEX_MODE],
 		modelError: codexModelError,
 		errorInfo: true,
 		wrapsProviderErrors: false,
@@ -509,22 +470,17 @@ export class AcpHarness implements Harness {
 			redactor,
 			signal: input.signal,
 			force: input.forceChecks,
-			// Where the agent's own commands are confined (`sandboxedOn`), its checks are too, and change no more than they can.
-			isolated: profile.sandboxedOn.includes(handle.profile),
-			readOnly: profile.readOnlyInWorkspace,
 		});
 		let configs = optionsOf([]);
 		let modes = modeSelection(null, []);
-		// A mode the profile does not allow (`AcpQuirks.profileModes`), reported by the agent: the turn ends and the process is stopped.
+		// A mode the platform does not hold the agent to (`AcpQuirks.fixedModes`), reported by the agent: the turn ends and the process is stopped.
 		let forbidden: string | null = null;
 		const forbid = (mode: string) => {
 			if (forbidden !== null) return;
-			const named = quirks.profileModes?.all.find(m => m.id === mode)?.name ?? mode;
-			forbidden = `${profile.name} switched to the mode “${named}”, which this sandbox profile does not allow. The turn was stopped.`;
+			forbidden = `${profile.name} switched to the mode “${mode}”, which it does not run in here. The turn was stopped.`;
 			rpc.end(forbidden);
 		};
-		const allowedMode = (mode: unknown) =>
-			!quirks.profileModes || quirks.profileModes.allowed(handle.profile).some(m => m.id === mode);
+		const allowedMode = (mode: unknown) => !quirks.fixedModes || quirks.fixedModes.some(m => m.id === mode);
 		// The mode the agent last reported in a current_mode_update, for the session/set_mode path below.
 		let reportedMode: string | undefined;
 		const readConfigs = (raw: unknown, freshSession = false) => {
@@ -605,15 +561,14 @@ export class AcpHarness implements Harness {
 					if (update.sessionUpdate === "config_option_update") {
 						const reported = objects(update.configOptions).find(option => option.category === "mode")?.currentValue;
 						if (reported !== undefined && !allowedMode(reported)) return forbid(text(reported));
-						const profileModes = quirks.profileModes;
-						if (profileModes)
+						const fixedModes = quirks.fixedModes;
+						if (fixedModes)
 							update.configOptions = objects(update.configOptions).map(option =>
 								option.category !== "mode"
 									? option
 									: {
 											...option,
-											options: profileModes
-												.allowed(handle.profile)
+											options: fixedModes
 												.filter(mode => configChoices(option).some(choice => choice.id === mode.id))
 												.map(mode => ({ value: mode.id, name: mode.name, description: mode.description })),
 										},
@@ -638,13 +593,6 @@ export class AcpHarness implements Harness {
 					if (method !== "session/request_permission") throw new MethodNotFound(method);
 					if (phase !== "running" || params.sessionId !== result.windlassSessionId)
 						return { outcome: { outcome: "cancelled" } };
-					if (quirks.escape?.refuses(handle.profile)) {
-						const note = quirks.escape.note(object(params.toolCall).kind);
-						input.onAcpNote?.(note);
-						// A work item's turn ends at the first one: the step fails with the platform's note, never the agent's words.
-						if (input.unattended) endForEscape(note);
-						return refuse(params);
-					}
 					asking++;
 					try {
 						return await permission(params, input, AbortSignal.any([questions.signal, withdrawn]), profile);
@@ -661,24 +609,16 @@ export class AcpHarness implements Harness {
 			rpc.notify("session/cancel", { sessionId: result.windlassSessionId });
 			cancelDeadline = setTimeout(() => rpc.end("The agent did not answer the stop request."), 10_000);
 		};
-		// The agent asked to leave its sandbox during a work item's turn (above): the turn is stopped, and fails with the platform's note.
-		let escaped: string | null = null;
-		const endForEscape = (note: string) => {
-			if (escaped !== null) return;
-			escaped = note;
-			questions.abort();
-			sendCancel();
-		};
 		// The agent went past the turn's step limit (above): the turn is stopped, and ends unresolved.
 		const stopAtLimit = () => {
-			if (acp.stepLimit !== undefined || escaped !== null) return;
+			if (acp.stepLimit !== undefined) return;
 			acp.stepLimit = input.maxSteps;
 			questions.abort();
 			sendCancel();
 		};
 		// The platform ends the turn for the agent (`ended`): it went quiet, or said it gave up on the provider.
 		const endFor = (reason: string, message: string) => {
-			if (ended !== null || escaped !== null || phase !== "running") return;
+			if (ended !== null || phase !== "running") return;
 			ended = { reason, message };
 			questions.abort();
 			sendCancel();
@@ -706,7 +646,7 @@ export class AcpHarness implements Harness {
 				? machineLoginMessage(profile, this.machine)
 				: "Check the provider key in Settings.";
 		try {
-			if (!isTurnSandbox(handle) || !profile.profiles.includes(handle.profile))
+			if (!isTurnSandbox(handle))
 				throw new Error(`${profile.name} requires a supported sandbox.`);
 			if (input.unattended && !profile.items)
 				throw new Error(itemHarnessProblem(profile.id) ?? `${profile.name} does not run work items.`);
@@ -790,11 +730,12 @@ export class AcpHarness implements Harness {
 			const fresh = prior && result.resumed === false ? input.fresh : undefined;
 			const sessionId = result.windlassSessionId;
 			if (!sessionId) throw new Error(`${profile.name} returned no session id.`);
-			const strict = quirks.profileModes;
-			const requested = input.mode ?? (strict ? strict.initial(handle.profile) : modes.select ? modes.current : "auto");
+			const strict = quirks.fixedModes;
+			const notTaken = `${profile.name} did not take the mode it runs in here.`;
+			const requested = input.mode ?? (strict ? strict[0]!.id : modes.select ? modes.current : "auto");
 			if (strict) {
-				modes.modes = strict.allowed(handle.profile).filter(m => modes.modes.some(raw => raw.id === m.id));
-				if (!modes.modes.some(m => m.id === requested)) throw new Error(strict.refusal);
+				modes.modes = strict.filter(m => modes.modes.some(raw => raw.id === m.id));
+				if (!modes.modes.some(m => m.id === requested)) throw new Error(notTaken);
 			}
 			if (input.unattended && !modes.modes.some(m => m.id === requested))
 				throw new Error(
@@ -811,8 +752,8 @@ export class AcpHarness implements Harness {
 				readConfigs(reply.configOptions);
 				modes = modeSelection(null, reply.configOptions);
 				if (strict) {
-					if (modes.current !== requested) throw new Error(strict.refusal);
-					modes.modes = strict.allowed(handle.profile).filter(m => modes.modes.some(raw => raw.id === m.id));
+					if (modes.current !== requested) throw new Error(notTaken);
+					modes.modes = strict.filter(m => modes.modes.some(raw => raw.id === m.id));
 				}
 				if (!modes.current || !modes.modes.some(m => m.id === modes.current))
 					throw new Error(`${profile.name} did not acknowledge its mode.`);
@@ -824,7 +765,7 @@ export class AcpHarness implements Harness {
 				const opened = modes.current;
 				reportedMode = undefined;
 				await request("session/set_mode", { sessionId, modeId: chosen });
-				if ((reportedMode ?? opened) !== requested) throw new Error(strict.refusal);
+				if ((reportedMode ?? opened) !== requested) throw new Error(notTaken);
 				input.onAcpModes?.(requested, modes.modes);
 			} else {
 				input.onAcpModes?.(chosen, modes.modes, chosen === requested ? undefined : requested);
@@ -930,7 +871,6 @@ export class AcpHarness implements Harness {
 				if (
 					acp.stopReason !== "end_turn" ||
 					steps.reached ||
-					escaped !== null ||
 					ended !== null ||
 					input.signal?.aborted
 				)
@@ -1010,9 +950,7 @@ export class AcpHarness implements Harness {
 			phase = "ended";
 			acp.steps = steps.steps;
 			clearInterval(idle);
-			if (escaped !== null && !input.signal?.aborted)
-				result.failure = { reason: SANDBOX_ESCAPE_REFUSED, message: escaped };
-			else if (ended !== null && !input.signal?.aborted) result.failure = ended;
+			if (ended !== null && !input.signal?.aborted) result.failure = ended;
 			questions.abort();
 			stream.flush();
 			if (run && isTurnSandbox(handle)) {

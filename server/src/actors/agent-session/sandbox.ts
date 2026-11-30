@@ -426,7 +426,7 @@ export async function readyRecipe(
 ): Promise<SpareRecipe | undefined> {
 	if (
 		!meta.repoUrl ||
-		!spareProfile(meta.profile, meta.harness) ||
+		!spareProfile(meta.profile) ||
 		meta.environmentBuild ||
 		(purpose !== "resume" && (meta.windlassSessionId || meta.pushedHead)) ||
 		meta.origin?.role === "reviewer" ||
@@ -534,7 +534,6 @@ export async function openSandbox(
 		}
 		const making = Date.now();
 		// What is known of a setup run, and of the Windlass that was asked, was the old sandbox's.
-		meta.accountSecrets = null;
 		meta.snapshotCommit = null;
 		meta.environment = null;
 		meta.setupDue = null;
@@ -557,15 +556,13 @@ export async function openSandbox(
 				await holdSandbox(c, meta, false);
 			}
 		}
-		// In the user's words: where, and Strict or Open. The provider and its layers are in the panel's "How it's isolated".
-		const isolation = layer.sandboxes.profile(meta.profile).name;
 		note(
 			c,
 			turn,
 			"info",
 			meta.place.kind === "hosted"
-				? `Starting a hosted sandbox (${isolation})`
-				: `Starting on ${meta.machineName ? `‘${meta.machineName}’` : "your machine"} (${isolation})`,
+				? "Starting a hosted sandbox"
+				: `Starting on ${meta.machineName ? `‘${meta.machineName}’` : "your machine"}`,
 		);
 		// Hold the layer before awaiting the create. Concurrent deletion can invalidate actor state.
 		const vars = c.vars;

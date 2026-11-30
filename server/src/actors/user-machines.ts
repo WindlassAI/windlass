@@ -22,7 +22,6 @@ import { BUILT_IN_STORE_LIMITS } from "../sandbox/store-limits.js";
 import { codeDigest } from "../runner-keys.js";
 import { compactReport, type CatalogId } from "../runner/catalog.js";
 import { MACHINE_ID, MIN_RUNNER_VERSION, PAIRING_TTL_MS, versionAtLeast } from "../runner/control.js";
-import { MACHINE_PROFILES } from "../runner/protocol.js";
 import { createGrant, isActorGone } from "./internal.js";
 import type { MachineUpdate } from "./machine.js";
 import { asPairingError, pairingGone } from "./machine-pairing.js";
@@ -189,11 +188,7 @@ export async function listMachines(c: {
 				}))
 				.sort((a, b) => b.usedAt - a.usedAt),
 			freeDiskBytes: report?.freeDiskBytes ?? null,
-			commandSandbox: report?.commandSandbox ?? null,
-			...(report && {
-				egress: report.egress ?? "open",
-				allowedProfiles: report.allowedProfiles ?? [...MACHINE_PROFILES],
-			}),
+			...(report && { egress: report.egress ?? "open" }),
 			...(report?.egressDomains && { egressDomains: report.egressDomains }),
 			...(report?.claudeRelay && { claudeRelay: true as const }),
 			...(harnesses && { harnesses }),

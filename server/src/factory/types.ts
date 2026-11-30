@@ -751,8 +751,6 @@ export type StepFact =
 			/** Retain the refused delivery and its sources for explicit owner approval. */
 			untrustedRefusal?: UntrustedRefusal;
 			providerRefusal?: ItemProviderRefusal;
-			/** Platform-authored explanation of a refused sandbox escape. */
-			escaped?: string;
 			/** Sandbox setup failed before the agent ran. */
 			sandboxFailed?: string;
 			/** Measured hosted memory and limit in MiB, plus the sandbox size. */

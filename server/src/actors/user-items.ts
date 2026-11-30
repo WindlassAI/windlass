@@ -42,7 +42,7 @@ import {
 import type { Connections } from "../sandbox/connected-default.js";
 import { type DefaultDestination, checkRunPlace, placeMachines } from "../factory/default-place.js";
 import { isBranchName } from "../github/git.js";
-import type { SessionRepository } from "../contract.js";
+import { readStored, type SessionRepository } from "../contract.js";
 import {
 	windlassProvider,
 	hostedProvider,
@@ -313,7 +313,7 @@ export async function loadItems(db: RawAccess): Promise<ItemsState> {
 	for (const row of await db.execute<{ summary: string; key: string | null; sent: string | null; changed: number }>(
 		"SELECT summary, key, sent, changed FROM items",
 	)) {
-		const summary = JSON.parse(row.summary) as ItemSummary;
+		const summary = readStored<ItemSummary>(row.summary);
 		changed.set(summary.id, row.changed);
 		summary.origin ??= null;
 		summary.mode ??= "single";
@@ -2179,15 +2179,13 @@ async function childLaunch(
 	task: PlanSubtask,
 	route: PlacementRoute,
 	warm: string[],
-	defaultProfile: SandboxProfileId,
 	agentModels: () => Promise<AgentModels>,
 	repositoryId: GithubId,
 ): Promise<ReturnType<typeof choosePlacement>> {
 	const [row] = await c.db.execute<{ placement: string }>("SELECT placement FROM child_launch WHERE id=?", id);
-	const pinned: ChildPlacement | undefined = row && JSON.parse(row.placement);
+	const pinned = row && readStored<ChildPlacement>(row.placement);
 	const inventory = await placementInventory(c, agentModels, { [task.repo ?? ""]: repositoryId }, repositoryId);
 	inventory.defaults = context;
-	inventory.defaultProfile = pinned?.profile ?? defaultProfile;
 	const selected = choosePlacement(
 		task,
 		pinned ? { preferred: pinned.place, alternatives: [], names: { [placeKey(pinned.place)]: pinned.name } } : route,
@@ -2353,7 +2351,6 @@ export const itemActions = {
 					task,
 					route,
 					job.warm ?? [],
-					session.profile,
 					agentModels,
 					target.id,
 				);

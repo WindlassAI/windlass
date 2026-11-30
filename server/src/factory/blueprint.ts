@@ -43,7 +43,6 @@ import {
 	subtaskHarness,
 	unsupportedParts,
 	unattendedKeys,
-	agentProfileProblem,
 	agentOf,
 } from "./feature-plan.js";
 import {
@@ -347,7 +346,7 @@ function askRunPlace(c: Change, reason: string) {
 	const hosted = !c.item.awaitingReviewer && run?.place !== "hosted" && run?.fallback === "hosted" && !c.item.useHosted;
 	// A recovered run keeps its filed place, even if no machine is available yet.
 	const choices: Question["choices"] = [choice("wait")];
-	if (hosted) choices.push(hostedChoice(run?.agent));
+	if (hosted) choices.push(hostedChoice());
 	choices.push(choice("give_up"));
 	ask(c, "run_place", reason, choices, null, null);
 }
@@ -611,8 +610,6 @@ function apply(c: Change, fact: Fact): boolean {
 			const next = { ...task, agent };
 			reviewPart(next, item.context, item.place, !!plan.overflow, fact.inventory);
 			if (!agent) delete next.agent;
-			const problem = agentProfileProblem(next);
-			if (problem) throw new PlanError(problem);
 			if (next.placementProblem) throw new PlanError(next.placementProblem);
 			for (const p of [plan, item.approvedPlan]) {
 				const kept = p?.subtasks.find(s => s.key === fact.key);
@@ -1357,15 +1354,6 @@ function turnEnded(c: Change, fact: Extract<Fact, { kind: "turn_ended" }>): void
 		});
 	if (unmeasured) return ask(c, "budget", unmeasured, [...handOver(item), choice("give_up")], "tokens", null);
 
-	if (fact.escaped)
-		return ask(
-			c,
-			"turn_refused",
-			sandboxEscapeQuestion(item, fact.escaped),
-			[...handOver(item), choice("give_up")],
-			null,
-			null,
-		);
 	const result = gateResult(fact.outcome, fact.verified, kind === "run_checks");
 	// Refused on "Docker, hardened" for someone else's text: the person may run that very turn anyway, labelled only.
 	if (fact.refused && fact.untrustedRefusal?.sources.length) {
@@ -1537,19 +1525,6 @@ function finishGate(
 /** Keep the agent's words in Question.asked, separate from the platform message. */
 const AGENT_ASKS = "The agent stopped to ask you a question before it goes on.";
 
-/**
- * The question when the agent asked to leave its sandbox in "Strict" (`sandboxedOn`). A part of a Plan-first item
- * runs as a child item placed when it started, and cannot move to another isolation: it is given up, and the
- * feature filed again on "Open" (a part takes Open unless Strict is chosen, availability.ts `unattendedProfiles`).
- */
-export function sandboxEscapeQuestion(item: Pick<FactoryItem, "agent" | "parent">, note: string): string {
-	const name = harnessName(item.agent?.harness ?? "windlass");
-	const open = `“Open”, where ${name}'s commands run in the container without asking`;
-	return item.parent
-		? `${name} asked to leave its sandbox, which “Strict” never allows, so this part was stopped. ${note} A part cannot move to another isolation once it has started: give up, and file the feature again on ${open}.`
-		: `${name} asked to leave its sandbox, which “Strict” never allows, so the step was stopped. ${note} File the work again on ${open}, or give up.`;
-}
-
 const answeredText = (note: string) => `The person answered your question:\n\n${note}\n\nGo on with the task.`;
 
 function environmentChecks(verified: Verified): Array<{ check: VerifiedCheck; failure: EnvironmentFailure }> {
@@ -1664,8 +1639,6 @@ function proposePlan(c: Change, fact: Extract<Fact, { kind: "edit_plan" | "file_
 				if (!approved) continue;
 				if (approved.agent) task.agent = structuredClone(approved.agent);
 				else delete task.agent;
-				const problem = agentProfileProblem(task);
-				if (problem) throw new PlanError(task.title + ": " + problem);
 			}
 		if (approvedPlan && planScope(plan) !== planScope(approvedPlan)) {
 			plan.questions = plan.questions.filter(q => q.id !== "scope-change");

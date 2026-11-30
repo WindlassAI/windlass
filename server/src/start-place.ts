@@ -9,9 +9,7 @@ import {
 /** Paired machines can accept a personal launch while offline. */
 export function startProfiles(machine: MachineSummary) {
 	if (machine.warnings.some(w => w.kind === "outdated" || w.kind === "signing-disabled")) return [];
-	return machine.profiles.filter(
-		p => p.available && (!machine.allowedProfiles || machine.allowedProfiles.some(id => id === p.id)),
-	);
+	return machine.profiles.filter(p => p.available);
 }
 
 /** Also checks the shape at the action boundary before anything is stored. */
@@ -20,9 +18,7 @@ export function startPlaceProblem(place: StartPlace, machines: readonly MachineS
 	if (place?.kind !== "machine") return "Choose Hosted or one of your paired machines.";
 	const machine = machines.find(m => m.machineId === place.machineId);
 	if (!machine) return "The selected machine is no longer in your account.";
-	return startProfiles(machine).some(p => p.id === place.profile)
-		? null
-		: `“${machineLabel(machine)}” does not offer the selected profile.`;
+	return startProfiles(machine).length ? null : `“${machineLabel(machine)}” cannot make a sandbox now.`;
 }
 
 type Source = "launch" | "repository default" | "account default" | "deployment default";
@@ -56,22 +52,11 @@ export function resolveStartPlace(input: {
 		if (place.kind === "hosted") return { source, machine: null, notes };
 		if (!input.machines) return { source, machine: null, notes, pending: true };
 		const machine = input.machines.find(m => m.machineId === place.machineId);
-		const profiles = machine && startProfiles(machine);
-		if (machine && profiles?.length) {
-			if (!("profile" in place)) {
-				const saved = [input.repository, input.account].find(
-					p =>
-						p?.kind === "machine" &&
-						p.machineId === machine.machineId &&
-						profiles.some(offered => offered.id === p.profile),
-				);
-				return { source, machine, profile: saved?.kind === "machine" ? saved.profile : undefined, notes };
-			}
-			if (profiles.some(p => p.id === place.profile)) return { source, machine, profile: place.profile, notes };
-		}
+		const profile = machine && startProfiles(machine)[0];
+		if (machine && profile) return { source, machine, profile: profile.id, notes };
 		notes.push(
 			machine
-				? `The machine or profile from your ${source} is unavailable on “${machineLabel(machine)}”.`
+				? `The machine from your ${source}, “${machineLabel(machine)}”, cannot make a sandbox now.`
 				: `The machine from your ${source} is no longer paired.`,
 		);
 	}

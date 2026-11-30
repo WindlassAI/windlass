@@ -17,12 +17,8 @@
  * goes into Windlass's own environment, where a server's definition reads it, and it is named in
  * `withholdEnv`, so no command the agent runs is given it. An MCP server a project names reads it
  * the same way, once its user has approved that server, and the question about such a server says
- * so. Where the agent's commands are not held in Windlass's sandbox, a withheld variable can still
- * be read from Windlass's process, so there such a secret stays out of Windlass's environment
- * altogether, MCP servers go without it, and the settings page says so (`accountSecretReach`): the
- * line a repository's secrets keep. "agent" is also the agent's commands: its user chose that
- * whatever a command can read may be read, so it is handed over in every sandbox, and a server that
- * reads it starts where commands are not sandboxed too.
+ * so. Withholding keeps it out of a command's environment and no more (repo-secrets.ts). "agent" is
+ * also the agent's commands.
  *
  * One name, two secrets. A session on a repository that has a secret of the same name as one of the
  * account's is handed the repository's, with its value and its scope, and not the account's: what
@@ -41,17 +37,12 @@ import {
 	type AccountSecret,
 	type AccountSecrets,
 	MAX_ACCOUNT_SECRETS,
-	type SandboxProfile,
-	type SecretReach,
 	type SecretScope,
 } from "./contract.js";
 import {
-	type CommandSandbox,
 	type OpenedSecret,
 	SecretProblem,
 	type WindlassSecrets,
-	commandSandbox,
-	secretReach,
 	windlassEnvironment,
 } from "./repo-secrets.js";
 import type { DefaultsDb } from "./repository-defaults.js";
@@ -73,31 +64,6 @@ export const ACCOUNT_SECRETS_TABLE = `
 	)
 `;
 
-// ---------------------------------------------------------------------------------------------
-// Whom they reach
-// ---------------------------------------------------------------------------------------------
-
-type Promises = Pick<SandboxProfile, "approval" | "commandNetwork" | "commandsCanReadAccessToken">;
-
-export function accountSecretReach(scope: SecretScope, profile: Promises): SecretReach {
-	return secretReach(scope, profile, "account");
-}
-
-/**
- * Why a sandbox of `profile` hands MCP servers only some of the account's secrets, in a sentence
- * for a session's panel; null where every one of them is handed over.
- */
-export function accountSecretsNote(profile: Promises): string | null {
-	const sandbox: CommandSandbox = commandSandbox(profile);
-	const only =
-		"Of your account's secrets, MCP servers are given only those that are also for the agent's commands in this sandbox";
-	if (sandbox === "none")
-		return `${only}: the agent's commands run here without Windlass's sandbox, where a command can read whatever Windlass was handed for an MCP server from Windlass's own process. A server that reads another one does not start.`;
-	if (sandbox === "unknown")
-		return `${only}: it has not been established that Windlass can sandbox the agent's commands here, and a command it cannot sandbox can read whatever Windlass was handed for an MCP server from Windlass's own process. A server that reads another one does not start.`;
-	return null;
-}
-
 /** A secret of the account with its value, as a session holds it in memory for one turn. */
 export interface OpenedAccountSecret {
 	name: string;
@@ -114,19 +80,15 @@ export function accountSecretsFor(
 }
 
 /**
- * What a turn's Windlass gets of its repository's secrets and of the account's, in a sandbox of
- * `profile` (`windlassEnvironment`, repo-secrets.ts). An account's secret is handed over as a
- * repository's secret of its scope is: one for MCP servers only where commands are held in
- * Windlass's sandbox, and named in `withholdEnv`; one that is also for the agent's commands
- * everywhere. One whose name a secret of the repository has is left out, whatever becomes of the
- * repository's.
+ * What a turn's Windlass gets of its repository's secrets and of the account's (`windlassEnvironment`,
+ * repo-secrets.ts). An account's secret is handed over as a repository's secret of its scope is. One whose
+ * name a secret of the repository has is left out, whatever becomes of the repository's.
  */
 export function turnEnvironment(
 	repository: readonly OpenedSecret[],
 	account: readonly OpenedAccountSecret[],
-	profile: Promises,
 ): WindlassSecrets {
-	return windlassEnvironment([...repository, ...accountSecretsFor(account, repository)], profile);
+	return windlassEnvironment([...repository, ...accountSecretsFor(account, repository)]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -192,19 +154,16 @@ export async function accountSecretNames(db: DefaultsDb): Promise<Set<string>> {
 }
 
 /**
- * The account's secrets as a client is sent them: the name, the scope, when each last changed, what
- * it reaches in a sandbox of `profile` made now, and the repositories that have a secret of their own under
- * its name. The value's column is not read, so no value can be in the answer. `repositories` are
+ * The account's secrets as a client is sent them: the name, the scope, when each last changed, and
+ * the repositories that have a secret of their own under its name. The value's column is not read, so no value can be in the answer. `repositories` are
  * the rows of the repositories' secrets that share a name with one of these: the key
  * ("github:<GitHub's id>") and what the repository was called when it was saved.
  */
 export function listedAccountSecrets(
 	rows: ReadonlyArray<{ name: string; scope: string; updated_at: number }>,
 	repositories: ReadonlyArray<{ name: string; project: string; label: string }>,
-	profile: SandboxProfile,
 ): AccountSecrets {
 	return {
-		profile: profile.id,
 		secrets: rows.map((row): AccountSecret => {
 			const name = String(row.name);
 			const scope: SecretScope = row.scope === "agent" ? "agent" : "setup";
@@ -215,7 +174,6 @@ export function listedAccountSecrets(
 				name,
 				scope,
 				updatedAt: Number(row.updated_at),
-				reach: accountSecretReach(scope, profile),
 				repositories: [...new Set(shared)].sort((a, b) => a.localeCompare(b)),
 			};
 		}),

@@ -53,8 +53,7 @@ export interface PendingQuestion {
 	 * Set when the question is the platform's own about a request of the agent's to publish the
 	 * session's work: what would be committed, pushed and opened. `messageId` and `callId` name the
 	 * agent's call, `subject` is the pull request's title, `details` are the platform's sentences
-	 * about what allowing means, and the choices are "once", "session" (which turns
-	 * `SessionSummary.publishUnasked` on) and "deny", whose note goes to the agent. Nothing of it is in
+	 * about what allowing means, and the choices are "once" and "deny", whose note goes to the agent. Nothing of it is in
 	 * Windlass's events: what became of it is a `platform` item, and the call's own result.
 	 */
 	publish?: QuestionPublish;
@@ -145,9 +144,4 @@ export interface SessionServers {
 	servers: SessionServer[];
 	/** What forgetting an approval does and does not do where this session runs, in a sentence or two. */
 	forgetting: string;
-	/**
-	 * Set where this session's sandbox hands MCP servers only some of the account's secrets, and says
-	 * which and why: a server of the user's own that reads another one does not start there.
-	 */
-	accountSecrets?: string | null;
 }

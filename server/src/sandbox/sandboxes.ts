@@ -40,9 +40,8 @@ import {
 	docker,
 	randomId,
 } from "./docker.js";
-import { PROFILE_RUN_FLAGS } from "./docker-flags.js";
-import { codexDefaultMode } from "./codex-modes.js";
-import { SESSION_VOLUME_PROFILES, commonRunFlags, resourceFlags, findProfile, profilesFor } from "./profiles.js";
+import { commonRunFlags, resourceFlags, profilesFor } from "./profiles.js";
+import { CODEX_MODE, currentProfile } from "../contract/profiles.js";
 import {
 	type Answer,
 	type InternalExecResult,
@@ -138,10 +137,6 @@ export class DockerSandboxHandle implements TurnSandbox {
 	}
 
 	readonly modelKeyRelay?: TurnSandbox["modelKeyRelay"];
-
-	get approval(): "auto" | "full" {
-		return findProfile(this.profile).approval;
-	}
 
 	get container(): string {
 		return containerName(this.id);
@@ -404,7 +399,7 @@ interface Inspected {
 	 */
 	ownData: boolean;
 	/**
-	 * A Windlass sandbox of SESSION_VOLUME_PROFILES that mounts another data volume there: the user's
+	 * A Windlass sandbox that mounts another data volume there: the user's
 	 * shared one, as before own volumes, or as a runner makes for a server that did not name
 	 * `session-volumes`. Its commands can read the other sessions' data (`connect`).
 	 */
@@ -615,7 +610,8 @@ export class DockerSandboxes implements Sandboxes {
 			Number(memory) === unit.memoryBytes &&
 			Number(swap) === unit.memoryBytes &&
 			Number(pids) === unit.pids;
-		const profile = labels[LABEL + ".profile"] as SandboxProfileId,
+		// A container made with a former profile is one of this place's profile now (contract/profiles.ts).
+		const profile = currentProfile(labels[LABEL + ".profile"] ?? "") as SandboxProfileId,
 			uid = labels[LABEL + ".uid"];
 		const data = (mounts ?? []).find(mount => mount.Destination === DATA_DIR);
 		const windlass =
@@ -629,7 +625,7 @@ export class DockerSandboxes implements Sandboxes {
 			uid,
 			session: labels[LABEL + ".session"],
 			ownData,
-			sharedData: ownName !== undefined && SESSION_VOLUME_PROFILES.includes(profile) && data !== undefined && !ownData,
+			sharedData: ownName !== undefined && data !== undefined && !ownData,
 			// Absent on a container made before every one was labelled with its image.
 			screenshots: variantLabel in labels ? labels[variantLabel] === "shots" : undefined,
 			snapshot: sourceFromLabels(labels),
@@ -641,9 +637,9 @@ export class DockerSandboxes implements Sandboxes {
 
 	/** The data directory is a volume of the user's (wlp-user-<uid>): it outlives every sandbox. */
 	readonly sessionsLiveInSandbox = false;
-	/** Except where the profile gives each sandbox its own (SESSION_VOLUME_PROFILES), as the hosted provider's does. */
-	async privateSessionData(profile: SandboxProfileId): Promise<boolean> {
-		return this.options.ownVolumeName !== undefined && SESSION_VOLUME_PROFILES.includes(profile);
+	/** Except where the provider gives each sandbox its own, as the hosted provider does. */
+	async privateSessionData(): Promise<boolean> {
+		return this.options.ownVolumeName !== undefined;
 	}
 	/** A container runs until it is stopped. */
 	readonly idleStopMs = null;
@@ -682,8 +678,8 @@ export class DockerSandboxes implements Sandboxes {
 	}
 
 	profiles(): SandboxProfile[] {
-		return profilesFor("docker", undefined, this.relayOn === true).map(p =>
-			this.options.hostedKeys && p.id === "docker-hardened" ? { ...p, platformKeys: true } : p,
+		return profilesFor("docker", "open", this.relayOn === true).map(p =>
+			this.options.hostedKeys ? { ...p, platformKeys: true } : p,
 		);
 	}
 
@@ -715,13 +711,12 @@ export class DockerSandboxes implements Sandboxes {
 			: `[wlp] model_relay: off (the image's Windlass is not ${MODEL_RELAY_WINDLASS} or later, or could not be read): hosted Windlass turns on a Settings key or a plan cannot run${left}`;
 	}
 
-	profile(id: SandboxProfileId): SandboxProfile {
-		const profile = findProfile(id);
-		return { ...profile, layers: [...profile.layers] };
+	profile(): SandboxProfile {
+		return this.profiles()[0]!;
 	}
 
 	/**
-	 * `ownData` false: a sandbox of SESSION_VOLUME_PROFILES mounts the user's shared volume all the same,
+	 * `ownData` false: a Windlass sandbox mounts the user's shared volume all the same,
 	 * as a runner makes them for a server that did not name `session-volumes`, which would not know that
 	 * the data went with the sandbox. Left out: it gets one of its own where the provider makes them
 	 * (`DockerSandboxOptions.ownVolumeName`).
@@ -739,9 +734,6 @@ export class DockerSandboxes implements Sandboxes {
 		if (harness !== input.harness) throw new SandboxUserError(`${agent.name} runs only on a machine offering it.`);
 		if (harness && this.options.machine === null && !this.options.hostedKeys)
 			throw new SandboxUserError("Hosted agents need a configured platform model relay.");
-		const supported =
-			this.options.machine === null ? input.profile === "docker-hardened" : agent.profiles.includes(input.profile);
-		if (harness && !supported) throw new SandboxUserError(`${agent.name} requires the hardened ${agent.name} image.`);
 		// Hosted, an agent whose screenshots image the deployment does not list gets its base image (hosted-settings.ts).
 		const screenshots =
 			!!input.screenshots &&
@@ -754,24 +746,19 @@ export class DockerSandboxes implements Sandboxes {
 						.catch(() => null)
 				: null;
 		const image = selected?.image ?? base;
-		const profile = findProfile(input.profile);
-		const flags = PROFILE_RUN_FLAGS[input.profile];
-		if (!profile.available || flags === undefined)
-			throw new SandboxUserError(
-				`The sandbox "${profile.name}" is not available: ${profile.unavailableReason ?? "not supported here"}`,
-			);
+		if (input.profile !== "docker-hardened") throw new SandboxUserError("That sandbox is not made on Docker.");
 		// Older runners adopt only wlp-session-<12 hex>. Keep Claude sessions outside that namespace from creation.
 		if (input.reservedId && !/^[a-f0-9]{12}$/.test(input.reservedId)) throw new Error("Invalid reserved sandbox id.");
 		const id = (harness ? harness + "-" : "") + (input.reservedId ?? randomId(6));
 		const name = containerName(id);
 		// The reviewer cannot share transcripts or project-wide MCP approvals with the user's other sessions.
 		// A session whose commands run directly in the container gets a volume of its own.
-		// A spare runs repository setup before claim. Even a bubblewrap spare must never mount the shared data.
+		// A spare runs repository setup before claim, and must never mount the shared data.
 		const own =
 			!harness &&
 			!input.privateData &&
 			this.options.ownVolumeName !== undefined &&
-			(input.ownData === "required" || (SESSION_VOLUME_PROFILES.includes(input.profile) && input.ownData !== false));
+			(input.ownData === "required" || input.ownData !== false);
 		if (input.ownData === "required" && !own) throw new Error("The sandbox requires a private data volume.");
 		const volume =
 			input.privateData || harness || this.options.sessionRelay
@@ -832,13 +819,11 @@ export class DockerSandboxes implements Sandboxes {
 							...Object.entries(this.options.network.env).flatMap(([k, v]) => ["-e", k + "=" + v]),
 						]
 					: []),
-				...flags,
 				// Windlass reads its handed-in token in this container's /dev/shm.
 				...(!harness ? ["--ipc", "private"] : []),
 				...(harness ? ["--label", `${LABEL}.harness=${harness}`] : []),
 				...(relay ? ["--label", `${LABEL}.relay-session=${relay.nonce}`, ...relay.env] : []),
-				// The Codex image starts in Container access; on the Windlass sandbox profile it starts inside its own sandbox.
-				...(harness === "codex" ? ["-e", "INITIAL_AGENT_MODE=" + codexDefaultMode(input.profile)] : []),
+				...(harness === "codex" ? ["-e", "INITIAL_AGENT_MODE=" + CODEX_MODE.id] : []),
 				...(mirror ? ["--mount", mirror] : []),
 				...(volume ? ["-v", `${volume}:${DATA_DIR}`] : []),
 				image,

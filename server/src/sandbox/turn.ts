@@ -115,16 +115,10 @@ const INITIALIZE = {
  * being told to (a build tool's settings, a package manager's cache) then work in Windlass's
  * sandbox. The home in a sandbox is nobody's to keep, which is what the setting is for.
  *
- * It is said in every profile, since it applies to the commands Windlass sandboxes and to no other:
- *
- *   approval "auto"   every command is sandboxed where bubblewrap works (the profiles that promise
- *                     Windlass's sandbox, and E2B before its check where the probe passes)
- *   approval "full"   commands run directly in the sandbox machine, with its real home, until content
- *                     from the web or an MCP server is in the conversation. From then on Windlass
- *                     sandboxes them again where it can (`e2b-open`), and a tool that wrote under
- *                     the home until then would fail on a read-only one
- *   no bubblewrap     (`docker-hardened`, and E2B where the probe fails) Windlass sandboxes nothing,
- *                     so no command gets the home, and the model and the user are told nothing of it
+ * It applies to the commands Windlass itself sandboxes and to no other. In "full", the mode a session
+ * starts in, it sandboxes none: commands run directly in the sandbox machine, with its real home. In "ask"
+ * it asks first and then runs the command in its own command sandbox where that can start (an E2B microVM;
+ * not a Docker container under the default seccomp profile), and such a command gets this home.
  */
 const SANDBOX_HOME = "session";
 
@@ -336,7 +330,7 @@ class Tally {
 }
 
 class Turn {
-	private readonly approval: "ask" | "auto" | "full";
+	private readonly approval: "ask" | "full";
 	private readonly reviewerAgent: string | null;
 	private process: SandboxProcess | null = null;
 	private readonly peer: AcpConnection;
@@ -442,9 +436,8 @@ class Turn {
 		private readonly input: RunTurnInput,
 		private readonly options: TurnOptions,
 	) {
-		const mode = input.mode ?? sandbox.approval;
-		if (mode !== "ask" && mode !== sandbox.approval)
-			throw new Error("This sandbox profile does not offer that approval mode.");
+		const mode = input.mode ?? "full";
+		if (mode !== "ask" && mode !== "full") throw new Error("Windlass does not offer that approval mode.");
 		this.approval = mode;
 		// A project definition takes precedence over a named user agent. Choose the name after checkout, on every open.
 		const saved = input.reattach?.harness === "windlass" ? input.reattach.state : null;

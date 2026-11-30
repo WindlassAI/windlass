@@ -7,7 +7,7 @@ import {
 	type SandboxPlace,
 	type SandboxProfileId,
 } from "../contract.js";
-import { type Code, availability, availableProfiles, refusalText } from "../sandbox/availability.js";
+import { type Code, availability, refusalText } from "../sandbox/availability.js";
 import { initialHarnessModels, machinePayerProblem, knownHarness } from "../sandbox/harnesses.js";
 import { resolveRun, runAgent, type ResolvedRun } from "./resolve-run.js";
 import { agentModelRefusal, machineSlots, runnerProblem, windlassListAt, type AgentModels } from "./placement.js";
@@ -33,35 +33,21 @@ export function placeMachines(place: ItemPlaceDefaults["place"], machines: reado
 	return typeof place === "object" && place ? machines.filter(m => m.machineId === place.machine) : [];
 }
 
-/** Whether a work item can run this agent on the machine, in the profile named or in any (availability.ts). */
-function itemAvailability(machine: MachineSummary, harness: HarnessId, profile?: SandboxProfileId | null) {
-	return availability({
-		agent: harness,
-		role: "quick",
-		place: { kind: "machine", machine },
-		...(profile && { profile }),
-		credentials: NO_CREDENTIALS,
-	});
+/** Whether a work item can run this agent on the machine (availability.ts). */
+function itemAvailability(machine: MachineSummary, harness: HarnessId) {
+	return availability({ agent: harness, role: "quick", place: { kind: "machine", machine }, credentials: NO_CREDENTIALS });
 }
 /**
  * The rules no wait cures: the choice itself has to change, or the runner be started another way. Chosen when
  * filing, they are refused there; a saved default waits and says why, as for anything else.
  */
-const NO_WAIT_CURES: readonly Code[] = ["agent_needs_isolation", "machine_lacks_agent", "profile_unknown"];
+const NO_WAIT_CURES: readonly Code[] = ["machine_lacks_agent", "profile_unknown"];
 
 /** A machine's report says what pays for its agents; Windlass's payer is judged when its session is made (user.ts). */
 const NO_CREDENTIALS = { keys: [] };
 
-/** The profiles of the machine a work item can run this agent in, the agent's own default first. */
-export function profilesForItems(machine: MachineSummary, harness: HarnessId) {
-	const place = { kind: "machine" as const, machine };
-	return availableProfiles({ agent: harness, role: "quick", place, credentials: NO_CREDENTIALS }).flatMap(id =>
-		machine.profiles.filter(p => p.id === id),
-	);
-}
-
 export function placeProblem(policy: ItemPlaceDefaults, machines: readonly MachineSummary[]): string | null {
-	const { place, harness, machineProfile, placeFallback, machineModel, machineEffort } = policy;
+	const { place, harness, placeFallback, machineModel, machineEffort } = policy;
 	if (
 		[machineModel, machineEffort].some(
 			id => id != null && (typeof id !== "string" || !/^[\w.:/@+\[\]-]{1,200}$/.test(id)),
@@ -71,8 +57,6 @@ export function placeProblem(policy: ItemPlaceDefaults, machines: readonly Machi
 	if ((machineModel || machineEffort) && harness === "windlass") return "Choose a machine agent for this model.";
 	if (placeFallback != null && placeFallback !== "wait" && placeFallback !== "hosted")
 		return "Choose whether to wait or run hosted.";
-	if (machineProfile != null && machineProfile !== "docker-windlass-sandbox" && machineProfile !== "docker-hardened")
-		return "Choose a reported machine profile.";
 	if (harness != null && !knownHarness(harness)) return "Choose an agent from the list.";
 	if (place == null || place === "hosted") return null;
 	if (place !== "any-machine" && (typeof place !== "object" || typeof place.machine !== "string"))
@@ -82,7 +66,7 @@ export function placeProblem(policy: ItemPlaceDefaults, machines: readonly Machi
 		return place === "any-machine"
 			? "There are no paired machines."
 			: "The selected machine is no longer in your account.";
-	const verdicts = candidates.map(m => itemAvailability(m, harness ?? "windlass", machineProfile));
+	const verdicts = candidates.map(m => itemAvailability(m, harness ?? "windlass"));
 	const refused = verdicts.find(v => !v.ok);
 	if (verdicts.some(v => v.ok) || !refused || refused.ok) return null;
 	return (candidates.length > 1 ? "None of your machines can run this. " : "") + refusalText(refused);
@@ -133,8 +117,8 @@ export function checkRunPlace(
 	let refusal: DefaultDestination["refusal"];
 	for (const machine of candidates) {
 		const label = machineLabel(machine);
-		const verdict = itemAvailability(machine, harness, run.profile);
-		const profile = verdict.ok ? verdict.profile : (run.profile ?? undefined);
+		const verdict = itemAvailability(machine, harness);
+		const profile = verdict.ok ? verdict.profile : undefined;
 		const offered = machine.harnesses?.find(h => h.id === harness);
 		const runner = runnerProblem(machine.warnings);
 		const source = "machine";
