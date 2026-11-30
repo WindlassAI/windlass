@@ -216,7 +216,7 @@ function CrumbModel({ summary }: { summary: SessionSummary }) {
 	return (
 		<>
 			<span>{sessionModelWords(summary)}</span>
-			{profile ? <span>{currentMode(summary, profile).name}</span> : null}
+			{profile ? <span>{currentMode(summary).name}</span> : null}
 		</>
 	);
 }
@@ -664,7 +664,7 @@ export function Session({
 								: undefined
 						}
 						harness={summary.capabilities.models === "harness" ? HARNESS_NAMES[summary.harness ?? "windlass"] : null}
-						modes={sessionModes(summary, profile)}
+						modes={sessionModes(summary)}
 						mode={summary.mode}
 						onMode={setMode}
 						planMode={summary.capabilities.planMode ? { on: planMode, onChange: setPlanMode } : null}

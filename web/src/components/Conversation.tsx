@@ -73,7 +73,6 @@ function Working({ summary, turn }: { summary: SessionSummary; turn: TurnView | 
 
 function Empty({
 	summary,
-	profile,
 	onSuggest,
 }: {
 	summary: SessionSummary;
@@ -85,13 +84,14 @@ function Empty({
 			<Mark size={64} />
 			<h2 className="display display-small">Nothing asked of it yet</h2>
 			<p>
-				This agent will work in <strong>{profile.name}</strong>
+				This agent will work
 				{summary.repoUrl ? (
 					<>
-						, on a clone of <code>{summary.repoUrl.replace(/^https:\/\//, "")}</code>
+						{" "}
+						on a clone of <code>{summary.repoUrl.replace(/^https:\/\//, "")}</code>
 					</>
 				) : (
-					", in an empty repository"
+					" in an empty repository"
 				)}
 				. The sandbox is created when {summary.item ? "its work item sends" : "you send"} the first prompt.
 			</p>

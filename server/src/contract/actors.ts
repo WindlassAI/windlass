@@ -14,7 +14,6 @@ import type {
 	LoginProvider,
 	ModelList,
 	SandboxProfile,
-	SandboxProfileId,
 	SessionSummary,
 	UserProfile,
 } from "../contract.js";
@@ -189,7 +188,6 @@ export interface UserActions extends SlackSettingsActions, LinkedAccountsActions
 	 */
 	saveRepositorySecret(input: {
 		repositoryId: GithubId;
-		profile: SandboxProfileId;
 		name: string;
 		value?: string;
 		scope: SecretScope;
@@ -197,7 +195,6 @@ export interface UserActions extends SlackSettingsActions, LinkedAccountsActions
 	/** Deletes a secret of a repository. A sandbox whose setup command already had it keeps what that command made of it. */
 	deleteRepositorySecret(input: {
 		repositoryId: GithubId;
-		profile: SandboxProfileId;
 		name: string;
 	}): Promise<RepositorySecrets>;
 	/** Local settings survive loss of GitHub access. */

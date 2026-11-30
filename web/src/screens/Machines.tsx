@@ -484,7 +484,7 @@ function MachineRow({
 	const upgrade = settingsKeyUpgrade(machine);
 	const [open, setOpen] = useState(false);
 	const details = useId();
-	const reported = machine.commandSandbox !== null;
+	const reported = machine.profiles.length > 0;
 	const paired = relativeTime(machine.since, now);
 
 	const host = machineHostNote(machine);
@@ -610,18 +610,6 @@ function MachineRow({
 					)}
 				</div>
 				<dl className="machine-facts">
-					<div>
-						<dt>Commands sandboxed by Windlass</dt>
-						<dd>
-							{machine.commandSandbox === null ? (
-								<span className="tone-faint">not reported yet</span>
-							) : machine.commandSandbox.ok ? (
-								"yes"
-							) : (
-								<>no: {machine.commandSandbox.reason}</>
-							)}
-						</dd>
-					</div>
 					{machine.slots || machine.turns || machine.host ? (
 						<div>
 							<dt>Capacity</dt>

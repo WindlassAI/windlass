@@ -9,15 +9,13 @@ import type {
 	MachineSummary,
 	ModelList,
 	RepositoryDefaults,
-	SandboxProfileId,
 } from "@contract";
 import { useId, useState, type ReactNode } from "react";
-import { profilesForItems } from "../../../server/src/factory/default-place";
 import { hostedAgentProblem, machineHarness, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import type { ResolvedRun, RunSettings } from "../../../server/src/factory/resolve-run";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "../lib/acp";
 import { hostedItemAgentProblem, itemAgentProblem, windlassModelsAt, windlassProblem } from "../lib/availability";
-import { machineLabel, machineProfileName } from "../lib/machines";
+import { machineLabel } from "../lib/machines";
 import { effortsOf, harnessOptions } from "../lib/models";
 import {
 	SOURCE_WORDS,
@@ -105,7 +103,7 @@ function useRunInputs() {
 	const agentProblem = (
 		agent: HarnessId,
 		place: ResolvedRun["place"],
-		profile: ResolvedRun["profile"],
+		_profile: ResolvedRun["profile"],
 		model: ResolvedRun["model"],
 	): string | null => {
 		// What pays for Windlass at the run's place, as the launch check judges it.
@@ -116,11 +114,11 @@ function useRunInputs() {
 			if (!keys || !acp) return null;
 			return (
 				hostedAgentProblem(acp.id, keys, keyProfile, connectionRead.inputs?.plans.allowed ?? false) ??
-				(info ? hostedItemAgentProblem(info.profiles, keys, acp.id, profile ?? undefined) : null)
+				(info ? hostedItemAgentProblem(info.profiles, keys, acp.id) : null)
 			);
 		}
 		const machine = typeof place === "object" ? list?.find(m => m.machineId === place.machine) : null;
-		return machine ? itemAgentProblem(machine, agent, profile ?? undefined) : null;
+		return machine ? itemAgentProblem(machine, agent) : null;
 	};
 	return { info, machines, list, models, sizes, connections, modelsOf, agentProblem };
 }
@@ -145,15 +143,11 @@ function PlaceFields({
 		typeof run.place === "object"
 			? (machines.find(m => m.machineId === (run.place as { machine: string }).machine) ?? null)
 			: null;
-	const profiles = machine ? profilesForItems(machine, run.agent) : [];
 	const value = run.place === "hosted" ? "hosted" : typeof run.place === "object" ? run.place.machine : "any-machine";
 	const choose = (next: string) => {
 		if (next === "hosted") return onChange({ place: "hosted", machineProfile: null, placeFallback: null });
-		const target = machines.find(m => m.machineId === next);
-		onChange({
-			place: { machine: next },
-			machineProfile: target ? (profilesForItems(target, run.agent)[0]?.id ?? null) : null,
-		});
+		// The machine's one profile, saved with the place: it marks the place as chosen for new agents too.
+		onChange({ place: { machine: next }, machineProfile: "docker-hardened" });
 	};
 	return (
 		<div className="run-fields">
@@ -179,25 +173,6 @@ function PlaceFields({
 			</div>
 			{machine ? (
 				<>
-					<div className="field">
-						<label className="label" htmlFor={id + "-profile"}>
-							Isolation
-						</label>
-						<Select<string>
-							id={id + "-profile"}
-							menuLabel="Isolation"
-							value={run.profile ?? profiles[0]?.id ?? ""}
-							disabled={disabled}
-							onChange={next => onChange({ machineProfile: next as SandboxProfileId })}
-							options={[
-								...profiles.map(p => ({ value: p.id, label: machineProfileName(p.id) })),
-								...(run.profile && !profiles.some(p => p.id === run.profile)
-									? [{ value: run.profile, label: `${machineProfileName(run.profile)} (unavailable)`, disabled: true }]
-									: []),
-								...(!profiles.length && !run.profile ? [{ value: "", label: "None available" }] : []),
-							]}
-						/>
-					</div>
 					<div className="field">
 						<span className="label" id={id + "-offline"}>
 							When it's offline
@@ -232,8 +207,6 @@ function HostedFields({
 	onChange(patch: AccountDefaultsPatch): void;
 }) {
 	const id = useId();
-	const profiles = inputs.info?.profiles.filter(p => p.available) ?? [];
-	const profile = hosted.profile ?? profiles[0]?.id ?? "";
 	return (
 		<div className="run-fields">
 			{inputs.sizes.length > 1 ? (
@@ -248,21 +221,6 @@ function HostedFields({
 						disabled={disabled}
 						onChange={next => onChange({ hostedSize: next as ResolvedRun["size"] })}
 						options={inputs.sizes.map(size => ({ value: size.id, label: sizeLabel(size) }))}
-					/>
-				</div>
-			) : null}
-			{profiles.length > 1 ? (
-				<div className="field">
-					<label className="label" htmlFor={id + "-profile"}>
-						Hosted isolation
-					</label>
-					<Select<string>
-						id={id + "-profile"}
-						menuLabel="Hosted isolation"
-						value={profile}
-						disabled={disabled}
-						onChange={next => onChange({ profile: next as SandboxProfileId })}
-						options={profiles.map(p => ({ value: p.id, label: p.name }))}
 					/>
 				</div>
 			) : null}
@@ -443,7 +401,7 @@ function PreviousStartPlace({
 	if (!start) return null;
 	const place = start.kind === "hosted" ? "hosted" : { machine: start.machineId };
 	const label =
-		start.kind === "machine" ? `${placeName(place, inputs.list)} (${machineProfileName(start.profile)})` : "Hosted";
+		start.kind === "machine" ? placeName(place, inputs.list) : "Hosted";
 	return (
 		<p className="field-note">
 			Your previous default for new agents was {label}.{" "}
@@ -672,20 +630,13 @@ export function RepositoryOverrides({
 		void change(patch);
 	};
 	const list = inputs.modelsOf(run);
-	const machineProfile = run.place === "hosted" ? defaults.machineProfile : run.profile;
 	const placeValue = [
 		placeName(run.place, inputs.list),
 		run.place !== "hosted" && (run.fallback === "wait" ? "waits when offline" : "offers Hosted when offline"),
-		machineProfile && `Machine isolation: ${machineProfileName(machineProfile)}`,
 	]
 		.filter(Boolean)
 		.join(" · ");
-	const hostedValue = [
-		inputs.sizes.length > 1 ? sizeName(hosted.size) : null,
-		inputs.info.profiles.find(p => p.id === hosted.profile)?.name ?? inputs.info.profiles.find(p => p.available)?.name,
-	]
-		.filter(Boolean)
-		.join(" · ");
+	const hostedValue = inputs.sizes.length > 1 ? sizeName(hosted.size) : "";
 	return (
 		<div className="run-overrides">
 			<PreviousStartPlace defaults={defaults} inputs={inputs} disabled={saving} onChange={change} />

@@ -52,11 +52,11 @@ import { RepositorySetupSection } from "./RepositorySetup";
 import { SandboxState, StatusBadge } from "./Status";
 import { AgentGlyph } from "./ui";
 
-function Facts({ summary, profile, view }: { summary: SessionSummary; profile: SandboxProfile; view: SessionView }) {
+function Facts({ summary, view }: { summary: SessionSummary; profile: SandboxProfile; view: SessionView }) {
 	const id = view.windlassSessionId;
 	const [showOptions, setShowOptions] = useState(false);
 	const harness = acpHarnessName(summary);
-	const mode = currentMode(summary, profile);
+	const mode = currentMode(summary);
 	const repository = summary.repository ?? null;
 	return (
 		<section className="panel-section" aria-labelledby="panel-session">
@@ -215,7 +215,7 @@ function WhereItRuns({
 					...(paid && { paidBy: paid.plan ? ("plan" as const) : ("key" as const) }),
 					codex: summary.harness === "codex",
 					opencode: summary.harness === "opencode",
-					mode: currentMode(summary, profile),
+					mode: currentMode(summary),
 				}
 			: null;
 	const size = sizeWords(summary, platform.info?.hostedSizes);
@@ -230,7 +230,6 @@ function WhereItRuns({
 				<span className="panel-where-place" title={place}>
 					{place}
 				</span>
-				<span className="panel-where-profile">{profile.name}</span>
 				{size ? <span className="panel-where-size">{size}</span> : null}
 			</p>
 			<IsolationOutcomes

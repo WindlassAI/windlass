@@ -2,7 +2,6 @@ import { ACCOUNT_AGENTS, DEFAULT_AGENT, availableCatalog } from "../../../server
 import { resolveStartPlace } from "../../../server/src/start-place";
 import { connectedDefault } from "../../../server/src/sandbox/connected-default.js";
 import { checkRunPlace } from "../../../server/src/factory/default-place";
-import { isolationName } from "../../../server/src/contract/isolation";
 import { agentDefaultWho, defaultAgentOf, planningLine, runModelName, runOf } from "../lib/run";
 import { RunLine } from "./RunSettings";
 import { monthReset, monthState } from "../lib/hosted";
@@ -12,6 +11,7 @@ import {
 	MAX_ACCEPTANCE_CRITERIA,
 	MAX_ITEM_BODY_CHARS,
 	MAX_NOTE_CHARS,
+	CODEX_MODE,
 	MAX_PROMPT_CHARS,
 	MAX_TITLE_CHARS,
 	USAGE_LOW_SHARE,
@@ -25,8 +25,6 @@ import {
 	type MachineSummary,
 	type RepositoryDefaults,
 	type SandboxPlace,
-	type SandboxProfile,
-	type SandboxProfileId,
 	type SessionMode,
 	type SessionSummary,
 	type UsageNumbers,
@@ -58,7 +56,6 @@ import {
 	startingChoices,
 	keptModel,
 	startingModel,
-	startingProfile,
 } from "../lib/repositories";
 import { linkProps, navigate } from "../lib/router";
 import { cellId, hostedCredentialsFrom, paidByWords } from "../lib/connections";
@@ -79,15 +76,13 @@ import { allowanceState, useAccount, useAllowance, useCatalogs, useModels, useNo
 import { agentModelsOf } from "../lib/subtask-agents";
 import { ArrowUpIcon, CheckIcon, CloudIcon, MachineIcon, PlusIcon, RepoIcon, SlidersIcon, WarnIcon } from "./Icons";
 import { modeMenu } from "./Modes";
-import { codexModes } from "../../../server/src/sandbox/codex-modes.js";
 import {
 	hostedPayer,
 	capabilitiesOf,
 	subtaskHarnessProblem,
 	usesAccountModels,
-	worksWithoutAsking,
 } from "../../../server/src/sandbox/harnesses.js";
-import { HARNESS_PROFILE, itemProfilesHere, machineUnusable, onPullRequest } from "./PlaceChoice";
+import { machineUnusable, onPullRequest } from "./PlaceChoice";
 import { repositoryMenu, useBranches, useRepositorySearch, type PickedRepository } from "./RepositoryMenu";
 import { SecretsField } from "./Secrets";
 import { SetupField, useSetupDraft } from "./SetupCommand";
@@ -98,7 +93,7 @@ import { Popover } from "./ui/Popover";
 import { AgentGlyph, AgentLogo } from "./ui/Pill";
 import { RepoTile } from "./RepoTile";
 import { modelGroups as sharedModelGroups } from "./ModelPicker";
-import { AgentPill, EffortButton, IsolationChip, OptionsButton, WherePill, effortGroup } from "./TrayControls";
+import { AgentPill, EffortButton, OptionsButton, WherePill, effortGroup } from "./TrayControls";
 import { ProviderLogo } from "./AgentLogos";
 import { SplitButton } from "./ui/Button";
 import { Tooltip } from "./ui/Tooltip";
@@ -333,9 +328,6 @@ export function StartComposer({
 	>(draft?.repoUrl ? { kind: "address" } : null);
 	const [repoUrl, setRepoUrl] = useState(draft?.repoUrl ?? "");
 	const [chosenSource, setChosenSource] = useState<"github" | "address" | null>(draft?.repoUrl ? "address" : null);
-	const [profileChoice, setProfile] = useState<SandboxProfileId | null>(
-		(draft?.profile as SandboxProfileId | null | undefined) ?? null,
-	);
 	const [modelChoice, setModelChoice] = useState(draft?.model ?? "");
 	// The agent the model was picked under, and its name there: the model is kept whatever agent runs (`keptModel`).
 	const [modelFor, setModelFor] = useState<{ agent: HarnessId | null; name: string | null }>({
@@ -475,9 +467,6 @@ export function StartComposer({
 
 	const { saved, account, problem: defaultsProblem, retry } = useFilingDefaults(chosen?.repository.id ?? null);
 	const models = useModels();
-	const repositoryDefaults = startingChoices(saved.defaults, info, models.list);
-	const accountDefaults = startingChoices(account.settings?.defaults ?? null, info, models.list, "account");
-	const defaults = layerChoices(repositoryDefaults, accountDefaults);
 	const whose = (from: "repository" | "account" | null) =>
 		from === "repository" && chosen ? `${repositoryName(chosen.repository)}'s` : "your account's";
 
@@ -551,8 +540,6 @@ export function StartComposer({
 			...itemPlace,
 			harness: harnessChoice,
 			hostedSize: sizeChoice,
-			profile: profileChoice,
-			machineProfile: profileChoice,
 		},
 	};
 	// Where the item runs does not depend on its model: the place is worked out first, then the model from the list
@@ -608,7 +595,6 @@ export function StartComposer({
 			: sizeChoice !== null && sizes.some(size => size.id === sizeChoice)
 				? sizeChoice
 				: defaultSize;
-	const hostedOption = sizes.find(size => size.id === hostedSize) ?? null;
 	// The agent wanted is not the one that will run: said whenever it happens, whoever chose it.
 	const harnessProblem =
 		wantedHarness === "windlass" || wantedHarness === harness || machinesReading
@@ -653,39 +639,15 @@ export function StartComposer({
 	const itemRun = item ? runOf(modelLayers, itemRole) : null;
 	const planning = item && itemRole === "part" ? runOf(modelLayers, "planner") : null;
 
-	const launchProfile =
-		startPlace && placeChoice !== undefined && startPlace.source !== "launch" ? null : profileChoice;
-	const askedProfile =
-		launchProfile ??
-		startPlace?.profile ??
-		(destination?.place.kind === "machine" ? (destination.profile ?? null) : null);
-	/** Why the agent chosen cannot use an isolation of a machine; null when it can, and for Windlass, which the profile itself judges. */
-	const isolationProblem = (machine: MachineSummary, id: SandboxProfileId): string | null =>
-		harness === "windlass" ? null : machineProblemOf(machine, harness, id);
-	/**
-	 * The isolation another agent runs in on a machine: the one asked for where it can use it; else, for a work item,
-	 * the agent's own (Codex's is its sandbox, in Strict), and for a session Open, or whichever it can use there.
-	 */
-	const agentProfile = (machine: MachineSummary): SandboxProfileId => {
-		if (askedProfile && isolationProblem(machine, askedProfile) === null) return askedProfile;
-		if (item) return itemProfilesHere(machine, harness)[0] ?? HARNESS_PROFILE;
-		if (isolationProblem(machine, HARNESS_PROFILE) === null) return HARNESS_PROFILE;
-		return machine.profiles.find(candidate => isolationProblem(machine, candidate.id) === null)?.id ?? HARNESS_PROFILE;
-	};
-	const profile = other
-		? chosenMachine
-			? agentProfile(chosenMachine)
-			: (hostedProfile?.id ?? null)
-		: startingProfile(askedProfile, defaults, info ? { profiles: placeProfiles } : null);
+	// A place has one profile: the machine's, or Hosted's (for another agent, the one plans and keys reach).
+	const profile =
+		other && !chosenMachine
+			? (hostedProfile?.id ?? null)
+			: (placeProfiles.find(candidate => candidate.available)?.id ?? null);
 	// Plan first was chosen, and the agent chosen cannot build its parts: the item is filed as Quick, and says so.
 	const quickNote =
 		item && partProblem && info?.items?.orchestrate && itemMode === "orchestrate"
 			? `${partProblem} This one is filed as Quick.`
-			: null;
-	// An isolation chosen at launch that the agent cannot use: it runs in another, and says so.
-	const isolationNote =
-		other && chosenMachine && launchProfile && profile && launchProfile !== profile
-			? `This one runs in ${isolationName(profile)} isolation. ${isolationProblem(chosenMachine, launchProfile) ?? ""}`.trim()
 			: null;
 	const modelList = other ? options.models : windlassList;
 	const offers = (id: string) => modelList?.models.some(candidate => candidate.id === id) === true;
@@ -706,13 +668,7 @@ export function StartComposer({
 	const effort = efforts.includes(wantedEffort) ? wantedEffort : "";
 	const chosenProfile = placeProfiles.find(candidate => candidate.id === profile) ?? null;
 	const launch = launchModes(harness, chosenProfile);
-	const reportedModes =
-		harness === "codex" && chosenProfile
-			? codexModes(
-					chosenProfile.id,
-					chosenMachine ? (chosenMachine.harnesses?.find(h => h.id === "codex")?.modes ?? []) : undefined,
-				)
-			: options.modes;
+	const reportedModes = harness === "codex" && chosenProfile ? [CODEX_MODE] : options.modes;
 	const modes =
 		launch && other && reportedModes?.length
 			? {
@@ -729,14 +685,8 @@ export function StartComposer({
 		: null;
 	const setup = useSetupDraft(chosen?.repository.id ?? null);
 
-	const defaultProfile = startPlace?.profile ?? defaults.profile;
-	const profileChanged = !other && defaultProfile !== null && profile !== defaultProfile;
 	const modelChanged = !other && placedDefaults.model !== null && model !== placedDefaults.model;
 	const ignored = {
-		profile: startPlace?.profile
-			? null
-			: (repositoryDefaults.ignored.profile ??
-				(repositoryDefaults.profile === null ? accountDefaults.ignored.profile : null)),
 		model: placedRepository.ignored.model ?? (placedRepository.model === null ? placedAccount.ignored.model : null),
 	};
 	const defaultsErrors = [
@@ -879,7 +829,6 @@ export function StartComposer({
 			...(harnessChoice
 				? { harness: harnessChoice }
 				: (usedModel || usedEffort) && itemRun && { harness: itemRun.agent }),
-			...(profileChoice && { profile: profileChoice }),
 			...(usedModel && { model: usedModel }),
 			...(usedEffort && usedEffort !== "default" && { effort: usedEffort }),
 			...(sizeChoice && { hostedSize: sizeChoice }),
@@ -1006,7 +955,6 @@ export function StartComposer({
 			draft: {
 				prompt,
 				repoUrl,
-				profile: profileChoice,
 				model: modelChoice,
 				modelFor: modelFor.agent,
 				modelName: modelFor.name,
@@ -1139,39 +1087,10 @@ export function StartComposer({
 			{repoActions}
 		</div>
 	);
-	/** Whether the agent chosen can use this isolation: on a machine by its rules there, hosted where plans and keys reach. */
-	const supportsHarness = (candidate: SandboxProfile, machine: MachineSummary | null) =>
-		!other || (machine ? isolationProblem(machine, candidate.id) === null : !!candidate.platformKeys);
-	const hasAvailableProfile = placeProfiles.some(
-		candidate => candidate.available && supportsHarness(candidate, chosenMachine),
-	);
-	// Amber only where something needs doing now: Open is the user's own choice, and a saved choice that is not offered falls back without a word.
+	/** Whether the place has a sandbox the agent chosen can use: hosted, for another agent, where plans and keys reach. */
+	const hasAvailableProfile = profile !== null;
+	// Amber only where something needs doing now.
 	const sandboxWarn = defaultsErrors.length > 0 || !hasAvailableProfile;
-	const profileRows = (machine: MachineSummary | null): MenuItem[] => {
-		const here = machine === null ? chosenMachine === null : chosenMachine?.machineId === machine.machineId;
-		const list = machine ? machine.profiles : (info?.profiles ?? []);
-		return list
-			.filter(candidate => machine !== null || supportsHarness(candidate, machine))
-			.map(candidate => {
-				// A machine lists both its isolations. One the agent chosen cannot use says why, with what to do.
-				const problem = machine && candidate.available ? isolationProblem(machine, candidate.id) : null;
-				return {
-					id: candidate.id,
-					label: candidate.name,
-					// A machine's profile can be out of use for a reason its owner can fix (Docker stopped); the deployment's are never listed then.
-					description:
-						problem ??
-						(candidate.available ? candidate.summary : (candidate.unavailableReason ?? "Can't be used right now.")),
-					wrap: true,
-					disabled: !candidate.available || problem !== null,
-					checked: here && profile === candidate.id,
-					onSelect: () => {
-						setPlace(machine?.machineId ?? null);
-						setProfile(candidate.id);
-					},
-				};
-			});
-	};
 	// The hosted sizes, also while a machine is chosen: picking one moves the agent to hosted.
 	const hostedSizes = (info?.hostedSizes ?? []).filter(size => planSizes === null || planSizes.includes(size.id));
 	const hostedSizeShown = hostedSizes.length > 1 ? (hostedSize ?? startingSize(hostedSizes, savedSize, item)) : null;
@@ -1199,32 +1118,15 @@ export function StartComposer({
 				})),
 			}
 		: null;
-	const hostedChoice =
-		chosenMachine === null && chosenProfile
-			? chosenProfile
-			: (info?.profiles.find(candidate => candidate.available && candidate.id === defaultProfile) ??
-				info?.profiles.find(candidate => candidate.available));
-	const hostedWords =
-		[hostedChoice?.name, hostedSizeShown ? sizeName(hostedSizeShown) : null].filter(Boolean).join(" · ") ||
-		"Uses your daily hosted time";
-	const isolationFooter = (
+	const hostedWords = hostedSizeShown ? sizeName(hostedSizeShown) : "Uses your daily hosted time";
+	const sandboxFooter = (
 		<a className="ui-menu-action start-isolation-link" {...linkProps({ name: "docs", slug: "security" })}>
 			How sandboxes are isolated →
 		</a>
 	);
-	const profileMenu = (machine: MachineSummary | null): MenuSpec | undefined =>
-		item
-			? undefined
-			: {
-					label: machine ? `Isolation on ${machineLabel(machine)}` : "Hosted: isolation and size",
-					width: 330,
-					hints: false,
-					groups: [
-						{ id: "profiles", label: "Isolation", items: profileRows(machine) },
-						...(machine === null && sizeGroup ? [sizeGroup] : []),
-					],
-					footer: isolationFooter,
-				};
+	/** Hosted's sizes, where there is more than one to choose. */
+	const sizeMenu: MenuSpec | undefined =
+		!item && sizeGroup ? { label: "Hosted: size", width: 330, hints: false, groups: [sizeGroup], footer: sandboxFooter } : undefined;
 	const machineState = (machine: MachineSummary) =>
 		machine.status === "online"
 			? "online"
@@ -1264,7 +1166,7 @@ export function StartComposer({
 								description: hostedWords,
 								checked: chosenMachine === null,
 								onSelect: () => setPlace(null),
-								submenu: profileMenu(null),
+								submenu: sizeMenu,
 							},
 						],
 					},
@@ -1279,8 +1181,7 @@ export function StartComposer({
 								id: machine.machineId,
 								label: machineLabel(machine),
 								icon: <MachineIcon size={15} />,
-								description:
-									unusable ?? `${machineState(machine)}${isChosen && chosenProfile ? ` · ${chosenProfile.name}` : ""}`,
+								description: unusable ?? machineState(machine),
 								title: unusable ?? undefined,
 								trailing: (
 									<span className={`ui-dot ui-dot-${machine.status === "online" ? "ok" : "off"}`} aria-hidden="true" />
@@ -1289,15 +1190,13 @@ export function StartComposer({
 								tone: unusable === null && machine.status !== "online" ? ("warn" as const) : undefined,
 								checked: isChosen,
 								onSelect: () => setPlace(machine.machineId),
-								submenu: unusable === null ? profileMenu(machine) : undefined,
 							};
 						}),
 					},
 				]
-			: [
-					{ id: "profiles", label: "Isolation", note: "hosted", items: profileRows(null) },
-					...(sizeGroup && !item ? [sizeGroup] : []),
-				];
+			: sizeGroup && !item
+				? [sizeGroup]
+				: [];
 	const repoRow: MenuItem = {
 		id: "repo",
 		value: "repo",
@@ -1346,13 +1245,6 @@ export function StartComposer({
 				</>
 			) : undefined,
 		groups: [...whereChoices, { id: "repository", label: "Repository", items: [repoRow] }],
-		footer: profileChanged ? (
-			<button type="button" className="ui-menu-action start-back" onClick={() => setProfile(null)}>
-				Back to the default (
-				{startPlace?.profile && chosenMachine ? machineLabel(chosenMachine) : whose(defaults.from.profile)}:{" "}
-				{placeProfiles.find(candidate => candidate.id === defaultProfile)?.name ?? defaultProfile})
-			</button>
-		) : undefined,
 	};
 	let placeName = "Hosted";
 	if (chosenMachine) placeName = machineLabel(chosenMachine);
@@ -1623,7 +1515,7 @@ export function StartComposer({
 		</p>
 	) : null;
 	const headerNotes =
-		[harnessProblem, windlassNote, isolationNote, quickNote, kept.note].some(Boolean) ||
+		[harnessProblem, windlassNote, quickNote, kept.note].some(Boolean) ||
 		connectInUse !== null ||
 		(!other && !!ignored.model);
 	// Nothing to say above the models: no header, so no empty band.
@@ -1642,7 +1534,7 @@ export function StartComposer({
 							</p>
 						),
 				)}
-				{[harnessProblem, kept.note, windlassNote, isolationNote, quickNote].map(
+				{[harnessProblem, kept.note, windlassNote, quickNote].map(
 					note =>
 						note && (
 							<p key={note} className="tone-warn" role="status">
@@ -1668,10 +1560,7 @@ export function StartComposer({
 				{item && other ? (
 					<p className="ui-menu-note">
 						{subtaskHarnessProblem(harness) ??
-							// A part takes Open unless an isolation is chosen; where the agent sandboxes its own commands (Strict for Codex), a request to leave that sandbox ends the part.
-							(worksWithoutAsking(harness, askedProfile ?? undefined)
-								? `Windlass plans the work. ${other} can build approved parts without asking.`
-								: `Windlass plans the work. ${other} builds approved parts in its own sandbox, and a part stops if it asks to leave it.`)}
+							`Windlass plans the work. ${other} can build approved parts without asking.`}
 						{capabilitiesOf(harness).checks === "platform"
 							? " The platform runs this repository's saved checks when it ends a turn."
 							: ""}
@@ -1727,7 +1616,6 @@ export function StartComposer({
 	const agentWarn =
 		harnessProblem !== null ||
 		windlassNote !== null ||
-		isolationNote !== null ||
 		quickNote !== null ||
 		(!other && ignored.model !== null);
 
@@ -1869,23 +1757,6 @@ export function StartComposer({
 						: "Launch";
 	const launchLabel =
 		item && orchestrateOffered && busy === null ? `${launchWord} · ${ITEM_MODE_WORDS[shownItemMode].name}` : launchWord;
-
-	// The isolation chip at rest: the word, in plain ink, and one outcome line with where it runs.
-	const where = chosenMachine
-		? `Runs on ${machineLabel(chosenMachine)}.`
-		: hostedOption
-			? `Runs hosted, ${sizeName(hostedOption.id)} (${sizeSpec(hostedOption.id)}${perHour(hostedOption.usdPerHour) ? ` · ${perHour(hostedOption.usdPerHour)}` : ""}).`
-			: "Runs hosted.";
-	const signIn =
-		!other || !paidBy
-			? ""
-			: paidBy.paying
-				? ` Paid with ${paidBy.words}.`
-				: ` ${paidBy.words[0]!.toUpperCase()}${paidBy.words.slice(1)}.`;
-	const isolation =
-		!item && chosenProfile
-			? { name: chosenProfile.name, sentence: `${chosenProfile.name}: ${chosenProfile.summary} ${where}${signIn}` }
-			: null;
 
 	const modeOpen = mode !== null && OPEN_MODES.has(mode.id);
 	const modeRows: MenuItem[] =
@@ -2189,9 +2060,7 @@ export function StartComposer({
 									dot={
 										whereWarn || repoWarn
 											? "warn"
-											: profileChanged
-												? "changed"
-												: chosenMachine
+											: chosenMachine
 													? chosenMachine.status === "online"
 														? "ok"
 														: "off"
@@ -2204,9 +2073,8 @@ export function StartComposer({
 												? chosenMachine.status
 												: undefined
 									}
-									changed={profileChanged}
 									data-value={placeName}
-									data-sandbox={chosenProfile?.name ?? "none"}
+									data-sandbox={chosenProfile?.id ?? "none"}
 									data-repo={repoValue}
 								/>
 							)}
@@ -2228,11 +2096,6 @@ export function StartComposer({
 								/>
 							)}
 						/>
-						{isolation && !phone ? (
-							<IsolationChip name={isolation.name} sentence={isolation.sentence} onOpen={() => setOpen("where")} />
-						) : !settled && !item && !phone ? (
-							<span className="tray-isolation tray-isolation-pending" aria-hidden="true" />
-						) : null}
 						<SplitButton
 							type="submit"
 							className="start-launch"

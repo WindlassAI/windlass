@@ -40,7 +40,7 @@ export function Layers({
 	profile,
 	compact = false,
 }: {
-	profile: Pick<SandboxProfile, "layers" | "name">;
+	profile: Pick<SandboxProfile, "layers">;
 	compact?: boolean;
 }) {
 	const sentence =
@@ -87,20 +87,9 @@ export function accessTokenFact(profile: SandboxProfile): string {
 	// With Windlass's model relay the token file holds only a placeholder for the turn; the token stays outside.
 	if (profile.modelRelay) {
 		const where = profile.id === "daytona" ? "VM" : profile.id.startsWith("e2b") ? "microVM" : "container";
-		const reader = profile.commandsCanReadAccessToken
-			? "Commands"
-			: "The agent's commands cannot read the turn's token file. Approved local MCP servers and processes left from setup";
-		return `${reader} can read only a placeholder for this turn. With it they can make model requests on your ChatGPT plan through the relay while the turn runs (${RELAY_CAPS}). The access token never enters the ${where}.`;
+		return `Commands can read only a placeholder for this turn. With it they can make model requests on your ChatGPT plan through the relay while the turn runs (${RELAY_CAPS}). The access token never enters the ${where}.`;
 	}
-	const commands = !profile.commandsCanReadAccessToken
-		? "The agent's commands cannot read the session's access token."
-		: profile.id === "e2b"
-			? "A command you allow outside the Windlass sandbox can read the session's access token and its replacements."
-			: "Unsandboxed commands can read the session's access token and its replacements during the turn.";
-	return (
-		commands +
-		" Setup finishes before handoff. Approved local MCP servers can read each token. Each token lasts about an hour from issue."
-	);
+	return "Commands can read the session's access token and its replacements during the turn. Setup finishes before handoff. Approved local MCP servers can read each token. Each token lasts about an hour from issue.";
 }
 
 export function claudeLoginFact(profile: SandboxProfile) {
@@ -116,8 +105,8 @@ export interface Outcome {
 }
 
 /**
- * The three things a user asks of where an agent runs, as plain outcomes, from the profile's facts: whether
- * its commands are sandboxed, whether they reach the internet, and whether they can use the sign-in. An open
+ * The three things a user asks of where an agent runs, as plain outcomes, from the profile's facts: how
+ * its commands run, whether they reach the internet, and whether they can use the sign-in. An open
  * fact is said in plain words, not as a warning: it is the user's own choice. `egress` is a machine's
  * network mode, which says whether commands reach the local network too. The technical detail is
  * `ProfileFacts`, behind "How it's isolated".
@@ -125,9 +114,7 @@ export interface Outcome {
 export function isolationOutcomes(profile: SandboxProfile, claude: ClaudeFacts | null, egress?: EgressMode): Outcome[] {
 	const commands: Outcome = claude
 		? { text: "Commands stay inside this agent's sandbox", kept: true }
-		: profile.approval === "auto"
-			? { text: "Commands run in a locked-down sandbox", kept: true }
-			: { text: "Commands run freely, without asking", kept: false };
+		: { text: "Commands run freely, without asking", kept: false };
 	const network: Outcome = profile.commandNetworkText
 		? {
 				text: profile.commandNetwork ? "Commands reach only allowed hosts" : "Commands reach only the model",
@@ -156,9 +143,7 @@ export function isolationOutcomes(profile: SandboxProfile, claude: ClaudeFacts |
 				: claude.opencode
 					? { text: "Your provider sign-in stays on the machine", kept: true }
 					: { text: "Commands can use this machine's Claude login", kept: false }
-		: profile.commandsCanReadAccessToken
-			? { text: "Commands can use this turn's sign-in", kept: false }
-			: { text: "Your sign-in stays outside the sandbox", kept: true };
+		: { text: "Commands can use this turn's sign-in", kept: false };
 	return [commands, network, signIn];
 }
 
@@ -196,12 +181,8 @@ export function ProfileFacts({ profile, claude = null }: { profile: SandboxProfi
 					</span>
 				) : (
 					<span className="fact-value">
-						<strong>{profile.approval}</strong>
-						<span className="fact-gloss">
-							{profile.approval === "auto"
-								? "runs what the sandbox contains, refuses the rest"
-								: "runs every call without asking"}
-						</span>
+						<strong>full</strong>
+						<span className="fact-gloss">runs every call without asking</span>
 					</span>
 				)}
 			</li>

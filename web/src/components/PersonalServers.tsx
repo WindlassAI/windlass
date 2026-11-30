@@ -188,7 +188,7 @@ const UNASKED_KEEPS =
 
 /** What a server of the user's own gets where it runs: one sentence where every sandbox says the same, otherwise one for each. */
 function Reach({ reach, remote }: { reach: AccountSettings["serverReach"]; remote: boolean }) {
-	const said = reach.map(one => ({ name: one.name, text: remote ? one.address : one.command }));
+	const said = reach.map(one => ({ name: one.profile, text: remote ? one.address : one.command }));
 	const same = said.every(one => one.text === said[0]?.text);
 	if (said.length === 0) return null;
 	if (same) return <p>{said[0]?.text}</p>;
@@ -196,7 +196,7 @@ function Reach({ reach, remote }: { reach: AccountSettings["serverReach"]; remot
 		<>
 			{said.map(one => (
 				<p key={one.name}>
-					<span className="server-ask-key">In {one.name}:</span> {one.text}
+					{one.text}
 				</p>
 			))}
 		</>

@@ -41,7 +41,6 @@ import {
 import { finishedItems, itemSize } from "../../../server/src/factory/usage-summary.js";
 import { withAgent } from "../lib/subtask-agents";
 import { harnessName, knownHarness, subtaskHarnessProblem } from "../../../server/src/sandbox/harnesses.js";
-import { profilesForItems } from "../../../server/src/factory/default-place.js";
 import { itemAgentProblem } from "../lib/availability";
 import { checkItemEffort } from "../../../server/src/account-models.js";
 import {
@@ -3037,7 +3036,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 			reason,
 			units: 1,
 			sendSecrets: true,
-			profile: "docker-windlass-sandbox",
+			profile: "docker-hardened",
 		};
 		flag.placement = {
 			place: onNas,
@@ -3045,7 +3044,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 			reason,
 			units: 1,
 			sendSecrets: true,
-			profile: "docker-windlass-sandbox",
+			profile: "docker-hardened",
 		};
 		flag.spent = { ...flag.spent, turns: 2 };
 		const golden = child(exporting, "golden", {
@@ -3069,7 +3068,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 			reason,
 			units: 1,
 			sendSecrets: true,
-			profile: "docker-windlass-sandbox",
+			profile: "docker-hardened",
 		};
 		golden.events.push({ ...golden.events[golden.events.length - 1]!, at: ago(6), said: LONG_GATE_LINE });
 		const stream = child(exporting, "stream", {
@@ -3100,7 +3099,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 			reason: "Approved overflow from ‘nas’",
 			units: 1,
 			sendSecrets: true,
-			profile: "docker-windlass-sandbox",
+			profile: "docker-hardened",
 		};
 		stream.wait = {
 			reason: "person",
@@ -3469,7 +3468,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 		reason: "Same place as the feature",
 		units: 1,
 		sendSecrets: true,
-		profile: "docker-windlass-sandbox",
+		profile: "docker-hardened",
 	};
 	const render = child(table, "render", {
 		n: 72,
@@ -3494,7 +3493,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 		reason: "Approved overflow from ‘studio’",
 		units: 1,
 		sendSecrets: true,
-		profile: "docker-windlass-sandbox",
+		profile: "docker-hardened",
 	};
 	// Screenshots each part filed with its report: the feature's page gathers them (`partScreenshots`).
 	withShots(
@@ -3645,7 +3644,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 		reason: "Same place as the feature",
 		units: 1,
 		sendSecrets: true,
-		profile: "docker-windlass-sandbox",
+		profile: "docker-hardened",
 	};
 	alerts.children = [detect].map(summaryOf);
 
@@ -4065,7 +4064,7 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 		reason: importPlan.subtasks[2]!.place!.reason,
 		units: 1,
 		sendSecrets: true,
-		profile: "docker-windlass-sandbox",
+		profile: "docker-hardened",
 	};
 	importing.children = [parser, units, cache].map(summaryOf);
 	importing.subtasks = [
@@ -5601,10 +5600,9 @@ export function createMockItems(deps: MockItemsDeps) {
 				let profile: SandboxProfileId | undefined;
 				if (!destination?.wait && place.kind === "machine") {
 					const machine = machineFor(auth, place.machineId);
-					// The isolations the server lets a work item run this agent in there (`profilesForItems`): the one asked
-					// for where it is among them, else the agent's own. With none, the server's rule, in its words.
-					const usable = profilesForItems(machine, harness).map(one => one.id);
-					const chosen = usable.find(id => id === input.profile) ?? usable[0];
+					// The machine's one profile, where the server lets a work item run this agent there; else its rule, in its words.
+					const chosen =
+						itemAgentProblem(machine, harness) === null ? machine.profiles.find(one => one.available)?.id : undefined;
 					if (!chosen) {
 						const offered = machine.harnesses?.find(one => one.id === harness);
 						throw new PlatformError(

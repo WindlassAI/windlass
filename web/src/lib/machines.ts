@@ -12,12 +12,7 @@ interface Described {
 }
 
 export { isMachineIdName, machineLabel } from "@contract";
-import { type EgressMode, type MachineSummary, type SandboxProfileId, isMachineIdName, isolationName } from "@contract";
-
-/** "Strict" or "Open": a profile by its id alone, where no profile object is at hand (a saved default). */
-export function machineProfileName(id: SandboxProfileId): string {
-	return isolationName(id);
-}
+import { type EgressMode, type MachineSummary, isMachineIdName } from "@contract";
 
 /** The host name the runner reported, where the label does not show it whole: shown beside the label, for finding the container. */
 export function machineHostNote(machine: Described): string | null {
