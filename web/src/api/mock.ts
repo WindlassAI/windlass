@@ -726,7 +726,14 @@ export function mockStandInModels(source: Exclude<ModelList["source"], "account"
 		name: null,
 		efforts: ["low", "medium", "high", "xhigh", "max"],
 	}));
-	return { source, models, defaultModel: "gpt-6.1-sol", fetchedAt: null };
+	// As the server's: only in place of a plan's list that could not be read does it judge nothing (`ModelList.standIn`).
+	return {
+		source,
+		models,
+		defaultModel: "gpt-6.1-sol",
+		fetchedAt: null,
+		...(source === "unavailable" && { standIn: true }),
+	};
 }
 
 /** The server's refusal of a prompt to a work item's agent (`prompt` in agent-session.ts), word for word. */

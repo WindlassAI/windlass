@@ -13,7 +13,7 @@ import {
 	resolveRun,
 	runPlace,
 	withConnectedDefault,
-	shownRun,
+	runFor,
 	type RunContext,
 } from "../../../server/src/factory/resolve-run";
 import type { Connections } from "../../../server/src/sandbox/connected-default.js";
@@ -5570,7 +5570,7 @@ export function createMockItems(deps: MockItemsDeps) {
 					{ reviewModel: input.reviewModel },
 					filedAgentSettings(context, input.model ?? null, input.effort ?? null),
 				);
-				const resolved = shownRun(context, role, offered);
+				const resolved = runFor(context, role, offered, filedAt === "hosted" ? "hosted" : "machine");
 				input.model = resolved.model ?? undefined;
 				input.effort = resolved.effort ?? undefined;
 				const policy = !input.place ? deps.defaultPlace(auth, input.repository.id) : undefined;

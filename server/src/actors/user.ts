@@ -14,8 +14,8 @@ import {
 import type { DraftRequest, NoteInput, NoteDecision, SetupPublication } from "../repo-setup/types.js";
 import {
 	deploymentSize,
-	launchSettings,
 	resolveRun,
+	checkPlacedFor,
 	runFor,
 	runPlace,
 	type PlacedRun,
@@ -1241,12 +1241,10 @@ async function makeSession(
 ): Promise<SessionSummary> {
 	if (input.size !== undefined && ![1, 2, 4].includes(input.size))
 		throw new UserError("Choose a sandbox size of 1, 2 or 4 slots.", { code: "bad_input" });
-	// An item's or setup's session runs its run, held to its place (`runFor`): the model is that run's, and a run held
-	// to another place than the one asked for is a mistake in the caller, not something to launch.
+	// An item's or setup's session runs its run, held to its place (`runFor`): the model is that run's.
 	const placed = item?.run ?? setupRun;
 	if (placed) {
-		if (placed.placedFor !== input.place?.kind)
-			throw new Error(`a run placed for ${placed.placedFor} was given for ${input.place?.kind ?? "no place"}`);
+		checkPlacedFor(placed, input.place?.kind);
 		input = { ...input, model: placed.model ?? undefined };
 	}
 	const size = item?.size ?? input.size ?? 1;
@@ -1716,7 +1714,8 @@ async function assessRepository(
 			attempt: session,
 			commit: scan.commit,
 			draft,
-			...launchSettings(run),
+			model: run.model ?? undefined,
+			effort: run.effort ?? undefined,
 		};
 		const firstAnswer = answers && Object.keys(answers)[0];
 		if (firstAnswer) {

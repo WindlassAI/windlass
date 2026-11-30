@@ -32,6 +32,7 @@ import {
 	type RunRole,
 	type RunSettings,
 	partRunFor,
+	plainRun,
 	runFor,
 	type PlacedAt,
 	type PlacedRun,
@@ -1004,7 +1005,7 @@ async function defaultBuilder(
 		// runs the item's agent, which is the one that builds.
 		const builder =
 			job.role === "planner"
-				? await placedRun(owner, job.context, "builder", destination.place.kind, makeSession)
+				? await placedRun(owner, job.context, "builder", makeSession, destination.place.kind)
 				: null;
 		const build = builder && builder.agent === run.agent ? builder : null;
 		const session = await makeSession(
@@ -1057,7 +1058,7 @@ async function bindReviewer(
 	const reviewerSessionId = `s_${hex16(`review\n${itemId}`)}`;
 	if (!c.vars.sessions.has(reviewerSessionId)) {
 		const { id, branch } = session.repository!;
-		const run = await placedRun(owner, job.context, "reviewer", session.place.kind, makeSession);
+		const run = await placedRun(owner, job.context, "reviewer", makeSession, session.place.kind);
 		try {
 			await makeSession(
 				owner,
@@ -1109,23 +1110,19 @@ async function waitingRepository(c: ItemsCtx, job: DefaultBuilder): Promise<Sess
 }
 
 /**
- * The run of a session made at `place` for `role` (`runFor` with Windlass's list there, `modelsOf`): a ChatGPT model
- * where only a key pays is not offered there, and a saved model or effort that place does not take gives way.
+ * The run of a session made for `role` at `place` (absent: where the settings resolve to run), held to Windlass's list
+ * there (`runFor`, `modelsOf`): a ChatGPT model where only a key pays is not offered there, and a saved model or effort
+ * that place does not take gives way.
  */
 async function placedRun(
 	owner: UserProfile,
 	context: RunContext,
 	role: RunRole,
-	place: PlacedAt,
 	makeSession: MakeSession,
+	place: PlacedAt = runsOnMachine(resolveRun(context, role)) ? "machine" : "hosted",
 ): Promise<PlacedRun> {
-	const list = await makeSession.accountModels(owner.demo, { onMachine: place === "machine" });
-	return runFor(context, role, list, place);
+	return runFor(context, role, await makeSession.accountModels(owner.demo, { onMachine: place === "machine" }), place);
 }
-
-/** Where an item's session goes, as filing reads it: the place its run resolves to (`runsOnMachine`). */
-const placeOf = (context: RunContext, role: RunRole): PlacedAt =>
-	runsOnMachine(resolveRun(context, role)) ? "machine" : "hosted";
 
 /**
  * Whether what pays for this account's work is judged: at launch (user.ts `makeSession`) and at plan approval
@@ -1236,7 +1233,7 @@ async function makeItem(
 	// A model and effort chosen belong to the agent that runs them: the one the item resolves to, the default included.
 	if (context.item && !child) Object.assign(context.item, filedAgentSettings(current, input.model, input.effort));
 	// The run at the place it resolves to, held to that place's list (`placedRun`).
-	const run = child?.resolved ?? (await placedRun(profile, current, role, placeOf(current, role), makeSession));
+	const run = child?.resolved ?? (await placedRun(profile, current, role, makeSession));
 	const job: DefaultBuilder = {
 		context,
 		role,
@@ -1296,15 +1293,16 @@ async function makeItem(
 			},
 		);
 		// What the item records it runs: its run, completed by what its session was made with.
+		const ran = plainRun(run);
 		const resolved: ResolvedRun = session
 			? {
-					...run,
-					model: run.model ?? session.model,
-					profile: run.profile ?? session.profile,
-					size: session.hostedSize ?? run.size,
-					place: run.place === "any-machine" ? runPlace(session.place) : run.place,
+					...ran,
+					model: ran.model ?? session.model,
+					profile: ran.profile ?? session.profile,
+					size: session.hostedSize ?? ran.size,
+					place: ran.place === "any-machine" ? runPlace(session.place) : ran.place,
 				}
-			: run;
+			: ran;
 		if (session) {
 			context.deployment = current.deployment;
 			if (!run.model && run.agent === "windlass" && !child) (context.deployment ??= {}).model = session.model;
@@ -2247,7 +2245,7 @@ export const itemActions = {
 				? startedOn(input.job.context, builder)
 				: await withConnections(c, owner, input.job.context, input.job.role);
 			const job = { ...input.job, context };
-			const run = await placedRun(owner, job.context, job.role, placeOf(job.context, job.role), makeSession);
+			const run = await placedRun(owner, job.context, job.role, makeSession);
 			const { session, destination } = await defaultBuilder(c, owner, input.id, job, run, makeSession, "retry");
 			if (!session) return { wait: destination.wait! };
 			const review = await bindReviewer(c, owner, session, input.id, false, job, makeSession);
@@ -2354,6 +2352,8 @@ export const itemActions = {
 					list,
 					at.kind,
 				);
+				// Where the part goes, what pays there, and its sandbox are the placement's decisions, not the place rule's
+				// (that decides the model and effort for the kind of place, `placedFor`): they complete the placed run.
 				const resolved = {
 					...atPlace,
 					place: runPlace(placement.place),

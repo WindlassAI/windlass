@@ -28,6 +28,7 @@ import {
 	machineSlots,
 	placementRetryAt,
 	type PlacementInventory,
+	keptWindlassLists,
 	shownPartRun,
 	shownRunAt,
 } from "./placement.js";
@@ -376,7 +377,8 @@ function recordRun(item: FactoryItem, fact: Extract<Fact, { kind: "turn_started"
 function apply(c: Change, fact: Fact): boolean {
 	const { item } = c;
 	const models = "inventory" in fact ? fact.inventory?.models : undefined;
-	if (models) item.windlassModels = { windlass: models.windlass, windlassHosted: models.windlassHosted };
+	const kept = models && keptWindlassLists(item.windlassModels, models);
+	if (kept !== undefined && kept !== item.windlassModels) item.windlassModels = kept;
 	if (fact.kind === "turn_started" && item.requestedReview?.key === fact.key && fact.role === "reviewer") {
 		recordRun(item, fact);
 		return true;

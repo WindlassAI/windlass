@@ -45,7 +45,7 @@ import {
 	unattendedKeys,
 } from "../factory/feature-plan.js";
 import { criticSessionId } from "../factory/feature-ids.js";
-import { contextAtPlace, partRun, resolveRun, runPlace, type RunSettings } from "../factory/resolve-run.js";
+import { contextAtPlace, partRun, plainRun, resolveRun, runPlace, type RunSettings } from "../factory/resolve-run.js";
 import { limitApplies, shownRunAt, windlassListAt, type PlacementInventory } from "../factory/placement.js";
 import { hasPushCiAt, repositoryAdmission } from "../github/feature-ci.js";
 import { branchFor } from "../codehost/branch.js";
@@ -3469,7 +3469,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 					reviewerSessionId: result.reviewerSessionId,
 					agent: newAgent(session.harness ?? "windlass", session.model, result.run.effort, session.item?.signIn),
 					defaults: result.defaults,
-					resolved: result.run,
+					resolved: plainRun(result.run),
 				});
 			}
 			return true;

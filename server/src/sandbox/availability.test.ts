@@ -812,7 +812,10 @@ test("a Windlass part with no model of its own is judged on the default of the p
 	const { windlassModels } = await import("./harnesses.js");
 	// The ordinary account: a ChatGPT sign-in, plans off on Hosted, one Anthropic key; a Plan-first part naming no model.
 	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
-	const account = windlassModels({ ...standInModels("unavailable"), source: "account", fetchedAt: 1 }, [key]);
+	const account = windlassModels(
+		{ ...standInModels("unavailable"), source: "account", fetchedAt: 1, standIn: undefined },
+		[key],
+	);
 	assert.equal(account.defaultModel, "gpt-6.1-sol");
 	const task = {
 		...(part("windlass", "docker-hardened") as object),
@@ -880,7 +883,10 @@ test("a saved model and effort that a place's list does not take give way there;
 	// The ordinary account: a ChatGPT sign-in, plans off on Hosted, one Anthropic key. Its saved default is a ChatGPT
 	// model with an effort, natural for someone who runs Windlass on their machine.
 	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
-	const account = windlassModels({ ...standInModels("unavailable"), source: "account", fetchedAt: 1 }, [key]);
+	const account = windlassModels(
+		{ ...standInModels("unavailable"), source: "account", fetchedAt: 1, standIn: undefined },
+		[key],
+	);
 	const hosted = unpaidPlanModels(false, false, [key])!;
 	const saved = { model: "gpt-6.1-sol", effort: "high" };
 	for (const layer of ["account", "repository"] as const) {
@@ -955,7 +961,10 @@ test("every role's run at a place is held to that place's list: reviewer, critic
 		}
 
 	// (a) An unoffered repository model gives way to the account's offered one, not to the place's default.
-	const account = windlassModels({ ...standInModels("unavailable"), source: "account", fetchedAt: 1 }, [key]);
+	const account = windlassModels(
+		{ ...standInModels("unavailable"), source: "account", fetchedAt: 1, standIn: undefined },
+		[key],
+	);
 	const keyModel = "anthropic/claude-sonnet-5";
 	const a = runFor({ account: { model: keyModel }, repository: { model: "gpt-6.1-sol" } }, "builder", hosted, "hosted");
 	assert.equal(a.model, keyModel);
@@ -1024,7 +1033,10 @@ test("a review role's saved effort is held beside its saved review model, and a 
 	// A part whose feature saves a ChatGPT model and effort, with plans off on Hosted: shown on Hosted, the saved
 	// model gives way; placed again for a machine alternative, the saved model and effort run there as saved.
 	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
-	const account = windlassModels({ ...standInModels("unavailable"), source: "account", fetchedAt: 1 }, [key]);
+	const account = windlassModels(
+		{ ...standInModels("unavailable"), source: "account", fetchedAt: 1, standIn: undefined },
+		[key],
+	);
 	const models = { windlass: account, windlassHosted: unpaidPlanModels(false, false, [key])! };
 	const context = { account: { model: "gpt-6.1-sol", effort: "high" }, item: { place: "hosted" as const } };
 	const task = { key: "t", agent: { harness: "windlass" as const } } as never;
@@ -1036,4 +1048,27 @@ test("a review role's saved effort is held beside its saved review model, and a 
 		models,
 	);
 	assert.deepEqual([machine.model, machine.effort], ["gpt-6.1-sol", "high"]);
+});
+
+test("a stand-in model list judges nothing saved, and a run is launched only at the place it was placed for", async () => {
+	const { standInModels } = await import("../account-models.js");
+	const { windlassModels } = await import("./harnesses.js");
+	const { checkPlacedFor, runFor, shownRun } = await import("../factory/resolve-run.js");
+	// The ChatGPT catalog could not be read and nothing was kept: the list is the platform's stand-in.
+	const standIn = standInModels("unavailable");
+	assert.equal(standIn.standIn, true);
+	const saved = { account: { model: "gpt-real-7", effort: "max" } };
+	const run = runFor(saved, "builder", standIn, "machine");
+	assert.deepEqual([run.model, run.effort], ["gpt-real-7", "max"]);
+	assert.deepEqual([shownRun(saved, "builder", standIn).model], ["gpt-real-7"]);
+	// A list of a key's models alone is the account's own: it still holds a saved model.
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	const keysOnly = windlassModels(standInModels("signed-out"), [key]);
+	assert.equal(keysOnly.standIn, undefined);
+	assert.equal(runFor(saved, "builder", keysOnly, "hosted").model, null);
+
+	// The launch's place check (`makeSession`).
+	assert.doesNotThrow(() => checkPlacedFor(run, "machine"));
+	assert.throws(() => checkPlacedFor(run, "hosted"), /placed for machine was given for hosted/);
+	assert.throws(() => checkPlacedFor(run, undefined), /given for no place/);
 });

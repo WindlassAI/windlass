@@ -17,12 +17,13 @@ import type {
 import type { plannerMachines } from "../machines/details.js";
 import { SIZE_WEIGHT } from "../billing/meter.js";
 import {
+	partLayers,
 	partRun,
-	resolveRun,
 	runAgent,
 	runAtPlace,
 	runsOnMachine,
 	shownRun,
+	type PlaceList,
 	type ResolvedRun,
 	type RunContext,
 	type RunRole,
@@ -71,32 +72,62 @@ export interface AgentModels {
 	machines?: Record<string, Partial<Record<HarnessId, ModelList>>>;
 }
 
+/** Windlass's lists at each place as an item keeps them (`FactoryItem.windlassModels`): what the rule reads of each. */
+export type WindlassLists = { windlass?: PlaceList | null; windlassHosted?: PlaceList | null };
+
 /**
- * A part's run as shown or judged where it resolves to run: held to that place's Windlass list (`shownRun`), the
- * list its launch there holds it to. What the plan view, the item and the prompts say a part runs.
+ * The lists an item keeps after a placement inventory brought `models`: only what the rule reads (`PlaceList`), a
+ * known list never replaced by one that could not be read (null), and `kept` itself where nothing changed, so that an
+ * unchanged inventory writes nothing.
  */
+export function keptWindlassLists(kept: WindlassLists | undefined, models: AgentModels): WindlassLists | undefined {
+	const next: WindlassLists = { ...kept };
+	for (const key of ["windlass", "windlassHosted"] as const) {
+		const list = models[key];
+		if (list) {
+			const { defaultModel, standIn } = list;
+			next[key] = {
+				defaultModel,
+				...(standIn && { standIn }),
+				models: list.models.map(({ id, efforts }) => ({ id, efforts })),
+			};
+		} else if (list === null && next[key] === undefined) next[key] = null;
+	}
+	return JSON.stringify(next) === JSON.stringify(kept ?? {}) ? kept : next;
+}
+
+/**
+ * A run as shown or judged where it resolves to run: resolved once (`resolve` with no list) to find the place, then
+ * held to that place's Windlass list (`resolve` with it), the list its launch there holds it to. What the plan view,
+ * the item and the prompts say runs.
+ */
+function shownWhereItRuns(models: WindlassLists | undefined, resolve: (list?: PlaceList | null) => ResolvedRun) {
+	return resolve(windlassListAt(models, runsOnMachine(resolve())));
+}
+
+/** A part's run as shown where it resolves to run (`shownWhereItRuns` over `partLayers`). */
 export function shownPartRun(
 	context: RunContext,
 	task: Pick<PlanSubtask, "agent" | "needs" | "repo" | "place">,
-	models: AgentModels | undefined,
+	models: WindlassLists | undefined,
 	role: "part" | "repair" = "part",
 	machines?: readonly { name: string; machineId: string }[],
 	connections?: Connections | null,
 ): ResolvedRun {
-	const at = partRun(context, task, role, machines, connections);
-	return partRun(context, task, role, machines, connections, windlassListAt(models, runsOnMachine(at)));
+	const layers = partLayers(context, task, role, machines, connections);
+	return shownWhereItRuns(models, list => shownRun(layers, role, list, task));
 }
 
-/**
- * Any run as shown where it resolves to run, held to that place's Windlass list (`shownRun`): the item's run, and the
- * runs a planner is told of.
- */
-export function shownRunAt(context: RunContext, role: RunRole, models: AgentModels | undefined): ResolvedRun {
-	return shownRun(context, role, windlassListAt(models, runsOnMachine(resolveRun(context, role))));
+/** Any run as shown where it resolves to run (`shownWhereItRuns`): the item's run, and the runs a planner is told of. */
+export function shownRunAt(context: RunContext, role: RunRole, models: WindlassLists | undefined): ResolvedRun {
+	return shownWhereItRuns(models, list => shownRun(context, role, list));
 }
 
 /** Windlass's model list at a place, as a session there is made against it. The one source of Windlass's default. */
-export function windlassListAt(models: AgentModels | undefined, onMachine: boolean): ModelList | null | undefined {
+export function windlassListAt<L extends PlaceList>(
+	models: { windlass?: L | null; windlassHosted?: L | null } | undefined,
+	onMachine: boolean,
+): L | null | undefined {
 	return onMachine || models?.windlassHosted === undefined ? models?.windlass : models.windlassHosted;
 }
 
@@ -297,7 +328,7 @@ const machineFacts = (m: Machine): MachineFacts => ({
 });
 
 /**
- * The model a Windlass part runs at a place: its own (from its run as it is there, `runAtPlace`), else the default of
+ * The model a Windlass part runs at a place: its own (from its run as it is there, `partLayers` held by `shownRun`), else the default of
  * that place's list (`windlassListAt`), as its session is made there.
  */
 function windlassModelAt(task: PlanSubtask, inventory: PlacementInventory, onMachine: boolean): string | undefined {
@@ -632,23 +663,17 @@ export function choosePlacement(
 	at = Date.now(),
 ) {
 	const candidates = [route.preferred, ...route.alternatives].map((place, i) => {
-		// The run as it is at this place (`runAtPlace`): a saved model or effort its list does not take gives way to
-		// its default; one chosen for the item or the part is judged.
+		// The part at this place from the feature's settings and its own choices, as its launch there makes it
+		// (`partRunFor`): a saved model or effort this place's list does not take gives way to its default; one chosen
+		// for the item or the part is judged. A row stored without the feature's settings has only its stored run
+		// (`runAtPlace`). It is judged as a part: a repair resolves the same (`resolveRun`, `DEFAULT_ROLES`).
 		const list = windlassListAt(inventory.models, place.kind === "machine");
 		const prefer = place.kind === "hosted" ? "hosted" : place.machineId;
-		// The part at this place from the feature's settings and its own choices, as its launch there makes it
-		// (`partRunFor`); a row stored before parts were placed so has only its stored run (`runAtPlace`).
+		const here = { ...task, place: { prefer, reason: "" } };
 		const placed =
 			task.resolved &&
 			(inventory.defaults
-				? partRun(
-						inventory.defaults,
-						{ ...task, place: { prefer, reason: "" } },
-						"part",
-						undefined,
-						inventory.connections,
-						list,
-					)
+				? shownRun(partLayers(inventory.defaults, here, "part", undefined, inventory.connections), "part", list, here)
 				: runAtPlace(task.resolved, list));
 		// With no list (it could not be read), a saved model or effort is not judged as if chosen: launch decides.
 		const judged = placed && {

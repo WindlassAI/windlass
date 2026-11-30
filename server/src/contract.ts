@@ -165,6 +165,11 @@ export interface ModelList {
 	defaultModel: string;
 	/** When the plan's list was read, ms since the epoch; null for the stand-in. */
 	fetchedAt: number | null;
+	/**
+	 * The platform's stand-in makes up the list in place of a plan's list that could not be read (`standInModels` with
+	 * "unavailable"): it knows nothing of the account, so a saved model is not held to it (`shownRun`).
+	 */
+	standIn?: true;
 }
 
 /** What the web app needs to know of the deployment's GitHub App. */

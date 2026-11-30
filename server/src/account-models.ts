@@ -71,6 +71,8 @@ export function standInModels(source: Exclude<ModelList["source"], "account" | "
 		models: STAND_IN_MODELS.map(model => ({ ...model, efforts: [...model.efforts] })),
 		defaultModel: STAND_IN_MODELS[0]!.id,
 		fetchedAt: null,
+		// In place of a plan's list that could not be read: it knows nothing of the account (`ModelList.standIn`).
+		...(source === "unavailable" && { standIn: true as const }),
 	};
 }
 
