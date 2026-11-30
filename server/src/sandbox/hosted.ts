@@ -1,5 +1,11 @@
 import { SandboxWindlass, type TurnOptions } from "./turn.js";
-import type { EgressMode, HostedSizeOption, SandboxProfile, SandboxProfileId } from "../contract.js";
+import type {
+	EgressMode,
+	HostedSizeOption,
+	RepositoryNetworkSetting,
+	SandboxProfile,
+	SandboxProfileId,
+} from "../contract.js";
 import {
 	SandboxUserError,
 	type SandboxLayer,
@@ -11,6 +17,8 @@ import {
 	type SandboxPrice,
 } from "./api.js";
 import type { TurnSandbox } from "./provider.js";
+import { type E2bNetwork, repositoryNetwork } from "./e2b/network.js";
+import { MAX_HOSTS } from "./hosted-network.js";
 
 type SnapshotOperations = Required<
 	Pick<Sandboxes, "hasSnapshot" | "saveSnapshot" | "dropSnapshots" | "sweepSnapshots">
@@ -21,7 +29,7 @@ type SnapshotOperations = Required<
 export interface HostedSandboxProvider {
 	readonly supportsAllowList: boolean;
 	readonly idleStopMs: number;
-	readonly network: { mode: EgressMode; hosts: readonly string[] };
+	readonly network: { mode: EgressMode; hosts: readonly string[]; maxHosts?: number; parts?: E2bNetwork["parts"] };
 	readonly artifacts?: SnapshotOperations;
 	sizes(): HostedSizeOption[];
 	price(): SandboxPrice;
@@ -34,7 +42,7 @@ export interface HostedSandboxProvider {
 	owners(): Promise<string[]>;
 	suspend(id: string): Promise<void>;
 	destroy(id: string): Promise<void>;
-	applyEgress(id: string, hosts: readonly string[]): Promise<boolean>;
+	applyEgress(id: string, hosts: readonly string[], setting?: RepositoryNetworkSetting): Promise<boolean>;
 }
 
 const ALLOW_LIST_UNAVAILABLE = "This provider cannot enforce a network allow-list.";
@@ -71,8 +79,14 @@ export class HostedSandboxes implements Sandboxes {
 	allowedHosts() {
 		return this.provider.network.hosts;
 	}
-	setNetwork(id: string, hosts: readonly string[]) {
-		return this.provider.applyEgress(id, hosts);
+	repositoryReach(setting: RepositoryNetworkSetting | null, hosts: readonly string[]) {
+		const { mode, maxHosts = MAX_HOSTS, parts } = this.provider.network;
+		const deployment: E2bNetwork = { mode, hosts: [...this.provider.network.hosts], maxHosts, ...(parts && { parts }) };
+		const reach = repositoryNetwork(deployment, setting, hosts).network;
+		return { mode: reach.mode, base: repositoryNetwork(deployment, setting, []).network.hosts, hosts: reach.hosts };
+	}
+	setNetwork(id: string, hosts: readonly string[], setting?: RepositoryNetworkSetting) {
+		return this.provider.applyEgress(id, hosts, setting);
 	}
 	owners() {
 		return this.provider.owners();

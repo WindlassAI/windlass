@@ -1,6 +1,7 @@
 /** A machine whose runner reported a container's id for its host name is called by what it is. */
 import { describe, expect, it } from "vitest";
-import { isMachineIdName, machineHostNote, machineLabel, workspaceNetwork } from "./machines";
+import { profilesFor } from "../../../server/src/sandbox/profiles.js";
+import { hostedSessionNetwork, isMachineIdName, machineHostNote, machineLabel, workspaceNetwork } from "./machines";
 
 describe("machineLabel", () => {
 	it("keeps a name a person gave the host", () => {
@@ -50,4 +51,34 @@ it("describes a hosted sandbox's network in the deployment's words, and nothing 
 	);
 	expect(workspaceNetwork("none", true)).toBe("The workspace can reach only the model API.");
 	expect(workspaceNetwork(undefined, true)).toBe(workspaceNetwork());
+});
+
+it("follows a repository's narrower setting in a hosted session's facts and setup note", () => {
+	const profile = profilesFor("e2b", { windlassSandbox: false, openProfile: true, network: "restricted" }).find(
+		one => one.id === "e2b-open",
+	)!;
+	const listed = hostedSessionNetwork(profile, "restricted", "listed");
+	expect(listed.egress).toBe("restricted");
+	expect(listed.profile.commandNetworkText).toBe(
+		"commands can reach only the model API, GitHub and the hosts this repository allows",
+	);
+	const none = hostedSessionNetwork(profile, "restricted", "none");
+	expect(none.egress).toBe("none");
+	expect(none.profile.commandNetwork).toBe(true);
+	expect(none.profile.commandNetworkText).toContain("only the model API and GitHub");
+	expect(workspaceNetwork(none.egress, true, undefined, "none")).toContain("installs from package registries fail");
+	expect(workspaceNetwork("restricted", true, undefined, "listed")).toBe(
+		"The workspace can reach only the model API, GitHub and the hosts this repository allows.",
+	);
+	// Unset, or a setting that would not narrow, leaves the deployment's words and profile as they were.
+	expect(hostedSessionNetwork(profile, "restricted", undefined).profile).toBe(profile);
+	expect(hostedSessionNetwork(profile, "restricted", "restricted").profile).toBe(profile);
+	expect(hostedSessionNetwork(profile, "none", "listed")).toEqual({ egress: "none", profile });
+	expect(hostedSessionNetwork(profile, undefined, undefined).egress).toBeUndefined();
+	// An open deployment narrowed by its repository.
+	const open = profilesFor("e2b", { windlassSandbox: false, openProfile: true }).find(one => one.id === "e2b-open")!;
+	expect(hostedSessionNetwork(open, undefined, "restricted").egress).toBe("restricted");
+	expect(hostedSessionNetwork(open, undefined, "restricted").profile.commandNetworkText).toContain(
+		"default package registries",
+	);
 });

@@ -239,7 +239,15 @@ A build takes sandbox time like an agent, counts as one of your running agents w
 
 Where the platform limits its hosted sandboxes' network (**Restricted**, see Security), the repository's agents reach the model API, GitHub, the bucket that keeps their memory and the hosts the platform allows. Here you can let them reach more, for every hosted agent on the repository. It changes nothing for agents on your own machines. A [cross-repo feature](/docs/factory#cross-repo-features)'s own agent, which plans over both repositories, reaches what each one's list allows; each of its subtasks gets its own repository's.
 
-**Presets** are named sets of hosts, chosen with a checkbox each. A preset the platform allows for every sandbox already is shown checked and cannot be changed here.
+**Hosted sandboxes** can make this repository tighter than the platform, for example for one that takes work from public issues or webhooks and holds real secrets. It only ever narrows what the platform allows, never widens it; **As the deployment**, the default, changes nothing.
+
+- **Restricted**, offered only where the platform leaves hosted sandboxes open: the model API, GitHub, the npm, PyPI and GitHub download hosts, and this list.
+- **Only this list**: the model API, GitHub and this list, without the hosts the platform allows for every sandbox.
+- **No network**: the model API and GitHub only. GitHub stays because the platform clones and pushes from inside the sandbox; a command can reach it too. Dependency installs, package registries and every host of this list fail, and a host an agent asks for cannot be allowed: its timeline says so instead of offering **Allow for this repository**.
+
+Under it, the page names what the repository's hosted sandboxes reach with the setting and the list. Where the platform gives hosted sandboxes no network but the model API, there is nothing to choose and the page says so. The setting is for hosted sandboxes only: on a machine of yours, the runner's `--egress` decides. A cross-repo feature's own agent gets the tightest setting of its repositories and, once one of them is set, only the hosts every one of them allows. The agent's **Where it runs** panel and the setup command's note follow the setting from the agent's next turn.
+
+**Presets** are named sets of hosts, chosen with a checkbox each. A preset the platform allows for every sandbox already is shown checked and cannot be changed here (unless **Only this list** or **No network** leaves it out).
 
 | Preset | For | Hosts |
 | --- | --- | --- |
@@ -263,7 +271,7 @@ Where the platform limits its hosted sandboxes' network (**Restricted**, see Sec
 
 The repository list applies to restricted E2B sandboxes. A turn's **Blocked network requests** row in the session timeline, and a work item's **Network** block, offer **Allow for this repository** for a host this list can allow. On a paired machine, the machine owner controls the runner’s public host list with `--egress-domains`, and the row says so for each host the machine refused. Work-item pull requests include a count of blocked requests.
 
-A change applies to each hosted agent from its next turn. **Allow for this repository** in an agent's timeline applies at once to that agent's sandbox while a turn is running in it, and otherwise from its next turn. Only you can change this list: it is saved with your settings for the repository.
+A change to the list or the setting applies to each hosted agent from its next turn. **Allow for this repository** in an agent's timeline applies at once to that agent's sandbox while a turn is running in it, and otherwise from its next turn. Only you can change this list: it is saved with your settings for the repository.
 
 ### Secrets
 

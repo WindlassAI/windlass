@@ -2597,6 +2597,87 @@ await section("network modes", async () => {
 			openList.sandboxes.allowedHosts().length === 0,
 	);
 
+	// A repository's setting (network.ts `repositoryNetwork`): narrower than the deployment at create, at every
+	// connect (a resume) and while a turn holds the sandbox, as a changed list reaches it.
+	{
+		const t = world({ network: restricted });
+		const allowOf = (id: string) => t.fake.sandboxes.get(id)?.network?.allowOut ?? [];
+		const tid = await t.sandboxes.create({
+			uid: "u1",
+			sessionId: "s-tight",
+			profile: "e2b",
+			network: ["registry.example.com"],
+			networkSetting: "listed",
+		});
+		expect(
+			"create, restricted deployment, setting listed: the platform's hosts and the repository's list, not the deployment's presets",
+			allowOf(tid).includes("registry.example.com") &&
+				allowOf(tid).includes("github.com") &&
+				allowOf(tid).includes("api.openai.com") &&
+				!allowOf(tid).includes("registry.npmjs.org") &&
+				allowOf(tid).every(host => restricted.hosts.includes(host) || host === "registry.example.com") &&
+				t.fake.sandboxes.get(tid)?.metadata.wlp_network === "restricted",
+			allowOf(tid).join(","),
+		);
+		await t.sandboxes.suspend(tid);
+		t.fake.calls.length = 0;
+		const resumed = await t.sandboxes.connect(tid, { network: ["registry.example.com"], networkSetting: "none" });
+		expect(
+			"resume with the setting changed to none: E2B is given the platform's hosts only, the list left out, the names pinned again",
+			callsOf(t.fake, "updateNetwork").length === 1 &&
+				JSON.stringify(allowOf(tid)) === JSON.stringify(restricted.parts?.platform) &&
+				!allowOf(tid).includes("registry.example.com"),
+			allowOf(tid).join(","),
+		);
+		const release = await (resumed as E2bSandboxHandle).holdForTurn();
+		t.fake.calls.length = 0;
+		expect(
+			"under none a host allowed from a session is not applied, and E2B is not called",
+			!(await t.sandboxes.setNetwork(tid, ["cdn.example.org"], "none")) &&
+				callsOf(t.fake, "updateNetwork").length === 0,
+		);
+		const applied = await t.sandboxes.setNetwork(tid, ["registry.example.com", "cdn.example.org"], "listed");
+		expect(
+			"while a turn holds it, a change under listed applies at once, still without the deployment's presets",
+			applied && allowOf(tid).includes("cdn.example.org") && !allowOf(tid).includes("registry.npmjs.org"),
+			allowOf(tid).join(","),
+		);
+		await release();
+		await t.sandboxes.connect(tid, { network: ["registry.example.com"] });
+		expect(
+			"the setting cleared: the next connect gives the deployment's hosts and the list again",
+			JSON.stringify(allowOf(tid)) === JSON.stringify(withHosts(restricted, ["registry.example.com"]).network.hosts),
+		);
+		expect(
+			"the provider answers what a repository's sandboxes reach, for its settings",
+			JSON.stringify(t.sandboxes.repositoryReach("none", ["registry.example.com"])) ===
+				JSON.stringify({ mode: "none", base: restricted.parts?.platform, hosts: restricted.parts?.platform }) &&
+				t.sandboxes.repositoryReach(null, []).hosts.length === restricted.hosts.length,
+		);
+
+		const o = world();
+		const oid = await o.sandboxes.create({
+			uid: "u1",
+			sessionId: "s-open",
+			profile: "e2b",
+			networkSetting: "restricted",
+		});
+		const oAllow = o.fake.sandboxes.get(oid)?.network?.allowOut ?? [];
+		expect(
+			"create, open deployment, setting restricted: E2B denies everything but the platform's hosts and the default presets",
+			o.fake.sandboxes.get(oid)?.network?.denyOut.includes("0.0.0.0/0") === true &&
+				oAllow.includes("github.com") &&
+				oAllow.includes("registry.npmjs.org") &&
+				o.fake.sandboxes.get(oid)?.metadata.wlp_network === "restricted",
+			oAllow.join(","),
+		);
+		await o.sandboxes.connect(oid);
+		expect(
+			"the setting cleared on an open deployment: the next connect opens the sandbox again",
+			o.fake.sandboxes.get(oid)?.network === null,
+		);
+	}
+
 	// What the user reads.
 	const facts = (mode: "open" | "restricted" | "none") =>
 		profilesFor("e2b", { windlassSandbox: false, openProfile: true, network: mode });

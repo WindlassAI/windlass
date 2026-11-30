@@ -219,7 +219,67 @@ export interface NetworkRequest {
 }
 
 /** Exact hosts and presets extend restricted E2B egress for this repository. An active session can apply an approval immediately. */
+/**
+ * How far a repository's owner narrows what its hosted sandboxes reach, below the deployment's mode
+ * (WLP_HOSTED_NETWORK). Unset (null) is "as the deployment". A setting only ever narrows: one that would
+ * not (`restricted` where the deployment is `restricted` already) is the same as unset, and none applies
+ * where the deployment is `none`.
+ *
+ * - `restricted`: the platform's own hosts, the deployment's list (or, where the deployment is `open`, its
+ *   default presets) and the repository's list. Offered only where the deployment is `open`.
+ * - `listed`: the platform's own hosts and the repository's list, without the deployment's list or presets.
+ * - `none`: the platform's own hosts only (the model API, the git host the platform clones and pushes
+ *   with, the bucket): no package registry, no host of the repository's list, nothing can be allowed.
+ */
+export type RepositoryNetworkSetting = "restricted" | "listed" | "none";
+
+/** The settings a repository may choose where the deployment's mode is `deployment`, loosest first. */
+export function repositoryNetworkChoices(deployment: EgressMode): RepositoryNetworkSetting[] {
+	if (deployment === "open") return ["restricted", "listed", "none"];
+	if (deployment === "restricted") return ["listed", "none"];
+	return [];
+}
+
+/** Whether a setting narrows the deployment's mode at all (one that does not is the same as unset). */
+export function narrowsNetwork(deployment: EgressMode, setting: RepositoryNetworkSetting | null | undefined): boolean {
+	return !!setting && repositoryNetworkChoices(deployment).includes(setting);
+}
+
+/** The mode a repository's hosted sandboxes have: the deployment's, narrowed by the setting; never wider. */
+export function repositoryEgress(
+	deployment: EgressMode,
+	setting: RepositoryNetworkSetting | null | undefined,
+): EgressMode {
+	if (!narrowsNetwork(deployment, setting)) return deployment;
+	return setting === "none" ? "none" : "restricted";
+}
+
+/** The tightest of several repositories' settings (a cross-repository item's sandbox): null when none is set. */
+export function tightestNetwork(
+	settings: ReadonlyArray<RepositoryNetworkSetting | null | undefined>,
+): RepositoryNetworkSetting | null {
+	for (const setting of ["none", "listed", "restricted"] as const) if (settings.includes(setting)) return setting;
+	return null;
+}
+
+/** What a command with the microVM's network reaches under a repository's setting, in the words of the profiles' facts. Null when it does not narrow. */
+export function repositoryReach(
+	deployment: EgressMode,
+	setting: RepositoryNetworkSetting | null | undefined,
+): string | null {
+	if (!narrowsNetwork(deployment, setting)) return null;
+	if (setting === "none") return "commands can reach only the model API and GitHub (for the platform's clone and push)";
+	if (setting === "listed") return "commands can reach only the model API, GitHub and the hosts this repository allows";
+	return "commands can reach only the model API, GitHub, the default package registries and the hosts this repository allows";
+}
+
 export interface RepositoryNetwork {
+	/** How far the owner narrowed the deployment's network for this repository; null: as the deployment. A saved setting the deployment makes moot is still given. */
+	setting: RepositoryNetworkSetting | null;
+	/** The settings that can be chosen on this deployment, loosest first; empty where nothing narrows it (deployment `none`, or no hosted network). */
+	choices: RepositoryNetworkSetting[];
+	/** What this repository's hosted sandboxes reach with the setting and the list: `base` without the list, `hosts` with it. Null where hosted sandboxes have no list of hosts. */
+	reach: { mode: EgressMode; base: string[]; hosts: string[] } | null;
 	/** What is saved: preset ids ("@playwright") and exact host names, in the order they were added. */
 	entries: string[];
 	/** The hosts they come to, sorted, each once. */

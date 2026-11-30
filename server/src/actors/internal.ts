@@ -24,6 +24,7 @@ import type {
 	PartScreenshots,
 	RepositoryAutonomy,
 	RepositoryCheck,
+	RepositoryNetworkSetting,
 	RepositorySetup,
 	SandboxPlace,
 	SandboxProfileId,
@@ -422,6 +423,12 @@ export interface SealedSecrets {
 	 * no secret either. Absent from a server that does not know of lists.
 	 */
 	network?: string[];
+	/**
+	 * How far the repository's owner narrowed the deployment's network for its hosted sandboxes
+	 * (repository-network.ts); for a cross-repository item's own session, the tightest of its
+	 * repositories'. Absent: as the deployment.
+	 */
+	networkSetting?: RepositoryNetworkSetting;
 	secrets: Array<{ name: string; scope: SecretScope; sealed: string }>;
 	/** The checks the user saved for that repository (repository-checks.ts); none without one. They are no secret: they come with the secrets because a turn needs both before it starts. */
 	checks: RepositoryCheck[];

@@ -501,6 +501,8 @@ export function createRivetClient(
 			saveEnvironmentSchedule: (repositoryId, schedule) => act("saveEnvironmentSchedule", { repositoryId, schedule }),
 			repositoryNetwork: repositoryId => act("repositoryNetwork", repositoryId),
 			saveRepositoryNetwork: (repositoryId, entries) => act("saveRepositoryNetwork", { repositoryId, entries }),
+			saveRepositoryNetworkSetting: (repositoryId, setting) =>
+				act("saveRepositoryNetworkSetting", { repositoryId, setting }),
 			dismissNetworkRequest: (repositoryId, host) => act("dismissNetworkRequest", { repositoryId, host }),
 			scanRepositoryNetwork: repositoryId => act("scanRepositoryNetwork", repositoryId),
 			repositorySecrets: (repositoryId, profile) => act("repositorySecrets", { repositoryId, profile }),

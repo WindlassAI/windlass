@@ -116,6 +116,9 @@ import {
 	type RepositoryCheck,
 	type RepositoryChecks,
 	type RepositoryNetwork,
+	type RepositoryNetworkSetting,
+	repositoryEgress,
+	repositoryNetworkChoices,
 	type NetworkScan,
 	type EgressMode,
 	type RepositoryDefaults,
@@ -277,6 +280,8 @@ import {
 	addEntry,
 	cleanEntries,
 	cleanEntry,
+	cleanSetting,
+	combineNetworks,
 	dismissRequest,
 	fileRequests,
 	mayChangeNetwork,
@@ -285,9 +290,9 @@ import {
 	readNetwork,
 	readRequests,
 	saveNetwork,
+	saveSetting,
 	scanForHosts,
 	scanPaths,
-	unionHosts,
 } from "../repository-network.js";
 import { MAX_SETUP_COMMANDS, SetupCommandProblem, cleanSetupCommand, setupProjectKey } from "../setup-command.js";
 import { keyOf } from "../codehost/ref.js";
@@ -950,13 +955,29 @@ async function hostedNetwork(): Promise<{ mode: EgressMode; hosts: string[] } | 
 	return hosts === undefined || mode === undefined ? null : { mode, hosts: [...hosts] };
 }
 
+/** What a repository's hosted sandboxes reach with its setting and list (sandbox/e2b/network.ts `repositoryNetwork`): null where hosted sandboxes have no list of hosts. */
+async function repositoryReach(
+	setting: RepositoryNetworkSetting | null,
+	hosts: readonly string[],
+): Promise<RepositoryNetwork["reach"]> {
+	const { sandboxes } = await getLayer();
+	return (await hostedNetwork()) === null ? null : (sandboxes.repositoryReach?.(setting, hosts) ?? null);
+}
+
 async function networkView(c: UserCtx, project: string): Promise<RepositoryNetwork> {
 	const hosted = await hostedNetwork();
 	const saved = await readNetwork(c.db, project);
 	const deploymentHosts = hosted?.mode === "restricted" ? hosted.hosts : [];
+	const reach = await repositoryReach(saved.setting, saved.hosts);
 	return {
 		...saved,
-		requests: await readRequests(c.db, project, [...saved.hosts, ...deploymentHosts]),
+		choices: hosted ? repositoryNetworkChoices(hosted.mode) : [],
+		reach,
+		requests: await readRequests(
+			c.db,
+			project,
+			reach?.mode === "restricted" ? reach.hosts : [...saved.hosts, ...deploymentHosts],
+		),
 		presets: networkPresets(),
 		hosted,
 		limit: networkLimit(deploymentHosts, config.hosted?.network.maxHosts),
@@ -2078,6 +2099,7 @@ export const user = actor({
 				["sessions", "launch_claim", "INTEGER"],
 				["setup_command", "snapshot_connection", "INTEGER"],
 				["model_provider", "windlass_models", "TEXT"],
+				["repository_network", "setting", "TEXT"],
 				...MODEL_PLAN_COLUMNS,
 			] as const) {
 				const columns = await db.execute<{ name: string }>(`PRAGMA table_info(${table})`);
@@ -3001,6 +3023,27 @@ export const user = actor({
 			}
 		},
 
+		saveRepositoryNetworkSetting: async (
+			c,
+			input: { repositoryId: GithubId; setting: RepositoryNetworkSetting | null },
+		): Promise<RepositoryNetwork> => {
+			const profile = requireUser(c);
+			const project = setupKeyOf(input?.repositoryId);
+			if (!mayChangeNetwork(profile.uid, c.key[0]!))
+				throw new UserError("Only whoever changes this repository's settings can change its network setting.", {
+					code: "forbidden",
+				});
+			const hosted = await hostedNetwork();
+			const setting = networkInput(() => cleanSetting(input?.setting, hosted?.mode ?? null));
+			try {
+				await saveSetting(c.db, project, await labelFor(c, input.repositoryId, project), setting, Date.now());
+				console.log(`[wlp] network.setting uid=${profile.uid} project=${project} setting=${setting ?? "deployment"}`);
+				return await networkView(c, project);
+			} catch (error) {
+				throw clientError(c.log, error, "The network setting could not be saved. Try again.");
+			}
+		},
+
 		dismissNetworkRequest: async (c, input: { repositoryId: GithubId; host: string }): Promise<RepositoryNetwork> => {
 			requireUser(c);
 			const project = setupKeyOf(input?.repositoryId);
@@ -3037,13 +3080,10 @@ export const user = actor({
 				throw githubError(c.log, error, "The repository's files could not be read at GitHub. Try again.");
 			}
 			try {
-				const hosted = await hostedNetwork();
 				const saved = await readNetwork(c.db, project);
+				const reach = await repositoryReach(saved.setting, saved.hosts);
 				const setup = (await setupRow(c.db, project))?.command ?? "";
-				const proposals = scanForHosts(read.files, setup, [
-					...saved.hosts,
-					...(hosted?.mode === "restricted" ? hosted.hosts : []),
-				]);
+				const proposals = scanForHosts(read.files, setup, reach?.mode === "restricted" ? reach.hosts : saved.hosts);
 				return {
 					proposals,
 					commit: read.commit,
@@ -3078,6 +3118,12 @@ export const user = actor({
 			if (host === null || host.startsWith("@"))
 				throw new UserError("That is not an exact host name.", { code: "bad_network" });
 			const allowed = mayChangeNetwork(typeof input?.by === "string" ? input.by : null, c.key[0]!);
+			const hosted = await hostedNetwork();
+			if (hosted && repositoryEgress(hosted.mode, (await readNetwork(c.db, project)).setting) === "none")
+				throw new UserError(
+					`${session.repository ? `${session.repository.owner}/${session.repository.name}` : "This repository"} is set to no network, so no host can be allowed for it. Its owner can change that in its settings, under Network.`,
+					{ code: "bad_network" },
+				);
 			try {
 				if (allowed) {
 					const label = session.repository ? `${session.repository.owner}/${session.repository.name}` : "";
@@ -3410,20 +3456,25 @@ export const user = actor({
 				r => String(r.repositoryId) !== String(session.repository?.id),
 			);
 			const lists =
-				!session.readiness && session.place.kind === "hosted"
+				session.place.kind === "hosted"
 					? [
 							await readNetwork(c.db, project),
 							...(await Promise.all(others.map(r => readNetwork(c.db, setupProjectKey(r.repositoryId)!)))),
 						]
 					: [];
-			// The others fill only the room the deployment's own hosts leave: the primary's list comes first.
-			const network =
+			// The others fill only the room the deployment's own hosts leave: the primary's list comes first. With a
+			// setting on any of them, the tightest setting and only the hosts every one allows (`combineNetworks`).
+			const combined =
 				lists.length > 1
-					? unionHosts(
-							lists.map(list => list.hosts),
+					? combineNetworks(
+							lists,
+							await hostedNetwork(),
 							networkLimit(await deploymentHostsForLimit(), config.hosted?.network.maxHosts),
 						)
-					: (lists[0]?.hosts ?? []);
+					: { setting: lists[0]?.setting ?? null, hosts: lists[0]?.hosts ?? [] };
+			// A readiness check gets none of the list, as before, but the setting: it only ever narrows.
+			const network = session.readiness ? [] : combined.hosts;
+			const networkSetting = combined.setting ?? undefined;
 			const rows =
 				send || redactOnly
 					? await c.db.execute<{ name: string; scope: string; sealed: string }>(
@@ -3470,6 +3521,7 @@ export const user = actor({
 				project,
 				requestedNames,
 				network,
+				...(networkSetting && { networkSetting }),
 				...(snapshotSetup?.command && { snapshotSetup }),
 				...(environment && { environment }),
 				...(redactOnly && { redactOnly }),

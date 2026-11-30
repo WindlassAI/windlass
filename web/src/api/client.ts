@@ -60,6 +60,7 @@ import type {
 	EnvironmentSchedule,
 	RepositoryDefaults,
 	RepositoryNetwork,
+	RepositoryNetworkSetting,
 	RepositorySecrets,
 	RepositorySetup,
 	RepositoryView,
@@ -249,6 +250,11 @@ export interface UserApi
 	repositoryNetwork(repositoryId: GithubId): Promise<RepositoryNetwork>;
 	/** Saves the list whole: preset ids and exact host names. Throws with reason `bad_network` for an entry or a length that cannot be saved. */
 	saveRepositoryNetwork(repositoryId: GithubId, entries: string[]): Promise<RepositoryNetwork>;
+	/** Narrows the deployment's network for the repository's hosted sandboxes (`RepositoryNetworkSetting`); null: as the deployment. Throws with reason `bad_network` for one this deployment does not offer. */
+	saveRepositoryNetworkSetting(
+		repositoryId: GithubId,
+		setting: RepositoryNetworkSetting | null,
+	): Promise<RepositoryNetwork>;
 	/** Takes a request off the list without allowing it. */
 	dismissNetworkRequest(repositoryId: GithubId, host: string): Promise<RepositoryNetwork>;
 	/** Reads the repository's manifests, lockfiles, install scripts and CI files at GitHub and proposes the hosts they name. Saves nothing. */

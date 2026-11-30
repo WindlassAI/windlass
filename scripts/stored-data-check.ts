@@ -11,6 +11,7 @@ import { resolveRun } from "../server/src/factory/resolve-run.js";
 import { providerStatuses } from "../server/src/credentials/keys.js";
 import { cleanDefaults, readAccountDefaults, readDefaults, saveDefaults } from "../server/src/repository-defaults.js";
 import { issueServiceToken } from "../server/src/tokens.js";
+import { readNetwork, saveSetting } from "../server/src/repository-network.js";
 
 assert.ok("db" in user.config);
 assert.ok("db" in workItem.config && "createVars" in workItem.config);
@@ -146,6 +147,24 @@ test("M10 identifies pre-capability checked keys while keeping their existing mo
 	assert.ok(statuses.every(s => s.ok && s.models?.[0] === "listed"));
 	sql.exec("UPDATE model_provider SET windlass_models='[]' WHERE provider='google'");
 	assert.equal((await providerStatuses(db)).find(s => s.provider === "google")?.needsWindlassCheck, undefined);
+});
+
+test("M14 reads a repository's network row from before settings as unset, and keeps a setting saved after", async t => {
+	const { sql, db } = database(t);
+	sql.exec(
+		"CREATE TABLE repository_network(project TEXT PRIMARY KEY,label TEXT NOT NULL,entries TEXT NOT NULL,updated_at INTEGER NOT NULL)",
+	);
+	sql.exec(`INSERT INTO repository_network VALUES('github:1','acme/harbor','["@prisma","registry.example.com"]',20)`);
+	for (let pass = 0; pass < 2; pass++) await userSchema.onMigrate(db as never);
+	const old = await readNetwork(db, "github:1");
+	assert.equal(old.setting, null);
+	assert.deepEqual(old.entries, ["@prisma", "registry.example.com"]);
+	assert.equal(old.updatedAt, 20);
+	await saveSetting(db, "github:1", "", "listed", 30);
+	await userSchema.onMigrate(db as never);
+	const kept = await readNetwork(db, "github:1");
+	assert.equal(kept.setting, "listed");
+	assert.deepEqual(kept.entries, old.entries);
 });
 
 const meta = {

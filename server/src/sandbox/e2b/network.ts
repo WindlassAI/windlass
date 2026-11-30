@@ -1,7 +1,7 @@
 /** E2B enforces the allow-list outside the microVM. With DNS egress closed, the guest pins
  * allowed names in /etc/hosts and logs blocked lookups locally. */
 
-import { type EgressMode, isHarnessId } from "../../contract.js";
+import { type EgressMode, type RepositoryNetworkSetting, isHarnessId, narrowsNetwork } from "../../contract.js";
 import { MODEL_RELAY_WINDLASS, parseModelRelayUrl, readsModelRelay } from "../../model-relay-url.js";
 import { MAX_HOSTS, MODEL_HOSTS, PRESETS, isHostName } from "../hosted-network.js";
 import { hostedName, wholeNumber } from "../hosted-settings.js";
@@ -12,11 +12,21 @@ const DEFAULT_ALLOW = "@npm,@pypi,@github";
 
 export const PIN_ADDRESS = "1.1.1.1";
 
+const sorted = (hosts: Iterable<string>) => [...new Set(hosts)].sort();
+
 export interface E2bNetwork {
 	mode: EgressMode;
 	/** The names E2B allows, sorted, each once. Empty in `open`. */
 	hosts: string[];
 	maxHosts: number;
+	/**
+	 * What a repository may narrow its sandboxes to (`repositoryNetwork`): the platform's own hosts in
+	 * `restricted` (the model API or the relay, the bucket, the git host) and the deployment's list (in
+	 * `open`, the default presets `restricted` would have). Absent in `none`, where nothing narrows, and in
+	 * `open` when the platform's hosts cannot be named (an http git host): a repository that narrows then
+	 * gets no network at all rather than more than it chose.
+	 */
+	parts?: { platform: string[]; presets: string[] };
 }
 
 /** What is sent to E2B: `network` of `Sandbox.create`, and the body of `updateNetwork`. Null: no option (open). */
@@ -127,20 +137,67 @@ export function readE2bNetwork(env: NodeJS.ProcessEnv = process.env, relay = e2b
 	const maxHosts = wholeNumber(env, "WLP_HOSTED_NETWORK_MAX_HOSTS", MAX_HOSTS, 1, MAX_HOSTS);
 	if (allow !== undefined && allow.trim() !== "" && mode !== "restricted")
 		throw new Error(`${allowName} applies only with ${modeName}=restricted`);
-	if (mode === "open") return { mode, hosts: [], maxHosts };
 	// With the model relay, its own host in place of the model API's, in `none` too: Windlass's requests go
 	// there (docs/model-relay.md), and nothing in the sandbox has a token api.openai.com would take.
-	const hosts = "host" in relay ? [relay.host] : [...MODEL_HOSTS];
-	const bucket = bucketName(env);
-	if (bucket !== null) hosts.push(bucket);
-	if (mode === "restricted") {
-		hosts.push(platformHost("WLP_GITHUB_URL", (env.WLP_GITHUB_URL ?? "").trim() || "https://github.com"));
-		hosts.push(...allowList(allow === undefined || allow.trim() === "" ? DEFAULT_ALLOW : allow));
+	const own = () => {
+		const hosts = "host" in relay ? [relay.host] : [...MODEL_HOSTS];
+		const bucket = bucketName(env);
+		if (bucket !== null) hosts.push(bucket);
+		return hosts;
+	};
+	const git = () => platformHost("WLP_GITHUB_URL", (env.WLP_GITHUB_URL ?? "").trim() || "https://github.com");
+	if (mode === "open") {
+		// Only for a repository that narrows its sandboxes: a deployment that cannot name them still starts.
+		let parts: E2bNetwork["parts"];
+		try {
+			parts = { platform: sorted([...own(), git()]), presets: sorted(allowList(DEFAULT_ALLOW)) };
+		} catch {
+			parts = undefined;
+		}
+		return { mode, hosts: [], maxHosts, ...(parts && { parts }) };
 	}
-	const unique = [...new Set(hosts)].sort();
-	if (unique.length > maxHosts)
-		throw new Error(`${allowName} names ${unique.length} hosts with the platform's own; at most ${maxHosts}`);
-	return { mode, hosts: unique, maxHosts };
+	const hosts = own();
+	if (mode === "none") return { mode, hosts: checked(hosts), maxHosts };
+	const platform = [...hosts, git()];
+	const presets = allowList(allow === undefined || allow.trim() === "" ? DEFAULT_ALLOW : allow);
+	return {
+		mode,
+		hosts: checked([...platform, ...presets]),
+		maxHosts,
+		parts: { platform: sorted(platform), presets: sorted(presets) },
+	};
+
+	function checked(all: string[]): string[] {
+		const unique = sorted(all);
+		if (unique.length > maxHosts)
+			throw new Error(`${allowName} names ${unique.length} hosts with the platform's own; at most ${maxHosts}`);
+		return unique;
+	}
+}
+
+/**
+ * What one sandbox of a repository may reach: the deployment's network (with its agent's plan hosts,
+ * `withPlanHosts`), narrowed by the repository's setting, with the repository's own hosts where the
+ * result is `restricted` (`withHosts`). The one place a repository's setting is turned into what E2B is
+ * given, for a create, a connect (resume) and a change while a turn runs. It never widens: in `restricted`
+ * every host it gives is one the deployment gives or the repository's list (as without a setting), and a
+ * setting that would not narrow is ignored. Unset, it is `withHosts` alone, as before settings.
+ *
+ * Under the setting `none` the sandbox keeps the platform's own hosts: the git host too, since the
+ * platform's clone, fetch and push run in the microVM. The repository's list is not given.
+ */
+export function repositoryNetwork(
+	deployment: E2bNetwork,
+	setting: RepositoryNetworkSetting | null | undefined,
+	extra: readonly string[] | undefined,
+): { network: E2bNetwork; dropped: string[] } {
+	if (!narrowsNetwork(deployment.mode, setting)) return withHosts(deployment, extra);
+	const { maxHosts, parts } = deployment;
+	if (!parts) return { network: { mode: "none", hosts: [], maxHosts }, dropped: [] };
+	if (setting === "none")
+		return { network: { mode: "none", hosts: sorted(parts.platform), maxHosts, parts }, dropped: [] };
+	const hosts = setting === "restricted" ? [...parts.platform, ...parts.presets] : parts.platform;
+	return withHosts({ mode: "restricted", hosts: sorted(hosts), maxHosts, parts }, extra);
 }
 
 /**
@@ -173,10 +230,13 @@ export function withHosts(
 export function withPlanHosts(network: E2bNetwork, harness: string | undefined): E2bNetwork {
 	// A sandbox made for no agent of its own is Windlass's.
 	const plans = planProviders(!harness ? "windlass" : isHarnessId(harness) ? harness : undefined);
-	if (network.mode === "open" || plans.length === 0) return network;
-	const hosts = new Set(network.hosts);
-	for (const provider of plans) hosts.add(wires[credentialWire({ provider, plan: true })].host);
-	return { ...network, hosts: [...hosts].sort() };
+	if (plans.length === 0) return network;
+	const planHosts = plans.map(provider => wires[credentialWire({ provider, plan: true })].host);
+	// The plan's API is one of the platform's own hosts for this sandbox: a repository's narrower setting keeps it.
+	const parts = network.parts && { ...network.parts, platform: sorted([...network.parts.platform, ...planHosts]) };
+	// Nothing is sent to E2B in `open`: only a repository that narrows it needs them, in `parts`.
+	const hosts = network.mode === "open" ? network.hosts : sorted([...network.hosts, ...planHosts]);
+	return { ...network, hosts, ...(parts && { parts }) };
 }
 
 /** What E2B is asked for. Null in `open`: nothing is sent, as before network modes. */

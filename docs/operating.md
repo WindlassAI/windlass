@@ -423,7 +423,8 @@ How it is built:
   current mode is not `open`, the server replaces the sandbox's E2B configuration (`updateNetwork`) and writes
   the names again, so a changed setting reaches kept sandboxes at their next turn. Open to open changes nothing.
 - The profiles' texts follow the mode (the **sandbox** chip, a setup command's note, what an MCP server can
-  reach in Settings), and `PlatformInfo.hostedEgress` carries it to the web app when it is not `open`.
+  reach in Settings), and `PlatformInfo.hostedEgress` carries it to the web app when it is not `open`. A
+  repository's own setting narrows them for its sessions (below).
 
 #### A repository's network list
 
@@ -439,6 +440,41 @@ whole passes 64, the repository's hosts that do not fit are left out and logged 
 changes of one sandbox's network run one at a time on the server (`E2bProvider.serial`), and the root script
 holds `/run/wlp-network.lock` and stages the names file under a `mktemp` name in `/run`, so a connect and an
 allow at the same moment cannot leave `/etc/hosts` empty or E2B's list and the names file from different calls.
+
+**A repository's setting.** Beside its list, the repository's owner can make its hosted sandboxes tighter than
+the deployment, for a repository that takes work from public issues or webhooks and holds real secrets. It only
+ever narrows (`open` > `restricted` > `none`); unset, or in a row from before it, it is "as the deployment"
+(`RepositoryNetworkSetting` in `server/src/contract/repository.ts`, kept in the same `repository_network` row,
+column `setting`, under the same rule of who may change it):
+
+| Deployment | Setting | What its sandboxes get |
+|---|---|---|
+| `open` | unset | `open`, as before |
+| `open` | `restricted` | `restricted`: the platform's hosts, the default presets (`@npm,@pypi,@github`) and the repository's list |
+| `open` | `listed` | `restricted`: the platform's hosts and the repository's list |
+| `open` | `none` | `none`: the platform's hosts only |
+| `restricted` | unset | as before: the platform's hosts, `WLP_E2B_NETWORK_ALLOW` and the list |
+| `restricted` | `listed` | `restricted`: the platform's hosts and the list, without `WLP_E2B_NETWORK_ALLOW` |
+| `restricted` | `none` | `none`: the platform's hosts only |
+| `none` | any | `none`, as the deployment: nothing to choose, and the settings say so |
+
+"The platform's hosts" are those of the table above: the model API (or the relay's host), the git host and the
+bucket. A repository set to `none` keeps the git host, unlike a deployment in `none`: the platform's clone, fetch
+and push run in the microVM, and without it the repository could not be used at all. A command in its sandbox can
+reach the git host too. Everything else fails there: dependency installs, package registries, the repository's
+list. Its timeline names a blocked host as elsewhere, says that nothing can be allowed, files no request, and
+**Allow for this repository** is refused. One pure function turns the deployment, the setting and the list into
+what E2B is given (`repositoryNetwork` in `network.ts`), for a create, every connect (a resume) and a change while
+a turn runs, so a changed setting reaches kept sandboxes at their next turn as a changed list does. The session
+reads it with the list (`SealedSecrets.networkSetting`). A setting that would not narrow is ignored, and an `open`
+deployment whose platform hosts cannot be named (an `http` git host) gives a narrowed repository no network at all
+rather than more than it chose. A session without a repository gets the deployment's mode. A cross-repository
+feature's own session gets the tightest of its repositories' settings and, once any of them is set, only the hosts
+every repository allows (a host the deployment gives counts for a repository that does not narrow below it);
+with none set, the lists are joined as before. A readiness check gets the setting, never the list. The sandbox
+chip, the setup command's note and what an MCP server can reach follow the narrowed mode
+(`SessionSummary.networkSetting`). It applies to hosted sandboxes only: on a person's own machine the runner's
+`--egress` is the machine owner's choice. The factory still places items by the deployment's mode.
 
 **Blocked hosts.** Out of `open`, the sandbox's resolver is a lookup stub on `127.0.0.1:53`, written and started by
 the same root script that pins the names (`DNS_STUB` in `network.ts`, run with the template's `python3`, so no

@@ -19,7 +19,7 @@ import type {
 	WorkspaceFile,
 	HostedSize,
 } from "../../contract.js";
-import type { BlockedNetwork, NetworkBlockedItem } from "../../contract.js";
+import type { BlockedNetwork, NetworkBlockedItem, RepositoryNetworkSetting } from "../../contract.js";
 import type { StoredRepository } from "../../github/publish.js";
 import type { OutOfMemory, TurnAnswer, TurnCheckpoint, TurnControl, TurnPersonalServer } from "../../sandbox/api.js";
 import type { MachineUnreachable, RunnerLink } from "../../sandbox/runner-layer.js";
@@ -161,6 +161,8 @@ export interface SessionMeta {
 	setupDue?: string | null;
 	// Include hosts allowed after the turn read the repository list.
 	networkHosts?: string[];
+	/** The repository's narrower network setting as the last turn read it (`SealedSecrets.networkSetting`); absent: as the deployment. */
+	networkSetting?: RepositoryNetworkSetting;
 	/** The blocked hosts the timeline named for the sandbox it has now: each is named once per sandbox (`noteBlockedHosts`). */
 	hostsNoted?: string[];
 	/** Lifetime totals and a monotone receipt for the item actor. */
@@ -319,6 +321,8 @@ export interface HeldSecrets {
 	checks: RepositoryCheck[];
 	/** The hosts its repository's network list allows (repository-network.ts); absent when the user's actor did not say. */
 	network?: string[];
+	/** The repository's narrower network setting (`SealedSecrets.networkSetting`). */
+	networkSetting?: RepositoryNetworkSetting;
 	/** When they were asked for: a host allowed from the session after this is not in them (`SessionVars.hostsAllowed`). */
 	networkAt?: number;
 	redactor: Redactor;

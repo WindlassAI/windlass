@@ -8,7 +8,13 @@
  * launch on it runs it once, in each new workspace, before the agent starts there. A workspace that
  * exists is not set up again, so a change made in the panel is for the workspaces that come after.
  */
-import { type EgressMode, type GithubId, MAX_SETUP_COMMAND_CHARS, type SessionSummary } from "@contract";
+import {
+	type EgressMode,
+	type GithubId,
+	MAX_SETUP_COMMAND_CHARS,
+	type RepositoryNetworkSetting,
+	type SessionSummary,
+} from "@contract";
 import { useCallback, useEffect, useId, useState } from "react";
 import { workspaceNetwork } from "../lib/machines";
 import { spelledDuration } from "../lib/format";
@@ -28,8 +34,9 @@ function howItRuns(
 	egress?: EgressMode,
 	hosted = false,
 	domains?: number,
+	setting?: RepositoryNetworkSetting,
 ): string {
-	return `Runs once ${when}, before the agent starts, outside the agent's command sandbox${limitMs === null ? "" : `, for at most ${spelledDuration(limitMs)}`}. ${workspaceNetwork(egress, hosted, domains)}`;
+	return `Runs once ${when}, before the agent starts, outside the agent's command sandbox${limitMs === null ? "" : `, for at most ${spelledDuration(limitMs)}`}. ${workspaceNetwork(egress, hosted, domains, setting)}`;
 }
 
 interface Draft {
@@ -165,12 +172,15 @@ export function SetupEditor({
 	egress,
 	hosted,
 	domains,
+	setting,
 	compact = false,
 }: {
 	compact?: boolean;
 	egress?: EgressMode;
 	hosted?: boolean;
 	domains?: number;
+	/** Hosted: the repository's narrower network setting (`SessionSummary.networkSetting`). */
+	setting?: RepositoryNetworkSetting;
 	repositoryId: GithubId;
 	name: string;
 	labelledBy: string;
@@ -281,7 +291,8 @@ export function SetupEditor({
 						</p>
 					) : (
 						<p className="panel-empty setup-note" id={ids.note}>
-							{howItRuns(`when a workspace is created for ${name}`, saved.limitMs, egress, hosted, domains)} {applies}
+							{howItRuns(`when a workspace is created for ${name}`, saved.limitMs, egress, hosted, domains, setting)}{" "}
+							{applies}
 						</p>
 					)}
 				</>
@@ -319,6 +330,7 @@ export function SetupSection({
 				egress={egress}
 				domains={domains}
 				hosted={hosted}
+				setting={summary.networkSetting}
 				repositoryId={repository.id}
 				name={`${repository.owner}/${repository.name}`}
 				labelledBy={title}

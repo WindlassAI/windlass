@@ -15,6 +15,7 @@ import {
 	type NetworkProposal,
 	type NetworkScan,
 	type RepositoryNetwork,
+	type RepositoryNetworkSetting,
 	WIDE_HOSTS,
 } from "@contract";
 import { useCallback, useEffect, useId, useState } from "react";
@@ -22,15 +23,116 @@ import { absoluteTime, plural } from "../lib/format";
 import { useApp, useAuth } from "../state/app";
 import { WarnIcon } from "./Icons";
 import { Check } from "./ui/Check";
+import { Select, type SelectOption } from "./ui/Select";
 import { LoadError, Loading, SkeletonLines } from "./ui";
 
 /** What the deployment's hosted sandboxes do with the list, in a sentence. */
 function appliesHere(network: RepositoryNetwork): string {
 	const hosted = network.hosted;
 	if (!hosted) return "Host lists are unavailable here.";
-	if (hosted.mode === "open") return "Hosted agents can reach any host. This list applies when access is restricted.";
 	if (hosted.mode === "none") return "Hosted agents can only reach the model API.";
+	if (network.reach?.mode === "none")
+		return "Hosted agents on this repository can only reach the model API and GitHub.";
+	if (network.reach?.mode === "open")
+		return "Hosted agents can reach any host. This list applies when access is restricted.";
 	return "What hosted agents can reach.";
+}
+
+/** "As the deployment" in the control, beside the settings (`RepositoryNetworkSetting`). */
+const AS_DEPLOYMENT = "deployment";
+type SettingChoice = RepositoryNetworkSetting | typeof AS_DEPLOYMENT;
+
+/** Each choice in words: its name, and what its sandboxes reach. */
+const SETTING_WORDS: Record<SettingChoice, { label: string; about: string }> = {
+	deployment: { label: "As the deployment", about: "" },
+	restricted: {
+		label: "Restricted",
+		about: "The model API, GitHub, the npm, PyPI and GitHub download hosts, and this list.",
+	},
+	listed: {
+		label: "Only this list",
+		about: "The model API, GitHub and this list. Not the deployment's presets.",
+	},
+	none: {
+		label: "No network",
+		about: "Only the model API and GitHub. Package installs fail; no host can be allowed.",
+	},
+};
+
+/** What the deployment gives hosted sandboxes, for "As the deployment". */
+function deploymentWords(network: RepositoryNetwork): string {
+	if (network.hosted?.mode === "open") return "Any host.";
+	return "The model API, GitHub, the deployment's presets and this list.";
+}
+
+/** The effective result in a sentence: "This repository's hosted sandboxes reach: …". */
+export function reachSentence(network: RepositoryNetwork): string {
+	const reach = network.reach;
+	if (!reach) return "";
+	if (reach.mode === "open") return "This repository's hosted sandboxes reach any host.";
+	return `This repository's hosted sandboxes reach: ${reach.hosts.join(", ")}.`;
+}
+
+/**
+ * The repository's network setting: one control that narrows the deployment's network for its hosted
+ * sandboxes, never widens it, with the effective result under it. Where the deployment leaves nothing to
+ * narrow, it says so instead.
+ */
+export function NetworkSetting({
+	network,
+	busy,
+	onChange,
+}: {
+	network: RepositoryNetwork;
+	busy: boolean;
+	onChange(setting: RepositoryNetworkSetting | null): void;
+}) {
+	const ids = { control: useId(), note: useId() };
+	const machines =
+		"On a machine of yours, the runner's --egress decides instead: this setting is for hosted sandboxes only.";
+	if (!network.hosted || !network.reach) return null;
+	if (network.choices.length === 0)
+		return (
+			<div className="field">
+				<span className="label">Hosted sandboxes</span>
+				<p className="field-note">
+					This deployment gives hosted sandboxes no network but the model API, so there is nothing to narrow. {machines}
+				</p>
+			</div>
+		);
+	const value: SettingChoice =
+		network.setting && network.choices.includes(network.setting) ? network.setting : AS_DEPLOYMENT;
+	const choices: SettingChoice[] = [AS_DEPLOYMENT, ...network.choices];
+	const options: SelectOption<SettingChoice>[] = choices.map(choice => ({
+		value: choice,
+		label: SETTING_WORDS[choice].label,
+		description: choice === AS_DEPLOYMENT ? deploymentWords(network) : SETTING_WORDS[choice].about,
+	}));
+	return (
+		<div className="field">
+			<label className="label" htmlFor={ids.control}>
+				Hosted sandboxes
+			</label>
+			<Select<SettingChoice>
+				id={ids.control}
+				name="repo-network-setting"
+				menuLabel="Hosted sandboxes"
+				value={value}
+				options={options}
+				disabled={busy}
+				inherited={value === AS_DEPLOYMENT}
+				width={520}
+				aria-describedby={ids.note}
+				onChange={next => onChange(next === AS_DEPLOYMENT ? null : next)}
+			/>
+			<p className="field-note" id={ids.note}>
+				{network.reach.mode === "none"
+					? "Dependency installs, package registries and every host in the list below fail in its hosted sandboxes; a host they ask for cannot be allowed. The platform still clones and pushes. "
+					: "Narrows what the deployment allows, never more. "}
+				{reachSentence(network)} {machines}
+			</p>
+		</div>
+	);
 }
 
 /** What allowing any of these hosts reaches besides what was asked for, said where the click is: none for most. */
@@ -128,6 +230,21 @@ export function NetworkSection({
 	}, [client, auth, repositoryId, explain]);
 	useEffect(() => load(), [load]);
 
+	const saveSetting = async (setting: RepositoryNetworkSetting | null) => {
+		if (busy !== null) return;
+		setBusy("setting");
+		setSaid(null);
+		try {
+			setNetwork(await client.user(auth).saveRepositoryNetworkSetting(repositoryId, setting));
+			setSaid({ tone: "good", text: "Saved. Hosted sandboxes on this repository get it from their next turn." });
+			onSaved?.();
+		} catch (failure) {
+			setSaid({ tone: "bad", text: explain(failure) });
+		} finally {
+			setBusy(null);
+		}
+	};
+
 	const save = async (entries: string[], what: string) => {
 		if (busy !== null) return false;
 		setBusy(what);
@@ -183,7 +300,8 @@ export function NetworkSection({
 	const entries = network.entries;
 	const presetIds = new Set(network.presets.map(preset => preset.id));
 	const singles = entries.filter(entry => !presetIds.has(entry));
-	const always = new Set(network.hosted?.mode === "restricted" ? network.hosted.hosts : []);
+	// What its sandboxes reach whatever the list says: the deployment's, or less under the repository's setting.
+	const always = new Set(network.reach?.mode === "restricted" ? network.reach.base : []);
 	const has = (entry: string) => entries.includes(entry);
 	const toggle = (id: string, on: boolean) =>
 		void save(on ? [...entries, id] : entries.filter(entry => entry !== id), id);
@@ -204,6 +322,7 @@ export function NetworkSection({
 		<>
 			<p className="usage-lede">{appliesHere(network)}</p>
 			<div className="repo-form">
+				<NetworkSetting network={network} busy={busy !== null} onChange={setting => void saveSetting(setting)} />
 				<fieldset className="repo-network-presets" aria-labelledby={labelledBy}>
 					<legend className="label">Presets</legend>
 					{network.presets.map(preset => {
@@ -309,6 +428,9 @@ export function NetworkSection({
 					<p className="usage-note">
 						A command in one of {name}'s sandboxes looked these up and could not reach them. The agent and the
 						repository's scripts choose what a command looks up: allow only a host you expect.
+						{network.reach?.mode === "none"
+							? " While it is set to No network, a host allowed here is reached by nothing."
+							: ""}
 					</p>
 					<ul className="servers repo-network-requests" aria-label={`Hosts the agents on ${name} could not reach`}>
 						{network.requests.map(request => (

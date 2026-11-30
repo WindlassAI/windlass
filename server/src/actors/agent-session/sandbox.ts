@@ -5,7 +5,7 @@ import { canReuseSnapshot, snapshotGeneration, DEFERRED_INPUTS, digest } from ".
 import { randomBytes } from "node:crypto";
 import { describeError } from "../../auth.js";
 import { snapshotsFor, config } from "../../config.js";
-import type { WorkspaceFile, NetworkBlockedItem, BlockedNetwork } from "../../contract.js";
+import { type WorkspaceFile, type NetworkBlockedItem, type BlockedNetwork, repositoryEgress } from "../../contract.js";
 import { emptyNetwork, limitNetwork, unionNetwork, watchNetwork } from "../../blocked-network.js";
 import { blockedHostNote, hostsForTurn } from "../../repository-network.js";
 import { githubApp } from "../../github/app.js";
@@ -220,7 +220,12 @@ async function noteBlockedHosts(
 	layer: SandboxLayer,
 	observed: (hosts: string[]) => void,
 ): Promise<void> {
-	if (meta.place.kind !== "hosted" || !sandbox.blockedHosts || layer.sandboxes.egress?.() !== "restricted") return;
+	if (meta.place.kind !== "hosted" || !sandbox.blockedHosts) return;
+	// Named where the repository's list could allow a host, and where its own setting `none` makes that impossible, to say so.
+	const deployment = layer.sandboxes.egress?.() ?? "open";
+	const egress = repositoryEgress(deployment, meta.networkSetting);
+	const closed = egress === "none" && deployment !== "none";
+	if (egress !== "restricted" && !closed) return;
 	const allowed = new Set(meta.networkHosts ?? []);
 	const noted = new Set(meta.hostsNoted ?? []);
 	if (noted.size >= MAX_HOSTS_NOTED) return;
@@ -249,10 +254,10 @@ async function noteBlockedHosts(
 			turn,
 			kind: "platform",
 			level: "warn",
-			text: blockedHostNote(host, project?.label ?? null),
+			text: blockedHostNote(host, project?.label ?? null, closed),
 			code: "host_blocked",
 			host,
-			...(project ? { repository: true } : {}),
+			...(project && !closed ? { repository: true } : {}),
 		});
 	if (meta.hostsNoted.length >= MAX_HOSTS_NOTED)
 		note(
@@ -262,7 +267,7 @@ async function noteBlockedHosts(
 			`This sandbox's timeline names at most ${MAX_HOSTS_NOTED} hosts its commands could not reach, and has named them; it names no more until the agent has a new sandbox.`,
 		);
 	console.log(`[wlp] network.blocked session=${meta.sessionId} hosts=${named.length}`);
-	if (project) {
+	if (project && !closed) {
 		const filed = await userActor(c, meta.uid)
 			.internalNetworkRequests({ sessionId: meta.sessionId, hosts: named })
 			.catch((error: unknown) => {
@@ -499,6 +504,7 @@ export async function openSandbox(
 	if (secrets?.network !== undefined) {
 		const hosts = hostsForTurn(secrets.network, secrets.networkAt ?? 0, c.vars.hostsAllowed);
 		meta.networkHosts = meta.place.kind === "hosted" && hosts.length > 0 ? hosts : undefined;
+		meta.networkSetting = meta.place.kind === "hosted" ? secrets.networkSetting : undefined;
 	}
 	const connecting = Date.now();
 	let handle = meta.sandboxId

@@ -4,7 +4,7 @@ import { runCommand, within } from "../command.js";
 import { readsModelRelay, SETTINGS_KEY_WINDLASS } from "../../model-relay-url.js";
 import { INIT_WORKSPACE } from "../../github/git-flags.js";
 import { hostedProfiles, machineHarnesses } from "../harnesses.js";
-import type { SandboxProfile, SandboxProfileId } from "../../contract.js";
+import type { RepositoryNetworkSetting, SandboxProfile, SandboxProfileId } from "../../contract.js";
 import {
 	type ConnectOptions,
 	type CreateSandboxInput,
@@ -71,7 +71,7 @@ import { DEFAULT_SNAPSHOT_LIMITS, offeredSize } from "../hosted-settings.js";
 import { describeUsage, estimatedCostUsd, pricePerSecond } from "./pricing.js";
 import {
 	type E2bNetwork,
-	withHosts,
+	repositoryNetwork,
 	withPlanHosts,
 	DNS_LOG,
 	DNS_LOG_BYTES,
@@ -87,6 +87,7 @@ import {
 	type HostedSizeOption,
 	isHostedSize,
 	outOfMemoryWords,
+	repositoryEgress,
 } from "../../contract.js";
 import { errorText } from "../../util.js";
 import { GUEST_HARDENING_SCRIPT, HARDENED } from "./guest-hardening.js";
@@ -766,11 +767,17 @@ export class E2bProvider implements HostedSandboxProvider {
 	}
 
 	/**
-	 * What one sandbox may reach: the deployment's network, and in `restricted` the hosts its session's
-	 * repositories allow (repository-network.ts). Hosts beyond MAX_HOSTS are left out and said in the log.
+	 * What one sandbox may reach: the deployment's network, narrowed by its repository's setting, and in
+	 * `restricted` the hosts its session's repositories allow (repository-network.ts, network.ts
+	 * `repositoryNetwork`). Hosts beyond MAX_HOSTS are left out and said in the log.
 	 */
-	private networkFor(which: string, extra: readonly string[] | undefined, harness: string | undefined): E2bNetwork {
-		const { network, dropped } = withHosts(withPlanHosts(this.network, harness), extra);
+	private networkFor(
+		which: string,
+		extra: readonly string[] | undefined,
+		harness: string | undefined,
+		setting: RepositoryNetworkSetting | undefined,
+	): E2bNetwork {
+		const { network, dropped } = repositoryNetwork(withPlanHosts(this.network, harness), setting, extra);
 		if (dropped.length > 0)
 			this.log(
 				`[wlp] e2b.network.dropped ${which}: ${dropped.length} of the repository's hosts left out, beyond the ${network.hosts.length} a sandbox may have (${dropped.slice(0, 5).join(", ")}${dropped.length > 5 ? ", …" : ""})`,
@@ -778,8 +785,10 @@ export class E2bProvider implements HostedSandboxProvider {
 		return network;
 	}
 
-	async applyEgress(id: string, hosts: readonly string[]): Promise<boolean> {
-		if (this.network.mode !== "restricted") return this.network.mode === "open";
+	async applyEgress(id: string, hosts: readonly string[], setting?: RepositoryNetworkSetting): Promise<boolean> {
+		// A repository's list applies only where its sandboxes are `restricted`: the deployment's mode, or one narrowed to it.
+		const mode = repositoryEgress(this.network.mode, setting);
+		if (mode !== "restricted") return mode === "open";
 		return this.serial(id, async () => {
 			// Only under a turn's hold: E2B's connect resumes a paused sandbox and pushes a running one's
 			// timeout out, and outside a turn nothing would count that time or stop it again.
@@ -789,7 +798,7 @@ export class E2bProvider implements HostedSandboxProvider {
 			if (info === undefined || info.state !== "running") return false;
 			const connection = await this.client.connect(id, this.settings.idleTimeoutMs);
 			if (connection === undefined) return false;
-			const network = this.networkFor(`id=${id}`, hosts, info.metadata[META.harness]);
+			const network = this.networkFor(`id=${id}`, hosts, info.metadata[META.harness], setting);
 			try {
 				await this.client.updateNetwork(id, networkConfig(network));
 				await this.guestNetwork(connection, network);
@@ -1011,7 +1020,7 @@ export class E2bProvider implements HostedSandboxProvider {
 			throw new SandboxUserError(
 				`The sandbox "${profile.name}" is not available: ${profile.unavailableReason ?? "not supported here"}`,
 			);
-		const network = this.networkFor(`session=${input.sessionId}`, input.network, input.harness);
+		const network = this.networkFor(`session=${input.sessionId}`, input.network, input.harness, input.networkSetting);
 		const config = networkConfig(network);
 		await this.assertRoom();
 		// The size asked for, or the largest the deployment has a template of below it (WLP_E2B_SIZES).
@@ -1222,7 +1231,7 @@ export class E2bProvider implements HostedSandboxProvider {
 		}
 		const now = this.now();
 		const known = this.remember(info);
-		const network = this.networkFor(`id=${id}`, options.network, info.metadata[META.harness]);
+		const network = this.networkFor(`id=${id}`, options.network, info.metadata[META.harness], options.networkSetting);
 		const handle = new E2bSandboxHandle(
 			this,
 			connection,
@@ -1271,7 +1280,7 @@ export class E2bProvider implements HostedSandboxProvider {
 				});
 			} catch (error) {
 				throw new Error(
-					`could not set the sandbox's network to WLP_E2B_NETWORK=${this.network.mode}: ${messageOf(error)}`,
+					`could not set the sandbox's network to ${network.mode === this.network.mode ? `WLP_E2B_NETWORK=${network.mode}` : `${network.mode} (its repository's setting)`}: ${messageOf(error)}`,
 				);
 			}
 		}

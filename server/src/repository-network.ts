@@ -24,6 +24,12 @@
  * reads both repositories, gets the hosts of all of them (`unionHosts`); each of its children is on one
  * repository and gets that one's.
  *
+ * The setting. Beside the list, the owner may narrow the deployment's mode for the repository
+ * (`RepositoryNetworkSetting`, contract/repository.ts): kept in the same row, read with the list, applied
+ * by the provider (sandbox/e2b/network.ts `repositoryNetwork`). Unset, or in a row from before settings,
+ * it is "as the deployment". A cross-repo feature's own session gets the tightest of its repositories'
+ * settings, and, once any of them is set, only the hosts every repository allows (`combineNetworks`).
+ *
  * Saving. The list is one value: a save writes the whole of it in one statement. Adding one host
  * (`addHost`) reads the list and writes it back only if it is still what was read, so two at once
  * both stay.
@@ -33,12 +39,16 @@
  */
 
 import {
+	type EgressMode,
 	MAX_REPOSITORY_HOSTS,
 	NETWORK_PRESETS,
 	WIDE_HOSTS,
 	type NetworkPreset,
 	type NetworkProposal,
 	type NetworkRequest,
+	type RepositoryNetworkSetting,
+	repositoryNetworkChoices,
+	tightestNetwork,
 } from "./contract.js";
 import { refuseAtRepositoryCap, type DefaultsDb } from "./repository-defaults.js";
 import { MAX_HOSTS, PRESETS, isHostName } from "./sandbox/hosted-network.js";
@@ -143,6 +153,57 @@ export function unionHosts(lists: ReadonlyArray<readonly string[]>, max: number)
 	return [...hosts].sort();
 }
 
+/** A setting as it is saved, from what a client sent: null clears it. Throws NetworkProblem for one this deployment does not offer. */
+export function cleanSetting(raw: unknown, deployment: EgressMode | null): RepositoryNetworkSetting | null {
+	if (raw === null) return null;
+	const choices = deployment === null ? [] : repositoryNetworkChoices(deployment);
+	if (typeof raw === "string" && (choices as string[]).includes(raw)) return raw as RepositoryNetworkSetting;
+	throw new NetworkProblem(
+		choices.length === 0
+			? "This deployment's hosted sandboxes have no network setting a repository can narrow."
+			: `Choose one of ${choices.join(", ")}, or as the deployment.`,
+	);
+}
+
+/** A saved setting, as read back: anything this code would not save reads as unset. */
+function savedSetting(raw: unknown): RepositoryNetworkSetting | null {
+	return raw === "restricted" || raw === "listed" || raw === "none" ? raw : null;
+}
+
+/**
+ * What the own session of a cross-repo feature is given, from each repository's setting and hosts: as
+ * before settings (`unionHosts`, no setting) while none of them is set. Once one is, the tightest setting
+ * (`tightestNetwork`) and only the hosts every repository allows: a host is allowed by a repository whose
+ * list has it, or, while that repository does not narrow below the deployment's list (unset, or
+ * `restricted`), one the deployment gives (`deploymentHosts`, its hosts in `restricted`; every host for
+ * an unset repository in `open`). A repository that narrows is never given a host only another allows.
+ */
+export function combineNetworks(
+	repositories: ReadonlyArray<{ setting: RepositoryNetworkSetting | null; hosts: readonly string[] }>,
+	deployment: { mode: EgressMode; hosts: readonly string[] } | null,
+	max: number,
+): { setting: RepositoryNetworkSetting | null; hosts: string[] } {
+	const setting = tightestNetwork(repositories.map(repository => repository.setting));
+	if (setting === null)
+		return {
+			setting,
+			hosts: unionHosts(
+				repositories.map(repository => repository.hosts),
+				max,
+			),
+		};
+	const deploymentHosts = new Set(deployment?.mode === "restricted" ? deployment.hosts : []);
+	const allows = (repository: (typeof repositories)[number], host: string) =>
+		repository.hosts.includes(host) ||
+		(deployment?.mode === "open" && repository.setting === null) ||
+		((repository.setting === null || repository.setting === "restricted") && deploymentHosts.has(host));
+	const candidates = [...new Set(repositories.flatMap(repository => repository.hosts))].sort();
+	return {
+		setting,
+		hosts: candidates.filter(host => repositories.every(repository => allows(repository, host))).slice(0, max),
+	};
+}
+
 /**
  * The hosts a turn's sandbox is given: the list as it was read when the turn started (at `readAt`),
  * and every host allowed from the session since (`allowed`, host to when), which that read may have
@@ -166,8 +227,14 @@ export function mayChangeNetwork(callerUid: string | null, ownerUid: string): bo
 	return callerUid !== null && callerUid === ownerUid;
 }
 
-/** The session's timeline line that names a blocked host, and what can be done about it, with what a host that serves far more reaches (`WIDE_HOSTS`). */
-export function blockedHostNote(host: string, repository: string | null): string {
+/**
+ * The session's timeline line that names a blocked host, and what can be done about it, with what a host
+ * that serves far more reaches (`WIDE_HOSTS`). `closed`: the repository's setting is `none`, under which no
+ * host can be allowed.
+ */
+export function blockedHostNote(host: string, repository: string | null, closed = false): string {
+	if (closed && repository)
+		return `A command in this sandbox could not reach ${host}: ${repository} is set to no network, so its hosted sandboxes reach only the model API and GitHub, and no host can be allowed for it. Its owner can change that in its settings, under Network.`;
 	const what = `A command in this sandbox could not reach ${host}: this deployment's hosted sandboxes reach only the model API, GitHub and the hosts they are allowed.`;
 	const wide = WIDE_HOSTS[host];
 	return repository
@@ -179,13 +246,18 @@ export function blockedHostNote(host: string, repository: string | null): string
 // Storage
 // ---------------------------------------------------------------------------------------------
 
-/** One row per repository: `project` is "github:<GitHub's id>", `label` the repository in words, `entries` the list as JSON. */
+/**
+ * One row per repository: `project` is "github:<GitHub's id>", `label` the repository in words, `entries`
+ * the list as JSON, `setting` the owner's narrower setting (null: as the deployment; added later, so a
+ * row from before it reads as unset). A row is kept while either has something.
+ */
 export const NETWORK_TABLE = `
 	CREATE TABLE IF NOT EXISTS repository_network (
 		project TEXT PRIMARY KEY,
 		label TEXT NOT NULL,
 		entries TEXT NOT NULL,
-		updated_at INTEGER NOT NULL
+		updated_at INTEGER NOT NULL,
+		setting TEXT
 	)
 `;
 
@@ -201,6 +273,7 @@ export const REQUESTS_TABLE = `
 `;
 
 export interface SavedNetwork {
+	setting: RepositoryNetworkSetting | null;
 	entries: string[];
 	hosts: string[];
 	updatedAt: number | null;
@@ -218,12 +291,17 @@ function parsed(text: string | undefined): string[] {
 
 /** The list saved for a project; none when there is no row. Entries this code would not save are left out. */
 export async function readNetwork(db: DefaultsDb, project: string): Promise<SavedNetwork> {
-	const [row] = await db.execute<{ entries: string; updated_at: number }>(
-		"SELECT entries, updated_at FROM repository_network WHERE project = ?",
+	const [row] = await db.execute<{ entries: string; updated_at: number; setting: string | null }>(
+		"SELECT entries, updated_at, setting FROM repository_network WHERE project = ?",
 		project,
 	);
 	const entries = parsed(row?.entries);
-	return { entries, hosts: expandEntries(entries), updatedAt: row?.updated_at ?? null };
+	return {
+		setting: savedSetting(row?.setting),
+		entries,
+		hosts: expandEntries(entries),
+		updatedAt: row?.updated_at ?? null,
+	};
 }
 
 /** The requests of a project, the newest first, without those the list allows now. */
@@ -253,7 +331,7 @@ async function settleRequests(db: DefaultsDb, project: string, hosts: readonly s
 		);
 }
 
-/** Saves a list that was cleaned already, in place of the project's earlier one; an empty list removes the row. Requests it answers are taken off. */
+/** Saves a list that was cleaned already, in place of the project's earlier one; an empty list removes the row, unless it keeps a setting. Requests it answers are taken off. */
 export async function saveNetwork(
 	db: DefaultsDb,
 	project: string,
@@ -261,8 +339,14 @@ export async function saveNetwork(
 	entries: readonly string[],
 	now: number,
 ): Promise<SavedNetwork> {
-	if (entries.length === 0) await db.execute("DELETE FROM repository_network WHERE project = ?", project);
-	else {
+	if (entries.length === 0) {
+		await db.execute("DELETE FROM repository_network WHERE project = ? AND setting IS NULL", project);
+		await db.execute(
+			"UPDATE repository_network SET entries = '[]', updated_at = MAX(updated_at + 1, ?) WHERE project = ?",
+			now,
+			project,
+		);
+	} else {
 		await refuseAtRepositoryCap(db, "repository_network", project, MAX_NETWORK_REPOSITORIES, "network lists");
 		await db.execute(
 			"INSERT INTO repository_network (project, label, entries, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (project) DO UPDATE SET label = CASE WHEN excluded.label = '' THEN label ELSE excluded.label END, entries = excluded.entries, updated_at = MAX(updated_at + 1, excluded.updated_at)",
@@ -275,6 +359,37 @@ export async function saveNetwork(
 	const saved = await readNetwork(db, project);
 	await settleRequests(db, project, saved.hosts);
 	return saved;
+}
+
+/** Saves a setting that was cleaned already (`cleanSetting`), beside the project's list; null clears it, and removes the row when the list is empty too. */
+export async function saveSetting(
+	db: DefaultsDb,
+	project: string,
+	label: string,
+	setting: RepositoryNetworkSetting | null,
+	now: number,
+): Promise<SavedNetwork> {
+	if (setting === null) {
+		await db.execute(
+			"UPDATE repository_network SET setting = NULL, updated_at = MAX(updated_at + 1, ?) WHERE project = ?",
+			now,
+			project,
+		);
+		await db.execute(
+			"DELETE FROM repository_network WHERE project = ? AND entries = '[]' AND setting IS NULL",
+			project,
+		);
+	} else {
+		await refuseAtRepositoryCap(db, "repository_network", project, MAX_NETWORK_REPOSITORIES, "network lists");
+		await db.execute(
+			"INSERT INTO repository_network (project, label, entries, updated_at, setting) VALUES (?, ?, '[]', ?, ?) ON CONFLICT (project) DO UPDATE SET label = CASE WHEN excluded.label = '' THEN label ELSE excluded.label END, setting = excluded.setting, updated_at = MAX(updated_at + 1, excluded.updated_at)",
+			project,
+			label,
+			now,
+			setting,
+		);
+	}
+	return readNetwork(db, project);
 }
 
 /**

@@ -10,6 +10,7 @@ import type {
 	SessionMode,
 	ModelList,
 	RepositoryCheck,
+	RepositoryNetworkSetting,
 	SandboxProfile,
 	SandboxProfileId,
 	TurnUsage,
@@ -113,6 +114,8 @@ export interface ConnectOptions {
 	screenshots?: boolean;
 	/** Additional repository hosts, reapplied at each connect on restricted E2B. */
 	network?: readonly string[];
+	/** The repository's narrower network setting (repository-network.ts), reapplied at each connect on E2B; absent: as the deployment. */
+	networkSetting?: RepositoryNetworkSetting;
 	/** Whether this Docker sandbox has a private data volume (runner session-volumes capability). */
 	ownData?: boolean;
 }
@@ -125,6 +128,8 @@ export interface CreateSandboxInput {
 	spareRecipe?: (ready: number) => Promise<import("../runner/spare-recipe.js").SpareRecipe | undefined>;
 	/** As `ConnectOptions.network`, from the first command in the sandbox. */
 	network?: readonly string[];
+	/** As `ConnectOptions.networkSetting`. */
+	networkSetting?: RepositoryNetworkSetting;
 	/** Machine slot units requested by an approved subtask. Omitted for a standard sandbox. */
 	size?: number;
 	/** Hosted size, defaulting to the smallest offered. */
@@ -200,7 +205,12 @@ export interface Sandboxes {
 	/** Deployment-wide allowed hosts. Empty for open E2B networking. */
 	allowedHosts?(): readonly string[];
 	/** Apply hosts only to a sandbox this server holds, without starting it or extending its lease. False defers the change to connect. */
-	setNetwork?(id: string, hosts: readonly string[]): Promise<boolean>;
+	setNetwork?(id: string, hosts: readonly string[], setting?: RepositoryNetworkSetting): Promise<boolean>;
+	/** What a repository's hosted sandboxes reach with its setting and list (e2b/network.ts `repositoryNetwork`), before an agent's own plan hosts: `base` without the list. */
+	repositoryReach?(
+		setting: RepositoryNetworkSetting | null,
+		hosts: readonly string[],
+	): { mode: EgressMode; base: string[]; hosts: string[] };
 	/** Every profile, available or not, in the order the picker shows them. */
 	profiles(): SandboxProfile[];
 	profile(id: SandboxProfileId): SandboxProfile;

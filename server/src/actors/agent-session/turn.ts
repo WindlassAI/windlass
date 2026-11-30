@@ -30,6 +30,7 @@ import {
 	isPlanProvider,
 	type PlanProvider,
 	type RelaySeen,
+	repositoryEgress,
 } from "../../contract.js";
 import { billing } from "../../billing/config.js";
 import { GithubError, githubApp, type InstallationToken } from "../../github/app.js";
@@ -1627,7 +1628,10 @@ export async function runWindlassAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Pro
 		dataInSandbox: await privateSessionData(meta, layer.sandboxes, sandbox.id),
 		project: projectOf(meta),
 		machine: machineOf(meta),
-		hostedEgress: meta.place.kind === "hosted" ? layer.sandboxes.egress?.() : undefined,
+		hostedEgress:
+			meta.place.kind === "hosted"
+				? repositoryEgress(layer.sandboxes.egress?.() ?? "open", meta.networkSetting)
+				: undefined,
 		// Null for a session that is not on a repository of the GitHub connection: it can have none.
 		secrets: setupProjectOf(meta) ? held.opened.map(({ name, scope }) => ({ name, scope })) : null,
 		accountSecrets: accountSecretsFor(held.account, held.opened).map(secret => secret.name),

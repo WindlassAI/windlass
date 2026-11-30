@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { describeError } from "../../auth.js";
 import { config } from "../../config.js";
-import type { PendingQuestion, SessionServers } from "../../contract.js";
+import { type PendingQuestion, type SessionServers, repositoryEgress } from "../../contract.js";
 import type { TurnAnswer, TurnQuestion, TurnServer, TurnServerQuestion } from "../../sandbox/api.js";
 import { type ServerApproval, knownServers, projectOf, sameServers, serversView } from "../../server-approvals.js";
 import {
@@ -278,7 +278,8 @@ export async function sessionServers(c: Ctx, meta: SessionMeta): Promise<Session
 		dataInSandbox: await privateSessionData(meta, sandboxes, meta.sandboxId),
 		project,
 		machine: machineOf(meta),
-		hostedEgress: meta.place.kind === "hosted" ? sandboxes.egress?.() : undefined,
+		hostedEgress:
+			meta.place.kind === "hosted" ? repositoryEgress(sandboxes.egress?.() ?? "open", meta.networkSetting) : undefined,
 	};
 	const view = serversView(project, known, approvals, forgettingWords(context), server =>
 		serverPanelWords(server, context),

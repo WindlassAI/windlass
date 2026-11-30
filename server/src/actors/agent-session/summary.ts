@@ -39,6 +39,7 @@ export function summaryOf(meta: SessionMeta): SessionSummary {
 		...(meta.spent?.models.length ? { spent: { models: meta.spent.models, sandbox: [] } } : {}),
 		...(meta.startTimes?.length ? { startTimes: meta.startTimes } : {}),
 		sandbox: meta.sandbox,
+		...(meta.place.kind === "hosted" && meta.networkSetting && { networkSetting: meta.networkSetting }),
 		...(meta.servers && meta.servers.length > 0
 			? { servers: { count: meta.servers.length, changedAt: meta.serversChangedAt } }
 			: {}),

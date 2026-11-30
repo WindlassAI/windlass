@@ -209,6 +209,18 @@ describe("the mock's repository page", () => {
 			expect([refused.reason, refused.message]).toEqual(["bad_network", server]);
 		}
 		expect((await user.repository(7101)).saved.network).toBe(2);
+		expect(saved.setting).toBe(null);
+		expect(saved.choices).toEqual(["listed", "none"]);
+		expect(saved.reach?.hosts).toContain("registry.npmjs.org");
+		const listed = await user.saveRepositoryNetworkSetting(7101, "listed");
+		expect(listed.reach?.mode).toBe("restricted");
+		expect(listed.reach?.hosts).toContain("registry.example.com");
+		expect(listed.reach?.hosts).not.toContain("registry.npmjs.org");
+		expect(listed.entries).toEqual(["@prisma", "registry.example.com"]);
+		const closed = await user.saveRepositoryNetworkSetting(7101, "none");
+		expect(closed.reach).toEqual({ mode: "none", base: ["github.com"], hosts: ["github.com"] });
+		expect((await refusal(user.saveRepositoryNetworkSetting(7101, "restricted"))).reason).toBe("bad_network");
+		expect((await user.saveRepositoryNetworkSetting(7101, null)).setting).toBe(null);
 		const scan = await user.scanRepositoryNetwork(7101);
 		expect(scan.proposals.some(proposal => proposal.entry === "@prisma")).toBe(false);
 		expect(scan.proposals.every(proposal => proposal.sources.length > 0)).toBe(true);

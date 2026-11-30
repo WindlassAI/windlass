@@ -12,7 +12,18 @@ interface Described {
 }
 
 export { isMachineIdName, machineLabel } from "@contract";
-import { type EgressMode, type MachineSummary, type SandboxProfileId, isMachineIdName, isolationName } from "@contract";
+import {
+	type EgressMode,
+	type MachineSummary,
+	type RepositoryNetworkSetting,
+	type SandboxProfile,
+	type SandboxProfileId,
+	isMachineIdName,
+	isolationName,
+	narrowsNetwork,
+	repositoryEgress,
+	repositoryReach,
+} from "@contract";
 
 /** "Strict" or "Open": a profile by its id alone, where no profile object is at hand (a saved default). */
 export function machineProfileName(id: SandboxProfileId): string {
@@ -52,8 +63,18 @@ export function machineDetailsProblem(whenToUse: string, tags: string[]): string
 /**
  * Network reach of a process outside a per-command sandbox, including repository setup. `hosted`: a hosted sandbox of a
  * deployment with a network mode (`PlatformInfo.hostedEgress`). `domains`: a machine's count of allowed public hosts (`MachineSummary.egressDomains`).
+ * `setting`: hosted, the repository's narrower setting when it set one (`SessionSummary.networkSetting`); `egress` is then the narrowed mode.
  */
-export function workspaceNetwork(egress?: EgressMode, hosted = false, domains?: number): string {
+export function workspaceNetwork(
+	egress?: EgressMode,
+	hosted = false,
+	domains?: number,
+	setting?: RepositoryNetworkSetting,
+): string {
+	if (hosted && setting === "none" && egress === "none")
+		return "The workspace can reach only the model API and GitHub: this repository is set to no network, so installs from package registries fail.";
+	if (hosted && setting === "listed" && egress === "restricted")
+		return "The workspace can reach only the model API, GitHub and the hosts this repository allows.";
 	if (hosted)
 		switch (egress) {
 			case "restricted":
@@ -73,6 +94,27 @@ export function workspaceNetwork(egress?: EgressMode, hosted = false, domains?: 
 		default:
 			return "Network access follows the workspace’s network policy.";
 	}
+}
+
+/**
+ * A hosted session's network, as its repository's setting narrows the deployment's (`repositoryEgress`):
+ * the mode its sandbox has, for the facts and the setup note (undefined for `open`, as `PlatformInfo.hostedEgress`
+ * is), and the profile with its command-network fact in the narrowed words. A machine's session, or one whose
+ * repository sets nothing, is as before.
+ */
+export function hostedSessionNetwork(
+	profile: SandboxProfile,
+	deployment: EgressMode | undefined,
+	setting: RepositoryNetworkSetting | undefined,
+): { egress?: EgressMode; profile: SandboxProfile } {
+	const mode = repositoryEgress(deployment ?? "open", setting);
+	const egress = mode === "open" ? undefined : mode;
+	const reach = repositoryReach(deployment ?? "open", setting);
+	if (!narrowsNetwork(deployment ?? "open", setting) || reach === null) return { egress, profile };
+	// A profile whose commands have no network of their own (Windlass's sandbox) says so still.
+	if (!profile.commandNetwork && !profile.commandNetworkText) return { egress, profile };
+	// Under the setting `none` commands still reach GitHub (the platform's clone and push need it): allowed hosts, not "only the model".
+	return { egress, profile: { ...profile, commandNetwork: true, commandNetworkText: reach } };
 }
 
 export function hardenedItemNote(machine: MachineSummary): string {

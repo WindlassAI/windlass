@@ -46,6 +46,7 @@ import {
 	PLAN_ASK,
 	PLAN_LIMITED,
 	type HarnessId,
+	repositoryEgress,
 } from "../contract.js";
 import { billing } from "../billing/config.js";
 import type { BlockedNetwork, NetworkBlockedItem, PullRequestInfo } from "../contract.js";
@@ -2970,7 +2971,14 @@ export const agentSession = actor({
 					`This deployment gives hosted sandboxes no network but the model API (WLP_E2B_NETWORK=none), so a host allowed for ${project.label} would be reached by nothing here.`,
 					{ code: "bad_network" },
 				);
-			if (sandboxes.egress?.() !== "restricted" || !sandboxes.setNetwork)
+			// The repository's own setting may narrow it (`SealedSecrets.networkSetting`, as the last turn read it).
+			const egress = repositoryEgress(sandboxes.egress?.() ?? "open", meta.networkSetting);
+			if (egress === "none")
+				throw new UserError(
+					`${project.label} is set to no network, so no host can be allowed for it. Its owner can change that in its settings, under Network.`,
+					{ code: "bad_network" },
+				);
+			if (egress !== "restricted" || !sandboxes.setNetwork)
 				throw new UserError("Repository network settings apply to restricted hosted sandboxes.", {
 					code: "bad_network",
 				});
@@ -2992,7 +3000,8 @@ export const agentSession = actor({
 			const turn = c.vars.turn;
 			if (meta.sandboxId && turn && !turn.closed) {
 				try {
-					applied = (await sandboxes.setNetwork?.(meta.sandboxId, meta.networkHosts ?? [])) ?? false;
+					applied =
+						(await sandboxes.setNetwork?.(meta.sandboxId, meta.networkHosts ?? [], meta.networkSetting)) ?? false;
 				} catch (error) {
 					c.log.warn({ msg: "could not change the running sandbox's network", error: describeError(error) });
 				}

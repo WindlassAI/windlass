@@ -98,6 +98,9 @@ export async function readSecrets(c: Ctx, meta: SessionMeta, turn: number | null
 			network: project && sealed.project === project.key ? sealed.network : [],
 			networkAt,
 		}),
+		...(project &&
+			sealed.project === project.key &&
+			sealed.networkSetting && { networkSetting: sealed.networkSetting }),
 		redactor: new SecretRedactor([...opened, ...account]),
 	};
 }

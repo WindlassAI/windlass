@@ -152,6 +152,10 @@ import {
 	type NetworkRequest,
 	type NetworkScan,
 	type RepositoryNetwork,
+	type RepositoryNetworkSetting,
+	narrowsNetwork,
+	repositoryEgress,
+	repositoryNetworkChoices,
 	type BillingPeriod,
 	type BillingView,
 	type HostedMonth,
@@ -1117,7 +1121,15 @@ interface World {
 	/** The checks the user saved for a repository, by GitHub's id for it. */
 	checks: Map<GithubId, { checks: RepositoryCheck[]; updatedAt: number }>;
 	/** The network lists the user saved, and the hosts the repository's sessions could not reach, by GitHub's id for it. */
-	network: Map<GithubId, { entries: string[]; updatedAt: number | null; requests: NetworkRequest[] }>;
+	network: Map<
+		GithubId,
+		{
+			entries: string[];
+			updatedAt: number | null;
+			requests: NetworkRequest[];
+			setting?: RepositoryNetworkSetting | null;
+		}
+	>;
 	/** The secrets the user saved, by repository and name. A value is not kept at all: nothing here could show one. */
 	secrets: Map<GithubId, Map<string, { scope: SecretScope; updatedAt: number }>>;
 	/** What new agents on a repository start with, where the user said so, by GitHub's id for it. */
@@ -4850,13 +4862,35 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		],
 	};
 
+	/** Of MOCK_HOSTED's hosts, the platform's own (the git host): what a repository narrowed below the deployment's presets keeps. */
+	const MOCK_PLATFORM = ["github.com"];
+
+	/** What the repository's hosted sandboxes reach, as server/src/sandbox/e2b/network.ts `repositoryNetwork` answers it. */
+	function mockReach(
+		setting: RepositoryNetworkSetting | null,
+		hosts: string[],
+	): NonNullable<RepositoryNetwork["reach"]> {
+		const mode = repositoryEgress(MOCK_HOSTED.mode, setting);
+		const base = narrowsNetwork(MOCK_HOSTED.mode, setting) ? [...MOCK_PLATFORM] : [...MOCK_HOSTED.hosts];
+		return {
+			mode,
+			base,
+			hosts: mode === "restricted" ? [...new Set([...base, ...hosts])].sort() : base,
+		};
+	}
+
 	/** A repository's network list as the server answers it (server/src/repository-network.ts). */
 	function networkOf(world: World, repositoryId: GithubId): RepositoryNetwork {
 		const kept = world.network.get(repositoryId);
 		const entries = kept?.entries ?? [];
 		const hosts = expandEntries(entries);
-		const allowed = new Set([...hosts, ...MOCK_HOSTED.hosts]);
+		const setting = kept?.setting ?? null;
+		const reach = mockReach(setting, hosts);
+		const allowed = new Set(reach.mode === "restricted" ? reach.hosts : [...hosts, ...MOCK_HOSTED.hosts]);
 		return {
+			setting,
+			choices: repositoryNetworkChoices(MOCK_HOSTED.mode),
+			reach,
 			entries: [...entries],
 			hosts,
 			updatedAt: kept?.updatedAt ?? null,
@@ -4878,6 +4912,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		const kept = world.network.get(repositoryId) ?? { entries: [], updatedAt: null, requests: [] };
 		const hosts = new Set(expandEntries(entries));
 		world.network.set(repositoryId, {
+			...kept,
 			entries,
 			updatedAt: now(),
 			requests: kept.requests.filter(request => !hosts.has(request.host)),
@@ -6314,6 +6349,30 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				nameAtSave(world(), repositoryId);
 				return saveNetworkList(world(), repositoryId, entries);
 			},
+			async saveRepositoryNetworkSetting(
+				repositoryId: GithubId,
+				setting: RepositoryNetworkSetting | null,
+			): Promise<RepositoryNetwork> {
+				await latency(250);
+				if (setting !== null && !repositoryNetworkChoices(MOCK_HOSTED.mode).includes(setting))
+					throw new PlatformError(
+						"user",
+						`Choose one of ${repositoryNetworkChoices(MOCK_HOSTED.mode).join(", ")}, or as the deployment.`,
+						{
+							reason: "bad_network",
+						},
+					);
+				nameAtSave(world(), repositoryId);
+				const kept = world().network.get(repositoryId) ?? { entries: [], updatedAt: null, requests: [] };
+				world().network.set(repositoryId, { ...kept, setting, updatedAt: now() });
+				// Its hosted agents read it at their next turn; the mock gives it to them at once.
+				for (const session of world().sessions.values()) {
+					if (session.summary.place.kind !== "hosted" || session.summary.repository?.id !== repositoryId) continue;
+					const { networkSetting: _, ...rest } = session.summary;
+					session.summary = { ...rest, ...(setting && { networkSetting: setting }) };
+				}
+				return networkOf(world(), repositoryId);
+			},
 			async dismissNetworkRequest(repositoryId: GithubId, host: string): Promise<RepositoryNetwork> {
 				await latency(200);
 				const kept = world().network.get(repositoryId);
@@ -6322,7 +6381,8 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			},
 			async scanRepositoryNetwork(repositoryId: GithubId): Promise<NetworkScan> {
 				await latency(900);
-				const allowed = new Set([...networkOf(world(), repositoryId).hosts, ...MOCK_HOSTED.hosts]);
+				const read = networkOf(world(), repositoryId);
+				const allowed = new Set(read.reach?.mode === "restricted" ? read.reach.hosts : read.hosts);
 				const proposals = [
 					{
 						entry: "@gcs",
