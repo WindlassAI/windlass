@@ -24,7 +24,7 @@ export function useConnectionInputs(): {
 	reading: boolean;
 	reload(): void;
 } {
-	const { client, explain } = useApp();
+	const { client, explain, platform } = useApp();
 	const auth = useAuth();
 	const chatgpt = useChatgpt();
 	const [read, setRead] = useState<Pick<ConnectionInputs, "keys" | "plans"> | null>(null);
@@ -47,7 +47,12 @@ export function useConnectionInputs(): {
 	// The demo user has no ChatGPT sign-in to wait for.
 	const inputs =
 		read && (demo || chatgpt.status || chatgpt.error)
-			? { ...read, chatgpt: Boolean(chatgpt.status?.connected), canConnectChatgpt: !demo }
+			? {
+					...read,
+					chatgpt: Boolean(chatgpt.status?.connected),
+					canConnectChatgpt: !demo,
+					machinesOffered: platform.info?.machines != null,
+				}
 			: null;
 	return {
 		inputs,

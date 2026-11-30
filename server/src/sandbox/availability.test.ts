@@ -577,7 +577,7 @@ test("the ChatGPT sign-in pays for Windlass where the user may pay with it: laun
 			agent: "windlass",
 			role,
 			place,
-			credentials: windlassCredentials(paying, place.kind === "machine"),
+			credentials: windlassCredentials(paying, place.kind === "machine", true),
 			...(model && { model }),
 		});
 	// `WLP_PLAN_USERS` leaves this user out: their sign-in pays on their machine, not on Hosted, and they hear why.
@@ -595,7 +595,7 @@ test("the ChatGPT sign-in pays for Windlass where the user may pay with it: laun
 	assert.equal(said(launch(withKey, "session", "openai/gpt-5.5")), "yes");
 	// The turn says what launch says, from the same credentials (agent-session.ts asks `windlassRefusal`).
 	assert.equal(
-		windlassRefusal(windlassCredentials(excluded, false), "gpt-5.5"),
+		windlassRefusal(windlassCredentials(excluded, false, true), "gpt-5.5"),
 		said(launch(excluded, "session", "gpt-5.5")),
 	);
 
@@ -610,19 +610,41 @@ test("the ChatGPT sign-in pays for Windlass where the user may pay with it: laun
 	);
 
 	// Where plans may not pay (on Hosted, a user `WLP_PLAN_USERS` leaves out) and no ChatGPT plan is connected, the
-	// plan is never offered: only what can help there.
+	// plan is never offered for Hosted: a machine pays with it, so that is offered, the sign-in with it.
 	const plansOff = (credentials: Parameters<typeof windlassCredentials>[0]["credentials"]) => ({
 		credentials,
 		chatgpt: signIn(false, false),
 	});
 	assert.equal(
 		said(launch(plansOff([]), "quick")),
-		`Nothing connected can pay for ${name}. Add a key on Connections, or run ${name} on your own machine.`,
+		`Nothing connected can pay for ${name}. Add a key on Connections, or connect your ChatGPT plan and run ${name} on your own machine.`,
 	);
 	const offWithKey = plansOff([{ provider: "anthropic" as const, checkedAt: 1 }]);
 	assert.equal(
 		said(launch(offWithKey, "quick", "gpt-5.5")),
-		`Nothing connected can pay for gpt-5.5 with ${name}. Choose a model of one of your keys, or run ${name} on your own machine.`,
+		`Nothing connected can pay for gpt-5.5 with ${name}. Choose a model of one of your keys, or connect your ChatGPT plan and run ${name} on your own machine.`,
+	);
+	// Only a Claude plan connected: it pays for no Windlass model, so the sentence is the same.
+	const claudePlanOff = plansOff([{ provider: "anthropic" as const, plan: true as const, checkedAt: 1 }]);
+	assert.match(
+		said(launch(claudePlanOff, "quick")),
+		/or connect your ChatGPT plan and run Windlass on your own machine\.$/,
+	);
+	// A deployment without machines offers none.
+	const noMachines = (paying: Parameters<typeof windlassCredentials>[0], model?: string) =>
+		windlassRefusal(windlassCredentials(paying, false, false), model);
+	assert.equal(noMachines(plansOff([])), `Nothing connected can pay for ${name}. Add a key on Connections.`);
+	assert.equal(
+		noMachines(offWithKey, "gpt-5.5"),
+		`Nothing connected can pay for gpt-5.5 with ${name}. Choose a model of one of your keys.`,
+	);
+	assert.equal(
+		noMachines(excluded),
+		"Your ChatGPT plan isn't enabled for hosted runs on this account. Add a key on Connections.",
+	);
+	assert.equal(
+		noMachines(withKey, "gpt-5.5"),
+		"Your ChatGPT plan isn't enabled for hosted runs on this account. Choose a model of one of your keys.",
 	);
 	// On their machine the ChatGPT plan may pay for Windlass, so it is offered there.
 	assert.match(said(launch(plansOff([]), "quick", undefined, on(machines.ready))), /Connect your ChatGPT plan/);

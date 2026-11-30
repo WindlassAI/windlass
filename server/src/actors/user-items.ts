@@ -2130,6 +2130,7 @@ export async function placementInventory(
 		hostedCredentials: connections.credentials,
 		// The demo's items run as saved (`withConnections`), its parts too, and nothing pays for them.
 		...(paymentJudged(c.vars.profile) && { connections }),
+		machinesOffered: config.machines !== null,
 		limited: limitedAccounts(accounts),
 		dailyTokenWait: accountTokenWait(c),
 		snapshotPlaces: fresh,

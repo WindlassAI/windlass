@@ -113,6 +113,8 @@ export interface Credentials {
 	 * always): a sentence offers the plan only where it can help. `windlassCredentials` always says; absent, it may.
 	 */
 	chatgptMay?: boolean;
+	/** Whether the deployment lets users pair machines of their own (`WLP_MACHINES`): a sentence offers one only then. Absent: it does. */
+	machines?: boolean;
 	/** Connections → Pay with. Absent: the defaults. */
 	payWith?: readonly PayWithChoice[];
 }
@@ -193,12 +195,17 @@ interface Words {
 	unpaid?: Unpaid;
 }
 
-/** What could pay for Windlass that does not now: whether a ChatGPT plan may pay here, whether there are keys. */
+/**
+ * What could pay for Windlass that does not now: whether a ChatGPT plan may pay here, whether there are keys, whether
+ * the ChatGPT sign-in is connected (on a machine it pays), and whether the deployment offers machines at all.
+ */
 interface Unpaid {
 	planMay: boolean;
 	keys: boolean;
+	signedIn: boolean;
+	machines: boolean;
 }
-const UNPAID: Unpaid = { planMay: true, keys: false };
+const UNPAID: Unpaid = { planMay: true, keys: false, signedIn: false, machines: true };
 
 const STEPS: Partial<Record<Role, string>> = {
 	planner: "planning",
@@ -256,7 +263,7 @@ const RULES: Record<Code, { says: (w: Words) => string; fix?: (w: Words) => Fix 
 	},
 	chatgpt_plan_off: {
 		says: () => PLAN_OFF,
-		fix: w => planOffFix(w.agent, w.detail === WITH_KEYS),
+		fix: w => planOffFix(w.agent, w.detail === WITH_KEYS, (w.unpaid ?? UNPAID).machines),
 	},
 	runner_outdated: {
 		says: w => `The runner ${w.place} is too old for this platform.`,
@@ -343,8 +350,14 @@ function windlassPayer(credentials: Credentials, model: string | undefined): Ref
 	if (chatgpt === undefined) return null;
 	const provider = windlassProvider(model);
 	if (provider ? keys.includes(provider) : chatgpt || (!model && keys.length > 0)) return null;
-	if (!provider && chatgptOff) return { code: "chatgpt_plan_off", ...(keys.length > 0 && { detail: WITH_KEYS }) };
-	const unpaid = { planMay: credentials.chatgptMay ?? true, keys: keys.length > 0 };
+	const unpaid = {
+		planMay: credentials.chatgptMay ?? true,
+		keys: keys.length > 0,
+		signedIn: chatgpt || !!chatgptOff,
+		machines: credentials.machines ?? true,
+	};
+	if (!provider && chatgptOff)
+		return { code: "chatgpt_plan_off", ...(keys.length > 0 && { detail: WITH_KEYS }), unpaid };
 	if (!chatgpt && !chatgptOff && keys.length === 0) return { code: "windlass_not_connected", unpaid };
 	return { code: "windlass_not_connected", detail: model, unpaid };
 }
@@ -355,10 +368,14 @@ const PLAN_OFF = "Your ChatGPT plan isn't enabled for hosted runs on this accoun
 /** `chatgpt_plan_off`'s detail where the account has a key whose models it could choose. */
 const WITH_KEYS = "keys";
 
-const planOffFix = (agent: string, withKeys: boolean): Fix => ({
+const planOffFix = (agent: string, withKeys: boolean, machines: boolean): Fix => ({
 	text: withKeys
-		? `Run ${agent} on your own machine, or choose a model of one of your keys.`
-		: `Run ${agent} on your own machine, or add a key on Connections.`,
+		? machines
+			? `Run ${agent} on your own machine, or choose a model of one of your keys.`
+			: "Choose a model of one of your keys."
+		: machines
+			? `Run ${agent} on your own machine, or add a key on Connections.`
+			: "Add a key on Connections.",
 	where: "connections",
 });
 
@@ -369,13 +386,18 @@ const planOffFix = (agent: string, withKeys: boolean): Fix => ({
 function windlassUnpaid(
 	agent: string,
 	model: string | undefined,
-	{ planMay, keys }: Unpaid,
+	{ planMay, keys, signedIn, machines }: Unpaid,
 ): { says: string; fix: Fix } {
-	const elsewhere = `run ${agent} on your own machine`;
+	// Where the plan may not pay here, a machine is offered only where the deployment has them, and on one the
+	// ChatGPT sign-in is what pays: without it, connecting it is part of the fix.
+	const machine = signedIn
+		? `run ${agent} on your own machine`
+		: `connect your ChatGPT plan and run ${agent} on your own machine`;
+	const elsewhere = machines ? `, or ${machine}.` : ".";
 	if (!model) {
 		const text = planMay
 			? "Connect your ChatGPT plan or add a key on Connections."
-			: `Add a key on Connections, or ${elsewhere}.`;
+			: `Add a key on Connections${elsewhere}`;
 		return { says: `Nothing connected can pay for ${agent}.`, fix: { text, where: "connections" } };
 	}
 	const text = windlassProvider(model)
@@ -385,8 +407,8 @@ function windlassUnpaid(
 				? "Connect your ChatGPT plan on Connections, or choose a model of one of your keys."
 				: "Connect your ChatGPT plan on Connections, or add a key and choose one of its models."
 			: keys
-				? `Choose a model of one of your keys, or ${elsewhere}.`
-				: `Add a key on Connections and choose one of its models, or ${elsewhere}.`;
+				? `Choose a model of one of your keys${elsewhere}`
+				: `Add a key on Connections and choose one of its models${elsewhere}`;
 	return { says: `Nothing connected can pay for ${model} with ${agent}.`, fix: { text, where: "connections" } };
 }
 
@@ -400,7 +422,7 @@ export function windlassRefusal(credentials: Credentials, model?: string): strin
 	const agent = harnessName(DEFAULT_AGENT);
 	const { says, fix } =
 		found.code === "chatgpt_plan_off"
-			? { says: PLAN_OFF, fix: planOffFix(agent, found.detail === WITH_KEYS) }
+			? { says: PLAN_OFF, fix: planOffFix(agent, found.detail === WITH_KEYS, (found.unpaid ?? UNPAID).machines) }
 			: windlassUnpaid(agent, found.detail, found.unpaid ?? UNPAID);
 	return `${says} ${fix.text}`;
 }
@@ -450,6 +472,7 @@ export const credentialsOf = (hosted: readonly HostedCredential[]): Credentials 
 export function windlassCredentials(
 	given: { credentials: readonly HostedCredential[]; chatgpt: ChatgptSignIn },
 	onMachine: boolean,
+	machinesOffered: boolean,
 ): Credentials {
 	const chatgpt = chatgptPays(given.chatgpt, onMachine);
 	return {
@@ -457,6 +480,7 @@ export function windlassCredentials(
 		chatgpt,
 		chatgptOff: given.chatgpt.connected && !chatgpt,
 		chatgptMay: chatgptPays({ connected: true, plansAllowed: given.chatgpt.plansAllowed }, onMachine),
+		machines: machinesOffered,
 	};
 }
 

@@ -1327,7 +1327,7 @@ async function makeSession(
 		// no agent: neither is judged.
 		const windlass =
 			caps.models === "account" && paymentJudged(profile) && !build
-				? windlassCredentials(await connections(), place.kind === "machine")
+				? windlassCredentials(await connections(), place.kind === "machine", config.machines !== null)
 				: null;
 		// Whether this agent can do this work here, in this profile (availability.ts). A work item is not watched, so
 		// it also needs its agent paid for already. The repository's network is judged above; an agent's model's
@@ -4008,7 +4008,10 @@ export const user = actor({
 		internalWindlassRefusal: async (c, input: { model: string; onMachine: boolean }): Promise<string | null> => {
 			requireServiceFor(c, "call");
 			const paying = await readPaying(c.db, c.key[0]!);
-			return windlassRefusal(windlassCredentials(paying, input.onMachine === true), String(input.model));
+			return windlassRefusal(
+				windlassCredentials(paying, input.onMachine === true, config.machines !== null),
+				String(input.model),
+			);
 		},
 		/** What a plan's relay saw the provider say of it (credentials/plan-health.ts), while it is at `generation`. */
 		internalObservePlan: async (c, provider: PlanProvider, generation: string, seen: RelaySeen): Promise<void> => {

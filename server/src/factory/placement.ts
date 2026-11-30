@@ -74,6 +74,8 @@ export interface PlacementInventory {
 	 * part (`windlassPartProblem`), as at launch. Absent where payment is not judged (`paymentJudged`: the demo).
 	 */
 	connections?: Connections;
+	/** Whether the deployment lets users pair machines (`WLP_MACHINES`), for what a refusal offers. Absent: it does. */
+	machinesOffered?: boolean;
 	/** The hosted sizes the deployment offers (`Sandboxes.sizes`), smallest first. Absent: one size, which takes no `cpus` or `memoryGiB`. */
 	hostedSizes?: HostedSize[];
 	hostedRates?: Partial<Record<HostedSize, number | null>>;
@@ -263,7 +265,7 @@ const machineFacts = (m: Machine): MachineFacts => ({
 function windlassPartProblem(task: PlanSubtask, inventory: PlacementInventory, onMachine: boolean): string | null {
 	if (!usesAccountModels(subtaskHarness(task)) || !inventory.connections) return null;
 	return windlassRefusal(
-		windlassCredentials(inventory.connections, onMachine),
+		windlassCredentials(inventory.connections, onMachine, inventory.machinesOffered ?? true),
 		task.agent?.model ?? inventory.featureModel,
 	);
 }

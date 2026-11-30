@@ -73,5 +73,8 @@ export function windlassProblem(
 	onMachine = false,
 ): string | null {
 	if (!inputs?.canConnectChatgpt) return null;
-	return windlassRefusal(windlassCredentials(connectionsOf(inputs, [], []), onMachine), model || undefined);
+	return windlassRefusal(
+		windlassCredentials(connectionsOf(inputs, [], []), onMachine, inputs.machinesOffered ?? true),
+		model || undefined,
+	);
 }

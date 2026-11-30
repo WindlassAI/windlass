@@ -748,7 +748,7 @@ test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN
 			},
 			// As the user actor answers it: the launch check's sentence, from what the account connects now.
 			internalWindlassRefusal: async (input: { model: string; onMachine: boolean }) =>
-				windlassRefusal(windlassCredentials(await readPaying(who.context.db, uid), input.onMachine), input.model),
+				windlassRefusal(windlassCredentials(await readPaying(who.context.db, uid), input.onMachine, true), input.model),
 		};
 		const ctx = { client: () => ({ user: { get: () => actor } }), vars: {} };
 		return (model: string, extra: object = {}, pinned?: object, keyOnce?: boolean) =>
@@ -856,7 +856,7 @@ test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN
 		offTurn("gpt-5.5"),
 		(error: Error & { code?: string }) =>
 			error.message ===
-				"Nothing connected can pay for gpt-5.5 with Windlass. Choose a model of one of your keys, or run Windlass on your own machine." &&
+				"Nothing connected can pay for gpt-5.5 with Windlass. Choose a model of one of your keys, or connect your ChatGPT plan and run Windlass on your own machine." &&
 			error.code === "harness_signed_out",
 	);
 	// Off for an account: its sign-in is still there, but no hosted Windlass turn pays with it; its key still does.
@@ -881,7 +881,7 @@ test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN
 	assert.ok(windlassProvider(onHosted.defaultModel), onHosted.defaultModel);
 	assert.equal(
 		windlassRefusal(
-			windlassCredentials(await readPaying(off.context.db, "plan-check-off"), false),
+			windlassCredentials(await readPaying(off.context.db, "plan-check-off"), false, true),
 			onHosted.defaultModel,
 		),
 		null,
