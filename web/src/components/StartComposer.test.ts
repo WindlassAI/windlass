@@ -538,6 +538,29 @@ describe("each picker of the start composer", () => {
 		expect(prompted).toHaveLength(1);
 	});
 
+	it("names the agent it runs as automatic, and goes back to it in one click from an agent chosen", async () => {
+		await show();
+		open("on");
+		pick("m_nas");
+		await settle();
+		open("agent");
+		const summary = () => pop().querySelector("details.picker-agent-change summary")?.textContent ?? "";
+		expect(summary()).toContain("Runs with Windlass");
+		expect(summary()).toContain("automatic");
+		const back = () => [...pop().querySelectorAll("button")].find(button => button.textContent === "Back to automatic");
+		expect(back()).toBeUndefined();
+		switchAgent("Claude Code");
+		expect(summary()).toContain("Runs with Claude Code");
+		expect(summary()).not.toContain("automatic");
+		press("Back to automatic");
+		expect(summary()).toContain("Runs with Windlass");
+		expect(summary()).toContain("automatic");
+		// What is shown is what is sent: the automatic agent, by name.
+		write("Look around");
+		await enter();
+		expect(created[0]).toMatchObject({ harness: "windlass", place: { kind: "machine", machineId: "m_nas" } });
+	});
+
 	it("sends Claude Code chosen on a machine that offers it, in the hardened container on its own default model", async () => {
 		await show();
 		open("on");

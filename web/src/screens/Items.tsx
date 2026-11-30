@@ -769,12 +769,14 @@ export function NewItemDialog({
 											? `${HARNESS_NAMES[automaticAgent]}, as your defaults and connections say`
 											: "Worked out from your connections once they are read",
 									},
-									...[...ACCOUNT_AGENTS.map(id => ({ id, reason: windlassReason })), ...agents].map(({ id, reason }) => ({
-										value: id,
-										label: HARNESS_NAMES[id],
-										title: reason ?? undefined,
-										disabled: !!reason,
-									})),
+									...[...ACCOUNT_AGENTS.map(id => ({ id, reason: windlassReason })), ...agents].map(
+										({ id, reason }) => ({
+											value: id,
+											label: HARNESS_NAMES[id],
+											title: reason ?? undefined,
+											disabled: !!reason,
+										}),
+									),
 								]}
 							/>
 							{partProblem && orchestrate && modeChoice === "orchestrate" ? (

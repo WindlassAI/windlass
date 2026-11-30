@@ -1424,16 +1424,32 @@ export function StartComposer({
 		setModel("");
 		setProviderTab(null);
 	};
-	// The agent follows from what is connected (`connectedAgent`), so choosing one is the exception: it sits below the
-	// models, shut, and opens by itself only when the agent in use is one the person chose or one with a problem.
+	// The agent follows from what is connected (`connectedDefault`), so choosing one is the exception: it sits below the
+	// models, shut, and opens by itself only when the agent in use is one the person chose or one with a problem. Until
+	// what the default is worked out from is read, no agent is named for it (`useDefaultReads`).
+	const agentUnknown = harnessChoice === null && (defaultReads.pending || defaultReads.problem !== null);
 	const agentSwitch = (
 		<details className="picker-agent-change" open={other !== null || harnessProblem !== null || undefined}>
 			<summary>
 				<span className="picker-agent-summary">
-					Runs with <strong>{HARNESS_NAMES[harness]}</strong>
-					<span className="picker-agent-where">
-						{chosenMachine ? `on ${machineName}` : harness === "windlass" ? "hosted or any machine" : "hosted"}
-					</span>
+					{agentUnknown ? (
+						<>
+							Runs with <strong>the agent your connections pay for</strong>
+							<span className="picker-agent-where">checking…</span>
+						</>
+					) : (
+						<>
+							Runs with <strong>{HARNESS_NAMES[harness]}</strong>
+							<span className="picker-agent-where">
+								{[
+									harnessChoice === null ? "automatic" : null,
+									chosenMachine ? `on ${machineName}` : harness === "windlass" ? "hosted or any machine" : "hosted",
+								]
+									.filter(Boolean)
+									.join(" · ")}
+							</span>
+						</>
+					)}
 				</span>
 				<span className="picker-agent-action">Change</span>
 			</summary>
@@ -1468,6 +1484,20 @@ export function StartComposer({
 						);
 					})}
 				</div>
+				{harnessChoice !== null ? (
+					<button
+						type="button"
+						className="ui-menu-action start-back"
+						onPointerDown={event => event.preventDefault()}
+						onClick={() => {
+							setHarness(null);
+							setModel("");
+							setProviderTab(null);
+						}}
+					>
+						Back to automatic
+					</button>
+				) : null}
 				{unconnected.some(id => id !== harness) ? (
 					<p className="picker-connect" role="note">
 						Optional: another agent runs on its own plan or key, added on{" "}

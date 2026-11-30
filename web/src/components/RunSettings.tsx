@@ -580,7 +580,8 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 				inherited={{
 					from: "account",
 					agent: inputs.connections
-						? runOf({ account: { ...defaults, harness: null }, sizes: inputs.sizes, connections: inputs.connections }).agent
+						? runOf({ account: { ...defaults, harness: null }, sizes: inputs.sizes, connections: inputs.connections })
+								.agent
 						: null,
 					words: "Automatic",
 				}}
