@@ -325,6 +325,9 @@ export interface HeldSecrets {
 
 export interface SessionVars {
 	savingSecret?: boolean;
+	/** Set while the session is held after an import (import/hold.ts): it starts no turn and sends nothing. */
+	importHold: import("../../import/hold.js").ImportHold | null;
+	importReleased?: boolean;
 	/** Null for an actor that `user` did not create: it rejects everything and removes itself. */
 	meta: SessionMeta | null;
 	/** A build session's result, once its setup and checks ran (`buildEnvironment`); reported when its turn has closed. */

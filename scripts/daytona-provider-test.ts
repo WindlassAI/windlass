@@ -163,7 +163,7 @@ try {
 	assert.deepEqual([boxes.profile().id, boxes.profile().available], ["daytona", true]);
 	assert.equal(boxes.profile().modelRelay, true);
 	const input = { uid: "alice", sessionId: "test", profile: "daytona" as const, hostedSize: "standard" as const };
-	await assert.rejects(boxes.create({ ...input, profile: "e2b-open" }), /allow-list/);
+	await assert.rejects(boxes.create({ ...input, profile: "e2b-open" }), /unknown sandbox profile: e2b-open/);
 	const id = await boxes.create(input),
 		vm = fake.machines.get(id)!;
 	assert.deepEqual(vm.labels, {

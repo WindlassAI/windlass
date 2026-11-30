@@ -9,7 +9,8 @@ import { backupConfig, ownEngineEndpoint } from "../config.js";
 import { PAGE_BYTES, PAGE_ROWS, type ExportCursor, type PageOptions } from "./actor-tables.js";
 import { exportedTables } from "./spec.js";
 import { EXPORT_SPECS } from "./specs/index.js";
-import { actorKey, type ExportHandle, ExportRun } from "./run.js";
+import { type ExportHandle, ExportRun } from "./run.js";
+import { engineNamespace, listActors } from "../engine-actors.js";
 import { directoryWriter, type Sink, tarWriter } from "./writer.js";
 import { registry } from "../registry.js";
 import { issueServiceToken } from "../tokens.js";
@@ -63,26 +64,7 @@ export async function main(argv: string[], stdout: Sink): Promise<void> {
 	const log = (line: string) => process.stderr.write(`[export] ${line}\n`);
 	const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 	const endpoint = ownEngineEndpoint();
-	const namespace = process.env.RIVET_NAMESPACE || "default";
-	// A local engine (RIVET_RUN_ENGINE_PORT) asks for no token; the self-hosted one gets RIVET_ADMIN_TOKEN.
-	const adminToken = (process.env.RIVET_ADMIN_TOKEN ?? "").trim() || "default";
-
-	type Listed = { actor_id: string; key: string; destroy_ts?: number | null };
-	async function* listActors(name: string): AsyncGenerator<string[]> {
-		let cursor: string | undefined;
-		for (;;) {
-			const query = new URLSearchParams({ namespace, name, limit: "100", ...(cursor && { cursor }) });
-			const response = await fetch(`${endpoint}/actors?${query}`, {
-				headers: { authorization: `Bearer ${adminToken}` },
-				signal: AbortSignal.timeout(30_000),
-			});
-			if (!response.ok) throw new Error(`the engine refused to list ${name}: HTTP ${response.status}`);
-			const body = (await response.json()) as { actors?: Listed[]; pagination?: { cursor?: string | null } };
-			for (const actor of body.actors ?? []) if (!actor.destroy_ts) yield actorKey(actor.key);
-			cursor = body.pagination?.cursor ?? undefined;
-			if (!cursor || !body.actors?.length) return;
-		}
-	}
+	const namespace = engineNamespace();
 
 	async function engineVersion() {
 		try {

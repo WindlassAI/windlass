@@ -25,5 +25,6 @@ export const agentSessionSpec = defineSpec({
 		runner_conversation: { class: "live" },
 		runner_frames: { class: "live" },
 		turn_checkpoint: { class: "live" },
+		import_hold: { class: "transient", note: "Set by an import until it is released (import/hold.ts)." },
 	},
 });

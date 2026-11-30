@@ -1794,6 +1794,8 @@ async function main(server: Server | null): Promise<void> {
 				});
 				askedBeforeCrash.id = created.id;
 				const handle = client.agentSession.get([uid, created.id], { params: { token } });
+				// Windlass asks before a command only in Ask: in Full, the mode a session starts in, nothing is asked.
+				await handle.setMode({ mode: "ask" });
 				askedBeforeCrash.turn = (await handle.prompt({ text: ASK })).turn;
 				askedBeforeCrash.questionId = (
 					await waitFor(
@@ -2125,7 +2127,8 @@ async function main(server: Server | null): Promise<void> {
 
 	// --- questions --------------------------------------------------------------------------------
 
-	const asking = await userConnTwo.createSession({ title: "Questions" });
+	// Windlass asks before a command only in Ask: in Full, the mode a session starts in, nothing is asked.
+	const asking = await userConnTwo.createSession({ title: "Questions", mode: "ask" });
 	const askWatch = new Watch(client, uid, asking.id, token);
 	const askHandle = client.agentSession.get([uid, asking.id], { params: { token } });
 	await wholeSnapshot(askWatch.conn);
@@ -3130,6 +3133,7 @@ async function main(server: Server | null): Promise<void> {
 				created.push(await userConnTwo.createSession({ title: `limit ${index}` }));
 			const handles = created.map(entry => client.agentSession.get([uid, entry.id], { params: { token } }));
 			// The first of them waits on a question: a waiting session holds its place like a running one.
+			await handles[0].setMode({ mode: "ask" });
 			await handles[0].prompt({ text: ASK });
 			for (const handle of handles.slice(1, RUNNING_CEILING))
 				await handle.prompt({ text: "Run the long build (slow)" });
@@ -3790,6 +3794,7 @@ async function main(server: Server | null): Promise<void> {
 			const limited = await userHandle.createSession({ title: "Limited" });
 			const limitedWatch = new Watch(client, uid, limited.id, token);
 			try {
+				await limitedWatch.conn.setMode({ mode: "ask" });
 				const { turn } = await limitedWatch.conn.prompt({ text: ASK });
 				const asked = await limitedWatch.untilQuestion(turn);
 				assert(
@@ -4221,6 +4226,7 @@ async function usageAndIdleChecks(
 			});
 			const watch = new Watch(client, someone.profile.uid, away.id, someone.token);
 			try {
+				await watch.conn.setMode({ mode: "ask" });
 				const promptAt = Date.now();
 				const { turn } = await watch.conn.prompt({ text: ASK });
 				const deadline = holdDeadline(promptAt, HOLD_S);
@@ -4769,6 +4775,7 @@ async function idleChecks(
 				.split("\n")
 				.filter(line => line.includes(`sandbox.idle_kept session=${idle.id}`)).length;
 			const suspends = logged("idle_suspended").length;
+			await watch.conn.setMode({ mode: "ask" });
 			const { turn } = await watch.conn.prompt({ text: ASK });
 			const asked = await watch.untilQuestion(turn);
 			await waitFor(

@@ -648,8 +648,14 @@ export async function readOnlyReview(
 	signal: AbortSignal,
 	setupNotes?: { id: string; text: string }[],
 	draft?: ReadonlyMap<string, string>,
+	history?: { directory: string; commits: number },
 ): Promise<string> {
 	if (![head, base].every(sha => /^[0-9a-f]{40}$/.test(sha))) throw new Error("Invalid review target.");
+	if (
+		history &&
+		(!/^[\w.-]+$/.test(history.directory) || !Number.isSafeInteger(history.commits) || history.commits < 1)
+	)
+		throw new Error("Invalid history request.");
 	const id = randomBytes(16).toString("hex");
 	if (setupNotes?.some(n => !/^[a-f0-9]{20}$/.test(n.id))) throw Error("Invalid setup note id.");
 	const inputs = (setupNotes ?? []).map(n => ({ path: "notes/" + n.id + ".md", text: n.text }));
@@ -671,6 +677,15 @@ export async function readOnlyReview(
 		`wlp_git -C repo fetch --quiet --no-tags -- ${shellQuote(url)} ${base} ${head}`,
 		"WLP_T=",
 		`plain_git -C repo checkout -q --detach ${head}`,
+		// Repo setup's wiring pass reads the tracked files and commit log beside the checkout; best effort.
+		...(history
+			? [
+					`mkdir -m 755 -- '${history.directory}'`,
+					`plain_git -C repo -c core.quotepath=off ls-tree -r --name-only HEAD > '${history.directory}/files' || :`,
+					`plain_git -C repo -c core.quotepath=off log --no-merges -n ${history.commits} --format=%x1e%H%x1f%cs%x1f%s --name-only HEAD > '${history.directory}/log' || :`,
+					`chmod 444 '${history.directory}/files' '${history.directory}/log'`,
+				]
+			: []),
 		// Project hooks and agent definitions must stay inert during setup checks.
 		...(setupNotes ? ["rm -rf -- repo/.git", "find repo -type l -delete"] : []),
 		"chmod -R a+rX repo",

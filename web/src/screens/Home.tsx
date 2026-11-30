@@ -28,6 +28,7 @@ import { useEffect, useState } from "react";
 import { FeedSection } from "../components/Feed";
 import { Mark, WarnIcon } from "../components/Icons";
 import { OnboardingGate } from "../components/Onboarding";
+import { RepoOnboardingCard } from "../components/RepoOnboardingCard";
 import { StartComposer } from "../components/StartComposer";
 import { FilterBar } from "../components/WorkspaceFilters";
 import { useIdentity } from "../lib/identity";
@@ -276,6 +277,8 @@ export interface HomeProps {
 	/** The first-run setup is on the page: the header's counts, ChatGPT line and meter are left out, having nothing in them yet. */
 	firstRun?: boolean;
 	onFirstRun?(showing: boolean): void;
+	/** The repositories something is saved for: with the agents' repositories, where Home looks for one to onboard. */
+	saved?: readonly SavedRepository[];
 }
 
 export function Home({
@@ -289,6 +292,7 @@ export function Home({
 	machinesRead = { list: machines, error: null },
 	firstRun = false,
 	onFirstRun,
+	saved = [],
 }: HomeProps) {
 	const { sessions, connection, error } = state;
 	const { platform } = useApp();
@@ -330,6 +334,10 @@ export function Home({
 				</header>
 			)}
 			<HostedNotice numbers={usage} pro={platform.info?.billing?.plans.find(plan => plan.id === "pro") ?? null} />
+
+			{firstRun || scope === "none" || !platform.info?.repoSetup ? null : (
+				<RepoOnboardingCard sessions={sessions} saved={saved} />
+			)}
 
 			{empty ? null : (
 				<section className="home-start" aria-label="Launch an agent">

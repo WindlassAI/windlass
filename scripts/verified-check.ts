@@ -1430,36 +1430,6 @@ if (process.argv.includes("--docker")) {
 				!everything.includes(TOKEN) && everything.includes("app.txt is not fixed"),
 			);
 
-			// Where Windlass would sandbox commands (a mode that asks) and the image has no command sandbox.
-			const f = await sandbox("f");
-			const noSandbox = await turn(
-				f,
-				scripted(write("c1", "fixed\n"), say("Done."), say("Giving up."), say("Giving up."), say("Giving up.")),
-				[OWN_CHECK],
-			);
-			expect(
-				"where no sandbox can run, the user's required check is recorded as not started and the turn ends at once, the agent not sent back: nothing was verified, and Windlass's reason is what the platform shows as the thing to fix",
-				noSandbox.verified.state === "unresolved" &&
-					noSandbox.verified.unresolved?.reason === "not_started" &&
-					// Windlass tells the agent once, in the message it sends failing checks with, that the check was not started and that nothing is asked of it.
-					reports(noSandbox.events) === 1 &&
-					plain(
-						noSandbox.verified.run?.checks.map(check => [
-							check.whose,
-							check.required,
-							check.status,
-							check.sentBack,
-							(check.startError ?? "").includes("the sandbox is unavailable"),
-						]),
-					) === plain([["user", true, "could_not_start", 0, true]]) &&
-					section(noSandbox.verified).includes("Nothing checked: the check that applied was not started.") &&
-					section(noSandbox.verified).includes(
-						"ada's required check: was not started: the checks run only in the sandbox in this mode",
-					) &&
-					verifiedWords(noSandbox.verified, [], null) === "nothing verified, 1 check not started",
-				plain(noSandbox.verified),
-			);
-
 			// (g) A check fails in a turn, the agent puts the file back as it was when the checks last passed, and nothing more runs.
 			const g = await sandbox("g");
 			const passed = await turn(g, fixes(), [OWN_CHECK]);
@@ -1537,15 +1507,18 @@ if (process.argv.includes("--docker")) {
 				`${plain(answered.verified)} ${plain(beside.verified)}`,
 			);
 
-			// (j) One check fails on the code and another cannot be started: the program that starts a command is taken away while the first runs, and put back when the run has ended.
+			// (j) One check fails on the code and another cannot be started: the shells Windlass starts a command with are taken away while the first runs, and put back when the run has ended.
 			const j = await sandbox("j");
 			let taken: Promise<unknown> | null = null;
-			const asRoot = (script: string) => docker(["exec", "-u", "0", j.container, "sh", "-c", script]);
+			// Without a shell in the container: each program is named, not a script.
+			const asRoot = (...argv: string[]) => docker(["exec", "-u", "0", j.container, ...argv]);
+			const SHELLS = ["bash", "sh"];
 			const mixed = await turn(
 				j,
 				scripted(write("c1", "still broken\n"), say("Done."), say("Giving up."), say("Giving up."), say("Giving up.")),
 				[
-					{ name: "test", command: "sleep 4; sh test.sh" },
+					// Fails as test.sh does, without starting another shell: there is none by then.
+					{ name: "test", command: 'sleep 4; grep -q fixed app.txt || { echo "app.txt is not fixed"; exit 1; }' },
 					{ name: "lint", command: "true" },
 				],
 				undefined,
@@ -1553,9 +1526,13 @@ if (process.argv.includes("--docker")) {
 				null,
 				one => {
 					if (one.type === "checks.started" && taken === null)
-						taken = new Promise(done => setTimeout(done, 1500)).then(() => asRoot("mv /usr/bin/env /root/env.off"));
+						taken = new Promise(done => setTimeout(done, 1500)).then(async () => {
+							for (const shell of SHELLS) await asRoot("mv", `/usr/bin/${shell}`, `/root/${shell}.off`);
+						});
 					if (one.type === "checks.finished")
-						void Promise.resolve(taken).then(() => asRoot("mv /root/env.off /usr/bin/env"));
+						void Promise.resolve(taken).then(async () => {
+							for (const shell of SHELLS) await asRoot("mv", `/root/${shell}.off`, `/usr/bin/${shell}`);
+						});
 				},
 			);
 			const lint = mixed.verified.run?.checks.find(check => check.name === "lint");
@@ -1568,7 +1545,7 @@ if (process.argv.includes("--docker")) {
 							["test", "failed", 1, 3],
 							["lint", "could_not_start", null, 0],
 						]) &&
-					(lint?.startError ?? "").includes("/usr/bin/env") &&
+					/\/sh\b/.test(lint?.startError ?? "") &&
 					section(mixed.verified).includes(
 						"The agent finished with a check still failing: the agent had been sent back as many times as allowed. Another check was not started, which says nothing about the code",
 					) &&

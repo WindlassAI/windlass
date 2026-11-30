@@ -106,6 +106,7 @@ Helpers inside `agentSession` (`./agent-session/`):
 - Call `takeSandbox` before the first await of any sandbox operation and release it after. Idle suspension in `./agent-session/meter.ts` skips while `busy`.
 - `./work-item.ts` commits the revision, events and keyed effects together before any I/O. On wake it retries pending effects under the same keys.
 - Throw `UserError` from `rivetkit` with a stable `code` for messages a client may show. Map domain errors such as `GithubProblem` to it at the action edge, as `./user.ts` does.
+- An actor restored from an export is held (`import_hold`, `../import/hold.ts`) until the operator releases it: its `onWake` returns at the hold check, and actions that start work call `refuseWhileHeld` (code `restoring`). A new wake step goes after that check; a new action that starts outbound work refuses while held.
 - A new table or actor type needs an export rule in `../export/specs/` (keep, sealed, queue, handle, live, transient or derived); `../../../scripts/export-coverage-check.ts` fails until it has one.
 
 - An item filed from another surface belongs to the person who triggered it. Every intake asks `resolveFiler` (`./issue-intake.ts`) for that person's linked uid and files there; an unlinked person files nothing. The mapping owner's actor only reads the issue and writes back to it (`./work-item.ts` routes Linear and Jira writes to the current mapper).

@@ -969,7 +969,7 @@ require("node:module").syncBuiltinESMExports();`,
 						provider === hostedDocker
 							? /configured platform model relay/
 							: provider === hostedE2b
-								? /microVM-only profile and a configured model relay/
+								? /needs a configured model relay/
 								: new RegExp("fake sandbox does not run " + name),
 					);
 				}
@@ -1033,7 +1033,6 @@ require("node:module").syncBuiltinESMExports();`,
 			);
 			assert.ok((await docker(["container", "inspect", orphanSetup])).code !== 0, "Reconnect left the abandoned setup");
 			await srv.attach();
-			await assert.rejects(ch.request("create", { ...create, profile: "docker-hardened" }), /docker-hardened/);
 
 			// An unlabelled namesake is never mounted or overwritten.
 			await docker(["volume", "create", volume], { check: true });
