@@ -282,3 +282,19 @@ test("when the background reads are spent it says so once, and the next save rea
 	assert.equal(await s.changed(), "applied");
 	assert.ok(s.allowed().includes("registry.example.com"));
 });
+
+test("an actor that is stopping does not wait on `user`: a turn closing on its way out connects with what the session holds", async () => {
+	const s = await session();
+	let asked = 0;
+	// A `user` actor that never answers, as during a shutdown.
+	s.answer(() => {
+		asked += 1;
+		return new Promise<never>(() => {});
+	});
+	(s.c.vars as { stopping?: boolean }).stopping = true;
+	const started = Date.now();
+	assert.equal(await refreshNetwork(s.c, s.meta, s.voice), true);
+	assert.ok(Date.now() - started < 1_000, "it returned at once");
+	assert.equal(asked, 0, "`user` was not asked");
+	assert.equal(s.meta.networkSetting, "listed", "the session keeps what it holds");
+});

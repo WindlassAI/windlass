@@ -21,6 +21,7 @@ import type { Sandboxes } from "../../sandbox/api.js";
 import { setupProjectOf } from "../../setup-command.js";
 import { userActor } from "../internal.js";
 import { connectOptions, networkReader } from "./common.js";
+import { orNull, RECALL_WAIT_MS } from "./questions.js";
 import { layerOf } from "./runner.js";
 import { publish } from "./summary.js";
 import { note, persist } from "./timeline.js";
@@ -94,10 +95,12 @@ export async function refreshNetwork(
 ): Promise<boolean> {
 	const project = setupProjectOf(meta);
 	if (meta.place.kind !== "hosted" || !project) return true;
+	// An actor that is stopping keeps what it holds: a call to `user` then may not be answered before the process
+	// ends, and a turn closing on its way out (its unpushed-work check connects) must not wait on it.
+	if (c.vars.stopping) return true;
 	const ticket = networkTicket(c);
-	const read = await userActor(c, meta.uid)
-		.internalSessionNetwork(meta.sessionId)
-		.catch(() => null);
+	// Bounded as the turn's own read of the secrets is: a read that does not come back in time fails closed.
+	const read = await orNull(userActor(c, meta.uid).internalSessionNetwork(meta.sessionId), RECALL_WAIT_MS);
 	if (read) {
 		// Said only once the sandbox has been given it (`applyNetworkNow`), and only for the read that was kept.
 		if (keepNetwork(c, meta, read, ticket) && c.vars.networkDegraded) {
