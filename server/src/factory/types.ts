@@ -535,8 +535,17 @@ export type Fact =
 			at: number;
 			place: SandboxPlace;
 			agent: NonNullable<FactoryItem["agent"]>;
+			/** The settings' lowest layer the item started with: the account's default at that moment (`withConnectedDefault`). */
+			defaults?: import("./resolve-run.js").RunSettings;
 	  }
-	| { kind: "default_place_wait"; reviewer?: boolean; at: number; sentence: string }
+	| {
+			kind: "default_place_wait";
+			reviewer?: boolean;
+			at: number;
+			sentence: string;
+			/** The builder started, its reviewer waits: the lowest layer it started with (`default_place_ready`'s `defaults`). */
+			defaults?: import("./resolve-run.js").RunSettings;
+	  }
 	| ({ kind: "github_feedback"; at: number } & FeedbackInput)
 	| { kind: "reverify"; at: number; head: string }
 	/** A cross-repo feature's combined run was asked of GitHub (`runId` once GitHub named it). */

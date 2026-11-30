@@ -35,10 +35,10 @@ import { hasReason } from "../api/client";
 import { MACHINE_REFUSALS } from "../api/errors";
 import { Dialog } from "../components/Dialog";
 import { PlaceChoice, machineUnusable } from "../components/PlaceChoice";
-import { itemAgentProblem } from "../lib/availability";
+import { hostedPickerProblem, itemAgentProblem } from "../lib/availability";
 import { RunLine } from "../components/RunSettings";
 import { planningLine, runModelName, runOf } from "../lib/run";
-import { hostedAgentProblem, subtaskHarnessProblem } from "../../../server/src/sandbox/harnesses.js";
+import { subtaskHarnessProblem } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_NAMES, MACHINE_HARNESS_ORDER } from "../lib/acp";
 import { ChevronIcon, WarnIcon } from "../components/Icons";
 import { count, plural } from "../lib/format";
@@ -46,7 +46,9 @@ import { feedCounts, type FeedFilters } from "../lib/repositories";
 import { navigate } from "../lib/router";
 import { submissionOf, type Submission } from "../lib/submission";
 import { useApp, useAuth } from "../state/app";
-import { useCatalogs, useHostedCredentials, useModels, useNow } from "../state/hooks";
+import { useCatalogs, useModels, useNow } from "../state/hooks";
+import { defaultNeeds, useConnectionInputs, useConnections, useDefaultReads } from "../state/connections";
+import { hostedCredentialsFrom } from "../lib/connections";
 import { agentModelsOf } from "../lib/subtask-agents";
 import { DefaultsProblem, useFilingDefaults, useCatalog } from "../components/StartComposer";
 import { effortChoices, effortsOf, harnessOptions } from "../lib/models";
@@ -390,7 +392,9 @@ export function NewItemDialog({
 	const now = useNow(30_000);
 	const mine = machinesInfo === null ? [] : (machines.list ?? []);
 	const { saved, account, problem: defaultsProblem, retry } = useFilingDefaults(repositoryId);
-	const keys = useHostedCredentials();
+	// One read of the connections: the default, and what pays for each agent here.
+	const connection = useConnectionInputs();
+	const keys = connection.inputs && hostedCredentialsFrom(connection.inputs);
 	const accountModels = useModels();
 	// What this item changes for itself; everything else comes from the repository, then your defaults.
 	const [changing, setChanging] = useState(false);
@@ -398,6 +402,13 @@ export function NewItemDialog({
 	const [agentChoice, setAgent] = useState<HarnessId | null>(null);
 	const [modelChoice, setModel] = useState("");
 	const [effortChoice, setEffort] = useState("");
+	// Until what the choice depends on is known, the default is not, and nothing is filed.
+	const needs = defaultNeeds({
+		agent: agentChoice,
+		place: placeChoice === undefined ? null : placeChoice === null ? "hosted" : "machine",
+		model: modelChoice !== "",
+	});
+	const defaultReads = useDefaultReads(connection, machinesInfo !== null ? machines : null, needs);
 	const [modeChoice, setMode] = useState<ItemMode>("orchestrate");
 	const orchestrate = !!platform.info?.items?.orchestrate;
 	const partProblem = agentChoice && subtaskHarnessProblem(agentChoice);
@@ -406,6 +417,10 @@ export function NewItemDialog({
 		account: account.settings?.defaults,
 		repository: saved.defaults,
 		sizes: platform.info?.hostedSizes,
+		connections: useConnections(
+			machinesInfo !== null && machines.list === null && needs.machines ? null : mine,
+			connection,
+		),
 	};
 	const placeLayer =
 		placeChoice === undefined ? {} : { place: placeChoice === null ? ("hosted" as const) : { machine: placeChoice } };
@@ -440,7 +455,9 @@ export function NewItemDialog({
 	// Every agent is listed. One that cannot run here is disabled, with the rule and what to do about it.
 	const agents = MACHINE_HARNESS_ORDER.map(id => ({
 		id,
-		reason: chosenMachine ? itemAgentProblem(chosenMachine, id) : hostedAgentProblem(id, keys, !!hostedProfile),
+		reason: chosenMachine
+			? itemAgentProblem(chosenMachine, id)
+			: hostedPickerProblem(id, keys, !!hostedProfile, connection.reading),
 	}));
 	// On a machine the reasons differ by agent, so they are written out; on Hosted they are one, and stay a tooltip.
 	const unavailable = chosenMachine ? agents.filter(({ reason }) => reason) : [];
@@ -483,11 +500,11 @@ export function NewItemDialog({
 	const tooMany = acceptance.length > MAX_ACCEPTANCE_CRITERIA;
 	const tooLong = acceptance.some(line => line.length > MAX_NOTE_CHARS);
 	const defaultsLoading = saved.reading || (account.reading && !account.settings);
-	const machinesLoading = machinesInfo && !machines.list && !machines.error;
 	const ready =
 		!defaultsProblem &&
 		!defaultsLoading &&
-		!machinesLoading &&
+		!defaultReads.pending &&
+		defaultReads.problem === null &&
 		title.trim() !== "" &&
 		!tooMany &&
 		!tooLong &&
@@ -507,7 +524,8 @@ export function NewItemDialog({
 				place:
 					placeChoice === null ? { kind: "hosted" as const } : { kind: "machine" as const, machineId: placeChoice },
 			}),
-			...(agentChoice && { harness: agentChoice }),
+			// The agent chosen; or the agent shown, with a model or an effort chosen, which belong to it.
+			...(agentChoice ? { harness: agentChoice } : (modelChoice || effortChoice) && { harness: run.agent }),
 			...(modelChoice ? { model: modelChoice } : {}),
 			...(effortChoice ? { effort: effortChoice } : {}),
 		};
@@ -614,6 +632,15 @@ export function NewItemDialog({
 				</div>
 				<div className="item-run">
 					<span className="label">Runs with</span>
+					{defaultReads.problem ? (
+						<DefaultsProblem problem={defaultReads.problem} retry={defaultReads.retry} />
+					) : defaultReads.pending ? (
+						<p className="field-note" role="status">
+							Reading your connections and machines…
+						</p>
+					) : defaultReads.stale ? (
+						<DefaultsProblem problem={defaultReads.stale} retry={defaultReads.retry} quiet />
+					) : null}
 					{defaultsProblem ? (
 						<DefaultsProblem problem={defaultsProblem} retry={retry} />
 					) : (

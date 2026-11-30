@@ -5,7 +5,7 @@ import {
 	credentialsOf,
 	refusalText,
 } from "../../../server/src/sandbox/availability.js";
-import type { HostedCredential } from "../../../server/src/sandbox/harnesses.js";
+import { type HostedCredential, hostedAgentProblem } from "../../../server/src/sandbox/harnesses.js";
 
 /**
  * Why this agent cannot do this work on the machine, as the server will say it when the work is started: the rule
@@ -59,3 +59,18 @@ export const partAgentProblem = (machine: MachineSummary, agent: HarnessId, prof
 /** For a session a person starts. */
 export const sessionAgentProblem = (machine: MachineSummary, agent: HarnessId, profile?: SandboxProfileId) =>
 	agentProblem("session", machine, agent, profile);
+
+/**
+ * Why an agent cannot run on Hosted, as the pickers say it (`hostedAgentProblem`); null where it can. Keys and plans
+ * that could not be read (`keysReading` false, `keys` null) hold nothing: the agent can be chosen, and the server judges
+ * what pays when the work is sent.
+ */
+export function hostedPickerProblem(
+	id: Exclude<HarnessId, "windlass">,
+	keys: readonly HostedCredential[] | null,
+	keyProfile: boolean,
+	keysReading: boolean,
+): string | null {
+	if (keys === null && !keysReading) return null;
+	return hostedAgentProblem(id, keys, keyProfile);
+}

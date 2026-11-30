@@ -208,6 +208,49 @@ test("hosted pickers take a plan first, then a key, and a plan only for its own 
 	assert.match(hostedAgentProblem("opencode", [plan], true) ?? "", /key on the Connections page/);
 });
 
+test("without a ChatGPT plan Windlass offers the keys' models alone and starts on one of them", async () => {
+	const { windlassModels } = await import("../server/src/sandbox/harnesses.js");
+	const { standInModels } = await import("../server/src/account-models.js");
+	const anthropic = {
+		provider: "anthropic" as const,
+		checkedAt: 1,
+		models: ["claude-haiku-5-5", "claude-sonnet-4-5", "claude-sonnet-5-5", "claude-opus-5-5"],
+	};
+	const openai = { provider: "openai" as const, checkedAt: 1, models: ["gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol"] };
+	const google = {
+		provider: "google" as const,
+		checkedAt: 1,
+		models: ["gemini-3-flash", "gemini-3-pro", "imagen-4"],
+		windlassModels: ["gemini-3-flash", "gemini-3-pro"],
+	};
+	const openrouter = { provider: "openrouter" as const, checkedAt: 1, models: ["a/b", "c/d"], windlassModels: ["c/d"] };
+	// Without a ChatGPT plan, Windlass offers the keys' models alone and starts on one of them.
+	const none = standInModels("signed-out");
+	const only = (keys: Parameters<typeof windlassModels>[1]) => windlassModels(none, keys);
+	assert.equal(only([anthropic]).defaultModel, "anthropic/claude-sonnet-5-5");
+	assert.ok(only([anthropic]).models.every(m => m.id.startsWith("anthropic/")));
+	assert.equal(only([openai]).defaultModel, "openai/gpt-6.1-sol");
+	assert.equal(only([google]).defaultModel, "google/gemini-3-pro");
+	assert.equal(only([openrouter]).defaultModel, "openrouter/c/d");
+	assert.equal(only([google, anthropic]).defaultModel, "google/gemini-3-pro");
+	// Today's families: OpenAI's Sol before Astra, the newest of each; Gemini 4's by name, before an older Pro.
+	const openaiNow = {
+		...openai,
+		models: ["gpt-6-luna", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra"],
+	};
+	assert.equal(only([openaiNow]).defaultModel, "openai/gpt-6.2-sol");
+	assert.equal(only([{ ...openai, models: ["gpt-6-luna", "gpt-6.2-astra"] }]).defaultModel, "openai/gpt-6.2-astra");
+	const gemini4 = ["gemini-3.1-pro", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon"];
+	assert.equal(only([{ ...google, models: gemini4, windlassModels: gemini4 }]).defaultModel, "google/gemini-4-argon");
+	const fable = { ...anthropic, models: ["claude-haiku-5-5", "claude-fable-5-2"] };
+	assert.equal(only([fable]).defaultModel, "anthropic/claude-fable-5-2");
+	// With the plan, or with no key, the list is as before.
+	assert.deepEqual(only([]), none);
+	const account = { ...none, source: "account" as const };
+	assert.equal(windlassModels(account, [anthropic]).defaultModel, none.defaultModel);
+	assert.equal(windlassModels(account, [anthropic]).models.length, none.models.length + anthropic.models.length);
+});
+
 /**
  * The connect routes and the connect-codes actor with an in-memory stand-in for the actor client: users'
  * actors (credentials) and the requests table, each reached with the params the caller passes.

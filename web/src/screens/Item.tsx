@@ -25,7 +25,7 @@ import { CostByModel, ItemCost, priceSource } from "../components/ItemCost";
 import { ItemSpend } from "../components/ItemSpend";
 import { figureWords, heldFigures, tokenDetail } from "../lib/budget";
 import { costWords, summaryCost } from "../lib/cost";
-import { agentFacts, agentLine, subscriptionSpend } from "../lib/item-agent";
+import { agentFacts, agentLine, agentWhenStarts, subscriptionSpend } from "../lib/item-agent";
 import { Menu, type MenuItem } from "../components/ui/Menu";
 import { Dialog } from "../components/Dialog";
 import { InlineMarkdown, Output } from "../components/Blocks";
@@ -1157,12 +1157,18 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 			<h2 className="usage-title" id="item-cost">
 				Cost so far
 			</h2>
-			<p className="usage-note">
-				{partAgents.length > 0 ? "Planned by" : "Built by"}{" "}
-				<AgentGlyph harness={view.agent?.harness ?? "windlass"} size={11} inline />
-				{agentLine(view.agent)}
-				{partAgents.length > 0 ? `; parts built by ${partAgents.join(" and ")}` : ""}.
-			</p>
+			{agentWhenStarts(view) ? (
+				<p className="usage-note">
+					{view.mode === "orchestrate" ? "Planned by" : "Built by"} the agent your connections pay for when it starts.
+				</p>
+			) : (
+				<p className="usage-note">
+					{partAgents.length > 0 ? "Planned by" : "Built by"}{" "}
+					<AgentGlyph harness={view.agent?.harness ?? "windlass"} size={11} inline />
+					{agentLine(view.agent)}
+					{partAgents.length > 0 ? `; parts built by ${partAgents.join(" and ")}` : ""}.
+				</p>
+			)}
 			{view.state === "working" && view.spent.turns === 0 && step?.turn === "started" && (
 				<p className="usage-note">
 					Spend is counted when the running turn ends. This step started {sandboxTime((now - step.startedAt) / 1000)}{" "}

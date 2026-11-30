@@ -12,7 +12,7 @@ import {
 	setupKnowledge,
 } from "../repo-setup/notes.js";
 import type { DraftRequest, NoteInput, NoteDecision, SetupPublication } from "../repo-setup/types.js";
-import { deploymentSize, resolveRun, type RunContext } from "../factory/resolve-run.js";
+import { deploymentSize, resolveRun, runPlace, type RunContext } from "../factory/resolve-run.js";
 import { checkRunPlace, changesPlace, changedPlace, hasRoom, placeProblem } from "../factory/default-place.js";
 import type {
 	AccountDefaultsPatch,
@@ -21,7 +21,7 @@ import type {
 	RepositoryDefaultsPatch,
 } from "../contract.js";
 import { digest, snapshotGeneration } from "../sandbox/snapshot-key.js";
-import { placementInventory } from "./user-items.js";
+import { accountConnections, placementInventory } from "./user-items.js";
 import type { AgentModels } from "../factory/placement.js";
 import { mayUse } from "../access.js";
 import { githubId, isGithubId } from "../github/ids.js";
@@ -199,6 +199,7 @@ import { initialSessionModes } from "../sandbox/profiles.js";
 import { type Code, availability, credentialsOf, refusalText } from "../sandbox/availability.js";
 import { codexModes } from "../sandbox/codex-modes.js";
 import {
+	DEFAULT_AGENT,
 	capabilitiesOf,
 	hostedCatalog,
 	hostedKeyMessage,
@@ -208,12 +209,15 @@ import {
 	machineHarness,
 	machineHarnesses,
 	initialHarnessModels,
+	machineScreenshots,
 	sessionCapabilities,
 	usesAccountModels,
 } from "../sandbox/harnesses.js";
+import { hostedAgentScreenshots } from "../sandbox/hosted-settings.js";
 import { AccountModels, MODELS_TABLE, checkItemEffort, chosenModel, standInModels } from "../account-models.js";
 import { modelProviderActions } from "../credentials/keys.js";
 import { CREDENTIAL_TABLES, credentialActions, hostedCredentials } from "../credentials/index.js";
+import { connectedDefault } from "../sandbox/connected-default.js";
 import { PAY_WITH_TABLE, PayWithProblem, payWithPatchOf, readPayWith, savePayWith } from "../pay-with.js";
 import { PAY_ONCE_TABLE, type PayerAnswer, turnPayer, useKeyOnce } from "./user-payer.js";
 import { planReading, relaySeenOf } from "../credentials/plan-health.js";
@@ -1364,12 +1368,26 @@ async function makeSession(
 		continued,
 	}: { build?: EnvironmentBuildOrigin; readiness?: SessionCreateInput["readiness"]; continued?: ContinuedSession } = {},
 ): Promise<SessionSummary> {
-	const place = launchPlace(input.place);
 	if (input.size !== undefined && ![1, 2, 4].includes(input.size))
 		throw new UserError("Choose a sandbox size of 1, 2 or 4 slots.", { code: "bad_input" });
 	const size = item?.size ?? input.size ?? 1;
-	const harness = input.harness === undefined ? "windlass" : input.harness;
-	if (knownHarness(harness) === null) throw new UserError("Choose an available harness.", { code: "bad_input" });
+	// With no agent or no place named, what the account's connections pay for, under what was named
+	// (`connectedDefault`): the person's choice is honoured or refused, never replaced.
+	const named = input.place === undefined ? undefined : launchPlace(input.place);
+	const asked = input.harness === undefined ? undefined : knownHarness(input.harness);
+	if (asked === null) throw new UserError("Choose an available harness.", { code: "bad_input" });
+	const connected =
+		profile.demo || (asked !== undefined && named !== undefined)
+			? null
+			: connectedDefault(
+					await accountConnections(c, c.key[0]!),
+					{ harness: asked, place: named && runPlace(named) },
+					"session",
+				);
+	const place =
+		named ??
+		(connected?.place ? { kind: "machine" as const, machineId: connected.place.machine } : { kind: "hosted" as const });
+	const harness = asked ?? connected?.harness ?? DEFAULT_AGENT;
 	// The ACP agent's record; null for Windlass.
 	const acp = machineHarness(harness);
 	const caps = capabilitiesOf(harness);
@@ -1455,7 +1473,9 @@ async function makeSession(
 		const verdict = availability({
 			agent: harness,
 			role: item ? "quick" : "session",
-			place: machine ? { kind: "machine", machine } : { kind: "hosted", profiles },
+			place: machine
+				? { kind: "machine", machine }
+				: { kind: "hosted", profiles, agentScreenshots: config.hostedAgentScreenshots },
 			profile: input.profile,
 			credentials: credentialsOf(credentials ?? []),
 			repo: false,
@@ -1823,6 +1843,8 @@ async function assessRepository(
 				repository: { id },
 				place: destination.place,
 				profile: profileId,
+				// Setup's tools are the setup agent's alone: it is named, never the account's default.
+				harness: run.agent,
 				model: run.model ?? undefined,
 				...(run.sources.size !== "deployment" && destination.place.kind === "hosted" && { hostedSize: run.size }),
 			},
@@ -1911,6 +1933,8 @@ function environmentHost(c: EnvironmentCtx): EnvironmentHost {
 					{
 						place,
 						profile: request.profile,
+						// An environment build runs no agent: its session is the build's own, whatever the account connects.
+						harness: resolveRun({}, "environment").agent,
 						hostedSize: request.hostedSize,
 						repository: { id: githubId(request.repositoryId) ?? request.repositoryId },
 					},
@@ -3046,7 +3070,14 @@ export const user = actor({
 			await makeSession(
 				c,
 				profile,
-				{ title: builder.title, place: builder.place, profile: builder.profile, model, repository: { id, branch } },
+				{
+					title: builder.title,
+					place: builder.place,
+					profile: builder.profile,
+					harness: run.agent,
+					model,
+					repository: { id, branch },
+				},
 				null,
 				{
 					sessionId,
@@ -3690,8 +3721,10 @@ export const user = actor({
 					: undefined;
 			const screenshots = (await readDefaults(c.db, project)).screenshots && config.factory.screenshots;
 			const browserImage =
-				itemScreenshots(session.item, session.harness, screenshots) &&
-				(session.place.kind === "hosted" || c.vars.machines.get(session.place.machineId)?.screenshots === true);
+				itemScreenshots(session.item, session.harness, session.profile, screenshots) &&
+				(session.place.kind === "hosted"
+					? hostedAgentScreenshots(session.harness, config.hostedAgentScreenshots)
+					: machineScreenshots(c.vars.machines.get(session.place.machineId), session.harness));
 			const environment = snapshotSetup?.command
 				? await sessionEnvironment(
 						c,

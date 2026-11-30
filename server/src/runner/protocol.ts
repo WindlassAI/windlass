@@ -217,6 +217,7 @@ const operations = {
 				profile: machineProfile,
 				harness,
 				snapshot: optional(snapshotSource),
+				/** The sandbox was made from its screenshots image (a container's variant label; before those, a Windlass one by the runner's flag). */
 				screenshots: optional(boolean),
 				ownData: optional(oneOf(true)),
 				/** Windlass's Settings-key turns can use the machine's model relay (`modelRelay` below): its image's Windlass reads the relay's address. */

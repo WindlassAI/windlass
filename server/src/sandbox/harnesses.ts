@@ -1,6 +1,7 @@
 import {
 	MODEL_PROVIDERS,
 	isModelProvider,
+	isolationName,
 	type CredentialRef,
 	type ModelProvider,
 	type ModelProviderStatus,
@@ -9,6 +10,7 @@ import {
 import type {
 	HarnessOptions,
 	HarnessId,
+	ModelChoice,
 	ModelList,
 	PlatformToolName,
 	SandboxProfileId,
@@ -37,7 +39,11 @@ export interface HarnessCapabilities {
 	 * Without `publish`, the person publishes from the side panel.
 	 */
 	platformTools: readonly PlatformToolName[];
-	/** Screenshots with a builder's report (`RunTurnInput.reportScreenshots`, `wlp-shot`). */
+	/**
+	 * Screenshots with a builder's report (`RunTurnInput.reportScreenshots`, `wlp-shot`): the agent has an image
+	 * built on the screenshots sandbox image. Never on a profile where its commands run in its own sandbox
+	 * (`AcpProfile.sandboxedOn`), which has no network, so no loopback server for `wlp-shot`.
+	 */
 	reportScreenshots: boolean;
 	/** The reviewer's restricted session: no subagents, an agent profile of the platform's, required checks, host tools. */
 	restrictedReview: boolean;
@@ -261,7 +267,12 @@ export const CLAUDE: AcpProfile = {
 	items: true,
 	subtasks: true,
 	// Its adapter takes the platform's MCP server itself (platform-tools.ts).
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, modes: "launch", backups: true }),
+	capabilities: acpCapabilities({
+		platformTools: MCP_PLATFORM_TOOLS,
+		modes: "launch",
+		backups: true,
+		reportScreenshots: true,
+	}),
 	keyProviders: ["anthropic"],
 	planProviders: ["anthropic"],
 	ownMachineLogin: true,
@@ -285,7 +296,7 @@ export const OPENCODE: AcpProfile = {
 	items: true,
 	subtasks: true,
 	// Its image's wlp-acp-mcp serves it the platform's MCP server.
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, backups: true }),
+	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, backups: true, reportScreenshots: true }),
 	keyProviders: MODEL_PROVIDERS,
 	planProviders: [],
 	// OpenCode 1.19.6 retries a 429 three times, logs this, and never answers the prompt (wlp-opencode-acp prints its errors).
@@ -316,7 +327,13 @@ export const CODEX: AcpProfile = {
 	// Its image's wlp-acp-mcp serves the platform's MCP server on the one URL its requirements.toml allows; an older
 	// image without it says so, and the turn runs without the tools (acp-harness.ts). Its collaboration plan mode is
 	// chosen per prompt. Its modes are the profile's (codex-modes.ts).
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, planMode: true, modes: "profile", backups: true }),
+	capabilities: acpCapabilities({
+		platformTools: MCP_PLATFORM_TOOLS,
+		planMode: true,
+		modes: "profile",
+		backups: true,
+		reportScreenshots: true,
+	}),
 	keyProviders: ["openai"],
 	planProviders: ["openai"],
 };
@@ -364,9 +381,67 @@ export function windlassKeyModel(model: string, keys: readonly CheckedProvider[]
 	return hostedCatalog("windlass", keys)?.models.some(m => m.id === keyModel) ? keyModel : null;
 }
 
+/**
+ * Which of a key's models Windlass starts on, best first, by the family names each provider uses now: the family
+ * meant for coding agents (not the largest, not the smallest), then the next ones up. Providers rename families, so
+ * the last resort is the first model the key lists; a family added later is one pattern more here.
+ */
+const KEY_DEFAULTS: Partial<Record<ModelProvider, readonly RegExp[]>> = {
+	openai: [/^gpt-[\d.]+-sol$/, /^gpt-[\d.]+-astra$/, /^gpt-[\d.]+-terra$/, /^gpt-[\d.]+$/],
+	anthropic: [/^claude-sonnet-[\d-]+$/, /^claude-opus-[\d-]+$/, /^claude-fable-[\d-]+$/],
+	google: [
+		/^gemini-[\d.]+-argon$/,
+		/^gemini-[\d.]+-neon$/,
+		/^gemini-[\d.]+-carbon$/,
+		/^gemini-[\d.]+-pro$/,
+		/^gemini-/,
+	],
+};
+
+/** The model Windlass runs with nothing chosen on an account whose keys alone pay for it: the newest of the first key's preferred family. */
+function keyDefault(models: readonly ModelChoice[]): string | undefined {
+	const first = windlassProvider(models[0]?.id);
+	if (!first) return models[0]?.id;
+	const own = models.map(m => m.id).filter(id => windlassProvider(id) === first);
+	const bare = (id: string) => id.slice(first.length + 1);
+	for (const family of KEY_DEFAULTS[first] ?? []) {
+		const [newest] = own
+			.filter(id => family.test(bare(id)))
+			.sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+		if (newest) return newest;
+	}
+	return own[0];
+}
+
+/**
+ * Windlass's models for an account: its ChatGPT plan's, then its keys'. With no ChatGPT plan the keys' models are the
+ * whole list and one of them is the default: a model only a plan pays for is not offered to someone without the plan.
+ */
 export function windlassModels(account: ModelList, keys: readonly CheckedProvider[]): ModelList {
 	const checked = hostedCatalog("windlass", keys)?.models.filter(m => m.id !== "default") ?? [];
+	const fallback = account.source === "signed-out" ? keyDefault(checked) : undefined;
+	if (fallback) return { ...account, models: checked, defaultModel: fallback };
 	return { ...account, models: [...account.models, ...checked] };
+}
+
+/** The platform's own agent: what a session that records no agent ran, and what runs where nothing else is decided. */
+export const DEFAULT_AGENT = "windlass" satisfies HarnessId;
+
+/**
+ * The ChatGPT sign-in, as what pays for Windlass's own models: whether it is connected, and whether this user's
+ * hosted turns may pay with plans (`WLP_PLAN_USERS`, `plansAllowed`).
+ */
+export interface ChatgptSignIn {
+	connected: boolean;
+	plansAllowed: boolean;
+}
+
+/**
+ * Whether the ChatGPT sign-in pays for Windlass's own models at a place: on Hosted where plans are allowed, on the
+ * user's own machine always (`planAllowed` with `onMachine`). The default, the launch check and the turn ask this.
+ */
+export function chatgptPays(signIn: ChatgptSignIn, onMachine: boolean): boolean {
+	return signIn.connected && (signIn.plansAllowed || onMachine);
 }
 
 type KeyHarness = { id: AcpProfile["id"]; keyRelay?: true };
@@ -731,6 +806,46 @@ export function harnessName(id: HarnessId | undefined): string {
 /** What an agent can do, by its id; Windlass's for none. Launch and admission decisions precede the sandbox: no capability probe runs. */
 export function capabilitiesOf(id: HarnessId | undefined = "windlass"): HarnessCapabilities {
 	return machineHarness(id)?.capabilities ?? WINDLASS_CAPABILITIES;
+}
+
+/** Whether the agent files screenshots with its report on this profile (`HarnessCapabilities.reportScreenshots`). */
+export function reportsScreenshots(id: HarnessId | undefined, profile: SandboxProfileId): boolean {
+	return capabilitiesOf(id).reportScreenshots && !machineHarness(id)?.sandboxedOn.includes(profile);
+}
+
+/** The first of `profiles` (its preferred first) where the agent files screenshots: a part that needs them runs there. */
+export function screenshotsProfile(
+	id: HarnessId | undefined,
+	profiles: readonly SandboxProfileId[],
+): SandboxProfileId | undefined {
+	return profiles.find(p => reportsScreenshots(id, p));
+}
+
+/**
+ * Why the agent files no screenshots on this profile, with what to do, as a sentence without its full stop; null
+ * when it files them. The isolations it does file them in come from its record.
+ */
+export function profileScreenshotsProblem(id: HarnessId | undefined, profile: SandboxProfileId): string | null {
+	if (reportsScreenshots(id, profile)) return null;
+	const name = harnessName(id);
+	if (!capabilitiesOf(id).reportScreenshots) return `${name} cannot file screenshots. Choose another agent`;
+	const isolations = [
+		...new Set((machineHarness(id)?.profiles ?? []).filter(p => reportsScreenshots(id, p)).map(isolationName)),
+	];
+	return `${name} takes no screenshots in ${isolationName(profile)} isolation. Choose ${isolations.length ? `${anyOf(isolations)} isolation for this part, or ` : ""}another agent`;
+}
+
+/**
+ * Whether a machine makes this agent's sandboxes with screenshots: its runner started with --screenshots, and for
+ * an agent other than Windlass, says it has that agent's screenshots image (runner `harness-screenshots`). A
+ * runner that does not say so, as one released before it, has none.
+ */
+export function machineScreenshots(
+	machine: { screenshots?: boolean; harnesses?: readonly { id: string; screenshots?: true }[] } | undefined,
+	harness: HarnessId | undefined,
+): boolean {
+	if (machine?.screenshots !== true) return false;
+	return !machineHarness(harness) || !!machine.harnesses?.some(h => h.id === harness && h.screenshots);
 }
 
 /**

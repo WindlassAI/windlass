@@ -17,10 +17,15 @@ import type {
 import type { plannerMachines } from "../machines/details.js";
 import { SIZE_WEIGHT } from "../billing/meter.js";
 import { partRun, runAgent, type RunContext } from "./resolve-run.js";
+import type { Connections } from "../sandbox/connected-default.js";
 import { PlanError, subtaskHarness } from "./feature-plan.js";
 import { retryAt, slotWait } from "./budget.js";
 import {
 	type HostedCredential,
+	capabilitiesOf,
+	machineScreenshots,
+	profileScreenshotsProblem,
+	screenshotsProfile,
 	usesAccountModels,
 	windlassProvider,
 	hostedCatalog,
@@ -36,6 +41,7 @@ import {
 	type Availability,
 	type MachineFacts,
 	availability,
+	availableProfiles,
 	credentialsOf,
 	refusalText,
 } from "../sandbox/availability.js";
@@ -59,6 +65,8 @@ export interface PlacementInventory {
 	defaults?: RunContext;
 	screenshotsEnabled?: boolean;
 	screenshotStorage?: boolean;
+	/** The agents other than Windlass whose screenshots image hosted sandboxes have (`hostedAgentScreenshots`). Absent: none. */
+	hostedAgentScreenshots?: readonly HarnessId[];
 	repositoryScreenshots?: Record<string, boolean>;
 	dailyTokenWait?: string | null;
 	machines: Machine[];
@@ -66,6 +74,8 @@ export interface PlacementInventory {
 	keyProfiles?: SandboxProfileId[];
 	/** What hosted turns can pay with: checked Settings keys and connected plans. */
 	hostedCredentials?: readonly HostedCredential[];
+	/** What the account connected now (`connectedDefault`): where a part naming its own agent runs (`partRun`). Absent: the demo. */
+	connections?: Connections;
 	/** The hosted sizes the deployment offers (`Sandboxes.sizes`), smallest first. Absent: one size, which takes no `cpus` or `memoryGiB`. */
 	hostedSizes?: HostedSize[];
 	hostedRates?: Partial<Record<HostedSize, number | null>>;
@@ -243,6 +253,7 @@ const machineFacts = (m: Machine): MachineFacts => ({
 	arch: m.arch,
 	allowedProfiles: m.allowedProfiles,
 	egress: m.egress,
+	screenshots: m.screenshots,
 	warnings: [],
 	profiles: MACHINE_PROFILES.map(id => ({ id, available: true })),
 	harnesses: m.harnesses,
@@ -251,15 +262,18 @@ const machineFacts = (m: Machine): MachineFacts => ({
 /** Whether the machine can run the subtask's agent as a part, in the profile it needs or the agent's own (availability.ts). */
 function agentOnMachine(m: Machine, task: PlanSubtask): Availability {
 	const needs = task.needs?.profile;
-	return availability({
+	const ask = {
 		agent: subtaskHarness(task),
-		role: "part",
-		place: { kind: "machine", machine: machineFacts(m) },
-		...(needs && MACHINE_PROFILES.some(id => id === needs) && { profile: needs }),
+		role: "part" as const,
+		place: { kind: "machine" as const, machine: machineFacts(m) },
 		credentials: { keys: [] },
 		model: task.agent?.model,
 		repo: false,
-	});
+	};
+	if (needs) return availability({ ...ask, ...(MACHINE_PROFILES.some(id => id === needs) && { profile: needs }) });
+	// No profile chosen: a part that needs screenshots takes the first allowed one where its agent files them.
+	const shots = task.needs?.screenshots ? screenshotsProfile(ask.agent, availableProfiles(ask)) : undefined;
+	return availability(shots ? { ...ask, profile: shots } : ask);
 }
 
 /**
@@ -292,7 +306,9 @@ function capabilityFit(
 	const needs = task.needs ?? {};
 	const runner = runnerProblem(machine.warnings);
 	if (runner) return { text: runner };
-	const screenshots = machine.screenshots && subtaskHarness(task) === "windlass";
+	const harness = subtaskHarness(task);
+	// Whether its profile lets the agent take them is judged with the profile (`profileScreenshotsProblem`).
+	const screenshots = capabilitiesOf(harness).reportScreenshots && machineScreenshots(machine, harness);
 	const tags = new Set([
 		...machine.tags,
 		machine.os,
@@ -306,7 +322,11 @@ function capabilityFit(
 	const missing = needs.tags?.find(t => !tags.has(t));
 	if (missing) return { text: `missing tag ‘${missing}’` };
 	if (needs.screenshots && !screenshots)
-		return { text: "start this runner with --screenshots and a pinned screenshot image" };
+		return {
+			text: machine.screenshots
+				? `update its runner to one with the ${harnessName(harness)} screenshots image`
+				: "start this runner with --screenshots and a pinned screenshot image",
+		};
 	if (machine.egress === "none" || (needs.egress && needs.egress !== machine.egress))
 		return { text: "the egress policy does not support this repository task" };
 	const agent = agentFit(machine, task, inventory, verdict);
@@ -315,6 +335,8 @@ function capabilityFit(
 		return { text: "this profile runs only on hosted sandboxes" };
 	if (needs.profile && machine.allowedProfiles && !machine.allowedProfiles.some(p => p === needs.profile))
 		return { text: `the owner does not allow the ${isolationName(needs.profile)} profile` };
+	const noShots = needs.screenshots && needs.profile && profileScreenshotsProblem(harness, needs.profile);
+	if (noShots) return { text: noShots };
 	return null;
 }
 
@@ -349,7 +371,7 @@ function candidate(
 					? "Enable screenshots for this repository or remove the screenshot requirement."
 					: inventory.screenshotStorage === false
 						? "Screenshot storage is unavailable on this deployment."
-						: harness !== "windlass"
+						: !capabilitiesOf(harness).reportScreenshots
 							? `${harnessName(harness)} cannot file screenshots. Choose Windlass.`
 							: null;
 		if (problem) return { refused: problem, permanent: true };
@@ -414,6 +436,7 @@ function candidate(
 						available: true,
 						...(keyProfiles.includes(id) && { platformKeys: true as const }),
 					})),
+					agentScreenshots: inventory.hostedAgentScreenshots,
 				},
 				...(needs.profile && { profile: needs.profile }),
 				credentials: credentialsOf(inventory.hostedCredentials ?? []),
@@ -475,7 +498,16 @@ function candidate(
 			};
 		if (limited) return waiting(limited, "hosted");
 		if (tokenWait) return { wait: tokenWait, dailyCap: true };
-		const profile = needs.profile ?? profiles.find(p => p === inventory.defaultProfile) ?? profiles[0];
+		const preferred = [...profiles.filter(p => p === inventory.defaultProfile), ...profiles];
+		const profile =
+			needs.profile ?? (needs.screenshots ? screenshotsProfile(harness, preferred) : undefined) ?? preferred[0];
+		if (needs.screenshots && machineHarness(harness) && !inventory.hostedAgentScreenshots?.includes(harness))
+			return {
+				refused: `Hosted sandboxes on this deployment have no ${harnessName(harness)} screenshots image. Run this part on a machine that has one, or choose Windlass.`,
+				permanent: true,
+			};
+		const noShots = needs.screenshots && profile && profileScreenshotsProblem(harness, profile);
+		if (noShots) return { refused: `${noShots}.`, permanent: true };
 		return {
 			decision: {
 				...destination,
@@ -535,6 +567,8 @@ function candidate(
 		return wanted
 			? never(`the selected profile ${wanted} is unavailable. Choose an available profile`)
 			: notNow("no available owner-allowed profile matches");
+	const noShots = needs.screenshots && profileScreenshotsProblem(harness, profile);
+	if (noShots) return never(noShots);
 	const free = freeMachineSlots(slots);
 	if (m.sandboxes.running >= (m.sandboxes.maxRunning ?? Infinity))
 		return { wait: `‘${m.name}’ is at its running sandbox limit.` };
@@ -647,7 +681,7 @@ export function reviewPart(
 	delete task.requestedLargerSize;
 	delete task.placementProblem;
 	delete task.placementWait;
-	if (context) task.resolved = partRun(context, task, "part", inventory.machines);
+	if (context) task.resolved = partRun(context, task, "part", inventory.machines, inventory.connections);
 	try {
 		const route = bindRoute(task, parent, overflow, inventory.machines);
 		const fit = choosePlacement(task, route, { ...inventory, defaults: context });
