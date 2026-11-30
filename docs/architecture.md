@@ -452,9 +452,24 @@ user's sign-in is held by the platform ([Sign-ins](#sign-ins)), the platform ask
   turn runs on (`bad_effort`: "The effort for gpt-6-luna must be one of: low, medium"). A prompt that names
   neither asks nothing. A session keeps the model it has when the list no longer has it; of such a model
   the platform says nothing and Windlass decides.
+- **One saved model, whichever agent runs.** The run of an item, a part or a step is worked out in one
+  place (`server/src/factory/resolve-run.ts`): the layers deployment, account, repository and item, each
+  saved model read as one id, `provider/model` (`canonicalModelId` in `sandbox/harnesses.ts`), and given
+  to the run's agent in that agent's own spelling at the place it runs (`runnableModelId`, against the
+  agent's list there: Windlass's, and on Hosted each other agent's from what pays for it). Rows saved
+  before this keep two models, Windlass's in `model` and another agent's in `machineModel`; they are read
+  as they are, each agent its own first and then the other, and never rewritten. A value chosen on the
+  item is kept and judged at launch. A saved default gives way where the agent cannot run it at the
+  place: the next saved layer's model applies, else the agent's default. A model saved for another agent
+  runs only where the agent's list is known and has it, so Windlass's steps (the plan's critic, the
+  summary, setup) run the saved model wherever Windlass can, and the planning model serves any agent's
+  planner and reviewer that can run it. A model listed as it was saved runs as saved: Windlass's
+  `openai/x`, picked from the key's list, stays on the key though the plan lists `x`, until Windlass has
+  a Pay with choice of its own (`movesToPlan` finds the accounts that will move then).
 
 ```sh
 cd server && npx tsx ../scripts/models-check.ts   # the list's rules, and the real `windlass --models` against a stand-in for the provider's endpoint
+cd server && npx tsx ../scripts/one-model-differential.ts   # the resolver against the rule before one saved model: every difference is in a named class
 ```
 
 The web app's mock (`?mock=1`) has a plan of three models with different efforts, one of which takes none;
