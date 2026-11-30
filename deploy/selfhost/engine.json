@@ -12,6 +12,7 @@
     }
   },
   "storage": { "log_directory": "/var/lib/rivet/log", "auto_provision_partitions": 1, "command_timeout_ms": 600000 },
+  "pegboard": { "node_socket_queue_capacity": 512 },
   "object_storage": { "primary": { "file_system": { "path": "/var/lib/rivet/objects" } } },
   "telemetry": { "enabled": false }
 }
