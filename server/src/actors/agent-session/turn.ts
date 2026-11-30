@@ -93,6 +93,7 @@ import {
 	machineHarness,
 	machineHarnesses,
 	machineScreenshots,
+	profileScreenshotsProblem,
 	withSettingsKeys,
 } from "../../sandbox/harnesses.js";
 import { stepLimitNote } from "../../sandbox/platform-steps.js";
@@ -2406,9 +2407,10 @@ export async function settleAfterTurn(c: Ctx, t: TurnScope, release: () => void)
 }
 
 /**
- * Why a part that needs screenshots got a sandbox without a working `wlp-shot`, naming what is missing. A kept
- * sandbox may have been made before the agent's screenshots image was listed, the runner updated or screenshots
- * allowed: on a machine its runner says what the sandbox was made from, and its last report what a new one would be.
+ * Why a part that needs screenshots got a sandbox without a working `wlp-shot`, naming what is missing. Its agent
+ * may take none in its isolation. A kept sandbox may have been made before the agent's screenshots image was listed,
+ * the runner updated or screenshots turned on: on a machine its runner says what the sandbox was made from, and its
+ * last report what a new one would be.
  */
 export function missingScreenshots(
 	meta: SessionMeta,
@@ -2417,13 +2419,15 @@ export function missingScreenshots(
 ): string {
 	const name = harnessName(meta.harness);
 	const agent = !!machineHarness(meta.harness);
+	const profile = profileScreenshotsProblem(meta.harness, meta.profile);
+	if (profile) return `${profile}.`;
 	if (meta.place.kind === "hosted")
-		return hostedAgentScreenshots(meta.harness)
+		return hostedAgentScreenshots(meta.harness, config.hostedAgentScreenshots)
 			? `This sandbox has no working screenshot tool. If it was made before screenshots were allowed here${agent ? ` or ${name}’s screenshots image was listed` : ""}, run this part in a new sandbox; otherwise check the deployment’s ${agent ? `${name} ` : ""}screenshots image.`
 			: `Hosted sandboxes on this deployment have no ${name} screenshots image. Run this part on a machine that has one, or choose Windlass.`;
 	if (sandbox.runnerScreenshots === true)
 		return "The sandbox was made from the screenshots image, but its screenshot tool does not run. Check the runner’s pinned screenshots image.";
 	if (machineScreenshots(report ?? undefined, meta.harness))
-		return `This sandbox was made before this machine’s runner had screenshots for ${name}. Run this part in a new sandbox.`;
+		return "This sandbox was made without screenshots, and a new one on this machine would have them. Run this part in a new sandbox.";
 	return `This machine’s runner makes ${name} sandboxes without screenshots. Start it with --screenshots${agent ? `, and update it if it has no ${name} screenshots image` : ""}.`;
 }

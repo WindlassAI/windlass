@@ -1593,6 +1593,7 @@ function machineReport(
 import { plannerMachines, machineDetails } from "../server/src/machines/details.js";
 import { choosePlacement } from "../server/src/factory/placement.js";
 import { reportedCodexModes } from "../server/src/sandbox/codex-modes.js";
+import { profileScreenshotsProblem, screenshotsProfile } from "../server/src/sandbox/harnesses.js";
 import type { MachineSummary, PlacementNeeds, SubtaskAgent } from "../server/src/contract.js";
 function placementFeature(
 	machines: MachineSummary[],
@@ -2694,6 +2695,42 @@ test("a Codex part that needs screenshots, asked for in Strict, is told to choos
 	assert.equal(fit.decision, undefined);
 	assert.equal(fit.permanent, true);
 	assert.equal(fit.refused, "Codex runs only in Open isolation on “Mac”. Choose Open isolation.");
+});
+
+test("a Codex part that needs screenshots runs in a profile where Codex takes them, or is told to choose one", () => {
+	// Judged on the profile itself, so this holds whichever profiles a part may otherwise run in.
+	assert.equal(profileScreenshotsProblem("codex", "docker-hardened"), null);
+	assert.equal(
+		profileScreenshotsProblem("codex", "docker-windlass-sandbox"),
+		"Codex takes no screenshots in Strict isolation. Choose Open isolation for this part, or another agent",
+	);
+	assert.equal(profileScreenshotsProblem("windlass", "docker-windlass-sandbox"), null);
+	assert.equal(screenshotsProfile("codex", ["docker-windlass-sandbox", "docker-hardened"]), "docker-hardened");
+	assert.equal(screenshotsProfile("codex", ["docker-windlass-sandbox"]), undefined);
+	const codex = {
+		id: "codex",
+		adapter: "fixture",
+		image: "fixture",
+		signIn: "token",
+		method: "chatgpt",
+		keyRelay: true,
+		screenshots: true,
+		modes: reportedCodexModes(true),
+	} as const;
+	const part = { ...mixedPlan().subtasks[0], agent: { harness: "codex" as const }, needs: { screenshots: true } };
+	const route = { preferred: { kind: "machine" as const, machineId: macId }, alternatives: [] };
+	const place = (overrides: Partial<MachineSummary> = {}) =>
+		choosePlacement(part, route, {
+			machines: plannerMachines([agentMac({ harnesses: [codex] as never, ...overrides })]),
+			hostedProfiles: [],
+		});
+	// No profile chosen: Open, where Codex takes screenshots, whatever its default.
+	assert.equal(place().decision?.profile, "docker-hardened");
+	// Where the owner allows only Strict, the part is refused for good, told to choose Open.
+	const strictOnly = place({ allowedProfiles: ["docker-windlass-sandbox"] });
+	assert.equal(strictOnly.decision, undefined);
+	assert.equal(strictOnly.permanent, true);
+	assert.match(String(strictOnly.refused), /Open isolation/);
 });
 
 test("a Windlass subtask choosing only an effort is held to the feature's model at approval", () => {

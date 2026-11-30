@@ -1,6 +1,7 @@
 import {
 	MODEL_PROVIDERS,
 	isModelProvider,
+	isolationName,
 	type CredentialRef,
 	type ModelProvider,
 	type ModelProviderStatus,
@@ -735,6 +736,28 @@ export function capabilitiesOf(id: HarnessId | undefined = "windlass"): HarnessC
 /** Whether the agent files screenshots with its report on this profile (`HarnessCapabilities.reportScreenshots`). */
 export function reportsScreenshots(id: HarnessId | undefined, profile: SandboxProfileId): boolean {
 	return capabilitiesOf(id).reportScreenshots && !machineHarness(id)?.sandboxedOn.includes(profile);
+}
+
+/** The first of `profiles` (its preferred first) where the agent files screenshots: a part that needs them runs there. */
+export function screenshotsProfile(
+	id: HarnessId | undefined,
+	profiles: readonly SandboxProfileId[],
+): SandboxProfileId | undefined {
+	return profiles.find(p => reportsScreenshots(id, p));
+}
+
+/**
+ * Why the agent files no screenshots on this profile, with what to do, as a sentence without its full stop; null
+ * when it files them. The isolations it does file them in come from its record.
+ */
+export function profileScreenshotsProblem(id: HarnessId | undefined, profile: SandboxProfileId): string | null {
+	if (reportsScreenshots(id, profile)) return null;
+	const name = harnessName(id);
+	if (!capabilitiesOf(id).reportScreenshots) return `${name} cannot file screenshots. Choose another agent`;
+	const isolations = [
+		...new Set((machineHarness(id)?.profiles ?? []).filter(p => reportsScreenshots(id, p)).map(isolationName)),
+	];
+	return `${name} takes no screenshots in ${isolationName(profile)} isolation. Choose ${isolations.length ? `${anyOf(isolations)} isolation for this part, or ` : ""}another agent`;
 }
 
 /**

@@ -23,6 +23,8 @@ import {
 	type HostedCredential,
 	capabilitiesOf,
 	machineScreenshots,
+	profileScreenshotsProblem,
+	screenshotsProfile,
 	usesAccountModels,
 	windlassProvider,
 	hostedCatalog,
@@ -38,6 +40,7 @@ import {
 	type Availability,
 	type MachineFacts,
 	availability,
+	availableProfiles,
 	credentialsOf,
 	refusalText,
 } from "../sandbox/availability.js";
@@ -256,15 +259,18 @@ const machineFacts = (m: Machine): MachineFacts => ({
 /** Whether the machine can run the subtask's agent as a part, in the profile it needs or the agent's own (availability.ts). */
 function agentOnMachine(m: Machine, task: PlanSubtask): Availability {
 	const needs = task.needs?.profile;
-	return availability({
+	const ask = {
 		agent: subtaskHarness(task),
-		role: "part",
-		place: { kind: "machine", machine: machineFacts(m) },
-		...(needs && MACHINE_PROFILES.some(id => id === needs) && { profile: needs }),
+		role: "part" as const,
+		place: { kind: "machine" as const, machine: machineFacts(m) },
 		credentials: { keys: [] },
 		model: task.agent?.model,
 		repo: false,
-	});
+	};
+	if (needs) return availability({ ...ask, ...(MACHINE_PROFILES.some(id => id === needs) && { profile: needs }) });
+	// No profile chosen: a part that needs screenshots takes the first allowed one where its agent files them.
+	const shots = task.needs?.screenshots ? screenshotsProfile(ask.agent, availableProfiles(ask)) : undefined;
+	return availability(shots ? { ...ask, profile: shots } : ask);
 }
 
 /**
@@ -298,7 +304,7 @@ function capabilityFit(
 	const runner = runnerProblem(machine.warnings);
 	if (runner) return { text: runner };
 	const harness = subtaskHarness(task);
-	// A part never runs where its agent's commands are in its own sandbox, which takes none (availability.ts, `unattendedProfiles`).
+	// Whether its profile lets the agent take them is judged with the profile (`profileScreenshotsProblem`).
 	const screenshots = capabilitiesOf(harness).reportScreenshots && machineScreenshots(machine, harness);
 	const tags = new Set([
 		...machine.tags,
@@ -326,6 +332,8 @@ function capabilityFit(
 		return { text: "this profile runs only on hosted sandboxes" };
 	if (needs.profile && machine.allowedProfiles && !machine.allowedProfiles.some(p => p === needs.profile))
 		return { text: `the owner does not allow the ${isolationName(needs.profile)} profile` };
+	const noShots = needs.screenshots && needs.profile && profileScreenshotsProblem(harness, needs.profile);
+	if (noShots) return { text: noShots };
 	return null;
 }
 
@@ -487,12 +495,16 @@ function candidate(
 			};
 		if (limited) return waiting(limited, "hosted");
 		if (tokenWait) return { wait: tokenWait, dailyCap: true };
-		const profile = needs.profile ?? profiles.find(p => p === inventory.defaultProfile) ?? profiles[0];
+		const preferred = [...profiles.filter(p => p === inventory.defaultProfile), ...profiles];
+		const profile =
+			needs.profile ?? (needs.screenshots ? screenshotsProfile(harness, preferred) : undefined) ?? preferred[0];
 		if (needs.screenshots && machineHarness(harness) && !inventory.hostedAgentScreenshots?.includes(harness))
 			return {
 				refused: `Hosted sandboxes on this deployment have no ${harnessName(harness)} screenshots image. Run this part on a machine that has one, or choose Windlass.`,
 				permanent: true,
 			};
+		const noShots = needs.screenshots && profile && profileScreenshotsProblem(harness, profile);
+		if (noShots) return { refused: `${noShots}.`, permanent: true };
 		return {
 			decision: {
 				...destination,
@@ -552,6 +564,8 @@ function candidate(
 		return wanted
 			? never(`the selected profile ${wanted} is unavailable. Choose an available profile`)
 			: notNow("no available owner-allowed profile matches");
+	const noShots = needs.screenshots && profileScreenshotsProblem(harness, profile);
+	if (noShots) return never(noShots);
 	const free = freeMachineSlots(slots);
 	if (m.sandboxes.running >= (m.sandboxes.maxRunning ?? Infinity))
 		return { wait: `‘${m.name}’ is at its running sandbox limit.` };
