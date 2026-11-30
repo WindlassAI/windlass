@@ -414,15 +414,20 @@ export function windlassModels(account: ModelList, keys: readonly CheckedProvide
 export const DEFAULT_AGENT = "windlass" satisfies HarnessId;
 
 /**
- * The agent an account runs with nothing chosen: Windlass wherever a plan or key of the account pays for it, else the
- * first agent one of them pays for (a Claude plan pays for Claude Code alone). Windlass too when nothing is connected.
+ * The ChatGPT sign-in, as what pays for Windlass's own models: whether it is connected, and whether this user's
+ * hosted turns may pay with plans (`WLP_PLAN_USERS`, `plansAllowed`).
  */
-export function connectedAgent(credentials: readonly HostedCredential[], chatgpt: boolean): HarnessId {
-	if (chatgpt || hostedProviders(DEFAULT_AGENT, credentials).length) return DEFAULT_AGENT;
-	return (
-		Object.values(machineHarnesses).find(profile => hostedProviders(profile.id, credentials).length)?.id ??
-		DEFAULT_AGENT
-	);
+export interface ChatgptSignIn {
+	connected: boolean;
+	plansAllowed: boolean;
+}
+
+/**
+ * Whether the ChatGPT sign-in pays for Windlass's own models at a place: on Hosted where plans are allowed, on the
+ * user's own machine always (`planAllowed` with `onMachine`). The default, the launch check and the turn ask this.
+ */
+export function chatgptPays(signIn: ChatgptSignIn, onMachine: boolean): boolean {
+	return signIn.connected && (signIn.plansAllowed || onMachine);
 }
 
 type KeyHarness = { id: AcpProfile["id"]; keyRelay?: true };

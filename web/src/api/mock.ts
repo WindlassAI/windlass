@@ -25,6 +25,7 @@ import {
 } from "../../../server/src/sandbox/harnesses.js";
 import { hostedItemAgentProblem, sessionAgentProblem } from "../lib/availability";
 import { workspaceNetwork } from "../lib/machines";
+import { connectionsOf } from "../lib/connections";
 import { codexModes } from "../../../server/src/sandbox/codex-modes.js";
 import { applyOffers, offered, type OfferRow } from "../../../server/src/factory/readiness-track";
 import { setupReport } from "../../../server/src/factory/readiness";
@@ -559,6 +560,8 @@ export interface MockClient extends PlatformClient {
 	mockNextServers(kind: "list" | "approve" | "forget" | "slow"): void;
 	/** Sets how the user's day of sandbox time stands (`__wlpMock.mockUsage("used")`, then send a prompt). */
 	mockUsage(state: MockUsageState): void;
+	/** Reports this account signed in to ChatGPT, for this client only, as what pays for Windlass; its models and plan stay as they are. */
+	mockChatgpt(auth: AuthResult): void;
 }
 
 /** The mock deployment's limits: the allowance is the real default, the cap is above it so that the seeded sessions fit. */
@@ -1098,6 +1101,8 @@ type SavedDefaults = AccountDefaults & { updatedAt: number };
 interface World {
 	offers: Map<GithubId, OfferRow[]>;
 	planConnected: boolean;
+	/** Signed in to ChatGPT for a test (`mockChatgpt`): the sign-in is reported and pays for Windlass, its models not yet listed. */
+	chatgptOnly?: true;
 	/** When the ChatGPT plan was last connected by code (0 for one remembered from an earlier visit). */
 	planAddedAt: number;
 	guideChecks: Map<GithubId, RepositoryView["guideCheck"]>;
@@ -1349,6 +1354,17 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				account: withoutUnofferedModels(accountDefaultsOf(worldOf(auth)), models),
 				repository: withoutUnofferedModels(defaultsOf(worldOf(auth), repositoryId), models),
 			};
+		},
+		connections: auth => {
+			const world = worldOf(auth);
+			if (world.profile.demo) return null;
+			const inputs = {
+				keys: [...world.account.providers.values()],
+				plans: { allowed: true, plans: plansOf(world) },
+				chatgpt: world.planConnected || !!world.chatgptOnly,
+				canConnectChatgpt: true,
+			};
+			return connectionsOf(inputs, machineState === "off" ? [] : machinesView(auth), offeredProfiles(profiles));
 		},
 		checks: (auth, repositoryId) => checksOf(worldOf(auth), repositoryId).checks.length,
 		machines: auth =>
@@ -5877,13 +5893,14 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			async chatgpt(): Promise<ChatgptStatus> {
 				await latency(220);
 				const { profile } = world();
-				return profile.demo || !world().planConnected
+				return profile.demo || !(world().planConnected || world().chatgptOnly)
 					? { connected: false, email: null, accessExpiresAt: null }
 					: { connected: true, email: profile.email, accessExpiresAt: now() + 52 * MINUTE };
 			},
 			async forgetChatgpt() {
 				const { uid } = world().profile;
 				world().planConnected = false;
+				delete world().chatgptOnly;
 				keep("wlp.mock.plan." + uid, "0");
 			},
 			async models(): Promise<ModelList> {
@@ -7745,6 +7762,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		mockNextServers(kind) {
 			if (kind === "slow") slowServersUntil = realNow() + 10_000;
 			else nextServers = kind;
+		},
+		mockChatgpt(auth) {
+			worldOf(auth).chatgptOnly = true;
 		},
 		mockUsage(state) {
 			usageState = state;

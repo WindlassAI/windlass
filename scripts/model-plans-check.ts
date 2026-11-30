@@ -208,11 +208,9 @@ test("hosted pickers take a plan first, then a key, and a plan only for its own 
 	assert.match(hostedAgentProblem("opencode", [plan], true) ?? "", /key on the Connections page/);
 });
 
-test("with nothing chosen an account runs the agent and model its one connection pays for, Windlass wherever it can", async () => {
-	const { connectedAgent, windlassModels } = await import("../server/src/sandbox/harnesses.js");
+test("without a ChatGPT plan Windlass offers the keys' models alone and starts on one of them", async () => {
+	const { windlassModels } = await import("../server/src/sandbox/harnesses.js");
 	const { standInModels } = await import("../server/src/account-models.js");
-	const claudePlan = { provider: "anthropic" as const, plan: true as const, checkedAt: 2 };
-	const chatgptPlan = { provider: "openai" as const, plan: true as const, checkedAt: 2, models: ["gpt-5.5-codex"] };
 	const anthropic = {
 		provider: "anthropic" as const,
 		checkedAt: 1,
@@ -226,15 +224,6 @@ test("with nothing chosen an account runs the agent and model its one connection
 		windlassModels: ["gemini-3-flash", "gemini-3-pro"],
 	};
 	const openrouter = { provider: "openrouter" as const, checkedAt: 1, models: ["a/b", "c/d"], windlassModels: ["c/d"] };
-	// A ChatGPT plan, or any key, pays for Windlass; a Claude plan pays for Claude Code alone.
-	assert.equal(connectedAgent([], true), "windlass");
-	assert.equal(connectedAgent([], false), "windlass");
-	for (const key of [anthropic, openai, google, openrouter]) assert.equal(connectedAgent([key], false), "windlass");
-	assert.equal(connectedAgent([claudePlan], false), "claude");
-	assert.equal(connectedAgent([claudePlan], true), "windlass");
-	assert.equal(connectedAgent([claudePlan, anthropic], false), "windlass");
-	// A ChatGPT plan connected for hosted Codex with no Windlass sign-in runs Codex.
-	assert.equal(connectedAgent([chatgptPlan], false), "codex");
 	// Without a ChatGPT plan, Windlass offers the keys' models alone and starts on one of them.
 	const none = standInModels("signed-out");
 	const only = (keys: Parameters<typeof windlassModels>[1]) => windlassModels(none, keys);
@@ -263,7 +252,7 @@ test("with nothing chosen an account runs the agent and model its one connection
 });
 
 test("with one connection, repository setup runs on the agent it pays for, in an isolation that agent runs in", async () => {
-	const { connectedAgent } = await import("../server/src/sandbox/harnesses.js");
+	const { setupRun } = await import("../server/src/factory/resolve-run.js");
 	const { availableProfiles, credentialsOf } = await import("../server/src/sandbox/availability.js");
 	const { findProfile } = await import("../server/src/sandbox/profiles.js");
 	const profiles = (["e2b", "e2b-open", "daytona"] as const).map(id => ({
@@ -273,7 +262,13 @@ test("with one connection, repository setup runs on the agent it pays for, in an
 	}));
 	const setup = (credential: import("../server/src/sandbox/harnesses.js").HostedCredential | null, chatgpt = false) => {
 		const hosted = credential ? [credential] : [];
-		const agent = connectedAgent(hosted, chatgpt);
+		const connections = {
+			credentials: hosted,
+			chatgpt: { connected: chatgpt, plansAllowed: true },
+			machines: [],
+			hosted: profiles,
+		};
+		const { agent } = setupRun({}, connections);
 		const place = { kind: "hosted" as const, profiles };
 		return { agent, profiles: availableProfiles({ agent, role: "setup", place, credentials: credentialsOf(hosted) }) };
 	};

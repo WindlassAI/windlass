@@ -15,6 +15,7 @@ import {
 import {
 	deploymentSize,
 	resolveRun,
+	withConnectedDefault,
 	type ResolvedRun,
 	type RunRole,
 	type RunSettings,
@@ -23,6 +24,7 @@ import { HARNESS_NAMES } from "./acp";
 import { type ConnectionInputs, paidByWords } from "./connections";
 import { cleanModelName } from "./models";
 import { usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
+import type { Connections } from "../../../server/src/sandbox/connected-default.js";
 
 export type RunSource = ResolvedRun["sources"]["place"];
 const ORDER: RunSource[] = ["deployment", "account", "repository", "item"];
@@ -33,24 +35,24 @@ export function runOf(
 		repository?: RepositoryDefaults | null;
 		item?: RunSettings;
 		sizes?: readonly HostedSizeOption[];
-		/** The agent the account's connections pay for, used where none is saved or chosen (`connectedAgent`). */
-		connected?: HarnessId;
+		/** What the account connected: where no agent or place is saved or chosen, what it pays for (`withConnectedDefault`). */
+		connections?: Connections;
 	},
 	role: RunRole = "builder",
 ): ResolvedRun {
 	const sizes = layers.sizes?.map(size => size.id) ?? [];
-	return resolveRun(
+	const context = withConnectedDefault(
 		{
-			deployment: {
-				...(sizes.length && { hostedSize: deploymentSize(sizes) }),
-				...(layers.connected && { harness: layers.connected }),
-			},
+			deployment: sizes.length ? { hostedSize: deploymentSize(sizes) } : {},
 			account: layers.account ?? undefined,
 			repository: layers.repository ?? undefined,
 			item: layers.item,
 		},
-		role,
+		layers.connections ?? null,
+		// An item's parts run at its default, which its planner's work decides as much (server: the item's role).
+		role === "part" ? "planner" : role,
 	);
+	return resolveRun(context, role);
 }
 
 /** The strongest source among some of the run's parts: an item's choice over a repository's over yours. */
