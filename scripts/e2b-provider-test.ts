@@ -2677,7 +2677,7 @@ class ContainerMachine implements FakeMachine {
 
 	static async make(id: string, image: string): Promise<ContainerMachine> {
 		const name = `wlp-e2bfake-${run}-${id.slice(0, 12)}`;
-		// As a session container of the first Docker profile, where bubblewrap works, but on a disk of its own (no
+		// As a session container of the Docker profile, but on a disk of its own (no
 		// volume) and with no network at all: nothing these turns do needs one. The network checks put it on the
 		// stand-in's internal network instead, where the filter is the only way anywhere, as E2B's is for a microVM.
 		// Stand in for the VM supervisor, which runs outside the agent UID. start() selects agent explicitly.

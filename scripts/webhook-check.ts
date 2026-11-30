@@ -1531,53 +1531,36 @@ async function run() {
 								item.pull.head,
 							);
 							await delivered("issue_comment", commentFields(item.pr, commentId + 1, author));
-							// The request is for a head that moved under it (and, on the feature, comes from another writer), so
-							// what the reviewer would read is someone else's. A reviewer runs its commands directly in its sandbox,
-							// so the review does not run, nothing is posted, and the item says why.
+							// The pull request's head is not one this item's own review pinned (and, on the feature, the request
+							// comes from another writer), so what the reviewer would read is someone else's. A reviewer runs its
+							// commands directly in its sandbox, so the review does not run, nothing is posted, and the item says why.
 							const posts = () =>
 								standin.reviews.filter(r => r.pr === item.pr && r.review.body.startsWith("<!-- windlass-review:"));
-							const skipped = (count: number) =>
-								until(
-									`requested review ${count} not run for someone else's text`,
-									async () => {
-										const said = (await item.view()).events.filter(e =>
-											e.said.startsWith(`Requested review of PR #${item.pr} at `),
-										);
-										return said.length === count ? said.at(-1) : undefined;
-									},
-									30_000,
-								);
-							const refusedOnce = await skipped(1);
-							assert.match(refusedOnce!.said, /text from someone else \(GitHub feedback from @/);
-							assert.match(refusedOnce!.said, /runs commands without asking, and that text could steer them/);
-							assert.equal(posts().length, 0);
-							// Asked again at the head the item itself pushed: the owner's request is their own and runs; another
-							// writer's is still someone else's, and does not.
+							const said = async () =>
+								(await item.view()).events.filter(e => e.said.startsWith(`Requested review of PR #${item.pr} at `));
+							const refused = await until(
+								"the requested review not run for someone else's text",
+								async () => (await said())[0],
+								30_000,
+							);
+							assert.ok(
+								refused.said.startsWith(`Requested review of PR #${item.pr} at ${head.slice(0, 7)}: `),
+								refused.said + " / " + head,
+							);
+							assert.match(refused.said, /text from someone else \(GitHub feedback from @/);
+							assert.match(refused.said, /runs commands without asking, and that text could steer them/);
+							// Asked again at the same head: one request for a head, so nothing more is said or run.
 							item.pull.headSha = head;
 							await prComment(item.pull, commentId + 2, author, "/windlass review");
-							if (feature) {
-								await skipped(2);
-								assert.equal(posts().length, 0);
-								assert.equal((await item.view()).reviews.filter(r => r.requestedPull).length, 0);
-							} else {
-								const posted = await until("the owner's requested review", async () => posts()[0], 30_000);
-								assert.equal(posted.review.state, "commented");
-								assert.equal(posted.review.commit_id, head);
-								assert.match(posted.review.body, /The README needs a correction/);
-								assert.deepEqual(
-									posted.lines.map(line => [line.path, line.line]),
-									[["README.md", 1]],
-								);
-								assert.equal((await reviewer.snapshot()).summary.turns, initialTurns + 1);
-								const after = await item.view();
-								assert.equal(after.state, before.state);
-								assert.equal(after.head, before.head);
-								assert.deepEqual(
-									after.reviews.filter(r => r.requestedPull).map(r => [r.head, r.recommendation]),
-									[[head, "changes_requested"]],
-								);
-								assert.equal(posts().length, 1);
-							}
+							assert.equal((await said()).length, 1);
+							// The one turn the session refused before the agent ran, and none for the repeat.
+							assert.equal((await reviewer.snapshot()).summary.turns, initialTurns + 1);
+							const after = await item.view();
+							assert.equal(after.state, before.state);
+							assert.deepEqual(after.run, before.run);
+							assert.equal(after.head, before.head);
+							assert.equal(after.reviews.filter(r => r.requestedPull).length, 0);
+							assert.equal(posts().length, 0);
 						} finally {
 							await stop(item.id);
 						}
@@ -2088,7 +2071,8 @@ async function run() {
 					async () =>
 						(await session.snapshot()).timeline.some(
 							row =>
-								row.turn === 2 &&
+								// The turn after the one the feedback's own text stopped.
+								row.turn > 1 &&
 								row.kind === "platform" &&
 								row.text.includes(`Put the workspace on ${item.pull.head} at ${item.head.slice(0, 7)}`),
 						),
@@ -2301,7 +2285,6 @@ async function run() {
 			assert.deepEqual(JSON.parse(preference), {
 				selection: "any compatible machine",
 				harness: "windlass",
-				profile: "docker-hardened",
 			});
 			// Its owner takes no work out of it: the planner's session pushes nothing and opens no pull request.
 			await assert.rejects(planner.publish({ message: { title: "From the planner", body: "" } }), {

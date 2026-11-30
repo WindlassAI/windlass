@@ -2247,7 +2247,7 @@ await section(
 		const repository = stored(harbor, adaInstallation);
 		const variants: Array<{ name: string; plant: (cwd: string, marker: string) => string }> = [
 			{
-				// Inside bubblewrap a command may not write .git/config, but it can make .git borrow another configuration.
+				// A command that leaves .git/config alone can still make .git borrow another configuration.
 				name: "a commondir whose configuration defines a filter",
 				plant: (cwd, marker) => {
 					const other = join(cwd, "..", "borrowed");

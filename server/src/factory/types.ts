@@ -471,7 +471,7 @@ export interface ItemProviderRefusal extends ProviderRefusal {
 	retry: Pick<TurnPlan, "text" | "fetchBase" | "untrusted">;
 }
 
-/** A turn the session did not start on "Docker, hardened" for someone else's text, whatever the agent (untrusted.ts, `untrustedTurn`). */
+/** A turn the session did not start for someone else's text, whatever the agent (untrusted.ts, `untrustedTurn`). */
 export interface UntrustedRefusal {
 	sources: string[];
 	retry: Pick<TurnPlan, "text" | "fetchBase" | "untrusted">;

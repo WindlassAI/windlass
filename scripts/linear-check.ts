@@ -921,13 +921,18 @@ async function run() {
 		/**
 		 * A Linear issue's text is someone else's until its history shows otherwise, and every agent runs its commands
 		 * directly: the item's first turn stops and asks. Its owner runs it anyway, as they would after reading the issue.
+		 * `noticed` answers only once the question is a comment on the issue, for a case that counts the comments.
 		 */
-		const runAnyway = async (id: string) => {
+		const runAnyway = async (id: string, noticed = false) => {
 			const stop = await until("the stop for someone else's text", async () => {
 				const question = (await owner.item(id)).question;
 				return question?.kind === "turn_refused" ? question : undefined;
 			});
 			assert.deepEqual(stop.choices.map(choice => choice.id).sort(), ["give_up", "run_anyway"]);
+			if (noticed)
+				await until("the stop's question on the issue", async () =>
+					linear.comments.get(stableId(`${id}:ask:${stop.id}`)),
+				);
 			await owner.actOnItem({ id, action: { kind: "answer", question: stop.id, choice: "run_anyway" } });
 		};
 		const ensureWritebackMapping = async () => {
@@ -948,7 +953,7 @@ async function run() {
 				const { itemId } = await qualifying(payload);
 				const id = itemId!;
 				await owner.actOnItem({ id, action: { kind: "start" } });
-				await runAnyway(id);
+				await runAnyway(id, true);
 				const pr = await until(
 					"the Linear item's pull request",
 					async () => (await owner.item(id)).pullRequest,
@@ -976,10 +981,11 @@ async function run() {
 						statusOf(issue, id).includes(`**Status:** Done: [${name}`) &&
 						linear.attachments.get(issue.id)?.subtitle === "Merged",
 				);
-				// One status comment edited in place and one notice, across the lost replies: no item ids anywhere.
-				assert.equal(commentsOn(issue).length, 2, JSON.stringify(commentsOn(issue)));
+				// One status comment edited in place, the stop for the issue's own text and one ready notice, across
+				// the lost replies: no item ids anywhere.
+				assert.equal(commentsOn(issue).length, 3, JSON.stringify(commentsOn(issue)));
 				assert.match(
-					notices()[0]!.body,
+					notices().find(c => c.body.includes("is ready for review"))!.body,
 					new RegExp(`^Ada Owner, \\[${name.replace("/", "\\/")} .*\\]\\(${pr.url}\\) is ready for review\\.$`),
 				);
 				assert.ok(commentsOn(issue).every(c => !c.body.includes(id) || c.body.includes(`/items/${id}`)));
@@ -1042,7 +1048,7 @@ async function run() {
 			const { itemId } = await qualifying(payload);
 			const id = itemId!;
 			await owner.actOnItem({ id, action: { kind: "start" } });
-			await runAnyway(id);
+			await runAnyway(id, true);
 			const plan = await until("first plan approval", async () => {
 				const question = (await owner.item(id)).question;
 				return question?.kind === "plan_approval" ? question : undefined;
@@ -1071,8 +1077,8 @@ async function run() {
 				first.body.endsWith("\n\n**Ada Owner asked for changes:**\n\n> Clarify the scope."),
 			);
 			assert.ok(first.body.startsWith("Ada Owner, the plan for this issue is ready for your approval: "), first.body);
-			// The status comment and the two notices, each once.
-			assert.equal(commentsOn(issue).length, 3);
+			// The status comment, the stop for the issue's own text and the two notices, each once.
+			assert.equal(commentsOn(issue).length, 4);
 			await owner.actOnItem({ id, action: { kind: "cancel" } });
 		});
 

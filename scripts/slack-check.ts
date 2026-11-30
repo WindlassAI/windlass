@@ -308,6 +308,7 @@ async function run() {
 		);
 		await ack(send(singleAsk));
 		const single = await until("one-implementer item", async () => (await items()).find(i => i.id !== plan.id));
+		await runAnyway(single.id);
 		const plansIn = (thread: string, id: string) =>
 			about(id).filter(m => m.thread === thread && m.text.includes(", plan ready"));
 		const suggestion = await until(
@@ -489,6 +490,7 @@ async function run() {
 		const root = await statusMessage(quick.id);
 		assert.equal(root.thread, null);
 		assert.ok(root.text.startsWith("Fix café: "), "the channel sees what was asked");
+		await runAnyway(quick.id);
 		const opened = await receipt(quick.id, "is open;");
 		assert.equal(opened.thread, root.ts);
 		// The cancelled plan item may have opened its feature PR first: merge the quick item's own PR.
