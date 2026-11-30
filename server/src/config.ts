@@ -100,8 +100,8 @@
  *                              items a user may file from GitHub issues a UTC day, drafts among them
  *                              (default 20)
  *   WLP_FACTORY_ITEM_TOKENS, WLP_FACTORY_ITEM_HOSTED_SECONDS, WLP_FACTORY_ITEM_USD
- *                              a new work item's budget (default $5 of work at API prices, whoever pays,
- *                              2,000,000 cost-weighted tokens while a turn can't be priced, cached input at a
+ *                              a new work item's budget (default $5 of turns an API key pays for, a plan's
+ *                              not counted, 2,000,000 cost-weighted tokens while a key turn can't be priced, cached input at a
  *                              tenth, and 2 hours of hosted sandbox); used up, the item asks
  *                              its person for more. The same on every server, like all of these
  *   WLP_HTTP_PORT, PORT        where the platform's HTTP routes listen (`/platform/info`, `/health`);

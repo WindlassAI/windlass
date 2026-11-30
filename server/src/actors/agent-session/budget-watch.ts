@@ -6,14 +6,16 @@
  * item asks its budget question, and "give more" goes on where the turn stopped (blueprint `budgetStopped`).
  *
  * What is measured live:
- *   usd      the turn's dollars of work at today's prices, whoever pays (`turnUsd`): Windlass's per-step usage, or the
- *            cost an ACP agent reports with its usage updates (Claude Code's)
- *   tokens   Windlass's weighted tokens per step; an ACP agent reports its tokens only at the end, so it never stops
+ *   usd      the turn's dollars at today's prices where a key pays (`turnUsd`): Windlass's per-step usage, or the cost
+ *            an ACP agent reports with its usage updates (Claude Code's); a plan's turn counts none
+ *   tokens   Windlass's weighted tokens per step where a key pays; an ACP agent reports its tokens only at the end, so it
+ *            never stops
  * Interactive turns carry no budget and are never watched. What is not known never stops a turn.
  */
 
 import type { CostRates, HarnessId, TurnUsage } from "../../contract.js";
 import {
+	countsToBudget,
 	crossedStop,
 	type RunningSeen,
 	type TurnBudget,
@@ -21,7 +23,7 @@ import {
 	turnUsd,
 	weightedTokens,
 } from "../../factory/budget.js";
-import { turnMeter } from "../../factory/cost.js";
+import { turnMeter, turnPayer } from "../../factory/cost.js";
 import { modelPrices } from "../../model-prices.js";
 import { capabilitiesOf } from "../../sandbox/harnesses.js";
 import { addUsage, type TurnCredential } from "../turn-resume.js";
@@ -90,7 +92,9 @@ export class BudgetWatch {
 						size: null,
 					})
 				: undefined;
-		const counted = capabilitiesOf(harness).events === "windlass";
+		const counted =
+			capabilitiesOf(harness).events === "windlass" &&
+			countsToBudget(turnPayer(harness, credential.model, credential.key, itemSignIn));
 		return {
 			usd: meter ? (turnUsd(meter, this.models) ?? null) : null,
 			tokens: counted && this.usage ? weightedTokens(this.usage) : null,

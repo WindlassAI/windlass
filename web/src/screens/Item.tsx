@@ -23,7 +23,7 @@ import { Inline, PlacementQuestion, PlanQuestion, PlanSection } from "./FeatureP
 import { usePlanReview, type PlanActing as Acting } from "./usePlanReview";
 import { CostByModel, ItemCost, priceSource } from "../components/ItemCost";
 import { ItemSpend } from "../components/ItemSpend";
-import { figureWords, heldFigures, tokenDetail } from "../lib/budget";
+import { budgetNote, figureWords, heldFigures, planOnly, tokenDetail } from "../lib/budget";
 import { costWords, summaryCost } from "../lib/cost";
 import { agentFacts, agentLine, agentWhenStarts, subscriptionSpend } from "../lib/item-agent";
 import { Menu, type MenuItem } from "../components/ui/Menu";
@@ -616,7 +616,7 @@ const BUDGET_FIELDS: Array<{
 }> = [
 	{
 		key: "usd",
-		label: "Work, at API prices",
+		label: "Paid with API keys",
 		unit: "USD",
 		toInput: value => String(Number(value.toFixed(2))),
 		fromInput: text => Math.round(Number(text) * 100) / 100,
@@ -640,9 +640,13 @@ const BUDGET_FIELDS: Array<{
 	},
 ];
 
-/** The figures that hold the item now (lib/budget.ts `heldFigures`), and hosted time where it runs hosted. */
+/**
+ * The figures that hold the item now (lib/budget.ts `heldFigures`), and hosted time where it runs hosted. No dollar
+ * meter while a plan carried every turn: the budget has counted nothing.
+ */
 const budgetFields = (view: Pick<ItemView, "place" | "budget" | "spent">) => {
-	const held: string[] = heldFigures(view.budget, view.spent);
+	const plan = planOnly(view.spent);
+	const held: string[] = heldFigures(view.budget, view.spent).filter(figure => !(plan && figure === "usd"));
 	return BUDGET_FIELDS.filter(field =>
 		field.key === "hostedSeconds" ? view.place.kind === "hosted" : held.includes(field.key),
 	);
@@ -1135,6 +1139,7 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 	const step = view.run?.step;
 	// A feature's figure is its cost (the Total above, the Subtasks box's too): its own allowance is no second meter.
 	const rows = budgetFields(view).filter(field => view.mode !== "orchestrate" || field.key === "hostedSeconds");
+	const counted = view.mode === "orchestrate" ? null : budgetNote(view.budget, view.spent);
 	const hosted = view.place.kind === "hosted";
 	const children = view.children ?? [];
 	const partAgents = [...new Set(children.flatMap(child => (child.agent ? [agentLine(child.agent)] : [])))];
@@ -1189,6 +1194,7 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 					</dl>
 				) : null}
 			</div>
+			{counted && <p className="usage-note item-budget-note">{counted}</p>}
 			<details className="usage-note item-cost-how">
 				<summary>How this is counted</summary>
 				<CostByModel view={view} rates={rates} />
@@ -1196,8 +1202,9 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 					<div>
 						<dt>Budget</dt>
 						<dd>
-							Every turn counts at API prices, whoever pays. A turn your Claude or ChatGPT plan carried costs you
-							nothing extra, but counts what it would have cost on an API key.
+							Only turns an API key pays for count, at what they cost. Turns on your Claude or ChatGPT plan cost you
+							nothing extra and don't count; the item's turn and time limits still apply.
+							{hosted && " Hosted sandbox time counts whoever pays for the model."}
 						</dd>
 					</div>
 					<div>
@@ -1207,7 +1214,8 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 					<div>
 						<dt>Tokens</dt>
 						<dd>
-							{tokenDetail(view.budget, view.spent)} They count toward the budget only while a turn can't be priced.
+							{tokenDetail(view.budget, view.spent)} They count toward the budget only while a key turn can't be
+							priced.
 							Cached input counts at a tenth.
 						</dd>
 					</div>

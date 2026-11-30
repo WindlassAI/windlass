@@ -2331,7 +2331,7 @@ function takeChoice(
 const RAISED: Record<keyof ItemBudget, (n: number) => string> = {
 	tokens: n => `The budget is now ${spellTokens(n)} tokens.`,
 	hostedSeconds: n => `The hosted time budget is now ${spellSeconds(n)}.`,
-	usd: n => `The budget is now ${spellUsd(n)} of work.`,
+	usd: n => `The budget is now ${spellUsd(n)}.`,
 };
 
 /** Stored round-cap causes resume like a repeated failure. */

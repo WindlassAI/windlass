@@ -41,8 +41,8 @@ export function FactoryUsage({ value }: { value: FactoryLimits }) {
 	return (
 		<>
 			<p className="usage-lede">
-				Each item may spend {spendWords(value.item, null)}, every turn at API prices whoever pays, and{" "}
-				{sandboxTime(value.item.hostedSeconds)} of hosted time, then it asks you for more.
+				Each item may spend {spendWords(value.item, null)} and {sandboxTime(value.item.hostedSeconds)} of hosted time,
+				then it asks you for more. Turns on your plan don't count toward it.
 			</p>
 			<details className="usage-note factory-limits-fold">
 				<summary>All limits</summary>

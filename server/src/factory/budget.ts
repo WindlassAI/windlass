@@ -13,11 +13,12 @@
  *   machine    the user's own computer: bounded only by what its runner reports it can run (its slots), which
  *              nothing here can raise; the runner queues turns past them
  *
- * An item's own budget is in dollars of work: every turn at API prices, whoever pays (a key's turns at what they
- * cost, a plan's at what the same tokens would cost on a key). A plan's "% used" is the whole account's, other use
- * moves it too, so it is never an item's measure. A cost-weighted token figure holds only while some turn could not be
- * priced (and, hosted, its sandbox time holds too). When it is used up the item asks its person for more; it never
- * throws away work.
+ * An item's own budget is in dollars, and counts only model turns paid per token (`countsToBudget`: an API key, the
+ * person's or their machine's), at what they cost. A turn a plan carries costs its person nothing more and counts
+ * nothing: the plan's own limits and the item's turn and time rules (change.ts `RULES`) hold it. A cost-weighted token
+ * figure holds only while some key turn could not be priced; hosted, its sandbox time holds too, whoever pays for the
+ * model, since the platform pays for the sandbox. When it is used up the item asks its person for more; it never throws
+ * away work.
  *
  * The numbers are `FACTORY_DEFAULTS`, the defaults of the WLP_FACTORY_* settings config.ts reads. The day's
  * allowance and the kept sandboxes are usage.ts's own settings.
@@ -33,7 +34,7 @@ import type {
 	TurnUsage,
 	UsageNumbers,
 } from "../contract.js";
-import { addTurn, itemCost, noUsage, type TurnMeter } from "./cost.js";
+import { addTurn, itemCost, noUsage, PAID_BY_TOKEN, type TurnMeter } from "./cost.js";
 import { itemTokensOf, machineHarness, type SignInMethod } from "../sandbox/harnesses.js";
 import { nextUtcDay, spellSeconds, type UsageEntry } from "../usage.js";
 import type {
@@ -138,6 +139,14 @@ export function agentTurn(
 	};
 }
 
+/**
+ * Whether a turn counts toward its item's budget: model use paid per token, a key's. A plan's turn is its flat fee,
+ * never counted. The one place the budget reads who paid (`TurnMeter.payer`, from the turn's credential); a turn
+ * without a meter (the platform's own spend facts) counts.
+ */
+export const countsToBudget = (meter: Pick<TurnMeter, "payer"> | undefined): boolean =>
+	!meter || PAID_BY_TOKEN.has(meter.payer);
+
 /** A turn's spend: its tokens count only where its agent's are counted, cost-weighted. */
 export function turnSpend(usage: TurnUsage | null, agent?: AgentTurn): TurnSpend {
 	const counted = !agent || agent.counted;
@@ -223,15 +232,14 @@ const BUDGET_WORDS: Record<keyof ItemBudget, (spent: ItemSpend, budget: number) 
 	tokens: (_spent, budget) => `Used its ${spellTokens(budget)}-token budget.`,
 	hostedSeconds: (spent, budget) =>
 		`This item's hosted sandbox has run for ${spellSeconds(spent.hostedSeconds)} of its ${spellSeconds(budget)}.`,
-	// "of work": on a plan it is the value of what the plan carried, not a charge.
-	usd: (spent, budget) => `Used ${spellUsd(spent.usd ?? 0)} of work of its ${spellUsd(budget)} budget.`,
+	usd: (spent, budget) => `Used ${spellUsd(spent.usd ?? 0)} of its ${spellUsd(budget)} budget on API keys.`,
 };
 
 /** The figures of a budget, in the order a stop names them. */
 export const BUDGET_FIGURES = ["usd", "tokens", "hostedSeconds"] as const satisfies ReadonlyArray<keyof ItemBudget>;
 
 /**
- * Which figures hold an item now: dollars of work wherever the item has a dollar budget, tokens too while some turn
+ * Which figures hold an item now: dollars wherever the item has a dollar budget, tokens too while some key turn
  * could not be priced, and tokens alone for an item without a dollar budget (filed before it was kept, a feature's own
  * allowance).
  */
@@ -271,11 +279,13 @@ export function partShare(single: ItemBudget, tokens: number): Pick<ItemBudget, 
 }
 
 /**
- * A turn's model dollars at `models`' prices, whoever paid: a key's turn at what it cost, a plan's at what it would have
- * on a key. Null where they could not be priced (no catalog, an unknown model, a turn that reported nothing).
+ * What a turn counts toward its item's dollar budget at `models`' prices: a key's turn what it cost, a plan's nothing
+ * (`countsToBudget`). Null where a key's turn could not be priced (no catalog, an unknown model, a turn that reported
+ * nothing).
  */
 export function turnUsd(meter: TurnMeter | undefined, models: CostRates["models"]): number | null | undefined {
 	if (!meter) return undefined;
+	if (!countsToBudget(meter)) return 0;
 	const usage = noUsage();
 	addTurn(usage, meter);
 	const cost = itemCost(usage, { models, source: null, sandbox: null });
@@ -289,7 +299,7 @@ export type TurnFigure = (typeof TURN_FIGURES)[number];
 /** How far past its budget a running turn goes before it is stopped: a share of the item's whole budget in that figure. */
 export const TURN_BUDGET_GRACE = 0.05;
 
-/** Where a running turn is stopped, and how much of that figure it may use: dollars of work, or weighted tokens. */
+/** Where a running turn is stopped, and how much of that figure it may use: dollars, or weighted tokens. */
 export interface TurnBudget {
 	figure: TurnFigure;
 	stopAt: number;
@@ -310,7 +320,7 @@ export function turnBudget(budget: ItemBudget, spent: ItemSpend): TurnBudget | u
 	return { figure, stopAt: figure === "tokens" ? Math.round(left) : left };
 }
 
-/** What is known live of a running turn's use: its dollars of work, and its weighted tokens where they come as it works. */
+/** What is known live of a running turn's use: its dollars on a key, and its weighted tokens where they come as it works. */
 export interface RunningSeen {
 	usd?: number | null;
 	tokens?: number | null;

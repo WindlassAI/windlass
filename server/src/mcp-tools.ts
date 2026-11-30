@@ -134,7 +134,7 @@ export function summaryOf(item: ItemSummary, linkOf: (id: string) => string) {
 	};
 }
 
-/** What the item's work came to at API prices, against its budget: in dollars, as its page says it. */
+/** What API keys paid for the item's turns, against its budget: in dollars, as its page says it. A plan's turns count none. */
 function costOf(item: ItemSummary) {
 	const { spent, budget } = item;
 	// An item without a dollar budget and with nothing priced has no dollar figure to give.
