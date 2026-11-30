@@ -33,6 +33,13 @@ no repository; every other kind of work has one.
 | opencode | agent_needs_isolation | yes | yes |
 | codex | agent_needs_isolation | yes | yes |
 
+| setup | Hosted Strict (e2b) | Hosted Open (e2b-open) | Hosted Open (daytona) |
+| --- | --- | --- | --- |
+| windlass | yes | yes | yes |
+| claude | agent_needs_isolation | yes | yes |
+| opencode | agent_needs_isolation | yes | yes |
+| codex | agent_needs_isolation | yes | yes |
+
 ## Hosted, ChatGPT plan only
 
 | session | Hosted Strict (e2b) | Hosted Open (e2b-open) | Hosted Open (daytona) |
@@ -57,6 +64,13 @@ no repository; every other kind of work has one.
 | codex | agent_needs_isolation | nothing_pays | nothing_pays |
 
 | planner | Hosted Strict (e2b) | Hosted Open (e2b-open) | Hosted Open (daytona) |
+| --- | --- | --- | --- |
+| windlass | yes | yes | yes |
+| claude | agent_needs_isolation | nothing_pays | nothing_pays |
+| opencode | agent_needs_isolation | nothing_pays | nothing_pays |
+| codex | agent_needs_isolation | nothing_pays | nothing_pays |
+
+| setup | Hosted Strict (e2b) | Hosted Open (e2b-open) | Hosted Open (daytona) |
 | --- | --- | --- | --- |
 | windlass | yes | yes | yes |
 | claude | agent_needs_isolation | nothing_pays | nothing_pays |
@@ -93,6 +107,13 @@ no repository; every other kind of work has one.
 | opencode | agent_needs_isolation | no_relay |
 | codex | agent_needs_isolation | no_relay |
 
+| setup | Hosted Strict (e2b) | Hosted Open (e2b-open) |
+| --- | --- | --- |
+| windlass | yes | yes |
+| claude | agent_needs_isolation | no_relay |
+| opencode | agent_needs_isolation | no_relay |
+| codex | agent_needs_isolation | no_relay |
+
 ## Machines: ready; owner has not allowed Strict
 
 | session | ready Strict | ready Open | strict-denied Strict | strict-denied Open |
@@ -117,6 +138,13 @@ no repository; every other kind of work has one.
 | codex | yes | yes | profile_not_allowed | yes |
 
 | planner | ready Strict | ready Open | strict-denied Strict | strict-denied Open |
+| --- | --- | --- | --- | --- |
+| windlass | yes | yes | profile_not_allowed | yes |
+| claude | agent_needs_isolation | yes | agent_needs_isolation | yes |
+| opencode | agent_needs_isolation | yes | agent_needs_isolation | yes |
+| codex | yes | yes | profile_not_allowed | yes |
+
+| setup | ready Strict | ready Open | strict-denied Strict | strict-denied Open |
 | --- | --- | --- | --- | --- |
 | windlass | yes | yes | profile_not_allowed | yes |
 | claude | agent_needs_isolation | yes | agent_needs_isolation | yes |
@@ -153,6 +181,13 @@ no repository; every other kind of work has one.
 | opencode | agent_needs_isolation | yes | agent_needs_isolation | yes | agent_needs_isolation | yes |
 | codex | sandbox_check_missing | yes | profile_unavailable | yes | yes | yes |
 
+| setup | codex-unchecked Strict | codex-unchecked Open | no-command-sandbox Strict | no-command-sandbox Open | no-claude Strict | no-claude Open |
+| --- | --- | --- | --- | --- | --- | --- |
+| windlass | yes | yes | profile_unavailable | yes | yes | yes |
+| claude | agent_needs_isolation | yes | agent_needs_isolation | yes | machine_lacks_agent | machine_lacks_agent |
+| opencode | agent_needs_isolation | yes | agent_needs_isolation | yes | agent_needs_isolation | yes |
+| codex | sandbox_check_missing | yes | profile_unavailable | yes | yes | yes |
+
 ## Machines, agents signed out: nothing connected; keys; plans
 
 | session | signed-out Strict | signed-out Open | signed-out-keys Strict | signed-out-keys Open | signed-out-plans Strict | signed-out-plans Open |
@@ -177,6 +212,13 @@ no repository; every other kind of work has one.
 | codex | nothing_pays | nothing_pays | yes | yes | yes | yes |
 
 | planner | signed-out Strict | signed-out Open | signed-out-keys Strict | signed-out-keys Open | signed-out-plans Strict | signed-out-plans Open |
+| --- | --- | --- | --- | --- | --- | --- |
+| windlass | yes | yes | yes | yes | yes | yes |
+| claude | agent_needs_isolation | nothing_pays | agent_needs_isolation | yes | agent_needs_isolation | yes |
+| opencode | agent_needs_isolation | not_signed_in | agent_needs_isolation | yes | agent_needs_isolation | not_signed_in |
+| codex | nothing_pays | nothing_pays | yes | yes | yes | yes |
+
+| setup | signed-out Strict | signed-out Open | signed-out-keys Strict | signed-out-keys Open | signed-out-plans Strict | signed-out-plans Open |
 | --- | --- | --- | --- | --- | --- | --- |
 | windlass | yes | yes | yes | yes | yes | yes |
 | claude | agent_needs_isolation | nothing_pays | agent_needs_isolation | yes | agent_needs_isolation | yes |
@@ -213,6 +255,13 @@ no repository; every other kind of work has one.
 | opencode | agent_needs_isolation | sign_in_unknown | agent_needs_isolation | yes |
 | codex | sign_in_unknown | sign_in_unknown | sign_in_method | sign_in_method |
 
+| setup | sign-in-unknown Strict | sign-in-unknown Open | codex-method-unknown Strict | codex-method-unknown Open |
+| --- | --- | --- | --- | --- |
+| windlass | yes | yes | yes | yes |
+| claude | agent_needs_isolation | sign_in_unknown | agent_needs_isolation | yes |
+| opencode | agent_needs_isolation | sign_in_unknown | agent_needs_isolation | yes |
+| codex | sign_in_unknown | sign_in_unknown | sign_in_method | sign_in_method |
+
 ## Machines: no network; runner too old
 
 | session | no-network Strict | no-network Open | outdated Strict | outdated Open |
@@ -237,6 +286,13 @@ no repository; every other kind of work has one.
 | codex | no_network_for_repo | no_network_for_repo | runner_outdated | runner_outdated |
 
 | planner | no-network Strict | no-network Open | outdated Strict | outdated Open |
+| --- | --- | --- | --- | --- |
+| windlass | no_network_for_repo | no_network_for_repo | runner_outdated | runner_outdated |
+| claude | agent_needs_isolation | no_network_for_repo | runner_outdated | runner_outdated |
+| opencode | agent_needs_isolation | no_network_for_repo | runner_outdated | runner_outdated |
+| codex | no_network_for_repo | no_network_for_repo | runner_outdated | runner_outdated |
+
+| setup | no-network Strict | no-network Open | outdated Strict | outdated Open |
 | --- | --- | --- | --- | --- |
 | windlass | no_network_for_repo | no_network_for_repo | runner_outdated | runner_outdated |
 | claude | agent_needs_isolation | no_network_for_repo | runner_outdated | runner_outdated |

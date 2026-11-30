@@ -57,6 +57,15 @@ test("the plan's critic, the summary and setup use the Windlass model", () => {
 	}
 });
 
+test("setup runs the agent the account's connections pay for, never a saved one", () => {
+	const connected = resolveRun({ ...context, deployment: { ...context.deployment, harness: "claude" } }, "setup");
+	assert.equal(connected.agent, "claude");
+	assert.equal(connected.sources.agent, "deployment");
+	assert.notEqual(connected.model, "windlass-model");
+	// The critic and the summary stay Windlass's whatever is connected.
+	assert.equal(resolveRun({ ...context, deployment: { harness: "claude" } }, "critic").agent, "windlass");
+});
+
 test("the planner and the reviewer run the agent that builds, on that agent's model", () => {
 	const builder = resolveRun(context, "builder");
 	for (const role of ["planner", "reviewer"] as const) {

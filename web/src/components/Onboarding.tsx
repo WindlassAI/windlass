@@ -166,7 +166,7 @@ const STEP_CARDS: Record<OnboardingStep, { title: string; why: string; after?: s
 		action: "Pick one",
 	},
 	3: {
-		title: "Connect your agents",
+		title: "Connect a plan, key or machine",
 		why: "A plan, an API key, or your own computer.",
 		after: "After GitHub",
 		action: "Connect",

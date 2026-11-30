@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -21,6 +21,7 @@ import {
 	RUNNER_PAIR_PATH,
 } from "../server/src/runner/control.js";
 import { FakeRunner, controlProxy, post } from "./runner-fake.js";
+import { removeDir, stopEngine } from "./check-cleanup.js";
 
 const refused = (p: Promise<unknown>, code: string) => assert.rejects(p, e => (e as { code?: string }).code === code);
 async function eventually(test: () => boolean | Promise<boolean>, ms = 90_000) {
@@ -749,13 +750,8 @@ async function check() {
 	} finally {
 		proxy?.close();
 		for (const node of [...nodes].reverse()) await stop(node);
-		try {
-			const runtime = JSON.parse(await readFile(join(dir, ".rivetkit/var/engine/runtime.json"), "utf8"));
-			if (Number.isInteger(runtime.pid) && runtime.pid > 1) process.kill(runtime.pid, "SIGTERM");
-		} catch {
-			/* The local engine normally exits with its node. */
-		}
-		await rm(dir, { recursive: true, force: true });
+		await stopEngine(dir);
+		await removeDir(dir);
 	}
 }
 

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +15,7 @@ import { GitlabStandin, type StandinProject } from "./gitlab-standin.js";
 import type { SandboxCommand } from "./gitlab-workspace-fixture.js";
 import { pollUntil, readProvenance, windlassSigned } from "./issue-intake-fixture.js";
 import { loginHttp } from "./login-http.js";
+import { removeDir, stopChild, stopEngine } from "./check-cleanup.js";
 
 /** Every sandbox command the platform ran, with environment and standard input, one JSON line each (test storage only). */
 const SANDBOX_LOG = "sandbox-commands.jsonl";
@@ -521,7 +522,6 @@ async function checkGitlab(sections: string[]) {
 	child.stderr.on("data", chunk => {
 		logs += chunk;
 	});
-	const exited = new Promise(resolve => child.once("close", resolve));
 	try {
 		await pollUntil(90_000)("the platform HTTP port", async () => {
 			assert.ok(child.exitCode === null && child.signalCode === null, "platform exited during startup");
@@ -729,18 +729,10 @@ async function checkGitlab(sections: string[]) {
 			);
 		console.log("PASS connect: disconnect clears selection and cancels unfinished authorization");
 	} finally {
-		child.kill("SIGTERM");
-		const guard = setTimeout(() => child.kill("SIGKILL"), 15_000);
-		await exited;
-		clearTimeout(guard);
-		try {
-			const { pid } = JSON.parse(await readFile(join(storage, ".rivetkit/var/engine/runtime.json"), "utf8"));
-			if (Number.isSafeInteger(pid) && pid > 1) process.kill(pid, "SIGTERM");
-		} catch {
-			/* Engine exited with its server. */
-		}
+		await stopChild(child);
+		await stopEngine(storage);
 		await fixture.stop();
-		await rm(storage, { recursive: true, force: true });
+		await removeDir(storage);
 	}
 }
 

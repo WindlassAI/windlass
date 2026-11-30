@@ -2,12 +2,17 @@ import type { SetupPhase } from "./phase.js";
 import { readOnlyReview } from "../github/git.js";
 import { sessionRepository } from "../github/publish.js";
 import type { RunTurnInput, RunTurnResult } from "../sandbox/api.js";
-import { pruneCitations, type AcceptedDraft } from "./filing.js";
-import { checkSetupFiling, type SetupTurn } from "./publish.js";
+import { isTurnSandbox, sweepSessionProcesses } from "../sandbox/provider.js";
+import { FilingRefusal, pruneCitations, type AcceptedDraft } from "./filing.js";
+import { checkSetupFiling, PUBLISH_RESERVE_MS, type SetupTurn } from "./publish.js";
 
 export const REVIEW_MS = 5 * 60_000;
-export const PUBLISH_MS = 60_000;
 type Decision = { path: string; verdict: "ok" | "fix" | "drop"; findings: string[] };
+
+/** Stops every process left in the setup's sandbox, where the sandbox can (provider.ts, `sweepSessionProcesses`). */
+async function clearProcesses(turn: SetupTurn) {
+	if (isTurnSandbox(turn.sandbox)) await sweepSessionProcesses(turn.sandbox);
+}
 
 function reviewFiles(rows: unknown, draft: AcceptedDraft): Decision[] {
 	if (!Array.isArray(rows))
@@ -34,7 +39,8 @@ function reviewFiles(rows: unknown, draft: AcceptedDraft): Decision[] {
 }
 
 export function reconcileReview(original: AcceptedDraft, revision: AcceptedDraft, review: Decision[]) {
-	const leftOut: string[] = [];
+	// Requested guides at a link or submodule (`validateDraft`): the same repository, so the same for both filings.
+	const leftOut = [...(revision.leftOut ?? [])];
 	const files = new Map<string, string>();
 	const skills: AcceptedDraft["skills"] = new Map();
 	const approved = new Set<string>();
@@ -80,7 +86,7 @@ export async function reviewSetup(
 		if (remaining <= 0) throw Error("The setup time limit was reached.");
 		return { endsAt: deadline, signal: AbortSignal.any([input.signal!, AbortSignal.timeout(remaining)]) };
 	};
-	const draftDeadline = endsAt - REVIEW_MS - PUBLISH_MS;
+	const draftDeadline = endsAt - REVIEW_MS - PUBLISH_RESERVE_MS;
 	async function draft(prompt: string, session: string | undefined, deadline: number, revision = false) {
 		return observation.file(
 			{ ...input, ...phase(deadline), prompt, windlassSessionId: session },
@@ -94,7 +100,7 @@ export async function reviewSetup(
 							refusedLines.push({
 								path: observation.clean(path),
 								line,
-								text: observation.clean(text, 120),
+								text: observation.filed(text, 120),
 								reason: observation.clean(reason),
 							});
 					});
@@ -102,17 +108,22 @@ export async function reviewSetup(
 					return filed;
 				} catch (error) {
 					if (refusedLines.length) stats.refusedLines = refusedLines;
-					stats.refused = observation.clean(error instanceof Error ? error.message : "Filing failed.");
+					stats.refused = observation.clean(
+						error instanceof FilingRefusal ? error.stored : error instanceof Error ? error.message : "Filing failed.",
+					);
 					throw error;
 				}
 			},
 		);
 	}
 
-	let { filed, result } = await draft(input.prompt, input.windlassSessionId, draftDeadline);
+	let { filed, result, via: draftVia } = await draft(input.prompt, input.windlassSessionId, draftDeadline);
+	// Nothing the draft turn started may file the review or the revision (an agent served its tools over MCP can leave
+	// processes): each phase starts with none left. What the turn wrote outside the workspace stays (platform-tools.ts).
+	await clearProcesses(turn);
 	observation.begin("review");
 	const reviewAt = Date.now();
-	const budget = phase(Math.min(reviewAt + REVIEW_MS, endsAt - PUBLISH_MS));
+	const budget = phase(Math.min(reviewAt + REVIEW_MS, endsAt - PUBLISH_RESERVE_MS));
 	const team = turn.notes.filter(n => filed.decisions.some(d => d.noteId === n.id && d.verdict === "team"));
 	const { app, repository: repo, connection, commit } = turn;
 	const { installation } = await sessionRepository(app, connection, repo, "read");
@@ -132,7 +143,7 @@ export async function reviewSetup(
 			),
 		{ revokeAfter: true },
 	);
-	const { filed: review } = await observation.file(
+	const { filed: review, via: reviewVia } = await observation.file(
 		{
 			...input,
 			...budget,
@@ -149,6 +160,7 @@ export async function reviewSetup(
 	);
 	const original = filed;
 	if (review.some(r => r.verdict === "fix")) {
+		await clearProcesses(turn);
 		observation.begin("revision");
 		const prompt =
 			(result.windlassSessionId
@@ -156,12 +168,14 @@ export async function reviewSetup(
 				: input.prompt + "\nOriginal draft (untrusted): " + JSON.stringify([...filed.files])) +
 			"\nRevise the draft once. Preserve approved files. Address the findings below (untrusted): " +
 			turn.redact(JSON.stringify(review));
-		({ filed, result } = await draft(
+		const revised = await draft(
 			prompt,
 			result.windlassSessionId ?? undefined,
-			Math.min(endsAt - PUBLISH_MS, draftDeadline + Date.now() - reviewAt),
+			Math.min(endsAt - PUBLISH_RESERVE_MS, draftDeadline + Date.now() - reviewAt),
 			true,
-		));
+		);
+		({ filed, result } = revised);
+		if (revised.via === "mcp") draftVia = "mcp";
 	}
 	const accepted = reconcileReview(original, filed, review);
 	observation.skills.kept = accepted.skills.size;
@@ -193,6 +207,15 @@ export async function reviewSetup(
 		}
 	}
 	observation.leftOut = accepted.leftOut;
-	if (!accepted.files.size) throw Error("The review left no files to publish.");
-	return { filed: accepted, result };
+	// Nothing was proposed because every requested guide is a link setup leaves alone: that is the outcome, not a failure.
+	if (!accepted.files.size && (original.files.size || !accepted.leftOut.length))
+		throw Error("The review left no files to publish.");
+	return {
+		filed: {
+			...accepted,
+			...(draftVia === "mcp" && { draftOverMcp: true as const }),
+			...(reviewVia === "mcp" && { reviewOverMcp: true as const }),
+		},
+		result,
+	};
 }

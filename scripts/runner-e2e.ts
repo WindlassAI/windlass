@@ -34,6 +34,7 @@ import { StandInRunner, assert, enginePrompts, until, opened } from "./runner-st
 import { GithubStandin } from "./github-standin.js";
 import { FakeRunner } from "./runner-fake.js";
 import { sleep } from "./check-wait.js";
+import { removeDir, stopEngine } from "./check-cleanup.js";
 
 const {
 	engine: PORT,
@@ -140,6 +141,7 @@ class Server {
 		if (!child) return;
 		child.kill("SIGTERM");
 		await until("the server to exit", () => this.child === null, 40_000).catch(() => child.kill("SIGKILL"));
+		await stopEngine(this.storage);
 		await until("the engine's ports to be free", async () => (await portFree(PORT)) && (await portFree(HTTP)), 20_000);
 	}
 
@@ -149,14 +151,7 @@ class Server {
 		if (!child) return;
 		child.kill("SIGKILL");
 		await until("the server to exit", () => this.child === null, 20_000);
-		try {
-			const runtime = JSON.parse(
-				readFileSync(join(this.storage, ".rivetkit", "var", "engine", "runtime.json"), "utf8"),
-			) as { pid?: number };
-			if (typeof runtime.pid === "number") process.kill(runtime.pid, "SIGKILL");
-		} catch {
-			// No engine left, which is the point.
-		}
+		await stopEngine(this.storage, { sig: "SIGKILL" });
 		await until("the engine's ports to be free", async () => (await portFree(PORT)) && (await portFree(HTTP)), 20_000);
 	}
 
@@ -3176,7 +3171,7 @@ async function main(): Promise<void> {
 		for (const served of runner.served.values()) served.ws?.close();
 		await server.stop();
 		await github.stop();
-		if (failed === 0) rmSync(server.storage, { recursive: true, force: true });
+		if (failed === 0) await removeDir(server.storage);
 		else console.log(`\nserver log and state kept in ${server.storage}`);
 	}
 }
@@ -3216,7 +3211,7 @@ else if (process.argv[2] === "egress") {
 		);
 	} finally {
 		await server.stop();
-		rmSync(server.storage, { recursive: true, force: true });
+		await removeDir(server.storage);
 	}
 	process.exit(0);
 } else {

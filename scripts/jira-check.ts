@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,7 @@ import { GithubStandin } from "./github-standin.js";
 import { pollUntil } from "./issue-intake-fixture.js";
 import { JiraStandin } from "./jira-standin.js";
 import { loginHttp } from "./login-http.js";
+import { removeDir, stopChild, stopEngine } from "./check-cleanup.js";
 
 const until = pollUntil(60_000),
 	origin = "http://127.0.0.1:5173";
@@ -50,7 +51,6 @@ async function run() {
 		cwd: fileURLToPath(new URL("../server", import.meta.url)),
 		stdio: "ignore",
 	});
-	const stopped = new Promise(resolve => child.once("exit", resolve));
 	try {
 		await until(
 			"platform startup",
@@ -359,19 +359,11 @@ async function run() {
 			"PASS Jira OAuth and account links, read-only link sign-in, signed intake as the person who asked, one status comment with notices, links and status moves, refusals, retry, owner handoff, paging and disconnect",
 		);
 	} finally {
-		child.kill("SIGTERM");
-		const guard = setTimeout(() => child.kill("SIGKILL"), 10_000);
-		await stopped;
-		clearTimeout(guard);
-		try {
-			const { pid } = JSON.parse(readFileSync(join(storage, ".rivetkit/var/engine/runtime.json"), "utf8"));
-			process.kill(pid, "SIGTERM");
-		} catch {
-			/* already stopped */
-		}
+		await stopChild(child, { graceMs: 10_000 });
+		await stopEngine(storage);
 		await jira.close();
 		await github.stop();
-		rmSync(storage, { recursive: true, force: true });
+		await removeDir(storage);
 	}
 }
 if (process.argv.includes("--node")) {

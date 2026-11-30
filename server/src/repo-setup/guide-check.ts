@@ -33,7 +33,9 @@ export function checkGuide(
 	{ files, dirs, paths, read, hasBin }: ReturnType<typeof guideTree>,
 	citedCommand?: (line: number, command: string) => boolean,
 ) {
-	const errors: { path: string; line: number; message: string }[] = [];
+	// `message` quotes the line's token (the agent is told it); `kind` names only what is missing, for what is stored
+	// while the owner's notes are selected (a token may be part of one).
+	const errors: { path: string; line: number; message: string; kind: string }[] = [];
 	function manifest(dir: string) {
 		try {
 			return JSON.parse(read(relative(root, join(dir, "package.json"))) ?? "{}");
@@ -43,7 +45,7 @@ export function checkGuide(
 	}
 	const lines = contents.split(/\r?\n/);
 	let line = 0;
-	const fail = (message: string) => errors.push({ path: guide, line: line + 1, message });
+	const fail = (message: string, kind: string) => errors.push({ path: guide, line: line + 1, message, kind });
 
 	function checkPath(target: string, cwd: string) {
 		const path = relative(root, resolve(cwd, target));
@@ -54,6 +56,7 @@ export function checkGuide(
 				fromRoot && paths.has(fromRoot)
 					? `missing path ${path}: write paths from the repository root, such as ${fromRoot}`
 					: `missing path ${path}`,
+				"a path it names is missing",
 			);
 	}
 
@@ -72,7 +75,8 @@ export function checkGuide(
 			}
 			if (tool === "cd" && args[0]) {
 				cwd = resolve(cwd, args[0]);
-				if (!dirs.has(relative(root, cwd))) fail(`missing directory ${relative(root, cwd)}`);
+				if (!dirs.has(relative(root, cwd)))
+					fail(`missing directory ${relative(root, cwd)}`, "a directory it names is missing");
 				continue;
 			}
 			let dir = cwd;
@@ -82,7 +86,7 @@ export function checkGuide(
 					file => file.endsWith("/package.json") && manifest(dirname(join(root, file)))?.name === name,
 				);
 				if (!pkg) {
-					fail(`unknown workspace ${name}`);
+					fail(`unknown workspace ${name}`, "a workspace it names is unknown");
 					continue;
 				}
 				dir = dirname(join(root, pkg));
@@ -97,13 +101,16 @@ export function checkGuide(
 				const script = args.shift();
 				// pnpm also has builtins such as audit that need no package script.
 				if (script && script !== "install" && !verified && !Object.hasOwn(manifest(dir)?.scripts ?? {}, script)) {
-					fail(`missing script "${script}" in ${relative(root, join(dir, "package.json"))}`);
+					fail(
+						`missing script "${script}" in ${relative(root, join(dir, "package.json"))}`,
+						"a package script it names is missing",
+					);
 				}
 			} else if (tool === "npx" || tool === "pnpm") {
 				if (tool === "pnpm") args.shift();
 				tool = args.shift();
 				if (tool && hasBin && !hasBin(relative(root, dir), tool))
-					fail(`missing executable ${tool} in ${relative(root, dir)}`);
+					fail(`missing executable ${tool} in ${relative(root, dir)}`, "an executable it names is missing");
 			}
 			for (const [i, arg] of args.entries()) {
 				const value = arg.replace(/^--[\w-]+=/, "");

