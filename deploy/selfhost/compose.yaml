@@ -39,6 +39,8 @@ services:
       context: ../..
       dockerfile: server/Dockerfile
       target: ${SELFHOST_SERVER_TARGET:-demo}
+      args:
+        WLP_COMMIT: ${WLP_COMMIT:-}
     depends_on:
       engine:
         condition: service_healthy

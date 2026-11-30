@@ -27,9 +27,13 @@ import {
 	claimAssessment,
 	finishAssessment,
 	READINESS_TABLE,
+	readWeeklyCrons,
 	repositoryReadiness,
 	scheduleSetup,
 	setupInputs,
+	setWeeklySetup,
+	SETUP_WEEKLY_TABLES,
+	weeklySetupOn,
 } from "../server/src/actors/user-readiness.js";
 import type { AcpUpdate, EnvironmentBuild, ItemView } from "../server/src/contract.js";
 import { fileReadiness } from "../server/src/factory/readiness-filing.js";
@@ -401,6 +405,46 @@ test("measured evidence requires every saved check and includes exactly five min
 	assert.equal(buildProof(build, checks).checksPassed, false);
 	assert.equal(buildProof(build, [...checks, { name: "types", command: "types" }]).checksPassed, false);
 	assert.equal(buildProof(undefined, checks).setupPassed, false);
+});
+
+test("the weekly setting is kept in SQLite, read once from the jobs set before it was", async () => {
+	const jobs = new Map<string, { name: string; action: string }>();
+	const cron = {
+		set: async (job: { name: string; action: string }) => void jobs.set(job.name, job),
+		delete: async (name: string) => jobs.delete(name),
+		get: async (name: string) => jobs.get(name) as never,
+		list: async () => [...jobs.values()] as never,
+	};
+	const sqlite = new DatabaseSync(":memory:");
+	for (const table of SETUP_WEEKLY_TABLES) sqlite.exec(table);
+	const db = { execute: async (q: string, ...args: SQLInputValue[]) => sqlite.prepare(q).all(...args) } as never;
+	// Before the one-time read the job answers, as it did before the table existed.
+	await scheduleSetup(cron, 7, true);
+	await cron.set({ name: "setup-note-cleanup-8", action: "internalCheckSetupPulls" });
+	assert.equal(await weeklySetupOn(cron, db, 7), true);
+	assert.equal(await weeklySetupOn(cron, db, 8), false);
+	await readWeeklyCrons(cron, db, 5);
+	assert.deepEqual(
+		sqlite
+			.prepare("SELECT repository, since FROM setup_weekly")
+			.all()
+			.map(row => ({ ...row })),
+		[{ repository: "7", since: 5 }],
+	);
+	// After it, the row answers: a job left behind by a failed delete no longer turns the setting on.
+	jobs.delete("repo-setup-7");
+	assert.equal(await weeklySetupOn(cron, db, 7), true);
+	await scheduleSetup(cron, 9, true);
+	assert.equal(await weeklySetupOn(cron, db, 9), false);
+	// Read once only.
+	await readWeeklyCrons(cron, db, 6);
+	assert.equal(await weeklySetupOn(cron, db, 9), false);
+	await setWeeklySetup(cron, db, 9, true, 10);
+	assert.equal(await weeklySetupOn(cron, db, 9), true);
+	assert.ok(jobs.has("repo-setup-9"));
+	await setWeeklySetup(cron, db, 9, false);
+	assert.equal(await weeklySetupOn(cron, db, 9), false);
+	assert.ok(!jobs.has("repo-setup-9"));
 });
 
 test("weekly runs require opting in and share the manual claim", async () => {

@@ -95,7 +95,9 @@ export function releaseCompose(source, version, server, engine) {
 			"    build:\n" +
 			"      context: ../..\n" +
 			"      dockerfile: server/Dockerfile\n" +
-			"      target: ${SELFHOST_SERVER_TARGET:-demo}\n",
+			"      target: ${SELFHOST_SERVER_TARGET:-demo}\n" +
+			"      args:\n" +
+			"        WLP_COMMIT: ${WLP_COMMIT:-}\n",
 		`    image: \${WLP_SERVER_IMAGE:-${images.server}@${server}}\n`,
 	);
 	// The optional sealing key comes from the stack env file as before, without the file that named it.

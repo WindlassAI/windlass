@@ -32,6 +32,53 @@ export async function scheduleSetup(cron: Pick<ActorCron, "set" | "delete">, id:
 	});
 }
 
+/**
+ * Whether weekly setup runs are on for a repository is the user's setting, kept here; the cron job above is only what
+ * fires them. `setup_weekly_read` records that the cron jobs set before this table existed were read into it once.
+ */
+export const SETUP_WEEKLY_TABLES = [
+	"CREATE TABLE IF NOT EXISTS setup_weekly (repository TEXT PRIMARY KEY, since INTEGER NOT NULL)",
+	"CREATE TABLE IF NOT EXISTS setup_weekly_read (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL)",
+];
+
+/** Turns weekly setup runs on or off: the job first, so a failed write leaves at worst a job that finds them off. */
+export async function setWeeklySetup(
+	cron: Pick<ActorCron, "set" | "delete">,
+	db: Db,
+	id: GithubId,
+	enabled: boolean,
+	now = Date.now(),
+) {
+	await scheduleSetup(cron, id, enabled);
+	if (enabled)
+		await db.execute("INSERT OR IGNORE INTO setup_weekly (repository, since) VALUES (?, ?)", String(id), now);
+	else await db.execute("DELETE FROM setup_weekly WHERE repository = ?", String(id));
+}
+
+/** Until the cron jobs have been read into the table (`readWeeklyCrons`), the job itself answers. */
+export async function weeklySetupOn(cron: Pick<ActorCron, "get">, db: Db, id: GithubId) {
+	const [row] = await db.execute<{ weekly: number; done: number }>(
+		"SELECT EXISTS (SELECT 1 FROM setup_weekly WHERE repository = ?) AS weekly, EXISTS (SELECT 1 FROM setup_weekly_read) AS done",
+		String(id),
+	);
+	if (row?.done) return !!row.weekly;
+	return !!(await cron.get(scheduleName(id)));
+}
+
+/** One-time, on wake: the repositories whose weekly job was set before the setting was kept in SQLite. */
+export async function readWeeklyCrons(cron: Pick<ActorCron, "list">, db: Db, now = Date.now()) {
+	if ((await db.execute("SELECT 1 FROM setup_weekly_read")).length) return;
+	const prefix = scheduleName("");
+	for (const job of await cron.list())
+		if (job.name.startsWith(prefix) && job.action === READINESS_TICK)
+			await db.execute(
+				"INSERT OR IGNORE INTO setup_weekly (repository, since) VALUES (?, ?)",
+				job.name.slice(prefix.length),
+				now,
+			);
+	await db.execute("INSERT OR IGNORE INTO setup_weekly_read (id, at) VALUES (1, ?)", now);
+}
+
 export const READINESS_TABLE = `CREATE TABLE IF NOT EXISTS readiness (
 	project TEXT NOT NULL, session TEXT PRIMARY KEY, at INTEGER NOT NULL, inputs TEXT, judgment TEXT, error TEXT, diagnosis TEXT)`;
 export const SETUP_TURN_MS = Math.min(config.turnTimeoutMs, 20 * 60_000);
