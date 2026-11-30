@@ -290,26 +290,16 @@ Records saved while a place offered a second profile, in which commands ran insi
 agent's, name it still (`docker-windlass-sandbox`, `e2b`). They are read as the place's profile
 (`server/src/contract/profiles.ts`, `readStored`).
 
-### A home for sandboxed commands
+### No command sandbox in the image
 
-In Windlass's sandbox the home directory is read-only, and many tools write
-there without being told to: `astro build` makes `~/.config/astro`, npm and uv keep caches there. So the
-platform opens every session with `"sandboxHome": "session"` (Windlass's docs/safety.md, "The session's home";
-`SANDBOX_HOME` in `server/src/sandbox/turn.ts`): a sandboxed command then finds, at `/home/agent`, a home of
-the session's own. What the sandbox's home holds is in it, read-only; what a command makes beside that, and
-beside what is in `~/.config`, `~/.cache`, `~/.local/share` and `~/.local/state`, is kept for the session's
-later commands, in `/tmp/windlass-<uid>/<Windlass session>.home` in the sandbox, and the sandbox's real home
-is never written. It applies to the commands Windlass itself sandboxes and to no other. In `full`, the mode a
-session starts in, it sandboxes none. In `ask` it asks before a command and then runs it in its own command
-sandbox where that can start (an E2B microVM; not a Docker container under the default seccomp profile), and
-such a command gets this home.
-
-The setting is not stored with a session: it is sent with every `session/new` and `session/resume`, to a
-Windlass that lists it among what it takes (below). The session's home lives and goes with the sandbox, and
-is not in the copy of the agent's memory. A sandbox's files outside the workspace were never part of
-"Changes" or of a push, and these are not either. The image still keeps the package managers' caches under
-`/tmp/.cache` (`sandbox/Dockerfile`): a repository's setup command runs outside Windlass's sandbox, and a
-cache it made in the real home would be a directory that is read-only as a whole for the commands after it.
+The sandbox image installs no command sandbox (`sandbox/Dockerfile`: no bubblewrap), so Windlass has none on any
+place. In `full`, the mode a session starts in, commands run directly in the sandbox machine. In `ask` Windlass asks
+before a command and then runs it the same way. Windlass's taint rule stays on (`approval.taint: "enforce"`, forced in
+the file the platform writes, `windlass-config.ts`): once its conversation holds content from outside (an MCP tool's
+result, a file read outside the workspace), it asks before a command, network access or an MCP tool, and where nobody
+answers (a work item) the call is refused. It reports this once as `taint.noticed`, which the platform goes by to stop
+answering for servers set to run without asking and to hold back `request_secret`. The image keeps the package
+managers' caches under `/tmp/.cache`.
 
 ## Sign-ins
 

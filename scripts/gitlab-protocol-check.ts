@@ -10,7 +10,6 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ciState } from "../server/src/codehost/ci.js";
-import { kinds } from "../server/src/factory/readiness-track.js";
 import { gitlabConfig } from "../server/src/config.js";
 import { GITLAB_WEBHOOK_PATH, MAX_WEBHOOK_BYTES, type GitlabDelivery } from "../server/src/gitlab/webhook.js";
 

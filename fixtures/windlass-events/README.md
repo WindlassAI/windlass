@@ -3,10 +3,11 @@
 Real output of `windlass --json`, one JSON object per line.
 
 - `demo-*.jsonl`: `windlass --demo <name> --demo-speed 0 --json` (scripted engine, no tools run).
-- `real-scripted-bwrap.jsonl`: the real engine with a scripted model (`WINDLASS_ACP_SCRIPT`) inside a
-  container where Windlass's own sandbox works: the shell call runs sandboxed.
-- `real-scripted-hardened.jsonl`: the same in a default-hardened container, where the sandbox cannot
-  start: the shell call is refused (`approval.denied`, `tool.settled` with `outcome: "error"`).
+- `old-timeline-sandboxed-command.jsonl`, `old-timeline-refused-command.jsonl`: the real engine with a scripted
+  model (`WINDLASS_ACP_SCRIPT`), recorded while the sandbox image had Windlass's command sandbox: in the first the
+  shell call ran sandboxed, in the second the sandbox could not start and the call was refused (`approval.denied`,
+  `tool.settled` with `outcome: "error"`). Nothing plays them as what a session does now: tests replay them to hold
+  how a timeline from then is shown.
 
 Durable events have `v`, `data`, `seq`, `time`. Ephemeral ones (`text.delta`, `reasoning.delta`,
 `tool.input.delta`, `tool.progress`, `notice`, `workspace.changes`, `cli.summary`) have their fields at

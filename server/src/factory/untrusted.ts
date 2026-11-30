@@ -131,7 +131,7 @@ export function untrustedTurn(turn: UntrustedTurn): UntrustedHandling {
 
 /** Why a turn with someone else's text does not start (`untrustedTurn`). */
 export const stopReason = (agent: HarnessId, list: readonly string[]) =>
-	`This turn carries text from someone else (${sources(list).join("; ")}). ${harnessName(agent)} runs its commands directly in the sandbox, with its network and the session's access, and cannot be held to your instructions alone once it reads that text. Run it anyway, or give up.`;
+	`This turn carries text from someone else (${sources(list).join("; ")}). ${harnessName(agent)} runs commands without asking, and that text could steer them. Run it anyway, or give up.`;
 
 /** What the item says once the person chose to run someone else's text anyway. */
 export const runAnywayWords = (agent: HarnessId, list: readonly string[]) =>

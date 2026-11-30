@@ -479,13 +479,11 @@ cd server && npx tsx ../scripts/orchestrator-check.ts   # mixed agents through a
 
 `server/src/factory/untrusted.ts`. Every turn that hands the agent text the platform does not vouch for
 names its sources: `TurnPlan.untrusted`, then the `deliver` effect's `untrusted`, the inbox row's
-`untrusted` column (JSON, default `'[]'`), and `RunTurnInput.untrusted`. `turn.ts` sends them joined and
-cut to 200 characters as `session/prompt` `_meta["windlass/untrusted"]: { source }` when the engine lists
-`windlass/untrusted` in `agentCapabilities._meta.windlass.promptMeta` (Windlass 0.6.0). Windlass then
-records the source on the admission and taints the session before the turn's first step; its subagents
-inherit the taint. An engine that does not list it gets the prompt as before, and `onUntrustedUnmarked`
-puts one warning on the session's timeline (`untrustedUnmarkedNoted`). The labelled wording in the
-prompt stays either way.
+`untrusted` column (JSON, default `'[]'`). The agent gets them labelled in its prompt and no more: the platform
+does not mark its own text for Windlass's taint rule (`_meta["windlass/untrusted"]`), since a tainted Windlass
+with no command sandbox would refuse every command of an item. One turn still does: repository setup's draft
+passes the notes imported from the Repo setup page as `RunTurnInput.untrusted`, which `turn.ts` sends as that
+marker where the engine lists it (Windlass 0.6.0), and `onUntrustedUnmarked` says once where it does not.
 
 | Source | Set by | Words |
 |---|---|---|
@@ -521,9 +519,11 @@ One rule decides, for every agent and every place, what a turn does with its sou
 |---|---|
 | labelled | `stop`; run anyway: labelled |
 
-No agent can contain what such text talks it into: each runs its commands directly in the sandbox. Windlass's
-own taint rule, which would put commands back into its command sandbox, is turned off in the configuration the
-platform writes (`approval.taint: "off"`, `windlass-config.ts`). A `stop` turn is refused before the
+No agent can contain what such text talks it into: each runs its commands directly in the sandbox, and the image
+has no command sandbox for Windlass to put them in. Windlass's own taint rule stays on, forced in the configuration
+the platform writes (`approval.taint: "enforce"`, `windlass-config.ts`): it is what reports `taint.noticed` below,
+for content Windlass takes in by itself (an MCP tool's result, a file outside the workspace). A tainted Windlass
+asks before a command, network access or an MCP tool; in an item nobody answers, so the call is refused. A `stop` turn is refused before the
 sandbox opens, with `stopReason(agent, sources)`, worded for its agent (`harnessName`), and the
 `turn_ended` fact carries `untrustedRefusal`: those sources and the delivered row's text. The item asks
 `turn_refused` with **Run it anyway** (`run_anyway`) and give up; the choice adds the sources to
@@ -538,10 +538,10 @@ also sets `unaskedUntilTainted`: the layer stops answering for `unasked` servers
 `taint.noticed` (`turn.ts`), so a call after the taint goes to the item's question and is refused.
 
 ```sh
-cd server && npx tsx ../scripts/factory-check.ts      # "untrusted text": each turn's sources, by input; the hardened stop and Run it anyway for each agent
-cd server && npx tsx ../scripts/untrusted-check.ts    # the session/prompt frame against a stand-in 0.6.0 and an older engine; the inbox column; the rule for every agent and profile
-cd server && FACTORY_ONLY=ci,untrusted,reviewer npx tsx ../scripts/factory-e2e.ts   # CI fix, reviewer and review fix reach the fake Windlass marked; on docker-hardened the CI fix runs unmarked
-cd server && WEBHOOK_ONLY="G3 a stranger" npx tsx ../scripts/webhook-check.ts       # someone else's issue, started by its owner; on docker-hardened refused, then run anyway
+cd server && npx tsx ../scripts/factory-check.ts      # "untrusted text": each turn's sources, by input; the stop and Run it anyway for each agent
+cd server && npx tsx ../scripts/untrusted-check.ts    # the session/prompt frame against a stand-in 0.6.0 and an older engine; the inbox column; the rule for every agent
+cd server && FACTORY_ONLY=ci,untrusted,reviewer npx tsx ../scripts/factory-e2e.ts   # CI fix, reviewer and review fix reach the agent labelled, with no marker
+cd server && WEBHOOK_ONLY="G3 a stranger" npx tsx ../scripts/webhook-check.ts       # someone else's issue, started by its owner: refused, then run anyway
 cd server && npx tsx ../scripts/mcp-check.ts                                         # (Docker) an item turn stops answering for unasked servers at its own taint
 ```
 

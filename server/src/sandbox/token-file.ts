@@ -21,7 +21,7 @@ import type { LocalModelRelay, LocalPlanRelayOptions } from "./plan-relay.js";
 /** Prefix used by both providers and for cleaning pre-upgrade volumes. */
 export const TOKEN_FILE_PREFIX = "access-token-";
 
-/** Docker mounts this tmpfs privately. Bubblewrap replaces /dev inside agent commands. */
+/** Docker mounts this tmpfs privately. */
 const DOCKER_TOKEN_DIR = "/dev/shm";
 
 export function tokenFilePath(

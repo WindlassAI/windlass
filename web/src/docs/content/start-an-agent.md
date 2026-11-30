@@ -102,7 +102,7 @@ OpenCode starts in **build**. Its modes are the ones OpenCode reports, for examp
 
 ### Codex modes
 
-Codex has one mode, **Container access**: its commands run directly in the sandbox, which is the boundary. See [Codex](/docs/runner#codex).
+Codex has one mode, **Container access**: its commands run directly in the sandbox, and Codex asks for nothing. See [Codex](/docs/runner#codex).
 
 **Plan mode** is a separate choice in the session's composer, beside the effort and the model. With **Plan mode · on**, the next prompt asks Codex for a plan and it changes nothing. Set it back to **off** to have it do the work. It applies to a prompt that starts a turn, not to a message that steers a running one, and it can't be changed while a turn runs. It is not the work items' **Plan first**.
 

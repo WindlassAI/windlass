@@ -318,7 +318,7 @@ The runner does not save `--harness`. Give it each time you start the runner, or
 
 Claude Code and OpenCode can run a Quick item or an approved Plan-first subtask on this machine, without asking (see [Choose the agent](/docs/factory#choose-the-agent)).
 
-Codex has one mode, **Container access**: commands run as `agent` in the session's container, under the machine's egress setting, and Codex asks for nothing. The container is the boundary.
+Codex has one mode, **Container access**: commands run as `agent` in the session's container, under the machine's egress setting, and Codex asks for nothing.
 
 Codex ignores a repository's own Codex settings (`.codex/`), and a repository's setup command cannot change Codex's settings. Codex builds Quick work items: see [Codex items](/docs/factory#codex-items).
 
@@ -474,7 +474,6 @@ OpenCode checks which providers are available at the start of each turn. Adding,
 Each machine on the page shows its state: **Online**, **Offline since** a time, **Waiting for the runner**, or **Needs an update**. Choose **Details** to see:
 
 - **Sandboxes**: the agents' sandboxes on it;
-- **Commands sandboxed by Windlass**: whether Windlass's own sandbox can start there, and why not;
 - **Capacity**: the turns running and queued, the CPUs given to sandboxes and the memory free;
 - **Free disk**;
 - **Sandbox limit**: the limits set on the machine with `--max-running` and `--max-sandboxes`;

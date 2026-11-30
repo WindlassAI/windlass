@@ -695,7 +695,6 @@ function AddDialog({
 	const [codex, setCodex] = useState(false);
 	const [openCode, setOpenCode] = useState(false);
 	const [importKeys, setImportKeys] = useState(false);
-	// Windlass's command sandbox, the second wall around each command (`docker-windlass-sandbox`): on unless the person turns it off.
 	/** The person says the runner's terminal shows the same machine key (or, for a runner that prints none, that they started it). */
 	const [keyMatches, setKeyMatches] = useState(false);
 	const offersCodex = info.runnerHarnesses?.includes("codex") === true;

@@ -7815,7 +7815,7 @@ standin.addUser("ada");
 const installation = standin.addInstallation("ada", "User");
 const repo = standin.addRepository({ owner: "ada", name: "harbor", private: true, installation });
 const HEAD = standin.branchHead(repo, repo.defaultBranch)!;
-const { checkConclusion, checkSummary, checkTitle } = await import("../server/src/factory/verified-check.js");
+const { checkConclusion, checkSummary } = await import("../server/src/factory/verified-check.js");
 {
 	const privateText = "@someone https://private.invalid/ <!-- private -->";
 	const v = verdictOf({

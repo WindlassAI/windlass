@@ -347,7 +347,7 @@ export const CODEX: AcpProfile = {
 	leftovers: "codex",
 	steering: "_session/steering",
 	signedOutCodes: [-32000],
-	// Container access asks nothing, the container being the boundary (contract/profiles.ts).
+	// Container access asks nothing (contract/profiles.ts).
 	itemMode: "agent-full-access",
 	itemTokens: "sign-in",
 	itemSignIns: ["chatgpt", "api-key"],

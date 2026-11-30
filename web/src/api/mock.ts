@@ -3980,12 +3980,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				},
 			},
 		);
-		// Recorded in Auto, where Windlass asks before a command runs outside its sandbox: on the profile that has Auto, so the panel says what the run did.
-		history("unattended", "Run a command with nobody to approve it", "docker-hardened", 3 * HOUR, [
-			{ text: "check the sandbox", script: "refused" },
+		history("unattended", "Read the two config files", "docker-hardened", 3 * HOUR, [
+			{ text: "Read both files in parallel.", script: "parallel" },
 		]);
-		history("probe", "Check what the sandbox allows", "docker-hardened", 2 * HOUR, [
-			{ text: "check the sandbox", script: "sandboxed" },
+		history("probe", "Look around the workspace", "docker-hardened", 2 * HOUR, [
+			{ text: "Look around the workspace.", script: "steps" },
 		]);
 		const tide = history(
 			"add-test",

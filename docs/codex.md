@@ -7,8 +7,8 @@ is refused with "Nothing can pay for Codex on “nas” yet. Connect a plan or a
 the session gets a placeholder for its turn's relay.
 
 Codex runs in one mode, **Container access**: commands run as `agent` directly in the session's container, under the
-machine's egress setting, and Codex asks for nothing. Its own sandbox is off; the container is the boundary, as it is for
-every agent. Auto review is not offered: `requirements.toml` makes a turn that asks for it fail. The runner starts each
+machine's egress setting, and Codex asks for nothing. Its own sandbox is off, as nothing confines any agent's
+commands inside the container. Auto review is not offered: `requirements.toml` makes a turn that asks for it fail. The runner starts each
 Codex container in that mode (`INITIAL_AGENT_MODE`), and a turn in which Codex reports another mode is stopped.
 
 The **Plan mode** control selects the collaboration mode independently (`planMode` on the prompt). It is not the work items’ Plan first.
@@ -29,7 +29,7 @@ The platform's tools (`report`, `ask_person`, `request_secret`, `push`, `fetch_b
 
 codex-acp 2.9.0 marks the session's workspace as a trusted project. Codex 0.171 loads a trusted project's `.codex/`: `config.toml`, `hooks.json` and `rules/*.rules`. MCP servers, hooks and commands allowed by a rule run outside Codex's sandbox. A cloned repository's contents are untrusted, so the image's `wlp-codex-app-server` (between codex-acp and `codex app-server`) removes that trust setting. The workspace has no trust decision, and Codex ignores its `.codex/`. It also refuses codex-acp's writes to Codex's own config, the only way to trust a hook.
 
-This is the same on both sandbox profiles. On the hardened Docker profile the container is the boundary, and a repository's settings could do no more than the agent's commands in Container access. They are still ignored there: the image is the same, the platform chooses the model and the modes itself, and an MCP server or hook from a repository would start without anyone asking for it.
+A repository's settings could do no more than the agent's commands in Container access. They are still ignored: the image is the same, the platform chooses the model and the modes itself, and an MCP server or hook from a repository would start without anyone asking for it.
 
 A `.codex/` written during a session stays unloaded as long as nothing trusts the workspace, and only Codex's user config could (see [Codex's own config](#codexs-own-config-codex_home)). A repository's setup command and Container access commands can, and Codex reads config afresh for each session and still ignores it.
 

@@ -227,7 +227,7 @@ also count toward the provider's concurrency limit.
 
 `sandbox/e2b/build.sh --print` shows what E2B would be asked to build and needs no key. The template is made
 from the Docker image's own `sandbox/Dockerfile`, so a microVM has what a container has: the user `agent`,
-`/workspace`, Windlass's data directory, `wlp-run`, git, bubblewrap and Windlass. A server on E2B needs no
+`/workspace`, Windlass's data directory, `wlp-run`, git and Windlass. A server on E2B needs no
 Docker: Windlass's sign-in commands run from `WLP_WINDLASS_BIN`, an executable for the server's own machine.
 E2B's SDK (`e2b` 2.63.0, loaded only by a server on E2B) needs Node 22.19 or later.
 

@@ -18,7 +18,7 @@ const NEAR = 48;
 
 const STARTERS = [
 	"Run the tests and fix what fails.",
-	"Check what the sandbox allows.",
+	"Look around the repository and say what it is.",
 	"Run the full build and tell me if it passes.",
 ];
 

@@ -824,11 +824,9 @@ call questions go.
   process in the sandbox machine, as the agent's commands are, with network and access to Windlass's data
   directory, where the turn's token file is.
 
-  | Profile | The question's first sentence |
-  |---|---|
-  | commands sandboxed by Windlass | "It runs in this session's container, but outside Windlass's sandbox around commands: unlike the agent's commands, it has the network and can read Windlass's own data, including the session's access token, which lasts about an hour and cannot be renewed." |
-  | Docker, hardened | "It runs in this session's container, as the agent's commands do here: like them, it has the network and can read Windlass's own data, including ..." |
-  | E2B before its check has passed | "It runs in this session's microVM and is never inside Windlass's sandbox around commands, whether or not that sandbox works here: it has the network and can read Windlass's own data, including ..." |
+  "It runs in this session's container, as the agent's commands do here: like them, it has the network and can
+  read Windlass's own data, including the session's access token and any replacement during the turn. Each token
+  lasts about an hour from issue." On E2B it says "microVM".
 
   A demo session has no access token, and its question says that instead.
 - **Outcome lines** say the server started with how many tools (the agent has them from this turn), or that it
@@ -1030,10 +1028,9 @@ from a repository (a repository's are in `.windlass/config.json`: [A project's M
   deleted server stops starting; a running turn keeps its own. The page says so.
 - **Starting is never asked about** (Windlass asks only for a project's servers), so what such a server gets is
   stated on the settings page, in the dialog before saving, and first in the question about a project's server
-  (`personalServerReach`, `server/src/server-question.ts`), per sandbox the deployment can run: "It runs in a
-  session's container, but outside Windlass's sandbox around commands: unlike the agent's commands, it has the
-  network and can read Windlass's own data, including the session's access token, which lasts about an hour and
-  cannot be renewed."
+  (`personalServerReach`, `server/src/server-question.ts`), for the deployment's Hosted sandbox: "It runs in a
+  session's container, as the agent's commands do here: like them, it has the network and can read Windlass's
+  own data, including the session's access token and any replacement during the turn."
 - **Tool calls without a question.** Sandboxed profiles ask before each MCP tool call, and every profile asks
   once untrusted content (a server's first result) is in the conversation. A per-server setting, on for a newly added server (`NEW_SERVER_UNASKED`, `server/src/contract/account.ts`; one saved before keeps its own, and a change that leaves it out keeps it),
   lets its tools run without asking (`PersonalServer.unasked`, a column, never a definition key): Windlass still

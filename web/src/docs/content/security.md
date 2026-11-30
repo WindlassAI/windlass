@@ -39,18 +39,16 @@ On a machine, the runner uses only the images pinned in its own build. The platf
 
 ## Commands run directly in the sandbox
 
-Every agent's commands run directly in its sandbox: nothing inside the container or microVM confines them again. The sandbox itself is the boundary, with its network policy.
+Every agent's commands run directly in its sandbox: nothing inside the container or microVM confines them again. What holds them is the sandbox itself, with its network policy. In Windlass's **Ask** mode you are asked before a command; an approved command runs the same way.
 
 The Docker profile is `docker-hardened`: a container under Docker's default seccomp and AppArmor profiles, with a data directory of the session's own. Commands have the container's network policy. They can read the turn's token file, which holds a placeholder when the model relay is in use.
 
-| | Docker, hardened |
-| --- | --- |
-| Network for commands | Follows the container's network policy |
-| Commands can read the access token | Without the model relay, yes. With it, they read only a placeholder |
-| Setup can read the token | No, setup ends before handoff |
-| Approved local MCP servers can read the token during the turn | Without the model relay, yes. With it, only the placeholder |
-| Your ChatGPT sign-in in the container | Never |
-| Windlass modes | Ask, Full |
+- **Network for commands:** follows the container's network policy.
+- **The access token:** commands can read it without the model relay. With the relay they read only a placeholder.
+- **Setup:** cannot read the token. Setup ends before handoff.
+- **Approved local MCP servers:** can read the token during the turn without the model relay. With it, only the placeholder.
+- **Your ChatGPT sign-in:** never in the container.
+- **Windlass modes:** Ask and Full.
 
 See [Secrets](#secrets) for what a command can read of a saved secret.
 

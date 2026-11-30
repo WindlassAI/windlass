@@ -456,16 +456,6 @@ describe("turns that do not go well", () => {
 		});
 		expect(record.items.filter(item => item.kind === "platform").at(-1)).toMatchObject({ level: "error" });
 	});
-
-	it("plays a call that is refused", async () => {
-		const { api, record } = await freshSession("docker-windlass-sandbox");
-		await after(400, api.prompt({ text: "Run it with nobody to approve it." }));
-		await vi.advanceTimersByTimeAsync(20_000);
-		const [call] = toolBlocks(record.view?.turns[0] as never);
-		expect(call).toMatchObject({ state: "refused", refusal: { reason: "unattended" } });
-		expect(record.view?.turns[0]?.blocks.some(block => block.kind === "notice")).toBe(true);
-		expect(record.items.at(-1)).toMatchObject({ kind: "turn.ended", outcome: "succeeded" });
-	});
 });
 
 describe("a dropped connection", () => {

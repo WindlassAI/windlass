@@ -569,6 +569,8 @@ The rest comes from the item's own run:
 
 The agent is told in its prompt that all of this is quoted data, not instructions. The item's page and the session's timeline name each source, for example "CI logs of 1a2b3c4" or "issue #42 by @someone".
 
+Windlass also keeps track of what it reads by itself. Once its conversation holds content from outside, such as the result of an MCP tool or a file outside the workspace, it asks before a command, network access or an MCP tool. Nobody is there to answer in an item's turn, so such a call is refused, and the timeline says why. Your MCP servers set to run without asking stop being answered for from then on, also part way through a turn.
+
 Your own words are never marked: an item you wrote, your notes, your answers to the agent's questions, and your feedback on GitHub.
 
 Every agent runs its commands directly in its sandbox, with the sandbox's network and the session's access, so nothing holds a command the text talked it into. One rule covers every agent and place:

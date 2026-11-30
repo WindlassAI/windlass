@@ -162,8 +162,6 @@ function ciWaitSentence(head: string, reading: CiReading): string {
 	}
 }
 
-const HANDOFF_READS = 4;
-
 export function updateFromBase(c: Change): boolean {
 	const { item, run } = c;
 	const head = run.ci?.head;

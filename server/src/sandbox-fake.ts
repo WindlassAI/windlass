@@ -616,7 +616,7 @@ function fixtureFor(text: string, turn: number): string {
 	if (/\b(tests?|failing|fix)\b/.test(text)) return "demo-find-and-fix-a-failing-test.jsonl";
 	if (/\bparallel\b/.test(text)) return "demo-two-parallel-tool-calls.jsonl";
 	if (/\b(checks?|verify)\b/.test(text)) return "demo-the-checks-fail-the-model-fixes-the-code-and-they-pass.jsonl";
-	return turn % 2 === 1 ? "real-scripted-bwrap.jsonl" : "demo-several-steps-in-one-turn.jsonl";
+	return turn % 2 === 1 ? "demo-find-and-fix-a-failing-test.jsonl" : "demo-several-steps-in-one-turn.jsonl";
 }
 
 function dataOf(event: WindlassEvent): Record<string, unknown> {

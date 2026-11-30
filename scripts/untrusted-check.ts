@@ -11,10 +11,9 @@
  *   - sources over 200 characters are cut, never refused;
  *   - the inbox keeps the sources of a delivery and whether the person chose to run someone else's text
  *     anyway, and a row stored before them reads as none and not;
- *   - the one rule for every agent (`untrustedTurn`), read from that row: on docker-hardened someone else's
- *     text stops the turn for Windlass, Claude Code, OpenCode and Codex until the person runs it anyway, and
- *     then goes labelled only, with no marker in the frame; on every other profile nothing stops, Windlass
- *     is told and the others get the labelled prompt, as before.
+ *   - the one rule for every agent and place (`untrustedTurn`), read from that row: someone else's text stops
+ *     the turn for Windlass, Claude Code, OpenCode and Codex until the person runs it anyway, and then goes
+ *     labelled only, with no marker in the frame; the run's own text goes labelled.
  */
 import assert from "node:assert/strict";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";

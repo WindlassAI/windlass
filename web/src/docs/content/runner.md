@@ -59,7 +59,7 @@ Setup keeps its answers in `setup.json` in the volume. The options of [Run optio
 
 ### Codex
 
-Enable Codex during `windlass-runner setup`, or start the runner with `--harness codex`. It needs no sign-in on the machine: it pays with your ChatGPT plan or your OpenAI key, as **Connections → Pay with** says. A plan's token goes to a relay on the machine for each turn, never into the session. Commands in a session can use that relay to make model requests while the turn runs. Its mode is **Container access**: commands run as `agent` in the session’s container under the machine’s egress setting, and Codex asks for nothing; the container is the boundary. Choose **Plan mode** to request a plan before changes.
+Enable Codex during `windlass-runner setup`, or start the runner with `--harness codex`. It needs no sign-in on the machine: it pays with your ChatGPT plan or your OpenAI key, as **Connections → Pay with** says. A plan's token goes to a relay on the machine for each turn, never into the session. Commands in a session can use that relay to make model requests while the turn runs. Its mode is **Container access**: commands run as `agent` in the session’s container under the machine’s egress setting, and Codex asks for nothing. Choose **Plan mode** to request a plan before changes.
 
 ### Status
 

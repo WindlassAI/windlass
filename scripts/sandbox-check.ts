@@ -361,7 +361,9 @@ while True:
 
 /** The kinds of events a one-shot `windlass --json` turn printed for a turn like the probe: what the layer passed on before it spoke ACP. */
 function kindsBefore(): string[] {
-	const lines = readFileSync(join(root, "fixtures/windlass-events/real-scripted-bwrap.jsonl"), "utf8").split("\n");
+	const lines = readFileSync(join(root, "fixtures/windlass-events/old-timeline-sandboxed-command.jsonl"), "utf8").split(
+		"\n",
+	);
 	return [...new Set(lines.filter(line => line.trim() !== "").map(line => (JSON.parse(line) as WindlassEvent).type))];
 }
 
