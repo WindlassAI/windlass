@@ -446,6 +446,24 @@ describe("the mock's Windlass launch and turn, as the server judges them", () =>
 		plansOff.dispose();
 	});
 
+	it("launches Windlass on a key's model with plans off, and with a key alone, as the server does", async () => {
+		// Built, not written out: the key's shape without a literal key in the source.
+		const anthropicKey = ["sk", "ant", "api03", "x".repeat(32)].join("-");
+		const plansOff = createMockClient({ pace: 0, plansOff: true });
+		plansOff.mockChatgpt(off);
+		await plansOff.user(off).saveModelProvider({ provider: "anthropic", key: anthropicKey });
+		const placed = await plansOff.user(off).createSession({ profile: "docker-windlass-sandbox" });
+		expect(placed.model).toMatch(/^anthropic\//);
+		plansOff.dispose();
+		const keyOnly = createMockClient({ pace: 0 });
+		await keyOnly.user(off).saveModelProvider({ provider: "anthropic", key: anthropicKey });
+		const made = await keyOnly.user(off).createSession({ profile: "docker-windlass-sandbox" });
+		expect(made.model).toMatch(/^anthropic\//);
+		// And its turn on that model starts.
+		await expect(keyOnly.session(off, made.id).prompt({ text: "Go on." })).resolves.toBeDefined();
+		keyOnly.dispose();
+	});
+
 	it("refuses a turn whose model nothing pays for in the launch check's words", async () => {
 		const mock = withChatgpt(createMockClient({ pace: 0 }));
 		const made = await mock.user(off).createSession({ profile: "docker-windlass-sandbox" });
