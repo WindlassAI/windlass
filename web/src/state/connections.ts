@@ -117,7 +117,7 @@ const lastWhatRuns = new Map<string, WhatRuns>();
  */
 export function useWhatRuns(
 	machines: { list: readonly MachineSummary[] | null; error: string | null } | null,
-): WhatRuns {
+): WhatRuns & { stale?: string } {
 	const read = useConnectionInputs();
 	const { platform } = useApp();
 	const uid = useAuth().profile.uid;
@@ -125,16 +125,22 @@ export function useWhatRuns(
 	const now = ((): WhatRuns => {
 		if (!read.inputs && read.error) return { state: "error", error: read.error };
 		if (read.chatgptError) return { state: "error", error: read.chatgptError };
-		if (machines && machines.list === null && machines.error) return { state: "error", error: machines.error };
-		const list = machines ? machines.list : [];
-		if (!read.inputs || read.chatgptUnknown || list === null || !info) return { state: "reading" };
-		// A deployment that lists no hosted profiles runs nothing on Hosted.
-		const connections = connectionsOf(read.inputs, list, info.profiles ?? []);
-		const why = defaultRefusal(connections, info.machines != null);
-		if (why === null) return { state: "runs" };
-		const connected = anyAgentConnected(read.inputs, list) || read.inputs.plans.plans.some(plan => plan.ok);
-		if (!connected) return { state: "none" };
-		return { state: "refused", why: read.inputs.chatgpt ? why : NOTHING_RUNS };
+		if (!read.inputs || read.chatgptUnknown || !info) return { state: "reading" };
+		const judge = (list: readonly MachineSummary[]): WhatRuns => {
+			// A deployment that lists no hosted profiles runs nothing on Hosted.
+			const connections = connectionsOf(read.inputs!, list, info.profiles ?? []);
+			const why = defaultRefusal(connections, info.machines != null);
+			if (why === null) return { state: "runs" };
+			const connected = anyAgentConnected(read.inputs!, list) || read.inputs!.plans.plans.some(plan => plan.ok);
+			if (!connected) return { state: "none" };
+			return { state: "refused", why: read.inputs!.chatgpt ? why : NOTHING_RUNS };
+		};
+		if (!machines || machines.list) return judge(machines?.list ?? []);
+		// The machines are not known (still read, or the read failed). Machines only add places to run: where Hosted
+		// already runs, the answer does not hang on them.
+		const hosted = judge([]);
+		if (hosted.state === "runs") return hosted;
+		return machines.error ? { state: "error", error: machines.error } : { state: "reading" };
 	})();
 	const [late, setLate] = useState(false);
 	const reading = now.state === "reading";
@@ -150,10 +156,12 @@ export function useWhatRuns(
 		lastWhatRuns.set(uid, now);
 		return now;
 	}
-	return (
-		lastWhatRuns.get(uid) ??
-		(late ? { state: "error", error: "Your connections and machines did not answer in time." } : now)
-	);
+	const last = lastWhatRuns.get(uid);
+	if (!late) return last ?? now;
+	// Past the bound: the last answer, said to be one that could not be checked again; or that nothing answered.
+	return last
+		? { ...last, stale: "Your connections did not answer in time, so the last answer is shown." }
+		: { state: "error", error: "Your connections and machines did not answer in time." };
 }
 
 /** How long a first read of what the default reads may take before it is said not to have answered. */

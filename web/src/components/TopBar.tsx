@@ -79,6 +79,7 @@ function ConnectionsStatus({ onFollow }: { onFollow(): void }) {
 			<StatusRow name="Plans and keys" to={{ name: "connections" }} onFollow={onFollow} {...row} />
 			{runs.state === "refused" ? <p className="menu-note">{runs.why}</p> : null}
 			{runs.state === "error" ? <p className="menu-note">Your connections could not be checked: {runs.error}</p> : null}
+			{runs.stale ? <p className="menu-note">{runs.stale}</p> : null}
 		</>
 	);
 }

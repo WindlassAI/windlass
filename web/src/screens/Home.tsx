@@ -113,6 +113,11 @@ function AccountLine({
 			) : (
 				<span className="tone-faint">Your connections could not be checked{connectLink("Open Connections")}</span>
 			)}
+			{runs.stale ? (
+				<span className="tone-faint" title={runs.stale}>
+					not checked again
+				</span>
+			) : null}
 		</p>
 	);
 }
