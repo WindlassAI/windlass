@@ -1330,15 +1330,15 @@ async function makeSession(
 				? windlassCredentials(await connections(), place.kind === "machine")
 				: null;
 		// Whether this agent can do this work here, in this profile (availability.ts). A work item is not watched, so
-		// it also needs its agent paid for already. The repository's network is judged above; an ACP agent's model's
-		// payer below, once its list is read; Windlass's model here, as asked (none asked is the account's default).
+		// it also needs its agent paid for already. The repository's network is judged above; an agent's model's
+		// payer below, once its list is read and the model that runs is chosen. What pays is judged before the model
+		// is: a model nothing here pays for is refused for that, whatever its list says.
 		const verdict = availability({
 			agent: harness,
 			role: item ? "quick" : "session",
 			place: machine ? { kind: "machine", machine } : { kind: "hosted", profiles },
 			profile: input.profile,
 			credentials: windlass ?? credentialsOf(credentials ?? []),
-			...(windlass && typeof input.model === "string" && { model: input.model }),
 			repo: false,
 		});
 		if (!verdict.ok) throw new UserError(refusalText(verdict), { code: REFUSAL_CODES[verdict.code] });
@@ -1379,8 +1379,11 @@ async function makeSession(
 				? initialHarnessModels(options ?? undefined)
 				: build
 					? standInModels("demo")
-					: await modelsOf(c, profile.demo);
+					: await modelsOf(c, profile.demo, windlass ? { onMachine: place.kind === "machine" } : undefined);
 		const model = modelInput(() => chosenModel(models, input.model), options && machine ? "bad_input" : undefined);
+		// Windlass's model as it will run: the one asked for, else the default of what pays for it here.
+		const unpaid = windlass && windlassRefusal(windlass, model);
+		if (unpaid) throw new UserError(unpaid, { code: "harness_signed_out" });
 		if (credentials && acp && !hostedPayer(acp.id, model, credentials))
 			throw new UserError(hostedKeyMessage(harness, model, (await connections()).chatgpt.plansAllowed), {
 				code: "harness_signed_out",

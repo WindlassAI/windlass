@@ -1287,7 +1287,7 @@ async function main(): Promise<void> {
 			}
 		};
 		/** A server as a deployment's: fake sandboxes, and the real sign-in with a Windlass of its own, pointed at the stand-in. It shares this process's secret, as two servers share theirs. */
-		const startServer = async () => {
+		const startServer = async (more: Record<string, string> = {}) => {
 			const started = spawn(process.execPath, ["--import", "tsx", "src/index.ts"], {
 				cwd: resolve(dirname(fileURLToPath(import.meta.url)), "../server"),
 				env: {
@@ -1308,6 +1308,7 @@ async function main(): Promise<void> {
 					WLP_FAKE_DELAY_MS: "2",
 					RIVETKIT_STORAGE_PATH: storage,
 					WLP_HTTP_PORT: String(httpPort),
+					...more,
 				},
 				stdio: ["ignore", "pipe", "pipe"],
 			});
@@ -1357,8 +1358,10 @@ async function main(): Promise<void> {
 			output.split("\n").filter(line => line.includes(`[wlp] ${what}`) && line.includes(`uid=${uid}`));
 
 		const client = createClient<Registry>(endpoint);
+		// This user may pay with plans on Hosted on the first server (WLP_PLAN_USERS); the second leaves them out.
+		const uid = "u_existing";
 		try {
-			await startServer();
+			await startServer({ WLP_PLAN_USERS: uid });
 			info(
 				`a server with fake sandboxes and the real sign-in: Windlass at ${binary}, its sign-in service the stand-in in this process`,
 			);
@@ -1368,7 +1371,6 @@ async function main(): Promise<void> {
 			// Attach a ChatGPT sign-in to an existing platform user, as `npx @windlassai/cli connect codex` does: the
 			// files Windlass saved on the person's computer go to the connect route. Its token is due (ten minutes left).
 			standin.expiresIn = 600;
-			const uid = "u_existing";
 			const { issueUserToken } = await import("../server/src/tokens.js");
 			const auth = { token: issueUserToken({ uid, email: "platform@example.invalid", demo: false }, 0) };
 			const user = client.user.getOrCreate([uid], { params: { token: auth.token } });
@@ -1455,27 +1457,14 @@ async function main(): Promise<void> {
 				String((unknownModel as Error | null)?.message),
 			);
 
-			// ---- a hosted turn pays with the ChatGPT plan, which WLP_PLAN_USERS (unset on this server) leaves this user out of
+			// ---- a hosted session, made while the ChatGPT plan pays for this user's hosted turns
 			const profiles = (await (await fetch(`http://127.0.0.1:${httpPort}/platform/info`)).json()) as {
 				profiles?: Array<{ id: string; available: boolean }>;
 			};
 			const profile = profiles.profiles?.find(entry => entry.available)?.id ?? "docker-windlass-sandbox";
 			const session = await user.createSession({ profile: profile as never });
-			const sessionHandle = client.agentSession.get([uid, session.id], { params: { token: auth.token } });
-			const refused = (await caught(sessionHandle.prompt({ text: "hello" }))) as (Error & { code?: string }) | null;
-			await wait(500);
-			expect(
-				"a hosted Windlass turn of a user WLP_PLAN_USERS leaves out is refused with the plan's sentence, and is handed no token",
-				refused?.code === "harness_signed_out" &&
-					/ChatGPT plan isn't enabled for hosted runs on this account/.test(refused.message) &&
-					linesOf("token.handed", uid).length === 0 &&
-					standin.count("refresh_token") === 1,
-				`${refused?.code}: ${refused?.message}; ${linesOf("token.handed", uid).length} hand-over, ${standin.count("refresh_token")} refresh`,
-			);
-			await wait(1_000);
-			await user.deleteSession(session.id).catch(() => undefined);
 
-			// ---- the server dies; another takes its place
+			// ---- the server dies; another takes its place, with WLP_PLAN_USERS unset: plans pay for nobody's hosted turns
 			await killServer("SIGKILL");
 			await startServer();
 			const afterDeath = await second.accessToken(uid);
@@ -1491,6 +1480,38 @@ async function main(): Promise<void> {
 				"and it wakes with the account's models: they are served from the actor's storage, and Windlass is not asked again",
 				afterWake.source === "account" && afterWake.fetchedAt === lists[0]!.fetchedAt && standin.count("models") === 1,
 			);
+
+			// ---- the ChatGPT plan no longer pays for this user's hosted turns. What pays is judged before the model:
+			// whichever model is named, nothing pays for it here, and that is what the person can act on.
+			const planOff = /^Your ChatGPT plan isn't enabled for hosted runs on this account\./;
+			const launched = (await caught(user.createSession({ profile: profile as never }))) as
+				| (Error & { code?: string })
+				| null;
+			const unknownHere = (await caught(user.createSession({ profile: profile as never, model: "gpt-6-sol" }))) as
+				| (Error & { code?: string })
+				| null;
+			expect(
+				"a hosted Windlass session of a user WLP_PLAN_USERS leaves out is refused at launch with the plan's sentence, before its model is judged",
+				launched?.code === "harness_signed_out" &&
+					planOff.test(launched.message) &&
+					unknownHere?.code === "harness_signed_out" &&
+					planOff.test(unknownHere.message),
+				`${launched?.code}: ${launched?.message}; ${unknownHere?.code}: ${unknownHere?.message}`,
+			);
+			// The session made while plans paid: its turn finds the same, and is handed no token.
+			const sessionHandle = client.agentSession.get([uid, session.id], { params: { token: auth.token } });
+			const refused = (await caught(sessionHandle.prompt({ text: "hello" }))) as (Error & { code?: string }) | null;
+			await wait(500);
+			expect(
+				"a hosted Windlass turn of a user WLP_PLAN_USERS leaves out is refused with the plan's sentence, and is handed no token",
+				refused?.code === "harness_signed_out" &&
+					planOff.test(refused.message) &&
+					linesOf("token.handed", uid).length === 0 &&
+					standin.count("refresh_token") === 1,
+				`${refused?.code}: ${refused?.message}; ${linesOf("token.handed", uid).length} hand-over, ${standin.count("refresh_token")} refresh`,
+			);
+			await wait(1_000);
+			await user.deleteSession(session.id).catch(() => undefined);
 
 			// Everything the engine wrote, while the sign-in is there: it is in it sealed, and nothing of it is readable.
 			let files = 0;

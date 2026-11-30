@@ -203,9 +203,9 @@ test("hosted pickers take a plan first, then a key, and a plan only for its own 
 	assert.equal(hostedCatalog("claude", [chatgpt]), undefined);
 	// Windlass runs on the ChatGPT plan its own way: the plan adds nothing to its Settings-key models.
 	assert.equal(hostedCatalog("windlass", [chatgpt]), undefined);
-	assert.equal(hostedAgentProblem("claude", [plan], true), null);
-	assert.equal(hostedAgentProblem("codex", [chatgpt], true), null);
-	assert.match(hostedAgentProblem("opencode", [plan], true) ?? "", /key on Connections/);
+	assert.equal(hostedAgentProblem("claude", [plan], true, true), null);
+	assert.equal(hostedAgentProblem("codex", [chatgpt], true, true), null);
+	assert.match(hostedAgentProblem("opencode", [plan], true, true) ?? "", /key on Connections/);
 });
 
 test("without a ChatGPT plan Windlass offers the keys' models alone and starts on one of them", async () => {
@@ -721,6 +721,7 @@ test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN
 	const { writeChatgptSignIn } = await import("../server/src/credentials/plans.js");
 	const { readPaying } = await import("../server/src/credentials/index.js");
 	const { windlassCredentials, windlassRefusal } = await import("../server/src/sandbox/availability.js");
+	const { windlassProvider } = await import("../server/src/sandbox/harnesses.js");
 	const a = account("plan-check-a"),
 		off = account("plan-check-off");
 	t.after(() => {
@@ -747,10 +748,7 @@ test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN
 			},
 			// As the user actor answers it: the launch check's sentence, from what the account connects now.
 			internalWindlassRefusal: async (input: { model: string; onMachine: boolean }) =>
-				windlassRefusal(
-					windlassCredentials(await readPaying(who.context.db, uid), input.onMachine),
-					input.model,
-				),
+				windlassRefusal(windlassCredentials(await readPaying(who.context.db, uid), input.onMachine), input.model),
 		};
 		const ctx = { client: () => ({ user: { get: () => actor } }), vars: {} };
 		return (model: string, extra: object = {}, pinned?: object, keyOnce?: boolean) =>
@@ -851,12 +849,14 @@ test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN
 		/The plan for this turn changed or was removed/,
 	);
 
-	// Off for an account that never connected the plan: it hears what pays for the model, as at launch, not that a plan is off.
+	// Off for an account that never connected the plan: it hears what pays for the model, as at launch, not that a plan is
+	// off, and is not offered a plan it may not use here.
 	const offTurn = resolver(off, "plan-check-off");
 	await assert.rejects(
 		offTurn("gpt-5.5"),
 		(error: Error & { code?: string }) =>
-			/^Nothing connected can pay for gpt-5\.5 with Windlass\. Connect your ChatGPT plan/.test(error.message) &&
+			error.message ===
+				"Nothing connected can pay for gpt-5.5 with Windlass. Choose a model of one of your keys, or run Windlass on your own machine." &&
 			error.code === "harness_signed_out",
 	);
 	// Off for an account: its sign-in is still there, but no hosted Windlass turn pays with it; its key still does.
@@ -871,6 +871,21 @@ test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN
 		return true;
 	});
 	await assert.rejects(offTurn("gpt-5.5", {}, { model: "gpt-5.5" }), /isn't enabled for hosted runs/);
+	// Launched on Hosted with no model named, it runs its key's model: there the sign-in counts as signed out, so the
+	// account's default is the key's (`modelsOf` with the place), and what launch judges is what runs.
+	const { modelsOf } = await import("../server/src/actors/user/signin.js");
+	off.sql
+		.prepare("UPDATE model_provider SET checked_at = 2, models = ?, windlass_models = ? WHERE provider = 'openai'")
+		.run(JSON.stringify(["gpt-5.5"]), JSON.stringify(["gpt-5.5"]));
+	const onHosted = await modelsOf({ ...off.context, key: ["plan-check-off"] } as never, false, { onMachine: false });
+	assert.ok(windlassProvider(onHosted.defaultModel), onHosted.defaultModel);
+	assert.equal(
+		windlassRefusal(
+			windlassCredentials(await readPaying(off.context.db, "plan-check-off"), false),
+			onHosted.defaultModel,
+		),
+		null,
+	);
 	assert.deepEqual(await offTurn("openai/gpt-5.5"), {
 		model: "openai/gpt-5.5",
 		key: { provider: "openai", generation: "key-g" },
