@@ -201,6 +201,7 @@ import { initialSessionModes } from "../sandbox/profiles.js";
 import { type Code, availability, availableProfiles, credentialsOf, refusalText } from "../sandbox/availability.js";
 import { codexModes } from "../sandbox/codex-modes.js";
 import {
+	DEFAULT_AGENT,
 	capabilitiesOf,
 	connectedAgent,
 	hostedCatalog,
@@ -1234,7 +1235,7 @@ async function makeSession(
 	const harness =
 		input.harness ??
 		(profile.demo
-			? "windlass"
+			? DEFAULT_AGENT
 			: connectedAgent(await hostedCredentials(c.db, c.key[0]!), (await loadChatgptSignIn(c.db)) !== null));
 	if (knownHarness(harness) === null) throw new UserError("Choose an available harness.", { code: "bad_input" });
 	// The ACP agent's record; null for Windlass.

@@ -252,7 +252,7 @@ describe("the start composer", () => {
 			mode: "full",
 		});
 		expect(created[0]?.place).toBeUndefined();
-		expect(created[0]?.harness).toBeUndefined();
+		expect(created[0]?.harness).toBe("windlass");
 		expect(prompted).toEqual([expect.objectContaining({ text: "Run the tests and fix what fails" })]);
 		expect(prompted[0]?.effort).toBeUndefined();
 		expect(location.pathname).toMatch(/^\/agents\/[0-9a-f]+$/);

@@ -163,11 +163,12 @@ it("moves from the repository to the agents to a first item, filed through the e
 	}));
 	await click("Start item");
 	await settle(30);
-	// An OpenAI key pays for Windlass, which is preferred wherever it can run: no other agent is named.
+	// An OpenAI key pays for Windlass, which is preferred wherever it can run, and is named.
 	expect(filed).toMatchObject([
 		{
 			repository: { id: 7101 },
 			title: "Fix #142: Tide table shows yesterday after midnight UTC",
+			harness: "windlass",
 			mode: "single",
 			start: true,
 		},
