@@ -63,7 +63,7 @@ describe("the mock's machines", () => {
 	});
 
 	it("launches an agent on a machine with one of its sandboxes, outside the day's sandbox time", async () => {
-		const mock = createMockClient({ pace: 0, usage: "used" });
+		const mock = withChatgpt(createMockClient({ pace: 0, usage: "used" }));
 		const user = mock.user(auth);
 		const made = await user.createSession({
 			place: { kind: "machine", machineId: "m_nas" },
@@ -94,7 +94,8 @@ describe("the mock's machines", () => {
 
 	it("fails a turn at once with the server's sentence when the agent's machine is offline or removed, and its snapshot says so", async () => {
 		const failed = async (machineSession: MockMachineSession) => {
-			const mock = createMockClient({ pace: 0, machineSession });
+			const mock = withChatgpt(createMockClient({ pace: 0, machineSession }));
+			mock.mockChatgpt(auth);
 			const session = mock.session(auth, "nas-tests");
 			const seen: { machine?: unknown; message?: string | null } = {};
 			const close = session.open({
@@ -152,7 +153,7 @@ describe("the mock's machines", () => {
 	it("starts a turn on a machine when the hosted agents working are at the ceiling", async () => {
 		vi.useFakeTimers();
 		try {
-			const mock = createMockClient({});
+			const mock = withChatgpt(createMockClient({}));
 			const user = mock.user(auth);
 			const settle = async <T>(promise: Promise<T>) => {
 				await vi.advanceTimersByTimeAsync(400);

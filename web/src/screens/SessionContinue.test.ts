@@ -15,6 +15,7 @@ import { saveAuth } from "../lib/authStore";
 import { AppProvider } from "../state/app";
 import { useSession } from "../state/hooks";
 import { Session } from "./Session";
+import { withChatgpt } from "../test/connected";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 HTMLDialogElement.prototype.showModal ??= function () {
@@ -48,7 +49,7 @@ async function wait(steps = 8): Promise<void> {
 }
 
 async function signIn(): Promise<void> {
-	client = createMockClient({ origin: "http://localhost:5173", machine: "online" });
+	client = withChatgpt(createMockClient({ origin: "http://localhost:5173", machine: "online" }));
 	const begun = client.login.start();
 	vi.advanceTimersByTime(1000);
 	const { redirectPrefix, url } = await begun;
