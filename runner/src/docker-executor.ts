@@ -1168,6 +1168,10 @@ export class Executor extends MachineDocker {
 			if (box.sessionId === sessionId) {
 				this.requireRelaySession(box);
 				this.requireProfile(box.profile);
+				// A container keeps the isolation profile it was made with (its run flags): never hand it to another.
+				// Refuse rather than remove it, so the kept workspace survives for the owner to save.
+				if (box.profile !== profile)
+					throw new Refusal("This session already has a sandbox with a different isolation profile.");
 				this.requireEgress(box);
 				if (box.harness !== harness) throw new Refusal("This session already has a sandbox with a different harness.");
 				if (!box.workspaceChecked) {

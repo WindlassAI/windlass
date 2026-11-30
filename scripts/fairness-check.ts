@@ -234,3 +234,38 @@ test("a snapshot during attach still waits for the first machine profile", async
 		await attach;
 	}
 });
+
+test("a kept sandbox is reused only by a session asking for the profile it was made with", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "wlp-profile-"));
+	const path = process.env.PATH;
+	process.env.WLP_RUNNER_STATE_DIR = dir;
+	const { Executor } = await import("../runner/src/docker-executor.js");
+	const { bubblewrap, externalId } = await import("../runner/src/policy.js");
+	try {
+		// Columns: name|state|session|profile|harness|egress|relay-session|slots. The last row has no profile label.
+		const rows = [
+			"wlp-session-aaaaaaaaaaaa|running|s_hardened|docker-hardened||||1",
+			`wlp-session-bbbbbbbbbbbb|running|s_inner|${bubblewrap}||||1`,
+			"wlp-session-cccccccccccc|running|s_unlabelled|||||1",
+		];
+		writeFileSync(join(dir, "ps.out"), rows.join("\n") + "\n");
+		writeFileSync(
+			join(dir, "docker"),
+			'#!/bin/sh\ncase "$1" in\n  ps) cat "$(dirname "$0")/ps.out" ;;\n  system) printf "HTTP/1.1 200 OK\\r\\n\\r\\n" ;;\n  *) exit 1 ;;\nesac\n',
+			{ mode: 0o755 },
+		);
+		process.env.PATH = dir + ":" + path;
+		const owner = new Executor(identity, {}, false, false, ["docker-hardened", bubblewrap]);
+		assert.equal(await owner.existing("s_hardened", "docker-hardened"), externalId(identity.machineId, "aaaaaaaaaaaa"));
+		assert.equal(await owner.existing("s_inner", bubblewrap), externalId(identity.machineId, "bbbbbbbbbbbb"));
+		await assert.rejects(owner.existing("s_hardened", bubblewrap), /different isolation profile/);
+		await assert.rejects(owner.existing("s_inner", "docker-hardened"), /different isolation profile/);
+		// A container without a recognised profile label is never adopted, so no session is handed it.
+		for (const profile of ["docker-hardened", bubblewrap] as const)
+			assert.equal(await owner.existing("s_unlabelled", profile), undefined);
+		assert.ok(!owner.report().sandboxes.some(box => box.sessionId === "s_unlabelled"));
+	} finally {
+		process.env.PATH = path;
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
