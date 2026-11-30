@@ -489,6 +489,8 @@ function summaryFields(item: ItemSummary): ItemSummary {
 		parent: item.parent ?? null,
 		origin: item.origin ?? null,
 		...(item.schedule && { schedule: item.schedule }),
+		...(item.hook && { hook: item.hook }),
+		...(item.fromOthers && { fromOthers: item.fromOthers }),
 		state,
 		wait,
 		question,
