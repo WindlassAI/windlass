@@ -384,8 +384,9 @@ await check("repo-setup: draft guides with imported notes and delete them on clo
 						proposal.description === FILED_TEXT_WITHHELD && proposal.body === FILED_TEXT_WITHHELD,
 						"A skill's filed text was stored while notes were selected.",
 					);
+					// With notes selected the smoke check's reason names neither the filed command nor its output.
 					const reason = proposal.path.includes("/bad-read/")
-						? "Smoke check `test -f src` exited 1."
+						? "Smoke check exited 1."
 						: proposal.path.includes("/bad-reference/")
 							? "a path it names is missing"
 							: proposal.path.includes("/unreviewed/")
@@ -403,8 +404,7 @@ await check("repo-setup: draft guides with imported notes and delete them on clo
 					"Missing static drop reason.",
 				);
 				assert(
-					filing.droppedBySmoke.length === 1 &&
-						filing.droppedBySmoke[0].reason === "Smoke check `test -f src` exited 1.",
+					filing.droppedBySmoke.length === 1 && filing.droppedBySmoke[0].reason === "Smoke check exited 1.",
 					"Missing smoke failure.",
 				);
 			}

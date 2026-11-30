@@ -1771,6 +1771,7 @@ test("the wiring turn reads only, resolves its evidence in the checkout and neve
 		directory: "/tmp/wlp-transport-x",
 		sandbox,
 		signal: outer.signal,
+		events: "windlass" as "windlass" | "acp",
 		redact: (s: string) => s.replaceAll("saved-value", "[redacted]"),
 		excluded: (text: string) => text.includes("Use the staging database"),
 	};
@@ -1820,7 +1821,48 @@ test("the wiring turn reads only, resolves its evidence in the checkout and neve
 	);
 	assert.deepEqual(result.diagnosis.notes, { returned: 3, kept: 1, dropped: 2 });
 	assert.equal(result.diagnosis.outcome, "ran");
+	assert.equal(result.diagnosis.readOnly, "tools");
 	assert.match(runs[0], /^cd -- '\/tmp\/wlp-transport-x\/repo'/);
+	// An ACP agent: no onEvent (its harness refuses one) and no platform tool; its reply is read from its message
+	// chunks, which the session still sees only as it sees any setup draft's updates.
+	const passed: string[] = [];
+	const acpInput = {
+		prompt: "draft prompt",
+		windlassSessionId: "drafter",
+		signal: AbortSignal.any([outer.signal]),
+		onSetup: async () => "filed",
+		onAsk: async () => "asked",
+		onRequestSecret: async () => "asked",
+		onAcpUpdate: (update: AcpUpdate) => passed.push(update.sessionUpdate),
+	} as unknown as RunTurnInput;
+	const json = "```json\n" + JSON.stringify(notes) + "\n```";
+	const acp = await runWiring({ history, tracked }, { ...setup, events: "acp" }, acpInput, async turn => {
+		seen.push(turn);
+		const chunk = (text: string): AcpUpdate => ({
+			sessionUpdate: "agent_message_chunk",
+			content: { type: "text", text },
+		});
+		turn.onAcpUpdate?.(chunk("Reading the index."));
+		turn.onAcpUpdate?.({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Read src/index.ts" });
+		for (let at = 0; at < json.length; at += 40) turn.onAcpUpdate?.(chunk(json.slice(at, at + 40)));
+		turn.onAcpUpdate?.({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "[1]" } });
+		return ended;
+	});
+	const acpTurn = seen.at(-1)!;
+	assert.equal(acpTurn.onEvent, undefined);
+	assert.ok(["onSetup", "onAsk", "onRequestSecret"].every(k => acpTurn[k as keyof RunTurnInput] === undefined));
+	assert.equal(acpTurn.windlassSessionId, undefined);
+	assert.deepEqual(
+		acp.notes.map(n => n.title),
+		["Add a writer"],
+	);
+	assert.deepEqual([acp.diagnosis.outcome, acp.diagnosis.readOnly], ["ran", "instruction"]);
+	assert.deepEqual(passed, [
+		"agent_message_chunk",
+		"tool_call",
+		...Array(Math.ceil(json.length / 40)).fill("agent_message_chunk"),
+		"agent_thought_chunk",
+	]);
 	// Its own deadline or a failure leaves the draft without notes; stopping the setup stops it.
 	const timedOut = await runWiring({ history, tracked }, setup, input, async () => ({ ...ended, timedOut: true }));
 	assert.equal(timedOut.diagnosis.outcome, "timed_out");
@@ -1959,6 +2001,11 @@ test("skills are kept only with a runnable check, and every drop records its rea
 	);
 	assert.equal(smokeFailure("test -f src", { ...exec, exitCode: 1 }), "Smoke check `test -f src` exited 1.");
 	assert.equal(smokeFailure("test -f src", { ...exec, timedOut: true }), "Smoke check `test -f src` timed out.");
+	// With notes selected, neither the filed command nor what it printed is stored.
+	assert.equal(
+		smokeFailure("ls -- src/gone.js", { ...exec, exitCode: 2, stderr: "ls: src/gone.js: No such file" }, true),
+		"Smoke check exited 2.",
+	);
 	// With skills turned off on the server, the draft is asked for none and any skill filed anyway is dropped with that reason.
 	const off = new SetupPhase("model", s => s);
 	const offStats = off.startSkillFiling([files[0]!], true);

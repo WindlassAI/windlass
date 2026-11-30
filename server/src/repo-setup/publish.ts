@@ -107,6 +107,8 @@ export interface SetupTurn {
 	notes: SetupNote[];
 	/** The history for the wiring pass, or why the pass is skipped. */
 	wiring: WiringInputs | string;
+	/** How the setup agent's turns report what it says: Windlass's events or an ACP agent's updates (harnesses.ts). */
+	events: "windlass" | "acp";
 	/** Tells the readiness view which step of setup is running. */
 	progress(step: SetupProgress): void;
 	redact(text: string): string;
@@ -262,7 +264,7 @@ export async function checkSetupFiling(
 		signal.throwIfAborted();
 		if (check.exitCode === 0 && !check.timedOut && !check.aborted) draft.skills.set(path, "ran");
 		else {
-			dropSkill(stats, "droppedBySmoke", path, smokeFailure(command, check));
+			dropSkill(stats, "droppedBySmoke", path, smokeFailure(command, check, turn.notes.length > 0));
 			draft.skills.delete(path);
 			draft.files.delete(path);
 		}
@@ -271,14 +273,20 @@ export async function checkSetupFiling(
 	return draft;
 }
 
+/**
+ * Why a skill's smoke check dropped it. With notes selected for the run the command (a line of the filed skill) and
+ * what it printed are left out, as every stored text of a filing is (phase.ts `SetupPhase.filed`).
+ */
 export function smokeFailure(
 	command: string,
 	check: { exitCode: number | null; timedOut: boolean; aborted: boolean; stdout: string; stderr: string },
+	withheld = false,
 ) {
-	if (check.timedOut) return `Smoke check \`${command}\` timed out.`;
-	if (check.aborted) return `Smoke check \`${command}\` was interrupted.`;
-	const said = (check.stderr.trim() || check.stdout.trim()).split("\n")[0].slice(0, 160);
-	return `Smoke check \`${command}\` exited ${check.exitCode ?? "without a status"}${said ? ": " + said : "."}`;
+	const named = withheld ? "Smoke check" : `Smoke check \`${command}\``;
+	if (check.timedOut) return `${named} timed out.`;
+	if (check.aborted) return `${named} was interrupted.`;
+	const said = withheld ? "" : (check.stderr.trim() || check.stdout.trim()).split("\n")[0].slice(0, 160);
+	return `${named} exited ${check.exitCode ?? "without a status"}${said ? ": " + said : "."}`;
 }
 
 export function setupBodies(

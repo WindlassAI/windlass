@@ -98,12 +98,16 @@ async function wiring(
 			directory: turn.directory,
 			sandbox: turn.sandbox,
 			signal: input.signal!,
+			events: turn.events,
 			redact: turn.redact,
+			// On every agent: only the draft may classify the owner's notes, and an ACP draft stores none of their text.
 			excluded: text => observation.quotesNotes(text),
 		},
 		{ ...input, ...phase(Date.now() + WIRING_MS) },
 		run,
 	);
+	// An ACP agent's wiring turn could start processes (it is read-only by instruction only): none is left to file the draft.
+	await clearProcesses(turn);
 	observation.wiring = diagnosis;
 	return turn.redact(wiringDraftLines(notes, turn.request.skills !== false));
 }

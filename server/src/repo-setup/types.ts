@@ -16,6 +16,11 @@ export interface SkillFiling {
 export interface WiringDiagnosis {
 	outcome: "ran" | "skipped" | "failed" | "timed_out";
 	reason?: string;
+	/**
+	 * `tools`: Windlass ran it with only `ls` and `read`. `instruction`: an ACP agent ran it with its own tools, shell
+	 * included, and was only told to read (wiring.ts `wiringReadOnly`). Absent when the pass was skipped before a turn.
+	 */
+	readOnly?: "tools" | "instruction";
 	/** Notes the agent returned, kept with resolving evidence, and dropped. */
 	notes: { returned: number; kept: number; dropped: number };
 	ms: number;

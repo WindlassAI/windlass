@@ -1354,6 +1354,7 @@ export async function prepareSetup(
 					"The repository history could not be read.");
 		l.setupTurn = {
 			wiring: history,
+			events: l.caps.events,
 			progress: step => setupProgress(c, meta, step),
 			savedCommands,
 			app,
