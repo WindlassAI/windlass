@@ -16,6 +16,9 @@
  * A server has one setting besides: its tools run without asking. The dialog says what that does,
  * what it does not, and what it risks, before it is saved.
  *
+ * Only the agents whose record takes the person's servers get them (`userServerAgents`), and the list
+ * names the others.
+ *
  * Windlass starts a server of its user's own configuration without asking, in every session. There
  * is no question to say what such a server gets, as there is for one a repository names, so the
  * dialog says it before the server is saved, in that question's words (`AccountSettings.serverReach`),
@@ -28,6 +31,7 @@
 import { MAX_SERVER_NAME_CHARS, type AccountSettings, type PersonalServer } from "@contract";
 import { useId, useState } from "react";
 import { createPortal } from "react-dom";
+import { userServerAgents } from "../../../server/src/sandbox/harnesses.js";
 import { useApp, useAuth } from "../state/app";
 import { Dialog } from "./Dialog";
 import { WarnIcon } from "./Icons";
@@ -620,6 +624,16 @@ function Server({ server, onChange }: { server: PersonalServer; onChange(): void
 }
 
 /** The section of the settings page: `onChanged` is handed the settings as a save or a delete left them. */
+/** "Tools for Windlass. … Claude Code, OpenCode and Codex do not get them." */
+function serversLede(): string {
+	const { given, withheld } = userServerAgents();
+	const and = (names: string[]) =>
+		names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
+	const own = withheld.length === 0 ? "every agent" : and(given);
+	const without = withheld.length ? ` ${and(withheld)} do${withheld.length === 1 ? "es" : ""} not get them.` : "";
+	return `Tools for ${own}. These servers start without asking.${without}`;
+}
+
 export function PersonalServers({
 	settings,
 	onChanged,
@@ -646,7 +660,7 @@ export function PersonalServers({
 					Add…
 				</button>
 			</h3>
-			<p className="usage-lede">Tools for every agent. These servers start without asking.</p>
+			<p className="usage-lede">{serversLede()}</p>
 			{servers.length === 0 ? (
 				<p className="usage-empty">No servers saved.</p>
 			) : (

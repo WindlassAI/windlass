@@ -18,7 +18,6 @@ import {
 	checkPlacedFor,
 	runFor,
 	runPlace,
-	startedOn,
 	type PlacedRun,
 	type RunContext,
 } from "../factory/resolve-run.js";
@@ -272,7 +271,7 @@ import {
 	saveRepoSecret,
 	sealSecret,
 } from "../repo-secrets.js";
-import { criticSessionId, plannerSessionId } from "../factory/feature-ids.js";
+import { criticSessionId } from "../factory/feature-ids.js";
 import {
 	DEFAULTS_TABLE,
 	migrateDefaults,
@@ -2982,55 +2981,12 @@ export const user = actor({
 		 * isolation, repository and agent, on the planning model. The item's own session only ever builds, so a
 		 * builder never goes on from a planner's conversation.
 		 */
-		internalPlanner: async (
+		internalPlanner: (
 			c,
 			builderId: string,
 			context: RunContext,
 			binding: import("../factory/intake.js").SessionBinding,
-		): Promise<void> => {
-			requireServiceFor(c, "call");
-			const builder = c.vars.sessions.get(builderId),
-				profile = c.vars.profile;
-			if (!profile || !builder?.item || builder.item.role === "reviewer" || !builder.repository)
-				throw new UserError("This item's session is gone, so its planner cannot start.", { code: "session_not_found" });
-			const sessionId = plannerSessionId(builder.item.id);
-			if (c.vars.sessions.has(sessionId)) return;
-			const { id, branch } = builder.repository;
-			// The planner's run at the builder's place and on its agent (`startedOn`), held to that place's list
-			// (`runFor`), as every session's is: a saved model or effort that place does not take gives way, and what
-			// pays is judged at launch (`windlassLaunchRefusal`), its refusal the planning turn's sentence.
-			const at = builder.place.kind;
-			const run = runFor(
-				startedOn(context, builder),
-				"planner",
-				await modelsOf(c, profile.demo, { onMachine: at === "machine" }),
-				at,
-			);
-			await makeSession(
-				c,
-				profile,
-				{
-					title: builder.title,
-					place: builder.place,
-					profile: builder.profile,
-					harness: run.agent,
-					repository: { id, branch },
-				},
-				null,
-				{
-					sessionId,
-					itemId: builder.item.id,
-					role: "builder",
-					planner: true,
-					payer: run.payer,
-					// The repository is reached as the item's builder reached it: the issue's installation, or the GitLab project.
-					...(binding.issue && { issue: binding.issue }),
-					...(binding.gitlab && { gitlab: binding.gitlab }),
-					run,
-					hostedSize: builder.hostedSize,
-				},
-			);
-		},
+		) => itemActions.internalPlanner(c, { builderId, context, binding }, itemSession(c)),
 
 		internalRepositoryAutonomy: async (c, key: string | GithubId) => {
 			requireService(c);

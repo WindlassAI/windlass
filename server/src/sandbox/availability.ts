@@ -22,6 +22,7 @@ import {
 } from "../contract.js";
 import { isPlanProvider } from "../contract/connect.js";
 import { isolationName } from "../contract/isolation.js";
+import { ModelProblem, checkItemEffort, chosenModel } from "../account-models.js";
 import { payWithFor } from "../pay-with.js";
 import {
 	PAY_WITH_HINT,
@@ -164,9 +165,9 @@ export type Code =
 export type NoteCode =
 	| "works_without_asking"
 	| "leaving_sandbox_ends_step"
+	| "checks_sandboxed"
 	| "no_screenshots"
 	| "publish_asks_every_time"
-	| "checks_left_to_ci"
 	| "own_mcp_servers_not_passed"
 	| "first_prompt_refused";
 
@@ -341,13 +342,15 @@ function hostedCredentials(agent: AcpProfile["id"], credentials: Credentials): H
 }
 
 /**
- * The machine profiles an agent does unattended work in, its own default first. A part of a Plan-first item, or a
- * repair, does not run where the agent's commands are in its own sandbox (Codex in Strict): the platform runs no
- * checks on what it changed there, and a request to leave the sandbox would end the part.
+ * The machine profiles an agent does unattended work in, the one taken first when none is chosen first: the
+ * agent's own default (`itemProfiles`) for a Quick item. A part of a Plan-first item, or a repair, takes first one
+ * where the agent's commands are not in its own sandbox (Codex: Open), where its work and checks have the network;
+ * Strict is its explicit choice.
  */
 function unattendedProfiles(acp: AcpProfile, role: Role): SandboxProfileId[] {
-	const part = role === "part" || role === "repair";
-	return itemProfiles(acp.id).filter(p => acp.profiles.includes(p) && !(part && acp.sandboxedOn.includes(p)));
+	const profiles = itemProfiles(acp.id).filter(p => acp.profiles.includes(p));
+	if (role !== "part" && role !== "repair") return profiles;
+	return [...profiles.filter(p => !acp.sandboxedOn.includes(p)), ...profiles.filter(p => acp.sandboxedOn.includes(p))];
 }
 
 /**
@@ -472,6 +475,29 @@ export function windlassLaunchRefusal(
 	return windlassRefusal(credentials, typeof asked === "string" && asked !== "" ? asked : models.defaultModel);
 }
 
+/**
+ * Why Windlass's run cannot launch at its place, in words and code, as the launch refuses it (user.ts `makeSession`):
+ * what pays first (`windlassLaunchRefusal`), then the model and the effort against the place's list (`chosenModel`,
+ * `checkItemEffort`). Null where it launches. Filing a Plan-first item asks it of the planner's run, which its own
+ * session meets only later (user.ts `internalPlanner`), so the filing refuses what that launch would.
+ */
+export function windlassLaunchProblem(
+	credentials: Credentials | null,
+	models: ModelList,
+	run: { model: string | null; effort: string | null },
+): { message: string; code: "harness_signed_out" | ModelProblem["code"] } | null {
+	const unpaid = windlassLaunchRefusal(credentials, models, run.model);
+	if (unpaid) return { message: unpaid, code: "harness_signed_out" };
+	try {
+		const model = chosenModel(models, run.model ?? undefined);
+		if (run.effort !== null) checkItemEffort(models, model, run.effort, false);
+		return null;
+	} catch (error) {
+		if (error instanceof ModelProblem) return { message: error.message, code: error.code };
+		throw error;
+	}
+}
+
 function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {
 	const { agent, role, place } = ask;
 	const acp = machineHarness(agent);
@@ -487,12 +513,15 @@ function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {
 		});
 	if (unattended(role) && sandboxed)
 		notes.push({ code: "leaving_sandbox_ends_step", message: `If ${name} asks to leave its sandbox, the step ends.` });
+	if (sandboxed && caps.checks === "platform")
+		notes.push({
+			code: "checks_sandboxed",
+			message: `The platform runs your repository's saved checks in a sandbox like ${name}'s: without network or environment variables, and with the home's caches read-only.`,
+		});
 	if (unattended(role) && !caps.reportScreenshots)
 		notes.push({ code: "no_screenshots", message: `${name} files no screenshots with its report.` });
 	if (acp && caps.platformTools.includes("publish"))
 		notes.push({ code: "publish_asks_every_time", message: `${name} asks you every time it wants to publish.` });
-	if (caps.checks === "none" || (caps.checks === "platform" && sandboxed))
-		notes.push({ code: "checks_left_to_ci", message: "Your repository's saved checks are not run here: CI decides." });
 	if (caps.userServers === "none")
 		notes.push({ code: "own_mcp_servers_not_passed", message: `Your own MCP servers are not passed to ${name}.` });
 	const entry = place.kind === "machine" ? place.machine.harnesses?.find(h => h.id === agent) : undefined;
@@ -628,7 +657,7 @@ function judge(ask: Ask, profile: SandboxProfileId): Availability {
 	return { ok: false, code: found.code, message: rule.says(words), ...(fix && { fix }) };
 }
 
-/** The profiles the place lists, the agent's own default for unattended work first (`itemProfiles`: Codex's is Strict). */
+/** The profiles the place lists, the one for unattended work first (`unattendedProfiles`: Codex's is Strict for a Quick item, Open for a part). */
 function candidates(ask: Omit<Ask, "profile">): SandboxProfileId[] {
 	const listed = (ask.place.kind === "hosted" ? ask.place.profiles : ask.place.machine.profiles).map(p => p.id);
 	const acp = machineHarness(ask.agent);
