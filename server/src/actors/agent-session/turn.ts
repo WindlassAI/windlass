@@ -5,13 +5,7 @@ import { SETUP_TURN_MS } from "../user-readiness.js";
 import { isGuide } from "../../repo-setup/guide-check.js";
 import { SetupPhase, setupAccounting } from "../../repo-setup/phase.js";
 import { REVIEW_MS, reviewSetup } from "../../repo-setup/review.js";
-import {
-	PUBLISH_RESERVE_MS,
-	publishLimit,
-	publishSetup,
-	SetupUnopenedProblem,
-	type SetupTurn,
-} from "../../repo-setup/publish.js";
+import { PUBLISH_RESERVE_MS, publishLimit, publishSetup, type SetupTurn } from "../../repo-setup/publish.js";
 import { privateLine, type AcceptedDraft } from "../../repo-setup/filing.js";
 import { openNote } from "../../repo-setup/notes.js";
 import { fileReadiness } from "../../factory/readiness-filing.js";
@@ -126,7 +120,6 @@ import type { Ctx, SessionMeta, ActiveTurn, HeldSecrets } from "./state.js";
 import { runnerLink, layerOf, machineOf } from "./runner.js";
 import { publish } from "./summary.js";
 import { platformNotes, saveBackup, dropWorkspace } from "./workspace.js";
-import { errorText } from "../../util.js";
 import {
 	tail,
 	TurnProblem,
@@ -1333,7 +1326,6 @@ export async function prepareSetup(
 			directory: common.reviewDirectory,
 			notes: inputs,
 			redact: s => held.redactor.text(s),
-			forgetUnopened: unopened => userActor(c, meta.uid).internalSetupUnopenedGone(meta.sessionId, unopened),
 		};
 		t.text +=
 			"\nRepository: " +
@@ -1664,14 +1656,12 @@ async function publishSetupGuides(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 	const limit = publishLimit(t.turnEndsAt, Date.now());
 	const { noteIds } = setupTurn.request;
 	if (noteIds.length) await secretsActor(c, meta.uid, meta.sessionId).internalSetupNoteFiles(meta.sessionId, noteIds);
-	const publication = await publishSetup(setupTurn, accepted, signal, limit).catch(async (error: unknown) => {
-		// The commit is at GitHub without a pull request that shows it: the next run takes it up, once it is recorded.
-		if (error instanceof SetupUnopenedProblem) throw await recordUnopened(c, meta, error);
-		throw error;
-	});
+	const published = await publishSetup(setupTurn, accepted, signal, limit);
 	t.setupStage = "record";
-	if (!publication) note(c, t.turn, "info", "The guides are already up to date: nothing was published.");
-	else
+	if (!published) note(c, t.turn, "info", "The guides are already up to date: nothing was published.");
+	else {
+		const { warning, ...publication } = published;
+		if (warning) note(c, t.turn, "warn", warning);
 		await userActor(c, meta.uid).internalSetupPublished(
 			meta.sessionId,
 			publication,
@@ -1679,28 +1669,9 @@ async function publishSetupGuides(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 			meta.repo!.installationId,
 			setupTurn.commit,
 		);
+	}
 	setup.result = accepted.score;
 	await persist(c);
-}
-
-/**
- * Records a setup push that opened no pull request, trying three times (once when the session is not a setup session
- * the user actor knows, which no retry changes). Returns the problem to report: as it is once recorded; otherwise
- * saying where the guides are and what to do, since no later run will know.
- */
-async function recordUnopened(c: Ctx, meta: SessionMeta, problem: SetupUnopenedProblem): Promise<Error> {
-	for (let attempt = 1; ; attempt++) {
-		try {
-			await userActor(c, meta.uid).internalSetupPushed(meta.sessionId, problem.unopened);
-			return problem;
-		} catch (error) {
-			const said = errorText(error);
-			c.log.warn({ msg: "unopened setup push not recorded", attempt, error: said });
-			if (attempt === 3 || said.includes("Setup session unavailable"))
-				return new GithubProblem(problem.code, problem.unrecorded());
-			await delay(1000 * attempt);
-		}
-	}
 }
 
 /** Runs Windlass (or the repo setup phases over it), then the checks a checks-only delivery forces, then publishes accepted setup guides. */

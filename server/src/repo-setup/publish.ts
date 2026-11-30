@@ -1,6 +1,5 @@
-import { GithubError, REQUEST_TIMEOUT_MS, type GithubApp } from "../github/app.js";
+import { REQUEST_TIMEOUT_MS, type GithubApp } from "../github/app.js";
 import { CLEANUP_MS, now, withDeadline } from "../deadline.js";
-import { baseContains, refHead } from "../github/feature.js";
 import { SETUP_BRANCH } from "../github/ids.js";
 import {
 	cutShort,
@@ -8,9 +7,9 @@ import {
 	NothingChanged,
 	OPEN_AGAIN,
 	PullProblem,
-	PushUnknown,
 	publishWork,
 	sessionRepository,
+	type Published,
 	type StoredRepository,
 } from "../github/publish.js";
 import { GithubProblem } from "../github/problem.js";
@@ -30,7 +29,7 @@ import {
 	type AcceptedDraft,
 } from "./filing.js";
 import { isGuide } from "./guide-check.js";
-import type { DraftRequest, SetupNote, SetupUnopened, SkillFiling } from "./types.js";
+import type { DraftRequest, SetupNote, SkillFiling } from "./types.js";
 
 /**
  * What a publication keeps for after its build: the push (git.ts `PUSH_TIMEOUT_MS`) and four GitHub calls' worth of
@@ -79,42 +78,6 @@ export function publishLimit(endsAt: number, at: number): number {
 	return limit;
 }
 
-/** Thrown when the setup commit reached its branch and GitHub opened no pull request: what to record for the next run. */
-export class SetupUnopenedProblem extends GithubProblem {
-	/** What GitHub refused, without what the next run does. */
-	readonly refused: string;
-	/**
-	 * `pull`: the open setup pull request on the branch, if any. `maybe`: the push's answer was lost and GitHub could
-	 * not be asked where the branch is, so the commit may not be there (the next run checks before taking it up).
-	 */
-	constructor(
-		problem: GithubProblem,
-		readonly unopened: SetupUnopened,
-		readonly pull: number | null,
-		readonly maybe = false,
-	) {
-		const refused = problem.message.endsWith(OPEN_AGAIN)
-			? problem.message.slice(0, -OPEN_AGAIN.length) + "."
-			: problem.message;
-		super(
-			problem.code,
-			`${refused} The guides ${maybe ? "may be" : "are"} on ${unopened.branch}: the next setup run ${pull !== null ? "takes them up" : "opens the pull request for them"}.`,
-		);
-		this.refused = refused;
-	}
-
-	/** What the owner is told when the push could not be recorded: no later run knows of it, so the owner acts. */
-	unrecorded(): string {
-		const { branch } = this.unopened;
-		const where = this.maybe ? `may be on ${branch} at GitHub` : `are on ${branch} at GitHub`;
-		const act =
-			this.pull !== null
-				? `merge or close pull request #${this.pull}`
-				: `${this.maybe ? `if ${branch} is there, ` : ""}open a pull request from ${branch}, or delete that branch`;
-		return `${this.refused} The guides ${where}, and setup could not record that, so the next run will not take them up: ${act}, then run setup again.`;
-	}
-}
-
 /** The link a publish with skills adds for Claude Code, and its target. */
 const CLAUDE_SKILLS = ".claude/skills";
 const SKILLS_LINK = "../.agents/skills";
@@ -143,8 +106,6 @@ export interface SetupTurn {
 	scan?: SetupScan;
 	/** The day a new setup branch is named for (YYYYMMDD); today's, in UTC, when absent. */
 	day?: string;
-	/** Drops the record of a push that is not taken up, as it no longer can be (`SetupUnopened`). */
-	forgetUnopened?(unopened: SetupUnopened): Promise<void>;
 }
 
 /** The most a setup turn reads of the repository at its pinned commit, over all its filings. */
@@ -372,45 +333,21 @@ async function publishWithin(turn: SetupTurn, draft: AcceptedDraft, stop: AbortS
 	const { app, connection, repository, sandbox, request, sessionId, commit } = turn;
 	const signal = AbortSignal.any([stop, AbortSignal.timeout(Math.max(0, limitMs - AFTER_BUILD_MS))]);
 	const resolved = await sessionRepository(app, connection, repository, "write");
-	// With no setup pull request open, the commit goes on a branch of its own: a branch of an earlier publication that
-	// was closed or merged may still be there, and is never pushed over. Only a push of setup's own that opened no
-	// pull request (`SetupUnopened`) is taken up again, while its branch still ends at that push, no pull request that
-	// ended at that push was closed or merged and the base branch does not hold it already; otherwise it is forgotten.
-	const left = request.unopened;
-	const { available, unopened, stale } = await app.withToken(
+	// The commit goes on the open setup pull request's branch, or, with none open, on a branch name that is not there
+	// yet: a branch of an earlier publication that was closed or merged, or of a push that opened no pull request, may
+	// still be there, and is never pushed over.
+	const previous = request.previous;
+	const available = await app.withToken(
 		resolved.installation.id,
 		{ repositoryId: repository.id, permissions: { metadata: "read", contents: "read", pull_requests: "read" } },
-		async token => {
-			const { owner, name } = repository;
-			const available = await app.openSetupPull(token, owner, name, repository.id, repository.branch, {
-				number: request.previous?.pull.number,
-				headSha: left?.head,
-			});
-			if (available) {
-				const ours = left?.branch === available.head && left.head === available.headSha;
-				return { available, unopened: ours ? left : null, stale: false };
-			}
-			const headOf = (branch: string) =>
-				refHead(app, token, owner, name, branch).catch((error: unknown) => {
-					if (error instanceof GithubError && error.status === 404) return null;
-					throw error;
-				});
-			if (
-				left &&
-				SETUP_BRANCH.test(left.branch) &&
-				(await headOf(left.branch)) === left.head &&
-				!(await app.closedPullFrom(token, owner, name, left.branch, left.head)) &&
-				!(await baseContains(app, token, owner, name, repository.branch, left.head))
-			)
-				return { available, unopened: left, stale: false };
-			return { available, unopened: null, stale: !!left };
-		},
+		token =>
+			app.openSetupPull(token, repository.owner, repository.name, repository.id, repository.branch, {
+				number: previous?.pull.number,
+			}),
 	);
-	if (stale && left) await turn.forgetUnopened?.(left);
 	const day = turn.day ?? new Date().toISOString().slice(0, 10).replaceAll("-", "");
 	const branch =
 		available?.head ??
-		unopened?.branch ??
 		(await freeBranchAt(
 			{
 				host: githubCodeHost(app),
@@ -430,13 +367,12 @@ async function publishWithin(turn: SetupTurn, draft: AcceptedDraft, stop: AbortS
 	for (const path of draft.files.keys()) if (!safePath(path)) throw Error("Invalid guide path.");
 	// The platform's commit goes only on a setup branch whose head is the platform's own last publication: commits
 	// anyone else pushed there would ride along under a pull request that describes only guides.
-	const previous = request.previous;
-	if (available && !unopened && (previous?.pull.number !== available.number || previous.head !== available.headSha))
+	if (available && (previous?.pull.number !== available.number || previous.head !== available.headSha))
 		throw Error(
 			`The setup branch ${branch} has commits setup did not make. Merge or close its pull request, then run setup again.`,
 		);
 	// A collection of draft files replaces the previous publication, including files dropped by the reviewer.
-	const prior = unopened ?? (available ? previous : null);
+	const prior = available ? previous : null;
 	const restored: string[] = [];
 	if (prior) {
 		restored.push(...prior.files.filter(path => !draft.files.has(path)));
@@ -447,7 +383,7 @@ async function publishWithin(turn: SetupTurn, draft: AcceptedDraft, stop: AbortS
 	// The transport user makes the commit from the accepted bytes, on the parent, with the platform's author and
 	// message (github/publish.ts `pushBuilt`): no file, commit or git setting of the sandbox's user takes part. Git's
 	// listing of what it made is checked against the draft all the same before anything is pushed (commit-check.ts).
-	const pushedBefore = available?.headSha ?? unopened?.head ?? null;
+	const pushedBefore = available?.headSha ?? null;
 	const parent = pushedBefore ?? commit;
 	const links = new Map(draft.skills.size ? [[CLAUDE_SKILLS, SKILLS_LINK]] : []);
 	let linked = false;
@@ -458,9 +394,9 @@ async function publishWithin(turn: SetupTurn, draft: AcceptedDraft, stop: AbortS
 		const changes = parseChanges(listing.changes);
 		linked = changes?.get(CLAUDE_SKILLS)?.to?.mode === "120000";
 		// Filing judged links on the commit setup read; the setup branch may be older and still have a link there.
-		const link = pushedBefore && changes && replacedLink(changes, restored);
+		const link = available && changes && replacedLink(changes, restored);
 		if (link)
-			return `${link.path} is still a ${link.kind} on the setup branch ${branch}, which setup does not replace, though it is not one in the commit setup read. ${available ? `Merge or close pull request #${available.number}` : `Delete the branch ${branch}`}, then run setup again.`;
+			return `${link.path} is still a ${link.kind} on the setup branch ${branch}, which setup does not replace, though it is not one in the commit setup read. Merge or close pull request #${available.number}, then run setup again.`;
 		const refused =
 			setupCommitRefusal(listing, { head: made.head, parent, files: draft.files, links, restored }, changes) ??
 			commitObjectRefusal(listing.commit, { parent, author: made.author, message: made.message });
@@ -474,6 +410,8 @@ async function publishWithin(turn: SetupTurn, draft: AcceptedDraft, stop: AbortS
 			`Nothing was pushed. ${cutShort({ signal, timeLimitMs: limitMs }, "before the commit was made")}`,
 		);
 	const keptLink = !!(draft.skills.size && prior?.linkedToClaude);
+	// Said on the run's timeline when the push landed on the open pull request and updating it failed.
+	let warning: string | undefined;
 	const result = await publishWork({
 		signal,
 		timeLimitMs: limitMs,
@@ -501,24 +439,23 @@ async function publishWithin(turn: SetupTurn, draft: AcceptedDraft, stop: AbortS
 			],
 			check,
 		},
-	}).catch(error => {
+	}).catch((error: unknown): Pick<Published, "pull" | "head"> | null => {
 		if (error instanceof NothingChanged) return null;
-		// The commit is on the branch, or may be, and no pull request shows it: the next run opens one for it (once it
-		// has checked the branch ends there) rather than strand it.
-		const head = error instanceof PullProblem || error instanceof PushUnknown ? error.head : null;
-		if (head)
-			throw new SetupUnopenedProblem(
-				error,
-				{
-					branch,
-					head,
-					files: [...draft.files.keys()],
-					linkedToClaude: keptLink || linked || undefined,
-				},
-				available?.number ?? null,
-				error instanceof PushUnknown,
-			);
-		throw error;
+		if (!(error instanceof PullProblem) || !error.head) throw error;
+		const refused = error.message.endsWith(OPEN_AGAIN)
+			? error.message.slice(0, -OPEN_AGAIN.length) + "."
+			: error.message;
+		// The commit is on the open pull request's branch, so the pull request shows it: it is recorded as published,
+		// and only its title and description may be the earlier publication's.
+		if (pull) {
+			warning = `${refused} The guides are on pull request #${pull.number}; its title and description may describe the earlier publication.`;
+			return { pull: { ...pull, pushedAt: Date.now() }, head: error.head };
+		}
+		// Nothing records the branch: the next run takes a name of its own.
+		throw new GithubProblem(
+			error.code,
+			`${refused} The guides are on ${branch} at GitHub, and no pull request shows them: open one from ${branch}, or run setup again.`,
+		);
 	});
 	// Every accepted file already has its bytes at the commit setup started from: there is nothing to propose.
 	if (!result) return null;
@@ -527,5 +464,6 @@ async function publishWithin(turn: SetupTurn, draft: AcceptedDraft, stop: AbortS
 		linkedToClaude: keptLink || linked || undefined,
 		head: result.head ?? undefined,
 		files: [...draft.files.keys()],
+		...(warning && { warning }),
 	};
 }

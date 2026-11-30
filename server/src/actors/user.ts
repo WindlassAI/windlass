@@ -8,14 +8,10 @@ import {
 	NOTES_TABLE,
 	PUBLICATION_TABLE,
 	readNotes,
-	readUnopened,
 	savePublication,
-	saveUnopened,
-	dropUnopened,
 	setupKnowledge,
-	UNOPENED_TABLE,
 } from "../repo-setup/notes.js";
-import type { DraftRequest, NoteInput, NoteDecision, SetupPublication, SetupUnopened } from "../repo-setup/types.js";
+import type { DraftRequest, NoteInput, NoteDecision, SetupPublication } from "../repo-setup/types.js";
 import {
 	deploymentSize,
 	drafterRefusal,
@@ -1728,8 +1724,7 @@ async function assessRepository(
 				)
 			)
 				throw new UserError("Choose an answer for a current question.", { code: "bad_input" });
-			const unopened = await readUnopened(c.db, project);
-			draft = { areas: scan.areas, later: scan.later, noteIds: selected, previous: publication, unopened, answers };
+			draft = { areas: scan.areas, later: scan.later, noteIds: selected, previous: publication, answers };
 		}
 		await c.db.execute("UPDATE readiness SET inputs=? WHERE session=?", inputs.key, session);
 		const prompt = readinessPrompt(inputs.evidence, draft);
@@ -2201,7 +2196,8 @@ export const user = actor({
 			);
 			await db.execute(NOTES_TABLE);
 			await db.execute(PUBLICATION_TABLE);
-			await db.execute(UNOPENED_TABLE);
+			// Setup's record of a push that opened no pull request, no longer kept. One-time: remove after the first deploy that runs it.
+			await db.execute("DROP TABLE IF EXISTS setup_unopened");
 			await db.execute("CREATE INDEX IF NOT EXISTS readiness_project ON readiness(project,at DESC)");
 			await db.execute(ENVIRONMENT_SCHEDULE_TABLE);
 			await db.execute(
@@ -3696,13 +3692,6 @@ export const user = actor({
 						data: { pr: publication.pull.number, head, base: source, merged: false },
 					});
 		},
-		// A setup push that opened no pull request: the next run publishes on its branch and opens one.
-		internalSetupPushed: async (c, session: string, unopened: SetupUnopened) => {
-			requireServiceFor(c, "call");
-			const s = c.vars.sessions.get(session);
-			if (!s?.readiness || !s.repository) throw new UserError("Setup session unavailable.", { code: "forbidden" });
-			await saveUnopened(c.db, setupKeyOf(s.repository.id), unopened);
-		},
 		// A setup turn, or a resumed segment of it, starts: the lease of its attempt runs from now (`renewAssessment`).
 		// An answer runs in the drafter's session under an attempt of its own.
 		internalSetupStarted: async (c, session: string, attempt: string): Promise<"renewed" | "ended" | "taken"> => {
@@ -3710,13 +3699,6 @@ export const user = actor({
 			const s = c.vars.sessions.get(session);
 			if (!s?.readiness || !s.repository) throw new UserError("Setup session unavailable.", { code: "forbidden" });
 			return renewAssessment(c.db, setupKeyOf(s.repository.id), attempt, Date.now());
-		},
-		// A recorded setup push the next run could not take up (its branch is gone or moved on): the record goes.
-		internalSetupUnopenedGone: async (c, session: string, unopened: SetupUnopened) => {
-			requireServiceFor(c, "call");
-			const s = c.vars.sessions.get(session);
-			if (!s?.readiness || !s.repository) throw new UserError("Setup session unavailable.", { code: "forbidden" });
-			await dropUnopened(c.db, setupKeyOf(s.repository.id), unopened);
 		},
 		// Reconcile missed close deliveries and installations without webhooks.
 		internalCheckSetupPulls: async (c, id: GithubId) => {
@@ -3741,25 +3723,18 @@ export const user = actor({
 					for (const { pr } of rows) {
 						const pull = await app.pull(token, repository.owner, repository.name, pr);
 						if (pull.state === "closed" || pull.state === "merged") {
-							await c.db.transaction(tx => closeSetupPull(tx, project, pr, pull.state === "merged", pull.head));
+							await c.db.transaction(tx => closeSetupPull(tx, project, pr, pull.state === "merged"));
 							await retireDrafters(c, c.key[0], project);
 						}
 					}
 				},
 			);
 		},
-		internalSetupPullClosed: async (
-			c,
-			installation: GithubId,
-			id: GithubId,
-			pr: number,
-			merged: boolean,
-			branch?: string,
-		) => {
+		internalSetupPullClosed: async (c, installation: GithubId, id: GithubId, pr: number, merged: boolean) => {
 			requireServiceFor(c, "call");
 			if (!c.vars.github?.installations.some(i => i.id === installation)) return;
 			const project = setupKeyOf(id);
-			await c.db.transaction(tx => closeSetupPull(tx, project, pr, merged, branch));
+			await c.db.transaction(tx => closeSetupPull(tx, project, pr, merged));
 			await retireDrafters(c, c.key[0], project);
 		},
 		runReadiness: async (
@@ -3907,7 +3882,6 @@ export const user = actor({
 				await c.db.execute("DELETE FROM setup_notes WHERE project=?", project);
 				await retireDrafters(c, profile.uid, project);
 				await c.db.execute("DELETE FROM setup_publication WHERE project=?", project);
-				await c.db.execute("DELETE FROM setup_unopened WHERE project=?", project);
 				await changeEnvironments(c, host => forgetEnvironments(host, project));
 				const done = await changeApprovals(c, book => book.forgetProject(project));
 				await dropHostedSnapshots(profile.uid, String(repositoryId));
