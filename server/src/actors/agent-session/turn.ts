@@ -1643,13 +1643,15 @@ async function publishSetupGuides(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 		AbortSignal.any([signal, AbortSignal.timeout(PUBLISH_MS)]),
 	);
 	t.setupStage = "record";
-	await userActor(c, meta.uid).internalSetupPublished(
-		meta.sessionId,
-		publication,
-		accepted.decisions,
-		meta.repo!.installationId,
-		setupTurn.commit,
-	);
+	if (!publication) note(c, t.turn, "info", "The guides are already up to date: nothing was published.");
+	else
+		await userActor(c, meta.uid).internalSetupPublished(
+			meta.sessionId,
+			publication,
+			accepted.decisions,
+			meta.repo!.installationId,
+			setupTurn.commit,
+		);
 	setup.result = accepted.score;
 	await persist(c);
 }

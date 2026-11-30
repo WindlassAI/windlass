@@ -356,6 +356,8 @@ export interface Pushed {
 export interface PublishInput extends PushInput {
 	/** A commit the platform makes from content it holds instead of committing the workspace (`pushBuilt`). */
 	built?: BuiltCommit;
+	/** With `built`: stops the build, and keeps the push from starting once it has aborted. A push that started runs to its end. */
+	signal?: AbortSignal;
 	privateBody?: string;
 	blockedNetwork?: BlockedNetwork;
 	/** The pull request the session has, if any. */
@@ -395,6 +397,13 @@ export interface Published {
 	head: string | null;
 	/** How many files the platform's commit holds; 0 when the agent had committed everything itself; null when git did not say. */
 	committedFiles: number | null;
+}
+
+/** Thrown for a `built` commit that changes nothing, with no pull request to show it in: nothing was pushed or opened. */
+export class NothingChanged extends GithubProblem {
+	constructor() {
+		super("github_failed", "Nothing changed: the branch already has these files.");
+	}
 }
 
 /** Thrown when the push went through and the pull request did not: the commit is at GitHub, so the caller keeps it. */
@@ -688,10 +697,12 @@ export interface BuiltCommit {
 /**
  * Makes `built` in a transport directory of its own (a shallow fetch with a read token), has its listing checked, and
  * pushes it to `input.branch` with a write token, as a fast-forward of `input.pushed` or a new branch. The workspace
- * takes no part: no commit of the sandbox's user, and no file it wrote, is read or pushed. Throws GithubProblem.
+ * takes no part: no commit of the sandbox's user, and no file it wrote, is read or pushed. A commit that changes
+ * nothing is not pushed. `input.signal` stops the build and keeps the push from starting; a push that started is not
+ * cut short, so that what reached GitHub is reported and recorded. Throws GithubProblem.
  */
 async function pushBuilt(
-	input: PushInput,
+	input: PushInput & { signal?: AbortSignal },
 	built: BuiltCommit,
 	resolved: Awaited<ReturnType<typeof resolveRepository>>,
 	message: string,
@@ -709,33 +720,55 @@ async function pushBuilt(
 	let made: Awaited<ReturnType<typeof buildCommit>>;
 	try {
 		made = await withGitCredential(credential, "read", ({ token, username }) =>
-			buildCommit(sandbox, token, {
-				url,
-				username,
-				parent: built.parent,
-				scanned: built.scanned,
-				pushed: input.pushed,
-				edits: built.edits,
-				message,
-				author,
-			}),
+			buildCommit(
+				sandbox,
+				token,
+				{
+					url,
+					username,
+					parent: built.parent,
+					scanned: built.scanned,
+					pushed: input.pushed,
+					edits: built.edits,
+					message,
+					author,
+				},
+				input.signal,
+			),
 		);
 	} catch (error) {
 		throw problemOf(error, account, name);
 	}
 	const { attempt, listing } = made;
 	if (!made.ok || !attempt || !listing) {
+		if (made.marks.has("objectformat"))
+			throw new GithubProblem(
+				"github_failed",
+				"Nothing was pushed. The repository uses SHA-256 object ids, which the platform does not support.",
+			);
 		if (made.marks.has("changedblob"))
 			throw new GithubProblem("github_failed", "Nothing was pushed. A file's bytes changed on the way to git.");
+		if (made.failure === "aborted")
+			throw new GithubProblem(
+				"github_failed",
+				"Nothing was pushed. Publishing was stopped before the commit was made.",
+			);
 		throw new GithubProblem(
 			"github_failed",
 			`Nothing was pushed. The commit could not be made.${made.said ? ` Git said: ${made.said}` : ""}`,
 		);
 	}
-	const refused = built.check(listing, { head: attempt.head, author, message });
-	if (refused) {
+	if (listing.changes === "") {
 		await discardBuilt(sandbox, attempt);
-		throw new GithubProblem("github_failed", `Nothing was pushed. ${refused}`);
+		return { pushed: false, forced: false, head: built.parent, committedFiles: 0 };
+	}
+	const refused = built.check(listing, { head: attempt.head, author, message });
+	if (refused || input.signal?.aborted) {
+		await discardBuilt(sandbox, attempt);
+		throw new GithubProblem(
+			"github_failed",
+			`Nothing was pushed. ${refused ?? "Publishing was stopped before the push."}`,
+		);
 	}
 	let pushed: GitOutcome;
 	try {
@@ -784,6 +817,7 @@ export async function publishWork(input: PublishInput): Promise<Published> {
 			`There is nothing to push: ${branch} at GitHub already has everything in the workspace.`,
 		);
 	if (!pushed && open && !input.retitle && !input.shownIsEnough) throw nothingToPush();
+	if (!pushed && input.pushed === null && input.built) throw new NothingChanged();
 	if (!pushed && input.pushed === null)
 		throw new GithubProblem(
 			"github_failed",

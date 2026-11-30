@@ -49,7 +49,7 @@ const guide = "# Guide\n\nRun `npm test`.\n";
 const origin = join(root, "origin.git");
 const work = join(root, "work");
 git(root, ["init", "-q", "--bare", origin]);
-git(origin, ["config", "uploadpack.allowAnySHA1InWant", "true"]);
+// Served as GitHub serves it: a commit is fetched by id over protocol v2, with no setting that allows any object.
 git(root, ["init", "-q", "-b", "main", work]);
 mkdirSync(join(work, ".claude"));
 mkdirSync(join(work, "docs"));
@@ -74,12 +74,12 @@ const setupHead = git(work, ["rev-parse", "HEAD"]);
 git(work, ["push", "-q", origin, "main", `${setupHead}:refs/heads/windlass/repo-setup-20261129`]);
 
 let runs = 0;
-/** A transport directory holding a shallow fetch of `wants`, as the transport user's would. */
-function transport(wants: string[]): string {
+/** A transport directory holding a shallow fetch of `wants` from `from`, as the transport user's would. */
+function transport(wants: string[], from = origin): string {
 	const dir = join(root, `t${++runs}`);
 	mkdirSync(dir);
 	git(dir, ["init", "-q", "--bare", "--template=", "repo"]);
-	git(dir, ["--git-dir=repo", "fetch", "-q", "--depth=1", "--no-tags", `file://${origin}`, ...new Set(wants)]);
+	git(dir, ["--git-dir=repo", "fetch", "-q", "--depth=1", "--no-tags", `file://${from}`, ...new Set(wants)]);
 	return dir;
 }
 const bash = (dir: string, script: string) =>
@@ -90,8 +90,8 @@ const bash = (dir: string, script: string) =>
 	});
 
 /** Builds `build` with the real script; returns git's listing and the transport directory. */
-function built(build: Omit<CommitBuild, "url" | "username">) {
-	const dir = transport([build.parent, build.scanned]);
+function built(build: Omit<CommitBuild, "url" | "username">, from = origin) {
+	const dir = transport([build.parent, build.scanned], from);
 	writeFileSync(join(dir, "input"), commitBuildInput(build));
 	const read = readListing(bash(dir, commitBuildBody(build)));
 	assert.ok(read, "the build printed no listing");
@@ -137,12 +137,12 @@ test("the built commit holds exactly the accepted bytes as regular files, whatev
 	assert.equal(refusal(read, first, skillsLink), null);
 	const changes = parseChanges(read.listing.changes)!;
 	// The executable guide becomes a regular file; ident, eol, LFS and encoding attributes change no byte.
-	assert.deepEqual(changes.get("AGENTS.md"), { mode: "100644", oid: blobOid(guide) });
-	assert.deepEqual(changes.get("src/AGENTS.md"), {
+	assert.deepEqual(changes.get("AGENTS.md")?.to, { mode: "100644", oid: blobOid(guide) });
+	assert.deepEqual(changes.get("src/AGENTS.md")?.to, {
 		mode: "100644",
 		oid: blobOid("# Source\r\nCRLF stays as filed\r\n"),
 	});
-	assert.deepEqual(changes.get(".claude/skills"), { mode: "120000", oid: blobOid("../.agents/skills") });
+	assert.deepEqual(changes.get(".claude/skills")?.to, { mode: "120000", oid: blobOid("../.agents/skills") });
 	assert.equal(changes.size, 4);
 	assert.match(read.listing.commit, new RegExp(`^tree [0-9a-f]{40}\nparent ${scanned}\nauthor ada <`));
 	// What the push sends is the range the digest names, and a shallow transport repository can push it.
@@ -162,7 +162,7 @@ test("on the setup branch, a restored path goes back to the scanned commit's ent
 	const read = built(build);
 	assert.equal(refusal(read, build, skillsLink), null);
 	const changes = parseChanges(read.listing.changes)!;
-	assert.deepEqual(changes.get("docs/AGENTS.md"), { mode: "100644", oid: blobOid("docs guide\n") });
+	assert.deepEqual(changes.get("docs/AGENTS.md")?.to, { mode: "100644", oid: blobOid("docs guide\n") });
 	assert.ok(!changes.has("web/AGENTS.md"));
 	// Not restored: refused.
 	const kept = listed(read.dir, commitFrom(read.dir, setupHead, { "AGENTS.md": guide }, "100644"), build);
@@ -284,4 +284,113 @@ test("bytes that do not hash to the server's blob id stop the build", () => {
 		() => bash(dir, commitBuildBody(build)),
 		(error: { stdout?: string }) => /wlp:changedblob/.test(error.stdout ?? ""),
 	);
+});
+
+/** A bare repository of one commit whose tree has exactly `entries` (path → mode and content, or a commit id for a gitlink). */
+function repository(name: string, entries: Record<string, [string, string]>): { origin: string; head: string } {
+	const bare = join(root, `${name}.git`);
+	git(root, ["init", "-q", "--bare", bare]);
+	const index = { ...env, GIT_INDEX_FILE: join(root, `${name}.index`) };
+	const gi = (args: string[], input?: string) =>
+		execFileSync("git", [`--git-dir=${bare}`, ...args], { env: index, input, encoding: "utf8" }).trim();
+	for (const [path, [mode, content]] of Object.entries(entries)) {
+		const oid = mode === "160000" ? content : gi(["hash-object", "-w", "--no-filters", "--stdin"], content);
+		gi(["update-index", "--add", "--cacheinfo", `${mode},${oid},${path}`]);
+	}
+	const head = gi(["commit-tree", gi(["write-tree"]), "-m", "base"]);
+	gi(["update-ref", "refs/heads/main", head]);
+	return { origin: bare, head };
+}
+const fileEdit = (path: string, content = guide): TreeEdit => ({ kind: "file", path, content });
+const on = (head: string, edits: TreeEdit[]): Omit<CommitBuild, "url" | "username"> => ({
+	parent: head,
+	scanned: head,
+	pushed: null,
+	message,
+	author,
+	edits,
+});
+/** Whether the real build script stops (nothing is listed, so nothing can be pushed). */
+const stops = (build: Omit<CommitBuild, "url" | "username">, from: string) => {
+	try {
+		built(build, from);
+		return false;
+	} catch {
+		return true;
+	}
+};
+
+test("a guide path that is a symbolic link or a submodule in the repository is refused, not replaced", () => {
+	const linked = repository("linked", {
+		"CLAUDE.md": ["100644", "# Claude\n"],
+		"AGENTS.md": ["120000", "CLAUDE.md"],
+		"vendor/lib": ["160000", scanned],
+	});
+	const overLink = on(linked.head, [fileEdit("AGENTS.md")]);
+	const read = built(overLink, linked.origin);
+	assert.equal(parseChanges(read.listing.changes)!.get("AGENTS.md")?.from, "120000");
+	assert.match(refusal(read, overLink) ?? "", /AGENTS\.md is a symbolic link in the repository/);
+	const overModule = on(linked.head, [fileEdit("vendor/lib")]);
+	assert.match(refusal(built(overModule, linked.origin), overModule) ?? "", /vendor\/lib is a submodule/);
+	// Inside a submodule there is no folder to write to: git stops the build.
+	assert.ok(stops(on(linked.head, [fileEdit("vendor/lib/AGENTS.md")]), linked.origin));
+});
+
+test("a file where the tree has a folder, or a folder where it has a file, stops the build", () => {
+	const tree = repository("conflicts", { "docs/guide.md": ["100644", "guide\n"], a: ["100644", "a\n"] });
+	assert.ok(stops(on(tree.head, [fileEdit("docs")]), tree.origin));
+	assert.ok(stops(on(tree.head, [fileEdit("a/AGENTS.md")]), tree.origin));
+});
+
+test("the skills link is added only where .claude is a folder: never over a file or through a link", () => {
+	for (const [name, entry] of [
+		["claude-file", ["100644", "{}\n"]],
+		["claude-link", ["120000", "elsewhere"]],
+	] as const) {
+		const tree = repository(name, { ".claude": [entry[0], entry[1]] });
+		const build = on(tree.head, [fileEdit(".agents/skills/test/SKILL.md", "---\nname: test\n---\n"), link]);
+		const read = built(build, tree.origin);
+		assert.equal(refusal(read, build, skillsLink), null, name);
+		assert.ok(!parseChanges(read.listing.changes)!.has(".claude/skills"), name);
+	}
+});
+
+test("a filing whose every file the parent already has makes a commit that changes nothing, which is refused", () => {
+	const build = on(scanned, [fileEdit("docs/AGENTS.md", "docs guide\n")]);
+	const read = built(build);
+	assert.equal(read.listing.changes, "");
+	assert.match(refusal(read, build) ?? "", /changes nothing/);
+});
+
+test("a first publication pushed to the setup branch, then a second one built on it, as GitHub serves them", () => {
+	const tree = repository("sequence", {
+		"README.md": ["100644", "readme\n"],
+		".claude/settings.json": ["100644", "{}\n"],
+	});
+	const branch = "refs/heads/windlass/repo-setup-20261130";
+	const firstBuild = on(tree.head, [fileEdit("AGENTS.md"), fileEdit(".agents/skills/test/SKILL.md", "skill\n"), link]);
+	const first = built(firstBuild, tree.origin);
+	assert.equal(refusal(first, firstBuild, skillsLink), null);
+	git(first.dir, ["--git-dir=repo", "push", "-q", `file://${tree.origin}`, `${first.head}:${branch}`]);
+	// Main moves on: the next run's parent is the branch head the first push left, and the scanned commit stays.
+	git(root, ["--git-dir=" + tree.origin, "update-ref", "refs/heads/main", first.head]);
+	const secondBuild: Omit<CommitBuild, "url" | "username"> = {
+		...on(first.head, [
+			{ kind: "restore", path: ".agents/skills/test/SKILL.md" },
+			{ kind: "restore", path: ".claude/skills" },
+			fileEdit("AGENTS.md", "# Guide, revised\n"),
+		]),
+		scanned: tree.head,
+		pushed: first.head,
+	};
+	const second = built(secondBuild, tree.origin);
+	assert.equal(refusal(second, secondBuild), null);
+	git(second.dir, ["--git-dir=repo", "push", "-q", `file://${tree.origin}`, `${second.head}:${branch}`]);
+	assert.equal(git(tree.origin, ["show", `${branch}:AGENTS.md`]), "# Guide, revised");
+	assert.deepEqual(git(tree.origin, ["ls-tree", "--name-only", "-r", branch]).split("\n").sort(), [
+		".claude/settings.json",
+		"AGENTS.md",
+		"README.md",
+	]);
+	git(tree.origin, ["fsck", "--no-progress", "--no-dangling"]);
 });

@@ -23,6 +23,7 @@ import { branchFor } from "../server/src/codehost/branch.js";
 import { BaseMergeConflict, updateBranchFromBase } from "../server/src/github/publish.js";
 import { StandInObjectStore } from "../server/src/bucket/stand-in.js";
 import { verdictWords } from "../server/src/factory/verdict.js";
+import { FILED_TEXT_WITHHELD } from "../server/src/repo-setup/phase.js";
 import { localListeners, portFree } from "./check-listeners.js";
 import { type ChildProcess, execFile, execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -380,15 +381,15 @@ await check("repo-setup: draft guides with imported notes and delete them on clo
 				);
 				assert(filing.proposals.length === candidates, "Missing skill previews.");
 				for (const proposal of filing.proposals) {
+					// Notes are selected for this run, so no filed text is stored (repo-setup/phase.ts `filed`).
 					assert(
-						proposal.description === "Verify the starter service's source layout." &&
-							proposal.body.startsWith("## When to use"),
-						"Missing skill description or body.",
+						proposal.description === FILED_TEXT_WITHHELD && proposal.body === FILED_TEXT_WITHHELD,
+						"A skill's filed text was stored while notes were selected.",
 					);
 					const reason = proposal.path.includes("/bad-read/")
 						? "Smoke check exited 1."
 						: proposal.path.includes("/bad-reference/")
-							? "missing path missing"
+							? "a path it names is missing"
 							: proposal.path.includes("/unreviewed/")
 								? "Added during revision without review."
 								: "Accepted after review.";
@@ -400,7 +401,7 @@ await check("repo-setup: draft guides with imported notes and delete them on clo
 				}
 				assert(
 					filing.staticallyRejected.length === 1 &&
-						filing.staticallyRejected[0].reason.includes("missing path missing"),
+						filing.staticallyRejected[0].reason.includes("a path it names is missing"),
 					"Missing static drop reason.",
 				);
 				assert(

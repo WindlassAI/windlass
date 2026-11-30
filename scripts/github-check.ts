@@ -69,6 +69,7 @@ const { redact, pushTokenKinds } = await import("../server/src/github/redact.js"
 type StoredConnection = import("../server/src/github/repos.js").StoredConnection;
 type StoredRepository = import("../server/src/github/publish.js").StoredRepository;
 type ConnectStore = import("../server/src/github/connect.js").ConnectStore;
+type SetupPublication = import("../server/src/repo-setup/types.js").SetupPublication;
 
 const ORIGIN = "http://localhost:5193";
 const DOCKER = process.argv.includes("--docker");
@@ -4401,6 +4402,116 @@ await section("spare recipe: consecutive single work items on the same base", as
 	assert.equal(keys.length, 2);
 	expect("both authorized create requests carry the same ready key", keys[0] === keys[1]);
 });
+
+await section(
+	"publish: repository setup builds its commit on the server, then publishes again on its branch",
+	async () => {
+		const { publishSetup } = await import("../server/src/repo-setup/publish.js");
+		// An account of its own: earlier sections change ada's installations.
+		const owner = standin.addUser("sol");
+		const installation = standin.addInstallation("sol", "User");
+		const connection = connectionOf(owner, [installation]);
+		const guides = standin.addRepository({
+			owner: "sol",
+			name: "guides",
+			private: true,
+			installation,
+			files: { "README.md": "# guides\n", ".claude/settings.json": "{}\n", "docs/AGENTS.md": "Read `README.md`.\n" },
+		});
+		const scanned = standin.branchHead(guides, "main")!;
+		// Main moves after the scan: the commit still goes on the scanned commit, and the push sends only what setup wrote.
+		standin.commit(guides, "main", { "src/new.ts": "export {};\n" }, "Someone else's change");
+		// A setup session never clones the repository: its stored repository has no base (agent-session/sandbox.ts).
+		const repository = stored(guides, installation);
+		const sandbox = localSandbox("setup-publish");
+		const turn = {
+			app,
+			repository,
+			connection,
+			sandbox,
+			savedCommands: [],
+			sessionId: "s_5e7a9b1c2d3e4f50",
+			commit: scanned,
+			request: { areas: ["docs"], later: 0, noteIds: [], previous: null as SetupPublication | null },
+			directory: sandbox.cwd,
+			notes: [],
+			redact: (text: string) => text,
+		};
+		const draft = (files: Record<string, string>, skills = false) => ({
+			score: { findings: [] },
+			files: new Map(Object.entries(files)),
+			decisions: [],
+			skills: new Map(skills ? [[".agents/skills/test/SKILL.md", "ran" as const]] : []),
+		});
+		const signal = () => AbortSignal.timeout(60_000);
+		const first = await publishSetup(
+			turn,
+			draft(
+				{
+					"AGENTS.md": "# Guide\n",
+					"docs/AGENTS.md": "Read `README.md` first.\n",
+					".agents/skills/test/SKILL.md": "---\nname: test\n---\n",
+				},
+				true,
+			),
+			signal(),
+		);
+		const branch = first?.pull.branch ?? "";
+		expect(
+			"the first publication opens the setup pull request on the scanned commit, with the skills link",
+			!!first &&
+				/^windlass\/repo-setup-\d{8}$/.test(branch) &&
+				standin.fileOn(guides, branch, "AGENTS.md") === "# Guide\n" &&
+				standin.fileOn(guides, branch, ".claude/skills") === "../.agents/skills" &&
+				standin.fileOn(guides, branch, "src/new.ts") === null &&
+				first.head === standin.branchHead(guides, branch) &&
+				first.linkedToClaude === true,
+			JSON.stringify(first),
+		);
+		if (!first) return;
+		turn.request.previous = { pull: first.pull, files: first.files, head: first.head, linkedToClaude: true };
+		const second = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, revised\n" }), signal());
+		expect(
+			"publishing again goes on the setup branch: dropped files and the skills link go back to the scanned commit",
+			second?.pull.number === first.pull.number &&
+				standin.fileOn(guides, branch, "AGENTS.md") === "# Guide, revised\n" &&
+				standin.fileOn(guides, branch, "docs/AGENTS.md") === "Read `README.md`.\n" &&
+				standin.fileOn(guides, branch, ".agents/skills/test/SKILL.md") === null &&
+				standin.fileOn(guides, branch, ".claude/skills") === null &&
+				second.head === standin.branchHead(guides, branch),
+			JSON.stringify(second),
+		);
+		if (!second) return;
+		turn.request.previous = { pull: second.pull, files: second.files, head: second.head };
+		const same = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, revised\n" }), signal());
+		expect(
+			"the same files again push nothing",
+			same?.head === second.head && standin.branchHead(guides, branch) === second.head,
+			JSON.stringify(same),
+		);
+		standin.commit(guides, branch, { "package.json": "{}\n" }, "A commit setup did not make");
+		const foreign = await publishSetup(turn, draft({ "AGENTS.md": "# Guide\n" }), signal()).catch(
+			(error: Error) => error.message,
+		);
+		expect(
+			"a setup branch with a commit setup did not make is refused",
+			typeof foreign === "string" && foreign.includes("has commits setup did not make"),
+			String(foreign),
+		);
+		const pull = standin.pulls.find(p => p.number === first.pull.number && p.repository === guides.id);
+		if (pull) pull.state = "closed";
+		turn.request.previous = null;
+		const unchanged = await publishSetup(turn, draft({ "docs/AGENTS.md": "Read `README.md`.\n" }), signal());
+		expect("files the scanned commit already has publish nothing", unchanged === null, JSON.stringify(unchanged));
+		const stopped = new AbortController();
+		stopped.abort();
+		const before = standin.pulls.length;
+		const cancelled = await publishSetup(turn, draft({ "AGENTS.md": "# Guide\n" }), stopped.signal).catch(
+			(error: Error) => error.name,
+		);
+		expect("a stopped publish pushes nothing", typeof cancelled === "string" && standin.pulls.length === before);
+	},
+);
 
 await section("secrets: nothing that was printed or thrown holds one", async () => {
 	const tokens = [...standin.tokens.keys()];

@@ -2,7 +2,7 @@ import type { AcpUpdate, WindlassEvent } from "../contract.js";
 import { redact } from "../github/redact.js";
 import type { RunTurnInput, RunTurnResult, TurnPublishRequest } from "../sandbox/api.js";
 import { skillPath } from "./guide-check.js";
-import { privateLine, skillFrontmatter } from "./filing.js";
+import { FilingRefusal, privateLine, skillFrontmatter } from "./filing.js";
 import type { SetupDiagnosis, SetupNote, SkillFiling } from "./types.js";
 
 /**
@@ -236,8 +236,9 @@ export class SetupPhase {
 				via = call.via ?? "host";
 				return reviewing ? "Review filed. End the turn." : "Guides filed. End the turn.";
 			} catch (error) {
+				// The agent is told the precise reason; the diagnosis keeps the one without filed text (`FilingRefusal`).
 				const reason = this.clean(error instanceof Error ? error.message : "Check the filing format.");
-				this.calls.set(id, reason);
+				this.calls.set(id, error instanceof FilingRefusal ? this.clean(error.stored) : reason);
 				return "Filing refused. " + reason + " Correct the filing and call " + tool + " again.";
 			} finally {
 				checking = false;

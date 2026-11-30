@@ -1,5 +1,5 @@
 import type { GithubApp } from "../github/app.js";
-import { infoOf, publishWork, sessionRepository, type StoredRepository } from "../github/publish.js";
+import { infoOf, NothingChanged, publishWork, sessionRepository, type StoredRepository } from "../github/publish.js";
 import type { StoredConnection } from "../github/repos.js";
 import type { OutgoingListing } from "../github/git.js";
 import type { GithubId } from "../contract.js";
@@ -56,6 +56,8 @@ const SCAN = { files: 160, maxFileBytes: 128 * 1024, maxBytes: 4 * 1024 * 1024 }
 export interface SetupScan {
 	/** Every regular file of the tree. */
 	paths: string[];
+	/** The tree's symbolic links and submodules, by path: what each is, as the owner and the agent are told. */
+	links: Map<string, string>;
 	/** The files that may be read (no larger than `SCAN.maxFileBytes`), by path: their blob ids. */
 	readable: Map<string, string>;
 	/** What was read, by path; a file that was tried and could not be read is in `tried` only. */
@@ -78,24 +80,49 @@ export async function scanSetupRepository(
 		async token => {
 			let scan = turn.scan;
 			if (!scan) {
-				const fresh: SetupScan = { paths: [], readable: new Map(), read: new Map(), tried: new Set(), bytes: 0 };
+				const fresh: SetupScan = {
+					paths: [],
+					links: new Map(),
+					readable: new Map(),
+					read: new Map(),
+					tried: new Set(),
+					bytes: 0,
+				};
+				// What validation always needs comes first (existing guides, the targets of links at guide paths,
+				// manifests and owners), then the filing's evidence: no filing's citations can crowd them out.
+				const always: string[] = [];
+				const linkTargets = new Set<string>();
 				const first = await app.scanFiles(token, repository.owner, repository.name, commit, (tree, truncated) => {
 					if (truncated) throw Error("The repository file list is incomplete.");
-					const read: string[] = [];
 					for (const f of tree) {
+						if (f.type === "commit") fresh.links.set(f.path, "a submodule");
+						else if (f.type === "blob" && f.mode === "120000") {
+							fresh.links.set(f.path, "a symbolic link");
+							if (isGuide(f.path)) {
+								linkTargets.add(f.path);
+								always.push(f.path);
+							}
+						}
 						if (f.type !== "blob" || f.mode === "120000") continue;
 						fresh.paths.push(f.path);
 						if ((f.size ?? 0) > SCAN.maxFileBytes) continue;
 						fresh.readable.set(f.path, f.sha);
-						if (wanted.has(f.path) || isGuide(f.path) || /(?:^|\/)(?:package\.json|CODEOWNERS)$/.test(f.path))
-							read.push(f.path);
+						if (isGuide(f.path) || /(?:^|\/)(?:package\.json|CODEOWNERS)$/.test(f.path)) always.push(f.path);
 					}
-					const paths = read.slice(0, SCAN.files);
+					const evidence = [...wanted].filter(path => fresh.readable.has(path) && !always.includes(path));
+					const paths = [...always, ...evidence].slice(0, SCAN.files);
 					for (const path of paths) fresh.tried.add(path);
 					return { paths, maxFileBytes: SCAN.maxFileBytes, maxBytes: SCAN.maxBytes, more: false };
 				});
 				if (first.commit !== commit) throw Error("The repository changed. Run setup again.");
 				for (const f of first.files) {
+					if (linkTargets.has(f.path)) {
+						// Said back to the agent and the owner, so only a plain relative path is named.
+						const target = f.text.trim();
+						if (/^[\w.-]+(?:\/[\w.-]+)*$/.test(target) && target.length <= 100)
+							fresh.links.set(f.path, "a symbolic link to " + target);
+						continue;
+					}
 					fresh.read.set(f.path, f.text);
 					fresh.bytes += Buffer.byteLength(f.text);
 				}
@@ -135,14 +162,21 @@ export async function checkSetupFiling(
 ) {
 	const { app, connection, repository } = turn;
 	const { installation } = await sessionRepository(app, connection, repository, "read");
-	const scan = await scanSetupRepository(turn, installation.id, evidencePaths(args));
+	const cited = evidencePaths(args);
+	const scan = await scanSetupRepository(turn, installation.id, cited);
 	signal.throwIfAborted();
+	// A cited file the turn's read budget did not reach (it is readable, and was never tried): the filing cites too many.
+	if ([...cited].some(path => scan.readable.has(path) && !scan.tried.has(path)))
+		throw Error(
+			`The filings cite more repository files than setup reads in one run (${SCAN.files} files, ${SCAN.maxBytes / 1024 / 1024} MiB). Cite fewer files.`,
+		);
 	const draft = validateDraft(
 		args,
 		{
 			...turn,
 			revision,
 			paths: scan.paths,
+			links: scan.links,
 			onRefusedLine,
 			read: scan.read,
 			owner: repository.owner,
@@ -239,19 +273,20 @@ export async function publishSetup(turn: SetupTurn, draft: AcceptedDraft, signal
 		!/^windlass\/repo-setup-\d{8}$/.test(branch)
 	)
 		throw Error("The guide branch must be separate from the default branch.");
-	if (repository.baseSha !== commit) throw Error("The repository changed during setup. Run it again.");
 	for (const path of draft.files.keys()) if (!safeTarget(path)) throw Error("Invalid guide path.");
-	// A collection of draft files replaces the previous publication, including files dropped by the reviewer.
+	// The platform's commit goes only on a setup branch whose head is the platform's own last publication: commits
+	// anyone else pushed there would ride along under a pull request that describes only guides.
 	const previous = request.previous;
+	if (available && (previous?.pull.number !== available.number || previous.head !== available.headSha))
+		throw Error(
+			`The setup branch ${branch} has commits setup did not make. Merge or close its pull request, then run setup again.`,
+		);
+	// A collection of draft files replaces the previous publication, including files dropped by the reviewer.
 	const restored: string[] = [];
-	if (available && previous?.pull.number === available.number) {
+	if (available && previous) {
 		restored.push(...previous.files.filter(path => !draft.files.has(path)));
 		if (previous.linkedToClaude && !draft.skills.size) restored.push(CLAUDE_SKILLS);
-		if (
-			restored.length &&
-			(previous.head !== available.headSha ||
-				restored.some(path => !safeTarget(path) || (path !== CLAUDE_SKILLS && !isGuide(path))))
-		)
+		if (restored.some(path => !safeTarget(path) || (path !== CLAUDE_SKILLS && !isGuide(path))))
 			throw Error("The earlier draft changed. Review the pull request before changing this repository again.");
 	}
 	// The transport user makes the commit from the accepted bytes, on the parent, with the platform's author and
@@ -264,7 +299,7 @@ export async function publishSetup(turn: SetupTurn, draft: AcceptedDraft, signal
 		listing: OutgoingListing,
 		made: { head: string; author: { name: string; email: string }; message: string },
 	) => {
-		linked = parseChanges(listing.changes)?.get(CLAUDE_SKILLS)?.mode === "120000";
+		linked = parseChanges(listing.changes)?.get(CLAUDE_SKILLS)?.to?.mode === "120000";
 		const refused =
 			setupCommitRefusal(listing, { head: made.head, parent, files: draft.files, links, restored }) ??
 			commitObjectRefusal(listing.commit, { parent, author: made.author, message: made.message });
@@ -274,6 +309,7 @@ export async function publishSetup(turn: SetupTurn, draft: AcceptedDraft, signal
 	const pull = available ? infoOf(available, request.previous?.pull.pushedAt ?? Date.now(), "") : null;
 	signal.throwIfAborted();
 	const result = await publishWork({
+		signal,
 		app,
 		connection,
 		repository,
@@ -298,7 +334,12 @@ export async function publishSetup(turn: SetupTurn, draft: AcceptedDraft, signal
 			],
 			check,
 		},
+	}).catch(error => {
+		if (error instanceof NothingChanged) return null;
+		throw error;
 	});
+	// Every accepted file already has its bytes at the commit setup started from: there is nothing to propose.
+	if (!result) return null;
 	const keptLink = !!(
 		draft.skills.size &&
 		request.previous?.linkedToClaude &&

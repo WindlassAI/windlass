@@ -3,7 +3,7 @@ import { readOnlyReview } from "../github/git.js";
 import { sessionRepository } from "../github/publish.js";
 import type { RunTurnInput, RunTurnResult } from "../sandbox/api.js";
 import { isTurnSandbox, sweepSessionProcesses } from "../sandbox/provider.js";
-import { pruneCitations, type AcceptedDraft } from "./filing.js";
+import { FilingRefusal, pruneCitations, type AcceptedDraft } from "./filing.js";
 import { checkSetupFiling, type SetupTurn } from "./publish.js";
 
 export const REVIEW_MS = 5 * 60_000;
@@ -40,7 +40,8 @@ function reviewFiles(rows: unknown, draft: AcceptedDraft): Decision[] {
 }
 
 export function reconcileReview(original: AcceptedDraft, revision: AcceptedDraft, review: Decision[]) {
-	const leftOut: string[] = [];
+	// Requested guides at a link or submodule (`validateDraft`): the same repository, so the same for both filings.
+	const leftOut = [...(revision.leftOut ?? [])];
 	const files = new Map<string, string>();
 	const skills: AcceptedDraft["skills"] = new Map();
 	const approved = new Set<string>();
@@ -108,7 +109,9 @@ export async function reviewSetup(
 					return filed;
 				} catch (error) {
 					if (refusedLines.length) stats.refusedLines = refusedLines;
-					stats.refused = observation.clean(error instanceof Error ? error.message : "Filing failed.");
+					stats.refused = observation.clean(
+						error instanceof FilingRefusal ? error.stored : error instanceof Error ? error.message : "Filing failed.",
+					);
 					throw error;
 				}
 			},

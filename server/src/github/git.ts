@@ -1517,7 +1517,11 @@ function buildCommitScript(build: CommitBuild, id: string): string {
 		"exec </dev/null",
 		tokenGit(hostOf(build.url), build.username),
 		"wlp_git init --quiet --bare --template= repo",
-		`wlp_git --git-dir=repo fetch --quiet --depth=1 --no-tags -- ${shellQuote(build.url)} ${wants}`,
+		`if ! said=$(wlp_git --git-dir=repo fetch --quiet --depth=1 --no-tags -- ${shellQuote(build.url)} ${wants} 2>&1); then`,
+		// A SHA-256 repository: the platform's ids and blob checks are SHA-1.
+		`	case "$said" in *"mismatched algorithms"*) echo "wlp:objectformat"; exit 7 ;; esac`,
+		`	printf '%s\\n' "$said" >&2; exit 1`,
+		"fi",
 		"WLP_T=",
 		commitBuildBody(build),
 	].join("\n");

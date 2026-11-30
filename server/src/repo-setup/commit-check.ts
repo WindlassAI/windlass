@@ -36,19 +36,25 @@ export function parseTree(text: string): Map<string, TreeEntry> | null {
 	return entries;
 }
 
-/** `git diff-tree -r -z --raw --no-renames --no-abbrev` output: path → its new entry, null for a deletion. */
-export function parseChanges(text: string): Map<string, TreeEntry | null> | null {
+/** One path's change in `git diff-tree --raw`: its mode before (`000000` when it was absent) and its new entry, null for a deletion. */
+export interface TreeChange {
+	from: string;
+	to: TreeEntry | null;
+}
+
+/** `git diff-tree -r -z --raw --no-renames --no-abbrev` output: path → its change. */
+export function parseChanges(text: string): Map<string, TreeChange> | null {
 	const parts = text.split("\0");
 	if (parts.at(-1) === "") parts.pop();
 	if (parts.length % 2) return null;
-	const changes = new Map<string, TreeEntry | null>();
+	const changes = new Map<string, TreeChange>();
 	for (let i = 0; i < parts.length; i += 2) {
 		const match = /^:(\d{6}) (\d{6}) ([0-9a-f]{40}) ([0-9a-f]{40}) ([ADMT])$/.exec(parts[i]!);
 		const path = parts[i + 1]!;
 		if (!match || !path || changes.has(path)) return null;
-		const [, , mode, , oid, status] = match;
+		const [, from, mode, , oid, status] = match;
 		if (status === "D" ? oid !== ZERO || mode !== "000000" : oid === ZERO) return null;
-		changes.set(path, status === "D" ? null : { mode: mode!, oid: oid! });
+		changes.set(path, { from: from!, to: status === "D" ? null : { mode: mode!, oid: oid! } });
 	}
 	return changes;
 }
@@ -58,9 +64,10 @@ const same = (a: TreeEntry | null | undefined, b: TreeEntry | null | undefined) 
 
 /**
  * Why the commit setup is about to push is not exactly the accepted files, or null when it is: one commit,
- * on `parent`, changing only the accepted paths (each to the blob of its accepted bytes, as a regular file),
- * the links the publish adds (to their target) and the paths it restores (to the scanned commit's entry),
- * and holding each accepted file. A pure function of git's listing (`buildCommit`) and the server's draft.
+ * on `parent`, changing at least one path and only the accepted paths (each to the blob of its accepted bytes, as a
+ * regular file, and none that was a symbolic link or a submodule), the links the publish adds (where nothing was, to
+ * their target) and the paths it restores (to the scanned commit's entry), and holding each accepted file. A pure
+ * function of git's listing (`buildCommit`) and the server's draft.
  */
 export function setupCommitRefusal(listing: OutgoingListing, expect: SetupCommitExpectation): string | null {
 	const commits = listing.commits.split("\n").filter(Boolean);
@@ -82,13 +89,19 @@ export function setupCommitRefusal(listing: OutgoingListing, expect: SetupCommit
 		for (const [p, entry] of kept) wanted.set(p, entry);
 	}
 	const linked = new Map([...expect.links].map(([path, target]) => [path, { mode: "120000", oid: blobOid(target) }]));
-	const allowed = (path: string, entry: TreeEntry | null) =>
-		wanted.has(path) ? same(wanted.get(path), entry) : linked.has(path) && same(linked.get(path), entry);
-	for (const [path, entry] of changes)
-		if (!allowed(path, entry))
+	const restoring = (path: string) => expect.restored.some(r => path === r || path.startsWith(r + "/"));
+	const allowed = (path: string, { from, to }: TreeChange) =>
+		wanted.has(path) ? same(wanted.get(path), to) : linked.has(path) && from === "000000" && same(linked.get(path), to);
+	if (!changes.size) return "The setup commit changes nothing.";
+	for (const [path, change] of changes) {
+		// A link or a submodule the repository has is never replaced: the guide would land somewhere else, or nowhere.
+		if ((change.from === "120000" || change.from === "160000") && !restoring(path))
+			return `${path} is a ${change.from === "120000" ? "symbolic link" : "submodule"} in the repository, and setup does not replace it.`;
+		if (!allowed(path, change))
 			return wanted.has(path) || linked.has(path)
 				? `${path} in the setup commit is not what was accepted.`
 				: `The setup commit also changes ${path}, which setup did not write.`;
+	}
 	// `after` lists the accepted and restored paths only: a link is judged by the change it makes, if any.
 	for (const [path, entry] of after)
 		if (!wanted.has(path) || !same(wanted.get(path), entry))

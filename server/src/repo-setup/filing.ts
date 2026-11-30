@@ -15,6 +15,8 @@ interface DraftContext {
 	request: DraftRequest;
 	notes: SetupNote[];
 	paths: string[];
+	/** The tree's symbolic links and submodules, by path: what each is (publish.ts `SetupScan.links`). */
+	links?: ReadonlyMap<string, string>;
 	read: Map<string, string>;
 	owner: string;
 	host: string;
@@ -31,6 +33,30 @@ export interface AcceptedDraft {
 	/** The review was filed over MCP, so any process in the sandbox may have filed it (review.ts). */
 	reviewOverMcp?: true;
 }
+/**
+ * A filing refused with a reason that quotes what was filed (the agent is answered with it) and, while notes are
+ * selected for the run, `stored`: the reason without the filed text, for what is stored and shown (phase.ts).
+ */
+export class FilingRefusal extends Error {
+	constructor(
+		message: string,
+		readonly stored: string,
+	) {
+		super(message);
+	}
+}
+
+/** Where `path` would be written through, or replace, a link or submodule of the tree: that path, and what it is. */
+function linkAt(path: string, links: ReadonlyMap<string, string> | undefined): [string, string] | null {
+	const parts = path.split("/");
+	for (let i = 1; i <= parts.length; i++) {
+		const at = parts.slice(0, i).join("/");
+		const what = links?.get(at);
+		if (what) return [at, what];
+	}
+	return null;
+}
+
 const verdicts: Verdict[] = ["team", "personal", "private", "secret", "stale", "question", "duplicate"];
 const opaqueCredential =
 	/\b(?=[A-Za-z0-9_+/=-]{32,}\b)(?=[A-Za-z0-9_+/=-]*[A-Z])(?=[A-Za-z0-9_+/=-]*[a-z])(?=[A-Za-z0-9_+/=-]*\d)[A-Za-z0-9_+/=-]{32,}/;
@@ -220,8 +246,19 @@ export function validateDraft(args: unknown, ctx: DraftContext, stats?: SkillFil
 					.filter(s => s.length >= 8),
 	);
 	if (decisions.filter(d => d.question).length > 8) throw Error("Ask up to eight questions.");
+	// While notes are selected, a stored reason names what is missing, never the filed token (`FilingRefusal`).
+	const withheld = ctx.notes.length > 0;
 	const files = new Map<string, string>();
-	const allowed = new Set(["AGENTS.md", ...ctx.request.areas.map(d => d + "/AGENTS.md")]);
+	const requested = new Set(["AGENTS.md", ...ctx.request.areas.map(d => d + "/AGENTS.md")]);
+	const allowed = new Set(requested);
+	// A requested guide at a link or submodule is never written: the owner is told, and the other guides go on.
+	const leftOut: string[] = [];
+	for (const path of allowed) {
+		const link = linkAt(path, ctx.links);
+		if (!link) continue;
+		allowed.delete(path);
+		leftOut.push(`${path}: ${link[0]} is ${link[1]}, and setup does not replace links, so it was left out`);
+	}
 	const entries = list(a.files, 20);
 	const repoFiles = new Set(ctx.paths);
 	const workflows = new Map<string, Map<number, string>>();
@@ -243,8 +280,19 @@ export function validateDraft(args: unknown, ctx: DraftContext, stats?: SkillFil
 				rejectSkill("Use kind skill and .agents/skills/<kebab-name>/SKILL.md.");
 				continue;
 			}
-		} else if (!allowed.delete(f.path) || f.kind !== (f.path === "AGENTS.md" ? "guide" : "area"))
+		}
+		if (!skill && (!requested.has(f.path) || f.kind !== (f.path === "AGENTS.md" ? "guide" : "area")))
 			throw Error("File the requested guides.");
+		const link = linkAt(f.path, ctx.links);
+		if (link) {
+			const reason = `${link[0]} is ${link[1]} in the repository, and setup does not replace links or write through them`;
+			if (skill) {
+				rejectSkill(reason + ".");
+				continue;
+			}
+			throw Error(`${reason}: leave ${f.path} out and file the other guides.`);
+		}
+		if (!skill) allowed.delete(f.path);
 		if (!safeTarget(f.path) || privateLine(f.path, ctx)) throw Error("An area name cannot be published safely.");
 		if (ctx.paths.includes(f.path) && !ctx.read.has(f.path)) throw Error("An existing guide could not be read safely.");
 		if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(f.content))
@@ -278,7 +326,7 @@ export function validateDraft(args: unknown, ctx: DraftContext, stats?: SkillFil
 			rejectSkill(
 				headerEnd < 0
 					? "Supply matching YAML name and description and nonempty When to use, Steps and Check sections."
-					: `Line ${issues[0].line}: ${issues[0].message}`,
+					: `Line ${issues[0].line}: ${withheld ? issues[0].kind : issues[0].message}`,
 			);
 			continue;
 		}
@@ -302,6 +350,7 @@ export function validateDraft(args: unknown, ctx: DraftContext, stats?: SkillFil
 		let skillIssue = "";
 		// Guides are refused whole: cutting single lines leaves broken structure the model never sees.
 		const refused: string[] = [];
+		const refusedStored: string[] = [];
 		for (const [i, line] of proposed.entries()) {
 			const claims = cited.filter(c => c.ref.line === i + 1);
 			const sources = claims.map(({ ref }) => decisions.find(n => n.noteId === ref.noteId));
@@ -329,18 +378,20 @@ export function validateDraft(args: unknown, ctx: DraftContext, stats?: SkillFil
 			else if (proofs.some(p => !p)) issue = "The citation does not identify repository evidence.";
 			else if (claims.length && !supportsCommands(line, proofs, ctx, shellLines.has(i + 1), quickCommands))
 				issue = "The cited evidence does not support the command.";
+			const storedIssue = referenceIssue && issue === referenceIssue.message && withheld ? referenceIssue.kind : issue;
 			if (issue) {
 				ctx.onRefusedLine?.(
 					path,
 					i + 1,
 					issue === "Contains private or excluded content." ? "[redacted]" : line,
-					issue,
+					storedIssue,
 				);
 				if (!skill) {
 					refused.push(`line ${i + 1}: ${issue.replace(/\.$/, "")}`);
+					refusedStored.push(`line ${i + 1}: ${storedIssue.replace(/\.$/, "")}`);
 					continue;
 				}
-				skillIssue = `Line ${i + 1}: ${issue}`;
+				skillIssue = `Line ${i + 1}: ${storedIssue}`;
 				break;
 			}
 			kept.push(line);
@@ -353,16 +404,17 @@ export function validateDraft(args: unknown, ctx: DraftContext, stats?: SkillFil
 			}
 			skills.set(path, "static only");
 		} else {
-			if (refused.length)
-				throw Error(
-					`${path}: fix or remove these lines, then file the whole guide again: ${refused.slice(0, 8).join("; ")}${refused.length > 8 ? `; and ${refused.length - 8} more` : ""}.`,
-				);
+			if (refused.length) {
+				const listed = (lines: string[]) =>
+					`${path}: fix or remove these lines, then file the whole guide again: ${lines.slice(0, 8).join("; ")}${lines.length > 8 ? `; and ${lines.length - 8} more` : ""}.`;
+				throw new FilingRefusal(listed(refused), listed(refusedStored));
+			}
 			requireGuideStructure(path, kept, repoFiles, old.size > 0);
 		}
 		files.set(path, kept.join("\n").trimEnd() + "\n");
 	}
 	if (allowed.has("AGENTS.md") && !ctx.revision) throw Error("Include the root AGENTS.md guide.");
-	const draft = { score, files, decisions, skills };
+	const draft: AcceptedDraft = { score, files, decisions, skills, ...(leftOut.length && { leftOut }) };
 	pruneCitations(draft);
 	return draft;
 }
