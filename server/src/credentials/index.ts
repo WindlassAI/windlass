@@ -27,7 +27,7 @@ import type { Connections } from "../sandbox/connected-default.js";
 import {
 	claudePlanCheck,
 	connectPlan,
-	loadChatgptSignIn,
+	chatgptPlanUsable,
 	MODEL_PLAN_TABLES,
 	PlanProblem,
 	planAllowed,
@@ -79,9 +79,12 @@ export async function hostedCredentials(db: DefaultsDb, uid: string): Promise<Ho
 	];
 }
 
-/** The ChatGPT sign-in as what pays for Windlass's own models (`chatgptPays`). */
+/**
+ * The ChatGPT sign-in as what pays for Windlass's own models (`chatgptPays`): connected only while the plan is usable,
+ * the same predicate the turn's payer reads (`chatgptPlanUsable`, `usablePlan`), so launch never accepts what the turn refuses.
+ */
 export async function chatgptSignIn(db: DefaultsDb, uid: string): Promise<ChatgptSignIn> {
-	return { connected: (await loadChatgptSignIn(db)) !== null, plansAllowed: plansAllowed(uid) };
+	return { connected: await chatgptPlanUsable(db), plansAllowed: plansAllowed(uid) };
 }
 
 /** What the account connected, as the default agent and place read it (`connectedDefault`). */

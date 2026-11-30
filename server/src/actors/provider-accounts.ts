@@ -10,7 +10,7 @@ import {
 	type ProviderAccount,
 } from "../contract.js";
 import { observationReading } from "../credentials/plan-health.js";
-import { observePlan, planStatuses } from "../credentials/plans.js";
+import { USABLE_PLAN, observePlan, planStatuses } from "../credentials/plans.js";
 import { machineHarness, planProviders } from "../sandbox/harnesses.js";
 import { accountState, observeUsage, type StoredUsage, type UsageObservation } from "../provider-usage.js";
 
@@ -160,7 +160,7 @@ export async function recordProviderUsage(
 export async function providerAccounts(db: Db, now: number) {
 	const byPlace = new Map<string, ProviderAccount[]>();
 	const generations = await db.execute<{ provider: PlanProvider; generation: string }>(
-		"SELECT provider, generation FROM model_plan WHERE check_ok = 1",
+		`SELECT provider, generation FROM model_plan WHERE ${USABLE_PLAN}`,
 	);
 	for (const plan of await planStatuses(db)) {
 		const generation = generations.find(row => row.provider === plan.provider)?.generation;

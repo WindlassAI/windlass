@@ -15,6 +15,7 @@ import {
 	hostedProviders,
 	machineHarnesses,
 	usesAccountModels,
+	windlassKeyModels,
 } from "./harnesses.js";
 
 /** What the account connected, as the default reads it now. */
@@ -72,9 +73,13 @@ export function connectedDefault(
 	const fallback = { harness: agents[0] ?? DEFAULT_AGENT };
 	const place = fixed.place ?? null;
 	const doesAll = (judge: (role: Role) => boolean) => work.every(judge);
+	// Windlass is paid for at a place where its list there has a model something pays for, as its launch judges it:
+	// the ChatGPT plan where it may pay, else a key's Windlass model (`windlassKeyModels`), never a key alone.
+	const windlassPaid = (onMachine: boolean) =>
+		chatgptPays(chatgpt, onMachine) || windlassKeyModels(credentials).length > 0;
 	// What pays is judged here; the rest (roles, profiles, the relay) is the agent's own rule on Hosted.
 	const runsOnHosted = (agent: HarnessId) =>
-		((usesAccountModels(agent) && chatgptPays(chatgpt, false)) || hostedProviders(agent, credentials).length > 0) &&
+		(usesAccountModels(agent) ? windlassPaid(false) : hostedProviders(agent, credentials).length > 0) &&
 		doesAll(
 			role =>
 				availability({
@@ -92,7 +97,7 @@ export function connectedDefault(
 	}
 	const runsOn = (agent: HarnessId, machine: MachineSummary) => {
 		const paid = usesAccountModels(agent)
-			? chatgptPays(chatgpt, true) || hostedProviders(agent, credentials).length > 0
+			? windlassPaid(true)
 			: machine.harnesses?.some(entry => entry.id === agent && entry.signIn === "token");
 		// What pays is judged above; the rest (isolation, runner, sign-in method) is the agent's own rule there.
 		return (

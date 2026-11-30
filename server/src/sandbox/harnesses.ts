@@ -389,7 +389,7 @@ function keyDefault(models: readonly ModelChoice[]): string | undefined {
  * whole list and one of them is the default: a model only a plan pays for is not offered to someone without the plan.
  */
 export function windlassModels(account: ModelList, keys: readonly CheckedProvider[]): ModelList {
-	const checked = hostedCatalog("windlass", keys)?.models.filter(m => m.id !== "default") ?? [];
+	const checked = windlassKeyModels(keys);
 	const withoutPlan = account.source === "signed-out" || account.source === "plans-off";
 	const fallback = withoutPlan ? keyDefault(checked) : undefined;
 	// The keys' models alone: no stand-in is left in the list.
@@ -398,6 +398,15 @@ export function windlassModels(account: ModelList, keys: readonly CheckedProvide
 		return { ...keysOnly, models: checked, defaultModel: fallback };
 	}
 	return { ...account, models: [...account.models, ...checked] };
+}
+
+/**
+ * Windlass's models its checked keys pay for (`hostedCatalog`): what keys add to Windlass's list, and all of it where
+ * no ChatGPT plan pays. A key that lists Windlass no model (a Gemini or OpenRouter key whose Windlass models are none,
+ * one with no models listed, one never checked) adds nothing, and pays for no Windlass turn.
+ */
+export function windlassKeyModels(keys: readonly CheckedProvider[]): ModelChoice[] {
+	return hostedCatalog("windlass", keys)?.models.filter(m => m.id !== "default") ?? [];
 }
 
 /** The platform's own agent: what a session that records no agent ran, and what runs where nothing else is decided. */

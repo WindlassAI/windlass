@@ -904,6 +904,24 @@ test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN
 	});
 });
 
+test("launch and the turn read one predicate for the ChatGPT plan: connected and its last check passed", async t => {
+	const { writeChatgptSignIn, planGeneration, usablePlan } = await import("../server/src/credentials/plans.js");
+	const { chatgptSignIn } = await import("../server/src/credentials/index.js");
+	const a = account("plan-check-a");
+	t.after(() => a.sql.close());
+	const launch = async () => (await chatgptSignIn(a.context.db, "plan-check-a")).connected;
+	const turn = async () => (await planGeneration(a.context.db, "plan-check-a", "openai")) !== null;
+	// Nothing connected: neither pays.
+	assert.deepEqual([await launch(), await turn()], [false, false]);
+	// Just connected, before any later check: written usable, so both pay at once.
+	await writeChatgptSignIn(a.context.db, { sealed: "sealed-a", generation: "g1", shortNoted: false });
+	assert.deepEqual([await launch(), await turn()], [true, true]);
+	assert.ok(await usablePlan(a.context.db, "plan-check-a", "openai"));
+	// A plan whose check did not pass pays for neither.
+	a.sql.exec("UPDATE model_plan SET check_ok = 0 WHERE provider = 'openai'");
+	assert.deepEqual([await launch(), await turn()], [false, false]);
+});
+
 test("the ChatGPT sign-in's old table is copied into the plan once, keeping its generation", async t => {
 	const { moveSignInToPlan, loadChatgptSignIn } = await import("../server/src/credentials/plans.js");
 	const a = account("plan-check-a");
