@@ -169,7 +169,7 @@ export function bindRoute(
  * offline machine is a wait, never a refusal.
  */
 type Candidate =
-	| { refused: string; permanent: boolean; larger?: HostedSize }
+	| { refused: string; permanent: boolean; larger?: HostedSize; cannotRun?: true }
 	| { wait: string; offline?: boolean; dailyCap?: boolean; providerUntil?: number; accountKey?: string }
 	| { decision: ChildPlacement; score: number };
 export function placementRetryAt(at: number, providerUntil?: number, dailyCap?: boolean) {
@@ -442,10 +442,10 @@ function candidate(
 				model,
 				repo: false,
 			});
-			if (!verdict.ok) return { refused: refusalText(verdict), permanent: true };
+			if (!verdict.ok) return { refused: refusalText(verdict), permanent: true, cannotRun: true };
 		}
 		const unpaid = windlassPartProblem(task, inventory, false);
-		if (unpaid) return { refused: unpaid, permanent: true };
+		if (unpaid) return { refused: unpaid, permanent: true, cannotRun: true };
 		const modelProblem = agentModelProblem(
 			task.agent,
 			usesAccountModels(harness)
@@ -536,7 +536,8 @@ function candidate(
 	// A machine that has never reported is judged when it connects. One that has keeps its last report.
 	const reported = m.online || m.egress !== undefined;
 	const incapable = reported ? capabilityFit(m, task, inventory, verdict) : null;
-	if (incapable) return incapable.whole ? { refused: incapable.text, permanent: true } : never(incapable.text);
+	if (incapable)
+		return incapable.whole ? { refused: incapable.text, permanent: true, cannotRun: true } : never(incapable.text);
 	if (limited) return waiting(limited, m.name);
 	if (tokenWait) return { wait: tokenWait, dailyCap: true };
 	if (!m.online) return { wait: `Waiting for ‘${m.name}’ to come back online.`, offline: true };
@@ -647,6 +648,7 @@ export function choosePlacement(
 		refused: refusals.map(c => c.refused).join(" "),
 		larger,
 		permanent: refusals.every(c => c.permanent),
+		cannotRun: refusals.every(c => c.cannotRun),
 	} as const;
 }
 
@@ -656,7 +658,13 @@ export function hostedTerms(saved: HostedSize, size: HostedSize, inventory: Plac
 
 // A busy destination can become ready without changing what its owner authorizes.
 const offerOf = (task: PlanSubtask) =>
-	JSON.stringify([task.resolved, task.review, task.placementProblem, task.requestedLargerSize]);
+	JSON.stringify([
+		task.resolved,
+		task.review,
+		task.placementProblem,
+		task.placementCannotRun,
+		task.requestedLargerSize,
+	]);
 
 /** Resolve the version the owner reviews using the inventory that admits the plan. */
 export function reviewPart(
@@ -670,12 +678,14 @@ export function reviewPart(
 	delete task.review;
 	delete task.requestedLargerSize;
 	delete task.placementProblem;
+	delete task.placementCannotRun;
 	delete task.placementWait;
 	if (context) task.resolved = partRun(context, task, "part", inventory.machines, inventory.connections);
 	try {
 		const route = bindRoute(task, parent, overflow, inventory.machines);
 		const fit = choosePlacement(task, route, { ...inventory, defaults: context });
 		if (fit.permanent) task.placementProblem = fit.refused;
+		if (fit.permanent && fit.cannotRun) task.placementCannotRun = true;
 		else if (fit.wait || fit.refused) task.placementWait = fit.wait ?? fit.refused;
 		if (fit.larger) task.requestedLargerSize = fit.larger;
 		const run = task.resolved;

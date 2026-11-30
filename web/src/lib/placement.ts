@@ -71,7 +71,16 @@ export const OWNER_REASON = "Chosen in plan review.";
 
 /** A subtask with the owner's choice of place applied. */
 export function withPlace(task: PlanSubtask, draft: PlaceDraft): PlanSubtask {
-	const { place: _place, resolved, review, placementProblem, placementWait, requestedLargerSize, ...rest } = task;
+	const {
+		place: _place,
+		resolved,
+		review,
+		placementProblem,
+		placementCannotRun,
+		placementWait,
+		requestedLargerSize,
+		...rest
+	} = task;
 	if (draft.prefer === null) return rest;
 	const same = task.place?.prefer === draft.prefer;
 	const allow = draft.allow.filter(name => name !== draft.prefer);

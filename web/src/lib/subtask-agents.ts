@@ -140,7 +140,16 @@ export function cleanAgent(agent: SubtaskAgent | null | undefined): SubtaskAgent
 
 /** A subtask with the person's choice of agent applied. */
 export function withAgent(task: PlanSubtask, agent: SubtaskAgent | null | undefined): PlanSubtask {
-	const { agent: _agent, resolved, review, placementProblem, placementWait, requestedLargerSize, ...rest } = task;
+	const {
+		agent: _agent,
+		resolved,
+		review,
+		placementProblem,
+		placementCannotRun,
+		placementWait,
+		requestedLargerSize,
+		...rest
+	} = task;
 	const chosen = cleanAgent(agent);
 	return chosen ? { ...rest, agent: chosen } : rest;
 }

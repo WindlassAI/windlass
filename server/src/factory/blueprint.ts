@@ -1662,7 +1662,15 @@ function proposePlan(c: Change, fact: Extract<Fact, { kind: "edit_plan" | "file_
 			throw new PlanError("Add a fix subtask to the completed feature.");
 		if (plan.singleSuggested) throw new PlanError("Re-plan the remaining work on the existing feature branch.");
 		for (const job of completed) {
-			const { resolved, review, placementProblem, placementWait, requestedLargerSize, ...approved } = job.task;
+			const {
+				resolved,
+				review,
+				placementProblem,
+				placementCannotRun,
+				placementWait,
+				requestedLargerSize,
+				...approved
+			} = job.task;
 			const task = plan.subtasks.find(s => s.key === approved.key);
 			if (!task || !isDeepStrictEqual(task, approved)) throw new PlanError("Completed subtasks cannot be changed.");
 			Object.assign(task, job.task);
@@ -1729,11 +1737,13 @@ function considerCritic(c: Change) {
 	if (item.filedVia === "mcp")
 		return askPlan(c, "Automatic approval requires a plan filed by a planner whose tools only it can call.");
 	if (unsupportedParts(plan, completedKeys(item)).length) return askPlan(c);
-	// A part that cannot run where it is placed (nothing pays for its agent there, a machine that cannot run it) is
-	// the owner's to fix before anyone reviews the plan: said once, with the part and what to do.
+	// A part whose agent cannot run where it may be placed (nothing pays for it there, a machine that cannot run it)
+	// is the owner's to fix before anyone reviews the plan: named here, its reason said once in the plan's list of
+	// parts that cannot be placed (`askPlan`). A request the owner decides at approval (open network, a larger
+	// sandbox, another place) goes through review as before.
 	const done = completedKeys(item);
-	const stuck = plan.subtasks.find(s => !done.has(s.key) && s.placementProblem);
-	if (stuck) return askPlan(c, `The part “${stuck.key}” can't run as placed. ${stuck.placementProblem}`);
+	const stuck = plan.subtasks.find(s => !done.has(s.key) && s.placementCannotRun && s.placementProblem);
+	if (stuck) return askPlan(c, `The part “${stuck.key}” can't run as placed.`);
 	if (
 		plan.singleSuggested &&
 		item.context &&
@@ -1985,6 +1995,7 @@ function takeChoice(
 				task.needs = { ...task.needs, hostedSize: task.requestedLargerSize };
 				task.resolved = partRun(item.context ?? {}, task);
 				delete task.placementProblem;
+				delete task.placementCannotRun;
 				delete task.requestedLargerSize;
 			}
 		plan.version++;
@@ -1998,6 +2009,7 @@ function takeChoice(
 			task.agent = { harness };
 			task.resolved = partRun(item.context ?? {}, task);
 			delete task.placementProblem;
+			delete task.placementCannotRun;
 		}
 		plan.version++;
 		askPlan(c);

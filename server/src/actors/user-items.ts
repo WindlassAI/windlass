@@ -2177,6 +2177,7 @@ async function childLaunch(
 				refused: "The original sandbox size or profile is no longer available on ‘" + pinned.name + "’.",
 				permanent: true,
 				larger: undefined,
+				cannotRun: false,
 			};
 		return { decision: pinned };
 	}
