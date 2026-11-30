@@ -47,7 +47,15 @@ import {
 	putWorkspaceOnWork,
 } from "./setup.js";
 import { githubConnection, connectOptions, sandboxChanged, TurnProblem, tail } from "./common.js";
-import { keepNetwork, sessionConnectOptions } from "./network.js";
+import {
+	checkNetworkGiven,
+	connectMadeSandbox,
+	keepNetwork,
+	networkUnread,
+	sandboxesOf,
+	sessionConnectOptions,
+	sessionVoice,
+} from "./network.js";
 import { noteSandbox, applySandboxClamp, holdSandbox, carriedOver, markUsed, useOf } from "./meter.js";
 import { sessionRedactor } from "./secrets.js";
 
@@ -516,6 +524,7 @@ export async function openSandbox(
 	await c.vars.setupReap;
 	// Preserve hosts allowed after this turn read the repository list.
 	// Unless the session read its network since (a changed setting, a reconnect between turns): that read is newer.
+	const voice = sessionVoice(c, meta);
 	if (secrets?.network !== undefined)
 		keepNetwork(
 			c,
@@ -526,6 +535,8 @@ export async function openSandbox(
 			},
 			secrets.networkTicket ?? 0,
 		);
+	// An answer without the network, for a session on a repository, is a read that failed: it fails closed.
+	else if (secrets) networkUnread(c, meta, voice, secrets.networkTicket ?? 0, sandboxesOf(c, meta));
 	const connecting = Date.now();
 	let handle = meta.sandboxId
 		? await layer.sandboxes.connect(meta.sandboxId, {
@@ -538,6 +549,8 @@ export async function openSandbox(
 			})
 		: undefined;
 	if (handle) c.vars.startClock?.sandbox(Date.now() - connecting, false);
+	// The session's own check that the sandbox has the network it holds now (the push only makes it sooner).
+	if (handle) await checkNetworkGiven(c, meta, handle, layer.sandboxes, voice);
 	sandboxChanged(c);
 	// Accept positive ownership evidence only. Older runners may omit it.
 	if (handle?.ownData) meta.ownDataSandbox = handle.id;
@@ -627,7 +640,9 @@ export async function openSandbox(
 			await layer.sandboxes.destroy(id);
 			throw new TurnProblem("The agent was deleted.");
 		}
-		handle = await layer.sandboxes.connect(id, connectOptions(meta, c));
+		// A save while the sandbox was being made may not have found this session (it had no sandbox yet): the
+		// network is read again now, and the connect gives the sandbox what the session holds when it applies.
+		handle = await connectMadeSandbox(c, meta, voice, layer.sandboxes, options => layer.sandboxes.connect(id, options));
 		if (!handle) throw new SandboxConnectionLost("The new sandbox disappeared right after it was created.");
 		c.vars.startClock?.sandbox(Date.now() - making, true, handle.runnerStart);
 		// The repository's environment at this place: its image went missing (stale, build again), or it has none yet (build one).

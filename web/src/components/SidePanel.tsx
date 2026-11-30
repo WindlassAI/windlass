@@ -239,7 +239,11 @@ function WhereItRuns({
 				<div className="panel-fact-row">
 					<dt className="panel-network-label">Isolation:</dt>
 					<dd>
-						<span className="panel-where-profile">{profile.name}</span>
+						{/* The profile's own name, said as isolation, so "Open" beside a network line is not read as an open network. */}
+						<span className="panel-where-profile">{profile.name}</span>{" "}
+						<span className="panel-network">
+							{profile.approval === "full" ? "(commands not confined)" : "(commands confined)"}
+						</span>
 					</dd>
 				</div>
 				{network ? (

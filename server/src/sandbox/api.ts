@@ -72,6 +72,8 @@ export type ProxyBlockedHost = Pick<
 
 export interface SandboxHandle {
 	readonly id: string;
+	/** Hosted on E2B: the session's network change number this sandbox was last given (agent-session/network.ts `checkNetworkGiven`). */
+	readonly networkSeq?: number;
 	readonly cwd: string;
 	/** On a personal machine, the connected runner's permission to use its browser. */
 	readonly runnerScreenshots?: boolean;
@@ -125,7 +127,11 @@ export interface ConnectOptions {
 	 * asked for, with the session's change number (`SessionMeta.networkSeq`): a connect that waited behind a
 	 * newer change applies the newest (e2b/sandboxes.ts `applyNetwork`).
 	 */
-	latestNetwork?: () => { network?: readonly string[]; networkSetting: RepositoryNetworkSetting | null; seq: number };
+	latestNetwork?: () => {
+		network?: readonly string[];
+		networkSetting: RepositoryNetworkSetting | null;
+		seq: number;
+	} | null;
 	/** Whether this Docker sandbox has a private data volume (runner session-volumes capability). */
 	ownData?: boolean;
 }
@@ -222,7 +228,7 @@ export interface Sandboxes {
 		id: string,
 		hosts: readonly string[],
 		setting?: RepositoryNetworkSetting | null,
-		options?: { unheld?: boolean; seq?: number },
+		options?: { unheld?: boolean; seq?: number; latest?: ConnectOptions["latestNetwork"] },
 	): Promise<boolean>;
 	/** The settings a repository may choose here (e2b/network.ts `networkChoices`), with why there are none where there are none. */
 	repositoryChoices?(): { choices: RepositoryNetworkSetting[]; reason?: string };

@@ -22,7 +22,9 @@ import { connectOptions } from "../server/src/actors/agent-session/common.js";
 import {
 	type NetworkVoice,
 	applyNetworkNow,
+	connectMadeSandbox,
 	keepNetwork,
+	stopNetwork,
 	networkTicket,
 	refreshNetwork,
 } from "../server/src/actors/agent-session/network.js";
@@ -127,7 +129,7 @@ test("a turn's connect held open while the narrowest setting is saved ends with 
 	// The person saves "GitHub and the model only": the user actor tells the session.
 	s.answer(async () => ({ setting: "none", hosts: [] }));
 	const outcome = await s.changed();
-	assert.equal(outcome, "later", "the sandbox was paused: left for the connect that is waiting");
+	assert.equal(outcome, "kept", "the sandbox was paused: left for the connect that is waiting");
 	gate.resolve();
 	await connecting;
 	assert.equal(JSON.stringify(s.allowed()), PLATFORM, "the last network E2B was given is the narrowest");
@@ -184,7 +186,7 @@ test("a change pushed to a paused sandbox reaches it at its next connect", async
 	const s = await session();
 	await s.sandboxes.suspend(s.meta.sandboxId!);
 	s.answer(async () => ({ setting: "none", hosts: [] }));
-	assert.equal(await s.changed(), "later");
+	assert.equal(await s.changed(), "kept");
 	assert.ok(s.allowed().includes("registry.example.com"), "not started for it");
 	await s.sandboxes.connect(s.meta.sandboxId!, connectOptions(s.meta, s.c));
 	assert.equal(JSON.stringify(s.allowed()), PLATFORM);
@@ -219,3 +221,68 @@ for (const [name, order] of [
 		else assert.ok(s.allowed().includes("registry.example.com") && !s.allowed().includes("registry.npmjs.org"));
 	});
 }
+
+test("a save while the session's first sandbox is being made, which the push cannot find, reaches it right after it is made", async () => {
+	// The turn read "Only this list"; the person saves the narrowest while the sandbox is being made. The push
+	// finds no sandbox for this session, so nothing tells it: `session()` made the sandbox with the old setting.
+	const s = await session();
+	assert.ok(s.allowed().includes("registry.example.com"));
+	s.answer(async () => ({ setting: "none", hosts: [] }));
+	// The connect right after the sandbox was made (`openSandbox`), as the session runs it.
+	const handle = await connectMadeSandbox(s.c, s.meta, s.voice, s.sandboxes, options =>
+		s.sandboxes.connect(s.meta.sandboxId!, options),
+	);
+	assert.ok(handle);
+	assert.equal(JSON.stringify(s.allowed()), PLATFORM, "the sandbox has the setting saved while it was being made");
+	assert.equal(s.meta.networkSetting, "none");
+});
+
+test("a sandbox given an older change than the session holds is given the current one by the session's own check", async () => {
+	const s = await session();
+	const handle = await s.sandboxes.connect(s.meta.sandboxId!, connectOptions(s.meta, s.c));
+	// The session learns of a change without telling the sandbox (as a read kept while nothing applied it).
+	keepNetwork(s.c, s.meta, { setting: "none", hosts: [] }, networkTicket(s.c));
+	const { checkNetworkGiven } = await import("../server/src/actors/agent-session/network.js");
+	await checkNetworkGiven(s.c, s.meta, handle as { networkSeq?: number }, s.sandboxes, s.voice);
+	assert.equal(JSON.stringify(s.allowed()), PLATFORM);
+});
+
+test("a session that sleeps stops its retry, and its readers write nothing afterwards", async () => {
+	const s = await session();
+	s.answer(async () => "fail");
+	await s.changed();
+	assert.ok(s.c.vars.networkRetry, "a failed read left a retry");
+	stopNetwork(s.c);
+	assert.equal(s.c.vars.networkRetry, null);
+	// The user actor answers again, but nothing of the slept instance acts on it.
+	s.answer(async () => ({ setting: "listed", hosts: ["registry.example.com"] }));
+	await new Promise(done => setTimeout(done, 2_500));
+	assert.equal(JSON.stringify(s.allowed()), PLATFORM, "no stale write from the slept instance");
+	assert.equal(connectOptions(s.meta, s.c).latestNetwork?.(), null, "its reader gives nothing");
+	s.fake.calls.length = 0;
+	await s.sandboxes.setNetwork(s.meta.sandboxId!, ["registry.example.com"], "listed", {
+		unheld: true,
+		latest: connectOptions(s.meta, s.c).latestNetwork,
+	});
+	assert.equal(s.fake.calls.filter(call => call.startsWith("updateNetwork ")).length, 0);
+});
+
+test("when the background reads are spent it says so once, and the next save reads again", async () => {
+	const s = await session();
+	s.answer(async () => "fail");
+	// Every wait of the retry made instant, to reach the end without waiting minutes.
+	const realTimeout = globalThis.setTimeout;
+	globalThis.setTimeout = ((fn: () => void) => realTimeout(fn, 1)) as typeof setTimeout;
+	try {
+		await s.changed();
+		for (let waited = 0; waited < 200 && s.c.vars.networkRetry; waited += 1)
+			await new Promise(done => realTimeout(done, 5));
+	} finally {
+		globalThis.setTimeout = realTimeout;
+	}
+	assert.match(s.said.join(" "), /still could not be read.*read again at the next turn, or when the setting is saved/);
+	assert.equal(s.said.filter(text => /still could not be read/.test(text)).length, 1);
+	s.answer(async () => ({ setting: "listed", hosts: ["registry.example.com"] }));
+	assert.equal(await s.changed(), "applied");
+	assert.ok(s.allowed().includes("registry.example.com"));
+});

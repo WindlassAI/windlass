@@ -141,17 +141,39 @@ it("names the narrowed reach under an open deployment", () => {
 	expect(control(read)).toContain("Only this list");
 });
 
-it("says what a save did to the agents' sandboxes, and makes one that could not be given it visible", () => {
+it("says what a save did to the agents' sandboxes, each kind as what it is, and makes one that could not be changed visible", () => {
 	expect(pushedWords(undefined)).toEqual({ tone: "good", text: "Saved." });
-	expect(pushedWords({ now: 2, later: 1, failed: 0, pending: 0 })).toEqual({
+	expect(pushedWords({ now: 2, later: 1, next: 0, failed: 0, pending: 0 })).toEqual({
 		tone: "good",
-		text: "Saved. 2 running sandboxes of your agents here got it now; 1 kept sandbox gets it when it starts again.",
+		text: "Saved. 2 running sandboxes of your agents have it now; 1 paused sandbox gets it when it starts again.",
 	});
-	expect(pushedWords({ now: 0, later: 0, failed: 0, pending: 0 }).text).toContain("each gets it at its next turn");
-	const failed = pushedWords({ now: 1, later: 0, failed: 1, pending: 0 });
-	expect(failed.tone).toBe("bad");
-	expect(failed.text).toContain("1 running sandbox could not be given it now");
-	expect(pushedWords({ now: 0, later: 0, failed: 0, pending: 1 }).text).toContain("had not answered yet");
+	expect(pushedWords({ now: 0, later: 0, next: 1, failed: 0, pending: 0 }).text).toBe(
+		"Saved. 1 running sandbox gets it the next time the agent uses it.",
+	);
+	expect(pushedWords({ now: 0, later: 0, next: 0, failed: 0, pending: 0 }).text).toContain(
+		"each gets it at its next turn",
+	);
+	expect(pushedWords({ now: 1, later: 0, next: 0, failed: 1, pending: 0 })).toEqual({
+		tone: "bad",
+		text: "Saved, but 1 running sandbox could not be changed now. It is tried again shortly, and gets it the next time the agent uses it at the latest. 1 running sandbox of your agents has it now.",
+	});
+	expect(pushedWords({ now: 0, later: 0, next: 0, failed: 2, pending: 0 }).text).toContain(
+		"2 running sandboxes could not be changed now. They are tried again shortly, and get it",
+	);
+	expect(pushedWords({ now: 0, later: 0, next: 0, failed: 0, pending: 1 }).text).toContain("has not answered yet");
+});
+
+it("shows what saving the setting said right under the control that was changed", () => {
+	const html = renderToStaticMarkup(
+		createElement(NetworkSetting, {
+			network: network("none", closedReach),
+			busy: false,
+			said: { tone: "good", text: "Saved. 1 running sandbox of your agents has it now." },
+			onChange: () => {},
+		}),
+	);
+	expect(html.indexOf("Saved. 1 running sandbox")).toBeGreaterThan(html.indexOf('data-picker="repo-network-setting"'));
+	expect(html.indexOf("Saved. 1 running sandbox")).toBeLessThan(html.indexOf("It stops package registries"));
 });
 
 it("keeps the runner's flag whole, and drops the old 'too' from the setup warning", () => {

@@ -989,6 +989,17 @@ function sessionUsesProject(c: UserCtx, session: SessionSummary, project: string
 	return (feature?.repositories ?? []).some(r => setupProjectKey(r.repositoryId) === project);
 }
 
+/** How long a session that read its network is told of a save though it has no sandbox (a turn's start, with room to spare). */
+const READER_MS = 2 * 60 * 60_000;
+
+/** Remembers that a session read its network now, for `pushNetwork`; the oldest go first past 500. */
+function noteReader(c: UserCtx, sessionId: string): void {
+	const readers = (c.vars.networkReaders ??= new Map());
+	readers.delete(sessionId);
+	readers.set(sessionId, Date.now());
+	if (readers.size > 500) readers.delete(readers.keys().next().value!);
+}
+
 /** How long a save waits on the sessions it tells, and how a failed one is tried again in the background. */
 const PUSH_WAIT_MS = 4_000;
 const PUSH_RETRY_MS = [5_000, 20_000, 60_000];
@@ -999,6 +1010,11 @@ const PUSH_RETRY_MS = [5_000, 20_000, 60_000];
  * session). A session without one reads the setting at its next turn. The save waits at most PUSH_WAIT_MS:
  * a session that has not answered by then is counted `pending` and goes on in the background; one that
  * failed is tried again in the background a few times. Answers with what happened, for the page to say.
+ *
+ * The push is an accelerator, not what correctness rests on: a session checks after every connect that its
+ * sandbox has the network it holds, and reads it again right after making a sandbox (agent-session/network.ts
+ * `checkNetworkGiven`), so a save it misses reaches it at its next connect at the latest. Told, a running
+ * sandbox gets it at once.
  */
 async function pushNetwork(
 	c: UserCtx &
@@ -1009,8 +1025,13 @@ async function pushNetwork(
 		},
 	project: string,
 ): Promise<NonNullable<RepositoryNetwork["pushed"]>> {
+	// A session with a sandbox, or one that read its network lately (a turn that may be making its first sandbox).
+	const lately = Date.now() - READER_MS;
 	const sessions = [...c.vars.sessions.values()].filter(
-		session => session.place.kind === "hosted" && session.sandbox !== "none" && sessionUsesProject(c, session, project),
+		session =>
+			session.place.kind === "hosted" &&
+			(session.sandbox !== "none" || (c.vars.networkReaders?.get(session.id) ?? 0) > lately) &&
+			sessionUsesProject(c, session, project),
 	);
 	const tell = (id: string) =>
 		sessionActor(c, c.key[0]!, id)
@@ -1026,7 +1047,7 @@ async function pushNetwork(
 		}
 		console.warn(`[wlp] network.push_gave_up uid=${c.key[0]} session=${id}: it gets the setting at its next connect`);
 	};
-	const pushed = { now: 0, later: 0, failed: 0, pending: 0 };
+	const pushed = { now: 0, later: 0, next: 0, failed: 0, pending: 0 };
 	await Promise.all(
 		sessions.map(async session => {
 			const told = tell(session.id);
@@ -1035,7 +1056,8 @@ async function pushNetwork(
 				new Promise<"pending">(done => setTimeout(() => done("pending"), PUSH_WAIT_MS).unref?.()),
 			]);
 			if (outcome === "applied") pushed.now += 1;
-			else if (outcome === "later") pushed.later += 1;
+			else if (outcome === "kept") pushed.later += 1;
+			else if (outcome === "next") pushed.next += 1;
 			else if (outcome === "failed") pushed.failed += 1;
 			else pushed.pending += 1;
 			// Still going, or failed: finished in the background, a failed one tried again.
@@ -3330,6 +3352,7 @@ export const user = actor({
 			if (!session) return null;
 			const project = sessionSetupKey(session);
 			if (project === null || session.place.kind !== "hosted") return { setting: null, hosts: [] };
+			noteReader(c, session.id);
 			const network = await sessionNetwork(c, session, project);
 			return session.readiness ? { setting: network.setting, hosts: [] } : network;
 		},
@@ -3635,6 +3658,7 @@ export const user = actor({
 				return { project: null, secrets: [], checks: [], account, requestedNames, ...(redactOnly && { redactOnly }) };
 			// What its sandbox may reach (`sessionNetwork`); a readiness check gets none of the list, as before, but the setting: it only ever narrows.
 			const combined = session.place.kind === "hosted" ? await sessionNetwork(c, session, project) : null;
+			if (combined) noteReader(c, session.id);
 			const network = session.readiness || !combined ? [] : combined.hosts;
 			const networkSetting = combined?.setting ?? undefined;
 			const rows =

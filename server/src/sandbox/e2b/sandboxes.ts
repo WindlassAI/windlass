@@ -112,6 +112,8 @@ interface NetworkTarget {
 	setting: RepositoryNetworkSetting | undefined;
 	hosts: readonly string[];
 	seq?: number;
+	/** Read from the session's own state when applied (`latestNetwork`): never dropped as older. */
+	live?: boolean;
 }
 const targetArgs = (target: NetworkTarget): [readonly string[], RepositoryNetworkSetting | undefined] => [
 	target.hosts,
@@ -513,6 +515,10 @@ export class E2bSandboxHandle extends HostedGuest {
 		super(id, uid, profile, approval, owner.settings, session);
 	}
 
+	/** The session's network as the connect that made this handle reads it (`ConnectOptions.latestNetwork`): the provider's own re-applies use it. */
+	latestNetwork?: ConnectOptions["latestNetwork"];
+	/** The session's change number this sandbox was last given (`applyNetwork`), for the session to compare with its own. */
+	networkSeq?: number;
 	/** Made from a post-setup snapshot (snapshots.ts): what it was saved from. Set by `E2bProvider` before the handle is handed out. */
 	snapshot?: SnapshotSource;
 	/** `SandboxHandle.notice`: set when this connect started the sandbox again from its disk. */
@@ -823,14 +829,16 @@ export class E2bProvider implements HostedSandboxProvider {
 		id: string,
 		hosts: readonly string[],
 		setting?: RepositoryNetworkSetting | null,
-		options: { unheld?: boolean; seq?: number } = {},
+		options: { unheld?: boolean; seq?: number; latest?: ConnectOptions["latestNetwork"] } = {},
 	): Promise<boolean> {
-		const target: NetworkTarget = {
+		const fixed: NetworkTarget = {
 			setting: setting ?? undefined,
 			hosts,
 			...(options.seq !== undefined && { seq: options.seq }),
 		};
-		if (repositoryEgress(this.network.mode, target.setting) === "open" && this.stated.get(id)?.mode === "open")
+		// With the session's reader, what it holds when the change is applied; else the values given.
+		const target = () => (options.latest ? this.networkTarget(id, { latestNetwork: options.latest }) : fixed);
+		if (repositoryEgress(this.network.mode, fixed.setting) === "open" && this.stated.get(id)?.mode === "open")
 			return true;
 		const held = (this.known.get(id)?.holds ?? 0) > 0;
 		// Without `unheld`, only under a turn's hold: outside one nothing would count the time a connect adds.
@@ -842,9 +850,9 @@ export class E2bProvider implements HostedSandboxProvider {
 			if ((this.known.get(id)?.holds ?? 0) > 0) {
 				const connection = await this.client.connect(id, this.settings.idleTimeoutMs);
 				if (connection === undefined) return false;
-				return (await this.applyNetwork(id, connection, harness, () => target)) !== null;
+				return (await this.applyNetwork(id, connection, harness, target)) !== null;
 			}
-			return (await this.applyNetwork(id, null, harness, () => target)) !== null;
+			return (await this.applyNetwork(id, null, harness, target)) !== null;
 		} catch (error) {
 			if (error instanceof SandboxUserError) throw error;
 			throw new Error(`could not change the sandbox's network: ${messageOf(error)}`);
@@ -856,9 +864,16 @@ export class E2bProvider implements HostedSandboxProvider {
 	 * what the connect states, else what this server last gave the sandbox. When nothing is stated and nothing is
 	 * known (a server that restarted), the narrowest a repository can have: never the deployment's alone.
 	 */
-	private networkTarget(id: string, options: ConnectOptions): NetworkTarget {
-		const latest = options.latestNetwork?.();
-		if (latest) return { setting: latest.networkSetting ?? undefined, hosts: latest.network ?? [], seq: latest.seq };
+	private networkTarget(
+		id: string,
+		options: Pick<ConnectOptions, "latestNetwork" | "network" | "networkSetting">,
+	): NetworkTarget | null {
+		if (options.latestNetwork) {
+			const latest = options.latestNetwork();
+			// A reader whose session stopped (slept or deleted) gives nothing: nothing is written for it.
+			if (latest === null) return null;
+			return { setting: latest.networkSetting ?? undefined, hosts: latest.network ?? [], seq: latest.seq, live: true };
+		}
 		if (options.networkSetting !== undefined)
 			return { setting: options.networkSetting ?? undefined, hosts: options.network ?? [] };
 		const last = this.stated.get(id);
@@ -882,13 +897,16 @@ export class E2bProvider implements HostedSandboxProvider {
 		id: string,
 		connection: E2bConnection | null,
 		harness: string | undefined,
-		target: () => NetworkTarget,
+		target: () => NetworkTarget | null,
 		handle?: E2bSandboxHandle,
 	): Promise<E2bNetwork | null> {
 		return this.serial(id, async () => {
 			const want = target();
+			if (want === null) return null;
 			const given = this.appliedSeq.get(id);
-			if (want.seq !== undefined && given !== undefined && want.seq < given) {
+			// The session's own state, read now (`live`), is never vetoed by a number: only a value captured
+			// earlier can be older than what was given, and only such a one is dropped.
+			if (!want.live && want.seq !== undefined && given !== undefined && want.seq < given) {
 				this.log(`[wlp] e2b.network.superseded id=${id}: change ${want.seq} is older than ${given}, given already`);
 				return null;
 			}
@@ -905,7 +923,10 @@ export class E2bProvider implements HostedSandboxProvider {
 				...(want.seq !== undefined && { seq: want.seq }),
 			});
 			if (want.seq !== undefined) this.appliedSeq.set(id, want.seq);
-			if (handle) handle.network = network;
+			if (handle) {
+				handle.network = network;
+				if (want.seq !== undefined) handle.networkSeq = want.seq;
+			}
 			this.log(
 				`[wlp] e2b.network.changed id=${id}: ${network.mode}, ${network.hosts.length} hosts${want.seq === undefined ? "" : `, change ${want.seq}`}`,
 			);
@@ -1348,7 +1369,11 @@ export class E2bProvider implements HostedSandboxProvider {
 		const now = this.now();
 		const known = this.remember(info);
 		const harness = info.metadata[META.harness];
-		const network = this.networkFor(`id=${id}`, ...targetArgs(this.networkTarget(id, options)), harness);
+		const network = this.networkFor(
+			`id=${id}`,
+			...targetArgs(this.networkTarget(id, options) ?? { setting: "none", hosts: [] }),
+			harness,
+		);
 		const handle = new E2bSandboxHandle(
 			this,
 			connection,
@@ -1362,11 +1387,15 @@ export class E2bProvider implements HostedSandboxProvider {
 		handle.size = size;
 		// Right after the hardening, before the leftovers are tidied and before anything of the session's: every
 		// connect gives the sandbox its network again, whatever E2B kept across a pause or a start from the disk.
+		// The connect's reader of the session's network, kept for every re-apply the provider does on its own (`refresh`).
+		handle.latestNetwork = options.latestNetwork;
 		try {
 			await this.applyNetwork(id, connection, harness, () => this.networkTarget(id, options), handle);
 		} catch (error) {
+			// As a failed hardening: nothing of the session's may run on the network it had, so it is paused again.
+			if (this.settings.pause) await this.client.pause(id).catch(() => undefined);
 			if (error instanceof SandboxUserError) throw error;
-			throw new Error(`could not set the sandbox's network: ${messageOf(error)}`);
+			throw new Error(`could not set the sandbox's network, so it was paused again: ${messageOf(error)}`);
 		}
 		if (restarted)
 			handle.notice =
@@ -1800,12 +1829,16 @@ export class E2bProvider implements HostedSandboxProvider {
 		});
 		// And given its network again before the turn starts: what this server last gave it, whatever E2B kept.
 		const harness = (await this.ours(id))?.metadata[META.harness];
-		await this.applyNetwork(id, connection, harness, () => this.networkTarget(id, {}), handle).catch(
-			async (error: unknown) => {
-				await this.client.pause(id).catch(() => undefined);
-				throw error;
-			},
-		);
+		await this.applyNetwork(
+			id,
+			connection,
+			harness,
+			() => this.networkTarget(id, handle.latestNetwork ? { latestNetwork: handle.latestNetwork } : {}),
+			handle,
+		).catch(async (error: unknown) => {
+			await this.client.pause(id).catch(() => undefined);
+			throw error;
+		});
 		handle.connection = connection;
 		known.runningSince = this.now();
 	}

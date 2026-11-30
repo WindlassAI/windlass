@@ -80,12 +80,15 @@ export function NetworkSetting({
 	network,
 	busy,
 	setup = false,
+	said = null,
 	onChange,
 }: {
 	network: RepositoryNetwork;
 	busy: boolean;
 	/** The repository has a setup command (which also builds its prepared environment). */
 	setup?: boolean;
+	/** What saving the setting just said, shown under the control that was changed. */
+	said?: { tone: "good" | "bad"; text: string } | null;
 	onChange(setting: RepositoryNetworkSetting | null): void;
 }) {
 	const ids = { control: useId(), note: useId() };
@@ -130,6 +133,11 @@ export function NetworkSetting({
 				aria-describedby={ids.note}
 				onChange={next => onChange(next === AS_DEPLOYMENT ? null : next)}
 			/>
+			{said ? (
+				<p className={`field-note tone-${said.tone}`} role={said.tone === "bad" ? "alert" : "status"}>
+					{said.text}
+				</p>
+			) : null}
 			<p className="field-note" id={ids.note}>
 				{settingNote(network)} {reachSentence(network)}
 			</p>
@@ -147,27 +155,34 @@ export function NetworkSetting({
 /** What a save did to your agents' sandboxes on the repository (`RepositoryNetwork.pushed`), in a sentence; a sandbox that could not be given it is said as a warning. */
 export function pushedWords(pushed: RepositoryNetwork["pushed"]): { tone: "good" | "bad"; text: string } {
 	if (!pushed) return { tone: "good", text: "Saved." };
+	const n = (count: number, one: string, many: string) => (count === 1 ? one : many);
 	const parts: string[] = [];
 	if (pushed.now > 0)
-		parts.push(`${plural(pushed.now, "running sandbox", "running sandboxes")} of your agents here got it now`);
+		parts.push(
+			`${plural(pushed.now, "running sandbox", "running sandboxes")} of your agents ${n(pushed.now, "has", "have")} it now`,
+		);
 	if (pushed.later > 0)
 		parts.push(
-			`${plural(pushed.later, "kept sandbox", "kept sandboxes")} ${pushed.later === 1 ? "gets it when it starts" : "get it when they start"} again`,
+			`${plural(pushed.later, "paused sandbox", "paused sandboxes")} ${n(pushed.later, "gets it when it starts", "get it when they start")} again`,
+		);
+	if (pushed.next > 0)
+		parts.push(
+			`${plural(pushed.next, "running sandbox", "running sandboxes")} ${n(pushed.next, "gets", "get")} it the next time the agent uses ${n(pushed.next, "it", "them")}`,
 		);
 	if (pushed.pending > 0)
 		parts.push(
-			`${plural(pushed.pending, "sandbox", "sandboxes")} had not answered yet and ${pushed.pending === 1 ? "gets" : "get"} it shortly`,
+			`${plural(pushed.pending, "sandbox", "sandboxes")} ${n(pushed.pending, "has", "have")} not answered yet and ${n(pushed.pending, "gets", "get")} it shortly`,
 		);
-	const said =
-		parts.length > 0
-			? ` ${parts.join("; ")}.`
-			: " None of your agents here has a sandbox now: each gets it at its next turn.";
+	const rest = parts.length > 0 ? ` ${parts.join("; ")}.` : "";
 	if (pushed.failed > 0)
 		return {
 			tone: "bad",
-			text: `Saved, but ${plural(pushed.failed, "running sandbox", "running sandboxes")} could not be given it now: it is tried again shortly, and given at its next connect at the latest.${parts.length > 0 ? ` ${parts.join("; ")}.` : ""}`,
+			text: `Saved, but ${plural(pushed.failed, "running sandbox", "running sandboxes")} could not be changed now. ${n(pushed.failed, "It is", "They are")} tried again shortly, and ${n(pushed.failed, "gets", "get")} it the next time the agent uses ${n(pushed.failed, "it", "them")} at the latest.${rest}`,
 		};
-	return { tone: "good", text: `Saved.${said}` };
+	return {
+		tone: "good",
+		text: `Saved.${rest || " None of your agents here has a sandbox now: each gets it at its next turn."}`,
+	};
 }
 
 /** What allowing any of these hosts reaches besides what was asked for, said where the click is: none for most. */
@@ -246,7 +261,8 @@ export function NetworkSection({
 	const [network, setNetwork] = useState<RepositoryNetwork | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [busy, setBusy] = useState<string | null>(null);
-	const [said, setSaid] = useState<{ tone: "good" | "bad"; text: string } | null>(null);
+	// What the last save said, and next to which control: the setting's select, or the list.
+	const [said, setSaid] = useState<{ tone: "good" | "bad"; text: string; at?: "setting" } | null>(null);
 	const [host, setHost] = useState("");
 	const [scan, setScan] = useState<NetworkScan | null>(null);
 	const [scanning, setScanning] = useState(false);
@@ -275,10 +291,10 @@ export function NetworkSection({
 		try {
 			const saved = await client.user(auth).saveRepositoryNetworkSetting(repositoryId, setting);
 			setNetwork(saved);
-			setSaid(pushedWords(saved.pushed));
+			setSaid({ ...pushedWords(saved.pushed), at: "setting" });
 			onSaved?.();
 		} catch (failure) {
-			setSaid({ tone: "bad", text: explain(failure) });
+			setSaid({ tone: "bad", text: explain(failure), at: "setting" });
 		} finally {
 			setBusy(null);
 		}
@@ -368,6 +384,7 @@ export function NetworkSection({
 					network={network}
 					busy={busy !== null}
 					setup={setup}
+					said={said?.at === "setting" ? said : null}
 					onChange={setting => void saveSetting(setting)}
 				/>
 				{closed ? (
@@ -476,7 +493,7 @@ export function NetworkSection({
 						Exact host names only, no wildcards. {network.hosts.length} of {network.limit}.
 					</p>
 				</div>
-				{said ? (
+				{said && !said.at ? (
 					<p className={`field-note tone-${said.tone}`} role={said.tone === "bad" ? "alert" : "status"}>
 						{said.text}
 					</p>
@@ -578,8 +595,8 @@ export function NetworkSection({
 
 			{always.size > 0 ? (
 				<p className="usage-note">
-					Always reachable here: {[...always].join(", ")}, and the plan API of an agent paid with a plan (its relay runs
-					in the sandbox).
+					Always reachable here: {[...always].join(", ")}. An agent you pay for with a plan also reaches that plan's own
+					service.
 				</p>
 			) : null}
 		</>

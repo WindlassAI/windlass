@@ -301,11 +301,12 @@ export interface RepositoryNetwork {
 	reach: { mode: EgressMode; base: string[]; hosts: string[] } | null;
 	/**
 	 * After a save: what happened to your hosted agents' sandboxes on it. `now`: running sandboxes given it at
-	 * once; `later`: kept ones that get it when they start again; `failed`: running ones that could not be given
-	 * it now (tried again in the background, and given it at their next connect at the latest); `pending`: ones
-	 * that had not answered when the save returned (they go on in the background).
+	 * once; `later`: kept (paused) ones that get it when they start again; `next`: running ones that could not be
+	 * changed now and get it at their next connect; `failed`: running ones whose change failed (tried again in
+	 * the background, and given it at their next connect at the latest); `pending`: ones that had not answered
+	 * when the save returned (they go on in the background).
 	 */
-	pushed?: { now: number; later: number; failed: number; pending: number };
+	pushed?: { now: number; later: number; next: number; failed: number; pending: number };
 	/** What is saved: preset ids ("@playwright") and exact host names, in the order they were added. */
 	entries: string[];
 	/** The hosts they come to, sorted, each once. */

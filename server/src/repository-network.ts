@@ -259,16 +259,17 @@ export function blockedHostNote(
 	cause = false,
 ): string {
 	const name = narrowed && NETWORK_SETTING_NAMES[narrowed];
+	// The sandbox's first such line: the setting named as the cause, in two sentences (the web adds one link to it).
+	if (cause && name && repository)
+		return narrowed === "none"
+			? `A command could not reach ${host}: your network setting for ${repository} is “${name}”, so no other host can be reached or allowed. Change the setting to let installs and downloads through.`
+			: `A command could not reach ${host}: your network setting for ${repository}, “${name}”, may be why. Change the setting, or allow ${host} for ${repository}.`;
 	if (narrowed === "none" && repository)
-		return `A command in this sandbox could not reach ${host}: your network setting for ${repository} is "${name}", so its hosted sandboxes reach only GitHub, the model API and the platform's own hosts, and no host can be allowed for it.${cause ? " That is why a package install or a download fails here. Change it in the repository's settings, under Network." : ""}`;
-	const what = `A command in this sandbox could not reach ${host}: ${name && repository ? `your network setting for ${repository} is "${name}", so its hosted sandboxes reach only the model API, GitHub, ${narrowed === "restricted" ? "the default package registries " : ""}and the hosts its list allows.` : "this deployment's hosted sandboxes reach only the model API, GitHub and the hosts they are allowed."}`;
-	const why =
-		cause && name
-			? ` The setting may be why a package install or a download fails here: change it in the repository's settings, under Network, or allow the host.`
-			: "";
+		return `A command in this sandbox could not reach ${host}: your network setting for ${repository} is “${name}”, so its hosted sandboxes reach only GitHub, the model API and the platform's own hosts, and no host can be allowed for it.`;
+	const what = `A command in this sandbox could not reach ${host}: ${name && repository ? `your network setting for ${repository} is “${name}”, so its hosted sandboxes reach only the model API, GitHub, ${narrowed === "restricted" ? "the default package registries " : ""}and the hosts its list allows.` : "this deployment's hosted sandboxes reach only the model API, GitHub and the hosts they are allowed."}`;
 	const wide = WIDE_HOSTS[host];
 	return repository
-		? `${what}${why} Allow it for ${repository} to let its hosted agents reach it, from this sandbox on. The agent and the repository's own scripts choose what a command looks up, so allow only a host you expect.${wide ? ` ${wide}` : ""}`
+		? `${what} Allow it for ${repository} to let its hosted agents reach it from now on, this sandbox included. The agent and the repository's own scripts choose what a command looks up, so allow only a host you expect.${wide ? ` ${wide}` : ""}`
 		: `${what} This agent has no repository of your GitHub connection, so only the deployment's operator can allow it, in WLP_E2B_NETWORK_ALLOW.${wide ? ` ${wide}` : ""}`;
 }
 

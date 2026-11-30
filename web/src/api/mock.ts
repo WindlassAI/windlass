@@ -6398,7 +6398,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				const kept = world().network.get(repositoryId) ?? { entries: [], updatedAt: null, requests: [] };
 				world().network.set(repositoryId, { ...kept, setting, updatedAt: now() });
 				// As the server tells its hosted agents (`pushNetwork`): a running sandbox now, a kept one when it starts again.
-				const pushed = { now: 0, later: 0, failed: 0, pending: 0 };
+				const pushed = { now: 0, later: 0, next: 0, failed: 0, pending: 0 };
 				for (const session of world().sessions.values()) {
 					if (session.summary.place.kind !== "hosted" || session.summary.repository?.id !== repositoryId) continue;
 					const { networkSetting: _, ...rest } = session.summary;

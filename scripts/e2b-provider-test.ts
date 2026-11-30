@@ -1053,6 +1053,22 @@ await section("hardening", async () => {
 		rebooted.notice === RESTARTED_NOTICE && probes.slice(0, 3).join() === "probe,probe,harden",
 		probes.join(),
 	);
+	// A start from the disk whose network cannot be given again: paused again, not left running on what it had.
+	wmachine.wedged = true;
+	const realRebootUpdate = rebootFake.updateNetwork.bind(rebootFake);
+	rebootFake.updateNetwork = async () => {
+		throw new Error("fake E2B: updateNetwork refused");
+	};
+	let rebootFailed = "";
+	await rebooting
+		.connect(wid, { networkSetting: "none" })
+		.catch((error: unknown) => (rebootFailed = error instanceof Error ? error.message : String(error)));
+	rebootFake.updateNetwork = realRebootUpdate;
+	expect(
+		"a start from the disk whose re-apply fails leaves the sandbox paused, and the connect says so",
+		/paused again/.test(rebootFailed) && rebootFake.sandboxes.get(wid)?.state === "paused",
+		`${rebootFailed} | ${rebootFake.sandboxes.get(wid)?.state}`,
+	);
 
 	// Fails closed: a guest the script could not lock down is not used.
 	const refusing = (answer: (command: string) => { exitCode?: number; stdout?: string } | undefined) => {
@@ -2796,6 +2812,138 @@ await section("network modes", async () => {
 			"an open deployment with an http git host: a narrowed or fail-closed sandbox is not made, and the sentence says why",
 			/WLP_GITHUB_URL/.test(refused) && /was not used/.test(refused) && http.fake.sandboxes.size === 0,
 			refused,
+		);
+	}
+
+	// A re-apply that fails on a resume leaves the sandbox paused, on every path the provider resumes it.
+	{
+		const f = world({ network: restricted });
+		const id = await f.sandboxes.create({
+			uid: "u1",
+			sessionId: "s-fail",
+			profile: "e2b",
+			network: ["registry.example.com"],
+			networkSetting: "listed",
+		});
+		await f.sandboxes.suspend(id);
+		const realUpdate = f.fake.updateNetwork.bind(f.fake);
+		const refuse = () => {
+			f.fake.updateNetwork = async () => {
+				throw new Error("fake E2B: updateNetwork refused");
+			};
+		};
+		refuse();
+		let failed = "";
+		await f.sandboxes
+			.connect(id, { networkSetting: "none" })
+			.catch((error: unknown) => (failed = error instanceof Error ? error.message : String(error)));
+		f.fake.updateNetwork = realUpdate;
+		expect(
+			"a resume whose re-apply fails: the connect throws and the sandbox is paused again, still on the list it had but running nothing",
+			/paused again/.test(failed) && f.fake.sandboxes.get(id)?.state === "paused",
+			`${failed} | ${f.fake.sandboxes.get(id)?.state}`,
+		);
+		// The plan's-hour refresh: a failed re-apply pauses it too, and the turn does not start.
+		const handle = (await f.sandboxes.connect(id, {
+			networkSetting: "listed",
+			network: ["registry.example.com"],
+		})) as E2bSandboxHandle;
+		f.fake.sandboxes.get(id)!.endAt = Number.MAX_SAFE_INTEGER;
+		f.clock.now += 20 * MINUTE;
+		let pausedOnce = false;
+		const realPause = f.fake.pause.bind(f.fake);
+		f.fake.pause = async (sandboxId: string) => {
+			const answer = await realPause(sandboxId);
+			if (!pausedOnce) {
+				pausedOnce = true;
+				refuse();
+			}
+			return answer;
+		};
+		let held = "";
+		await handle
+			.holdForTurn()
+			.catch((error: unknown) => (held = error instanceof Error ? error.message : String(error)));
+		f.fake.updateNetwork = realUpdate;
+		f.fake.pause = realPause;
+		expect(
+			"a refresh whose re-apply fails: the hold throws and the sandbox is paused again",
+			held !== "" && f.fake.sandboxes.get(id)?.state === "paused",
+			`${held} | ${f.fake.sandboxes.get(id)?.state}`,
+		);
+	}
+
+	// A save that lands while the plan's-hour refresh has the sandbox paused: the refresh gives the session's state, not the provider's last record.
+	{
+		const h = world({ network: restricted });
+		const allowOf = (id: string) => h.fake.sandboxes.get(id)?.network?.allowOut ?? [];
+		const platform = JSON.stringify(restricted.parts?.platform);
+		const id = await h.sandboxes.create({
+			uid: "u1",
+			sessionId: "s-refresh",
+			profile: "e2b",
+			networkSetting: "listed",
+			network: ["registry.example.com"],
+			networkSeq: 1,
+		});
+		let current = { network: ["registry.example.com"], networkSetting: "listed" as "listed" | "none", seq: 1 };
+		const handle = (await h.sandboxes.connect(id, { latestNetwork: () => current })) as E2bSandboxHandle;
+		h.fake.sandboxes.get(id)!.endAt = Number.MAX_SAFE_INTEGER;
+		h.clock.now += 20 * MINUTE;
+		const realPause = h.fake.pause.bind(h.fake);
+		let pushedDuring: boolean | null = null;
+		h.fake.pause = async (sandboxId: string) => {
+			const answer = await realPause(sandboxId);
+			h.fake.pause = realPause;
+			// The save, while it is paused: the session holds the narrowest, and the push finds it paused.
+			current = { network: [], networkSetting: "none", seq: 2 };
+			pushedDuring = await h.sandboxes.setNetwork(id, [], "none", { unheld: true, seq: 2, latest: () => current });
+			return answer;
+		};
+		const release = await handle.holdForTurn();
+		expect(
+			"a save during the refresh: the push finds it paused, and the refresh gives it the session's narrowest before the turn",
+			pushedDuring === false && JSON.stringify(allowOf(id)) === platform,
+			`${pushedDuring} | ${allowOf(id).join(",")}`,
+		);
+		await release();
+	}
+
+	// The session's own state at a connect is never vetoed by a change number: a number that went backwards (a session
+	// reloaded with a lower one while the server lived) still applies.
+	{
+		const m = world({ network: restricted });
+		const allowOf = (id: string) => m.fake.sandboxes.get(id)?.network?.allowOut ?? [];
+		const platform = JSON.stringify(restricted.parts?.platform);
+		const id = await m.sandboxes.create({
+			uid: "u1",
+			sessionId: "s-back",
+			profile: "e2b",
+			networkSetting: "listed",
+			network: ["registry.example.com"],
+			networkSeq: 9,
+		});
+		await m.sandboxes.suspend(id);
+		const back = { network: [] as string[], networkSetting: "none" as const, seq: 3 };
+		await m.sandboxes.connect(id, { latestNetwork: () => back });
+		expect(
+			"a connect whose session holds a lower change number than the provider gave still gives the session's state",
+			JSON.stringify(allowOf(id)) === platform,
+			allowOf(id).join(","),
+		);
+		const wider = { network: ["registry.example.com"], networkSetting: "listed" as const, seq: 4 };
+		expect(
+			"and a push read from the session's state is applied whatever its number",
+			(await m.sandboxes.setNetwork(id, [], null, { unheld: true, seq: 1, latest: () => wider })) &&
+				allowOf(id).includes("registry.example.com"),
+			allowOf(id).join(","),
+		);
+		// A reader whose session stopped (it slept, or was deleted) gives nothing to write.
+		m.fake.calls.length = 0;
+		expect(
+			"a reader from a stopped session writes nothing",
+			!(await m.sandboxes.setNetwork(id, [], "none", { unheld: true, latest: () => null })) &&
+				callsOf(m.fake, "updateNetwork").length === 0,
 		);
 	}
 

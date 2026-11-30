@@ -1247,7 +1247,7 @@ function BlockedHost({
 	return (
 		<p className="system-actions">
 			{repository ? (
-				<AllowHost host={host} context={{ allow: interactive?.allowHost ?? null, repositoryId }} listLink />
+				<AllowHost host={host} context={{ allow: interactive?.allowHost ?? null, repositoryId }} listLink={!setting} />
 			) : null}
 			{setting ? (
 				<a className="link" {...linkProps({ name: "repository", id: repositoryId, section: "network" })}>

@@ -45,11 +45,11 @@ export function tail(text: string, lines = 6, chars = 800): string {
  */
 export function connectOptions(
 	meta: SessionMeta,
-	c?: { vars: { meta: SessionMeta | null } },
+	c?: { vars: { meta: SessionMeta | null; networkStopped?: boolean } },
 ): {
 	network?: string[];
 	networkSetting?: RepositoryNetworkSetting | null;
-	latestNetwork?: () => { network?: string[]; networkSetting: RepositoryNetworkSetting | null; seq: number };
+	latestNetwork?: () => { network?: string[]; networkSetting: RepositoryNetworkSetting | null; seq: number } | null;
 } {
 	if (meta.place.kind !== "hosted") return {};
 	return {
@@ -58,6 +58,8 @@ export function connectOptions(
 		// Read when the provider applies it: a change that arrived while the connect waited is the one given.
 		...(c && {
 			latestNetwork: () => {
+				// An actor that slept or is being deleted hands nothing to write.
+				if (c.vars.networkStopped) return null;
 				const now = c.vars.meta ?? meta;
 				return {
 					...(now.networkHosts && { network: now.networkHosts }),

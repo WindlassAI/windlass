@@ -311,17 +311,22 @@ const RESTRICTED = readE2bNetwork({ WLP_E2B_NETWORK: "restricted" });
 	);
 	expect(
 		"the blocked-host line under GitHub and the model only names the setting, says nothing can be allowed, and on the first line names it as the cause",
-		/"GitHub and the model only"/.test(blockedHostNote("cdn.example.org", "acme/harbor", "none")) &&
+		/“GitHub and the model only”/.test(blockedHostNote("cdn.example.org", "acme/harbor", "none")) &&
 			/no host can be allowed/.test(blockedHostNote("cdn.example.org", "acme/harbor", "none")) &&
-			/That is why a package install/.test(blockedHostNote("cdn.example.org", "acme/harbor", "none", true)) &&
-			!/That is why/.test(blockedHostNote("cdn.example.org", "acme/harbor", "none")) &&
+			/so no other host can be reached or allowed\. Change the setting/.test(
+				blockedHostNote("cdn.example.org", "acme/harbor", "none", true),
+			) &&
+			blockedHostNote("cdn.example.org", "acme/harbor", "none", true).split(". ").length <= 2 &&
+			!/Change the setting/.test(blockedHostNote("cdn.example.org", "acme/harbor", "none")) &&
 			!/no host can be allowed|setting/.test(blockedHostNote("cdn.example.org", "acme/harbor")),
 	);
 	expect(
 		"the blocked-host line under Only this list names the setting as the likely cause, and still offers to allow the host",
-		/"Only this list"/.test(blockedHostNote("cdn.example.org", "acme/harbor", "listed", true)) &&
-			/may be why/.test(blockedHostNote("cdn.example.org", "acme/harbor", "listed", true)) &&
-			/Allow it for acme\/harbor/.test(blockedHostNote("cdn.example.org", "acme/harbor", "listed", true)),
+		/“Only this list”, may be why/.test(blockedHostNote("cdn.example.org", "acme/harbor", "listed", true)) &&
+			/or allow cdn\.example\.org for acme\/harbor\.$/.test(
+				blockedHostNote("cdn.example.org", "acme/harbor", "listed", true),
+			) &&
+			!/from this sandbox on/.test(blockedHostNote("cdn.example.org", "acme/harbor")),
 	);
 	expect(
 		"choices: the deployment's own, none in none, and none where the git host cannot be named, each with why",

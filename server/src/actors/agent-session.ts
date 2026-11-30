@@ -180,6 +180,7 @@ import {
 	sandboxChanged,
 	busy,
 	PlanWaitError,
+	connectOptions,
 } from "./agent-session/common.js";
 import {
 	type NetworkOutcome,
@@ -190,6 +191,7 @@ import {
 	sandboxesOf,
 	sessionConnectOptions,
 	sessionVoice,
+	stopNetwork,
 } from "./agent-session/network.js";
 import { PAY_WITH_HARNESSES } from "../pay-with.js";
 import type { PayerAnswer } from "./user-payer.js";
@@ -2274,6 +2276,8 @@ export const agentSession = actor({
 
 	onSleep: async c => {
 		c.vars.stopping = true;
+		// No timer of this instance may give the sandbox its state after it slept (agent-session/network.ts).
+		stopNetwork(c);
 		// The wake after a crash is not needed by a turn that pauses here, or by one the runner keeps (M1's own wake).
 		heartbeat(c, false);
 		// The runner lets go of what it ran for this instance however the rest ends, a throw included.
@@ -2337,6 +2341,7 @@ export const agentSession = actor({
 	onDestroy: async c => {
 		const alreadyDeleting = c.vars.destroying;
 		c.vars.stopping = true;
+		stopNetwork(c);
 		c.vars.destroying = true;
 		heartbeat(c, false);
 		try {
@@ -3020,6 +3025,7 @@ export const agentSession = actor({
 					applied =
 						(await sandboxes.setNetwork?.(meta.sandboxId, meta.networkHosts ?? [], meta.networkSetting ?? null, {
 							seq: meta.networkSeq ?? 0,
+							latest: connectOptions(meta, c).latestNetwork,
 						})) ?? false;
 				} catch (error) {
 					c.log.warn({ msg: "could not change the running sandbox's network", error: describeError(error) });
@@ -3385,7 +3391,7 @@ export const agentSession = actor({
 		internalNetworkChanged: async (c): Promise<NetworkOutcome> => {
 			requireService(c);
 			const meta = liveMeta(c);
-			if (meta.place.kind !== "hosted") return "later";
+			if (meta.place.kind !== "hosted") return "kept";
 			const voice = sessionVoice(c, meta);
 			await refreshNetwork(c, meta, voice, sandboxesOf(c, meta));
 			voice.saved();
