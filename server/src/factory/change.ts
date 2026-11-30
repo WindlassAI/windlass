@@ -256,15 +256,22 @@ export const IMPLEMENT: TurnPlan = {
 	fetchBase: null,
 };
 
-/** One choice to run text from someone else covers the item: later text from someone else runs without asking again. */
-export const unsandboxedOf = (item: FactoryItem, list: readonly string[] | undefined): { unsandboxed?: true } =>
-	item.unsandboxed?.length && thirdParty(list).length ? { unsandboxed: true } : {};
+/**
+ * Whether the person let this turn's text from someone else run: one choice covers the item (`runsOthers`), and a
+ * source let through before there was such a choice still covers only itself (`unsandboxed`).
+ */
+export const unsandboxedOf = (item: FactoryItem, list: readonly string[] | undefined): { unsandboxed?: true } => {
+	const outside = thirdParty(list);
+	if (!outside.length) return {};
+	const chosen = item.runsOthers?.length || outside.every(source => item.unsandboxed?.includes(source));
+	return chosen ? { unsandboxed: true } : {};
+};
 
 /** Records the person's choice to run `outside`, text from someone else, and says so once, when it is first made. */
 export function choseToRun(c: Change, outside: readonly string[], how?: string): void {
 	const { item } = c;
-	if (!item.unsandboxed?.length) c.say(runAnywayWords(itemAgent(item).harness, outside, how));
-	item.unsandboxed = sources(item.unsandboxed, outside);
+	if (!item.runsOthers?.length) c.say(runAnywayWords(itemAgent(item).harness, outside, how));
+	item.runsOthers = sources(item.runsOthers, outside);
 }
 
 export const marked = (...lists: Array<readonly string[] | undefined | null>): Pick<TurnPlan, "untrusted"> => {

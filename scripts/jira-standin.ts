@@ -60,6 +60,8 @@ export class JiraStandin {
 	readonly moves: { issue: string; to: string }[] = [];
 	readonly issues = new Map<string, ReturnType<typeof issue>>();
 	/** Each issue's changelog ("site/id"): who changed which fields after it was created. */
+	/** Set while an issue's changelog cannot be read. */
+	changelogFailure = false;
 	readonly changelogs = new Map<string, { author: Person; items: { field: string }[] }[]>();
 	readonly ada = author;
 	readonly bob: Person = { accountId: "acct:bob", displayName: "Bob" };
@@ -192,6 +194,7 @@ export class JiraStandin {
 		if (!row) return res.writeHead(404).end();
 		if (!sub) return reply(row);
 		if (sub === "changelog") {
+			if (this.changelogFailure) return res.writeHead(503).end();
 			const values = this.changelogs.get(key) ?? [];
 			return reply({ startAt: 0, maxResults: 100, total: values.length, isLast: true, values });
 		}

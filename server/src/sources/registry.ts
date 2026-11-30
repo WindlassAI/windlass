@@ -36,6 +36,7 @@ const SOURCES: Record<SourceId, SourceCaps> = {
 		noun: "issue",
 		handle: "",
 		quickLabels: ["windlass:quick", "windlass-quick"],
+		assignsToPerson: true,
 		untrusted: {
 			words: (display, author) => `Jira issue ${display} by ${author}`,
 			pattern: /^Jira issue [A-Za-z0-9_]+-\d+ by /,

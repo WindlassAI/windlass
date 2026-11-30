@@ -337,6 +337,44 @@ async function run() {
 		assert.equal(await jira.post(url, jira.event(relabelled, hook, jira.ada)), true);
 		const hers = (await a.listItems()).find(i => i.origin?.jira?.id === "119")!;
 		assert.deepEqual([hers.origin?.jira?.trusted, hers.fromOthers], [true, undefined]);
+		// A changelog that cannot be read proves nothing: her own issue reads as someone else's.
+		jira.changelogFailure = true;
+		try {
+			const unread = jira.issue("harbor", "122", ["windlass"]);
+			assert.equal(await jira.post(url, jira.event(unread, hook, jira.ada)), true);
+			assert.equal((await a.listItems()).find(i => i.origin?.jira?.id === "122")!.origin?.jira?.trusted, false);
+		} finally {
+			jira.changelogFailure = false;
+		}
+		// The reporter can be set to anyone: an issue someone else created with her as its reporter is not hers.
+		const reported = jira.issue("harbor", "121", ["windlass"]);
+		Object.assign(reported.fields, { creator: jira.bob, reporter: jira.ada });
+		assert.equal(await jira.post(url, jira.event(reported, hook, jira.ada)), true);
+		const notHers = (await a.listItems()).find(i => i.origin?.jira?.id === "121")!;
+		assert.deepEqual([notHers.origin?.jira?.trusted, notHers.fromOthers], [false, ["Jira issue ENG-121 by Bob"]]);
+		// Assigning a teammate's issue to the account that connected Jira is taking it as ordinary work, not a choice to
+		// run it: a draft, with no choice recorded. Start, pressed by the person in Windlass, is the choice.
+		const taken = jira.issue("harbor", "120", [], true);
+		taken.fields.assignee = jira.bob;
+		const selfAssigned = {
+			...jira.event(taken, hook, jira.bob),
+			webhookEvent: "jira:issue_updated",
+			changelog: { items: [{ field: "assignee", from: null, to: jira.bob.accountId }] },
+		};
+		assert.equal(await jira.post(url, selfAssigned), true);
+		const draft = (await b.listItems()).find(i => i.origin?.jira?.id === "120")!;
+		assert.deepEqual([draft.state, draft.origin?.jira?.trusted], ["draft", false]);
+		const chosen = /your choice to run text from someone else/;
+		assert.ok(!(await b.item(draft.id)).events.some(e => chosen.test(e.said)));
+		const begun = await b.actOnItem({ id: draft.id, action: { kind: "start" } });
+		assert.equal(
+			begun.events.filter(
+				e => e.said === runAnywayWords("windlass", ["Jira issue ENG-120 by Ada"], "started this item"),
+			).length,
+			1,
+			begun.events.map(e => e.said).join(" | "),
+		);
+		await b.actOnItem({ id: draft.id, action: { kind: "cancel" } });
 		// Unlinking makes Ada unlinked again.
 		assert.deepEqual((await a.unlinkAccount({ surface: "jira", tenant: "atlassian" })).accounts, []);
 		const after = jira.issue("harbor", "106", ["windlass"]);

@@ -169,7 +169,7 @@ import {
 } from "../contract.js";
 import { createItem, RULES } from "../factory/blueprint.js";
 import { finishedItems } from "../factory/usage-summary.js";
-import { sources, untrustedWords } from "../factory/untrusted.js";
+import { sources, thirdParty, untrustedWords } from "../factory/untrusted.js";
 import {
 	askedBy,
 	bindingsOf,
@@ -570,17 +570,26 @@ async function noteItem(c: ItemsCtx, given: ItemSummary): Promise<void> {
 	if (releaseAt(summary) !== releaseAt(held)) queueChanged(c);
 }
 
-// The one path for a person's action, from the web or from Slack.
+/**
+ * The one path for an action on an item. `person`: the signed-in person made it, on the item's page or with their
+ * verified Slack account. An API token's or an MCP client's is never the person's (`Fact.person`).
+ */
 async function act(
 	c: ItemsCtx,
 	uid: string,
 	id: string,
 	action: ItemAction,
 	slack?: { user: string; question: string },
+	person = slack !== undefined,
 ): Promise<ItemView> {
 	enabled();
 	knownItem(c, id);
-	const view = await itemActor(c, uid, id).internalAct({ action, by: `person:${uid}`, ...(slack && { slack }) });
+	const view = await itemActor(c, uid, id).internalAct({
+		action,
+		by: `person:${uid}`,
+		...(slack && { slack }),
+		...(person && { person: true as const }),
+	});
 	await noteItem(c, view);
 	return view;
 }
@@ -1184,6 +1193,7 @@ async function makeItem(
 		budget: ItemSummary["budget"];
 		untrusted?: string[];
 		unsandboxed?: string[];
+		runsOthers?: string[];
 	},
 ): Promise<ItemSummary> {
 	const input = cleanItemInput(raw);
@@ -1370,8 +1380,10 @@ async function makeItem(
 		const origin = originBinding(meta);
 		const outside = sources(child?.untrusted, bindingsOf(meta).flatMap(untrustedOf));
 		if (outside.length) item.untrusted = outside;
+		const allowed = thirdParty(child?.unsandboxed).filter(source => outside.includes(source));
+		if (allowed.length) item.unsandboxed = allowed;
 		// A feature's choice to run text from someone else covers its parts.
-		if (child?.unsandboxed?.length) item.unsandboxed = child.unsandboxed;
+		if (child?.runsOthers?.length) item.runsOthers = child.runsOthers;
 		// The person's own label, assignment or comment on someone else's issue is their choice to run its text.
 		const chose = origin && !origin.origin.trusted ? askedBy(origin) : null;
 		await createItemActor(c, uid, itemId, {
@@ -2333,7 +2345,7 @@ export const itemActions = {
 					return null;
 				const session = c.vars.sessions.get(request.sessionId);
 				if (!session) throw new Error("The feature session is unavailable.");
-				const { job, feature, context, untrusted, unsandboxed } = request;
+				const { job, feature, context, untrusted, unsandboxed, runsOthers } = request;
 				// A cross-repo feature's child is on its subtask's repository; any other on the feature's.
 				const target = request.repository ?? { id: feature.repository.id, base: feature.repository.branch };
 				const role = job.ciFix || job.conflictFix || job.reviewFix ? "repair" : "part";
@@ -2432,6 +2444,7 @@ export const itemActions = {
 							parent: { itemId: input.parent, title: feature.title, key: job.task.key },
 							untrusted: sources(untrusted, handoff ? [untrustedWords.earlier] : []),
 							unsandboxed,
+							runsOthers,
 						},
 					);
 				} catch (error) {
@@ -2659,7 +2672,7 @@ export const itemActions = {
 
 	actOnItem: async (c: ItemsCtx, input: { id: string; action: ItemAction }): Promise<ItemView> => {
 		const profile = requireUser(c);
-		return await attachmentStates(c, await act(c, profile.uid, input?.id, input?.action));
+		return await attachmentStates(c, await act(c, profile.uid, input?.id, input?.action, undefined, true));
 	},
 
 	/** A press in the item's Slack thread, by the member linked to this account. */

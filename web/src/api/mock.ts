@@ -13,13 +13,7 @@ import { cleanDefaults, DefaultsProblem } from "../../../server/src/repository-d
 import { changedPlace, changesPlace, placeProblem, savedPlace } from "../../../server/src/factory/default-place";
 import { PAY_WITH_HARNESSES, payWithPatchOf, PayWithProblem } from "../../../server/src/pay-with.js";
 import { pageOf } from "../../../server/src/actors/agent-session/pages.js";
-import {
-	askedWords,
-	leftWords,
-	runAnywayWords,
-	stopReason,
-	untrustedWords,
-} from "../../../server/src/factory/untrusted.js";
+import { runAnywayWords, stopReason, untrustedWords, sessionWords } from "../../../server/src/factory/untrusted.js";
 import type { AccountDefaultsPatch, RepositoryDefaultsPatch } from "@contract";
 import { shiftMonths } from "../../../server/src/billing/meter.js";
 import { machineDetails } from "../../../server/src/machines/details.js";
@@ -4231,7 +4225,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				turn: reviewedEnd.turn,
 				kind: "platform",
 				level: "warn",
-				text: askedWords(sources),
+				text: sessionWords.asked(sources),
 				othersText,
 			});
 			reviewed.seq = reviewed.timeline.length;
@@ -7467,7 +7461,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					text:
 						input.choice === "run_anyway"
 							? runAnywayWords("windlass", asked.sources, undefined, "session")
-							: leftWords(asked.sources),
+							: sessionWords.left(asked.sources),
 					othersText: { ...asked, answer: input.choice },
 				});
 			},

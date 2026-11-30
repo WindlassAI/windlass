@@ -1,5 +1,6 @@
 /** Run from server with npx tsx --test src/slack/blocks.test.ts. */
 import assert from "node:assert/strict";
+import { COVERS } from "../factory/untrusted.js";
 import { test } from "node:test";
 import type { ChoiceId, FeaturePlan, ItemQuestion } from "../contract.js";
 import { CHOICES, choice } from "../factory/answered.js";
@@ -488,6 +489,21 @@ test("a question post says what is needed in plain words, not the item page's te
 		"<!here> Ann pushed to the branch Windlass works on. Decide how the work goes on.",
 	]);
 	assert.ok(!JSON.stringify(pushed.brief).includes("Ann"));
+	// Someone else's push: the post says, as the item's page does, what continuing runs and that it covers the item.
+	const theirs = questionPost(
+		"i_1",
+		question({
+			kind: "branch_push",
+			text: `@ann pushed to the branch. How should the work continue? Continuing runs text from someone else. ${COVERS.item}`,
+			push: { author: "Ann" } as never,
+			choices: [choice("give_up")],
+		}),
+		url,
+		words,
+	);
+	assert.deepEqual(richTexts(theirs.full!.blocks), [
+		`Ann pushed to the branch Windlass works on. Decide how the work goes on. Continuing runs their commit, text from someone else. ${COVERS.item}`,
+	]);
 });
 
 test("resolution lines say who answered and where, without buttons", () => {

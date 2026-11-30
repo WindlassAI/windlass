@@ -661,7 +661,9 @@ function apply(c: Change, fact: Fact): boolean {
 		case "start":
 			if (item.state !== "draft") return false;
 			c.say("Started.");
-			if (fact.chose && thirdParty(item.untrusted).length) choseToRun(c, thirdParty(item.untrusted), fact.chose);
+			// Asking for someone else's issue oneself, or pressing Start on a draft of someone else's text, is the choice.
+			if ((fact.chose || fact.person) && thirdParty(item.untrusted).length)
+				choseToRun(c, thirdParty(item.untrusted), fact.chose ?? "started this item");
 			if (item.awaitingPlace) {
 				askRunPlace(c, item.awaitingPlace);
 				return true;
@@ -1215,7 +1217,7 @@ function branchPushed(c: Change, fact: Extract<Fact, { kind: "branch_push" }>): 
 	};
 	// Continuing from someone else's commit runs it: said here, so that the turn does not stop to ask again.
 	const theirs =
-		push.own || item.unsandboxed?.length
+		push.own || item.runsOthers?.length
 			? ""
 			: ` Continuing runs text from someone else (${untrustedWords.push(head, push.pusher)}) with ${harnessName(itemAgent(item).harness)}, which acts on it with its commands. ${COVERS.item}`;
 	ask(
@@ -2099,7 +2101,8 @@ function takeChoice(
 			// Continuing from someone else's push is the choice to run it: the turn does not stop again for the commit.
 			const known = thirdParty(item.untrusted);
 			const pushed = thirdParty(resumeWithNote.untrusted).filter(source => !known.includes(source));
-			if (pushed.length) choseToRun(c, pushed);
+			// Only the person's own answer chooses: a token's continues, and the turn then stops for them.
+			if (pushed.length && fact.person) choseToRun(c, pushed);
 			if (resumeWithNote.untrusted) item.untrusted = resumeWithNote.untrusted;
 			if (item.mode === "orchestrate") {
 				if (branch.featureCi && item.jobs?.some(activeJob)) branch.featureCi = { head, since: c.at, afterParts: true };
@@ -2284,7 +2287,7 @@ function takeChoice(
 			break;
 		case "run_anyway": {
 			const outside = thirdParty(resume?.untrusted);
-			if (question.kind !== "turn_refused" || !resumeWithNote || !outside.length) return false;
+			if (question.kind !== "turn_refused" || !resumeWithNote || !outside.length || !fact.person) return false;
 			choseToRun(c, outside);
 			nextTurn(c, resumeWithNote);
 			break;

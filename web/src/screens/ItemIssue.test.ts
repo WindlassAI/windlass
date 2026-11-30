@@ -152,7 +152,7 @@ describe("an item from a GitHub issue", () => {
 		expect(host.querySelectorAll("section[aria-labelledby='item-task']")).toHaveLength(1);
 		const note = task.querySelector(".callout") as HTMLElement;
 		expect(note.textContent).toBe(
-			"The text below was written by @harbor-user on GitHub, not by you. Starting the item gives the agent this text, as it is shown here.",
+			"The text below was written by @harbor-user on GitHub, not by you. Starting the item gives the agent this text, as it is shown here, and is your choice to run text from someone else for the rest of this item.",
 		);
 		expect(host.querySelector(".item-now-text")?.textContent).toBe("A draft: read its task below, then start it.");
 		// In reading order: the line, then the text, then Start.
@@ -198,6 +198,7 @@ describe("an item from a GitHub issue", () => {
 			view => ({
 				...view,
 				origin: view.origin?.issue ? { ...view.origin, issue: { ...view.origin.issue, trusted: true } } : view.origin,
+				fromOthers: undefined,
 			}),
 		);
 		expect(buttons(host.querySelector(".item-actions") as HTMLElement, "Start")).toHaveLength(1);
@@ -234,7 +235,7 @@ describe.each([
 		expect(link.target).toBe("_blank");
 		const note = host.querySelector("section[aria-labelledby='item-task'] .callout") as HTMLElement;
 		expect(note.textContent).toBe(
-			`The text below was written by ${author} on ${tracker}, not by you. Starting the item gives the agent this text, as it is shown here.`,
+			`The text below was written by ${author} on ${tracker}, not by you. Starting the item gives the agent this text, as it is shown here, and is your choice to run text from someone else for the rest of this item.`,
 		);
 		expect(buttons(host, "Start")).toHaveLength(1);
 	});
@@ -261,7 +262,7 @@ describe("an item filed from Slack", () => {
 	it("names Slack in the header without attributing the task to an issue author", async () => {
 		await render(
 			itemPage(() => fromIssue(false)),
-			view => ({ ...view, source: "slack", origin: null }),
+			view => ({ ...view, source: "slack", origin: null, fromOthers: undefined }),
 		);
 		expect(host.querySelector(".item-meta")?.textContent).toContain("from Slack");
 		expect(host.querySelector(".item-origin")).toBeNull();
@@ -289,13 +290,27 @@ describe("an item filed from Slack", () => {
 	});
 });
 
+describe("a draft an unsigned webhook filed", () => {
+	it("says its text is from someone else before the one Start, though it has no issue", async () => {
+		await render(
+			itemPage(() => fromIssue(false)),
+			view => ({ ...view, source: "webhook", origin: null, fromOthers: ["the webhook “Open”"] }),
+		);
+		const note = host.querySelector("section[aria-labelledby='item-task'] .callout") as HTMLElement;
+		expect(note.textContent).toBe(
+			"The text below is from someone else (the webhook “Open”), not from you. Starting the item gives the agent this text, as it is shown here, and is your choice to run text from someone else for the rest of this item.",
+		);
+		expect(buttons(host, "Start")).toHaveLength(1);
+	});
+});
+
 describe("an item a schedule filed", () => {
 	const schedule = { id: "sch_0123456789abcdef", name: "Update dependencies" };
 
 	it("names its schedule in the header, as its owner's own text", async () => {
 		await render(
 			itemPage(() => fromIssue(false)),
-			view => ({ ...view, source: "schedule", origin: null, schedule }),
+			view => ({ ...view, source: "schedule", origin: null, schedule, fromOthers: undefined }),
 		);
 		expect(host.querySelector(".item-meta")?.textContent).toContain("Scheduled: Update dependencies");
 		expect(host.querySelector(".item-origin")).toBeNull();

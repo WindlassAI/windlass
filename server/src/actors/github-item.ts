@@ -16,7 +16,7 @@ export interface ObservedIssue {
 	said: string;
 	/** What ended the item, as "Cancelled because …" ends, where the observation cancels it. */
 	why?: string;
-	cancel: "draft" | "before_review" | null;
+	cancel: "before_review" | null;
 }
 
 /** Edits and closes share one issue read. Deliveries can arrive out of order. */
@@ -78,7 +78,9 @@ export async function observeIssue(
 			by,
 			said: `@${actor.login} removed the windlass label on GitHub.`,
 			why: `@${actor.login} removed the \`${binding.triggerLabel ?? "windlass"}\` label`,
-			cancel: "draft",
+			// The label was the filer's own choice to run the issue: taking it off undoes it, as closing the issue does.
+			// Anyone else's removal is only said.
+			cancel: actor.id === binding.senderId ? "before_review" : null,
 		});
 	else {
 		const writer = actor.id === binding.senderId || (await permission(actor)) === "write";

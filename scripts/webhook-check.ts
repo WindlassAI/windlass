@@ -1640,7 +1640,7 @@ async function run() {
 					await agent.stop();
 					// The deliveries are merged into one bounded prompt. It quotes another writer, so the session asks its
 					// person before running it, as an item does: run it anyway, or leave it. Nothing runs before the answer.
-					const { stopReason, runAnywayWords, leftWords, untrustedWords } = await import(
+					const { stopReason, runAnywayWords, sessionWords, untrustedWords } = await import(
 						"../server/src/factory/untrusted.js"
 					);
 					const theirs = untrustedWords.feedback("@" + peer.login);
@@ -1668,26 +1668,44 @@ async function run() {
 					await assert.rejects(agent.answerOthersText({ id: question.id, choice: "maybe" as never }), {
 						code: "no_question",
 					});
-					// "Leave it": the feedback is dropped unrun, said once, and the question closes.
+					// "Leave it": someone else's part is dropped unrun, said once, and the question closes. The person's own
+					// feedback in the same batch still runs, as their own text.
 					await agent.answerOthersText({ id: question.id, choice: "leave" });
-					const left = await wholeSnapshot(agent);
+					const left = await until("the person's own part of the batch running", async () => {
+						const view = await wholeSnapshot(agent);
+						return view.summary.turns === 3 && view.timeline.some(e => e.kind === "user" && e.turn === 3) ? view : null;
+					});
 					assert.equal(left.othersText, undefined);
-					assert.equal(left.summary.turns, 2);
-					assert.equal(left.timeline.filter(e => e.kind === "platform" && e.text === leftWords([theirs])).length, 1);
+					assert.equal(
+						left.timeline.filter(e => e.kind === "platform" && e.text === sessionWords.left([theirs])).length,
+						1,
+					);
+					const mine = left.timeline.find(e => e.kind === "user" && e.turn === 3) as {
+						text: string;
+						untrusted?: string[];
+					};
+					assert.match(mine.text, /Handle empty input/);
+					assert.doesNotMatch(mine.text, /Document the change|Fix this line|Use a clearer name/);
+					assert.equal(mine.untrusted, undefined);
+					await agent.stop().catch(() => undefined);
+					await until(
+						"the session idle after its own feedback",
+						async () => (await wholeSnapshot(agent)).summary.status === "idle",
+					);
 					// Leaving chose nothing for later: the next comment from someone else asks again.
 					await prComment(pull, 66006, peer, "@windlass-fk4w Rename the helper.");
 					const again = await until("the question for the next comment", async () => {
 						const view = await wholeSnapshot(agent);
 						return view.othersText && view.othersText.id !== question.id ? view : null;
 					});
-					assert.equal(again.summary.turns, 2);
+					assert.equal(again.summary.turns, 3);
 					// "Run it anyway": that feedback runs as its own turn, named as someone else's, and the choice is said once.
 					await agent.answerOthersText({ id: again.othersText!.id, choice: "run_anyway" });
 					const ran = await until("the feedback turn the person chose to run", async () => {
 						const view = await wholeSnapshot(agent);
-						return view.summary.turns === 3 && view.timeline.some(e => e.kind === "user" && e.turn === 3) ? view : null;
+						return view.summary.turns === 4 && view.timeline.some(e => e.kind === "user" && e.turn === 4) ? view : null;
 					});
-					const prompt = ran.timeline.find(e => e.kind === "user" && e.turn === 3) as {
+					const prompt = ran.timeline.find(e => e.kind === "user" && e.turn === 4) as {
 						text: string;
 						untrusted?: string[];
 					};
@@ -1707,7 +1725,7 @@ async function run() {
 					await prComment(pull, 66007, peer, "@windlass-fk4w Rename the helper back.");
 					const covered = await until("the next feedback turn, unasked", async () => {
 						const view = await wholeSnapshot(agent);
-						return view.summary.turns === 4 ? view : null;
+						return view.summary.turns === 5 ? view : null;
 					});
 					assert.equal(covered.othersText, undefined);
 					assert.equal(asking(covered).length, 2, "no third question");
@@ -2578,9 +2596,11 @@ async function run() {
 			await change(issue, "closed", reader);
 			assert.notEqual((await g2User.item(item.id)).state, "cancelled");
 			await change(issue, "reopened");
-			// Removing the label cancels only a draft: this item started, so it goes on until it is cancelled or closed.
-			await change(issue, "unlabeled");
-			assert.notEqual((await g2User.item(item.id)).state, "cancelled");
+			// The label was the filer's choice to run it. Someone else taking it off is only said on the item.
+			await change(issue, "unlabeled", peer);
+			const kept = await g2User.item(item.id);
+			assert.notEqual(kept.state, "cancelled");
+			assert.ok(kept.events.some(e => e.said === `@${peer.login} removed the windlass label on GitHub.`));
 			await g2User.actOnItem({ id: item.id, action: { kind: "cancel" } });
 		});
 		await check(
@@ -2724,7 +2744,7 @@ async function run() {
 			},
 		);
 		await check(
-			"G3 review age: old triggers stay refused, and a fresh label files an old issue, which an unlabel leaves running",
+			"G3 review age: old triggers stay refused, a fresh label files an old issue and the filer's unlabel cancels it",
 			async () => {
 				const issue = make(46, reader),
 					old = new Date(Date.now() - 7 * DAY).toISOString();
@@ -2740,9 +2760,14 @@ async function run() {
 				await change(issue, "labeled");
 				const [item] = await items(issue);
 				assert.notEqual(item?.state, "draft");
+				// The filer who labelled the wrong issue takes the label off: the running item is cancelled, as on a close.
 				await change(issue, "unlabeled");
-				assert.notEqual((await g2User.item(item.id)).state, "cancelled");
-				await g2User.actOnItem({ id: item.id, action: { kind: "cancel" } });
+				const undone = await g2User.item(item.id);
+				assert.equal(undone.state, "cancelled");
+				assert.ok(
+					undone.events.some(e => /removed the .?windlass.? label/.test(e.said)),
+					undone.events.at(-1)?.said,
+				);
 			},
 		);
 		await check("G3 review disappearance: 404, 410, transfer redirect and changed repository ID cancel", async () => {

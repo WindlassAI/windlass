@@ -147,13 +147,16 @@ export const COVERS = {
 	session: "Your choice covers the rest of this session: later text from someone else in it runs without asking again.",
 };
 
+/** Someone else's text as every sentence here names it, with where it came from. */
+const theirs = (list: readonly string[]) => `text from someone else (${sources(list).join("; ")})`;
+
 /** What running text from someone else means, as the question that offers it says. */
 const acts = (agent: HarnessId) =>
 	`${harnessName(agent)} acts on that text with its commands${userServersWithheld(agent) === null ? " and with your MCP servers" : ""}`;
 
 /** Why a turn with someone else's text does not start (`untrustedTurn`). */
 export const stopReason = (agent: HarnessId, list: readonly string[], scope: keyof typeof COVERS = "item") =>
-	`This turn carries text from someone else (${sources(list).join("; ")}). If you run it, ${acts(agent)}. Run it anyway, or ${scope === "item" ? "give up" : "leave it"}. ${COVERS[scope]}`;
+	`This turn carries ${theirs(list)}. If you run it, ${acts(agent)}. Run it anyway, or ${scope === "item" ? "give up" : "leave it"}. ${COVERS[scope]}`;
 
 /**
  * What the item or session says once the person chose to run someone else's text. `how`: they chose by asking for
@@ -165,19 +168,18 @@ export const runAnywayWords = (
 	how?: string,
 	scope: keyof typeof COVERS = "item",
 ) =>
-	`You ${how ? `${how} yourself, which is your choice` : "chose"} to run text from someone else (${sources(list).join("; ")}) with ${harnessName(agent)}, which runs its commands without asking. Later text from someone else on this ${scope} runs without asking again.`;
+	`You ${how ? `${how} yourself, which is your choice` : "chose"} to run ${theirs(list)} with ${harnessName(agent)}, which runs its commands without asking. Later text from someone else ${scope === "item" ? "on this item" : "in this session"} runs without asking again.`;
 
-/** The session's timeline line for its question about someone else's text; the question itself is `stopReason`. */
-export const askedWords = (list: readonly string[]) =>
-	`Asked you before running text from someone else (${sources(list).join("; ")}).`;
-
-/** What a session says once the person chose to leave someone else's text unrun. */
-export const leftWords = (list: readonly string[]) =>
-	`You left text from someone else (${sources(list).join("; ")}) unrun. You can read it and send your own instructions.`;
-
-/** A session's turn that carries someone else's text the person was never asked about: not run. */
-export const notRunWords = (list: readonly string[]) =>
-	`This prompt was not run because it carries text from someone else (${sources(list).join("; ")}). You can read it and send your own instructions.`;
+/** What a person's own session says around its question about someone else's text; the question itself is `stopReason`. */
+export const sessionWords = {
+	/** The timeline's line for the question. */
+	asked: (list: readonly string[]) => `Asked you before running ${theirs(list)}.`,
+	/** The person chose to leave it unrun. */
+	left: (list: readonly string[]) => `You left ${theirs(list)} unrun. ${READ_IT}`,
+	/** A turn that carries it and was never asked about: not run. */
+	notRun: (list: readonly string[]) => `This prompt was not run because it carries ${theirs(list)}. ${READ_IT}`,
+};
+const READ_IT = "You can read it and send your own instructions.";
 
 /**
  * Once per session: what the turn carried went to the agent labelled. Text from someone else is named as that; CI
@@ -185,10 +187,10 @@ export const notRunWords = (list: readonly string[]) =>
  */
 export function labelledNote(agent: HarnessId, list: readonly string[]): string {
 	const all = sources(list),
-		theirs = thirdParty(all),
-		own = all.filter(source => !theirs.includes(source));
+		outside = thirdParty(all),
+		own = all.filter(source => !outside.includes(source));
 	const carried = [
-		...(theirs.length ? [`text from someone else (${theirs.join("; ")})`] : []),
+		...(outside.length ? [theirs(outside)] : []),
 		...(own.length ? [`the run's own logs, reviews and reports (${own.join("; ")})`] : []),
 	].join(" and ");
 	return `This turn carries ${carried}. It went to ${harnessName(agent)} labelled, and the agent runs its commands without asking.`;

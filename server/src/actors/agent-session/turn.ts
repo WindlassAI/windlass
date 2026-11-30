@@ -86,7 +86,7 @@ import {
 	stepRefusal,
 	turnRefusal,
 } from "../../provider-refusal.js";
-import { notRunWords, sources, untrustedTurn } from "../../factory/untrusted.js";
+import { sessionWords, sources, untrustedTurn } from "../../factory/untrusted.js";
 import { earlierContext, fileReport, fileReview, NO_REPO_SHOTS, ReviewCommands } from "../../factory/review.js";
 import { DeploymentFull, ENVIRONMENT_SLOT_WAIT, PLATFORM_RESTART, sandboxConnectionLost } from "../../sandbox/api.js";
 import { StartClock, keepStartTimes, startTimesLog } from "../../start-times.js";
@@ -161,7 +161,7 @@ type Item = NonNullable<ActiveTurn["item"]>;
 type Handling = ReturnType<typeof untrustedTurn>;
 
 /** Whether the person chose to run this turn's text from someone else: on the item for its turns, in the session for a person's own. */
-const chosen = (meta: SessionMeta, active: ActiveTurn) =>
+const letRun = (meta: SessionMeta, active: ActiveTurn) =>
 	active.item ? active.item.row.unsandboxed : meta.runsOthersText !== undefined;
 
 export type ItemTurnEnd = {
@@ -340,7 +340,7 @@ export function newTurnScope(
 		agent: meta.harness ?? "windlass",
 		reviewer: meta.origin?.role === "reviewer",
 		untrusted,
-		unsandboxed: chosen(meta, active),
+		unsandboxed: letRun(meta, active),
 	});
 	const signal = active.controller.signal;
 	const run = meta.run?.turn === turn ? meta.run : null;
@@ -422,7 +422,7 @@ function refuseUntrusted(
 	retryText: string,
 ): never {
 	if (!item) {
-		const reason = notRunWords(stop.sources);
+		const reason = sessionWords.notRun(stop.sources);
 		note(c, t.turn, "warn", reason);
 		throw new TurnProblem(reason);
 	}
@@ -913,7 +913,7 @@ function handOver(c: Ctx, t: TurnScope, handoff: Handoff): void {
 		reviewer: meta.origin?.role === "reviewer",
 		untrusted,
 		currentSources: own,
-		unsandboxed: chosen(meta, t.active),
+		unsandboxed: letRun(meta, t.active),
 	});
 	// What the earlier conversation had seen counts as seen in this one: its copied memory holds it when it resumes, and
 	// the account given to a new conversation, should it not, holds it too.
@@ -954,7 +954,7 @@ export async function choosePrompt(c: Ctx, t: TurnScope): Promise<boolean> {
 			reviewer: meta.origin?.role === "reviewer",
 			untrusted: whole.untrusted,
 			currentSources: active.item ? whole.untrusted : t.untrusted,
-			unsandboxed: active.item ? whole.unsandboxed : chosen(meta, active),
+			unsandboxed: active.item ? whole.unsandboxed : letRun(meta, active),
 		});
 		if (t.resumed) {
 			t.untrusted = [];
@@ -962,7 +962,7 @@ export async function choosePrompt(c: Ctx, t: TurnScope): Promise<boolean> {
 				agent: meta.harness ?? "windlass",
 				reviewer: meta.origin?.role === "reviewer",
 				untrusted: t.untrusted,
-				unsandboxed: chosen(meta, active),
+				unsandboxed: letRun(meta, active),
 			});
 			if (wholeHandling.kind !== "stop") t.fresh = { prompt: whole.text };
 		} else {

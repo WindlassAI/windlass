@@ -272,6 +272,16 @@ test("a filing is its person's own by one rule for every source", () => {
 	assert.deepEqual(bindingsOf({ jira }).flatMap(untrustedOf), ["Jira issue PROJ-7 by Ada"]);
 });
 
+test("a binding stored before it carried the decision reads as someone else's", () => {
+	const { trusted: _slack, ...oldSlack } = slack;
+	const { trusted: _gitlab, ...oldGitlab } = gitlab;
+	const oldWebhook = { hookId: "hook_1", hookName: "Sentry prod", alert: "a1b2", generation: 2 };
+	const outside = (meta: object) => bindingsOf(meta as StoredBindings).flatMap(untrustedOf);
+	assert.deepEqual(outside({ slack: oldSlack }), ["a Slack request"]);
+	assert.deepEqual(outside({ gitlab: oldGitlab }), ["GitLab issue #5"]);
+	assert.deepEqual(outside({ webhook: oldWebhook }), ["the webhook “Sentry prod”"]);
+});
+
 test("asking for an issue oneself is named by how it was asked; a message has no such act", () => {
 	const asked = (meta: StoredBindings) => askedBy(bindingsOf(meta)[0]!);
 	assert.equal(asked({ github }), "labelled this issue");
@@ -280,7 +290,10 @@ test("asking for an issue oneself is named by how it was asked; a message has no
 		"asked for this issue in a comment",
 	);
 	assert.equal(asked({ linear }), "labelled this issue");
-	assert.equal(asked({ jira }), "assigned this issue to Windlass");
+	// A Jira assignment gives the issue to the person's own account: no choice to run it. Its label is one.
+	assert.equal(asked({ jira }), null);
+	assert.equal(asked({ jira: { ...jira, via: "label" } }), "labelled this issue");
+	assert.equal(asked({ linear: { ...linear, via: "assignment" } }), "assigned this issue to Windlass");
 	assert.equal(asked({ gitlab }), "labelled this issue");
 	assert.equal(asked({ gitlab: { ...gitlab, via: "note" } }), "asked for this issue in a comment");
 	assert.equal(asked({ slack }), null);

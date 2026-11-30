@@ -2657,10 +2657,13 @@ async function checkIssue(c: Ctx, meta: ItemMeta, changes: IssueChanges) {
 			(state === "review" && (seen.cancel === "before_review" || seen.subject === "stranger-close"))
 		)
 			continue;
-		const cancel = seen.cancel === "draft" ? state === "draft" : seen.cancel === "before_review";
-		await take(c, cancel ? { kind: "cancel", at: Date.now(), by: seen.by } : { kind: "issue_note", at: Date.now() }, {
-			issue: seen,
-		});
+		await take(
+			c,
+			seen.cancel ? { kind: "cancel", at: Date.now(), by: seen.by } : { kind: "issue_note", at: Date.now() },
+			{
+				issue: seen,
+			},
+		);
 	}
 }
 
@@ -4954,6 +4957,7 @@ export const workItem = actor({
 				),
 				// What the feature's person chose to run anyway on "Docker, hardened": the subtask's task carries the same text.
 				...(s.item.unsandboxed?.length && { unsandboxed: s.item.unsandboxed }),
+				...(s.item.runsOthers?.length && { runsOthers: s.item.runsOthers }),
 			};
 		},
 		internalFilePlan: async (c, input: { key: string; plan: unknown; via?: "mcp" }): Promise<string> => {
@@ -5058,13 +5062,15 @@ export const workItem = actor({
 		/** A person's action (`UserActions.actOnItem`), by `by` ("person:<uid>"). Refused with `item_conflict` when it changes nothing. */
 		internalAct: async (
 			c,
-			input: { action: ItemAction; by: string; slack?: { user: string; question: string } },
+			input: { action: ItemAction; by: string; slack?: { user: string; question: string }; person?: true },
 		): Promise<ItemView> => {
 			requireService(c);
 			const stored = c.vars.stored;
 			if (!stored) throw new UserError("That item does not exist.", { code: "item_not_found" });
 			if (c.vars.savingSecret) throw new UserError("The secret is being saved.", { code: "item_conflict" });
 			const fact = factOf(input?.action, String(input?.by), Date.now());
+			// The signed-in person's own act, which alone can choose to run text from someone else (`Fact.person`).
+			if (input.person === true && (fact.kind === "answer" || fact.kind === "start")) fact.person = true;
 			if (input.slack) slackRefusal(stored.item, fact, input.slack.question);
 			let changed: boolean;
 			try {

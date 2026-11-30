@@ -347,6 +347,16 @@ const noChecks: Verdict["gate"] = { state: "none_set", required: [] };
 const OLD_SANDBOX =
 	"This agent's sandbox is from an older version of the platform, whose Windlass cannot give the agent the platform's tools, so nothing was run. Start a new agent.";
 
+import { untrustedWords } from "../../../server/src/factory/untrusted.js";
+import { originIssue } from "../lib/origin";
+/** As the server: an issue someone else wrote is named as a source of text from someone else. */
+function fromOthersOf(origin: ItemSummary["origin"] | undefined): { fromOthers?: string[] } {
+	if (!origin) return {};
+	const issue = originIssue(origin);
+	if (issue.trusted) return {};
+	return { fromOthers: [untrustedWords.source(issue.provider, issue.label, issue.author.replace(/^@/, ""))] };
+}
+
 function ciRuns(count: number, conclusion: string): VerdictRun[] {
 	const names = [
 		"build",
@@ -2523,6 +2533,7 @@ function viewOf(seed: Seed, at: number, uid: string): ItemView {
 		place,
 		source: seed.source ?? "web",
 		origin: seed.origin ?? null,
+		...fromOthersOf(seed.origin),
 		...(seed.schedule && { schedule: seed.schedule }),
 		...(seed.hook && { hook: seed.hook }),
 		state: seed.state,

@@ -1323,9 +1323,8 @@ function Log({ view, now }: { view: ItemView; now: number }) {
 	);
 }
 
-/** A draft from an issue someone else wrote: its task is that person's text, which its person reads before starting it. */
-const readFirst = (item: Pick<ItemView, "state" | "origin">) =>
-	item.state === "draft" && item.origin !== null && item.origin !== undefined && !originIssue(item.origin).trusted;
+/** A draft of text from someone else (an issue of theirs, an unsigned webhook's delivery): its person reads it before starting it. */
+const readFirst = (item: Pick<ItemView, "state" | "fromOthers">) => item.state === "draft" && !!item.fromOthers?.length;
 
 function IssueOrigin({ origin }: { origin: NonNullable<ItemView["origin"]> }) {
 	const { url, author, tracker, label, provider } = originIssue(origin);
@@ -1408,8 +1407,11 @@ function ReadFirst({ view, acting }: { view: ItemView; acting: Acting }) {
 				<p className="callout callout-info">
 					<InfoIcon />
 					<span>
-						The text below was written by {author} on {origin?.tracker ?? "GitHub"}, not by you. Starting the item gives
-						the agent this text, as it is shown here.
+						{origin
+							? `The text below was written by ${author} on ${origin.tracker}, not by you.`
+							: `The text below is from someone else (${(view.fromOthers ?? []).join("; ")}), not from you.`}{" "}
+						Starting the item gives the agent this text, as it is shown here, and is your choice to run text from
+						someone else for the rest of this item.
 					</span>
 				</p>
 				<div className="item-snapshot">

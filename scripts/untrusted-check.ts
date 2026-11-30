@@ -22,7 +22,7 @@ const {
 	COVERS,
 	untrustedTurn,
 	labelledNote,
-	notRunWords,
+	sessionWords,
 	runAnywayWords,
 	stopReason,
 	thirdParty,
@@ -352,7 +352,7 @@ async function turn(promptMeta: string[] | null) {
 					`You labelled this issue yourself, which is your choice to run text from someone else (${ISSUE})`,
 				) &&
 				runAnywayWords(agent, ["GitHub feedback from @ada"], undefined, "session").endsWith(
-					"on this session runs without asking again.",
+					"in this session runs without asking again.",
 				),
 		);
 		// A reviewer reads someone else's text as its work, holds no secrets or servers of the person's, and only advises.
@@ -431,7 +431,7 @@ async function turn(promptMeta: string[] | null) {
 assert.ok(passes > 0);
 {
 	// A session's turn that carries someone else's text nobody was asked about names what it carries, whatever the source.
-	const said = notRunWords(["the webhook “Sentry prod”"]);
+	const said = sessionWords.notRun(["the webhook “Sentry prod”"]);
 	expect(
 		"the session's refusal names its source, not GitHub feedback",
 		said.includes("text from someone else (the webhook “Sentry prod”)") && !said.includes("GitHub feedback"),

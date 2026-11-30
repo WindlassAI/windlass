@@ -298,8 +298,10 @@ export async function fileTrackerIssue(
 		triggeredAt: trigger.at,
 		senderId: trigger.sender.id,
 	};
-	// Someone else's issue starts too: the person's own label or assignment is their choice to run it (user-items.ts).
-	const input = intakeInput(task, mode, { id: repository.id, branch: repository.defaultBranch }, true, key);
+	// Someone else's issue starts too where the person's own label or assignment is their choice to run it
+	// (user-items.ts). An assignment that only gives the issue to the person's own account chooses nothing: a draft.
+	const chose = !(trigger.via === "assignment" && sourceCaps(sourceId).assignsToPerson);
+	const input = intakeInput(task, mode, { id: repository.id, branch: repository.defaultBranch }, trusted || chose, key);
 	let intake: Intake;
 	if ("project" in f) {
 		const site = c.client().jiraSite.get([f.project.siteId], { params: serviceParams() });

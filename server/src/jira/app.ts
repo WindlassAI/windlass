@@ -179,9 +179,8 @@ export class JiraApp {
 			title: String(f.summary ?? ""),
 			description: visible(f.description).trimEnd(),
 			labels: (Array.isArray(f.labels) ? f.labels.filter((s: unknown) => typeof s === "string") : []) as string[],
-			creator: person(f.creator) ?? reporter,
-			/** Who created it, as Jira records it: a reporter can be set to anyone. */
-			createdBy: person(f.creator),
+			/** Who created it, as Jira records it; the reporter is apart, since it can be set to anyone. */
+			creator: person(f.creator),
 			reporter,
 			assignee: person(f.assignee),
 			issueType: String(f.issuetype?.name ?? ""),

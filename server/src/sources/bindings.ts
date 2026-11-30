@@ -317,12 +317,14 @@ export function filingNote(binding: SourceBinding): string {
 
 /**
  * How the item's person asked for an issue themselves, as the item's log says it: they added the label, assigned it, or
- * wrote the comment that asks. Null for a filing nobody chose by hand (a message, a schedule's run).
+ * wrote the comment that asks. Null for a filing nobody chose by hand (a message, a schedule's run), and for an
+ * assignment where that only assigns the issue to the person themselves (`SourceCaps.assignsToPerson`).
  */
 export function askedBy(binding: SourceBinding): string | null {
-	if (sourceCaps(binding.ref.source).noun !== "issue") return null;
+	const caps = sourceCaps(binding.ref.source);
+	if (caps.noun !== "issue") return null;
 	const via = binding.trigger?.via;
-	if (via === "assignment") return "assigned this issue to Windlass";
+	if (via === "assignment") return caps.assignsToPerson ? null : "assigned this issue to Windlass";
 	if (via === "label") return "labelled this issue";
 	return "asked for this issue in a comment";
 }

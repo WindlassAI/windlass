@@ -100,7 +100,7 @@ import { attachmentStore } from "../sandbox/attach.js";
 import type { FeedbackNotice } from "./github-inbox.js";
 import { batchText, feedbackWords, fits, oversizedFeedback } from "../factory/feedback.js";
 import { recentSubject } from "../factory/intake.js";
-import { askedWords, leftWords, runAnywayWords, stopReason, untrustedWords } from "../factory/untrusted.js";
+import { runAnywayWords, sessionWords, stopReason, untrustedWords } from "../factory/untrusted.js";
 import type { Fact } from "../factory/types.js";
 import { remoteLease, type RemoteLease } from "../sandbox/relay-leases.js";
 import { plansAllowed } from "../credentials/plans.js";
@@ -1213,6 +1213,11 @@ async function takePrompt(
 	return startPrompt(c, meta, input, text, submission);
 }
 
+/** The prompt a session's pending GitHub feedback becomes. */
+const feedbackText = (meta: SessionMeta, pr: number, entries: FeedbackPrompt["entries"]) =>
+	"Address the feedback that fits this change on the same branch. Explain any points you leave open.\n\n" +
+	batchText(entries, { pr, head: meta.pushedHead, session: true });
+
 /** Where a feedback prompt's text from someone else came from: every writer but the session's person. */
 const feedbackSources = (prompt: FeedbackPrompt) =>
 	[...new Set(prompt.entries.filter(e => e.access !== "owner").map(e => e.author))].map(who =>
@@ -1228,7 +1233,13 @@ function askOthersText(c: Ctx, meta: SessionMeta, list: string[]) {
 	const text = stopReason(meta.harness ?? "windlass", list, "session");
 	const question = { id: `${meta.turns}:${c.vars.nextSeq}`, sources: list, text };
 	meta.othersText = question;
-	append(c, { turn: meta.turns, kind: "platform", level: "warn", text: askedWords(list), othersText: question });
+	append(c, {
+		turn: meta.turns,
+		kind: "platform",
+		level: "warn",
+		text: sessionWords.asked(list),
+		othersText: question,
+	});
 	void persist(c);
 }
 
@@ -2568,8 +2579,14 @@ export const agentSession = actor({
 				meta.runsOthersText = Date.now();
 				text = runAnywayWords(meta.harness ?? "windlass", asked.sources, undefined, "session");
 			} else {
-				delete meta.githubFeedback?.pending;
-				text = leftWords(asked.sources);
+				// Only someone else's part is left: the person's own feedback in the same batch still runs.
+				const pending = meta.githubFeedback?.pending;
+				const own = pending?.entries.filter(entry => entry.access === "owner") ?? [];
+				if (pending && own.length && meta.pull) {
+					pending.entries = own;
+					pending.text = feedbackText(meta, meta.pull.number, own);
+				} else delete meta.githubFeedback?.pending;
+				text = sessionWords.left(asked.sources);
 			}
 			append(c, {
 				turn: meta.turns,
@@ -2606,9 +2623,7 @@ export const agentSession = actor({
 				if (taken.length) {
 					const prompt = (feedback.pending ??= { entries: [], text: "" });
 					prompt.entries.push(...taken);
-					prompt.text =
-						"Address the feedback that fits this change on the same branch. Explain any points you leave open.\n\n" +
-						batchText(prompt.entries, { pr: notice.pr, head: meta.pushedHead, session: true });
+					prompt.text = feedbackText(meta, notice.pr, prompt.entries);
 				}
 				feedback.seen.push(...entries.map(({ id, at }) => ({ id, at })));
 			}

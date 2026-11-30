@@ -27,7 +27,7 @@ const origin = "http://127.0.0.1:5173";
 /** How long a repeat files nothing after its item ended, in the server under test. */
 const QUIET_MS = 3_000;
 /** The daily cap of the account under test: the cases before the cap's file seven items. */
-const DAILY_CAP = 8;
+const DAILY_CAP = 9;
 /** A Sentry integration's client secret and a PagerDuty subscription's secret, as their owners paste them. */
 const SENTRY_SECRET = "test-sentry-client-secret";
 const PAGERDUTY_SECRET = "test-pagerduty-subscription-secret";
@@ -570,6 +570,44 @@ async function delivery() {
 				assert.deepEqual((await probe(draft!.id).checkProvenance()).untrusted, ["the webhook “Open”"]);
 				assert.deepEqual(draft!.fromOthers, ["the webhook “Open”"]);
 
+				// Start from an API token carries no choice, so the first turn stops and asks the person. Start pressed by
+				// the person in Windlass is the choice: recorded as theirs, and the turn runs.
+				const { runAnywayWords } = await import("../server/src/factory/untrusted.js");
+				// The signed deliveries above run now, where they used to stop at once: ended, so a hosted slot is free.
+				for (const open of await owner.listItems())
+					if (!["draft", "done", "failed", "cancelled"].includes(open.state))
+						await owner.actOnItem({ id: open.id, action: { kind: "cancel" } }).catch(() => undefined);
+				const { secret: apiToken } = await owner.createApiToken({ name: "starter", scopes: ["items:act"] });
+				const byToken = await fetch(`${api}/api/items/${draft!.id}/actions`, {
+					method: "POST",
+					headers: { authorization: `Bearer ${apiToken}`, "content-type": "application/json" },
+					body: JSON.stringify({ action: "start" }),
+				});
+				assert.equal(byToken.status, 200, await byToken.text());
+				const stopped = await waitFor("the stop after a token's Start", async () => {
+					const view = await owner.item(draft!.id);
+					return view.question?.kind === "turn_refused" ? view : null;
+				});
+				assert.ok(stopped.question!.choices.some(choice => choice.id === "run_anyway"));
+				assert.ok(!stopped.events.some(e => /your choice to run/.test(e.said)));
+				await owner.actOnItem({ id: draft!.id, action: { kind: "cancel" } });
+				assert.equal((await send(open.url, { title: "Unsigned twin" })).status, 202);
+				const [twin] = await filed("Unsigned twin");
+				assert.equal(twin!.state, "draft");
+				const begun = await owner.actOnItem({ id: twin!.id, action: { kind: "start" } });
+				assert.equal(
+					begun.events.filter(e => e.said === runAnywayWords("windlass", ["the webhook “Open”"], "started this item"))
+						.length,
+					1,
+					begun.events.map(e => e.said).join(" | "),
+				);
+				await waitFor("the first turn of the draft the person started", async () => {
+					const view = await owner.item(twin!.id);
+					assert.notEqual(view.question?.kind, "turn_refused", view.question?.text);
+					return view.events.some(e => e.said === "The turn started.");
+				});
+				await owner.actOnItem({ id: twin!.id, action: { kind: "cancel" } });
+
 				// Given PagerDuty's secret, the same webhook takes only what PagerDuty signed, and each delivery once.
 				await assert.rejects(owner.setHookSigning(open.hook.id, { signing: "pagerduty" }), { code: "bad_input" });
 				await assert.rejects(owner.setHookSigning("hook_0000000000000000", { signing: "windlass" }), {
@@ -621,7 +659,7 @@ async function delivery() {
 		);
 
 		await report.check("delivery: at the daily cap a delivery is refused with when to try again", async () => {
-			// Seven items are filed; the cap is eight. The eighth is taken, and counts before its item is made.
+			// Eight items are filed; the cap is nine. The ninth is taken, and counts before its item is made.
 			assert.equal((await deliver(hook, { title: "Last today" })).status, 202);
 			const refused = await deliver(hook, { title: "Over the limit" });
 			assert.equal(refused.status, 429, refused.text);

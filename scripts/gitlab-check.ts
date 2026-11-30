@@ -235,10 +235,19 @@ async function intakeChecks(
 		const { runAnywayWords, labelledNote } = await import("../server/src/factory/untrusted.js");
 		// A teammate's issue the person labelled, the person's own issue asked for in a note, and their own issue that
 		// someone else edited since (GitLab records the edit as a system note by its editor).
-		for (const via of ["label", "note", "edited"] as const) {
+		for (const via of ["label", "note", "edited", "reworded"] as const) {
 			const target = issue(`Canonical ${via} issue`, via === "label" ? outsider : fixture.user);
-			if (via === "edited")
-				target.notes.push({ ...fixture.addIssueNote(target, "changed the description", outsider), system: true });
+			const systemNote = (body: string, by: Parameters<typeof fixture.addIssueNote>[2] = outsider) =>
+				Object.assign(fixture.addIssueNote(target, body, by), { system: true });
+			if (via === "edited") systemNote("changed the description");
+			// A system note in words the platform does not know is read as an edit: the safe side.
+			if (via === "reworded") systemNote("hat die Beschreibung geändert");
+			// Someone else labelling or assigning the person's own issue leaves its text theirs, as do their own edits.
+			if (via === "note") {
+				systemNote("added ~12 label");
+				systemNote("assigned to @ada");
+				systemNote("changed the description", fixture.user);
+			}
 			// Whether the issue's text is the person's own: they opened it and nobody else edited it.
 			const own = via === "note";
 			// One trigger rule for both hosts: any case, after leading whitespace.
