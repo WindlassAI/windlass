@@ -13,7 +13,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { MAX_SETUP_COMMAND_CHARS, SETUP_OUTPUT_CHARS } from "../server/src/contract.js";
 import { markTurnSandbox } from "../server/src/sandbox/provider.js";
-import { PROFILES } from "../server/src/sandbox/profiles.js";
 import { runSetupCommand, stopCutOffSetup } from "../server/src/sandbox/setup.js";
 import type { SandboxHandle } from "../server/src/sandbox/api.js";
 import {
@@ -175,9 +174,7 @@ function stub(profile: string, exitCode: number | "throws" = 0) {
 	markTurnSandbox(handle);
 	return { handle: handle as unknown as SandboxHandle, sweeps };
 }
-const profiles = [...PROFILES.filter(p => p.available).map(p => p.id), "e2b", "e2b-open", "daytona"].filter(
-	(id, i, all) => all.indexOf(id) === i,
-);
+const profiles = ["docker-hardened", "e2b-open", "daytona"] as const;
 for (const profile of profiles) {
 	for (const exitCode of [0, 1, "throws"] as const) {
 		const { handle, sweeps } = stub(profile, exitCode);

@@ -658,100 +658,6 @@ try {
 	const machineId = "m_0123456789abcdef",
 		raw = "0123456789ab",
 		id = `m${machineId}-${raw}`;
-	const owner = new LocalExecutor({ uid: "u_fixture", machineId }, {});
-	const session = "s_recovered",
-		profile = "docker-windlass-sandbox";
-	owner.boxes.set(id, {
-		raw,
-		sessionId: session,
-		state: "running",
-		profile,
-		usedAt: 0,
-		busy: 0,
-		workspaceChecked: true,
-	});
-	owner.discover = async () => {};
-	owner.provider.connect = async () => {
-		throw new Error("Docker was asked to start the container.");
-	};
-	const attempts = {
-		"create cannot adopt a container when the requested profile is denied": () => owner.create(session, profile),
-		"a hardened create cannot recover a container with a denied profile": () =>
-			owner.create(session, "docker-hardened"),
-		"connect refuses the saved container before Docker can resume it": () => owner.lifecycle("connect", id, session),
-		"direct operations on an already-running denied container are refused": async () => owner.running(id, session),
-	};
-	for (const [name, attempt] of Object.entries(attempts))
-		await checkControl(name, () =>
-			assert.rejects(
-				attempt,
-				error => error instanceof Refusal && error.message.includes("--allow-profile " + profile),
-			),
-		);
-	const success = { code: 0, stderr: "", stdout: "" };
-	const timeout = { code: null, stderr: "", stdout: "" };
-	const execFailure = { code: 1, stderr: "Error response from daemon: container is restarting", stdout: "" };
-	const denied = { code: 1, stderr: "bwrap: Creating new namespace failed: Operation not permitted", stdout: "" };
-	async function probeCreate(answers: (Answer | null)[], failure?: "bubblewrap" | "exec") {
-		const machine = new LocalExecutor({ uid: "u_fixture", machineId }, {}, false, false, [profile]);
-		Object.assign(machine, { dockerHealth: { ok: true }, commandSandbox: { ok: true }, disk: async () => 100e9 });
-		machine.network.prepare = machine.network.attach = async () => {};
-		machine.provider.create = async () => raw;
-		const removed: string[] = [];
-		machine.provider.destroy = async raw => {
-			removed.push(raw);
-		};
-		const timeouts: number[] = [];
-		const probe = mock.method(
-			DockerSandboxHandle.prototype,
-			"ask",
-			async (_argv: string[], options: { timeoutMs: number }) => {
-				assert.deepEqual(machine.report().commandSandbox, { ok: true });
-				timeouts.push(options.timeoutMs);
-				return answers[timeouts.length - 1];
-			},
-		);
-		try {
-			const created = machine.create(session, profile);
-			if (failure) {
-				const message =
-					failure === "bubblewrap"
-						? "Bubblewrap could not start in the new sandbox. " + denied.stderr
-						: "Docker could not complete the Bubblewrap probe after 3 attempts. " + execFailure.stderr;
-				await assert.rejects(
-					created,
-					error =>
-						error instanceof RunnerError &&
-						error instanceof Refusal === (failure === "bubblewrap") &&
-						error.message === message,
-				);
-				assert.deepEqual(
-					machine.report().commandSandbox,
-					failure === "bubblewrap" ? { ok: false, reason: message } : { ok: true },
-				);
-				assert.deepEqual(removed, [raw]);
-				assert.equal(machine.boxes.size, 0);
-			} else {
-				assert.equal(await created, id);
-				assert.equal(machine.running(id, session).state, "running");
-				assert.deepEqual(machine.report().commandSandbox, { ok: true });
-				assert.deepEqual(removed, []);
-			}
-			assert.deepEqual(timeouts, [20_000, 30_000, 45_000].slice(0, answers.length));
-		} finally {
-			probe.mock.restore();
-		}
-	}
-	await checkControl("a timed-out Bubblewrap probe retries in the same sandbox and the session starts", () =>
-		probeCreate([timeout, success]),
-	);
-	await checkControl("Docker exec failures retry without changing machine capability", () =>
-		probeCreate([null, execFailure, execFailure], "exec"),
-	);
-	await checkControl("Bubblewrap's own error refuses the sandbox immediately and reports its stderr", () =>
-		probeCreate([denied], "bubblewrap"),
-	);
-
 	await checkControl(
 		"three simultaneous creates on a two-slot runner queue behind the in-progress container create",
 		async () => {
@@ -807,11 +713,11 @@ try {
 				args: { profile: "docker-hardened" as const, spare: { url: "https://example.org/r.git" } },
 			};
 			assert.ok(validSpec(base));
-			assert.ok(validSpec({ ...base, args: { ...base.args, profile: "docker-windlass-sandbox" } }));
+			assert.ok(validSpec({ ...base, args: { ...base.args, profile: "docker-hardened" } }));
 			// An agent's spare may take screenshots: its screenshots image, where the runner has one.
 			assert.ok(validSpec({ ...base, args: { ...base.args, harness: "claude", screenshots: true } }));
 			for (const args of [
-				{ profile: "docker-windlass-sandbox", harness: "claude" },
+				{ profile: "docker-hardened", harness: "claude" },
 				{ spare: { url: "https://secret@example.org/r" } },
 				{ spare: { ...base.args.spare, prompt: "anything" } },
 			])
@@ -833,7 +739,7 @@ try {
 				return pool.raws[0]!;
 			};
 			for (const other of [
-				{ ...base, args: { ...base.args, profile: "docker-windlass-sandbox" as const } },
+				{ ...base, args: { ...base.args, profile: "docker-hardened" as const } },
 				{ ...base, args: { ...base.args, harness: "codex" as const } },
 				{ ...base, context: "other" },
 				{ ...base, args: { ...base.args, size: 2 } },
@@ -1246,7 +1152,6 @@ try {
 				{},
 				false,
 				false,
-				["docker-hardened"],
 				{ mode: "restricted", allow: [] },
 			);
 			owner.blockedNetwork = named;
@@ -1259,7 +1164,7 @@ try {
 			owner.network.attach = async () => {};
 			owner.provider.create = async () => "0123456789ab";
 			owner.provider.connect = async () => ({ cwd: "/workspace" }) as DockerSandboxHandle;
-			const id = await owner.create("s_network", "docker-hardened");
+			const id = await owner.create("s_network");
 			const found = await owner.lifecycle("connect", id, "s_network");
 			assert.ok(validValue("connect", found) && found);
 			assert.equal("blockedNetwork" in found, named);
@@ -1301,7 +1206,7 @@ try {
 				owner.network.attach = async () => {};
 				owner.provider.create = async () => "0123456789ab";
 				owner.provider.connect = async () => ({ cwd: "/workspace" }) as unknown as DockerSandboxHandle;
-				const id = await owner.create("s_relay", "docker-hardened");
+				const id = await owner.create("s_relay");
 				const found = await owner.lifecycle("connect", id, "s_relay");
 				assert.equal(found && typeof found === "object" && "modelRelay" in found, said, `Windlass ${windlass}`);
 				assert.equal(found && typeof found === "object" && "planRelay" in found, false);
@@ -1339,7 +1244,7 @@ try {
 				owner.network.attach = async () => {};
 				owner.provider.create = async () => "0123456789ab";
 				owner.provider.connect = async () => ({ cwd: "/workspace" }) as unknown as DockerSandboxHandle;
-				const id = await owner.create("s_times", "docker-hardened");
+				const id = await owner.create("s_times");
 				// What the session's create (runner/src/session.ts) puts on the box.
 				owner.boxes.get(id)!.startTimes = { image: 12, pulled: true, create: 340 };
 				const first = await owner.lifecycle("connect", id, "s_times");
@@ -1379,7 +1284,7 @@ try {
 				owner.modelRelay.endSandbox = async (raw: string) => {
 					ended.push(`relay:${raw}`);
 				};
-				const id = await owner.create("s_relay", "docker-hardened");
+				const id = await owner.create("s_relay");
 				const untrack = owner.trackRelay(id, async () => {
 					ended.push("lease");
 				});
@@ -1417,7 +1322,7 @@ try {
 					asked.connect = options?.ownData;
 					return { cwd: "/workspace", ownData: true } as unknown as DockerSandboxHandle;
 				};
-				const id = await owner.create("s_volumes", "docker-hardened");
+				const id = await owner.create("s_volumes");
 				const found = await owner.lifecycle("connect", id, "s_volumes");
 				assert.deepEqual(asked, { create: named, connect: named });
 				assert.equal(found && typeof found === "object" && "ownData" in found, named);
@@ -1719,7 +1624,7 @@ try {
 					warn.mock.calls.map(call => call.arguments),
 					[[`Could not remove spare ${stuck}.`]],
 				);
-				const id = await owner.create("s_real", "docker-hardened");
+				const id = await owner.create("s_real");
 				assert.ok(await owner.lifecycle("connect", id, "s_real"));
 				fail = false;
 				await owner.refresh();
@@ -1792,7 +1697,7 @@ try {
 				slots = sizeMachine({ cores: 10, memoryBytes: 12 * GiB });
 			assert.deepEqual([slots.max, slots.unit.cpus, slots.unit.memoryBytes], [2, 2, 5 * GiB]);
 			const uid = "u_fixture";
-			const runner = new LocalExecutor({ uid, machineId }, { slots }, false, false, [profile], {
+			const runner = new LocalExecutor({ uid, machineId }, { slots }, false, false, {
 				mode: "restricted",
 				allow: [],
 			});
@@ -1849,9 +1754,7 @@ try {
 							assert.ok(validArgs(name, args));
 							return runner.serial(() =>
 								runner.create(
-									sessionId,
-									args.profile,
-									args.screenshots,
+									sessionId,									args.screenshots,
 									args.harness,
 									args.size,
 									args.prepared,
@@ -1953,7 +1856,7 @@ try {
 					const attachments: [string, boolean | undefined][] = [];
 					const limits: Limits = { slots };
 					function executor() {
-						const runner = new LocalExecutor({ uid, machineId }, limits, false, false, [profile], {
+						const runner = new LocalExecutor({ uid, machineId }, limits, false, false, {
 							mode: "restricted",
 							allow: [],
 						});
@@ -2015,9 +1918,7 @@ try {
 								again: async (_name: string, args: Args<"create"> | Args<"connect">) =>
 									"profile" in args
 										? runner.create(
-												sessionId,
-												args.profile,
-												args.screenshots,
+												sessionId,												args.screenshots,
 												args.harness,
 												args.size,
 												args.prepared,
@@ -2203,12 +2104,12 @@ try {
 		});
 		runner.network.prepare = runner.network.attach = async () => {};
 		runner.provider.create = async () => (++cold).toString().padStart(12, "0");
-		const first = await runner.create("s_first", "docker-hardened", false, undefined, 1, undefined, undefined, recipe);
+		const first = await runner.create("s_first", false, undefined, 1, undefined, undefined, recipe);
 		runner.boxes.get(first)!.state = "paused";
 		await runner.maintainSpares();
 		assert.ok(signal);
 		try {
-			const starting = runner.create("s_second", "docker-hardened", false, undefined, 1, undefined, undefined, recipe);
+			const starting = runner.create("s_second", false, undefined, 1, undefined, undefined, recipe);
 			await until(() => cold === 2);
 			assert.ok(signal.aborted);
 			assert.equal(dropped, false);
@@ -2306,7 +2207,7 @@ try {
 			await owner.maintainSpares();
 			assert.deepEqual(built, [], "restart ignores even a valid recipe from disk until a real create");
 			unlinkSync(oldRecipe);
-			const first = await owner.create("s_first", "docker-hardened", false, undefined, 1, undefined, "42", recipe);
+			const first = await owner.create("s_first", false, undefined, 1, undefined, "42", recipe);
 			assert.ok(!readdirSync(dir).includes(`recent-${machineId}.json`), "create does not persist a recipe");
 			owner.boxes.get(first)!.state = "paused";
 			await owner.lifecycle("destroy", first, "s_first");
@@ -2315,7 +2216,7 @@ try {
 			await until(() => owner.report().warmSpares?.ready === 1);
 			assert.equal(owner.report().sandboxes.length, 0);
 			const beforeClaim = Date.now();
-			const second = await owner.create("s_second", "docker-hardened", false, undefined, 1, undefined, "42", recipe);
+			const second = await owner.create("s_second", false, undefined, 1, undefined, "42", recipe);
 			assert.ok(second.endsWith(built[0]!));
 			assert.equal(cold, 1);
 			assert.throws(() => owner.running(second, "s_first"));
@@ -2354,7 +2255,7 @@ try {
 			const changed = { ...recipe, connected: { ...recipe.connected, command: "make changed" } };
 			const log = mock.method(console, "info", () => {});
 			try {
-				const starting = owner.create("s_third", "docker-hardened", false, undefined, 1, undefined, "42", changed);
+				const starting = owner.create("s_third", false, undefined, 1, undefined, "42", changed);
 				await until(() => !!finish);
 				assert.equal(cold, 1, "the cold container waits for removal to finish");
 				finish();

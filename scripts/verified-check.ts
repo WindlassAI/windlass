@@ -46,7 +46,7 @@ import {
 	withVerifiedSection,
 	workFlags,
 } from "../server/src/verified.js";
-import { PLATFORM_WAKE, TURN_TIME_HOOK, platformConfig, projectChecks } from "../server/src/windlass-config.js";
+import { PLATFORM_APPROVAL, PLATFORM_WAKE, TURN_TIME_HOOK, platformConfig, projectChecks } from "../server/src/windlass-config.js";
 import { OkReport } from "./check-report.js";
 /** The platform's own hooks, which every configuration it writes has (windlass-config.ts `TURN_TIME_HOOK`). */
 const HOOKS = { beforeTool: [TURN_TIME_HOOK] };
@@ -166,7 +166,7 @@ expect(
 	"with none to hand over, the file has no checks, and a file that held nothing else keeps only the platform's wake-ups off",
 	!("checks" in JSON.parse(withdrawn?.config ?? "{}")) &&
 		platformConfig(JSON.stringify({ checks: [{ name: "a", command: "b" }] }), null, [])?.config ===
-			`${JSON.stringify({ hooks: HOOKS, wake: PLATFORM_WAKE }, null, 2)}\n`,
+			`${JSON.stringify({ hooks: HOOKS, wake: PLATFORM_WAKE, approval: PLATFORM_APPROVAL }, null, 2)}\n`,
 );
 expect("a file that is not Windlass's is left alone", platformConfig("not json", null, []) === null);
 const strays = platformConfig(
@@ -181,7 +181,7 @@ const strays = platformConfig(
 );
 expect(
 	"where the checks are named when the session is opened the file gets none, and required checks or a verify setting a command left there go too",
-	strays?.config === `${JSON.stringify({ model: "gpt-6-luna", hooks: HOOKS, wake: PLATFORM_WAKE }, null, 2)}\n` &&
+	strays?.config === `${JSON.stringify({ model: "gpt-6-luna", hooks: HOOKS, wake: PLATFORM_WAKE, approval: PLATFORM_APPROVAL }, null, 2)}\n` &&
 		strays.changed,
 );
 expect(
@@ -1246,7 +1246,7 @@ if (process.argv.includes("--docker")) {
 			const id = await layer.sandboxes.create({
 				uid: user,
 				sessionId: `s-${name}`,
-				profile: "docker-windlass-sandbox",
+				profile: "docker-hardened",
 			});
 			created.push(id);
 			const handle = (await layer.sandboxes.connect(id)) as Handle;

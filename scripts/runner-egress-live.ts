@@ -52,7 +52,7 @@ async function start(extra: string[] = []) {
 		"--harness",
 		"claude",
 		"--allow-profile",
-		"docker-windlass-sandbox",
+		"docker-hardened",
 		...extra,
 	];
 	const sock = "/var/run/docker.sock";
@@ -134,7 +134,7 @@ try {
 	console.log("PASS named runner reports its name, egress mode and Claude relay");
 	await srv.attach();
 	let first = srv.channel(srv.sessionId);
-	const a = await first.request("create", { profile: "docker-windlass-sandbox" });
+	const a = await first.request("create", { profile: "docker-hardened" });
 	const agent = physical(a);
 	await srv.attach(srv.other);
 	let second = srv.channel(srv.other);

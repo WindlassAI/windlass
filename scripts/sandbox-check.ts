@@ -738,7 +738,7 @@ async function main(): Promise<void> {
 			profiles.every(p => p.available || (p.unavailableReason ?? "").length > 20),
 		);
 		await throwsUserError("create() refuses an unavailable profile", () =>
-			layer.sandboxes.create({ uid, sessionId: "s", profile: "e2b" }),
+			layer.sandboxes.create({ uid, sessionId: "s", profile: "e2b-open" }),
 		);
 		await throwsAny("create() refuses an invalid uid", () =>
 			layer.sandboxes.create({ uid: "../etc", sessionId: "s", profile: "docker-hardened" }),
@@ -958,7 +958,7 @@ async function main(): Promise<void> {
 		};
 		const a = await make("check-own-data-a", "docker-hardened");
 		const b = await make("check-own-data-b", "docker-hardened");
-		const shared = await make("check-own-data-shared", "docker-windlass-sandbox");
+		const shared = await make("check-own-data-shared", "docker-hardened");
 		const reviewer = await make("check-own-data-reviewer", "docker-hardened", true);
 		const mounts = {
 			a: await mountsOf(a.container),
@@ -1285,7 +1285,7 @@ async function main(): Promise<void> {
 	});
 
 	await section("seccomp", async () => {
-		const profile = "docker-windlass-sandbox";
+		const profile = "docker-hardened";
 		const id = await layer.sandboxes.create({ uid, profile, sessionId: "seccomp" });
 		createdSandboxes.add(id);
 		everySandbox.add(id);
@@ -1341,7 +1341,7 @@ PYTHON`);
 	});
 
 	await section("reviewer commands", async () => {
-		const box = await offlineSandbox(uid, "docker-windlass-sandbox", "check-reviewer");
+		const box = await offlineSandbox(uid, "docker-hardened", "check-reviewer");
 		if (!box) throw new Error("reviewer sandbox unavailable");
 		const script: ScriptedModel = {
 			responses: [
@@ -1410,7 +1410,7 @@ PYTHON`);
 		}
 	});
 
-	for (const profileId of ["docker-windlass-sandbox", "docker-hardened"] as SandboxProfileId[]) {
+	for (const profileId of ["docker-hardened", "docker-hardened"] as SandboxProfileId[]) {
 		await section(`profile ${profileId}`, async () => {
 			const profile = layer.sandboxes.profile(profileId);
 			// The user is signed in (a synthetic sign-in): the sandbox must hold nothing of it all the same.
@@ -1524,7 +1524,7 @@ PYTHON`);
 			const sandboxed = run1?.sandbox !== null && run1?.sandbox !== undefined;
 			expect(
 				`commands run ${profile.approval === "auto" ? "inside" : "outside"} Windlass's sandbox (approval ${profile.approval})`,
-				run1?.mode === profile.approval && sandboxed === (profileId === "docker-windlass-sandbox"),
+				run1?.mode === profile.approval && sandboxed === (profileId === "docker-hardened"),
 				JSON.stringify(run1),
 			);
 			expect(
@@ -2272,7 +2272,7 @@ PYTHON`);
 			);
 
 			// run(): stdin, env, separate stderr, multi-byte output, timeout and abort.
-			if (profileId === "docker-windlass-sandbox") {
+			if (profileId === "docker-hardened") {
 				let streamed = "";
 				const r = await handle.run(
 					'cat; echo "$GREETING"; echo "to stderr" >&2; printf "\\xc3\\xa9t\\xc3\\xa9\\n"; exit 7',
@@ -2376,7 +2376,7 @@ PYTHON`);
 		const id = await layer.sandboxes.create({
 			uid: uid3,
 			sessionId: "check-failures",
-			profile: "docker-windlass-sandbox",
+			profile: "docker-hardened",
 		});
 		createdSandboxes.add(id);
 		everySandbox.add(id);
@@ -2818,7 +2818,7 @@ PYTHON`);
 			"the pre-upgrade file is on the user's volume",
 			(await lsVolume(`wlp-user-${uidH}`)).includes("access-token-old-check.json"),
 		);
-		const second = await offlineSandbox(uidH, "docker-windlass-sandbox", "isolation-second");
+		const second = await offlineSandbox(uidH, "docker-hardened", "isolation-second");
 		if (!second) throw new Error("Could not isolate the second test container");
 		expect(
 			"connect clears pre-upgrade files before setup can run",
@@ -2861,7 +2861,7 @@ PYTHON`);
 		);
 		for (const box of [first, second]) {
 			// A plan turn's file holds only its relay's placeholder; even so, sandboxed commands cannot read it.
-			const sandboxed = box.profile === "docker-windlass-sandbox";
+			const sandboxed = box.profile === "docker-hardened";
 			await box.writeSecretFile(
 				tokenFilePath(box.id),
 				JSON.stringify({ accessToken: "wlp-plan.placeholder", expiresAt: Date.now() + 3_600_000 }),

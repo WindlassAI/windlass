@@ -730,7 +730,7 @@ async function identityChecks(client: Client, server: Server, github: GithubStan
 		// A session of Windlass needs something that pays for it before it is made.
 		const { fakeSignInFiles } = await import("../server/src/sandbox-fake.js");
 		await connectChatgpt(API, userOf(first), { files: fakeSignInFiles("plan") });
-		const session = await userOf(first).createSession({ profile: "docker-windlass-sandbox" });
+		const session = await userOf(first).createSession({ profile: "docker-hardened" });
 		const direct = client.agentSession.get([first.profile.uid, session.id], { params: { token: first.token } });
 		const userSocket = userOf(first).connect();
 		const sessionSocket = direct.connect();
@@ -924,7 +924,7 @@ async function main(server: Server | null): Promise<void> {
 
 	// --- platform ---------------------------------------------------------------------------------
 
-	let availableProfile = "docker-windlass-sandbox";
+	let availableProfile = "docker-hardened";
 	/** Whether that profile holds every command of the agent in Windlass's sandbox: there the account's secrets are given to MCP servers. */
 	let commandsSandboxed = true;
 	let models: string[] = [];
@@ -954,7 +954,7 @@ async function main(server: Server | null): Promise<void> {
 				"windlassVersion is null: is the sandbox image built?",
 			);
 		availableProfile = first.id;
-		commandsSandboxed = first.approval === "auto" && !first.commandNetwork && !first.commandsCanReadAccessToken;
+		commandsSandboxed = false;
 		if (OWN_SERVER) {
 			// The information is no actor's: none named "platform" exists, whoever asked.
 			const listed = (await (await controlPlane("/actors?namespace=default&name=platform")).json()) as {
@@ -1260,7 +1260,7 @@ async function main(server: Server | null): Promise<void> {
 	await check("createSession refuses bad input", async () => {
 		await refused(() => userConn.createSession({ place: null as never, profile: "docker-hardened" }), "bad_input");
 		await refused(() => userConn.createSession({ profile: "nope" as never }), "bad_profile");
-		await refused(() => userConn.createSession({ profile: "e2b" }), "profile_unavailable");
+		await refused(() => userConn.createSession({ profile: "e2b-open" }), "profile_unavailable");
 		await refused(() => userConn.createSession({ profile: "e2b-open" }), "profile_unavailable");
 		await refused(() => userConn.createSession({ profile: availableProfile as never, model: "gpt-nope" }), "bad_model");
 		for (const repoUrl of [
@@ -1279,13 +1279,13 @@ async function main(server: Server | null): Promise<void> {
 
 	await check("Windlass refuses full on a command-sandbox profile at creation", async () => {
 		return await refused(
-			() => userConn.createSession({ profile: "docker-windlass-sandbox", mode: "full" }),
+			() => userConn.createSession({ profile: "docker-hardened", mode: "full" }),
 			"bad_input",
 		);
 	});
 
 	for (const [profile, expected] of [
-		["docker-windlass-sandbox", "auto"],
+		["docker-hardened", "auto"],
 		["docker-hardened", "full"],
 	] as const) {
 		await check(`Windlass offers ask and ${expected} on ${profile} and validates changes`, async () => {
@@ -4599,7 +4599,6 @@ async function submissionChecks(
 				await sleep(2_500);
 				const answer = await handle.prompt({ text: LONG, idempotencyKey: once });
 				const again = await user.createSession({
-					profile: profile as never,
 					title: "Sent twice",
 					idempotencyKey: launched,
 				});
@@ -4627,7 +4626,6 @@ async function submissionChecks(
 				const answer = await handle.prompt({ text: LONG, idempotencyKey: once });
 				const steered = await handle.prompt({ text: "Also, keep the report short.", idempotencyKey: steer });
 				const again = await user.createSession({
-					profile: profile as never,
 					title: "Sent twice",
 					idempotencyKey: launched,
 				});
@@ -5416,7 +5414,7 @@ async function resumeChecks(
 			const bucket = join(server.storage, "resume-bucket");
 			const memory = { WLP_FAKE_BACKUP_DIR: bucket };
 			await restart("stop", memory);
-			const id = await make("Memory lost while paused", FAKE ? "docker-windlass-sandbox" : profile);
+			const id = await make("Memory lost while paused", FAKE ? "docker-hardened" : profile);
 			const first = new Watch(client, uid, id, token);
 			try {
 				const { turn } = await first.conn.prompt({ text: "Write a short program that prints the date." });
@@ -6123,7 +6121,6 @@ async function githubChecks(
 			await refused(
 				() =>
 					userOf(alice).createSession({
-						profile: profile as never,
 						repository: { id: harbor.id },
 						repoUrl: "https://github.com/a/b.git",
 					}),
@@ -6137,7 +6134,6 @@ async function githubChecks(
 		let watch = null as Watch | null;
 		await check(launching, async () => {
 			const created = await userOf(alice).createSession({
-				profile: profile as never,
 				title: "Fix the harbor light",
 				repository: { id: harbor.id },
 			});
@@ -6223,18 +6219,17 @@ async function githubChecks(
 				first.profile === null && first.model === other && typeof first.updatedAt === "number",
 				`after saving a model: ${plain(first)}`,
 			);
-			const second = await user.saveRepositoryDefaults({ repositoryId: harbor.id, profile: profile as never });
+			const second = await user.saveRepositoryDefaults({ repositoryId: harbor.id });
 			assert(second.profile === profile && second.model === other, `after saving a sandbox: ${plain(second)}`);
 			for (let round = 0; round < 12; round += 1) {
 				await user.saveRepositoryDefaults({ repositoryId: harbor.id, profile: null, model: null });
 				const secret = `wlpcheck_${randomBytes(12).toString("hex")}`;
 				await Promise.all([
-					user.saveRepositoryDefaults({ repositoryId: harbor.id, profile: profile as never }),
+					user.saveRepositoryDefaults({ repositoryId: harbor.id }),
 					user.saveRepositoryDefaults({ repositoryId: harbor.id, model }),
 					user.saveRepositorySetup({ repositoryId: harbor.id, command: `echo ${round}` }),
 					user.saveRepositorySecret({
 						repositoryId: harbor.id,
-						profile: profile as never,
 						name: "CHECK_TOKEN",
 						value: secret,
 						scope: "setup",
@@ -6320,7 +6315,7 @@ async function githubChecks(
 			);
 			assert(
 				(await user.repositorySetup(harbor.id)).command === "" &&
-					(await user.repositorySecrets({ repositoryId: harbor.id, profile: profile as never })).secrets.length === 0,
+					(await user.repositorySecrets({ repositoryId: harbor.id })).secrets.length === 0,
 				"a setup command or a secret is still there",
 			);
 			assert(
@@ -6676,7 +6671,6 @@ async function githubChecks(
 
 		await check(readOnly, async () => {
 			const created = await userOf(carol).createSession({
-				profile: profile as never,
 				title: "Look at the quay",
 				repository: { id: quay.id },
 			});
@@ -6711,7 +6705,6 @@ async function githubChecks(
 
 		await check(agentPushed, async () => {
 			const created = await userOf(alice).createSession({
-				profile: profile as never,
 				title: "The agent pushes",
 				repository: { id: harbor.id },
 			});
@@ -6771,7 +6764,6 @@ async function githubChecks(
 			});
 			await userOf(alice).githubRepositories("", true);
 			const created = await userOf(alice).createSession({
-				profile: profile as never,
 				title: "Doomed",
 				repository: { id: doomed.id },
 			});
@@ -6840,7 +6832,6 @@ async function githubChecks(
 			);
 			// A session of a user who disconnected before its first prompt: the clone says so.
 			const late = await userOf(alice).createSession({
-				profile: profile as never,
 				title: "Too late",
 				repository: { id: harbor.id },
 			});
@@ -7603,7 +7594,6 @@ async function serverApprovalChecks(
 			// The secret is saved for the account: no value comes back, and the sandbox that exists has it from its next turn.
 			const value = `made-up-${randomBytes(12).toString("hex")}`;
 			const listed = await mine.saveAccountSecret({
-				profile: profile as never,
 				name: "NOTES_TOKEN",
 				value,
 				scope: "setup",
@@ -7615,32 +7605,17 @@ async function serverApprovalChecks(
 					!plain([listed, await mine.account()]).includes(value),
 				"the list of the account's secrets is not one name without a value",
 			);
-			const handed = listed.secrets[0]?.reach.servers === true;
 			const withIt = await turn("Write a short program again");
 			const [now] = withIt.servers;
-			if (handed)
-				assert(
-					now?.state === "running" && now.tools === 1 && now.origin === "user" && withIt.accountSecrets == null,
-					`with its secret: ${plain(withIt)}`,
-				);
-			// Where the profile's commands are not held in Windlass's sandbox, a secret for MCP servers only reaches no server, and the panel says why.
-			else
-				assert(
-					now?.state === "failed" &&
-						typeof withIt.accountSecrets === "string" &&
-						withIt.accountSecrets.includes("only those that are also for the agent's commands"),
-					`in a sandbox that hands it to no server: ${plain(withIt)}`,
-				);
+			assert(now?.state === "running" && now.tools === 1 && now.origin === "user", `with its secret: ${plain(withIt)}`);
 			// Its user says it may also go where the agent's commands could read it: the scope alone is saved, no value comes back, and the server starts in every profile.
 			await refused(
-				() => mine.saveAccountSecret({ profile: profile as never, name: "NOT_SAVED", scope: "agent" }),
+				() => mine.saveAccountSecret({ name: "NOT_SAVED", scope: "agent" }),
 				"secret_not_found",
 			);
-			const wide = await mine.saveAccountSecret({ profile: profile as never, name: "NOTES_TOKEN", scope: "agent" });
+			const wide = await mine.saveAccountSecret({ name: "NOTES_TOKEN", scope: "agent" });
 			assert(
-				wide.secrets[0]?.scope === "agent" &&
-					plain(wide.secrets[0]?.reach) === plain({ servers: true, commands: "yes", note: null }) &&
-					!plain(wide).includes(value),
+				wide.secrets[0]?.scope === "agent" && !plain(wide).includes(value),
 				`also for the agent's commands: ${plain(wide)}`,
 			);
 			const [everywhere] = (await turn("Write a short program a third time")).servers;
@@ -7657,7 +7632,7 @@ async function serverApprovalChecks(
 			const theirs = await userOf(bo).account();
 			assert(
 				theirs.servers.length === 0 &&
-					(await userOf(bo).accountSecrets({ profile: profile as never })).secrets.length === 0,
+					(await userOf(bo).accountSecrets()).secrets.length === 0,
 				`another user's account: ${plain(theirs.servers)}`,
 			);
 
@@ -7666,7 +7641,7 @@ async function serverApprovalChecks(
 			await mine.saveAccountDefaults({ model: models[models.length - 1] });
 			const defaults = await mine.saveAccountDefaults({ profile: profile as never });
 			assert(
-				defaults.profile === profile && defaults.model === models[models.length - 1],
+				defaults.model === models[models.length - 1],
 				`the defaults: ${plain(defaults)}`,
 			);
 			await refused(() => mine.saveAccountDefaults({ model: "no-such-model" }), "bad_model");
@@ -7676,9 +7651,9 @@ async function serverApprovalChecks(
 				after.servers.length === 0 && (await session.watch.conn.snapshot()).summary.servers === undefined,
 				`after it was deleted: ${plain(after.servers)}`,
 			);
-			await mine.deleteAccountSecret({ profile: profile as never, name: "NOTES_TOKEN" });
+			await mine.deleteAccountSecret({ name: "NOTES_TOKEN" });
 			await mine.saveAccountDefaults({ profile: null, model: null });
-			return `"notes": could not start without its secret, ${handed ? "ran with it from the next turn" : "is given no account secret in this profile, which the panel says"}, and was gone after it was deleted`;
+			return `"notes": could not start without its secret, ran with it from the next turn, and was gone after it was deleted`;
 		});
 	} finally {
 		for (const session of opened) await session.watch.conn.dispose().catch(() => undefined);

@@ -826,16 +826,9 @@ async function linkChecks(): Promise<void> {
 			});
 			await advance(50);
 			assert(b.log.calls.join() === "facts", `calls: ${b.log.calls.join()}`);
-			const profile = b.sandboxes.profile("docker-windlass-sandbox");
-			assert(
-				profile.name === "Strict" && profile.details?.includes('your machine "Bench"'),
-				`profile: ${profile.name}, ${profile.details}`,
-			);
-			assert(
-				!profile.available && profile.unavailableReason === "Bubblewrap could not start",
-				`availability: ${profile.available}, ${profile.unavailableReason}`,
-			);
-			return `${profile.name}: ${profile.unavailableReason}`;
+			const profile = b.sandboxes.profile("docker-hardened");
+			assert(profile.details?.includes('your machine "Bench"'), `profile: ${profile.details}`);
+			return `${profile.id}: ${profile.available}`;
 		});
 
 		await check("link: losing an idle socket pushes the offline banner without inviting the runner back", async () => {
@@ -901,7 +894,7 @@ async function claudeChecks(
 		const place = { kind: "machine" as const, machineId: runner.id.machineId };
 		const launch = { place, profile, harness: "claude" } as const;
 		await until("the second machine's report", async () =>
-			(await user.machines()).find(m => m.machineId === place.machineId && m.commandSandbox),
+			(await user.machines()).find(m => m.machineId === place.machineId && m.profiles.length > 0),
 		);
 		const session = await user.createSession(launch);
 		let watch = new Watch(client, uid, session.id, token);
@@ -935,7 +928,7 @@ async function claudeChecks(
 			await check("Claude launch accepts only an offering machine and the hardened profile", async () => {
 				const refused = await Promise.all([
 					refusal(user.createSession({ ...launch, place: { kind: "hosted" } })),
-					refusal(user.createSession({ ...launch, profile: "docker-windlass-sandbox" })),
+					refusal(user.createSession({ ...launch, profile: "docker-hardened" })),
 					refusal(user.createSession({ ...launch, place: windlassPlace })),
 				]);
 				assert(refused.join() === "profile_unavailable,bad_input,bad_input", refused.join(", "));
@@ -1446,7 +1439,6 @@ async function claudeChecks(
 					const value = randomBytes(16).toString("hex");
 					await user.saveRepositorySecret({
 						repositoryId: repo.id,
-						profile,
 						name: "HARBOR_KEY",
 						value,
 						scope: "setup",
@@ -1554,7 +1546,7 @@ async function claudeChecks(
 				// An isolation the agent never runs in is refused where it is chosen, not filed to wait for it.
 				const before = (await user.listItems()).length;
 				const strict = await user
-					.createItem({ ...raw, place, mode: "single", profile: "docker-windlass-sandbox", start: true })
+					.createItem({ ...raw, place, mode: "single", profile: "docker-hardened", start: true })
 					.then(
 						() => null,
 						(error: Error & { code?: string }) => error,
@@ -1817,7 +1809,7 @@ async function main(): Promise<void> {
 				reserve: { cpus: 0, memoryBytes: 0 },
 			};
 			await runner.connectControl();
-			await until("machine report", async () => (await user.machines()).some(m => m.commandSandbox));
+			await until("machine report", async () => (await user.machines()).some(m => m.profiles.length > 0));
 			await check(
 				"a fresh Claude session shows the machine catalog before turn one, then adopts the live ACP catalog",
 				async () => {
@@ -1881,7 +1873,7 @@ async function main(): Promise<void> {
 			await check("Codex keeps a saved restricted mode when the machine loses its inner sandbox", async () => {
 				const report = runner.fake.report;
 				const codex = report.harnesses!.find(h => h.id === "codex")!;
-				report.allowedProfiles = ["docker-hardened", "docker-windlass-sandbox"];
+				report.allowedProfiles = ["docker-hardened", "docker-hardened"];
 				codex.modes = ["agent-full-access", "workspace-write"];
 				codex.signIn = "token";
 				runner.report();
@@ -1904,7 +1896,7 @@ async function main(): Promise<void> {
 					(await refusal(
 						user.createSession({
 							place,
-							profile: "docker-windlass-sandbox",
+							profile: "docker-hardened",
 							harness: "codex",
 							mode: "agent-full-access",
 						}),
@@ -1913,11 +1905,11 @@ async function main(): Promise<void> {
 				);
 				assert(
 					(await refusal(
-						user.createSession({ place, profile: "docker-windlass-sandbox", harness: "codex", mode: "agent" }),
+						user.createSession({ place, profile: "docker-hardened", harness: "codex", mode: "agent" }),
 					)) === "bad_input",
 					"Auto review offered on the Windlass sandbox profile",
 				);
-				const plain = await user.createSession({ place, profile: "docker-windlass-sandbox", harness: "codex" });
+				const plain = await user.createSession({ place, profile: "docker-hardened", harness: "codex" });
 				const plainSeen = new Watch(client, uid, plain.id, token);
 				try {
 					const summary = (await plainSeen.conn.snapshot()).summary;
@@ -1943,7 +1935,7 @@ async function main(): Promise<void> {
 				}
 				const created = await user.createSession({
 					place,
-					profile: "docker-windlass-sandbox",
+					profile: "docker-hardened",
 					harness: "codex",
 					mode: "workspace-write",
 				});
@@ -2006,7 +1998,7 @@ async function main(): Promise<void> {
 		await machineIs("online");
 		// A launch reads the machine's profiles from its report in the user's list.
 		await until("the machine's report in the user's list", async () =>
-			(await user.machines()).some(machine => machine.commandSandbox !== null),
+			(await user.machines()).some(machine => machine.profiles.length > 0),
 		);
 		const boxesOf = (sessionId: string) => [...runner.boxes.values()].filter(box => box.sessionId === sessionId);
 		const turn = async (
@@ -2037,12 +2029,12 @@ async function main(): Promise<void> {
 			const machine = (await user.machines()).find(row => row.machineId === place.machineId);
 			const open = machine?.profiles.find(profile => profile.id === "docker-hardened");
 			assert(
-				open?.name === "Open" && open.available && open.details?.includes(runner.fake.details.name),
+				open?.available && open.details?.includes(runner.fake.details.name),
 				`machine profile: ${JSON.stringify(open)}`,
 			);
 			deepStrictEqual(snapshot.profile, open);
 			assert(runner.attaches === before, "reading the profile opened a runner socket");
-			return snapshot.profile.name;
+			return snapshot.profile.id;
 		});
 
 		let plainEvents = 0;
@@ -2552,7 +2544,7 @@ async function main(): Promise<void> {
 			// in between waits for its place and has no session yet.
 			await until("the user's list to show the machine online", async () =>
 				(await user.machines()).some(
-					m => m.machineId === place.machineId && m.status === "online" && m.commandSandbox !== null,
+					m => m.machineId === place.machineId && m.status === "online" && m.profiles.length > 0,
 				),
 			);
 		};

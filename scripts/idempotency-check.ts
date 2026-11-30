@@ -54,7 +54,7 @@ const {
 } = await localListeners();
 const ENDPOINT = `http://127.0.0.1:${ENGINE_PORT}`;
 const API = `http://127.0.0.1:${HTTP_PORT}`;
-const PROFILE = "docker-windlass-sandbox" as const;
+const PROFILE = "docker-hardened" as const;
 /** The ceiling on a person's hosted agents working at once that this check's cases assume: its server is started with it (WLP_FACTORY_HOSTED_RUNNING). */
 const RUNNING_CEILING = 3;
 /** A prompt whose turn runs one command for a while: long enough to send a second message into. */

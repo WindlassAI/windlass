@@ -38,9 +38,7 @@ import {
 	SecretNotFound,
 	TooManySecrets,
 	accountSecretNames,
-	accountSecretReach,
 	accountSecretsFor,
-	accountSecretsNote,
 	deleteAccountSecret,
 	listedAccountSecrets,
 	saveAccountSecret,
@@ -78,7 +76,7 @@ import {
 import type { DefaultsDb } from "../server/src/repository-defaults.js";
 import { personalServerReach, serverQuestionWords } from "../server/src/server-question.js";
 import { createSealer } from "../server/src/signin/seal.js";
-import { PLATFORM_WAKE, TURN_TIME_HOOK, platformConfig } from "../server/src/windlass-config.js";
+import { PLATFORM_APPROVAL, PLATFORM_WAKE, TURN_TIME_HOOK, platformConfig } from "../server/src/windlass-config.js";
 import { OkReport } from "./check-report.js";
 
 const tally = new OkReport();
@@ -88,19 +86,15 @@ const plain = (value: unknown) => JSON.stringify(value);
 
 const profile = (id: string, extra: Partial<SandboxProfile> = {}): SandboxProfile => ({
 	id: id as SandboxProfile["id"],
-	name: id,
 	summary: "",
 	layers: [],
-	approval: "auto",
-	commandNetwork: false,
-	commandsCanReadAccessToken: false,
+	commandNetwork: true,
 	available: true,
 	...extra,
 });
-/** Commands held in Windlass's sandbox; commands run directly; and nothing promised of them. */
-const STRICT = profile("docker-windlass-sandbox");
-const OPEN = profile("docker-hardened", { approval: "full", commandNetwork: true, commandsCanReadAccessToken: true });
-const UNKNOWN = profile("e2b", { commandNetwork: true, commandsCanReadAccessToken: true });
+/** A container's profile (a machine, a server on Docker) and a hosted microVM's. */
+const DOCKER = profile("docker-hardened");
+const MICROVM = profile("e2b-open");
 
 /** A database whose every statement waits a moment first: whoever started another call meanwhile gets a turn. */
 function database(): { db: DefaultsDb; all(query: string): Array<Record<string, unknown>> } {
@@ -126,18 +120,18 @@ const ROUNDS = 200;
 		"nothing is kept until something is saved",
 		(await readAccountDefaults(db)).updatedAt === null && all("SELECT * FROM repository_defaults").length === 0,
 	);
-	const first = await saveAccountDefaults(db, { profile: "docker-hardened" }, 10);
+	const first = await saveAccountDefaults(db, { hostedSize: "standard" }, 10);
 	const second = await saveAccountDefaults(db, { model: "gpt-6-luna" }, 20);
 	expect(
-		"a sandbox saved alone leaves the model as none, and a model saved after it leaves the sandbox",
-		plain([first.profile, first.model, first.updatedAt]) === plain(["docker-hardened", null, 10]) &&
-			plain([second.profile, second.model, second.updatedAt]) === plain(["docker-hardened", "gpt-6-luna", 20]),
+		"a size saved alone leaves the model as none, and a model saved after it leaves the size",
+		plain([first.hostedSize, first.model, first.updatedAt]) === plain(["standard", null, 10]) &&
+			plain([second.hostedSize, second.model, second.updatedAt]) === plain(["standard", "gpt-6-luna", 20]),
 	);
-	await saveAccountDefaults(db, { profile: null }, 30);
+	await saveAccountDefaults(db, { hostedSize: null }, 30);
 	const gone = await saveAccountDefaults(db, { model: null }, 40);
 	expect(
 		"clearing the last field leaves no row",
-		gone.profile === null &&
+		gone.hostedSize === null &&
 			gone.model === null &&
 			gone.updatedAt === null &&
 			all("SELECT * FROM repository_defaults").length === 0,
@@ -146,13 +140,13 @@ const ROUNDS = 200;
 	let both = 0;
 	for (let round = 0; round < ROUNDS; round += 1) {
 		const fresh = database();
-		await saveAccountDefaults(fresh.db, { profile: "docker-windlass-sandbox", model: "gpt-6.1-sol" }, 1);
+		await saveAccountDefaults(fresh.db, { hostedSize: "small", model: "gpt-6.1-sol" }, 1);
 		await Promise.all([
-			saveAccountDefaults(fresh.db, { profile: "docker-hardened" }, 100),
+			saveAccountDefaults(fresh.db, { hostedSize: "standard" }, 100),
 			saveAccountDefaults(fresh.db, { model: "gpt-6-luna" }, 100),
 		]);
 		const now = await readAccountDefaults(fresh.db);
-		if (now.profile === "docker-hardened" && now.model === "gpt-6-luna") both += 1;
+		if (now.hostedSize === "standard" && now.model === "gpt-6-luna") both += 1;
 	}
 	expect(
 		`a save of the sandbox and a save of the model that run together both stay (${ROUNDS} rounds)`,
@@ -568,7 +562,6 @@ const value = () => `v_${randomBytes(18).toString("base64url")}`;
 			{ name: "TRACKER_TOKEN", project: "github:7190", label: "" },
 			{ name: "UNRELATED", project: "github:7102", label: "ada/tide-tables" },
 		],
-		STRICT,
 	);
 	expect(
 		"the list a client gets has names and times and no value, sealed or not",
@@ -624,43 +617,6 @@ const value = () => `v_${randomBytes(18).toString("base64url")}`;
 // ---- whom an account's secret reaches --------------------------------------------------------------
 
 {
-	const strict = accountSecretReach("setup", STRICT);
-	const open = accountSecretReach("setup", OPEN);
-	const unknown = accountSecretReach("setup", UNKNOWN);
-	expect(
-		"a secret for MCP servers only: where Windlass sandboxes every command, MCP servers get it and no command does",
-		strict.servers && strict.commands === "no" && strict.note === null,
-	);
-	expect(
-		"where commands are not held in Windlass's sandbox, or not known to be, nothing gets it, and the sentence says so",
-		!open.servers &&
-			open.commands === "no" &&
-			!unknown.servers &&
-			unknown.commands === "no" &&
-			[open.note, unknown.note].every(
-				note => note !== null && note.endsWith("So nothing is given it there.") && !note.includes("setup command"),
-			),
-		`${open.note}\n      ${unknown.note}`,
-	);
-	expect(
-		"a secret that is also for the agent's commands reaches MCP servers and commands in every kind of sandbox, and nothing is said under it",
-		[STRICT, OPEN, UNKNOWN].every(
-			one => plain(accountSecretReach("agent", one)) === plain({ servers: true, commands: "yes", note: null }),
-		),
-	);
-	expect(
-		"a session's panel is told which of them its sandbox hands to servers, and nothing where it hands them all over",
-		accountSecretsNote(STRICT) === null &&
-			[accountSecretsNote(OPEN), accountSecretsNote(UNKNOWN)].every(
-				note =>
-					note !== null &&
-					note.includes("only those that are also for the agent\u0027s commands") &&
-					note.includes("does not start"),
-			),
-	);
-}
-
-{
 	const tracker = value();
 	const repositorys = value();
 	const account: OpenedAccountSecret[] = [
@@ -673,7 +629,7 @@ const value = () => `v_${randomBytes(18).toString("base64url")}`;
 		{ name: "NPM_TOKEN", scope: "setup", value: value() },
 	];
 
-	const alone = turnEnvironment([], account, STRICT);
+	const alone = turnEnvironment([], account);
 	expect(
 		"with no repository, Windlass is handed every one of the account's secrets, each named as withheld from the agent's commands",
 		plain(Object.keys(alone.env).sort()) === plain(["SENTRY_DSN", "SHARED_KEY", "TRACKER_TOKEN"]) &&
@@ -681,7 +637,7 @@ const value = () => `v_${randomBytes(18).toString("base64url")}`;
 			alone.passEnv.length === 0,
 	);
 
-	const both = turnEnvironment(repository, account, STRICT);
+	const both = turnEnvironment(repository, account);
 	expect(
 		"a repository's secret of the same name wins: its value is the one handed over",
 		both.env.SHARED_KEY === repositorys && both.env.TRACKER_TOKEN === tracker,
@@ -704,43 +660,20 @@ const value = () => `v_${randomBytes(18).toString("base64url")}`;
 		plain(Object.keys(setup).sort()) === plain(["NPM_TOKEN", "SHARED_KEY"]) && setup.SHARED_KEY === repositorys,
 	);
 
-	for (const [name, kind] of [
-		["commands run without Windlass's sandbox", OPEN],
-		["nothing is promised of commands", UNKNOWN],
-	] as const) {
-		const there = turnEnvironment(repository, account, kind);
-		expect(
-			`where ${name}, Windlass is handed none of the account's secrets: only the repository's secret for the agent's commands`,
-			plain(Object.keys(there.env)) === plain(["SHARED_KEY"]) &&
-				there.env.SHARED_KEY === repositorys &&
-				there.withholdEnv.length === 0,
-		);
-	}
-	// One that is also for the agent's commands is handed over where commands are not sandboxed too, and a server that reads it starts there.
+	// One that is also for the agent's commands is not withheld, and passed on by name where its name would keep it from them.
 	const wide: OpenedAccountSecret[] = [
 		...account,
 		{ name: "WIKI_TOKEN", scope: "agent", value: value() },
 		{ name: "PREVIEW_HOST", scope: "agent", value: value() },
 	];
-	for (const [name, kind] of [
-		["commands run without Windlass's sandbox", OPEN],
-		["nothing is promised of commands", UNKNOWN],
-	] as const) {
-		const there = turnEnvironment([], wide, kind);
-		expect(
-			`where ${name}, an account's secret that is also for the agent's commands is handed over, and no other`,
-			plain(Object.keys(there.env).sort()) === plain(["PREVIEW_HOST", "WIKI_TOKEN"]) &&
-				there.withholdEnv.length === 0 &&
-				plain(there.passEnv) === plain(["WIKI_TOKEN"]),
-		);
-	}
-	const sandboxed = turnEnvironment([], wide, STRICT);
+	const handed = turnEnvironment([], wide);
 	expect(
-		"where commands are sandboxed it is not withheld, and passed on by name where its name would keep it from them",
-		!sandboxed.withholdEnv.includes("WIKI_TOKEN") &&
-			!sandboxed.withholdEnv.includes("PREVIEW_HOST") &&
-			plain(sandboxed.passEnv) === plain(["WIKI_TOKEN"]) &&
-			sandboxed.withholdEnv.includes("TRACKER_TOKEN"),
+		"a secret also for the agent's commands is not withheld, and one for MCP servers only is handed over and withheld",
+		!handed.withholdEnv.includes("WIKI_TOKEN") &&
+			!handed.withholdEnv.includes("PREVIEW_HOST") &&
+			plain(handed.passEnv) === plain(["WIKI_TOKEN"]) &&
+			handed.withholdEnv.includes("TRACKER_TOKEN") &&
+			"TRACKER_TOKEN" in handed.env,
 	);
 
 	// Whatever a session shows has every saved value taken out, also the account's that the repository's stands in for.
@@ -760,7 +693,7 @@ const value = () => `v_${randomBytes(18).toString("base64url")}`;
 {
 	// The question about a project's server that reads a secret of the account says whose it is.
 	const context = {
-		profile: STRICT,
+		profile: DOCKER,
 		demo: false,
 		dataInSandbox: true,
 		project: { kind: "github" as const, label: "acme/harbor" },
@@ -794,7 +727,7 @@ const value = () => `v_${randomBytes(18).toString("base64url")}`;
 	expect(
 		"without a name the address question still says where the data leaves",
 		unnamed.details[0] ===
-			"Nothing is started: Windlass reaches it at that address from this session's container on your machine, with its network, outside its sandbox around commands, and what the agent sends it leaves your machine.",
+			"Nothing is started: Windlass reaches it at that address from this session's container on your machine, with its network, and what the agent sends it leaves your machine.",
 	);
 	expect(
 		"approving a project's server that reads an account's secret is said to hand it that secret, as the account's",
@@ -832,14 +765,14 @@ const value = () => `v_${randomBytes(18).toString("base64url")}`;
 			},
 			{ ...context, profile: kind },
 		).details[0] ?? "";
-	const said = personalServerReach([STRICT, OPEN, UNKNOWN, profile("daytona", { available: false })]);
+	const said = personalServerReach([DOCKER, MICROVM, profile("daytona", { available: false })]);
 	expect(
 		"it is said for each sandbox the deployment can run, and for none it cannot",
-		plain(said.map(one => one.profile)) === plain(["docker-windlass-sandbox", "docker-hardened", "e2b"]),
+		plain(said.map(one => one.profile)) === plain(["docker-hardened", "e2b-open"]),
 	);
 	expect(
 		"each sentence is the question's own, said of a session's sandbox instead of this session's",
-		[STRICT, OPEN, UNKNOWN].every(
+		[DOCKER, MICROVM].every(
 			(kind, index) =>
 				said[index]?.command === asked(kind, ["x"]).replace("this session's", "a session's") &&
 				said[index]?.address === asked(kind, null).replace("this session's", "a session's"),
@@ -847,8 +780,8 @@ const value = () => `v_${randomBytes(18).toString("base64url")}`;
 		plain(said),
 	);
 	expect(
-		"it says what the brief of such a server is: outside Windlass's sandbox around commands, with the network and the session's access token",
-		(said[0]?.command ?? "").includes("outside Windlass's sandbox around commands") &&
+		"it says what the brief of such a server is: beside the agent's commands, with the network and the session's access token",
+		(said[0]?.command ?? "").includes("as the agent's commands do here") &&
 			(said[0]?.command ?? "").includes("has the network") &&
 			(said[0]?.command ?? "").includes("the session's access token and any replacement during the turn"),
 	);
@@ -865,7 +798,7 @@ const value = () => `v_${randomBytes(18).toString("base64url")}`;
 	const docs = { name: "docs", definition: { url: "https://docs.example.com/mcp" } };
 	/** What the file holds when the platform has nothing in it but its own settings: its turn-time hook, and wake-ups off. */
 	const platformHooks = { beforeTool: [TURN_TIME_HOOK] };
-	const wakeOnly = `${JSON.stringify({ hooks: platformHooks, wake: PLATFORM_WAKE }, null, 2)}\n`;
+	const wakeOnly = `${JSON.stringify({ hooks: platformHooks, wake: PLATFORM_WAKE, approval: PLATFORM_APPROVAL }, null, 2)}\n`;
 
 	const first = platformConfig(null, null, [tracker, docs, publish]);
 	expect(
@@ -915,7 +848,13 @@ const value = () => `v_${randomBytes(18).toString("base64url")}`;
 		"taken out again, the file is what it was, with the server that gave way back in its place, and wake-ups off",
 		after !== null &&
 			plain(JSON.parse(after.config as string)) ===
-				plain({ ...JSON.parse(theirs), hooks: platformHooks, wake: PLATFORM_WAKE }) &&
+				plain({
+					mcp: JSON.parse(theirs).mcp,
+					hooks: platformHooks,
+					wake: PLATFORM_WAKE,
+					// What the file had under `approval` stays; only its taint rule is the platform's.
+					approval: { ...JSON.parse(theirs).approval, ...PLATFORM_APPROVAL },
+				}) &&
 			after.written === null,
 	);
 	expect(

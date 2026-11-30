@@ -340,8 +340,8 @@ async function check() {
 		await eventually(async () => (await row()).name === "F892B469D6C5");
 		const renamedProfiles = (await row()).profiles;
 		assert.deepEqual(
-			renamedProfiles.map(p => p.name),
-			["Strict", "Open"],
+			renamedProfiles.map(p => p.id),
+			["docker-hardened"],
 		);
 		assert(renamedProfiles.every(p => p.details?.includes('your machine "Linux arm64 machine (f892b4)"')));
 		assert.equal((await service().internalFacts()).name, "Linux arm64 machine (f892b4)");
@@ -397,7 +397,7 @@ async function check() {
 		const listed = await row();
 		assert.deepEqual(
 			listed.profiles.map(p => p.id),
-			["docker-windlass-sandbox", "docker-hardened"],
+			["docker-hardened", "docker-hardened"],
 		);
 		assert(listed.profiles.every(p => p.available && p.details?.includes('your machine "Workshop"')));
 		const launched = await user.createSession({ profile: "docker-hardened", place: { kind: "machine", machineId } });
@@ -405,7 +405,6 @@ async function check() {
 			name: "EXAMPLE_SETTING",
 			value: "fixture value",
 			scope: "setup",
-			profile: "docker-hardened",
 		});
 		const readSecrets = () =>
 			secretsActor({ client: () => client }, uid, launched.id).internalSessionSecrets(launched.id);

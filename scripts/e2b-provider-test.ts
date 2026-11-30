@@ -214,7 +214,7 @@ function world(
 			onVersion: version => versions.push(version),
 		},
 	);
-	const make = (uid = "u1", sessionId = "s1") => sandboxes.create({ uid, sessionId, profile: "e2b" });
+	const make = (uid = "u1", sessionId = "s1") => sandboxes.create({ uid, sessionId, profile: "e2b-open" });
 	return { clock, lines, fake, sandboxes, machines, versions, make };
 }
 
@@ -380,7 +380,7 @@ await section("create", async () => {
 	);
 	let invalid = "";
 	await sandboxes
-		.create({ uid: "../x", sessionId: "s", profile: "e2b" })
+		.create({ uid: "../x", sessionId: "s", profile: "e2b-open" })
 		.catch((error: unknown) => (invalid = error instanceof Error ? error.message : String(error)));
 	expect(
 		"create() refuses an invalid user id before it asks E2B anything",
@@ -390,7 +390,7 @@ await section("create", async () => {
 	for (const role of ["builder", "reviewer", undefined] as const) {
 		for (const enabled of [false, true]) {
 			const origin = role && { kind: "item" as const, itemId: "item", role };
-			const args = sessionSandboxInput({ uid: "u", sessionId: "selection", profile: "e2b", origin }, enabled);
+			const args = sessionSandboxInput({ uid: "u", sessionId: "selection", profile: "e2b-open", origin }, enabled);
 			const box = await sandboxes.create(args);
 			const expected = enabled && role ? SETTINGS.templates.small.shotsTemplate : SETTINGS.templates.small.template;
 			expect(
@@ -581,7 +581,7 @@ await section("the cap", async () => {
 		{ ...SETTINGS, maxRunning: 1 },
 		{ log: line => race.lines.push(line), now: () => race.clock.now },
 	);
-	const lost = await userError(() => second.create({ uid: "u1", sessionId: "s1", profile: "e2b" }));
+	const lost = await userError(() => second.create({ uid: "u1", sessionId: "s1", profile: "e2b-open" }));
 	const left = [...race.fake.sandboxes.values()];
 	expect(
 		"a sandbox that turns out to be one too many (another server made one at the same moment) is removed at once",
@@ -1064,7 +1064,7 @@ await section("hardening", async () => {
 		},
 	});
 	const rebooting = e2bSandboxes(rebootFake, SETTINGS, { log: () => {}, sleep: async () => {}, probeMs: 50 });
-	const wid = await rebooting.create({ uid: "u1", sessionId: "s1", profile: "e2b" });
+	const wid = await rebooting.create({ uid: "u1", sessionId: "s1", profile: "e2b-open" });
 	const wmachine = wedges.get(wid)!;
 	wmachine.wedged = true;
 	wmachine.commands.length = 0;
@@ -1099,7 +1099,7 @@ await section("hardening", async () => {
 	};
 	const bad = refusing(() => ({ exitCode: 1, stdout: "refused: something still listens on port 22\n" }));
 	bad.refuse();
-	const created = await userError(() => bad.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b" }));
+	const created = await userError(() => bad.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b-open" }));
 	const badId = [...bad.machines.keys()][0] ?? "";
 	expect(
 		"create: a failed check fails the create with words for the person, and the sandbox is killed",
@@ -1111,7 +1111,7 @@ await section("hardening", async () => {
 	);
 
 	const later = refusing(() => ({ exitCode: 1, stdout: "refused: accounts with an empty password remain: user\n" }));
-	const laterId = await later.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b" });
+	const laterId = await later.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b-open" });
 	await later.sandboxes.suspend(laterId);
 	later.refuse();
 	const lmachine = later.machines.get(laterId)!;
@@ -1129,7 +1129,7 @@ await section("hardening", async () => {
 
 	const silent = refusing(() => ({ exitCode: 0, stdout: "" }));
 	silent.refuse();
-	const said = await userError(() => silent.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b" }));
+	const said = await userError(() => silent.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b-open" }));
 	expect(
 		"a script that ends well without saying `hardened` counts as a failure",
 		said !== null && said.startsWith("The sandbox was not used") && silent.fake.sandboxes.size === 0,
@@ -1137,7 +1137,7 @@ await section("hardening", async () => {
 	);
 
 	const hanging = refusing(() => undefined);
-	const hangingId = await hanging.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b" });
+	const hangingId = await hanging.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b-open" });
 	const hmachine = hanging.machines.get(hangingId)!;
 	const start = hmachine.start.bind(hmachine);
 	hmachine.start = async (command, options) => {
@@ -1216,7 +1216,7 @@ await section("a sandbox that does not answer", async () => {
 
 	for (const paused of [true, false]) {
 		const w = setup();
-		const id = await w.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b" });
+		const id = await w.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b-open" });
 		const machine = w.machines.get(id)!;
 		if (paused) await w.sandboxes.suspend(id);
 		machine.wedged = true;
@@ -1249,7 +1249,7 @@ await section("a sandbox that does not answer", async () => {
 
 	{
 		const w = setup();
-		const id = await w.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b" });
+		const id = await w.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b-open" });
 		const machine = w.machines.get(id)!;
 		const fine = (await w.sandboxes.connect(id)) as E2bSandboxHandle;
 		expect(
@@ -1274,7 +1274,7 @@ await section("a sandbox that does not answer", async () => {
 
 	{
 		const w = setup({ pause: false });
-		const id = await w.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b" });
+		const id = await w.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b-open" });
 		w.machines.get(id)!.wedged = true;
 		const error = await w.sandboxes.connect(id).then(
 			() => null,
@@ -1290,7 +1290,7 @@ await section("a sandbox that does not answer", async () => {
 	{
 		// The names script itself hangs, after its first step: the error says how far it got.
 		const w = setup();
-		const id = await w.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b" });
+		const id = await w.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b-open" });
 		const machine = w.machines.get(id)!;
 		const start = machine.start.bind(machine);
 		machine.start = async (command, options) => {
@@ -1374,7 +1374,7 @@ await section("sizes", async () => {
 		{ ...SETTINGS, maxRunning: 5, sizes: ["small", "standard", "large"] },
 		{ log: line => lines.push(line), now: () => clock.now, sleep: async () => {} },
 	);
-	const standard = await sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b", hostedSize: "standard" });
+	const standard = await sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b-open", hostedSize: "standard" });
 	const made = fake.sandboxes.get(standard)!;
 	expect(
 		"a standard sandbox is made from the standard template, and says its size in its metadata and the log",
@@ -1386,7 +1386,7 @@ await section("sizes", async () => {
 	const shots = await sandboxes.create({
 		uid: "u1",
 		sessionId: "s2",
-		profile: "e2b",
+		profile: "e2b-open",
 		hostedSize: "large",
 		screenshots: true,
 	});
@@ -1394,7 +1394,7 @@ await section("sizes", async () => {
 		"screenshots in a large one: the large size's shots template",
 		fake.sandboxes.get(shots)?.template === "windlass-platform-sandbox-large-shots",
 	);
-	const small = await sandboxes.create({ uid: "u1", sessionId: "s3", profile: "e2b" });
+	const small = await sandboxes.create({ uid: "u1", sessionId: "s3", profile: "e2b-open" });
 	expect(
 		"no size asked: small, from the template it always was",
 		fake.sandboxes.get(small)?.template === "windlass-platform-sandbox" &&
@@ -1425,7 +1425,7 @@ await section("sizes", async () => {
 
 	const fallback = new FakeE2b({ machine: () => imageLike() });
 	const smallOnly = e2bSandboxes(fallback, SETTINGS, { log: () => {}, sleep: async () => {} });
-	const asked = await smallOnly.create({ uid: "u1", sessionId: "s1", profile: "e2b", hostedSize: "large" });
+	const asked = await smallOnly.create({ uid: "u1", sessionId: "s1", profile: "e2b-open", hostedSize: "large" });
 	expect(
 		"a deployment that built only small offers one size, and makes small for any size asked",
 		smallOnly.sizes().length === 1 && fallback.sandboxes.get(asked)?.template === "windlass-platform-sandbox",
@@ -1444,7 +1444,7 @@ await section("sizes", async () => {
 		{ log: line => planLines.push(line), now: () => clock.now, sleep: async () => {} },
 	);
 	const refusal = await userError(() =>
-		onPlan.create({ uid: "u1", sessionId: "s9", profile: "e2b", hostedSize: "large" }),
+		onPlan.create({ uid: "u1", sessionId: "s9", profile: "e2b-open", hostedSize: "large" }),
 	);
 	expect(
 		"a size the plan refuses names the size and E2B's words, and is logged",
@@ -1518,7 +1518,7 @@ await section("a sandbox that ran out of memory", async () => {
 		{ ...SETTINGS, sizes: ["small", "standard"] },
 		{ log: line => lines.push(line), sleep: async () => {}, probeMs: 50 },
 	);
-	const id = await sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b" });
+	const id = await sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b-open" });
 	// The incident's figures: 942 of 977 MiB, as E2B sampled them while the guest answered nothing.
 	const MiB = 2 ** 20;
 	fake.samples.set(id, [
@@ -1897,7 +1897,7 @@ await section("a plan's relay in the sandbox", async () => {
 	await rotated.close();
 
 	// Hosted Windlass on the ChatGPT plan: the same relay in the sandbox, on Windlass's routes, its file only the placeholder.
-	const windlassId = await w.sandboxes.create({ uid: "u1", sessionId: "s3", profile: "e2b" });
+	const windlassId = await w.sandboxes.create({ uid: "u1", sessionId: "s3", profile: "e2b-open" });
 	const windlassHandle = (await w.sandboxes.connect(windlassId)) as E2bSandboxHandle;
 	const windlassMachine = machines.at(-1)!;
 	const windlassRelay = await openModelKeyRelay(
@@ -2254,7 +2254,7 @@ await section("hosted deployment settings", async () => {
 			.map(p => p.id),
 		["e2b-open"],
 	);
-	await assert.rejects(boxes.create({ uid: "u1", sessionId: "s1", profile: "e2b" }), /cannot enforce/);
+	await assert.rejects(boxes.create({ uid: "u1", sessionId: "s1", profile: "e2b-open" }), /cannot enforce/);
 	expect("hosted policy, rates, build bounds and account capabilities", true);
 });
 
@@ -2504,7 +2504,7 @@ await section("network modes", async () => {
 	const rid = await r.sandboxes.create({
 		uid: "u1",
 		sessionId: "s1",
-		profile: "e2b",
+		profile: "e2b-open",
 		network: ["registry.example.com"],
 	});
 	const allowOut = r.fake.sandboxes.get(rid)?.network?.allowOut ?? [];
@@ -2686,7 +2686,7 @@ await section("network modes", async () => {
 		choosePlacement(
 			hostedTask,
 			{ preferred: { kind: "hosted" }, alternatives: [] },
-			{ machines: [], hostedProfiles: ["e2b"], hostedEgress },
+			{ machines: [], hostedProfiles: ["e2b-open"], hostedEgress },
 		);
 	const [offline, limited] = [placed("none"), placed("restricted")];
 	expect(
@@ -2699,7 +2699,7 @@ await section("network modes", async () => {
 		choosePlacement(
 			{ ...hostedTask, needs },
 			{ preferred: { kind: "hosted" }, alternatives: [] },
-			{ machines: [], hostedProfiles: ["e2b"], hostedSizes },
+			{ machines: [], hostedProfiles: ["e2b-open"], hostedSizes },
 		);
 	const all = ["small", "standard", "large"] as ("small" | "standard" | "large")[];
 	const [two, eight, plainTask, unsized, tooBig, notBuilt] = [
@@ -2820,7 +2820,7 @@ class ContainerMachine implements FakeMachine {
 			"512",
 			"--hostname",
 			"sandbox",
-			...(PROFILE_RUN_FLAGS["docker-windlass-sandbox"] ?? []),
+			...(PROFILE_RUN_FLAGS["docker-hardened"] ?? []),
 		];
 		await docker(["run", "-d", "--pull", "never", "--name", name, "--label", LABEL_ARG, ...flags, image], {
 			timeoutMs: 120_000,
@@ -3020,7 +3020,7 @@ if (withDocker) {
 				return { result, events, questions, outcome: (result.summary as { outcome?: string } | null)?.outcome };
 			};
 			try {
-				const id = await layer.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b" });
+				const id = await layer.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b-open" });
 				const container = machines.get(id)!.container;
 				const handle = (await layer.sandboxes.connect(id)) as E2bSandboxHandle;
 				const version = await layer.windlass.version();
@@ -3223,7 +3223,7 @@ if (withDocker) {
 						(await layer.sandboxes.state(id)) === "none" &&
 						(await layer.sandboxes.connect(id)) === undefined,
 				);
-				const fresh = await layer.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b" });
+				const fresh = await layer.sandboxes.create({ uid: "u1", sessionId: "s1", profile: "e2b-open" });
 				const freshHandle = (await layer.sandboxes.connect(fresh)) as E2bSandboxHandle;
 				const orphan = await turn(
 					freshHandle,
@@ -3382,7 +3382,7 @@ if (withDocker) {
 				);
 				// A repository's list adds a host in restricted; open and none take no list. The fixture certificate does not name these hosts: -k, since what is checked is whether the filter lets them through.
 				const repoHosts = ["repo-allowed.example"];
-				const id = await sandboxes.create({ uid: "u1", sessionId: `net-${mode}`, profile: "e2b", network: repoHosts });
+				const id = await sandboxes.create({ uid: "u1", sessionId: `net-${mode}`, profile: "e2b-open", network: repoHosts });
 				const handle = (await sandboxes.connect(id, { network: repoHosts })) as E2bSandboxHandle;
 				const sh = async (script: string) => {
 					const result = await handle.exec(["sh", "-c", script], { timeoutMs: 60_000 });

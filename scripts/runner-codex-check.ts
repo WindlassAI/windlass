@@ -48,21 +48,21 @@ test("the Windlass sandbox profile offers Codex only Read-only and Workspace acc
 	const probed = reportedCodexModes(true);
 	assert.deepEqual(probed, ["agent-full-access", "read-only", "workspace-write"]);
 	assert.deepEqual(reportedCodexModes(false), ["agent-full-access"]);
-	const inner = codexModes("docker-windlass-sandbox", probed);
+	const inner = codexModes("docker-hardened", probed);
 	assert.deepEqual(
 		inner.map(m => m.id),
 		["read-only", "workspace-write"],
 	);
 	// Auto review's reviewer model approves running outside the sandbox: not offered even when a runner reports it.
 	assert.deepEqual(
-		codexModes("docker-windlass-sandbox", [...probed, "agent"]).map(m => m.id),
+		codexModes("docker-hardened", [...probed, "agent"]).map(m => m.id),
 		["read-only", "workspace-write"],
 	);
 	assert.deepEqual(
 		codexModes("docker-hardened", probed).map(m => m.id),
 		["agent-full-access"],
 	);
-	assert.deepEqual(initialSessionModes("docker-windlass-sandbox", "codex", false, inner), {
+	assert.deepEqual(initialSessionModes("docker-hardened", "codex", false, inner), {
 		mode: "workspace-write",
 		availableModes: inner,
 	});
@@ -70,7 +70,7 @@ test("the Windlass sandbox profile offers Codex only Read-only and Workspace acc
 		initialSessionModes("docker-hardened", "codex", false, codexModes("docker-hardened", probed)).mode,
 		"agent-full-access",
 	);
-	assert.equal(launchModes("codex", { id: "docker-windlass-sandbox", approval: "auto" })?.default, "workspace-write");
+	assert.equal(launchModes("codex", { id: "docker-hardened", approval: "auto" })?.default, "workspace-write");
 	assert.equal(launchModes("codex", { id: "docker-hardened", approval: "full" })?.default, "agent-full-access");
 });
 test("Codex reports no sign-in of its own: a plan or a Settings key pays for it on a machine", async () => {
@@ -108,7 +108,7 @@ test("Codex reports no sign-in of its own: a plan or a Settings key pays for it 
 let codexInit: Record<string, unknown> = {};
 let sessionNew: { mcpServers?: unknown[] } | undefined;
 async function scriptedCodexTurn(
-	profile: "docker-hardened" | "docker-windlass-sandbox",
+	profile: "docker-hardened" | "docker-hardened",
 	during: (emit: (frame: unknown) => void, sessionId: string, promptId: unknown) => void,
 	answered: (frame: { id: unknown; result?: unknown }) => boolean,
 	/** legacy: modes only in session/new's `modes` (no mode config option), so the client uses session/set_mode. */
@@ -278,7 +278,7 @@ const declinable = (sessionId: string) => {
 
 test("on the Windlass sandbox profile every Codex request to leave its sandbox is refused without asking, with a note", async () => {
 	const turn = await scriptedCodexTurn(
-		"docker-windlass-sandbox",
+		"docker-hardened",
 		(emit, id) => {
 			emit(escalated(id));
 			emit(edit(id));
@@ -321,7 +321,7 @@ test("a Codex mode the profile forbids, reported by the agent, ends the turn and
 		},
 	]) {
 		const turn = await scriptedCodexTurn(
-			"docker-windlass-sandbox",
+			"docker-hardened",
 			(emit, sessionId) => emit({ method: "session/update", params: { sessionId, update } }),
 			() => false,
 		);
@@ -340,7 +340,7 @@ test("on the session/set_mode path a Codex mode counts only once Codex opened in
 	const end = (emit: (frame: unknown) => void, _: string, id: unknown) =>
 		emit({ id, result: { stopReason: "end_turn" } });
 	const ignored = await scriptedCodexTurn(
-		"docker-windlass-sandbox",
+		"docker-hardened",
 		() => {},
 		() => false,
 		{ openIn: "read-only", reportSetMode: false },
@@ -352,7 +352,7 @@ test("on the session/set_mode path a Codex mode counts only once Codex opened in
 		{ openIn: "read-only", reportSetMode: true },
 		{ openIn: "workspace-write", reportSetMode: false },
 	]) {
-		const turn = await scriptedCodexTurn("docker-windlass-sandbox", end, () => false, legacy);
+		const turn = await scriptedCodexTurn("docker-hardened", end, () => false, legacy);
 		assert.equal(turn.result.failure, null, JSON.stringify(legacy));
 		assert.ok(turn.methods.includes("session/prompt"));
 	}
@@ -362,27 +362,27 @@ test("a work item runs Codex in Workspace access on the Windlass sandbox profile
 	const { itemModeOf, itemProfiles, itemProfileProblem, worksWithoutAsking } = await import(
 		"../server/src/sandbox/harnesses.js"
 	);
-	assert.deepEqual(itemProfiles("codex"), ["docker-windlass-sandbox", "docker-hardened"]);
-	assert.equal(itemModeOf("codex", "docker-windlass-sandbox"), "workspace-write");
+	assert.deepEqual(itemProfiles("codex"), ["docker-hardened", "docker-hardened"]);
+	assert.equal(itemModeOf("codex", "docker-hardened"), "workspace-write");
 	assert.equal(itemModeOf("codex", "docker-hardened"), "agent-full-access");
 	assert.deepEqual(
-		[itemModeOf("claude", "docker-windlass-sandbox"), itemModeOf("windlass", "docker-hardened")],
+		[itemModeOf("claude", "docker-hardened"), itemModeOf("windlass", "docker-hardened")],
 		[undefined, undefined],
 	);
-	assert.equal(itemProfileProblem("codex", "docker-windlass-sandbox"), null);
-	assert.equal(itemProfileProblem("claude", "docker-windlass-sandbox"), "A work item runs Claude Code only on “Open”.");
-	assert.equal(initialSessionModes("docker-windlass-sandbox", "codex", true).mode, "workspace-write");
+	assert.equal(itemProfileProblem("codex", "docker-hardened"), null);
+	assert.equal(itemProfileProblem("claude", "docker-hardened"), "A work item runs Claude Code only on “Open”.");
+	assert.equal(initialSessionModes("docker-hardened", "codex", true).mode, "workspace-write");
 	assert.equal(initialSessionModes("docker-hardened", "codex", true).mode, "agent-full-access");
 	// Commands run unasked only in the container; in Codex's sandbox a request to leave it ends the step.
 	assert.deepEqual(
 		[
 			worksWithoutAsking("codex", "docker-hardened"),
-			worksWithoutAsking("codex", "docker-windlass-sandbox"),
+			worksWithoutAsking("codex", "docker-hardened"),
 			worksWithoutAsking("claude"),
 		],
 		[true, false, true],
 	);
-	for (const profile of ["docker-windlass-sandbox", "docker-hardened"] as const) {
+	for (const profile of ["docker-hardened", "docker-hardened"] as const) {
 		const chosen: string[] = [];
 		const end = (emit: (frame: unknown) => void, _: string, id: unknown) =>
 			emit({ id, result: { stopReason: "end_turn" } });
@@ -402,7 +402,7 @@ test("in a work item's turn on the Windlass sandbox profile a request to leave C
 }, async () => {
 	const { SANDBOX_ESCAPE_REFUSED } = await import("../server/src/sandbox/codex-modes.js");
 	const turn = await scriptedCodexTurn(
-		"docker-windlass-sandbox",
+		"docker-hardened",
 		(emit, id) => emit(escalated(id)),
 		() => false,
 		undefined,
@@ -420,7 +420,7 @@ test("in a work item's turn on the Windlass sandbox profile a request to leave C
 	assert.deepEqual(turn.notes, ["Codex asked to run a command outside its sandbox; refused on this profile."]);
 	// A person's turn on that profile is refused the same way and goes on.
 	const watched = await scriptedCodexTurn(
-		"docker-windlass-sandbox",
+		"docker-hardened",
 		(emit, id) => emit(escalated(id)),
 		() => true,
 	);
@@ -446,13 +446,13 @@ test("a Codex item gets the platform's MCP server only behind the image's bridge
 	try {
 		// codex-acp 2.9.0 alone: it takes acp servers, but on a port Codex's requirements.toml does not allow.
 		codexInit = { agentCapabilities: { mcpCapabilities: { acp: true, http: true } } };
-		const old = await scriptedCodexTurn("docker-windlass-sandbox", end, () => false, undefined, item);
+		const old = await scriptedCodexTurn("docker-hardened", end, () => false, undefined, item);
 		assert.deepEqual(sessionNew?.mcpServers, []);
 		assert.deepEqual(old.notes, [
 			"Codex here cannot take the platform's tools, so this turn has no report. A newer harness image on the machine has them.",
 		]);
 		codexInit = { ...codexInit, _meta: { "windlass-platform/acpMcp": 1 } };
-		const bridged = await scriptedCodexTurn("docker-windlass-sandbox", end, () => false, undefined, item);
+		const bridged = await scriptedCodexTurn("docker-hardened", end, () => false, undefined, item);
 		assert.deepEqual(sessionNew?.mcpServers, [
 			{ type: "acp", name: "windlass_platform", serverId: "windlass-platform" },
 		]);

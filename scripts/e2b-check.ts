@@ -58,7 +58,6 @@ import { e2bModelRelay, readE2bNetwork } from "../server/src/sandbox/e2b/network
 import { cloneWithToken } from "../server/src/github/git.js";
 import { describeUsage } from "../server/src/sandbox/e2b/pricing.js";
 import { type E2bSandboxHandle, e2bSandboxes, META } from "../server/src/sandbox/e2b/sandboxes.js";
-import { BWRAP_PROBE } from "../server/src/sandbox/provider.js";
 import { DATA_DIR, randomId } from "../server/src/sandbox/provider.js";
 import { oneLine, Report } from "./check-report.js";
 
@@ -182,7 +181,7 @@ async function main(): Promise<number> {
 
 		await step("create", async () => {
 			const began = Date.now();
-			id = await layer.sandboxes.create({ uid: "e2b-check", sessionId: `check-${deployment}`, profile: "e2b" });
+			id = await layer.sandboxes.create({ uid: "e2b-check", sessionId: `check-${deployment}`, profile: "e2b-open" });
 			runs();
 			pass("a sandbox is created from the template, and its workspace is set up", `${id} in ${Date.now() - began} ms`);
 			created = await client.info(id);
@@ -211,7 +210,7 @@ async function main(): Promise<number> {
 				listed.length === 1 && listed[0]?.sandboxId === id,
 				`${listed.length} listed`,
 			);
-			const second = await layer.sandboxes.create({ uid: "e2b-check", sessionId: "one-too-many", profile: "e2b" }).then(
+			const second = await layer.sandboxes.create({ uid: "e2b-check", sessionId: "one-too-many", profile: "e2b-open" }).then(
 				extra => `created ${extra}`,
 				(error: unknown) => messageOf(error),
 			);
@@ -267,26 +266,6 @@ async function main(): Promise<number> {
 				echoed.exitCode === 0 && echoed.stdout === odd.map(item => `[${item}]`).join(""),
 				echoed.stdout,
 			);
-		});
-		if (timedOut) return;
-
-		await step("bubblewrap", async () => {
-			const probe = await box.ask(BWRAP_PROBE, { timeoutMs: 20_000 });
-			const works = probe !== null && probe.code === 0;
-			if (works) {
-				pass("Windlass's start-up probe of bubblewrap passes inside the microVM");
-				info(
-					"ANSWER: bubblewrap works here. The E2B profile may promise Windlass's sandbox: set WLP_E2B_WINDLASS_SANDBOX=1 on the servers (every new sandbox is then held to it).",
-				);
-			} else {
-				info(
-					`ANSWER: bubblewrap does NOT work here (${probe === null ? "the probe could not be run" : `exit ${probe.code}: ${probe.stderr.trim().slice(0, 400)}`}). Leave WLP_E2B_WINDLASS_SANDBOX unset: the profile promises nothing of Windlass's sandbox, and Windlass asks before every command.`,
-				);
-			}
-			const user = await box.run(
-				"cat /proc/sys/user/max_user_namespaces 2>/dev/null; cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null; cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null; true",
-			);
-			info(`user namespaces: max ${user.stdout.trim().split("\n").join(", ") || "unknown"}`);
 		});
 		if (timedOut) return;
 
@@ -482,7 +461,7 @@ async function main(): Promise<number> {
 					},
 					{ log: line => console.log(`      ${line}`) },
 				);
-				const id = await boxes.create({ uid: "check", sessionId: `network-${mode}`, profile: "e2b" });
+				const id = await boxes.create({ uid: "check", sessionId: `network-${mode}`, profile: "e2b-open" });
 				runs();
 				try {
 					const sh = async (handle: E2bSandboxHandle, script: string) => {

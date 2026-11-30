@@ -473,7 +473,7 @@ async function checkPlatformTools(profile: SandboxProfileId): Promise<void> {
 
 	// A person's turn: attended. The platform's publish asks the person itself, inside the call; Windlass asks nothing.
 	const published: Record<string, unknown>[] = [];
-	const wait = profile === "docker-windlass-sandbox" ? 65_000 : 2_000;
+	const wait = profile === "docker-hardened" ? 65_000 : 2_000;
 	const person = await turn(
 		handle,
 		"Publish, then push.",
@@ -531,7 +531,7 @@ async function checkPlatformTools(profile: SandboxProfileId): Promise<void> {
 
 /** A call the platform does not answer in time ends as Windlass's documented error, and the callback is told to stop waiting. */
 async function checkUnanswered(): Promise<void> {
-	const handle = await sandbox(uid, "docker-windlass-sandbox", "mcp-tools-late", []);
+	const handle = await sandbox(uid, "docker-hardened", "mcp-tools-late", []);
 	let aborted = false;
 	const found = await turn(
 		handle,
@@ -567,7 +567,7 @@ async function checkUnanswered(): Promise<void> {
 
 /** A turn must refuse before opening a session if initialize omits host tools. */
 async function checkMissingHostTools(): Promise<void> {
-	const handle = await sandbox(uid, "docker-windlass-sandbox", "mcp-no-host-tools", []);
+	const handle = await sandbox(uid, "docker-hardened", "mcp-no-host-tools", []);
 	const command = [
 		"node",
 		"-e",
@@ -616,7 +616,7 @@ async function checkOtherServers(): Promise<void> {
 
 	let sessionId: string | undefined;
 	let approvedPrint = "";
-	const strict = layer.sandboxes.profile("docker-windlass-sandbox");
+	const strict = layer.sandboxes.profile();
 	const context = {
 		profile: strict,
 		demo: true,
@@ -625,7 +625,7 @@ async function checkOtherServers(): Promise<void> {
 	};
 
 	await section("docker-windlass-sandbox: the question, and both answers", async () => {
-		const handle = await sandbox(uid, "docker-windlass-sandbox", "mcp-strict");
+		const handle = await sandbox(uid, "docker-hardened", "mcp-strict");
 
 		// Nobody can be asked: the layer asks Windlass nothing, and the server stays stopped.
 		const unasked = await turn(
@@ -897,7 +897,7 @@ async function checkOtherServers(): Promise<void> {
 			mounts.stdout.trim(),
 		);
 
-		const second = await sandbox(uid, "docker-windlass-sandbox", "mcp-second");
+		const second = await sandbox(uid, "docker-hardened", "mcp-second");
 		const same = await turn(
 			second,
 			"Which berth is free for Dee?",
@@ -910,7 +910,7 @@ async function checkOtherServers(): Promise<void> {
 			outputOf(same, "o1").split("\n").at(-1),
 		);
 
-		const stranger = await sandbox(uidOther, "docker-windlass-sandbox", "mcp-other-user");
+		const stranger = await sandbox(uidOther, "docker-hardened", "mcp-other-user");
 		const other = await turn(
 			stranger,
 			"Which berth is free for Eli?",
@@ -927,7 +927,7 @@ async function checkOtherServers(): Promise<void> {
 			// every session there. A Docker user per sandbox gives each a data directory of its own, as a microVM has,
 			// so that what is seen here is the platform's memory and not Windlass's.
 			let disks = 0;
-			const disk = (sessionId: string) => sandbox(`mcp-${run}-d${(disks += 1)}`, "docker-windlass-sandbox", sessionId);
+			const disk = (sessionId: string) => sandbox(`mcp-${run}-d${(disks += 1)}`, "docker-hardened", sessionId);
 			/** The platform's users, each with the book their `user` actor keeps (server-approvals.ts). */
 			const books = new Map<string, ApprovalBook>();
 			const bookOf = (user: string) =>
@@ -1330,7 +1330,7 @@ async function checkOtherServers(): Promise<void> {
 		);
 		if (asked)
 			for (const detail of serverQuestionWords(asked, {
-				profile: layer.sandboxes.profile("docker-hardened"),
+				profile: layer.sandboxes.profile(),
 				demo: true,
 				dataInSandbox: true,
 				project: projectOf({ sessionId: "mcp-hardened", repoUrl: null }),
@@ -1360,7 +1360,7 @@ async function checkOtherServers(): Promise<void> {
 	});
 
 	await section("a turn stopped under the question", async () => {
-		const handle = await sandbox(uidOther, "docker-windlass-sandbox", "mcp-stopped");
+		const handle = await sandbox(uidOther, "docker-hardened", "mcp-stopped");
 		await define(handle, { command: "python3", args: ["tools/harbor_mcp.py", "--stopped"] });
 		const controller = new AbortController();
 		let withdrawn = false;
@@ -1387,7 +1387,7 @@ async function checkOtherServers(): Promise<void> {
 	});
 
 	await section("a server reported while the turn runs (a stand-in for the engine)", async () => {
-		const handle = await sandbox(uidOther, "docker-windlass-sandbox", "mcp-stand-in");
+		const handle = await sandbox(uidOther, "docker-hardened", "mcp-stand-in");
 		await handle.writeTextFile("/tmp/mcp-stand-in.mjs", STAND_IN);
 		const windlass = new DockerWindlass({
 			image: IMAGE_USED,
@@ -1475,7 +1475,7 @@ async function checkOtherServers(): Promise<void> {
 			const allowed = (found: TurnRun) => found.unasked.map(one => `${one.callId}:${one.server}/${one.tool}`);
 			const none = "{}\n";
 
-			const handle = await sandbox(uid, "docker-windlass-sandbox", "mcp-own");
+			const handle = await sandbox(uid, "docker-hardened", "mcp-own");
 			// This repository names no server: "tracker" is the user's alone.
 			await handle.writeTextFile("/workspace/.windlass/config.json", none);
 			const asked = await turn(handle, "Find berths for Ada and Bo", twoCalls(), { own: [tracker] });
@@ -1526,7 +1526,7 @@ async function checkOtherServers(): Promise<void> {
 
 			// An item's turn, in a session not yet tainted: the first call is answered for the user; its result taints the session part way
 			// through the turn, and from then on the layer answers for nobody, so the second call is put to the item's question (here, allowed).
-			const fresh = await sandbox(uid, "docker-windlass-sandbox", "mcp-own-taint");
+			const fresh = await sandbox(uid, "docker-hardened", "mcp-own-taint");
 			await fresh.writeTextFile("/workspace/.windlass/config.json", none);
 			const item = await turn(fresh, "Find berths for Ada and Bo", twoCalls(), {
 				own: [quiet],
@@ -1579,7 +1579,7 @@ async function checkOtherServers(): Promise<void> {
 			);
 
 			// A repository that names a server "tracker" itself: that one is the project's, whatever the user's settings say of theirs.
-			const project = await sandbox(uidOther, "docker-windlass-sandbox", "mcp-own-project");
+			const project = await sandbox(uidOther, "docker-hardened", "mcp-own-project");
 			const names = (definition: Record<string, unknown>) =>
 				project.writeTextFile(
 					"/workspace/.windlass/config.json",
@@ -1645,7 +1645,7 @@ async function checkOtherServers(): Promise<void> {
 async function main(): Promise<void> {
 	info(`Windlass in ${IMAGE_USED}: ${(await layer.windlass.version()) ?? "unknown"}; run ${run}`);
 	if (!process.argv.includes("--report")) await checkOtherServers();
-	for (const profile of ["docker-windlass-sandbox", "docker-hardened"] as const)
+	for (const profile of ["docker-hardened", "docker-hardened"] as const)
 		await section(`${profile}: the platform's own tools`, () => checkPlatformTools(profile));
 	await section("a call the platform does not answer in time", () => checkUnanswered());
 	await section("a sandbox without host tools", checkMissingHostTools);

@@ -131,7 +131,7 @@ test("both harness providers construct the same runner-owned network configurati
 	Object.assign(globalThis, { SANDBOX_IMAGE: "fixture", SHOTS_IMAGE_PIN: "", HARNESS_IMAGES: { claude: "fixture" } });
 	const { Executor } = await import("../runner/src/docker-executor.js");
 	for (const mode of ["restricted", "none", "open"] as const) {
-		const owner = new Executor({ uid: "u_fixture", machineId: "m_fixture" }, {}, false, true, ["docker-hardened"], {
+		const owner = new Executor({ uid: "u_fixture", machineId: "m_fixture" }, {}, false, true, {
 			mode,
 			allow: [],
 		});

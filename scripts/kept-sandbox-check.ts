@@ -42,7 +42,6 @@ test("a hosted Claude Code prompt can use the place freed during a provider swee
 	const fake = new FakeE2b({ machine: () => new ClaudeMachine() });
 	const sandboxes = e2bSandboxes(fake, {
 		...readE2bSettings({}),
-		openProfile: true,
 		modelRelayOrigin: "https://relay.invalid",
 	});
 	(await getLayer()).sandboxes = sandboxes;
@@ -271,7 +270,7 @@ test("a failed environment turn destroys its source before reporting the result"
 	await actor.onCreate!(base as never, {
 		grant: createGrant("agentSession", key),
 		title: "Build",
-		profile: "e2b",
+		profile: "e2b-open",
 		model: "demo",
 		titleIsTyped: true,
 		repoUrl: null,

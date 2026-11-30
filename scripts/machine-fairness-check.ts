@@ -211,7 +211,7 @@ export async function machineFairnessChecks(
 						const profile = (await handle.snapshot()).profile;
 						const text = mode === "restricted" ? /public/ : mode === "none" ? /no network/ : /local network/;
 						return (
-							profile.name === "Open" &&
+							profile.id === "docker-hardened" &&
 							profile.details?.includes("Workshop") &&
 							profile.claudeRelay === (mode ? true : undefined) &&
 							profile.commandNetwork === (mode !== "none") &&

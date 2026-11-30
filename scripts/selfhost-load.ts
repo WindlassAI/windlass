@@ -197,7 +197,7 @@ try {
 	await runner.connectControl();
 	const place = { kind: "machine" as const, machineId: runner.id.machineId };
 	await until("machine report", async () =>
-		(await user.machines()).find(m => m.machineId === place.machineId && m.commandSandbox),
+		(await user.machines()).find(m => m.machineId === place.machineId && m.profiles.length > 0),
 	);
 	async function createSession() {
 		const { id } = await user.createSession({ harness: "claude", profile: "docker-hardened", place });

@@ -1070,7 +1070,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 	try {
 		await check("orchestrator refusal: a planner's provider 400 reaches the owner on its first attempt", async () => {
 			const { user, client, auth } = await world(refusalServer, standin);
-			const profile = "docker-windlass-sandbox";
+			const profile = "docker-hardened";
 			await user.saveRepositorySecret({
 				repositoryId: harbor.id,
 				profile,
@@ -1575,7 +1575,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 				await user.saveRepositorySetup({ repositoryId: harbor.id, command: "sh index/setup.sh" });
 				await user.saveRepositorySecret({
 					repositoryId: harbor.id,
-					profile: "docker-windlass-sandbox",
+					profile: "docker-hardened",
 					name: "SETUP_FIXTURE",
 					scope: "setup",
 					value: "fixture-only",
@@ -2244,7 +2244,7 @@ await check("reviewer: plan questions go to the critic only with recommendations
 			const item = await user.createItem({
 				mode: "orchestrate",
 				repository: { id: repo.id },
-				profile: "docker-windlass-sandbox",
+				profile: "docker-hardened",
 				title: "Update the guide",
 				body,
 				start: true,
@@ -2315,7 +2315,7 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 			const feature = await user.createItem({
 				mode: "orchestrate",
 				repository: { id },
-				profile: "docker-windlass-sandbox",
+				profile: "docker-hardened",
 				model: "gpt-6-luna",
 				title: "Update the guide",
 				body: "Update one paragraph. (suggest-single) (report)",
@@ -2377,7 +2377,7 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 			const next = await user.createItem({
 				mode: "single",
 				repository: { id },
-				profile: "docker-windlass-sandbox",
+				profile: "docker-hardened",
 				title: "Protected change",
 				body: "Update the guide. (report)",
 				start: true,
@@ -2467,7 +2467,7 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 		await check(
 			"reviewer: actual turn offer, independent filing, head, comment, ownership and both ledgers",
 			async () => {
-				const profile = "docker-windlass-sandbox";
+				const profile = "docker-hardened";
 				await user.saveRepositoryDefaults({ repositoryId: harbor.id, screenshots: true });
 				await user.saveRepositorySecret({
 					repositoryId: harbor.id,
@@ -5207,7 +5207,7 @@ async function machineChecks(): Promise<void> {
 		);
 
 		await check("machine: the owner policy gates personal and item launches", async () => {
-			const profile = "docker-windlass-sandbox";
+			const profile = "docker-hardened";
 			const waiting = await user.createSession({ place, profile });
 			runner.fake.report.allowedProfiles = ["docker-hardened"];
 			runner.report();
@@ -5492,7 +5492,7 @@ async function machineChecks(): Promise<void> {
 				const codexTask = { ...task, place: { kind: "machine" as const, machineId: codexRunner.id.machineId } };
 				for (const [profile, mode] of [
 					["docker-hardened", "agent-full-access"],
-					["docker-windlass-sandbox", "workspace-write"],
+					["docker-hardened", "workspace-write"],
 				] as const) {
 					// Filing makes the builder's session; it used to be refused with "A work item and its reviewer use the profile's approval mode."
 					const item = await owner.createItem({
@@ -5824,7 +5824,7 @@ async function machineChecks(): Promise<void> {
 		await check("machine: offline at launch waits without spend and resumes to review", async () => {
 			await runner.setOffline(true);
 			await waitFor("offline in the index", async () => (await user.machines())[0]?.status === "offline", 15_000);
-			const item = await user.createItem({ ...task, profile: "docker-windlass-sandbox", start: true });
+			const item = await user.createItem({ ...task, profile: "docker-hardened", start: true });
 			const waiting = await untilItem(user, item.id, "machine decision", view => view.question?.kind === "run_place");
 			assert(
 				waiting.question?.text.includes("offline") && Object.values(waiting.spent).every(n => n === 0),
@@ -5847,7 +5847,7 @@ async function machineChecks(): Promise<void> {
 			);
 			assert(
 				[...runner.boxes.values()].some(
-					box => box.sessionId === item.sessionId && box.profile === "docker-windlass-sandbox",
+					box => box.sessionId === item.sessionId && box.profile === "docker-hardened",
 				),
 				"the selected machine profile was not used",
 			);
@@ -6626,7 +6626,7 @@ try {
 			const item = await user.createItem({
 				mode: "single",
 				repository: { id: harbor.id },
-				profile: "docker-windlass-sandbox",
+				profile: "docker-hardened",
 				title: "Tighten the bolts",
 				body: "Make the bolts tight.",
 				start: true,

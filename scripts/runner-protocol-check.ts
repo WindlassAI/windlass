@@ -527,7 +527,7 @@ const profileReport = (allowedProfiles?: unknown) =>
 		}),
 	);
 const hardened = "docker-hardened",
-	windlass = "docker-windlass-sandbox";
+	windlass = "docker-hardened";
 expect(
 	"the control report accepts both owner policies and legacy reports",
 	[undefined, [hardened], [hardened, windlass], [windlass, hardened]].every(

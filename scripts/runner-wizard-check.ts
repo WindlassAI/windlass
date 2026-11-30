@@ -195,12 +195,11 @@ test("a first setup: Back keeps choices, a failed and a skipped sign-in carry on
 		// Only OpenCode signs in: Claude Code and Codex pay with the account's plans and keys.
 		multi(/Which agents/, ["claude", "opencode"], q => assert.deepEqual(q.initial, [])),
 		select(/OpenCode: sign in now/, "now"),
-		select(/Docker profiles/, BACK, q => assert.equal(q.initial, true)),
+		select(/network/, BACK, q => assert.equal(q.initial, "restricted")),
 		multi(/Which agents/, ["claude", "opencode"], q => assert.deepEqual(q.initial, ["claude", "opencode"])),
 		select(/OpenCode: sign in now/, BACK),
 		multi(/Which agents/, ["codex", "opencode"]),
 		select(/OpenCode: sign in now/, "skip"),
-		select(/Docker profiles/, false),
 		select(/network/, "domains", q => assert.equal(q.initial, "restricted")),
 		text(/Public hosts/, BACK, q => {
 			assert.equal(q.initial, "@npm,@pypi,@github");
@@ -244,11 +243,10 @@ test("a first setup: Back keeps choices, a failed and a skipped sign-in carry on
 	assert.match(summary, /Limits {7}4 slots, 20GB snapshots, keep 0GB free/);
 	const choices = {
 		agents: ["codex", "opencode"],
-		windlassSandbox: false,
 		network: { mode: "restricted", domains: ["@npm", "example.com"] },
 		limits: { slots: 4, snapshotDisk: "20GB", keepFree: "0GB" },
 	};
-	const flags = `--platform ${platform} --harness codex --harness opencode --allow-profile docker-hardened --egress restricted --egress-domains @npm,example.com --slots 4 --snapshot-disk 20GB --keep-free 0GB`;
+	const flags = `--platform ${platform} --harness codex --harness opencode --egress restricted --egress-domains @npm,example.com --slots 4 --snapshot-disk 20GB --keep-free 0GB`;
 	assert.deepEqual(did, [
 		"prepare ",
 		"lock true",
@@ -291,7 +289,6 @@ test("Escape cancels: nothing more starts, and a runner setup stopped to pair ag
 test("a re-run offers the saved answers, keeps the pairing and replaces the runner only when asked", async () => {
 	const saved: SetupChoices = {
 		agents: ["claude", "opencode"],
-		windlassSandbox: false,
 		network: { mode: "restricted", allow: ["git.internal"], domains: ["@npm", "example.com"] },
 		limits: { slots: 4, snapshotDisk: "20GB", keepFree: "0GB" },
 	};
@@ -308,7 +305,6 @@ test("a re-run offers the saved answers, keeps the pairing and replaces the runn
 			);
 		}),
 		select(/OpenCode: sign in now/, "now"),
-		select(/Docker profiles/, false, q => assert.equal(q.initial, false)),
 		select(/network/, "domains", q => assert.equal(q.initial, "domains")),
 		text(/Public hosts/, "@npm,example.com", q => assert.equal(q.initial, "@npm,example.com")),
 		select(/^Limits: 4 turn slots, 20GB for setup snapshots, keep 0GB of disk free$/, "keep"),
@@ -334,7 +330,6 @@ test("stopping a sign-in with Ctrl+C stops setup", async () => {
 test("--quick asks only what is missing", async () => {
 	const saved: SetupChoices = {
 		agents: ["claude", "opencode"],
-		windlassSandbox: true,
 		network: { mode: "open" },
 		limits: {},
 	};
@@ -352,20 +347,20 @@ test("--quick asks only what is missing", async () => {
 		"prepare opencode",
 		"sign in opencode",
 		"save " + JSON.stringify(saved),
-		`start replace --platform ${platform} --harness claude --harness opencode --allow-profile docker-hardened --allow-profile docker-windlass-sandbox --egress open`,
+		`start replace --platform ${platform} --harness claude --harness opencode --egress open`,
 		"wait online",
 	]);
 });
 
 test("a section asks only its own questions, and needs a pairing", async () => {
-	const saved: SetupChoices = { agents: ["codex"], windlassSandbox: true, network: { mode: "restricted" } };
+	const saved: SetupChoices = { agents: ["codex"], network: { mode: "restricted" } };
 	const { fx, did } = machine({ paired: true, saved, service: "absent" });
 	const p = new Script([select(/OpenCode: sign in now/, "now"), select(/Start the runner/, "start")]);
 	assert.deepEqual(await run(p, fx, { kind: "section", section: "opencode" }), { outcome: "done" });
 	p.done();
 	assert.ok(
 		did.includes(
-			`start --platform ${platform} --harness codex --harness opencode --allow-profile docker-hardened --allow-profile docker-windlass-sandbox --egress restricted`,
+			`start --platform ${platform} --harness codex --harness opencode --egress restricted`,
 		),
 		did.join("\n"),
 	);
@@ -426,7 +421,6 @@ test("--connect asks nothing, offers every agent without a sign-in and starts th
 	assert.ok(did.includes("prepare claude,opencode,codex"));
 	assert.deepEqual(validChoices(JSON.parse(did.find(d => d.startsWith("save "))!.slice(5))), {
 		agents: ["claude", "opencode", "codex"],
-		windlassSandbox: true,
 		network: { mode: "restricted" },
 		limits: storeDefaults,
 	});
@@ -451,14 +445,14 @@ test("--connect stops when the pairing is denied, keeps a pairing it has and lea
 	assert.ok(first.read().some(e => e.event === "log" && e.level === "error" && e.text === denied.message));
 	assert.equal(refused.did.filter(d => d.startsWith("pair ")).length, 1);
 	assert.ok(!refused.did.some(d => /^(save|start|prepare \w)/.test(d)), refused.did.join("; "));
-	const kept = machine({ paired: true, saved: { agents: ["codex"], windlassSandbox: false } });
+	const kept = machine({ paired: true, saved: { agents: ["codex"] } });
 	const again = events();
 	assert.deepEqual(await runWizard(again.prompter, kept.fx, { kind: "connect" }, { platform }), { outcome: "done" });
 	assert.ok(!kept.did.some(d => d.startsWith("pair ")));
 	assert.ok(again.read().some(e => e.event === "log" && /already paired/.test(e.text)));
 	assert.match(
 		kept.did.find(d => d.startsWith("start ")) ?? "",
-		/--harness codex --allow-profile docker-hardened --egress/,
+		/--harness codex --egress/,
 	);
 	// A paired machine whose runner runs is left alone.
 	const running = machine({ paired: true, service: "running" });
@@ -475,8 +469,6 @@ test("the start flags come from the choices", () => {
 	assert.deepEqual(startFlags(platform, {}), [
 		"--platform",
 		platform,
-		"--allow-profile",
-		"docker-hardened",
 		"--egress",
 		"restricted",
 	]);
@@ -484,7 +476,6 @@ test("the start flags come from the choices", () => {
 		startFlags(platform, {
 			agents: ["claude"],
 			screenshots: true,
-			windlassSandbox: true,
 			network: { mode: "open", allow: ["a.internal"], domains: ["x.org"] },
 			limits: { snapshotDisk: "10GB", keepFree: "40GB" },
 			extra: ["--slot-cpus", "2"],
@@ -495,10 +486,6 @@ test("the start flags come from the choices", () => {
 			"--harness",
 			"claude",
 			"--screenshots",
-			"--allow-profile",
-			"docker-hardened",
-			"--allow-profile",
-			"docker-windlass-sandbox",
 			"--egress",
 			"open",
 			"--slot-cpus",
@@ -513,8 +500,6 @@ test("the start flags come from the choices", () => {
 		[
 			"--platform",
 			platform,
-			"--allow-profile",
-			"docker-hardened",
 			"--egress",
 			"restricted",
 			"--egress-allow",
@@ -525,10 +510,8 @@ test("the start flags come from the choices", () => {
 			"5GB",
 		],
 	);
-	// The Machines page's commands: the sandbox box turned off says --allow-profile docker-hardened, and setup starts with it off.
-	assert.equal(fromFlags({ "allow-profile": ["docker-hardened"] }, { windlassSandbox: true }).windlassSandbox, false);
-	assert.equal(fromFlags({ "allow-profile": ["docker-windlass-sandbox"] }, {}).windlassSandbox, true);
-	assert.equal(fromFlags({}, {}).windlassSandbox, undefined);
+	// A command line written for an earlier runner still reads: its flag for profiles changes nothing.
+	assert.deepEqual(fromFlags({ "allow-profile": ["docker-hardened"] }, {}), {});
 	assert.equal(validChoices({ agents: ["windlass"] }), null);
 	assert.equal(validChoices({ limits: { slots: 0 } }), null);
 	assert.equal(validChoices({ network: { mode: "everything" } }), null);

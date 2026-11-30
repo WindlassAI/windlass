@@ -263,7 +263,7 @@ async function check() {
 		{ slots: null },
 		false,
 		false,
-		["docker-hardened", "docker-windlass-sandbox"],
+		["docker-hardened", "docker-hardened"],
 		{ mode: "restricted", allow: [] },
 		false,
 		true,
@@ -272,18 +272,18 @@ async function check() {
 	const sandboxReport = sandboxRunner.report().harnesses[0];
 	if (sandboxReport.modes.includes("workspace-write")) {
 		assert.deepEqual(sandboxReport.modes, ["agent-full-access", "read-only", "workspace-write"]);
-		assert.doesNotThrow(() => sandboxRunner.requireHarness("docker-windlass-sandbox", "codex"));
+		assert.doesNotThrow(() => sandboxRunner.requireHarness("docker-hardened", "codex"));
 		assert.deepEqual(
-			codexModes("docker-windlass-sandbox", sandboxReport.modes).map(m => m.id),
+			codexModes("docker-hardened", sandboxReport.modes).map(m => m.id),
 			["read-only", "workspace-write"],
 		);
-		const inner = await sandboxRunner.create("third", "docker-windlass-sandbox", false, "codex");
+		const inner = await sandboxRunner.create("third", "docker-hardened", false, "codex");
 		boxes.push(inner);
 		assert.equal(await cmd(["exec", boxName(inner), "printenv", "INITIAL_AGENT_MODE"]), "workspace-write");
 		assert.equal(await cmd(["exec", boxName(boxes[1]), "printenv", "INITIAL_AGENT_MODE"]), "agent-full-access");
 	} else {
 		assert.deepEqual(sandboxReport.modes, ["agent-full-access"]);
-		assert.throws(() => sandboxRunner.requireHarness("docker-windlass-sandbox", "codex"), /sandbox probe/);
+		assert.throws(() => sandboxRunner.requireHarness("docker-hardened", "codex"), /sandbox probe/);
 	}
 	console.log("Probed modes:", sandboxReport.modes.join(", "));
 	for (const file of (await readdir(dir)).filter(f => /^audit-.*\.jsonl$/.test(f) || f === "status.json"))
