@@ -1430,17 +1430,8 @@ if (process.argv.includes("--docker")) {
 				!everything.includes(TOKEN) && everything.includes("app.txt is not fixed"),
 			);
 
-			// Where commands are sandboxed and no sandbox can run: bubblewrap is taken away in this container.
+			// Where Windlass would sandbox commands (a mode that asks) and the image has no command sandbox.
 			const f = await sandbox("f");
-			const gone = await docker([
-				"exec",
-				"-u",
-				"0",
-				f.container,
-				"sh",
-				"-c",
-				'mv "$(command -v bwrap)" /root/bwrap.off',
-			]);
 			const noSandbox = await turn(
 				f,
 				scripted(write("c1", "fixed\n"), say("Done."), say("Giving up."), say("Giving up."), say("Giving up.")),
@@ -1448,8 +1439,7 @@ if (process.argv.includes("--docker")) {
 			);
 			expect(
 				"where no sandbox can run, the user's required check is recorded as not started and the turn ends at once, the agent not sent back: nothing was verified, and Windlass's reason is what the platform shows as the thing to fix",
-				gone.code === 0 &&
-					noSandbox.verified.state === "unresolved" &&
+				noSandbox.verified.state === "unresolved" &&
 					noSandbox.verified.unresolved?.reason === "not_started" &&
 					// Windlass tells the agent once, in the message it sends failing checks with, that the check was not started and that nothing is asked of it.
 					reports(noSandbox.events) === 1 &&

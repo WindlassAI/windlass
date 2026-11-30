@@ -105,6 +105,8 @@ export const MACHINE_PROFILE = "docker-hardened" as const;
  * A profile as the wire names it. A runner or server released before every sandbox ran its commands directly
  * may still name the former one: in a report, for a container it made then, or asking for one. It is read as
  * `MACHINE_PROFILE` (contract/profiles.ts), and the server replaces a container made with it (runner-layer.ts).
+ * Remove once `MIN_RUNNER_VERSION` is a release that names only `MACHINE_PROFILE` (the first after this change) and
+ * no machine can still hold a container made with the former profile.
  */
 export const FORMER_MACHINE_PROFILE = "docker-windlass-sandbox";
 export type MachineProfile = typeof MACHINE_PROFILE | typeof FORMER_MACHINE_PROFILE;

@@ -442,7 +442,10 @@ const report = object({
 	name: optional(validMachineName),
 	host: optional(host),
 	slots: optional(slots),
-	/** Sent by runners that still took `--allow-profile`: read and not used, since a machine has one profile. */
+	/**
+	 * Sent by runners that still took `--allow-profile`: read and not used, since a machine has one profile.
+	 * Remove once `MIN_RUNNER_VERSION` is a release that no longer sends it.
+	 */
 	allowedProfiles: optional(validAllowedProfiles),
 	/** Accepted for compatibility with older runner reports. */
 	claudeLogin: optional(oneOf(true)),
@@ -450,7 +453,10 @@ const report = object({
 	harnesses: optional(harnesses),
 	kind: oneOf("report"),
 	docker: probe,
-	/** Sent by every runner, since a server released before sandboxes ran commands directly refuses a report without it: read and not used. */
+	/**
+	 * Sent by every runner, since a server released before sandboxes ran commands directly refuses a report
+	 * without it: read and not used. Remove once the runner stops sending it (docker-executor.ts).
+	 */
 	commandSandbox: optional(probe),
 	/** The runner was started with --screenshots and has a pinned screenshots image. */
 	screenshots: optional(boolean),

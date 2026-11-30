@@ -135,6 +135,7 @@ export function forgetKey() {
 }
 // Read by a runner released while a machine's owner chose its profiles: should this one be rolled back to it,
 // the file says the machine allows only the profile this runner makes. Nothing here reads it.
+// Remove once a rollback to a runner older than this release is no longer supported (`MIN_RUNNER_VERSION` passes it).
 const policyFile = (id: string) => `profiles-${id}.json`;
 const egressFile = (id: string) => `egress-${id}.json`;
 const validEgress = object({ mode: egressMode, allow: list(text(253), 64), domains: optional(list(text(255), 64)) });

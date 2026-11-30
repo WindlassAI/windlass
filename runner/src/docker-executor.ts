@@ -1095,6 +1095,7 @@ export class Executor extends MachineDocker {
 				: {}),
 			...(this.screenshots ? { screenshots: true } : {}),
 			// A server released before sandboxes ran commands directly refuses a report without this field.
+			// Remove once no deployment a runner of this release may connect to is that old (its server reads the field as optional).
 			commandSandbox: {
 				ok: false,
 				reason: "This runner makes no command sandbox: commands run directly in the container.",

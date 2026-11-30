@@ -477,7 +477,10 @@ export interface CreateSessionInput {
 	title?: string;
 	/** Left out: run on the hosted layer. */
 	place?: SandboxPlace;
-	/** Accepted from clients and stored plans that still send it, and not read: the session runs in its place's one profile. */
+	/**
+	 * Accepted from clients that still send it, and not read: the session runs in its place's one profile.
+	 * Remove once no supported client (the web app before this release, API callers) sends it.
+	 */
 	profile?: SandboxProfileId | string;
 	/** An account model or a model offered by the machine's harness. Omit to use its default. */
 	model?: string;

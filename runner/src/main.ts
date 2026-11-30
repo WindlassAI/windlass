@@ -177,6 +177,7 @@ async function main() {
 	if (requestedEgress && command !== "run" && command !== "setup")
 		throw new RunnerError("Use --egress, --egress-allow and --egress-domains with setup or run.");
 	// Taken so that a command line written for an earlier runner still starts: a machine has one profile now.
+	// Remove with the next breaking change of the runner's command line, once the docs and setup no longer print it.
 	if (values["allow-profile"])
 		console.log("--allow-profile is no longer used: every sandbox runs its commands directly in its container.");
 	if (!agents.every(isMachineHarness))

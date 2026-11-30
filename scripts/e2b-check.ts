@@ -1,7 +1,7 @@
 /**
  * The check of the E2B provider against the real service. It is the first thing that runs anything at
- * E2B, and it answers what cannot be known without an account: whether the template works, whether
- * Windlass's bubblewrap sandbox works inside an E2B microVM, and how pause and resume really behave.
+ * E2B, and it answers what cannot be known without an account: whether the template works, and how
+ * pause and resume really behave.
  *
  *   cd server && E2B_API_KEY=e2b_... npx tsx ../scripts/e2b-check.ts
  *
@@ -9,7 +9,7 @@
  *
  *   1. creates one sandbox through the provider (so with its metadata, its short timeout, its cap of 1);
  *   2. looks at it: user, workspace, architecture, kernel, the Windlass in the template;
- *   3. runs Windlass's own start-up probe of bubblewrap, and says what the E2B profile may promise;
+ *   3. checks that the template has no command sandbox: commands run directly in the microVM;
  *   4. runs one scripted (demo) turn: Windlass's real engine and real tool calls with a scripted model,
  *      so no model is called, no sign-in is needed and no token exists anywhere in this script;
  *   5. tries the things the provider assumes of E2B: a command's standard input, a stop that reaches the
@@ -107,8 +107,6 @@ async function main(): Promise<number> {
 		deployment,
 		maxRunning: 1,
 		pause: true,
-		windlassSandbox: false,
-		openProfile: false,
 	};
 	console.log(
 		`e2b-check: template "${settings.templates.small.template}", deployment label "${deployment}", time limit ${Math.round(limitMs / 1000)} s.`,
@@ -231,9 +229,9 @@ async function main(): Promise<number> {
 			const facts = await box.run(
 				"whoami; pwd; uname -m; uname -r; echo \"$LANG $NO_COLOR\"; git log --oneline | wc -l; stat -c '%a %U' " +
 					DATA_DIR +
-					"; command -v wlp-run bwrap git rg python3 node | wc -l",
+					"; command -v wlp-run git rg python3 node | wc -l; command -v bwrap >/dev/null && echo bwrap || echo none",
 			);
-			const [who, cwd, machine, kernel, env, commits, dataDir, tools] = facts.stdout
+			const [who, cwd, machine, kernel, env, commits, dataDir, tools, commandSandbox] = facts.stdout
 				.trim()
 				.split("\n")
 				.map(line => line.trim());
@@ -244,7 +242,8 @@ async function main(): Promise<number> {
 			);
 			expect("the workspace is an empty git repository with one commit", commits === "1", `${commits} commit(s)`);
 			expect("Windlass's data directory is the agent's own, closed to others", dataDir === "700 agent", dataDir);
-			expect("the tools of the Docker image are there", tools === "6", `${tools} of 6`);
+			expect("the tools of the Docker image are there", tools === "5", `${tools} of 5`);
+			expect("the template has no command sandbox (no bubblewrap)", commandSandbox === "none", String(commandSandbox));
 			info(`architecture ${machine}, kernel ${kernel}`);
 			const version = await layer.windlass.version();
 			expect(

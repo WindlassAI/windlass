@@ -1990,7 +1990,6 @@ await section("settings and prices", async () => {
 		WLP_E2B_DEPLOYMENT: "prod-1",
 		WLP_E2B_IDLE_TIMEOUT_MS: "60000",
 		WLP_E2B_PAUSE: "0",
-		WLP_E2B_WINDLASS_SANDBOX: "1",
 		WLP_TURN_TIMEOUT_MS: "600000",
 		WLP_E2B_WINDLASS_VERSION: "0.4.0+abc",
 	});
@@ -2005,11 +2004,14 @@ await section("settings and prices", async () => {
 	);
 	expect(
 		"the switches that chose between confined and direct commands are taken and not read: a deployment that still sets them starts",
-		[
-			{ WLP_E2B_WINDLASS_SANDBOX: "1", WLP_E2B_OPEN_PROFILE: "1" },
-			{ WLP_HOSTED_INNER_SANDBOX: "1", WLP_HOSTED_OPEN_PROFILE: "0" },
-			{ WLP_E2B_WINDLASS_SANDBOX: "yes", WLP_HOSTED_OPEN_PROFILE: "maybe" },
-		].every(env => JSON.stringify(readE2bSettings(env)) === JSON.stringify(defaults)),
+		JSON.stringify(
+			readE2bSettings({
+				WLP_E2B_WINDLASS_SANDBOX: "1",
+				WLP_E2B_OPEN_PROFILE: "0",
+				WLP_HOSTED_INNER_SANDBOX: "yes",
+				WLP_HOSTED_OPEN_PROFILE: "maybe",
+			}),
+		) === JSON.stringify(defaults),
 	);
 	expect(
 		"the turn limit is read as the server's own settings read it: the whole text as a number",
@@ -2091,8 +2093,6 @@ await section("hosted deployment settings", async () => {
 		WLP_HOSTED_TURN_LEASE_MS: "90000",
 		WLP_HOSTED_MAX_CONTINUOUS_MS: "172800000",
 		WLP_HOSTED_IDLE_ACTION: "destroy",
-		WLP_HOSTED_INNER_SANDBOX: "1",
-		WLP_HOSTED_OPEN_PROFILE: "1",
 		WLP_HOSTED_WINDLASS_VERSION: "0.7.1",
 		WLP_HOSTED_SIZES: "large,standard",
 		WLP_HOSTED_NETWORK: "restricted",
@@ -2618,8 +2618,8 @@ await section("the template", async () => {
 		const shots = describeTemplate(context, true);
 		const lines = text.split("\n");
 		expect(
-			"the template is the Docker image's Dockerfile: Ubuntu 24.04, the same packages",
-			/^FROM ubuntu:24\.04/m.test(text) && /bubblewrap git ripgrep/.test(text),
+			"the template is the Docker image's Dockerfile: Ubuntu 24.04, the same packages, and no command sandbox",
+			/^FROM ubuntu:24\.04/m.test(text) && / git ripgrep coreutils/.test(text) && !/bubblewrap/.test(text),
 			lines[0],
 		);
 		expect(

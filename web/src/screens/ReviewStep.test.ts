@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockClient, type MockClient } from "../api/mock";
 import { PlatformPrompts, platformPromptLabel, Turn } from "../components/Blocks";
 import { AGENT_PUSH_MEANS, PUBLISH_ASKED, PublishAsked, REVIEWER_PUBLISHES_NOTHING } from "../components/PullRequest";
+import { PUBLISH_ASKS_EVERY_TIME } from "../../../server/src/agent-publish.js";
 import { saveAuth } from "../lib/authStore";
 import { ZERO_USAGE, type TurnView } from "../lib/timeline";
 import { AppProvider } from "../state/app";
@@ -291,5 +292,12 @@ describe("what the agent's own push does on GitHub", () => {
 		expect(host.querySelector("input")).toBeNull();
 		expect(host.querySelector(".check-name")?.textContent).toBe("You're asked each time it publishes ");
 		expect(host.querySelector(".info-dot")?.getAttribute("aria-label")).toBe(`${PUBLISH_ASKED} ${AGENT_PUSH_MEANS}`);
+	});
+
+	// In place of the check that the "publish without asking" setting said what a push does whichever way it was set:
+	// there is no setting, so what is held is that the line is the server's own sentence, for every agent alike.
+	it("gives the server's own reason, the same for every agent", () => {
+		expect(PUBLISH_ASKED).toBe(PUBLISH_ASKS_EVERY_TIME);
+		expect(PUBLISH_ASKED).not.toMatch(/Windlass|Claude Code|OpenCode|Codex/);
 	});
 });

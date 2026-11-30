@@ -20,7 +20,7 @@ import { createMockClient } from "../api/mock";
 
 /** Provider and technology names, and the old profile names: never in a label, a lede or a menu line. */
 const BANNED =
-	/\b(E2B|Firecracker|microVMs?|KVM|Daytona|agentOS|Rivet|bubblewrap|bwrap|seccomp|AppArmor)\b|Docker \+ Windlass|Docker, hardened|Hardened Docker|hardened container|E2B \+ Windlass/;
+	/\b(E2B|Firecracker|microVMs?|KVM|Daytona|agentOS|Rivet|seccomp|AppArmor)\b|Docker, hardened|Hardened Docker|hardened container/;
 
 const offeredEverywhere = (): SandboxProfile[] => [
 	profileFor("docker"),
