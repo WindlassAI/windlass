@@ -4,7 +4,7 @@
  * refusals are held against the server's own words, and what the mock keeps of a definition against
  * what the server keeps.
  */
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { MAX_ACCOUNT_SECRETS, MAX_PERSONAL_SERVERS, type SandboxProfile } from "@contract";
 import { accountSecretReach, accountSecretsNote } from "../../../server/src/account-secrets";
 import {
@@ -446,24 +446,24 @@ describe("the mock's Windlass launch and turn, as the server judges them", () =>
 		plansOff.dispose();
 	});
 
-	it("refuses Windlass at launch on a ChatGPT plan whose check failed, as the turn would (one predicate)", async () => {
-		// The ChatGPT sign-in remembered from an earlier visit, as the mock keeps it in the browser.
-		const kept = new Map([["wlp.mock.plan.u_payoff", "1"]]);
-		const storage = {
-			getItem: (k: string) => kept.get(k) ?? null,
-			setItem: (k: string, v: string) => void kept.set(k, v),
-		};
-		vi.stubGlobal("localStorage", storage);
-		try {
-			for (const plansOff of [false, true]) {
-				const unchecked = createMockClient({ pace: 0, chatgptUnchecked: true, plansOff });
-				await expect(unchecked.user(off).createSession({ profile: "docker-windlass-sandbox" })).rejects.toMatchObject({
-					reason: "harness_signed_out",
-				});
-				unchecked.dispose();
-			}
-		} finally {
-			vi.unstubAllGlobals();
+	it("refuses hosted Claude Code on a Claude plan whose check Anthropic refused, and runs it on a key, as the server does", async () => {
+		const anthropicKey = ["sk", "ant", "api03", "x".repeat(32)].join("-");
+		for (const plansOff of [false, true]) {
+			const refused = createMockClient({ pace: 0, claudePlanRefused: true, plansOff });
+			const user = refused.user(off);
+			await expect(
+				user.createSession({ harness: "claude", profile: "docker-hardened", place: { kind: "hosted" } }),
+			).rejects.toMatchObject({
+				reason: "harness_signed_out",
+			});
+			await user.saveModelProvider({ provider: "anthropic", key: anthropicKey });
+			const made = await user.createSession({
+				harness: "claude",
+				profile: "docker-hardened",
+				place: { kind: "hosted" },
+			});
+			expect(made.harness).toBe("claude");
+			refused.dispose();
 		}
 	});
 

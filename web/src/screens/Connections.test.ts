@@ -132,7 +132,8 @@ it("lists what is connected first, says what it is used for, and lands an agent'
 	expect(tag("key-anthropic")).toBe("Connected");
 	expect(uses("key-anthropic")).toEqual([
 		"Used by Windlass",
-		"Also runs Claude Code and OpenCode · 1 model on this key",
+		"Also runs Claude Code and OpenCode",
+		"1 model on this key",
 	]);
 	// Nothing else reads as missing: the rest are plain actions, with no state of their own.
 	expect(section("yours")?.textContent).not.toMatch(/not connected|no key/i);
@@ -169,7 +170,7 @@ it("adds a key from its row, which moves up and says what it is for; a plan's ro
 	expect(listIds()[0]).toBe("key-openai");
 	expect(tag("key-openai")).toBe("Connected");
 	expect(row("key-openai")?.textContent).toContain("…1234");
-	expect(uses("key-openai")).toEqual(["Used by Windlass", "Also runs Codex and OpenCode · 1 model on this key"]);
+	expect(uses("key-openai")).toEqual(["Used by Windlass", "Also runs Codex and OpenCode", "1 model on this key"]);
 	expect(runLine()).toMatch(/^Windlass on .+, paid by your OpenAI key\.$/);
 
 	await act(async () => button(row("plan-anthropic"), "Connect")!.click());
@@ -213,7 +214,7 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	);
 	expect(row("plan-openai")?.getAttribute("aria-current")).toBe("true");
 	expect(host.textContent).not.toMatch(/no openai key/i);
-	expect(uses("plan-openai")).toEqual(["Used by Windlass", "Also runs Codex · 2 models on this plan"]);
+	expect(uses("plan-openai")).toEqual(["Used by Windlass", "Also runs Codex", "2 models on this plan"]);
 	expect(row("plan-openai")?.textContent).toContain("Connected as ada@example.com · Plus");
 	expect(runLine()).toMatch(/^Windlass on .+, paid by your ChatGPT plan\.$/);
 
@@ -269,7 +270,8 @@ it("pays as the saved Pay with choice says: a Claude plan and a key, key only, C
 	// The key pays, so the key is what Claude Code uses; the plan, which key only rules out, claims nothing.
 	expect(uses("key-anthropic")).toEqual([
 		"Used by Claude Code",
-		"Also runs Windlass and OpenCode · 1 model on this key",
+		"Also runs Windlass and OpenCode",
+		"1 model on this key",
 	]);
 	expect(uses("plan-anthropic")).toEqual([]);
 	// A machine's Claude Code that pays as Hosted says the key, not the plan.
@@ -575,29 +577,33 @@ it("runs Windlass on the key's model where plans are off and a key is saved, as 
 	expect(runLine()).toBe("Windlass on Claude Opus 5.5, paid by your Anthropic key.");
 });
 
-it("shows a ChatGPT plan whose check failed as such, with Check again, and the run line names it", async () => {
-	localStorage.setItem("wlp.mock.plan.u_conn", "1");
-	client = createMockClient({ pace: 0, machine: "none", chatgptUnchecked: true });
+it("shows a Claude plan whose check Anthropic refused as connected but failed, and lets its key pay", async () => {
+	client = createMockClient({ pace: 0, machine: "none", claudePlanRefused: true });
+	await client.user(ada).saveAccountDefaults({ harness: "claude" });
 	render("/connections");
 	await settle();
-	expect(tag("plan-openai")).toBe("Check failed");
-	expect(row("plan-openai")?.querySelector(".provider-state")?.className).toContain("ui-status-bad");
-	expect(button(row("plan-openai"), "Check")).toBeDefined();
-	expect(uses("plan-openai")).toEqual([]);
-	expect(runLine()).toBe(
-		"Windlass on GPT-6.1 Sol. Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key.",
-	);
+	expect(tag("plan-anthropic")).toBe("Check failed");
+	expect(row("plan-anthropic")?.querySelector(".provider-state")?.className).toContain("ui-status-bad");
+	expect(button(row("plan-anthropic"), "Check")).toBeDefined();
+	expect(button(row("plan-anthropic"), "Reconnect")).toBeDefined();
+	expect(uses("plan-anthropic")).toEqual([]);
+	// Nothing that pays is connected yet: the section says what to connect rather than a line nothing pays for.
+	expect(runLine()).toBe("");
+	expect(section("runs")?.textContent).toContain("Connect a plan or add a key above");
 
-	// With a key connected, the model needs the plan, and the key's own models would run.
+	// With an Anthropic key, the key pays: the plan is not usable, so it is not the key's plan to back up.
 	act(() => root.unmount());
-	await client.user(ada).saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(32)}` });
+	await client
+		.user(ada)
+		.saveModelProvider({ provider: "anthropic", key: ["sk", "ant", "api03", "x".repeat(32)].join("-") });
 	render("/connections");
 	await settle();
-	// The server still lists the plan's models while its sign-in is there, so the default is a plan model nothing pays for.
-	expect(runLine()).toBe(
-		"Windlass on GPT-6.1 Sol. Nothing connected can pay for gpt-6.1-sol with Windlass. Connect your ChatGPT plan, or choose a model of one of your keys.",
-	);
-	expect(uses("key-anthropic")).toEqual(["Runs Windlass, Claude Code and OpenCode", "1 model on this key"]);
+	expect(runLine()).toBe("Claude Code on its default model, paid by your Anthropic key.");
+	expect(uses("key-anthropic")).toEqual([
+		"Used by Claude Code",
+		"Also runs Windlass and OpenCode",
+		"1 model on this key",
+	]);
 });
 
 it("shows a plan's badge on a machine's agent whose answer there differs from Hosted", async () => {

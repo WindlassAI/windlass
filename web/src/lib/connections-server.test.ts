@@ -90,10 +90,11 @@ const account = (over: Partial<ConnectionInputs> = {}): ConnectionInputs => ({
 /** The ChatGPT sign-in, which pays only while its plan is usable (`chatgptPlanUsable`), as the page reads it. */
 const chatgpt = (allowed: boolean, over: Partial<ModelPlanStatus> = {}, keys: ModelProviderStatus[] = []) => {
 	const plans = { allowed, plans: [plan("openai", over)] };
-	return account({ chatgpt: chatgptPlanUsable(true, plans), chatgptSignedIn: true, keys, plans });
+	return account({ chatgpt: chatgptPlanUsable(true, plans), keys, plans });
 };
-const failed = { ok: false };
-const pending = { ok: false, checkedAt: null };
+/** A Claude plan whose last check Anthropic refused (`claudePlanCheck` writing `check_ok = 0`). */
+const refusedClaude = (allowed: boolean, keys: ModelProviderStatus[] = []) =>
+	account({ keys, plans: { allowed, plans: [plan("anthropic", { ok: false })] } });
 const laptop = {
 	machineId: "m1",
 	name: "laptop",
@@ -117,12 +118,11 @@ const accounts: [string, ConnectionInputs, MachineSummary[]][] = [
 	["the ChatGPT sign-in", chatgpt(true), []],
 	["the ChatGPT sign-in, plans off", chatgpt(false), []],
 	["the ChatGPT sign-in, plans off, an Anthropic key", chatgpt(false, {}, [key("anthropic")]), []],
-	["a ChatGPT plan whose check failed", chatgpt(true, failed), []],
-	["a ChatGPT plan whose check failed, plans off", chatgpt(false, failed), []],
-	["a ChatGPT plan whose check failed, and an Anthropic key", chatgpt(true, failed, [key("anthropic")]), []],
-	["a ChatGPT plan whose check is pending", chatgpt(true, pending), []],
-	["a ChatGPT plan whose check is pending, plans off", chatgpt(false, pending), []],
-	["a ChatGPT plan whose check failed, on a machine", chatgpt(true, failed), [laptop]],
+	["a Claude plan whose check failed", refusedClaude(true), []],
+	["a Claude plan whose check failed, plans off", refusedClaude(false), []],
+	["a Claude plan whose check failed, and an Anthropic key", refusedClaude(true, [key("anthropic")]), []],
+	["a Claude plan whose check failed, plans off, and an Anthropic key", refusedClaude(false, [key("anthropic")]), []],
+	["a Claude plan whose check failed, on a machine", refusedClaude(true), [laptop]],
 	["an OpenAI key", account({ keys: [key("openai")] }), []],
 	["an Anthropic key", account({ keys: [key("anthropic")] }), []],
 	["a Gemini key Windlass has no model of", account({ keys: [key("google")] }), []],
@@ -151,12 +151,12 @@ const accounts: [string, ConnectionInputs, MachineSummary[]][] = [
 ];
 
 /**
- * The account's Windlass list as the server's `modelsOf` makes it with no place: the plan's while a sign-in is there
- * (usable or not), else signed out.
+ * The account's Windlass list as the server's `modelsOf` makes it with no place: the plan's while signed in, else
+ * signed out.
  */
 const accountList = (given: ConnectionInputs): ModelList =>
 	windlassModels(
-		(given.chatgptSignedIn ?? given.chatgpt)
+		given.chatgpt
 			? {
 					source: "account",
 					models: [{ id: "gpt-5.5-codex", name: null, efforts: [] }],
@@ -184,7 +184,7 @@ function turnPayer(harness: HarnessId, model: string | undefined, given: Connect
 	}
 	const usable = (provider: "openai" | "anthropic") => {
 		const found = given.plans.plans.find(one => one.provider === provider && one.ok);
-		if (provider === "openai" && !(given.chatgptSignedIn ?? given.chatgpt)) return null;
+		if (provider === "openai" && !given.chatgpt) return null;
 		return found && planAllowedAt(provider, given.plans.allowed, onMachine) ? { ...found, generation: "g" } : null;
 	};
 	const session = {
@@ -269,7 +269,6 @@ describe("the page says what the server would do", () => {
 					? {
 							...given,
 							chatgpt: false,
-							chatgptSignedIn: false,
 							plans: { ...given.plans, plans: [] },
 							keys: given.keys.filter(one => one.provider === row.provider),
 						}

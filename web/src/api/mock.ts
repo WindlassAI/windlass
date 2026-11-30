@@ -292,8 +292,11 @@ export interface MockOptions {
 	plans?: "ok" | "limited" | "invalid";
 	/** True plays an account plans are off for (`?plans=off`, `WLP_PLAN_USERS` not naming it): its ChatGPT sign-in pays only on its machines. */
 	plansOff?: boolean;
-	/** True plays a ChatGPT sign-in whose plan check failed (`?chatgpt=unchecked`): it is connected but pays for nothing. */
-	chatgptUnchecked?: boolean;
+	/**
+	 * True plays a connected Claude plan whose last check Anthropic refused (`?claudePlan=refused`, `claudePlanCheck`
+	 * writing `check_ok = 0`): connected, but it pays for nothing until a check passes.
+	 */
+	claudePlanRefused?: boolean;
 	/** How the agent on the user's machine finds that machine when its page opens (`MockMachineSession`). Default "answering". */
 	machineSession?: MockMachineSession;
 	/** How the user's work items and API tokens stand when the page loads (mock-items.ts, `MockItemsState`). Default "all". */
@@ -1460,7 +1463,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				account: `${world.profile.email ?? "you@example.com"} · Plus`,
 				addedAt: world.planAddedAt,
 				checkedAt: realNow() - 5 * MINUTE,
-				ok: !options.chatgptUnchecked,
+				ok: true,
 				models: ["gpt-5.5-codex", "gpt-5.5-codex-mini"],
 				...planHealth(),
 			},
@@ -1535,6 +1538,21 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				world.github = connectionFor(world.profile);
 			worlds.set(uid, world);
 			if (options.keys && kind === "user") seedKeys(world);
+			if (options.claudePlanRefused && kind === "user") {
+				const at = realNow() - 3 * HOUR;
+				world.account.plans.set("anthropic", {
+					provider: "anthropic",
+					account: null,
+					addedAt: at,
+					checkedAt: at,
+					ok: false,
+					health: "ok",
+					limitedUntil: null,
+					resetKnown: false,
+					windows: [],
+					healthAt: null,
+				});
+			}
 			if (!options.fresh) seed(world);
 			// The items, each with its agent session, are there with the agents (`seedItemSession`).
 			items.prepare(auth);

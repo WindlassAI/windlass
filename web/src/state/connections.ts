@@ -51,7 +51,6 @@ export function useConnectionInputs(): {
 			? {
 					...read,
 					chatgpt: chatgptPlanUsable(Boolean(chatgpt.status?.connected), read.plans),
-					chatgptSignedIn: Boolean(chatgpt.status?.connected),
 					canConnectChatgpt: !demo,
 					chatgptAccount: chatgpt.status?.email ?? null,
 					machinesOffered: platform.info?.machines != null,

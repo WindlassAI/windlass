@@ -62,10 +62,8 @@ import { SOURCE_NAMES } from "./models";
 export interface ConnectionInputs {
 	keys: readonly ModelProviderStatus[];
 	plans: ModelPlans;
-	/** Whether the ChatGPT plan pays: signed in and usable (`chatgptPlanUsable`). Windlass's own models run on it. */
+	/** Whether the ChatGPT sign-in is connected (`chatgptPlanUsable`): Windlass's own models run on it. */
 	chatgpt: boolean;
-	/** Whether the ChatGPT sign-in is there at all, usable or not: its row says connected. Absent: as `chatgpt`. */
-	chatgptSignedIn?: boolean;
 	/** Whether this account may connect the ChatGPT sign-in (not the demo user). */
 	canConnectChatgpt: boolean;
 	/** Whether the deployment lets users pair machines (its info's `machines`): a refusal offers one only then. Absent: it does. */
@@ -191,12 +189,9 @@ export function usablePlan(provider: PlanProvider, where: PayPlace, inputs: Conn
 	return inputs.plans.plans.find(plan => plan.provider === provider && plan.ok) ?? null;
 }
 
-/** Whether the ChatGPT sign-in is there, usable or not. */
-const signedIn = (inputs: ConnectionInputs) => inputs.chatgptSignedIn ?? inputs.chatgpt;
-
 /** The plan of `provider` as connected, whether or not its check passed (the ChatGPT plan only with the sign-in). */
 function connectedPlan(provider: PlanProvider, inputs: ConnectionInputs): ModelPlanStatus | null {
-	if (provider === "openai" && !signedIn(inputs)) return null;
+	if (provider === "openai" && !inputs.chatgpt) return null;
 	return inputs.plans.plans.find(plan => plan.provider === provider) ?? null;
 }
 
@@ -227,8 +222,7 @@ function accountDefault(where: PayPlace, inputs: ConnectionInputs): string | und
 	const keys = inputs.keys.filter(one => one.ok);
 	const list =
 		unpaidPlanModels(inputs.plans.allowed, where === "machine", keys) ??
-		// The server lists the plan's models while a sign-in is there, usable or not (signin.ts `modelsOf`).
-		(signedIn(inputs) ? null : windlassModels(standInModels("signed-out"), keys));
+		(inputs.chatgpt ? null : windlassModels(standInModels("signed-out"), keys));
 	return list?.defaultModel;
 }
 
@@ -574,7 +568,7 @@ export function paidByWords(
 /** Whether any agent can run anywhere yet: a plan, a checked key, the ChatGPT sign-in, or a machine's signed-in agent. */
 export function anyAgentConnected(inputs: ConnectionInputs, machines: readonly MachineSummary[]): boolean {
 	return (
-		signedIn(inputs) ||
+		inputs.chatgpt ||
 		hostedCredentialsFrom(inputs).length > 0 ||
 		machines.some(machine => machine.harnesses?.some(entry => entry.signIn === "token"))
 	);
@@ -654,7 +648,7 @@ export function credentialRows(
 	for (const provider of PLAN_ORDER) {
 		if (!mayConnect(provider, inputs)) continue;
 		const connected = connectedPlan(provider, inputs);
-		const on = provider === "openai" ? signedIn(inputs) : connected !== null;
+		const on = provider === "openai" ? inputs.chatgpt : connected !== null;
 		const checked = on && connected?.ok === true;
 		const serves = HARNESS_DISPLAY_ORDER.filter(
 			harness => planProviders(harness).includes(provider) && payWithLets(harness, "plan", inputs),
@@ -733,26 +727,27 @@ const agentNames = (agents: readonly HarnessId[]) => andList(agents.map(harness 
  * else, or "Pays only on your own machines" where none of them has an agent it pays for. Where the deployment pairs no
  * machines, such a plan says the server's plan-off sentence (`PLAN_OFF`) instead.
  */
-export function usedByWords(row: CredentialRow): { used: string; also: string | null } | null {
+export function usedByWords(row: CredentialRow): { used: string; also: string[] } | null {
 	if (row.state !== "on") return null;
 	const models =
 		row.models === null
 			? null
 			: `${row.models === 1 ? "1 model" : `${row.models} models`} on this ${row.kind === "plan" ? "plan" : "key"}`;
 	const backup = row.backupFor.length ? `Backup for ${agentNames(row.backupFor)} when the plan can't pay` : null;
-	const quiet = (...parts: (string | null)[]) => parts.filter(Boolean).join(" · ") || null;
-	if (row.machineOnly && !row.machinesOffered) return { used: clause(PLAN_OFF), also: null };
+	/** The quiet parts after the lead, in one order: the other agents, the backup, and the model count last. */
+	const quiet = (...parts: (string | null)[]) => [...parts, models].filter((part): part is string => !!part);
+	if (row.machineOnly && !row.machinesOffered) return { used: clause(PLAN_OFF), also: [] };
 	const runs = row.runs.length ? row.runs : row.onMachines;
 	const where = row.runs.length ? "" : " on your own machines only";
 	if (!runs.length) {
-		if (backup) return { used: backup, also: models };
-		return row.machineOnly ? { used: "Pays only on your own machines", also: null } : null;
+		if (backup) return { used: backup, also: quiet() };
+		return row.machineOnly ? { used: "Pays only on your own machines", also: [] } : null;
 	}
-	if (!row.usedBy) return { used: `Runs ${agentNames(runs)}${where}`, also: quiet(backup, models) };
+	if (!row.usedBy) return { used: `Runs ${agentNames(runs)}${where}`, also: quiet(backup) };
 	const others = runs.filter(harness => harness !== row.usedBy);
 	return {
 		used: `Used by ${HARNESS_NAMES[row.usedBy]}${where}`,
-		also: quiet(others.length ? `Also runs ${agentNames(others)}` : null, backup, models),
+		also: quiet(others.length ? `Also runs ${agentNames(others)}` : null, backup),
 	};
 }
 

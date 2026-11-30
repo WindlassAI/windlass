@@ -89,8 +89,8 @@ async function createPlatformClient(): Promise<PlatformClient> {
 			keys: params.get("keys") === "1",
 			// `?plans=limited|invalid` the connected plans at their limit, or refused twice.
 			plans: params.get("plans") === "limited" ? "limited" : params.get("plans") === "invalid" ? "invalid" : "ok",
-			// `?chatgpt=unchecked` the ChatGPT sign-in's plan check failed.
-			chatgptUnchecked: params.get("chatgpt") === "unchecked",
+			// `?claudePlan=refused` a Claude plan whose last check Anthropic refused.
+			claudePlanRefused: params.get("claudePlan") === "refused",
 			// `?plans=off` plans off for the account.
 			plansOff: params.get("plans") === "off",
 			machineSession: MOCK_MACHINE_SESSIONS.find(state => state === machineSession),

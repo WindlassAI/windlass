@@ -71,7 +71,8 @@ export function ChatgptPlan({ uses, target, plans }: { uses?: ReactNode; target?
 			error={error || statusError || plansError || null}
 			loading={(status === null && !statusError) || (!loaded && !plansError)}
 			checking={checking}
-			onCheck={allowed || plan?.ok === false ? () => void checkAgain() : undefined}
+			// The check reads the account and, where plans are on, the models it offers again; it never fails the plan.
+			onCheck={allowed ? () => void checkAgain() : undefined}
 			onConnect={connect}
 			onCancel={cancel}
 			onDisconnect={() => void disconnect()}

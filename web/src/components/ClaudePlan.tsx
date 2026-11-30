@@ -61,15 +61,16 @@ export function ClaudePlan({ uses, target, plans }: { uses?: ReactNode; target?:
 		}
 	}
 
-	const connected = plan?.ok === true;
+	// A plan whose last check Anthropic refused is still connected: its row says so, with Check and Reconnect.
+	const connected = plan !== null;
 	return (
 		<PlanRow
 			provider="anthropic"
 			className="claude-plan"
 			dataProvider="claude-plan"
 			title="Claude plan"
-			line={connected ? `Connected as ${plan.account ?? "your Claude account"}` : "Use your Claude Pro or Max plan"}
-			uses={uses}
+			line={plan ? `Connected as ${plan.account ?? "your Claude account"}` : "Use your Claude Pro or Max plan"}
+			uses={plan?.ok ? uses : null}
 			target={target}
 			connected={connected}
 			plan={plan}

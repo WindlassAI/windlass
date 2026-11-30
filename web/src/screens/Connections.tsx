@@ -79,7 +79,11 @@ function UsedBy({ row }: { row: CredentialRow }) {
 	return (
 		<p className="conn-uses">
 			<span>{words.used}</span>
-			{words.also ? <span className="conn-uses-also">{words.also}</span> : null}
+			{words.also.map(part => (
+				<span key={part} className="conn-uses-also">
+					{part}
+				</span>
+			))}
 		</p>
 	);
 }

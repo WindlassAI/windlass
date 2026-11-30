@@ -223,7 +223,7 @@ export function PlanRow({
 			id={`plan-${provider}`}
 			provider={dataProvider}
 			className={`plan-row ${className}`}
-			state={loading ? undefined : connected ? "on" : "off"}
+			state={loading ? undefined : !connected ? "off" : plan?.ok === false ? "bad" : "on"}
 			target={target}
 			loading={loading}
 			title={
