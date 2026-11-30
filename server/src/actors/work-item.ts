@@ -3463,6 +3463,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 					at: Date.now(),
 					sentence: result.wait,
 					reviewer: result.reviewer,
+					...(result.defaults && { defaults: result.defaults }),
 				});
 			else {
 				const session = result.session;
