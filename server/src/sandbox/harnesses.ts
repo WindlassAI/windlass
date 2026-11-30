@@ -390,7 +390,8 @@ function keyDefault(models: readonly ModelChoice[]): string | undefined {
  */
 export function windlassModels(account: ModelList, keys: readonly CheckedProvider[]): ModelList {
 	const checked = hostedCatalog("windlass", keys)?.models.filter(m => m.id !== "default") ?? [];
-	const fallback = account.source === "signed-out" ? keyDefault(checked) : undefined;
+	const withoutPlan = account.source === "signed-out" || account.source === "plans-off";
+	const fallback = withoutPlan ? keyDefault(checked) : undefined;
 	if (fallback) return { ...account, models: checked, defaultModel: fallback };
 	return { ...account, models: [...account.models, ...checked] };
 }

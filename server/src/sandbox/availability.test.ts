@@ -789,6 +789,8 @@ test("a session judges what pays for Windlass's model before the model: a ChatGP
 	);
 	const listed = unpaidPlanModels(false, false, [key])!;
 	assert.equal(listed.defaultModel, "anthropic/claude-sonnet-5");
+	// Not signed out: the sign-in is there, and cannot pay here.
+	assert.equal(listed.source, "plans-off");
 	assert.ok(!listed.models.some(m => m.id === "gpt-6.1-sol"));
 	// The list alone would say the ChatGPT model is not offered; payment is judged first and says why.
 	assert.throws(() => chosenModel(listed, "gpt-6.1-sol"), ModelProblem);

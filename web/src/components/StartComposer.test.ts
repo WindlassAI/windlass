@@ -1189,6 +1189,12 @@ describe("for an account plans are off for on Hosted, with a ChatGPT sign-in and
 		const shown = value("agent");
 		expect(shown).not.toMatch(/GPT/i);
 		expect(host.querySelector(".start")?.textContent).not.toMatch(/isn't enabled for hosted runs/);
+		// The menu says why the ChatGPT models are not there, not that ChatGPT is to be connected.
+		open("agent");
+		expect(pop().textContent).toContain("isn’t enabled for hosted runs on this account");
+		expect(pop().textContent).not.toContain("Connect ChatGPT");
+		expect(pop().textContent).toContain("gpt-6-luna, runs on your ChatGPT plan");
+		act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 		write("Run the tests and fix what fails");
 		await enter();
 		expect(created).toHaveLength(1);

@@ -279,6 +279,8 @@ export function startingChoices(
 		if (models.models.some(model => model.id === defaults.model)) choices.model = defaults.model;
 		else if (models.source === "account")
 			choices.ignored.model = `${the} model, ${defaults.model}, is not among the models your ChatGPT plan offers now, so it is ignored.`;
+		else if (models.source === "plans-off")
+			choices.ignored.model = `${the} model, ${defaults.model}, runs on your ChatGPT plan, which isn't enabled for hosted runs on this account, so it is ignored here.`;
 		else if (models.source === "demo")
 			choices.ignored.model = `${the} model, ${defaults.model}, is not offered here any more, so it is ignored.`;
 		else

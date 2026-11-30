@@ -43,6 +43,8 @@ export function modelsNote(list: ModelList): string {
 			return "The demo uses a scripted model for every choice.";
 		case "signed-out":
 			return "Connect ChatGPT to see your plan’s models.";
+		case "plans-off":
+			return "Your ChatGPT plan isn’t enabled for hosted runs on this account, so its models are not offered here.";
 		case "unavailable":
 			return "Your plan’s models could not be loaded. Some may be missing.";
 	}

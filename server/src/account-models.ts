@@ -85,7 +85,7 @@ export function unpaidPlanModels(
 	keys: readonly CheckedProvider[],
 ): ModelList | null {
 	if (chatgptPays({ connected: true, plansAllowed }, onMachine)) return null;
-	return windlassModels(standInModels("signed-out"), keys);
+	return windlassModels(standInModels("plans-off"), keys);
 }
 
 /** How long a plan's list is served before Windlass is asked again. */
