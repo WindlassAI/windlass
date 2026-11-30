@@ -265,7 +265,7 @@ export function blockedHostNote(
 			? `A command could not reach ${host}: your network setting for ${repository} is “${name}”, so no other host can be reached or allowed. Change the setting to let installs and downloads through.`
 			: `A command could not reach ${host}: your network setting for ${repository}, “${name}”, may be why. Change the setting, or allow ${host} for ${repository}.`;
 	if (narrowed === "none" && repository)
-		return `A command in this sandbox could not reach ${host}: your network setting for ${repository} is “${name}”, so its hosted sandboxes reach only GitHub, the model API and the platform's own hosts, and no host can be allowed for it.`;
+		return `A command in this sandbox could not reach ${host}: your network setting for ${repository} is “${name}”, so its hosted sandboxes reach only GitHub and the model API, and no host can be allowed for it.`;
 	const what = `A command in this sandbox could not reach ${host}: ${name && repository ? `your network setting for ${repository} is “${name}”, so its hosted sandboxes reach only the model API, GitHub, ${narrowed === "restricted" ? "the default package registries " : ""}and the hosts its list allows.` : "this deployment's hosted sandboxes reach only the model API, GitHub and the hosts they are allowed."}`;
 	const wide = WIDE_HOSTS[host];
 	return repository

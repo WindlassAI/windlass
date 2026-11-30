@@ -73,7 +73,7 @@ export function workspaceNetwork(
 	setting?: RepositoryNetworkSetting,
 ): string {
 	if (hosted && setting === "none" && egress === "none")
-		return "The workspace can reach only the model API and GitHub: this repository is set to no network, so installs from package registries fail.";
+		return "The workspace can reach only the model API and GitHub: this repository is set to GitHub and the model only, so installs from package registries fail.";
 	if (hosted && setting === "listed" && egress === "restricted")
 		return "The workspace can reach only the model API, GitHub and the hosts this repository allows.";
 	if (hosted)

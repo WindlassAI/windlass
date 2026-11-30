@@ -484,7 +484,9 @@ answer probe (at most 10 s), the hardening script (at most 30 s) and `updateNetw
 freezes the session's processes first: the hardening stops only SSH servers, and the tidy that stops a cut-off
 turn's Windlass runs comes after the re-apply. So for those seconds a process left running at the pause has
 whatever network E2B kept: the setting applied before the pause if E2B keeps a sandbox's configuration (the
-checklist's step 3b), or open if it drops it. Freezing the session's processes before the platform's own pauses
+checklist's step 3b), or open if it drops it. That can be wider than the setting saved now, not only stale: a save
+that narrows the setting while the sandbox is paused is not given to E2B then (`applyEgress` changes only a running
+sandbox), so E2B holds the older, wider network until the re-apply after the resume. Freezing the session's processes before the platform's own pauses
 (between turns, and the plan's-hour `refresh`) and thawing them after the re-apply is not built: it needs a safe
 way to tell the agent's processes from the platform's in the guest (the lookup stub, a plan's relay) and a thaw on
 every resume path, and E2B's own timeout pause, which the platform cannot precede, would still leave the window.
@@ -504,10 +506,11 @@ not; **[speed]** how quickly and completely a tightening lands; **[usable]** whe
    dashboard, where it shows it): is the network configuration still the one given? Connect (next turn) and check
    the log shows `e2b.network.changed` before `e2b.sandbox.tidied`, and note the time from the resume (`e2b.sandbox.resumed`)
    to `e2b.network.changed`: that is the window above, measured.
-3. **[safety]** The window, on an `open` deployment: before a pause, start a probe in the sandbox (`nohup sh -c
+3. **[safety]** The window, on an `open` deployment with the setting unset: start a probe in the sandbox (`nohup sh -c
    'while true; do date +%s.%N; curl -s -o /dev/null -w "%{http_code}\n" https://registry.npmjs.org; sleep 0.2; done'
-   > /tmp/probe.log 2>&1 &`), save **Only this list**, let it pause, resume it with a turn: does the probe log any 200
-   after the resume and before the re-apply's timestamp in the server's log?
+   > /tmp/probe.log 2>&1 &`), let it pause, and only then, while it is paused, save **Only this list**. Resume it with a
+   turn: does the probe log any 200 after the resume and before the re-apply's timestamp in the server's log? Any 200
+   there is the narrowing saved while it was paused not yet holding.
 3b. **[safety]** The same on a `restricted` deployment with **Only this list** applied BEFORE the pause: any success
    in the probe after the resume means E2B dropped the sandbox's configuration across the pause.
 4. **[speed]** A start from the disk: in a root shell of a running sandbox (E2B's terminal or SDK as root), stop E2B's
@@ -521,8 +524,8 @@ not; **[speed]** how quickly and completely a tightening lands; **[usable]** whe
 7. **[speed]** Read the sandbox's timeout from E2B before and after a save that narrows a running, unheld sandbox:
    does `updateNetwork` change it?
 8. **[speed]** Call `updateNetwork` on a paused sandbox (`Sandbox.updateNetwork(id, …)` from the SDK): does E2B accept
-   it without starting the sandbox? If it does, a save could tighten kept sandboxes at once instead of at their
-   next start.
+   it without starting the sandbox? If yes, call it for paused sandboxes on a save and the wider-than-saved case
+   of step 3 goes away.
 9. **[safety]** With a host's name still pinned in `/etc/hosts` but taken off the list: is a connection to it refused?
 10. **[usable]** On an `open` deployment, loosen a narrowed sandbox (clear the setting): does E2B accept clearing the
     configuration (`updateNetwork` with none), and does the sandbox reach any host after?
@@ -545,11 +548,10 @@ its state (`server/src/actors/agent-session/network.ts`): a turn's start reads i
 a restart) reads it again first (`internalSessionNetwork`), and a save tells the session (`internalNetworkChanged`).
 
 Order. Every read takes a ticket when it is asked for, and its answer is kept only if no later-asked read was kept
-first; each kept answer adds one to the session's change number (`networkSeq`). A connect hands the provider a
-reader of the session's state (`latestNetwork`) that the provider calls when it applies the network, not when the
-connect was asked for, and the provider gives each sandbox its network one step at a time, dropping a change whose
-number is older than the one it gave last (`applyNetwork` in `e2b/sandboxes.ts`). So a connect that waited while a
-tighter setting was saved applies the tighter one, and the last writer to E2B is always the newest.
+first. Newest-wins at E2B rests on two things together: every connect and every change hands the provider a live
+reader of the session's state (`latestNetwork`), which the provider calls when it applies the network, not when it
+was asked for; and the provider applies one change at a time per sandbox (`applyNetwork` in `e2b/sandboxes.ts`). So a
+connect that waited while a tighter setting was saved applies the tighter one.
 
 Every resume gives the sandbox its network again, E2B's list and the pinned names, before anything of the
 session's runs where the platform controls the order: a connect (resume, or a start from the disk) right after the
@@ -563,19 +565,20 @@ it was made with is recorded there (`wlp_network_setting`) for the logs only; wi
 stating connect always sends E2B what it states, so a loosening after a restart arrives, and a change is reported
 as given only when E2B was given it.
 
-The session's state is authoritative: a connect's reader and a change the session pushes are applied as the
-session holds them when they run, whatever their number (only a value captured earlier and found older is
-dropped), and a reader of an actor that slept or was deleted gives nothing (its retry is cancelled too). The
+A reader of an actor that slept or was deleted gives nothing (its retry is cancelled too); on a resume that counts
+as a failed re-apply, so the sandbox is paused again. The
 provider keeps the connect's reader on its handle, so its own re-apply in `refresh` gives what the session holds
 then, not its own last record. Right after a sandbox is made, the session reads its network again, and after every
-connect it checks that the sandbox was given the change it holds now (`checkNetworkGiven`), giving it the current
+connect it checks that the sandbox was given the change it holds now (`checkNetworkGiven`, comparing the session's
+change number `networkSeq` with the one the sandbox was last given), giving it the current
 one if not: a save it was never told of (one that landed while its first sandbox was being made) reaches it there.
 The push below only makes a change arrive sooner.
 
 When a setting or a list is saved, each of that person's hosted sessions on the repository that has a sandbox,
 running or kept, or read its network in the last two hours (a turn making its first sandbox), reads it again and
 gives it to the sandbox; the page says what happened (given now; given when a paused one starts
-again; given the next time the agent uses a running one that could not be changed now; not reachable now), the save waits at most four seconds, and a session that failed is told
+again; given the next time the agent uses a running one that could not be changed now; for one whose change
+failed, that it could not be changed now and is tried again), the save waits at most four seconds, and a session that failed is told
 again in the background three times. A session without a sandbox reads it at its next turn.
 
 | The sandbox | When a tighter setting reaches it |

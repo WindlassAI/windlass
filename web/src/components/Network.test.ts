@@ -86,12 +86,13 @@ it("offers the repository's network setting as one control, for the agents you s
 	expect(html).toContain("never widen");
 });
 
-it("calls the narrowest setting what it is, and says plainly what it does not stop", () => {
+it("calls the narrowest setting what it is, keeps its note to the option's own line, and links to what it does not stop", () => {
 	const html = control(network("none", closedReach));
 	expect(html).toContain("GitHub and the model only");
 	expect(html).not.toContain("No network");
-	expect(html).toContain("It does not stop a determined leak");
-	expect(html).toContain("no host can be allowed");
+	expect(html).toContain("Stops registries and every other host. GitHub and the model API stay reachable.");
+	expect(html).toContain('href="/docs/settings#network"');
+	expect(html).not.toContain("Not a seal");
 	expect(html).toContain("reach: api.openai.com, github.com.");
 });
 
@@ -173,7 +174,7 @@ it("shows what saving the setting said right under the control that was changed"
 		}),
 	);
 	expect(html.indexOf("Saved. 1 running sandbox")).toBeGreaterThan(html.indexOf('data-picker="repo-network-setting"'));
-	expect(html.indexOf("Saved. 1 running sandbox")).toBeLessThan(html.indexOf("It stops package registries"));
+	expect(html.indexOf("Saved. 1 running sandbox")).toBeLessThan(html.indexOf("Stops registries and every other host"));
 });
 
 it("keeps the runner's flag whole, and drops the old 'too' from the setup warning", () => {

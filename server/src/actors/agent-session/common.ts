@@ -55,19 +55,24 @@ export function connectOptions(
 	return {
 		...(meta.networkHosts && meta.networkHosts.length > 0 && { network: meta.networkHosts }),
 		networkSetting: meta.networkSetting ?? null,
-		// Read when the provider applies it: a change that arrived while the connect waited is the one given.
-		...(c && {
-			latestNetwork: () => {
-				// An actor that slept or is being deleted hands nothing to write.
-				if (c.vars.networkStopped) return null;
-				const now = c.vars.meta ?? meta;
-				return {
-					...(now.networkHosts && { network: now.networkHosts }),
-					networkSetting: now.networkSetting ?? null,
-					seq: now.networkSeq ?? 0,
-				};
-			},
-		}),
+		...(c && { latestNetwork: networkReader(meta, c) }),
+	};
+}
+
+/**
+ * The session's network as its state holds it when the provider calls this (e2b/sandboxes.ts `applyNetwork`):
+ * a change that arrived while a connect or a change waited is the one given. An actor that slept or is being
+ * deleted hands nothing to write.
+ */
+export function networkReader(meta: SessionMeta, c: { vars: { meta: SessionMeta | null; networkStopped?: boolean } }) {
+	return (): { network?: string[]; networkSetting: RepositoryNetworkSetting | null; seq: number } | null => {
+		if (c.vars.networkStopped) return null;
+		const now = c.vars.meta ?? meta;
+		return {
+			...(now.networkHosts && { network: now.networkHosts }),
+			networkSetting: now.networkSetting ?? null,
+			seq: now.networkSeq ?? 0,
+		};
 	};
 }
 

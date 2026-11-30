@@ -180,7 +180,7 @@ import {
 	sandboxChanged,
 	busy,
 	PlanWaitError,
-	connectOptions,
+	networkReader,
 } from "./agent-session/common.js";
 import {
 	type NetworkOutcome,
@@ -3022,11 +3022,7 @@ export const agentSession = actor({
 			const turn = c.vars.turn;
 			if (meta.sandboxId && turn && !turn.closed) {
 				try {
-					applied =
-						(await sandboxes.setNetwork?.(meta.sandboxId, meta.networkHosts ?? [], meta.networkSetting ?? null, {
-							seq: meta.networkSeq ?? 0,
-							latest: connectOptions(meta, c).latestNetwork,
-						})) ?? false;
+					applied = (await sandboxes.setNetwork?.(meta.sandboxId, { latest: networkReader(meta, c) })) ?? false;
 				} catch (error) {
 					c.log.warn({ msg: "could not change the running sandbox's network", error: describeError(error) });
 				}

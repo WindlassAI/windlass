@@ -1074,20 +1074,10 @@ async function pushNetwork(
 }
 
 /** The settings a repository may choose on this deployment (`networkChoices`), with why there are none. */
-async function networkChoicesHere(): Promise<{
-	choices: RepositoryNetworkSetting[];
-	choicesNote?: string;
-	reason?: string;
-}> {
+async function networkChoicesHere(): Promise<{ choices: RepositoryNetworkSetting[]; reason?: string }> {
 	const { sandboxes } = await getLayer();
-	const offered = sandboxes.repositoryChoices?.() ?? { choices: [] };
-	return { choices: offered.choices, ...(offered.reason && { choicesNote: offered.reason, reason: offered.reason }) };
+	return sandboxes.repositoryChoices?.() ?? { choices: [] };
 }
-
-const choicesView = ({ choices, choicesNote }: { choices: RepositoryNetworkSetting[]; choicesNote?: string }) => ({
-	choices,
-	...(choicesNote && { choicesNote }),
-});
 
 /** What a repository's hosted sandboxes reach with its setting and list (sandbox/e2b/network.ts `repositoryNetwork`): null where hosted sandboxes have no list of hosts. */
 async function repositoryReach(
@@ -1103,9 +1093,13 @@ async function networkView(c: UserCtx, project: string): Promise<RepositoryNetwo
 	const saved = await readNetwork(c.db, project);
 	const deploymentHosts = hosted?.mode === "restricted" ? hosted.hosts : [];
 	const reach = await repositoryReach(saved.setting, saved.hosts);
+	const allowed: { choices: RepositoryNetworkSetting[]; reason?: string } = hosted
+		? await networkChoicesHere()
+		: { choices: [] };
 	return {
 		...saved,
-		...(hosted ? choicesView(await networkChoicesHere()) : { choices: [] }),
+		choices: allowed.choices,
+		...(allowed.reason && { choicesNote: allowed.reason }),
 		reach,
 		requests: await readRequests(
 			c.db,
@@ -3249,8 +3243,8 @@ export const user = actor({
 				throw new UserError("Only whoever changes this repository's settings can change its network setting.", {
 					code: "forbidden",
 				});
-			const offered = await networkChoicesHere();
-			const setting = networkInput(() => cleanSetting(input?.setting, offered));
+			const allowed = await networkChoicesHere();
+			const setting = networkInput(() => cleanSetting(input?.setting, allowed));
 			try {
 				await saveSetting(c.db, project, await labelFor(c, input.repositoryId, project), setting, Date.now());
 				console.log(`[wlp] network.setting uid=${profile.uid} project=${project} setting=${setting ?? "deployment"}`);

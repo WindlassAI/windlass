@@ -414,6 +414,8 @@ export interface SessionVars {
 	networkKept?: number;
 	/** The network could not be read and was narrowed to `none` until it can (`refreshNetwork`). */
 	networkDegraded?: boolean;
+	/** It could be read again: said in the timeline once the sandbox has been given it (`applyNetworkNow`). */
+	networkRestored?: boolean;
 	/** The actor slept or is being deleted: its readers of the network give nothing, and its retry has stopped (`stopNetwork`). */
 	networkStopped?: boolean;
 	/** The background read that tries again after a failed one. */

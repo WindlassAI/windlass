@@ -18,7 +18,7 @@ import "./check-secret.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { RepositoryNetworkSetting } from "../server/src/contract.js";
-import { connectOptions } from "../server/src/actors/agent-session/common.js";
+import { connectOptions, networkReader } from "../server/src/actors/agent-session/common.js";
 import {
 	type NetworkVoice,
 	applyNetworkNow,
@@ -87,7 +87,6 @@ async function session(start: Answer = { setting: "listed", hosts: ["registry.ex
 		sessionId: "s1",
 		profile: "e2b",
 		...connectOptions(meta, c),
-		networkSeq: meta.networkSeq ?? 0,
 	});
 	const allowed = () => fake.sandboxes.get(meta.sandboxId!)?.network?.allowOut ?? [];
 	return {
@@ -260,10 +259,7 @@ test("a session that sleeps stops its retry, and its readers write nothing after
 	assert.equal(JSON.stringify(s.allowed()), PLATFORM, "no stale write from the slept instance");
 	assert.equal(connectOptions(s.meta, s.c).latestNetwork?.(), null, "its reader gives nothing");
 	s.fake.calls.length = 0;
-	await s.sandboxes.setNetwork(s.meta.sandboxId!, ["registry.example.com"], "listed", {
-		unheld: true,
-		latest: connectOptions(s.meta, s.c).latestNetwork,
-	});
+	await s.sandboxes.setNetwork(s.meta.sandboxId!, { unheld: true, latest: networkReader(s.meta, s.c) });
 	assert.equal(s.fake.calls.filter(call => call.startsWith("updateNetwork ")).length, 0);
 });
 

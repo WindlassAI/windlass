@@ -19,7 +19,7 @@ import {
 	type RepositoryNetworkSetting,
 	WIDE_HOSTS,
 } from "@contract";
-import { useCallback, useEffect, useId, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useState } from "react";
 import { absoluteTime, plural } from "../lib/format";
 import { useApp, useAuth } from "../state/app";
 import { WarnIcon } from "./Icons";
@@ -45,7 +45,7 @@ type SettingChoice = RepositoryNetworkSetting | typeof AS_DEPLOYMENT;
 const SETTING_ABOUT: Record<RepositoryNetworkSetting, string> = {
 	restricted: "The model API, GitHub, the npm, PyPI and GitHub download hosts, and this list.",
 	listed: "The model API, GitHub and this list. Not the deployment's presets.",
-	none: "Stops registries and every other host. Not a seal: GitHub stays reachable.",
+	none: "Stops registries and every other host. GitHub and the model API stay reachable.",
 };
 
 /** What the deployment gives hosted sandboxes, for "As the deployment". */
@@ -63,9 +63,17 @@ export function reachSentence(network: RepositoryNetwork): string {
 }
 
 /** What the chosen setting does, beyond the hosts: said plainly, the limit of the narrowest one first. */
-function settingNote(network: RepositoryNetwork): string {
+function settingNote(network: RepositoryNetwork): ReactNode {
 	if (network.reach?.mode === "none" && network.setting === "none")
-		return "It stops package registries and every host not listed here, and no host can be allowed. It does not stop a determined leak: commands still reach GitHub and the model API, so an agent talked into it can push the code, or a secret it can read, to someone else's repository with a token it is given.";
+		return (
+			<>
+				{SETTING_ABOUT.none}{" "}
+				<a className="link" href="/docs/settings#network">
+					What it does not stop
+				</a>
+				.
+			</>
+		);
 	if (network.setting && network.choices.includes(network.setting))
 		return "It narrows what the deployment allows, never more.";
 	return "A setting here can only narrow what the deployment allows, never widen it.";

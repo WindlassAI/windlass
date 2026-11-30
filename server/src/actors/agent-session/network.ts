@@ -5,10 +5,11 @@
  * Order. Every read of the network (a turn's secrets, a read before a connect between turns, a changed
  * setting, a host allowed from the session) takes a ticket when it is asked for, and its answer is kept only
  * if no later-asked read was kept first (`keepNetwork`): two reads that cross cannot leave the older one in
- * `meta`. Each kept answer adds one to `meta.networkSeq`, the session's change number. A connect hands the
- * provider a reader of `meta` (`latestNetwork` in `connectOptions`), read when the provider applies it, and
- * the provider drops a change whose number is older than the one it gave last (e2b/sandboxes.ts
- * `applyNetwork`): the last writer to E2B is always the newest.
+ * `meta`. What reaches E2B is newest-wins for two reasons together: every connect and every change hands the
+ * provider a live reader of `meta` (common.ts `networkReader`), called when the change is applied, not when it
+ * was asked for; and the provider applies one change at a time per sandbox (e2b/sandboxes.ts `applyNetwork`).
+ * Each kept answer adds one to `meta.networkSeq`, which the session only compares with the number the sandbox
+ * was last given (`checkNetworkGiven`).
  *
  * Failing closed. A read that fails narrows the session to `none` without its list (the platform's own hosts,
  * GitHub and the model among them), says so in its timeline and the log, and is tried again in the background
@@ -19,7 +20,7 @@ import type { RepositoryNetworkSetting } from "../../contract.js";
 import type { Sandboxes } from "../../sandbox/api.js";
 import { setupProjectOf } from "../../setup-command.js";
 import { userActor } from "../internal.js";
-import { connectOptions } from "./common.js";
+import { connectOptions, networkReader } from "./common.js";
 import { layerOf } from "./runner.js";
 import { publish } from "./summary.js";
 import { note, persist } from "./timeline.js";
@@ -39,9 +40,10 @@ export function sessionVoice(c: Ctx, meta: SessionMeta): NetworkVoice {
 /** The session's sandbox layer, for a change given at once. */
 export const sandboxesOf = (c: Ctx, meta: SessionMeta) => () => layerOf(c, meta).then(layer => layer.sandboxes);
 
-/** `freshConnectOptions` with the actor's own voice and layer. */
-export function sessionConnectOptions(c: Ctx, meta: SessionMeta) {
-	return freshConnectOptions(c, meta, sessionVoice(c, meta), sandboxesOf(c, meta));
+/** `connectOptions` after `refreshNetwork`, with the actor's own voice and layer: for every connect outside a turn's start, which reads them with the secrets. */
+export async function sessionConnectOptions(c: Ctx, meta: SessionMeta): Promise<ReturnType<typeof connectOptions>> {
+	await refreshNetwork(c, meta, sessionVoice(c, meta), sandboxesOf(c, meta));
+	return connectOptions(meta, c);
 }
 
 /** A ticket for a read of the network, taken when the read is asked for. */
@@ -97,12 +99,11 @@ export async function refreshNetwork(
 		.internalSessionNetwork(meta.sessionId)
 		.catch(() => null);
 	if (read) {
-		keepNetwork(c, meta, read, ticket);
-		if (c.vars.networkDegraded) {
+		// Said only once the sandbox has been given it (`applyNetworkNow`), and only for the read that was kept.
+		if (keepNetwork(c, meta, read, ticket) && c.vars.networkDegraded) {
 			c.vars.networkDegraded = false;
+			c.vars.networkRestored = true;
 			console.log(`[wlp] network.restored session=${meta.sessionId}`);
-			voice.say(`The network setting for ${project.label} could be read again: this agent's sandbox has it back.`);
-			voice.saved();
 		}
 		return true;
 	}
@@ -124,7 +125,8 @@ export function networkUnread(
 ): void {
 	const project = setupProjectOf(meta);
 	if (meta.place.kind !== "hosted" || !project) return;
-	keepNetwork(c, meta, { setting: "none", hosts: [] }, ticket);
+	// Only a read that was kept narrows the session: a later-asked one that succeeded stands.
+	if (!keepNetwork(c, meta, { setting: "none", hosts: [] }, ticket)) return;
 	if (!c.vars.networkDegraded) {
 		c.vars.networkDegraded = true;
 		console.warn(
@@ -146,6 +148,7 @@ function retryNetwork(c: Ctx, meta: SessionMeta, voice: NetworkVoice, sandboxes:
 		const wait = RETRY_MS[attempt++];
 		if (wait === undefined) {
 			c.vars.networkRetry = null;
+			if (c.vars.networkStopped) return;
 			// Said once: it stays narrowed until a read succeeds, at the next turn or the next save.
 			voice.say(
 				"The network setting still could not be read, so this agent's sandbox stays narrowed to GitHub and the model only. It is read again at the next turn, or when the setting is saved.",
@@ -172,17 +175,6 @@ export function stopNetwork(c: Ctx): void {
 	c.vars.networkRetry = null;
 }
 
-/** `connectOptions` after `refreshNetwork`: for every connect outside a turn's start, which reads them with the secrets. */
-export async function freshConnectOptions(
-	c: Ctx,
-	meta: SessionMeta,
-	voice: NetworkVoice,
-	sandboxes?: () => Promise<NetworkLayer>,
-): Promise<ReturnType<typeof connectOptions>> {
-	await refreshNetwork(c, meta, voice, sandboxes);
-	return connectOptions(meta, c);
-}
-
 /**
  * What giving the sandbox its network now came to: given to E2B ("applied"), left for a paused sandbox's next
  * start ("kept"), left for the next connect of a running one nobody could change now ("next"), or failed.
@@ -204,22 +196,23 @@ export async function applyNetworkNow(
 	if (meta.place.kind !== "hosted" || !meta.sandboxId || !sandboxes.setNetwork) return "kept";
 	const id = meta.sandboxId;
 	try {
-		const applied = await sandboxes.setNetwork(id, meta.networkHosts ?? [], meta.networkSetting ?? null, {
-			unheld: true,
-			seq: meta.networkSeq ?? 0,
-			...(connectOptions(meta, c).latestNetwork && { latest: connectOptions(meta, c).latestNetwork }),
-		});
+		const applied = await sandboxes.setNetwork(id, { unheld: true, latest: networkReader(meta, c) });
 		const outcome: NetworkOutcome = applied
 			? "applied"
 			: (await sandboxes.state(id).catch(() => "none")) === "running"
 				? "next"
 				: "kept";
+		if (applied && c.vars.networkRestored) {
+			c.vars.networkRestored = false;
+			voice.say("The network setting could be read again, and this agent's sandbox has been given it.");
+			voice.saved();
+		}
 		console.log(`[wlp] network.pushed session=${meta.sessionId} ${outcome} change=${meta.networkSeq ?? 0}`);
 		return outcome;
 	} catch (error) {
 		console.warn(`[wlp] network.push_failed session=${meta.sessionId}: ${describeError(error)}`);
 		voice.say(
-			"Its repository's network setting changed, but this agent's running sandbox could not be given it now. It gets it at its next connect at the latest.",
+			"This agent's running sandbox could not be given its current network setting now. It gets it at its next connect at the latest.",
 		);
 		voice.saved();
 		return "failed";

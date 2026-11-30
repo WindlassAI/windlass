@@ -29,7 +29,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { TimelineItem, WindlassEvent } from "../server/src/contract.js";
+import type { RepositoryNetworkSetting, TimelineItem, WindlassEvent } from "../server/src/contract.js";
 import {
 	type AccessTokens,
 	type ChatgptLogins,
@@ -219,6 +219,10 @@ function world(
 	return { clock, lines, fake, sandboxes, machines, versions, make };
 }
 
+/** A session's reader that always gives these hosts and this setting: what a test hands `setNetwork`. */
+const fixedNetwork =
+	(network: string[], networkSetting: RepositoryNetworkSetting | null = null) =>
+	() => ({ network, networkSetting, seq: 0 });
 const callsOf = (fake: FakeE2b, name: string) => fake.calls.filter(call => call.startsWith(`${name} `));
 /** The provider's hardening script (guest-hardening.ts), as a machine saw it. */
 const hardening = (entry: { command: string }) => entry.command.includes(HARDENING_MARK);
@@ -2582,7 +2586,9 @@ await section("network modes", async () => {
 			JSON.stringify([initialBytes, 0, partial.length, partial.length + "example.org\n".length]),
 	);
 	r.fake.calls.length = 0;
-	const unheld = await r.sandboxes.setNetwork(rid, ["registry.example.com", "cdn.example.org"]);
+	const unheld = await r.sandboxes.setNetwork(rid, {
+		latest: fixedNetwork(["registry.example.com", "cdn.example.org"]),
+	});
 	expect(
 		"outside a turn's hold a host allowed from a session changes nothing now: no connect, which would resume or extend the sandbox with no meter",
 		!unheld && r.fake.calls.length === 0,
@@ -2591,7 +2597,9 @@ await section("network modes", async () => {
 	const release = await (rHandle as E2bSandboxHandle).holdForTurn();
 	r.fake.calls.length = 0;
 	const rootsBefore = (listed?.commands ?? []).filter(entry => entry.options.root).length;
-	const applied = await r.sandboxes.setNetwork(rid, ["registry.example.com", "cdn.example.org"]);
+	const applied = await r.sandboxes.setNetwork(rid, {
+		latest: fixedNetwork(["registry.example.com", "cdn.example.org"]),
+	});
 	const roots2 = (listed?.commands ?? []).filter(entry => entry.options.root);
 	expect(
 		"a host allowed from a session while a turn holds its sandbox reaches it at once: E2B's configuration and the pinned names",
@@ -2611,7 +2619,7 @@ await section("network modes", async () => {
 	};
 	order.length = 0;
 	const both = await Promise.all([
-		r.sandboxes.setNetwork(rid, ["first.example.org"]),
+		r.sandboxes.setNetwork(rid, { latest: fixedNetwork(["first.example.org"]) }),
 		r.sandboxes.connect(rid, { network: ["second.example.org"] }),
 	]);
 	r.fake.updateNetwork = realUpdate;
@@ -2628,7 +2636,7 @@ await section("network modes", async () => {
 	r.fake.calls.length = 0;
 	expect(
 		"a paused sandbox is not started for it: it gets the hosts at its next connect",
-		!(await r.sandboxes.setNetwork(rid, ["later.example.org"])) &&
+		!(await r.sandboxes.setNetwork(rid, { latest: fixedNetwork(["later.example.org"]) })) &&
 			r.fake.sandboxes.get(rid)?.state === "paused" &&
 			callsOf(r.fake, "updateNetwork").length === 0,
 	);
@@ -2639,7 +2647,7 @@ await section("network modes", async () => {
 		"open: a repository's list changes nothing, reads no log, and a sandbox reaches every host anyway",
 		openList.fake.sandboxes.get(openListId)?.network === null &&
 			JSON.stringify(await openHandle?.blockedHosts?.()) === "[]" &&
-			(await openList.sandboxes.setNetwork(openListId, ["x.example.org"])) &&
+			(await openList.sandboxes.setNetwork(openListId, { latest: fixedNetwork(["x.example.org"]) })) &&
 			callsOf(openList.fake, "updateNetwork").length === 0,
 	);
 	expect(
@@ -2714,21 +2722,22 @@ await section("network modes", async () => {
 		t.fake.calls.length = 0;
 		expect(
 			"a turn holds it: a tighter setting applies at once, E2B's list and the pinned names",
-			(await t.sandboxes.setNetwork(tid, ["registry.example.com"], "none")) &&
+			(await t.sandboxes.setNetwork(tid, { latest: fixedNetwork(["registry.example.com"], "none") })) &&
 				JSON.stringify(allowOf(tid)) === platform &&
 				(t.machines.get(tid)?.commands ?? []).filter(entry => entry.options.root).length === rootsBefore + 1,
 			allowOf(tid).join(","),
 		);
-		await t.sandboxes.setNetwork(tid, ["registry.example.com"], "listed");
+		await t.sandboxes.setNetwork(tid, { latest: fixedNetwork(["registry.example.com"], "listed") });
 		await release();
 		t.fake.calls.length = 0;
 		expect(
 			"running between turns, without `unheld`: nothing changes now, nothing is called",
-			!(await t.sandboxes.setNetwork(tid, ["registry.example.com"], "none")) && t.fake.calls.length === 0,
+			!(await t.sandboxes.setNetwork(tid, { latest: fixedNetwork(["registry.example.com"], "none") })) &&
+				t.fake.calls.length === 0,
 		);
 		expect(
 			"running between turns, with `unheld` (a saved setting): E2B's list at once, without a connect that would extend it",
-			(await t.sandboxes.setNetwork(tid, ["registry.example.com"], "none", { unheld: true })) &&
+			(await t.sandboxes.setNetwork(tid, { unheld: true, latest: fixedNetwork(["registry.example.com"], "none") })) &&
 				JSON.stringify(allowOf(tid)) === platform &&
 				callsOf(t.fake, "connect").length === 0 &&
 				callsOf(t.fake, "updateNetwork").length === 1,
@@ -2738,7 +2747,10 @@ await section("network modes", async () => {
 		t.fake.calls.length = 0;
 		expect(
 			"paused: not started for it; nothing changes now",
-			!(await t.sandboxes.setNetwork(tid, ["registry.example.com"], "listed", { unheld: true })) &&
+			!(await t.sandboxes.setNetwork(tid, {
+				unheld: true,
+				latest: fixedNetwork(["registry.example.com"], "listed"),
+			})) &&
 				callsOf(t.fake, "updateNetwork").length === 0 &&
 				t.fake.sandboxes.get(tid)?.state === "paused",
 		);
@@ -2798,7 +2810,7 @@ await section("network modes", async () => {
 		o.fake.calls.length = 0;
 		expect(
 			"after a restart, a loosening pushed to a sandbox nobody holds is given to E2B, not claimed",
-			(await oAgain.setNetwork(oid, [], null, { unheld: true })) &&
+			(await oAgain.setNetwork(oid, { unheld: true, latest: fixedNetwork([], null) })) &&
 				callsOf(o.fake, "updateNetwork").length === 1 &&
 				o.fake.sandboxes.get(oid)?.network === null,
 			o.fake.calls.join(" | "),
@@ -2909,7 +2921,6 @@ await section("network modes", async () => {
 			profile: "e2b",
 			networkSetting: "listed",
 			network: ["registry.example.com"],
-			networkSeq: 1,
 		});
 		let current = { network: ["registry.example.com"], networkSetting: "listed" as "listed" | "none", seq: 1 };
 		const handle = (await h.sandboxes.connect(id, { latestNetwork: () => current })) as E2bSandboxHandle;
@@ -2922,7 +2933,7 @@ await section("network modes", async () => {
 			h.fake.pause = realPause;
 			// The save, while it is paused: the session holds the narrowest, and the push finds it paused.
 			current = { network: [], networkSetting: "none", seq: 2 };
-			pushedDuring = await h.sandboxes.setNetwork(id, [], "none", { unheld: true, seq: 2, latest: () => current });
+			pushedDuring = await h.sandboxes.setNetwork(id, { unheld: true, latest: () => current });
 			return answer;
 		};
 		const release = await handle.holdForTurn();
@@ -2934,45 +2945,71 @@ await section("network modes", async () => {
 		await release();
 	}
 
-	// The session's own state at a connect is never vetoed by a change number: a number that went backwards (a session
-	// reloaded with a lower one while the server lived) still applies.
+	// A resume that cannot be given a network ends paused: the setting cannot be given here, or the session's reader gave nothing.
+	{
+		// A sandbox kept on an open deployment whose git host cannot be named: narrowing it on resume is refused (CANNOT_NARROW).
+		const http = world({ network: readE2bNetwork({ WLP_GITHUB_URL: "http://git.example.internal" }) });
+		const hid = await http.make();
+		await http.sandboxes.suspend(hid);
+		let refused = "";
+		await http.sandboxes
+			.connect(hid, { networkSetting: "none" })
+			.catch((error: unknown) => (refused = error instanceof Error ? error.message : String(error)));
+		expect(
+			"a resume narrowed where the git host cannot be named: refused with the sentence, and the sandbox paused again, not left running",
+			/WLP_GITHUB_URL/.test(refused) && http.fake.sandboxes.get(hid)?.state === "paused",
+			`${refused} | ${http.fake.sandboxes.get(hid)?.state}`,
+		);
+		// The session slept while its sandbox was being resumed: its reader gives nothing.
+		const g = world({ network: restricted });
+		const gid = await g.sandboxes.create({ uid: "u1", sessionId: "s-slept", profile: "e2b", networkSetting: "listed" });
+		await g.sandboxes.suspend(gid);
+		let slept = "";
+		await g.sandboxes
+			.connect(gid, { latestNetwork: () => null })
+			.catch((error: unknown) => (slept = error instanceof Error ? error.message : String(error)));
+		expect(
+			"a resume whose session's reader gives nothing: the connect throws and the sandbox is paused again",
+			/paused again/.test(slept) && g.fake.sandboxes.get(gid)?.state === "paused",
+			`${slept} | ${g.fake.sandboxes.get(gid)?.state}`,
+		);
+		// The same in the plan's-hour refresh: the handle's reader gives nothing when the refresh re-applies.
+		let asleep = false;
+		const handle = (await g.sandboxes.connect(gid, {
+			latestNetwork: () => (asleep ? null : { networkSetting: "listed", seq: 0 }),
+		})) as E2bSandboxHandle;
+		g.fake.sandboxes.get(gid)!.endAt = Number.MAX_SAFE_INTEGER;
+		g.clock.now += 20 * MINUTE;
+		asleep = true;
+		let refreshed = "";
+		await handle
+			.holdForTurn()
+			.catch((error: unknown) => (refreshed = error instanceof Error ? error.message : String(error)));
+		expect(
+			"a refresh whose session's reader gives nothing: the hold throws and the sandbox is paused again",
+			/paused again/.test(refreshed) && g.fake.sandboxes.get(gid)?.state === "paused",
+			`${refreshed} | ${g.fake.sandboxes.get(gid)?.state}`,
+		);
+	}
+
+	// A reader whose session stopped (it slept, or was deleted) gives nothing to write.
 	{
 		const m = world({ network: restricted });
-		const allowOf = (id: string) => m.fake.sandboxes.get(id)?.network?.allowOut ?? [];
-		const platform = JSON.stringify(restricted.parts?.platform);
 		const id = await m.sandboxes.create({
 			uid: "u1",
-			sessionId: "s-back",
+			sessionId: "s-stopped",
 			profile: "e2b",
 			networkSetting: "listed",
-			network: ["registry.example.com"],
-			networkSeq: 9,
 		});
-		await m.sandboxes.suspend(id);
-		const back = { network: [] as string[], networkSetting: "none" as const, seq: 3 };
-		await m.sandboxes.connect(id, { latestNetwork: () => back });
-		expect(
-			"a connect whose session holds a lower change number than the provider gave still gives the session's state",
-			JSON.stringify(allowOf(id)) === platform,
-			allowOf(id).join(","),
-		);
-		const wider = { network: ["registry.example.com"], networkSetting: "listed" as const, seq: 4 };
-		expect(
-			"and a push read from the session's state is applied whatever its number",
-			(await m.sandboxes.setNetwork(id, [], null, { unheld: true, seq: 1, latest: () => wider })) &&
-				allowOf(id).includes("registry.example.com"),
-			allowOf(id).join(","),
-		);
-		// A reader whose session stopped (it slept, or was deleted) gives nothing to write.
 		m.fake.calls.length = 0;
 		expect(
 			"a reader from a stopped session writes nothing",
-			!(await m.sandboxes.setNetwork(id, [], "none", { unheld: true, latest: () => null })) &&
+			!(await m.sandboxes.setNetwork(id, { unheld: true, latest: () => null })) &&
 				callsOf(m.fake, "updateNetwork").length === 0,
 		);
 	}
 
-	// Ordering: a connect that waited behind a change applies the newest; an older change arriving late is dropped.
+	// Ordering: a connect that waited behind a change applies the newest, as the session holds it when it applies.
 	{
 		const q = world({ network: restricted });
 		const allowOf = (id: string) => q.fake.sandboxes.get(id)?.network?.allowOut ?? [];
@@ -2983,7 +3020,6 @@ await section("network modes", async () => {
 			profile: "e2b",
 			network: ["registry.example.com"],
 			networkSetting: "listed",
-			networkSeq: 1,
 		});
 		await q.sandboxes.suspend(qid);
 		// The session's network, as its `meta` holds it: the connect reads it when it applies.
@@ -3006,34 +3042,12 @@ await section("network modes", async () => {
 		await new Promise(done => setTimeout(done, 10));
 		// A save narrows it while the connect waits: the push finds the sandbox paused and leaves it for the connect.
 		current = { network: [], networkSetting: "none", seq: 2 };
-		const pushed = await q.sandboxes.setNetwork(qid, [], "none", { unheld: true, seq: 2 });
+		const pushed = await q.sandboxes.setNetwork(qid, { unheld: true, latest: () => current });
 		gate.resolve();
 		await connecting;
 		expect(
 			"a connect held open while a save narrows the setting gives the sandbox the narrowest when it applies, not what it was asked with",
 			!pushed && JSON.stringify(allowOf(qid)) === platform,
-			allowOf(qid).join(","),
-		);
-		q.fake.calls.length = 0;
-		expect(
-			"an older change arriving after a newer one was given is dropped: E2B is not called",
-			!(await q.sandboxes.setNetwork(qid, ["registry.example.com"], "listed", { unheld: true, seq: 1 })) &&
-				callsOf(q.fake, "updateNetwork").length === 0 &&
-				JSON.stringify(allowOf(qid)) === platform,
-		);
-		// Two changes racing, loosen then tighten and tighten then loosen: the last asked is the last given.
-		const both = await Promise.all([
-			q.sandboxes.setNetwork(qid, ["registry.example.com"], "listed", { unheld: true, seq: 3 }),
-			q.sandboxes.setNetwork(qid, [], "none", { unheld: true, seq: 4 }),
-		]);
-		const tightLast = JSON.stringify(allowOf(qid)) === platform;
-		await Promise.all([
-			q.sandboxes.setNetwork(qid, [], "none", { unheld: true, seq: 6 }),
-			q.sandboxes.setNetwork(qid, ["registry.example.com"], "listed", { unheld: true, seq: 5 }),
-		]);
-		expect(
-			"two changes racing converge on the newest, in either order",
-			both.every(Boolean) && tightLast && JSON.stringify(allowOf(qid)) === platform,
 			allowOf(qid).join(","),
 		);
 	}
@@ -3948,7 +3962,7 @@ if (withDocker) {
 						const before = await sh("curl -ksS --max-time 10 https://later.example/; echo exit=$?");
 						const release = await handle.holdForTurn();
 						try {
-							const changed = await sandboxes.setNetwork(id, [...repoHosts, "later.example"]);
+							const changed = await sandboxes.setNetwork(id, { latest: fixedNetwork([...repoHosts, "later.example"]) });
 							const after = await sh("curl -ksS --max-time 10 https://later.example/; echo exit=$?");
 							expect(
 								"restricted: a host allowed while a turn holds the sandbox is reachable at once, and was not before",
@@ -3962,7 +3976,9 @@ if (withDocker) {
 								[...repoHosts, "race-a.example"],
 								[...repoHosts, "race-b.example"],
 							];
-							const changes = await Promise.all(lists.map(list => sandboxes.setNetwork(id, list)));
+							const changes = await Promise.all(
+								lists.map(list => sandboxes.setNetwork(id, { latest: fixedNetwork(list) })),
+							);
 							const last = fake.sandboxes.get(id)?.network?.allowOut;
 							const expected = [...withHosts(deploymentNetwork, lists[1]).network.hosts].sort().join(" ");
 							const hosts = await sh("cat /etc/hosts");

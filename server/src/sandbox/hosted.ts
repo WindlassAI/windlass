@@ -46,9 +46,7 @@ export interface HostedSandboxProvider {
 	destroy(id: string): Promise<void>;
 	applyEgress(
 		id: string,
-		hosts: readonly string[],
-		setting?: RepositoryNetworkSetting | null,
-		options?: { unheld?: boolean; seq?: number; latest?: ConnectOptions["latestNetwork"] },
+		options: { unheld?: boolean; latest: NonNullable<ConnectOptions["latestNetwork"]> },
 	): Promise<boolean>;
 }
 
@@ -99,13 +97,8 @@ export class HostedSandboxes implements Sandboxes {
 		const reach = repositoryNetwork(deployment, setting, hosts).network;
 		return { mode: reach.mode, base: repositoryNetwork(deployment, setting, []).network.hosts, hosts: reach.hosts };
 	}
-	setNetwork(
-		id: string,
-		hosts: readonly string[],
-		setting?: RepositoryNetworkSetting | null,
-		options?: { unheld?: boolean; seq?: number; latest?: ConnectOptions["latestNetwork"] },
-	) {
-		return this.provider.applyEgress(id, hosts, setting, options);
+	setNetwork(id: string, options: { unheld?: boolean; latest: NonNullable<ConnectOptions["latestNetwork"]> }) {
+		return this.provider.applyEgress(id, options);
 	}
 	owners() {
 		return this.provider.owners();

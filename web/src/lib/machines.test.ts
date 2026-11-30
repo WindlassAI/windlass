@@ -67,6 +67,7 @@ it("follows a repository's narrower setting in a hosted session's facts and setu
 	expect(none.profile.commandNetwork).toBe(true);
 	expect(none.profile.commandNetworkText).toContain("only GitHub and the model API");
 	expect(workspaceNetwork(none.egress, true, undefined, "none")).toContain("installs from package registries fail");
+	expect(workspaceNetwork(none.egress, true, undefined, "none")).toContain("set to GitHub and the model only");
 	expect(workspaceNetwork("restricted", true, undefined, "listed")).toBe(
 		"The workspace can reach only the model API, GitHub and the hosts this repository allows.",
 	);

@@ -623,7 +623,6 @@ export async function openSandbox(
 				}),
 			mirrorRepo: !meta.readiness && meta.repo?.provider === "github" ? String(meta.repo.id) : undefined,
 			...connectOptions(meta, c),
-			networkSeq: meta.networkSeq ?? 0,
 		});
 		console.log(`[wlp] sandbox.created id=${id} session=${meta.sessionId}`);
 		if (vars.destroying) {

@@ -579,12 +579,16 @@ async function main(): Promise<number> {
 							blocked.join(","),
 						);
 						// Only a sandbox a turn holds is changed at once (setNetwork never resumes or extends one by itself).
-						const unheld = await boxes.setNetwork(id, ["example.com"]);
+						const unheld = await boxes.setNetwork(id, {
+							latest: () => ({ network: ["example.com"], networkSetting: null, seq: 0 }),
+						});
 						const release = await handle.holdForTurn();
 						let applied = false;
 						let reached = "";
 						try {
-							applied = await boxes.setNetwork(id, ["example.com"]);
+							applied = await boxes.setNetwork(id, {
+								latest: () => ({ network: ["example.com"], networkSetting: null, seq: 0 }),
+							});
 							reached = await sh(handle, "curl -sS --max-time 15 https://example.com/ | head -c 200; echo exit=$?");
 						} finally {
 							await release();
