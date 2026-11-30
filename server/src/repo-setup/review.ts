@@ -4,7 +4,7 @@ import { sessionRepository } from "../github/publish.js";
 import type { RunTurnInput, RunTurnResult } from "../sandbox/api.js";
 import { isTurnSandbox, sweepSessionProcesses } from "../sandbox/provider.js";
 import { FilingRefusal, pruneCitations, type AcceptedDraft } from "./filing.js";
-import { checkSetupFiling, PUBLISH_MS, type SetupTurn } from "./publish.js";
+import { checkSetupFiling, PUBLISH_RESERVE_MS, type SetupTurn } from "./publish.js";
 
 export const REVIEW_MS = 5 * 60_000;
 type Decision = { path: string; verdict: "ok" | "fix" | "drop"; findings: string[] };
@@ -86,7 +86,7 @@ export async function reviewSetup(
 		if (remaining <= 0) throw Error("The setup time limit was reached.");
 		return { endsAt: deadline, signal: AbortSignal.any([input.signal!, AbortSignal.timeout(remaining)]) };
 	};
-	const draftDeadline = endsAt - REVIEW_MS - PUBLISH_MS;
+	const draftDeadline = endsAt - REVIEW_MS - PUBLISH_RESERVE_MS;
 	async function draft(prompt: string, session: string | undefined, deadline: number, revision = false) {
 		return observation.file(
 			{ ...input, ...phase(deadline), prompt, windlassSessionId: session },
@@ -123,7 +123,7 @@ export async function reviewSetup(
 	await clearProcesses(turn);
 	observation.begin("review");
 	const reviewAt = Date.now();
-	const budget = phase(Math.min(reviewAt + REVIEW_MS, endsAt - PUBLISH_MS));
+	const budget = phase(Math.min(reviewAt + REVIEW_MS, endsAt - PUBLISH_RESERVE_MS));
 	const team = turn.notes.filter(n => filed.decisions.some(d => d.noteId === n.id && d.verdict === "team"));
 	const { app, repository: repo, connection, commit } = turn;
 	const { installation } = await sessionRepository(app, connection, repo, "read");
@@ -171,7 +171,7 @@ export async function reviewSetup(
 		const revised = await draft(
 			prompt,
 			result.windlassSessionId ?? undefined,
-			Math.min(endsAt - PUBLISH_MS, draftDeadline + Date.now() - reviewAt),
+			Math.min(endsAt - PUBLISH_RESERVE_MS, draftDeadline + Date.now() - reviewAt),
 			true,
 		);
 		({ filed, result } = revised);

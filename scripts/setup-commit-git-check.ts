@@ -396,55 +396,82 @@ test("a first publication pushed to the setup branch, then a second one built on
 });
 
 test("a publication's build keeps two and a half minutes, its lease outlasts the turn, and none starts with too little time", async () => {
-	const { AFTER_BUILD_MS, PUBLISH_MS, publishLimit } = await import("../server/src/repo-setup/publish.js");
+	const { AFTER_BUILD_MS, PUBLISH_MS, PUBLISH_RESERVE_MS, publishLimit } = await import(
+		"../server/src/repo-setup/publish.js"
+	);
 	const { REVIEW_MS } = await import("../server/src/repo-setup/review.js");
 	const { SETUP_LEASE_MS, SETUP_TURN_MS } = await import("../server/src/actors/user-readiness.js");
 	assert.equal(PUBLISH_MS, 5 * 60_000);
 	assert.ok(PUBLISH_MS - AFTER_BUILD_MS >= 150_000, `the build gets ${(PUBLISH_MS - AFTER_BUILD_MS) / 1000} s`);
+	// The turn keeps the publication, the cleanup that may follow its deadline (three steps of 5 s), and 5 s.
+	assert.equal(PUBLISH_RESERVE_MS, PUBLISH_MS + 3 * 5000 + 5000);
 	// A draft run's limit is the draft, the review and the publication: the lease outlasts it.
-	assert.ok(SETUP_LEASE_MS - (SETUP_TURN_MS + REVIEW_MS + PUBLISH_MS) >= 60_000);
+	assert.ok(SETUP_LEASE_MS - (SETUP_TURN_MS + REVIEW_MS + PUBLISH_RESERVE_MS) >= 60_000);
 	const endsAt = 10 * 60 * 60_000;
 	assert.equal(publishLimit(endsAt, endsAt - 60 * 60_000), PUBLISH_MS);
-	// Short of the turn's end by 5 s, so that running out of time is said before the turn is stopped.
-	assert.equal(publishLimit(endsAt, endsAt - 4 * 60_000), 4 * 60_000 - 5000);
-	assert.equal(publishLimit(endsAt, endsAt - AFTER_BUILD_MS - 35_000), AFTER_BUILD_MS + 30_000);
+	// Short of the turn's end by the cleanup and 5 s, so that running out of time is said before the turn is stopped.
+	assert.equal(publishLimit(endsAt, endsAt - 4 * 60_000), 4 * 60_000 - 20_000);
+	assert.equal(publishLimit(endsAt, endsAt - AFTER_BUILD_MS - 50_000), AFTER_BUILD_MS + 30_000);
 	assert.throws(
-		() => publishLimit(endsAt, endsAt - AFTER_BUILD_MS - 34_000),
+		() => publishLimit(endsAt, endsAt - AFTER_BUILD_MS - 49_000),
 		(error: Error) => error.message.startsWith("Nothing was pushed: the run had no time left to publish the guides."),
 	);
 });
 
-test("under a deadline, GitHub calls and sandbox commands that all stall end by it, however many there are", async () => {
+/**
+ * A GitHub that takes every request and never answers, but for a token's revoke, which it answers at once; and a
+ * sandbox whose every command runs to its time limit, but for a removal, which ends at once. Records what came in.
+ */
+async function silentHost() {
 	const { createServer } = await import("node:http");
-	const { withDeadline } = await import("../server/src/deadline.js");
-	const { GithubApp, GithubError } = await import("../server/src/github/app.js");
-	const { discardBuilt, pushWithToken } = await import("../server/src/github/git.js");
-	// A GitHub that takes every request and never answers.
+	const { GithubApp } = await import("../server/src/github/app.js");
 	const held: import("node:http").ServerResponse[] = [];
-	const server = createServer((_request, response) => void held.push(response));
+	const requests: string[] = [];
+	const server = createServer((request, response) => {
+		requests.push(`${request.method} ${request.url}`);
+		if (request.method === "DELETE" && request.url === "/installation/token") response.writeHead(204).end();
+		else held.push(response);
+	});
 	await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
-	const port = (server.address() as import("node:net").AddressInfo).port;
-	const api = `http://127.0.0.1:${port}`;
+	const api = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
 	const app = new GithubApp(
 		{ appId: "1", slug: "app", clientId: "client", apiUrl: api, webUrl: api },
 		{ clientSecret: () => null, privateKey: () => null },
 	);
-	// A sandbox whose every command runs to its time limit.
-	const limits: Array<number | undefined> = [];
+	const commands: Array<{ command: string; timeoutMs: number | undefined }> = [];
 	const sandbox = {
-		async run(_command: string, options?: { timeoutMs?: number }) {
-			limits.push(options?.timeoutMs);
-			await new Promise(done => setTimeout(done, options?.timeoutMs ?? 600_000));
-			return { exitCode: null, timedOut: true, aborted: false, stdout: "", stderr: "" };
+		async run(command: string, options?: { timeoutMs?: number }) {
+			commands.push({ command, timeoutMs: options?.timeoutMs });
+			if (!command.startsWith("/bin/rm ")) await new Promise(done => setTimeout(done, options?.timeoutMs ?? 600_000));
+			return {
+				exitCode: command.startsWith("/bin/rm ") ? 0 : null,
+				timedOut: !command.startsWith("/bin/rm "),
+				aborted: false,
+				stdout: "",
+				stderr: "",
+			};
 		},
 	} as unknown as import("../server/src/sandbox/api.js").SandboxHandle;
-	const attempt = () => ({
-		id: "0".repeat(32),
-		head: "1".repeat(40),
-		baseSha: null,
-		pushed: null,
-		objects: "2".repeat(64),
-	});
+	const close = () => {
+		for (const response of held) response.destroy();
+		server.close();
+	};
+	return { api, app, sandbox, requests, commands, close };
+}
+
+const attempt = () => ({
+	id: "0".repeat(32),
+	head: "1".repeat(40),
+	baseSha: null,
+	pushed: null,
+	objects: "2".repeat(64),
+});
+
+test("under a deadline, GitHub calls and sandbox commands that all stall end by it, however many there are", async () => {
+	const { withDeadline } = await import("../server/src/deadline.js");
+	const { GithubError } = await import("../server/src/github/app.js");
+	const { discardBuilt, pushWithToken } = await import("../server/src/github/git.js");
+	const host = await silentHost();
 	const started = Date.now();
 	const limitMs = 1500;
 	const errors: unknown[] = [];
@@ -452,23 +479,71 @@ test("under a deadline, GitHub calls and sandbox commands that all stall end by 
 		await withDeadline(started + limitMs, async () => {
 			// More calls than any reserve counts: the tokens, the branch read and the pull request calls.
 			for (let n = 0; n < 12; n++)
-				await app.call({ path: `/call/${n}`, auth: { bearer: "x" }, what: "stall" }).catch(error => errors.push(error));
-			await pushWithToken(sandbox, "x", { attempt: attempt(), url: `${api}/o/r.git`, branch: "b", workspace: false });
-			await discardBuilt(sandbox, attempt());
+				await host.app
+					.call({ path: `/call/${n}`, auth: { bearer: "x" }, what: "stall" })
+					.catch(error => errors.push(error));
+			await pushWithToken(host.sandbox, "x", {
+				attempt: attempt(),
+				url: `${host.api}/o/r.git`,
+				branch: "b",
+				workspace: false,
+			});
+			await discardBuilt(host.sandbox, attempt());
 		});
 	} finally {
-		for (const response of held) response.destroy();
-		server.close();
+		host.close();
 	}
 	const took = Date.now() - started;
-	assert.ok(took < limitMs + 1000, `took ${took} ms`);
+	// Real time, with room for a busy machine: unbounded, twelve calls alone would take four minutes.
+	assert.ok(took < limitMs + 5000, `took ${took} ms`);
 	assert.equal(errors.length, 12);
 	assert.ok(errors.every(error => error instanceof GithubError));
-	// Once nothing is left, no command starts at all; none that started had more than was left.
+	// No command but cleanup was given more than was left.
+	const work = host.commands.filter(({ command }) => !command.startsWith("/bin/rm "));
 	assert.ok(
-		limits.every(ms => ms !== undefined && ms <= limitMs),
-		JSON.stringify(limits),
+		work.every(({ timeoutMs }) => timeoutMs !== undefined && timeoutMs <= limitMs),
+		JSON.stringify(work),
 	);
+});
+
+test("once a deadline has passed, a token's revoke and the transport's removal still run, on a limit of their own", async () => {
+	const { CLEANUP_MS, setDeadlineClock, withDeadline } = await import("../server/src/deadline.js");
+	const { discardBuilt, pushWithToken } = await import("../server/src/github/git.js");
+	const host = await silentHost();
+	// The deadline clock stands still past the deadline: nothing but cleanup may start.
+	setDeadlineClock(() => 2_000_000);
+	try {
+		const outcome = await withDeadline(1_000_000, async () => {
+			const revoked = await host.app.revoke("x");
+			const refused = await host.app.call({ path: "/later", auth: { bearer: "x" }, what: "call late" }).then(
+				() => null,
+				(error: Error) => error.message,
+			);
+			const push = await pushWithToken(host.sandbox, "x", {
+				attempt: attempt(),
+				url: `${host.api}/o/r.git`,
+				branch: "b",
+				workspace: false,
+			});
+			await discardBuilt(host.sandbox, attempt());
+			return { revoked, refused, push };
+		});
+		assert.equal(outcome.revoked, true);
+		assert.deepEqual(host.requests, ["DELETE /installation/token"]);
+		assert.match(outcome.refused ?? "", /no time was left/);
+		// The push did not start, and says so; both removals ran, each on the cleanup limit.
+		assert.ok(outcome.push.marks.has("notstarted"));
+		assert.deepEqual(
+			host.commands.map(({ command, timeoutMs }) => [command.split(" ")[0], timeoutMs]),
+			[
+				["/bin/rm", CLEANUP_MS],
+				["/bin/rm", CLEANUP_MS],
+			],
+		);
+	} finally {
+		setDeadlineClock();
+		host.close();
+	}
 });
 
 test("a setup's lease runs from its turn's start: a long wait for a slot does not let a second setup in", async () => {
@@ -486,14 +561,14 @@ test("a setup's lease runs from its turn's start: a long wait for a slot does no
 	assert.equal(await claimAssessment(db, "p", "first", at), true);
 	// The first setup waited for a machine's slot past its lease, then its turn started: the lease runs from there.
 	const started = at + SETUP_LEASE_MS + 60_000;
-	assert.equal(await renewAssessment(db, "p", "first", started), true);
+	assert.equal(await renewAssessment(db, "p", "first", started), "renewed");
 	assert.equal(await claimAssessment(db, "p", "second", started + 1000), false);
 	assert.equal(await claimAssessment(db, "p", "second", started + SETUP_LEASE_MS - 1000), false);
 	// A setup whose lease lapsed while it waited, and which another took, does not take it back when it starts.
 	assert.equal(await claimAssessment(db, "q", "late", at), true);
 	assert.equal(await claimAssessment(db, "q", "other", at + SETUP_LEASE_MS + 1), true);
-	assert.equal(await renewAssessment(db, "q", "late", at + SETUP_LEASE_MS + 2), false);
-	// A finished setup is not renewed.
+	assert.equal(await renewAssessment(db, "q", "late", at + SETUP_LEASE_MS + 2), "taken");
+	// A finished or cancelled setup is not renewed, and says it ended rather than that another one started.
 	await db.execute("UPDATE readiness SET error='done' WHERE session='other'");
-	assert.equal(await renewAssessment(db, "q", "other", at + SETUP_LEASE_MS + 3), false);
+	assert.equal(await renewAssessment(db, "q", "other", at + SETUP_LEASE_MS + 3), "ended");
 });

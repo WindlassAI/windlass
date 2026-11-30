@@ -4682,77 +4682,90 @@ await section(
 				standin.branchHead(guides, fifth) === lostLeft?.head,
 			JSON.stringify(takenUp),
 		);
-		// Every GitHub call and sandbox command after the push stalls (a slow GitHub): the publication still ends by its
-		// limit, and what reached GitHub is recorded. A GitHub that takes requests and never answers stands in for it.
+		// The publication's deadline is reached as the push returns (the deadline clock is moved there): every GitHub
+		// call and sandbox command after it finds no time left, cleanup still runs, and what reached GitHub is recorded.
 		const takenUpPull = standin.pulls.find(p => p.number === takenUp?.pull.number && p.repository === guides.id);
 		if (takenUpPull) takenUpPull.state = "closed";
 		turn.request.unopened = null;
-		const held: import("node:http").ServerResponse[] = [];
-		const silent = createServer((_request, response) => void held.push(response));
-		await new Promise<void>(done => silent.listen(0, "127.0.0.1", done));
-		const silentApi = `http://127.0.0.1:${(silent.address() as import("node:net").AddressInfo).port}`;
-		const stalling = new GithubApp(
-			{ ...settings, apiUrl: silentApi },
-			{ clientSecret: () => standin.clientSecret, privateKey: () => standin.privateKeyPem },
-		);
-		let stalled = false;
+		const { currentDeadline, setDeadlineClock } = await import("../server/src/deadline.js");
+		// The calls made after the push, and the sandbox commands started after it.
+		let afterPush: Array<{ what: string; failed: string | null }> | null = null;
+		const started: string[] = [];
 		turn.app = Object.assign(Object.create(app), {
-			call: (call: Parameters<typeof app.call>[0], redirect?: RequestRedirect) =>
-				(stalled ? stalling : app).call(call, redirect),
+			call: async (call: Parameters<typeof app.call>[0], redirect?: RequestRedirect) => {
+				if (!afterPush) return app.call(call, redirect);
+				const calls = afterPush;
+				try {
+					const answer = await app.call(call, redirect);
+					calls.push({ what: call.what, failed: null });
+					return answer;
+				} catch (error) {
+					calls.push({ what: call.what, failed: error instanceof Error ? error.message : String(error) });
+					throw error;
+				}
+			},
 		});
-		const stallAfterPush = (answerLost: boolean) => {
-			stalled = false;
+		const deadlineAtPush = (answerLost: boolean) => {
+			afterPush = null;
+			started.length = 0;
 			turn.sandbox = {
 				...sandbox,
 				async run(command: string, options?: ExecOptions) {
-					if (stalled) {
-						await new Promise(done => setTimeout(done, options?.timeoutMs ?? 600_000));
-						return { exitCode: null, timedOut: true, aborted: false, stdout: "", stderr: "" };
-					}
+					if (afterPush) started.push(command);
 					const result = await sandbox.run(command, options);
-					if (!command.includes("push --porcelain")) return result;
-					stalled = true;
+					if (afterPush || !command.includes("push --porcelain")) return result;
+					afterPush = [];
+					const deadline = currentDeadline() ?? 0;
+					setDeadlineClock(() => deadline);
 					return answerLost ? { ...result, exitCode: null, timedOut: true, stdout: "", stderr: "" } : result;
 				},
 			};
 		};
-		const limitMs = 14_000;
-		const timed = async (files: Record<string, string>) => {
-			const started = Date.now();
-			const outcome = await publishSetup(turn, draft(files), signal(), limitMs, 8_000).catch((error: unknown) => error);
-			return { outcome, took: Date.now() - started };
-		};
+		const REVOKE = "revoke an installation token";
+		// After the push only cleanup ran: the write token's revoke (answered) and the transport's removal; every
+		// other call found no time left, and at least one was made.
+		const onlyCleanup = () =>
+			!!afterPush &&
+			afterPush.some(call => call.what === REVOKE && call.failed === null) &&
+			afterPush.some(call => call.what !== REVOKE) &&
+			afterPush.filter(call => call.what !== REVOKE).every(call => call.failed?.includes("no time was left")) &&
+			started.length > 0 &&
+			started.every(command => command.startsWith("/bin/rm -rf -- "));
 		try {
-			stallAfterPush(true);
+			deadlineAtPush(true);
 			const sixth = "windlass/repo-setup-20261130-6";
-			const lostSilent = await timed({ "AGENTS.md": "# Guide, GitHub silent\n" });
-			const maybe = lostSilent.outcome instanceof SetupUnopenedProblem ? lostSilent.outcome : null;
+			const lostLate = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, out of time\n" }), signal()).catch(
+				(error: unknown) => error,
+			);
+			const maybe = lostLate instanceof SetupUnopenedProblem ? lostLate : null;
 			expect(
-				"a push whose answer was lost, with GitHub then silent, ends by its limit and is recorded as maybe on its branch",
+				"a push whose answer was lost at the deadline is recorded as maybe on its branch, and only cleanup runs after it",
 				!!maybe &&
 					maybe.maybe &&
 					maybe.message.includes(`The guides may be on ${sixth}: the next setup run opens the pull request`) &&
 					maybe.unopened.branch === sixth &&
 					maybe.unopened.head === standin.branchHead(guides, sixth) &&
-					lostSilent.took < limitMs + 1500,
-				`${String(lostSilent.outcome)} after ${lostSilent.took} ms`,
+					onlyCleanup(),
+				`${String(lostLate)} ${JSON.stringify({ afterPush, started })}`,
 			);
-			stallAfterPush(false);
+			setDeadlineClock();
+			deadlineAtPush(false);
 			const seventh = "windlass/repo-setup-20261130-7";
-			const silentPull = await timed({ "AGENTS.md": "# Guide, pull request silent\n" });
-			const unopenedSilent = silentPull.outcome instanceof SetupUnopenedProblem ? silentPull.outcome : null;
+			const landedLate = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, at the deadline\n" }), signal()).catch(
+				(error: unknown) => error,
+			);
+			const unopenedLate = landedLate instanceof SetupUnopenedProblem ? landedLate : null;
 			expect(
-				"a push that landed, with every call after it stalling, ends by its limit and is recorded on its branch",
-				!!unopenedSilent &&
-					!unopenedSilent.maybe &&
-					unopenedSilent.message.includes(`The guides are on ${seventh}: the next setup run opens the pull request`) &&
-					unopenedSilent.unopened.head === standin.branchHead(guides, seventh) &&
-					silentPull.took < limitMs + 1500,
-				`${String(silentPull.outcome)} after ${silentPull.took} ms`,
+				"a push that landed at the deadline is recorded on its branch, and only cleanup runs after it",
+				!!unopenedLate &&
+					!unopenedLate.maybe &&
+					unopenedLate.message.includes(`The guides are on ${seventh}: the next setup run opens the pull request`) &&
+					unopenedLate.unopened.head === standin.branchHead(guides, seventh) &&
+					onlyCleanup(),
+				`${String(landedLate)} ${JSON.stringify({ afterPush, started })}`,
 			);
 		} finally {
-			for (const response of held) response.destroy();
-			silent.close();
+			setDeadlineClock();
 			turn.sandbox = sandbox;
 			turn.app = app;
 		}

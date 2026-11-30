@@ -9,7 +9,7 @@ import { GithubProblem } from "./problem.js";
 import { redact } from "./redact.js";
 import { SAFE_FLAGS, TRANSPORT_FLAGS } from "./git-flags.js";
 import { errorText, shellQuote } from "../util.js";
-import { timeLeft } from "../deadline.js";
+import { timeLeft, withoutDeadline } from "../deadline.js";
 
 const CLONE_TIMEOUT_MS = 3 * 60 * 1000;
 // A reference clone that receives nothing for this long is abandoned for a plain clone.
@@ -203,13 +203,13 @@ cd -- "$private"`;
 }
 
 async function removeTransport(sandbox: SandboxHandle, id: string, keepStage = false): Promise<void> {
-	// Past the deadline the work is held to (deadline.ts), the directory is left: it holds no credential.
-	const timeoutMs = timeLeft(PROBE_TIMEOUT_MS);
-	if (timeoutMs <= 0) return;
 	const paths = [transportDirectory(id), ...(keepStage ? [] : [transportDirectory(id) + ".mirror"])]
 		.map(shellQuote)
 		.join(" ");
-	await sandbox.run(`/bin/rm -rf -- ${paths}`, { gitUser: true, cwd: "/", timeoutMs }).catch(() => undefined);
+	// Cleanup: a deadline the work is held to does not cut it off (deadline.ts `withoutDeadline`).
+	await withoutDeadline(PROBE_TIMEOUT_MS, timeoutMs =>
+		sandbox.run(`/bin/rm -rf -- ${paths}`, { gitUser: true, cwd: "/", timeoutMs }),
+	).catch(() => undefined);
 }
 
 /**
@@ -960,7 +960,8 @@ async function run(
 	const secrets = options.secrets ?? [];
 	// Held to the deadline of the work it is part of, if any (deadline.ts): nothing starts once none is left.
 	const timeoutMs = timeLeft(options.timeoutMs);
-	if (timeoutMs <= 0) return { ok: false, failure: "timeout", said: "", marks: new Map() };
+	// Not started: the command did nothing (`notstarted`).
+	if (timeoutMs <= 0) return { ok: false, failure: "timeout", said: "", marks: new Map([["notstarted", ""]]) };
 	let result: ExecResult;
 	try {
 		result = await sandbox.run(script, {
@@ -1573,13 +1574,16 @@ export async function buildCommit(
 	signal?: AbortSignal,
 ): Promise<GitOutcome & { attempt?: PushAttempt; listing?: OutgoingListing }> {
 	const id = randomBytes(16).toString("hex");
+	// No time is left under the deadline the work is held to: the build does not start, and says it was stopped.
+	const timeoutMs = timeLeft(CLONE_TIMEOUT_MS);
+	if (timeoutMs <= 0) return { ok: false, failure: "aborted", said: "", marks: new Map([["notstarted", ""]]) };
 	let result: ExecResult;
 	try {
 		result = await sandbox.run(buildCommitScript(build, id), {
 			gitUser: true,
 			cwd: "/",
 			stdin: token + "\n" + commitBuildInput(build),
-			timeoutMs: Math.max(1, timeLeft(CLONE_TIMEOUT_MS)),
+			timeoutMs,
 			signal,
 		});
 	} catch (error) {

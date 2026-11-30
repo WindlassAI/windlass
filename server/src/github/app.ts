@@ -7,7 +7,7 @@ import { decimalId, githubId, githubJsonInteger, parseGithubJson, SETUP_BRANCH }
 import { createPrivateKey, createSign, type KeyObject } from "node:crypto";
 import { githubClientSecret, githubConfig, githubPrivateKey } from "../config.js";
 import { redact } from "./redact.js";
-import { currentDeadline } from "../deadline.js";
+import { currentDeadline, now, withoutDeadline } from "../deadline.js";
 
 /**
  * The GitHub App as the server uses it. Each installation token is requested for one repository and only the
@@ -315,7 +315,7 @@ export class GithubApp {
 
 		// A call's own deadline, or the one the work it is part of is held to (deadline.ts).
 		const deadline = call.deadline ?? currentDeadline();
-		const limit = deadline === undefined ? REQUEST_TIMEOUT_MS : Math.min(REQUEST_TIMEOUT_MS, deadline - Date.now());
+		const limit = deadline === undefined ? REQUEST_TIMEOUT_MS : Math.min(REQUEST_TIMEOUT_MS, deadline - now());
 		if (limit <= 0) throw new GithubError(0, "no time was left for it", `could not ${call.what}`);
 		try {
 			return await fetch(url, {
@@ -474,16 +474,22 @@ export class GithubApp {
 		};
 	}
 
-	/** Revokes an installation token. Never throws: a token that could not be revoked runs out within its hour. */
+	/**
+	 * Revokes an installation token. Never throws: a token that could not be revoked runs out within its hour. It is
+	 * cleanup: a deadline the work is held to does not cut it off (deadline.ts `withoutDeadline`).
+	 */
 	async revoke(token: InstallationToken | string): Promise<boolean> {
 		const secret = typeof token === "string" ? token : token.token;
 		try {
-			await this.call({
-				method: "DELETE",
-				path: "/installation/token",
-				auth: { bearer: secret },
-				what: "revoke an installation token",
-			});
+			await withoutDeadline(REQUEST_TIMEOUT_MS, limitMs =>
+				this.call({
+					method: "DELETE",
+					path: "/installation/token",
+					auth: { bearer: secret },
+					what: "revoke an installation token",
+					deadline: now() + limitMs,
+				}),
+			);
 			return true;
 		} catch (error) {
 			console.error(`[wlp] github.token.revoke_failed: ${error instanceof Error ? error.message : "unknown error"}`);

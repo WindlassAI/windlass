@@ -6,7 +6,7 @@ import { isGuide } from "../../repo-setup/guide-check.js";
 import { SetupPhase, setupAccounting } from "../../repo-setup/phase.js";
 import { REVIEW_MS, reviewSetup } from "../../repo-setup/review.js";
 import {
-	PUBLISH_MS,
+	PUBLISH_RESERVE_MS,
 	publishLimit,
 	publishSetup,
 	SetupUnopenedProblem,
@@ -694,16 +694,17 @@ export async function startTurn(c: Ctx, t: TurnScope): Promise<void> {
 		}
 	}
 	// A setup's lease runs from here, not from when it was started: the wait for a slot, or a pause, does not count.
-	if (
-		meta.readiness?.attempt &&
-		!(await userActor(c, meta.uid).internalSetupStarted(meta.sessionId, meta.readiness.attempt))
-	)
+	const lease = meta.readiness?.attempt
+		? await userActor(c, meta.uid).internalSetupStarted(meta.sessionId, meta.readiness.attempt)
+		: "renewed";
+	if (lease === "taken")
 		throw new TurnProblem("Another setup of this repository started while this one waited. Run setup again later.");
+	if (lease === "ended") throw new TurnProblem("This setup run has already ended or was cancelled. Run setup again.");
 	t.clock = c.vars.startClock = startClock(c, meta, turn, machine ? Date.now() - waiting : null);
 	// A resumed turn has what is left of its limit, never less than the floor: the time it was paused does not count.
 	const draftBudget = meta.readiness?.draft?.answers ? Math.min(SETUP_TURN_MS, REVIEW_MS) : SETUP_TURN_MS;
 	const turnBudget = meta.readiness?.draft
-		? draftBudget + REVIEW_MS + PUBLISH_MS
+		? draftBudget + REVIEW_MS + PUBLISH_RESERVE_MS
 		: meta.readiness
 			? SETUP_TURN_MS
 			: TURN_TIMEOUT_MS;

@@ -1,5 +1,5 @@
 import { GithubError, REQUEST_TIMEOUT_MS, type GithubApp } from "../github/app.js";
-import { withDeadline } from "../deadline.js";
+import { CLEANUP_MS, now, withDeadline } from "../deadline.js";
 import { baseContains, refHead } from "../github/feature.js";
 import { SETUP_BRANCH } from "../github/ids.js";
 import {
@@ -48,16 +48,29 @@ export const AFTER_BUILD_MS = PUSH_TIMEOUT_MS + 4 * REQUEST_TIMEOUT_MS;
  */
 export const PUBLISH_MS = 5 * 60_000;
 
+/**
+ * What cleanup may add after a publication's deadline, as it is never cut off (deadline.ts `withoutDeadline`): at
+ * most three steps of `CLEANUP_MS` follow the push (its transport directory's removal, the write token's revoke, and
+ * the build's removal again when the push threw), 15 s.
+ */
+const CLEANUP_AFTER_MS = 3 * CLEANUP_MS;
+
+/**
+ * What the setup turn keeps of its limit for a publication (review.ts, agent-session/turn.ts): `PUBLISH_MS`, the
+ * cleanup after it, and 5 s for the publication's own sentence to come before the turn's.
+ */
+export const PUBLISH_RESERVE_MS = PUBLISH_MS + CLEANUP_AFTER_MS + 5000;
+
 /** The least time a publication is started with: 30 s for its build, and what comes after it. */
 const PUBLISH_FLOOR_MS = AFTER_BUILD_MS + 30_000;
 
 /**
- * The limit of a publication that starts `now`, in a turn that ends at `endsAt`: `PUBLISH_MS`, or what is left of
- * the turn short of 5 s, so that running out of time is said as such before the turn is stopped. Throws when that
- * is too little for a build and a push to finish: nothing is started.
+ * The limit of a publication that starts `at`, in a turn that ends at `endsAt`: `PUBLISH_MS`, or what is left of
+ * the turn short of the cleanup after it and 5 s, so that running out of time is said as such before the turn is
+ * stopped. Throws when that is too little for a build and a push to finish: nothing is started.
  */
-export function publishLimit(endsAt: number, now: number): number {
-	const limit = Math.min(PUBLISH_MS, endsAt - now - 5000);
+export function publishLimit(endsAt: number, at: number): number {
+	const limit = Math.min(PUBLISH_MS, endsAt - at - (PUBLISH_RESERVE_MS - PUBLISH_MS));
 	if (limit < PUBLISH_FLOOR_MS)
 		throw new GithubProblem(
 			"github_failed",
@@ -348,27 +361,16 @@ export function setupBodies(
 
 /**
  * Publishes `draft` as setup's commit and pull request within `limitMs`: the build stops in time to leave
- * `afterBuildMs` for the push and the pull request, and every GitHub call and sandbox command ends by the deadline.
+ * `AFTER_BUILD_MS` for the push and the pull request, and every GitHub call and sandbox command ends by the deadline,
+ * cleanup aside (`CLEANUP_AFTER_MS`).
  */
-export function publishSetup(
-	turn: SetupTurn,
-	draft: AcceptedDraft,
-	stop: AbortSignal,
-	limitMs: number = PUBLISH_MS,
-	afterBuildMs: number = AFTER_BUILD_MS,
-) {
-	return withDeadline(Date.now() + limitMs, () => publishWithin(turn, draft, stop, limitMs, afterBuildMs));
+export function publishSetup(turn: SetupTurn, draft: AcceptedDraft, stop: AbortSignal, limitMs: number = PUBLISH_MS) {
+	return withDeadline(now() + limitMs, () => publishWithin(turn, draft, stop, limitMs));
 }
 
-async function publishWithin(
-	turn: SetupTurn,
-	draft: AcceptedDraft,
-	stop: AbortSignal,
-	limitMs: number,
-	afterBuildMs: number,
-) {
+async function publishWithin(turn: SetupTurn, draft: AcceptedDraft, stop: AbortSignal, limitMs: number) {
 	const { app, connection, repository, sandbox, request, sessionId, commit } = turn;
-	const signal = AbortSignal.any([stop, AbortSignal.timeout(Math.max(0, limitMs - afterBuildMs))]);
+	const signal = AbortSignal.any([stop, AbortSignal.timeout(Math.max(0, limitMs - AFTER_BUILD_MS))]);
 	const resolved = await sessionRepository(app, connection, repository, "write");
 	// With no setup pull request open, the commit goes on a branch of its own: a branch of an earlier publication that
 	// was closed or merged may still be there, and is never pushed over. Only a push of setup's own that opened no

@@ -3636,7 +3636,7 @@ export const user = actor({
 		},
 		// A setup turn, or a resumed segment of it, starts: the lease of its attempt runs from now (`renewAssessment`).
 		// An answer runs in the drafter's session under an attempt of its own.
-		internalSetupStarted: async (c, session: string, attempt: string): Promise<boolean> => {
+		internalSetupStarted: async (c, session: string, attempt: string): Promise<"renewed" | "ended" | "taken"> => {
 			requireServiceFor(c, "call");
 			const s = c.vars.sessions.get(session);
 			if (!s?.readiness || !s.repository) throw new UserError("Setup session unavailable.", { code: "forbidden" });
