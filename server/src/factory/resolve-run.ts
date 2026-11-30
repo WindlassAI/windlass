@@ -1,11 +1,12 @@
 /**
  * Which settings run, and with what (docs/architecture.md, "Models"). In brief:
- * - `resolveRun`: the layers (deployment, account, repository, item) as they are, with where each value came from;
- * - `heldRun` (private): the one rule, the run held to Windlass's model list at a place;
+ * - `shownRun`: the one rule. The layers (deployment, account, repository, item), each saved model read as one id and
+ *   given to the run's agent in its spelling, held to the agent's model list at a place; what is shown or hinted;
+ * - `resolveRun`: that rule with no list, where each value came from;
  * - `runFor`: that rule plus the brand a session is made from (`PlacedRun`, for the place it was held to);
- * - `shownRun`: that rule for what is shown or hinted, as resolved where the list is not known;
  * - `partLayers` is what a part resolves over, which `partRun` (as it is), `shownRun` and `partRunFor` (to launch) take;
- * - `runAtPlace`: a second copy of the rule for parts stored without their layers.
+ * - `storedLayers`: the layers of a part stored without its feature's settings, for the same rule;
+ * - `movesToPlan`: the saved Windlass choices Pay with will move from the key to the plan.
  */
 import type {
 	CredentialSource,
@@ -19,7 +20,18 @@ import type {
 	SandboxPlace,
 	SandboxProfileId,
 } from "../contract.js";
-import { DEFAULT_AGENT, usesAccountModels, windlassProvider } from "../sandbox/harnesses.js";
+import {
+	DEFAULT_AGENT,
+	agentModelIds,
+	canonicalModelId,
+	type HostedCredential,
+	hostedCatalog,
+	machineHarnesses,
+	planProviders,
+	runnableModelId,
+	usesAccountModels,
+	windlassProvider,
+} from "../sandbox/harnesses.js";
 import { type Connections, connectedDefault } from "../sandbox/connected-default.js";
 import type { Role } from "../sandbox/availability.js";
 import { ITEM_HOSTED_SIZE } from "../contract/hosted-sizes.js";
@@ -215,23 +227,30 @@ export function startedOn(context: RunContext, builder: { place: SandboxPlace; h
 }
 
 /**
- * What the rule reads of a Windlass model list at a place: each model's id and efforts, the default, and whether it is
- * a stand-in (`standInModels`), which knows nothing of the account and so judges nothing. A `ModelList` is one.
+ * What the rule reads of an agent's model list at a place: each model's id and efforts, the default, and whether it is
+ * a stand-in (`standInModels`), which knows nothing of the account and so judges nothing. A `ModelList` is one:
+ * Windlass's at the place, with the other agents' beside it where they are known there (`agents`).
  */
 export type PlaceList = Pick<ModelList, "defaultModel" | "standIn"> & {
 	readonly models: readonly Readonly<Pick<ModelChoice, "id" | "efforts">>[];
+	/** Whether the agent's plan pays at the place (`runnableModelId`). Absent: it does, where the list has its models. */
+	readonly plan?: boolean;
+	/** The other agents' lists at the place, where known (Hosted: `hostedAgentLists`). One not here judges nothing. */
+	readonly agents?: Partial<Record<HarnessId, PlaceList>>;
 };
 
-/** A saved layer held to `list`: a model it does not offer is left out, with the effort saved beside it. */
-function offeredLayer(settings: RunSettings | undefined, list: PlaceList): RunSettings | undefined {
-	if (!settings) return settings;
-	const offered = (model: string | null | undefined) => !model || list.models.some(candidate => candidate.id === model);
-	if (offered(settings.model) && offered(settings.reviewModel)) return settings;
-	return {
-		...settings,
-		...(!offered(settings.model) && { model: null, effort: null }),
-		...(!offered(settings.reviewModel) && { reviewModel: null, reviewEffort: null }),
-	};
+/**
+ * The other agents' lists on Hosted, from what pays there (`hostedCatalog`), and whether a plan of the agent's is
+ * among it: what a run on Hosted is held to beside Windlass's list (`PlaceList.agents`).
+ */
+export function hostedAgentLists(credentials: readonly HostedCredential[]): NonNullable<PlaceList["agents"]> {
+	return Object.fromEntries(
+		Object.values(machineHarnesses).flatMap(({ id }) => {
+			const catalog = hostedCatalog(id, credentials);
+			const plan = credentials.some(c => c.plan && planProviders(id).some(provider => provider === c.provider));
+			return catalog ? [[id, { defaultModel: catalog.defaultModel, models: catalog.models, plan }]] : [];
+		}),
+	);
 }
 
 /** Where a run is placed: on a machine, where Windlass's list is the account's, or on Hosted (`modelsOf` with it). */
@@ -268,52 +287,8 @@ export function checkPlacedFor(run: PlacedRun, place: PlacedAt | undefined): voi
 const PLANNING_ROLES: ReadonlySet<RunRole> = new Set(["planner", "reviewer", "critic", "summary"]);
 
 /**
- * A saved effort as it is beside the model that runs: dropped where that model does not take it, or where it was saved
- * with another model (`ownModel`: the model saved beside it in its layer, for the same role). One the person set on
- * the item stays, to be judged.
- */
-function heldEffort(run: ResolvedRun, list: PlaceList, ownModel?: string | null): ResolvedRun {
-	if (!usesAccountModels(run.agent) || !run.effort || run.sources.effort === "item") return run;
-	const takes = list.models.find(candidate => candidate.id === (run.model ?? list.defaultModel))?.efforts;
-	const withAnother = !!ownModel && ownModel !== run.model;
-	if (!withAnother && (!takes || takes.includes(run.effort))) return run;
-	return { ...run, effort: null, sources: { ...run.sources, effort: "deployment" } };
-}
-
-/**
- * The one rule: the run for `role` with the settings held to `list`, Windlass's at a place. What the person chose for
- * this item or part (`sources` "item") stays, to be judged. What came from a saved default gives way:
- * - a saved model the list does not offer is left out, with the effort saved beside it, so the next saved layer's
- *   model applies, else the place's default;
- * - a saved effort goes where the model that runs does not take it, or is not the one saved beside it for this role
- *   (a review role's effort is saved with the review model).
- */
-function heldRun(
-	context: RunContext,
-	role: RunRole,
-	list: PlaceList,
-	part?: Pick<PlanSubtask, "agent" | "needs">,
-): ResolvedRun {
-	const held: RunContext = {
-		...context,
-		deployment: offeredLayer(context.deployment, list),
-		account: offeredLayer(context.account, list),
-		repository: offeredLayer(context.repository, list),
-		...(context.repositories && {
-			repositories: Object.fromEntries(
-				Object.entries(context.repositories).map(([alias, layer]) => [alias, offeredLayer(layer, list)!]),
-			),
-		}),
-	};
-	const run = resolveRun(held, role, part);
-	const from = runLayers(held).find(([source]) => source === run.sources.effort)?.[1];
-	const review = PLANNING_ROLES.has(role) && from?.reviewEffort != null;
-	return heldEffort(run, list, review ? from?.reviewModel : from?.model);
-}
-
-/**
- * The run a session is made with at `placedFor`, whose Windlass list is `list`: the one way to launch settings. A
- * stand-in list judges nothing: saved values go to launch as saved, which holds them to the list it reads.
+ * The run a session is made with at `placedFor`, whose lists are `list`: the one way to launch settings. A stand-in
+ * list judges nothing: saved values go to launch as saved, which holds them to the list it reads.
  */
 export function runFor(
 	context: RunContext,
@@ -326,43 +301,21 @@ export function runFor(
 }
 
 /**
- * A run as it is shown or judged where it runs: held to that place's list (`heldRun`) where the list is known and is
- * not a stand-in, as resolved where it is not (nothing saved is judged then). A session's run comes from `runFor`,
- * which is this with the brand.
+ * The layers a part's stored run stands for, for a row stored without its feature's settings: what was chosen on the
+ * item stays the item's, the rest is a saved default, so `shownRun` over them holds it to a place as it does any run.
  */
-export function shownRun(
-	context: RunContext,
-	role: RunRole,
-	list: PlaceList | null | undefined,
-	part?: Pick<PlanSubtask, "agent" | "needs">,
-): ResolvedRun {
-	return list && !list.standIn ? heldRun(context, role, list, part) : resolveRun(context, role, part);
-}
-
-/**
- * `runFor`'s rule for a part's run stored without its layers: a saved model the list does not offer falls to the
- * place's default, with its saved effort; a saved effort the model that runs does not take goes. With no list, or a
- * stand-in, as stored. It is a second copy of the rule, kept only for rows stored without `item.context`; delete it
- * when those are gone.
- */
-export function runAtPlace(run: ResolvedRun, list: PlaceList | null | undefined): ResolvedRun {
-	if (!list || list.standIn || !usesAccountModels(run.agent)) return run;
-	const model = run.model;
-	if (!model || run.sources.model === "item" || list.models.some(candidate => candidate.id === model))
-		return heldEffort(run, list);
-	const dropped: ResolvedRun = {
-		...run,
-		model: null,
-		payer: windlassProvider(list.defaultModel) ? "key" : "windlass",
-		effort: run.sources.effort === "item" ? run.effort : null,
-		sources: {
-			...run.sources,
-			model: "deployment",
-			payer: "deployment",
-			...(run.sources.effort !== "item" && { effort: "deployment" as const }),
-		},
+export function storedLayers(run: ResolvedRun): RunContext {
+	const own = (key: "model" | "effort") => (run.sources[key] === "item" ? "item" : "account");
+	const fields = usesAccountModels(run.agent)
+		? (["model", "effort"] as const)
+		: (["machineModel", "machineEffort"] as const);
+	const layers: Record<"account" | "item", RunSettings> = {
+		account: { harness: run.agent, place: run.place },
+		item: {},
 	};
-	return heldEffort(dropped, list);
+	layers[own("model")][fields[0]] = run.model;
+	layers[own("effort")][fields[1]] = run.effort;
+	return layers;
 }
 
 /**
@@ -373,32 +326,82 @@ export function runAtPlace(run: ResolvedRun, list: PlaceList | null | undefined)
 export const runsOnMachine = (run: Pick<ResolvedRun, "place">): boolean => run.place !== "hosted";
 
 /**
- * Store a filed model and effort under the agent they belong to, including an inherited agent. Either one pins that
- * agent on the item: a default worked out again later (`withConnectedDefault`) could name another, which ignores them.
+ * A model and effort chosen at filing, under the agent the item resolves to (an inherited one included): the model as
+ * the one saved id (`canonicalModelId`). Either one pins that agent on the item: a default worked out again later
+ * (`withConnectedDefault`) could name another agent, which the choice was not made for.
  */
-export function filedAgentSettings(context: RunContext, model: string | null, effort: string | null): RunSettings {
-	const agent = agentLayerOf(runLayers(context))?.[1].harness ?? "windlass";
-	const settings = usesAccountModels(agent) ? { model, effort } : { machineModel: model, machineEffort: effort };
-	return model || effort ? { harness: agent, ...settings } : settings;
+export function filedChoice(context: RunContext, model: string | null, effort: string | null): RunSettings {
+	const agent = agentLayerOf(runLayers(context))?.[1].harness ?? DEFAULT_AGENT;
+	const saved = { model: canonicalModelId(agent, model) ?? model, effort };
+	return model || effort ? { harness: agent, ...saved } : saved;
 }
 
-/** Model IDs belong to their agent. A planning model at any layer takes precedence over the resolved Windlass build model. */
+/** The run as its settings give it, held to no list: a saved model goes as saved. `runFor` and `shownRun` hold it to a place. */
 export function resolveRun(
 	context: RunContext,
 	role: RunRole,
 	part?: Pick<PlanSubtask, "agent" | "needs">,
 ): ResolvedRun {
+	return shownRun(context, role, null, part);
+}
+
+/** A model and the effort saved beside it in one layer, as an old or a new row keeps them. */
+interface SavedPair {
+	model?: string | null;
+	effort?: string | null;
+	/** The agent whose spelling the model is in; none for the one saved id, which Windlass's own spelling also reads as. */
+	from?: HarnessId;
+	/** Saved for the run's agent: it goes as saved where no list is known, and is a choice where the item made it. */
+	own: boolean;
+}
+
+/**
+ * What a layer saves for `agent`, in the order to try. Old rows keep two models: Windlass's in `model`, another
+ * agent's in `machineModel`, which belongs to the agent in scope at the layer. Each agent reads its own first, then
+ * the other, so one saved model serves whichever agent runs. A filing writes `model` for the agent it pins.
+ */
+function savedPairs(layer: RunSettings, source: Source, scope: HarnessId, agent: HarnessId): SavedPair[] {
+	const same = scope === agent;
+	const filed = source === "item";
+	const account = usesAccountModels(agent);
+	const machine = { model: layer.machineModel, effort: layer.machineEffort, from: scope, own: same };
+	const saved = { model: layer.model, effort: layer.effort, own: account ? same || !filed : same && filed };
+	return account ? (same ? [saved] : [saved, machine]) : [machine, saved];
+}
+
+/**
+ * The one rule: the run for `role`, each layer's saved model read as one id (`canonicalModelId`) and given to the
+ * run's agent in its spelling at the place (`runnableModelId`, with `given`: the place's lists). What the person chose
+ * for this item or part (`sources` "item") stays, to be judged. What came from a saved default gives way:
+ * - a saved model the agent cannot run at the place is left out, with the effort saved beside it, so the next saved
+ *   layer's model applies, else the agent's default there;
+ * - a model saved for another agent runs only where the run's agent's list is known and has it;
+ * - a saved effort goes where the model that runs does not take it, or is not the one saved beside it for this role
+ *   (a review role's effort is saved with the review model).
+ * A model listed as it was saved runs as saved: Windlass's `openai/x`, picked from its key's list, stays on the key
+ * though the plan lists `x` (`movesToPlan`), until Windlass's Pay with decides between them.
+ *
+ * It is the run as shown or judged where it runs; a session's run comes from `runFor`, which is this with the brand.
+ * Where the agent's list is not known (none given, or a stand-in), nothing saved is judged.
+ */
+export function shownRun(
+	context: RunContext,
+	role: RunRole,
+	given: PlaceList | null | undefined,
+	part?: Pick<PlanSubtask, "agent" | "needs">,
+): ResolvedRun {
 	const layers = runLayers(context);
 	if (part) {
 		const { agent, needs } = part;
+		const own = usesAccountModels(agent?.harness)
+			? (["model", "effort"] as const)
+			: (["machineModel", "machineEffort"] as const);
 		layers.push([
 			"item",
 			{
 				harness: agent?.harness,
-				model: agent?.harness && usesAccountModels(agent.harness) ? agent.model : undefined,
-				machineModel: agent?.model,
-				effort: agent?.effort,
-				machineEffort: agent?.effort,
+				[own[0]]: agent?.model,
+				[own[1]]: agent?.effort,
 				hostedSize: needs?.hostedSize,
 				profile: needs?.profile,
 				machineProfile: needs?.profile,
@@ -406,7 +409,7 @@ export function resolveRun(
 		]);
 	}
 
-	// The final place selects the profile column. A machine model belongs to the agent in scope at its layer.
+	// The final place selects the profile column.
 	const priority = [...layers].reverse();
 	const placeLayer = priority.find(([, settings]) => settings.place != null);
 	const planning = PLANNING_ROLES.has(role);
@@ -414,7 +417,8 @@ export function resolveRun(
 	// The planner and the reviewer run the item's agent, the one that builds. The plan's critic and the summary are Windlass's.
 	const agentLayer = implementation || role === "reviewer" || role === "planner" ? agentLayerOf(layers) : undefined;
 	const place = placeLayer?.[1].place ?? "hosted";
-	const agent = agentLayer?.[1].harness ?? "windlass";
+	const agent = agentLayer?.[1].harness ?? DEFAULT_AGENT;
+	const account = usesAccountModels(agent);
 	const values: RunValues = {
 		place,
 		fallback: "wait",
@@ -440,25 +444,78 @@ export function resolveRun(
 		values[key] = value;
 		sources[key] = source;
 	}
-	let layerAgent: HarnessId = "windlass";
+	// The agent's list at the place; none where it is not known, or is a stand-in.
+	const list = (account ? given && !given.standIn && given : given?.agents?.[agent]) || null;
+	const effortsOf = (model: string | null) => list?.models.find(m => m.id === (model ?? list.defaultModel))?.efforts;
+	/** A pair's model as the agent runs it here; undefined where it saves none, or it gives way. */
+	const named = ({ model: raw, from, own }: SavedPair, chosen: boolean): string | undefined => {
+		if (raw == null) return undefined;
+		const saved = canonicalModelId(from ?? DEFAULT_AGENT, raw);
+		if (own && (chosen || !list)) {
+			const ids = saved ? agentModelIds(agent, saved) : [];
+			return ids.includes(raw) ? raw : (ids[0] ?? raw);
+		}
+		if (!list) return undefined;
+		const offered = list.models.map(m => m.id);
+		if (own && offered.includes(raw)) return raw;
+		const id = runnableModelId(agent, saved, { offered, plan: list.plan ?? true });
+		return id === "default" ? undefined : id;
+	};
+	let scope: HarnessId = DEFAULT_AGENT;
+	let review: [string, Source] | undefined;
+	// The model saved beside the effort that runs.
+	let beside: string | undefined;
 	for (const [source, layer] of layers) {
-		layerAgent = layer.harness ?? layerAgent;
+		scope = layer.harness ?? scope;
 		set("fallback", layer.placeFallback, source);
 		set("size", layer.hostedSize, source);
 		set("profile", place === "hosted" ? layer.profile : layer.machineProfile, source);
-		if (usesAccountModels(agent)) {
-			set("model", layer.model, source);
-			set("effort", planning ? (layer.reviewEffort ?? layer.effort) : layer.effort, source);
-		} else if (agent === layerAgent) {
-			set("model", layer.machineModel, source);
-			set("effort", layer.machineEffort, source);
+		const chosen = source === "item";
+		const pairs = savedPairs(layer, source, scope, agent).map(pair => ({ pair, model: named(pair, chosen) }));
+		// The planning model is Windlass's own choice; another agent's planner or reviewer runs it where its list has it.
+		const planned = { model: layer.reviewModel, effort: layer.reviewEffort, own: account };
+		if (planning) pairs.unshift({ pair: planned, model: named(planned, chosen) });
+		const build = pairs.find(found => found.pair !== planned && found.model !== undefined);
+		set("model", build?.model, source);
+		if (pairs[0]?.pair === planned && pairs[0].model !== undefined) review = [pairs[0].model, source];
+		for (const found of pairs) {
+			const { effort, own } = found.pair;
+			const runs = found.pair === planned ? found.model !== undefined : found === build;
+			// Saved for this agent, it stays unless its model gave way; saved for another, it goes with its model where that takes it.
+			const kept = own
+				? found.pair.model == null || found.model !== undefined
+				: runs && !!effort && !!effortsOf(found.model!)?.includes(effort);
+			if (effort == null || !kept) continue;
+			set("effort", effort, source);
+			beside = found.model;
+			break;
 		}
 	}
-	// The planning model is one of Windlass's: another agent's planner or reviewer keeps the model its builder runs.
-	if (planning && usesAccountModels(agent)) {
-		const review = priority.find(([, layer]) => layer.reviewModel != null);
-		if (review) set("model", review[1].reviewModel, review[0]);
+	// A planning model at any layer takes precedence over the build model.
+	if (review) set("model", review[0], review[1]);
+	if (list && account && values.effort && sources.effort !== "item") {
+		const takes = effortsOf(values.model);
+		if ((beside && beside !== values.model) || (takes && !takes.includes(values.effort))) {
+			values.effort = null;
+			sources.effort = "deployment";
+		}
 	}
 	if (agent === "windlass" && windlassProvider(values.model ?? undefined)) set("payer", "key", sources.model);
 	return { ...values, sources };
+}
+
+/**
+ * The saved Windlass models (`model`, `reviewModel` of the saved layers) that run on a key today and that the plan at
+ * the place also lists: the choices that move from the key to the plan once Windlass's Pay with decides what pays,
+ * plan first. Empty for every account but one with both the plan and the key whose saved model was a key pick.
+ */
+export function movesToPlan(context: RunContext, list: PlaceList | null | undefined): string[] {
+	if (!list || list.standIn) return [];
+	const offered = list.models.map(m => m.id);
+	const saved = [context.account, context.repository, ...Object.values(context.repositories ?? {})]
+		.flatMap(layer => [layer?.model, layer?.reviewModel])
+		.filter((id): id is string => !!id && offered.includes(id));
+	const onPlan = (id: string) =>
+		runnableModelId(DEFAULT_AGENT, canonicalModelId(DEFAULT_AGENT, id), { offered, plan: list.plan ?? true });
+	return [...new Set(saved.filter(id => onPlan(id) !== id))];
 }

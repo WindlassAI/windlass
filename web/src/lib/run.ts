@@ -14,8 +14,11 @@ import {
 } from "@contract";
 import {
 	deploymentSize,
+	hostedAgentLists,
+	resolveRun,
 	withConnectedDefault,
 	shownRun,
+	type PlaceList,
 	type ResolvedRun,
 	type RunRole,
 	type RunSettings,
@@ -28,6 +31,8 @@ import { usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import type { Connections } from "../../../server/src/sandbox/connected-default.js";
 
 export type RunSource = ResolvedRun["sources"]["place"];
+/** Windlass's list where it has not been read: it judges nothing of Windlass, and carries the other agents' lists. */
+const UNREAD: PlaceList = { standIn: true, defaultModel: "", models: [] };
 const ORDER: RunSource[] = ["deployment", "account", "repository", "item"];
 
 export function runOf(
@@ -55,7 +60,10 @@ export function runOf(
 		// An item's parts run at its default, which its planner's work decides as much (server: the item's role).
 		role === "part" ? "planner" : role,
 	);
-	return shownRun(context, role, layers.offered);
+	// On Hosted the other agents' lists are what pays for them there, as the server's launch reads them (`placeListOf`).
+	const paying = resolveRun(context, role).place === "hosted" ? layers.connections?.credentials : undefined;
+	const offered = layers.offered ?? (paying ? UNREAD : null);
+	return shownRun(context, role, offered && paying ? { ...offered, agents: hostedAgentLists(paying) } : offered);
 }
 
 /** The strongest source among some of the run's parts: an item's choice over a repository's over yours. */

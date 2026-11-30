@@ -22,7 +22,7 @@
 
 import {
 	deploymentSize,
-	filedAgentSettings,
+	filedChoice,
 	partRun,
 	resolveRun,
 	runPlace,
@@ -36,6 +36,7 @@ import {
 	runFor,
 	type PlacedAt,
 	type PlacedRun,
+	type PlaceList,
 	runsOnMachine,
 	startedOn,
 } from "../factory/resolve-run.js";
@@ -445,8 +446,8 @@ export interface ItemSessionInput {
 }
 export interface MakeSession {
 	(owner: UserProfile, input: CreateSessionInput, item: ItemSessionInput): Promise<SessionSummary>;
-	/** The account's Windlass models as they can be paid for at a place (`modelsOf`), which a session's run is held to (`runFor`). */
-	accountModels(demo: boolean, place: { onMachine: boolean }): Promise<ModelList>;
+	/** The account's models as they can be paid for at a place (`placeListOf`), which a session's run is held to (`runFor`). */
+	accountModels(demo: boolean, place: { onMachine: boolean }): Promise<ModelList & PlaceList>;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1231,7 +1232,7 @@ async function makeItem(
 	// Where nothing is saved or chosen, what the account's connections give now; kept once the item starts on it.
 	const current = child ? context : await withConnections(c, profile, context, role);
 	// A model and effort chosen belong to the agent that runs them: the one the item resolves to, the default included.
-	if (context.item && !child) Object.assign(context.item, filedAgentSettings(current, input.model, input.effort));
+	if (context.item && !child) Object.assign(context.item, filedChoice(current, input.model, input.effort));
 	// The run at the place it resolves to, held to that place's list (`placedRun`).
 	const run = child?.resolved ?? (await placedRun(profile, current, role, makeSession));
 	const job: DefaultBuilder = {

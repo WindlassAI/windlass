@@ -3,6 +3,7 @@ import type { AccountDefaults, MachineSummary, ModelPlanStatus } from "@contract
 import { describe, expect, it } from "vitest";
 import type { Connections } from "../../../server/src/sandbox/connected-default.js";
 import type { ConnectionInputs } from "./connections";
+import { hostedAgentLists, runFor } from "../../../server/src/factory/resolve-run";
 import { payerWords, runOf } from "./run";
 
 const plan: ModelPlanStatus = {
@@ -112,5 +113,31 @@ describe("the agent with nothing saved or chosen", () => {
 		// A chosen agent runs where it is signed in, not on the machine another agent is.
 		const chosen = runOf({ connections: given, item: { harness: "codex" } });
 		expect([chosen.place, chosen.agent]).toEqual([{ machine: "m_nas" }, "codex"]);
+	});
+});
+
+describe("one saved model, whichever agent runs", () => {
+	it("is shown as the server launches it: held to the agent's own list on Hosted, as saved where none is known", () => {
+		const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-4-5"] };
+		const given = connections([key]);
+		const account = { model: "anthropic/claude-sonnet-4-5" } as AccountDefaults;
+		// Windlass's key pick, with Claude Code chosen for the item: the family's current model, which the key's list has.
+		const shown = runOf({ connections: given, account, item: { harness: "claude" } });
+		const lists = { defaultModel: "", models: [], standIn: true as const, agents: hostedAgentLists(given.credentials) };
+		const launched = runFor({ account, item: { harness: "claude" } }, "builder", lists, "hosted");
+		expect([shown.agent, shown.model]).toEqual(["claude", "sonnet"]);
+		expect([launched.agent, launched.model]).toEqual([shown.agent, shown.model]);
+		// On a machine the agent's list is the machine's own, not read here: a model saved for another agent does not apply.
+		const mac = machineOf("mac", ["claude"]);
+		const there = runOf({
+			connections: connections([key], [mac]),
+			account,
+			item: { harness: "claude", place: { machine: "m_mac" } },
+		});
+		expect([there.agent, there.model]).toEqual(["claude", null]);
+		// Its own saved model that Hosted's list does not have gives way; with nothing connected it is shown as saved.
+		const own = { harness: "claude", machineModel: "haiku" } as AccountDefaults;
+		expect(runOf({ connections: given, account: own }).model).toBeNull();
+		expect(runOf({ account: own }).model).toBe("haiku");
 	});
 });

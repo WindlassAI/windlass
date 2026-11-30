@@ -8,7 +8,8 @@ import {
 	resolveDefaultPlace,
 } from "../../../server/src/factory/default-place";
 import {
-	filedAgentSettings,
+	filedChoice,
+	hostedAgentLists,
 	runAgent,
 	resolveRun,
 	runPlace,
@@ -5568,9 +5569,12 @@ export function createMockItems(deps: MockItemsDeps) {
 				Object.assign(
 					filed,
 					{ reviewModel: input.reviewModel },
-					filedAgentSettings(context, input.model ?? null, input.effort ?? null),
+					filedChoice(context, input.model ?? null, input.effort ?? null),
 				);
-				const resolved = runFor(context, role, offered, filedAt === "hosted" ? "hosted" : "machine");
+				// On Hosted with the other agents' lists there, as the server's launch reads them (`placeListOf`).
+				const paying = filedAt === "hosted" ? deps.connections(auth)?.credentials : undefined;
+				const lists = paying ? { ...offered, agents: hostedAgentLists(paying) } : offered;
+				const resolved = runFor(context, role, lists, filedAt === "hosted" ? "hosted" : "machine");
 				input.model = resolved.model ?? undefined;
 				input.effort = resolved.effort ?? undefined;
 				const policy = !input.place ? deps.defaultPlace(auth, input.repository.id) : undefined;

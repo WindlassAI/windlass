@@ -885,7 +885,7 @@ test("a part refused for good at review waits for nothing, whether or not its ag
 test("a saved model and effort that a place's list does not take give way there; one chosen for the item is judged", async () => {
 	const { standInModels, unpaidPlanModels, checkItemEffort } = await import("../account-models.js");
 	const { windlassModels } = await import("./harnesses.js");
-	const { partRun, runAtPlace, runFor } = await import("../factory/resolve-run.js");
+	const { partRun, runFor, shownRun, storedLayers } = await import("../factory/resolve-run.js");
 	// The ordinary account: a ChatGPT sign-in, plans off on Hosted, one Anthropic key. Its saved default is a ChatGPT
 	// model with an effort, natural for someone who runs Windlass on their machine.
 	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
@@ -900,8 +900,8 @@ test("a saved model and effort that a place's list does not take give way there;
 		// The run at the place (`runFor`): the saved model goes, and the effort saved with it.
 		const run = runFor(context, "builder", hosted, "hosted");
 		assert.deepEqual([run.model, run.effort], [null, null], layer);
-		// The same rule on a run whose layers are gone (`runAtPlace`) agrees.
-		const stored = runAtPlace(resolveRun(context, "builder"), hosted);
+		// The same rule on a run whose layers are gone (`storedLayers`) agrees.
+		const stored = shownRun(storedLayers(resolveRun(context, "builder")), "part", hosted);
 		assert.deepEqual([stored.model, stored.effort], [null, null], layer);
 		// On a machine the sign-in pays: the saved model and effort run as saved.
 		const there = runFor({ [layer]: saved, item: { place: { machine: "m" } } }, "builder", account, "machine");
@@ -911,7 +911,11 @@ test("a saved model and effort that a place's list does not take give way there;
 	const effortOnly = runFor({ account: { effort: "high" } }, "builder", hosted, "hosted");
 	assert.equal(effortOnly.effort, null);
 	// An effort the person chose for this item stays, and launch refuses it in words.
-	const chosen = runAtPlace(resolveRun({ account: saved, item: { effort: "high" } }, "builder"), hosted);
+	const chosen = shownRun(
+		storedLayers(resolveRun({ account: saved, item: { effort: "high" } }, "builder")),
+		"part",
+		hosted,
+	);
 	assert.equal(chosen.effort, "high");
 	assert.throws(() => checkItemEffort(hosted, hosted.defaultModel, chosen.effort, false), /takes no reasoning effort/);
 

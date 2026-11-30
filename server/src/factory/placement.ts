@@ -20,7 +20,7 @@ import {
 	partLayers,
 	partRun,
 	runAgent,
-	runAtPlace,
+	storedLayers,
 	runsOnMachine,
 	shownRun,
 	type PlaceList,
@@ -67,8 +67,8 @@ const MACHINE_PROFILES: readonly SandboxProfileId[] = ["docker-hardened", "docke
 export interface AgentModels {
 	/** Windlass's on a machine, where the ChatGPT sign-in always pays: the account's list. */
 	windlass?: ModelList | null;
-	/** Windlass's on Hosted (`modelsOf` with the place). Absent: the same as on a machine. */
-	windlassHosted?: ModelList | null;
+	/** Windlass's on Hosted, with the other agents' lists there (`placeListOf`). Absent: the same as on a machine. */
+	windlassHosted?: (ModelList & Pick<PlaceList, "agents">) | null;
 	machines?: Record<string, Partial<Record<HarnessId, ModelList>>>;
 }
 
@@ -87,12 +87,14 @@ export function keptWindlassLists(kept: WindlassLists | undefined, models: Agent
 		// A stand-in in place of a list that could not be read never replaces a known one, as null does not.
 		if (list?.standIn && next[key]) continue;
 		if (list) {
-			const { defaultModel, standIn } = list;
-			next[key] = {
+			const read = ({ defaultModel, standIn, models, plan }: PlaceList): PlaceList => ({
 				defaultModel,
 				...(standIn && { standIn }),
-				models: list.models.map(({ id, efforts }) => ({ id, efforts })),
-			};
+				...(plan !== undefined && { plan }),
+				models: models.map(({ id, efforts }) => ({ id, efforts })),
+			});
+			const agents = Object.entries((list as PlaceList).agents ?? {}).map(([id, own]) => [id, read(own)]);
+			next[key] = { ...read(list), ...(agents.length && { agents: Object.fromEntries(agents) }) };
 		} else if (list === null && next[key] === undefined) next[key] = null;
 	}
 	return JSON.stringify(next) === JSON.stringify(kept ?? {}) ? kept : next;
@@ -668,7 +670,7 @@ export function choosePlacement(
 		// The part at this place from the feature's settings and its own choices, as its launch there makes it
 		// (`partRunFor`): a saved model or effort this place's list does not take gives way to its default; one chosen
 		// for the item or the part is judged. A row stored without the feature's settings has only its stored run
-		// (`runAtPlace`). It is judged as a part: a repair resolves the same (`resolveRun`, `DEFAULT_ROLES`).
+		// (`storedLayers`). It is judged as a part: a repair resolves the same (`resolveRun`, `DEFAULT_ROLES`).
 		const list = windlassListAt(inventory.models, place.kind === "machine");
 		const prefer = place.kind === "hosted" ? "hosted" : place.machineId;
 		const here = { ...task, place: { prefer, reason: "" } };
@@ -676,7 +678,7 @@ export function choosePlacement(
 			task.resolved &&
 			(inventory.defaults
 				? shownRun(partLayers(inventory.defaults, here, "part", undefined, inventory.connections), "part", list, here)
-				: runAtPlace(task.resolved, list));
+				: shownRun(storedLayers(task.resolved), "part", list));
 		// With no list (it could not be read), a saved model or effort is not judged as if chosen: launch decides.
 		const judged = placed && {
 			...runAgent(placed),

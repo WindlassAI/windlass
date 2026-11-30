@@ -378,7 +378,15 @@ import {
 	userActor,
 } from "./internal.js";
 import { boundedText, type UserVars, type UserCtx } from "./user/state.js";
-import { chatgptPlan, modelInput, modelsOf, signinActions, writeActorProfile, type ModelsCtx } from "./user/signin.js";
+import {
+	chatgptPlan,
+	modelInput,
+	modelsOf,
+	placeListOf,
+	signinActions,
+	writeActorProfile,
+	type ModelsCtx,
+} from "./user/signin.js";
 import { readUsage, sizesOf, queueOverageReport, usageActions } from "./user/usage.js";
 export { itemSharing, readUsage } from "./user/usage.js";
 
@@ -1549,7 +1557,7 @@ export async function agentModels(c: CreateCtx & { key: string[] }): Promise<Age
 	// Windlass's at each place, as `makeSession` lists them there: on a machine the account's, on Hosted placed.
 	const [windlass, windlassHosted, machines] = await Promise.all([
 		profile ? modelsOf(c, profile.demo, { onMachine: true }).catch(() => null) : null,
-		profile ? modelsOf(c, profile.demo, { onMachine: false }).catch(() => null) : null,
+		profile ? placeListOf(c, profile.demo, { onMachine: false }).catch(() => null) : null,
 		machineModelLists(c, [...c.vars.machines.values()], id => machineHarnesses[id].subtasks),
 	]);
 	return { windlass, windlassHosted, machines };
@@ -1872,7 +1880,7 @@ function itemSession(c: CreateCtx): MakeSession {
 		(profile: UserProfile, input: CreateSessionInput, item: ItemSessionInput) =>
 			makeSession(c, profile, input, null, item),
 		{
-			accountModels: (demo: boolean, place: { onMachine: boolean }) => modelsOf(c, demo, place),
+			accountModels: (demo: boolean, place: { onMachine: boolean }) => placeListOf(c, demo, place),
 		},
 	);
 }

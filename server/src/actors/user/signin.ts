@@ -18,7 +18,8 @@ import {
 	writeChatgptSignIn,
 } from "../../credentials/plans.js";
 import { accountLabel, chatgptPlanLabel } from "../../credentials/plan-labels.js";
-import type { ChatgptPlan } from "../../credentials/index.js";
+import { type ChatgptPlan, hostedCredentials } from "../../credentials/index.js";
+import { hostedAgentLists } from "../../factory/resolve-run.js";
 import { errorText } from "../../util.js";
 import { SandboxUserError, type AccessToken, type ChatgptAccount } from "../../sandbox/api.js";
 import { type SealedTokenAnswer, type SignInAnswer, problemOf, tokenSubject } from "../../signin/directory.js";
@@ -94,6 +95,16 @@ export async function modelsOf(c: ModelsCtx, demo: boolean, place?: { onMachine:
 			c.keepAwake((async () => (await getSignIns()).commands.models(await (await signIn(c)).accessToken()))()),
 	});
 	return windlassModels(account, keys);
+}
+
+/**
+ * `modelsOf` at a place as a run is held to it (`runFor`): on Hosted with the other agents' lists there, from what
+ * pays for them (`hostedAgentLists`). On a machine their lists are the machine's own, read where the run is placed.
+ */
+export async function placeListOf(c: ModelsCtx, demo: boolean, place: { onMachine: boolean }) {
+	const list = await modelsOf(c, demo, place);
+	if (demo || place.onMachine) return list;
+	return { ...list, agents: hostedAgentLists(await hostedCredentials(c.db, c.key[0]!)) };
 }
 
 /**
