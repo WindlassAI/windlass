@@ -1262,7 +1262,6 @@ async function clientCheck(state: string) {
 	const secrets = { env: {}, passEnv: [], redactor };
 	const input = { prompt: "secret:" + secret, secrets };
 	const guards: Partial<RunTurnInput>[] = [
-		{ servers: [{ name: "user", definition: {} }] },
 		{ secrets: { ...secrets, passEnv: ["FIXTURE"] } },
 		{ script: { responses: [] } },
 		{ onEvent() {} },
