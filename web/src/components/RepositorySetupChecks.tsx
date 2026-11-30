@@ -200,6 +200,18 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 					<p>
 						{publication.files.join(" · ")} · {publication.pull.state}
 					</p>
+					{data.diagnosis?.draftOverMcp && (
+						<p>
+							Draft filed over MCP: any process in the sandbox may have filed these guides, not only the drafting agent.
+							Read them as instructions future agents will follow before merging.
+						</p>
+					)}
+					{data.diagnosis?.reviewOverMcp && (
+						<p>
+							Review filed over MCP: any process in the sandbox may have filed it, so it is not an independent check of
+							these guides.
+						</p>
+					)}
 					{check?.result && (
 						<p>
 							<a className="link" href={check.result.url} target="_blank" rel="noreferrer">
@@ -216,7 +228,7 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 									“{text.slice(0, 60)}
 									{text.length > 60 && "…"}”
 								</strong>{" "}
-								{n.decision?.question}{" "}
+								<span>The agent asks: {n.decision?.question}</span>{" "}
 								<Select<"" | "keep" | "drop">
 									className="setup-answer"
 									aria-label={`Decision on “${text.slice(0, 60)}”`}
@@ -402,7 +414,7 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 											<p>
 												{decision.reason} {decision.verdict === "secret" && "Replace this secret."}
 											</p>
-											{decision.question && <p>{decision.question}</p>}
+											{decision.question && <p>The agent asks: {decision.question}</p>}
 											{decision.uses.map((u, i) => (
 												<p key={i}>
 													{u.path}:{u.line} · {u.evidence}

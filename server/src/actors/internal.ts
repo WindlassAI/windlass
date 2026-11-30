@@ -255,6 +255,9 @@ export interface UserInternal {
 		installation: GithubId,
 		source: string,
 	): Promise<void>;
+	internalSetupPushed(session: string, unopened: import("../repo-setup/types.js").SetupUnopened): Promise<void>;
+	internalSetupStarted(session: string, attempt: string): Promise<"renewed" | "ended" | "taken">;
+	internalSetupUnopenedGone(session: string, unopened: import("../repo-setup/types.js").SetupUnopened): Promise<void>;
 	internalReadinessResult(
 		session: string,
 		attempt: string,

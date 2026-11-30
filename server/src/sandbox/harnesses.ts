@@ -116,6 +116,8 @@ const MCP_PLATFORM_TOOLS = tools(
 	"fetch_base",
 	"file_plan",
 	"file_review",
+	"file_repo_setup",
+	"file_repo_setup_review",
 );
 
 export const WINDLASS_CAPABILITIES: HarnessCapabilities = Object.freeze({
@@ -1001,7 +1003,8 @@ export const takesServersInSessionNew = (caps: HarnessCapabilities): boolean =>
 
 /**
  * Whether a turn may have the person's own MCP servers and the values they read, for any agent: never a planning,
- * plan critic, summary or readiness turn (`planner`), nor a reviewer's, which work on what the platform gives them.
+ * plan critic, summary or readiness turn (`planner`; readiness covers a repository's setup session, unattended and
+ * run by the platform), nor a reviewer's, which work on what the platform gives them.
  */
 export const turnTakesOwnServers = (turn: { planner: boolean; reviewer: boolean }): boolean =>
 	!turn.planner && !turn.reviewer;

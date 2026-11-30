@@ -20,10 +20,12 @@ import {
 	hostedPayer,
 	keyProviders,
 	machineHarness,
+	usesAccountModels,
 	WINDLASS_KEY_PROVIDERS,
 } from "../../../server/src/sandbox/harnesses.js";
 import { payWithFor } from "../../../server/src/pay-with.js";
-import type { Connections } from "../../../server/src/sandbox/connected-default.js";
+import { type Connections, connectedDefault } from "../../../server/src/sandbox/connected-default.js";
+import { windlassCredentials, windlassRefusal } from "../../../server/src/sandbox/availability.js";
 import type { ReportedHarness } from "./acp";
 import { clockTime } from "./format";
 import { SOURCE_NAMES } from "./models";
@@ -335,4 +337,16 @@ export function anyAgentConnected(inputs: ConnectionInputs, machines: readonly M
 		hostedCredentialsFrom(inputs).length > 0 ||
 		machines.some(machine => machine.harnesses?.some(entry => entry.signIn === "token"))
 	);
+}
+
+/**
+ * Why the agent the server runs by default cannot launch anywhere (`connectedDefault`), in the launch check's sentence
+ * (`windlassRefusal`); null where it launches. The default falls back to Windlass on Hosted only where nothing connected
+ * runs anything at any place, so only that case is judged here.
+ */
+export function defaultRefusal(connections: Connections, machinesOffered: boolean): string | null {
+	const chosen = connectedDefault(connections);
+	// Only an agent on the account's own models (Windlass) is the fallback; any other was picked because it runs.
+	if (!usesAccountModels(chosen.harness) || chosen.place) return null;
+	return windlassRefusal(windlassCredentials(connections, false, machinesOffered));
 }

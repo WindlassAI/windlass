@@ -47,6 +47,30 @@
  *               the person (`reach` "asked"): never unasked, never "for this session" (agent-session.ts,
  *               `agentPublish`). A rogue call reaches a question the person answers, which says the call
  *               may not be the agent's.
+ *   file_repo_setup, file_repo_setup_review
+ *               a repository setup's draft guides and skills, and its reviewer's verdicts on them. Any process in
+ *               the sandbox may file either. A filing is checked against the repository tree at the commit setup
+ *               scanned (repo-setup/publish.ts, `checkSetupFiling`, which reads that tree once and each file at
+ *               most once a turn): every path, link and command it names must exist there, a line with a saved
+ *               secret or private details is refused (`privateLine`), and no command it submits is run but a
+ *               single `test -f` or `ls --` path check. Nothing of the sandbox's user is pushed: the transport user
+ *               makes the commit itself (github/git.ts `buildCommit`), from a shallow fetch of the parent, the
+ *               accepted bytes the server sends (each blob id computed on the server, every file a regular file,
+ *               no filter or attribute applied), the earlier publication's paths put back from the scanned
+ *               commit, and the platform's author and message; git's listing of that commit is checked against the
+ *               draft before the push (repo-setup/commit-check.ts: one commit on the expected parent, only the
+ *               accepted paths, no other header, the message byte for byte). Those checks are the bound, not the
+ *               owner's reading of the pull request: the dated setup branch is pushed to the repository itself,
+ *               public at once on a public repository, and CI that runs on pushes or pull requests runs on it
+ *               before anyone reads it. A rogue draft therefore puts wrong but checked guide text (paths and
+ *               commands that exist in the tree) on that branch, under a commit only the platform wrote. The
+ *               sandbox's processes are stopped before the review and the revision. The review is weaker over MCP
+ *               than through Windlass: what the draft turn wrote outside the workspace (the agent's home and
+ *               settings) is still there for the review turn, and a process started during the review may file
+ *               it. So a draft or a review filed over MCP is said to be so where the owner reads it
+ *               (`SetupDiagnosis.draftOverMcp`, `reviewOverMcp`, the pull request's description). At most
+ *               `SETUP_FILINGS` filings are checked a phase (repo-setup/phase.ts), whoever makes them. With notes
+ *               selected, what is stored and shown of a filing never repeats its lines (`SetupPhase.filed`).
  *
  * The tool replies carry no credentials and are sent only while the turn runs. The timeline says of every push, fetch and
  * publish that came over MCP that any process in the sandbox may have made it (agent-publish.ts,
@@ -112,8 +136,8 @@ export type PlatformToolHandler = (call: TurnPublishRequest, signal: AbortSignal
  * `considerCritic`). A plan only becomes work once the owner approves it.
  */
 export const TOOL_REACH: Readonly<Record<PlatformTool, "sandbox" | "asked" | "host">> = Object.freeze({
-	file_repo_setup: "host",
-	file_repo_setup_review: "host",
+	file_repo_setup: "sandbox",
+	file_repo_setup_review: "sandbox",
 	[REPORT_TOOL]: "sandbox",
 	[ASK_TOOL]: "sandbox",
 	[SECRET_TOOL]: "sandbox",
@@ -138,7 +162,8 @@ export const MCP_TOOLS = Object.freeze(
 export const MCP_LIMITS: Readonly<Partial<Record<PlatformTool, number>>> = Object.freeze({
 	[PUSH_TOOL]: 5,
 	[FETCH_BASE_TOOL]: 3,
-	// A plan the platform refuses is answered with why, so the planner files again: a few tries a turn.
+	// A plan the platform refuses is answered with why, so the planner files again: a few tries a turn. Setup's
+	// filings are bounded by their phase, which says when its limit was reached (repo-setup/phase.ts, `SETUP_FILINGS`).
 	[PLAN_TOOL]: 3,
 	[REVIEW_TOOL]: 1,
 });

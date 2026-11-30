@@ -251,6 +251,46 @@ test("without a ChatGPT plan Windlass offers the keys' models alone and starts o
 	assert.equal(windlassModels(account, [anthropic]).models.length, none.models.length + anthropic.models.length);
 });
 
+test("with one connection, repository setup runs on the agent it pays for, in an isolation that agent runs in", async () => {
+	const { resolveRun, setupContext } = await import("../server/src/factory/resolve-run.js");
+	const { availableProfiles, credentialsOf } = await import("../server/src/sandbox/availability.js");
+	const { findProfile } = await import("../server/src/sandbox/profiles.js");
+	const profiles = (["e2b", "e2b-open", "daytona"] as const).map(id => ({
+		...findProfile(id),
+		available: true,
+		platformKeys: true as const,
+	}));
+	const setup = (credential: import("../server/src/sandbox/harnesses.js").HostedCredential | null, chatgpt = false) => {
+		const hosted = credential ? [credential] : [];
+		const connections = {
+			credentials: hosted,
+			chatgpt: { connected: chatgpt, plansAllowed: true },
+			machines: [],
+			hosted: profiles,
+		};
+		const { agent } = resolveRun(setupContext({}, connections), "setup");
+		const place = { kind: "hosted" as const, profiles };
+		return { agent, profiles: availableProfiles({ agent, role: "setup", place, credentials: credentialsOf(hosted) }) };
+	};
+	// Windlass wherever it can be paid for, in any isolation.
+	assert.deepEqual(setup(null, true), { agent: "windlass", profiles: ["e2b", "e2b-open", "daytona"] });
+	// A key pays for Windlass with a model it lists for it (`windlassKeyModels`).
+	assert.deepEqual(setup({ provider: "openai", checkedAt: 1, models: ["gpt-5.5"] }), {
+		agent: "windlass",
+		profiles: ["e2b", "e2b-open", "daytona"],
+	});
+	// A Claude plan alone: Claude Code, in Open isolation only.
+	assert.deepEqual(setup({ provider: "anthropic", plan: true, checkedAt: 1 }), {
+		agent: "claude",
+		profiles: ["e2b-open", "daytona"],
+	});
+	// A ChatGPT plan connected for hosted Codex, with no Windlass sign-in: Codex.
+	assert.deepEqual(setup({ provider: "openai", plan: true, checkedAt: 1 }), {
+		agent: "codex",
+		profiles: ["e2b-open", "daytona"],
+	});
+});
+
 /**
  * The connect routes and the connect-codes actor with an in-memory stand-in for the actor client: users'
  * actors (credentials) and the requests table, each reached with the params the caller passes.

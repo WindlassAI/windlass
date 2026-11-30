@@ -10,7 +10,7 @@ import "./check-secret.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +21,7 @@ import { sleep, waitFor } from "./check-wait.js";
 import { GithubStandin } from "./github-standin.js";
 import { readProvenance, windlassSigned } from "./issue-intake-fixture.js";
 import { loginHttp } from "./login-http.js";
+import { removeDir, stopChild, stopEngine } from "./check-cleanup.js";
 
 const origin = "http://127.0.0.1:5173";
 /** How long a repeat files nothing after its item ended, in the server under test. */
@@ -288,7 +289,6 @@ async function delivery() {
 		cwd: fileURLToPath(new URL("../server", import.meta.url)),
 		stdio: process.env.WLP_HOOK_CHECK_LOG ? "inherit" : "ignore",
 	});
-	const stopped = new Promise(resolve => child.once("exit", resolve));
 	try {
 		await waitFor(
 			"platform HTTP",
@@ -634,10 +634,10 @@ async function delivery() {
 			assert.equal((await owner.hooks()).find(found => found.id === hook.hook.id)!.problem, null);
 		});
 	} finally {
-		child.kill("SIGTERM");
-		await stopped;
+		await stopChild(child);
+		await stopEngine(storage);
 		await github.stop();
-		rmSync(storage, { recursive: true, force: true });
+		await removeDir(storage);
 	}
 }
 

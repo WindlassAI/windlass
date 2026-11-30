@@ -1,7 +1,7 @@
 import { isAddressed } from "../codehost/address.js";
 import { VERIFIED_NAME } from "./checks.js";
 import type { GithubId } from "../contract.js";
-import { decimalId, githubId, ownApp } from "./ids.js";
+import { decimalId, githubId, ownApp, SETUP_BRANCH } from "./ids.js";
 import { sourceCaps } from "../sources/registry.js";
 
 /** The edge keeps just the inputs to a later lookup. GUID and receipt time come from the route. */
@@ -10,7 +10,15 @@ type InstallationSender = { senderId: GithubId | null };
 type Fields = {
 	issues: { issue: number; sender: Sender; label?: string };
 	issue_comment: { issue: number; sender: Sender; commentId: string; body: string; isPullRequest: boolean };
-	pull_request: { pr: number; head: string; base?: string; merged: boolean; setupGuides?: true; toDefault?: true };
+	pull_request: {
+		pr: number;
+		head: string;
+		base?: string;
+		merged: boolean;
+		setupGuides?: true;
+		setupBranch?: string;
+		toDefault?: true;
+	};
 	/** A push to the repository's default branch, for its prepared environments (environments.ts). */
 	push: { head: string; base?: string };
 	pull_request_review: { pr: number; reviewId: string; state: string; body: string; commitId: string; sender: Sender };
@@ -134,7 +142,10 @@ export function edge(
 						...(target && action !== "ready_for_review" && { base: target }),
 						merged: pull.merged,
 						...(action === "closed" &&
-							/^windlass\/repo-setup-\d{8}$/.test(str(obj(pull.head).ref)) && { setupGuides: true as const }),
+							SETUP_BRANCH.test(str(obj(pull.head).ref)) && {
+								setupGuides: true as const,
+								setupBranch: str(obj(pull.head).ref),
+							}),
 						...(pull.merged === true &&
 							action === "closed" &&
 							str(obj(pull.base).ref) !== "" &&
