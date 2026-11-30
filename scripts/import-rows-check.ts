@@ -14,6 +14,9 @@ import "./check-secret.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { IMPORT_SUBJECT } from "../server/src/auth.js";
@@ -31,6 +34,8 @@ import {
 import { rowParts, wireBytes } from "../server/src/import/wire.js";
 import { type ImportPolicy, importRow } from "../server/src/import/policy.js";
 import { migratedColumns } from "../server/src/import/schema.js";
+import { listFiles, untar } from "../server/src/import/read.js";
+import { tarWriter } from "../server/src/export/writer.js";
 import { actorOfPath, mergedRows, planFor, type Scope } from "../server/src/import/scope.js";
 import { registry } from "../server/src/registry.js";
 import { issueServiceToken } from "../server/src/tokens.js";
@@ -523,4 +528,28 @@ test("parts: joined whole once the last is in, nothing written before; out of or
 				.join(""),
 			JSON.stringify(emoji),
 		);
+});
+
+test("an export's tar stream unpacks as written, long names included; a path out of the export is refused", async t => {
+	const chunks: Buffer[] = [];
+	const writer = tarWriter({
+		write: (chunk: Buffer, done: (error?: Error | null) => void) => (chunks.push(chunk), done()),
+	});
+	const long = `actors/agentSession/${"u".repeat(60)}/${"s%2F".repeat(30)}.jsonl`;
+	await writer.file("manifest.json", Buffer.from('{"format":"windlass-export"}\n'));
+	await writer.file(long, Buffer.from("x".repeat(1500)));
+	await writer.close();
+	const root = await mkdtemp(join(tmpdir(), "wlp-untar-"));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	await untar(Buffer.concat(chunks), root);
+	assert.deepEqual((await listFiles(root)).sort(), [long, "manifest.json"].sort());
+	assert.equal(await readFile(join(root, long), "utf8"), "x".repeat(1500));
+	const evil: Buffer[] = [];
+	const header = Buffer.alloc(512);
+	header.write("../escape", 0);
+	header.write("0000644\0", 100);
+	header.write("00000000001\0", 124);
+	header.write("0", 156);
+	evil.push(header, Buffer.alloc(512), Buffer.alloc(1024));
+	await assert.rejects(untar(Buffer.concat(evil), root), /not an export's/);
 });

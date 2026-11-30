@@ -322,12 +322,62 @@ age -d -i windlass-backup.agekey engine-….tar.gz.age | tar -tz | wc -l
 
 Inside the archive: `manifest.json`, then one JSON-lines file per actor under `actors/<type>/<key parts>.jsonl`, starting with the actor's schema as SQLite reports it and ending with per-table counts and SHA-256s. It also holds `bucket.jsonl`, the bucket objects rows point at (listed, not copied), and `errors.jsonl`, with actors that could not be read, tables that changed while they were read, and index rows with no actor or the reverse. The manifest names the platform commit, the engine version, per-type counts and every file's hash. It also lists the sealing key ids in use: a restore needs a sealing ring holding all of them. Sealed values stay ciphertext; the keys are never in an export. Live, transient and derived tables (running turns, nonces, caches) are left out. Each actor is consistent on its own: a session up to the timeline position recorded when its read began, an item's row, effects and events from one transaction. Different actors are read minutes apart. The engine archive remains the consistent copy.
 
-Reading an asleep actor wakes it, and a wake does its usual recovery work (due effects, webhook re-sync, timers). Measure a run on a drill stack before scheduling one nightly. A run stops starting new actors after `SELFHOST_BACKUP_EXPORT_MAX_MINUTES`, and its manifest then says `"complete": false` and where it stopped. Import is not built yet.
+Reading an asleep actor wakes it, and a wake does its usual recovery work (due effects, webhook re-sync, timers). Measure a run on a drill stack before scheduling one nightly. A run stops starting new actors after `SELFHOST_BACKUP_EXPORT_MAX_MINUTES`, and its manifest then says `"complete": false` and where it stopped. An export is imported with `server/src/import.ts` ([Application import](#application-import)).
 
 ```sh
 export SELFHOST_BACKUP_ENV=/home/ops/.config/windlass-platform/live/backup.env
 deploy/selfhost/export.sh "$stack" && deploy/selfhost/offsite.sh "$stack"
 ```
+
+### Application import
+
+`server/src/import.ts` loads an export into a stack, run in its server container like the export. It is the way back from an export alone, when the engine archives are unusable, or onto a different engine. By default it goes only into an empty stack: a fresh engine volume with no actor of an exported type.
+
+What the stack needs beyond the export:
+
+- The sealing ring. It must hold every key id that `manifest.json` lists under `sealing.keyIds`, in `WLP_SIGNIN_KEYS`, `WLP_SIGNIN_KEY`, or `WLP_SECRET`/`WLP_SECRET_KEYS` when no separate sealing key was set. The import checks this before writing anything and names the missing ids. Uids never change, since sealed values are bound to them.
+- The same GitHub App, OAuth clients and bucket as the source, or the restored connections and session backups are of no use.
+
+For every actor in the export, the import:
+
+1. creates it with its own key and holds it (`import_hold`);
+2. writes its rows by its export rule;
+3. reads every table back and compares counts and SHA-256s with what it wrote.
+
+A held actor does nothing on its own:
+
+- its wake stops before any outbound work: no item effects, webhook drains, schedule timers, turn take-up or GitHub sync;
+- reads work;
+- actions that would start work answer `restoring`.
+
+What a restore changes on purpose:
+
+- **Token generation** goes up by one, so every user signs in again.
+- **Sessions** come back idle, with no sandbox. The next turn restores the workspace from the bucket copy.
+- **Billing usage** is marked as already reported.
+- **Machines** come back removed, so their owners pair them again. `--keep-pairings` keeps them for a restore on the same domain.
+- **API tokens** are kept.
+- **Schedule handles** are written empty, and each actor sets its timers again on release.
+- **Index rows** that name an actor the export lacks are left out and reported.
+
+Running the same import again changes nothing. `--resume` goes on with one that stopped.
+
+```sh
+server=$(dc ps -q server)
+age --decrypt -i /secure/windlass-backup.agekey export-….tar.gz.age | gzip -dc |
+  docker exec -i -w /app/server "$server" node --import tsx src/import.ts --tar --report /tmp/import-report.json
+# Look at what came back (a held actor answers reads), then let it act:
+docker exec -w /app/server "$server" node --import tsx src/import.ts --release-only x_…
+```
+
+The report, the last line on stdout, gives counts per type, any mismatch, failed actor or orphan index row, and partial-restore conflicts. Exit 0 and `IMPORT PASS` mean every actor was read back as written. `--release` releases straight after a fully matching import. Release before pointing users at the stack, after checking what came back: for example a restored work item's pending effects, such as an auto-merge decided against the world as it was at export time.
+
+A partial restore takes only part of an export:
+
+- `--uid U[,U2]` restores those users' own actors and merges their rows into the shared directories (sign-in identities, billing customers, linked accounts, GitHub, Linear, Jira and Slack links) by key. It leaves their API tokens out.
+- `--session U/S` restores one session into its account; repeat it for more. The account must be in the target.
+
+By default a partial restore also goes only into an empty stack. `--into-live` lets it into a live one, for support (bringing back a deleted session, for example). There it never overwrites an actor that exists, keeps the target's directory rows where keys collide (reported as conflicts), and holds what it restores until `--release-only X --uid U` or `--session U/S` releases just those actors.
 
 ### Restore
 
@@ -344,6 +394,40 @@ It tags the source's engine and server images as `wlp-drill-engine:drill` and `w
 ```sh
 SELFHOST_BACKUP_AGE_IDENTITY=/secure/windlass-backup.agekey \
   deploy/selfhost/drill.sh "$live_stack" /path/to/engine-….tar.gz.age
+```
+
+### Import drill
+
+`import-drill.sh source-stack.env <export>` proves an application export imports, without touching the source stack. The export is a path or a basename under `SELFHOST_BACKUP_DIR`, or in the bucket, for the source's project (`SELFHOST_RESTORE_SOURCE_PROJECT` selects another). It needs `SELFHOST_BACKUP_AGE_IDENTITY`. `fetch-export.sh` fetches it, checks its `.sha256`, decrypts it and decompresses it into the drill's private directory.
+
+The drill reads the source env file the way `drill.sh` does and keeps only what must match:
+
+- the engine origin, issuer generation and admin token;
+- `WLP_SECRET`, the sign-in key and any older key rings.
+
+It writes a separate stack env file and server env file. The server has no outside credentials, uses fake sandboxes and has demo sign-in off, and the stack is checked before it starts.
+
+How it differs from `drill.sh`:
+
+- **Engine:** an empty `wlp-drill-import_import-<uuid>` volume, not a restored one.
+- **Project:** `wlp-drill-import` (`SELFHOST_DRILL_PROJECT`).
+- **Ports:** 36441 and 36421 (`SELFHOST_DRILL_HTTP_PORT`, `SELFHOST_DRILL_GATEWAY_PORT`).
+- **Engine CPU cap:** 1 by default (`SELFHOST_DRILL_ENGINE_CPUS`), since an empty engine has no start-up clean-up.
+
+Once the stack is up, the drill:
+
+1. pipes the export into `src/import.ts --tar` in the drill server, niced;
+2. requires `IMPORT PASS`;
+3. requires the engine's actor count for every exported type to equal the manifest's;
+4. reads one account (`SELFHOST_DRILL_UID`, default the first user) through the server's service credentials and checks it is still held.
+
+It never releases: restored actors hold sealed Slack, Linear, Jira and GitLab tokens, which the drill's ring opens, and a released actor could act with them. It always removes its containers, volume, image tags and files, and prints `IMPORT DRILL PASS` or `IMPORT DRILL FAIL`.
+
+A partial export (`"complete": false`) is refused unless `SELFHOST_IMPORT_DRILL_ALLOW_INCOMPLETE=1`. The load guard (`SELFHOST_DRILL_MAX_LOAD`) and wait timeouts are the same as `drill.sh`'s. Run it when the host is idle.
+
+```sh
+SELFHOST_BACKUP_AGE_IDENTITY=/secure/windlass-backup.agekey \
+  deploy/selfhost/import-drill.sh "$live_stack" export-….tar.gz.age
 ```
 
 `deploy/selfhost/check-offsite.sh [archive-copy]` checks `offsite.sh` and the download side of `restore.sh` offline, against a loopback S3 stand-in and throwaway keys.
