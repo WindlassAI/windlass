@@ -164,6 +164,8 @@ export interface RunReview {
 	open?: EarlierFinding[];
 	/** The fingerprint of the blocking roots a fix was last started for. */
 	lastOpen?: string | null;
+	/** The builder was given a review's questions to answer in this run: the next `needs_person` asks the person. */
+	questioned?: true;
 	/** This round's filing, once filed: what "Hand it over as it is" keeps. */
 	filed?: { id: string; trustedApproval?: boolean } & CheckReview;
 	/** The run's last filing before this round, which this round's head has none of until it files. */

@@ -507,7 +507,7 @@ prompt stays either way.
 | What a webhook was sent, always | `makeItem`, from the item's webhook binding | `the webhook “Sentry prod”` |
 | CI logs | the `ci_fix` plan | `CI logs of abc1234` |
 | G4 feedback with any writer other than the item's person (`batch.others`) | `takeFeedback` | `GitHub feedback from @a, @b` |
-| The second reviewer's findings | `reviewFixPlan`, and the points riding along with feedback (`personFirst`) | `the second reviewer's findings on abc1234` |
+| The second reviewer's findings | `reviewFixPlan`, the builder's round of the reviewer's questions (`reviewQuestionsText`), and the points riding along with the person's own feedback (`personFirst`) | `the second reviewer's findings on abc1234` |
 | Every reviewer turn (the builder's report), with the item's own sources | `nextTurn` for `to: "review"` | `the builder's report on pull request #7` |
 | Subtask reports: the feature's summary turn, a re-plan after a stopped subtask, the reviewer of a feature | those plans | `reports of the feature's subtasks` |
 | A subtask's task: its feature's sources, and the reports of the subtasks before it | `internalChildRequest`, `internalFeatureChild` | `reports of earlier subtasks` |
@@ -573,7 +573,11 @@ permitted setup secrets. Review commands follow the reviewer's profile. It reads
 evidence, builder's report and owner's decisions; both sessions count toward the item's budget.
 
 A single item's blocking findings go back to its builder, then through checks, CI and review again.
-A request for a person becomes a question. A feature's review is advisory. When there is no
+A request for a person goes to the builder first, once in a run (`RunReview.questioned`): it answers the
+reviewer's questions, and the item asks its person only when the next review still needs them, or when the
+builder asks with `ask_person`. Feedback held during the review that has another writer waits for that fix
+turn and is taken in its own run after its CI (`afterCi`) or at handover; the person's own feedback goes
+first with the reviewer's points. A feature's review is advisory. When there is no
 reviewer, the item hands over with the reason. Auto-merge requires a Windlass host-tool approval
 from a command-sandboxed reviewer. A review filed over MCP cannot authorize it.
 

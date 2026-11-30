@@ -1051,6 +1051,23 @@ export function reviewFixText(review: FixReview, person = false, earlier?: Earli
 	);
 }
 
+/**
+ * The builder's turn after a review that says it needs the person: the builder gets its questions first, and the person is
+ * asked only what is left when the next review still needs them. The reviewer's words are quoted data.
+ */
+export function reviewQuestionsText(review: FixReview, earlier?: EarlierFinding[]): string {
+	const sha = review.head.slice(0, 7);
+	return [
+		`The second agent reviewed your commit ${sha} (review round ${review.round}) and has open questions about it. They come to you first: the person you work for is asked only what you cannot settle.`,
+		TRUST,
+		...reviewQuote(review, earlier),
+		"Answer each question from what the code, the task, its acceptance criteria and the repository settle. Where the answer means the work should change, change it on the same branch, within this task. Fix any blocking finding too, and run your checks as usual.",
+		"Do not guess at a decision that is the person's to make. In your report's concerns, say for each question what you settled and how, and state plainly which questions you could not settle and why: the second reviewer reads your report when it reviews again, and the person is asked what is left.",
+		DISAGREE,
+		"File your report and end your turn.",
+	].join("\n\n");
+}
+
 /** A review's findings riding along with feedback from GitHub that goes first: the feedback run's text ends with them. */
 export function reviewAlsoText(review: FixReview, earlier?: EarlierFinding[]): string {
 	return [

@@ -1051,7 +1051,7 @@ function reviewingFeature() {
 	return reviewFeature(item).item;
 }
 
-function featureFiling(item: ReturnType<typeof approved>, root?: string) {
+function featureFiling(item: ReturnType<typeof approved>, root?: string, question?: string) {
 	const key = currentKey(item)!,
 		pending = item.run!.review!;
 	return advance(item, {
@@ -1072,7 +1072,7 @@ function featureFiling(item: ReturnType<typeof approved>, root?: string) {
 			at: 10,
 			state: "filed",
 			said: null,
-			recommendation: root ? "changes_requested" : "approve",
+			recommendation: question ? "needs_person" : root ? "changes_requested" : "approve",
 			records: [],
 			notes: [],
 			screenshots: [],
@@ -1089,10 +1089,25 @@ function featureFiling(item: ReturnType<typeof approved>, root?: string) {
 							refs: [],
 						},
 					]
-				: [],
+				: question
+					? [{ kind: "question", text: question }]
+					: [],
 		},
 	});
 }
+
+test("a feature review that needs a person is handed over with its questions, without a fix part or a question", () => {
+	const before = reviewingFeature();
+	const filing = featureFiling(before, undefined, "Should archived pages be indexed?");
+	assert.equal(filing.item.question, null);
+	assert.equal(filing.item.jobs!.length, before.jobs!.length);
+	assert.equal(filing.item.run!.step.kind, "handoff");
+	assert.ok(!filing.item.run!.review!.questioned);
+	const handed = passedFeatureCi(filing.item);
+	assert.equal(handed.item.state, "review");
+	assert.equal(handed.effects.find(e => e.kind === "handoff")?.review, filing.item.run!.review!.filed!.id);
+	assert.equal(filing.item.run!.review!.filed!.recommendation, "needs_person");
+});
 
 test("blocking feature review dispatches a fix part and re-reviews its integrated head after CI", () => {
 	const filing = featureFiling(reviewingFeature(), "r1.f1");
