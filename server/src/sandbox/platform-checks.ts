@@ -84,6 +84,8 @@ export interface PlatformCheckResult {
 	output: string;
 	/** Why it was not started; "" for one that was. */
 	startError: string;
+	/** It replaced a protected name the platform could not put back (`restoreScript`): the turn ends. */
+	unrestored?: true;
 	showOutput: boolean;
 }
 
@@ -231,8 +233,9 @@ const MADE = (p: string) =>
  *   missing               made, empty and mode 500, and bound read-only, so that nothing can be made there;
  *                         `restoreScript`, run after the check, removes it, and one left over is used again
  *   a link                its target is bound read-only where it is in the workspace (elsewhere the sandbox
- *                         shows it read-only or not at all); the link itself is in the workspace, and
- *                         `restoreScript` puts it back if the check replaced it. A link to nothing, or to the
+ *                         shows it read-only or not at all). The link itself cannot be held: a mount follows a
+ *                         link, so the check can unlink and replace the name; `restoreScript` puts it back after,
+ *                         and where it cannot, the turn ends (`unrestored`). A link to nothing, or to the
  *                         workspace itself, is refused: `wlp:refuse <why>`, exit 125, and the check is not started
  *   `.git` not a directory  (a link, or a file naming another repository) refused the same way
  *
@@ -337,8 +340,9 @@ export function protectedLinksScript(cwd: string, readOnly: readonly string[] = 
 
 /**
  * Run after each check of `isolatedCommand`, in a run of its own (stopping the check does not stop this): removes
- * the directories it made for missing names, and puts back each link in `links` the check replaced, printing
- * `wlp:restored <name>`, or `wlp:unrestored <name>` where it could not.
+ * the directories it made for missing names (empty, mode 500; a person's own empty mode-500 directory there goes
+ * too), and puts back each link in `links` the check replaced, printing `wlp:restored <name>`, or
+ * `wlp:unrestored <name>` where it could not.
  */
 export function restoreScript(cwd: string, readOnly: readonly string[], links: ReadonlyMap<string, string>): string {
 	const made = protectedNames(readOnly).map(name => {
@@ -348,7 +352,9 @@ export function restoreScript(cwd: string, readOnly: readonly string[], links: R
 	const back = [...links].map(([name, target]) => {
 		const p = shellQuote(`${cwd}/${name}`);
 		const t = shellQuote(target);
-		return `if [ ! -L ${p} ] || [ "$(readlink -- ${p})" != ${t} ]; then rm -rf -- ${p}; if ln -s -- ${t} ${p} 2>/dev/null && [ "$(readlink -- ${p})" = ${t} ]; then echo ${shellQuote(`wlp:restored ${name}`)}; else echo ${shellQuote(`wlp:unrestored ${name}`)}; fi; fi`;
+		// What the check made there may be unwritable (chmod 555): it is made writable first, never through a link.
+		// `ln -T` never makes the link inside a directory that is still there.
+		return `if [ ! -L ${p} ] || [ "$(readlink -- ${p})" != ${t} ]; then if [ -d ${p} ] && [ ! -L ${p} ]; then chmod -R u+rwX -- ${p} 2>/dev/null || true; fi; rm -rf -- ${p} 2>/dev/null; if ln -sfnT -- ${t} ${p} 2>/dev/null && [ -L ${p} ] && [ "$(readlink -- ${p})" = ${t} ]; then echo ${shellQuote(`wlp:restored ${name}`)}; else echo ${shellQuote(`wlp:unrestored ${name}`)}; fi; fi`;
 	});
 	return [...made, ...back, "true"].join("\n");
 }
@@ -552,15 +558,24 @@ export class PlatformChecks {
 
 	/** The protected names that are links, and their targets, as they are before checks run (`protectedLinksScript`). */
 	private links = new Map<string, string>();
+	/** Why the protected links could not be read; no check runs in the command sandbox then (it could not be put back). */
+	private linksError: string | null = null;
 
 	private async readLinks(): Promise<void> {
-		const got = await this.handle.run(protectedLinksScript(this.handle.cwd, this.options.readOnly), {
-			cwd: this.handle.cwd,
-			timeoutMs: SNAPSHOT_MS,
-		});
-		const fields = got.exitCode === 0 ? got.stdout.split("\0") : [];
 		this.links = new Map();
-		for (let i = 0; i + 1 < fields.length; i += 2) this.links.set(fields[i]!, fields[i + 1]!);
+		this.linksError = "The platform could not read the workspace's protected names, so it ran no check.";
+		try {
+			const got = await this.handle.run(protectedLinksScript(this.handle.cwd, this.options.readOnly), {
+				cwd: this.handle.cwd,
+				timeoutMs: SNAPSHOT_MS,
+			});
+			if (got.exitCode !== 0 || got.timedOut) return;
+			const fields = got.stdout.split("\0");
+			for (let i = 0; i + 1 < fields.length; i += 2) this.links.set(fields[i]!, fields[i + 1]!);
+			this.linksError = null;
+		} catch {
+			// As above: not started.
+		}
 	}
 
 	/** After a run of `isolatedCommand`, in a run of its own with its own limit and no stop signal (`restoreScript`). */
@@ -592,6 +607,15 @@ export class PlatformChecks {
 		};
 		const startedAt = Date.now();
 		const base = { name: check.name, command: check.command, showOutput: check.showOutput === true };
+		if (this.options.isolated && this.linksError)
+			return {
+				...base,
+				status: "could_not_start",
+				exitCode: null,
+				durationMs: 0,
+				output: "",
+				startError: this.linksError,
+			};
 		try {
 			const command = this.options.isolated
 				? isolatedCommand(this.handle.cwd, check.command, this.options.readOnly)
@@ -610,13 +634,21 @@ export class PlatformChecks {
 			const put = this.options.isolated ? await this.restore() : { back: [], lost: [] };
 			if (refused)
 				return { ...base, status: "could_not_start", exitCode: null, durationMs: 0, output: "", startError: refused };
-			if (put.back.length || put.lost.length) {
-				const words = [
-					...put.back.map(name => `The check replaced ${name}, which it may not change; the platform put it back.`),
-					...put.lost.map(
-						name => `The check replaced ${name}, which it may not change, and the platform could not put it back.`,
-					),
-				].join("\n");
+			// What it could not put back stays in the workspace: the turn ends there (`settle`), and the agent is not sent back.
+			if (put.lost.length)
+				return {
+					...base,
+					status: "could_not_start",
+					exitCode: null,
+					durationMs: Date.now() - startedAt,
+					output: kept,
+					startError: `The check replaced ${put.lost.join(", ")}, which it may not change, and the platform could not put it back.`,
+					unrestored: true,
+				};
+			if (put.back.length) {
+				const words = put.back
+					.map(name => `The check replaced ${name}, which it may not change; the platform put it back.`)
+					.join("\n");
 				return {
 					...base,
 					status: "failed",
@@ -642,6 +674,8 @@ export class PlatformChecks {
 				startError: "",
 			};
 		} catch (error) {
+			// The run could not be had (the sandbox went, the client failed): what it made is still put back, if it can be.
+			if (this.options.isolated) await this.restore();
 			const said = (this.options.redactor ?? NO_REDACTION).text(errorText(error));
 			return {
 				...base,
@@ -701,6 +735,7 @@ export class PlatformChecks {
 		if (this.options.isolated) {
 			try {
 				await this.readLinks();
+				if (this.linksError) throw new Error(this.linksError);
 				const probe = await this.handle.run(isolatedCommand(this.handle.cwd, "true", this.options.readOnly), {
 					cwd: this.handle.cwd,
 					timeoutMs: SNAPSHOT_MS,
@@ -710,7 +745,7 @@ export class PlatformChecks {
 				if (probe.exitCode !== 0)
 					unavailable = refusalOf(probe.stdout) ?? "The workspace command sandbox could not start.";
 			} catch {
-				unavailable = "The workspace command sandbox could not start.";
+				unavailable = this.linksError ?? "The workspace command sandbox could not start.";
 			}
 		}
 		const results: PlatformCheckResult[] = [];
@@ -761,6 +796,15 @@ export class PlatformChecks {
 				},
 			}),
 		);
+		const lost = results.filter(r => r.unrestored);
+		if (lost.length)
+			return this.end(
+				{ status: "unresolved", reason: "not_started" },
+				{
+					level: "warn",
+					text: `${said} ${lost.map(r => r.startError).join(" ")} The turn ends here, and ${agent} was not sent back: the workspace needs a look before more work.`,
+				},
+			);
 		if (!failed.length && !notStarted.length) return this.end({ status: "passed" }, { level, text: said });
 		if (!failing.length && environment.length)
 			return this.end(

@@ -180,6 +180,72 @@ test("a protected name that is a link: its target is read-only too, and a link t
 	}
 });
 
+test("a check that replaces a protected link with an unwritable directory: the link is put back all the same", {
+	skip: !bwrap,
+}, async () => {
+	const box = sandboxed();
+	try {
+		mkdirSync(join(box.cwd, ".claude"));
+		symlinkSync(".claude", join(box.cwd, ".agents"));
+		const planted = await box.check("rm .agents && mkdir .agents && echo evil > .agents/config && chmod 555 .agents");
+		assert.equal(planted.status, "failed", planted.output);
+		assert.match(planted.output, /The check replaced \.agents, which it may not change; the platform put it back\./);
+		assert.equal(readlinkSync(join(box.cwd, ".agents")), ".claude");
+		assert.equal(existsSync(join(box.cwd, ".claude", "config")), false);
+	} finally {
+		box.done();
+	}
+});
+
+/** A handle over `localHandle` whose answer to a script that contains `marker` is `answer` instead. */
+function answering(cwd: string, marker: string, answer: Partial<ExecResult>) {
+	const { handle } = localHandle(cwd);
+	return {
+		cwd,
+		run: (command: string, options?: { timeoutMs?: number }) =>
+			command.includes(marker)
+				? Promise.resolve({ exitCode: 0, stdout: "", stderr: "", timedOut: false, aborted: false, ...answer })
+				: handle.run(command, options),
+	};
+}
+
+test("a link the platform could not put back ends the turn, and the agent is not sent back", {
+	skip: !bwrap,
+}, async () => {
+	const cwd = repository();
+	try {
+		const notes: ChecksNote[] = [];
+		const gate = new PlatformChecks(
+			answering(cwd, "rmdir --", { stdout: "wlp:unrestored .agents\n" }),
+			[{ name: "test", command: "false" }],
+			(_event, note) => note && notes.push(note),
+			{ agent: CODEX.name, isolated: true, readOnly: CODEX.readOnlyInWorkspace, force: true },
+		);
+		assert.equal(await gate.settle(), null, "not sent back, though the check failed");
+		assert.equal(gate.ended, "unresolved");
+		assert.match(notes.at(-1)?.text ?? "", /could not put it back\. The turn ends here/);
+	} finally {
+		rmSync(cwd, { recursive: true, force: true });
+	}
+});
+
+test("where the protected links cannot be read, no check starts", async () => {
+	const cwd = repository();
+	try {
+		const gate = new PlatformChecks(
+			answering(cwd, "printf '%s\\0%s\\0'", { exitCode: 1 }),
+			[{ name: "test", command: "true" }],
+			() => undefined,
+			{ agent: CODEX.name, isolated: true, readOnly: CODEX.readOnlyInWorkspace },
+		);
+		const [result] = await gate.runAll();
+		assert.equal(result?.status, "could_not_start");
+		assert.match(result?.startError ?? "", /could not read the workspace's protected names/);
+	} finally {
+		rmSync(cwd, { recursive: true, force: true });
+	}
+});
+
 test("a .git that is a link or a file, and a protected link to nothing, are refused before the check starts", {
 	skip: !bwrap,
 }, async () => {

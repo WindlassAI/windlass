@@ -6864,9 +6864,8 @@ const pushedRun = (head: string) => [
 		isolated: true,
 	});
 	await protectedGate.finishNativeTurn(skipped);
-	const sandboxed = deniedCommands.filter(command => command.includes("/usr/bin/bwrap"));
-	assert.equal(sandboxed.length, 1, "only the probe of the command sandbox");
-	assert.ok(!sandboxed[0]!.includes("npm test"));
+	// Nothing answers there, not even the read of the protected names: no command runs in the sandbox (fail closed).
+	assert.ok(!deniedCommands.some(command => command.includes("/usr/bin/bwrap") || command.includes("npm test")));
 	assert.ok(
 		deniedLog.verified(3, saved, undefined, skipped).run?.checks.every(check => check.status === "could_not_start"),
 	);
