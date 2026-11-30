@@ -117,6 +117,8 @@ export interface MachineSummary extends Partial<MachineDetails> {
 		modeReason?: string;
 		signIn: "token" | "none" | "unknown";
 		signInReason?: string;
+		/** A sandbox of this agent asking for screenshots gets its screenshots image (runner `harness-screenshots`). */
+		screenshots?: true;
 		optionsDigest?: string;
 		optionsCheckedAt?: number;
 		options?: HarnessOptions;

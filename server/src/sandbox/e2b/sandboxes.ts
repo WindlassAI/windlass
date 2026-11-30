@@ -994,10 +994,7 @@ export class E2bProvider implements HostedSandboxProvider {
 	}
 
 	async provision(input: CreateSandboxInput): Promise<string> {
-		if (
-			input.harness &&
-			(!hostedProfiles.includes(input.profile) || input.screenshots || !this.settings.modelRelayOrigin)
-		)
+		if (input.harness && (!hostedProfiles.includes(input.profile) || !this.settings.modelRelayOrigin))
 			throw new SandboxUserError(
 				`${machineHarnesses[input.harness].name} needs the microVM-only profile and a configured model relay.`,
 			);
@@ -1064,7 +1061,7 @@ export class E2bProvider implements HostedSandboxProvider {
 			// A size the deployment lists without its template built at E2B: said with what to do, not as E2B's words alone.
 			if (input.harness && /not.?found|template/i.test(messageOf(error)))
 				throw new Error(
-					`Missing template "${template}". Run sandbox/e2b/build.sh with WLP_E2B_HARNESS=${input.harness}, WLP_E2B_SIZE=${size} and WLP_E2B_HARNESS_IMAGE set to the published harness image.`,
+					`Missing template "${template}". Run sandbox/e2b/build.sh with WLP_E2B_HARNESS=${input.harness}, WLP_E2B_SIZE=${size}${input.screenshots ? ", WLP_SANDBOX_VARIANT=shots" : ""} and WLP_E2B_HARNESS_IMAGE set to the published ${input.screenshots ? "screenshots " : ""}harness image.`,
 				);
 			if (size !== "small" && /not.?found|template/i.test(messageOf(error)))
 				throw new Error(

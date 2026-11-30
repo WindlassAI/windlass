@@ -7,6 +7,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import module from "node:module";
 import os, { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { MachineHarnessId } from "../server/src/contract.js";
 
 const dir = mkdtempSync(join(tmpdir(), "wlp-logs-check-"));
 const calls = join(dir, "calls");
@@ -40,6 +41,7 @@ Object.assign(globalThis, {
 
 const { NO_LOGS, RUNNER_LOGS, helperFlags } = await import("../server/src/sandbox/docker.js");
 const { DockerSandboxes } = await import("../server/src/sandbox/sandboxes.js");
+const { readAgentScreenshots } = await import("../server/src/sandbox/hosted-settings.js");
 const { DockerModelRelay } = await import("../server/src/sandbox/model-relay.js");
 const { DockerSnapshots } = await import("../server/src/sandbox/snapshots.js");
 const { MachineDocker } = await import("../runner/src/policy.js");
@@ -90,14 +92,17 @@ async function check() {
 	assert.deepEqual(logOptions(sessions[0]), NO_LOGS);
 	ok("A hosted Docker session container keeps no log, so the agent cannot fill the host's disk through it.");
 
-	const acp = new DockerSandboxes({
-		machine: null,
-		hostedKeys: true,
-		dataVolume: async () => {
-			throw Error("a hosted harness must not mount user data");
-		},
-		dropDataVolume: async () => {},
-	});
+	const hostedAcp = (agentScreenshots: readonly MachineHarnessId[] = []) =>
+		new DockerSandboxes({
+			machine: null,
+			hostedKeys: true,
+			agentScreenshots,
+			dataVolume: async () => {
+				throw Error("a hosted harness must not mount user data");
+			},
+			dropDataVolume: async () => {},
+		});
+	const acp = hostedAcp();
 	for (const harness of ["claude", "codex", "opencode"] as const) {
 		await acp.create({ uid, sessionId, profile: "docker-hardened", harness });
 		const [args] = started();
@@ -106,6 +111,20 @@ async function check() {
 		assert.ok(!args.includes("-v") && !args.some(arg => /API_KEY|BEARER|OAUTH/.test(arg)));
 	}
 	ok("Hosted Docker provisions each harness image without credentials or shared volumes.");
+	for (const named of [false, true]) {
+		const listing = hostedAcp(
+			readAgentScreenshots(named ? { WLP_HOSTED_AGENT_SCREENSHOTS: "claude,codex,opencode" } : {}),
+		);
+		for (const harness of ["claude", "codex", "opencode"] as const) {
+			await listing.create({ uid, sessionId, profile: "docker-hardened", harness, screenshots: true });
+			const [args] = started();
+			const variable = `WLP_${harness.toUpperCase()}${named ? "_SHOTS" : ""}_IMAGE`;
+			assert.equal(args.at(-1), process.env[variable] || `windlass-platform-${harness}${named ? "-shots" : ""}:dev`);
+		}
+	}
+	ok(
+		"Hosted Docker gives a harness session that takes screenshots the agent's screenshots image only where WLP_HOSTED_AGENT_SCREENSHOTS lists it.",
+	);
 	if (process.argv.includes("--hosted")) return;
 
 	const machine = "m_" + "b".repeat(16);
@@ -134,6 +153,22 @@ async function check() {
 	assert.equal(relaySessions.length, 1);
 	assert.deepEqual(logOptions(relaySessions[0]), NO_LOGS);
 	ok("A runner's relayed Claude session container names the none driver once.");
+	// The runner decides (Executor.agentScreenshots); asked anyway, the provider refuses before starting anything.
+	await assert.rejects(
+		relayed.create({ uid, sessionId, profile: "docker-hardened", harness: "claude", screenshots: true }),
+		/without its image/,
+	);
+	assert.equal(started().length, 0);
+	const withShots = new DockerSandboxes({
+		machine,
+		image: "windlass-platform-claude:check",
+		harnessShotsImage: "windlass-platform-claude-shots:check",
+		harness: "claude",
+		sessionRelay: async () => ({ env: [], nonce: "n".repeat(16) }),
+	});
+	await withShots.create({ uid, sessionId, profile: "docker-hardened", harness: "claude", screenshots: true });
+	assert.equal(started()[0]?.at(-1), "windlass-platform-claude-shots:check");
+	ok("A runner gives an agent's screenshots session its pinned screenshots image, and refuses one it has none of.");
 
 	const snapshots = new DockerSnapshots(machine, "windlass-platform-sandbox:check") as unknown as {
 		locked<T>(image: string, work: () => Promise<T>, busy: T): Promise<T>;
