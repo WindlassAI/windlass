@@ -1,8 +1,9 @@
 /**
  * Writes exported rows (export/actor-tables.ts) back into an actor's SQLite: values decoded from their JSON form,
  * columns matched by name against the target table as SQLite reports it. A column the target does not have fails the
- * write, so nothing is dropped unseen; a column the export lacks takes the target's default. Rows go in with
- * `INSERT OR IGNORE`, so writing the same rows twice changes nothing.
+ * write, so nothing is dropped unseen; a column the export lacks takes the target's default. A row whose key is there
+ * already is left as it is (`ON CONFLICT DO NOTHING`), so writing the same rows twice changes nothing; any other
+ * constraint a row breaks fails the write.
  */
 import type { RawAccess } from "rivetkit/db";
 import type { ExportRow, ExportValue } from "../export/actor-tables.js";
@@ -29,7 +30,7 @@ export async function columnsOf(db: Db, table: string): Promise<string[]> {
 	return info.map(column => column.name);
 }
 
-/** Inserts the rows that are not there yet; answers how many went in and how many were there already. */
+/** Inserts the rows whose key is not there yet; answers how many went in and how many were there already. */
 export async function insertRows(
 	db: Db,
 	table: string,
@@ -45,8 +46,8 @@ export async function insertRows(
 		if (unknown.length) throw new ImportRefusal(`${table} has no column ${unknown.join(", ")}`);
 		const done = await db.execute(
 			names.length
-				? `INSERT OR IGNORE INTO ${quote(table)} (${names.map(quote).join(", ")}) VALUES (${names.map(() => "?").join(", ")}) RETURNING 1 AS n`
-				: `INSERT OR IGNORE INTO ${quote(table)} DEFAULT VALUES RETURNING 1 AS n`,
+				? `INSERT INTO ${quote(table)} (${names.map(quote).join(", ")}) VALUES (${names.map(() => "?").join(", ")}) ON CONFLICT DO NOTHING RETURNING 1 AS n`
+				: `INSERT INTO ${quote(table)} DEFAULT VALUES ON CONFLICT DO NOTHING RETURNING 1 AS n`,
 			...names.map(name => decodeValue(row[name])),
 		);
 		inserted += done.length;

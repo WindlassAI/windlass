@@ -12,7 +12,8 @@ import { postGuideCheck } from "../repo-setup/freshness.js";
 import type { GuideCheckStatus } from "../repo-setup/types.js";
 import { githubApp } from "../github/app.js";
 import { exportPage, exportSchema } from "../export/actions.js";
-import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
 import { githubRepositorySpec } from "../export/specs/integrations.js";
 
 type Item = {
@@ -91,6 +92,11 @@ export const githubRepository = actor({
 		internalExportSchema: c => exportSchema(c, githubRepositorySpec),
 		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
 			exportPage(c, githubRepositorySpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, githubRepositorySpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, githubRepositorySpec, { exportId, table, part }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, githubRepositorySpec, exportId),
 		internalGuideSettings: async (c, head?: string): Promise<GuideCheckStatus> => {
 			requireServiceFor(c, "call");
 			const [row] = await c.db.execute<{ enabled: number }>("SELECT enabled FROM guide_settings");

@@ -23,7 +23,8 @@ import { githubIdKey, type Delivery } from "../github/events.js";
 import type { ActorClient } from "./internal.js";
 import { resolveFiler } from "./issue-intake.js";
 import { exportPage, exportSchema } from "../export/actions.js";
-import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
 import { githubHooksSpec, githubInboxSpec } from "../export/specs/integrations.js";
 import {
 	heldWake,
@@ -34,6 +35,7 @@ import {
 	readHold,
 	releaseActor,
 } from "../import/hold.js";
+import { holdOnCreate, type RestoreInput } from "../import/restore.js";
 
 // https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks
 // Redeliveries have "the same" delivery GUID. This is the inbox primary key.
@@ -724,8 +726,9 @@ function runDrain(c: Ctx) {
 
 export const githubInbox = actor({
 	onBeforeConnect: internalConnection,
-	onCreate: c => {
+	onCreate: async (c, input?: RestoreInput) => {
 		if (!githubIdKey(c.key)) c.destroy();
+		else await holdOnCreate(c, "githubInbox", input);
 	},
 	db: db({
 		onMigrate: async db => {
@@ -751,6 +754,11 @@ export const githubInbox = actor({
 		internalExportSchema: c => exportSchema(c, githubInboxSpec),
 		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
 			exportPage(c, githubInboxSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, githubInboxSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, githubInboxSpec, { exportId, table, part }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, githubInboxSpec, exportId),
 		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
 		internalImportStatus: c => holdStatus(c),
 		// The release wakes the inbox, and its wake drains what is due and arms the timer for the rest.
@@ -914,8 +922,9 @@ async function runSweep(c: Ctx) {
 
 export const githubHooks = actor({
 	onBeforeConnect: internalConnection,
-	onCreate: c => {
+	onCreate: async (c, input?: RestoreInput) => {
 		if (c.key.length !== 1 || c.key[0] !== "app") c.destroy();
+		else await holdOnCreate(c, "githubHooks", input);
 	},
 	db: db({
 		onMigrate: async db => {
@@ -968,6 +977,11 @@ export const githubHooks = actor({
 		internalExportSchema: c => exportSchema(c, githubHooksSpec),
 		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
 			exportPage(c, githubHooksSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, githubHooksSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, githubHooksSpec, { exportId, table, part }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, githubHooksSpec, exportId),
 		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
 		internalImportStatus: c => holdStatus(c),
 		// The release wakes the directory, and its wake sweeps when no timer is set.

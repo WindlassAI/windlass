@@ -30,7 +30,8 @@ import { serverSealer } from "../signin/seal.js";
 import { type HasClient, isActorGone, userActor } from "./internal.js";
 import { surfaceAccountsOf } from "./surface-accounts.js";
 import { exportPage, exportSchema } from "../export/actions.js";
-import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
 import { userGitlabSpec } from "../export/specs/integrations.js";
 
 const STATE_TTL = 10 * 60_000;
@@ -275,6 +276,11 @@ export const userGitlab = actor({
 		internalExportSchema: c => exportSchema(c, userGitlabSpec),
 		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
 			exportPage(c, userGitlabSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, userGitlabSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, userGitlabSpec, { exportId, table, part }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, userGitlabSpec, exportId),
 		internalGitlabAccess: async (
 			c,
 			projectId: string,

@@ -17,7 +17,8 @@ import type { Registry } from "../registry.js";
 import type { HasClient } from "./internal.js";
 import { replyGitlabUnlinked, resolveFiler } from "./issue-intake.js";
 import { exportPage, exportSchema } from "../export/actions.js";
-import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
 import { gitlabInboxSpec } from "../export/specs/integrations.js";
 import {
 	heldWake,
@@ -28,6 +29,7 @@ import {
 	readHold,
 	releaseActor,
 } from "../import/hold.js";
+import { holdOnCreate, type RestoreInput } from "../import/restore.js";
 
 const refusals = new AddressBudget(config.httpLimits.webhookRefusals);
 const refuse = (request: Request, status: number) => {
@@ -201,6 +203,7 @@ const runDrain = (c: Ctx) => {
 
 export const gitlabInbox = actor({
 	onBeforeConnect: internalConnection,
+	onCreate: (c, input?: RestoreInput) => holdOnCreate(c, "gitlabInbox", input),
 	db: db({
 		onMigrate: async db => {
 			await db.execute(
@@ -227,6 +230,11 @@ export const gitlabInbox = actor({
 		internalExportSchema: c => exportSchema(c, gitlabInboxSpec),
 		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
 			exportPage(c, gitlabInboxSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, gitlabInboxSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, gitlabInboxSpec, { exportId, table, part }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, gitlabInboxSpec, exportId),
 		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
 		internalImportStatus: c => holdStatus(c),
 		// The release wakes the inbox, and its wake drains what is due and arms the timer for the rest.

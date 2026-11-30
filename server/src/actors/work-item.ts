@@ -193,7 +193,8 @@ import {
 import type { DefaultBuilder, ItemFacts } from "./user-items.js";
 import { isLaunchRefusal } from "../sandbox/availability.js";
 import { exportPage, exportSchema } from "../export/actions.js";
-import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
 import { workItemSpec } from "../export/specs/work-item.js";
 import {
 	heldWake,
@@ -4914,6 +4915,11 @@ export const workItem = actor({
 		internalExportSchema: c => exportSchema(c, workItemSpec, read => queued(c, () => c.db.transaction(tx => read(tx)))),
 		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
 			exportPage(c, workItemSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, workItemSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, workItemSpec, { exportId, table, part }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, workItemSpec, exportId),
 		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
 		internalImportStatus: c => holdStatus(c),
 		// The release wakes the item, and its wake performs the due effects and arms the schedule for the rest.
