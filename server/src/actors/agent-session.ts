@@ -1,6 +1,7 @@
 // agentSession owns one sandbox and its turns, keyed by [uid, sessionId].
 // The active turn holds credentials in memory. The timeline queue commits redacted items
 // and runner receipts in order so reconnects resume after the last durable sequence.
+import { errorText } from "../util.js";
 import { digest } from "../sandbox/snapshot-key.js";
 import { actor, event, UserError } from "rivetkit";
 import { PUBLISH_SESSION, publishUnaskedProblem, publishAsksEveryTime } from "../agent-publish.js";
@@ -107,6 +108,7 @@ import { AcpPromptRequired } from "../sandbox/acp-harness.js";
 import { initialSessionModes } from "../sandbox/profiles.js";
 import { codexModes, innerModesReason } from "../sandbox/codex-modes.js";
 import {
+	chatgptPays,
 	windlassProvider,
 	hostedKeyMessage,
 	selectedKey,
@@ -331,11 +333,25 @@ function liveMeta(c: Ctx): SessionMeta {
 	return meta;
 }
 
-/** `WLP_PLAN_USERS` leaves this user out: hosted Windlass on the ChatGPT plan is refused. */
-export const CHATGPT_PLAN_OFF =
-	"Your ChatGPT plan isn't enabled for hosted runs on this account. Run this agent on your own machine, or choose a model of a Settings key (such as openai/…).";
-const CHATGPT_PLAN_MISSING =
-	"Connect your ChatGPT plan to run Windlass here: run npx @windlassai/cli connect codex, or choose a model of a Settings key (such as openai/…).";
+/**
+ * Nothing pays for Windlass's `model` at the session's place: the launch check's sentence and code (`windlassRefusal`),
+ * from what the account connects now.
+ */
+async function windlassUnpaid(c: Ctx, meta: SessionMeta, model: string): Promise<UserError> {
+	const onMachine = meta.place.kind === "machine";
+	// The turn is refused either way; where the account's connections cannot be read, it says so rather than fail raw.
+	const sentence = await userActor(c, meta.uid)
+		.internalWindlassRefusal({ model, onMachine })
+		.catch((error: unknown) => {
+			console.warn(`[wlp] windlass.refusal_unread uid=${meta.uid} session=${meta.sessionId}: ${errorText(error)}`);
+			return null;
+		});
+	return new UserError(
+		sentence ??
+			`Nothing connected could be found to pay for ${model} with Windlass here. Check Connections, then try again.`,
+		{ code: "harness_signed_out" },
+	);
+}
 
 /**
  * Hosted Windlass's unqualified models run on the ChatGPT plan, pinned like any plan and behind the same kill switch
@@ -354,14 +370,15 @@ async function chatgptPlanCredential(
 	const answer = await userActor(c, meta.uid).internalTurnPayer({ sessionId: meta.sessionId, model, keyOnce });
 	// The key Pay with chose ("use my key" this once, or the rule) pays whether or not the plan could.
 	if (answer && "pay" in answer.decision && answer.ref && !answer.ref.plan) return payerCredential(meta, answer, model);
-	if (!plansAllowed(meta.uid)) {
-		// The person sees CHATGPT_PLAN_OFF; the operator, the setting that decides it.
-		console.log(`[wlp] plan.off uid=${meta.uid} session=${meta.sessionId}: WLP_PLAN_USERS does not name this user`);
-		throw new UserError(CHATGPT_PLAN_OFF, { code: "harness_signed_out" });
-	}
 	const ref = { provider: "openai", plan: true } as const;
-	const generation = await modelKeyActor(c, meta.uid).internalCredentialGeneration(ref);
-	if (!generation) throw new UserError(CHATGPT_PLAN_MISSING, { code: "chatgpt_required" });
+	// The sign-in, whether or not it may pay on Hosted; `chatgptPays` decides, as for the default and at launch.
+	const generation = await modelKeyActor(c, meta.uid).internalCredentialGeneration(ref, true);
+	if (!generation || !chatgptPays({ connected: true, plansAllowed: plansAllowed(meta.uid) }, false)) {
+		// The person hears what the launch check says; the operator, the setting that decides it.
+		if (generation)
+			console.log(`[wlp] plan.off uid=${meta.uid} session=${meta.sessionId}: WLP_PLAN_USERS does not name this user`);
+		throw await windlassUnpaid(c, meta, model);
+	}
 	if (answer) return payerCredential(meta, answer, model);
 	return { model, key: { ...ref, generation } };
 }
@@ -392,7 +409,7 @@ async function machineChatgptPlan(c: Ctx, meta: SessionMeta, model: string): Pro
 	if (meta.demo || meta.environmentBuild) return { model };
 	const ref = { provider: "openai", plan: true } as const;
 	const generation = await modelKeyActor(c, meta.uid).internalCredentialGeneration(ref, true);
-	if (!generation) throw new UserError(CHATGPT_PLAN_MISSING, { code: "chatgpt_required" });
+	if (!generation) throw await windlassUnpaid(c, meta, model);
 	return { model, key: { ...ref, generation } };
 }
 
@@ -447,13 +464,14 @@ export async function turnCredential(
 			return machineChatgptPlan(c, meta, model);
 		}
 		const generation = await modelKeyActor(c, meta.uid).internalCredentialGeneration({ provider });
-		if (!generation) throw new UserError(hostedKeyMessage(harness, model), { code: "harness_signed_out" });
+		if (!generation) throw await windlassUnpaid(c, meta, model);
 		return { model, key: { provider, generation } };
 	}
 	if (hosted) {
 		if (harness === "opencode" && model === "default") model = meta.harnessModels?.defaultModel ?? model;
 		const answer = await userActor(c, meta.uid).internalTurnPayer({ sessionId: meta.sessionId, model, keyOnce });
-		if (!answer) throw new UserError(hostedKeyMessage(harness, model), { code: "harness_signed_out" });
+		if (!answer)
+			throw new UserError(hostedKeyMessage(harness, model, plansAllowed(meta.uid)), { code: "harness_signed_out" });
 		return payerCredential(meta, answer, model);
 	}
 	const machineName = c.vars.runner?.known?.name || meta.machineName || "your machine";

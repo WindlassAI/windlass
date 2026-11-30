@@ -755,8 +755,7 @@ export async function takeCredential(
 		active.credential ??
 		(await t.hooks.turnCredential(c, meta, offered, meta.model, signal, run?.credential, false).catch(error => {
 			if (error instanceof PlanWaitError) return planWait(meta, active.item, error);
-			if (!(error instanceof UserError) || !["harness_signed_out", "chatgpt_required"].includes(String(error.code)))
-				throw error;
+			if (!(error instanceof UserError) || error.code !== "harness_signed_out") throw error;
 			return refuseItemPolicy(active.item, error.message);
 		}));
 	const { key } = credential;

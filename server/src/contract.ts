@@ -156,13 +156,21 @@ export interface ModelChoice {
 
 /** Account-specific model and effort choices, cached by the user actor. */
 export interface ModelList {
-	/** An unavailable list has neither a fresh answer nor a cached account list. */
-	source: "account" | "harness" | "demo" | "signed-out" | "unavailable";
+	/**
+	 * An unavailable list has neither a fresh answer nor a cached account list. `plans-off`: the ChatGPT sign-in is
+	 * connected but cannot pay at this place (`WLP_PLAN_USERS` on Hosted), so only the keys' models are listed.
+	 */
+	source: "account" | "harness" | "demo" | "signed-out" | "plans-off" | "unavailable";
 	models: ModelChoice[];
 	/** The model a session starts on where nothing else says: one of `models`. */
 	defaultModel: string;
 	/** When the plan's list was read, ms since the epoch; null for the stand-in. */
 	fetchedAt: number | null;
+	/**
+	 * The platform's stand-in makes up the list in place of a plan's list that could not be read (`standInModels` with
+	 * "unavailable"): it knows nothing of the account, so a saved model is not held to it (`shownRun`).
+	 */
+	standIn?: true;
 }
 
 /** What the web app needs to know of the deployment's GitHub App. */
