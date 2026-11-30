@@ -179,8 +179,9 @@ import {
 	busy,
 	PlanWaitError,
 } from "./agent-session/common.js";
+import { machinePaysWith } from "../pay-with.js";
 import type { PayerAnswer } from "./user-payer.js";
-import { hostedChatgptStep, machineChatgptPays, machinePaysWith, payWithChoseKey } from "../paying.js";
+import { hostedChatgptStep, machineChatgptPays, payWithChoseKey } from "../paying.js";
 import { readSecrets, sessionRedactor } from "./agent-session/secrets.js";
 import { childSetupSeed } from "./agent-session/setup.js";
 import {
@@ -399,7 +400,7 @@ async function machineChatgptPlan(c: Ctx, meta: SessionMeta, model: string): Pro
 	return { model, key: { ...ref, generation } };
 }
 
-/** Whether Pay with decides a plan agent's turn on a machine (paying.ts, where the page and its test read it too). */
+/** Whether Pay with decides a plan agent's turn on a machine (pay-with.ts, where launch's machine listing asks it too). */
 export { machinePaysWith };
 
 /**

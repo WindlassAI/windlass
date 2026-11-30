@@ -53,15 +53,18 @@ export function useConnectionInputs(): {
 	const { client, explain, platform } = useApp();
 	const auth = useAuth();
 	const chatgpt = useChatgpt();
-	const [read, setRead] = useState<Pick<ConnectionInputs, "keys" | "plans"> | null>(null);
+	const [read, setRead] = useState<Pick<ConnectionInputs, "keys" | "plans" | "payWith"> | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	useEffect(
 		() =>
 			watchModelChanges(isCurrent => {
-				readKeysAndPlans(client.user(auth)).then(
-					([keys, plans]) => {
+				const user = client.user(auth);
+				// The Pay with choices decide what pays as the keys and plans do (`payerUnder`); where they cannot be read,
+				// the defaults are shown and the server judges the choice when the work is sent.
+				Promise.all([readKeysAndPlans(user), user.payWith().catch(() => undefined)]).then(
+					([[keys, plans], payWith]) => {
 						if (!isCurrent()) return;
-						setRead({ keys, plans });
+						setRead({ keys, plans, ...(payWith && { payWith }) });
 						setError(null);
 					},
 					(failure: unknown) => isCurrent() && setError(explain(failure)),
@@ -289,6 +292,8 @@ export function usePayWith() {
 			setChoices(now => now?.map(one => (one.harness === patch.harness ? { ...one, ...patch } : one)) ?? now);
 			try {
 				setChoices(await client.user(auth).savePayWith(patch));
+				// What every other reader shows as paid follows the choice (`useConnectionInputs`).
+				rereadProviders();
 			} catch (failure) {
 				setError(explain(failure));
 				client

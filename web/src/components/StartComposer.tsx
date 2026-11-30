@@ -61,6 +61,7 @@ import {
 } from "../lib/repositories";
 import { linkProps, navigate } from "../lib/router";
 import { cellId, hostedCredentialsFrom, paidByWords } from "../lib/connections";
+import { narrowingChoice } from "../../../server/src/pay-with.js";
 import { submissionOf, type Submission } from "../lib/submission";
 import { perHour, sizeName, sizeSpec, startingSize } from "../lib/sizes";
 import { useMachines } from "../state/machines";
@@ -564,9 +565,17 @@ export function StartComposer({
 	const hostedProfile = placeProfiles.find(p => p.available && p.platformKeys);
 	const plansAllowed = connectionRead.inputs?.plans.allowed ?? false;
 	const hostedProblem = (id: Exclude<HarnessId, "windlass">) =>
-		hostedPickerProblem(id, keys, !!hostedProfile, plansAllowed, connectionRead.reading);
+		hostedPickerProblem(
+			id,
+			keys,
+			!!hostedProfile,
+			plansAllowed,
+			connectionRead.reading,
+			connectionRead.inputs?.payWith,
+		);
 	/** Why an agent cannot do this work on a machine, in the isolation named or in any, as the server would say it. */
-	const machineProblemOf = item ? itemAgentProblem : sessionAgentProblem;
+	const machineProblemOf = (machine: MachineSummary, id: HarnessId, profile?: SandboxProfileId) =>
+		(item ? itemAgentProblem : sessionAgentProblem)(machine, id, profile, connectionRead.inputs?.payWith);
 	/** Why an agent cannot be used at the chosen place; null when it can. */
 	const agentProblemHere = (id: Exclude<HarnessId, "windlass">): string | null =>
 		chosenMachine ? machineProblemOf(chosenMachine, id) : hostedProblem(id);
@@ -606,7 +615,12 @@ export function StartComposer({
 		wantedHarness === "windlass" || wantedHarness === harness || machinesReading
 			? null
 			: !item && harnessChoice === null
-				? `Your default agent is ${HARNESS_NAMES[wantedHarness]}, which ${chosenMachine ? `“${machineLabel(chosenMachine)}” does not offer now` : "is unavailable here"}, so this one is ${HARNESS_NAMES[harness]}.`
+				? `Your default agent is ${HARNESS_NAMES[wantedHarness]}, which ${chosenMachine ? `“${machineLabel(chosenMachine)}” does not offer now` : "is unavailable here"}, so this one is ${HARNESS_NAMES[harness]}.${
+						// A saved "Key only" or "Plan only" is why: the server's sentence names it, and what to change.
+						narrowingChoice(connectionRead.inputs?.payWith, wantedHarness) && agentProblemHere(wantedHarness)
+							? " " + agentProblemHere(wantedHarness)
+							: ""
+					}`
 				: `${HARNESS_NAMES[wantedHarness]} can't be used ${chosenMachine ? `on “${machineLabel(chosenMachine)}”` : "on Hosted"}, so this one is ${HARNESS_NAMES[harness]}.${agentProblemHere(wantedHarness) ? " " + agentProblemHere(wantedHarness) : ""}`;
 	const catalogs = {
 		codex: useCatalog(chosenMachine, "codex"),

@@ -13,6 +13,7 @@ import {
 	type ItemView,
 	type MachineSummary,
 	type ModelList,
+	type PayWithChoice,
 	type PlanSubtask,
 	type SubtaskAgent,
 	type Waiting,
@@ -642,6 +643,7 @@ function PlanBody({
 			hostedCredentials: review.hostedCredentials,
 			keyProfile: review.keyProfile,
 			plansAllowed: review.plansAllowed,
+			payWith: review.payWith,
 			windlass: review.windlass(machine !== null),
 			list: usesAccountModels(harness)
 				? review.accountModels(machine !== null)
@@ -1311,6 +1313,7 @@ interface AgentRow {
 	hostedCredentials: ReturnType<typeof useHostedCredentials>;
 	keyProfile: boolean;
 	plansAllowed: boolean;
+	payWith?: readonly PayWithChoice[];
 	/** Why nothing connected pays for Windlass (`windlassProblem`). */
 	windlass: string | null;
 	draft: SubtaskAgent | undefined;
@@ -1356,23 +1359,28 @@ function agentMenu(row: AgentRow, title: string): MenuSpec {
 			},
 			{
 				id: "agents",
-				items: agentChoices(row.machine, row.hostedCredentials, row.keyProfile, row.plansAllowed, row.windlass).map(
-					choice => ({
-						id: choice.id,
-						label: choice.name,
-						description:
-							choice.problem ??
-							(worksWithoutAsking(choice.id)
-								? row.machine
-									? `Runs on ${machineLabel(row.machine)} without asking.`
-									: `Uses your ${choice.id === "claude" ? "Anthropic" : "API"} key.`
-								: undefined),
-						disabled: choice.problem !== null,
-						wrap: true,
-						checked: current === choice.id,
-						onSelect: () => row.onAgent({ harness: choice.id }),
-					}),
-				),
+				items: agentChoices(
+					row.machine,
+					row.hostedCredentials,
+					row.keyProfile,
+					row.plansAllowed,
+					row.windlass,
+					row.payWith,
+				).map(choice => ({
+					id: choice.id,
+					label: choice.name,
+					description:
+						choice.problem ??
+						(worksWithoutAsking(choice.id)
+							? row.machine
+								? `Runs on ${machineLabel(row.machine)} without asking.`
+								: `Uses your ${choice.id === "claude" ? "Anthropic" : "API"} key.`
+							: undefined),
+					disabled: choice.problem !== null,
+					wrap: true,
+					checked: current === choice.id,
+					onSelect: () => row.onAgent({ harness: choice.id }),
+				})),
 			},
 		],
 	};

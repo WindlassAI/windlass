@@ -13,15 +13,16 @@ import type {
 } from "@contract";
 import { useId, useState, type ReactNode } from "react";
 import { profilesForItems } from "../../../server/src/factory/default-place";
-import {
-	hostedAgentProblem,
-	itemProfiles,
-	machineHarness,
-	usesAccountModels,
-} from "../../../server/src/sandbox/harnesses.js";
+import { itemProfiles, machineHarness, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import type { ResolvedRun, RunSettings } from "../../../server/src/factory/resolve-run";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "../lib/acp";
-import { hostedItemAgentProblem, itemAgentProblem, windlassModelsAt, windlassProblem } from "../lib/availability";
+import {
+	hostedAgentPayProblem,
+	hostedItemAgentProblem,
+	itemAgentProblem,
+	windlassModelsAt,
+	windlassProblem,
+} from "../lib/availability";
 import { machineLabel, machineProfileName } from "../lib/machines";
 import { effortsOf, harnessOptions } from "../lib/models";
 import {
@@ -115,13 +116,14 @@ function useRunInputs() {
 		// The rule the server applies when an item is filed with these defaults, and what to do about it.
 		if (place === "hosted") {
 			if (!keys || !acp) return null;
+			const payWith = connectionRead.inputs?.payWith;
 			return (
-				hostedAgentProblem(acp.id, keys, keyProfile, connectionRead.inputs?.plans.allowed ?? false) ??
-				(info ? hostedItemAgentProblem(info.profiles, keys, acp.id, profile ?? undefined) : null)
+				hostedAgentPayProblem(acp.id, keys, keyProfile, connectionRead.inputs?.plans.allowed ?? false, payWith) ??
+				(info ? hostedItemAgentProblem(info.profiles, keys, acp.id, profile ?? undefined, payWith) : null)
 			);
 		}
 		const machine = typeof place === "object" ? list?.find(m => m.machineId === place.machine) : null;
-		return machine ? itemAgentProblem(machine, agent, profile ?? undefined) : null;
+		return machine ? itemAgentProblem(machine, agent, profile ?? undefined, connectionRead.inputs?.payWith) : null;
 	};
 	return { info, machines, list, models, sizes, connections, modelsOf, agentProblem };
 }

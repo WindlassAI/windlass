@@ -10,17 +10,16 @@
  * an issue anyone could file, so its choice of either is never taken without the person confirming
  * each such subtask on the card (`approve_plan`'s `agents`).
  */
-import type { HarnessId, MachineSummary, ModelList, PlanSubtask, SubtaskAgent } from "@contract";
+import type { HarnessId, MachineSummary, ModelList, PayWithChoice, PlanSubtask, SubtaskAgent } from "@contract";
 import type { AgentModels } from "../../../server/src/factory/placement.js";
 import {
 	ACCOUNT_AGENTS,
-	hostedAgentProblem,
 	subtaskHarnessProblem,
 	usesAccountModels,
 	worksWithoutAsking,
 } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_NAMES, MACHINE_HARNESS_ORDER } from "./acp";
-import { partAgentProblem } from "./availability";
+import { hostedAgentPayProblem, partAgentProblem } from "./availability";
 import { machineLabel } from "./machines";
 import { cleanModelName, harnessOptions, modelName, type ReportedOptions } from "./models";
 
@@ -50,6 +49,7 @@ export function agentChoices(
 	keyProfile = false,
 	plansAllowed = false,
 	windlass: string | null = null,
+	payWith?: readonly PayWithChoice[],
 ): AgentChoice[] {
 	const choices: AgentChoice[] = ACCOUNT_AGENTS.map(id => ({ id, name: HARNESS_NAMES[id], problem: windlass }));
 	// Every agent is listed. One that cannot build a part here says why, as the server will when the plan is checked.
@@ -59,7 +59,9 @@ export function agentChoices(
 			name: HARNESS_NAMES[id],
 			problem:
 				subtaskHarnessProblem(id) ??
-				(machine ? partAgentProblem(machine, id) : hostedAgentProblem(id, keys, keyProfile, plansAllowed)),
+				(machine
+					? partAgentProblem(machine, id, undefined, payWith)
+					: hostedAgentPayProblem(id, keys, keyProfile, plansAllowed, payWith)),
 		});
 	return choices;
 }

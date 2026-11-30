@@ -143,6 +143,8 @@ export function usePlanReview(view: ItemView | null, acting: PlanActing) {
 		hostedCredentials,
 		keyProfile,
 		plansAllowed,
+		/** Connections → Pay with: a part's agent its choice leaves nothing to pay for is refused, as approval refuses it. */
+		payWith: connections?.payWith,
 		windlass,
 		accountModels,
 		unattended,
