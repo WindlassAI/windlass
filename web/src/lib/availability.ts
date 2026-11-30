@@ -7,7 +7,7 @@ import {
 	windlassCredentials,
 	windlassRefusal,
 } from "../../../server/src/sandbox/availability.js";
-import type { HostedCredential } from "../../../server/src/sandbox/harnesses.js";
+import { type HostedCredential, hostedAgentProblem } from "../../../server/src/sandbox/harnesses.js";
 import { unpaidPlanModels } from "../../../server/src/account-models.js";
 import type { ModelList } from "@contract";
 import { type ConnectionInputs, connectionsOf } from "./connections";
@@ -94,4 +94,20 @@ export function windlassModelsAt(
 	if (!list || !inputs) return null;
 	if (!inputs.canConnectChatgpt) return list;
 	return unpaidPlanModels(inputs.plans.allowed, onMachine, inputs.keys) ?? list;
+}
+
+/**
+ * Why an agent cannot run on Hosted, as the pickers say it (`hostedAgentProblem`); null where it can. Keys and plans
+ * that could not be read (`keysReading` false, `keys` null) hold nothing: the agent can be chosen, and the server judges
+ * what pays when the work is sent.
+ */
+export function hostedPickerProblem(
+	id: Exclude<HarnessId, "windlass">,
+	keys: readonly HostedCredential[] | null,
+	keyProfile: boolean,
+	plansAllowed: boolean,
+	keysReading: boolean,
+): string | null {
+	if (keys === null && !keysReading) return null;
+	return hostedAgentProblem(id, keys, keyProfile, plansAllowed);
 }

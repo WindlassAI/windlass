@@ -35,15 +35,10 @@ import { hasReason } from "../api/client";
 import { MACHINE_REFUSALS } from "../api/errors";
 import { Dialog } from "../components/Dialog";
 import { PlaceChoice, machineUnusable } from "../components/PlaceChoice";
-import { itemAgentProblem, windlassModelsAt, windlassProblem } from "../lib/availability";
+import { hostedPickerProblem, itemAgentProblem, windlassModelsAt, windlassProblem } from "../lib/availability";
 import { RunLine } from "../components/RunSettings";
 import { planningLine, runModelName, runOf } from "../lib/run";
-import {
-	ACCOUNT_AGENTS,
-	hostedAgentProblem,
-	subtaskHarnessProblem,
-	usesAccountModels,
-} from "../../../server/src/sandbox/harnesses.js";
+import { ACCOUNT_AGENTS, subtaskHarnessProblem, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_NAMES, MACHINE_HARNESS_ORDER } from "../lib/acp";
 import { ChevronIcon, WarnIcon } from "../components/Icons";
 import { count, plural } from "../lib/format";
@@ -470,7 +465,7 @@ export function NewItemDialog({
 		id,
 		reason: chosenMachine
 			? itemAgentProblem(chosenMachine, id)
-			: hostedAgentProblem(id, keys, !!hostedProfile, connection.inputs?.plans.allowed ?? false),
+			: hostedPickerProblem(id, keys, !!hostedProfile, connection.inputs?.plans.allowed ?? false, connection.reading),
 	}));
 	// Windlass too, where nothing connected pays for it here; and the models it would run, as the server judges them
 	// at filing: a Plan-first item's planner is the session made then, and its parts are judged when it is approved.

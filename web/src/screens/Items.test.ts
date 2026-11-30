@@ -29,13 +29,14 @@ async function wait(steps = 6): Promise<void> {
 
 /**
  * Signs in with a connected ChatGPT plan and records the requests to file an item. `options` change the mock;
- * `before` changes the account before the form opens.
+ * `before` changes the account before the form opens; `change` changes the account's calls.
  */
 async function start(
 	machine: MockMachineState,
 	failDefaults = false,
 	options: Partial<MockOptions> = {},
 	before?: (account: UserApi) => Promise<unknown>,
+	change?: (api: UserApi) => Partial<UserApi>,
 ): Promise<AuthResult> {
 	client = createMockClient({ origin: "http://localhost:5173", machine, ...options });
 	const begun = client.login.start();
@@ -68,6 +69,7 @@ async function start(
 				return api.repository(id);
 			},
 			createItem: (input: CreateItemInput) => (sent.push(input), api.createItem(input)),
+			...change?.(api),
 		};
 	};
 	act(() =>
@@ -322,5 +324,18 @@ describe("an account plans are off for on Hosted, with a ChatGPT sign-in and an 
 		expect(filed?.agent?.harness).toBe("windlass");
 		expect(filed?.agent?.model).toMatch(/^anthropic\//);
 		expect(line).toContain(modelWords(filed!.agent!.model));
+	});
+});
+
+describe("the dialog with keys and plans that cannot be read", () => {
+	it("holds no hosted agent on a read that failed: each can be chosen, and the server judges what pays", async () => {
+		await start("off", false, {}, undefined, () => ({ modelPlans: () => Promise.reject(new Error("offline")) }));
+		change();
+		await wait();
+		const options = [...host.querySelectorAll<HTMLInputElement>('[aria-label="Agent"] input')];
+		expect(options.length).toBeGreaterThan(1);
+		expect(text()).not.toContain("Reading your");
+		const claude = options.find(one => one.value === "claude");
+		expect(claude?.hasAttribute("disabled")).toBe(false);
 	});
 });
