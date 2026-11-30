@@ -408,6 +408,9 @@ export class NothingChanged extends GithubProblem {
 	}
 }
 
+/** How a refused pull request tells a person to try again; a setup run says when instead (repo-setup/publish.ts). */
+export const OPEN_AGAIN = '; then choose "Open pull request" again.';
+
 /** Thrown when the push went through and the pull request did not: the commit is at GitHub, so the caller keeps it. */
 export class PullProblem extends GithubProblem {
 	constructor(
@@ -931,7 +934,7 @@ export async function publishWork(input: PublishInput): Promise<Published> {
 					if (error instanceof GithubError && error.status === 403) {
 						throw new GithubProblem(
 							"github_denied",
-							`The work is on ${branch} at GitHub, but the GitHub App may not open pull requests in ${name}. Its installation on ${account} needs the permission "Pull requests: read and write"; then choose "Open pull request" again.`,
+							`The work is on ${branch} at GitHub, but the GitHub App may not open pull requests in ${name}. Its installation on ${account} needs the permission "Pull requests: read and write"${OPEN_AGAIN}`,
 						);
 					}
 					throw error;

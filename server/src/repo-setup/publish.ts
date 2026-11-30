@@ -1,10 +1,11 @@
 import { GithubError, type GithubApp } from "../github/app.js";
-import { refHead } from "../github/feature.js";
+import { baseContains, refHead } from "../github/feature.js";
 import { SETUP_BRANCH } from "../github/ids.js";
 import {
 	cutShort,
 	infoOf,
 	NothingChanged,
+	OPEN_AGAIN,
 	PullProblem,
 	publishWork,
 	sessionRepository,
@@ -45,7 +46,7 @@ export class SetupUnopenedProblem extends GithubProblem {
 	) {
 		super(
 			problem.code,
-			`${problem.message} The guides are on ${unopened.branch}: the next setup run ${open ? "takes them up" : "opens the pull request for them"}.`,
+			`${problem.message.endsWith(OPEN_AGAIN) ? problem.message.slice(0, -OPEN_AGAIN.length) + "." : problem.message} The guides are on ${unopened.branch}: the next setup run ${open ? "takes them up" : "opens the pull request for them"}.`,
 		);
 	}
 }
@@ -304,14 +305,18 @@ export async function publishSetup(
 	const resolved = await sessionRepository(app, connection, repository, "write");
 	// With no setup pull request open, the commit goes on a branch of its own: a branch of an earlier publication that
 	// was closed or merged may still be there, and is never pushed over. Only a push of setup's own that opened no
-	// pull request (`SetupUnopened`) is taken up again, while its branch still ends at that push.
+	// pull request (`SetupUnopened`) is taken up again, while its branch still ends at that push, no pull request from
+	// that branch was closed or merged and the base branch does not hold it already.
 	const left = request.unopened;
 	const { available, unopened, fresh } = await app.withToken(
 		resolved.installation.id,
 		{ repositoryId: repository.id, permissions: { metadata: "read", contents: "read", pull_requests: "read" } },
 		async token => {
 			const { owner, name } = repository;
-			const available = await app.openSetupPull(token, owner, name, repository.id, repository.branch);
+			const available = await app.openSetupPull(token, owner, name, repository.id, repository.branch, {
+				number: request.previous?.pull.number,
+				headSha: left?.head,
+			});
 			if (available) {
 				const ours = left?.branch === available.head && left.head === available.headSha;
 				return { available, unopened: ours ? left : null, fresh: null };
@@ -321,7 +326,13 @@ export async function publishSetup(
 					if (error instanceof GithubError && error.status === 404) return null;
 					throw error;
 				});
-			if (left && SETUP_BRANCH.test(left.branch) && (await headOf(left.branch)) === left.head)
+			if (
+				left &&
+				SETUP_BRANCH.test(left.branch) &&
+				(await headOf(left.branch)) === left.head &&
+				!(await app.closedPullFrom(token, owner, name, left.branch)) &&
+				!(await baseContains(app, token, owner, name, repository.branch, left.head))
+			)
 				return { available, unopened: left, fresh: null };
 			const day = turn.day ?? new Date().toISOString().slice(0, 10).replaceAll("-", "");
 			const fresh = await freeName("windlass/repo-setup-" + day, async branch => (await headOf(branch)) !== null);

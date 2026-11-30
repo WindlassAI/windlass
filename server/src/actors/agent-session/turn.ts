@@ -1629,6 +1629,9 @@ async function runOrSetUp(t: TurnScope, l: TurnLaunch, input: RunTurnInput): Pro
 	return (t.result = reviewed.result);
 }
 
+/** Below this much time a setup publication is not started: an ordinary build and push take most of it. */
+const PUBLISH_FLOOR_MS = 30_000;
+
 /** Publishes the guides a setup draft's review accepted, as a pull request on the setup branch, and records it. */
 async function publishSetupGuides(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<void> {
 	const { meta, signal } = t;
@@ -1641,11 +1644,17 @@ async function publishSetupGuides(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 		await persist(c);
 		return;
 	}
+	// Its own limit ends before the turn's (which stops it as a person would), so that running out of time says so.
+	const limit = Math.min(PUBLISH_MS, t.turnEndsAt - Date.now() - 5000);
+	// Too little is left for the build and the push to finish: nothing is started.
+	if (limit < PUBLISH_FLOOR_MS)
+		throw new GithubProblem(
+			"github_failed",
+			"Nothing was pushed: the run had no time left to publish the guides. Run setup again.",
+		);
 	const { noteIds } = setupTurn.request;
 	if (noteIds.length) await secretsActor(c, meta.uid, meta.sessionId).internalSetupNoteFiles(meta.sessionId, noteIds);
 	t.setupStage = "publish";
-	// Its own limit ends before the turn's (which stops it as a person would), so that running out of time says so.
-	const limit = Math.max(1000, Math.min(PUBLISH_MS, t.turnEndsAt - Date.now() - 5000));
 	const publication = await publishSetup(setupTurn, accepted, signal, limit).catch(async (error: unknown) => {
 		// The commit is at GitHub without a pull request that shows it: the next run takes it up.
 		if (error instanceof SetupUnopenedProblem)

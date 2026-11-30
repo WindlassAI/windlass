@@ -10,7 +10,15 @@ type InstallationSender = { senderId: GithubId | null };
 type Fields = {
 	issues: { issue: number; sender: Sender; label?: string };
 	issue_comment: { issue: number; sender: Sender; commentId: string; body: string; isPullRequest: boolean };
-	pull_request: { pr: number; head: string; base?: string; merged: boolean; setupGuides?: true; toDefault?: true };
+	pull_request: {
+		pr: number;
+		head: string;
+		base?: string;
+		merged: boolean;
+		setupGuides?: true;
+		setupBranch?: string;
+		toDefault?: true;
+	};
 	/** A push to the repository's default branch, for its prepared environments (environments.ts). */
 	push: { head: string; base?: string };
 	pull_request_review: { pr: number; reviewId: string; state: string; body: string; commitId: string; sender: Sender };
@@ -133,7 +141,11 @@ export function edge(
 						// Ready for review changes no commit: it only wakes the item's pull request poll, not the setup guide check.
 						...(target && action !== "ready_for_review" && { base: target }),
 						merged: pull.merged,
-						...(action === "closed" && SETUP_BRANCH.test(str(obj(pull.head).ref)) && { setupGuides: true as const }),
+						...(action === "closed" &&
+							SETUP_BRANCH.test(str(obj(pull.head).ref)) && {
+								setupGuides: true as const,
+								setupBranch: str(obj(pull.head).ref),
+							}),
 						...(pull.merged === true &&
 							action === "closed" &&
 							str(obj(pull.base).ref) !== "" &&

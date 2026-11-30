@@ -3655,18 +3655,25 @@ export const user = actor({
 					for (const { pr } of rows) {
 						const pull = await app.pull(token, repository.owner, repository.name, pr);
 						if (pull.state === "closed" || pull.state === "merged") {
-							await c.db.transaction(tx => closeSetupPull(tx, project, pr, pull.state === "merged"));
+							await c.db.transaction(tx => closeSetupPull(tx, project, pr, pull.state === "merged", pull.head));
 							await retireDrafters(c, c.key[0], project);
 						}
 					}
 				},
 			);
 		},
-		internalSetupPullClosed: async (c, installation: GithubId, id: GithubId, pr: number, merged: boolean) => {
+		internalSetupPullClosed: async (
+			c,
+			installation: GithubId,
+			id: GithubId,
+			pr: number,
+			merged: boolean,
+			branch?: string,
+		) => {
 			requireServiceFor(c, "call");
 			if (!c.vars.github?.installations.some(i => i.id === installation)) return;
 			const project = setupKeyOf(id);
-			await c.db.transaction(tx => closeSetupPull(tx, project, pr, merged));
+			await c.db.transaction(tx => closeSetupPull(tx, project, pr, merged, branch));
 			await retireDrafters(c, c.key[0], project);
 		},
 		runReadiness: async (

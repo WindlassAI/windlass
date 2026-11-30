@@ -1719,7 +1719,19 @@ export class GithubApp {
 		return pull;
 	}
 
-	async openSetupPull(token: string, owner: string, name: string, id: GithubId, base: string): Promise<Pull | null> {
+	/**
+	 * An open setup pull request into `base`. Setup's own comes first (the number of its last publication, or the head
+	 * of its recorded push), so a person's pull request from a similarly named branch does not hide it.
+	 */
+	async openSetupPull(
+		token: string,
+		owner: string,
+		name: string,
+		id: GithubId,
+		base: string,
+		own: { number?: number; headSha?: string } = {},
+	): Promise<Pull | null> {
+		let first: Pull | null = null;
 		for (let page = 1; ; page++) {
 			const answer = await this.call({
 				path: `/repos/${owner}/${name}/pulls`,
@@ -1732,10 +1744,24 @@ export class GithubApp {
 				const head = record(record(raw).head);
 				if (String(record(head.repo).id) !== String(id) || !SETUP_BRANCH.test(text(head.ref))) continue;
 				const pull = this.pullOf(raw);
-				if (pull && pull.base === base) return pull;
+				if (!pull || pull.base !== base) continue;
+				if (pull.number === own.number || (own.headSha && pull.headSha === own.headSha)) return pull;
+				first ??= pull;
 			}
-			if (!answer.next) return null;
+			if (!answer.next) return first;
 		}
+	}
+
+	/** Whether a pull request from `head` was ever closed or merged: its branch is then not built on again. */
+	async closedPullFrom(token: string, owner: string, name: string, head: string): Promise<boolean> {
+		const answer = await this.call({
+			path: `/repos/${owner}/${name}/pulls`,
+			query: { state: "closed", head: `${owner}:${head}`, per_page: 5 },
+			auth: { bearer: token },
+			what: `look for a closed pull request in ${owner}/${name}`,
+		});
+		if (!Array.isArray(answer.body)) throw new Error("GitHub returned no pull request list.");
+		return answer.body.some(raw => text(record(record(raw).head).ref) === head);
 	}
 
 	/** The open pull request from `head` into `base`, if there is one: GitHub allows one per pair of branches. */

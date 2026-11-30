@@ -4607,6 +4607,21 @@ await section(
 				standin.branchHead(guides, third) === left?.head,
 			JSON.stringify(opened),
 		);
+		// The record outlives a pull request merged at GitHub with its branch left there (its close was not delivered):
+		// that branch is not built on again, and the next publication takes a branch of its own.
+		const openedPull = standin.pulls.find(p => p.number === opened?.pull.number && p.repository === guides.id);
+		if (openedPull) Object.assign(openedPull, { state: "closed", merged: true });
+		turn.request.previous = null;
+		const afterMerge = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, after the merge\n" }), signal());
+		const fourth = "windlass/repo-setup-20261130-4";
+		expect(
+			"a recorded push whose branch had a pull request merged is not taken up: setup publishes on a fresh branch",
+			afterMerge?.pull.branch === fourth &&
+				afterMerge.pull.number !== opened?.pull.number &&
+				standin.fileOn(guides, fourth, "AGENTS.md") === "# Guide, after the merge\n" &&
+				standin.branchHead(guides, third) === left?.head,
+			JSON.stringify(afterMerge),
+		);
 	},
 );
 
