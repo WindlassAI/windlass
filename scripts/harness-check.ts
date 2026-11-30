@@ -471,6 +471,8 @@ assert.equal(
 			"fetch_base",
 			"file_plan",
 			"file_review",
+			"file_repo_setup",
+			"file_repo_setup_review",
 		],
 		reportScreenshots: true,
 		models: "harness",
@@ -527,7 +529,18 @@ assert.equal(
 	for (const acp of ["claude", "opencode", "codex"] as const)
 		assert.deepEqual(
 			[...capabilitiesOf(acp).platformTools],
-			["report", ASK_TOOL, "request_secret", "publish", "push", "fetch_base", "file_plan", "file_review"],
+			[
+				"report",
+				ASK_TOOL,
+				"request_secret",
+				"publish",
+				"push",
+				"fetch_base",
+				"file_plan",
+				"file_review",
+				"file_repo_setup",
+				"file_repo_setup_review",
+			],
 			`${acp} can be given the tools available over MCP`,
 		);
 	const { MCP_TOOLS } = await import("../server/src/platform-tools.js");
@@ -1875,10 +1888,30 @@ async function platformToolsCheck(state: string) {
 	const harness = harnessOf({ machine: { name: "Bench" } } as SandboxLayer, "claude");
 	assert.deepEqual(
 		[...tools.MCP_TOOLS],
-		["report", "ask_person", "request_secret", "publish", "push", "fetch_base", "file_plan", "file_review"],
-		"item reviewers and planners may file over MCP",
+		[
+			"file_repo_setup",
+			"file_repo_setup_review",
+			"report",
+			"ask_person",
+			"request_secret",
+			"publish",
+			"push",
+			"fetch_base",
+			"file_plan",
+			"file_review",
+		],
+		"item reviewers, planners and repository setup may file over MCP",
 	);
-	for (const tool of ["report", "ask_person", "request_secret", "push", "fetch_base", "file_review"] as const)
+	for (const tool of [
+		"file_repo_setup",
+		"file_repo_setup_review",
+		"report",
+		"ask_person",
+		"request_secret",
+		"push",
+		"fetch_base",
+		"file_review",
+	] as const)
 		assert.equal(tools.TOOL_REACH[tool], "sandbox", `${tool} may be called by any process`);
 	assert.equal(tools.TOOL_REACH.publish, "asked", "publish is served over MCP only because it asks every time");
 	assert.equal(

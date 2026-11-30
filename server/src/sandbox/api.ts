@@ -424,7 +424,7 @@ export interface RunTurnInput {
 	onControl?: (control: TurnControl) => void;
 	/** Platform tool callbacks own authorization. The call waits for the result; settlement or turn end aborts the signal and discards late results. */
 	onPublish?: (request: TurnPublishRequest, signal: AbortSignal) => Promise<string>;
-	/** Host declarations accepted when Windlass opened this session. */
+	/** The platform's tools the agent was given: the host declarations Windlass accepted, or those served over MCP. */
 	onHostTools?: (names: string[]) => void;
 	onSetup?: RunTurnInput["onReport"];
 	onSetupReview?: RunTurnInput["onReport"];

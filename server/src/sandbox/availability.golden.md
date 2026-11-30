@@ -33,6 +33,13 @@ no repository; every other kind of work has one.
 | opencode | yes |
 | codex | yes |
 
+| setup | Hosted (e2b-open) |
+| --- | --- |
+| windlass | yes |
+| claude | yes |
+| opencode | yes |
+| codex | yes |
+
 ## Hosted, ChatGPT plan only
 
 | session | Hosted (e2b-open) |
@@ -57,6 +64,13 @@ no repository; every other kind of work has one.
 | codex | nothing_pays |
 
 | planner | Hosted (e2b-open) |
+| --- | --- |
+| windlass | yes |
+| claude | nothing_pays |
+| opencode | nothing_pays |
+| codex | nothing_pays |
+
+| setup | Hosted (e2b-open) |
 | --- | --- |
 | windlass | yes |
 | claude | nothing_pays |
@@ -93,6 +107,13 @@ no repository; every other kind of work has one.
 | opencode | no_relay |
 | codex | no_relay |
 
+| setup | Hosted (e2b-open) |
+| --- | --- |
+| windlass | yes |
+| claude | no_relay |
+| opencode | no_relay |
+| codex | no_relay |
+
 ## Machines: ready; runner started without Claude Code
 
 | session | ready | no-claude |
@@ -117,6 +138,13 @@ no repository; every other kind of work has one.
 | codex | yes | yes |
 
 | planner | ready | no-claude |
+| --- | --- | --- |
+| windlass | yes | yes |
+| claude | yes | machine_lacks_agent |
+| opencode | yes | yes |
+| codex | yes | yes |
+
+| setup | ready | no-claude |
 | --- | --- | --- |
 | windlass | yes | yes |
 | claude | yes | machine_lacks_agent |
@@ -153,6 +181,13 @@ no repository; every other kind of work has one.
 | opencode | not_signed_in | yes | not_signed_in |
 | codex | nothing_pays | yes | yes |
 
+| setup | signed-out | signed-out-keys | signed-out-plans |
+| --- | --- | --- | --- |
+| windlass | yes | yes | yes |
+| claude | nothing_pays | yes | yes |
+| opencode | not_signed_in | yes | not_signed_in |
+| codex | nothing_pays | yes | yes |
+
 ## Machines: sign-in could not be checked; Codex signed in by a method the runner did not report
 
 | session | sign-in-unknown | codex-method-unknown |
@@ -183,6 +218,13 @@ no repository; every other kind of work has one.
 | opencode | sign_in_unknown | yes |
 | codex | sign_in_unknown | sign_in_method |
 
+| setup | sign-in-unknown | codex-method-unknown |
+| --- | --- | --- |
+| windlass | yes | yes |
+| claude | sign_in_unknown | yes |
+| opencode | sign_in_unknown | yes |
+| codex | sign_in_unknown | sign_in_method |
+
 ## Machines: no network; runner too old
 
 | session | no-network | outdated |
@@ -207,6 +249,13 @@ no repository; every other kind of work has one.
 | codex | no_network_for_repo | runner_outdated |
 
 | planner | no-network | outdated |
+| --- | --- | --- |
+| windlass | no_network_for_repo | runner_outdated |
+| claude | no_network_for_repo | runner_outdated |
+| opencode | no_network_for_repo | runner_outdated |
+| codex | no_network_for_repo | runner_outdated |
+
+| setup | no-network | outdated |
 | --- | --- | --- |
 | windlass | no_network_for_repo | runner_outdated |
 | claude | no_network_for_repo | runner_outdated |

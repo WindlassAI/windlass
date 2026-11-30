@@ -29,7 +29,7 @@ import { loginHttp } from "./login-http.js";
 import { localListeners, portFree } from "./check-listeners.js";
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,6 +42,7 @@ import {
 	type TimelineItem,
 } from "../server/src/contract.js";
 import { sleep, waitFor } from "./check-wait.js";
+import { removeDir, stopEngine } from "./check-cleanup.js";
 
 // The client's own log lines about refusals are not this check's output.
 process.env.RIVET_LOG_LEVEL ??= "silent";
@@ -143,14 +144,7 @@ async function stopServer(signal: "SIGTERM" | "SIGKILL" = "SIGTERM"): Promise<vo
 	}
 	await sleep(300);
 	// The engine is the server's child: it must not outlive it and keep the port.
-	try {
-		const runtime = JSON.parse(readFileSync(join(storage, ".rivetkit", "var", "engine", "runtime.json"), "utf8")) as {
-			pid?: number;
-		};
-		if (typeof runtime.pid === "number") process.kill(runtime.pid, "SIGKILL");
-	} catch {
-		// No engine left.
-	}
+	await stopEngine(storage, { sig: "SIGKILL" });
 	await waitFor(
 		"the server's ports to be free",
 		async () => (await portFree(ENGINE_PORT)) && (await portFree(HTTP_PORT)),
@@ -656,7 +650,7 @@ try {
 	);
 } finally {
 	await stopServer().catch(() => undefined);
-	if (failed === 0 && process.env.WLP_CHECK_KEEP !== "1") rmSync(storage, { recursive: true, force: true });
+	if (failed === 0 && process.env.WLP_CHECK_KEEP !== "1") await removeDir(storage);
 	else console.log(`\nthe server's state is kept in ${storage}`);
 }
 console.log(failed === 0 ? "\nALL PASSED" : `\n${failed} FAILED`);

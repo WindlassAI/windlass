@@ -336,6 +336,10 @@
 	border-radius: var(--r-control);
 	background: var(--bg-sunk);
 }
+/* The grid's gap already separates the agent choice from the model above it. */
+.item-run-change > .harness-pick {
+	margin-top: 0;
+}
 .start-run {
 	display: grid;
 	gap: 4px;

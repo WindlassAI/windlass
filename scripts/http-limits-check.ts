@@ -3,7 +3,7 @@ import { loginHttp } from "./login-http.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,6 +13,7 @@ import { createClient, type Registry } from "../server/src/client.js";
 import { localListeners } from "./check-listeners.js";
 import { GithubStandin } from "./github-standin.js";
 import { FakeRunner, post } from "./runner-fake.js";
+import { removeDir, stopChild, stopEngine } from "./check-cleanup.js";
 
 const {
 	engine,
@@ -38,7 +39,7 @@ await test("public HTTP limits on two listeners sharing one engine", async t => 
 	await github.start();
 	t.after(async () => {
 		await github.stop();
-		await rm(dir, { recursive: true, force: true });
+		await removeDir(dir);
 	});
 	const clean = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(WLP_|RIVET|PORT$)/.test(key)));
 	const logs: string[] = [];
@@ -268,22 +269,7 @@ await test("public HTTP limits on two listeners sharing one engine", async t => 
 			assert.equal((await hook("192.0.2.1", true, peer)).status, 202);
 		});
 	} finally {
-		for (const child of nodes.reverse()) {
-			if (child.exitCode !== null || child.signalCode !== null) continue;
-			const exited = new Promise<void>(resolve => child.once("exit", () => resolve()));
-			child.kill("SIGTERM");
-			const guard = setTimeout(() => child.kill("SIGKILL"), 15_000);
-			try {
-				await exited;
-			} finally {
-				clearTimeout(guard);
-			}
-		}
-		try {
-			const { pid } = JSON.parse(await readFile(join(dir, ".rivetkit/var/engine/runtime.json"), "utf8"));
-			if (Number.isSafeInteger(pid) && pid > 1) process.kill(pid, "SIGTERM");
-		} catch {
-			/* The engine already exited. */
-		}
+		for (const child of nodes.reverse()) await stopChild(child);
+		await stopEngine(dir);
 	}
 });

@@ -8,16 +8,22 @@ import {
 	NOTES_TABLE,
 	PUBLICATION_TABLE,
 	readNotes,
+	readUnopened,
 	savePublication,
+	saveUnopened,
+	dropUnopened,
 	setupKnowledge,
+	UNOPENED_TABLE,
 } from "../repo-setup/notes.js";
-import type { DraftRequest, NoteInput, NoteDecision, SetupPublication } from "../repo-setup/types.js";
+import type { DraftRequest, NoteInput, NoteDecision, SetupPublication, SetupUnopened } from "../repo-setup/types.js";
 import {
 	deploymentSize,
+	drafterRefusal,
 	resolveRun,
 	checkPlacedFor,
 	runFor,
 	runPlace,
+	setupContext,
 	type PlacedRun,
 	type RunContext,
 } from "../factory/resolve-run.js";
@@ -317,6 +323,7 @@ import {
 	saveSetupScan,
 	claimAssessment,
 	finishAssessment,
+	renewAssessment,
 	repositoryReadiness,
 	READINESS_TABLE,
 	READINESS_TICK,
@@ -1638,16 +1645,29 @@ async function assessRepository(
 		);
 		const repoDefaults = await readDefaults(c.db, project),
 			account = await readAccountDefaults(c.db);
-		const layers = { account, repository: repoDefaults };
+		// Setup runs the agent the account's connections pay for at the place the saved settings name (Hosted when none),
+		// never a saved "Builds with" agent, and never a machine the default would pick (resolve-run.ts `setupContext`).
+		const connections = profile.demo ? null : await accountConnections(c, profile.uid);
+		const hosted = connections?.credentials ?? [];
+		const layers = setupContext({ account, repository: repoDefaults }, connections);
 		const destination = checkRunPlace(resolveRun(layers, "setup"), itemMachines(c.vars.machines));
 		if (destination.wait) throw new UserError(destination.wait, { code: "place_unavailable" });
 		// Setup's run at the place it goes to (`runFor`): a saved model or effort that place does not take gives way.
+		// Its launch (`makeSession`) refuses an agent nothing pays for there: nobody watches setup to connect one later.
 		const at = destination.place.kind;
 		const run = runFor(layers, "setup", await modelsOf(c, profile.demo, { onMachine: at === "machine" }), at);
+		const agent = run.agent;
 		let profileId = destination.profile;
 		if (destination.place.kind === "hosted") {
-			const profiles = (await getLayer()).sandboxes.profiles().filter(p => p.available);
-			profileId = run.profile ?? profiles[0]?.id;
+			// Whether the agent can set up there (availability.ts), in Hosted's one profile.
+			const verdict = availability({
+				agent,
+				role: "setup",
+				place: { kind: "hosted", profiles: (await getLayer()).sandboxes.profiles() },
+				credentials: credentialsOf(hosted),
+			});
+			if (!verdict.ok) throw new UserError(refusalText(verdict), { code: REFUSAL_CODES[verdict.code] });
+			profileId = verdict.profile;
 		}
 		if (!profileId) throw new UserError("The usual place for this repository is unavailable.", { code: "bad_profile" });
 		let draft: DraftRequest | undefined;
@@ -1670,7 +1690,8 @@ async function assessRepository(
 				)
 			)
 				throw new UserError("Choose an answer for a current question.", { code: "bad_input" });
-			draft = { areas: scan.areas, later: scan.later, noteIds: selected, previous: publication, answers };
+			const unopened = await readUnopened(c.db, project);
+			draft = { areas: scan.areas, later: scan.later, noteIds: selected, previous: publication, unopened, answers };
 		}
 		await c.db.execute("UPDATE readiness SET inputs=? WHERE session=?", inputs.key, session);
 		const prompt = readinessPrompt(inputs.evidence, draft);
@@ -1688,8 +1709,13 @@ async function assessRepository(
 				project,
 				firstAnswer,
 			);
-			if (!pending?.drafter || !c.vars.sessions.has(pending.drafter))
+			const drafter = pending?.drafter ? c.vars.sessions.get(pending.drafter) : undefined;
+			if (!pending?.drafter || !drafter)
 				throw new UserError("The setup session has ended. Run setup again.", { code: "bad_input" });
+			// The drafter's session keeps the agent and place it was made with: the answer runs there only if
+			// setup still would.
+			const changed = drafterRefusal(drafter, { harness: agent, place: destination.place });
+			if (changed) throw new UserError(changed, { code: "bad_input" });
 			await sessionActor(c, profile.uid, pending.drafter).internalAssessRepository(prompt, readiness);
 			return;
 		}
@@ -1700,7 +1726,7 @@ async function assessRepository(
 				repository: { id },
 				place: destination.place,
 				profile: profileId,
-				// Setup's tools are the setup agent's alone: it is named, never the account's default.
+				// Named, so the session never takes a default of its own.
 				harness: run.agent,
 				...(run.sources.size !== "deployment" && destination.place.kind === "hosted" && { hostedSize: run.size }),
 			},
@@ -2137,6 +2163,7 @@ export const user = actor({
 			);
 			await db.execute(NOTES_TABLE);
 			await db.execute(PUBLICATION_TABLE);
+			await db.execute(UNOPENED_TABLE);
 			await db.execute("CREATE INDEX IF NOT EXISTS readiness_project ON readiness(project,at DESC)");
 			await db.execute(ENVIRONMENT_SCHEDULE_TABLE);
 			await db.execute(
@@ -3625,6 +3652,28 @@ export const user = actor({
 						data: { pr: publication.pull.number, head, base: source, merged: false },
 					});
 		},
+		// A setup push that opened no pull request: the next run publishes on its branch and opens one.
+		internalSetupPushed: async (c, session: string, unopened: SetupUnopened) => {
+			requireServiceFor(c, "call");
+			const s = c.vars.sessions.get(session);
+			if (!s?.readiness || !s.repository) throw new UserError("Setup session unavailable.", { code: "forbidden" });
+			await saveUnopened(c.db, setupKeyOf(s.repository.id), unopened);
+		},
+		// A setup turn, or a resumed segment of it, starts: the lease of its attempt runs from now (`renewAssessment`).
+		// An answer runs in the drafter's session under an attempt of its own.
+		internalSetupStarted: async (c, session: string, attempt: string): Promise<"renewed" | "ended" | "taken"> => {
+			requireServiceFor(c, "call");
+			const s = c.vars.sessions.get(session);
+			if (!s?.readiness || !s.repository) throw new UserError("Setup session unavailable.", { code: "forbidden" });
+			return renewAssessment(c.db, setupKeyOf(s.repository.id), attempt, Date.now());
+		},
+		// A recorded setup push the next run could not take up (its branch is gone or moved on): the record goes.
+		internalSetupUnopenedGone: async (c, session: string, unopened: SetupUnopened) => {
+			requireServiceFor(c, "call");
+			const s = c.vars.sessions.get(session);
+			if (!s?.readiness || !s.repository) throw new UserError("Setup session unavailable.", { code: "forbidden" });
+			await dropUnopened(c.db, setupKeyOf(s.repository.id), unopened);
+		},
 		// Reconcile missed close deliveries and installations without webhooks.
 		internalCheckSetupPulls: async (c, id: GithubId) => {
 			const job = "setup-note-cleanup-" + id;
@@ -3648,18 +3697,25 @@ export const user = actor({
 					for (const { pr } of rows) {
 						const pull = await app.pull(token, repository.owner, repository.name, pr);
 						if (pull.state === "closed" || pull.state === "merged") {
-							await c.db.transaction(tx => closeSetupPull(tx, project, pr, pull.state === "merged"));
+							await c.db.transaction(tx => closeSetupPull(tx, project, pr, pull.state === "merged", pull.head));
 							await retireDrafters(c, c.key[0], project);
 						}
 					}
 				},
 			);
 		},
-		internalSetupPullClosed: async (c, installation: GithubId, id: GithubId, pr: number, merged: boolean) => {
+		internalSetupPullClosed: async (
+			c,
+			installation: GithubId,
+			id: GithubId,
+			pr: number,
+			merged: boolean,
+			branch?: string,
+		) => {
 			requireServiceFor(c, "call");
 			if (!c.vars.github?.installations.some(i => i.id === installation)) return;
 			const project = setupKeyOf(id);
-			await c.db.transaction(tx => closeSetupPull(tx, project, pr, merged));
+			await c.db.transaction(tx => closeSetupPull(tx, project, pr, merged, branch));
 			await retireDrafters(c, c.key[0], project);
 		},
 		runReadiness: async (
@@ -3807,6 +3863,7 @@ export const user = actor({
 				await c.db.execute("DELETE FROM setup_notes WHERE project=?", project);
 				await retireDrafters(c, profile.uid, project);
 				await c.db.execute("DELETE FROM setup_publication WHERE project=?", project);
+				await c.db.execute("DELETE FROM setup_unopened WHERE project=?", project);
 				await changeEnvironments(c, host => forgetEnvironments(host, project));
 				const done = await changeApprovals(c, book => book.forgetProject(project));
 				await dropHostedSnapshots(profile.uid, String(repositoryId));

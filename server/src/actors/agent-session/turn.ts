@@ -3,9 +3,15 @@
 // Session actions interleave at every await, so each phase keeps the original order of its awaits and state writes.
 import { SETUP_TURN_MS } from "../user-readiness.js";
 import { isGuide } from "../../repo-setup/guide-check.js";
-import { SetupPhase } from "../../repo-setup/phase.js";
-import { REVIEW_MS, PUBLISH_MS, reviewSetup } from "../../repo-setup/review.js";
-import { publishSetup, type SetupTurn } from "../../repo-setup/publish.js";
+import { SetupPhase, setupAccounting } from "../../repo-setup/phase.js";
+import { REVIEW_MS, reviewSetup } from "../../repo-setup/review.js";
+import {
+	PUBLISH_RESERVE_MS,
+	publishLimit,
+	publishSetup,
+	SetupUnopenedProblem,
+	type SetupTurn,
+} from "../../repo-setup/publish.js";
 import { privateLine, type AcceptedDraft } from "../../repo-setup/filing.js";
 import { openNote } from "../../repo-setup/notes.js";
 import { fileReadiness } from "../../factory/readiness-filing.js";
@@ -119,6 +125,7 @@ import type { Ctx, SessionMeta, ActiveTurn, HeldSecrets } from "./state.js";
 import { runnerLink, layerOf, machineOf } from "./runner.js";
 import { publish } from "./summary.js";
 import { platformNotes, saveBackup, dropWorkspace } from "./workspace.js";
+import { errorText } from "../../util.js";
 import {
 	tail,
 	TurnProblem,
@@ -687,11 +694,18 @@ export async function startTurn(c: Ctx, t: TurnScope): Promise<void> {
 			await delay(1000, undefined, { signal });
 		}
 	}
+	// A setup's lease runs from here, not from when it was started: the wait for a slot, or a pause, does not count.
+	const lease = meta.readiness?.attempt
+		? await userActor(c, meta.uid).internalSetupStarted(meta.sessionId, meta.readiness.attempt)
+		: "renewed";
+	if (lease === "taken")
+		throw new TurnProblem("Another setup of this repository started while this one waited. Run setup again later.");
+	if (lease === "ended") throw new TurnProblem("This setup run has already ended or was cancelled. Run setup again.");
 	t.clock = c.vars.startClock = startClock(c, meta, turn, machine ? Date.now() - waiting : null);
 	// A resumed turn has what is left of its limit, never less than the floor: the time it was paused does not count.
 	const draftBudget = meta.readiness?.draft?.answers ? Math.min(SETUP_TURN_MS, REVIEW_MS) : SETUP_TURN_MS;
 	const turnBudget = meta.readiness?.draft
-		? draftBudget + REVIEW_MS + PUBLISH_MS
+		? draftBudget + REVIEW_MS + PUBLISH_RESERVE_MS
 		: meta.readiness
 			? SETUP_TURN_MS
 			: TURN_TIMEOUT_MS;
@@ -873,11 +887,10 @@ export async function checkHarness(
 	}
 	if (
 		meta.readiness &&
-		(!caps.restrictedReview ||
-			!platformTool(meta.readiness.draft ? "file_repo_setup" : "report") ||
+		(!platformTool(meta.readiness.draft ? "file_repo_setup" : "report") ||
 			(meta.readiness.draft && !platformTool("file_repo_setup_review")))
 	)
-		throw new TurnProblem("The read-only setup tools are unavailable.");
+		throw new TurnProblem("The setup tools are unavailable.");
 	if (meta.demo && !caps.demo) throw new TurnProblem("This agent's harness has no demo mode.");
 	if (active.item) await t.hooks.itemTurnStarted(c, meta, active.item, sandbox, turn, credential, effort);
 	return { harness, caps, profile, platformTool };
@@ -1040,9 +1053,12 @@ export async function turnTools(c: Ctx, t: TurnScope, opened: OpenedTurn): Promi
 		}),
 		onStartMark: (point, ms) => t.clock?.mark(point, ms),
 		wantsTitle: !meta.titleIsTyped && !meta.origin && !meta.titleGenerated,
-		onAcpUpdate: update => {
+		onAcpUpdate: received => {
 			if (!t.open) return;
 			prompted(c, t);
+			// Reads and model output can contain the owner's raw setup notes: only accounting is kept or shown, as for Windlass.
+			const update = meta.readiness?.draft ? setupAccounting(received) : received;
+			if (!update) return;
 			if (update.sessionUpdate === "usage_update" && update.rateLimit) recordLimit(c, t, update.rateLimit);
 			if (update.sessionUpdate === "usage_update") t.watch?.reported(update.cost);
 			if (caps.events === "acp") t.acpTimeline.update(update);
@@ -1309,6 +1325,7 @@ export async function prepareSetup(
 			directory: common.reviewDirectory,
 			notes: inputs,
 			redact: s => held.redactor.text(s),
+			forgetUnopened: unopened => userActor(c, meta.uid).internalSetupUnopenedGone(meta.sessionId, unopened),
 		};
 		t.text +=
 			"\nRepository: " +
@@ -1537,13 +1554,13 @@ function launchInput(t: TurnScope, l: TurnLaunch): RunTurnInput {
 	};
 }
 
-/** Runs an ACP agent's prompt. */
+/** Runs an ACP agent's prompt (or the repo setup phases over it), then publishes accepted setup guides. */
 export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<void> {
 	const { meta, active, turn, reviewer } = t;
-	const { harness, sandbox, item, repoTools, platformTool, held, notes } = l;
+	const { sandbox, item, repoTools, platformTool, held, notes } = l;
 	// These agents take no marker: the text is labelled in the prompt, and the timeline says so once.
 	if (t.handling.kind === "labelled") unmarked(c, t, t.handling.note);
-	const result = (t.result = await harness.runTurn(sandbox, {
+	const result = await runOrSetUp(t, l, {
 		...launchInput(t, l),
 		...(item && { unattended: true }),
 		// Over MCP a publish is always put to the person, never "for this session": any process in the container may have asked.
@@ -1553,7 +1570,7 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 				: undefined,
 		secrets: {
 			env: Object.fromEntries(
-				(reviewer ? [] : meta.repo ? held.opened : held.account)
+				(reviewer || meta.readiness ? [] : meta.repo ? held.opened : held.account)
 					.filter(s => s.scope === "agent" && held.requestedNames?.includes(s.name))
 					.map(s => [s.name, s.value]),
 			),
@@ -1596,15 +1613,91 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 			publish(c);
 			void persist(c);
 		},
-	}));
+	});
 	// The agent took the prompt once it answered it.
 	if (result.acp?.stopReason) notes.told();
+	await publishSetupGuides(c, t, l);
+}
+
+/** Runs the agent's turn, or for a setup draft the draft, review and revision turns over it (repo-setup/review.ts). */
+async function runOrSetUp(t: TurnScope, l: TurnLaunch, input: RunTurnInput): Promise<RunTurnResult> {
+	const { harness, sandbox, setup, setupTurn } = l;
+	const { setupPhase } = t;
+	if (!setupTurn || !setupPhase) return (t.result = await harness.runTurn(sandbox, input));
+	const reviewed = await reviewSetup(
+		setupTurn,
+		input,
+		input => harness.runTurn(sandbox, input),
+		t.turnEndsAt,
+		setupPhase,
+	);
+	t.setupStage = "record";
+	l.accepted = reviewed.filed;
+	if (setup) setup.diagnosis = setupPhase.diagnosis();
+	return (t.result = reviewed.result);
+}
+
+/** Publishes the guides a setup draft's review accepted, as a pull request on the setup branch, and records it. */
+async function publishSetupGuides(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<void> {
+	const { meta, signal } = t;
+	const { setup, setupTurn, accepted } = l;
+	if (!setup || !setupTurn || !accepted) return;
+	if (!accepted.files.size) {
+		// Only when the requested guides were all left out (review.ts): why is the run's outcome.
+		note(c, t.turn, "info", `Nothing was published. ${(accepted.leftOut ?? []).join("; ")}.`);
+		setup.result = accepted.score;
+		await persist(c);
+		return;
+	}
+	// From here a failure is the publication's, the refusal to start one included.
+	t.setupStage = "publish";
+	// Its own limit ends before the turn's (which stops it as a person would), so that running out of time says so.
+	const limit = publishLimit(t.turnEndsAt, Date.now());
+	const { noteIds } = setupTurn.request;
+	if (noteIds.length) await secretsActor(c, meta.uid, meta.sessionId).internalSetupNoteFiles(meta.sessionId, noteIds);
+	const publication = await publishSetup(setupTurn, accepted, signal, limit).catch(async (error: unknown) => {
+		// The commit is at GitHub without a pull request that shows it: the next run takes it up, once it is recorded.
+		if (error instanceof SetupUnopenedProblem) throw await recordUnopened(c, meta, error);
+		throw error;
+	});
+	t.setupStage = "record";
+	if (!publication) note(c, t.turn, "info", "The guides are already up to date: nothing was published.");
+	else
+		await userActor(c, meta.uid).internalSetupPublished(
+			meta.sessionId,
+			publication,
+			accepted.decisions,
+			meta.repo!.installationId,
+			setupTurn.commit,
+		);
+	setup.result = accepted.score;
+	await persist(c);
+}
+
+/**
+ * Records a setup push that opened no pull request, trying three times (once when the session is not a setup session
+ * the user actor knows, which no retry changes). Returns the problem to report: as it is once recorded; otherwise
+ * saying where the guides are and what to do, since no later run will know.
+ */
+async function recordUnopened(c: Ctx, meta: SessionMeta, problem: SetupUnopenedProblem): Promise<Error> {
+	for (let attempt = 1; ; attempt++) {
+		try {
+			await userActor(c, meta.uid).internalSetupPushed(meta.sessionId, problem.unopened);
+			return problem;
+		} catch (error) {
+			const said = errorText(error);
+			c.log.warn({ msg: "unopened setup push not recorded", attempt, error: said });
+			if (attempt === 3 || said.includes("Setup session unavailable"))
+				return new GithubProblem(problem.code, problem.unrecorded());
+			await delay(1000 * attempt);
+		}
+	}
 }
 
 /** Runs Windlass (or the repo setup phases over it), then the checks a checks-only delivery forces, then publishes accepted setup guides. */
 export async function runWindlassAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<void> {
-	const { meta, active, turn, signal, reviewer, setupPhase } = t;
-	const { harness, sandbox, layer, profile, item, planner, held, setup, notes } = l;
+	const { meta, active, turn, signal, reviewer } = t;
+	const { sandbox, layer, profile, item, planner, held, notes } = l;
 	// Resume keeps a named agent until explicitly switched. The inbox also records planners from before this handoff was supported.
 	const clearPlanner = !!(
 		t.resumed &&
@@ -1627,21 +1720,7 @@ export async function runWindlassAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Pro
 	};
 	// Told of no source (above): the timeline says once that the text went labelled only.
 	if (t.handling.kind === "labelled") unmarked(c, t, t.handling.note);
-	const windlassInput = windlassInputOf(c, t, l, servers, clearPlanner);
-	if (l.setupTurn && setupPhase) {
-		const reviewed = await reviewSetup(
-			l.setupTurn,
-			windlassInput,
-			input => harness.runTurn(sandbox, input),
-			t.turnEndsAt,
-			setupPhase,
-		);
-		t.setupStage = "record";
-		t.result = reviewed.result;
-		l.accepted = reviewed.filed;
-		if (setup) setup.diagnosis = setupPhase.diagnosis();
-	} else t.result = await harness.runTurn(sandbox, windlassInput);
-	const result = t.result;
+	const result = await runOrSetUp(t, l, windlassInputOf(c, t, l, servers, clearPlanner));
 	// On a checks-only delivery run every saved command the native diff-based gate omitted.
 	if (
 		item?.row.agent === "run_checks" &&
@@ -1671,27 +1750,7 @@ export async function runWindlassAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Pro
 	}
 	// Windlass took the prompt if it said anything at all; a turn that never reached it is told again.
 	if (t.events > 0) notes.told();
-	const { setupTurn, accepted } = l;
-	if (setup && setupTurn && accepted) {
-		const { noteIds } = setupTurn.request;
-		if (noteIds.length) await secretsActor(c, meta.uid, meta.sessionId).internalSetupNoteFiles(meta.sessionId, noteIds);
-		t.setupStage = "publish";
-		const publication = await publishSetup(
-			setupTurn,
-			accepted,
-			AbortSignal.any([signal, AbortSignal.timeout(PUBLISH_MS)]),
-		);
-		t.setupStage = "record";
-		await userActor(c, meta.uid).internalSetupPublished(
-			meta.sessionId,
-			publication,
-			accepted.decisions,
-			meta.repo!.installationId,
-			setupTurn.commit,
-		);
-		setup.result = accepted.score;
-		await persist(c);
-	}
+	await publishSetupGuides(c, t, l);
 }
 
 function windlassInputOf(
@@ -2160,8 +2219,10 @@ async function saveWorkspace(
 	used: SandboxHandle,
 ): Promise<void> {
 	const { meta, turn, reviewer, result } = t;
-	// The agent's session is copied out of the sandbox meanwhile, when the agent ran: both only read.
-	const saving = caps.backups && result && t.layer ? saveBackup(c, meta, turn, used, t.layer) : undefined;
+	// The agent's session is copied out of the sandbox meanwhile, when the agent ran: both only read. Never a setup
+	// draft's: its conversation may quote the owner's sealed notes, and an answered question starts a new one anyway.
+	const saving =
+		caps.backups && result && t.layer && !meta.readiness?.draft ? saveBackup(c, meta, turn, used, t.layer) : undefined;
 	const copied = reviewer || c.vars.stopping || c.vars.destroying ? null : await copyWorkspace(c, meta, used);
 	if (!copied) await dropWorkspace(c);
 	await saving;

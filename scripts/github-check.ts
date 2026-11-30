@@ -69,6 +69,8 @@ const { redact, pushTokenKinds } = await import("../server/src/github/redact.js"
 type StoredConnection = import("../server/src/github/repos.js").StoredConnection;
 type StoredRepository = import("../server/src/github/publish.js").StoredRepository;
 type ConnectStore = import("../server/src/github/connect.js").ConnectStore;
+type SetupPublication = import("../server/src/repo-setup/types.js").SetupPublication;
+type SetupUnopened = import("../server/src/repo-setup/types.js").SetupUnopened;
 
 const ORIGIN = "http://localhost:5193";
 const DOCKER = process.argv.includes("--docker");
@@ -4385,6 +4387,383 @@ await section("spare recipe: consecutive single work items on the same base", as
 	assert.equal(keys.length, 2);
 	expect("both authorized create requests carry the same ready key", keys[0] === keys[1]);
 });
+
+await section(
+	"publish: repository setup builds its commit on the server, then publishes again on its branch",
+	async () => {
+		const { publishSetup, SetupUnopenedProblem } = await import("../server/src/repo-setup/publish.js");
+		// An account of its own: earlier sections change ada's installations.
+		const owner = standin.addUser("sol");
+		const installation = standin.addInstallation("sol", "User");
+		const connection = connectionOf(owner, [installation]);
+		const guides = standin.addRepository({
+			owner: "sol",
+			name: "guides",
+			private: true,
+			installation,
+			files: { "README.md": "# guides\n", ".claude/settings.json": "{}\n", "docs/AGENTS.md": "Read `README.md`.\n" },
+		});
+		const scanned = standin.branchHead(guides, "main")!;
+		// Main moves after the scan: the commit still goes on the scanned commit, and the push sends only what setup wrote.
+		standin.commit(guides, "main", { "src/new.ts": "export {};\n" }, "Someone else's change");
+		// A setup session never clones the repository: its stored repository has no base (agent-session/sandbox.ts).
+		const repository = stored(guides, installation);
+		const sandbox = localSandbox("setup-publish");
+		const forgotten: SetupUnopened[] = [];
+		const turn = {
+			repository,
+			connection,
+			sandbox,
+			savedCommands: [],
+			sessionId: "s_5e7a9b1c2d3e4f50",
+			commit: scanned,
+			request: {
+				areas: ["docs"],
+				later: 0,
+				noteIds: [],
+				previous: null as SetupPublication | null,
+				unopened: null as SetupUnopened | null,
+			},
+			directory: sandbox.cwd,
+			notes: [],
+			redact: (text: string) => text,
+			// The branch is named for the day: a fixed one, so that a run across midnight names the same branches.
+			day: "20261130",
+			app,
+			forgetUnopened: async (unopened: SetupUnopened) => {
+				forgotten.push(unopened);
+			},
+		};
+		const draft = (files: Record<string, string>, skills = false) => ({
+			score: { findings: [] },
+			files: new Map(Object.entries(files)),
+			decisions: [],
+			skills: new Map(skills ? [[".agents/skills/test/SKILL.md", "ran" as const]] : []),
+		});
+		const signal = () => AbortSignal.timeout(60_000);
+		const first = await publishSetup(
+			turn,
+			draft(
+				{
+					"AGENTS.md": "# Guide\n",
+					"docs/AGENTS.md": "Read `README.md` first.\n",
+					".agents/skills/test/SKILL.md": "---\nname: test\n---\n",
+				},
+				true,
+			),
+			signal(),
+		);
+		const branch = first?.pull.branch ?? "";
+		expect(
+			"the first publication opens the setup pull request on the scanned commit, with the skills link",
+			!!first &&
+				branch === "windlass/repo-setup-20261130" &&
+				standin.fileOn(guides, branch, "AGENTS.md") === "# Guide\n" &&
+				standin.fileOn(guides, branch, ".claude/skills") === "../.agents/skills" &&
+				standin.fileOn(guides, branch, "src/new.ts") === null &&
+				first.head === standin.branchHead(guides, branch) &&
+				first.linkedToClaude === true,
+			JSON.stringify(first),
+		);
+		if (!first) return;
+		turn.request.previous = { pull: first.pull, files: first.files, head: first.head, linkedToClaude: true };
+		const second = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, revised\n" }), signal());
+		expect(
+			"publishing again goes on the setup branch: dropped files and the skills link go back to the scanned commit",
+			second?.pull.number === first.pull.number &&
+				standin.fileOn(guides, branch, "AGENTS.md") === "# Guide, revised\n" &&
+				standin.fileOn(guides, branch, "docs/AGENTS.md") === "Read `README.md`.\n" &&
+				standin.fileOn(guides, branch, ".agents/skills/test/SKILL.md") === null &&
+				standin.fileOn(guides, branch, ".claude/skills") === null &&
+				second.head === standin.branchHead(guides, branch),
+			JSON.stringify(second),
+		);
+		if (!second) return;
+		turn.request.previous = { pull: second.pull, files: second.files, head: second.head };
+		const same = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, revised\n" }), signal());
+		expect(
+			"the same files again push nothing",
+			same?.head === second.head && standin.branchHead(guides, branch) === second.head,
+			JSON.stringify(same),
+		);
+		standin.commit(guides, branch, { "package.json": "{}\n" }, "A commit setup did not make");
+		const foreign = await publishSetup(turn, draft({ "AGENTS.md": "# Guide\n" }), signal()).catch(
+			(error: Error) => error.message,
+		);
+		expect(
+			"a setup branch with a commit setup did not make is refused",
+			typeof foreign === "string" && foreign.includes("has commits setup did not make"),
+			String(foreign),
+		);
+		const pull = standin.pulls.find(p => p.number === first.pull.number && p.repository === guides.id);
+		if (pull) pull.state = "closed";
+		turn.request.previous = null;
+		const unchanged = await publishSetup(turn, draft({ "docs/AGENTS.md": "Read `README.md`.\n" }), signal());
+		expect("files the scanned commit already has publish nothing", unchanged === null, JSON.stringify(unchanged));
+		const stopped = new AbortController();
+		stopped.abort();
+		const before = standin.pulls.length;
+		const cancelled = await publishSetup(turn, draft({ "AGENTS.md": "# Guide\n" }), stopped.signal).catch(
+			(error: Error) => error.name,
+		);
+		expect("a stopped publish pushes nothing", typeof cancelled === "string" && standin.pulls.length === before);
+		// The build's own script (git.ts `buildCommit`), told apart by the listing it prints.
+		const isBuild = (command: string) => command.includes("wlp:setupcommit");
+		const fresh = "windlass/repo-setup-20261130-2";
+		const midBuild = new AbortController();
+		turn.sandbox = {
+			...sandbox,
+			async run(command: string, options?: ExecOptions) {
+				if (!isBuild(command)) return sandbox.run(command, options);
+				// As a sandbox does when its run's signal aborts: the build stops, unfinished.
+				midBuild.abort();
+				return { exitCode: null, timedOut: false, aborted: true, stdout: "", stderr: "" };
+			},
+		};
+		const midway = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, again\n" }), midBuild.signal).catch(
+			(error: Error) => error.message,
+		);
+		expect(
+			"a publish stopped during the build pushes nothing, and says it was stopped",
+			typeof midway === "string" &&
+				midway.includes("Publishing was stopped before the commit was made") &&
+				standin.branchHead(guides, fresh) === null &&
+				standin.pulls.length === before,
+			String(midway),
+		);
+		const late = new AbortController();
+		turn.sandbox = {
+			...sandbox,
+			run(command: string, options?: ExecOptions) {
+				// The time limit runs out while git is still at work: the commit is made, and not pushed.
+				if (isBuild(command)) late.abort(new DOMException("The operation timed out.", "TimeoutError"));
+				return sandbox.run(command, options);
+			},
+		};
+		const slow = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, again\n" }), late.signal, 300_000).catch(
+			(error: Error) => error.message,
+		);
+		expect(
+			"a publish that runs out of time during the build pushes nothing, and says it took too long",
+			typeof slow === "string" &&
+				slow.includes("took longer than 300 s") &&
+				standin.branchHead(guides, fresh) === null &&
+				standin.pulls.length === before,
+			String(slow),
+		);
+		turn.sandbox = sandbox;
+		// The closed pull request's branch is still there: the same day's next publication goes on a branch of its own.
+		const again = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, again\n" }), signal());
+		expect(
+			"after the pull request was closed and its branch left, the same day's publication opens one on a fresh branch",
+			again?.pull.branch === fresh &&
+				again.pull.number !== first.pull.number &&
+				standin.fileOn(guides, fresh, "AGENTS.md") === "# Guide, again\n" &&
+				standin.branchHead(guides, branch) !== null &&
+				again.head === standin.branchHead(guides, fresh),
+			JSON.stringify(again),
+		);
+		const againPull = standin.pulls.find(p => p.number === again?.pull.number && p.repository === guides.id);
+		if (againPull) againPull.state = "closed";
+		// The push lands and GitHub opens no pull request: the push is kept for the next run, which opens one for it.
+		turn.app = Object.assign(Object.create(app), {
+			createPull: async () => {
+				throw new Error("GitHub did not answer.");
+			},
+		});
+		const unopened = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, once more\n" }), signal()).catch(
+			(error: unknown) => error,
+		);
+		const left = unopened instanceof SetupUnopenedProblem ? unopened.unopened : null;
+		const third = "windlass/repo-setup-20261130-3";
+		expect(
+			"a push whose pull request GitHub did not open is recorded with its branch and head",
+			left?.branch === third &&
+				left.head === standin.branchHead(guides, third) &&
+				left.files.join() === "AGENTS.md" &&
+				(unopened as Error).message.includes("the next setup run opens the pull request"),
+			String(unopened),
+		);
+		turn.app = app;
+		turn.request.unopened = left;
+		const opened = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, once more\n" }), signal());
+		expect(
+			"the next run opens the pull request for that push, on its branch, pushing nothing new",
+			opened?.pull.branch === third &&
+				opened.pull.state === "open" &&
+				opened.head === left?.head &&
+				standin.branchHead(guides, third) === left?.head,
+			JSON.stringify(opened),
+		);
+		// The record outlives a pull request merged at GitHub with its branch left there (its close was not delivered):
+		// that branch is not built on again, and the next publication takes a branch of its own.
+		const openedPull = standin.pulls.find(p => p.number === opened?.pull.number && p.repository === guides.id);
+		if (openedPull) Object.assign(openedPull, { state: "closed", merged: true });
+		turn.request.previous = null;
+		const afterMerge = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, after the merge\n" }), signal());
+		const fourth = "windlass/repo-setup-20261130-4";
+		expect(
+			"a recorded push whose branch had a pull request merged is not taken up: setup publishes on a fresh branch",
+			afterMerge?.pull.branch === fourth &&
+				afterMerge.pull.number !== opened?.pull.number &&
+				standin.fileOn(guides, fourth, "AGENTS.md") === "# Guide, after the merge\n" &&
+				standin.branchHead(guides, third) === left?.head &&
+				forgotten.length === 1 &&
+				forgotten[0]?.branch === third,
+			JSON.stringify(afterMerge),
+		);
+		const afterMergePull = standin.pulls.find(p => p.number === afterMerge?.pull.number && p.repository === guides.id);
+		if (afterMergePull) afterMergePull.state = "closed";
+		turn.request.unopened = null;
+		// GitHub takes the push and its answer is lost (the run's time limit, a dropped sandbox); then no pull request opens.
+		turn.sandbox = {
+			...sandbox,
+			async run(command: string, options?: ExecOptions) {
+				const result = await sandbox.run(command, options);
+				return command.includes("push --porcelain")
+					? { ...result, exitCode: null, timedOut: true, stdout: "", stderr: "" }
+					: result;
+			},
+		};
+		turn.app = Object.assign(Object.create(app), {
+			createPull: async () => {
+				throw new Error("GitHub did not answer.");
+			},
+		});
+		const lost = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, answer lost\n" }), signal()).catch(
+			(error: unknown) => error,
+		);
+		const lostLeft = lost instanceof SetupUnopenedProblem ? lost.unopened : null;
+		const fifth = "windlass/repo-setup-20261130-5";
+		expect(
+			"a push whose answer was lost is read back from GitHub: at the built commit, it is recorded with its branch and head",
+			lostLeft?.branch === fifth &&
+				!!lostLeft.head &&
+				lostLeft.head === standin.branchHead(guides, fifth) &&
+				standin.fileOn(guides, fifth, "AGENTS.md") === "# Guide, answer lost\n",
+			String(lost),
+		);
+		turn.sandbox = sandbox;
+		turn.app = app;
+		// A pull request from the same name was closed at another commit (its branch deleted, the name free again): it
+		// does not keep the next run from taking up the recorded push.
+		if (afterMergePull)
+			standin.pulls.push({
+				...afterMergePull,
+				number: Math.max(...standin.pulls.map(p => p.number)) + 1,
+				head: fifth,
+				headSha: first.head,
+				merged: true,
+				comments: [],
+			});
+		turn.request.unopened = lostLeft;
+		const takenUp = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, answer lost\n" }), signal());
+		expect(
+			"a recorded push is taken up though an older pull request from its branch name was closed at another commit",
+			takenUp?.pull.branch === fifth &&
+				takenUp.pull.state === "open" &&
+				takenUp.head === lostLeft?.head &&
+				standin.branchHead(guides, fifth) === lostLeft?.head,
+			JSON.stringify(takenUp),
+		);
+		// The publication's deadline is reached as the push returns (the deadline clock is moved there): every GitHub
+		// call and sandbox command after it finds no time left, cleanup still runs, and what reached GitHub is recorded.
+		const takenUpPull = standin.pulls.find(p => p.number === takenUp?.pull.number && p.repository === guides.id);
+		if (takenUpPull) takenUpPull.state = "closed";
+		turn.request.unopened = null;
+		const { CLEANUP_MS, currentDeadline, now, setDeadlineClock } = await import("../server/src/deadline.js");
+		// The calls made after the push, with the time each was given, and the sandbox commands started after it.
+		let afterPush: Array<{ what: string; failed: string | null; limitMs: number | null }> | null = null;
+		const started: Array<{ command: string; timeoutMs: number | undefined }> = [];
+		turn.app = Object.assign(Object.create(app), {
+			call: async (call: Parameters<typeof app.call>[0], redirect?: RequestRedirect) => {
+				if (!afterPush) return app.call(call, redirect);
+				const calls = afterPush;
+				const limitMs = call.deadline === undefined ? null : call.deadline - now();
+				try {
+					const answer = await app.call(call, redirect);
+					calls.push({ what: call.what, failed: null, limitMs });
+					return answer;
+				} catch (error) {
+					calls.push({ what: call.what, failed: error instanceof Error ? error.message : String(error), limitMs });
+					throw error;
+				}
+			},
+		});
+		const deadlineAtPush = (answerLost: boolean) => {
+			afterPush = null;
+			started.length = 0;
+			turn.sandbox = {
+				...sandbox,
+				async run(command: string, options?: ExecOptions) {
+					if (afterPush) started.push({ command, timeoutMs: options?.timeoutMs });
+					const result = await sandbox.run(command, options);
+					if (afterPush || !command.includes("push --porcelain")) return result;
+					afterPush = [];
+					const deadline = currentDeadline() ?? 0;
+					setDeadlineClock(() => deadline);
+					return answerLost ? { ...result, exitCode: null, timedOut: true, stdout: "", stderr: "" } : result;
+				},
+			};
+		};
+		const REVOKE = "revoke an installation token";
+		// After the push only cleanup ran, two steps each on the cleanup limit: the write token's revoke (answered) and
+		// the transport's removal. Every other call found no time left, and at least one was made.
+		const onlyCleanup = () => {
+			if (!afterPush) return false;
+			const revokes = afterPush.filter(call => call.what === REVOKE);
+			const others = afterPush.filter(call => call.what !== REVOKE);
+			return (
+				revokes.length === 1 &&
+				revokes[0]?.failed === null &&
+				revokes[0].limitMs === CLEANUP_MS &&
+				others.length > 0 &&
+				others.every(call => call.failed?.includes("no time was left")) &&
+				started.length === 1 &&
+				started[0]?.command.startsWith("/bin/rm -rf -- ") === true &&
+				started[0].timeoutMs === CLEANUP_MS
+			);
+		};
+		try {
+			deadlineAtPush(true);
+			const sixth = "windlass/repo-setup-20261130-6";
+			const lostLate = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, out of time\n" }), signal()).catch(
+				(error: unknown) => error,
+			);
+			const maybe = lostLate instanceof SetupUnopenedProblem ? lostLate : null;
+			expect(
+				"a push whose answer was lost at the deadline is recorded as maybe on its branch, and only cleanup runs after it",
+				!!maybe &&
+					maybe.maybe &&
+					maybe.message.includes(`The guides may be on ${sixth}: the next setup run opens the pull request`) &&
+					maybe.unopened.branch === sixth &&
+					maybe.unopened.head === standin.branchHead(guides, sixth) &&
+					onlyCleanup(),
+				`${String(lostLate)} ${JSON.stringify({ afterPush, started })}`,
+			);
+			setDeadlineClock();
+			deadlineAtPush(false);
+			const seventh = "windlass/repo-setup-20261130-7";
+			const landedLate = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, at the deadline\n" }), signal()).catch(
+				(error: unknown) => error,
+			);
+			const unopenedLate = landedLate instanceof SetupUnopenedProblem ? landedLate : null;
+			expect(
+				"a push that landed at the deadline is recorded on its branch, and only cleanup runs after it",
+				!!unopenedLate &&
+					!unopenedLate.maybe &&
+					unopenedLate.message.includes(`The guides are on ${seventh}: the next setup run opens the pull request`) &&
+					unopenedLate.unopened.head === standin.branchHead(guides, seventh) &&
+					onlyCleanup(),
+				`${String(landedLate)} ${JSON.stringify({ afterPush, started })}`,
+			);
+		} finally {
+			setDeadlineClock();
+			turn.sandbox = sandbox;
+			turn.app = app;
+		}
+	},
+);
 
 await section("secrets: nothing that was printed or thrown holds one", async () => {
 	const tokens = [...standin.tokens.keys()];

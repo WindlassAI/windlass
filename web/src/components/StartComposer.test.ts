@@ -217,6 +217,19 @@ function pickModelEffort(model: string, effort: string): void {
 /** Switches the open agent menu to another agent with its logo button; the menu stays open on that agent's models. */
 const switchAgent = (name: string) =>
 	act(() => (pop().querySelector(`[aria-label="Switch agent"] [aria-label="${name}"]`) as HTMLButtonElement).click());
+/** The agent menu's agent row ("Runs with …"), the row after it, and whether the agents under it show. */
+const agentRow = () => pop().querySelector<HTMLElement>('[data-value="agent-row"]');
+const agentBack = () => pop().querySelector<HTMLElement>('[data-value="agent-back"]');
+const agentWhere = () => agentRow()?.querySelector(".ui-item-description")?.textContent ?? "";
+const agentsShown = () => pop().querySelector(".picker-agents")?.hasAttribute("hidden") === false;
+/** A key pressed where the focus is: the open menu's list. */
+const key = (name: string) =>
+	act(
+		() =>
+			void document.activeElement?.dispatchEvent(
+				new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }),
+			),
+	);
 /** Chooses a mode in the options, by its name. */
 function mode(name: string): void {
 	open("options");
@@ -490,13 +503,20 @@ describe("each picker of the start composer", () => {
 			pop().querySelector('[aria-label="Switch agent"] [aria-label="Claude Code"]')?.getAttribute("aria-disabled") ===
 			"true";
 		expect(claudeDisabled()).toBe(true);
-		// A disabled agent says why and leads straight to its Connections cell.
-		const connect = pop().querySelector<HTMLElement>(".picker-connect")!;
-		expect(connect.textContent).toContain("not connected for Hosted");
-		const link = [...connect.querySelectorAll("a")].find(a => a.textContent === "Connect Claude Code");
-		expect(link?.getAttribute("href")).toMatch(/^\/connections(\?mock=[^#]*)?#claude-hosted$/);
-		// This account is signed in to ChatGPT, which pays for Windlass: it is not among the agents to connect.
-		expect([...connect.querySelectorAll("a")].some(a => a.textContent === "Connect Windlass")).toBe(false);
+		// The models come first. The agent is one shut row below them, with one quiet line to Connections under it:
+		// nothing asks for the other agents to be connected.
+		expect(agentsShown()).toBe(false);
+		expect(agentRow()?.textContent).toContain("Runs with Windlass");
+		expect(agentRow()?.textContent).toContain("Change");
+		expect(
+			agentRow()!.compareDocumentPosition(pop().querySelector('[role="menuitemradio"]')!) &
+				Node.DOCUMENT_POSITION_PRECEDING,
+		).toBeTruthy();
+		const connect = pop().querySelector<HTMLElement>(".picker-agents .picker-connect")!;
+		expect(connect.textContent).toBe("Optional: another agent runs on its own plan or key, added on Connections.");
+		expect(pop().textContent).not.toContain("not connected for Hosted");
+		expect([...pop().querySelectorAll("a")].some(a => a.textContent?.startsWith("Connect "))).toBe(false);
+		expect(connect.querySelector("a")?.getAttribute("href")).toMatch(/^\/connections(\?mock=[^#]*)?$/);
 		const user = client.user(ada);
 		const save = () => user.saveModelProvider({ provider: "anthropic", key: "sk-ant-api03-" + "x".repeat(32) });
 		await save();
@@ -514,6 +534,9 @@ describe("each picker of the start composer", () => {
 		const codex = pop().querySelector('[aria-label="Switch agent"] [aria-label="Codex"]') as HTMLElement;
 		expect(codex.getAttribute("aria-disabled")).toBe("true");
 		switchAgent("OpenCode");
+		// An agent the person chose keeps its row open.
+		expect(agentsShown()).toBe(true);
+		expect(agentRow()?.textContent).toContain("Runs with OpenCode");
 		expect(pop().querySelector('[data-value="opencode:default"]')).toBeTruthy();
 		expect(pop().querySelector('[data-value="opencode:anthropic/claude-sonnet-4"]')).toBeTruthy();
 		expect(pop().textContent).toContain("Hosted agents use the plans and keys on Connections.");
@@ -525,6 +548,198 @@ describe("each picker of the start composer", () => {
 		expect(created[0]).toMatchObject({ harness: "claude", model: "sonnet", profile: "docker-hardened" });
 		expect(created[0]?.place).toEqual({ kind: "hosted" });
 		expect(prompted).toHaveLength(1);
+	});
+
+	it("names the agent it runs as automatic, and goes back to it in one click from an agent chosen", async () => {
+		await show();
+		open("on");
+		pick("m_nas");
+		await settle();
+		open("agent");
+		expect(agentRow()?.textContent).toContain("Runs with Windlass");
+		expect(agentWhere()).toMatch(/^Automatic · /);
+		expect(agentBack()).toBeNull();
+		switchAgent("Claude Code");
+		expect(agentRow()?.textContent).toContain("Runs with Claude Code");
+		expect(agentRow()?.textContent).toContain("Chosen for this run");
+		act(() => agentBack()!.click());
+		expect(agentWhere()).toMatch(/^Automatic · /);
+		expect(agentsShown()).toBe(false);
+		// What is shown is what is sent: the automatic agent, by name.
+		write("Look around");
+		await enter();
+		expect(created[0]).toMatchObject({ harness: "windlass", place: { kind: "machine", machineId: "m_nas" } });
+	});
+
+	it("keeps the agent row shut for an automatic agent other than Windlass, and opens and closes it in one click", async () => {
+		await show({ chatgpt: false });
+		open("agent");
+		expect(agentRow()?.textContent).toContain("Runs with Claude Code");
+		expect(agentWhere()).toBe("Automatic · on nas");
+		expect(agentsShown()).toBe(false);
+		act(() => agentRow()!.click());
+		expect(agentsShown()).toBe(true);
+		expect(agentRow()?.textContent).toContain("Close");
+		act(() => agentRow()!.click());
+		expect(agentsShown()).toBe(false);
+		expect(agentRow()?.textContent).toContain("Change");
+	});
+
+	it("keeps the agent automatic when a model is picked, and sends that agent with the model", async () => {
+		await show();
+		open("agent");
+		pick("windlass:gpt-6-sol");
+		open("agent");
+		expect(agentWhere()).toMatch(/^Automatic · /);
+		expect(agentsShown()).toBe(false);
+		expect(agentBack()).toBeNull();
+		open("agent");
+		write("Look around");
+		await enter();
+		expect(created[0]).toMatchObject({ harness: "windlass", model: "gpt-6-sol" });
+	});
+
+	it("keeps an automatic agent other than Windlass automatic when one of its models is picked", async () => {
+		await show({ chatgpt: false });
+		open("agent");
+		pick("claude:opus");
+		open("agent");
+		expect(agentWhere()).toMatch(/^Automatic · /);
+		expect(agentsShown()).toBe(false);
+		open("agent");
+		write("Look around");
+		await enter();
+		expect(created[0]).toMatchObject({
+			harness: "claude",
+			model: "opus",
+			place: { kind: "machine", machineId: "m_nas" },
+		});
+	});
+
+	it("keeps a model picked for an agent another place replaces, says so, sends none there, and uses it back where offered", async () => {
+		await show({ chatgpt: false });
+		open("agent");
+		pick("claude:opus");
+		expect(value("agent")).toBe("Claude Code · Opus");
+		// Hosted: nothing pays there, so Windlass is the agent, which does not offer Opus.
+		open("on");
+		pick("platform");
+		await settle();
+		const note = "Opus is Claude Code's model; Windlass here runs its default. Pick a model or switch back.";
+		expect(value("agent")).toContain("Windlass");
+		expect(value("agent")).not.toContain("Opus");
+		expect(host.textContent).toContain(note);
+		open("agent");
+		expect(pop().textContent).toContain(note);
+		open("agent");
+		// Back on "nas", where Claude Code runs and offers Opus: it applies again, and is sent.
+		open("on");
+		pick("m_nas");
+		await settle();
+		expect(value("agent")).toBe("Claude Code · Opus");
+		expect(host.textContent).not.toContain(note);
+		write("Look around");
+		await enter();
+		expect(created[0]).toMatchObject({ harness: "claude", model: "opus" });
+	});
+
+	it("keeps a picked model across a change of repository", async () => {
+		await show({ chatgpt: false });
+		open("agent");
+		pick("claude:opus");
+		await openRepo();
+		press("No repository");
+		await settle();
+		expect(value("agent")).toBe("Claude Code · Opus");
+		write("Look around");
+		await enter();
+		expect(created[0]).toMatchObject({ harness: "claude", model: "opus" });
+	});
+
+	it("brings a picked model back from the visit to GitHub with the agent it was picked for", async () => {
+		sessionStorage.setItem(
+			"wlp.new-agent.draft",
+			JSON.stringify({
+				prompt: "Look around",
+				model: "opus",
+				modelFor: "claude",
+				modelName: "Opus",
+				place: "platform",
+			}),
+		);
+		await show({ chatgpt: false });
+		expect(host.textContent).toContain(
+			"Opus is Claude Code's model; Windlass here runs its default. Pick a model or switch back.",
+		);
+		open("on");
+		pick("m_nas");
+		await settle();
+		expect(value("agent")).toBe("Claude Code · Opus");
+	});
+
+	it("closes the agent row on a click with an agent reached, rather than taking that agent", async () => {
+		await show();
+		open("agent");
+		key("End");
+		key("Enter");
+		key("ArrowRight");
+		expect(pop().querySelector(".agent-switch-focus")).not.toBeNull();
+		act(() => agentRow()!.click());
+		expect(agentsShown()).toBe(false);
+		expect(agentRow()?.textContent).toContain("Runs with Windlass");
+		// Shut and opened again: no agent is reached any more.
+		act(() => agentRow()!.click());
+		expect(pop().querySelector(".agent-switch-focus")).toBeNull();
+	});
+
+	it("reaches the agent row and the agents with the keys, the focus staying on the list", async () => {
+		await show();
+		open("on");
+		pick("m_nas");
+		await settle();
+		open("agent");
+		const list = document.activeElement;
+		expect(list?.getAttribute("role")).toBe("menu");
+		key("End");
+		expect(agentRow()?.hasAttribute("data-highlighted")).toBe(true);
+		expect(pop().querySelector(".ui-menu-hints")?.textContent).not.toContain("agent");
+		key("Enter");
+		expect(agentsShown()).toBe(true);
+		expect(pop().querySelector(".ui-menu-hints")?.textContent).toContain("←→agent");
+		// From Windlass, → reaches Claude Code; ↵ takes it, and the menu stays open on its models.
+		key("ArrowRight");
+		expect(pop().querySelector(".agent-switch-focus")?.getAttribute("aria-label")).toBe("Claude Code");
+		expect(list?.getAttribute("aria-activedescendant")).toBe(
+			pop().querySelector('[aria-label="Switch agent"] [aria-label="Claude Code"]')?.id,
+		);
+		key("Enter");
+		expect(agentRow()?.textContent).toContain("Runs with Claude Code");
+		expect(agentWhere()).toBe("Chosen for this run · on nas");
+		expect(document.activeElement).toBe(list);
+		// The agent reached is forgotten once taken: ↵ now closes the row rather than taking it again.
+		expect(pop().querySelector(".agent-switch-focus")).toBeNull();
+		expect(agentRow()?.getAttribute("aria-expanded")).toBe("true");
+		key("Enter");
+		expect(agentsShown()).toBe(false);
+		expect(agentRow()?.getAttribute("aria-expanded")).toBe("false");
+		// ↓ from the agent row reaches "Back to automatic"; ↵ takes it.
+		key("ArrowDown");
+		expect(agentBack()?.hasAttribute("data-highlighted")).toBe(true);
+		key("Enter");
+		expect(agentWhere()).toMatch(/^Automatic · /);
+		expect(document.activeElement).toBe(list);
+	});
+
+	it("leads from an agent nothing pays for on Hosted to its section on Connections", async () => {
+		await show();
+		open("agent");
+		act(() => agentRow()!.click());
+		act(() =>
+			(pop().querySelector('[aria-label="Switch agent"] [aria-label="Claude Code"]') as HTMLButtonElement).click(),
+		);
+		await settle();
+		expect(location.pathname).toBe("/connections");
+		expect(location.hash).toBe("#claude-hosted");
 	});
 
 	it("sends Claude Code chosen on a machine that offers it, in the hardened container on its own default model", async () => {
@@ -549,7 +764,7 @@ describe("each picker of the start composer", () => {
 		expect(created[0]?.model).toBeUndefined();
 	});
 
-	it("switches agent in one press from the logo row at the top of the agent's menu", async () => {
+	it("switches agent in one press from the logo row below the models in the agent's menu", async () => {
 		await show();
 		open("on");
 		pick("m_nas");
@@ -707,7 +922,7 @@ describe("what the start composer starts on", () => {
 		open("agent");
 		expect(pop().textContent).toContain(unpaid);
 		const connect = pop().querySelector(".picker-connect") as HTMLElement;
-		const link = [...connect.querySelectorAll("a")].find(a => a.textContent === "Connect Windlass");
+		const link = [...connect.querySelectorAll("a")].find(a => a.textContent === "Open Connections");
 		expect(link?.getAttribute("href")).toMatch(/^\/connections(\?mock=[^#]*)?#windlass-hosted$/);
 	});
 

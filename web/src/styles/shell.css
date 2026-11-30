@@ -209,6 +209,10 @@
 	padding-top: 6px;
 	border-top: 1px solid var(--line);
 }
+/* A note under a line takes the lines' inset, so its text starts where theirs does. */
+.menu-statuses > .menu-note {
+	padding-inline: 8px;
+}
 .menu-status {
 	display: flex;
 	align-items: center;

@@ -192,7 +192,7 @@ async function main(): Promise<number> {
 				created?.state === "running" &&
 					created.metadata[META.deployment] === deployment &&
 					created.metadata[META.uid] === "e2b-check" &&
-					created.metadata[META.profile] === "e2b",
+					created.metadata[META.profile] === "e2b-open",
 				JSON.stringify(created?.metadata),
 			);
 			info(

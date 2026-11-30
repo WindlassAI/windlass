@@ -152,6 +152,7 @@ export function Workspace({ selection, items }: { selection: Selection; items: I
 						filters={filters}
 						onFilters={setFilters}
 						machines={machineList}
+						machinesRead={machinesOffered ? machines : null}
 						firstRun={bare}
 						onFirstRun={setFirstRun}
 					/>

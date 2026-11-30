@@ -133,7 +133,6 @@
 		"harness === \"windlass\"": 1
 	},
 	"web/src/components/RunSettings.tsx": {
-		"agent !== \"windlass\"": 1,
 		"builder === \"windlass\"": 1,
 		"run.agent !== \"windlass\"": 1,
 		"run.agent === \"windlass\"": 2
@@ -147,7 +146,7 @@
 		"h.id === \"codex\"": 1,
 		"harness !== \"windlass\"": 1,
 		"harness === \"codex\"": 1,
-		"harness === \"windlass\"": 5,
+		"harness === \"windlass\"": 4,
 		"wantedHarness !== \"windlass\"": 2,
 		"wantedHarness === \"windlass\"": 1
 	},
@@ -186,15 +185,13 @@
 		"case \"windlass\":": 1
 	},
 	"web/src/screens/FeaturePlan.tsx": {
-		"choice.id === \"claude\"": 1,
 		"task.resolved.agent === \"windlass\"": 1
 	},
 	"web/src/screens/Item.tsx": {
 		"view.agent.harness !== \"windlass\"": 1
 	},
 	"web/src/screens/Items.tsx": {
-		"agent === \"windlass\"": 3,
-		"agentRun.agent === \"windlass\"": 1
+		"agent === \"windlass\"": 3
 	},
 	"web/src/screens/Machines.tsx": {
 		"info.runnerHarnesses?.includes(\"claude\")": 1,

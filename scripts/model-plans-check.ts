@@ -251,6 +251,33 @@ test("without a ChatGPT plan Windlass offers the keys' models alone and starts o
 	assert.equal(windlassModels(account, [anthropic]).models.length, none.models.length + anthropic.models.length);
 });
 
+test("with one connection, repository setup runs on the agent it pays for, where that agent can run", async () => {
+	const { resolveRun, setupContext } = await import("../server/src/factory/resolve-run.js");
+	const { availability, credentialsOf } = await import("../server/src/sandbox/availability.js");
+	const { profilesFor } = await import("../server/src/sandbox/profiles.js");
+	const profiles = profilesFor("e2b").map(profile => ({ ...profile, platformKeys: true as const }));
+	const setup = (credential: import("../server/src/sandbox/harnesses.js").HostedCredential | null, chatgpt = false) => {
+		const hosted = credential ? [credential] : [];
+		const connections = {
+			credentials: hosted,
+			chatgpt: { connected: chatgpt, plansAllowed: true },
+			machines: [],
+			hosted: profiles,
+		};
+		const { agent } = resolveRun(setupContext({}, connections), "setup");
+		const place = { kind: "hosted" as const, profiles };
+		return { agent, runs: availability({ agent, role: "setup", place, credentials: credentialsOf(hosted) }).ok };
+	};
+	// Windlass wherever it can be paid for.
+	assert.deepEqual(setup(null, true), { agent: "windlass", runs: true });
+	// A key pays for Windlass with a model it lists for it (`windlassKeyModels`).
+	assert.deepEqual(setup({ provider: "openai", checkedAt: 1, models: ["gpt-5.5"] }), { agent: "windlass", runs: true });
+	// A Claude plan alone: Claude Code.
+	assert.deepEqual(setup({ provider: "anthropic", plan: true, checkedAt: 1 }), { agent: "claude", runs: true });
+	// A ChatGPT plan connected for hosted Codex, with no Windlass sign-in: Codex.
+	assert.deepEqual(setup({ provider: "openai", plan: true, checkedAt: 1 }), { agent: "codex", runs: true });
+});
+
 /**
  * The connect routes and the connect-codes actor with an in-memory stand-in for the actor client: users'
  * actors (credentials) and the requests table, each reached with the params the caller passes.

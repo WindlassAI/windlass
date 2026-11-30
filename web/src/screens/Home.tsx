@@ -38,7 +38,8 @@ import { linkProps } from "../lib/router";
 import { filterCount, type Filters } from "../lib/workspace";
 import { useApp, useAuth } from "../state/app";
 import { asking } from "../lib/items";
-import { allowanceState, useChatgpt, useFactoryLimits, useNow, type SessionsState } from "../state/hooks";
+import { useWhatRuns } from "../state/connections";
+import { allowanceState, useFactoryLimits, useNow, type SessionsState } from "../state/hooks";
 import { LoadError, SkeletonRows } from "../components/ui";
 
 /** The repositories something is saved for: asked when the screen opens and when a session is added or deleted. Empty until they arrive, or where they could not be read. */
@@ -65,9 +66,27 @@ export function useSavedRepositories(sessions: readonly SessionSummary[] | null)
 	return saved;
 }
 
-function AccountLine() {
+/** The link to Connections after what the account line says. */
+const connectLink = (words: string) => (
+	<>
+		{" · "}
+		<a className="link" {...linkProps({ name: "connections" })}>
+			{words}
+		</a>
+	</>
+);
+
+/**
+ * Who is signed in, and whether what they connected runs anything: as the server's default agent reads it, whichever
+ * plan, key or machine that is, so no one of them is asked for by name. `machines` as read; null where there are none.
+ */
+function AccountLine({
+	machines,
+}: {
+	machines: { list: readonly MachineSummary[] | null; error: string | null } | null;
+}) {
 	const auth = useAuth();
-	const { status } = useChatgpt();
+	const runs = useWhatRuns(machines);
 	const identity = useIdentity();
 	if (auth.profile.demo) {
 		return (
@@ -80,18 +99,25 @@ function AccountLine() {
 	return (
 		<p className="home-account">
 			<span className="home-account-who">{identity.name}</span>
-			{status === null ? (
-				<span className="tone-faint">checking ChatGPT…</span>
-			) : status.connected ? (
-				<span className="home-account-ok">ChatGPT connected</span>
-			) : (
+			{runs.state === "reading" ? (
+				<span className="tone-faint">checking connections…</span>
+			) : runs.state === "runs" ? (
+				<span className="home-account-ok">Agent connected</span>
+			) : runs.state === "none" ? (
+				<span className="tone-faint">No plan or key connected{connectLink("Connect")}</span>
+			) : runs.state === "refused" ? (
 				<span className="tone-faint">
-					ChatGPT not connected ·{" "}
-					<a className="link" {...linkProps({ name: "connections", section: "plan-openai" })}>
-						Connect
-					</a>
+					{runs.why}
+					{connectLink("Open Connections")}
 				</span>
+			) : (
+				<span className="tone-faint">Your connections could not be checked{connectLink("Open Connections")}</span>
 			)}
+			{runs.stale ? (
+				<span className="tone-faint" title={runs.stale}>
+					not checked again
+				</span>
+			) : null}
 		</p>
 	);
 }
@@ -242,6 +268,11 @@ export interface HomeProps {
 	filters: Filters;
 	onFilters(filters: Filters): void;
 	machines: readonly MachineSummary[];
+	/**
+	 * The machines as read (`useMachines`), null where the deployment has none: the account line waits for them, and
+	 * says when they could not be read. Defaults to `machines`, as read.
+	 */
+	machinesRead?: { list: readonly MachineSummary[] | null; error: string | null } | null;
 	/** The first-run setup is on the page: the header's counts, ChatGPT line and meter are left out, having nothing in them yet. */
 	firstRun?: boolean;
 	onFirstRun?(showing: boolean): void;
@@ -255,6 +286,7 @@ export function Home({
 	filters,
 	onFilters,
 	machines,
+	machinesRead = { list: machines, error: null },
 	firstRun = false,
 	onFirstRun,
 }: HomeProps) {
@@ -290,7 +322,7 @@ export function Home({
 							ceiling={ceiling}
 							waiting={waiting + asked}
 						/>
-						<AccountLine />
+						<AccountLine machines={machinesRead} />
 					</div>
 					<div className="ws-head-usage">
 						<UsageMeter numbers={usage} />

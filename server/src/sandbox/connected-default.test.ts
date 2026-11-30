@@ -5,9 +5,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HarnessId, MachineSummary } from "../contract.js";
-import { resolveRun, withConnectedDefault } from "../factory/resolve-run.js";
+import { drafterRefusal, resolveRun, setupContext, withConnectedDefault } from "../factory/resolve-run.js";
 import { machineProfiles } from "../machines/profiles.js";
 import { type Connections, connectedDefault } from "./connected-default.js";
+import { windlassCredentials, windlassLaunchRefusal } from "./availability.js";
 import { type HostedCredential, listedHarness } from "./harnesses.js";
 
 const claudePlan: HostedCredential = { provider: "anthropic", plan: true, checkedAt: 2 };
@@ -305,6 +306,68 @@ test("a model chosen with no agent is filed under the agent the default resolves
 	assert.deepEqual([again.agent, again.model, again.effort], ["claude", "opus", "high"]);
 	// Nothing chosen pins nothing: the default is worked out again.
 	assert.deepEqual(filedAgentSettings(current, null, null), { machineModel: null, machineEffort: null });
+});
+
+test("repository setup runs the connected agent at the saved place or Hosted, never a saved agent, never a machine the default picks", async () => {
+	const setupRun = (saved: Parameters<typeof setupContext>[0], given: Connections | null) =>
+		resolveRun(setupContext(saved, given), "setup");
+	const run = (given: Connections | null, saved: Parameters<typeof setupContext>[0] = {}) => {
+		const found = setupRun(saved, given);
+		return [found.agent, found.place];
+	};
+	// A ChatGPT plan, with plans on: Windlass on Hosted.
+	assert.deepEqual(run(connections([], [], signedInChatgpt)), ["windlass", "hosted"]);
+	// Plans off and one Anthropic key: the key pays for Windlass.
+	assert.deepEqual(run(connections([key("anthropic")], [], { connected: true, plansAllowed: false })), [
+		"windlass",
+		"hosted",
+	]);
+	// A Claude plan only: Claude Code.
+	assert.deepEqual(run(connections([claudePlan])), ["claude", "hosted"]);
+	// One key per provider: each pays for Windlass.
+	for (const provider of ["anthropic", "openai", "google", "openrouter"] as const)
+		assert.deepEqual(run(connections([key(provider)])), ["windlass", "hosted"]);
+	// A Gemini key that gives Windlass no model pays for another agent (the shared default's rule): OpenCode.
+	const gemini = connections([{ ...key("google"), windlassModels: [] }]);
+	assert.deepEqual(run(gemini), ["opencode", "hosted"]);
+	// Nothing paying on Hosted, an agent signed in on a machine: setup stays on Hosted with Windlass, which nothing
+	// pays for there, so its launch is refused with what to connect (`windlassLaunchRefusal`, as `makeSession` judges
+	// it); it does not start on the machine.
+	const mac = machine("mac", ["claude"]);
+	const refused = async (given: Connections) => {
+		const { standInModels } = await import("../account-models.js");
+		const { windlassModels } = await import("./harnesses.js");
+		const found = setupRun({}, given);
+		const list = windlassModels(standInModels("signed-out"), [...given.credentials]);
+		return [found.agent, found.place, windlassLaunchRefusal(windlassCredentials(given, false, true), list, undefined)];
+	};
+	const unpaid = await refused(connections([], [mac]));
+	assert.deepEqual(unpaid.slice(0, 2), ["windlass", "hosted"]);
+	assert.match(String(unpaid[2]), /Connections/);
+	// Nothing connected: the same.
+	assert.deepEqual(await refused(connections([])), unpaid);
+	// A saved machine place is kept (as before), with the agent signed in there.
+	assert.deepEqual(run(connections([], [mac]), { repository: { place: { machine: "m_mac" } } }), [
+		"claude",
+		{ machine: "m_mac" },
+	]);
+	// A saved agent never steers setup.
+	assert.deepEqual(run(connections([claudePlan]), { account: { harness: "codex" } }), ["claude", "hosted"]);
+	// The demo (no connections): Windlass, at the saved place.
+	assert.deepEqual(run(null), ["windlass", "hosted"]);
+});
+
+test("an answer to a setup question runs in the drafter's session only while setup would run the same agent at the same place", () => {
+	const drafter = { harness: "claude" as const, place: { kind: "hosted" as const } };
+	assert.equal(drafterRefusal(drafter, { harness: "claude", place: { kind: "hosted" } }), null);
+	assert.equal(
+		drafterRefusal(drafter, { harness: "windlass", place: { kind: "hosted" } }),
+		"Setup now runs on another agent. Run setup again.",
+	);
+	assert.equal(
+		drafterRefusal(drafter, { harness: "claude", place: { kind: "machine", machineId: "m_mac" } }),
+		"Setup now runs at another place. Run setup again.",
+	);
 });
 
 test("Windlass is the default only where its launch can pay for a model: a key that gives Windlass none leaves it out", async () => {
