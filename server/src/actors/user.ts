@@ -2465,6 +2465,7 @@ export const user = actor({
 			return row ?? null;
 		},
 		internalMachineApproval: machineActions.internalMachineApproval,
+		internalMachineIndexed: machineActions.internalMachineIndexed,
 		internalMachineChanged: async (c, id: string, facts: MachineUpdate | null): Promise<void> => {
 			const before = c.vars.machines.get(id);
 			const inventoryChanged = await machineActions.internalMachineChanged(c, id, facts);
