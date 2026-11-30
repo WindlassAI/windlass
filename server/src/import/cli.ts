@@ -568,7 +568,8 @@ export async function main(argv: string[], stdin: () => Promise<Buffer>): Promis
 		if (!row) throw new ExportProblem("the account's index in the export does not name it");
 		// Only this session's rows: one call, which must fit under the incoming limit as every import call does.
 		const ofSession = (table: string) => formed(table).filter(r => r.session_id === id);
-		const perSession = { receipts: ofSession("requested_secret_receipt"), grants: ofSession("session_secret_grant") };
+		// An older export's per-session secret grants are left behind: saved secrets reach every agent without one.
+		const perSession = { receipts: ofSession("requested_secret_receipt") };
 		if (wireBytes([manifest.exportId, row, perSession]) > CALL_BYTES)
 			throw new ExportProblem(
 				`its index row and secret receipts take more than one import call (${CALL_BYTES} bytes); restore its account (--uid) instead`,
@@ -579,7 +580,7 @@ export async function main(argv: string[], stdin: () => Promise<Buffer>): Promis
 				internalImportSession(
 					exportId: string,
 					row: ExportRow,
-					perSession: { receipts: ExportRow[]; grants: ExportRow[] },
+					perSession: { receipts: ExportRow[] },
 				): Promise<unknown>;
 			}
 		)
