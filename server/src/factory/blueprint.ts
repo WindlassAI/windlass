@@ -28,6 +28,9 @@ import {
 	machineSlots,
 	placementRetryAt,
 	type PlacementInventory,
+	keptWindlassLists,
+	shownPartRun,
+	shownRunAt,
 } from "./placement.js";
 import { answeredWords, choice } from "./answered.js";
 import { feedbackWords } from "./feedback.js";
@@ -375,6 +378,9 @@ function recordRun(item: FactoryItem, fact: Extract<Fact, { kind: "turn_started"
 
 function apply(c: Change, fact: Fact): boolean {
 	const { item } = c;
+	const models = "inventory" in fact ? fact.inventory?.models : undefined;
+	const kept = models && keptWindlassLists(item.windlassModels, models);
+	if (kept !== undefined && kept !== item.windlassModels) item.windlassModels = kept;
 	if (fact.kind === "turn_started" && item.requestedReview?.key === fact.key && fact.role === "reviewer") {
 		recordRun(item, fact);
 		return true;
@@ -665,6 +671,8 @@ function apply(c: Change, fact: Fact): boolean {
 		case "default_place_wait":
 			if (!item.awaitingPlace || item.question || item.state !== "waiting") return false;
 			if (fact.reviewer) item.awaitingReviewer = true;
+			// Kept, so that a retry that no longer finds the builder session starts on what it started on.
+			if (item.context && fact.defaults) item.context = { ...item.context, deployment: fact.defaults };
 			if (fact.sentence !== item.awaitingPlace) {
 				item.awaitingPlace = fact.sentence;
 				askRunPlace(c, fact.sentence);
@@ -679,8 +687,13 @@ function apply(c: Change, fact: Fact): boolean {
 			item.reviewer = fact.reviewer;
 			item.place = fact.place;
 			item.agent = fact.agent;
-			if (item.context && item.useHosted) {
-				item.resolved = resolveRun(contextAtPlace(item.context, "hosted"), item.runRole ?? "builder");
+			// The default it waited under was the account's then; it starts on today's, kept from here on.
+			if (item.context && fact.defaults) item.context = { ...item.context, deployment: fact.defaults };
+			// What the builder was made from, held to its place: what the item shows is what runs.
+			if (fact.resolved) item.resolved = structuredClone(fact.resolved);
+			else if (item.context && (item.useHosted || fact.defaults)) {
+				const context = item.useHosted ? contextAtPlace(item.context, "hosted") : item.context;
+				item.resolved = shownRunAt(context, item.runRole ?? "builder", item.windlassModels);
 			}
 			if (item.resolved) {
 				item.resolved.model ??= fact.agent.model;
@@ -1667,7 +1680,15 @@ function proposePlan(c: Change, fact: Extract<Fact, { kind: "edit_plan" | "file_
 			throw new PlanError("Add a fix subtask to the completed feature.");
 		if (plan.singleSuggested) throw new PlanError("Re-plan the remaining work on the existing feature branch.");
 		for (const job of completed) {
-			const { resolved, review, placementProblem, placementWait, requestedLargerSize, ...approved } = job.task;
+			const {
+				resolved,
+				review,
+				placementProblem,
+				placementCannotRun,
+				placementWait,
+				requestedLargerSize,
+				...approved
+			} = job.task;
 			const task = plan.subtasks.find(s => s.key === approved.key);
 			if (!task || !isDeepStrictEqual(task, approved)) throw new PlanError("Completed subtasks cannot be changed.");
 			Object.assign(task, job.task);
@@ -1676,7 +1697,7 @@ function proposePlan(c: Change, fact: Extract<Fact, { kind: "edit_plan" | "file_
 	for (const task of plan.subtasks) {
 		if (completed.some(job => job.task.key === task.key)) continue;
 		if (fact.inventory) reviewPart(task, item.context, item.place, !!plan.overflow, fact.inventory);
-		else if (item.context) task.resolved = partRun(item.context, task);
+		else if (item.context) task.resolved = shownPartRun(item.context, task, item.windlassModels);
 	}
 	const proposed = {
 		...plan,
@@ -1734,6 +1755,13 @@ function considerCritic(c: Change) {
 	if (item.filedVia === "mcp")
 		return askPlan(c, "Automatic approval requires a plan filed by a planner whose tools only it can call.");
 	if (unsupportedParts(plan, completedKeys(item)).length) return askPlan(c);
+	// A part whose agent cannot run where it may be placed (nothing pays for it there, a machine that cannot run it)
+	// is the owner's to fix before anyone reviews the plan: named here, its reason said once in the plan's list of
+	// parts that cannot be placed (`askPlan`). A request the owner decides at approval (open network, a larger
+	// sandbox, another place) goes through review as before.
+	const done = completedKeys(item);
+	const stuck = plan.subtasks.find(s => !done.has(s.key) && s.placementCannotRun && s.placementProblem);
+	if (stuck) return askPlan(c, `The part “${stuck.key}” can't run as placed.`);
 	if (
 		plan.singleSuggested &&
 		item.context &&
@@ -1983,8 +2011,9 @@ function takeChoice(
 		for (const task of plan.subtasks)
 			if (task.requestedLargerSize) {
 				task.needs = { ...task.needs, hostedSize: task.requestedLargerSize };
-				task.resolved = partRun(item.context ?? {}, task);
+				task.resolved = shownPartRun(item.context ?? {}, task, item.windlassModels);
 				delete task.placementProblem;
+				delete task.placementCannotRun;
 				delete task.requestedLargerSize;
 			}
 		plan.version++;
@@ -1996,8 +2025,9 @@ function takeChoice(
 		const plan = item.featurePlan!;
 		for (const task of unsupportedParts(plan, completedKeys(item))) {
 			task.agent = { harness };
-			task.resolved = partRun(item.context ?? {}, task);
+			task.resolved = shownPartRun(item.context ?? {}, task, item.windlassModels);
 			delete task.placementProblem;
+			delete task.placementCannotRun;
 		}
 		plan.version++;
 		askPlan(c);
@@ -2021,7 +2051,12 @@ function takeChoice(
 	}
 	if (refused && harness) {
 		refused.task.agent = { harness };
-		refused.task.resolved = partRun(item.context ?? {}, refused.task, repair(refused) ? "repair" : "part");
+		refused.task.resolved = shownPartRun(
+			item.context ?? {},
+			refused.task,
+			item.windlassModels,
+			repair(refused) ? "repair" : "part",
+		);
 		delete refused.placementRefusal;
 		delete refused.placement;
 		c.state("waiting", { reason: "children", sentence: "Checking the selected agent.", retryAt: null });
@@ -2034,7 +2069,7 @@ function takeChoice(
 		else {
 			refused.route = { preferred: { kind: "hosted" }, alternatives: [] };
 			refused.task = { ...refused.task, place: { prefer: "hosted", reason: "The owner chose Hosted for this part." } };
-			refused.task.resolved = partRun(item.context ?? {}, refused.task);
+			refused.task.resolved = shownPartRun(item.context ?? {}, refused.task, item.windlassModels);
 			if (refused.hostedProfile) refused.task.resolved.profile = refused.hostedProfile;
 		}
 		delete refused.askMachine;

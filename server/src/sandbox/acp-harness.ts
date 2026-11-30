@@ -5,7 +5,7 @@ import { configChoices, modeSelection, object, objects, optionsOf, text, type Fi
 import { AcpConnection, AcpError, LineSplitter, MethodNotFound } from "./acp.js";
 import { SandboxUserError, type RunTurnInput, type RunTurnResult, type SandboxHandle, type StartMark } from "./api.js";
 import type { Harness } from "./harness.js";
-import { type AcpProfile, hostedKeyMessage, itemHarnessProblem, machineLoginMessage } from "./harnesses.js";
+import { type AcpProfile, itemHarnessProblem, machineLoginMessage, unpaidTurn } from "./harnesses.js";
 import { isTurnSandbox, type KeyTurnRelay, type SandboxProcess } from "./provider.js";
 import { hostedKeyEnv, redactKeyLease } from "./hosted-keys.js";
 import { openModelKeyRelay } from "./token-file.js";
@@ -33,7 +33,6 @@ function unsupported(input: RunTurnInput): string | undefined {
 	if (input.servers?.length) return "servers";
 	if (input.secrets && (input.secrets.withholdEnv.length || input.secrets.passEnv.length))
 		return "saved environment variables";
-	if (input.reportScreenshots) return "report screenshots";
 	// A tool that must not be served from inside the sandbox is refused, not left out: the turn would run without what its caller counts on.
 	return (
 		["script", "onEvent", "onUnasked", "onServerQuestion", "onServerApproved", "onServers", "onPlanReview"] as const
@@ -391,7 +390,7 @@ export class AcpHarness implements Harness {
 	async runTurn(handle: SandboxHandle, input: RunTurnInput): Promise<RunTurnResult> {
 		const ref = input.modelKey;
 		if (!ref) {
-			if (!this.machine) throw new Error(hostedKeyMessage(this.id, input.model));
+			if (!this.machine) throw new Error(unpaidTurn(this.id));
 			return this.run(handle, input);
 		}
 		if (!isTurnSandbox(handle)) throw new Error("A Settings key requires a turn sandbox.");
@@ -455,7 +454,7 @@ export class AcpHarness implements Harness {
 		const mcp = tools.size
 			? new PlatformMcpServer(
 					tools,
-					platformToolDeclarations(tools, { screenshots: false, mcp: true }),
+					platformToolDeclarations(tools, { screenshots: input.reportScreenshots === true, mcp: true }),
 					() => phase === "running",
 					said => input.onAcpNote?.(said),
 				)

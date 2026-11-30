@@ -66,7 +66,54 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 	);
 }
 {
+	// A part that needs screenshots and got a sandbox without them is told which cause it is: a machine's runner
+	// says what the sandbox was made from, and its last report what a new sandbox would be made from.
+	const { missingScreenshots } = await import("../server/src/actors/agent-session/turn.js");
+	const machine = { kind: "machine", machineId: "desk" };
+	const say = (
+		harness: string,
+		runnerScreenshots: boolean,
+		report?: object,
+		place: object = machine,
+		profile = "docker-hardened",
+	) => missingScreenshots({ harness, place, profile } as never, { runnerScreenshots } as never, report as never);
+	const now = { screenshots: true, harnesses: [{ id: "claude", screenshots: true }] };
+	// Made without them (screenshots turned on later, or the runner updated since): a new sandbox would have them.
+	assert.match(
+		say("claude", false, now),
+		/^This sandbox was made without screenshots.*Run this part in a new sandbox\.$/,
+	);
+	// Codex takes none in Strict, where its commands run in its own sandbox: no new sandbox there would help.
+	const codexNow = { screenshots: true, harnesses: [{ id: "codex", screenshots: true }] };
+	assert.equal(
+		say("codex", false, codexNow, machine, "docker-windlass-sandbox"),
+		"Codex takes no screenshots in Strict isolation. Choose Open isolation for this part, or another agent.",
+	);
+	assert.match(
+		say("claude", false, { screenshots: true, harnesses: [{ id: "claude" }] }),
+		/Start it with --screenshots, and update it if it has no Claude Code screenshots image/,
+	);
+	assert.match(
+		say("windlass", false, undefined),
+		/makes Windlass sandboxes without screenshots\. Start it with --screenshots\.$/,
+	);
+	assert.match(say("claude", true, now), /made from the screenshots image, but its screenshot tool does not run/);
+	const hosted = { kind: "hosted" };
+	assert.match(
+		say("claude", false, undefined, hosted),
+		/Hosted sandboxes on this deployment have no Claude Code screenshots image/,
+	);
+	assert.match(
+		say("windlass", false, undefined, hosted),
+		/made before screenshots were allowed here, run this part in a new sandbox; otherwise check the deployment’s screenshots image/,
+	);
+	console.log(
+		"ok  a part refused for missing screenshots names the cause: the isolation, an old sandbox, the runner, or the image",
+	);
+}
+{
 	const { turnCredential } = await import("../server/src/actors/agent-session.js");
+	const { windlassRefusal } = await import("../server/src/sandbox/availability.js");
 	const machine = { kind: "machine", machineId: "desk" },
 		hosted = { kind: "hosted" };
 	const keys = [
@@ -85,6 +132,9 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 		},
 		// Pay with is the user actor's (pay-with-check.ts): here it decides nothing.
 		internalTurnPayer: async () => null,
+		// The launch check's sentence, from these keys and no ChatGPT plan.
+		internalWindlassRefusal: async ({ model }: { model: string }) =>
+			windlassRefusal({ keys: keys.map(k => k.provider) as never, chatgpt: false }, model),
 	};
 	const ctx = {
 		client: () => ({ user: { get: () => keyActor } }),
@@ -105,7 +155,7 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 			model,
 		);
 	// OpenCode on a machine with no login there: a Settings key pays, through a runner that relays keys.
-	await assert.rejects(resolve(machine, "default"), /Sign in to OpenCode on the machine or add a Settings key/);
+	await assert.rejects(resolve(machine, "default"), /Sign in to OpenCode on the machine or add a key on Connections/);
 	assert.deepEqual(await resolve(machine, "default", true), { model: "google/gemini", key: keys[1] });
 	await assert.rejects(resolve(machine, "opencode/free", true), /cannot run opencode\/free/);
 	const claude = (signIn: "token" | "none") =>
@@ -139,14 +189,22 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 	calls.length = 0;
 	for (const place of [hosted, machine]) {
 		const meta = { place, uid: "owner", harness: "windlass" } as never;
-		// Hosted, an unqualified model pays with the ChatGPT plan, which WLP_PLAN_USERS (unset here) turns off.
-		if (place === hosted)
-			await assert.rejects(
-				turnCredential(ctx as never, meta, undefined, "gpt-5"),
-				/ChatGPT plan isn't enabled for hosted runs/,
-			);
-		// On a machine it pins the ChatGPT plan too, with no login of its own there: none is connected here.
-		else await assert.rejects(turnCredential(ctx as never, meta, undefined, "gpt-5"), /Connect your ChatGPT plan/);
+		// An unqualified model pays with the ChatGPT plan, hosted (behind WLP_PLAN_USERS, unset here) or on a machine.
+		// With nothing connected at all, the turn says what launch says: any plan or key would do.
+		await assert.rejects(
+			turnCredential(ctx as never, meta, undefined, "gpt-5"),
+			(error: Error & { code?: string }) =>
+				error.message ===
+					"Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key on Connections." &&
+				error.code === "harness_signed_out",
+		);
+		// With a key, the person hears what pays for that model instead.
+		keys.splice(0, keys.length, { provider: "google", generation: "g" });
+		await assert.rejects(
+			turnCredential(ctx as never, meta, undefined, "gpt-5"),
+			/^Nothing connected can pay for gpt-5 with Windlass\. Connect your ChatGPT plan on Connections, or choose a model of one of your keys\.$/,
+		);
+		keys.length = 0;
 		for (const provider of MODEL_PROVIDERS) {
 			const model = provider + "/vendor/model";
 			const key = { provider, generation: provider + "-generation" };
@@ -166,7 +224,7 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 				turnCredential(ctx as never, meta, undefined, model, undefined, pinned),
 				/changed or was removed/,
 			);
-			await assert.rejects(turnCredential(ctx as never, meta, undefined, model), /key on the Connections page/);
+			await assert.rejects(turnCredential(ctx as never, meta, undefined, model), /key on Connections/);
 		}
 	}
 	console.log(
@@ -429,7 +487,7 @@ assert.equal(
 			"file_plan",
 			"file_review",
 		],
-		reportScreenshots: false,
+		reportScreenshots: true,
 		models: "harness",
 		planMode: false,
 		projectServerApproval: false,
@@ -1155,7 +1213,6 @@ async function clientCheck(state: string) {
 		{ secrets: { ...secrets, withholdEnv: ["FIXTURE"] } },
 		{ secrets: { ...secrets, passEnv: ["FIXTURE"] } },
 		{ script: { responses: [] } },
-		{ reportScreenshots: true },
 		{ onEvent() {} },
 		{ onUnasked() {} },
 		{ onServerApproved() {} },

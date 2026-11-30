@@ -108,7 +108,7 @@ test("context-only and registry-pin builds do not resolve mutable local tags", t
 	assert.match(calls[0], new RegExp("--build-arg SANDBOX_IMAGE=" + ref + " "));
 	assert.equal(calls.length, 2);
 });
-test("the release gate compares each embedded pin and verifies all six indexes", t => {
+test("the release gate compares each embedded pin and verifies all nine indexes", t => {
 	const dir = scratch(t),
 		bundle = join(dir, "runner.cjs");
 	const version = "0.1.0";
@@ -121,7 +121,8 @@ test("the release gate compares each embedded pin and verifies all six indexes",
 			version,
 		images: {},
 	};
-	for (const role of ["runner", "sandbox", "sandbox-shots", "claude", "opencode", "codex"]) {
+	const agents = ["claude", "opencode", "codex"];
+	for (const role of ["runner", "sandbox", "sandbox-shots", ...agents, ...agents.map(id => id + "-shots")]) {
 		const name = role === "runner" ? "windlass-runner" : "windlass-platform-" + role;
 		release.images[role] = {
 			ref: "ghcr.io/windlassai/" + name,
@@ -160,8 +161,9 @@ fs.writeFileSync(args[args.indexOf("--metadata-file")+1], JSON.stringify({"conta
 				TRACE: trace,
 				WLP_RUNNER_PUSH: tag,
 				WLP_RUNNER_RELEASE_DIR: dir,
-				WLP_RUNNER_HARNESSES:
-					"claude=" + image("claude") + " opencode=" + image("opencode") + " codex=" + image("codex"),
+				WLP_RUNNER_HARNESSES: [...agents, ...agents.map(id => id + "-shots")]
+					.map(role => role + "=" + image(role))
+					.join(" "),
 			},
 		},
 	);
@@ -179,10 +181,13 @@ fs.writeFileSync(args[args.indexOf("--metadata-file")+1], JSON.stringify({"conta
 		assert.equal(identity, release.signer);
 		checked.push(ref);
 	});
-	assert.equal(new Set(checked).size, 6);
+	assert.equal(new Set(checked).size, 9);
 	const missing = structuredClone(release);
 	delete missing.images["sandbox-shots"];
 	assert.throws(() => verifyRelease(missing, bundle, assert.fail), /Missing or invalid sandbox-shots index/);
+	const noAgentShots = structuredClone(release);
+	delete noAgentShots.images["codex-shots"];
+	assert.throws(() => verifyRelease(noAgentShots, bundle, assert.fail), /Missing or invalid codex-shots index/);
 	const mismatch = structuredClone(release);
 	mismatch.images.codex.index = "sha256:" + "2".repeat(64);
 	assert.throws(() => verifyRelease(mismatch, bundle, () => {}), /codex bundle pin does not match/);

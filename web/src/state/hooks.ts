@@ -1,4 +1,4 @@
-import { availableCatalog, connectedAgent, type HostedCredential } from "../../../server/src/sandbox/harnesses.js";
+import { availableCatalog, type HostedCredential } from "../../../server/src/sandbox/harnesses.js";
 import { planCredentials } from "../lib/connections";
 import { monthState } from "../lib/hosted";
 import type {
@@ -7,7 +7,6 @@ import type {
 	CostRates,
 	FactoryLimits,
 	FinishedItems,
-	HarnessId,
 	MachineSummary,
 	ModelList,
 	ModelPlans,
@@ -19,7 +18,7 @@ import type {
 import type { HarnessOptions } from "@contract";
 import type { Catalogs } from "../lib/subtask-agents";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { ConnectionState, PlatformError } from "../api/client";
+import { type ConnectionState, PlatformError } from "../api/client";
 import { useApp, useAuth } from "./app";
 import { createSessionStore, type SessionState } from "./sessionStore";
 
@@ -43,12 +42,22 @@ export function watchModelChanges(read: (isCurrent: () => boolean) => void) {
 	};
 }
 
-/** The saved keys and the connected plans, read together; plans read as none where they cannot be read. */
+/**
+ * The saved keys and the connected plans, read together: either failing fails both, so a plan is never taken for off.
+ * A server that has no plans to list (one not yet updated) answers not found: no plans, as before.
+ */
 export function readKeysAndPlans(user: {
 	modelProviders(): Promise<ModelProviderStatus[]>;
 	modelPlans(): Promise<ModelPlans>;
 }): Promise<[ModelProviderStatus[], ModelPlans]> {
-	return Promise.all([user.modelProviders(), user.modelPlans().catch(() => ({ allowed: false, plans: [] }))]);
+	const plans = user
+		.modelPlans()
+		.catch((failure: unknown) =>
+			failure instanceof PlatformError && failure.code === "not_found"
+				? { allowed: false, plans: [] }
+				: Promise.reject(failure),
+		);
+	return Promise.all([user.modelProviders(), plans]);
 }
 
 /** What hosted agents can pay with: the saved keys and the connected plans (`HostedCredential`). */
@@ -66,14 +75,6 @@ export function useHostedCredentials(enabled = true) {
 		});
 	}, [client, auth, enabled]);
 	return credentials;
-}
-
-/** The agent a new session or item runs with nothing saved or chosen, as the server decides it; undefined until the connections are read. */
-export function useConnectedAgent(credentials: readonly HostedCredential[] | null): HarnessId | undefined {
-	const auth = useAuth();
-	const chatgpt = useChatgpt();
-	if (auth.profile.demo || !credentials || !(chatgpt.status || chatgpt.error)) return undefined;
-	return connectedAgent(credentials, Boolean(chatgpt.status?.connected));
 }
 
 export function useNow(intervalMs: number, active = true): number {

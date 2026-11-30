@@ -202,6 +202,9 @@ const probe = either(object({ ok: oneOf(true) }), object({ ok: oneOf(false), rea
  *   memory-events    a connect's `memoryEvents`: the session can read its container's memory limit and OOM kills
  *   blocked-network  restricted proxy observation on the session socket (report and connect flags)
  *   sign-in-reason   a harness entry's `signInReason`: why its sign-in could not be checked ("unknown")
+ *   harness-screenshots  a harness entry's `screenshots`: a sandbox of that agent asking for screenshots gets
+ *                    its screenshots image (runner started with --screenshots and bundled with that image).
+ *                    A runner that does not say so takes no screenshots with that agent.
  *   environment-image  a connect's `image`: the Docker image id the sandbox was made from, which a prepared
  *                    environment records (docs/github-and-repositories.md, "A repository's prepared environment")
  *   resumable-conversation  the report's `resumableConversation`: the runner keeps a session's processes,
@@ -230,6 +233,7 @@ export const SERVER_CAPABILITIES = [
 	"resumable-conversation",
 	"memory-events",
 	"session-backups",
+	"harness-screenshots",
 ] as const;
 export type Capability = (typeof SERVER_CAPABILITIES)[number];
 /**
@@ -408,6 +412,7 @@ const harnessEntry = object({
 	image: line(128),
 	signIn: oneOf("token", "none", "unknown"),
 	signInReason: optional(line(300)),
+	screenshots: optional(oneOf(true)),
 	options: optional(validHarnessOptions),
 });
 const harnesses = list(
@@ -529,6 +534,8 @@ export function reportFor<R extends Report>(report: R, named: readonly string[] 
 		kept.harnesses = kept.harnesses.map(({ signInReason: _, ...entry }) => entry);
 	if (!named?.includes("harness-key-relay") && kept.harnesses)
 		kept.harnesses = kept.harnesses.map(({ keyRelay: _, machineProviders: __, ...entry }) => entry);
+	if (!named?.includes("harness-screenshots") && kept.harnesses)
+		kept.harnesses = kept.harnesses.map(({ screenshots: _, ...entry }) => entry);
 	return kept as R;
 }
 export type RunnerFrame = Of<typeof runnerFrame>;

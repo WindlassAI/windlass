@@ -16,11 +16,27 @@ import type {
 } from "../contract.js";
 import type { plannerMachines } from "../machines/details.js";
 import { SIZE_WEIGHT } from "../billing/meter.js";
-import { partRun, runAgent, type RunContext } from "./resolve-run.js";
+import {
+	partLayers,
+	partRun,
+	runAgent,
+	runAtPlace,
+	runsOnMachine,
+	shownRun,
+	type PlaceList,
+	type ResolvedRun,
+	type RunContext,
+	type RunRole,
+} from "./resolve-run.js";
+import type { Connections } from "../sandbox/connected-default.js";
 import { PlanError, subtaskHarness } from "./feature-plan.js";
 import { retryAt, slotWait } from "./budget.js";
 import {
 	type HostedCredential,
+	capabilitiesOf,
+	machineScreenshots,
+	profileScreenshotsProblem,
+	screenshotsProfile,
 	usesAccountModels,
 	windlassProvider,
 	hostedCatalog,
@@ -36,8 +52,11 @@ import {
 	type Availability,
 	type MachineFacts,
 	availability,
+	availableProfiles,
 	credentialsOf,
 	refusalText,
+	windlassCredentials,
+	windlassRefusal,
 } from "../sandbox/availability.js";
 import { checkItemEffort, chosenModel, ModelProblem } from "../account-models.js";
 
@@ -46,12 +65,77 @@ const MACHINE_PROFILES: readonly SandboxProfileId[] = ["docker-hardened", "docke
 
 /**
  * The models each agent offers, as a session would be checked against them (user.ts, `makeSession`):
- * Windlass's are the account's wherever it runs; a machine harness's are its runner's catalog, or only its
- * default where it reported none. An explicit choice waits for an advertised list that could not be read.
+ * Windlass's as `modelsOf` lists them at each place (`windlassListAt`); a machine harness's are its runner's
+ * catalog, or only its default where it reported none. An explicit choice waits for an advertised list that could
+ * not be read.
  */
 export interface AgentModels {
+	/** Windlass's on a machine, where the ChatGPT sign-in always pays: the account's list. */
 	windlass?: ModelList | null;
+	/** Windlass's on Hosted (`modelsOf` with the place). Absent: the same as on a machine. */
+	windlassHosted?: ModelList | null;
 	machines?: Record<string, Partial<Record<HarnessId, ModelList>>>;
+}
+
+/** Windlass's lists at each place as an item keeps them (`FactoryItem.windlassModels`): what the rule reads of each. */
+export type WindlassLists = { windlass?: PlaceList | null; windlassHosted?: PlaceList | null };
+
+/**
+ * The lists an item keeps after a placement inventory brought `models`: only what the rule reads (`PlaceList`), a
+ * known list never replaced by one that could not be read (null, or a stand-in), and `kept` itself where nothing
+ * changed, so that an unchanged inventory writes nothing.
+ */
+export function keptWindlassLists(kept: WindlassLists | undefined, models: AgentModels): WindlassLists | undefined {
+	const next: WindlassLists = { ...kept };
+	for (const key of ["windlass", "windlassHosted"] as const) {
+		const list = models[key];
+		// A stand-in in place of a list that could not be read never replaces a known one, as null does not.
+		if (list?.standIn && next[key]) continue;
+		if (list) {
+			const { defaultModel, standIn } = list;
+			next[key] = {
+				defaultModel,
+				...(standIn && { standIn }),
+				models: list.models.map(({ id, efforts }) => ({ id, efforts })),
+			};
+		} else if (list === null && next[key] === undefined) next[key] = null;
+	}
+	return JSON.stringify(next) === JSON.stringify(kept ?? {}) ? kept : next;
+}
+
+/**
+ * A run as shown or judged where it resolves to run: resolved once (`resolve` with no list) to find the place, then
+ * held to that place's Windlass list (`resolve` with it), the list its launch there holds it to. What the plan view,
+ * the item and the prompts say runs.
+ */
+function shownWhereItRuns(models: WindlassLists | undefined, resolve: (list?: PlaceList | null) => ResolvedRun) {
+	return resolve(windlassListAt(models, runsOnMachine(resolve())));
+}
+
+/** A part's run as shown where it resolves to run (`shownWhereItRuns` over `partLayers`). */
+export function shownPartRun(
+	context: RunContext,
+	task: Pick<PlanSubtask, "agent" | "needs" | "repo" | "place">,
+	models: WindlassLists | undefined,
+	role: "part" | "repair" = "part",
+	machines?: readonly { name: string; machineId: string }[],
+	connections?: Connections | null,
+): ResolvedRun {
+	const layers = partLayers(context, task, role, machines, connections);
+	return shownWhereItRuns(models, list => shownRun(layers, role, list, task));
+}
+
+/** Any run as shown where it resolves to run (`shownWhereItRuns`): the item's run, and the runs a planner is told of. */
+export function shownRunAt(context: RunContext, role: RunRole, models: WindlassLists | undefined): ResolvedRun {
+	return shownWhereItRuns(models, list => shownRun(context, role, list));
+}
+
+/** Windlass's model list at a place, as a session there is made against it. The one source of Windlass's default. */
+export function windlassListAt<L extends PlaceList>(
+	models: { windlass?: L | null; windlassHosted?: L | null } | undefined,
+	onMachine: boolean,
+): L | null | undefined {
+	return onMachine || models?.windlassHosted === undefined ? models?.windlass : models.windlassHosted;
 }
 
 type Machine = ReturnType<typeof plannerMachines>[number];
@@ -59,6 +143,8 @@ export interface PlacementInventory {
 	defaults?: RunContext;
 	screenshotsEnabled?: boolean;
 	screenshotStorage?: boolean;
+	/** The agents other than Windlass whose screenshots image hosted sandboxes have (`hostedAgentScreenshots`). Absent: none. */
+	hostedAgentScreenshots?: readonly HarnessId[];
 	repositoryScreenshots?: Record<string, boolean>;
 	dailyTokenWait?: string | null;
 	machines: Machine[];
@@ -66,6 +152,13 @@ export interface PlacementInventory {
 	keyProfiles?: SandboxProfileId[];
 	/** What hosted turns can pay with: checked Settings keys and connected plans. */
 	hostedCredentials?: readonly HostedCredential[];
+	/**
+	 * What the account connected now: where a part naming its own agent runs (`partRun`), and what pays for a Windlass
+	 * part (`windlassPartProblem`), as at launch. Absent where payment is not judged (`paymentJudged`: the demo).
+	 */
+	connections?: Connections;
+	/** Whether the deployment lets users pair machines (`WLP_MACHINES`), for what a refusal offers. Absent: it does. */
+	machinesOffered?: boolean;
 	/** The hosted sizes the deployment offers (`Sandboxes.sizes`), smallest first. Absent: one size, which takes no `cpus` or `memoryGiB`. */
 	hostedSizes?: HostedSize[];
 	hostedRates?: Partial<Record<HostedSize, number | null>>;
@@ -75,8 +168,6 @@ export interface PlacementInventory {
 	/** Account state from provider routing, when available. */
 	limited?: { machineId: string; harness: string; limitedUntil?: number; accountKey?: string }[];
 	models?: AgentModels;
-	/** The feature's Windlass model, which a Windlass subtask choosing only an effort runs. */
-	featureModel?: string;
 	/**
 	 * The places (`placeKey`: "hosted", machine ids) that hold a fresh post-setup snapshot of the subtask's
 	 * repository for this user (user.ts `snapshotPlaces`): a sandbox there may skip setup. A bonus only.
@@ -161,7 +252,8 @@ export function bindRoute(
  * offline machine is a wait, never a refusal.
  */
 type Candidate =
-	| { refused: string; permanent: boolean; larger?: HostedSize }
+	// `cannotRun`: the place refuses the part's agent itself (it cannot run there, or nothing pays for it there).
+	| { refused: string; permanent: boolean; larger?: HostedSize; cannotRun?: boolean }
 	| { wait: string; offline?: boolean; dailyCap?: boolean; providerUntil?: number; accountKey?: string }
 	| { decision: ChildPlacement; score: number };
 export function placementRetryAt(at: number, providerUntil?: number, dailyCap?: boolean) {
@@ -194,19 +286,15 @@ export const freeMachineSlots = ({ max, busy }: Pick<ReturnType<typeof machineSl
 
 /**
  * Why the model or effort a subtask chose is not one its agent offers, by `list`; null where it is, or nothing
- * was chosen. Windlass without a model of its own runs the feature's (`featureModel`): an effort alone is held
- * to that model, and is not judged where the feature's model is not known.
+ * was chosen. Windlass without a model of its own runs `runs` (the default of its place, `windlassModelAt`): an
+ * effort alone is held to that model, and is not judged where it is not known.
  */
-export function agentModelRefusal(
-	agent: PlanSubtask["agent"],
-	list: ModelList | null | undefined,
-	featureModel?: string,
-) {
+export function agentModelRefusal(agent: PlanSubtask["agent"], list: ModelList | null | undefined, runs?: string) {
 	if (!agent || !list || (agent.model === undefined && agent.effort === undefined)) return null;
 	const machine = machineHarness(agent.harness) !== null;
-	if (agent.model === undefined && !machine && featureModel === undefined) return null;
+	if (agent.model === undefined && !machine && runs === undefined) return null;
 	try {
-		const model = chosenModel(list, agent.model ?? (machine ? undefined : featureModel));
+		const model = chosenModel(list, agent.model ?? (machine ? undefined : runs));
 		if (agent.effort !== undefined) checkItemEffort(list, model, agent.effort, machine);
 		return null;
 	} catch (error) {
@@ -224,9 +312,9 @@ export function agentModelRefusal(
 export function agentModelProblem(
 	agent: PlanSubtask["agent"],
 	list: ModelList | null | undefined,
-	featureModel?: string,
+	runs?: string,
 ): string | null {
-	return agentModelRefusal(agent, list, featureModel)?.reason ?? null;
+	return agentModelRefusal(agent, list, runs)?.reason ?? null;
 }
 
 /** A reason a place cannot run a subtask: a fragment said after the machine's name, or a whole sentence of its own. */
@@ -243,23 +331,47 @@ const machineFacts = (m: Machine): MachineFacts => ({
 	arch: m.arch,
 	allowedProfiles: m.allowedProfiles,
 	egress: m.egress,
+	screenshots: m.screenshots,
 	warnings: [],
 	profiles: MACHINE_PROFILES.map(id => ({ id, available: true })),
 	harnesses: m.harnesses,
 });
 
+/**
+ * The model a Windlass part runs at a place: its own (from its run as it is there, `partLayers` held by `shownRun`), else the default of
+ * that place's list (`windlassListAt`), as its session is made there.
+ */
+function windlassModelAt(task: PlanSubtask, inventory: PlacementInventory, onMachine: boolean): string | undefined {
+	return task.agent?.model ?? windlassListAt(inventory.models, onMachine)?.defaultModel;
+}
+
+/**
+ * Why nothing the account connected pays for a Windlass part's model at a place, as its session would be refused
+ * (`windlassRefusal`); null where something does, for another agent, and where the inventory does not say.
+ */
+function windlassPartProblem(task: PlanSubtask, inventory: PlacementInventory, onMachine: boolean): string | null {
+	if (!usesAccountModels(subtaskHarness(task)) || !inventory.connections) return null;
+	return windlassRefusal(
+		windlassCredentials(inventory.connections, onMachine, inventory.machinesOffered ?? true),
+		windlassModelAt(task, inventory, onMachine),
+	);
+}
+
 /** Whether the machine can run the subtask's agent as a part, in the profile it needs or the agent's own (availability.ts). */
 function agentOnMachine(m: Machine, task: PlanSubtask): Availability {
 	const needs = task.needs?.profile;
-	return availability({
+	const ask = {
 		agent: subtaskHarness(task),
-		role: "part",
-		place: { kind: "machine", machine: machineFacts(m) },
-		...(needs && MACHINE_PROFILES.some(id => id === needs) && { profile: needs }),
+		role: "part" as const,
+		place: { kind: "machine" as const, machine: machineFacts(m) },
 		credentials: { keys: [] },
 		model: task.agent?.model,
 		repo: false,
-	});
+	};
+	if (needs) return availability({ ...ask, ...(MACHINE_PROFILES.some(id => id === needs) && { profile: needs }) });
+	// No profile chosen: a part that needs screenshots takes the first allowed one where its agent files them.
+	const shots = task.needs?.screenshots ? screenshotsProfile(ask.agent, availableProfiles(ask)) : undefined;
+	return availability(shots ? { ...ask, profile: shots } : ask);
 }
 
 /**
@@ -275,10 +387,13 @@ function agentFit(
 ): Unfit | null {
 	const harness = subtaskHarness(task);
 	if (verdict && !verdict.ok) return { text: refusalText(verdict), whole: true };
-	const list = usesAccountModels(harness)
-		? inventory.models?.windlass
+	const unpaid = windlassPartProblem(task, inventory, true);
+	if (unpaid) return { text: unpaid, whole: true };
+	const windlass = usesAccountModels(harness);
+	const list = windlass
+		? windlassListAt(inventory.models, true)
 		: inventory.models?.machines?.[machine.machineId]?.[harness];
-	const model = agentModelProblem(task.agent, list, inventory.featureModel);
+	const model = agentModelProblem(task.agent, list, windlass ? windlassModelAt(task, inventory, true) : undefined);
 	return model ? { text: model } : null;
 }
 
@@ -292,7 +407,9 @@ function capabilityFit(
 	const needs = task.needs ?? {};
 	const runner = runnerProblem(machine.warnings);
 	if (runner) return { text: runner };
-	const screenshots = machine.screenshots && subtaskHarness(task) === "windlass";
+	const harness = subtaskHarness(task);
+	// Whether its profile lets the agent take them is judged with the profile (`profileScreenshotsProblem`).
+	const screenshots = capabilitiesOf(harness).reportScreenshots && machineScreenshots(machine, harness);
 	const tags = new Set([
 		...machine.tags,
 		machine.os,
@@ -306,7 +423,11 @@ function capabilityFit(
 	const missing = needs.tags?.find(t => !tags.has(t));
 	if (missing) return { text: `missing tag ‘${missing}’` };
 	if (needs.screenshots && !screenshots)
-		return { text: "start this runner with --screenshots and a pinned screenshot image" };
+		return {
+			text: machine.screenshots
+				? `update its runner to one with the ${harnessName(harness)} screenshots image`
+				: "start this runner with --screenshots and a pinned screenshot image",
+		};
 	if (machine.egress === "none" || (needs.egress && needs.egress !== machine.egress))
 		return { text: "the egress policy does not support this repository task" };
 	const agent = agentFit(machine, task, inventory, verdict);
@@ -315,6 +436,8 @@ function capabilityFit(
 		return { text: "this profile runs only on hosted sandboxes" };
 	if (needs.profile && machine.allowedProfiles && !machine.allowedProfiles.some(p => p === needs.profile))
 		return { text: `the owner does not allow the ${isolationName(needs.profile)} profile` };
+	const noShots = needs.screenshots && needs.profile && profileScreenshotsProblem(harness, needs.profile);
+	if (noShots) return { text: noShots };
 	return null;
 }
 
@@ -349,7 +472,7 @@ function candidate(
 					? "Enable screenshots for this repository or remove the screenshot requirement."
 					: inventory.screenshotStorage === false
 						? "Screenshot storage is unavailable on this deployment."
-						: harness !== "windlass"
+						: !capabilitiesOf(harness).reportScreenshots
 							? `${harnessName(harness)} cannot file screenshots. Choose Windlass.`
 							: null;
 		if (problem) return { refused: problem, permanent: true };
@@ -372,11 +495,9 @@ function candidate(
 			refused: `The repository secrets policy for ‘${m.name}’ changed after approval. Review the placement again.`,
 			permanent: true,
 		};
-	const model =
-		task.agent?.model ??
-		(usesAccountModels(harness)
-			? inventory.featureModel
-			: inventory.models?.machines?.[placeKey(place)]?.[harness]?.defaultModel);
+	const model = usesAccountModels(harness)
+		? windlassModelAt(task, inventory, place.kind === "machine")
+		: (task.agent?.model ?? inventory.models?.machines?.[placeKey(place)]?.[harness]?.defaultModel);
 	const tokenWait = usesPlatformModel(harness, model) ? inventory.dailyTokenWait : null;
 	const provider =
 		harness === "windlass"
@@ -414,20 +535,24 @@ function candidate(
 						available: true,
 						...(keyProfiles.includes(id) && { platformKeys: true as const }),
 					})),
+					agentScreenshots: inventory.hostedAgentScreenshots,
 				},
 				...(needs.profile && { profile: needs.profile }),
 				credentials: credentialsOf(inventory.hostedCredentials ?? []),
 				model,
 				repo: false,
 			});
-			if (!verdict.ok) return { refused: refusalText(verdict), permanent: true };
+			if (!verdict.ok) return { refused: refusalText(verdict), permanent: true, cannotRun: true };
 		}
+		const unpaid = windlassPartProblem(task, inventory, false);
+		if (unpaid) return { refused: unpaid, permanent: true, cannotRun: true };
+		const windlass = usesAccountModels(harness);
 		const modelProblem = agentModelProblem(
 			task.agent,
-			usesAccountModels(harness)
-				? inventory.models?.windlass
+			windlass
+				? windlassListAt(inventory.models, false)
 				: initialHarnessModels(hostedCatalog(harness, inventory.hostedCredentials ?? [])),
-			inventory.featureModel,
+			windlass ? windlassModelAt(task, inventory, false) : undefined,
 		);
 		if (modelProblem) return { refused: `hosted: ${modelProblem}.`, permanent: true };
 		if (!profiles.length || (needs.profile && !profiles.includes(needs.profile)))
@@ -475,7 +600,16 @@ function candidate(
 			};
 		if (limited) return waiting(limited, "hosted");
 		if (tokenWait) return { wait: tokenWait, dailyCap: true };
-		const profile = needs.profile ?? profiles.find(p => p === inventory.defaultProfile) ?? profiles[0];
+		const preferred = [...profiles.filter(p => p === inventory.defaultProfile), ...profiles];
+		const profile =
+			needs.profile ?? (needs.screenshots ? screenshotsProfile(harness, preferred) : undefined) ?? preferred[0];
+		if (needs.screenshots && machineHarness(harness) && !inventory.hostedAgentScreenshots?.includes(harness))
+			return {
+				refused: `Hosted sandboxes on this deployment have no ${harnessName(harness)} screenshots image. Run this part on a machine that has one, or choose Windlass.`,
+				permanent: true,
+			};
+		const noShots = needs.screenshots && profile && profileScreenshotsProblem(harness, profile);
+		if (noShots) return { refused: `${noShots}.`, permanent: true };
 		return {
 			decision: {
 				...destination,
@@ -512,7 +646,8 @@ function candidate(
 	// A machine that has never reported is judged when it connects. One that has keeps its last report.
 	const reported = m.online || m.egress !== undefined;
 	const incapable = reported ? capabilityFit(m, task, inventory, verdict) : null;
-	if (incapable) return incapable.whole ? { refused: incapable.text, permanent: true } : never(incapable.text);
+	if (incapable)
+		return incapable.whole ? { refused: incapable.text, permanent: true, cannotRun: true } : never(incapable.text);
 	if (limited) return waiting(limited, m.name);
 	if (tokenWait) return { wait: tokenWait, dailyCap: true };
 	if (!m.online) return { wait: `Waiting for ‘${m.name}’ to come back online.`, offline: true };
@@ -535,6 +670,8 @@ function candidate(
 		return wanted
 			? never(`the selected profile ${wanted} is unavailable. Choose an available profile`)
 			: notNow("no available owner-allowed profile matches");
+	const noShots = needs.screenshots && profileScreenshotsProblem(harness, profile);
+	if (noShots) return never(noShots);
 	const free = freeMachineSlots(slots);
 	if (m.sandboxes.running >= (m.sandboxes.maxRunning ?? Infinity))
 		return { wait: `‘${m.name}’ is at its running sandbox limit.` };
@@ -558,20 +695,33 @@ export function choosePlacement(
 	warm: string[] = [],
 	at = Date.now(),
 ) {
-	if (task.resolved) {
-		if (task.resolved.agent === "windlass")
-			inventory = { ...inventory, featureModel: inventory.models?.windlass?.defaultModel };
-		task = { ...task, agent: runAgent(task.resolved) };
-	}
 	const candidates = [route.preferred, ...route.alternatives].map((place, i) => {
+		// The part at this place from the feature's settings and its own choices, as its launch there makes it
+		// (`partRunFor`): a saved model or effort this place's list does not take gives way to its default; one chosen
+		// for the item or the part is judged. A row stored without the feature's settings has only its stored run
+		// (`runAtPlace`). It is judged as a part: a repair resolves the same (`resolveRun`, `DEFAULT_ROLES`).
+		const list = windlassListAt(inventory.models, place.kind === "machine");
+		const prefer = place.kind === "hosted" ? "hosted" : place.machineId;
+		const here = { ...task, place: { prefer, reason: "" } };
+		const placed =
+			task.resolved &&
+			(inventory.defaults
+				? shownRun(partLayers(inventory.defaults, here, "part", undefined, inventory.connections), "part", list, here)
+				: runAtPlace(task.resolved, list));
+		// With no list (it could not be read), a saved model or effort is not judged as if chosen: launch decides.
+		const judged = placed && {
+			...runAgent(placed),
+			...(!list && placed.sources.model !== "item" && { model: undefined }),
+			...(!list && placed.sources.effort !== "item" && { effort: undefined }),
+		};
+		const own = judged ? { ...task, agent: judged } : task;
 		let profile = task.resolved?.profile;
 		if (task.resolved && (task.resolved.place === "hosted") !== (place.kind === "hosted")) {
-			const prefer = place.kind === "hosted" ? "hosted" : place.machineId;
 			profile = partRun(inventory.defaults ?? {}, { ...task, place: { prefer, reason: "" } }).profile;
 		}
 		const needs = { ...task.needs, profile: task.needs?.profile ?? profile ?? undefined };
 		return candidate(
-			{ ...task, needs },
+			{ ...own, needs },
 			place,
 			inventory,
 			i === 0,
@@ -623,6 +773,7 @@ export function choosePlacement(
 		refused: refusals.map(c => c.refused).join(" "),
 		larger,
 		permanent: refusals.every(c => c.permanent),
+		cannotRun: refusals.every(c => c.cannotRun),
 	} as const;
 }
 
@@ -632,7 +783,13 @@ export function hostedTerms(saved: HostedSize, size: HostedSize, inventory: Plac
 
 // A busy destination can become ready without changing what its owner authorizes.
 const offerOf = (task: PlanSubtask) =>
-	JSON.stringify([task.resolved, task.review, task.placementProblem, task.requestedLargerSize]);
+	JSON.stringify([
+		task.resolved,
+		task.review,
+		task.placementProblem,
+		task.placementCannotRun,
+		task.requestedLargerSize,
+	]);
 
 /** Resolve the version the owner reviews using the inventory that admits the plan. */
 export function reviewPart(
@@ -646,13 +803,18 @@ export function reviewPart(
 	delete task.review;
 	delete task.requestedLargerSize;
 	delete task.placementProblem;
+	delete task.placementCannotRun;
 	delete task.placementWait;
-	if (context) task.resolved = partRun(context, task, "part", inventory.machines);
+	if (context)
+		task.resolved = shownPartRun(context, task, inventory.models, "part", inventory.machines, inventory.connections);
 	try {
 		const route = bindRoute(task, parent, overflow, inventory.machines);
 		const fit = choosePlacement(task, route, { ...inventory, defaults: context });
-		if (fit.permanent) task.placementProblem = fit.refused;
-		else if (fit.wait || fit.refused) task.placementWait = fit.wait ?? fit.refused;
+		// A part is refused for good (`placementProblem`) or waits (`placementWait`), never both.
+		if (fit.permanent) {
+			task.placementProblem = fit.refused;
+			if (fit.cannotRun) task.placementCannotRun = true;
+		} else if (fit.wait || fit.refused) task.placementWait = fit.wait ?? fit.refused;
 		if (fit.larger) task.requestedLargerSize = fit.larger;
 		const run = task.resolved;
 		const places = [route.preferred, ...route.alternatives].map(place =>

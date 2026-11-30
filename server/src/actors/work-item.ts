@@ -46,8 +46,8 @@ import {
 } from "../factory/feature-plan.js";
 import { criticSessionId, plannerSessionId } from "../factory/feature-ids.js";
 import { plannerFinished } from "../factory/change.js";
-import { contextAtPlace, partRun, resolveRun, runPlace, type RunSettings } from "../factory/resolve-run.js";
-import { limitApplies, type PlacementInventory } from "../factory/placement.js";
+import { contextAtPlace, partRun, plainRun, resolveRun, runPlace, type RunSettings } from "../factory/resolve-run.js";
+import { limitApplies, shownRunAt, windlassListAt, type PlacementInventory } from "../factory/placement.js";
 import { hasPushCiAt, repositoryAdmission } from "../github/feature-ci.js";
 import { branchFor } from "../codehost/branch.js";
 import {
@@ -191,6 +191,7 @@ import {
 	userActor,
 } from "./internal.js";
 import type { DefaultBuilder, ItemFacts } from "./user-items.js";
+import { isLaunchRefusal } from "../sandbox/availability.js";
 
 /** What the item knows around the blueprint's `FactoryItem`. */
 export interface ItemMeta {
@@ -472,7 +473,7 @@ async function viewOf(c: Ctx): Promise<ItemView> {
 		view.plan?.status === "proposed" &&
 		["plan_approval", "replan_approval", "single_suggested"].includes(view.question?.kind ?? "")
 	) {
-		const inventory = await placementInventory(c, stored.meta.uid, stored.item.agent?.model);
+		const inventory = await placementInventory(c, stored.meta.uid);
 		if (await take(c, { kind: "refresh_plan", version: view.plan.version, inventory, at: Date.now() }))
 			({ stored, view } = await read());
 	}
@@ -797,14 +798,16 @@ async function takeSessionFact(c: Ctx, stored: Stored, fact: Fact): Promise<void
 				try {
 					if (enabled === null) throw new PlanError("The repository’s automatic approval setting could not be read.");
 					if (!enabled) throw new PlanError("Automatic approval is turned off for this repository.");
-					if (!item.featurePlan?.singleSuggested) {
-						fact.inventory = await placementInventory(c, meta.uid, item.agent?.model);
+					const parts = !item.featurePlan?.singleSuggested;
+					if (parts) fact.inventory = await placementInventory(c, meta.uid);
+					fact = { ...fact, by: "critic" };
+					// The order the owner's approval follows too: the plan and its parts' places first, then the CI.
+					checking = "validate the plan for approval";
+					const approved = advance(item, fact).item.featurePlan?.status === "approved";
+					if (parts && approved) {
 						checking = "verify the repository’s CI requirements";
 						await checkFeatureCi(c, stored);
 					}
-					fact = { ...fact, by: "critic" };
-					checking = "validate the plan for approval";
-					advance(item, fact);
 				} catch (error) {
 					fact = {
 						...fact,
@@ -1859,15 +1862,12 @@ function planRepositories({ item, meta }: Stored): Record<string, GithubId> {
 	};
 }
 
-/** `featureModel`: the feature's Windlass model, which a Windlass subtask choosing only an effort runs. */
 async function placementInventory(
 	c: Ctx,
 	uid: string,
-	featureModel: string | undefined,
 	snapshotRepository?: GithubId,
 ): Promise<PlacementInventory & { hostedCapacity: number }> {
-	const repositories = planRepositories(c.vars.stored!);
-	return { ...(await userActor(c, uid).internalPlacementInventory(repositories, snapshotRepository)), featureModel };
+	return userActor(c, uid).internalPlacementInventory(planRepositories(c.vars.stored!), snapshotRepository);
 }
 
 async function planCiBranches(c: Ctx, { item, meta }: Stored, repo?: FeatureRepoState) {
@@ -2972,12 +2972,7 @@ async function dispatchFeature(
 				kind: "place_child",
 				child: job.id,
 				key,
-				inventory: await placementInventory(
-					c,
-					meta.uid,
-					item.agent?.model,
-					crossRepo(item) ? undefined : meta.repository.id,
-				),
+				inventory: await placementInventory(c, meta.uid, crossRepo(item) ? undefined : meta.repository.id),
 				at: Date.now(),
 			});
 			return true;
@@ -3516,6 +3511,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 					at: Date.now(),
 					sentence: result.wait,
 					reviewer: result.reviewer,
+					...(result.defaults && { defaults: result.defaults }),
 				});
 			else {
 				const session = result.session;
@@ -3525,12 +3521,9 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 					place: session.place,
 					reviewer: result.reviewer,
 					reviewerSessionId: result.reviewerSessionId,
-					agent: newAgent(
-						session.harness ?? "windlass",
-						session.model,
-						resolveRun(job.context, job.role).effort,
-						session.item?.signIn,
-					),
+					agent: newAgent(session.harness ?? "windlass", session.model, result.run.effort, session.item?.signIn),
+					defaults: result.defaults,
+					resolved: plainRun(result.run),
 				});
 			}
 			return true;
@@ -3951,7 +3944,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						await onGone(error);
 						return true;
 					}
-					// A refusal in words is the owner's to answer; anything else (GitHub, a machine reconnecting) is tried again.
+					// A refusal in words ends the planning turn with its sentence; anything else is thrown and tried again.
 					if (!isRefusal(error)) throw error;
 					await take(c, {
 						kind: "turn_ended",
@@ -3963,6 +3956,10 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						changes: false,
 						report: null,
 						refused: describeError(error),
+						// A launch refused for good (nothing pays, a model or effort its place does not take) fails the same
+						// way again: the owner is asked at once. Any other (GitHub unreachable, a machine away) keeps the
+						// automatic start retries.
+						...(isLaunchRefusal(error) && { policyRefusal: true as const }),
 						spend: { tokens: 0, hostedSeconds: item.spent.hostedSeconds },
 					});
 					return true;
@@ -4061,7 +4058,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			}
 			// A provider retry replays the delivered planner prompt, including its inventory.
 			if (effect.agent === "planner" && item.run!.step.attempt === 1) {
-				const inventory = await placementInventory(c, meta.uid, item.agent?.model);
+				const inventory = await placementInventory(c, meta.uid);
 				// Each agent's models in short: "sonnet (low/high)". The planner may propose one; the person approves it.
 				const listed = (list?: ModelList | null) =>
 					list?.models.map(m => (m.efforts.length ? `${m.id} (${m.efforts.join("/")})` : m.id));
@@ -4083,7 +4080,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 				const parent = item.place;
 				const parentName =
 					parent.kind === "hosted" ? "hosted" : inventory.machines.find(m => m.machineId === parent.machineId)?.name;
-				const run = resolveRun(item.context!, "part");
+				const run = shownRunAt(item.context!, "part", inventory.models);
 				const selected = run.place;
 				const defaultPlace: SandboxPlace =
 					typeof selected === "object"
@@ -4125,16 +4122,21 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						parent: parentName,
 						screenshotsEnabled: inventory.screenshotsEnabled,
 						repositoryScreenshots: inventory.repositoryScreenshots,
+						hostedAgentScreenshots: inventory.hostedAgentScreenshots,
 						hostedCredentials: inventory.hostedCredentials?.map(k => (k.plan ? `${k.provider} plan` : k.provider)),
 						hostedModels,
 						keyProfiles: inventory.keyProfiles,
 						hostedEgress: inventory.hostedEgress,
 						hostedProfiles: inventory.hostedProfiles,
 						...(inventory.hostedSizes && { hostedSizes: inventory.hostedSizes }),
-						windlassModels: listed(inventory.models?.windlass),
+						// Windlass's at the feature's place, where its parts run unless placed elsewhere (`windlassListAt`).
+						windlassModels: listed(windlassListAt(inventory.models, item.place.kind === "machine")),
 						featureModel:
-							resolveRun({ ...item.context, item: { ...item.context?.item, harness: "windlass" } }, "part").model ??
-							inventory.models?.windlass?.defaultModel,
+							shownRunAt(
+								{ ...item.context, item: { ...item.context?.item, harness: "windlass" } },
+								"part",
+								inventory.models,
+							).model ?? windlassListAt(inventory.models, item.place.kind === "machine")?.defaultModel,
 						machines: places,
 					});
 				// The budget figures are the planning turn's own text (blueprint.ts `plannerBudgetText`).
@@ -5080,8 +5082,8 @@ export const workItem = actor({
 		internalFilePlan: async (c, input: { key: string; plan: unknown; via?: "mcp" }): Promise<string> => {
 			requireService(c);
 			try {
-				const { item, meta } = c.vars.stored!;
-				const inventory = await placementInventory(c, meta.uid, item.agent?.model);
+				const { meta } = c.vars.stored!;
+				const inventory = await placementInventory(c, meta.uid);
 				return (await take(c, { ...input, inventory, kind: "file_plan", at: Date.now() }))
 					? "Plan filed. End your turn."
 					: "This planning turn ended.";
@@ -5222,12 +5224,12 @@ export const workItem = actor({
 				}
 				if (fact.kind === "note") fact.steered = await steerNote(c, stored, fact.note);
 				if (fact.kind === "set_subtask_agent" || fact.kind === "edit_plan")
-					fact.inventory = await placementInventory(c, stored.meta.uid, stored.item.agent?.model);
+					fact.inventory = await placementInventory(c, stored.meta.uid);
 				const approving =
 					stored.item.featurePlan?.status === "proposed" &&
 					(fact.kind === "approve_plan" || (fact.kind === "answer" && fact.choice === "approve"));
 				if (approving && (fact.kind === "approve_plan" || fact.kind === "answer")) {
-					fact.inventory = await placementInventory(c, stored.meta.uid, stored.item.agent?.model);
+					fact.inventory = await placementInventory(c, stored.meta.uid);
 					if (advance(stored.item, fact).item.featurePlan?.status === "approved")
 						await checkFeatureCi(c, stored, fact.kind === "approve_plan" ? fact.bases : undefined);
 				}

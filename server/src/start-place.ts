@@ -40,6 +40,8 @@ export function resolveStartPlace(input: {
 	launch?: SandboxPlace;
 	repository?: StartPlace | null;
 	account?: StartPlace | null;
+	/** The machine an account with nothing paying on Hosted starts on (`connectedDefault`), under every saved place. */
+	connected?: { machine: string };
 	machines: readonly MachineSummary[] | null;
 }): StartDestination {
 	const notes: string[] = [];
@@ -47,6 +49,7 @@ export function resolveStartPlace(input: {
 		["launch", input.launch],
 		["repository default", input.repository],
 		["account default", input.account],
+		["deployment default", input.connected && { kind: "machine", machineId: input.connected.machine }],
 	];
 	for (const [source, place] of candidates) {
 		if (!place) continue;

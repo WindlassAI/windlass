@@ -27,7 +27,7 @@ import { showsSubtasks } from "../components/Subtasks";
 import { Menu, type MenuItem, type MenuSpec } from "../components/ui/Menu";
 import { AgentGlyph, Pill } from "../components/ui/Pill";
 import { machineLabel } from "../lib/machines";
-import { usePayerInputs } from "../state/connections";
+import { useConnectionInputs, usePayerInputs } from "../state/connections";
 import { HARNESS_NAMES } from "../lib/acp";
 import { SOURCE_WORDS, placeName, payerWords, runModelName, sourceOf } from "../lib/run";
 import { runAgent, type ResolvedRun } from "../../../server/src/factory/resolve-run";
@@ -641,8 +641,10 @@ function PlanBody({
 			machine,
 			hostedCredentials: review.hostedCredentials,
 			keyProfile: review.keyProfile,
+			plansAllowed: review.plansAllowed,
+			windlass: review.windlass(machine !== null),
 			list: usesAccountModels(harness)
-				? review.accountModels
+				? review.accountModels(machine !== null)
 				: harnessOptions(
 						machine,
 						harness,
@@ -1308,6 +1310,9 @@ interface AgentRow {
 	inherited: ResolvedRun | undefined;
 	hostedCredentials: ReturnType<typeof useHostedCredentials>;
 	keyProfile: boolean;
+	plansAllowed: boolean;
+	/** Why nothing connected pays for Windlass (`windlassProblem`). */
+	windlass: string | null;
 	draft: SubtaskAgent | undefined;
 	changed: boolean;
 	editable: boolean;
@@ -1351,21 +1356,23 @@ function agentMenu(row: AgentRow, title: string): MenuSpec {
 			},
 			{
 				id: "agents",
-				items: agentChoices(row.machine, row.hostedCredentials, row.keyProfile).map(choice => ({
-					id: choice.id,
-					label: choice.name,
-					description:
-						choice.problem ??
-						(worksWithoutAsking(choice.id)
-							? row.machine
-								? `Runs on ${machineLabel(row.machine)} without asking.`
-								: `Uses your ${choice.id === "claude" ? "Anthropic" : "API"} key.`
-							: undefined),
-					disabled: choice.problem !== null,
-					wrap: true,
-					checked: current === choice.id,
-					onSelect: () => row.onAgent({ harness: choice.id }),
-				})),
+				items: agentChoices(row.machine, row.hostedCredentials, row.keyProfile, row.plansAllowed, row.windlass).map(
+					choice => ({
+						id: choice.id,
+						label: choice.name,
+						description:
+							choice.problem ??
+							(worksWithoutAsking(choice.id)
+								? row.machine
+									? `Runs on ${machineLabel(row.machine)} without asking.`
+									: `Uses your ${choice.id === "claude" ? "Anthropic" : "API"} key.`
+								: undefined),
+						disabled: choice.problem !== null,
+						wrap: true,
+						checked: current === choice.id,
+						onSelect: () => row.onAgent({ harness: choice.id }),
+					}),
+				),
 			},
 		],
 	};
@@ -1604,11 +1611,11 @@ function PlanRoutes({
 	plan: FeaturePlan;
 	machines: MachineSummary[] | null;
 	catalogs: Catalogs;
-	accountModels: ModelList | null;
+	accountModels(onMachine: boolean): ModelList | null;
 	refusal: string | null;
 }) {
 	const heading = useId();
-	const payerInputs = usePayerInputs();
+	const payerInputs = usePayerInputs(useConnectionInputs());
 	const parent = parentPlaceName(view.place, machines);
 	const done = new Set(view.completedSubtasks ?? []);
 	return (
@@ -1637,7 +1644,7 @@ function PlanRoutes({
 					const agent = agentParts(
 						task.resolved ? runAgent(task.resolved) : task.agent,
 						usesAccountModels(harness)
-							? accountModels
+							? accountModels(preferredMachine(task, parent, machines) !== null)
 							: machineModels(preferredMachine(task, parent, machines), harness, catalogs),
 					);
 					return (

@@ -22,7 +22,7 @@ import {
 import { ISOLATION_NAMES, PROFILE_ISOLATION, isolationName } from "../contract/isolation.js";
 import { checkRunPlace, placeProblem } from "../factory/default-place.js";
 import { agentProfileProblem } from "../factory/feature-plan.js";
-import { choosePlacement } from "../factory/placement.js";
+import { choosePlacement, reviewPart } from "../factory/placement.js";
 import { resolveRun } from "../factory/resolve-run.js";
 import { plannerMachines } from "../machines/details.js";
 import { machineProfiles } from "../machines/profiles.js";
@@ -34,6 +34,10 @@ import {
 	type Role,
 	availability,
 	availableProfiles,
+	refusalText,
+	windlassCredentials,
+	windlassLaunchRefusal,
+	windlassRefusal,
 } from "./availability.js";
 import { reportedCodexModes } from "./codex-modes.js";
 import {
@@ -445,7 +449,7 @@ test("it decides as today's rules do", () => {
 					"hostedAgentProblem",
 					name,
 					ask,
-					hostedAgentProblem(acp.id, hostedList(credentials), keyProfiles.length > 0) === null,
+					hostedAgentProblem(acp.id, hostedList(credentials), keyProfiles.length > 0, true) === null,
 					availability(ask).ok,
 				);
 			}
@@ -518,6 +522,170 @@ test("a refusal is one sentence and what to do about it", () => {
 
 	const critic = availability({ agent: "claude", role: "critic", place: hosted, credentials: everything });
 	assert.equal(!critic.ok && critic.message, "Windlass does the plan review for now, whatever agent builds.");
+});
+
+test("what pays for Windlass is judged against its model, wherever it runs, in one sentence that names a way to pay", () => {
+	const name = harnessName("windlass");
+	const ask = (credentials: Credentials, model?: string, place: Place = hosted): Ask => ({
+		agent: "windlass",
+		role: "quick",
+		place,
+		credentials,
+		...(model && { model }),
+	});
+	const said = (verdict: Availability) => (verdict.ok ? "yes" : refusalText(verdict));
+	// No model asked is the account's default, which anything connected pays for.
+	assert.equal(said(availability(ask(keysOnly))), "yes");
+	assert.equal(said(availability(ask(chatgptOnly))), "yes");
+	// Its own models run on the ChatGPT plan; a `provider/…` model on that provider's key.
+	assert.equal(said(availability(ask(chatgptOnly, "gpt-5.5"))), "yes");
+	assert.equal(said(availability(ask(keysOnly, "anthropic/claude-sonnet-5"))), "yes");
+	assert.equal(
+		said(availability(ask(keysOnly, "gpt-5.5"))),
+		`Nothing connected can pay for gpt-5.5 with ${name}. Connect your ChatGPT plan on Connections, or choose a model of one of your keys.`,
+	);
+	assert.equal(
+		said(availability(ask(chatgptOnly, "google/gemini-3-pro"))),
+		`Nothing connected can pay for google/gemini-3-pro with ${name}. Add a key for its provider on Connections, or choose another model.`,
+	);
+	// Nothing connected: the ChatGPT plan or any key would do, whatever the model (a Claude plan never pays for Windlass).
+	const nothing: Credentials = { chatgpt: false, keys: [] };
+	for (const model of [undefined, "gpt-5.5", "openai/gpt-5.5"]) {
+		const verdict = availability(ask(nothing, model, on(machines.ready)));
+		assert.equal(!verdict.ok && verdict.code, "windlass_not_connected");
+		assert.equal(
+			said(verdict),
+			`Nothing connected can pay for ${name}. Connect your ChatGPT plan or add a key on Connections.`,
+		);
+		assert.equal(windlassRefusal(nothing, model), said(verdict));
+	}
+	// Not judged where the caller does not say what the account connected (a machine's report, a demo).
+	assert.equal(said(availability(ask({ keys: [] }, "gpt-5.5", on(machines.ready)))), "yes");
+	assert.equal(windlassRefusal({ keys: [] }, "anthropic/claude-sonnet-5"), null);
+});
+
+test("the ChatGPT sign-in pays for Windlass where the user may pay with it: launch, turn and plan approval say the same", () => {
+	const name = harnessName("windlass");
+	const signIn = (connected: boolean, plansAllowed = true) => ({ connected, plansAllowed });
+	const said = (verdict: Availability) => (verdict.ok ? "yes" : refusalText(verdict));
+	const launch = (
+		paying: Parameters<typeof windlassCredentials>[0],
+		role: Role,
+		model?: string,
+		place: Place = hosted,
+	) =>
+		availability({
+			agent: "windlass",
+			role,
+			place,
+			credentials: windlassCredentials(paying, place.kind === "machine", true),
+			...(model && { model }),
+		});
+	// `WLP_PLAN_USERS` leaves this user out: their sign-in pays on their machine, not on Hosted, and they hear why.
+	const excluded = { credentials: [], chatgpt: signIn(true, false) };
+	const off = launch(excluded, "session");
+	assert.equal(!off.ok && off.code, "chatgpt_plan_off");
+	assert.equal(
+		said(off),
+		`Your ChatGPT plan isn't enabled for hosted runs on this account. Run ${name} on your own machine, or add a key on Connections.`,
+	);
+	assert.equal(said(launch(excluded, "session", "gpt-5.5", on(machines.ready))), "yes");
+	// With a key, its models would do on Hosted.
+	const withKey = {
+		credentials: [{ provider: "openai" as const, checkedAt: 1, models: ["gpt-5.5"] }],
+		chatgpt: signIn(true, false),
+	};
+	assert.match(said(launch(withKey, "session", "gpt-5.5")), /or choose a model of one of your keys\.$/);
+	assert.equal(said(launch(withKey, "session", "openai/gpt-5.5")), "yes");
+	// The turn says what launch says, from the same credentials (agent-session.ts asks `windlassRefusal`).
+	assert.equal(
+		windlassRefusal(windlassCredentials(excluded, false, true), "gpt-5.5"),
+		said(launch(excluded, "session", "gpt-5.5")),
+	);
+
+	// Windlass named on an account whose only connection is a Claude plan: Windlass is refused, never swapped.
+	const claudeOnly = {
+		credentials: [{ provider: "anthropic" as const, plan: true as const, checkedAt: 1 }],
+		chatgpt: signIn(false),
+	};
+	assert.equal(
+		said(launch(claudeOnly, "quick")),
+		`Nothing connected can pay for ${name}. Connect your ChatGPT plan or add a key on Connections.`,
+	);
+
+	// Where plans may not pay (on Hosted, a user `WLP_PLAN_USERS` leaves out) and no ChatGPT plan is connected, the
+	// plan is never offered for Hosted: a machine pays with it, so that is offered, the sign-in with it.
+	const plansOff = (credentials: Parameters<typeof windlassCredentials>[0]["credentials"]) => ({
+		credentials,
+		chatgpt: signIn(false, false),
+	});
+	assert.equal(
+		said(launch(plansOff([]), "quick")),
+		`Nothing connected can pay for ${name}. Add a key on Connections, or connect your ChatGPT plan and run ${name} on your own machine.`,
+	);
+	const offWithKey = plansOff([{ provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] }]);
+	assert.equal(
+		said(launch(offWithKey, "quick", "gpt-5.5")),
+		`Nothing connected can pay for gpt-5.5 with ${name}. Choose a model of one of your keys, or connect your ChatGPT plan and run ${name} on your own machine.`,
+	);
+	// Only a Claude plan connected: it pays for no Windlass model, so the sentence is the same.
+	const claudePlanOff = plansOff([{ provider: "anthropic" as const, plan: true as const, checkedAt: 1 }]);
+	assert.match(
+		said(launch(claudePlanOff, "quick")),
+		/or connect your ChatGPT plan and run Windlass on your own machine\.$/,
+	);
+	// A deployment without machines offers none.
+	const noMachines = (paying: Parameters<typeof windlassCredentials>[0], model?: string) =>
+		windlassRefusal(windlassCredentials(paying, false, false), model);
+	assert.equal(noMachines(plansOff([])), `Nothing connected can pay for ${name}. Add a key on Connections.`);
+	assert.equal(
+		noMachines(offWithKey, "gpt-5.5"),
+		`Nothing connected can pay for gpt-5.5 with ${name}. Choose a model of one of your keys.`,
+	);
+	assert.equal(
+		noMachines(excluded),
+		"Your ChatGPT plan isn't enabled for hosted runs on this account. Add a key on Connections.",
+	);
+	assert.equal(
+		noMachines(withKey, "gpt-5.5"),
+		"Your ChatGPT plan isn't enabled for hosted runs on this account. Choose a model of one of your keys.",
+	);
+	// On their machine the ChatGPT plan may pay for Windlass, so it is offered there.
+	assert.match(said(launch(plansOff([]), "quick", undefined, on(machines.ready))), /Connect your ChatGPT plan/);
+
+	// A Plan-first item's planner is the session made when it is filed: its model is judged then.
+	const keyOnly = {
+		credentials: [{ provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] }],
+		chatgpt: signIn(false),
+	};
+	assert.equal(
+		said(launch(keyOnly, "planner", "gpt-5.5")),
+		`Nothing connected can pay for gpt-5.5 with ${name}. Connect your ChatGPT plan on Connections, or choose a model of one of your keys.`,
+	);
+
+	// A Windlass part on a machine with a model nothing pays for is refused when the plan is approved.
+	const windlassPart = {
+		...(part("windlass", "docker-hardened") as object),
+		agent: { harness: "windlass", model: "google/gemini-3-pro" },
+	};
+	const approve = (chatgpt?: ReturnType<typeof signIn>) =>
+		choosePlacement(
+			windlassPart as never,
+			{ preferred: { kind: "machine", machineId: machines.ready.machineId }, alternatives: [] },
+			{
+				machines: plannerMachines([machines.ready]),
+				hostedProfiles: [],
+				hostedCredentials: [],
+				...(chatgpt && { connections: { credentials: [], chatgpt, machines: [], hosted: [] } }),
+			},
+		);
+	const refused = approve(signIn(true));
+	assert.equal(
+		"refused" in refused && refused.refused,
+		`Nothing connected can pay for google/gemini-3-pro with ${name}. Add a key for its provider on Connections, or choose another model.`,
+	);
+	// Not judged where the inventory does not say what the account connected (the web's plan view, the demo).
+	assert.ok("decision" in approve());
 });
 
 test("without a profile it takes the agent's own default, else says why not", () => {
@@ -624,4 +792,481 @@ test("an agent that builds Plan-first parts plans the items it builds, where it 
 	);
 	// Nobody watches planning: the agent must be paid for there already.
 	assert.equal(plan("claude", machines.signedOut), "nothing_pays");
+});
+
+test("a session judges what pays for Windlass's model before the model: a ChatGPT model with plans off is refused for that", async () => {
+	const { ModelProblem, chosenModel, unpaidPlanModels } = await import("../account-models.js");
+	// The ordinary account: a ChatGPT sign-in, plans off on Hosted, an Anthropic key.
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	const credentials = windlassCredentials(
+		{ credentials: [key], chatgpt: { connected: true, plansAllowed: false } },
+		false,
+		true,
+	);
+	const listed = unpaidPlanModels(false, false, [key])!;
+	assert.equal(listed.defaultModel, "anthropic/claude-sonnet-5");
+	// Not signed out: the sign-in is there, and cannot pay here.
+	assert.equal(listed.source, "plans-off");
+	assert.ok(!listed.models.some(m => m.id === "gpt-6.1-sol"));
+	// The list alone would say the ChatGPT model is not offered; payment is judged first and says why.
+	assert.throws(() => chosenModel(listed, "gpt-6.1-sol"), ModelProblem);
+	assert.equal(
+		windlassLaunchRefusal(credentials, listed, "gpt-6.1-sol"),
+		"Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or choose a model of one of your keys.",
+	);
+	// Nothing asked: this place's default, the key's model, runs.
+	assert.equal(windlassLaunchRefusal(credentials, listed, undefined), null);
+	assert.equal(windlassLaunchRefusal(credentials, listed, "anthropic/claude-sonnet-5"), null);
+	// On a machine the sign-in pays: the account's own list stands.
+	assert.equal(unpaidPlanModels(false, true, [key]), null);
+	// Where payment is not judged (the demo, a build), nothing is refused here.
+	assert.equal(windlassLaunchRefusal(null, listed, "gpt-6.1-sol"), null);
+});
+
+test("a Windlass part with no model of its own is judged on the default of the place it lands on", async () => {
+	const { standInModels, unpaidPlanModels } = await import("../account-models.js");
+	const { windlassModels } = await import("./harnesses.js");
+	// The ordinary account: a ChatGPT sign-in, plans off on Hosted, one Anthropic key; a Plan-first part naming no model.
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	const account = windlassModels(
+		{ ...standInModels("unavailable"), source: "account", fetchedAt: 1, standIn: undefined },
+		[key],
+	);
+	assert.equal(account.defaultModel, "gpt-6.1-sol");
+	const task = {
+		...(part("windlass", "docker-hardened") as object),
+		needs: {},
+		resolved: resolveRun({ item: { harness: "windlass", place: "hosted" } }, "part"),
+	} as never;
+	const place = (models: Parameters<typeof choosePlacement>[2]["models"]) =>
+		choosePlacement(
+			task,
+			{ preferred: { kind: "hosted" }, alternatives: [] },
+			{
+				machines: [],
+				hostedProfiles: ["docker-hardened"],
+				hostedCredentials: [key],
+				connections: {
+					credentials: [key],
+					chatgpt: { connected: true, plansAllowed: false },
+					machines: [],
+					hosted: [],
+				},
+				models,
+			},
+		);
+	// On Hosted the part runs the key's model, the default `makeSession` gives there, and is placed.
+	const hosted = unpaidPlanModels(false, false, [key])!;
+	assert.equal(hosted.defaultModel, "anthropic/claude-sonnet-5");
+	const placed = place({ windlass: account, windlassHosted: hosted });
+	assert.ok("decision" in placed && placed.decision, JSON.stringify(placed));
+	// Judged on the account's default instead (the ChatGPT model, which nothing pays for here), it would be refused.
+	const unplaced = place({ windlass: account });
+	assert.ok("refused" in unplaced && /isn't enabled for hosted runs/.test(String(unplaced.refused)));
+});
+
+test("a part refused for good at review waits for nothing, whether or not its agent can run", () => {
+	const review = (needs: object, credentials: HostedCredential[]) => {
+		const task = { ...(part("windlass", "docker-hardened") as object), needs } as never as Parameters<
+			typeof reviewPart
+		>[0];
+		reviewPart(task, undefined, { kind: "hosted" }, false, {
+			machines: [],
+			hostedProfiles: ["docker-hardened"],
+			hostedCredentials: credentials,
+			hostedEgress: "restricted",
+			connections: { credentials, chatgpt: { connected: false, plansAllowed: true }, machines: [], hosted: [] },
+		});
+		return task;
+	};
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	// Open network asked where Hosted is restricted: a problem the owner decides, and no wait beside it.
+	const egress = review({ egress: "open" }, [key]);
+	assert.match(String(egress.placementProblem), /restricted network access/);
+	assert.equal(egress.placementCannotRun, undefined);
+	assert.equal(egress.placementWait, undefined);
+	// Nothing pays for Windlass here: it cannot run, and still waits for nothing.
+	const unpaid = review({}, []);
+	assert.match(String(unpaid.placementProblem), /Nothing connected can pay for Windlass/);
+	assert.equal(unpaid.placementCannotRun, true);
+	assert.equal(unpaid.placementWait, undefined);
+});
+
+test("a saved model and effort that a place's list does not take give way there; one chosen for the item is judged", async () => {
+	const { standInModels, unpaidPlanModels, checkItemEffort } = await import("../account-models.js");
+	const { windlassModels } = await import("./harnesses.js");
+	const { partRun, runAtPlace, runFor } = await import("../factory/resolve-run.js");
+	// The ordinary account: a ChatGPT sign-in, plans off on Hosted, one Anthropic key. Its saved default is a ChatGPT
+	// model with an effort, natural for someone who runs Windlass on their machine.
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	const account = windlassModels(
+		{ ...standInModels("unavailable"), source: "account", fetchedAt: 1, standIn: undefined },
+		[key],
+	);
+	const hosted = unpaidPlanModels(false, false, [key])!;
+	const saved = { model: "gpt-6.1-sol", effort: "high" };
+	for (const layer of ["account", "repository"] as const) {
+		const context = { [layer]: saved, item: { place: "hosted" as const } };
+		// The run at the place (`runFor`): the saved model goes, and the effort saved with it.
+		const run = runFor(context, "builder", hosted, "hosted");
+		assert.deepEqual([run.model, run.effort], [null, null], layer);
+		// The same rule on a run whose layers are gone (`runAtPlace`) agrees.
+		const stored = runAtPlace(resolveRun(context, "builder"), hosted);
+		assert.deepEqual([stored.model, stored.effort], [null, null], layer);
+		// On a machine the sign-in pays: the saved model and effort run as saved.
+		const there = runFor({ [layer]: saved, item: { place: { machine: "m" } } }, "builder", account, "machine");
+		assert.deepEqual([there.model, there.effort], ["gpt-6.1-sol", "high"], layer);
+	}
+	// A saved effort alone, which the key's model does not take, is dropped, not refused.
+	const effortOnly = runFor({ account: { effort: "high" } }, "builder", hosted, "hosted");
+	assert.equal(effortOnly.effort, null);
+	// An effort the person chose for this item stays, and launch refuses it in words.
+	const chosen = runAtPlace(resolveRun({ account: saved, item: { effort: "high" } }, "builder"), hosted);
+	assert.equal(chosen.effort, "high");
+	assert.throws(() => checkItemEffort(hosted, hosted.defaultModel, chosen.effort, false), /takes no reasoning effort/);
+
+	// A feature on the machine whose part the plan puts on Hosted: the saved model gives way to Hosted's default, and
+	// the part is placed; the same model named for the part is judged, and refused.
+	const connections = {
+		credentials: [key],
+		chatgpt: { connected: true, plansAllowed: false },
+		machines: [],
+		hosted: [],
+	};
+	const feature = { account: saved, item: { place: { machine: "m_mac" } } };
+	const place = (agent?: object) => {
+		const task = {
+			...(part("windlass", "docker-hardened") as object),
+			needs: {},
+			place: { prefer: "hosted", reason: "" },
+			...(agent && { agent: { harness: "windlass", ...agent } }),
+		} as never as Parameters<typeof partRun>[1];
+		return choosePlacement(
+			{ ...(task as object), resolved: partRun(feature, task) } as never,
+			{ preferred: { kind: "hosted" }, alternatives: [] },
+			{
+				machines: [],
+				hostedProfiles: ["docker-hardened"],
+				hostedCredentials: [key],
+				connections,
+				defaults: feature,
+				models: { windlass: account, windlassHosted: hosted },
+			},
+		);
+	};
+	const inherited = place();
+	assert.ok("decision" in inherited && inherited.decision, JSON.stringify(inherited));
+	const named = place({ model: "gpt-6.1-sol" });
+	assert.ok("refused" in named && /isn't enabled for hosted runs/.test(String(named.refused)), JSON.stringify(named));
+});
+
+test("every role's run at a place is held to that place's list: reviewer, critic, setup and the build after planning", async () => {
+	const { standInModels, unpaidPlanModels } = await import("../account-models.js");
+	const { windlassModels } = await import("./harnesses.js");
+	const { partRun, runFor } = await import("../factory/resolve-run.js");
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	const hosted = unpaidPlanModels(false, false, [key])!;
+	// Plans off on Hosted, an Anthropic key, and a saved effort with no model, or with a ChatGPT model.
+	const accounts = { effortOnly: { effort: "high" }, chatgptModel: { model: "gpt-6.1-sol", effort: "high" } };
+	for (const [name, saved] of Object.entries(accounts))
+		for (const role of ["reviewer", "critic", "setup", "builder"] as const) {
+			const run = runFor({ account: saved, item: { place: "hosted" } }, role, hosted, "hosted");
+			assert.deepEqual([run.model, run.effort], [null, null], `${name} ${role}`);
+			// Its session runs Hosted's default, the key's model, with no effort to refuse (`makeSession` checks one given).
+			assert.ok(hosted.models.some(m => m.id === (run.model ?? hosted.defaultModel)));
+		}
+
+	// (a) An unoffered repository model gives way to the account's offered one, not to the place's default.
+	const account = windlassModels(
+		{ ...standInModels("unavailable"), source: "account", fetchedAt: 1, standIn: undefined },
+		[key],
+	);
+	const keyModel = "anthropic/claude-sonnet-5";
+	const a = runFor({ account: { model: keyModel }, repository: { model: "gpt-6.1-sol" } }, "builder", hosted, "hosted");
+	assert.equal(a.model, keyModel);
+	// (b) A saved effort goes with its unoffered saved model, though the model chosen on the item would take it; an
+	// effort set on the item stays.
+	const reasoning = { ...account, models: account.models.map(m => ({ ...m, efforts: ["high"] })) };
+	const b = runFor(
+		{ account: { model: "gone", effort: "high" }, item: { model: keyModel } },
+		"builder",
+		reasoning,
+		"hosted",
+	);
+	assert.deepEqual([b.model, b.effort], [keyModel, null]);
+	const own = runFor(
+		{ account: { model: "gone" }, item: { model: keyModel, effort: "high" } },
+		"builder",
+		reasoning,
+		"hosted",
+	);
+	assert.deepEqual([own.model, own.effort], [keyModel, "high"]);
+
+	// With no list at approval, a part inheriting a saved ChatGPT model sent to Hosted is not refused for good: launch
+	// decides at its place.
+	const connections = {
+		credentials: [key],
+		chatgpt: { connected: true, plansAllowed: false },
+		machines: [],
+		hosted: [],
+	};
+	const feature = { account: { model: "gpt-6.1-sol" }, item: { place: { machine: "m_mac" } } };
+	const task = {
+		...(part("windlass", "docker-hardened") as object),
+		needs: {},
+		place: { prefer: "hosted", reason: "" },
+	} as never as Parameters<typeof partRun>[1];
+	const unread = choosePlacement(
+		{ ...(task as object), resolved: partRun(feature, task) } as never,
+		{ preferred: { kind: "hosted" }, alternatives: [] },
+		{ machines: [], hostedProfiles: ["docker-hardened"], hostedCredentials: [key], connections, defaults: feature },
+	);
+	assert.ok(!("permanent" in unread && unread.permanent), JSON.stringify(unread));
+});
+
+test("a review role's saved effort is held beside its saved review model, and a part keeps its saved model elsewhere", async () => {
+	const { standInModels, unpaidPlanModels } = await import("../account-models.js");
+	const { windlassModels } = await import("./harnesses.js");
+	const { runFor } = await import("../factory/resolve-run.js");
+	const { shownPartRun } = await import("../factory/placement.js");
+	// Two key models that take "high", one for building and one for reviewing, saved in either layer.
+	const list = {
+		source: "account" as const,
+		defaultModel: "k",
+		fetchedAt: 1,
+		models: ["k", "k2"].map(id => ({ id, name: null, efforts: ["low", "high"] })),
+	};
+	for (const layer of ["account", "repository"] as const) {
+		const saved = { model: "k", effort: "low", reviewModel: "k2", reviewEffort: "high" };
+		for (const role of ["planner", "reviewer", "critic"] as const) {
+			const run = runFor({ [layer]: saved }, role, list, "hosted");
+			assert.deepEqual([run.model, run.effort], ["k2", "high"], `${layer} ${role}`);
+		}
+		const build = runFor({ [layer]: saved }, "builder", list, "hosted");
+		assert.deepEqual([build.model, build.effort], ["k", "low"], `${layer} builder`);
+	}
+
+	// A part whose feature saves a ChatGPT model and effort, with plans off on Hosted: shown on Hosted, the saved
+	// model gives way; placed again for a machine alternative, the saved model and effort run there as saved.
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	const account = windlassModels(
+		{ ...standInModels("unavailable"), source: "account", fetchedAt: 1, standIn: undefined },
+		[key],
+	);
+	const models = { windlass: account, windlassHosted: unpaidPlanModels(false, false, [key])! };
+	const context = { account: { model: "gpt-6.1-sol", effort: "high" }, item: { place: "hosted" as const } };
+	const task = { key: "t", agent: { harness: "windlass" as const } } as never;
+	const hosted = shownPartRun(context, task, models);
+	assert.deepEqual([hosted.model, hosted.effort], [null, null]);
+	const machine = shownPartRun(
+		context,
+		{ ...(task as object), place: { prefer: "m_mac", reason: "" } } as never,
+		models,
+	);
+	assert.deepEqual([machine.model, machine.effort], ["gpt-6.1-sol", "high"]);
+});
+
+test("a stand-in model list judges nothing saved, and a run is launched only at the place it was placed for", async () => {
+	const { standInModels } = await import("../account-models.js");
+	const { windlassModels } = await import("./harnesses.js");
+	const { checkPlacedFor, runFor, shownRun } = await import("../factory/resolve-run.js");
+	// The ChatGPT catalog could not be read and nothing was kept: the list is the platform's stand-in.
+	const standIn = standInModels("unavailable");
+	assert.equal(standIn.standIn, true);
+	const saved = { account: { model: "gpt-real-7", effort: "max" } };
+	const run = runFor(saved, "builder", standIn, "machine");
+	assert.deepEqual([run.model, run.effort], ["gpt-real-7", "max"]);
+	assert.deepEqual([shownRun(saved, "builder", standIn).model], ["gpt-real-7"]);
+	// A list of a key's models alone is the account's own: it still holds a saved model.
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	const keysOnly = windlassModels(standInModels("signed-out"), [key]);
+	assert.equal(keysOnly.standIn, undefined);
+	assert.equal(runFor(saved, "builder", keysOnly, "hosted").model, null);
+
+	// The launch's place check (`makeSession`).
+	assert.doesNotThrow(() => checkPlacedFor(run, "machine"));
+	assert.throws(() => checkPlacedFor(run, "hosted"), /placed for machine was given for hosted/);
+	assert.throws(() => checkPlacedFor(run, undefined), /given for no place/);
+});
+
+test("Windlass's refusal as the Connections page says it: the same sentence, without sending the person to that page", () => {
+	const off = windlassCredentials({ credentials: [], chatgpt: { connected: true, plansAllowed: false } }, false, false);
+	assert.equal(
+		windlassRefusal(off),
+		"Your ChatGPT plan isn't enabled for hosted runs on this account. Add a key on Connections.",
+	);
+	assert.equal(
+		windlassRefusal(off, undefined, { onConnections: true }),
+		"Your ChatGPT plan isn't enabled for hosted runs on this account. Add a key.",
+	);
+	const nothing = windlassCredentials(
+		{ credentials: [], chatgpt: { connected: false, plansAllowed: true } },
+		false,
+		true,
+	);
+	assert.equal(
+		windlassRefusal(nothing, undefined, { onConnections: true }),
+		"Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key.",
+	);
+	const keyed = windlassCredentials(
+		{
+			credentials: [{ provider: "anthropic", checkedAt: 1, models: ["claude-sonnet-5"] }],
+			chatgpt: { connected: false, plansAllowed: true },
+		},
+		false,
+		true,
+	);
+	assert.equal(
+		windlassRefusal(keyed, "google/gemini-3-pro", { onConnections: true }),
+		"Nothing connected can pay for google/gemini-3-pro with Windlass. Add a key for its provider, or choose another model.",
+	);
+});
+
+test("a key that gives Windlass no model is not offered as one to choose from: what takes it is named instead", () => {
+	const gemini = { provider: "google" as const, checkedAt: 1, models: ["g"], windlassModels: [] };
+	const off = windlassCredentials(
+		{ credentials: [gemini], chatgpt: { connected: true, plansAllowed: false } },
+		false,
+		true,
+	);
+	assert.equal(
+		windlassRefusal(off, "gpt-5.5"),
+		`Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or run ${harnessName("opencode")}, which takes your keys.`,
+	);
+	const signedOut = windlassCredentials(
+		{ credentials: [gemini], chatgpt: { connected: false, plansAllowed: true } },
+		false,
+		true,
+	);
+	assert.equal(
+		windlassRefusal(signedOut, "gpt-5.5"),
+		`Nothing connected can pay for gpt-5.5 with Windlass. Connect your ChatGPT plan on Connections, or run ${harnessName("opencode")}, which takes your keys.`,
+	);
+	// The default, with no model named, is not paid by such a key either.
+	assert.match(String(windlassRefusal(signedOut)), /Nothing connected can pay for Windlass/);
+	// A key that gives Windlass a model is still the one to choose from.
+	const withModels = windlassCredentials(
+		{ credentials: [{ ...gemini, windlassModels: ["g"] }], chatgpt: { connected: true, plansAllowed: false } },
+		false,
+		true,
+	);
+	assert.match(String(windlassRefusal(withModels, "gpt-5.5")), /or choose a model of one of your keys\.$/);
+});
+
+test("a stand-in list refuses no model and no effort at launch; a real list refuses as before", async () => {
+	const { standInModels, chosenModel, checkItemEffort, turnEffort } = await import("../account-models.js");
+	const { runFor } = await import("../factory/resolve-run.js");
+	// ChatGPT connected, its catalog unreadable and nothing kept: the launch's list is the stand-in.
+	const standIn = standInModels("unavailable");
+	// A saved default outside it runs as saved, with its saved effort.
+	const run = runFor({ account: { model: "gpt-real-7", effort: "max" } }, "builder", standIn, "hosted");
+	assert.equal(chosenModel(standIn, run.model), "gpt-real-7");
+	assert.doesNotThrow(() => checkItemEffort(standIn, "gpt-real-7", "max", false));
+	assert.equal(turnEffort(undefined, "max", "gpt-real-7", standIn), "max");
+	// A model chosen for the item, the same.
+	assert.equal(chosenModel(standIn, "gpt-chosen-2"), "gpt-chosen-2");
+	// With a real list, the refusal is unchanged.
+	const real = { ...standIn, standIn: undefined, source: "account" as const };
+	assert.throws(() => chosenModel(real, "gpt-real-7"), /not among the ones your ChatGPT plan offers/);
+});
+
+test("a Plan-first item's planner session launches on the key's model with no effort for the plans-off account", async () => {
+	const { standInModels, unpaidPlanModels, chosenModel } = await import("../account-models.js");
+	const { windlassModels } = await import("./harnesses.js");
+	const { runFor, startedOn } = await import("../factory/resolve-run.js");
+	const { windlassLaunchRefusal } = await import("./availability.js");
+	// A ChatGPT sign-in, plans off on Hosted, one Anthropic key, and a saved ChatGPT model and effort.
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	const hosted = unpaidPlanModels(false, false, [key])!;
+	assert.equal(
+		windlassModels({ ...standInModels("unavailable"), source: "account", fetchedAt: 1, standIn: undefined }, [key])
+			.defaultModel,
+		"gpt-6.1-sol",
+	);
+	const context = {
+		account: { model: "gpt-6.1-sol", effort: "high", reviewModel: "gpt-6.1-sol", reviewEffort: "high" },
+	};
+	// The planner's run as user.ts `internalPlanner` makes it: at the item session's place and on its agent.
+	const builder = { place: { kind: "hosted" as const }, harness: "windlass" as const };
+	const run = runFor(startedOn(context, builder), "planner", hosted, "hosted");
+	assert.deepEqual([run.model, run.effort, run.placedFor], [null, null, "hosted"]);
+	// Launch runs Hosted's default, the key's model, and nothing refuses it.
+	assert.equal(chosenModel(hosted, run.model), "anthropic/claude-sonnet-5");
+	const paying = windlassCredentials(
+		{ credentials: [key], chatgpt: { connected: true, plansAllowed: false } },
+		false,
+		true,
+	);
+	assert.equal(windlassLaunchRefusal(paying, hosted, run.model), null);
+});
+
+test("filing a Plan-first item judges its planner's run as the planner session's launch will: a chosen model, not a saved one", async () => {
+	const { unpaidPlanModels } = await import("../account-models.js");
+	const { runFor } = await import("../factory/resolve-run.js");
+	const { windlassLaunchProblem } = await import("./availability.js");
+	// Plans off on Hosted, an Anthropic key (user-items.ts `defaultBuilder`, for a planner's run).
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	const hosted = unpaidPlanModels(false, false, [key])!;
+	const paying = windlassCredentials(
+		{ credentials: [key], chatgpt: { connected: true, plansAllowed: false } },
+		false,
+		true,
+	);
+	// A planning model chosen on this item, which nothing here pays for: refused in words, as the launch would.
+	const chosen = runFor({ item: { place: "hosted", reviewModel: "gpt-6.1-sol" } }, "planner", hosted, "hosted");
+	assert.deepEqual(windlassLaunchProblem(paying, hosted, chosen), {
+		message:
+			"Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or choose a model of one of your keys.",
+		code: "harness_signed_out",
+	});
+	// The same model saved as the account's planning default gives way to Hosted's default: nothing to refuse.
+	const saved = runFor(
+		{ account: { reviewModel: "gpt-6.1-sol", reviewEffort: "high" }, item: { place: "hosted" } },
+		"planner",
+		hosted,
+		"hosted",
+	);
+	assert.deepEqual([saved.model, saved.effort], [null, null]);
+	assert.equal(windlassLaunchProblem(paying, hosted, saved), null);
+	// A build effort chosen on the item falls to the planner, whose saved model takes none: the sentence says whose
+	// model refuses it, not only its name the person never picked here.
+	const list = {
+		source: "account" as const,
+		models: [
+			{ id: "deep", name: null, efforts: ["high"] },
+			{ id: "plain", name: null, efforts: [] },
+		],
+		defaultModel: "deep",
+		fetchedAt: 1,
+	};
+	assert.deepEqual(windlassLaunchProblem(null, list, { model: "plain", effort: "high" }, "planning"), {
+		message: "Your planning model, plain, takes no reasoning effort. Leave the effort at its default.",
+		code: "bad_effort",
+	});
+	assert.equal(windlassLaunchProblem(null, list, { model: "deep", effort: "high" }, "planning"), null);
+});
+
+test("an agent's report says it files no screenshots unless the place has its screenshots image", () => {
+	const screenshotNote = (agent: HarnessId, place: Place, profile?: SandboxProfileId) => {
+		const result = availability({ agent, role: "quick", place, credentials: everything, ...(profile && { profile }) });
+		assert.ok(result.ok, `${agent} runs a Quick item here`);
+		return result.notes.some(n => n.code === "no_screenshots");
+	};
+	// Hosted, by the deployment's list (WLP_HOSTED_AGENT_SCREENSHOTS): unset, as on a deployment without the images, none.
+	assert.equal(screenshotNote("claude", hosted, "e2b-open"), true);
+	assert.equal(screenshotNote("claude", { ...hosted, agentScreenshots: ["claude"] }, "e2b-open"), false);
+	assert.equal(screenshotNote("codex", { ...hosted, agentScreenshots: ["claude"] }, "e2b-open"), true);
+	assert.equal(screenshotNote("windlass", hosted, "e2b"), false);
+	// On a machine, by its runner's report: started with --screenshots, and holding that agent's screenshots image.
+	const shots = (machine: MachineSummary, agents: boolean): MachineSummary => ({
+		...machine,
+		screenshots: true,
+		harnesses: machine.harnesses?.map(h => ({ ...h, ...(agents && { screenshots: true as const }) })),
+	});
+	assert.equal(screenshotNote("claude", on(machines.ready)), true);
+	assert.equal(screenshotNote("claude", on(shots(machines.ready, false))), true);
+	assert.equal(screenshotNote("claude", on(shots(machines.ready, true))), false);
+	// Never where the agent's commands run in its own sandbox: Codex in Strict.
+	assert.equal(screenshotNote("codex", on(shots(machines.ready, true)), "docker-windlass-sandbox"), true);
+	assert.equal(screenshotNote("codex", on(shots(machines.ready, true)), "docker-hardened"), false);
 });

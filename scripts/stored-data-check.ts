@@ -7,6 +7,7 @@ import { user } from "../server/src/actors/user.js";
 import { effectSession, workItem } from "../server/src/actors/work-item.js";
 import { advance, createItem } from "../server/src/factory/blueprint.js";
 import { checkRunPlace } from "../server/src/factory/default-place.js";
+import { keptWindlassLists } from "../server/src/factory/placement.js";
 import { resolveRun } from "../server/src/factory/resolve-run.js";
 import { providerStatuses } from "../server/src/credentials/keys.js";
 import { cleanDefaults, readAccountDefaults, readDefaults, saveDefaults } from "../server/src/repository-defaults.js";
@@ -278,6 +279,93 @@ test("C2 resumes a pre-resolver Plan-first job on its available machine", async 
 	});
 	assert.equal(ready.item.awaitingPlace, undefined);
 	assert.equal(ready.item.run?.step.kind, "refine");
+});
+
+test("C2 keeps the defaults a waiting item started on, from a ready place or a waiting reviewer", async t => {
+	const context = { deployment: { hostedSize: "small" }, item: {} };
+	const pendingBuilder = { context, role: "builder", repository: { id: 1 }, title: task.title };
+	const item = {
+		...createItem({ ...base, mode: "single" }),
+		state: "waiting",
+		awaitingPlace: "Waiting for the Mac.",
+		context,
+	};
+	const c = await oldItem(t, item, { ...meta, pendingBuilder });
+	const loaded = c.vars.stored!.item;
+	const defaults = { hostedSize: "small" as const, harness: "claude" as const, place: { machine: "mac" } };
+	// The builder started and its reviewer waits: the item keeps what the builder started on.
+	const waiting = advance(loaded, {
+		kind: "default_place_wait",
+		at: 2,
+		sentence: "Waiting for a reviewer.",
+		reviewer: true,
+		defaults,
+	}).item;
+	assert.deepEqual(waiting.context?.deployment, defaults);
+	assert.equal(resolveRun(waiting.context!, "builder").agent, "claude");
+	const ready = advance(loaded, {
+		kind: "default_place_ready",
+		at: 3,
+		reviewer: { off: "deployment" },
+		reviewerSessionId: null,
+		place: machine,
+		agent: { harness: "claude", model: "opus", tokens: "counted", reportedTokens: 0, cost: null, fiveHour: null },
+		defaults,
+	}).item;
+	assert.deepEqual(ready.context?.deployment, defaults);
+	assert.deepEqual([ready.resolved?.agent, ready.resolved?.model], ["claude", "opus"]);
+	// With the run its builder was made from, the item shows that run, not one worked out again from its settings.
+	const made = { ...resolveRun({ item: { harness: "windlass", place: "hosted" } }, "builder"), effort: null };
+	const shown = advance(loaded, {
+		kind: "default_place_ready",
+		at: 4,
+		reviewer: { off: "deployment" },
+		reviewerSessionId: null,
+		place: { kind: "hosted" },
+		agent: {
+			harness: "windlass",
+			model: "anthropic/claude-sonnet-5",
+			tokens: "counted",
+			reportedTokens: 0,
+			cost: null,
+			fiveHour: null,
+		},
+		defaults: { ...defaults, effort: "high" },
+		resolved: made,
+	}).item;
+	assert.deepEqual([shown.resolved?.agent, shown.resolved?.effort], ["windlass", null]);
+});
+
+test("C2 keeps only what placing reads of Windlass's lists, never replacing a known one with one that could not be read", async t => {
+	const context = { deployment: { hostedSize: "small" }, item: {} };
+	const pendingBuilder = { context, role: "builder", repository: { id: 1 }, title: task.title };
+	const item = { ...createItem({ ...base, mode: "single" }), state: "waiting", awaitingPlace: "Waiting.", context };
+	// An item stored before the lists were kept loads without them.
+	const c = await oldItem(t, item, { ...meta, pendingBuilder });
+	const loaded = c.vars.stored!.item;
+	assert.equal(loaded.windlassModels, undefined);
+	const list = {
+		source: "account" as const,
+		fetchedAt: 1,
+		defaultModel: "k",
+		models: [{ id: "k", name: "K", efforts: ["low"] }],
+	};
+	// What is kept: only what placing reads, and nothing is written when nothing changed.
+	const kept = keptWindlassLists(loaded.windlassModels, { windlass: list, windlassHosted: list });
+	assert.deepEqual(kept, {
+		windlass: { defaultModel: "k", models: [{ id: "k", efforts: ["low"] }] },
+		windlassHosted: { defaultModel: "k", models: [{ id: "k", efforts: ["low"] }] },
+	});
+	assert.equal(keptWindlassLists(kept, { windlass: list, windlassHosted: list }), kept);
+	// A read that failed leaves what was known; with nothing known, it is kept as not known.
+	assert.equal(keptWindlassLists(kept, { windlass: null, windlassHosted: null }), kept);
+	// Nor does a stand-in made up in place of a list that could not be read.
+	const standIn = { ...list, standIn: true as const };
+	assert.equal(keptWindlassLists(kept, { windlass: standIn, windlassHosted: standIn }), kept);
+	assert.deepEqual(keptWindlassLists(undefined, { windlass: list, windlassHosted: null })?.windlassHosted, null);
+	// Kept on the item, it survives a load.
+	const again = await oldItem(t, { ...item, windlassModels: kept }, { ...meta, pendingBuilder });
+	assert.deepEqual(again.vars.stored!.item.windlassModels, kept);
 });
 
 test("C2 recovers the bound planner and the approved route for an already queued part", async t => {

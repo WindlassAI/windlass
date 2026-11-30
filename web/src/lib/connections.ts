@@ -23,6 +23,7 @@ import {
 	WINDLASS_KEY_PROVIDERS,
 } from "../../../server/src/sandbox/harnesses.js";
 import { payWithFor } from "../../../server/src/pay-with.js";
+import type { Connections } from "../../../server/src/sandbox/connected-default.js";
 import type { ReportedHarness } from "./acp";
 import { clockTime } from "./format";
 import { SOURCE_NAMES } from "./models";
@@ -35,6 +36,8 @@ export interface ConnectionInputs {
 	chatgpt: boolean;
 	/** Whether this account may connect the ChatGPT sign-in (not the demo user). */
 	canConnectChatgpt: boolean;
+	/** Whether the deployment lets users pair machines (its info's `machines`): a refusal offers one only then. Absent: it does. */
+	machinesOffered?: boolean;
 	/** The saved Pay with choices: a hosted cell shows what they make pay, not the default. */
 	payWith?: readonly PayWithChoice[];
 }
@@ -110,6 +113,30 @@ export function planCredentials(plans: ModelPlans): HostedCredential[] {
 /** What hosted turns can pay with, as the server's `hostedCredentials` counts them: checked keys, and plans where allowed. */
 export function hostedCredentialsFrom(inputs: ConnectionInputs): HostedCredential[] {
 	return [...inputs.keys.filter(key => key.ok), ...planCredentials(inputs.plans)];
+}
+
+/**
+ * Whether the ChatGPT plan pays, as the server judges it (credentials/plans.ts `chatgptPlanUsable`): signed in, and the
+ * plan's last check passed (`ok`). A plan not listed yet (a server that lists none) is taken as its sign-in says.
+ */
+export const chatgptPlanUsable = (signedIn: boolean, plans: ModelPlans): boolean =>
+	signedIn && plans.plans.find(plan => plan.provider === "openai")?.ok !== false;
+
+/**
+ * What the account connected, as the server's default agent and place read it (`connectedDefault`): what pays on
+ * Hosted, the ChatGPT sign-in with whether this user may pay with plans there, the machines and the hosted profiles.
+ */
+export function connectionsOf(
+	inputs: ConnectionInputs,
+	machines: readonly MachineSummary[],
+	hosted: Connections["hosted"],
+): Connections {
+	return {
+		credentials: hostedCredentialsFrom(inputs),
+		chatgpt: { connected: inputs.chatgpt, plansAllowed: inputs.plans.allowed },
+		machines,
+		hosted,
+	};
 }
 
 const planProvidersOf = (harness: HarnessId): readonly PlanProvider[] => machineHarness(harness)?.planProviders ?? [];

@@ -14,6 +14,7 @@ import { PROFILES, profilesFor } from "../../../server/src/sandbox/profiles";
 import { createMockClient, MOCK_E2B_PROFILES, MOCK_PROFILES, type MockClient } from "./mock";
 import { opensFromPushed, situation } from "../components/PullRequest";
 import { summarizeTool } from "../lib/toolSummary";
+import { withChatgpt } from "../test/connected";
 
 /** A feed that records what it is given and folds it, as the session screen does. */
 function recorder() {
@@ -935,7 +936,7 @@ describe("the agent's own push", () => {
 	});
 
 	it("pushes when a prompt asks it to, only on a repository of the GitHub connection", async () => {
-		const mock = createMockClient({ origin: "http://localhost:5173" });
+		const mock = withChatgpt(createMockClient({ origin: "http://localhost:5173" }));
 		const user = mock.user(ada);
 		const onRepo = await after(
 			500,

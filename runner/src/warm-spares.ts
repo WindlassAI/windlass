@@ -23,7 +23,7 @@ export function validSpec(value: unknown): value is SpareSpec {
 	return (
 		validArgs("create", value.args) &&
 		spareProfile(value.args.profile, value.args.harness) &&
-		!(value.args.harness && (value.args.prepared || value.args.screenshots)) &&
+		!(value.args.harness && value.args.prepared) &&
 		!value.args.prepared?.privateData &&
 		!value.args.prepared?.writer &&
 		spareRecipe(value.args.spare) &&

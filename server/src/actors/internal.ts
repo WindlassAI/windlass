@@ -32,7 +32,7 @@ import type {
 	UsageNumbers,
 } from "../contract.js";
 import type { Fact } from "../factory/types.js";
-import type { SignInMethod } from "../sandbox/harnesses.js";
+import { reportsScreenshots, type SignInMethod } from "../sandbox/harnesses.js";
 import type { Delivery, TurnAnswer, TurnRelease, TurnRequest } from "./session-inbox.js";
 import type { ItemCreateInput, ItemPublishAnswer } from "./work-item.js";
 import type { ItemFacts } from "./user-items.js";
@@ -183,9 +183,10 @@ export interface EnvironmentBuildOrigin {
 export function itemScreenshots(
 	item: { subtaskScreenshots?: boolean } | undefined,
 	harness: SessionSummary["harness"],
+	profile: SandboxProfileId,
 	allowed: boolean,
 ): boolean {
-	return allowed && !!item && item.subtaskScreenshots !== false && (harness ?? "windlass") === "windlass";
+	return allowed && !!item && item.subtaskScreenshots !== false && reportsScreenshots(harness, profile);
 }
 
 /** The image requested when creating or replacing a session's sandbox. */
@@ -207,7 +208,7 @@ export function sessionSandboxInput(
 		privateData: !!session.readiness || origin?.role === "reviewer",
 		screenshots: session.environmentBuild
 			? screenshots && session.environmentBuild.screenshots
-			: itemScreenshots(origin, session.harness, screenshots),
+			: itemScreenshots(origin, session.harness, profile, screenshots),
 	};
 }
 
@@ -303,6 +304,7 @@ export interface UserInternal {
 	 * Pay with at a turn's start (user-payer.ts): what pays, or why the turn waits; null where the rule does not decide.
 	 * `machine`: the turn runs on the user's machine, whose runner hands a plan's token to a relay there (`plan-relay`).
 	 */
+	internalWindlassRefusal(input: { model: string; onMachine: boolean }): Promise<string | null>;
 	internalTurnPayer(input: {
 		sessionId: string;
 		model: string;

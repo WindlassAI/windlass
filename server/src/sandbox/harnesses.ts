@@ -1,6 +1,10 @@
 import {
+	HARNESS_IDS,
 	MODEL_PROVIDERS,
+	PLAN_NAMES,
+	PROVIDER_NAMES,
 	isModelProvider,
+	isolationName,
 	type CredentialRef,
 	type ModelProvider,
 	type ModelProviderStatus,
@@ -38,7 +42,11 @@ export interface HarnessCapabilities {
 	 * Without `publish`, the person publishes from the side panel.
 	 */
 	platformTools: readonly PlatformToolName[];
-	/** Screenshots with a builder's report (`RunTurnInput.reportScreenshots`, `wlp-shot`). */
+	/**
+	 * Screenshots with a builder's report (`RunTurnInput.reportScreenshots`, `wlp-shot`): the agent has an image
+	 * built on the screenshots sandbox image. Never on a profile where its commands run in its own sandbox
+	 * (`AcpProfile.sandboxedOn`), which has no network, so no loopback server for `wlp-shot`.
+	 */
 	reportScreenshots: boolean;
 	/** The reviewer's restricted session: no subagents, an agent profile of the platform's, required checks, host tools. */
 	restrictedReview: boolean;
@@ -291,7 +299,12 @@ export const CLAUDE: AcpProfile = {
 	items: true,
 	subtasks: true,
 	// Its adapter takes the platform's MCP server itself (platform-tools.ts).
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, modes: "launch", backups: true }),
+	capabilities: acpCapabilities({
+		platformTools: MCP_PLATFORM_TOOLS,
+		modes: "launch",
+		backups: true,
+		reportScreenshots: true,
+	}),
 	keyProviders: ["anthropic"],
 	planProviders: ["anthropic"],
 	ownMachineLogin: true,
@@ -316,7 +329,7 @@ export const OPENCODE: AcpProfile = {
 	items: true,
 	subtasks: true,
 	// Its image's wlp-acp-mcp serves it the platform's MCP server.
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, backups: true }),
+	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, backups: true, reportScreenshots: true }),
 	keyProviders: MODEL_PROVIDERS,
 	planProviders: [],
 	// OpenCode 1.19.6 retries a 429 three times, logs this, and never answers the prompt (wlp-opencode-acp prints its errors).
@@ -348,7 +361,13 @@ export const CODEX: AcpProfile = {
 	// Its image's wlp-acp-mcp serves the platform's MCP server on the one URL its requirements.toml allows; an older
 	// image without it says so, and the turn runs without the tools (acp-harness.ts). Its collaboration plan mode is
 	// chosen per prompt. Its modes are the profile's (codex-modes.ts).
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, planMode: true, modes: "profile", backups: true }),
+	capabilities: acpCapabilities({
+		platformTools: MCP_PLATFORM_TOOLS,
+		planMode: true,
+		modes: "profile",
+		backups: true,
+		reportScreenshots: true,
+	}),
 	keyProviders: ["openai"],
 	planProviders: ["openai"],
 	modelSpelling: { bare: "openai" },
@@ -596,25 +615,44 @@ function keyDefault(models: readonly ModelChoice[]): string | undefined {
  * whole list and one of them is the default: a model only a plan pays for is not offered to someone without the plan.
  */
 export function windlassModels(account: ModelList, keys: readonly CheckedProvider[]): ModelList {
-	const checked = hostedCatalog("windlass", keys)?.models.filter(m => m.id !== "default") ?? [];
-	const fallback = account.source === "signed-out" ? keyDefault(checked) : undefined;
-	if (fallback) return { ...account, models: checked, defaultModel: fallback };
+	const checked = windlassKeyModels(keys);
+	const withoutPlan = account.source === "signed-out" || account.source === "plans-off";
+	const fallback = withoutPlan ? keyDefault(checked) : undefined;
+	// The keys' models alone: no stand-in is left in the list.
+	if (fallback) {
+		const { standIn: _standIn, ...keysOnly } = account;
+		return { ...keysOnly, models: checked, defaultModel: fallback };
+	}
 	return { ...account, models: [...account.models, ...checked] };
+}
+
+/**
+ * Windlass's models its checked keys pay for (`hostedCatalog`): what keys add to Windlass's list, and all of it where
+ * no ChatGPT plan pays. A key that lists Windlass no model (a Gemini or OpenRouter key whose Windlass models are none,
+ * one with no models listed, one never checked) adds nothing, and pays for no Windlass turn.
+ */
+export function windlassKeyModels(keys: readonly CheckedProvider[]): ModelChoice[] {
+	return hostedCatalog("windlass", keys)?.models.filter(m => m.id !== "default") ?? [];
 }
 
 /** The platform's own agent: what a session that records no agent ran, and what runs where nothing else is decided. */
 export const DEFAULT_AGENT = "windlass" satisfies HarnessId;
 
 /**
- * The agent an account runs with nothing chosen: Windlass wherever a plan or key of the account pays for it, else the
- * first agent one of them pays for (a Claude plan pays for Claude Code alone). Windlass too when nothing is connected.
+ * The ChatGPT sign-in, as what pays for Windlass's own models: whether it is connected, and whether this user's
+ * hosted turns may pay with plans (`WLP_PLAN_USERS`, `plansAllowed`).
  */
-export function connectedAgent(credentials: readonly HostedCredential[], chatgpt: boolean): HarnessId {
-	if (chatgpt || hostedProviders(DEFAULT_AGENT, credentials).length) return DEFAULT_AGENT;
-	return (
-		Object.values(machineHarnesses).find(profile => hostedProviders(profile.id, credentials).length)?.id ??
-		DEFAULT_AGENT
-	);
+export interface ChatgptSignIn {
+	connected: boolean;
+	plansAllowed: boolean;
+}
+
+/**
+ * Whether the ChatGPT sign-in pays for Windlass's own models at a place: on Hosted where plans are allowed, on the
+ * user's own machine always (`planAllowed` with `onMachine`). The default, the launch check and the turn ask this.
+ */
+export function chatgptPays(signIn: ChatgptSignIn, onMachine: boolean): boolean {
+	return signIn.connected && (signIn.plansAllowed || onMachine);
 }
 
 type KeyHarness = { id: AcpProfile["id"]; keyRelay?: true };
@@ -664,7 +702,7 @@ export function machinePayerProblem(
 			? itemSignInMessage(profile, itemMachine, entry.signIn)
 			: entry.paysWith
 				? `Nothing can pay for ${profile.name} yet. ${PAY_WITH_HINT}`
-				: `Sign in to ${profile.name} on the machine or add a Settings key.`;
+				: `Sign in to ${profile.name} on the machine or add a key on Connections.`;
 	if (
 		entry.id === "opencode" &&
 		model &&
@@ -674,7 +712,7 @@ export function machinePayerProblem(
 			model.startsWith((p === "free" ? "opencode" : p === "chatgpt" ? "openai" : p) + "/"),
 		)
 	)
-		return `The machine sign-in cannot run ${model}. Sign in to its provider or add a Settings key.`;
+		return `The machine sign-in cannot run ${model}. Sign in to its provider or add a key on Connections.`;
 	return null;
 }
 
@@ -759,12 +797,25 @@ export function hostedProvider(id: AcpProfile["id"], model: string | undefined, 
 	return selectedKey(id, model, keys);
 }
 
-export function hostedKeyMessage(id: HarnessId, model?: string): string {
+/** "an OpenAI key", "a Google key". */
+const keyWords = (provider: ModelProvider) => {
+	const name = PROVIDER_NAMES[provider];
+	return `${/^[AEIOU]/.test(name) ? "an" : "a"} ${name} key`;
+};
+
+/**
+ * What to connect when nothing pays for a hosted turn: the agent's plan or key where either would do, else the key
+ * its model needs. Windlass's own models run on the ChatGPT plan; a key pays for one of the key's models. A plan is
+ * offered only where the user may pay with plans (`plansAllowed`).
+ */
+export function hostedKeyMessage(id: HarnessId, model: string | undefined, plansAllowed: boolean): string {
 	const provider = selectedKey(id, model, MODEL_PROVIDERS);
-	const key = provider
-		? { openai: "an OpenAI", anthropic: "an Anthropic", google: "a Google", openrouter: "an OpenRouter" }[provider]
-		: "an OpenAI, Anthropic, Google or OpenRouter";
-	return `Add ${key} key on the Connections page to run ${harnessName(id)} here.`;
+	const plan =
+		!plansAllowed || (provider && usesAccountModels(id))
+			? undefined
+			: planProviders(id).find(p => !provider || p === provider);
+	const key = provider ? keyWords(provider) : "a key";
+	return `${plan ? `Connect your ${PLAN_NAMES[plan]} or add ${key}` : `Add ${key}`} on Connections to run ${harnessName(id)} here.`;
 }
 
 export type CheckedProvider = Pick<ModelProviderStatus, "provider" | "checkedAt" | "models" | "windlassModels">;
@@ -852,16 +903,28 @@ export function hostedCatalog(
 	};
 }
 
-/** The reason a hosted agent is disabled in a picker. */
+/**
+ * A turn that reached its sandbox with nothing to pay for its model. The actor refuses such a turn first, with what to
+ * connect (`hostedKeyMessage`, `windlassRefusal`); this backstop does not know the account's connections, so it names
+ * no credential, only the page where what pays is shown.
+ */
+export const unpaidTurn = (id: HarnessId) =>
+	`Nothing was handed to this ${harnessName(id)} turn to pay for its model: check what is connected on Connections.`;
+
+/** Hosted has no isolation an agent with its own models can use here, whatever pays for it. */
+export const NO_HOSTED_PROFILE = "This deployment has no supported hosted profile.";
+
+/** The reason a hosted agent is disabled in a picker. A plan is offered only where the user may pay with plans. */
 export function hostedAgentProblem(
 	id: AcpProfile["id"],
 	credentials: readonly HostedCredential[] | null,
 	keyProfile: boolean,
+	plansAllowed: boolean,
 	model?: string,
 ) {
-	if (!credentials) return "Reading your Settings keys…";
-	if (!hostedPayer(id, model, credentials)) return hostedKeyMessage(id, model);
-	return keyProfile ? null : "This deployment has no supported hosted profile.";
+	if (!credentials) return "Reading your keys and plans…";
+	if (!hostedPayer(id, model, credentials)) return hostedKeyMessage(id, model, plansAllowed);
+	return keyProfile ? null : NO_HOSTED_PROFILE;
 }
 
 /** A machine harness by its id, whatever harnesses this build has; null for Windlass and for an id it does not know. */
@@ -982,6 +1045,46 @@ export function capabilitiesOf(id: HarnessId | undefined = "windlass"): HarnessC
 	return machineHarness(id)?.capabilities ?? WINDLASS_CAPABILITIES;
 }
 
+/** Whether the agent files screenshots with its report on this profile (`HarnessCapabilities.reportScreenshots`). */
+export function reportsScreenshots(id: HarnessId | undefined, profile: SandboxProfileId): boolean {
+	return capabilitiesOf(id).reportScreenshots && !machineHarness(id)?.sandboxedOn.includes(profile);
+}
+
+/** The first of `profiles` (its preferred first) where the agent files screenshots: a part that needs them runs there. */
+export function screenshotsProfile(
+	id: HarnessId | undefined,
+	profiles: readonly SandboxProfileId[],
+): SandboxProfileId | undefined {
+	return profiles.find(p => reportsScreenshots(id, p));
+}
+
+/**
+ * Why the agent files no screenshots on this profile, with what to do, as a sentence without its full stop; null
+ * when it files them. The isolations it does file them in come from its record.
+ */
+export function profileScreenshotsProblem(id: HarnessId | undefined, profile: SandboxProfileId): string | null {
+	if (reportsScreenshots(id, profile)) return null;
+	const name = harnessName(id);
+	if (!capabilitiesOf(id).reportScreenshots) return `${name} cannot file screenshots. Choose another agent`;
+	const isolations = [
+		...new Set((machineHarness(id)?.profiles ?? []).filter(p => reportsScreenshots(id, p)).map(isolationName)),
+	];
+	return `${name} takes no screenshots in ${isolationName(profile)} isolation. Choose ${isolations.length ? `${anyOf(isolations)} isolation for this part, or ` : ""}another agent`;
+}
+
+/**
+ * Whether a machine makes this agent's sandboxes with screenshots: its runner started with --screenshots, and for
+ * an agent other than Windlass, says it has that agent's screenshots image (runner `harness-screenshots`). A
+ * runner that does not say so, as one released before it, has none.
+ */
+export function machineScreenshots(
+	machine: { screenshots?: boolean; harnesses?: readonly { id: string; screenshots?: true }[] } | undefined,
+	harness: HarnessId | undefined,
+): boolean {
+	if (machine?.screenshots !== true) return false;
+	return !machineHarness(harness) || !!machine.harnesses?.some(h => h.id === harness && h.screenshots);
+}
+
 /**
  * Which agents are handed the person's own MCP servers and which are not, by name (`userServers`), for the
  * settings that save them: "every agent" would promise what an agent without them never gets.
@@ -1071,3 +1174,6 @@ export function checksSentence(id: HarnessId): string {
 		? "The platform runs your repository's saved checks when it ends a turn, and sends it back with what fails."
 		: "";
 }
+
+/** The agents the account's own plans and keys pay for, wherever they run (`usesAccountModels`): Windlass. */
+export const ACCOUNT_AGENTS: readonly HarnessId[] = HARNESS_IDS.filter(usesAccountModels);

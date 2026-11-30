@@ -20,6 +20,7 @@ import { type CleanPage, ItemPageProblem, cleanItemPage, itemPage, nextCursor } 
 import type { GateEvidence } from "../../../server/src/factory/types";
 import { ciSentence as serverCiSentence, verdictOf, verdictWords } from "../../../server/src/factory/verdict";
 import { createMockClient, type MockMachineState } from "./mock";
+import { withChatgpt } from "../test/connected";
 import {
 	REMOVED_MACHINE_ID,
 	ciSentence,
@@ -35,6 +36,8 @@ const auth = {
 	profile: { uid: "u_items", email: "ada@example.com", demo: false },
 };
 const make = (items?: MockItemsState, machine?: MockMachineState) => createMockClient({ pace: 0, items, machine });
+/** An account whose ChatGPT sign-in pays for Windlass on Hosted: with nothing chosen, its items run there. */
+const paying = (items?: MockItemsState, machine?: MockMachineState) => withChatgpt(make(items, machine));
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 
 /** What the gate would have recorded for a seeded verdict: the user's checks as listed, and the repository's own beside them. */
@@ -225,11 +228,16 @@ describe("the mock's work items", () => {
 	});
 
 	it("files Quick and Plan first with the selected machine agent, which also plans", async () => {
-		const online = make(undefined, "online");
+		const online = paying(undefined, "online");
 		const user = online.user(auth);
 		const task = { repository: { id: 7101 }, title: "Log the release's checksum", body: "", mode: "single" as const };
-		await expect(user.createItem({ ...task, harness: "claude" })).rejects.toMatchObject({
+		await expect(user.createItem({ ...task, harness: "claude", place: { kind: "hosted" } })).rejects.toMatchObject({
 			reason: "harness_signed_out",
+		});
+		// With no place chosen, the agent chosen runs where it can: the machine it is signed in on.
+		expect((await user.createItem({ ...task, harness: "claude" })).place).toEqual({
+			kind: "machine",
+			machineId: "m_nas",
 		});
 		const feature = await user.createItem({
 			...task,
@@ -261,7 +269,7 @@ describe("the mock's work items", () => {
 	});
 
 	it("files an item's effort only where its agent offers it for the item's model", async () => {
-		const online = make(undefined, "online");
+		const online = paying(undefined, "online");
 		const user = online.user(auth);
 		const task = { repository: { id: 7101 }, title: "Log the release's checksum", body: "", mode: "single" as const };
 		const nas = { kind: "machine" as const, machineId: "m_nas" };
@@ -408,7 +416,7 @@ describe("the mock's work items", () => {
 	});
 
 	it("files an item once per key, starts it, and tells the live feed", async () => {
-		const mock = make("none");
+		const mock = paying("none");
 		const user = mock.user(auth);
 		const seen: ItemFeed[] = [];
 		const close = user.watch({ onSessions: () => undefined, onItems: feed => seen.push(feed) });
@@ -513,7 +521,7 @@ describe("the mock's work items", () => {
 	});
 
 	it("files an item on a machine as the server does: on its first available sandbox, and waiting while the machine is away", async () => {
-		const mock = make("none", "full");
+		const mock = paying("none", "full");
 		const user = mock.user(auth);
 		const input = {
 			mode: "single" as const,
@@ -595,7 +603,7 @@ describe("the mock's work items", () => {
 	});
 
 	it("asks the person when an item's machine is removed, and then offers only handing over or giving up", async () => {
-		const mock = make("none", "full");
+		const mock = paying("none", "full");
 		const user = mock.user(auth);
 		const made = await user.createItem({
 			repository: { id: 7101 },
@@ -867,7 +875,7 @@ describe("the screenshots on an item's page", () => {
 });
 
 it("files an orchestrated feature, edits its budget by version, and lists the children under one feature", async () => {
-	const mock = make(),
+	const mock = paying(),
 		user = mock.user(auth);
 	try {
 		const made = await user.createItem({
@@ -901,7 +909,7 @@ it("files an orchestrated feature, edits its budget by version, and lists the ch
 });
 
 it("lets a designer exercise the single suggestion and re-plan decisions", async () => {
-	const mock = make(),
+	const mock = paying(),
 		user = mock.user(auth);
 	try {
 		const feature = await user.createItem({
