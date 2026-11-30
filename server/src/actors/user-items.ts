@@ -2203,7 +2203,7 @@ export const itemActions = {
 		input: { id: string; job: DefaultBuilder },
 		makeSession: MakeSession,
 	): Promise<
-		| { wait: string; reviewer?: boolean }
+		| { wait: string; reviewer?: boolean; defaults?: RunSettings }
 		| {
 				session: SessionSummary;
 				reviewer: NonNullable<import("../factory/types.js").FactoryItem["reviewer"]>;
@@ -2219,7 +2219,8 @@ export const itemActions = {
 			const item = await itemActor(c, owner.uid, input.id).internalSummary();
 			if (!item.awaitingPlace || item.state !== "waiting") return null;
 			// What the account connects now, and the machines it has now, decide a default the item has not started on;
-			// once its builder exists (a reviewer waited), the builder's agent and place are the item's.
+			// once its builder exists (a reviewer waited), the builder's agent and place are the item's. Without that session,
+			// the context holds what it started on (`default_place_wait`'s defaults), which `withConnectedDefault` keeps.
 			const builder = c.vars.sessions.get(itemSessionId(input.id));
 			const context = builder
 				? startedOn(input.job.context, builder)
@@ -2232,7 +2233,7 @@ export const itemActions = {
 			// The lowest layer it started with, kept from here on (`withConnectedDefault`).
 			const started = { defaults: job.context.deployment ?? {} };
 			return review.wait
-				? { wait: review.wait, reviewer: true }
+				? { wait: review.wait, reviewer: true, ...started }
 				: { session, reviewerSessionId: review.reviewerSessionId, reviewer: review.reviewer!, ...started };
 		});
 	},

@@ -202,10 +202,14 @@ export function withoutUnofferedModels(settings: RunSettings | undefined, list: 
 /** Whether a saved default names a Windlass model, so filing needs the account's list to check it. */
 export const namesModel = (settings: RunSettings | undefined) => !!(settings?.model || settings?.reviewModel);
 
-/** Store a filed model and effort under the agent they belong to, including an inherited agent. */
+/**
+ * Store a filed model and effort under the agent they belong to, including an inherited agent. Either one pins that
+ * agent on the item: a default worked out again later (`withConnectedDefault`) could name another, which ignores them.
+ */
 export function filedAgentSettings(context: RunContext, model: string | null, effort: string | null): RunSettings {
 	const agent = agentLayerOf(runLayers(context))?.[1].harness ?? "windlass";
-	return usesAccountModels(agent) ? { model, effort } : { machineModel: model, machineEffort: effort };
+	const settings = usesAccountModels(agent) ? { model, effort } : { machineModel: model, machineEffort: effort };
+	return model || effort ? { harness: agent, ...settings } : settings;
 }
 
 /** Model IDs belong to their agent. A planning model at any layer takes precedence over the resolved Windlass build model. */

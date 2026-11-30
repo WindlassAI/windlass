@@ -78,17 +78,33 @@ export function useConnections(
 export const DEFAULT_READ_MS = 15_000;
 
 /**
+ * Which reads the current choice depends on: none where the agent, the place and the model are all chosen; the
+ * machines not where Hosted is chosen.
+ */
+export function defaultNeeds(chosen: { agent: boolean; place: "hosted" | "machine" | null; model: boolean }): {
+	connections: boolean;
+	machines: boolean;
+} {
+	const all = chosen.agent && chosen.place !== null && chosen.model;
+	return { connections: !all, machines: !all && chosen.place !== "hosted" };
+}
+
+/**
  * Whether what the default agent and place are worked out from is known: the keys and plans, the ChatGPT sign-in and
- * the machines (`machines` null where the deployment has none). While a read is out, `pending`; once one failed, or
- * one has been out for `DEFAULT_READ_MS`, `problem` says which, and `retry` reads them again. Nothing is sent
- * meanwhile: what is shown when sending is what runs, so a guess is never sent.
+ * the machines (`machines` null where the deployment has none), as far as the current choice depends on them
+ * (`defaultNeeds`). While a first read it needs is out, `pending`; once one failed, or has been out for
+ * `DEFAULT_READ_MS`, `problem` says which, and `retry` reads them again. Nothing is sent meanwhile: what is shown when
+ * sending is what runs, so a guess is never sent. A read again that fails after a good one keeps the last values:
+ * `stale` says so quietly, and nothing is held.
  */
 export function useDefaultReads(
 	read: ReturnType<typeof useConnectionInputs>,
 	machines: { list: readonly MachineSummary[] | null; error: string | null; reload(): void } | null,
-): { pending: boolean; problem: string | null; retry(): void } {
-	const machinesPending = !!machines && machines.list === null && machines.error === null;
-	const pending = read.reading || machinesPending;
+	needs: { connections: boolean; machines: boolean } = { connections: true, machines: true },
+): { pending: boolean; problem: string | null; stale: string | null; retry(): void } {
+	const machinesNeeded = needs.machines && !!machines;
+	const machinesPending = machinesNeeded && machines.list === null && machines.error === null;
+	const pending = (needs.connections && read.reading) || machinesPending;
 	const [late, setLate] = useState(false);
 	useEffect(() => {
 		if (!pending) {
@@ -98,15 +114,21 @@ export function useDefaultReads(
 		const timer = setTimeout(() => setLate(true), DEFAULT_READ_MS);
 		return () => clearTimeout(timer);
 	}, [pending]);
-	const problem = read.error
-		? `Your keys and plans could not be read: ${read.error}`
-		: read.chatgptError
-			? `Your ChatGPT sign-in could not be checked: ${read.chatgptError}`
-			: machines && machines.list === null && machines.error
-				? `Your machines could not be read: ${machines.error}`
-				: late
-					? "Your connections and machines did not answer in time."
-					: null;
+	const connectionsUnknown = needs.connections && read.inputs === null;
+	const problem =
+		connectionsUnknown && read.error
+			? `Your keys and plans could not be read: ${read.error}`
+			: needs.connections && read.chatgptError
+				? `Your ChatGPT sign-in could not be checked: ${read.chatgptError}`
+				: machinesNeeded && machines.list === null && machines.error
+					? `Your machines could not be read: ${machines.error}`
+					: late
+						? "Your connections and machines did not answer in time."
+						: null;
+	const stale =
+		(read.inputs !== null && read.error) || (machines?.list && machines.error)
+			? "Your connections could not be refreshed, so the last ones read are shown."
+			: null;
 	const reloadConnections = read.reload;
 	const reloadMachines = machines?.reload;
 	const retry = useCallback(() => {
@@ -114,7 +136,7 @@ export function useDefaultReads(
 		reloadConnections();
 		reloadMachines?.();
 	}, [reloadConnections, reloadMachines]);
-	return { pending: pending && problem === null, problem, retry };
+	return { pending: pending && problem === null, problem, stale, retry };
 }
 
 /**

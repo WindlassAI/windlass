@@ -1107,4 +1107,58 @@ describe("what the item composer shows is what is filed", () => {
 		);
 		expect(fileButton().disabled).toBe(true);
 	});
+
+	it("holds nothing on machines that cannot be read once Hosted is chosen", async () => {
+		// Hosted chosen before a visit to GitHub, and brought back in the draft.
+		sessionStorage.setItem(
+			"wlp.new-agent.draft",
+			JSON.stringify({ prompt: "Log the build's duration", kind: "item", place: "platform" }),
+		);
+		const filed = await showItems({
+			change: api => ({
+				machines: () => Promise.reject(new PlatformError("network", "No answer.")),
+				watch: (events: Parameters<UserApi["watch"]>[0]) => api.watch({ ...events, onMachines: undefined }),
+			}),
+		});
+		await act(async () => void (await new Promise(resolve => setTimeout(resolve, 2_100))));
+		await settle();
+		expect(host.querySelector('.start [role="alert"]')).toBeNull();
+		await launchMenu("File as a draft");
+		await settle();
+		expect(filed).toHaveLength(1);
+		expect(filed[0]).toMatchObject({ place: { kind: "hosted" } });
+	});
+
+	it("keeps the last connections read when reading them again fails, says so quietly, and files", async () => {
+		let failing = false;
+		const filed = await showItems({
+			change: api => ({
+				modelPlans: () =>
+					failing ? Promise.reject(new PlatformError("network", "The server did not answer.")) : api.modelPlans(),
+			}),
+		});
+		const before = host.querySelector(".run-line")!.textContent;
+		failing = true;
+		await act(async () => void window.dispatchEvent(new Event(PROVIDERS_CHANGED)));
+		await settle();
+		expect(host.querySelector('.start [role="alert"]')).toBeNull();
+		expect(host.querySelector(".start")?.textContent).toContain("Your connections could not be refreshed");
+		expect(host.querySelector(".run-line")!.textContent).toBe(before);
+		write("Log the build's duration");
+		await launchMenu("File as a draft");
+		await settle();
+		expect(filed).toHaveLength(1);
+	});
+
+	it("takes a server that lists no plans for one without plans", async () => {
+		const filed = await showItems({
+			change: () => ({ modelPlans: () => Promise.reject(new PlatformError("not_found", "No such action.")) }),
+		});
+		write("Log the build's duration");
+		await settle();
+		expect(host.querySelector('.start [role="alert"]')).toBeNull();
+		await launchMenu("File as a draft");
+		await settle();
+		expect(filed).toHaveLength(1);
+	});
 });
