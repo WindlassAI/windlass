@@ -4647,6 +4647,13 @@ async function memoryChecks(): Promise<void> {
 		async () => {
 			const q = await queue({});
 			await q.db.execute((await import("../server/src/repository-defaults.js")).DEFAULTS_TABLE);
+			// What pays for its Windlass model, as every account that files has: a checked Anthropic key.
+			for (const table of (await import("../server/src/credentials/index.js")).CREDENTIAL_TABLES)
+				await q.db.execute(table);
+			await q.db.execute(
+				`INSERT INTO model_provider(provider, sealed, generation, last4, added_at, checked_at, check_ok, models)
+				VALUES ('anthropic', 'x', 'g', 'abcd', 1, 1, 1, '["claude-sonnet-5"]')`,
+			);
 			const { issueUserToken } = await import("../server/src/tokens.js");
 			const profile = { uid: "u", email: null, demo: false };
 			(q.c.conn as { params: unknown }).params = { token: issueUserToken(profile, 0) };
@@ -4690,7 +4697,7 @@ async function memoryChecks(): Promise<void> {
 					}),
 				},
 			});
-			const { standInModels } = await import("../server/src/account-models.js");
+			const { unpaidPlanModels } = await import("../server/src/account-models.js");
 			const makeSession = Object.assign(
 				async (_profile: unknown, _input: unknown, ids: { sessionId: string }) => {
 					const summary = {
@@ -4701,9 +4708,11 @@ async function memoryChecks(): Promise<void> {
 					q.c.vars.sessions.set(ids.sessionId, summary as never);
 					return summary;
 				},
-				// Every real context lists the account's models (user.ts `makeSession`); one that could not be read is a
-				// stand-in, which judges nothing saved.
-				{ accountModels: async () => standInModels("unavailable") },
+				// Every real context lists the account's models at the place (user.ts `modelsOf`): here, the key's.
+				{
+					accountModels: async () =>
+						unpaidPlanModels(false, false, [{ provider: "anthropic", checkedAt: 1, models: ["claude-sonnet-5"] }])!,
+				},
 			);
 			const file = (title: string) =>
 				itemActions.createItem(

@@ -5356,6 +5356,15 @@ const pushedRun = (head: string) => [
 	assert.match(overMcp.item.question!.text, /planner whose tools only it can call/);
 	assert.ok(!effect(overMcp.last, "deliver"), "a plan filed over MCP reached the critic");
 	expect("a plan filed over MCP goes to its owner, never to the critic's automatic approval", true);
+	// The planner's own session refused at launch (nothing pays for its model): the planning turn ends with the
+	// launch's sentence, for its owner to answer (work-item.ts takes it as the turn's refusal).
+	const sentence = "Your ChatGPT plan isn't enabled for hosted runs on this account. Add a key on Connections.";
+	const refusedPlanner = walk(planning, [
+		{ ...turnEnded("succeeded", null), outcome: "error", changes: false, refused: sentence, policyRefusal: true },
+	]).item;
+	assert.equal(refusedPlanner.question?.kind, "turn_refused");
+	assert.ok(refusedPlanner.question!.text.includes(sentence), refusedPlanner.question!.text);
+	expect("a planner session refused at launch ends the planning turn with that sentence, for the owner", true);
 	const filed = walk(planning, [{ kind: "file_plan", plan }]).item;
 	const placed = (problem: string, cannotRun: boolean) => {
 		const item = structuredClone(filed);

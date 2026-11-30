@@ -22,6 +22,7 @@ import {
 } from "../contract.js";
 import { isPlanProvider } from "../contract/connect.js";
 import { isolationName } from "../contract/isolation.js";
+import { ModelProblem, checkItemEffort, chosenModel } from "../account-models.js";
 import { payWithFor } from "../pay-with.js";
 import {
 	PAY_WITH_HINT,
@@ -472,6 +473,29 @@ export function windlassLaunchRefusal(
 ): string | null {
 	if (!credentials) return null;
 	return windlassRefusal(credentials, typeof asked === "string" && asked !== "" ? asked : models.defaultModel);
+}
+
+/**
+ * Why Windlass's run cannot launch at its place, in words and code, as the launch refuses it (user.ts `makeSession`):
+ * what pays first (`windlassLaunchRefusal`), then the model and the effort against the place's list (`chosenModel`,
+ * `checkItemEffort`). Null where it launches. Filing a Plan-first item asks it of the planner's run, which its own
+ * session meets only later (user.ts `internalPlanner`), so the filing refuses what that launch would.
+ */
+export function windlassLaunchProblem(
+	credentials: Credentials | null,
+	models: ModelList,
+	run: { model: string | null; effort: string | null },
+): { message: string; code: "harness_signed_out" | ModelProblem["code"] } | null {
+	const unpaid = windlassLaunchRefusal(credentials, models, run.model);
+	if (unpaid) return { message: unpaid, code: "harness_signed_out" };
+	try {
+		const model = chosenModel(models, run.model ?? undefined);
+		if (run.effort !== null) checkItemEffort(models, model, run.effort, false);
+		return null;
+	} catch (error) {
+		if (error instanceof ModelProblem) return { message: error.message, code: error.code };
+		throw error;
+	}
 }
 
 function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {

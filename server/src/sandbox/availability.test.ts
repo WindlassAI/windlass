@@ -1199,3 +1199,33 @@ test("a Plan-first item's planner session launches on the key's model with no ef
 	);
 	assert.equal(windlassLaunchRefusal(paying, hosted, run.model), null);
 });
+
+test("filing a Plan-first item judges its planner's run as the planner session's launch will: a chosen model, not a saved one", async () => {
+	const { unpaidPlanModels } = await import("../account-models.js");
+	const { runFor } = await import("../factory/resolve-run.js");
+	const { windlassLaunchProblem } = await import("./availability.js");
+	// Plans off on Hosted, an Anthropic key (user-items.ts `defaultBuilder`, for a planner's run).
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	const hosted = unpaidPlanModels(false, false, [key])!;
+	const paying = windlassCredentials(
+		{ credentials: [key], chatgpt: { connected: true, plansAllowed: false } },
+		false,
+		true,
+	);
+	// A planning model chosen on this item, which nothing here pays for: refused in words, as the launch would.
+	const chosen = runFor({ item: { place: "hosted", reviewModel: "gpt-6.1-sol" } }, "planner", hosted, "hosted");
+	assert.deepEqual(windlassLaunchProblem(paying, hosted, chosen), {
+		message:
+			"Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or choose a model of one of your keys.",
+		code: "harness_signed_out",
+	});
+	// The same model saved as the account's planning default gives way to Hosted's default: nothing to refuse.
+	const saved = runFor(
+		{ account: { reviewModel: "gpt-6.1-sol", reviewEffort: "high" }, item: { place: "hosted" } },
+		"planner",
+		hosted,
+		"hosted",
+	);
+	assert.deepEqual([saved.model, saved.effort], [null, null]);
+	assert.equal(windlassLaunchProblem(paying, hosted, saved), null);
+});

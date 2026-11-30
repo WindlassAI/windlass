@@ -3955,6 +3955,9 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						changes: false,
 						report: null,
 						refused: describeError(error),
+						// A launch refused in words (nothing pays, a model not offered) fails the same way again: the
+						// owner is asked at once, not after the automatic start retries.
+						policyRefusal: true,
 						spend: { tokens: 0, hostedSeconds: item.spent.hostedSeconds },
 					});
 					return true;
