@@ -39,10 +39,7 @@ import { payerWords } from "./run";
 const GOLDEN = new URL("./connections-shared.golden.json", import.meta.url);
 /** A fixed time: no output may depend on the clock (no limited plan is in here, whose badge names a local time). */
 const NOW = 1_800_000_000_000;
-const PROFILES = [
-	{ id: "e2b" as const, available: true },
-	{ id: "e2b-open" as const, available: true, platformKeys: true as const },
-];
+const PROFILE = { id: "e2b-open" as const, available: true, platformKeys: true as const };
 
 const key = (
 	provider: ModelProviderStatus["provider"],
@@ -102,12 +99,9 @@ const CHOICES: PayWithChoice[][] = [
 
 const profile = (id: SandboxProfile["id"]): SandboxProfile => ({
 	id,
-	name: id,
 	summary: "",
 	layers: [],
-	approval: "auto",
 	commandNetwork: true,
-	commandsCanReadAccessToken: false,
 	available: true,
 });
 type Reported = Omit<NonNullable<MachineSummary["harnesses"]>[number], "paysWith" | "platformKeys" | "machineSignIns">;
@@ -135,10 +129,8 @@ const machineFor = (inputs: ConnectionInputs, agents: Reported[], index: number)
 	since: 1,
 	agents: 0,
 	sandboxes: [],
-	commandSandbox: null,
 	freeDiskBytes: null,
-	profiles: [profile("docker-hardened")],
-	allowedProfiles: ["docker-hardened"],
+	profile: profile("docker-hardened"),
 	sendSecrets: false,
 	warnings: [],
 	egress: "open",
@@ -161,7 +153,7 @@ function outputs(inputs: ConnectionInputs): unknown[] {
 		anyAgentConnected(inputs, []),
 		hostedCredentialsFrom(inputs),
 		// What the default reads (machines aside, which are the fixture's own).
-		{ ...connectionsOf(inputs, [], PROFILES), hosted: undefined },
+		{ ...connectionsOf(inputs, [], PROFILE), hosted: undefined },
 	];
 	for (const harness of HARNESS_DISPLAY_ORDER as HarnessId[]) {
 		const hosted = hostedCell(harness, inputs, NOW);
@@ -172,7 +164,7 @@ function outputs(inputs: ConnectionInputs): unknown[] {
 			for (const payer of ["unconfirmed", "windlass", "machine", "key"] as const)
 				out.push(payerWords({ agent: harness, place, payer, model: "gpt-6.1-sol" }, machines, inputs));
 		if (harness !== "windlass") {
-			out.push(hostedItemAgentProblem(PROFILES, hostedCredentialsFrom(inputs), harness));
+			out.push(hostedItemAgentProblem(PROFILE, hostedCredentialsFrom(inputs), harness));
 			for (const machine of machines) out.push(itemAgentProblem(machine, harness));
 		}
 	}

@@ -235,7 +235,7 @@ function useRunNow(
 		account: defaults,
 		sizes: platform.info.hostedSizes,
 		// As everywhere else (`useConnections`): the demo user starts on the deployment's agent.
-		connections: auth.profile.demo ? undefined : connectionsOf(inputs, list, platform.info.profiles),
+		connections: auth.profile.demo ? undefined : connectionsOf(inputs, list, platform.info.profile),
 	};
 	const placed = runOf(layers);
 	// Windlass's models as the server lists them at the run's place (`windlassModelsAt`), and the run held to them.
@@ -341,10 +341,10 @@ export function Connections() {
 	const machinesKnown =
 		platform.info !== null && (!machinesOffered || machines.list !== null || machines.error !== null);
 	const payWith = usePayWith();
-	// The page's own inputs (lib/connections-page.ts): the shared read, with the hosted profiles and the Pay with choices.
+	// The page's own inputs (lib/connections-page.ts): the shared read, with the hosted profile and the Pay with choices.
 	const inputs = pageInputsOf(read, {
 		demo: auth.profile.demo,
-		hostedProfiles: platform.info?.profiles ?? null,
+		hostedProfile: platform.info?.profile ?? null,
 		payWith: payWith.choices,
 	});
 	const models = useModels();

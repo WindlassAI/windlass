@@ -33,8 +33,8 @@ import type {
 // Plans are on for one user and off for the other (`WLP_PLAN_USERS`), read when the config is first imported.
 // Every module that reads the config is imported after this line, never statically above it.
 process.env.WLP_PLAN_USERS = "u_plans";
-const { machineProfiles } = await import("./machines/profiles.js");
-const { reportedCodexModes } = await import("./sandbox/codex-modes.js");
+const { machineProfile } = await import("./machines/profiles.js");
+const { CODEX_MODE } = await import("./contract/profiles.js");
 const { CREDENTIAL_TABLES, hostedCredentials, readConnections } = await import("./credentials/index.js");
 const { keyGeneration, providerStatuses } = await import("./credentials/keys.js");
 const { planGeneration, planStatuses, plansAllowed, usablePlan } = await import("./credentials/plans.js");
@@ -58,10 +58,7 @@ const { hostedChatgptStep, machineChatgptPays, machinePaysWith, whatPays } = awa
 
 const HOUR = 60 * 60 * 1000;
 const NOW = Date.now();
-const HOSTED = [
-	{ id: "e2b" as const, available: true },
-	{ id: "e2b-open" as const, available: true, platformKeys: true as const },
-];
+const HOSTED = { id: "e2b-open" as const, available: true, platformKeys: true as const };
 const AGENTS: HarnessId[] = ["windlass", "claude", "codex", "opencode"];
 
 type KeySpec = { provider: ModelProvider; ok?: boolean; windlass?: string[] };
@@ -130,7 +127,7 @@ const raw = (id: "claude" | "codex" | "opencode", signIn: Raw["signIn"], extra: 
 	adapter: "",
 	image: "",
 	signIn,
-	...(id === "codex" && { modes: reportedCodexModes(true) }),
+	...(id === "codex" && { modes: [CODEX_MODE.id] }),
 	...extra,
 });
 
@@ -153,7 +150,6 @@ const MACHINES: Record<string, { report: Raw[]; warnings?: MachineSummary["warni
 
 function listedMachine(name: string, saved: ModelProvider[], plans: PlanProvider[]): MachineSummary {
 	const { report, warnings = [] } = MACHINES[name]!;
-	const allowedProfiles = ["docker-hardened" as const, "docker-windlass-sandbox" as const];
 	return {
 		machineId: "m_box",
 		name: "box",
@@ -164,18 +160,11 @@ function listedMachine(name: string, saved: ModelProvider[], plans: PlanProvider
 		since: 0,
 		agents: 0,
 		sandboxes: [],
-		commandSandbox: { ok: true },
 		freeDiskBytes: null,
 		sendSecrets: true,
 		egress: "open",
-		allowedProfiles,
 		warnings,
-		profiles: machineProfiles("box", {
-			docker: { ok: true },
-			commandSandbox: { ok: true },
-			allowedProfiles,
-			egress: "open",
-		} as never),
+		profile: machineProfile("box", { docker: { ok: true }, egress: "open" } as never),
 		harnesses: report.map(entry => listedHarness(entry, saved, plans)),
 	};
 }
@@ -251,7 +240,7 @@ async function serverDoes(
 	const verdict = availability({
 		agent,
 		role,
-		place: machine ? { kind: "machine", machine } : { kind: "hosted", profiles: HOSTED },
+		place: machine ? { kind: "machine", machine } : { kind: "hosted", profile: HOSTED },
 		credentials,
 		repo: false,
 	});
@@ -401,7 +390,7 @@ test("whatPays says what the launch and the turn decide, for every agent, hosted
 						plansAllowed: plansAllowed(uid),
 						payWith: choices,
 						machinesOffered: true,
-						hostedProfiles: HOSTED,
+						hostedProfile: HOSTED,
 					};
 					const signedIn = planRows.some(p => p.provider === "openai");
 					const saved = keyStatuses.filter(k => k.ok).map(k => k.provider);
@@ -484,7 +473,7 @@ test("on a machine as the server lists it, a plan agent with no login of its own
 			{ ...raw("claude", "none"), signIn: "token", method: "subscription", paysWith: true },
 		);
 		const answer = whatPays(
-			{ keys: [], plans, plansAllowed: true, payWith: [], machinesOffered: true, hostedProfiles: HOSTED },
+			{ keys: [], plans, plansAllowed: true, payWith: [], machinesOffered: true, hostedProfile: HOSTED },
 			{ agent: "claude", place: { kind: "machine", machine }, at: NOW },
 		);
 		assert.ok(expected in answer, `${health}: ${JSON.stringify(answer)}`);
@@ -499,7 +488,7 @@ test("an outdated runner, or an agent missing from the machine, is refused at th
 		plansAllowed: true,
 		payWith: [],
 		machinesOffered: true,
-		hostedProfiles: HOSTED,
+		hostedProfile: HOSTED,
 	};
 	const outdated = listedMachine("an outdated runner", [], ["anthropic", "openai"]);
 	const old = whatPays(account, { agent: "claude", place: { kind: "machine", machine: outdated }, at: NOW });
@@ -539,7 +528,7 @@ test("Key only with a plan and no key, and Plan only with a key and no plan, lau
 			plansAllowed: true,
 			payWith: await readPayWith(db),
 			machinesOffered: true,
-			hostedProfiles: HOSTED,
+			hostedProfile: HOSTED,
 		};
 		const answer = whatPays(account, { agent: "claude", place: { kind: "hosted" }, at: NOW });
 		assert.ok("refused" in answer && answer.at === "turn" && answer.cause === "choice", JSON.stringify(answer));

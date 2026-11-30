@@ -50,8 +50,8 @@ const inputs = (over: Partial<ConnectionInputs> = {}): ConnectionInputs => ({
 	plans: { allowed: true, plans: [] },
 	chatgpt: false,
 	canConnectChatgpt: true,
-	// As the page has them: the deployment's hosted profiles, so that Hosted's launch check is said in its words.
-	hostedProfiles: [{ id: "e2b-open", available: true, platformKeys: true }],
+	// As the page has it: the deployment's hosted profile, so that Hosted's launch check is said in its words.
+	hostedProfile: { id: "e2b-open", available: true, platformKeys: true },
 	...over,
 });
 /** The ChatGPT sign-in, which the server keeps as the ChatGPT plan's row; `allowed`: plans on for the account. */
@@ -138,8 +138,7 @@ const machine = (harnesses: NonNullable<MachineSummary["harnesses"]>): MachineSu
 		status: "online",
 		egress: "open",
 		warnings: [],
-		allowedProfiles: ["docker-hardened"],
-		profiles: [{ id: "docker-hardened", available: true }],
+		profile: { id: "docker-hardened", available: true },
 		harnesses,
 	}) as unknown as MachineSummary;
 
