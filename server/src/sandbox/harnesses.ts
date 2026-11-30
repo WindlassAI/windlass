@@ -9,6 +9,7 @@ import {
 import type {
 	HarnessOptions,
 	HarnessId,
+	ModelChoice,
 	ModelList,
 	PlatformToolName,
 	SandboxProfileId,
@@ -440,9 +441,67 @@ export function windlassKeyModel(model: string, keys: readonly CheckedProvider[]
 	return hostedCatalog("windlass", keys)?.models.some(m => m.id === keyModel) ? keyModel : null;
 }
 
+/**
+ * Which of a key's models Windlass starts on, best first, by the family names each provider uses now: the family
+ * meant for coding agents (not the largest, not the smallest), then the next ones up. Providers rename families, so
+ * the last resort is the first model the key lists; a family added later is one pattern more here.
+ */
+const KEY_DEFAULTS: Partial<Record<ModelProvider, readonly RegExp[]>> = {
+	openai: [/^gpt-[\d.]+-sol$/, /^gpt-[\d.]+-astra$/, /^gpt-[\d.]+-terra$/, /^gpt-[\d.]+$/],
+	anthropic: [/^claude-sonnet-[\d-]+$/, /^claude-opus-[\d-]+$/, /^claude-fable-[\d-]+$/],
+	google: [
+		/^gemini-[\d.]+-argon$/,
+		/^gemini-[\d.]+-neon$/,
+		/^gemini-[\d.]+-carbon$/,
+		/^gemini-[\d.]+-pro$/,
+		/^gemini-/,
+	],
+};
+
+/** The model Windlass runs with nothing chosen on an account whose keys alone pay for it: the newest of the first key's preferred family. */
+function keyDefault(models: readonly ModelChoice[]): string | undefined {
+	const first = windlassProvider(models[0]?.id);
+	if (!first) return models[0]?.id;
+	const own = models.map(m => m.id).filter(id => windlassProvider(id) === first);
+	const bare = (id: string) => id.slice(first.length + 1);
+	for (const family of KEY_DEFAULTS[first] ?? []) {
+		const [newest] = own
+			.filter(id => family.test(bare(id)))
+			.sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+		if (newest) return newest;
+	}
+	return own[0];
+}
+
+/**
+ * Windlass's models for an account: its ChatGPT plan's, then its keys'. With no ChatGPT plan the keys' models are the
+ * whole list and one of them is the default: a model only a plan pays for is not offered to someone without the plan.
+ */
 export function windlassModels(account: ModelList, keys: readonly CheckedProvider[]): ModelList {
 	const checked = hostedCatalog("windlass", keys)?.models.filter(m => m.id !== "default") ?? [];
+	const fallback = account.source === "signed-out" ? keyDefault(checked) : undefined;
+	if (fallback) return { ...account, models: checked, defaultModel: fallback };
 	return { ...account, models: [...account.models, ...checked] };
+}
+
+/** The platform's own agent: what a session that records no agent ran, and what runs where nothing else is decided. */
+export const DEFAULT_AGENT = "windlass" satisfies HarnessId;
+
+/**
+ * The ChatGPT sign-in, as what pays for Windlass's own models: whether it is connected, and whether this user's
+ * hosted turns may pay with plans (`WLP_PLAN_USERS`, `plansAllowed`).
+ */
+export interface ChatgptSignIn {
+	connected: boolean;
+	plansAllowed: boolean;
+}
+
+/**
+ * Whether the ChatGPT sign-in pays for Windlass's own models at a place: on Hosted where plans are allowed, on the
+ * user's own machine always (`planAllowed` with `onMachine`). The default, the launch check and the turn ask this.
+ */
+export function chatgptPays(signIn: ChatgptSignIn, onMachine: boolean): boolean {
+	return signIn.connected && (signIn.plansAllowed || onMachine);
 }
 
 type KeyHarness = { id: AcpProfile["id"]; keyRelay?: true };

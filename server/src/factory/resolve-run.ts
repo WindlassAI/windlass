@@ -9,7 +9,9 @@ import type {
 	SandboxPlace,
 	SandboxProfileId,
 } from "../contract.js";
-import { usesAccountModels, windlassProvider } from "../sandbox/harnesses.js";
+import { DEFAULT_AGENT, usesAccountModels, windlassProvider } from "../sandbox/harnesses.js";
+import { type Connections, connectedDefault } from "../sandbox/connected-default.js";
+import type { Role } from "../sandbox/availability.js";
 import { ITEM_HOSTED_SIZE } from "../contract/hosted-sizes.js";
 
 export type RunRole =
@@ -78,25 +80,39 @@ export function contextAtPlace(context: RunContext, place: DefaultPlace): RunCon
 	return { ...context, item };
 }
 
+/**
+ * A part's run. A part that names its own agent and no place runs where that agent can (`connectedDefault` with the
+ * part's agent fixed), not at the item's default place, which is its own agent's; a place saved or chosen above the
+ * default still holds. Without connections (where none were read) it inherits the item's place.
+ */
 export function partRun(
 	context: RunContext,
 	task: Pick<PlanSubtask, "agent" | "needs" | "repo" | "place">,
 	role: "part" | "repair" = "part",
 	machines?: readonly { name: string; machineId: string }[],
+	connections?: Connections | null,
 ) {
 	const repository = task.repo ? (context.repositories?.[task.repo] ?? context.repository) : context.repository;
 	const place = task.place?.prefer;
 	const layers = { ...context, repository };
-	return resolveRun(
-		place
-			? contextAtPlace(
-					layers,
-					place === "hosted" ? "hosted" : { machine: machines?.find(m => m.name === place)?.machineId ?? place },
-				)
-			: layers,
+	const own = task.agent?.harness;
+	if (place)
+		return resolveRun(
+			contextAtPlace(
+				layers,
+				place === "hosted" ? "hosted" : { machine: machines?.find(m => m.name === place)?.machineId ?? place },
+			),
+			role,
+			task,
+		);
+	if (!own || !connections || resolveRun(layers, role).agent === own) return resolveRun(layers, role, task);
+	const { harness: _harness, place: _place, ...rest } = layers.deployment ?? {};
+	const found = withConnectedDefault(
+		{ ...layers, deployment: rest, item: { ...layers.item, harness: own } },
+		connections,
 		role,
-		task,
 	);
+	return resolveRun({ ...found, item: layers.item }, role, task);
 }
 
 export function deploymentSize(offered: readonly HostedSize[], preferred = ITEM_HOSTED_SIZE) {
@@ -119,6 +135,55 @@ const agentLayerOf = (layers: [Source, RunSettings][]) =>
 	[...layers].reverse().find(([, settings]) => settings.harness != null);
 
 /**
+ * The work the agent does at the default place, as `availability` names it: a Quick item's build; a Plan-first item's
+ * planning and its parts, which run where it does unless a part names its own agent; a part's or a repair's own.
+ */
+export const DEFAULT_ROLES: Record<RunRole, readonly Role[]> = {
+	builder: ["quick"],
+	planner: ["planner", "part"],
+	part: ["part"],
+	repair: ["part"],
+	reviewer: ["quick"],
+	critic: ["quick"],
+	summary: ["quick"],
+	setup: ["setup"],
+	environment: ["quick"],
+};
+
+/**
+ * The settings with their lowest layer's agent and place the default the account's connections give now, under the
+ * agent and the place the layers above fix (`connectedDefault`), so the two always make a pair that can do the
+ * item's work (`DEFAULT_ROLES`). It is worked out again wherever an item is placed, never stored as a choice, until
+ * the item starts on it: then its lowest layer keeps the agent it started with. Null connections (the demo) leave it as is.
+ */
+export function withConnectedDefault(
+	context: RunContext,
+	connections: Connections | null,
+	role: RunRole = "builder",
+): RunContext {
+	if (!connections || context.deployment?.harness) return context;
+	const above = runLayers(context).filter(([source]) => source !== "deployment");
+	const harness = agentLayerOf(above)?.[1].harness;
+	const place = [...above].reverse().find(([, settings]) => settings.place != null)?.[1].place;
+	const found = connectedDefault(connections, { harness, place }, DEFAULT_ROLES[role]);
+	const deployment = { ...context.deployment, harness: found.harness, place: found.place };
+	return { ...context, deployment };
+}
+
+/**
+ * The settings once the item's builder session exists: its agent and place are the item's lowest layer from then on,
+ * so a reviewer made later, and the defaults kept, follow the builder, whatever the account connects meanwhile.
+ */
+export function startedOn(context: RunContext, builder: { place: SandboxPlace; harness?: HarnessId }): RunContext {
+	const deployment = {
+		...context.deployment,
+		harness: builder.harness ?? DEFAULT_AGENT,
+		place: runPlace(builder.place),
+	};
+	return { ...context, deployment };
+}
+
+/**
  * A saved default with any Windlass model the account's list no longer offers left out, so the next layer's model
  * applies. The repository and Settings pages already say such a default is ignored (web/src/lib/repositories.ts,
  * `startingChoices`); without this, an item filed under it would wait on a model that cannot be had.
@@ -137,10 +202,14 @@ export function withoutUnofferedModels(settings: RunSettings | undefined, list: 
 /** Whether a saved default names a Windlass model, so filing needs the account's list to check it. */
 export const namesModel = (settings: RunSettings | undefined) => !!(settings?.model || settings?.reviewModel);
 
-/** Store a filed model and effort under the agent they belong to, including an inherited agent. */
+/**
+ * Store a filed model and effort under the agent they belong to, including an inherited agent. Either one pins that
+ * agent on the item: a default worked out again later (`withConnectedDefault`) could name another, which ignores them.
+ */
 export function filedAgentSettings(context: RunContext, model: string | null, effort: string | null): RunSettings {
 	const agent = agentLayerOf(runLayers(context))?.[1].harness ?? "windlass";
-	return usesAccountModels(agent) ? { model, effort } : { machineModel: model, machineEffort: effort };
+	const settings = usesAccountModels(agent) ? { model, effort } : { machineModel: model, machineEffort: effort };
+	return model || effort ? { harness: agent, ...settings } : settings;
 }
 
 /** Model IDs belong to their agent. A planning model at any layer takes precedence over the resolved Windlass build model. */

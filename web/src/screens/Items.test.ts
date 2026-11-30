@@ -26,8 +26,12 @@ async function wait(steps = 6): Promise<void> {
 	for (let step = 0; step < steps; step++) await act(async () => void (await vi.advanceTimersByTimeAsync(400)));
 }
 
-/** Signs in with a connected ChatGPT plan and records the requests to file an item. */
-async function start(machine: MockMachineState, failDefaults = false): Promise<void> {
+/** Signs in with a connected ChatGPT plan and records the requests to file an item; `change` changes the account's calls. */
+async function start(
+	machine: MockMachineState,
+	failDefaults = false,
+	change?: (api: UserApi) => Partial<UserApi>,
+): Promise<void> {
 	client = createMockClient({ origin: "http://localhost:5173", machine });
 	const begun = client.login.start();
 	await vi.advanceTimersByTimeAsync(1000);
@@ -54,6 +58,7 @@ async function start(machine: MockMachineState, failDefaults = false): Promise<v
 				return api.repository(id);
 			},
 			createItem: (input: CreateItemInput) => (sent.push(input), api.createItem(input)),
+			...change?.(api),
 		};
 	};
 	act(() =>
@@ -281,5 +286,18 @@ describe("filing a work item", () => {
 		change();
 		expect(radio("m_nas")).toBeNull();
 		expect(radio("claude")?.disabled).toBe(true);
+	});
+});
+
+describe("the dialog with keys and plans that cannot be read", () => {
+	it("holds no hosted agent on a read that failed: each can be chosen, and the server judges what pays", async () => {
+		await start("off", false, () => ({ modelPlans: () => Promise.reject(new Error("offline")) }));
+		change();
+		await wait();
+		const options = [...host.querySelectorAll<HTMLInputElement>('[aria-label="Agent"] input')];
+		expect(options.length).toBeGreaterThan(1);
+		expect(text()).not.toContain("Reading your");
+		const claude = options.find(one => one.value === "claude");
+		expect(claude?.hasAttribute("disabled")).toBe(false);
 	});
 });

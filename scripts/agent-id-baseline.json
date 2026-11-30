@@ -137,9 +137,6 @@
 	"web/src/components/ModelPicker.tsx": {
 		"harness === \"windlass\"": 1
 	},
-	"web/src/components/Onboarding.tsx": {
-		"agent !== \"windlass\"": 1
-	},
 	"web/src/components/RunSettings.tsx": {
 		"agent !== \"windlass\"": 1,
 		"agent === \"windlass\"": 1,

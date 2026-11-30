@@ -3,16 +3,28 @@
  * sign-in (`ConnectionInputs`, lib/connections.ts), read again whenever a key or plan changes (`PROVIDERS_CHANGED`),
  * and the Pay-with choices (server/src/pay-with.ts).
  */
-import type { PayWithChoice, PayWithPatch } from "@contract";
+import type { HarnessId, MachineSummary, PayWithChoice, PayWithPatch } from "@contract";
+import { usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { useCallback, useEffect, useState } from "react";
-import type { ConnectionInputs } from "../lib/connections";
+import type { Connections } from "../../../server/src/sandbox/connected-default.js";
+import { type ConnectionInputs, connectionsOf } from "../lib/connections";
 import { useApp, useAuth } from "./app";
 import { PROVIDERS_CHANGED, readKeysAndPlans, useChatgpt, watchModelChanges } from "./hooks";
 
 /** Reads the keys and plans again, wherever they are shown. */
 const rereadProviders = () => window.dispatchEvent(new Event(PROVIDERS_CHANGED));
 
-export function useConnectionInputs(): { inputs: ConnectionInputs | null; error: string | null; reload(): void } {
+export function useConnectionInputs(): {
+	inputs: ConnectionInputs | null;
+	error: string | null;
+	/** The ChatGPT sign-in could not be read, and never was: `inputs.chatgpt` is a guess. */
+	chatgptUnknown: boolean;
+	/** Why the ChatGPT sign-in is unknown, where its read failed. */
+	chatgptError: string | null;
+	/** A first read is still out: the keys and plans, or the ChatGPT sign-in. A failed read is not reading. */
+	reading: boolean;
+	reload(): void;
+} {
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const chatgpt = useChatgpt();
@@ -38,14 +50,111 @@ export function useConnectionInputs(): { inputs: ConnectionInputs | null; error:
 		read && (demo || chatgpt.status || chatgpt.error)
 			? { ...read, chatgpt: Boolean(chatgpt.status?.connected), canConnectChatgpt: !demo }
 			: null;
-	return { inputs, error, reload: rereadProviders };
+	return {
+		inputs,
+		error,
+		chatgptUnknown: !demo && chatgpt.status === null,
+		chatgptError: !demo && chatgpt.status === null ? chatgpt.error : null,
+		reading: (read === null && error === null) || (!demo && chatgpt.status === null && chatgpt.error === null),
+		reload: rereadProviders,
+	};
 }
 
-/** What a run line says pays (lib/connections.ts `paidByWords`): the Connections inputs with the saved Pay with choices. */
-export function usePayerInputs(): ConnectionInputs | null {
-	const { inputs } = useConnectionInputs();
+/**
+ * What the account connected, as the server's default agent and place read it (`connectionsOf`), from one read of the
+ * connections. Undefined for the demo, and while the connections, the ChatGPT sign-in or the machines (null) are not
+ * known: a ChatGPT status that could not be read is not taken for "not connected".
+ */
+export function useConnections(
+	machines: readonly MachineSummary[] | null,
+	read: ReturnType<typeof useConnectionInputs>,
+): Connections | undefined {
+	const auth = useAuth();
+	const hosted = useApp().platform.info?.profiles;
+	if (auth.profile.demo || !read.inputs || read.chatgptUnknown || !machines || !hosted) return undefined;
+	return connectionsOf(read.inputs, machines, hosted);
+}
+
+/** How long a first read of what the default reads may take before it is said not to have answered. */
+export const DEFAULT_READ_MS = 15_000;
+
+/**
+ * Which reads the current choice depends on: none where the agent, the place and the model are all chosen; the
+ * machines not where Hosted is chosen. An agent with models of its own (not `usesAccountModels`) starts on its own
+ * default, so a model left to it depends on nothing read here.
+ */
+export function defaultNeeds(chosen: { agent: HarnessId | null; place: "hosted" | "machine" | null; model: boolean }): {
+	connections: boolean;
+	machines: boolean;
+} {
+	const model = chosen.model || (chosen.agent !== null && !usesAccountModels(chosen.agent));
+	const all = chosen.agent !== null && chosen.place !== null && model;
+	return { connections: !all, machines: !all && chosen.place !== "hosted" };
+}
+
+/**
+ * Whether what the default agent and place are worked out from is known: the keys and plans, the ChatGPT sign-in and
+ * the machines (`machines` null where the deployment has none), as far as the current choice depends on them
+ * (`defaultNeeds`). While a first read it needs is out, `pending`; once one failed, or has been out for
+ * `DEFAULT_READ_MS`, `problem` says which, and `retry` reads them again. Nothing is sent meanwhile: what is shown when
+ * sending is what runs, so a guess is never sent. A read again that fails after a good one keeps the last values:
+ * `stale` says so quietly, and nothing is held.
+ */
+export function useDefaultReads(
+	read: ReturnType<typeof useConnectionInputs>,
+	machines: { list: readonly MachineSummary[] | null; error: string | null; reload(): void } | null,
+	needs: { connections: boolean; machines: boolean } = { connections: true, machines: true },
+): { pending: boolean; problem: string | null; stale: string | null; retry(): void } {
+	const machinesNeeded = needs.machines && !!machines;
+	const machinesPending = machinesNeeded && machines.list === null && machines.error === null;
+	const pending = (needs.connections && read.reading) || machinesPending;
+	const [late, setLate] = useState(false);
+	useEffect(() => {
+		if (!pending) {
+			setLate(false);
+			return;
+		}
+		const timer = setTimeout(() => setLate(true), DEFAULT_READ_MS);
+		return () => clearTimeout(timer);
+	}, [pending]);
+	const connectionsUnknown = needs.connections && read.inputs === null;
+	const problem =
+		connectionsUnknown && read.error
+			? `Your keys and plans could not be read: ${read.error}`
+			: needs.connections && read.chatgptError
+				? `Your ChatGPT sign-in could not be checked: ${read.chatgptError}`
+				: machinesNeeded && machines.list === null && machines.error
+					? `Your machines could not be read: ${machines.error}`
+					: late
+						? "Your connections and machines did not answer in time."
+						: null;
+	const keysStale = read.inputs !== null && !!read.error;
+	const machinesStale = !!machines?.list && !!machines.error;
+	const stale =
+		keysStale && machinesStale
+			? "Your keys, plans and machines could not be refreshed, so the last ones read are shown."
+			: keysStale
+				? "Your keys and plans could not be refreshed, so the last ones read are shown."
+				: machinesStale
+					? "Your machines could not be refreshed, so the last ones read are shown."
+					: null;
+	const reloadConnections = read.reload;
+	const reloadMachines = machines?.reload;
+	const retry = useCallback(() => {
+		setLate(false);
+		reloadConnections();
+		reloadMachines?.();
+	}, [reloadConnections, reloadMachines]);
+	return { pending: pending && problem === null, problem, stale, retry };
+}
+
+/**
+ * What a run line says pays (lib/connections.ts `paidByWords`): the Connections inputs with the saved Pay with
+ * choices. A page that reads the connections already passes its read, so they are read once.
+ */
+export function usePayerInputs(read: ReturnType<typeof useConnectionInputs>): ConnectionInputs | null {
 	const { choices } = usePayWith();
-	return inputs && choices ? { ...inputs, payWith: choices } : null;
+	return read.inputs && choices ? { ...read.inputs, payWith: choices } : null;
 }
 
 /** The Pay-with choices, and saving one agent's: the list comes back whole from the save. */

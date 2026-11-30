@@ -280,6 +280,41 @@ test("C2 resumes a pre-resolver Plan-first job on its available machine", async 
 	assert.equal(ready.item.run?.step.kind, "refine");
 });
 
+test("C2 keeps the defaults a waiting item started on, from a ready place or a waiting reviewer", async t => {
+	const context = { deployment: { hostedSize: "small" }, item: {} };
+	const pendingBuilder = { context, role: "builder", repository: { id: 1 }, title: task.title };
+	const item = {
+		...createItem({ ...base, mode: "single" }),
+		state: "waiting",
+		awaitingPlace: "Waiting for the Mac.",
+		context,
+	};
+	const c = await oldItem(t, item, { ...meta, pendingBuilder });
+	const loaded = c.vars.stored!.item;
+	const defaults = { hostedSize: "small" as const, harness: "claude" as const, place: { machine: "mac" } };
+	// The builder started and its reviewer waits: the item keeps what the builder started on.
+	const waiting = advance(loaded, {
+		kind: "default_place_wait",
+		at: 2,
+		sentence: "Waiting for a reviewer.",
+		reviewer: true,
+		defaults,
+	}).item;
+	assert.deepEqual(waiting.context?.deployment, defaults);
+	assert.equal(resolveRun(waiting.context!, "builder").agent, "claude");
+	const ready = advance(loaded, {
+		kind: "default_place_ready",
+		at: 3,
+		reviewer: { off: "deployment" },
+		reviewerSessionId: null,
+		place: machine,
+		agent: { harness: "claude", model: "opus", tokens: "counted", reportedTokens: 0, cost: null, fiveHour: null },
+		defaults,
+	}).item;
+	assert.deepEqual(ready.context?.deployment, defaults);
+	assert.deepEqual([ready.resolved?.agent, ready.resolved?.model], ["claude", "opus"]);
+});
+
 test("C2 recovers the bound planner and the approved route for an already queued part", async t => {
 	const part = {
 		key: "build",

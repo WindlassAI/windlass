@@ -3,7 +3,7 @@
  * of its spend (server/src/factory/budget.ts, `noteAgentTurn`). Where its tokens are not counted against
  * the item's budget, no meter is drawn: a 0 that was never measured is not shown as one.
  */
-import type { ItemAgent, ItemSpend } from "@contract";
+import type { ItemAgent, ItemSpend, ItemSummary } from "@contract";
 import { HARNESS_NAMES } from "./acp";
 import { modelWords } from "./models";
 import { plural, sandboxTime } from "./format";
@@ -11,6 +11,13 @@ import { plural, sandboxTime } from "./format";
 /** What a subscription agent spent, which no token budget holds: "4 turns, 12 min". */
 export const subscriptionSpend = (spent: Pick<ItemSpend, "turns" | "activeSeconds">): string =>
 	`${plural(spent.turns, "turn")}, ${sandboxTime(spent.activeSeconds)}`;
+
+/**
+ * A waiting item whose agent is the default of the account's connections: worked out again when it starts
+ * (`withConnectedDefault`), so the agent named at filing may not be the one that builds.
+ */
+export const agentWhenStarts = (item: Pick<ItemSummary, "awaitingPlace" | "resolved">): boolean =>
+	!!item.awaitingPlace && item.resolved?.sources.agent === "deployment";
 
 /** "Claude Code · Sonnet · effort high", "Windlass · GPT-6.2 Sol"; the agent's default model is said as such. */
 export function agentLine(agent: ItemAgent | undefined): string {

@@ -7,13 +7,14 @@ import { createMockClient } from "../api/mock";
 import { saveAuth } from "../lib/authStore";
 import { AppProvider, useApp, useAuth } from "../state/app";
 import { useAccount } from "../state/hooks";
+import { withChatgpt } from "../test/connected";
 import { chooseOption } from "../test/select";
 import { RepositoryOverrides } from "./RunSettings";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 it("shows a repository's inherited place and agent with their source, overrides one, and goes back to the default", async () => {
-	const client = createMockClient({ pace: 0 });
+	const client = withChatgpt(createMockClient({ pace: 0 }));
 	const auth = {
 		token: "mock:user:u_over:ada@example.com",
 		profile: { uid: "u_over", email: "ada@example.com", demo: false },
