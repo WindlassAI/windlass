@@ -17,7 +17,16 @@ import { subtaskMinimum, approvalText, planRecovery } from "./feature-plan.js";
 import { crossRepo, plannerText } from "./cross-repo.js";
 import { MAX_PROVIDER_WAIT, MINUTE, providerWait, usageRefusal } from "../provider-usage.js";
 import { PLATFORM_TOOLS, refusalMessage } from "../provider-refusal.js";
-import { budgetStop, countsToBudget, itemAgent, noteAgentTurn, spellTokens, spellUsd, turnBudget, type TurnBudget } from "./budget.js";
+import {
+	budgetStop,
+	countsToBudget,
+	itemAgent,
+	noteAgentTurn,
+	spellTokens,
+	spellUsd,
+	turnBudget,
+	type TurnBudget,
+} from "./budget.js";
 import { addSandbox, addTurn, noUsage, sandboxSeconds } from "./cost.js";
 import { ITEM_HOSTED_SIZE } from "../contract/hosted-sizes.js";
 import type { HostedSplit } from "../contract.js";

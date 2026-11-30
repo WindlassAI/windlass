@@ -294,7 +294,7 @@ What changes with Claude Code or OpenCode:
 - **Step limit.** A builder turn may make 400 tool calls (40 for a reviewer). When the agent starts one more, the platform records the limit on the timeline and the item can continue in a new turn within its budget.
 - **Review.** The second reviewer runs in its own sandbox on the builder’s machine with the same agent and model. Its setup receives the same setup-scope secrets as the builder’s setup. Its commands have the same network access as the builder’s commands.
 - **Publishing.** The platform commits what the agent left, pushes and opens the pull request, as it does for Windlass. The agent's own `git push` fails, because the sandbox holds no GitHub credential. The pull request's description is the item's.
-- **Cost.** Turns count against the item's dollar budget at API prices, whoever pays (see [When the budget is used](#when-the-budget-is-used)). Where an agent reports no tokens, the page says **Not reported**, never 0. A turn that reports no tokens where tokens hold the budget stops the item: it asks you, and you can give up or hand over a pull request CI has read.
+- **Cost.** Turns an API key pays for count against the item's dollar budget; turns on your plan don't (see [When the budget is used](#when-the-budget-is-used)). Where an agent reports no tokens, the page says **Not reported**, never 0. A turn that reports no tokens where tokens hold the budget stops the item: it asks you, and you can give up or hand over a pull request CI has read.
 
 From the API, send `"harness": "claude"` or `"harness": "opencode"` with `"place"` naming the machine and `"mode": "single"`, and optionally `"model"`, for example `"sonnet"`, and `"effort"`, for example `"high"`. The machine's model list is on the **Machines** page. Issue filings use the saved work-item placement and agent. The planner always runs Windlass.
 
@@ -303,7 +303,7 @@ From the API, send `"harness": "claude"` or `"harness": "opencode"` with `"place
 A Codex item runs the way a Claude Code or OpenCode item does above, with these differences:
 
 - **Where.** Hosted or on your machine. Commands run in the sandbox without asking, with its network, as Claude Code's do.
-- **Tokens.** **Connections → Pay with** decides what pays for each turn. Turns on your ChatGPT plan and turns your OpenAI key pays both count toward the item's budget at API prices.
+- **Tokens.** **Connections → Pay with** decides what pays for each turn. Turns your OpenAI key pays count toward the item's budget. Turns on your ChatGPT plan don't.
 - **Asking and reporting.** Codex gets `report`, `ask_person`, `push` and `fetch_base` like the other agents (see [When the agent asks you](#when-the-agent-asks-you)), and calls them without asking.
 
 From the API, send `"harness": "codex"` with `"place"` and `"mode": "single"`. A `"profile"` is still accepted and is not read: each place has one sandbox.
@@ -344,7 +344,7 @@ It is also given what you said to the work since you filed it, as your decisions
 What happens next depends on its recommendation:
 
 - **Approves**: the item is handed to you, and you merge it.
-- **Asks for changes**: the agent that made the change gets the blocking findings and works on them, on the same branch. It is told to leave a finding it disagrees with and say why in its report. It is also told that no finding justifies removing or skipping tests or checks, changing CI or deploy configuration, adding network calls, or touching credentials: it leaves such a finding and names it in its report. The new commit goes through your checks and CI, and the second agent reviews it again. It says for each earlier blocking finding whether it is fixed, not fixed, or withdrawn. A finding it says is not fixed stays open for the next round, whether or not it files it again, and it cannot approve while one is open. If the agent changes nothing, because it disagrees with every finding, the second agent reviews the same commit again, with the agent's report. On a single item, rounds of fixes are not capped: the item stops when the second agent asks for the same changes again, or when its budget is used.
+- **Asks for changes**: the agent that made the change gets the blocking findings and works on them, on the same branch. It is told to leave a finding it disagrees with and say why in its report. It is also told that no finding justifies removing or skipping tests or checks, changing CI or deploy configuration, adding network calls, or touching credentials: it leaves such a finding and names it in its report. The new commit goes through your checks and CI, and the second agent reviews it again. It says for each earlier blocking finding whether it is fixed, not fixed, or withdrawn. A finding it says is not fixed stays open for the next round, whether or not it files it again, and it cannot approve while one is open. If the agent changes nothing, because it disagrees with every finding, the second agent reviews the same commit again, with the agent's report. On a single item, rounds of fixes are not capped: the item stops when the second agent asks for the same changes again, when its budget is used, or after 60 turns.
 - **Needs you**: the item asks you, with the reviewer's questions in its review. **Have the agent change it** sends its agent back with the questions and your note. **Hand it over as it is** hands it to you with the review. Or **Give up**.
 
 The item stops and asks you when the second agent asks again for the same changes after a round of fixes. **Try it once more** runs one more round of fixes: if the second agent asks for the same changes after it, the item stops and asks you again. **Hand it over as it is** keeps the review filed for the commit it hands over: it shows on the item's page, the pull request comment and the check on GitHub.
@@ -448,15 +448,16 @@ The choices depend on the item. Only the item that owns the pull request can han
 
 ### When the budget is used
 
-An item's budget is in dollars of work, $5 by default, and on this platform 2 hours of hosted sandbox time. Every turn counts at API prices, whoever pays for it:
+An item's budget is $5 by default of what API keys pay for its turns, and on this platform 2 hours of hosted sandbox time:
 
 - **A turn on an API key** (a Settings key, or the machine's own key) counts what it cost, priced as **What an item cost** prices it, when the turn ends.
-- **A turn on your Claude or ChatGPT plan** (or a machine's own Claude Code sign-in) counts what the same tokens would have cost on a key. The plan charges nothing more for it: the figure is the work's value, so one budget means the same whatever pays. A plan's "% used" is never the measure, because it covers your whole account, your own use elsewhere included.
-- **A turn that cannot be priced** (a model the price catalog does not list, a turn that reported nothing): while any turn of the item is unpriced, tokens hold the item too, 2,000,000 by default, counted cost-weighted (an input token read from the prompt cache counts as a tenth). Tokens are otherwise shown only under **How this is counted**.
+- **A turn on your Claude or ChatGPT plan** (or a machine's own Claude Code sign-in) counts nothing: the plan charges nothing more for it. Its turns and tokens are shown under **Cost so far**, and the item's turn and time limits still hold it (see [Limits](#limits)).
+- **A key turn that cannot be priced** (a model the price catalog does not list, a turn that reported nothing): while any key turn of the item is unpriced, tokens hold the item too, 2,000,000 by default, counted cost-weighted (an input token read from the prompt cache counts as a tenth). Tokens are otherwise shown only under **How this is counted**.
+- **Hosted sandbox time** counts whatever pays for the model, because the platform pays for the sandbox. On your own machine there is no sandbox-time limit.
 
-**Cost so far** shows the figure, for example "$0.40 of work of $5".
+**Cost so far** shows the figure, for example "$0.40 of $5 budget". Where a plan carried some turns, it says which counted, for example "Only the 2 turns paid with your Anthropic key count toward its $5 budget. The 6 turns on your Claude plan don't."
 
-When the budget is used, the item pauses and asks, for example "Used $5.10 of work of its $5 budget. Give it more to continue."
+When the budget is used, the item pauses and asks, for example "Used $5.10 of its $5 budget on API keys. Give it more to continue."
 
 - **Give it $2 more** (a quarter of the dollar budget, at least $1) goes on in the same session and sandbox, with the work as it is. Where tokens hold, **Give it 2M more tokens** gives what the item started with. **Another amount…** sets a figure of your own.
 - **Hand it over as it is** pushes what the sandbox holds, when nothing of the run is pushed yet, and hands it over once CI has been read.
@@ -464,7 +465,7 @@ When the budget is used, the item pauses and asks, for example "Used $5.10 of wo
 
 A subtask asks the same way, without **Hand it over as it is**. A subtask's dollars are an item's in proportion to the tokens its plan gives it; the plan card shows each part's expected dollars, and the parts' together. What you give a subtask in tokens adds to its feature's budget.
 
-The budget is also watched while a turn runs, on a plan as on a key. When the turn has used what was left, and a little more (5% of the budget), the platform stops it as **Stop** would: the agent's work so far stays in the sandbox and its conversation is kept, the timeline says the turn was stopped at the budget, and the item asks as above. **Give it more** goes on from where the turn stopped. A turn is stopped only on what is known while it runs: Windlass's dollars or tokens after each model request, and the cost Claude Code reports as it works. Where that is not known during the turn, for example an agent's tokens that come only at its end, the budget is checked after the turn instead, so such a turn can still go past it. Your own sessions have no budget and are never stopped. A feature's page shows one cost figure, the same under **Cost so far** and in the **Subtasks** box.
+The budget is also watched while a turn runs on a key. When the turn has used what was left, and a little more (5% of the budget), the platform stops it as **Stop** would: the agent's work so far stays in the sandbox and its conversation is kept, the timeline says the turn was stopped at the budget, and the item asks as above. **Give it more** goes on from where the turn stopped. A turn is stopped only on what is known while it runs: Windlass's dollars or tokens after each model request, and the cost Claude Code reports as it works. Where that is not known during the turn, for example an agent's tokens that come only at its end, the budget is checked after the turn instead, so such a turn can still go past it. Your own sessions have no budget and are never stopped. A feature's page shows one cost figure, the same under **Cost so far** and in the **Subtasks** box.
 
 **When every hosted sandbox you may keep is in use.** A hosted item's next turn may need a sandbox of its own, for instance its second reviewer's. When all the places are taken, the item waits and names what holds them: your agents by their titles, an item's builder or reviewer by its item. Free one on **Usage** and the turn starts by itself, choose **Keep waiting**, or **Give up**. An item counts as one place: its reviewer shares the place of its builder's sandbox, and the reviewer's sandbox is removed after each review. Sandboxes on your own machines are not counted.
 
@@ -765,9 +766,10 @@ When a Factory turn reaches a limit of this platform, the item waits and shows t
 | Limit | Default |
 | --- | --- |
 | Hosted sandboxes running at once, items and your own agents together | 3 |
-| Work per item, at API prices | $5 |
-| Tokens per item, cost-weighted, while a turn can't be priced | 2,000,000 |
+| Paid with API keys per item (plan turns don't count) | $5 |
+| Tokens per item, cost-weighted, while a key turn can't be priced | 2,000,000 |
 | Hosted sandbox time per item | 2 hours |
+| Turns per item before it asks you to look, on a plan as on a key | 60 |
 | A feature | its subtasks' budgets and one item's for itself |
 | Items filed from GitHub, Linear, Jira and Slack together per UTC day, drafts among them | 20 |
 | Daily model tokens across items and interactive sessions | Unlimited |

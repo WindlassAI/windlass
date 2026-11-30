@@ -1211,14 +1211,15 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 						<dt>Prices</dt>
 						<dd>{priceSource(rates)}</dd>
 					</div>
-					<div>
-						<dt>Tokens</dt>
-						<dd>
-							{tokenDetail(view.budget, view.spent)} They count toward the budget only while a key turn can't be
-							priced.
-							Cached input counts at a tenth.
-						</dd>
-					</div>
+					{planOnly(view.spent) ? null : (
+						<div>
+							<dt>Tokens</dt>
+							<dd>
+								{tokenDetail(view.budget, view.spent)} They count toward the budget only while a key turn can't be
+								priced. Cached input counts at a tenth.
+							</dd>
+						</div>
+					)}
 					<div>
 						<dt>Working time</dt>
 						<dd>
