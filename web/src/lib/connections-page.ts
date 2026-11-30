@@ -11,6 +11,7 @@ import {
 	type ModelProvider,
 	PLAN_NAMES,
 	type PlanProvider,
+	type PayWithChoice,
 } from "@contract";
 import { payWithFor, payWithLeavesNothing, planCheckFailed, planWithoutChoice } from "../../../server/src/pay-with.js";
 import { standInModels, unpaidPlanModels } from "../../../server/src/account-models.js";
@@ -52,6 +53,23 @@ import { SOURCE_NAMES } from "./models";
  */
 export interface ConnectionInputs extends SharedInputs {
 	hostedProfiles?: readonly ListedProfile[];
+}
+
+/**
+ * The page's inputs from the shared read (`connectionInputsOf`): the deployment's hosted profiles, and the saved Pay
+ * with choices once they are read. The demo user connects no plans, only keys.
+ */
+export function pageInputsOf(
+	shared: SharedInputs | null,
+	extra: { demo: boolean; hostedProfiles: readonly ListedProfile[] | null; payWith: readonly PayWithChoice[] | null },
+): ConnectionInputs | null {
+	if (!shared) return null;
+	const unpriced = extra.demo ? { ...shared, plans: { allowed: false, plans: [] } } : shared;
+	return {
+		...unpriced,
+		...(extra.hostedProfiles && { hostedProfiles: extra.hostedProfiles }),
+		...(extra.payWith && { payWith: extra.payWith }),
+	};
 }
 
 /**

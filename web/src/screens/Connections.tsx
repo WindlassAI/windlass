@@ -28,6 +28,7 @@ import {
 	hostedCredentialsFrom,
 	anyAgentConnected,
 	runLine,
+	pageInputsOf,
 	runPayer,
 } from "../lib/connections-page";
 import { type CredentialRow, connectionsTarget, credentialRows, usedByWords } from "../lib/connection-rows";
@@ -280,12 +281,12 @@ export function Connections() {
 	const machinesKnown =
 		platform.info !== null && (!machinesOffered || machines.list !== null || machines.error !== null);
 	const payWith = usePayWith();
-	// The demo user connects no plans: only keys. What pays follows the saved Pay with choices once they are read.
-	const unpriced = read && auth.profile.demo ? { ...read, plans: { allowed: false, plans: [] } } : read;
-	// The page's own inputs: the shared read with the deployment's hosted profiles (lib/connections-page.ts).
-	const profiled: ConnectionInputs | null =
-		unpriced && platform.info ? { ...unpriced, hostedProfiles: platform.info.profiles } : unpriced;
-	const inputs = profiled && payWith.choices ? { ...profiled, payWith: payWith.choices } : profiled;
+	// The page's own inputs (lib/connections-page.ts): the shared read, with the hosted profiles and the Pay with choices.
+	const inputs = pageInputsOf(read, {
+		demo: auth.profile.demo,
+		hostedProfiles: platform.info?.profiles ?? null,
+		payWith: payWith.choices,
+	});
 	const models = useModels();
 	const now = useRunNow(connectionRead, inputs, machinesOffered ? machines : null, payWith, models);
 	const using = now.state === "ready" && now.row ? { agent: now.run.agent, row: now.row } : null;

@@ -20,9 +20,10 @@ import { describe, expect, it } from "vitest";
 import { standInModels, unpaidPlanModels } from "../../../server/src/account-models.js";
 import { hostedCredentialsOf, type Paying, type PayingAccount, whatPays } from "../../../server/src/paying.js";
 import { connectedDefault } from "../../../server/src/sandbox/connected-default.js";
-import { windlassModels } from "../../../server/src/sandbox/harnesses.js";
+import { listedHarness, planAllowedAt, windlassModels } from "../../../server/src/sandbox/harnesses.js";
+import { connectionInputsOf } from "../state/connections";
 import { HARNESS_DISPLAY_ORDER } from "./acp";
-import { type ConnectionInputs, hostedCell, machineCell, paidBy, runPayer } from "./connections-page";
+import { type ConnectionInputs, hostedCell, machineCell, pageInputsOf, paidBy, runPayer } from "./connections-page";
 import { credentialRows } from "./connection-rows";
 
 const HOUR = 60 * 60 * 1000;
@@ -88,8 +89,9 @@ const profile = (id: SandboxProfile["id"]): SandboxProfile => ({
 	commandsCanReadAccessToken: false,
 	available: true,
 });
-type Agent = NonNullable<MachineSummary["harnesses"]>[number];
-const agent = (id: Agent["id"], signIn: Agent["signIn"], over: Partial<Agent> = {}): Agent => ({
+/** An agent as the machine's runner reports it, before the server applies the account to it. */
+type Reported = Omit<NonNullable<MachineSummary["harnesses"]>[number], "paysWith" | "platformKeys" | "machineSignIns">;
+const agent = (id: Reported["id"], signIn: Reported["signIn"], over: Partial<Reported> = {}): Reported => ({
 	id,
 	adapter: "",
 	image: "",
@@ -97,44 +99,55 @@ const agent = (id: Agent["id"], signIn: Agent["signIn"], over: Partial<Agent> = 
 	modes: ["default"],
 	...over,
 });
-const machine = (harnesses: Agent[]): MachineSummary => ({
-	machineId: "m1",
-	name: "laptop",
-	os: "linux",
-	arch: "x64",
-	runnerVersion: "1.0.0",
-	status: "online",
-	since: 1,
-	agents: 0,
-	sandboxes: [],
-	commandSandbox: null,
-	freeDiskBytes: null,
-	profiles: [profile("docker-hardened"), profile("docker-windlass-sandbox")],
-	allowedProfiles: ["docker-hardened"],
-	sendSecrets: false,
-	warnings: [],
-	egress: "open",
-	harnesses,
-});
+/** A machine as its runner reports it: the server lists it for each account (`listedFor`). */
+type Report = { agents: Reported[]; warnings?: MachineSummary["warnings"] };
 /** Codex signed in with ChatGPT on the machine, Claude Code there with no login of its own (Pay with decides). */
-const laptop = machine([
-	agent("codex", "token", { method: "chatgpt", machineMethod: "chatgpt" }),
-	agent("claude", "none", { method: "subscription" }),
-]);
+const laptop: Report = {
+	agents: [agent("codex", "token", { method: "chatgpt" }), agent("claude", "none", { method: "subscription" })],
+};
 /** Each agent signed in on the machine with a login of its own. */
-const everyAgent = machine([
-	agent("claude", "token", { method: "subscription" }),
-	agent("codex", "token", { method: "chatgpt", machineMethod: "chatgpt" }),
-	agent("opencode", "token", { method: "api-key", machineMethod: "api-key" }),
-]);
+const everyAgent: Report = {
+	agents: [
+		agent("claude", "token", { method: "subscription" }),
+		agent("codex", "token", { method: "chatgpt" }),
+		agent("opencode", "token", { method: "api-key" }),
+	],
+};
 /** Codex and Claude Code on the machine with no login of their own: Pay with decides there as hosted. */
-const throughPlatform = machine([
-	agent("codex", "none", { paysWith: true }),
-	agent("claude", "none", { paysWith: true }),
-]);
+const throughPlatform: Report = { agents: [agent("codex", "none"), agent("claude", "none")] };
+/** The same, behind a runner too old for the platform: refused at the launch. */
+const outdated: Report = { ...throughPlatform, warnings: [{ kind: "outdated" }] };
 
-type Fixture = { account: PayingAccount; machines: MachineSummary[]; catalog?: "unreadable" };
-const fixture = (a: PayingAccount, machines: MachineSummary[] = [], catalog?: "unreadable"): Fixture => ({
+/**
+ * The machine as the server lists it to this account (harnesses.ts `listedHarness`): its checked keys and the plans
+ * usable on a machine applied to each agent the runner reported.
+ */
+function listedFor(a: PayingAccount, report: Report): MachineSummary {
+	const saved = a.keys.filter(k => k.ok).map(k => k.provider);
+	const usable = a.plans.filter(p => p.ok && planAllowedAt(p.provider, a.plansAllowed, true)).map(p => p.provider);
+	return {
+		machineId: "m1",
+		name: "laptop",
+		os: "linux",
+		arch: "x64",
+		runnerVersion: "1.0.0",
+		status: "online",
+		since: 1,
+		agents: 0,
+		sandboxes: [],
+		commandSandbox: null,
+		freeDiskBytes: null,
+		profiles: [profile("docker-hardened"), profile("docker-windlass-sandbox")],
+		allowedProfiles: ["docker-hardened"],
+		sendSecrets: false,
+		warnings: report.warnings ?? [],
+		egress: "open",
+		harnesses: report.agents.map(entry => listedHarness(entry, saved, usable)),
+	};
+}
+
+type Fixture = { account: PayingAccount; machines: Report[]; catalog?: "unreadable" };
+const fixture = (a: PayingAccount, machines: Report[] = [], catalog?: "unreadable"): Fixture => ({
 	account: a,
 	machines,
 	...(catalog && { catalog }),
@@ -215,6 +228,11 @@ const accounts: [string, Fixture][] = [
 		"Codex Key only with the ChatGPT sign-in",
 		fixture(account({ plans: [chatgpt()], payWith: choose("codex", "key") })),
 	],
+	["a Claude plan, on a machine behind an outdated runner", fixture(account({ plans: [claude()] }), [outdated])],
+	[
+		"the ChatGPT sign-in, on a machine where Codex is missing",
+		fixture(account({ plans: [chatgpt()] }), [{ agents: [agent("claude", "none")] }]),
+	],
 	["nothing", fixture(account())],
 	["a machine with Codex signed in", fixture(account(), [laptop])],
 	["a machine with each agent signed in", fixture(account(), [everyAgent])],
@@ -271,16 +289,26 @@ function said(paying: Paying): string {
 
 // ---- the page's side -----------------------------------------------------------------------------------------------
 
-/** The fixture as state/connections.ts hands it to the page. */
-const inputsOf = (f: Fixture): ConnectionInputs => ({
-	keys: f.account.keys,
-	plans: { allowed: f.account.plansAllowed, plans: [...f.account.plans] },
-	chatgpt: chatgptUsable(f.account),
-	canConnectChatgpt: true,
-	machinesOffered: f.account.machinesOffered,
-	payWith: f.account.payWith,
-	...(f.account.hostedProfiles && { hostedProfiles: f.account.hostedProfiles }),
-});
+/** The fixture as the page receives it: the shared hook's own mapping (`connectionInputsOf`), then the page's. */
+const inputsOf = (f: Fixture): ConnectionInputs => {
+	const signedIn = f.account.plans.some(p => p.provider === "openai");
+	const shared = connectionInputsOf(
+		{ keys: f.account.keys, plans: { allowed: f.account.plansAllowed, plans: [...f.account.plans] } },
+		{ status: { connected: signedIn }, error: null },
+		false,
+		f.account.machinesOffered,
+	);
+	const inputs = pageInputsOf(shared, {
+		demo: false,
+		hostedProfiles: f.account.hostedProfiles ?? null,
+		payWith: f.account.payWith,
+	});
+	if (!inputs) throw new Error("the page has nothing to read");
+	return inputs;
+};
+
+/** The fixture's machines, as the server lists them to its account. */
+const machinesOf = (f: Fixture) => f.machines.map(report => listedFor(f.account, report));
 
 /** What the page says pays for `harness` at a place, in the same terms. */
 function pageSays(harness: HarnessId, f: Fixture, place: "hosted" | MachineSummary): string {
@@ -295,7 +323,7 @@ function pageSays(harness: HarnessId, f: Fixture, place: "hosted" | MachineSumma
 describe("the page says what the server would do", () => {
 	it.each(accounts)("for each agent, hosted and on a machine, with %s", (_, f) => {
 		for (const harness of HARNESS_DISPLAY_ORDER)
-			for (const place of ["hosted" as const, ...f.machines]) {
+			for (const place of ["hosted" as const, ...machinesOf(f)]) {
 				const where = place === "hosted" ? "hosted" : place.name;
 				const server = serverPays(harness, f, place);
 				expect([harness, where, pageSays(harness, f, place)]).toEqual([harness, where, said(server)]);
@@ -309,7 +337,7 @@ describe("the page says what the server would do", () => {
 	});
 
 	it.each(accounts)("for what each plan and key runs on Hosted, both ways, with %s", (_, f) => {
-		for (const row of credentialRows(inputsOf(f), null, f.machines)) {
+		for (const row of credentialRows(inputsOf(f), null, machinesOf(f))) {
 			if (row.state !== "on") continue;
 			// That credential alone, Pay with as saved: the agents the server pays for with it (or waits on it for).
 			const alone: Fixture = {
@@ -329,11 +357,11 @@ describe("the page says what the server would do", () => {
 		const connections = {
 			credentials: hostedCredentialsOf(f.account.keys, f.account.plans, f.account.plansAllowed),
 			chatgpt: { connected: chatgptUsable(f.account), plansAllowed: f.account.plansAllowed },
-			machines: f.machines,
+			machines: machinesOf(f),
 			hosted: hostedProfiles,
 		};
 		const chosen = connectedDefault(connections);
-		const place = (chosen.place && f.machines.find(m => m.machineId === chosen.place?.machine)) || "hosted";
+		const place = (chosen.place && machinesOf(f).find(m => m.machineId === chosen.place?.machine)) || "hosted";
 		const model = chosen.harness === "windlass" ? windlassModelAt(f, place !== "hosted") : null;
 		const server = said(serverPays(chosen.harness, f, place));
 		const line = runPayer(chosen.harness, model, place, inputsOf(f), NOW);
