@@ -1,6 +1,7 @@
 // agentSession owns one sandbox and its turns, keyed by [uid, sessionId].
 // The active turn holds credentials in memory. The timeline queue commits redacted items
 // and runner receipts in order so reconnects resume after the last durable sequence.
+import { errorText } from "../util.js";
 import { digest } from "../sandbox/snapshot-key.js";
 import { actor, event, UserError } from "rivetkit";
 import { PUBLISH_SESSION, publishUnaskedProblem, publishAsksEveryTime } from "../agent-publish.js";
@@ -324,8 +325,18 @@ function liveMeta(c: Ctx): SessionMeta {
  */
 async function windlassUnpaid(c: Ctx, meta: SessionMeta, model: string): Promise<UserError> {
 	const onMachine = meta.place.kind === "machine";
-	const sentence = await userActor(c, meta.uid).internalWindlassRefusal({ model, onMachine });
-	return new UserError(sentence ?? "Nothing can pay for this turn.", { code: "harness_signed_out" });
+	// The turn is refused either way; where the account's connections cannot be read, it says so rather than fail raw.
+	const sentence = await userActor(c, meta.uid)
+		.internalWindlassRefusal({ model, onMachine })
+		.catch((error: unknown) => {
+			console.warn(`[wlp] windlass.refusal_unread uid=${meta.uid} session=${meta.sessionId}: ${errorText(error)}`);
+			return null;
+		});
+	return new UserError(
+		sentence ??
+			`Nothing connected could be found to pay for ${model} with Windlass here. Check Connections, then try again.`,
+		{ code: "harness_signed_out" },
+	);
 }
 
 /**

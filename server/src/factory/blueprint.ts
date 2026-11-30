@@ -1727,6 +1727,11 @@ function considerCritic(c: Change) {
 	if (item.filedVia === "mcp")
 		return askPlan(c, "Automatic approval requires a plan filed by a planner whose tools only it can call.");
 	if (unsupportedParts(plan, completedKeys(item)).length) return askPlan(c);
+	// A part that cannot run where it is placed (nothing pays for its agent there, a machine that cannot run it) is
+	// the owner's to fix before anyone reviews the plan: said once, with the part and what to do.
+	const done = completedKeys(item);
+	const stuck = plan.subtasks.find(s => !done.has(s.key) && s.placementProblem);
+	if (stuck) return askPlan(c, `The part “${stuck.key}” can't run as placed. ${stuck.placementProblem}`);
 	if (
 		plan.singleSuggested &&
 		item.context &&
