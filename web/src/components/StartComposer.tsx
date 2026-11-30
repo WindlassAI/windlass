@@ -81,7 +81,6 @@ import { modeMenu } from "./Modes";
 import { codexModes } from "../../../server/src/sandbox/codex-modes.js";
 import {
 	anyOf,
-	hostedAgentProblem,
 	hostedPayer,
 	capabilitiesOf,
 	subtaskHarnessProblem,
@@ -103,7 +102,7 @@ import { ProviderLogo } from "./AgentLogos";
 import { SplitButton } from "./ui/Button";
 import { Tooltip } from "./ui/Tooltip";
 import { useSurface } from "./ui/useMediaQuery";
-import { itemAgentProblem, sessionAgentProblem } from "../lib/availability";
+import { hostedPickerProblem, itemAgentProblem, sessionAgentProblem } from "../lib/availability";
 import { machineLabel } from "../lib/machines";
 
 import { ITEM_MODE_WORDS, orchestrateProblem } from "../lib/feature";
@@ -559,10 +558,8 @@ export function StartComposer({
 	const wantedHarness =
 		harnessChoice ?? (item ? (destination?.harness ?? DEFAULT_AGENT) : (sessionDefault?.harness ?? defaultRun.agent));
 	const hostedProfile = placeProfiles.find(p => p.available && p.platformKeys);
-	// Keys that could not be read do not turn an agent chosen for Hosted into Windlass: the server judges what pays.
-	const keysUnread = keys === null && !connectionRead.reading;
 	const hostedProblem = (id: Exclude<HarnessId, "windlass">) =>
-		keysUnread && id === harnessChoice ? null : hostedAgentProblem(id, keys, !!hostedProfile);
+		hostedPickerProblem(id, keys, !!hostedProfile, connectionRead.reading);
 	/** Why an agent cannot do this work on a machine, in the isolation named or in any, as the server would say it. */
 	const machineProblemOf = item ? itemAgentProblem : sessionAgentProblem;
 	/** Why an agent cannot be used at the chosen place; null when it can. */
