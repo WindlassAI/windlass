@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { readGithubReturn } from "../state/github";
 import { PlatformError, type SessionFeed } from "./client";
 import { createMockClient, type MockClient } from "./mock";
+import { withChatgpt } from "../test/connected";
 
 const ada: AuthResult = {
 	token: "mock:user:u_ada:ada@example.com",
@@ -17,7 +18,7 @@ const demo: AuthResult = { token: "mock:demo:demo_1:", profile: { uid: "demo_1",
 
 let client: MockClient | null = null;
 const make = (options: Parameters<typeof createMockClient>[0] = {}): MockClient => {
-	client = createMockClient({ pace: 0, origin: "http://localhost:5193", ...options });
+	client = withChatgpt(createMockClient({ pace: 0, origin: "http://localhost:5193", ...options }));
 	return client;
 };
 afterEach(() => {

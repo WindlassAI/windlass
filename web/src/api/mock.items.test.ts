@@ -603,7 +603,7 @@ describe("the mock's work items", () => {
 	});
 
 	it("asks the person when an item's machine is removed, and then offers only handing over or giving up", async () => {
-		const mock = make("none", "full");
+		const mock = paying("none", "full");
 		const user = mock.user(auth);
 		const made = await user.createItem({
 			repository: { id: 7101 },
@@ -875,7 +875,7 @@ describe("the screenshots on an item's page", () => {
 });
 
 it("files an orchestrated feature, edits its budget by version, and lists the children under one feature", async () => {
-	const mock = make(),
+	const mock = paying(),
 		user = mock.user(auth);
 	try {
 		const made = await user.createItem({
@@ -909,7 +909,7 @@ it("files an orchestrated feature, edits its budget by version, and lists the ch
 });
 
 it("lets a designer exercise the single suggestion and re-plan decisions", async () => {
-	const mock = make(),
+	const mock = paying(),
 		user = mock.user(auth);
 	try {
 		const feature = await user.createItem({

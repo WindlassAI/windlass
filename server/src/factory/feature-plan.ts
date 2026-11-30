@@ -211,7 +211,16 @@ export function planScope(plan: FeaturePlanEdit): string {
 		plan.overflow ?? false,
 		plan.spec,
 		plan.subtasks.map(
-			({ budget, review, placementWait, resolved, placementProblem, requestedLargerSize, ...scope }) => scope,
+			({
+				budget,
+				review,
+				placementWait,
+				resolved,
+				placementProblem,
+				placementCannotRun,
+				requestedLargerSize,
+				...scope
+			}) => scope,
 		),
 	];
 	// A one-repository plan keeps the fingerprint it always had; a cross-repo one adds what was approved of its repositories.

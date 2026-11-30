@@ -13,10 +13,15 @@ import type {
 } from "@contract";
 import { useId, useState, type ReactNode } from "react";
 import { profilesForItems } from "../../../server/src/factory/default-place";
-import { hostedAgentProblem, itemProfiles, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
+import {
+	hostedAgentProblem,
+	itemProfiles,
+	machineHarness,
+	usesAccountModels,
+} from "../../../server/src/sandbox/harnesses.js";
 import type { ResolvedRun, RunSettings } from "../../../server/src/factory/resolve-run";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "../lib/acp";
-import { hostedItemAgentProblem, itemAgentProblem } from "../lib/availability";
+import { hostedItemAgentProblem, itemAgentProblem, windlassModelsAt, windlassProblem } from "../lib/availability";
 import { machineLabel, machineProfileName } from "../lib/machines";
 import { effortsOf, harnessOptions } from "../lib/models";
 import {
@@ -80,13 +85,16 @@ function useRunInputs() {
 	const machines = useMachines(!!info?.machines);
 	const models = useModels();
 	const keys = useHostedCredentials();
+	const connectionRead = useConnectionInputs();
 	const catalogs = useCatalogs(machines.list);
 	const list = machines.list ?? (info?.machines ? null : []);
-	const connections = useConnections(list ?? (machines.error === null ? null : []), useConnectionInputs());
+	const connections = useConnections(list ?? (machines.error === null ? null : []), connectionRead);
 	const keyProfile = !!info?.profiles.some(p => p.available && p.platformKeys);
 	const sizes = info?.hostedSizes ?? [];
 	const modelsOf = (run: Pick<ResolvedRun, "agent" | "place">): ModelList | null => {
-		if (usesAccountModels(run.agent)) return models.list;
+		// Windlass's as the server lists them at the run's place: a ChatGPT model only where the sign-in pays there.
+		if (usesAccountModels(run.agent))
+			return windlassModelsAt(models.list, connectionRead.inputs, run.place !== "hosted");
 		const place = run.place;
 		const at = typeof place === "object" ? list?.find(m => m.machineId === place.machine) : null;
 		const host =
@@ -99,14 +107,17 @@ function useRunInputs() {
 		agent: HarnessId,
 		place: ResolvedRun["place"],
 		profile: ResolvedRun["profile"],
+		model: ResolvedRun["model"],
 	): string | null => {
-		if (agent === "windlass") return null;
+		// What pays for Windlass at the run's place, as the launch check judges it.
+		if (usesAccountModels(agent)) return windlassProblem(connectionRead.inputs, model, place !== "hosted");
+		const acp = machineHarness(agent);
 		// The rule the server applies when an item is filed with these defaults, and what to do about it.
 		if (place === "hosted") {
-			if (!keys) return null;
+			if (!keys || !acp) return null;
 			return (
-				hostedAgentProblem(agent, keys, keyProfile) ??
-				(info ? hostedItemAgentProblem(info.profiles, keys, agent, profile ?? undefined) : null)
+				hostedAgentProblem(acp.id, keys, keyProfile, connectionRead.inputs?.plans.allowed ?? false) ??
+				(info ? hostedItemAgentProblem(info.profiles, keys, acp.id, profile ?? undefined) : null)
 			);
 		}
 		const machine = typeof place === "object" ? list?.find(m => m.machineId === place.machine) : null;
@@ -278,7 +289,7 @@ function AgentFields({
 	const windlass = run.agent === "windlass";
 	const model = run.model ?? "";
 	const efforts = effortsOf(list, model || (list?.defaultModel ?? ""));
-	const problem = inputs.agentProblem(run.agent, run.place, run.profile);
+	const problem = inputs.agentProblem(run.agent, run.place, run.profile, review?.reviewModel ?? run.model);
 	return (
 		<>
 			<div className="run-fields">
@@ -683,7 +694,7 @@ export function RepositoryOverrides({
 				title={planningTitle(run.agent).replace(/ with$/, "")}
 				value={[
 					run.agent === "windlass" ? null : `${HARNESS_NAMES[run.agent]} plans and reviews; Windlass:`,
-					runWords(planning, inputs.list, inputs.models.list, { place: false }),
+					runWords(planning, inputs.list, inputs.modelsOf(planning), { place: false }),
 				]
 					.filter(Boolean)
 					.join(" ")}
