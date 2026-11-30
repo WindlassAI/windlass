@@ -120,6 +120,12 @@ export interface ConnectOptions {
 	 * deployment's alone), so a session's connects always state it (agent-session/common.ts `connectOptions`).
 	 */
 	networkSetting?: RepositoryNetworkSetting | null;
+	/**
+	 * The session's network as it is now, read when the provider applies it rather than when the connect was
+	 * asked for, with the session's change number (`SessionMeta.networkSeq`): a connect that waited behind a
+	 * newer change applies the newest (e2b/sandboxes.ts `applyNetwork`).
+	 */
+	latestNetwork?: () => { network?: readonly string[]; networkSetting: RepositoryNetworkSetting | null; seq: number };
 	/** Whether this Docker sandbox has a private data volume (runner session-volumes capability). */
 	ownData?: boolean;
 }
@@ -134,6 +140,8 @@ export interface CreateSandboxInput {
 	network?: readonly string[];
 	/** As `ConnectOptions.networkSetting`; absent or null: as the deployment (a new sandbox has nothing to keep). */
 	networkSetting?: RepositoryNetworkSetting | null;
+	/** The session's change number for them (`SessionMeta.networkSeq`), so a later change is ordered after it. */
+	networkSeq?: number;
 	/** Machine slot units requested by an approved subtask. Omitted for a standard sandbox. */
 	size?: number;
 	/** Hosted size, defaulting to the smallest offered. */
@@ -214,7 +222,7 @@ export interface Sandboxes {
 		id: string,
 		hosts: readonly string[],
 		setting?: RepositoryNetworkSetting | null,
-		options?: { unheld?: boolean },
+		options?: { unheld?: boolean; seq?: number },
 	): Promise<boolean>;
 	/** The settings a repository may choose here (e2b/network.ts `networkChoices`), with why there are none where there are none. */
 	repositoryChoices?(): { choices: RepositoryNetworkSetting[]; reason?: string };

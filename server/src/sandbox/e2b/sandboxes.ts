@@ -86,7 +86,6 @@ import {
 	type HostedSize,
 	type HostedSizeOption,
 	isHostedSize,
-	isNetworkSetting,
 	outOfMemoryWords,
 	repositoryEgress,
 } from "../../contract.js";
@@ -108,11 +107,16 @@ export const META = {
 	harness: "wlp_harness",
 } as const;
 
-/** The repository setting a sandbox was made with (`META.networkSetting`); anything else reads as none. */
-function recordedSetting(metadata: Record<string, string>): RepositoryNetworkSetting | undefined {
-	const value = metadata[META.networkSetting];
-	return isNetworkSetting(value) ? value : undefined;
+/** What a sandbox's network is to be made of (`E2bProvider.networkTarget`): a setting, the repository's hosts, and the session's change number. */
+interface NetworkTarget {
+	setting: RepositoryNetworkSetting | undefined;
+	hosts: readonly string[];
+	seq?: number;
 }
+const targetArgs = (target: NetworkTarget): [readonly string[], RepositoryNetworkSetting | undefined] => [
+	target.hosts,
+	target.setting,
+];
 
 export function sandboxSize(metadata: Record<string, string>): HostedSize {
 	const named = metadata[META.size];
@@ -503,7 +507,7 @@ export class E2bSandboxHandle extends HostedGuest {
 		uid: string,
 		profile: SandboxProfileId,
 		approval: "auto" | "full",
-		private readonly network: Pick<E2bNetwork, "mode" | "hosts"> = { mode: "open", hosts: [] },
+		public network: Pick<E2bNetwork, "mode" | "hosts"> = { mode: "open", hosts: [] },
 		session?: string,
 	) {
 		super(id, uid, profile, approval, owner.settings, session);
@@ -647,8 +651,10 @@ export class E2bProvider implements HostedSandboxProvider {
 	 */
 	private readonly stated = new Map<
 		string,
-		{ setting: RepositoryNetworkSetting | null; hosts: readonly string[]; mode: E2bNetwork["mode"] }
+		{ setting: RepositoryNetworkSetting | null; hosts: readonly string[]; mode: E2bNetwork["mode"]; seq?: number }
 	>();
+	/** The `seq` of the newest change each sandbox was given (`applyNetwork`): an older one arriving late is dropped. */
+	private readonly appliedSeq = new Map<string, number>();
 	/** How long a command outside a turn may run before the sandbox is vouched for as for a turn (`E2bSandboxHandle.exec`). */
 	readonly holdCommandsAfterMs: number;
 	private readonly log: (line: string) => void;
@@ -792,10 +798,11 @@ export class E2bProvider implements HostedSandboxProvider {
 	private networkFor(
 		which: string,
 		extra: readonly string[] | undefined,
-		harness: string | undefined,
 		setting: RepositoryNetworkSetting | undefined,
+		harness: string | undefined,
 	): E2bNetwork {
-		const { network, dropped } = repositoryNetwork(withPlanHosts(this.network, harness), setting, extra);
+		const { network, dropped, refused } = repositoryNetwork(withPlanHosts(this.network, harness), setting, extra);
+		if (refused) throw new SandboxUserError(refused);
 		if (dropped.length > 0)
 			this.log(
 				`[wlp] e2b.network.dropped ${which}: ${dropped.length} of the repository's hosts left out, beyond the ${network.hosts.length} a sandbox may have (${dropped.slice(0, 5).join(", ")}${dropped.length > 5 ? ", …" : ""})`,
@@ -808,37 +815,101 @@ export class E2bProvider implements HostedSandboxProvider {
 	 * list and the pinned names, as a connect sets them. With `unheld`, a running sandbox nobody holds gets
 	 * E2B's list alone: `updateNetwork` neither starts nor extends it (no connect), and the names are pinned
 	 * again at its next connect; that is how a tighter setting reaches a running sandbox at once. A paused
-	 * one is left for its next connect. False when nothing was changed now.
+	 * one is left for its next connect. `seq` orders it against the sandbox's other changes (`applyNetwork`):
+	 * one older than what was given last is dropped. True only when E2B was given it, or when this server
+	 * gave the sandbox `open` itself and the change leaves it open.
 	 */
 	async applyEgress(
 		id: string,
 		hosts: readonly string[],
 		setting?: RepositoryNetworkSetting | null,
-		options: { unheld?: boolean } = {},
+		options: { unheld?: boolean; seq?: number } = {},
 	): Promise<boolean> {
-		const mode = repositoryEgress(this.network.mode, setting ?? undefined);
-		// Open, and never given anything else by this process: nothing to send, as before network modes.
-		if (mode === "open" && (this.stated.get(id)?.mode ?? "open") === "open") return true;
+		const target: NetworkTarget = {
+			setting: setting ?? undefined,
+			hosts,
+			...(options.seq !== undefined && { seq: options.seq }),
+		};
+		if (repositoryEgress(this.network.mode, target.setting) === "open" && this.stated.get(id)?.mode === "open")
+			return true;
 		const held = (this.known.get(id)?.holds ?? 0) > 0;
 		// Without `unheld`, only under a turn's hold: outside one nothing would count the time a connect adds.
 		if (!held && !options.unheld) return false;
-		return this.serial(id, async () => {
-			const info = await this.ours(id);
-			if (info === undefined || info.state !== "running") return false;
-			const network = this.networkFor(`id=${id}`, hosts, info.metadata[META.harness], setting ?? undefined);
-			try {
-				if ((this.known.get(id)?.holds ?? 0) > 0) {
-					const connection = await this.client.connect(id, this.settings.idleTimeoutMs);
-					if (connection === undefined) return false;
-					await this.client.updateNetwork(id, networkConfig(network));
-					await this.guestNetwork(connection, network);
-				} else await this.client.updateNetwork(id, networkConfig(network));
-			} catch (error) {
-				throw new Error(`could not change the sandbox's network: ${messageOf(error)}`);
+		const info = await this.ours(id);
+		if (info === undefined || info.state !== "running") return false;
+		const harness = info.metadata[META.harness];
+		try {
+			if ((this.known.get(id)?.holds ?? 0) > 0) {
+				const connection = await this.client.connect(id, this.settings.idleTimeoutMs);
+				if (connection === undefined) return false;
+				return (await this.applyNetwork(id, connection, harness, () => target)) !== null;
 			}
-			this.stated.set(id, { setting: setting ?? null, hosts: [...hosts], mode: network.mode });
-			this.log(`[wlp] e2b.network.changed id=${id}: ${network.mode}, ${network.hosts.length} hosts`);
-			return true;
+			return (await this.applyNetwork(id, null, harness, () => target)) !== null;
+		} catch (error) {
+			if (error instanceof SandboxUserError) throw error;
+			throw new Error(`could not change the sandbox's network: ${messageOf(error)}`);
+		}
+	}
+
+	/**
+	 * What a connect gives the sandbox: the session's network as it is when it is applied (`latestNetwork`), else
+	 * what the connect states, else what this server last gave the sandbox. When nothing is stated and nothing is
+	 * known (a server that restarted), the narrowest a repository can have: never the deployment's alone.
+	 */
+	private networkTarget(id: string, options: ConnectOptions): NetworkTarget {
+		const latest = options.latestNetwork?.();
+		if (latest) return { setting: latest.networkSetting ?? undefined, hosts: latest.network ?? [], seq: latest.seq };
+		if (options.networkSetting !== undefined)
+			return { setting: options.networkSetting ?? undefined, hosts: options.network ?? [] };
+		const last = this.stated.get(id);
+		if (last)
+			return {
+				setting: last.setting ?? undefined,
+				hosts: options.network ?? last.hosts,
+				...(last.seq !== undefined && { seq: last.seq }),
+			};
+		return { setting: "none", hosts: [] };
+	}
+
+	/**
+	 * Gives the sandbox a network, one step at a time per sandbox (`serial`). The target is read when the step
+	 * runs, not when it was asked for, so a connect that waited behind a change applies the newest; a target
+	 * whose `seq` is older than the one given last is dropped, so the last writer to E2B is always the newest.
+	 * With a connection, E2B's list and the pinned names; without one, E2B's list alone. Null when dropped.
+	 * Throws SandboxUserError where the setting cannot be given here (network.ts `refused`).
+	 */
+	private applyNetwork(
+		id: string,
+		connection: E2bConnection | null,
+		harness: string | undefined,
+		target: () => NetworkTarget,
+		handle?: E2bSandboxHandle,
+	): Promise<E2bNetwork | null> {
+		return this.serial(id, async () => {
+			const want = target();
+			const given = this.appliedSeq.get(id);
+			if (want.seq !== undefined && given !== undefined && want.seq < given) {
+				this.log(`[wlp] e2b.network.superseded id=${id}: change ${want.seq} is older than ${given}, given already`);
+				return null;
+			}
+			const network = this.networkFor(`id=${id}`, ...targetArgs(want), harness);
+			// Open to open, where this server gave it open itself: nothing to send, as before network modes.
+			if (!(network.mode === "open" && this.stated.get(id)?.mode === "open")) {
+				await this.client.updateNetwork(id, networkConfig(network));
+				if (connection) await this.guestNetwork(connection, network);
+			}
+			this.stated.set(id, {
+				setting: want.setting ?? null,
+				hosts: [...want.hosts],
+				mode: network.mode,
+				...(want.seq !== undefined && { seq: want.seq }),
+			});
+			if (want.seq !== undefined) this.appliedSeq.set(id, want.seq);
+			if (handle) handle.network = network;
+			this.log(
+				`[wlp] e2b.network.changed id=${id}: ${network.mode}, ${network.hosts.length} hosts${want.seq === undefined ? "" : `, change ${want.seq}`}`,
+			);
+			return network;
 		});
 	}
 
@@ -1055,8 +1126,8 @@ export class E2bProvider implements HostedSandboxProvider {
 		const network = this.networkFor(
 			`session=${input.sessionId}`,
 			input.network,
-			input.harness,
 			input.networkSetting ?? undefined,
+			input.harness,
 		);
 		const config = networkConfig(network);
 		await this.assertRoom();
@@ -1184,7 +1255,9 @@ export class E2bProvider implements HostedSandboxProvider {
 				setting: input.networkSetting ?? null,
 				hosts: [...(input.network ?? [])],
 				mode: network.mode,
+				...(input.networkSeq !== undefined && { seq: input.networkSeq }),
 			});
+			if (input.networkSeq !== undefined) this.appliedSeq.set(id, input.networkSeq);
 			// A workspace from a snapshot holds the repository as setup left it: it is not made again.
 			const init = await handle.exec(
 				["sh", "-c", selected?.hit ? "windlass --version" : INIT_WORKSPACE + " && windlass --version"],
@@ -1274,18 +1347,8 @@ export class E2bProvider implements HostedSandboxProvider {
 		}
 		const now = this.now();
 		const known = this.remember(info);
-		// The setting as the caller states it (null: as the deployment). A connect that states none gives what this
-		// process last gave the sandbox; when it gave nothing (a restart), the sandbox's network is left as it is.
-		const stated = options.networkSetting !== undefined;
-		const last = this.stated.get(id);
-		const setting = stated
-			? (options.networkSetting ?? undefined)
-			: last
-				? (last.setting ?? undefined)
-				: recordedSetting(info.metadata);
-		const repoHosts = options.network ?? (stated ? [] : (last?.hosts ?? []));
-		const network = this.networkFor(`id=${id}`, repoHosts, info.metadata[META.harness], setting);
-		const keepNetwork = !stated && last === undefined;
+		const harness = info.metadata[META.harness];
+		const network = this.networkFor(`id=${id}`, ...targetArgs(this.networkTarget(id, options)), harness);
 		const handle = new E2bSandboxHandle(
 			this,
 			connection,
@@ -1297,6 +1360,14 @@ export class E2bProvider implements HostedSandboxProvider {
 			info.metadata[META.session],
 		);
 		handle.size = size;
+		// Right after the hardening, before the leftovers are tidied and before anything of the session's: every
+		// connect gives the sandbox its network again, whatever E2B kept across a pause or a start from the disk.
+		try {
+			await this.applyNetwork(id, connection, harness, () => this.networkTarget(id, options), handle);
+		} catch (error) {
+			if (error instanceof SandboxUserError) throw error;
+			throw new Error(`could not set the sandbox's network: ${messageOf(error)}`);
+		}
 		if (restarted)
 			handle.notice =
 				memory === null ? RESTARTED_NOTICE : `${outOfMemoryWords(memory, this.settings.sizes)} ${RESTARTED_TAIL}`;
@@ -1323,29 +1394,6 @@ export class E2bProvider implements HostedSandboxProvider {
 			// A connect only ever pushes the timeout out.
 			if (known.holds === 0) known.deadline = Math.max(info.endAt, now + this.settings.idleTimeoutMs);
 		}
-		// The network the connect states (the deployment's, narrowed by the setting), whatever the sandbox was made with:
-		// E2B's configuration replaced as a whole and the names written again (a resume may have rewritten them).
-		// Metadata cannot be changed after create, so a sandbox once out of `open` is set at every stating connect.
-		// Open to open changes nothing, as before network modes. A connect that states nothing, on a sandbox this
-		// process gave nothing, changes nothing either: it cannot know a later, tighter setting, so it never loosens.
-		if (keepNetwork) {
-			if (info.metadata[META.network] || network.mode !== "open")
-				this.log(
-					`[wlp] e2b.network.kept id=${id}: a connect that states no setting leaves the sandbox's network as it is`,
-				);
-		} else if (info.metadata[META.network] || network.mode !== "open" || (last && last.mode !== "open")) {
-			try {
-				await this.serial(id, async () => {
-					await this.client.updateNetwork(id, networkConfig(network));
-					await this.guestNetwork(connection, network);
-				});
-			} catch (error) {
-				throw new Error(
-					`could not set the sandbox's network to ${network.mode === this.network.mode ? `WLP_E2B_NETWORK=${network.mode}` : `${network.mode} (its repository's setting)`}: ${messageOf(error)}`,
-				);
-			}
-		}
-		if (!keepNetwork) this.stated.set(id, { setting: setting ?? null, hosts: [...repoHosts], mode: network.mode });
 		return handle;
 	}
 
@@ -1411,6 +1459,7 @@ export class E2bProvider implements HostedSandboxProvider {
 		if (info === undefined) return;
 		await this.client.kill(id);
 		this.stated.delete(id);
+		this.appliedSeq.delete(id);
 		this.ended(info, "killed");
 		this.forget(id);
 	}
@@ -1749,6 +1798,14 @@ export class E2bProvider implements HostedSandboxProvider {
 			await this.client.pause(id).catch(() => undefined);
 			throw error;
 		});
+		// And given its network again before the turn starts: what this server last gave it, whatever E2B kept.
+		const harness = (await this.ours(id))?.metadata[META.harness];
+		await this.applyNetwork(id, connection, harness, () => this.networkTarget(id, {}), handle).catch(
+			async (error: unknown) => {
+				await this.client.pause(id).catch(() => undefined);
+				throw error;
+			},
+		);
 		handle.connection = connection;
 		known.runningSince = this.now();
 	}

@@ -282,12 +282,15 @@ const RESTRICTED = readE2bNetwork({ WLP_E2B_NETWORK: "restricted" });
 	);
 	const unnamed = readE2bNetwork({ WLP_GITHUB_URL: "http://git.example.internal" });
 	expect(
-		"an open deployment whose git host cannot be named still starts, and a repository that narrows gets nothing rather than more",
+		"an open deployment whose git host cannot be named still starts; a setting that narrows it, or the fail-closed `none`, is refused with a sentence, never given as a network with no model and no git host",
 		unnamed.mode === "open" &&
 			unnamed.parts === undefined &&
-			repositoryNetwork(unnamed, "listed", ["registry.example.com"]).network.mode === "none" &&
-			repositoryNetwork(unnamed, "listed", ["registry.example.com"]).network.hosts.length === 0 &&
-			repositoryNetwork(unnamed, null, []).network === unnamed,
+			(["listed", "none", "restricted"] as const).every(setting =>
+				/WLP_GITHUB_URL/.test(repositoryNetwork(unnamed, setting, ["registry.example.com"]).refused ?? ""),
+			) &&
+			repositoryNetwork(unnamed, null, []).network === unnamed &&
+			repositoryNetwork(unnamed, null, []).refused === undefined &&
+			repositoryNetwork(RESTRICTED, "none", []).refused === undefined,
 	);
 	const planned = withPlanHosts(RESTRICTED, "claude");
 	const planHosts = planned.hosts.filter(host => !RESTRICTED.hosts.includes(host));

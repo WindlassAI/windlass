@@ -180,9 +180,17 @@ import {
 	sandboxChanged,
 	busy,
 	PlanWaitError,
-	freshConnectOptions,
-	refreshNetwork,
 } from "./agent-session/common.js";
+import {
+	type NetworkOutcome,
+	applyNetworkNow,
+	keepNetwork,
+	networkTicket,
+	refreshNetwork,
+	sandboxesOf,
+	sessionConnectOptions,
+	sessionVoice,
+} from "./agent-session/network.js";
 import { PAY_WITH_HARNESSES } from "../pay-with.js";
 import type { PayerAnswer } from "./user-payer.js";
 import { readSecrets, sessionRedactor } from "./agent-session/secrets.js";
@@ -2109,7 +2117,6 @@ export const agentSession = actor({
 			setupReap: null,
 			startClock: null,
 			hostsAllowed: new Map(),
-			networkFreshAt: 0,
 		};
 	},
 
@@ -2205,7 +2212,9 @@ export const agentSession = actor({
 				if (sandboxId)
 					c.vars.setupReap = c.keepAwake(
 						layerOf(c, meta)
-							.then(async ({ sandboxes }) => stopCutOffSetup(sandboxes, sandboxId, await freshConnectOptions(c, meta)))
+							.then(async ({ sandboxes }) =>
+								stopCutOffSetup(sandboxes, sandboxId, await sessionConnectOptions(c, meta)),
+							)
 							.then(
 								swept => {
 									if (swept) console.log(`[wlp] setup.reaped session=${meta.sessionId} sandbox=${sandboxId}`);
@@ -2987,6 +2996,7 @@ export const agentSession = actor({
 				throw new UserError("Repository network settings apply to restricted hosted sandboxes.", {
 					code: "bad_network",
 				});
+			const ticket = networkTicket(c);
 			const answer = await userActor(c, meta.uid).internalAllowHost({ sessionId: meta.sessionId, host, by });
 			if (!answer.allowed) {
 				note(
@@ -2998,9 +3008,7 @@ export const agentSession = actor({
 				return { network: answer.network, applied: false };
 			}
 			// The session's whole network, combined as a turn's start does it: in a cross-repo session another repository may not allow it.
-			meta.networkHosts = answer.hosts.length > 0 ? answer.hosts : undefined;
-			meta.networkSetting = answer.setting ?? undefined;
-			c.vars.networkFreshAt = Date.now();
+			keepNetwork(c, meta, answer, ticket);
 			const reached = answer.hosts.includes(host);
 			if (reached) c.vars.hostsAllowed.set(host, Date.now());
 			let applied = false;
@@ -3010,8 +3018,9 @@ export const agentSession = actor({
 			if (meta.sandboxId && turn && !turn.closed) {
 				try {
 					applied =
-						(await sandboxes.setNetwork?.(meta.sandboxId, meta.networkHosts ?? [], meta.networkSetting ?? null)) ??
-						false;
+						(await sandboxes.setNetwork?.(meta.sandboxId, meta.networkHosts ?? [], meta.networkSetting ?? null, {
+							seq: meta.networkSeq ?? 0,
+						})) ?? false;
 				} catch (error) {
 					c.log.warn({ msg: "could not change the running sandbox's network", error: describeError(error) });
 				}
@@ -3373,28 +3382,14 @@ export const agentSession = actor({
 		 * hold with the names pinned again, otherwise E2B's list alone, which neither starts nor extends it. A
 		 * paused sandbox gets it at its next connect, which reads it again.
 		 */
-		internalNetworkChanged: async (c): Promise<void> => {
+		internalNetworkChanged: async (c): Promise<NetworkOutcome> => {
 			requireService(c);
 			const meta = liveMeta(c);
-			if (meta.place.kind !== "hosted") return;
-			await refreshNetwork(c, meta);
-			publish(c);
-			await persist(c);
-			if (!meta.sandboxId) return;
-			const { sandboxes } = await layerOf(c, meta);
-			try {
-				const applied = await sandboxes.setNetwork?.(
-					meta.sandboxId,
-					meta.networkHosts ?? [],
-					meta.networkSetting ?? null,
-					{
-						unheld: true,
-					},
-				);
-				console.log(`[wlp] network.pushed session=${meta.sessionId} applied=${applied === true}`);
-			} catch (error) {
-				c.log.warn({ msg: "could not give the running sandbox its changed network", error: describeError(error) });
-			}
+			if (meta.place.kind !== "hosted") return "later";
+			const voice = sessionVoice(c, meta);
+			await refreshNetwork(c, meta, voice, sandboxesOf(c, meta));
+			voice.saved();
+			return await applyNetworkNow(c, meta, await sandboxesOf(c, meta)(), voice);
 		},
 
 		/** Only `user` asks, for a session of its own (`continueSession`): the actor's key holds the user's id. */

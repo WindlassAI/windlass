@@ -2,7 +2,7 @@ import { NETWORK_PRESETS, type NetworkProposal, type RepositoryNetwork, reposito
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { NetworkSetting, ProposalItem, WideHostNote, reachSentence } from "./Network";
+import { NetworkSetting, ProposalItem, WideHostNote, pushedWords, reachSentence } from "./Network";
 
 const preset = (id: string) => NETWORK_PRESETS.find(item => item.id === id);
 const render = (proposal: NetworkProposal) =>
@@ -139,4 +139,23 @@ it("names the narrowed reach under an open deployment", () => {
 		"This repository's hosted sandboxes reach: api.openai.com, github.com, registry.example.com.",
 	);
 	expect(control(read)).toContain("Only this list");
+});
+
+it("says what a save did to the agents' sandboxes, and makes one that could not be given it visible", () => {
+	expect(pushedWords(undefined)).toEqual({ tone: "good", text: "Saved." });
+	expect(pushedWords({ now: 2, later: 1, failed: 0, pending: 0 })).toEqual({
+		tone: "good",
+		text: "Saved. 2 running sandboxes of your agents here got it now; 1 kept sandbox gets it when it starts again.",
+	});
+	expect(pushedWords({ now: 0, later: 0, failed: 0, pending: 0 }).text).toContain("each gets it at its next turn");
+	const failed = pushedWords({ now: 1, later: 0, failed: 1, pending: 0 });
+	expect(failed.tone).toBe("bad");
+	expect(failed.text).toContain("1 running sandbox could not be given it now");
+	expect(pushedWords({ now: 0, later: 0, failed: 0, pending: 1 }).text).toContain("had not answered yet");
+});
+
+it("keeps the runner's flag whole, and drops the old 'too' from the setup warning", () => {
+	const html = control(network("none", closedReach), true);
+	expect(html).toContain('<code class="repo-network-flag">--egress</code>');
+	expect(html).toContain("it reaches only the hosts above, so an install");
 });

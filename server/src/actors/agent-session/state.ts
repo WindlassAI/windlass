@@ -161,8 +161,10 @@ export interface SessionMeta {
 	setupDue?: string | null;
 	// Include hosts allowed after the turn read the repository list.
 	networkHosts?: string[];
-	/** The repository's narrower network setting as the last turn read it (`SealedSecrets.networkSetting`); absent: as the deployment. */
+	/** The repository's narrower network setting as the session last read it (`SealedSecrets.networkSetting`, agent-session/network.ts); absent: as the deployment. */
 	networkSetting?: RepositoryNetworkSetting;
+	/** The session's change number for its network: one more each time a read is kept (agent-session/network.ts `keepNetwork`). */
+	networkSeq?: number;
 	/** The blocked hosts the timeline named for the sandbox it has now: each is named once per sandbox (`noteBlockedHosts`). */
 	hostsNoted?: string[];
 	/** Lifetime totals and a monotone receipt for the item actor. */
@@ -328,6 +330,8 @@ export interface HeldSecrets {
 	networkSetting?: RepositoryNetworkSetting;
 	/** When they were asked for: a host allowed from the session after this is not in them (`SessionVars.hostsAllowed`). */
 	networkAt?: number;
+	/** Its ticket among the session's reads of the network (agent-session/network.ts `networkTicket`). */
+	networkTicket?: number;
 	redactor: Redactor;
 }
 
@@ -405,8 +409,13 @@ export interface SessionVars {
 	startClock: StartClock | null;
 	// Preserve concurrent allowHost additions newer than the turn's network list.
 	hostsAllowed: Map<string, number>;
-	/** When `meta.networkSetting` and `meta.networkHosts` were last read outside a turn's secrets (`freshConnectOptions`, a changed setting): a turn's older read does not replace them. */
-	networkFreshAt: number;
+	/** The last ticket given to a read of the network, and the newest whose answer was kept (agent-session/network.ts). */
+	networkIssued?: number;
+	networkKept?: number;
+	/** The network could not be read and was narrowed to `none` until it can (`refreshNetwork`). */
+	networkDegraded?: boolean;
+	/** The background read that tries again after a failed one. */
+	networkRetry?: ReturnType<typeof setTimeout> | null;
 }
 
 /** What the helpers below need of an actor context; every hook's and action's `c` fits. */

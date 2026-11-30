@@ -213,6 +213,8 @@ describe("the mock's repository page", () => {
 		expect(saved.choices).toEqual(["listed", "none"]);
 		expect(saved.reach?.hosts).toContain("registry.npmjs.org");
 		const listed = await user.saveRepositoryNetworkSetting(7101, "listed");
+		// What the save did to the agents' sandboxes on the repository, for the page to say.
+		expect(listed.pushed).toEqual(expect.objectContaining({ failed: 0, pending: 0 }));
 		expect(listed.reach?.mode).toBe("restricted");
 		expect(listed.reach?.hosts).toContain("registry.example.com");
 		expect(listed.reach?.hosts).not.toContain("registry.npmjs.org");
@@ -220,8 +222,8 @@ describe("the mock's repository page", () => {
 		const closed = await user.saveRepositoryNetworkSetting(7101, "none");
 		expect(closed.reach).toEqual({
 			mode: "none",
-			base: ["github.com", "model-relay.example.com"],
-			hosts: ["github.com", "model-relay.example.com"],
+			base: ["github.com", "memory-bucket.example.com", "model-relay.example.com"],
+			hosts: ["github.com", "memory-bucket.example.com", "model-relay.example.com"],
 		});
 		expect((await refusal(user.saveRepositoryNetworkSetting(7101, "restricted"))).reason).toBe("bad_network");
 		expect((await user.saveRepositoryNetworkSetting(7101, null)).setting).toBe(null);

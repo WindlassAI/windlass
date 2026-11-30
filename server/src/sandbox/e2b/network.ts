@@ -181,6 +181,10 @@ export function readE2bNetwork(env: NodeJS.ProcessEnv = process.env, relay = e2b
 	}
 }
 
+/** Why a narrower network is refused where the platform's hosts cannot be named (`parts` absent), in words fit to show. */
+export const CANNOT_NARROW =
+	"This repository's hosted sandboxes are to be narrower than this deployment's open network (by its setting, or because the setting could not be read), but this deployment's git host is not an https address with a DNS name (WLP_GITHUB_URL), so a narrower network could not reach the model or the git host. The sandbox was not used. Ask the deployment's operator, or start the agent on a machine of yours.";
+
 /**
  * The settings a repository may choose on this deployment, and why there are none where there are none:
  * in `none` nothing narrows, and in `open` without the platform's hosts (`parts`) every setting would give
@@ -219,10 +223,11 @@ export function repositoryNetwork(
 	deployment: E2bNetwork,
 	setting: RepositoryNetworkSetting | null | undefined,
 	extra: readonly string[] | undefined,
-): { network: E2bNetwork; dropped: string[] } {
+): { network: E2bNetwork; dropped: string[]; refused?: string } {
 	if (!narrowsNetwork(deployment.mode, setting)) return withHosts(deployment, extra);
 	const { maxHosts, parts } = deployment;
-	if (!parts) return { network: { mode: "none", hosts: [], maxHosts }, dropped: [] };
+	// Without the platform's hosts a narrower network would have no model and no git host: refused, not given.
+	if (!parts) return { network: { mode: "none", hosts: [], maxHosts }, dropped: [], refused: CANNOT_NARROW };
 	if (setting === "none")
 		return { network: { mode: "none", hosts: sorted(parts.platform), maxHosts, parts }, dropped: [] };
 	const hosts = setting === "restricted" ? [...parts.platform, ...parts.presets] : parts.platform;

@@ -299,6 +299,13 @@ export interface RepositoryNetwork {
 	choicesNote?: string;
 	/** What this repository's hosted sandboxes reach with the setting and the list: `base` without the list, `hosts` with it. Null where hosted sandboxes have no list of hosts. */
 	reach: { mode: EgressMode; base: string[]; hosts: string[] } | null;
+	/**
+	 * After a save: what happened to your hosted agents' sandboxes on it. `now`: running sandboxes given it at
+	 * once; `later`: kept ones that get it when they start again; `failed`: running ones that could not be given
+	 * it now (tried again in the background, and given it at their next connect at the latest); `pending`: ones
+	 * that had not answered when the save returned (they go on in the background).
+	 */
+	pushed?: { now: number; later: number; failed: number; pending: number };
 	/** What is saved: preset ids ("@playwright") and exact host names, in the order they were added. */
 	entries: string[];
 	/** The hosts they come to, sorted, each once. */

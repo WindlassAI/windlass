@@ -478,7 +478,7 @@ export interface SessionInternal {
 	internalDisconnectRevoked(generation: number): Promise<void>;
 	internalSummary(): Promise<SessionSummary>;
 	/** Its repository's network setting or list changed: read it again and apply it to a running sandbox at once (repository-network.ts). */
-	internalNetworkChanged(): Promise<void>;
+	internalNetworkChanged(): Promise<"applied" | "later" | "failed">;
 	/** What a new session continuing this one starts from. Refused (`UserError`) while a turn runs, and for a session that cannot be continued. */
 	internalForkSource(): Promise<ForkSource>;
 	internalRename(title: string): Promise<SessionSummary>;

@@ -46,7 +46,7 @@ export interface HostedSandboxProvider {
 		id: string,
 		hosts: readonly string[],
 		setting?: RepositoryNetworkSetting | null,
-		options?: { unheld?: boolean },
+		options?: { unheld?: boolean; seq?: number },
 	): Promise<boolean>;
 }
 
@@ -97,7 +97,7 @@ export class HostedSandboxes implements Sandboxes {
 		id: string,
 		hosts: readonly string[],
 		setting?: RepositoryNetworkSetting | null,
-		options?: { unheld?: boolean },
+		options?: { unheld?: boolean; seq?: number },
 	) {
 		return this.provider.applyEgress(id, hosts, setting, options);
 	}

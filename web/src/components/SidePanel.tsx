@@ -232,16 +232,23 @@ function WhereItRuns({
 				<span className="panel-where-place" title={place}>
 					{place}
 				</span>
-				<span className="panel-where-profile" title="How commands are isolated">
-					{profile.name} isolation
-				</span>
 				{size ? <span className="panel-where-size">{size}</span> : null}
 			</p>
-			{network ? (
-				<p className="panel-network">
-					<span className="panel-network-label">Network</span> {network}
-				</p>
-			) : null}
+			{/* Two facts, each labelled: how commands are isolated, and what the sandbox reaches. */}
+			<dl className="panel-facts-pair">
+				<div className="panel-fact-row">
+					<dt className="panel-network-label">Isolation:</dt>
+					<dd>
+						<span className="panel-where-profile">{profile.name}</span>
+					</dd>
+				</div>
+				{network ? (
+					<div className="panel-fact-row">
+						<dt className="panel-network-label">Network:</dt>
+						<dd className="panel-network">{network}</dd>
+					</div>
+				) : null}
+			</dl>
 			<IsolationOutcomes
 				outcomes={isolationOutcomes(profile, claude, summary.place.kind === "machine" ? egress : undefined)}
 			/>

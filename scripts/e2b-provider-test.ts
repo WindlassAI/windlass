@@ -2407,10 +2407,13 @@ await section("network modes", async () => {
 	w.fake.calls.length = 0;
 	await reopened.connect(id);
 	expect(
-		"after the restart, a connect that states nothing leaves the sandbox as it is: it never loosens one",
-		callsOf(w.fake, "updateNetwork").length === 0 && w.fake.sandboxes.get(id)?.network !== null,
+		"after the restart, a connect that states nothing gives the narrowest a repository can have: never the deployment's alone",
+		callsOf(w.fake, "updateNetwork").length === 1 &&
+			JSON.stringify(w.fake.sandboxes.get(id)?.network?.allowOut) === JSON.stringify(open.parts?.platform),
+		callsOf(w.fake, "updateNetwork").join(),
 	);
 	// A session's connect states its network (`connectOptions`): as the deployment, now open.
+	w.fake.calls.length = 0;
 	await reopened.connect(id, { networkSetting: null });
 	const roots = (w.machines.get(id)?.commands ?? []).filter(entry => entry.options.root);
 	expect(
@@ -2645,16 +2648,16 @@ await section("network modes", async () => {
 		t.fake.calls.length = 0;
 		await restarted.connect(tid);
 		expect(
-			"after a restart, a bare connect leaves the sandbox's network as it is: nothing is sent to E2B",
-			callsOf(t.fake, "updateNetwork").length === 0 && JSON.stringify(t.fake.sandboxes.get(tid)?.network) === before,
+			"after a restart, a bare connect gives the narrowest a repository can have (the platform's hosts), never the deployment's presets",
+			before.includes("registry.example.com") && JSON.stringify(allowOf(tid)) === platform,
+			allowOf(tid).join(","),
 		);
 		t.fake.calls.length = 0;
 		const swept = await stopCutOffSetup(restarted, tid);
 		expect(
 			"a setup cut off by a restart is stopped on wake without loosening the sandbox, even by a caller that states nothing",
-			swept &&
-				callsOf(t.fake, "updateNetwork").length === 0 &&
-				JSON.stringify(t.fake.sandboxes.get(tid)?.network) === before,
+			swept && JSON.stringify(allowOf(tid)) === platform,
+			allowOf(tid).join(","),
 		);
 		const sweptStated = await stopCutOffSetup(restarted, tid, { networkSetting: "none" });
 		expect(
@@ -2738,7 +2741,7 @@ await section("network modes", async () => {
 		await oRestarted.connect(oid);
 		await stopCutOffSetup(oRestarted, oid);
 		expect(
-			"open deployment: neither a bare connect nor a setup stopped after a restart reopens a narrowed sandbox",
+			"open deployment: neither a bare connect nor a setup stopped after a restart reopens a narrowed sandbox: they give it the platform's hosts",
 			o.fake.sandboxes.get(oid)?.network?.denyOut.includes("0.0.0.0/0") === true,
 		);
 		await o.sandboxes.connect(oid, { networkSetting: null });
@@ -2746,6 +2749,155 @@ await section("network modes", async () => {
 			"the setting cleared on an open deployment, stated: the next connect opens the sandbox again",
 			o.fake.sandboxes.get(oid)?.network === null,
 		);
+
+		// Across a restart on an open deployment: a stating connect that loosens reaches E2B, and a change is
+		// never said to be applied where this server does not know the sandbox is open.
+		await o.sandboxes.connect(oid, { networkSetting: "none" });
+		const oAgain = e2bSandboxes(o.fake, SETTINGS, { log: () => {}, now: () => o.clock.now, sleep: async () => {} });
+		o.fake.calls.length = 0;
+		expect(
+			"after a restart, a loosening pushed to a sandbox nobody holds is given to E2B, not claimed",
+			(await oAgain.setNetwork(oid, [], null, { unheld: true })) &&
+				callsOf(o.fake, "updateNetwork").length === 1 &&
+				o.fake.sandboxes.get(oid)?.network === null,
+			o.fake.calls.join(" | "),
+		);
+		await o.sandboxes.connect(oid, { networkSetting: "none" });
+		const oThird = e2bSandboxes(o.fake, SETTINGS, { log: () => {}, now: () => o.clock.now, sleep: async () => {} });
+		await oThird.connect(oid, { networkSetting: null });
+		expect(
+			"after a restart, a stating connect that loosens a sandbox narrowed since its creation opens it",
+			o.fake.sandboxes.get(oid)?.network === null,
+		);
+
+		// The operator narrows the deployment across a restart: a bare connect does not leave a sandbox open.
+		const wide = world();
+		const wideId = await wide.make();
+		const narrowed = e2bSandboxes(
+			wide.fake,
+			{ ...SETTINGS, network: restricted },
+			{ log: () => {}, now: () => wide.clock.now, sleep: async () => {} },
+		);
+		await narrowed.connect(wideId);
+		expect(
+			"open became restricted across a restart: a bare connect gives the sandbox the platform's hosts, not open",
+			JSON.stringify(wide.fake.sandboxes.get(wideId)?.network?.allowOut) === platform,
+		);
+	}
+
+	// Where the git host cannot be named, a narrower network would have no model and no git host: refused with a sentence.
+	{
+		const http = world({ network: readE2bNetwork({ WLP_GITHUB_URL: "http://git.example.internal" }) });
+		let refused = "";
+		await http.sandboxes
+			.create({ uid: "u1", sessionId: "s-http", profile: "e2b", networkSetting: "none" })
+			.catch((error: unknown) => (refused = error instanceof Error ? error.message : String(error)));
+		expect(
+			"an open deployment with an http git host: a narrowed or fail-closed sandbox is not made, and the sentence says why",
+			/WLP_GITHUB_URL/.test(refused) && /was not used/.test(refused) && http.fake.sandboxes.size === 0,
+			refused,
+		);
+	}
+
+	// Ordering: a connect that waited behind a change applies the newest; an older change arriving late is dropped.
+	{
+		const q = world({ network: restricted });
+		const allowOf = (id: string) => q.fake.sandboxes.get(id)?.network?.allowOut ?? [];
+		const platform = JSON.stringify(restricted.parts?.platform);
+		const qid = await q.sandboxes.create({
+			uid: "u1",
+			sessionId: "s-race",
+			profile: "e2b",
+			network: ["registry.example.com"],
+			networkSetting: "listed",
+			networkSeq: 1,
+		});
+		await q.sandboxes.suspend(qid);
+		// The session's network, as its `meta` holds it: the connect reads it when it applies.
+		let current = { network: ["registry.example.com"], networkSetting: "listed" as "listed" | "none" | null, seq: 1 };
+		const gate = Promise.withResolvers<void>();
+		const realConnect = q.fake.connect.bind(q.fake);
+		let held = true;
+		q.fake.connect = async (...args: Parameters<typeof realConnect>) => {
+			if (held) {
+				held = false;
+				await gate.promise;
+			}
+			return realConnect(...args);
+		};
+		const connecting = q.sandboxes.connect(qid, {
+			network: current.network,
+			networkSetting: current.networkSetting,
+			latestNetwork: () => current,
+		});
+		await new Promise(done => setTimeout(done, 10));
+		// A save narrows it while the connect waits: the push finds the sandbox paused and leaves it for the connect.
+		current = { network: [], networkSetting: "none", seq: 2 };
+		const pushed = await q.sandboxes.setNetwork(qid, [], "none", { unheld: true, seq: 2 });
+		gate.resolve();
+		await connecting;
+		expect(
+			"a connect held open while a save narrows the setting gives the sandbox the narrowest when it applies, not what it was asked with",
+			!pushed && JSON.stringify(allowOf(qid)) === platform,
+			allowOf(qid).join(","),
+		);
+		q.fake.calls.length = 0;
+		expect(
+			"an older change arriving after a newer one was given is dropped: E2B is not called",
+			!(await q.sandboxes.setNetwork(qid, ["registry.example.com"], "listed", { unheld: true, seq: 1 })) &&
+				callsOf(q.fake, "updateNetwork").length === 0 &&
+				JSON.stringify(allowOf(qid)) === platform,
+		);
+		// Two changes racing, loosen then tighten and tighten then loosen: the last asked is the last given.
+		const both = await Promise.all([
+			q.sandboxes.setNetwork(qid, ["registry.example.com"], "listed", { unheld: true, seq: 3 }),
+			q.sandboxes.setNetwork(qid, [], "none", { unheld: true, seq: 4 }),
+		]);
+		const tightLast = JSON.stringify(allowOf(qid)) === platform;
+		await Promise.all([
+			q.sandboxes.setNetwork(qid, [], "none", { unheld: true, seq: 6 }),
+			q.sandboxes.setNetwork(qid, ["registry.example.com"], "listed", { unheld: true, seq: 5 }),
+		]);
+		expect(
+			"two changes racing converge on the newest, in either order",
+			both.every(Boolean) && tightLast && JSON.stringify(allowOf(qid)) === platform,
+			allowOf(qid).join(","),
+		);
+	}
+
+	// Every resume gives the sandbox its network again, whatever E2B kept: a connect and the plan's-hour `refresh`.
+	{
+		const r = world({ network: restricted });
+		const allowOf = (id: string) => r.fake.sandboxes.get(id)?.network?.allowOut ?? [];
+		const platform = JSON.stringify(restricted.parts?.platform);
+		const id = await r.sandboxes.create({ uid: "u1", sessionId: "s-resume", profile: "e2b", networkSetting: "none" });
+		await r.sandboxes.suspend(id);
+		// E2B forgets the sandbox's configuration across the pause.
+		r.fake.sandboxes.get(id)!.network = null;
+		const handle = (await r.sandboxes.connect(id, { networkSetting: "none" })) as E2bSandboxHandle;
+		expect(
+			"a resume by connect gives it its network again",
+			JSON.stringify(allowOf(id)) === platform,
+			allowOf(id).join(","),
+		);
+		r.fake.sandboxes.get(id)!.endAt = Number.MAX_SAFE_INTEGER;
+		r.clock.now += 20 * MINUTE;
+		r.fake.sandboxes.get(id)!.network = null;
+		const machine = r.machines.get(id)!;
+		machine.commands.length = 0;
+		r.fake.calls.length = 0;
+		const release = await handle.holdForTurn();
+		const order = r.fake.calls
+			.filter(call => /^(pause|connect|updateNetwork|setTimeout) /.test(call))
+			.map(call => call.split(" ")[0]);
+		expect(
+			"the plan's-hour refresh pauses, resumes, and gives the network and the pinned names again before the turn",
+			order.join() === "pause,connect,updateNetwork,setTimeout" &&
+				JSON.stringify(allowOf(id)) === platform &&
+				machine.commands.some(entry => entry.options.root && entry.command.includes("wlp-network none")),
+			order.join(),
+		);
+		await release();
 	}
 
 	// What the user reads.

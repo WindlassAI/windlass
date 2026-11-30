@@ -1,7 +1,6 @@
 // Errors and small helpers shared by the agent-session modules.
 import type { RepositoryNetworkSetting } from "../../contract.js";
 import type { StoredConnection } from "../../github/repos.js";
-import { setupProjectOf } from "../../setup-command.js";
 import { userActor } from "../internal.js";
 import type { InboxRow } from "../session-inbox.js";
 import type { SessionMeta, Ctx } from "./state.js";
@@ -44,42 +43,30 @@ export function tail(text: string, lines = 6, chars = 800): string {
  * list allows, and its setting, always stated (null: as the deployment). A connect that states no setting
  * keeps what the sandbox has (e2b/sandboxes.ts `acquire`), so a hosted session never leaves it out.
  */
-export function connectOptions(meta: SessionMeta): {
+export function connectOptions(
+	meta: SessionMeta,
+	c?: { vars: { meta: SessionMeta | null } },
+): {
 	network?: string[];
 	networkSetting?: RepositoryNetworkSetting | null;
+	latestNetwork?: () => { network?: string[]; networkSetting: RepositoryNetworkSetting | null; seq: number };
 } {
 	if (meta.place.kind !== "hosted") return {};
 	return {
 		...(meta.networkHosts && meta.networkHosts.length > 0 && { network: meta.networkHosts }),
 		networkSetting: meta.networkSetting ?? null,
+		// Read when the provider applies it: a change that arrived while the connect waited is the one given.
+		...(c && {
+			latestNetwork: () => {
+				const now = c.vars.meta ?? meta;
+				return {
+					...(now.networkHosts && { network: now.networkHosts }),
+					networkSetting: now.networkSetting ?? null,
+					seq: now.networkSeq ?? 0,
+				};
+			},
+		}),
 	};
-}
-
-/**
- * The session's network read again (`internalSessionNetwork` of `user`) into its state: what a connect
- * between turns, and a changed setting, use instead of the last turn's read. When it cannot be read, a
- * session on a repository fails closed to `none` without its list (the platform's own hosts, GitHub among
- * them, so a publish still pushes) rather than keeping what may be wider than the setting now.
- */
-export async function refreshNetwork(c: Ctx, meta: SessionMeta): Promise<void> {
-	if (meta.place.kind !== "hosted" || !setupProjectOf(meta)) return;
-	const read = await userActor(c, meta.uid)
-		.internalSessionNetwork(meta.sessionId)
-		.catch(() => null);
-	if (read) {
-		meta.networkSetting = read.setting ?? undefined;
-		meta.networkHosts = read.hosts.length > 0 ? read.hosts : undefined;
-	} else {
-		meta.networkSetting = "none";
-		meta.networkHosts = undefined;
-	}
-	c.vars.networkFreshAt = Date.now();
-}
-
-/** `connectOptions` after `refreshNetwork`: for every connect outside a turn's start, which reads them with the secrets. */
-export async function freshConnectOptions(c: Ctx, meta: SessionMeta): Promise<ReturnType<typeof connectOptions>> {
-	await refreshNetwork(c, meta);
-	return connectOptions(meta);
 }
 
 // Acquire before awaiting. Idle cleanup cannot run while a reader, publisher or turn owns the sandbox.

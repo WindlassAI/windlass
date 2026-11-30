@@ -46,7 +46,8 @@ import {
 	runSetup,
 	putWorkspaceOnWork,
 } from "./setup.js";
-import { githubConnection, connectOptions, freshConnectOptions, sandboxChanged, TurnProblem, tail } from "./common.js";
+import { githubConnection, connectOptions, sandboxChanged, TurnProblem, tail } from "./common.js";
+import { keepNetwork, sessionConnectOptions } from "./network.js";
 import { noteSandbox, applySandboxClamp, holdSandbox, carriedOver, markUsed, useOf } from "./meter.js";
 import { sessionRedactor } from "./secrets.js";
 
@@ -515,15 +516,20 @@ export async function openSandbox(
 	await c.vars.setupReap;
 	// Preserve hosts allowed after this turn read the repository list.
 	// Unless the session read its network since (a changed setting, a reconnect between turns): that read is newer.
-	if (secrets?.network !== undefined && (secrets.networkAt ?? 0) >= c.vars.networkFreshAt) {
-		const hosts = hostsForTurn(secrets.network, secrets.networkAt ?? 0, c.vars.hostsAllowed);
-		meta.networkHosts = meta.place.kind === "hosted" && hosts.length > 0 ? hosts : undefined;
-		meta.networkSetting = meta.place.kind === "hosted" ? secrets.networkSetting : undefined;
-	}
+	if (secrets?.network !== undefined)
+		keepNetwork(
+			c,
+			meta,
+			{
+				setting: secrets.networkSetting ?? null,
+				hosts: hostsForTurn(secrets.network, secrets.networkAt ?? 0, c.vars.hostsAllowed),
+			},
+			secrets.networkTicket ?? 0,
+		);
 	const connecting = Date.now();
 	let handle = meta.sandboxId
 		? await layer.sandboxes.connect(meta.sandboxId, {
-				...connectOptions(meta),
+				...connectOptions(meta, c),
 				...(allowSnapshot &&
 					canSeedOnResume(meta, secrets?.environment) && {
 						spareSeed: () => readyRecipe(c, meta, secrets, null, "resume"),
@@ -603,7 +609,8 @@ export async function openSandbox(
 					},
 				}),
 			mirrorRepo: !meta.readiness && meta.repo?.provider === "github" ? String(meta.repo.id) : undefined,
-			...connectOptions(meta),
+			...connectOptions(meta, c),
+			networkSeq: meta.networkSeq ?? 0,
 		});
 		console.log(`[wlp] sandbox.created id=${id} session=${meta.sessionId}`);
 		if (vars.destroying) {
@@ -620,7 +627,7 @@ export async function openSandbox(
 			await layer.sandboxes.destroy(id);
 			throw new TurnProblem("The agent was deleted.");
 		}
-		handle = await layer.sandboxes.connect(id, connectOptions(meta));
+		handle = await layer.sandboxes.connect(id, connectOptions(meta, c));
 		if (!handle) throw new SandboxConnectionLost("The new sandbox disappeared right after it was created.");
 		c.vars.startClock?.sandbox(Date.now() - making, true, handle.runnerStart);
 		// The repository's environment at this place: its image went missing (stale, build again), or it has none yet (build one).
@@ -815,7 +822,7 @@ export async function workspaceView(
 	// Starting a paused sandbox to read it uses its user's sandbox time, as a turn does: refused when none is left.
 	// So does a stretch carried over a wake: it is settled where it can have ended, and the read takes a hold of its own.
 	if (!c.vars.turn && (!meta.meter || carriedOver(c, meta))) await holdSandbox(c, meta, true);
-	const sandbox = await sandboxes.connect(meta.sandboxId, await freshConnectOptions(c, meta));
+	const sandbox = await sandboxes.connect(meta.sandboxId, await sessionConnectOptions(c, meta));
 	sandboxChanged(c);
 	if (!sandbox) {
 		noteSandbox(c, meta, "none");

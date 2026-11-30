@@ -477,26 +477,85 @@ to the session's repositories and holding the credential itself, as the model re
 ([model-relay.md](model-relay.md)), so that a sandbox could have no route to GitHub at all. That is a note for later;
 it is not built.
 
+**Before relying on it: the run against real E2B.** The checks run on an in-memory E2B. Against a real deployment
+(a short-lived deployment label, `WLP_E2B_NETWORK=restricted`, one repository of your own with a setup command that
+runs `npm ci`), go through these and write down each answer:
+
+1. Make a hosted agent on the repository with **Only this list** and run one turn. On the sandbox, `curl -sI
+   https://registry.npmjs.org` fails and `git ls-remote` of the repository works; the server logs
+   `e2b.network.changed ... restricted`.
+2. Pause it (let it idle out), then read the sandbox's configuration from E2B before any connect (its API or dashboard, where it shows it): is the network
+   configuration still the one given? Connect (next turn) and check the log shows `e2b.network.changed` before
+   `e2b.sandbox.tidied`.
+3. Between the resume and the re-apply: start a background loop in the sandbox before the pause (`while true; do
+   curl -s -o /dev/null -w '%{http_code}\n' https://registry.npmjs.org; sleep 0.2; done > /tmp/probe.log`) under a
+   deployment that is `open`, set **Only this list**, and resume: does the probe log any success after the resume and
+   before the re-apply's timestamp?
+4. Make a sandbox stop answering (`kill -STOP` of its init's children, as the provider's restart check does) so the
+   next connect starts it again from the disk: is the network configuration still there before the re-apply, and
+   is it there after?
+5. Let a sandbox run long enough that the plan's-hour `refresh` pauses and resumes it before a turn: does E2B keep the
+   configuration, and does the log show the re-apply before the turn?
+6. Open a long connection to a host the list allows (`curl` of a large download), then remove the host and save:
+   does `updateNetwork` cut the established connection, or does it run to its end?
+7. Read the sandbox's timeout from E2B before and after a save that narrows a running, unheld sandbox: does
+   `updateNetwork` change it?
+8. With a host's name still pinned in `/etc/hosts` but taken off the list: is a connection to it refused?
+9. With **GitHub and the model only**: the turn clones, the agent's commit is pushed, `npm ci` in the setup command
+   fails, and the timeline's first blocked-host line names the setting with the link.
+10. With **Restricted** under an `open` deployment, and with **Only this list**: clone and push work, and only the
+    expected registries answer.
+
+With every resume re-applying the network before anything of the session's runs, items 2, 4 and 5 no longer
+decide safety (they tell how much work the re-apply does). Item 3 still matters: processes restored from memory run
+from the moment E2B resumes the sandbox, before the platform can act, so that window is E2B's to answer. Items 6, 7
+and 8 decide how quickly and how completely a tightening lands on a running sandbox, and 1, 9 and 10 that the
+narrow settings leave the repository usable.
+
 How it is applied. One pure function turns the deployment, the setting and the list into what E2B is given
-(`repositoryNetwork` in `network.ts`), for a create, every connect and a change. Every connect of a session states
-the setting (`connectOptions`): a turn's start reads it with the secrets (`SealedSecrets.networkSetting`), and a
-connect between turns (publishing, reading files, stopping a setup cut off by a restart) reads it again first
-(`internalSessionNetwork`). A connect that states no setting never loosens a sandbox: it gives what this server
-last gave it, and after a restart, when the server has no record, it leaves the sandbox's network as it is. The
-setting a sandbox was made with is recorded in its metadata (`wlp_network_setting`). When a setting or a list is
-saved, each of that person's hosted sessions on the repository reads it again (`internalNetworkChanged`), so it
-takes effect:
+(`repositoryNetwork` in `network.ts`), for a create, every connect and a change. A session holds its network in
+its state (`server/src/actors/agent-session/network.ts`): a turn's start reads it with the secrets
+(`SealedSecrets.networkSetting`), a connect between turns (publishing, reading files, stopping a setup cut off by
+a restart) reads it again first (`internalSessionNetwork`), and a save tells the session (`internalNetworkChanged`).
+
+Order. Every read takes a ticket when it is asked for, and its answer is kept only if no later-asked read was kept
+first; each kept answer adds one to the session's change number (`networkSeq`). A connect hands the provider a
+reader of the session's state (`latestNetwork`) that the provider calls when it applies the network, not when the
+connect was asked for, and the provider gives each sandbox its network one step at a time, dropping a change whose
+number is older than the one it gave last (`applyNetwork` in `e2b/sandboxes.ts`). So a connect that waited while a
+tighter setting was saved applies the tighter one, and the last writer to E2B is always the newest.
+
+Every resume gives the sandbox its network again, E2B's list and the pinned names, before anything of the
+session's runs where the platform controls the order: a connect (resume, or a start from the disk) right after the
+hardening and before a cut-off turn's leftovers are tidied; the plan's-hour pause and resume (`refresh`) right
+after its hardening, before the turn; a sandbox made from a snapshot at its create, before its first command. This
+does not depend on E2B keeping a sandbox's configuration across a pause, and it covers the deployment's own mode
+too, which before this relied on that. A connect that states no setting is given what this server last gave the
+sandbox; after a restart, with nothing recorded, it is given the narrowest a repository can have (the platform's
+own hosts), never the deployment's alone. E2B's metadata cannot be changed after a sandbox is made, so the setting
+it was made with is recorded there (`wlp_network_setting`) for the logs only; without this server's own record a
+stating connect always sends E2B what it states, so a loosening after a restart arrives, and a change is reported
+as given only when E2B was given it.
+
+When a setting or a list is saved, each of that person's hosted sessions on the repository that has a sandbox,
+running or kept, reads it again and gives it to the sandbox; the page says what happened (given now, given when a
+kept one starts again, not reachable now), the save waits at most four seconds, and a session that failed is told
+again in the background three times. A session without a sandbox reads it at its next turn.
 
 | The sandbox | When a tighter setting reaches it |
 |---|---|
 | a turn holds it | at once: E2B's list and the pinned names (`applyEgress`) |
-| running between turns | at once, E2B's list alone (`updateNetwork` neither starts nor extends it); the names are pinned again at its next connect |
-| paused | at its next connect, which reads the setting again |
-| made from a snapshot | it is a new sandbox: made with the setting read at that turn's start |
+| running between turns | at once, E2B's list alone (`updateNetwork`, no connect, so it is neither started nor extended); the names are pinned again at its next connect |
+| paused | at its next connect, which reads the setting again and applies the newest when it runs |
+| made from a snapshot | it is a new sandbox: made with the setting read at that turn's start, and given the newest at the connect that follows |
 
 Loosening takes the same path. A setting that cannot be read for the session's repository (the answer is for
 another project, or the user actor does not answer) fails closed to **GitHub and the model only** without the list,
-never to the deployment's alone. A session without a repository gets the deployment's mode. A cross-repository
+never to the deployment's alone: the git host and the model stay reachable, the log says `network.unread`, the
+session's timeline says the sandbox was narrowed, and the setting is read again in the background (after 2, 8, 30,
+60 and 120 s), which gives the sandbox the true setting as soon as it reads. Where the platform's hosts cannot be
+named (an `open` deployment with an `http` `WLP_GITHUB_URL`) a narrowed or fail-closed sandbox is refused with a
+sentence rather than given a network with no model and no git host. A session without a repository gets the deployment's mode. A cross-repository
 feature's own session gets the tightest of its repositories' settings and, once any of them is set, only the hosts
 every repository allows (a host the deployment gives counts for a repository that does not narrow below it), the
 same combination at a turn's start, on **Allow for this repository** and on every reconnect; with none set, the

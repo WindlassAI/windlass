@@ -89,8 +89,12 @@ export function NetworkSetting({
 	onChange(setting: RepositoryNetworkSetting | null): void;
 }) {
 	const ids = { control: useId(), note: useId() };
-	const whose =
-		"For the agents you start on this repository, not other people's. On a machine of yours, the runner's --egress decides instead: this is for hosted sandboxes only.";
+	const whose = (
+		<>
+			For the agents you start on this repository, not other people's. On a machine of yours, the runner's{" "}
+			<code className="repo-network-flag">--egress</code> decides instead: this is for hosted sandboxes only.
+		</>
+	);
 	if (!network.hosted || !network.reach) return null;
 	if (network.choices.length === 0)
 		return (
@@ -132,12 +136,38 @@ export function NetworkSetting({
 			{cutOff ? (
 				<p className="field-note tone-warn" role="note">
 					<WarnIcon size={13} /> This repository has a setup command, which runs in the same sandbox and builds its
-					prepared environment: it reaches only the hosts above too, so an install from anywhere else fails.
+					prepared environment: it reaches only the hosts above, so an install from anywhere else fails.
 				</p>
 			) : null}
 			<p className="field-note">{whose}</p>
 		</div>
 	);
+}
+
+/** What a save did to your agents' sandboxes on the repository (`RepositoryNetwork.pushed`), in a sentence; a sandbox that could not be given it is said as a warning. */
+export function pushedWords(pushed: RepositoryNetwork["pushed"]): { tone: "good" | "bad"; text: string } {
+	if (!pushed) return { tone: "good", text: "Saved." };
+	const parts: string[] = [];
+	if (pushed.now > 0)
+		parts.push(`${plural(pushed.now, "running sandbox", "running sandboxes")} of your agents here got it now`);
+	if (pushed.later > 0)
+		parts.push(
+			`${plural(pushed.later, "kept sandbox", "kept sandboxes")} ${pushed.later === 1 ? "gets it when it starts" : "get it when they start"} again`,
+		);
+	if (pushed.pending > 0)
+		parts.push(
+			`${plural(pushed.pending, "sandbox", "sandboxes")} had not answered yet and ${pushed.pending === 1 ? "gets" : "get"} it shortly`,
+		);
+	const said =
+		parts.length > 0
+			? ` ${parts.join("; ")}.`
+			: " None of your agents here has a sandbox now: each gets it at its next turn.";
+	if (pushed.failed > 0)
+		return {
+			tone: "bad",
+			text: `Saved, but ${plural(pushed.failed, "running sandbox", "running sandboxes")} could not be given it now: it is tried again shortly, and given at its next connect at the latest.${parts.length > 0 ? ` ${parts.join("; ")}.` : ""}`,
+		};
+	return { tone: "good", text: `Saved.${said}` };
 }
 
 /** What allowing any of these hosts reaches besides what was asked for, said where the click is: none for most. */
@@ -243,11 +273,9 @@ export function NetworkSection({
 		setBusy("setting");
 		setSaid(null);
 		try {
-			setNetwork(await client.user(auth).saveRepositoryNetworkSetting(repositoryId, setting));
-			setSaid({
-				tone: "good",
-				text: "Saved. Your running hosted sandboxes on this repository get it now, paused ones when they start again.",
-			});
+			const saved = await client.user(auth).saveRepositoryNetworkSetting(repositoryId, setting);
+			setNetwork(saved);
+			setSaid(pushedWords(saved.pushed));
 			onSaved?.();
 		} catch (failure) {
 			setSaid({ tone: "bad", text: explain(failure) });
@@ -261,8 +289,9 @@ export function NetworkSection({
 		setBusy(what);
 		setSaid(null);
 		try {
-			setNetwork(await client.user(auth).saveRepositoryNetwork(repositoryId, entries));
-			setSaid({ tone: "good", text: "Saved." });
+			const saved = await client.user(auth).saveRepositoryNetwork(repositoryId, entries);
+			setNetwork(saved);
+			setSaid(pushedWords(saved.pushed));
 			onSaved?.();
 			return true;
 		} catch (failure) {
@@ -343,7 +372,7 @@ export function NetworkSection({
 				/>
 				{closed ? (
 					<p className="field-note">
-						Under {NETWORK_SETTING_NAMES.none} the presets and hosts below do nothing, so they cannot be changed here.
+						Under “{NETWORK_SETTING_NAMES.none}” the presets and hosts below do nothing, so they cannot be changed here.
 						They stay saved for when you choose another setting.
 					</p>
 				) : null}
@@ -547,7 +576,12 @@ export function NetworkSection({
 				)
 			) : null}
 
-			{always.size > 0 ? <p className="usage-note">Always reachable here: {[...always].join(", ")}.</p> : null}
+			{always.size > 0 ? (
+				<p className="usage-note">
+					Always reachable here: {[...always].join(", ")}, and the plan API of an agent paid with a plan (its relay runs
+					in the sandbox).
+				</p>
+			) : null}
 		</>
 	);
 }

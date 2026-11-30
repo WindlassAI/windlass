@@ -524,6 +524,10 @@ a.agent-group-name:hover .agent-group-owner {
 	padding: 0;
 	margin-bottom: 2px;
 }
+/* A runner flag in running text, kept whole: "--egress" never breaks at its dashes. */
+.repo-network-flag {
+	white-space: nowrap;
+}
 .repo-network-id {
 	font-family: var(--font-mono);
 	font-size: var(--size-mono-small);
