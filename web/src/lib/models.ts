@@ -6,6 +6,7 @@ import {
 	type ModelChoice,
 	type ModelList,
 	type ModelProvider,
+	PLAN_NAMES,
 	type SessionMode,
 } from "@contract";
 import {
@@ -17,6 +18,7 @@ import {
 	type CheckedProvider,
 } from "../../../server/src/sandbox/harnesses.js";
 import { PLAN_OFF } from "../../../server/src/sandbox/availability.js";
+import { planStopped } from "../../../server/src/pay-with.js";
 import type { ReportedHarness } from "./acp";
 import { localTime } from "./format";
 
@@ -33,8 +35,11 @@ export const effortChoices = (efforts: readonly string[]): string[] => [
 	...efforts.filter(level => level !== "default"),
 ];
 
-/** Whose list it is, in a sentence, for under a field. */
-export function modelsNote(list: ModelList): string {
+/**
+ * Whose list it is, in a sentence, for under a field; null where nothing needs saying. With no ChatGPT plan connected,
+ * a list of the keys' models needs no word of the plan; one with no key's model offers the plan as one way, neutrally.
+ */
+export function modelsNote(list: ModelList): string | null {
 	switch (list.source) {
 		case "harness":
 			return "The models offered by the session’s harness.";
@@ -43,7 +48,11 @@ export function modelsNote(list: ModelList): string {
 		case "demo":
 			return "The demo uses a scripted model for every choice.";
 		case "signed-out":
-			return "Connect ChatGPT to see your plan’s models.";
+			return list.models.some(model => windlassProvider(model.id))
+				? null
+				: "ChatGPT plan models appear here if you connect one.";
+		case "plan-stopped":
+			return `${planStopped(PLAN_NAMES.openai)} Its models are not offered until you reconnect it on Connections.`;
 		case "plans-off":
 			return `${PLAN_OFF} Its models are not offered here.`;
 		case "unavailable":

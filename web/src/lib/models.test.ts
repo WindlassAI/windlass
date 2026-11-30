@@ -56,7 +56,14 @@ describe("the user's models", () => {
 		expect(modelsNote(plan)).toMatch(/^The models of your ChatGPT plan, as read at \d\d:\d\d /);
 		expect(modelsNote(mockStandInModels("demo"))).toBe("The demo uses a scripted model for every choice.");
 		expect(modelsNote(mockStandInModels("unavailable"))).toContain("could not be loaded");
-		expect(modelsNote(mockStandInModels("signed-out"))).toBe("Connect ChatGPT to see your plan’s models.");
+		// No plan connected: offered as one way, neutrally; where a key's models are listed, nothing is said of the plan.
+		expect(modelsNote(mockStandInModels("signed-out"))).toBe("ChatGPT plan models appear here if you connect one.");
+		const keysOnly = {
+			...mockStandInModels("signed-out"),
+			models: [{ id: "anthropic/claude-opus-5-5", name: null, efforts: [] }],
+		};
+		expect(modelsNote(keysOnly)).toBeNull();
+		expect(modelsNote(mockStandInModels("plan-stopped"))).toContain("stopped working");
 		expect(modelsNote(mockStandInModels("demo"))).toContain("scripted model");
 	});
 });

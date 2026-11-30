@@ -279,19 +279,31 @@ function AgentFields({
 	disabled,
 	onChange,
 	review,
+	planner,
 }: {
 	run: ResolvedRun;
 	inputs: RunInputs;
 	disabled: boolean;
 	onChange(patch: AccountDefaultsPatch): void;
 	review?: Pick<AccountDefaultsPatch, "reviewModel" | "reviewEffort">;
+	/**
+	 * With `review`: the run that plans and reviews (resolve-run.ts: the builder's agent, at its place). Its warning is
+	 * this row's: Windlass's planning model, which the fields set, plans only where Windlass builds.
+	 */
+	planner?: ResolvedRun;
 }) {
 	const id = useId();
 	const list = inputs.modelsOf(run);
 	const windlass = run.agent === "windlass";
 	const model = run.model ?? "";
 	const efforts = effortsOf(list, model || (list?.defaultModel ?? ""));
-	const problem = inputs.agentProblem(run.agent, run.place, run.profile, review?.reviewModel ?? run.model);
+	const judged = review && planner && !usesAccountModels(planner.agent) ? planner : run;
+	const problem = inputs.agentProblem(
+		judged.agent,
+		judged.place,
+		judged.profile,
+		judged === run ? (review?.reviewModel ?? run.model) : judged.model,
+	);
 	return (
 		<>
 			<div className="run-fields">
@@ -557,7 +569,14 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 			<AgentFields run={run} inputs={inputs} disabled={saving} onChange={change} />
 			<h3 className="usage-title">{planningTitle(run.agent)}</h3>
 			{run.agent !== "windlass" && <p className="field-note">{planningLine(run.agent, "")}</p>}
-			<AgentFields run={planning} inputs={inputs} disabled={saving} review={defaults} onChange={change} />
+			<AgentFields
+				run={planning}
+				planner={runOf({ account: defaults, sizes: inputs.sizes, connections: inputs.connections }, "planner")}
+				inputs={inputs}
+				disabled={saving}
+				review={defaults}
+				onChange={change}
+			/>
 			{status}
 		</div>
 	);
@@ -707,7 +726,14 @@ export function RepositoryOverrides({
 				onOpen={() => setOpen("review")}
 				onReset={() => reset({ reviewModel: null, reviewEffort: null })}
 			>
-				<AgentFields run={planning} inputs={inputs} disabled={saving} review={defaults} onChange={change} />
+				<AgentFields
+					run={planning}
+					planner={runOf(layers, "planner")}
+					inputs={inputs}
+					disabled={saving}
+					review={defaults}
+					onChange={change}
+				/>
 			</OverrideRow>
 			{hostedValue ? (
 				<OverrideRow

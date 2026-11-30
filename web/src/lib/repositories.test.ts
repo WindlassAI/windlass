@@ -326,8 +326,12 @@ describe("what a new agent on a repository starts with", () => {
 		expect(startingChoices(saved, info, plan("unavailable")).ignored.model).toBe(
 			"The default model, GPT-7 Nova, is not in the list that stands in for your plan's models, so it is ignored for now.",
 		);
-		expect(startingChoices(saved, info, plan("signed-out"), "account").ignored.model).toMatch(
-			/^Your account's default model, GPT-7 Nova, is not in the list that stands in/,
+		// No plan is connected: nothing stands in for anything, the model is a ChatGPT plan's and none pays.
+		expect(startingChoices(saved, info, plan("signed-out"), "account").ignored.model).toBe(
+			"Your account's default model, GPT-7 Nova, is a ChatGPT plan model, and no ChatGPT plan is connected, so it is ignored.",
+		);
+		expect(startingChoices(saved, info, plan("plan-stopped")).ignored.model).toBe(
+			"The default model, GPT-7 Nova, is a ChatGPT plan model, and your ChatGPT plan stopped working, so it is ignored.",
 		);
 		expect(startingChoices(saved, info, plan("demo")).ignored.model).toBe(
 			"The default model, GPT-7 Nova, is not offered here any more, so it is ignored.",
