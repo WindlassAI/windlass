@@ -43,10 +43,10 @@
  *               most `MCP_LIMITS.push` a turn.
  *   fetch_base  fetches the base, and the session's branch, into `origin/*` with a read-only token, and
  *               changes neither the working tree nor a local branch; at most `MCP_LIMITS.fetch_base` a turn.
- *   publish     opens or updates a pull request under the person's name, so over MCP every call is put to
- *               the person (`reach` "asked"): never unasked, never "for this session" (agent-session.ts,
- *               `agentPublish`). A rogue call reaches a question the person answers, which says the call
- *               may not be the agent's.
+ *   publish     opens or updates a pull request under the person's name, so each call is put to the person
+ *               (`reach` "asked") until they allow the rest of the session, as for Windlass (agent-session.ts,
+ *               `agentPublish`). Then a rogue call can open or update a pull request from the session's own
+ *               branch in their name: the risk the question states (agent-publish.ts, `PUBLISH_FOR_SESSION_MEANS`).
  *   file_repo_setup, file_repo_setup_review
  *               a repository setup's draft guides and skills, and its reviewer's verdicts on them. Any process in
  *               the sandbox may file either. A filing is checked against the repository tree at the commit setup
@@ -125,8 +125,8 @@ export type PlatformToolHandler = (call: TurnPublishRequest, signal: AbortSignal
 
 /**
  * Where a tool may be served from. "sandbox": its worst call by any process in the container is bounded
- * (above), so it may be served over MCP. "asked": served over MCP only because its handler puts every call
- * that came that way to the person (`TurnPublishRequest.via`). "host": only where the model alone can call
+ * (above), so it may be served over MCP. "asked": served over MCP only because its handler puts the call
+ * to a person, who decides (for `publish`, also for the rest of the session). "host": only where the model alone can call
  * it (Windlass's host tools):
  *
  *   file_plan_review    the plan critic can approve a plan for automatic execution.

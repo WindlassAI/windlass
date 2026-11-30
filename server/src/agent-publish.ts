@@ -22,15 +22,15 @@
  * Windlass's and the platform's, would be one too many; and only the platform's can be trusted
  * where it matters. Commands run directly in the sandbox machine, as Windlass's user, and can write
  * on the engine's own connection: a command can make a call in the agent's name without Windlass
- * having decided anything, so Windlass's question would guard nothing. That is why no agent is let
- * publish unasked (`PUBLISH_ASKS_EVERY_TIME`): every request is put to the user, whoever made it. docs/github-and-repositories.md, "The agent's own tools", says the same.
+ * having decided anything, so Windlass's question would guard nothing. So every request is put to the
+ * user, whoever made it, until the user allows the rest of the session, knowing what that lets a command
+ * do (`PUBLISH_FOR_SESSION_MEANS`). docs/github-and-repositories.md, "The agent's own tools", says the same.
  *
  * This file has what is the same everywhere: the tools' declarations, what a request may hold, and
  * the words of the question, of the timeline's lines and of what the agent is told. Windlass takes the
  * tools as host tools. Claude Code, OpenCode and Codex take the sandbox tools, including file_review,
  * over MCP on their ACP connection, where any process in the container may make a
- * call: so a publish that came that way is always put to the person (`publishQuestionWords`, `via`), and
- * a push or a fetch is limited per turn. platform-tools.ts maps a turn's callbacks to the tools for either
+ * call: so a push or a fetch that came that way is limited per turn. platform-tools.ts maps a turn's callbacks to the tools for either
  * transport, and says why each may be served from inside the sandbox.
  */
 
@@ -292,8 +292,9 @@ export interface PlatformToolOffer {
  *               Windlass would ask in `auto` and refuse it in an item's unattended turn.
  *   fetch_base  reads the base branch into `origin/<base>` in the workspace, and changes nothing else.
  *   publish     opens or updates a pull request under the person's name: the person is asked, by the
- *               platform, inside the call (agent-session.ts, `agentPublish`), every time. Declared `write`, Windlass
- *               would not ask at all in `full`.
+ *               platform, inside the call (agent-session.ts, `agentPublish`), unless they allowed the
+ *               rest of the session. Declared `write`, Windlass would not ask at all in `full`, and an
+ *               approval it kept would stand beside the panel's own switch, which is the one the person sees.
  *               Never offered in an item's turn.
  *
  * What each answers is the platform's own sentence (with the person's own note, or GitHub's refusal,
@@ -813,14 +814,19 @@ export function publishRequest(
 
 /** The ids of the question's answers. */
 export const PUBLISH_ONCE = "once";
+export const PUBLISH_SESSION = "session";
 export const PUBLISH_DENY = "deny";
 
 /**
- * Why no agent is let publish unasked: its commands run directly in the sandbox, as its own user, and one
- * could ask in the agent's name. With nobody asked that would be a publish a command made by itself.
+ * What allowing the rest of the session lets happen, said where that is chosen: a command in the sandbox
+ * can make the call in the agent's name, so with nobody asked it can publish too. The branch is the
+ * session's own and merging is the person's, so that is the most it can do.
  */
-export const PUBLISH_ASKS_EVERY_TIME =
-	"The agent's commands run beside it in the sandbox and could ask in the agent's name, so you are asked each time the agent wants to publish.";
+export const PUBLISH_FOR_SESSION_MEANS =
+	"Allowed for this session, a program in the sandbox could also open a pull request from this session's branch in your name, but not merge it or touch another branch.";
+
+/** The switch's name, in the launch form and the session's panel. */
+export const PUBLISH_UNASKED_LABEL = "Let the agent publish without asking";
 
 /** Said in the timeline of each push, fetch and publish that came over MCP (`TurnPublishRequest.via`). */
 export const MCP_CALL_WORDS =
@@ -836,8 +842,6 @@ export interface PublishQuestionInput {
 	message: PublishMessage & { commit: string };
 	/** The session's pull request when it is open: the push goes to it. */
 	open: PullRequestInfo | null;
-	/** "mcp": the request came over MCP (`TurnPublishRequest.via`), so the question says any process may have made it. */
-	via?: "mcp";
 }
 
 /** The question about a request of the agent's, as the session's question box shows it. */
@@ -860,16 +864,16 @@ export function publishQuestionWords(input: PublishQuestionInput): {
 				: "The platform commits what is uncommitted in the workspace with this message, pushes it to the session's branch, and opens the pull request under this title and description.",
 			"What is in the workspace and not yet at GitHub goes there as it is: Changes, in the session's panel, lists it.",
 			"The agent is given no GitHub access: the platform pushes, and tells the agent the pull request's address.",
-			...(input.via === "mcp"
-				? [
-						"This request came over MCP from inside the sandbox: any process there could have made it in the agent's name, so it is asked every time.",
-					]
-				: [
-						"A command the agent ran could have asked this in the agent's name: its commands run beside it in the sandbox.",
-					]),
+			PUBLISH_FOR_SESSION_MEANS,
 		],
 		choices: [
 			{ id: PUBLISH_ONCE, label: "Allow once", approve: true, remembers: null },
+			{
+				id: PUBLISH_SESSION,
+				label: "Allow for this session",
+				approve: true,
+				remembers: "publishing for the agent without asking, for the rest of this session",
+			},
 			{ id: PUBLISH_DENY, label: "Don't allow", approve: false, remembers: null },
 		],
 		publish: {
@@ -888,8 +892,16 @@ export function publishQuestionWords(input: PublishQuestionInput): {
 // The timeline's lines, and what the agent is told
 // ---------------------------------------------------------------------------------------------
 
+/** How a request came to be allowed. */
+export type PublishAllowed = "unasked" | "once" | "session";
+
 /** The first sentence of the line about a request that was allowed: who allowed it. */
-export const PUBLISH_ALLOWED_WORDS = "The agent asked to publish, and you allowed it.";
+export function publishAllowedWords(allowed: PublishAllowed): string {
+	if (allowed === "once") return "The agent asked to publish, and you allowed it once.";
+	if (allowed === "session")
+		return "The agent asked to publish, and you allowed it for the rest of this session: it is not asked about again.";
+	return "The agent asked to publish, which this session allows without asking.";
+}
 
 /** What was published, for the agent: the pull request's address first. */
 export function publishedForAgent(input: {
@@ -930,7 +942,7 @@ export function publishDeclined(note: string | undefined): { said: string; told:
 /** Nobody answered in time. `title` is the question's, `waited` how long it stood ("10 minutes"). */
 export function publishUnanswered(title: string, waited: string): { said: string; told: string } {
 	return {
-		said: `Nobody answered "${title}" within ${waited}, so it was declined. Nothing was published; Pull request, in the session's panel, can let the agent publish without asking.`,
+		said: `Nobody answered "${title}" within ${waited}, so it was declined. Nothing was published. To stop being asked, turn on "${PUBLISH_UNASKED_LABEL}" under Pull request in the session's panel.`,
 		told: `Not published. Nobody answered the platform's question within ${waited}, so it was declined for the user.\nThe work is still in the workspace. Say in your answer that it is not published yet and that the user can publish it from the session's panel, or allow you to publish without asking there.`,
 	};
 }
@@ -939,8 +951,8 @@ export function publishUnanswered(title: string, waited: string): { said: string
 export const PUBLISH_WITHDRAWN = "Not published. The request was withdrawn before the user answered.";
 
 /** Publishing was allowed and did not go through. `why` is the sentence a publish from the panel fails with. */
-export function publishFailed(why: string): { said: string; told: string } {
-	return { said: `${PUBLISH_ALLOWED_WORDS} It did not go through: ${why}`, told: `Not published. ${why}` };
+export function publishFailed(allowed: PublishAllowed, why: string): { said: string; told: string } {
+	return { said: `${publishAllowedWords(allowed)} It did not go through: ${why}`, told: `Not published. ${why}` };
 }
 
 // ---------------------------------------------------------------------------------------------

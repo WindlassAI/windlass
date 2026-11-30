@@ -561,8 +561,10 @@ export interface AgentSessionActions {
 	 */
 	publish(input: { message: PublishMessage }): Promise<PublishResult>;
 	/**
-	 * Kept for clients that still call it: no agent publishes without the user being asked, so turning it on
-	 * throws a UserError with code `publish_blocked` and the sentence that says why, and turning it off changes nothing.
+	 * Sets `SessionSummary.publishUnasked`: whether the agent may have the platform publish the session's
+	 * work without the user being asked each time. Takes effect at once, also for a request that is
+	 * being asked about (turning it on allows that one). Throws a UserError with code `publish_blocked`
+	 * for a session that does not work on a repository of the user's GitHub connection, or whose agent has no publish tool.
 	 */
 	setPublishUnasked(input: { unasked: boolean }): Promise<SessionSummary>;
 	/** Reads retained session state and remembered approvals without starting a sandbox. */

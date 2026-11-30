@@ -1247,10 +1247,10 @@ await section("the agent asks: what a request may hold, and what becomes of an o
 		open: null,
 	});
 	expect(
-		"the question about a publish cannot be answered for the session, and says why",
-		asked.choices.map(choice => choice.id).join() === "once,deny" &&
-			asked.details.some(detail => detail.includes("could have asked this in the agent's name")) &&
-			/asked each time/.test(asks.PUBLISH_ASKS_EVERY_TIME),
+		"the question about a publish can be answered for the session, and says what that lets a program in the sandbox do",
+		asked.choices.map(choice => choice.id).join() === "once,session,deny" &&
+			asked.details.includes(asks.PUBLISH_FOR_SESSION_MEANS) &&
+			/cannot|not merge/.test(asks.PUBLISH_FOR_SESSION_MEANS),
 	);
 
 	// The same `publishWork`, with the agent's commit message and with an open pull request given its title and description.

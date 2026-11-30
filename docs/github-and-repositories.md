@@ -324,7 +324,7 @@ panel's own code and per-step tokens (`server/src/github/publish.ts`). The tools
 
 | Tool | Does | Asked about |
 |---|---|---|
-| `publish` | commit, push the session's branch, open its pull request (or push to the open one and set the call's title and description; the title is the commit message when none is given). A person's session only | yes, every time |
+| `publish` | commit, push the session's branch, open its pull request (or push to the open one and set the call's title and description; the title is the commit message when none is given). A person's session only | yes, unless allowed for the session |
 | `push` | commit with the agent's message and push the session's branch, as often as it likes; no pull request | never |
 | `fetch_base` | fetch the base branch as `origin/<base>` and the session's branch as GitHub has it as `origin/<branch>`, with a read-only token, for a rebase or merge | never |
 | `report` | a work item's agent files what it did, in place of `publish` ([Work items](work-items.md)) | — |
@@ -376,14 +376,18 @@ panel's own code and per-step tokens (`server/src/github/publish.ts`). The tools
   Workflows permission). Frequent pushes mean frequent CI.
 - **The user's question** for `publish`, where tool calls' questions go: "Allow the agent to open a pull
   request?" (or "... to push to pull request #12?") with repository, branch and base, commit message, title and
-  description; "Allow once", "Don't allow", and a note for the agent. No answer within
-  `WLP_QUESTION_TIMEOUT_MS` declines; the agent is told, and the turn goes on. An agent's commands run directly in
-  the sandbox, so a command could have made the call: every request is asked, says so, and offers no way to allow
-  the rest of the session (`PUBLISH_ASKS_EVERY_TIME`, `server/src/agent-publish.ts`). `push` and `fetch_base` stay
-  unasked, since a forged one only pushes the workspace (which the command could change anyway) to the session's
-  branch. That is from reading the connection's design; a forged host call has not been tried.
-- **No session lets the agent publish without asking.** `publishUnasked` is still accepted from clients that send
-  it at launch, and ignored; `setPublishUnasked` refuses to turn it on.
+  description; "Allow once", "Allow for this session", "Don't allow", and a note for the agent. No answer within
+  `WLP_QUESTION_TIMEOUT_MS` declines; the agent is told, and the turn goes on. The same for every agent.
+- **"Let the agent publish without asking"** (`SessionSummary.publishUnasked`) is set in the launch form once a
+  repository the user can push to is picked, in the panel under "Pull request", or by "Allow for this session".
+  It is per session, not saved with the repository: it is a permission given to an agent, and saved per
+  repository it would hold for later sessions nobody decided it for. The accepted risk, said where it is chosen
+  (`PUBLISH_FOR_SESSION_MEANS`, `server/src/agent-publish.ts`): an agent's commands run directly in the sandbox and
+  can make the call in its name, so with it on a program there could open or update a pull request from the
+  session's branch in the user's name. It cannot merge, and cannot touch another branch. `push` and `fetch_base`
+  are never asked about, since a forged one only pushes the workspace (which the command could change anyway) to
+  the session's branch. That is from reading the connection's design; a forged host call has not been tried.
+  Work items never ask: their agent has no `publish` tool, and the item's own step publishes.
 - **Timeline lines**, one per call. A publish's starts with who allowed it ("The agent asked to publish, and
   you allowed it once. Opened pull request #12 …"), or says it was not allowed or why it failed. A push's names
   the branch and commit and what the pull request's description reports ("… its description reports: 2 checks

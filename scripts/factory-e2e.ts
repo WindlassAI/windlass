@@ -5652,9 +5652,9 @@ async function machineChecks(): Promise<void> {
 		});
 
 		await check(
-			"machine: Claude Code's push, fetch_base and publish over MCP say any process may have made them, stop at a turn's limits, and a publish is asked every time",
+			"machine: Claude Code's push, fetch_base and publish over MCP say any process may have made them, stop at a turn's limits, and a publish is asked with the same choices as anywhere",
 			async () => {
-				const { MCP_CALL_WORDS, PUBLISH_ASKS_EVERY_TIME } = await import("../server/src/agent-publish.js");
+				const { MCP_CALL_WORDS, PUBLISH_FOR_SESSION_MEANS } = await import("../server/src/agent-publish.js");
 				const { overLimit } = await import("../server/src/platform-tools.js");
 				const lines = async (id: string) =>
 					waitFor(
@@ -5698,7 +5698,7 @@ async function machineChecks(): Promise<void> {
 					"the limits were not said: " + JSON.stringify(said),
 				);
 
-				// A person's session: the publish is put to the person every time, never "for this session", and the setting is refused.
+				// A person's session: the publish is put to the person, who may allow the session as for any agent; "Don't allow" declines.
 				const person = await user.createSession({
 					place,
 					harness: "claude",
@@ -5706,8 +5706,6 @@ async function machineChecks(): Promise<void> {
 				});
 				const session = client.agentSession.get([auth.profile.uid, person.id], { params: { token: auth.token } });
 				try {
-					const unasked = await refused(() => session.setPublishUnasked({ unasked: true }), "publish_blocked");
-					assert(unasked === PUBLISH_ASKS_EVERY_TIME, unasked);
 					await session.prompt({ text: "Push and publish (platformpush)." });
 					const question = await waitFor(
 						"the publish question",
@@ -5715,8 +5713,8 @@ async function machineChecks(): Promise<void> {
 						60_000,
 					);
 					assert(
-						question.choices.map(c => c.id).join() === "once,deny" &&
-							question.details.some(d => d.includes("came over MCP")),
+						question.choices.map(c => c.id).join() === "once,session,deny" &&
+							question.details.includes(PUBLISH_FOR_SESSION_MEANS),
 						JSON.stringify(question),
 					);
 					await session.answer({ questionId: question.id, choice: "deny" });
@@ -5729,7 +5727,7 @@ async function machineChecks(): Promise<void> {
 						),
 						JSON.stringify(personSaid),
 					);
-					return `item: ${over.length} lines over MCP, both limits held; person: asked once or deny, ${unasked}`;
+					return `item: ${over.length} lines over MCP, both limits held; person: asked, declined`;
 				} finally {
 					await user.deleteSession(person.id);
 				}

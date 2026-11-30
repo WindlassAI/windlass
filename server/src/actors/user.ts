@@ -1279,6 +1279,14 @@ async function makeSession(
 			{ code: "bad_input" },
 		);
 	}
+	if (input.publishUnasked !== undefined && input.publishUnasked !== null && typeof input.publishUnasked !== "boolean")
+		throw new UserError("Say yes or no to letting the agent publish without asking.", { code: "bad_input" });
+	if (input.publishUnasked === true && (input.repository === undefined || input.repository === null)) {
+		throw new UserError(
+			"An agent can publish only to a repository of your GitHub connection. Choose one, or leave that setting off.",
+			{ code: "bad_input" },
+		);
+	}
 	// A repository of the user's GitHub connection: GitHub is asked now whether this user may read it.
 	let repo: StoredRepository | null = null;
 	if (item?.gitlab) {
@@ -1358,6 +1366,8 @@ async function makeSession(
 		});
 		if (!verdict.ok) throw new UserError(refusalText(verdict), { code: REFUSAL_CODES[verdict.code] });
 		const itemSignIn = item && acp?.itemTokens === "sign-in" ? (machine ? offered?.method : "api-key") : undefined;
+		// Not for an item's session: it is unattended, and its publish is the platform's own (factory).
+		const unasked = !item && repo !== null && input.publishUnasked === true;
 		const hostedSize =
 			place.kind === "hosted"
 				? await sessionHostedSize(c, input.hostedSize, repo?.provider === "github" ? setupKeyOf(repo.id) : null, item)
@@ -1438,6 +1448,7 @@ async function makeSession(
 							url: repo.url,
 						},
 						pullRequest: null,
+						publishUnasked: unasked,
 					}
 				: {}),
 			createdAt: now,
@@ -1498,6 +1509,7 @@ async function makeSession(
 			model,
 			repoUrl,
 			repo,
+			publishUnasked: unasked,
 			demo: caps.demo && profile.demo,
 			createdAt: now,
 		}).catch(async (error: unknown) => {

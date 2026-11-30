@@ -382,6 +382,8 @@ export interface SessionSummary {
 	repository?: SessionRepository | null;
 	/** The pull request the platform opened for the session's work, once there is one. */
 	pullRequest?: PullRequestInfo | null;
+	/** The agent's requests to publish go through without asking the user, for the rest of this session. */
+	publishUnasked?: boolean;
 	createdAt: number;
 	/** Last session activity, including turns, questions and pull request changes. */
 	updatedAt: number;
@@ -490,7 +492,7 @@ export interface CreateSessionInput {
 	repository?: { id: GithubId; branch?: string };
 	/** Omission preserves the saved command. An empty string clears it before session creation. */
 	setupCommand?: string;
-	/** Accepted from clients that still send it, and ignored: the agent's requests to publish are always asked about. */
+	/** With `repository`: `SessionSummary.publishUnasked` to start with. Left out: the agent's requests to publish are asked about. */
 	publishUnasked?: boolean;
 	/** The key of this submission (`IdempotencyKey`): the same key again answers with the session the first attempt made, for as long as that session exists. */
 	idempotencyKey?: IdempotencyKey;

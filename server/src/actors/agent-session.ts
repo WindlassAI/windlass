@@ -4,7 +4,7 @@
 import { errorText } from "../util.js";
 import { digest } from "../sandbox/snapshot-key.js";
 import { actor, event, UserError } from "rivetkit";
-import { PUBLISH_ASKS_EVERY_TIME } from "../agent-publish.js";
+import { PUBLISH_SESSION } from "../agent-publish.js";
 import { CODEX_MODE, readStored } from "../contract/profiles.js";
 import { db } from "rivetkit/db";
 import {
@@ -2046,6 +2046,7 @@ export const agentSession = actor({
 				effort: input.origin?.effort ?? (!input.origin && typeof input.effort === "string" ? input.effort : null),
 				repoUrl: typeof input.repoUrl === "string" ? input.repoUrl : null,
 				repo: typeof input.repo === "object" && input.repo !== null ? input.repo : null,
+				publishUnasked: typeof input.repo === "object" && input.repo !== null && input.publishUnasked === true,
 				createdAt: input.createdAt,
 				updatedAt: input.createdAt,
 				lastUsedAt: input.createdAt,
@@ -2851,7 +2852,36 @@ export const agentSession = actor({
 			const meta = liveMeta(c);
 			if (typeof input !== "object" || input === null || typeof input.unasked !== "boolean")
 				throw new UserError("Say whether the agent may publish without asking.", { code: "bad_input" });
-			if (input.unasked) throw new UserError(PUBLISH_ASKS_EVERY_TIME, { code: "publish_blocked" });
+			if (!meta.repo)
+				throw new UserError(
+					"This agent does not work on a repository of your GitHub connection, so it has nowhere to publish to.",
+					{ code: "publish_blocked" },
+				);
+			if (input.unasked && !capabilitiesOf(meta.harness).platformTools.includes("publish"))
+				throw new UserError("This agent has no publish tool. Publish from the panel.", { code: "publish_blocked" });
+			const active = c.vars.turn;
+			// A request that is being asked about is allowed by turning this on, as by its own "Allow for this session".
+			const asked =
+				input.unasked && active && !active.stopping && !active.closed
+					? [active.question, ...active.aside].find(candidate => candidate?.pending.publish !== undefined)
+					: undefined;
+			if (active && asked) {
+				if (active.question === asked) takeQuestion(c, meta, active);
+				meta.publishUnasked = true;
+				asked.answer({ choice: PUBLISH_SESSION });
+			} else if ((meta.publishUnasked === true) !== input.unasked) {
+				meta.publishUnasked = input.unasked;
+				note(
+					c,
+					meta.turns,
+					"info",
+					input.unasked
+						? "You let the agent publish this session's work without asking, in the session's panel."
+						: "You turned off publishing without asking in the session's panel: the agent's next request to publish is put to you.",
+				);
+			}
+			publish(c);
+			await persist(c);
 			return summaryOf(meta);
 		},
 

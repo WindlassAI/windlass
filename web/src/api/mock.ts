@@ -214,6 +214,16 @@ import {
 } from "../../../server/src/personal-server-definition.js";
 import { sandboxTime } from "../lib/format";
 import { dayOf, reportedModelUsage, usesPlatformModel } from "../../../server/src/usage";
+import {
+	type PublishAllowed,
+	PUBLISH_DENY,
+	PUBLISH_SESSION,
+	publishAllowedWords,
+	publishDeclined,
+	publishedForAgent,
+	publishQuestionWords,
+	publishUnanswered,
+} from "../../../server/src/agent-publish.js";
 import { createMockItems, MOCK_FACTORY_LIMITS, MOCK_MODEL_PRICES, type MockItemsState } from "./mock-items";
 import { HOUR, MINUTE } from "./mock-time";
 import { addTurn, noUsage, turnMeter } from "../../../server/src/factory/cost.js";
@@ -2360,11 +2370,14 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 
 		// Windlass writes `session.created` and freezes its prompt once per session, not once per run.
 		// The platform's own tools are offered only on a repository of the GitHub connection.
-		const events = script.events.filter(
-			event =>
-				(first || (event.type !== "session.created" && event.type !== "baseline.set")) &&
-				(session.summary.repository || !isHostEvent(event)),
-		);
+		const kept = (event: WindlassEvent) =>
+			(first || (event.type !== "session.created" && event.type !== "baseline.set")) &&
+			(session.summary.repository || !isHostEvent(event));
+		// Without a repository there is no request to publish to wait at: the turn plays on past it.
+		const events = [
+			...script.events,
+			...(script.question?.publish && !session.summary.repository ? script.question.approved : []),
+		].filter(kept);
 		const server = script.server;
 		if (server && !server.late) {
 			// What waits is asked about before Windlass gets the prompt: the turn's events follow the answer.
@@ -2456,6 +2469,101 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		emit(session, turn, restamp(session, turn, settled, prompt));
 	}
 
+	/**
+	 * The agent asks to publish, as agent-session.ts `agentPublish` takes it: put to the person with the
+	 * server's own question, unless the session allows it unasked; "Allow for this session" turns that on.
+	 * Allowed, it commits, pushes and opens or updates the pull request; the turn carries on either way.
+	 */
+	function agentPublish(
+		world: World,
+		session: MockSession,
+		turn: number,
+		event: WindlassEvent,
+		input: PromptInput,
+		script: Script,
+		rest: QuestionScript,
+	): void {
+		const data = event.data ?? {};
+		const repository = session.summary.repository!;
+		const say = (level: "info" | "warn", text: string) => store(session, { turn, kind: "platform", level, text });
+		const carryOn = (output: string) => {
+			const settled: WindlassEvent = {
+				type: "tool.settled",
+				v: 1,
+				seq: 0,
+				data: { messageId: data.messageId, callId: data.callId, outcome: "success", output, truncation: null },
+			};
+			emit(session, turn, restamp(session, turn, settled, input.text));
+			play(session, eventSteps(world, session, turn, rest.approved, input, script));
+		};
+		const name = `${repository.owner}/${repository.name}`;
+		const current = session.summary.pullRequest ?? null;
+		const open = current !== null && (current.state === "open" || current.state === "draft") ? current : null;
+		const branch = current?.branch ?? branchFor(session);
+		const title = String(data.title ?? "");
+		const message = { title, body: String(data.description ?? ""), commit: title };
+		const publishNow = (allowed: PublishAllowed): string => {
+			const files = Array.isArray(data.changed) ? data.changed.length : 0;
+			const verified = verifiedWords(session.verified);
+			const number = open?.number ?? world.nextPull++;
+			const pull: PullRequestInfo = open
+				? { ...open, title, pushedAt: now(), verified }
+				: {
+						number,
+						url: `${repository.url}/pull/${number}`,
+						state: "open",
+						title,
+						branch,
+						base: repository.branch,
+						pushedAt: now(),
+						verified,
+					};
+			session.files.clear();
+			session.pushed = true;
+			session.pushedHead = hex(40);
+			setSummary(world, session, { pullRequest: pull, updatedAt: now() });
+			const did = open ? `Pushed to pull request #${number} in ${name}.` : `Opened pull request #${number} in ${name}.`;
+			say("info", `${publishAllowedWords(allowed)} ${did} ${pull.url}`);
+			return publishedForAgent({ repository: name, pull, opened: !open, pushed: true, retitled: !!open, files });
+		};
+		if (session.summary.publishUnasked) return carryOn(publishNow("unasked"));
+		const words = publishQuestionWords({ repository: name, branch, base: repository.branch, message, open });
+		const askedAt = now();
+		const id = `q_${hex(16)}`;
+		session.question = {
+			id,
+			turn,
+			messageId: String(data.messageId),
+			callId: String(data.callId),
+			title: words.title,
+			subject: words.subject,
+			details: words.details,
+			choices: words.choices,
+			subagent: null,
+			askedAt,
+			expiresAt: askedAt + questionTimeout,
+			publish: words.publish,
+		};
+		broadcastQuestion(session);
+		setSummary(world, session, { status: "waiting", updatedAt: now() });
+		const unanswered = publishUnanswered(words.title, minutes(questionTimeout));
+		session.resume = (choice, note) => {
+			if (choice === "expired") return carryOn(unanswered.told);
+			if (choice === PUBLISH_DENY) {
+				const declined = publishDeclined(note ?? undefined);
+				say("info", declined.said);
+				return carryOn(declined.told);
+			}
+			if (choice === PUBLISH_SESSION) setSummary(world, session, { publishUnasked: true });
+			carryOn(publishNow(choice === PUBLISH_SESSION ? "session" : "once"));
+		};
+		session.questionTimer = later(Math.max(0, askedAt + questionTimeout - realNow()), () => {
+			if (session.question?.id !== id) return;
+			say("warn", unanswered.said);
+			settle(world, session, "expired", null);
+		});
+	}
+
 	/** Recorded events as timed steps: emitted as they are, with the turn's end and its question. */
 	function eventSteps(
 		world: World,
@@ -2489,6 +2597,10 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 						});
 					},
 				};
+			}
+			if (event.type === MOCK_HOST_CALL && script.question?.publish) {
+				const rest = script.question;
+				return { wait, run: () => agentPublish(world, session, turn, event, input, script, rest) };
 			}
 			if (event.type === MOCK_HOST_CALL)
 				return { wait, settles: key, run: () => hostCall(world, session, turn, event, input.text) };
@@ -7510,6 +7622,33 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				if (!fromPushed) session.pushedHead = hex(40);
 				setSummary(world, session, { pullRequest: pull, updatedAt: now() });
 				return { state: publishStateOf(session), opened: !open };
+			},
+			async setPublishUnasked(unasked: boolean): Promise<SessionSummary> {
+				await latency();
+				const { world, session } = find();
+				if (!session.summary.repository)
+					throw new PlatformError(
+						"user",
+						"This agent does not work on a repository of your GitHub connection, so it has nowhere to publish to.",
+						{ reason: "publish_blocked" },
+					);
+				// As the server does: turning it on allows a request that is being asked about.
+				if (unasked && session.question?.publish) {
+					settle(world, session, PUBLISH_SESSION, null);
+					return session.summary;
+				}
+				if ((session.summary.publishUnasked === true) !== unasked) {
+					store(session, {
+						turn: session.summary.turns,
+						kind: "platform",
+						level: "info",
+						text: unasked
+							? "You let the agent publish this session's work without asking, in the session's panel."
+							: "You turned off publishing without asking in the session's panel: the agent's next request to publish is put to you.",
+					});
+					setSummary(world, session, { publishUnasked: unasked });
+				}
+				return session.summary;
 			},
 			async setMode(mode: string): Promise<SessionSummary> {
 				await latency();

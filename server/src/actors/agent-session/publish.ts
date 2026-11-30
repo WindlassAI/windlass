@@ -4,12 +4,14 @@ import { UserError } from "rivetkit";
 import {
 	publishQuestionWords,
 	PUBLISH_DENY,
+	PUBLISH_SESSION,
 	callLine,
 	publishRequest,
 	PUBLISH_WITHDRAWN,
 	publishUnanswered,
 	publishDeclined,
-	PUBLISH_ALLOWED_WORDS,
+	type PublishAllowed,
+	publishAllowedWords,
 	publishedForAgent,
 	publishFailed,
 	pushRequest,
@@ -561,7 +563,11 @@ function askPublish(
 			},
 			timer: undefined,
 			answer: answer =>
-				settle(answer.choice === PUBLISH_DENY ? { kind: "declined", note: answer.note } : { kind: "allowed" }),
+				settle(
+					answer.choice === PUBLISH_DENY
+						? { kind: "declined", note: answer.note }
+						: { kind: "allowed", how: answer.choice === PUBLISH_SESSION ? "session" : "once" },
+				),
 			decline: () => settle({ kind: "withdrawn" }),
 			put: () => {
 				// Put again after it stood aside, it has the whole time to be answered in once more.
@@ -601,7 +607,7 @@ function askPublish(
 	});
 }
 
-// Only publish the session's repository and branch. Every request is put to the person: any process in the sandbox may have made it.
+// Only publish the session's repository and branch. Each request is put to the person unless they allowed the rest of the session.
 export async function agentPublish(
 	c: Ctx,
 	meta: SessionMeta,
@@ -641,26 +647,34 @@ export async function agentPublish(
 	}
 	c.vars.publishing = true;
 	try {
-		const open = meta.pull && (meta.pull.state === "open" || meta.pull.state === "draft") ? meta.pull : null;
-		const words = publishQuestionWords({
-			repository: `${repo.owner}/${repo.name}`,
-			branch,
-			base: repo.branch,
-			message: checked.message,
-			open,
-			...(request.via && { via: request.via }),
-		});
-		const answer = await askPublish(c, meta, active, request, words, withdrawn);
-		if (answer.kind === "withdrawn") return PUBLISH_WITHDRAWN;
-		if (answer.kind === "expired") {
-			const unanswered = publishUnanswered(words.title, duration(config.questionTimeoutMs));
-			note(c, turn, "warn", said(unanswered.said));
-			return unanswered.told;
-		}
-		if (answer.kind === "declined") {
-			const declined = publishDeclined(answer.note);
-			note(c, turn, "info", said(declined.said));
-			return declined.told;
+		let allowed: PublishAllowed = "unasked";
+		if (meta.publishUnasked !== true) {
+			const open = meta.pull && (meta.pull.state === "open" || meta.pull.state === "draft") ? meta.pull : null;
+			const words = publishQuestionWords({
+				repository: `${repo.owner}/${repo.name}`,
+				branch,
+				base: repo.branch,
+				message: checked.message,
+				open,
+			});
+			const answer = await askPublish(c, meta, active, request, words, withdrawn);
+			if (answer.kind === "withdrawn") return PUBLISH_WITHDRAWN;
+			if (answer.kind === "expired") {
+				const unanswered = publishUnanswered(words.title, duration(config.questionTimeoutMs));
+				note(c, turn, "warn", said(unanswered.said));
+				return unanswered.told;
+			}
+			if (answer.kind === "declined") {
+				const declined = publishDeclined(answer.note);
+				note(c, turn, "info", said(declined.said));
+				return declined.told;
+			}
+			allowed = answer.how;
+			if (answer.how === "session") {
+				meta.publishUnasked = true;
+				publish(c);
+				void persist(c);
+			}
 		}
 
 		try {
@@ -687,10 +701,10 @@ export async function agentPublish(
 				c,
 				turn,
 				"info",
-				said(`${PUBLISH_ALLOWED_WORDS} ${agentPublishedLine(repo, published)} ${published.pull.url}`),
+				said(`${publishAllowedWords(allowed)} ${agentPublishedLine(repo, published)} ${published.pull.url}`),
 			);
 			console.log(
-				`[wlp] github.published session=${meta.sessionId} repository=${repo.id} pull=${published.pull.number} opened=${published.opened} by=agent asked=true`,
+				`[wlp] github.published session=${meta.sessionId} repository=${repo.id} pull=${published.pull.number} opened=${published.opened} by=agent asked=${allowed !== "unasked"}`,
 			);
 			return publishedForAgent({
 				repository: `${repo.owner}/${repo.name}`,
@@ -715,6 +729,7 @@ export async function agentPublish(
 					`[wlp] github.publish_failed session=${meta.sessionId} repository=${repo.id}: ${error.code} by=agent`,
 				);
 			const failed = publishFailed(
+				allowed,
 				error instanceof GithubProblem ? error.message : "The platform could not push the work. Try again.",
 			);
 			note(c, turn, "warn", said(failed.said));

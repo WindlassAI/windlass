@@ -5770,6 +5770,7 @@ const GITHUB_CHECKS = [
 	"nothing is pushed while a turn runs, or for a session with no repository of the connection",
 	"a user who may only read a repository is told so, and nothing is pushed in their name",
 	"the agent pushes its branch itself, unasked, with a token for that push, and Open pull request then opens one",
+	"the agent asks to publish: allowed for the session it is not asked again, a new session asks again, Don't allow declines, and the launch switch skips the first question",
 	"a repository that is gone, and an app that was uninstalled, are each said in a sentence",
 	"disconnecting forgets the connection: nothing is listed, pushed or cloned any more",
 	"no token and no secret of GitHub's is in the server's output or in any timeline",
@@ -5803,10 +5804,12 @@ async function githubChecks(
 		blocked,
 		readOnly,
 		agentPushed,
+		agentPublishes,
 		gone,
 		disconnecting,
 		secrets,
 	] = GITHUB_CHECKS as [
+		string,
 		string,
 		string,
 		string,
@@ -6689,6 +6692,88 @@ async function githubChecks(
 				await userOf(alice)
 					.deleteSession(created.id)
 					.catch(() => undefined);
+			}
+		});
+
+		await check(agentPublishes, async () => {
+			const lines = (watch: Watch, turn: number) =>
+				watch.items.flatMap(item => (item.kind === "platform" && item.turn === turn ? [item.text] : []));
+			const created: string[] = [];
+			const launch = async (publishUnasked?: boolean) => {
+				const session = await userOf(alice).createSession({
+					title: "The agent publishes",
+					repository: { id: harbor.id },
+					...(publishUnasked !== undefined && { publishUnasked }),
+				});
+				created.push(session.id);
+				return { session, watch: new Watch(client, alice.profile.uid, session.id, alice.token) };
+			};
+			const watches: Watch[] = [];
+			try {
+				// "Allow for this session": the next request in the same session goes through without a question.
+				const first = await launch();
+				watches.push(first.watch);
+				const one = await first.watch.conn.prompt({ text: "Write a short program (publish)" });
+				const asked = await first.watch.untilQuestion(one.turn);
+				assert(
+					asked.choices.map(choice => choice.id).join() === "once,session,deny" && asked.publish !== undefined,
+					`the question is ${plain(asked.choices)}`,
+				);
+				await first.watch.conn.answer({ questionId: asked.id, choice: "session" });
+				await first.watch.untilEnded(one.turn);
+				assert(
+					lines(first.watch, one.turn).some(line => line.includes("you allowed it for the rest of this session")),
+					`turn 1 says ${plain(lines(first.watch, one.turn))}`,
+				);
+				assert(first.watch.summaries.at(-1)?.publishUnasked === true, "the summary does not say it is allowed");
+				const two = await first.watch.conn.prompt({ text: "Change it again (publish)" });
+				await first.watch.untilEnded(two.turn);
+				assert(
+					!first.watch.questions.some(question => question?.turn === two.turn) &&
+						lines(first.watch, two.turn).some(line =>
+							line.startsWith("The agent asked to publish, which this session allows without asking."),
+						),
+					`turn 2 says ${plain(lines(first.watch, two.turn))}`,
+				);
+
+				// A new session asks again, and "Don't allow" declines.
+				const second = await launch();
+				watches.push(second.watch);
+				assert(second.session.publishUnasked === false, "a new session starts allowed");
+				const three = await second.watch.conn.prompt({ text: "Write a short program (publish)" });
+				const again = await second.watch.untilQuestion(three.turn);
+				await second.watch.conn.answer({ questionId: again.id, choice: "deny" });
+				await second.watch.untilEnded(three.turn);
+				assert(
+					lines(second.watch, three.turn).some(line =>
+						line.startsWith("The agent asked to publish, and you did not allow it."),
+					) && (await sessionOf(alice, second.session.id).publishState()).pullRequest === null,
+					`the declined turn says ${plain(lines(second.watch, three.turn))}`,
+				);
+
+				// Launched with the switch on: the first request is not asked about.
+				const third = await launch(true);
+				watches.push(third.watch);
+				assert(third.session.publishUnasked === true, "the launch switch was not kept");
+				const four = await third.watch.conn.prompt({ text: "Write a short program (publish)" });
+				await third.watch.untilEnded(four.turn);
+				assert(
+					third.watch.questions.every(question => question === null) &&
+						lines(third.watch, four.turn).some(line =>
+							line.startsWith("The agent asked to publish, which this session allows without asking."),
+						),
+					`the launched turn says ${plain(lines(third.watch, four.turn))}`,
+				);
+				// The panel can turn it off again.
+				const off = await sessionOf(alice, third.session.id).setPublishUnasked({ unasked: false });
+				assert(off.publishUnasked === false, "the panel did not turn it off");
+				return "allowed for the session, then unasked; a new session asked and declined; launched on, unasked";
+			} finally {
+				for (const watch of watches) await watch.conn.dispose().catch(() => undefined);
+				for (const id of created)
+					await userOf(alice)
+						.deleteSession(id)
+						.catch(() => undefined);
 			}
 		});
 

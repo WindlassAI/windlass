@@ -1659,6 +1659,7 @@ export class FakeWindlass implements Windlass {
 					for (const [word, name] of [
 						["(fetch)", "fetch_base"],
 						["(push)", "push"],
+						["(publish)", "publish"],
 						["(report)", "report"],
 						["(ask)", "ask_person"],
 						["(secret)", "request_secret"],
@@ -1701,7 +1702,9 @@ export class FakeWindlass implements Windlass {
 												}
 											: name === "push"
 												? { message: `Push of turn ${turn}` }
-												: {},
+												: name === "publish"
+													? { title: `Publish of turn ${turn}`, description: "What the fake agent did." }
+													: {},
 						};
 						// `input` as Windlass writes it for every call, a host tool's too: the model's arguments as JSON text (its event/durable.ts, `tool.called`).
 						emit({

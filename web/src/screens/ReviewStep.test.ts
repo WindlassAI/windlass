@@ -13,8 +13,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockClient, type MockClient } from "../api/mock";
 import { PlatformPrompts, platformPromptLabel, Turn } from "../components/Blocks";
-import { AGENT_PUSH_MEANS, PUBLISH_ASKED, PublishAsked, REVIEWER_PUBLISHES_NOTHING } from "../components/PullRequest";
-import { PUBLISH_ASKS_EVERY_TIME } from "../../../server/src/agent-publish.js";
+import { AGENT_PUSH_MEANS, PublishUnaskedCheck, REVIEWER_PUBLISHES_NOTHING } from "../components/PullRequest";
+import { PUBLISH_FOR_SESSION_MEANS, PUBLISH_UNASKED_LABEL } from "../../../server/src/agent-publish.js";
 import { saveAuth } from "../lib/authStore";
 import { ZERO_USAGE, type TurnView } from "../lib/timeline";
 import { AppProvider } from "../state/app";
@@ -286,18 +286,21 @@ describe("what the agent's own push does on GitHub", () => {
 		expect(AGENT_PUSH_MEANS).toBe("It can push its own branch at any time, which runs your CI with its secrets.");
 	});
 
-	it("says every agent is asked each time it publishes, with no setting, and why behind the ⓘ", () => {
-		const host = document.createElement("div");
-		host.innerHTML = renderToStaticMarkup(createElement(PublishAsked));
-		expect(host.querySelector("input")).toBeNull();
-		expect(host.querySelector(".check-name")?.textContent).toBe("You're asked each time it publishes ");
-		expect(host.querySelector(".info-dot")?.getAttribute("aria-label")).toBe(`${PUBLISH_ASKED} ${AGENT_PUSH_MEANS}`);
+	it("stands behind the setting's ⓘ with what the setting lets a program in the sandbox do, on or off", () => {
+		for (const checked of [false, true]) {
+			const host = document.createElement("div");
+			host.innerHTML = renderToStaticMarkup(
+				createElement(PublishUnaskedCheck, { checked, disabled: false, onChange: () => undefined }),
+			);
+			expect((host.querySelector("input") as HTMLInputElement | null)?.checked).toBe(checked);
+			expect(host.querySelector(".check-name")?.textContent).toBe(`${PUBLISH_UNASKED_LABEL} `);
+			expect(host.querySelector(".info-dot")?.getAttribute("aria-label")).toBe(
+				`${PUBLISH_FOR_SESSION_MEANS} ${AGENT_PUSH_MEANS}`,
+			);
+		}
 	});
 
-	// In place of the check that the "publish without asking" setting said what a push does whichever way it was set:
-	// there is no setting, so what is held is that the line is the server's own sentence, for every agent alike.
-	it("gives the server's own reason, the same for every agent", () => {
-		expect(PUBLISH_ASKED).toBe(PUBLISH_ASKS_EVERY_TIME);
-		expect(PUBLISH_ASKED).not.toMatch(/Windlass|Claude Code|OpenCode|Codex/);
+	it("says the same for every agent, naming none", () => {
+		expect(PUBLISH_FOR_SESSION_MEANS).not.toMatch(/Windlass|Claude Code|OpenCode|Codex/);
 	});
 });

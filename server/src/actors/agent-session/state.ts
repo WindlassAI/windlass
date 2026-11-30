@@ -138,6 +138,8 @@ export interface SessionMeta {
 	pull?: PullRequestInfo | null;
 	/** What the session's work rests on since its last turn ended (verified.ts): what a pull request's description is given. */
 	verified?: Verified | null;
+	/** The person let the agent publish without asking for the rest of this session (`SessionSummary.publishUnasked`). */
+	publishUnasked?: boolean;
 	// A restore must match the saved session ID, size and hash.
 	backup?: { windlassSessionId: string; size: number; sha256: string; at: number; turn: number } | null;
 	/** The last turn that may have changed Windlass's session. The copy is behind while its `turn` is lower. */
@@ -224,7 +226,7 @@ export interface Asked {
 
 /** How a question about a request of the agent's to publish ended. */
 export type PublishAnswer =
-	| { kind: "allowed" }
+	| { kind: "allowed"; how: "once" | "session" }
 	/** `note` is what the user wrote for the agent. */
 	| { kind: "declined"; note?: string }
 	| { kind: "expired" }

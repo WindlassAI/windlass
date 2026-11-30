@@ -364,11 +364,10 @@ So each tool served this way has to be bounded when such a process calls it:
   of which runs the repository's push CI, as the agent's own pushes do.
 - `fetch_base` fetches the base and the session's branch into `origin/*` with a read-only token, and
   changes neither the working tree nor a local branch. The worst is 3 fetches a turn.
-- `publish` opens or updates a pull request under the person's name. Over MCP every call is put to the
-  person, in any profile, never "for this session" and never unasked: the question says the request
-  came from inside the sandbox and may not be the agent's (`agentPublish`, `publishQuestionWords` with
-  `via`). The session's "Let the agent publish without asking" is refused for these agents. The worst is a
-  question the person declines.
+- `publish` opens or updates a pull request under the person's name, and is offered only in a person's
+  session. Each call is put to the person unless they allowed the rest of the session, as for Windlass
+  (`agentPublish`). With that on, the worst is a pull request opened or updated from the session's branch
+  in the person's name, which nobody merges unasked.
 
 None of them hands anything to the container: no credential and no token, and nothing a process there
 could not already do to the workspace. The endpoint lives as long as the adapter process, which is one

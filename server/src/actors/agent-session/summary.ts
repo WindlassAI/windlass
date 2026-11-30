@@ -24,6 +24,7 @@ export function summaryOf(meta: SessionMeta): SessionSummary {
 			? {
 					repository: repositoryOf(meta.repo),
 					pullRequest: meta.pull ?? null,
+					publishUnasked: meta.publishUnasked === true,
 				}
 			: {}),
 		createdAt: meta.createdAt,
