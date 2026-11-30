@@ -65,3 +65,5 @@ export const MACHINE_EXPIRY_MS = 90 * 24 * 60 * 60 * 1000;
 export const USAGE_HISTORY_DAYS = 14;
 /** The share of the day's allowance below which a session says how little is left. */
 export const USAGE_LOW_SHARE = 0.2;
+/** The most model calls `EarlierUsage.calls` lists: as many as the panel's chart of the latest calls draws. */
+export const EARLIER_CALLS = 40;

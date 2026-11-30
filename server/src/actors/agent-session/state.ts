@@ -339,6 +339,8 @@ export interface SessionVars {
 	nextSeq: number;
 	/** Timeline items not yet in SQLite, in `seq` order. */
 	unwritten: TimelineItem[];
+	/** What the stored items read so far say of usage, for the snapshots' and pages' `earlier` (pages.ts). */
+	earlier?: import("./pages.js").EarlierFacts;
 	flushTimer: ReturnType<typeof setTimeout> | null;
 	/** True while a write of the waiting items is queued and has not started. */
 	flushQueued: boolean;

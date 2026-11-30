@@ -2,19 +2,26 @@
  * The conversation: every turn, a line about what is happening now, and the scrolling that goes with
  * a live log. It follows the output while the reader is at the bottom, stops when they scroll up,
  * and offers a way back.
+ *
+ * A long session opens on its newest part. The part before it is fetched when the reader scrolls to the
+ * top, or with the control that stands there, and what they were reading stays where it was.
  */
 import type { SandboxProfile, SessionSummary } from "@contract";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { clockDuration } from "../lib/format";
 import type { SessionView, TurnView } from "../lib/timeline";
+import type { SessionState } from "../state/sessionStore";
 import { liveStep } from "../lib/workGroups";
 import { useNow } from "../state/hooks";
 import { sessionModelWords } from "../lib/acp";
 import { ModelLabel, PlatformPrompts, Turn } from "./Blocks";
 import { ArrowDownIcon, AskIcon, Mark, PauseIcon } from "./Icons";
+import { Button } from "./ui";
 
 /** How close to the end counts as "at the bottom", in pixels. */
 const NEAR = 48;
+/** How close to the start fetches the earlier part, in pixels. */
+const NEAR_START = 160;
 
 const STARTERS = [
 	"Run the tests and fix what fails.",
@@ -115,11 +122,16 @@ export function Conversation({
 	view,
 	summary,
 	profile,
+	older,
+	onLoadOlder,
 	onSuggest,
 }: {
 	view: SessionView;
 	summary: SessionSummary;
 	profile: SandboxProfile;
+	/** Whether earlier items are stored than `view` holds (`SessionState.older`), and the way to fetch the next part of them. */
+	older: SessionState["older"];
+	onLoadOlder(): void;
 	onSuggest(text: string): void;
 }) {
 	const scroller = useRef<HTMLDivElement>(null);
@@ -166,7 +178,24 @@ export function Conversation({
 		const atEnd = element.scrollHeight - element.scrollTop - element.clientHeight <= NEAR;
 		following.current = atEnd;
 		setAway(!atEnd);
+		// A failed fetch waits for its button: scrolling does not ask again and again.
+		if (older === "more" && element.scrollTop <= NEAR_START) onLoadOlder();
 	};
+
+	// Earlier items put in front make the content taller above what is read. The first block changes then:
+	// how far the reader was from the end is measured before React draws them, and kept after.
+	const firstTurn = view.turns[0];
+	const first = firstTurn ? `${firstTurn.turn}:${firstTurn.blocks[0]?.id ?? ""}` : "";
+	const shownFirst = useRef(first);
+	const fromEnd = useRef<number | null>(null);
+	if (first !== shownFirst.current && scroller.current && fromEnd.current === null)
+		fromEnd.current = scroller.current.scrollHeight - scroller.current.scrollTop;
+	useLayoutEffect(() => {
+		shownFirst.current = first;
+		const element = scroller.current;
+		if (element && fromEnd.current !== null) element.scrollTop = element.scrollHeight - fromEnd.current;
+		fromEnd.current = null;
+	}, [first]);
 
 	const last = view.turns.at(-1) ?? null;
 	const active = summary.status !== "idle";
@@ -185,6 +214,14 @@ export function Conversation({
 				<div className={`conversation-inner${view.turns.length > 0 ? " timeline" : ""}`} ref={content}>
 					{view.turns.length === 0 && !active ? (
 						<Empty summary={summary} profile={profile} onSuggest={onSuggest} />
+					) : null}
+					{older !== "none" ? (
+						<div className="earlier">
+							{older === "failed" ? <p>The earlier part of this conversation could not be loaded.</p> : null}
+							<Button variant="ghost" size="sm" disabled={older === "loading"} onClick={onLoadOlder}>
+								{older === "loading" ? "Loading earlier…" : older === "failed" ? "Try again" : "Load earlier"}
+							</Button>
+						</div>
 					) : null}
 					{/* An item's agents, its builder and its second reviewer, take only the platform's prompts: they stand as the platform's, never as a person's. */}
 					<PlatformPrompts.Provider
