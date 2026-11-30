@@ -3,6 +3,7 @@ import { stripVTControlCharacters } from "node:util";
 import { randomBytes } from "node:crypto";
 import type { SandboxHandle } from "../sandbox/api.js";
 import { isolatedCommand } from "../sandbox/platform-checks.js";
+import { WORKSPACE_GIT_READ } from "../github/git.js";
 import { shellQuote } from "../sandbox/provider.js";
 
 export type NamedTests = { runner: "pytest" | "node" | "go" | "vitest" | "jest" | "js-files"; names: string[] };
@@ -71,10 +72,11 @@ export async function runBaseTests(
 	try {
 		const prepared = await sandbox.run(
 			[
-				"set -eu",
+				// The platform's workspace git: nothing the workspace's git configuration names runs.
+				WORKSPACE_GIT_READ,
 				"set -o pipefail",
 				`mkdir -m 700 ${copy}`,
-				`GIT_NO_REPLACE_OBJECTS=1 git archive --format=tar ${base} | tar -xf - -C ${copy}`,
+				`git archive --format=tar ${base} | tar -xf - -C ${copy}`,
 				// Reuse installed JS dependencies only when the manifests and lockfiles still match the base.
 				...(["node", "js-files", "jest", "vitest"].includes(tests.runner)
 					? [

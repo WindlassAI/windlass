@@ -9,7 +9,12 @@ import type { WorkspaceFile, NetworkBlockedItem, BlockedNetwork } from "../../co
 import { emptyNetwork, limitNetwork, unionNetwork, watchNetwork } from "../../blocked-network.js";
 import { blockedHostNote, hostsForTurn } from "../../repository-network.js";
 import { githubApp } from "../../github/app.js";
-import { WORKSPACE_GIT_START, checkoutPreparedReviewBase, cloneCommand } from "../../github/git.js";
+import {
+	WORKSPACE_GIT_START,
+	WORKSPACE_STATUS_COMMAND,
+	checkoutPreparedReviewBase,
+	cloneCommand,
+} from "../../github/git.js";
 import { isHostName } from "../../sandbox/hosted-network.js";
 import { fetchBase, putOnWork, sessionRepository } from "../../github/publish.js";
 import { type SandboxLayer, type SandboxHandle, SandboxConnectionLost, observeSandbox } from "../../sandbox/api.js";
@@ -42,9 +47,6 @@ import { sessionRedactor } from "./secrets.js";
 const CLONE_TIMEOUT_MS = 3 * 60 * 1000;
 const GIT_TIMEOUT_MS = 30 * 1000;
 const MAX_DIFF_CHARS = 400_000;
-
-// Status must avoid the workspace index lock while the agent runs Git.
-export const STATUS_COMMAND = `${WORKSPACE_GIT_START}\ngit --no-optional-locks status --porcelain=v1 -z --untracked-files=all --ignore-submodules=all`;
 
 // Include untracked files through a private temporary index.
 export const DIFF_COMMAND = [
@@ -731,7 +733,7 @@ export async function openSandbox(
 
 /** Null when git could not say. */
 export async function readFiles(c: Ctx, sandbox: SandboxHandle): Promise<WorkspaceFile[] | null> {
-	const status = await sandbox.run(STATUS_COMMAND, { timeoutMs: GIT_TIMEOUT_MS });
+	const status = await sandbox.run(WORKSPACE_STATUS_COMMAND, { timeoutMs: GIT_TIMEOUT_MS });
 	if (status.exitCode !== 0) {
 		c.log.warn({
 			msg: "git status failed in the sandbox",
