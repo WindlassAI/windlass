@@ -154,6 +154,14 @@ describe("filing a work item", () => {
 		expect(legend()).toBeNull();
 		change();
 		expect(host.querySelector(".sandbox-chosen-name")?.textContent).toBe("Hosted");
+		// The model and effort come first; the agent is the last choice, and optional.
+		const choices = [...host.querySelectorAll(".item-run-change .label")].map(label => label.textContent);
+		expect(choices.indexOf("Model")).toBeGreaterThan(-1);
+		expect(choices.indexOf("Model")).toBeLessThan(choices.indexOf("Agentoptional"));
+		expect(choices.at(-1)).toBe("Agentoptional");
+		// The run line names the agent; the choice says whose default it is, on one line.
+		expect(radio("")?.closest("label")?.textContent).toBe("Automatic");
+		expect(radio("")?.checked).toBe(true);
 		// The usable machines can be chosen, an offline one too.
 		expect(radio("m_nas")?.disabled).toBe(false);
 		expect(radio("m_workshop")?.disabled).toBe(false);
@@ -246,6 +254,35 @@ describe("filing a work item", () => {
 		expect(sent[0]).toMatchObject({ harness: "claude", model: "opus", effort: "high", mode: "orchestrate" });
 	});
 
+	it("keeps a model picked for an agent another place replaces, says so, and files it back where it is offered", async () => {
+		const control = (label: string) =>
+			[...host.querySelectorAll("label")].find(one => one.textContent === label)?.control as HTMLButtonElement | null;
+		const choose = (label: string, value: string) => {
+			act(() => control(label)!.click());
+			act(() =>
+				[...document.querySelectorAll<HTMLElement>('.ui-pop [role="menuitemradio"]')]
+					.find(one => one.dataset.value === value)!
+					.click(),
+			);
+		};
+		// Nothing pays for Windlass: on "nas" the automatic agent is Claude Code, on Hosted Windlass.
+		await start("online", false, {}, account => account.removeModelPlan("openai"));
+		change();
+		act(() => radio("m_nas")?.click());
+		await wait();
+		choose("Model", "opus");
+		const note = "Opus is Claude Code's model; Windlass here runs its default. Pick a model or switch back.";
+		act(() => radio("platform")?.click());
+		await wait();
+		expect(text()).toContain(note);
+		act(() => radio("m_nas")?.click());
+		await wait();
+		expect(text()).not.toContain(note);
+		typeTitle("Cache the station list");
+		await file();
+		expect(sent[0]).toMatchObject({ harness: "claude", model: "opus" });
+	});
+
 	it("says an offline machine makes the item wait", async () => {
 		await start("full");
 		change();
@@ -275,12 +312,14 @@ describe("filing a work item", () => {
 		change();
 		act(() => radio("m_nas")!.click());
 		expect(radio("claude")?.disabled).toBe(false);
-		// The machine's runner was started with Claude Code only: the others are listed, with the reason and the fix.
+		// The machine's runner was started with Claude Code only: the others are listed, with the reason and the fix on
+		// each. The agent is optional, so no reason is written out under it for an agent nobody chose.
 		expect(radio("codex")?.disabled).toBe(true);
 		expect(radio("opencode")?.disabled).toBe(true);
-		expect(text()).toContain(
-			"Codex: The runner on “nas” was not started with Codex. Restart it with --harness codex added.",
+		expect(radio("codex")?.closest("label")?.title).toBe(
+			"The runner on “nas” was not started with Codex. Restart it with --harness codex added.",
 		);
+		expect(text()).not.toContain("Codex: The runner on “nas” was not started with Codex.");
 		expect(text()).not.toContain("Not available on");
 	});
 
