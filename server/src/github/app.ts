@@ -1728,8 +1728,8 @@ export class GithubApp {
 	}
 
 	/**
-	 * An open setup pull request into `base`. Setup's own comes first (the number of its last publication, or the head
-	 * of its recorded push), so a person's pull request from a similarly named branch does not hide it.
+	 * An open setup pull request into `base`. Setup's own comes first (the number of its last publication), so a
+	 * person's pull request from a similarly named branch does not hide it.
 	 */
 	async openSetupPull(
 		token: string,
@@ -1737,7 +1737,7 @@ export class GithubApp {
 		name: string,
 		id: GithubId,
 		base: string,
-		own: { number?: number; headSha?: string } = {},
+		own: { number?: number } = {},
 	): Promise<Pull | null> {
 		let first: Pull | null = null;
 		for (let page = 1; ; page++) {
@@ -1753,29 +1753,11 @@ export class GithubApp {
 				if (String(record(head.repo).id) !== String(id) || !SETUP_BRANCH.test(text(head.ref))) continue;
 				const pull = this.pullOf(raw);
 				if (!pull || pull.base !== base) continue;
-				if (pull.number === own.number || (own.headSha && pull.headSha === own.headSha)) return pull;
+				if (pull.number === own.number) return pull;
 				first ??= pull;
 			}
 			if (!answer.next) return first;
 		}
-	}
-
-	/**
-	 * Whether a pull request from `head` that ended at `sha` was closed or merged: that push is then not built on again.
-	 * One closed earlier from the same name, at another commit (its branch deleted, the name used again), does not count.
-	 */
-	async closedPullFrom(token: string, owner: string, name: string, head: string, sha: string): Promise<boolean> {
-		const answer = await this.call({
-			path: `/repos/${owner}/${name}/pulls`,
-			query: { state: "closed", head: `${owner}:${head}`, per_page: 100 },
-			auth: { bearer: token },
-			what: `look for a closed pull request in ${owner}/${name}`,
-		});
-		if (!Array.isArray(answer.body)) throw new Error("GitHub returned no pull request list.");
-		return answer.body.some(raw => {
-			const at = record(record(raw).head);
-			return text(at.ref) === head && text(at.sha) === sha;
-		});
 	}
 
 	/** The open pull request from `head` into `base`, if there is one: GitHub allows one per pair of branches. */
