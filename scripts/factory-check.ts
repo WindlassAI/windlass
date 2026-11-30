@@ -214,7 +214,7 @@ const ci =
 const answer =
 	(
 		choice: Extract<Fact, { kind: "answer" }>["choice"],
-		more: { note?: string; budget?: Partial<FactoryItem["budget"]> } = {},
+		more: { note?: string; budget?: Partial<FactoryItem["budget"]>; person?: true } = {},
 	): Row["fact"] =>
 	k => ({ kind: "answer", by: "person:u1", question: k.question, choice, ...more });
 
@@ -2171,12 +2171,13 @@ print("\n== R4: the second review sends the builder back");
 				),
 		},
 		{
-			fact: answer("run_anyway"),
+			// Only the signed-in person's answer chooses, and the one choice covers the item.
+			fact: answer("run_anyway", { person: true }),
 			state: "working",
 			effects: ["deliver", "check_turn"],
 			also: o =>
 				holds(
-					effect(o, "deliver")?.unsandboxed === true && isDeepStrictEqual(o.item.unsandboxed, [FEEDBACK_OTHERS]),
+					effect(o, "deliver")?.unsandboxed === true && isDeepStrictEqual(o.item.runsOthers, [FEEDBACK_OTHERS]),
 					"the feedback turn did not run anyway",
 				),
 		},
@@ -5648,11 +5649,11 @@ const pushedRun = (head: string) => [
 		["give_up", "run_anyway"],
 	);
 	const ranAnyway = walk(stoppedPlanning.item, [
-		{ kind: "answer", choice: "run_anyway" },
+		{ kind: "answer", choice: "run_anyway", person: true },
 		{ kind: "file_plan", plan },
 		{ ...turnEnded("succeeded", null), autoApprovePlans: true },
 	]);
-	assert.deepEqual(ranAnyway.item.unsandboxed, theirs);
+	assert.deepEqual(ranAnyway.item.runsOthers, theirs);
 	assert.equal(effect(ranAnyway.last, "deliver")?.to, "critic");
 	const afterAnyway = walk(ranAnyway.item, [finish("approve", [])]);
 	assert.equal(afterAnyway.item.approvedPlan?.approvedBy, "critic");
@@ -5660,7 +5661,7 @@ const pushedRun = (head: string) => [
 	expect("after Run it anyway, a plan from someone else's issue is approved automatically like any other", true);
 
 	const reviewed = walk(newItem(), [...pushedRun(H(1)), ciFact(passedCi)]).item;
-	const { thirdParty, untrustedTurn } = await import("../server/src/factory/untrusted.js");
+	const { COVERS, thirdParty, untrustedTurn } = await import("../server/src/factory/untrusted.js");
 	for (const others of [true, false]) {
 		const reopened = walk(
 			{
@@ -5712,11 +5713,16 @@ const pushedRun = (head: string) => [
 				stoppedReplan.question?.choices.map(o => o.id),
 				["give_up", "run_anyway"],
 			);
-			assert.ok(stoppedReplan.question!.text.endsWith(`with its commands. ${informed} Run it anyway, or give up.`));
+			// The agent here takes the person's MCP servers, so the stop names them; one choice covers the item.
+			const acts = "with its commands and with your MCP servers.";
+			assert.ok(
+				stoppedReplan.question!.text.endsWith(`${acts} ${informed} Run it anyway, or give up. ${COVERS.item}`),
+				stoppedReplan.question!.text,
+			);
 			// Without automatic approval the plan still comes to the person, so the sentence stays as it is.
 			const plainStop = walk(reopened.item, [{ ...refusal, autoApprovePlans: false }]).item;
 			assert.ok(!plainStop.question!.text.includes(informed));
-			assert.ok(plainStop.question!.text.endsWith("with its commands. Run it anyway, or give up."));
+			assert.ok(plainStop.question!.text.endsWith(`${acts} Run it anyway, or give up. ${COVERS.item}`));
 		}
 		const replan = walk(reopened.item, [
 			{ kind: "file_plan", plan },
@@ -8211,7 +8217,7 @@ print("\n== untrusted text: each turn says where its outside text came from");
 	const { thirdParty, untrustedTurn, runAnywayWords, labelledNote } = await import(
 		"../server/src/factory/untrusted.js"
 	);
-	const { harnessName } = await import("../server/src/sandbox/harnesses.js");
+	const { harnessName, userServersWithheld } = await import("../server/src/sandbox/harnesses.js");
 	const { newAgent } = await import("../server/src/factory/budget.js");
 	const decide = (
 		agent: "windlass" | "claude" | "opencode" | "codex",
@@ -8396,7 +8402,7 @@ print("\n== untrusted text: each turn says where its outside text came from");
 	for (const harness of ["windlass", "claude", "opencode", "codex"] as const) {
 		const name = harnessName(harness);
 		// The question names the person's MCP servers only for an agent that is handed them.
-		const agentTakesServers = harness === "windlass" || harness === "opencode";
+		const agentTakesServers = userServersWithheld(harness) === null;
 		const agentItem = (item: FactoryItem): FactoryItem => ({ ...item, agent: newAgent(harness, "default") });
 		const first = effect(walk(agentItem(fromIssue()), [{ kind: "start" }]).last, "deliver");
 		const stop = decide(harness, first);
