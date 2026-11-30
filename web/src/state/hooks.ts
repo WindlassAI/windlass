@@ -1,4 +1,4 @@
-import { availableCatalog, type HostedCredential } from "../../../server/src/sandbox/harnesses.js";
+import { availableCatalog, connectedAgent, type HostedCredential } from "../../../server/src/sandbox/harnesses.js";
 import { planCredentials } from "../lib/connections";
 import { monthState } from "../lib/hosted";
 import type {
@@ -7,6 +7,7 @@ import type {
 	CostRates,
 	FactoryLimits,
 	FinishedItems,
+	HarnessId,
 	MachineSummary,
 	ModelList,
 	ModelPlans,
@@ -65,6 +66,14 @@ export function useHostedCredentials(enabled = true) {
 		});
 	}, [client, auth, enabled]);
 	return credentials;
+}
+
+/** The agent a new session or item runs with nothing saved or chosen, as the server decides it; undefined until the connections are read. */
+export function useConnectedAgent(credentials: readonly HostedCredential[] | null): HarnessId | undefined {
+	const auth = useAuth();
+	const chatgpt = useChatgpt();
+	if (auth.profile.demo || !credentials || !(chatgpt.status || chatgpt.error)) return undefined;
+	return connectedAgent(credentials, Boolean(chatgpt.status?.connected));
 }
 
 export function useNow(intervalMs: number, active = true): number {

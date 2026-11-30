@@ -67,6 +67,7 @@ import { useApp, useAuth } from "../state/app";
 import { takeLaunchDraft, useGithub } from "../state/github";
 import { handOver } from "../state/handover";
 import {
+	useConnectedAgent,
 	useHostedCredentials,
 	allowanceState,
 	useAccount,
@@ -477,10 +478,12 @@ export function StartComposer({
 			})
 		: null;
 	// A work item runs what the server's resolver gives: its own choices, then the repository's, then yours.
+	const keys = useHostedCredentials();
 	const itemLayers = {
 		account: account.settings?.defaults,
 		repository: saved.defaults,
 		sizes: info?.hostedSizes,
+		connected: useConnectedAgent(keys),
 	};
 	const itemPlace =
 		placeChoice === undefined ? {} : { place: placeChoice === null ? ("hosted" as const) : { machine: placeChoice } };
@@ -523,7 +526,6 @@ export function StartComposer({
 			(itemMachineId && !chosenMachine && !machinesReading
 				? "The machine chosen can no longer be used, so this work item runs hosted."
 				: null));
-	const keys = useHostedCredentials();
 	const placeProfiles = chosenMachine ? chosenMachine.profiles : (info?.profiles ?? []);
 	const wantedHarness = harnessChoice ?? (item ? (destination?.harness ?? "windlass") : defaultRun.agent);
 	const hostedProfile = placeProfiles.find(p => p.available && p.platformKeys);
@@ -732,7 +734,8 @@ export function StartComposer({
 			const repository = chosen ? { id: chosen.repository.id, branch: chosen.branch } : undefined;
 			const input = {
 				place: chosenMachine ? { kind: "machine" as const, machineId: chosenMachine.machineId } : undefined,
-				...(other ? { harness } : {}),
+				// The agent shown, by name: with none named the server runs the account's default, which may be another.
+				harness,
 				profile,
 				mode: mode?.id,
 				model: model || undefined,
@@ -779,6 +782,8 @@ export function StartComposer({
 			...(placeChoice !== undefined && {
 				place: placeChoice === null ? { kind: "hosted" } : { kind: "machine", machineId: placeChoice },
 			}),
+			// The agent chosen, Windlass included. Otherwise none: the server resolves the agent the run line shows, from
+			// the item's defaults when it is placed, and refuses a saved one that cannot run rather than replace it.
 			...(harnessChoice && { harness: harnessChoice }),
 			...(profileChoice && { profile: profileChoice }),
 			...(modelChoice && { model: modelChoice }),

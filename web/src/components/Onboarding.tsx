@@ -15,9 +15,9 @@ import {
 } from "@contract";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { PAY_WITH_HARNESSES } from "../../../server/src/pay-with.js";
-import { keyProviders, machineHarness } from "../../../server/src/sandbox/harnesses.js";
+import { connectedAgent, keyProviders, machineHarness } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_NAMES } from "../lib/acp";
-import { type ConnectionInputs, anyAgentConnected, hostedCell } from "../lib/connections";
+import { type ConnectionInputs, anyAgentConnected, hostedCell, hostedCredentialsFrom } from "../lib/connections";
 import { relativeTime } from "../lib/format";
 import { machineLabel } from "../lib/machines";
 import { SOURCE_NAMES } from "../lib/models";
@@ -726,19 +726,6 @@ function AgentsStep({
 	);
 }
 
-/**
- * The agent a first item runs: Windlass on the ChatGPT sign-in (its default model needs it), else the first plan agent
- * something pays for on Hosted, else the defaults' (null).
- */
-function firstAgent(inputs: ConnectionInputs): HarnessId | null {
-	if (inputs.chatgpt) return "windlass";
-	const paid = PAY_WITH_HARNESSES.find(harness => {
-		const { state } = hostedCell(harness, inputs);
-		return state === "plan" || state === "key";
-	});
-	return paid ?? null;
-}
-
 const OWN = -1;
 
 function FirstItemStep({
@@ -773,7 +760,8 @@ function FirstItemStep({
 		};
 	}, [client, auth, repository.id]);
 	const tasks = starterTasks(issues ?? []);
-	const agent = firstAgent(inputs);
+	// The agent the account's connections pay for, as the server decides it for anything filed with none chosen.
+	const agent = anyAgentConnected(inputs, []) ? connectedAgent(hostedCredentialsFrom(inputs), inputs.chatgpt) : null;
 	const own = chosen === OWN ? itemOf(text) : null;
 	const task = own
 		? { title: own.title, body: own.body || text.trim() }
@@ -789,7 +777,8 @@ function FirstItemStep({
 			// A starter task is small: one agent, no plan first.
 			mode: "single" as const,
 			start: true,
-			...(agent && agent !== "windlass" && { harness: agent }),
+			// The agent the step names, by name: Windlass included.
+			...(agent && { harness: agent }),
 		};
 		asked.current = submissionOf(JSON.stringify(input), asked.current);
 		setBusy(true);

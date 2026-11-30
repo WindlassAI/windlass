@@ -33,13 +33,18 @@ export function runOf(
 		repository?: RepositoryDefaults | null;
 		item?: RunSettings;
 		sizes?: readonly HostedSizeOption[];
+		/** The agent the account's connections pay for, used where none is saved or chosen (`connectedAgent`). */
+		connected?: HarnessId;
 	},
 	role: RunRole = "builder",
 ): ResolvedRun {
 	const sizes = layers.sizes?.map(size => size.id) ?? [];
 	return resolveRun(
 		{
-			deployment: sizes.length ? { hostedSize: deploymentSize(sizes) } : {},
+			deployment: {
+				...(sizes.length && { hostedSize: deploymentSize(sizes) }),
+				...(layers.connected && { harness: layers.connected }),
+			},
 			account: layers.account ?? undefined,
 			repository: layers.repository ?? undefined,
 			item: layers.item,

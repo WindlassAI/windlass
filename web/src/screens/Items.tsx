@@ -46,7 +46,7 @@ import { feedCounts, type FeedFilters } from "../lib/repositories";
 import { navigate } from "../lib/router";
 import { submissionOf, type Submission } from "../lib/submission";
 import { useApp, useAuth } from "../state/app";
-import { useCatalogs, useHostedCredentials, useModels, useNow } from "../state/hooks";
+import { useCatalogs, useConnectedAgent, useHostedCredentials, useModels, useNow } from "../state/hooks";
 import { agentModelsOf } from "../lib/subtask-agents";
 import { DefaultsProblem, useFilingDefaults, useCatalog } from "../components/StartComposer";
 import { effortChoices, effortsOf, harnessOptions } from "../lib/models";
@@ -406,6 +406,7 @@ export function NewItemDialog({
 		account: account.settings?.defaults,
 		repository: saved.defaults,
 		sizes: platform.info?.hostedSizes,
+		connected: useConnectedAgent(keys),
 	};
 	const placeLayer =
 		placeChoice === undefined ? {} : { place: placeChoice === null ? ("hosted" as const) : { machine: placeChoice } };
