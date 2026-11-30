@@ -371,6 +371,20 @@ expect(
 		config.machines = machines;
 	}
 }
+{
+	// Every container of an agent takes its record's variables for its profile: the session and its spares
+	// (sandboxes.ts), the options probe and the setup-token container (docker-hardened) and the runner's check of its
+	// own sandbox (Strict). Claude Code names Open's policy on Open only; Strict reads the image's default.
+	const { launchFlags } = await import("../server/src/sandbox/docker-flags.js");
+	const open = ["-e", "CLAUDE_CODE_MANAGED_SETTINGS_PATH=/etc/claude-code-open"];
+	expect(
+		"Claude Code's containers name Open's policy on Open and nothing on Strict",
+		JSON.stringify(launchFlags("claude", "docker-hardened")) === JSON.stringify(open) &&
+			launchFlags("claude", "docker-windlass-sandbox").length === 0 &&
+			launchFlags("opencode", "docker-hardened").length === 0 &&
+			launchFlags(undefined, "docker-hardened").length === 0,
+	);
+}
 for (const op of ["start", "finish", "cancel"]) {
 	expect(
 		"the control socket rejects retired login operation " + op,
