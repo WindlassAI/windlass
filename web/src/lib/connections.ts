@@ -81,7 +81,7 @@ export interface ConnectionInputs {
 export type CellState = "plan" | "key" | "machine" | "bad" | "none" | "absent" | "unknown";
 
 /** Where a machine cell's one action leads: the Machines page, to set the agent up or sign it in there. */
-export type CellAction = { kind: "machines" };
+type CellAction = { kind: "machines" };
 
 export interface ConnectionCell {
 	/** The cell's element id, which a link names as the page's fragment (`cellId`). */
@@ -128,7 +128,7 @@ function withHealth(cell: ConnectionCell, plan: ModelPlanStatus | undefined, now
 }
 
 /** Where an agent runs: Hosted, or a paired machine by its id. */
-export type ConnectionPlace = "hosted" | string;
+type ConnectionPlace = "hosted" | string;
 
 /**
  * The id of an agent at a place: a machine's agent row on Connections (`/connections#claude-<machine>`), or, for
@@ -393,10 +393,12 @@ export function accountCell(
 			action: null,
 			...(why && { why }),
 		};
+	// Something is connected, but the saved Pay with choice leaves nothing: the choice is named, not a missing connection.
+	const choice = unpaid?.cause === "choice" ? payWithFor(inputs.payWith ?? [], harness, "item", true).payWith : null;
 	return {
 		id,
 		state: "none",
-		label: "Not connected",
+		label: choice === "key" ? "Set to Key only" : choice === "plan" ? "Set to Plan only" : "Not connected",
 		detail: null,
 		action: null,
 		...(why && { why }),
@@ -562,6 +564,11 @@ export interface CredentialRow {
 	backupFor: HarnessId[];
 	/** How many models it offers, where its check read them. */
 	models: number | null;
+	/**
+	 * The agents this credential would pay for but whose saved Pay with choice sets it aside ("Key only" on a plan,
+	 * "Plan only" on a key), with that choice. Empty where none.
+	 */
+	setAside: { agents: HarnessId[]; payWith: "plan" | "key" } | null;
 }
 
 const PLAN_ORDER: readonly PlanProvider[] = ["openai", "anthropic"];
@@ -602,9 +609,9 @@ export function credentialRows(
 		const connected = connectedPlan(provider, inputs);
 		const on = provider === "openai" ? inputs.chatgpt : connected !== null;
 		const checked = on && connected?.ok === true;
-		const serves = HARNESS_DISPLAY_ORDER.filter(
-			harness => planProviders(harness).includes(provider) && payWithLets(harness, "plan", inputs),
-		);
+		const could = HARNESS_DISPLAY_ORDER.filter(harness => planProviders(harness).includes(provider));
+		const serves = could.filter(harness => payWithLets(harness, "plan", inputs));
+		const aside = checked ? could.filter(harness => !serves.includes(harness)) : [];
 		const hosted = checked ? usablePlan(provider, "hosted", inputs) : null;
 		const runs = hosted && hosted.health !== "invalid" ? serves : [];
 		const paidThere = checked && !runs.length ? serves.filter(one => planPaysOnMachines(one, provider, inputs)) : [];
@@ -626,6 +633,7 @@ export function credentialRows(
 			machinesOffered: inputs.machinesOffered ?? true,
 			backupFor: [],
 			models: checked && connected?.models?.length ? connected.models.length : null,
+			setAside: aside.length ? { agents: aside, payWith: "key" } : null,
 		});
 	}
 	for (const provider of KEY_ORDER) {
@@ -634,12 +642,11 @@ export function credentialRows(
 		const offersModel = (harness: HarnessId) =>
 			!usesAccountModels(harness) ||
 			(key !== undefined && (hostedCatalog(harness, [key])?.models.some(model => model.id !== "default") ?? false));
-		const serves = key?.ok
-			? HARNESS_DISPLAY_ORDER.filter(
-					harness =>
-						keyProviders(harness).includes(provider) && payWithLets(harness, "key", inputs) && offersModel(harness),
-				)
+		const could = key?.ok
+			? HARNESS_DISPLAY_ORDER.filter(harness => keyProviders(harness).includes(provider) && offersModel(harness))
 			: [];
+		const serves = could.filter(harness => payWithLets(harness, "key", inputs));
+		const aside = could.filter(harness => !serves.includes(harness));
 		// Behind a plan that pays for the agent's default, the key is that plan's backup (`paidBy`'s `backup`).
 		const backsUp = (harness: HarnessId) => {
 			const payer = paidBy(harness, undefined, "hosted", inputs);
@@ -660,6 +667,7 @@ export function credentialRows(
 			machinesOffered: inputs.machinesOffered ?? true,
 			backupFor,
 			models: key?.ok && key.models?.length ? key.models.length : null,
+			setAside: aside.length ? { agents: aside, payWith: "plan" } : null,
 		});
 	}
 	// Connected first, a failed check next, then what could be connected; the order within each stays.
@@ -680,26 +688,33 @@ const agentNames = (agents: readonly HarnessId[]) => andList(agents.map(harness 
  * machines, such a plan says the server's plan-off sentence (`PLAN_OFF`) instead.
  */
 export function usedByWords(row: CredentialRow): { used: string; also: string[] } | null {
+	// A plan whose last check failed: the server's sentence for it, said where it is checked or reconnected.
+	if (row.state === "bad" && row.kind === "plan")
+		return { used: planCheckFailed(row.provider as PlanProvider, ""), also: [] };
 	if (row.state !== "on") return null;
 	const models =
 		row.models === null
 			? null
 			: `${row.models === 1 ? "1 model" : `${row.models} models`} on this ${row.kind === "plan" ? "plan" : "key"}`;
 	const backup = row.backupFor.length ? `Backup for ${agentNames(row.backupFor)} when the plan can't pay` : null;
-	/** The quiet parts after the lead, in one order: the other agents, the backup, and the model count last. */
+	const aside = row.setAside
+		? `Not used for ${agentNames(row.setAside.agents)}: Pay with is “${row.setAside.payWith === "key" ? "Key only" : "Plan only"}”, which you can change${CHANGE_PAY_WITH}`
+		: null;
+	/** The quiet parts after the lead, in one order: the other agents, the backup, the choice that sets it aside, and the model count last. */
 	const quiet = (...parts: (string | null)[]) => [...parts, models].filter((part): part is string => !!part);
-	if (row.machineOnly && !row.machinesOffered) return { used: clause(PLAN_OFF), also: [] };
+	if (row.machineOnly && !row.machinesOffered) return { used: clause(PLAN_OFF), also: quiet(aside) };
 	const runs = row.runs.length ? row.runs : row.onMachines;
 	const where = row.runs.length ? "" : " on your own machines only";
 	if (!runs.length) {
-		if (backup) return { used: backup, also: quiet() };
-		return row.machineOnly ? { used: "Pays only on your own machines", also: [] } : null;
+		if (backup) return { used: backup, also: quiet(aside) };
+		if (row.machineOnly) return { used: "Pays only on your own machines", also: quiet(aside) };
+		return aside ? { used: aside, also: quiet() } : null;
 	}
-	if (!row.usedBy) return { used: `Runs ${agentNames(runs)}${where}`, also: quiet(backup) };
+	if (!row.usedBy) return { used: `Runs ${agentNames(runs)}${where}`, also: quiet(backup, aside) };
 	const others = runs.filter(harness => harness !== row.usedBy);
 	return {
 		used: `Used by ${HARNESS_NAMES[row.usedBy]}${where}`,
-		also: quiet(others.length ? `Also runs ${agentNames(others)}` : null, backup),
+		also: quiet(others.length ? `Also runs ${agentNames(others)}` : null, backup, aside),
 	};
 }
 

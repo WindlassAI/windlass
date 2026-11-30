@@ -3,7 +3,7 @@
 /* ---- your connections: a plan or key per row, what a connected one is used for ------------------- */
 
 /* What a row is used for: its parts split by dots, as the line above them (`.conn-row-meta`). A part wraps as a
-   whole, and the separator trails its part, so a wrapped line never starts with one. */
+   whole, and the separator goes with the part after it, so no line ends on a dot. */
 .conn-uses {
 	margin-top: 3px;
 	font-size: var(--text-12);
@@ -13,7 +13,7 @@
 	display: inline-block;
 	max-width: 100%;
 }
-.conn-uses > span:not(:last-child)::after {
+.conn-uses > span + span::before {
 	content: "·";
 	margin: 0 0.5em;
 	color: var(--ink-faint);
@@ -322,7 +322,7 @@ h3.conn-agent {
 	display: inline-block;
 	max-width: 100%;
 }
-.conn-row-meta > span:not(:last-child)::after {
+.conn-row-meta > span + span::before {
 	content: "·";
 	margin: 0 0.5em;
 	color: var(--ink-faint);

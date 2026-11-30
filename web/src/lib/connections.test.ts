@@ -590,13 +590,37 @@ describe("what each row runs, under each Pay with choice", () => {
 				.map(row => [row.id, usedByWords(row)?.used ?? null]),
 		);
 
+	it("names the Pay with choice where it leaves nothing to pay: on the row it sets aside, the agent and its run line", () => {
+		// Key only, a Claude plan and no key: the plan row says it is set aside and where to change that.
+		const keyOnly = inputs({ plans: { allowed: true, plans: [plan("anthropic")] }, payWith: choose("claude", "key") });
+		expect(said(keyOnly)).toEqual({
+			"plan-anthropic":
+				"Not used for Claude Code: Pay with is “Key only”, which you can change under “When a plan hits its limit”",
+		});
+		expect(hostedCell("claude", keyOnly)).toMatchObject({
+			state: "none",
+			label: "Set to Key only",
+			why: "Claude Code is set to pay with your key only, and no Anthropic key is saved. Add one, or change what pays for it under “When a plan hits its limit”",
+		});
+		expect(runPayer("claude", null, "hosted", keyOnly).paid?.words).toBe(
+			"Claude Code is set to pay with your key only, and no Anthropic key is saved. Add one, or change what pays for it under “When a plan hits its limit”",
+		);
+		// Plan only, a key and no plan.
+		const planOnly = inputs({ keys: [key("anthropic")], payWith: choose("claude", "plan") });
+		expect(hostedCell("claude", planOnly)).toMatchObject({ state: "none", label: "Set to Plan only" });
+		expect(usedByWords(credentialRows(planOnly)[0]!)?.also).toContain(
+			"Not used for Claude Code: Pay with is “Plan only”, which you can change under “When a plan hits its limit”",
+		);
+	});
+
 	it("drops an agent from the row its choice rules out", () => {
 		expect(said(inputs(both))).toEqual({
 			"plan-anthropic": "Runs Claude Code",
 			"key-anthropic": "Runs Windlass and OpenCode",
 		});
 		expect(said(inputs({ ...both, payWith: choose("claude", "key") }))).toEqual({
-			"plan-anthropic": null,
+			"plan-anthropic":
+				"Not used for Claude Code: Pay with is “Key only”, which you can change under “When a plan hits its limit”",
 			"key-anthropic": "Runs Windlass, Claude Code and OpenCode",
 		});
 		expect(said(inputs({ ...both, payWith: choose("claude", "plan") }))).toEqual({

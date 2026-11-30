@@ -157,13 +157,12 @@ export function useDefaultReads(
 
 /**
  * What a run line says pays (lib/connections.ts `paidByWords`): the Connections inputs with the saved Pay with
- * choices. A page that reads the connections already passes its read, so they are read once. Choices that could not
- * be read are taken as the defaults rather than waited for.
+ * choices. A page that reads the connections already passes its read, so they are read once. Null until the choices
+ * are read, and where they cannot be: what pays is then not said rather than guessed from the defaults.
  */
 export function usePayerInputs(read: ReturnType<typeof useConnectionInputs>): ConnectionInputs | null {
-	const { choices, error } = usePayWith();
-	if (!read.inputs || (!choices && !error)) return null;
-	return choices ? { ...read.inputs, payWith: choices } : read.inputs;
+	const { choices } = usePayWith();
+	return read.inputs && choices ? { ...read.inputs, payWith: choices } : null;
 }
 
 /** The Pay-with choices, and saving one agent's: the list comes back whole from the save. */

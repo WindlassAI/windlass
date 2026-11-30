@@ -12,11 +12,13 @@ import {
 	PLAN_NAMES,
 	type PayWith,
 	type PayWithChoice,
+	type PlanProvider,
 	type WhenLimited,
 } from "@contract";
 import { useEffect, useRef, useState } from "react";
 import { THIS_MACHINE_CLAUDE_COMMAND } from "../../../server/src/contract/machine-setup.js";
 import type { ResolvedRun } from "../../../server/src/factory/resolve-run";
+import { planCheckFailed } from "../../../server/src/pay-with.js";
 import { usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { ChatgptPlan } from "../components/ChatgptPlan";
 import { ClaudePlan } from "../components/ClaudePlan";
@@ -90,12 +92,18 @@ function UsedBy({ row }: { row: CredentialRow }) {
 
 function ConnectionList({
 	inputs,
+	payWithRead,
 	using,
 	limits,
 	machines,
 	target,
 }: {
 	inputs: ConnectionInputs;
+	/**
+	 * Whether the saved Pay with choices are read: until they are, a row does not say what it runs (that depends on
+	 * them), only what it is and how it stands; a plan's failed check, which does not, is still said.
+	 */
+	payWithRead: boolean;
 	/** The row behind the run line and the agent that runs on it, once the run is known. */
 	using: { agent: HarnessId; row: CredentialRowId } | null;
 	limits: readonly LimitRow[] | null;
@@ -106,11 +114,12 @@ function ConnectionList({
 		<ul className="settings-list conn-list" aria-label="Your plans and keys">
 			{credentialRows(inputs, using, machines).map(row => {
 				const marked = target === row.id;
+				const said = payWithRead || row.state === "bad";
 				if (row.kind === "plan") {
-					const limit = limits?.find(one => one.provider === row.provider && !one.choosable);
+					const limit = payWithRead ? limits?.find(one => one.provider === row.provider && !one.choosable) : undefined;
 					const uses = (
 						<>
-							<UsedBy row={row} />
+							{said ? <UsedBy row={row} /> : null}
 							{limit ? (
 								<p className="field-note conn-limit-note">
 									{limitMeaning(inputs.payWith ?? [], limit.fixed[0] ?? limit.harness, limit)}
@@ -126,7 +135,7 @@ function ConnectionList({
 						key={row.id}
 						provider={row.provider}
 						saved={inputs.keys.find(one => one.provider === row.provider)}
-						uses={<UsedBy row={row} />}
+						uses={said ? <UsedBy row={row} /> : null}
 						target={marked}
 					/>
 				);
@@ -161,7 +170,8 @@ function ListSkeleton() {
 type RunNow =
 	| { state: "loading" }
 	| { state: "problem"; problem: string; retry(): void }
-	| { state: "none" }
+	/** Nothing pays yet; `failed`: a connected plan whose last check failed, which is why. */
+	| { state: "none"; failed: PlanProvider | null }
 	| { state: "ready"; run: ResolvedRun; line: string; row: CredentialRowId | null };
 
 /**
@@ -192,7 +202,10 @@ function useRunNow(
 		return { state: "problem", problem: `Your defaults could not be read: ${account.error}`, retry: account.reload };
 	const list = machines ? machines.list : [];
 	if (reads.pending || !inputs || !list || !payWith.choices) return { state: "loading" };
-	if (!anyAgentConnected(inputs, list)) return { state: "none" };
+	if (!anyAgentConnected(inputs, list)) {
+		const failed = inputs.plans.allowed ? inputs.plans.plans.find(plan => !plan.ok) : undefined;
+		return { state: "none", failed: failed?.provider ?? null };
+	}
 	const defaults = account.settings?.defaults ?? null;
 	if (!defaults || !platform.info || (models.list === null && models.reading)) return { state: "loading" };
 	if (models.list === null)
@@ -238,6 +251,13 @@ function RunsYourWork({ now }: { now: RunNow }) {
 			Settings → Models
 		</a>
 	);
+	// A connected plan whose check failed is why nothing pays: the server's sentence for it says what to do.
+	if (now.state === "none" && now.failed)
+		return (
+			<p className="conn-runs" data-state="none">
+				{planCheckFailed(now.failed, " above")} To pick an agent yourself, use {settingsLink}.
+			</p>
+		);
 	if (now.state === "none")
 		return (
 			<p className="conn-runs" data-state="none">
@@ -661,7 +681,20 @@ export function Connections() {
 						<>
 							{/* Read before, and shown as it was: a key just saved may not be in it yet. */}
 							{error ? <LoadError inline stale error={error} reload={reload} /> : null}
-							<ConnectionList inputs={inputs} using={using} limits={limits} machines={list} target={target} />
+							{payWith.error && !payWith.choices ? (
+								<DefaultsProblem
+									problem={`Your Pay with choices could not be read, so what each plan and key runs is not shown: ${payWith.error}`}
+									retry={payWith.reload}
+								/>
+							) : null}
+							<ConnectionList
+								inputs={inputs}
+								payWithRead={payWith.choices !== null}
+								using={using}
+								limits={limits}
+								machines={list}
+								target={target}
+							/>
 							{upgrades.length > 0 ? (
 								<div className="settings-row settings-row-notes">
 									{upgrades.map(({ machine, note }) => (

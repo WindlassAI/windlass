@@ -14,7 +14,7 @@ export function ChatgptPlan({ uses, target, plans }: { uses?: ReactNode; target?
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const { status, error: statusError } = useChatgpt();
-	const { allowed, loaded, error: plansError, plan, setPlan, waiting, wait, cancel } = usePlanConnect("openai", plans);
+	const { loaded, error: plansError, plan, setPlan, waiting, wait, cancel } = usePlanConnect("openai", plans);
 	const [busy, setBusy] = useState(false);
 	const [checking, setChecking] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -71,8 +71,9 @@ export function ChatgptPlan({ uses, target, plans }: { uses?: ReactNode; target?
 			error={error || statusError || plansError || null}
 			loading={(status === null && !statusError) || (!loaded && !plansError)}
 			checking={checking}
-			// The check reads the account and, where plans are on, the models it offers again; it never fails the plan.
-			onCheck={allowed ? () => void checkAgain() : undefined}
+			// Wherever the sign-in pays (Windlass, hosted and on the user's machines): the check reads the account again and,
+			// where plans are on, the models it offers; it never fails the plan (signin.ts `checkChatgptPlan`).
+			onCheck={() => void checkAgain()}
 			onConnect={connect}
 			onCancel={cancel}
 			onDisconnect={() => void disconnect()}

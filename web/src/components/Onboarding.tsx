@@ -85,8 +85,11 @@ export function OnboardingGate({
 	const { platform } = useApp();
 	const auth = useAuth();
 	const github = useGithub();
-	// What pays follows the saved Pay with choices, as on Connections.
-	const inputs = usePayerInputs(useConnectionInputs());
+	// Whether an agent is connected does not hang on Pay with. The agent cards follow the saved Pay with choices once
+	// they are read, as on Connections; before that, or where they cannot be read, they say what they did before Pay
+	// with reached them: the default rule.
+	const read = useConnectionInputs();
+	const inputs = usePayerInputs(read) ?? read.inputs;
 	const uid = auth.profile.uid;
 	const [saved, setSaved] = useState(() => loadOnboarding(uid));
 	// Once open, it stays open for this visit (connecting the last thing does not close it) until dismissed or done.

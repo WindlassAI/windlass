@@ -108,7 +108,7 @@ const machine = (harnesses: Agent[]): MachineSummary => ({
 	sandboxes: [],
 	commandSandbox: null,
 	freeDiskBytes: null,
-	profiles: [profile("docker-hardened"), profile("open")],
+	profiles: [profile("docker-hardened"), profile("docker-windlass-sandbox")],
 	allowedProfiles: ["docker-hardened"],
 	sendSecrets: false,
 	warnings: [],
@@ -273,7 +273,7 @@ function said(paying: Paying): string {
 /** The fixture as state/connections.ts hands it to the page. */
 const inputsOf = (f: Fixture): ConnectionInputs => ({
 	keys: f.account.keys,
-	plans: { allowed: f.account.plansAllowed, plans: f.account.plans },
+	plans: { allowed: f.account.plansAllowed, plans: [...f.account.plans] },
 	chatgpt: chatgptUsable(f.account),
 	canConnectChatgpt: true,
 	machinesOffered: f.account.machinesOffered,

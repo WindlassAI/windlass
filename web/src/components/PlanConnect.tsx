@@ -9,6 +9,12 @@ import { ConnectionRow } from "./ConnectionRow";
 import { SkeletonBadge, SkeletonButton, SkeletonText } from "./ui/Skeleton";
 import { StatusTag, Waiting } from "./ui/StatusTag";
 
+/**
+ * A line whose parts are split by " · " (an account and its plan, "ada@example.com · Plus"), with each dot kept with
+ * the part after it, so a wrapped line never ends on one.
+ */
+const keepDotsWithNext = (line: string) => line.replace(/ · /g, " ·\u00a0");
+
 /** The command a terminal runs to connect each plan (the `cli/` package); the connect page names them too. */
 export const CONNECT_COMMANDS: Record<PlanProvider, string> = {
 	anthropic: "npx @windlassai/cli connect claude",
@@ -218,6 +224,21 @@ export function PlanRow({
 	onCancel(): void;
 	onDisconnect(): void;
 }) {
+	// After Cancel or Disconnect the button pressed is gone: focus goes to the row's Connect or Reconnect, not the page.
+	const primary = useRef<HTMLButtonElement>(null);
+	/** What the focus waits for: the wait to end (Cancel), or the plan to be gone or the disconnect to fail. */
+	const refocus = useRef<"cancel" | "disconnect" | null>(null);
+	useEffect(() => {
+		const after = refocus.current;
+		if (!after || busy || waiting || !primary.current) return;
+		if (after === "disconnect" && connected && !error) return;
+		refocus.current = null;
+		primary.current.focus();
+	});
+	const refocusThen = (after: "cancel" | "disconnect", act: () => void) => {
+		refocus.current = after;
+		act();
+	};
 	return (
 		<ConnectionRow
 			id={`plan-${provider}`}
@@ -232,14 +253,18 @@ export function PlanRow({
 					{title}
 				</>
 			}
-			meta={loading ? <SkeletonText lines={1} width={45} /> : line}
+			meta={loading ? <SkeletonText lines={1} width={45} /> : keepDotsWithNext(line)}
 			uses={loading || !connected ? null : uses}
 			tag={loading ? <SkeletonBadge /> : <PlanState connected={connected} plan={plan} />}
 			actions={
 				loading ? (
 					<SkeletonButton />
 				) : waiting ? (
-					<button type="button" className="button button-quiet button-small" onClick={onCancel}>
+					<button
+						type="button"
+						className="button button-quiet button-small"
+						onClick={() => refocusThen("cancel", onCancel)}
+					>
 						Cancel
 					</button>
 				) : connected ? (
@@ -255,15 +280,32 @@ export function PlanRow({
 								<span className="visually-hidden"> {title}</span>
 							</button>
 						) : null}
-						<button type="button" className="button button-outline button-small" disabled={busy} onClick={onConnect}>
+						<button
+							ref={primary}
+							type="button"
+							className="button button-outline button-small"
+							disabled={busy}
+							onClick={onConnect}
+						>
 							Reconnect
 						</button>
-						<button type="button" className="button button-quiet button-small" disabled={busy} onClick={onDisconnect}>
+						<button
+							type="button"
+							className="button button-quiet button-small"
+							disabled={busy}
+							onClick={() => refocusThen("disconnect", onDisconnect)}
+						>
 							Disconnect
 						</button>
 					</>
 				) : (
-					<button type="button" className="button button-outline button-small" disabled={busy} onClick={onConnect}>
+					<button
+						ref={primary}
+						type="button"
+						className="button button-outline button-small"
+						disabled={busy}
+						onClick={onConnect}
+					>
 						Connect
 					</button>
 				)

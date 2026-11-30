@@ -35,6 +35,10 @@ window.matchMedia ??= ((query: string) => ({
 	dispatchEvent: () => false,
 })) as typeof window.matchMedia;
 
+/** Keys in the shape each provider's check takes, built rather than written out so no key-shaped literal is in the source. */
+const anthropicKey = (last = "xxxx") => ["sk", "ant", "api03", "x".repeat(28) + last].join("-");
+const openaiKey = (last: string) => ["sk", "proj", "abcdefghijklmnop" + last].join("-");
+
 const ada: AuthResult = {
 	token: "mock:user:u_conn:ada@example.com",
 	profile: { uid: "u_conn", email: "ada@example.com", demo: false },
@@ -118,7 +122,7 @@ async function enterKey(key: string) {
 
 it("lists what is connected first, says what it is used for, and lands an agent's link on the row that would pay", async () => {
 	client = createMockClient({ pace: 0, machine: "none" });
-	await client.user(ada).saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(32)}` });
+	await client.user(ada).saveModelProvider({ provider: "anthropic", key: anthropicKey() });
 	render("/connections#codex-hosted");
 	await settle();
 	expect(listIds()).toEqual([
@@ -165,7 +169,7 @@ it("adds a key from its row, which moves up and says what it is for; a plan's ro
 	await settle();
 	expect(section("runs")?.textContent).toContain("Connect a plan or add a key above");
 	await act(async () => button(row("key-openai"), "Add key")!.click());
-	await enterKey("sk-proj-abcdefghijklmnop1234");
+	await enterKey(openaiKey("1234"));
 	expect(document.querySelector("dialog")).toBeNull();
 	expect(listIds()[0]).toBe("key-openai");
 	expect(tag("key-openai")).toBe("Connected");
@@ -215,11 +219,11 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	expect(row("plan-openai")?.getAttribute("aria-current")).toBe("true");
 	expect(host.textContent).not.toMatch(/no openai key/i);
 	expect(uses("plan-openai")).toEqual(["Used by Windlass", "Also runs Codex", "2 models on this plan"]);
-	expect(row("plan-openai")?.textContent).toContain("Connected as ada@example.com · Plus");
+	expect(row("plan-openai")?.textContent?.replace(/\u00a0/g, " ")).toContain("Connected as ada@example.com · Plus");
 	expect(runLine()).toMatch(/^Windlass on .+, paid by your ChatGPT plan\.$/);
 
 	await act(async () => button(row("key-openai"), "Add key")!.click());
-	await enterKey("sk-proj-abcdefghijklmnop1234");
+	await enterKey(openaiKey("1234"));
 	const card = host.querySelector<HTMLElement>("#pay-codex")!;
 	expect(row("plan-openai")?.querySelector(".conn-limit-note")).toBeNull();
 	// Windlass, which the plan runs first, follows its own rule; the stored choice is Codex's. The key stands in for
@@ -259,7 +263,7 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 
 it("pays as the saved Pay with choice says: a Claude plan and a key, key only, Claude Code chosen", async () => {
 	const base = createMockClient({ pace: 0, machine: "sources" });
-	await base.user(ada).saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(28)}9f3e` });
+	await base.user(ada).saveModelProvider({ provider: "anthropic", key: anthropicKey("9f3e") });
 	await base.user(ada).saveAccountDefaults({ harness: "claude" });
 	await base.user(ada).savePayWith({ harness: "claude", payWith: "key", whenLimited: null });
 	client = withClaudePlan(base);
@@ -273,7 +277,9 @@ it("pays as the saved Pay with choice says: a Claude plan and a key, key only, C
 		"Also runs Windlass and OpenCode",
 		"1 model on this key",
 	]);
-	expect(uses("plan-anthropic")).toEqual([]);
+	expect(uses("plan-anthropic")).toEqual([
+		"Not used for Claude Code: Pay with is “Key only”, which you can change under “When a plan hits its limit”",
+	]);
 	// A machine's Claude Code that pays as Hosted says the key, not the plan.
 	const [mac] = await client.user(ada).machines();
 	await act(async () => button(row(`claude-${mac!.machineId}`), "Switch back to your key")!.click());
@@ -291,7 +297,7 @@ it("pays as the saved Pay with choice says: a Claude plan and a key, key only, C
 
 it("keeps a saved Plan only in view once the plan is gone, says nothing pays, and lands Claude Code's link on it", async () => {
 	const base = createMockClient({ pace: 0, machine: "none" });
-	await base.user(ada).saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(28)}9f3e` });
+	await base.user(ada).saveModelProvider({ provider: "anthropic", key: anthropicKey("9f3e") });
 	await base.user(ada).saveAccountDefaults({ harness: "claude" });
 	await base.user(ada).savePayWith({ harness: "claude", payWith: "plan", whenLimited: null });
 	client = base;
@@ -301,7 +307,11 @@ it("keeps a saved Plan only in view once the plan is gone, says nothing pays, an
 		"Claude Code on its default model. Claude Code is set to pay with your plan only, and no Claude plan can pay. Connect it, or change what pays for it under “When a plan hits its limit”.",
 	);
 	// The key does not claim Claude Code, which its saved choice rules out.
-	expect(uses("key-anthropic")).toEqual(["Runs Windlass and OpenCode", "1 model on this key"]);
+	expect(uses("key-anthropic")).toEqual([
+		"Runs Windlass and OpenCode",
+		"Not used for Claude Code: Pay with is “Plan only”, which you can change under “When a plan hits its limit”",
+		"1 model on this key",
+	]);
 	const card = host.querySelector<HTMLElement>("#pay-claude")!;
 	expect(card.className).toContain("conn-target");
 	expect(card.querySelector(".conn-pay-what")?.textContent).toContain("Not connected");
@@ -351,7 +361,7 @@ it("keeps the list after a failed reload, and says the reload failed", async () 
 	await settle();
 	failing = true;
 	await act(async () => button(row("key-openai"), "Add key")!.click());
-	await enterKey("sk-proj-abcdefghijklmnop1234");
+	await enterKey(openaiKey("1234"));
 	expect(section("yours")?.querySelector(".callout")?.textContent).toContain("The server did not answer.");
 	expect(button(section("yours"), "Try again")).toBeDefined();
 	expect(row("key-openai")).not.toBeNull();
@@ -364,7 +374,7 @@ it("keeps the list after a failed reload, and says the reload failed", async () 
 
 it("says what could not be read, section by section, and tells what runs only once it has all it needs", async () => {
 	const base = createMockClient({ pace: 0, machine: "sources" });
-	await base.user(ada).saveModelProvider({ provider: "openai", key: `sk-proj-${"x".repeat(20)}1234` });
+	await base.user(ada).saveModelProvider({ provider: "openai", key: openaiKey("1234") });
 	const fail = async () => {
 		throw new Error("The server did not answer.");
 	};
@@ -450,7 +460,7 @@ it("badges a limited plan with its reset, and offers to reconnect one that stopp
 
 it("shows each machine's agents: same as Hosted, its own sign-in, and what is not there", async () => {
 	client = createMockClient({ pace: 0, machine: "sources" });
-	await client.user(ada).saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(32)}` });
+	await client.user(ada).saveModelProvider({ provider: "anthropic", key: anthropicKey() });
 	render("/connections");
 	await settle();
 	const [mac, nas] = await client.user(ada).machines();
@@ -558,7 +568,7 @@ it("says the ChatGPT plan pays only on the user's machines where plans are off, 
 	render("/connections");
 	await settle();
 	expect(tag("plan-openai")).toBe("Connected");
-	expect(uses("plan-openai")).toEqual(["Pays only on your own machines"]);
+	expect(uses("plan-openai")).toEqual(["Pays only on your own machines", "2 models on this plan"]);
 	expect(runLine()).toBe(
 		"Windlass on GPT-6.1 Sol. Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or add a key.",
 	);
@@ -572,7 +582,7 @@ it("runs Windlass on the key's model where plans are off and a key is saved, as 
 		await client.user(ada).removeModelProvider(provider);
 	render("/connections");
 	await settle();
-	expect(uses("plan-openai")).toEqual(["Pays only on your own machines"]);
+	expect(uses("plan-openai")).toEqual(["Pays only on your own machines", "2 models on this plan"]);
 	expect(uses("key-anthropic")[0]).toMatch(/^Used by Windlass/);
 	expect(runLine()).toBe("Windlass on Claude Opus 5.5, paid by your Anthropic key.");
 });
@@ -586,10 +596,15 @@ it("shows a Claude plan whose check Anthropic refused as connected but failed, a
 	expect(row("plan-anthropic")?.querySelector(".provider-state")?.className).toContain("ui-status-bad");
 	expect(button(row("plan-anthropic"), "Check")).toBeDefined();
 	expect(button(row("plan-anthropic"), "Reconnect")).toBeDefined();
-	expect(uses("plan-anthropic")).toEqual([]);
+	expect(uses("plan-anthropic")).toEqual([
+		"Your Claude plan failed its last check, so it pays for nothing until a check passes. Check it again or reconnect it.",
+	]);
 	// Nothing that pays is connected yet: the section says what to connect rather than a line nothing pays for.
 	expect(runLine()).toBe("");
-	expect(section("runs")?.textContent).toContain("Connect a plan or add a key above");
+	expect(section("runs")?.textContent).toContain(
+		"Your Claude plan failed its last check, so it pays for nothing until a check passes. Check it again or reconnect it above.",
+	);
+	expect(section("runs")?.textContent).not.toContain("Connect a plan");
 
 	// With an Anthropic key, the key pays: the plan is not usable, so it is not the key's plan to back up.
 	act(() => root.unmount());
@@ -620,7 +635,7 @@ it("shows a plan's badge on a machine's agent whose answer there differs from Ho
 
 it("lets a saved limit choice go back to the default once the key and plan are gone, and the card with it", async () => {
 	client = createMockClient({ pace: 0, machine: "none" });
-	await client.user(ada).saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(32)}` });
+	await client.user(ada).saveModelProvider({ provider: "anthropic", key: anthropicKey() });
 	await client.user(ada).savePayWith({ harness: "claude", payWith: "plan-then-key", whenLimited: "key" });
 	await client.user(ada).removeModelProvider("anthropic");
 	render("/connections");
