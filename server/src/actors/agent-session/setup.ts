@@ -69,7 +69,9 @@ export async function setupRevision(
 export function usesScreenshotImage(meta: SessionMeta, sandbox: SandboxHandle, allowed = false): boolean {
 	return (
 		sessionSandboxInput(meta, allowed).screenshots === true &&
-		(meta.place.kind === "hosted" ? hostedAgentScreenshots(meta.harness) : sandbox.runnerScreenshots === true)
+		(meta.place.kind === "hosted"
+			? hostedAgentScreenshots(meta.harness, config.hostedAgentScreenshots)
+			: sandbox.runnerScreenshots === true)
 	);
 }
 

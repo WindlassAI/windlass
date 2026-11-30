@@ -9,7 +9,13 @@ import type { SnapshotSource } from "./snapshot-key.js";
 
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import { sandboxSlots, type MachineSlotCapacity, type SandboxProfile, type SandboxProfileId } from "../contract.js";
+import {
+	sandboxSlots,
+	type HarnessId,
+	type MachineSlotCapacity,
+	type SandboxProfile,
+	type SandboxProfileId,
+} from "../contract.js";
 import { CLAUDE, machineHarness } from "./harnesses.js";
 import { hostedAgentScreenshots } from "./hosted-settings.js";
 import {
@@ -503,6 +509,8 @@ export type DockerSandboxOptions = {
 	/** The sandbox image; windlass-platform-sandbox:latest when left out. */
 	image?: string;
 	shotsImage?: string;
+	/** Hosted (`machine: null`): the agents whose screenshots image the deployment has (`config.hostedAgentScreenshots`). Absent: none. */
+	agentScreenshots?: readonly HarnessId[];
 	/**
 	 * Runs the Git mirror allocator and save helpers: the pinned base sandbox image, never a
 	 * session's own (a harness image, or a snapshot committed after setup). `image` when left out.
@@ -735,7 +743,9 @@ export class DockerSandboxes implements Sandboxes {
 			this.options.machine === null ? input.profile === "docker-hardened" : agent.profiles.includes(input.profile);
 		if (harness && !supported) throw new SandboxUserError(`${agent.name} requires the hardened ${agent.name} image.`);
 		// Hosted, an agent whose screenshots image the deployment does not list gets its base image (hosted-settings.ts).
-		const screenshots = !!input.screenshots && (this.options.machine !== null || hostedAgentScreenshots(harness));
+		const screenshots =
+			!!input.screenshots &&
+			(this.options.machine !== null || hostedAgentScreenshots(harness, this.options.agentScreenshots ?? []));
 		const base = harness ? this.harnessImage(harness, screenshots) : screenshots ? this.shotsImage : this.image;
 		const selected =
 			input.fromSnapshot && !harness

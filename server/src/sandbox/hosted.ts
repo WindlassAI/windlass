@@ -1,5 +1,5 @@
 import { SandboxWindlass, type TurnOptions } from "./turn.js";
-import type { EgressMode, HostedSizeOption, SandboxProfile, SandboxProfileId } from "../contract.js";
+import type { EgressMode, HarnessId, HostedSizeOption, SandboxProfile, SandboxProfileId } from "../contract.js";
 import {
 	SandboxUserError,
 	type SandboxLayer,
@@ -47,7 +47,11 @@ export class HostedSandboxes implements Sandboxes {
 	readonly dropSnapshots?: Sandboxes["dropSnapshots"];
 	readonly sweepSnapshots?: Sandboxes["sweepSnapshots"];
 
-	constructor(readonly provider: HostedSandboxProvider) {
+	/** `agentScreenshots`: the agents other than Windlass whose screenshots image the deployment has (`config.hostedAgentScreenshots`). */
+	constructor(
+		readonly provider: HostedSandboxProvider,
+		private readonly agentScreenshots: readonly HarnessId[] = [],
+	) {
 		if (!provider.supportsAllowList && provider.network.mode !== "open")
 			throw new SandboxUserError("This provider cannot enforce the deployment's network allow-list.");
 		const snapshots = provider.artifacts;
@@ -102,7 +106,7 @@ export class HostedSandboxes implements Sandboxes {
 		// An agent whose screenshots template or snapshot the deployment does not list gets its base one (hosted-settings.ts).
 		return this.provider.provision({
 			...input,
-			screenshots: !!input.screenshots && hostedAgentScreenshots(input.harness),
+			screenshots: !!input.screenshots && hostedAgentScreenshots(input.harness, this.agentScreenshots),
 		});
 	}
 
@@ -131,9 +135,10 @@ export function hostedLayer(
 	provider: HostedSandboxProvider & { forgetTokenFiles(uid: string): Promise<void> },
 	version: () => Promise<string | null>,
 	turn?: TurnOptions,
+	agentScreenshots: readonly HarnessId[] = [],
 ) {
 	return {
-		sandboxes: new HostedSandboxes(provider),
+		sandboxes: new HostedSandboxes(provider, agentScreenshots),
 		windlass: new SandboxWindlass({ version, problem: async () => null }, turn),
 		tokens,
 		backups: backups ?? null,

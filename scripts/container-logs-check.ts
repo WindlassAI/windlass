@@ -7,6 +7,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import module from "node:module";
 import os, { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { MachineHarnessId } from "../server/src/contract.js";
 
 const dir = mkdtempSync(join(tmpdir(), "wlp-logs-check-"));
 const calls = join(dir, "calls");
@@ -40,6 +41,7 @@ Object.assign(globalThis, {
 
 const { NO_LOGS, RUNNER_LOGS, helperFlags } = await import("../server/src/sandbox/docker.js");
 const { DockerSandboxes } = await import("../server/src/sandbox/sandboxes.js");
+const { readAgentScreenshots } = await import("../server/src/sandbox/hosted-settings.js");
 const { DockerModelRelay } = await import("../server/src/sandbox/model-relay.js");
 const { DockerSnapshots } = await import("../server/src/sandbox/snapshots.js");
 const { MachineDocker } = await import("../runner/src/policy.js");
@@ -90,14 +92,17 @@ async function check() {
 	assert.deepEqual(logOptions(sessions[0]), NO_LOGS);
 	ok("A hosted Docker session container keeps no log, so the agent cannot fill the host's disk through it.");
 
-	const acp = new DockerSandboxes({
-		machine: null,
-		hostedKeys: true,
-		dataVolume: async () => {
-			throw Error("a hosted harness must not mount user data");
-		},
-		dropDataVolume: async () => {},
-	});
+	const hostedAcp = (agentScreenshots: readonly MachineHarnessId[] = []) =>
+		new DockerSandboxes({
+			machine: null,
+			hostedKeys: true,
+			agentScreenshots,
+			dataVolume: async () => {
+				throw Error("a hosted harness must not mount user data");
+			},
+			dropDataVolume: async () => {},
+		});
+	const acp = hostedAcp();
 	for (const harness of ["claude", "codex", "opencode"] as const) {
 		await acp.create({ uid, sessionId, profile: "docker-hardened", harness });
 		const [args] = started();
@@ -106,19 +111,17 @@ async function check() {
 		assert.ok(!args.includes("-v") && !args.some(arg => /API_KEY|BEARER|OAUTH/.test(arg)));
 	}
 	ok("Hosted Docker provisions each harness image without credentials or shared volumes.");
-	const listed = process.env.WLP_HOSTED_AGENT_SCREENSHOTS;
 	for (const named of [false, true]) {
-		if (named) process.env.WLP_HOSTED_AGENT_SCREENSHOTS = "claude,codex,opencode";
-		else delete process.env.WLP_HOSTED_AGENT_SCREENSHOTS;
+		const listing = hostedAcp(
+			readAgentScreenshots(named ? { WLP_HOSTED_AGENT_SCREENSHOTS: "claude,codex,opencode" } : {}),
+		);
 		for (const harness of ["claude", "codex", "opencode"] as const) {
-			await acp.create({ uid, sessionId, profile: "docker-hardened", harness, screenshots: true });
+			await listing.create({ uid, sessionId, profile: "docker-hardened", harness, screenshots: true });
 			const [args] = started();
 			const variable = `WLP_${harness.toUpperCase()}${named ? "_SHOTS" : ""}_IMAGE`;
 			assert.equal(args.at(-1), process.env[variable] || `windlass-platform-${harness}${named ? "-shots" : ""}:dev`);
 		}
 	}
-	if (listed === undefined) delete process.env.WLP_HOSTED_AGENT_SCREENSHOTS;
-	else process.env.WLP_HOSTED_AGENT_SCREENSHOTS = listed;
 	ok(
 		"Hosted Docker gives a harness session that takes screenshots the agent's screenshots image only where WLP_HOSTED_AGENT_SCREENSHOTS lists it.",
 	);

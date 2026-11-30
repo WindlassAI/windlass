@@ -44,7 +44,7 @@ import {
 import { IMAGE, LABEL_ARG, docker } from "../server/src/sandbox/docker.js";
 import { cleanupDeployment } from "../server/src/sandbox/e2b/cleanup.js";
 import type { E2bClient, E2bCommand, E2bCommandOptions } from "../server/src/sandbox/e2b/client.js";
-import { DEFAULT_SNAPSHOT_LIMITS, offeredSize } from "../server/src/sandbox/hosted-settings.js";
+import { DEFAULT_SNAPSHOT_LIMITS, offeredSize, readAgentScreenshots } from "../server/src/sandbox/hosted-settings.js";
 import {
 	type E2bSettings,
 	buildShape,
@@ -433,7 +433,8 @@ await section("hosted agents", async () => {
 		);
 		await sandboxes.destroy(id);
 	}
-	// Without WLP_HOSTED_AGENT_SCREENSHOTS naming it, an agent's screenshots template is not assumed to exist.
+	// Without the deployment's list (WLP_HOSTED_AGENT_SCREENSHOTS) naming it, an agent's screenshots template is not
+	// assumed to exist.
 	const shotsInput = {
 		uid: "u1",
 		sessionId: "shots",
@@ -441,26 +442,22 @@ await section("hosted agents", async () => {
 		harness: "claude",
 		screenshots: true,
 	} as const;
-	const listed = process.env.WLP_HOSTED_AGENT_SCREENSHOTS;
-	delete process.env.WLP_HOSTED_AGENT_SCREENSHOTS;
 	const base = await sandboxes.create(shotsInput);
 	expect(
 		"an agent the deployment lists no screenshots template for gets its base template",
 		fake.sandboxes.get(base)!.template === SETTINGS.templates.small.template + "-claude",
 	);
 	await sandboxes.destroy(base);
-	process.env.WLP_HOSTED_AGENT_SCREENSHOTS = "codex,claude";
-	try {
-		const shots = await sandboxes.create(shotsInput);
-		expect(
-			"an agent the deployment lists uses its shots template",
-			fake.sandboxes.get(shots)!.template === SETTINGS.templates.small.shotsTemplate + "-claude",
-		);
-		await sandboxes.destroy(shots);
-	} finally {
-		if (listed === undefined) delete process.env.WLP_HOSTED_AGENT_SCREENSHOTS;
-		else process.env.WLP_HOSTED_AGENT_SCREENSHOTS = listed;
-	}
+	const listing = new HostedSandboxes(
+		sandboxes.provider,
+		readAgentScreenshots({ WLP_HOSTED_AGENT_SCREENSHOTS: "codex,claude" }),
+	);
+	const shots = await listing.create(shotsInput);
+	expect(
+		"an agent the deployment lists uses its shots template",
+		fake.sandboxes.get(shots)!.template === SETTINGS.templates.small.shotsTemplate + "-claude",
+	);
+	await listing.destroy(shots);
 });
 
 await section("a profile per session", async () => {

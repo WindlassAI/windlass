@@ -3459,7 +3459,7 @@ export const user = actor({
 			const browserImage =
 				itemScreenshots(session.item, session.harness, session.profile, screenshots) &&
 				(session.place.kind === "hosted"
-					? hostedAgentScreenshots(session.harness)
+					? hostedAgentScreenshots(session.harness, config.hostedAgentScreenshots)
 					: machineScreenshots(c.vars.machines.get(session.place.machineId), session.harness));
 			const environment = snapshotSetup?.command
 				? await sessionEnvironment(
