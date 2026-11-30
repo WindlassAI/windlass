@@ -17,10 +17,10 @@ import type {
 import type { plannerMachines } from "../machines/details.js";
 import { SIZE_WEIGHT } from "../billing/meter.js";
 import { partRun, runAgent, type RunContext } from "./resolve-run.js";
+import type { Connections } from "../sandbox/connected-default.js";
 import { PlanError, subtaskHarness } from "./feature-plan.js";
 import { retryAt, slotWait } from "./budget.js";
 import {
-	type ChatgptSignIn,
 	type HostedCredential,
 	usesAccountModels,
 	windlassProvider,
@@ -69,8 +69,11 @@ export interface PlacementInventory {
 	keyProfiles?: SandboxProfileId[];
 	/** What hosted turns can pay with: checked Settings keys and connected plans. */
 	hostedCredentials?: readonly HostedCredential[];
-	/** The ChatGPT sign-in: with `hostedCredentials`, what pays for a Windlass part (`windlassPartProblem`). Absent: not judged. */
-	chatgpt?: ChatgptSignIn;
+	/**
+	 * What the account connected now: where a part naming its own agent runs (`partRun`), and what pays for a Windlass
+	 * part (`windlassPartProblem`), as at launch. Absent where payment is not judged (`paymentJudged`: the demo).
+	 */
+	connections?: Connections;
 	/** The hosted sizes the deployment offers (`Sandboxes.sizes`), smallest first. Absent: one size, which takes no `cpus` or `memoryGiB`. */
 	hostedSizes?: HostedSize[];
 	hostedRates?: Partial<Record<HostedSize, number | null>>;
@@ -258,9 +261,11 @@ const machineFacts = (m: Machine): MachineFacts => ({
  * (`windlassRefusal`); null where something does, for another agent, and where the inventory does not say.
  */
 function windlassPartProblem(task: PlanSubtask, inventory: PlacementInventory, onMachine: boolean): string | null {
-	if (!usesAccountModels(subtaskHarness(task)) || !inventory.chatgpt) return null;
-	const paying = { credentials: inventory.hostedCredentials ?? [], chatgpt: inventory.chatgpt };
-	return windlassRefusal(windlassCredentials(paying, onMachine), task.agent?.model ?? inventory.featureModel);
+	if (!usesAccountModels(subtaskHarness(task)) || !inventory.connections) return null;
+	return windlassRefusal(
+		windlassCredentials(inventory.connections, onMachine),
+		task.agent?.model ?? inventory.featureModel,
+	);
 }
 
 /** Whether the machine can run the subtask's agent as a part, in the profile it needs or the agent's own (availability.ts). */
@@ -666,7 +671,7 @@ export function reviewPart(
 	delete task.requestedLargerSize;
 	delete task.placementProblem;
 	delete task.placementWait;
-	if (context) task.resolved = partRun(context, task, "part", inventory.machines);
+	if (context) task.resolved = partRun(context, task, "part", inventory.machines, inventory.connections);
 	try {
 		const route = bindRoute(task, parent, overflow, inventory.machines);
 		const fit = choosePlacement(task, route, { ...inventory, defaults: context });

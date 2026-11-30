@@ -60,23 +60,15 @@ import {
 	startingProfile,
 } from "../lib/repositories";
 import { linkProps, navigate } from "../lib/router";
-import { cellId, paidByWords } from "../lib/connections";
+import { cellId, hostedCredentialsFrom, paidByWords } from "../lib/connections";
 import { submissionOf, type Submission } from "../lib/submission";
 import { perHour, sizeName, sizeSpec, startingSize } from "../lib/sizes";
 import { useMachines } from "../state/machines";
-import { useConnectionInputs, useConnections, usePayerInputs } from "../state/connections";
+import { useConnectionInputs, useConnections, useDefaultReads, usePayerInputs } from "../state/connections";
 import { useApp, useAuth } from "../state/app";
 import { takeLaunchDraft, useGithub } from "../state/github";
 import { handOver } from "../state/handover";
-import {
-	useHostedCredentials,
-	allowanceState,
-	useAccount,
-	useAllowance,
-	useCatalogs,
-	useModels,
-	useNow,
-} from "../state/hooks";
+import { allowanceState, useAccount, useAllowance, useCatalogs, useModels, useNow } from "../state/hooks";
 import { agentModelsOf } from "../lib/subtask-agents";
 import { ArrowUpIcon, CheckIcon, CloudIcon, MachineIcon, PlusIcon, RepoIcon, SlidersIcon, WarnIcon } from "./Icons";
 import { modeMenu } from "./Modes";
@@ -464,9 +456,11 @@ export function StartComposer({
 	const why = (machine: MachineSummary) =>
 		machineUnusable(machine, machinesInfo?.minRunnerVersion ?? "", item ? "item" : "agent");
 	const machinesReading = machinesInfo !== null && machines.list === null && machines.error === null;
-	const keys = useHostedCredentials();
-	// One read of the connections for the default, the payer words and the notes.
+	// One read of the connections for the default, what pays for each agent, the payer words and the notes.
 	const connectionRead = useConnectionInputs();
+	const keys = connectionRead.inputs && hostedCredentialsFrom(connectionRead.inputs);
+	// Until the connections and the machines are known, the default is not, and nothing is sent.
+	const defaultReads = useDefaultReads(connectionRead, machinesInfo !== null ? machines : null);
 	const connections = useConnections(machinesReading ? null : mine, connectionRead);
 	const launchPlace: SandboxPlace | undefined =
 		placeChoice === undefined
@@ -696,16 +690,15 @@ export function StartComposer({
 	const checkingKeys = !chosenMachine && wantedHarness !== "windlass" && keys === null;
 	const reading =
 		checkingKeys ||
-		// The default follows what the account connected: wait for the first read of it.
-		connectionRead.reading ||
+		// The default follows what the account connected and the machines it has: wait for the first read of both.
+		defaultReads.pending ||
 		(item
 			? info === null ||
 				(items === null && repositoryId === undefined) ||
 				(sessions === null && repositoryId === undefined && newestItem === null) ||
 				repoReading ||
 				saved.reading ||
-				accountReading ||
-				(machinesReading && itemRun?.place !== "hosted")
+				accountReading
 			: info === null ||
 				sessions === null ||
 				repoReading ||
@@ -724,7 +717,8 @@ export function StartComposer({
 		const timer = setTimeout(() => setSettled(true), 3000);
 		return () => clearTimeout(timer);
 	}, [settled]);
-	const canCreate = !item && !reading && profile !== null && !repoInvalid && busy === null;
+	const canCreate =
+		!item && !reading && defaultReads.problem === null && profile !== null && !repoInvalid && busy === null;
 	const task = prompt.trim();
 	const maxChars = item ? MAX_ITEM_BODY_CHARS : MAX_PROMPT_CHARS;
 	const tooLong = prompt.length > maxChars;
@@ -745,6 +739,7 @@ export function StartComposer({
 	const canFile =
 		item &&
 		!defaultsProblem &&
+		defaultReads.problem === null &&
 		!reading &&
 		chosen !== null &&
 		filing !== null &&
@@ -817,9 +812,12 @@ export function StartComposer({
 			...(placeChoice !== undefined && {
 				place: placeChoice === null ? { kind: "hosted" } : { kind: "machine", machineId: placeChoice },
 			}),
-			// The agent chosen, Windlass included. Otherwise none: the server resolves the agent the run line shows, from
-			// the item's defaults when it is placed, and refuses a saved one that cannot run rather than replace it.
-			...(harnessChoice && { harness: harnessChoice }),
+			// The agent chosen, Windlass included; and the agent shown with a model or an effort chosen, which belong to
+			// it. Otherwise none: the server resolves the agent the run line shows, from the item's defaults when it is
+			// placed, and refuses a saved one that cannot run rather than replace it.
+			...(harnessChoice
+				? { harness: harnessChoice }
+				: (modelChoice || effortChoice) && itemRun && { harness: itemRun.agent }),
 			...(profileChoice && { profile: profileChoice }),
 			...(modelChoice && { model: modelChoice }),
 			...(effortChoice && effortChoice !== "default" && { effort: effortChoice }),
@@ -1641,22 +1639,26 @@ export function StartComposer({
 			? "Asking the server what it offers…"
 			: busy === "filing"
 				? "Filing the work item…"
-				: reading
-					? "Reading your repositories…"
-					: repoMissing
-						? "A work item needs a repository: choose one under “where”."
-						: null
+				: defaultReads.pending
+					? "Reading your connections and machines…"
+					: reading
+						? "Reading your repositories…"
+						: repoMissing
+							? "A work item needs a repository: choose one under “where”."
+							: null
 		: info === null
 			? "Asking the server which sandboxes it has…"
 			: sessions === null
 				? "Reading your agents…"
-				: reading
-					? "Reading your defaults…"
-					: busy === "creating"
-						? "Creating the agent…"
-						: busy === "prompting"
-							? "Sending the task…"
-							: null;
+				: defaultReads.pending
+					? "Reading your connections and machines…"
+					: reading
+						? "Reading your defaults…"
+						: busy === "creating"
+							? "Creating the agent…"
+							: busy === "prompting"
+								? "Sending the task…"
+								: null;
 	const secondary = item ? "File as a draft" : task === "" ? "Create without a prompt" : "Create without sending it";
 	const secondaryDisabled = item ? !canFile : !canCreate || tooLong;
 	const runSecondary = () => void (item ? file(false) : start(false));
@@ -2164,6 +2166,7 @@ export function StartComposer({
 					/>
 				</label>
 			) : null}
+			{defaultReads.problem ? <DefaultsProblem problem={defaultReads.problem} retry={defaultReads.retry} /> : null}
 			{orchestrateWarn ? (
 				<p className="field-note tone-warn start-line-note" role="status">
 					{orchestrateWarn}

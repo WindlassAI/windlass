@@ -21,7 +21,7 @@ import type {
 	RepositoryDefaultsPatch,
 } from "../contract.js";
 import { digest, snapshotGeneration } from "../sandbox/snapshot-key.js";
-import { placementInventory } from "./user-items.js";
+import { accountConnections, paymentJudged, placementInventory } from "./user-items.js";
 import type { AgentModels } from "../factory/placement.js";
 import { mayUse } from "../access.js";
 import { githubId, isGithubId } from "../github/ids.js";
@@ -218,7 +218,7 @@ import {
 } from "../sandbox/harnesses.js";
 import { AccountModels, MODELS_TABLE, checkItemEffort, chosenModel, standInModels } from "../account-models.js";
 import { modelProviderActions } from "../credentials/keys.js";
-import { CREDENTIAL_TABLES, credentialActions, readConnections } from "../credentials/index.js";
+import { CREDENTIAL_TABLES, credentialActions, readPaying } from "../credentials/index.js";
 import { type Connections, connectedDefault } from "../sandbox/connected-default.js";
 import { PAY_WITH_TABLE, PayWithProblem, payWithPatchOf, readPayWith, savePayWith } from "../pay-with.js";
 import { PAY_ONCE_TABLE, type PayerAnswer, turnPayer, useKeyOnce } from "./user-payer.js";
@@ -1233,7 +1233,7 @@ async function makeSession(
 	if (asked === null) throw new UserError("Choose an available harness.", { code: "bad_input" });
 	// What the account connected, read once for the default and for what pays below.
 	let read: Promise<Connections> | undefined;
-	const connections = () => (read ??= readConnections(c.db, c.key[0]!, itemMachines(c.vars.machines)));
+	const connections = () => (read ??= accountConnections(c, c.key[0]!));
 	const connected =
 		profile.demo || (asked !== undefined && named !== undefined)
 			? null
@@ -1326,7 +1326,7 @@ async function makeSession(
 		// (`chatgptPays`), a checked key for a `provider/…` model. A demo calls no model and an environment build runs
 		// no agent: neither is judged.
 		const windlass =
-			caps.models === "account" && !profile.demo && !build
+			caps.models === "account" && paymentJudged(profile) && !build
 				? windlassCredentials(await connections(), place.kind === "machine")
 				: null;
 		// Whether this agent can do this work here, in this profile (availability.ts). A work item is not watched, so
@@ -4004,8 +4004,8 @@ export const user = actor({
 		 */
 		internalWindlassRefusal: async (c, input: { model: string; onMachine: boolean }): Promise<string | null> => {
 			requireServiceFor(c, "call");
-			const connections = await readConnections(c.db, c.key[0]!, []);
-			return windlassRefusal(windlassCredentials(connections, input.onMachine === true), String(input.model));
+			const paying = await readPaying(c.db, c.key[0]!);
+			return windlassRefusal(windlassCredentials(paying, input.onMachine === true), String(input.model));
 		},
 		/** What a plan's relay saw the provider say of it (credentials/plan-health.ts), while it is at `generation`. */
 		internalObservePlan: async (c, provider: PlanProvider, generation: string, seen: RelaySeen): Promise<void> => {

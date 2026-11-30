@@ -18,6 +18,8 @@ export function useConnectionInputs(): {
 	error: string | null;
 	/** The ChatGPT sign-in could not be read, and never was: `inputs.chatgpt` is a guess. */
 	chatgptUnknown: boolean;
+	/** Why the ChatGPT sign-in is unknown, where its read failed. */
+	chatgptError: string | null;
 	/** A first read is still out: the keys and plans, or the ChatGPT sign-in. A failed read is not reading. */
 	reading: boolean;
 	reload(): void;
@@ -51,6 +53,7 @@ export function useConnectionInputs(): {
 		inputs,
 		error,
 		chatgptUnknown: !demo && chatgpt.status === null,
+		chatgptError: !demo && chatgpt.status === null ? chatgpt.error : null,
 		reading: (read === null && error === null) || (!demo && chatgpt.status === null && chatgpt.error === null),
 		reload: rereadProviders,
 	};
@@ -66,8 +69,52 @@ export function useConnections(
 	read: ReturnType<typeof useConnectionInputs>,
 ): Connections | undefined {
 	const auth = useAuth();
-	if (auth.profile.demo || !read.inputs || read.chatgptUnknown || !machines) return undefined;
-	return connectionsOf(read.inputs, machines);
+	const hosted = useApp().platform.info?.profiles;
+	if (auth.profile.demo || !read.inputs || read.chatgptUnknown || !machines || !hosted) return undefined;
+	return connectionsOf(read.inputs, machines, hosted);
+}
+
+/** How long a first read of what the default reads may take before it is said not to have answered. */
+export const DEFAULT_READ_MS = 15_000;
+
+/**
+ * Whether what the default agent and place are worked out from is known: the keys and plans, the ChatGPT sign-in and
+ * the machines (`machines` null where the deployment has none). While a read is out, `pending`; once one failed, or
+ * one has been out for `DEFAULT_READ_MS`, `problem` says which, and `retry` reads them again. Nothing is sent
+ * meanwhile: what is shown when sending is what runs, so a guess is never sent.
+ */
+export function useDefaultReads(
+	read: ReturnType<typeof useConnectionInputs>,
+	machines: { list: readonly MachineSummary[] | null; error: string | null; reload(): void } | null,
+): { pending: boolean; problem: string | null; retry(): void } {
+	const machinesPending = !!machines && machines.list === null && machines.error === null;
+	const pending = read.reading || machinesPending;
+	const [late, setLate] = useState(false);
+	useEffect(() => {
+		if (!pending) {
+			setLate(false);
+			return;
+		}
+		const timer = setTimeout(() => setLate(true), DEFAULT_READ_MS);
+		return () => clearTimeout(timer);
+	}, [pending]);
+	const problem = read.error
+		? `Your keys and plans could not be read: ${read.error}`
+		: read.chatgptError
+			? `Your ChatGPT sign-in could not be checked: ${read.chatgptError}`
+			: machines && machines.list === null && machines.error
+				? `Your machines could not be read: ${machines.error}`
+				: late
+					? "Your connections and machines did not answer in time."
+					: null;
+	const reloadConnections = read.reload;
+	const reloadMachines = machines?.reload;
+	const retry = useCallback(() => {
+		setLate(false);
+		reloadConnections();
+		reloadMachines?.();
+	}, [reloadConnections, reloadMachines]);
+	return { pending: pending && problem === null, problem, retry };
 }
 
 /**

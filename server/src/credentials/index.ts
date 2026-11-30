@@ -88,10 +88,15 @@ export async function chatgptSignIn(db: DefaultsDb, uid: string): Promise<Chatgp
 export async function readConnections(
 	db: DefaultsDb,
 	uid: string,
-	machines: Connections["machines"],
+	places: Pick<Connections, "machines" | "hosted">,
 ): Promise<Connections> {
+	return { ...(await readPaying(db, uid)), ...places };
+}
+
+/** What pays for the account's model requests: the hosted credentials and the ChatGPT sign-in (`windlassCredentials`). */
+export async function readPaying(db: DefaultsDb, uid: string): Promise<Pick<Connections, "credentials" | "chatgpt">> {
 	const [credentials, chatgpt] = await Promise.all([hostedCredentials(db, uid), chatgptSignIn(db, uid)]);
-	return { credentials, chatgpt, machines };
+	return { credentials, chatgpt };
 }
 
 /** The secret behind a reference and its generation (and a ChatGPT plan's token's expiry), or null when none is saved and usable. */

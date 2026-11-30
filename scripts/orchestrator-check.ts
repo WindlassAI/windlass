@@ -1925,6 +1925,8 @@ interface ChildOptions {
 	subtask?: string;
 	/** Agent catalogs available to placement. */
 	models?: import("../server/src/factory/placement.js").AgentModels;
+	/** The account connected nothing. Left out: it is signed in to ChatGPT, which pays for Windlass on its machines. */
+	signedOut?: true;
 }
 async function childCreation(t: import("node:test").TestContext, overflow = false, options: ChildOptions = {}) {
 	const { CREDENTIAL_TABLES } = await import("../server/src/credentials/index.js");
@@ -1968,6 +1970,10 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 	for (const sql of [...ITEM_TABLES, ...CREDENTIAL_TABLES]) raw.exec(sql);
 	raw.exec((await import("../server/src/repository-defaults.js")).DEFAULTS_TABLE);
 	raw.exec("INSERT INTO repository_defaults (project,label,updated_at,screenshots) VALUES ('github:42','fixture',1,1)");
+	if (!options.signedOut)
+		raw.exec(
+			"INSERT INTO model_plan (provider, sealed, generation, added_at, check_ok) VALUES ('openai', 'x', '1', 0, 1)",
+		);
 	const owner = "u_fixture",
 		sessionId = "s_feature",
 		repository = { id: 42, branch: "main" };
@@ -2110,6 +2116,19 @@ test("child creation rechecks the owner's policy after dispatch", async t => {
 	assert.deepEqual(delivered, []);
 	assert.equal(facts[0]?.kind, "placement_wait");
 	assert.ok(facts[0]?.kind === "placement_wait" && facts[0].refused && facts[0].sentence.includes("Mac"));
+});
+
+test("a Windlass part of an account that connected nothing is refused at child creation, as its launch would be", async t => {
+	const { create, delivered, facts } = await childCreation(t, false, { signedOut: true });
+	await create();
+	assert.deepEqual(delivered, []);
+	const fact = facts[0];
+	assert.ok(
+		fact?.kind === "placement_wait" &&
+			fact.refused &&
+			fact.sentence === "Nothing connected can pay for Windlass. Connect a plan or add a key on Connections.",
+		JSON.stringify(fact),
+	);
 });
 
 test("cancelling a placement wait creates no child session", async t => {
@@ -2891,9 +2910,6 @@ test("5c.5 a Windlass limit still gates every approved machine at child creation
 			"CREATE TABLE IF NOT EXISTS provider_usage(place TEXT,harness TEXT,generation TEXT,data TEXT,PRIMARY KEY(place,harness))",
 		);
 		for (const table of (await import("../server/src/credentials/plans.js")).MODEL_PLAN_TABLES) raw.exec(table);
-		raw.exec(
-			"INSERT INTO model_plan (provider, sealed, generation, added_at, check_ok) VALUES ('openai', 'x', '1', 0, 1)",
-		);
 		const { recordProviderUsage } = await import("../server/src/actors/provider-accounts.js");
 		type Db = Parameters<typeof recordProviderUsage>[0];
 		const db = {

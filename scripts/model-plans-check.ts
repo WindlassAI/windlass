@@ -719,7 +719,7 @@ test("a ChatGPT plan is the sign-in: generation kept across refreshes, the curre
 test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN_USERS; a prefixed model still takes its key", async t => {
 	const { turnCredential } = await import("../server/src/actors/agent-session.js");
 	const { writeChatgptSignIn } = await import("../server/src/credentials/plans.js");
-	const { readConnections } = await import("../server/src/credentials/index.js");
+	const { readPaying } = await import("../server/src/credentials/index.js");
 	const { windlassCredentials, windlassRefusal } = await import("../server/src/sandbox/availability.js");
 	const a = account("plan-check-a"),
 		off = account("plan-check-off");
@@ -748,7 +748,7 @@ test("hosted Windlass pays for its ChatGPT models with the plan, behind WLP_PLAN
 			// As the user actor answers it: the launch check's sentence, from what the account connects now.
 			internalWindlassRefusal: async (input: { model: string; onMachine: boolean }) =>
 				windlassRefusal(
-					windlassCredentials(await readConnections(who.context.db, uid, []), input.onMachine),
+					windlassCredentials(await readPaying(who.context.db, uid), input.onMachine),
 					input.model,
 				),
 		};

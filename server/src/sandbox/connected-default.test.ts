@@ -71,14 +71,21 @@ function machine(
 	};
 }
 
+/** A deployment's hosted profiles: one without the model relay, one with it. */
+const HOSTED: Connections["hosted"] = [
+	{ id: "e2b", available: true },
+	{ id: "e2b-open", available: true, platformKeys: true },
+];
 const connections = (
 	credentials: HostedCredential[],
 	machines: MachineSummary[] = [],
 	chatgpt: Partial<Connections["chatgpt"]> = {},
+	hosted: Connections["hosted"] = HOSTED,
 ): Connections => ({
 	credentials,
 	machines,
 	chatgpt: { connected: false, plansAllowed: true, ...chatgpt },
+	hosted,
 });
 const signedInChatgpt = { connected: true };
 
@@ -193,4 +200,109 @@ test("an item's lowest layer is worked out from the connections of the moment un
 	};
 	assert.equal(withConnectedDefault(started, connections([], [], signedInChatgpt)), started);
 	assert.equal(withConnectedDefault(saved, null), saved);
+});
+
+test("the default can do the work asked of it: a Plan-first item's planning and parts, not only a Quick build", () => {
+	// Codex here may only run in its own sandbox (Strict): it builds Quick items, never Plan-first parts.
+	const strictOnly: MachineSummary = { ...machine("nas", ["codex"]), allowedProfiles: ["docker-windlass-sandbox"] };
+	const mac = machine("mac", ["claude"]);
+	assert.deepEqual(connectedDefault(connections([], [strictOnly]), {}, "quick").place, { machine: "m_nas" });
+	assert.deepEqual(connectedDefault(connections([], [strictOnly]), {}, ["planner", "part"]), { harness: "windlass" });
+	assert.deepEqual(connectedDefault(connections([], [strictOnly, mac]), {}, ["planner", "part"]), {
+		harness: "claude",
+		place: { machine: "m_mac" },
+	});
+	// Through the item's layers: a Plan-first item's default is one its planner and its parts can run.
+	const saved = { deployment: {}, account: {}, repository: {} };
+	const planned = withConnectedDefault(saved, connections([], [strictOnly, mac]), "planner");
+	assert.deepEqual([planned.deployment?.harness, planned.deployment?.place], ["claude", { machine: "m_mac" }]);
+	const quick = withConnectedDefault(saved, connections([], [strictOnly, mac]), "builder");
+	assert.deepEqual(quick.deployment?.place, { machine: "m_mac" });
+});
+
+test("on Hosted, the agent something pays for must also have a hosted profile it can run in", () => {
+	// A Claude plan pays for Claude Code, which runs on Hosted only through the model relay.
+	const noRelay: Connections["hosted"] = [{ id: "e2b", available: true }];
+	const mac = machine("mac", ["claude"]);
+	assert.deepEqual(connectedDefault(connections([claudePlan], [mac])), { harness: "claude" });
+	assert.deepEqual(connectedDefault(connections([claudePlan], [mac], {}, noRelay)), {
+		harness: "claude",
+		place: { machine: "m_mac" },
+	});
+	// No hosted profile available at all: Windlass's sign-in pays on Hosted, and it runs on a machine instead.
+	const none: Connections["hosted"] = [{ id: "e2b", available: false }];
+	assert.deepEqual(connectedDefault(connections([], [mac], signedInChatgpt, none)), {
+		harness: "windlass",
+		place: { machine: "m_mac" },
+	});
+});
+
+test("a session someone waits for starts on an online machine only; unattended work may wait for an offline one", () => {
+	const offlineMac = machine("mac", ["claude"], { status: "offline" });
+	assert.deepEqual(connectedDefault(connections([], [offlineMac]), {}, "quick").place, { machine: "m_mac" });
+	assert.deepEqual(connectedDefault(connections([], [offlineMac]), {}, "session"), { harness: "windlass" });
+	// A machine the person names is theirs to choose, online or not.
+	assert.deepEqual(connectedDefault(connections([], [offlineMac]), { place: { machine: "m_mac" } }, "session"), {
+		harness: "claude",
+	});
+});
+
+test("a part that names its own agent and no place runs where that agent can, not at the item's place", async () => {
+	const { partRun } = await import("../factory/resolve-run.js");
+	const mac = machine("mac", ["claude"]);
+	const nas = machine("nas", ["codex"]);
+	// The item started on Claude Code on “mac”: its lowest layer keeps that.
+	const started = {
+		deployment: { harness: "claude" as const, place: { machine: "m_mac" } },
+		account: {},
+		repository: {},
+	};
+	const given = connections([], [mac, nas]);
+	const codex = partRun(started, { agent: { harness: "codex" } }, "part", undefined, given);
+	assert.deepEqual([codex.agent, codex.place], ["codex", { machine: "m_nas" }]);
+	// A part on the item's own agent stays at the item's place; so does one where no connections were read.
+	assert.deepEqual(partRun(started, { agent: { harness: "claude" } }, "part", undefined, given).place, {
+		machine: "m_mac",
+	});
+	assert.deepEqual(partRun(started, { agent: { harness: "codex" } }).place, { machine: "m_mac" });
+	// A place saved above the default holds for every part.
+	const savedPlace = { ...started, account: { place: { machine: "m_mac" } } };
+	assert.deepEqual(partRun(savedPlace, { agent: { harness: "codex" } }, "part", undefined, given).place, {
+		machine: "m_mac",
+	});
+});
+
+test("once the builder exists, the item's agent and place are the builder's, whatever is connected next", async () => {
+	const { startedOn } = await import("../factory/resolve-run.js");
+	const mac = machine("mac", ["claude"]);
+	const saved = { deployment: { hostedSize: "standard" as const }, account: {}, repository: {} };
+	// Filed with only Claude Code on “mac”: the builder starts there, and the reviewer waits.
+	const filed = withConnectedDefault(saved, connections([], [mac]), "builder");
+	assert.equal(resolveRun(filed, "builder").agent, "claude");
+	const builder = { place: { kind: "machine" as const, machineId: "m_mac" }, harness: "claude" as const };
+	// Before the retry the person connects ChatGPT, which would make Windlass on Hosted the default.
+	const retried = withConnectedDefault(startedOn(saved, builder), connections([], [mac], signedInChatgpt), "builder");
+	for (const role of ["builder", "reviewer"] as const)
+		assert.deepEqual(
+			[resolveRun(retried, role).agent, resolveRun(retried, role).place],
+			["claude", { machine: "m_mac" }],
+		);
+	assert.equal(
+		resolveRun(withConnectedDefault(saved, connections([], [mac], signedInChatgpt)), "builder").agent,
+		"windlass",
+	);
+});
+
+test("a model chosen with no agent is filed under the agent the default resolves to", async () => {
+	const { filedAgentSettings } = await import("../factory/resolve-run.js");
+	const mac = machine("mac", ["claude"]);
+	const saved = { deployment: {}, account: {}, repository: {}, item: {} };
+	// Only Claude Code on “mac”: “opus” is Claude Code's model, and runs.
+	const current = withConnectedDefault(saved, connections([], [mac]), "builder");
+	const item = { ...saved.item, ...filedAgentSettings(current, "opus", "high") };
+	const run = resolveRun({ ...current, item }, "builder");
+	assert.deepEqual([run.agent, run.model, run.effort], ["claude", "opus", "high"]);
+	// Filed before the default is known, it would be Windlass's model, and Claude Code would run its own default.
+	const early = { ...saved.item, ...filedAgentSettings(saved, "opus", "high") };
+	assert.equal(resolveRun({ ...current, item: early }, "builder").model, null);
 });
