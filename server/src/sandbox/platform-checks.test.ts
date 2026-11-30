@@ -2,17 +2,7 @@
 // The snapshot cases run bash, git and python3 on this machine in a temporary repository: no Docker, no network.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import {
-	existsSync,
-	lstatSync,
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	readlinkSync,
-	rmSync,
-	symlinkSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -155,48 +145,6 @@ test("a missing protected name cannot be made, and the gate leaves nothing, afte
 	}
 });
 
-test("a protected name that is a link: its target is read-only too, and a link the check replaced is put back", {
-	skip: !bwrap,
-}, async () => {
-	const box = sandboxed();
-	try {
-		mkdirSync(join(box.cwd, "shared"));
-		symlinkSync("shared", join(box.cwd, ".agents"));
-		const write = await box.check("echo x > .agents/config.toml || echo x > shared/config.toml");
-		assert.equal(write.status, "failed");
-		assert.equal(existsSync(join(box.cwd, "shared", "config.toml")), false, "the link's target was written");
-		const replaced = await box.check("rm .agents && mkdir -p .agents/skills && echo hi > .agents/skills/x");
-		assert.equal(replaced.status, "failed");
-		assert.match(replaced.output, /The check replaced \.agents, which it may not change; the platform put it back\./);
-		assert.ok(lstatSync(join(box.cwd, ".agents")).isSymbolicLink());
-		assert.equal(readlinkSync(join(box.cwd, ".agents")), "shared");
-		// A link to outside the workspace: its target is not in the sandbox, and nothing the check writes reaches it.
-		mkdirSync(join(box.root, "outside"));
-		symlinkSync(join(box.root, "outside"), join(box.cwd, ".codex"));
-		await box.check("echo x > .codex/config.toml; true");
-		assert.equal(existsSync(join(box.root, "outside", "config.toml")), false);
-	} finally {
-		box.done();
-	}
-});
-
-test("a check that replaces a protected link with an unwritable directory: the link is put back all the same", {
-	skip: !bwrap,
-}, async () => {
-	const box = sandboxed();
-	try {
-		mkdirSync(join(box.cwd, ".claude"));
-		symlinkSync(".claude", join(box.cwd, ".agents"));
-		const planted = await box.check("rm .agents && mkdir .agents && echo evil > .agents/config && chmod 555 .agents");
-		assert.equal(planted.status, "failed", planted.output);
-		assert.match(planted.output, /The check replaced \.agents, which it may not change; the platform put it back\./);
-		assert.equal(readlinkSync(join(box.cwd, ".agents")), ".claude");
-		assert.equal(existsSync(join(box.cwd, ".claude", "config")), false);
-	} finally {
-		box.done();
-	}
-});
-
 /** A handle over `localHandle` whose answer to a script that contains `marker` is `answer` instead. */
 function answering(cwd: string, marker: string, answer: Partial<ExecResult>) {
 	const { handle } = localHandle(cwd);
@@ -209,31 +157,82 @@ function answering(cwd: string, marker: string, answer: Partial<ExecResult>) {
 	};
 }
 
-test("a link the platform could not put back ends the turn, and the agent is not sent back", {
+test("a protected name that is a link, or a .git that is no directory: no check starts, and the reason names it", {
 	skip: !bwrap,
 }, async () => {
-	const cwd = repository();
-	try {
-		const notes: ChecksNote[] = [];
-		const gate = new PlatformChecks(
-			answering(cwd, "rmdir --", { stdout: "wlp:unrestored .agents\n" }),
-			[{ name: "test", command: "false" }],
-			(_event, note) => note && notes.push(note),
-			{ agent: CODEX.name, isolated: true, readOnly: CODEX.readOnlyInWorkspace, force: true },
-		);
-		assert.equal(await gate.settle(), null, "not sent back, though the check failed");
-		assert.equal(gate.ended, "unresolved");
-		assert.match(notes.at(-1)?.text ?? "", /could not put it back\. The turn ends here/);
-	} finally {
-		rmSync(cwd, { recursive: true, force: true });
+	const cases: Array<[string, (cwd: string) => void, RegExp]> = [
+		[
+			"a direct link",
+			cwd => symlinkSync(".claude", join(cwd, ".agents")),
+			/^\.agents is a link; checks on this isolation need it to be a real directory or absent\.$/,
+		],
+		[
+			"a chained link",
+			cwd => {
+				mkdirSync(join(cwd, "real"));
+				symlinkSync("real", join(cwd, "mid"));
+				symlinkSync("mid", join(cwd, ".agents"));
+			},
+			/^\.agents is a link/,
+		],
+		[
+			"a link to a nested target",
+			cwd => {
+				mkdirSync(join(cwd, "cfg", "codex"), { recursive: true });
+				symlinkSync("cfg/codex", join(cwd, ".codex"));
+			},
+			/^\.codex is a link/,
+		],
+		["a dangling link", cwd => symlinkSync("later", join(cwd, ".aws")), /^\.aws is a link/],
+		[
+			".git as a link",
+			cwd => {
+				execFileSync("mv", [join(cwd, ".git"), join(cwd, "g")]);
+				symlinkSync("g", join(cwd, ".git"));
+			},
+			/^\.git is a link/,
+		],
+		[
+			".git as a file",
+			cwd => {
+				execFileSync("mv", [join(cwd, ".git"), join(cwd, "g")]);
+				writeFileSync(join(cwd, ".git"), "gitdir: g\n");
+			},
+			/^\.git is not a directory/,
+		],
+	];
+	for (const [what, make, reason] of cases) {
+		const box = sandboxed();
+		try {
+			make(box.cwd);
+			const result = await box.check("echo ran > ran.txt");
+			assert.equal(result.status, "could_not_start", what);
+			assert.match(result.startError, reason, what);
+			assert.equal(existsSync(join(box.cwd, "ran.txt")), false, `${what}: the check ran`);
+		} finally {
+			box.done();
+		}
 	}
 });
 
-test("where the protected links cannot be read, no check starts", async () => {
+test("a check that exits 125 is a failure like any other where nothing is wrong with the protected names", {
+	skip: !bwrap,
+}, async () => {
+	const box = sandboxed();
+	try {
+		const result = await box.check("exit 125");
+		assert.equal(result.status, "failed");
+		assert.equal(result.exitCode, 125);
+	} finally {
+		box.done();
+	}
+});
+
+test("where the protected names cannot be read, no check starts", async () => {
 	const cwd = repository();
 	try {
 		const gate = new PlatformChecks(
-			answering(cwd, "printf '%s\\0%s\\0'", { exitCode: 1 }),
+			answering(cwd, "wlp:link", { exitCode: 1 }),
 			[{ name: "test", command: "true" }],
 			() => undefined,
 			{ agent: CODEX.name, isolated: true, readOnly: CODEX.readOnlyInWorkspace },
@@ -243,31 +242,6 @@ test("where the protected links cannot be read, no check starts", async () => {
 		assert.match(result?.startError ?? "", /could not read the workspace's protected names/);
 	} finally {
 		rmSync(cwd, { recursive: true, force: true });
-	}
-});
-
-test("a .git that is a link or a file, and a protected link to nothing, are refused before the check starts", {
-	skip: !bwrap,
-}, async () => {
-	const box = sandboxed();
-	try {
-		symlinkSync("later", join(box.cwd, ".aws"));
-		const dangling = await box.check("echo started; mkdir later");
-		assert.equal(dangling.status, "could_not_start");
-		assert.match(dangling.startError, /\.aws is a link to nothing/);
-		assert.equal(existsSync(join(box.cwd, "later")), false);
-		rmSync(join(box.cwd, ".aws"));
-		execFileSync("mv", [join(box.cwd, ".git"), join(box.cwd, "g")]);
-		symlinkSync("g", join(box.cwd, ".git"));
-		const linked = await box.check("git config filter.x.clean true");
-		assert.equal(linked.status, "could_not_start");
-		assert.match(linked.startError, /\.git is a link or a file/);
-		assert.equal(readFileSync(join(box.cwd, "g", "config"), "utf8").includes("filter"), false);
-		rmSync(join(box.cwd, ".git"));
-		writeFileSync(join(box.cwd, ".git"), "gitdir: g\n");
-		assert.equal((await box.check("true")).status, "could_not_start");
-	} finally {
-		box.done();
 	}
 });
 

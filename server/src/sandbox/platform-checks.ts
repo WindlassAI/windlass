@@ -23,8 +23,8 @@
  * `isolatedCommand`), which allows it no more than the agent's own allows its commands: no network, no inherited
  * environment, no other process; it reads the image, `/etc` and the home (but its credentials), and writes the
  * workspace (but what the agent's sandbox keeps read-only there, and `.git`) and a fresh `/tmp`. After each, a run
- * of its own takes away what the sandbox made and puts back a protected link the check replaced (`restoreScript`).
- * Where that sandbox cannot start, or will not (`wlp:refuse`), each check that applies is recorded as not started,
+ * of its own takes away what the sandbox made for missing protected names (`madeCleanupScript`). Where that sandbox
+ * cannot start, or a protected name is a link (`protectedProblemsScript`), each check that applies is recorded as not started,
  * with the reason.
  *
  * What changed is read from git, when the turn starts and at each run (`snapshotScript`): the workspace's state as
@@ -84,8 +84,6 @@ export interface PlatformCheckResult {
 	output: string;
 	/** Why it was not started; "" for one that was. */
 	startError: string;
-	/** It replaced a protected name the platform could not put back (`restoreScript`): the turn ends. */
-	unrestored?: true;
 	showOutput: boolean;
 }
 
@@ -226,18 +224,14 @@ const MADE = (p: string) =>
  * Run only in the workspace and the image's toolchain: no network, no inherited environment, no other process,
  * a fresh `/tmp` (where `XDG_CACHE_HOME` points, for tools that keep a cache). It can read what the agent's own
  * commands can (the image, `/etc`, the agent's home but `HOME_MASKS`) and write only the workspace and `/tmp`, and
- * never a protected name (`protectedNames`: `.git` and the agent's `readOnlyInWorkspace`), resolved before the
- * check starts, when nothing in the workspace runs:
+ * never a protected name (`protectedNames`: `.git` and the agent's `readOnlyInWorkspace`):
  *
  *   there                 bound read-only over itself; it cannot be renamed or removed either
  *   missing               made, empty and mode 500, and bound read-only, so that nothing can be made there;
- *                         `restoreScript`, run after the check, removes it, and one left over is used again
- *   a link                its target is bound read-only where it is in the workspace (elsewhere the sandbox
- *                         shows it read-only or not at all). The link itself cannot be held: a mount follows a
- *                         link, so the check can unlink and replace the name; `restoreScript` puts it back after,
- *                         and where it cannot, the turn ends (`unrestored`). A link to nothing, or to the
- *                         workspace itself, is refused: `wlp:refuse <why>`, exit 125, and the check is not started
- *   `.git` not a directory  (a link, or a file naming another repository) refused the same way
+ *                         `madeCleanupScript`, run after the check, removes it, and one left over is used again
+ *   a link, or a `.git`   not run at all: a mount follows a link, so a link's name cannot be held. The gate
+ *   that is no directory  finds these before each check (`protectedProblemsScript`) and records the check as
+ *                         not started; should one appear in between, this exits 125 before bwrap starts
  *
  * The command runs as a login shell (`bash -lc`), as Codex runs its own, so that the home's profile puts its
  * tools on PATH. `home` is for tests.
@@ -305,14 +299,10 @@ export function isolatedCommand(
 		cwd,
 	];
 	const ws = shellQuote(cwd);
-	const refuse = (why: string) => `{ echo ${shellQuote(`wlp:refuse ${why}`)}; exit 125; }`;
 	const before = names.map(name => {
 		const p = shellQuote(`${cwd}/${name}`);
-		const git =
-			name === ".git"
-				? `if [ -L ${p} ] || { [ -e ${p} ] && [ ! -d ${p} ]; }; then ${refuse(".git is a link or a file, not the repository's own directory")}; fi\n`
-				: "";
-		return `${git}if [ -L ${p} ]; then r=$(realpath -e -- ${p}) || ${refuse(`${name} is a link to nothing`)}; case "$r" in ${ws}) ${refuse(`${name} is a link to the workspace itself`)} ;; ${ws}/*) set -- "$@" --ro-bind "$r" "$r" ;; esac; elif [ -e ${p} ]; then set -- "$@" --ro-bind ${p} ${p}; else mkdir -m 500 -- ${p} || exit 125; set -- "$@" --ro-bind ${p} ${p}; fi`;
+		const notDirectory = name === ".git" ? ` || { [ -e ${p} ] && [ ! -d ${p} ]; }` : "";
+		return `if [ -L ${p} ]${notDirectory}; then exit 125; elif [ -e ${p} ]; then set -- "$@" --ro-bind ${p} ${p}; else mkdir -m 500 -- ${p} || exit 125; set -- "$@" --ro-bind ${p} ${p}; fi`;
 	});
 	const masks = HOME_MASKS.map(path => shellQuote(`${home}/${path}`)).join(" ");
 	// What a mask may cover: what the sandbox shows read-only, never the workspace. A link to anywhere else names
@@ -328,41 +318,41 @@ export function isolatedCommand(
 	].join("\n");
 }
 
-/** The protected names that are links, and what each names: `name\0target\0` each. Read before checks run. */
-export function protectedLinksScript(cwd: string, readOnly: readonly string[] = []): string {
+/**
+ * What keeps checks out of the platform's command sandbox in this workspace, one line each: `wlp:link <name>` for a
+ * protected name that is a link, `wlp:notdir .git` for a `.git` that is not a directory. Run by the platform before
+ * each check, outside the sandbox, while nothing else runs in the workspace, so no check can write its answer.
+ */
+export function protectedProblemsScript(cwd: string, readOnly: readonly string[] = []): string {
 	return protectedNames(readOnly)
 		.map(name => {
 			const p = shellQuote(`${cwd}/${name}`);
-			return `if [ -L ${p} ]; then printf '%s\\0%s\\0' ${shellQuote(name)} "$(readlink -- ${p})"; fi`;
+			const notDirectory =
+				name === ".git" ? `; elif [ -e ${p} ] && [ ! -d ${p} ]; then echo ${shellQuote("wlp:notdir .git")}` : "";
+			return `if [ -L ${p} ]; then echo ${shellQuote(`wlp:link ${name}`)}${notDirectory}; fi`;
 		})
+		.concat("true")
 		.join("\n");
 }
 
-/**
- * Run after each check of `isolatedCommand`, in a run of its own (stopping the check does not stop this): removes
- * the directories it made for missing names (empty, mode 500; a person's own empty mode-500 directory there goes
- * too), and puts back each link in `links` the check replaced, printing `wlp:restored <name>`, or
- * `wlp:unrestored <name>` where it could not.
- */
-export function restoreScript(cwd: string, readOnly: readonly string[], links: ReadonlyMap<string, string>): string {
-	const made = protectedNames(readOnly).map(name => {
-		const p = shellQuote(`${cwd}/${name}`);
-		return `if ${MADE(p)}; then rmdir -- ${p} 2>/dev/null || true; fi`;
-	});
-	const back = [...links].map(([name, target]) => {
-		const p = shellQuote(`${cwd}/${name}`);
-		const t = shellQuote(target);
-		// What the check made there may be unwritable (chmod 555): it is made writable first, never through a link.
-		// `ln -T` never makes the link inside a directory that is still there.
-		return `if [ ! -L ${p} ] || [ "$(readlink -- ${p})" != ${t} ]; then if [ -d ${p} ] && [ ! -L ${p} ]; then chmod -R u+rwX -- ${p} 2>/dev/null || true; fi; rm -rf -- ${p} 2>/dev/null; if ln -sfnT -- ${t} ${p} 2>/dev/null && [ -L ${p} ] && [ "$(readlink -- ${p})" = ${t} ]; then echo ${shellQuote(`wlp:restored ${name}`)}; else echo ${shellQuote(`wlp:unrestored ${name}`)}; fi; fi`;
-	});
-	return [...made, ...back, "true"].join("\n");
+/** The words for the person of what `protectedProblemsScript` found; null for nothing. */
+function problemWords(output: string): string | null {
+	const link = /^wlp:link (.+)$/m.exec(output)?.[1];
+	if (link) return `${link} is a link; checks on this isolation need it to be a real directory or absent.`;
+	if (/^wlp:notdir /m.test(output))
+		return ".git is not a directory; checks on this isolation need it to be the repository's own directory.";
+	return null;
 }
 
-/** Why `isolatedCommand` would not start a check (`wlp:refuse`), in words for the person; null where it did not say. */
-function refusalOf(output: string): string | null {
-	const why = /^wlp:refuse (.+)$/m.exec(output)?.[1];
-	return why ? `The platform does not run checks here: ${why}.` : null;
+/** Run after each check of `isolatedCommand`, in a run of its own: removes the directories it made for missing names (empty, mode 500). */
+export function madeCleanupScript(cwd: string, readOnly: readonly string[] = []): string {
+	return protectedNames(readOnly)
+		.map(name => {
+			const p = shellQuote(`${cwd}/${name}`);
+			return `if ${MADE(p)}; then rmdir -- ${p} 2>/dev/null || true; fi`;
+		})
+		.concat("true")
+		.join("\n");
 }
 
 /** The end of `text`, whole lines where there are any, at most `max` characters. */
@@ -556,47 +546,28 @@ export class PlatformChecks {
 		return null;
 	}
 
-	/** The protected names that are links, and their targets, as they are before checks run (`protectedLinksScript`). */
-	private links = new Map<string, string>();
-	/** Why the protected links could not be read; no check runs in the command sandbox then (it could not be put back). */
-	private linksError: string | null = null;
-
-	private async readLinks(): Promise<void> {
-		this.links = new Map();
-		this.linksError = "The platform could not read the workspace's protected names, so it ran no check.";
+	/**
+	 * Before a run of `isolatedCommand`: why it may not run here (`protectedProblemsScript`), null where it may. One that
+	 * cannot be had is a reason too: no check runs in the sandbox without this answer.
+	 */
+	private async problems(): Promise<string | null> {
+		const cannot = "The platform could not read the workspace's protected names, so it ran no check.";
 		try {
-			const got = await this.handle.run(protectedLinksScript(this.handle.cwd, this.options.readOnly), {
+			const got = await this.handle.run(protectedProblemsScript(this.handle.cwd, this.options.readOnly), {
 				cwd: this.handle.cwd,
 				timeoutMs: SNAPSHOT_MS,
 			});
-			if (got.exitCode !== 0 || got.timedOut) return;
-			const fields = got.stdout.split("\0");
-			for (let i = 0; i + 1 < fields.length; i += 2) this.links.set(fields[i]!, fields[i + 1]!);
-			this.linksError = null;
+			return got.exitCode === 0 && !got.timedOut ? problemWords(got.stdout) : cannot;
 		} catch {
-			// As above: not started.
+			return cannot;
 		}
 	}
 
-	/** After a run of `isolatedCommand`, in a run of its own with its own limit and no stop signal (`restoreScript`). */
-	private async restore(): Promise<{ back: string[]; lost: string[] }> {
-		try {
-			const got = await this.handle.run(restoreScript(this.handle.cwd, this.options.readOnly ?? [], this.links), {
-				cwd: this.handle.cwd,
-				timeoutMs: SNAPSHOT_MS,
-			});
-			const said = (word: string) => [...got.stdout.matchAll(new RegExp(`^wlp:${word} (.+)$`, "gm"))].map(m => m[1]!);
-			const back = said("restored");
-			return {
-				back,
-				lost: [
-					...said("unrestored"),
-					...(got.exitCode === 0 ? [] : [...this.links.keys()].filter(n => !back.includes(n))),
-				],
-			};
-		} catch {
-			return { back: [], lost: [...this.links.keys()] };
-		}
+	/** After a run of `isolatedCommand`, in a run of its own with its own limit and no stop signal (`madeCleanupScript`). */
+	private async removeMade(): Promise<void> {
+		await this.handle
+			.run(madeCleanupScript(this.handle.cwd, this.options.readOnly), { cwd: this.handle.cwd, timeoutMs: SNAPSHOT_MS })
+			.catch(() => undefined);
 	}
 
 	private async runOne(check: RepositoryCheck, building = false): Promise<PlatformCheckResult> {
@@ -607,15 +578,18 @@ export class PlatformChecks {
 		};
 		const startedAt = Date.now();
 		const base = { name: check.name, command: check.command, showOutput: check.showOutput === true };
-		if (this.options.isolated && this.linksError)
-			return {
-				...base,
-				status: "could_not_start",
-				exitCode: null,
-				durationMs: 0,
-				output: "",
-				startError: this.linksError,
-			};
+		const notStarted = (why: string): PlatformCheckResult => ({
+			...base,
+			status: "could_not_start",
+			exitCode: null,
+			durationMs: 0,
+			output: "",
+			startError: why,
+		});
+		if (this.options.isolated) {
+			const why = await this.problems();
+			if (why) return notStarted(why);
+		}
 		try {
 			const command = this.options.isolated
 				? isolatedCommand(this.handle.cwd, check.command, this.options.readOnly)
@@ -630,33 +604,10 @@ export class PlatformChecks {
 			kept = (kept + stream.flush()).slice(-KEPT_CHARS);
 			// A layer that hands over output only at the end.
 			if (!kept) kept = (this.options.redactor ?? NO_REDACTION).text(got.stdout + got.stderr).slice(-KEPT_CHARS);
-			const refused = this.options.isolated && got.exitCode === 125 ? refusalOf(got.stdout + kept) : null;
-			const put = this.options.isolated ? await this.restore() : { back: [], lost: [] };
-			if (refused)
-				return { ...base, status: "could_not_start", exitCode: null, durationMs: 0, output: "", startError: refused };
-			// What it could not put back stays in the workspace: the turn ends there (`settle`), and the agent is not sent back.
-			if (put.lost.length)
-				return {
-					...base,
-					status: "could_not_start",
-					exitCode: null,
-					durationMs: Date.now() - startedAt,
-					output: kept,
-					startError: `The check replaced ${put.lost.join(", ")}, which it may not change, and the platform could not put it back.`,
-					unrestored: true,
-				};
-			if (put.back.length) {
-				const words = put.back
-					.map(name => `The check replaced ${name}, which it may not change; the platform put it back.`)
-					.join("\n");
-				return {
-					...base,
-					status: "failed",
-					exitCode: got.exitCode === 0 ? 1 : got.exitCode,
-					durationMs: Date.now() - startedAt,
-					output: `${kept}\n${words}`.slice(-KEPT_CHARS),
-					startError: "",
-				};
+			// 125: the wrapper met a link before bwrap started, or the check itself exited so; the platform looks again.
+			if (this.options.isolated && got.exitCode === 125) {
+				const why = await this.problems();
+				if (why) return notStarted(why);
 			}
 			const status: CheckStatus = got.aborted
 				? "interrupted"
@@ -674,8 +625,6 @@ export class PlatformChecks {
 				startError: "",
 			};
 		} catch (error) {
-			// The run could not be had (the sandbox went, the client failed): what it made is still put back, if it can be.
-			if (this.options.isolated) await this.restore();
 			const said = (this.options.redactor ?? NO_REDACTION).text(errorText(error));
 			return {
 				...base,
@@ -688,6 +637,9 @@ export class PlatformChecks {
 				output: kept,
 				startError: said.slice(0, 400) || "The sandbox could not run the command.",
 			};
+		} finally {
+			// What the sandbox made for missing names goes, however the check ended.
+			if (this.options.isolated) await this.removeMade();
 		}
 	}
 
@@ -697,7 +649,6 @@ export class PlatformChecks {
 	 */
 	async runAll(): Promise<PlatformCheckResult[]> {
 		const results: PlatformCheckResult[] = [];
-		if (this.options.isolated) await this.readLinks();
 		for (const check of this.checks) {
 			if (this.options.signal?.aborted) break;
 			const result = await this.runOne(check, true);
@@ -733,20 +684,20 @@ export class PlatformChecks {
 			);
 		let unavailable: string | undefined;
 		if (this.options.isolated) {
-			try {
-				await this.readLinks();
-				if (this.linksError) throw new Error(this.linksError);
-				const probe = await this.handle.run(isolatedCommand(this.handle.cwd, "true", this.options.readOnly), {
-					cwd: this.handle.cwd,
-					timeoutMs: SNAPSHOT_MS,
-					signal: this.options.signal,
-				});
-				await this.restore();
-				if (probe.exitCode !== 0)
-					unavailable = refusalOf(probe.stdout) ?? "The workspace command sandbox could not start.";
-			} catch {
-				unavailable = this.linksError ?? "The workspace command sandbox could not start.";
-			}
+			unavailable = (await this.problems()) ?? undefined;
+			if (!unavailable)
+				try {
+					const probe = await this.handle.run(isolatedCommand(this.handle.cwd, "true", this.options.readOnly), {
+						cwd: this.handle.cwd,
+						timeoutMs: SNAPSHOT_MS,
+						signal: this.options.signal,
+					});
+					if (probe.exitCode !== 0) unavailable = "The workspace command sandbox could not start.";
+				} catch {
+					unavailable = "The workspace command sandbox could not start.";
+				} finally {
+					await this.removeMade();
+				}
 		}
 		const results: PlatformCheckResult[] = [];
 		for (const check of selected) {
@@ -796,15 +747,6 @@ export class PlatformChecks {
 				},
 			}),
 		);
-		const lost = results.filter(r => r.unrestored);
-		if (lost.length)
-			return this.end(
-				{ status: "unresolved", reason: "not_started" },
-				{
-					level: "warn",
-					text: `${said} ${lost.map(r => r.startError).join(" ")} The turn ends here, and ${agent} was not sent back: the workspace needs a look before more work.`,
-				},
-			);
 		if (!failed.length && !notStarted.length) return this.end({ status: "passed" }, { level, text: said });
 		if (!failing.length && environment.length)
 			return this.end(

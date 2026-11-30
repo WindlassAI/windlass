@@ -2349,7 +2349,7 @@ async function platformChecksCheck(state: string) {
 				aborted: false,
 			});
 			// What the platform reads and puts back around a check in its command sandbox (platform-checks.ts): nothing to do here.
-			if (!command.includes("/usr/bin/bwrap") && (command.includes("readlink --") || command.includes("rmdir --")))
+			if (!command.includes("/usr/bin/bwrap") && (command.includes("wlp:link") || command.includes("rmdir --")))
 				return answer(0);
 			// The snapshot: the tree, its base commit, and src/add.ts as it differs from that commit in this tree.
 			if (command.includes("git write-tree")) {

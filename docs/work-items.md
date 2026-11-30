@@ -286,9 +286,9 @@ as well as an item's:
 - **Codex on `docker-windlass-sandbox`** runs each check in the platform's command sandbox (`isolated`,
   `isolatedCommand`), which allows it no more than Codex's sandbox allows its own commands: no network, no
   inherited environment, no other process, `/etc` and the agent's home read-only (its credential files hidden,
-  as defence in depth), and writes only to the workspace and a fresh `/tmp`. It cannot change, make or replace
-  `.git`, `.agents`, `.codex` or `.aws`. Where that sandbox cannot start, each check that applies is recorded as
-  not started.
+  as defence in depth), and writes only to the workspace and a fresh `/tmp`. It cannot change or make
+  `.git`, `.agents`, `.codex` or `.aws`. Where one of them is a link, or `.git` is no directory, or the sandbox
+  cannot start, each check that applies is recorded as not started, with the reason.
 - **What changed** is read, where checks run in that sandbox, with the platform's own workspace git
   (`snapshotScript`): a private repository and index under the platform's own configuration. A workspace
   `.git/config` that defines a filter, a driver or another program, or a nested repository, is refused rather than
