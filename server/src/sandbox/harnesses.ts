@@ -789,6 +789,16 @@ export function machineScreenshots(
 	return !machineHarness(harness) || !!machine.harnesses?.some(h => h.id === harness && h.screenshots);
 }
 
+/**
+ * Which agents are handed the person's own MCP servers and which are not, by name (`userServers`), for the
+ * settings that save them: "every agent" would promise what an agent without them never gets.
+ */
+export function userServerAgents(): { given: string[]; withheld: string[] } {
+	const ids: HarnessId[] = ["windlass", ...Object.values(machineHarnesses).map(h => h.id)];
+	const given = ids.filter(id => capabilitiesOf(id).userServers !== "none");
+	return { given: given.map(harnessName), withheld: ids.filter(id => !given.includes(id)).map(harnessName) };
+}
+
 /** The part of an agent's record the screens read (`SessionSummary.capabilities`). */
 export function sessionCapabilities(id: HarnessId | undefined): SessionCapabilities {
 	const caps = capabilitiesOf(id);

@@ -393,7 +393,17 @@ assert.equal(
 		machineHarnesses,
 		sessionCapabilities,
 		takesUntrustedMarker,
+		userServerAgents,
 	} = await import("../server/src/sandbox/harnesses.js");
+	// The settings that save the person's servers name who gets them, by the records.
+	const reach = userServerAgents();
+	for (const profile of [...Object.values(machineHarnesses), { id: undefined, name: harnessName(undefined) }])
+		assert.equal(
+			reach.given.includes(profile.name),
+			capabilitiesOf(profile.id).userServers !== "none",
+			`${profile.name}: listed by whether it takes the person's servers`,
+		);
+	assert.equal(reach.given.length + reach.withheld.length, Object.keys(machineHarnesses).length + 1);
 	const { AcpHarness } = await import("../server/src/sandbox/acp-harness.js");
 	assert.equal(capabilitiesOf("windlass"), WINDLASS_CAPABILITIES);
 	assert.equal(capabilitiesOf(undefined), WINDLASS_CAPABILITIES, "a session that names no agent is Windlass's");
