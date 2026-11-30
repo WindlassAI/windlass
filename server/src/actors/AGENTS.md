@@ -80,6 +80,7 @@ Helpers inside `agentSession` (`./agent-session/`):
 - `./agent-session/setup.ts` clones the repository, runs setup and builds the environment.
 - `./agent-session/secrets.ts` opens sealed secrets for the turn and builds the redactor.
 - `./agent-session/runner.ts` links the session to its machine's runner.
+- `./agent-session/generation.ts` keeps the user's token generation in the session's memory (`GENERATION_TTL_MS`), updated by sign out everywhere's push, so a session read need not call `user`.
 - `./agent-session/summary.ts` builds `SessionSummary` and pushes it to `user`, collapsing bursts.
 - `./agent-session/workspace.ts` saves, restores and removes workspace backups and one-shot platform notes.
 - `./agent-session/continuation.ts` is a session's side of "Continue in a new PR": what it hands over (`forkSource`), what the new one starts with and its one-time note.
