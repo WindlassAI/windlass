@@ -28,6 +28,8 @@ export const kitFiles = [
 	"restore.sh",
 	"offsite.sh",
 	"drill.sh",
+	"import-drill.sh",
+	"fetch-export.sh",
 	"archive-common.sh",
 	"stack-wait.sh",
 	"engine-ready.sh",

@@ -192,8 +192,20 @@ import {
 import type { DefaultBuilder, ItemFacts } from "./user-items.js";
 import { isLaunchRefusal } from "../sandbox/availability.js";
 import { exportPage, exportSchema } from "../export/actions.js";
-import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
 import { workItemSpec } from "../export/specs/work-item.js";
+import {
+	heldWake,
+	holdActor,
+	holdStatus,
+	IMPORT_HOLD_TABLE,
+	type ImportHold,
+	readHold,
+	refuseWhileHeld,
+	releaseActor,
+} from "../import/hold.js";
+import { isRestoreInput, jsonColumn, type RestoreInput, restoreSingleton } from "../import/restore.js";
 
 /** What the item knows around the blueprint's `FactoryItem`. */
 export interface ItemMeta {
@@ -296,6 +308,9 @@ interface ItemVars {
 	due: { id: string; at: number } | null;
 	reporting: Promise<void> | null;
 	reportAgain: boolean;
+	/** Set while the item is held after an import (import/hold.ts): no effect is performed. */
+	importHold: ImportHold | null;
+	importReleased?: boolean;
 }
 
 interface Ctx {
@@ -1383,6 +1398,8 @@ const RUNNABLE_EFFECT = `(id NOT GLOB 'slack_write:*' OR rowid = (SELECT MIN(row
  * later. Never throws.
  */
 async function performDue(c: Ctx): Promise<void> {
+	// Held after an import: the outbox waits for the operator's release, which wakes the item to perform it.
+	if (c.vars.importHold) return;
 	try {
 		const now = Date.now();
 		const rows = (
@@ -4648,12 +4665,24 @@ export const workItem = actor({
 			await db.execute(
 				"CREATE TABLE IF NOT EXISTS verdicts (id TEXT PRIMARY KEY, run INTEGER NOT NULL, head TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL)",
 			);
+			await db.execute(IMPORT_HOLD_TABLE);
 		},
 	}),
 
 	// Only `user` creates an item. An actor made any other way stays without a row and removes itself on wake.
-	onCreate: async (c, input: ItemCreateInput | undefined) => {
+	onCreate: async (c, input: ItemCreateInput | RestoreInput | undefined) => {
 		try {
+			// An import: the item's own row, without its schedule id, and the hold (import/restore.ts). No effects are
+			// decided, no Jira issue activated, no source told.
+			if (isRestoreInput(input)) {
+				if (grantIsValid(input.grant, c.key, "workItem"))
+					await restoreSingleton(c, "workItem", "item", input, row => {
+						const data = jsonColumn(row, "data") as { item?: { id?: unknown }; meta?: { uid?: unknown } } | null;
+						if (row.id !== 1 || data?.item?.id !== c.key[1] || data.meta?.uid !== c.key[0]) return null;
+						return { ...row, due: null };
+					});
+				return;
+			}
 			if (!input || !grantIsValid(input.grant, c.key, "workItem") || input.item?.id !== c.key[1]) return;
 			let item = input.item;
 			const events: ItemEvent[] = [];
@@ -4717,6 +4746,7 @@ export const workItem = actor({
 			due: row?.due ? (JSON.parse(row.due) as ItemVars["due"]) : null,
 			reporting: null,
 			reportAgain: false,
+			importHold: await readHold(c.db),
 		};
 	},
 
@@ -4734,6 +4764,8 @@ export const workItem = actor({
 			c.destroy();
 			return;
 		}
+		// Held after an import: what follows runs once the hold is released (import/hold.ts).
+		if (c.vars.importHold) return heldWake("workItem", c.key, c.vars.importHold);
 		// A claimed answer resumes with the same sealed input and request id.
 		const pending = c.vars.stored.meta.pendingSecret;
 		if (pending) void c.keepAwake(saveClaimedSecret(c, pending, true).catch(() => {}));
@@ -4746,6 +4778,15 @@ export const workItem = actor({
 		internalExportSchema: c => exportSchema(c, workItemSpec, read => queued(c, () => c.db.transaction(tx => read(tx)))),
 		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
 			exportPage(c, workItemSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, workItemSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, workItemSpec, { exportId, table, part }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, workItemSpec, exportId),
+		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
+		internalImportStatus: c => holdStatus(c),
+		// The release wakes the item, and its wake performs the due effects and arms the schedule for the rest.
+		internalImportRelease: (c, exportId: string) => releaseActor(c, "workItem", exportId),
 		// --- called by `user` only ---------------------------------------------------------------
 
 		internalFeatureTarget: async (c): Promise<TargetStatus | null> => {
@@ -4761,6 +4802,7 @@ export const workItem = actor({
 			automatic?: true,
 		): Promise<"pending" | "finished"> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			await c.vars.writing;
 			const item = c.vars.stored!.item;
 			const job = item.jobs?.find(j => j.id === child);
@@ -4786,6 +4828,7 @@ export const workItem = actor({
 		},
 		internalJoinStarted: async (c, child: string, key: string): Promise<boolean> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			await c.vars.writing;
 			const item = c.vars.stored!.item;
 			return (
@@ -4796,6 +4839,7 @@ export const workItem = actor({
 		// The durable grant survives a restart between GitHub’s ref update and its receipt.
 		internalClaimJoin: async (c, child: string, key: string): Promise<"busy" | "claimed" | JoinResult> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			await take(c, { kind: "claim_join", at: Date.now(), child, key });
 			await c.vars.writing;
 			const item = c.vars.stored!.item,
@@ -4813,6 +4857,7 @@ export const workItem = actor({
 		},
 		internalFinishJoin: async (c, child: string, result: JoinResult) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			await take(c, { kind: "finish_join", at: Date.now(), child, result });
 		},
 		internalChildNotice: async (
@@ -4820,6 +4865,7 @@ export const workItem = actor({
 			child: Pick<ItemSummary, "id" | "spent" | "state"> & { budget?: ItemSummary["budget"]; integratedHead?: string },
 		) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			await take(c, {
 				kind: "child_notice",
 				at: Date.now(),
@@ -4894,6 +4940,7 @@ export const workItem = actor({
 		},
 		internalChildRequest: (c, id: string) => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const s = c.vars.stored,
 				job = s?.item.jobs?.find(j => j.id === id);
 			const paused =
@@ -4951,6 +4998,7 @@ export const workItem = actor({
 		},
 		internalFilePlan: async (c, input: { key: string; plan: unknown; via?: "mcp" }): Promise<string> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			try {
 				const { meta } = c.vars.stored!;
 				const inventory = await placementInventory(c, meta.uid);
@@ -4967,6 +5015,7 @@ export const workItem = actor({
 		 */
 		internalHookRepeat: async (c, times: number): Promise<void> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const hook = c.vars.stored?.meta.webhook;
 			if (!hook || !Number.isSafeInteger(times) || times < 1) return;
 			const said = `The webhook “${hook.hookName}” reported this again: ${times === 1 ? "once" : `${times} times`} since this item was filed.`;
@@ -5044,6 +5093,7 @@ export const workItem = actor({
 
 		internalSetRequestedSecret: async (c, input: RequestedSecretSave): Promise<void> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			if (!c.vars.stored) throw new UserError("That item does not exist.", { code: "item_not_found" });
 			await saveClaimedSecret(c, input);
 		},
@@ -5054,6 +5104,7 @@ export const workItem = actor({
 			input: { action: ItemAction; by: string; slack?: { user: string; question: string } },
 		): Promise<ItemView> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const stored = c.vars.stored;
 			if (!stored) throw new UserError("That item does not exist.", { code: "item_not_found" });
 			if (c.vars.savingSecret) throw new UserError("The secret is being saved.", { code: "item_conflict" });
@@ -5126,6 +5177,7 @@ export const workItem = actor({
 
 		internalGithubRetry: async (c, input: { installationId: GithubId; subject: string; by: GithubUser }) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const binding = c.vars.stored?.meta.github;
 			if (!binding || binding.installationId !== input.installationId || binding.senderId !== input.by.id) return;
 			if ((await c.db.execute("SELECT 1 FROM issue_actions WHERE subject=?", input.subject)).length) return;
@@ -5134,6 +5186,7 @@ export const workItem = actor({
 		},
 		internalGithubIssue: async (c, input: IssueNotice) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const meta = c.vars.stored?.meta,
 				binding = meta?.github;
 			if (
@@ -5151,6 +5204,7 @@ export const workItem = actor({
 
 		internalGithubFeedback: async (c, input: FeedbackNotice) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			return receiveFeedback(c, input);
 		},
 
@@ -5159,6 +5213,7 @@ export const workItem = actor({
 			input: { installationId: GithubId; repositoryId: GithubId; head: string },
 		): Promise<boolean> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			if (
 				hostCaps(c.vars.stored?.meta.repository.provider).verdict !== "check-run" ||
 				input.repositoryId !== c.vars.stored?.meta.repository.id ||
@@ -5170,6 +5225,7 @@ export const workItem = actor({
 
 		internalMachineAvailable: async c => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			await queued(c, async () => {
 				const item = c.vars.stored?.item;
 				if (!item?.awaitingPlace || item.question || item.state !== "waiting") return;
@@ -5180,6 +5236,7 @@ export const workItem = actor({
 
 		internalProviderChanged: async (c, revision: number): Promise<void> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			await queued(c, async () => {
 				const item = c.vars.stored?.item;
 				if (item?.revision !== revision || item.question) return;
@@ -5206,6 +5263,7 @@ export const workItem = actor({
 
 		internalMergeGitlab: async (c, reviewedHead: string): Promise<ItemView> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const refused = (message: string) => new UserError(message, { code: "gitlab_merge_refused" });
 			/** What a merge of the reviewed head needs of the item, or null once it is done. */
 			const mergeable = () => {
@@ -5289,6 +5347,7 @@ export const workItem = actor({
 			input: { projectId: string } & ({ kind: "ci"; head: string; pr?: number } | { kind: "pr"; pr: number }),
 		): Promise<boolean> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const repositoryId = c.vars.stored?.meta.repository.id;
 			if (!repositoryId || String(repositoryId) !== input.projectId) return false;
 			return queued(c, () => nudge(c, { ...input, repositoryId, installationId: repositoryId }, "gitlab"));
@@ -5296,6 +5355,7 @@ export const workItem = actor({
 
 		internalGithubNudge: async (c, input: GithubNudge): Promise<boolean> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			return queued(c, () => nudge(c, input));
 		},
 
@@ -5304,6 +5364,7 @@ export const workItem = actor({
 		/** A fact about the item's turn, from its session's outbox or from the user's turn queue. Resolves once it is stored. */
 		internalFact: async (c, fact: Fact): Promise<void> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const stored = c.vars.stored;
 			if (!stored || typeof fact?.kind !== "string" || typeof fact.at !== "number") return;
 			if (fact.kind === "placement_wait") {

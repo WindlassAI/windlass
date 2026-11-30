@@ -95,14 +95,34 @@ export interface MachineSeam {
 // biome-ignore lint/suspicious/noExplicitAny: the registry's type would be circular here
 export function machineActor(client: () => any, uid: string, machineId: string) {
 	const machine = () => client().machine.get([uid, machineId], { params: serviceParams() });
+	// A removed machine's actor is destroyed some days later (REMOVED_MACHINE_KEEP_MS): gone reads as removed.
+	const unlessGone =
+		<T>(removed: T) =>
+		(error: unknown): T => {
+			if (isActorGone(error)) return removed;
+			throw error;
+		};
 	return {
 		turnSlot: (sessionId: string, turn: number, size: number): Promise<TurnSlot> =>
-			machine().internalTurnSlot(sessionId, turn, size),
-		releaseSlot: (sessionId: string, turn: number): Promise<void> => machine().internalReleaseTurnSlot(sessionId, turn),
-		/** The session's turn is paused while the machine is away (`on`): the machine wakes it when its runner is back. */
-		pausedSession: (sessionId: string, on: boolean): Promise<boolean> => machine().internalPausedSession(sessionId, on),
-		attach: (sessionId: string, ticket: string) => machine().internalAttach({ sessionId, ticket }),
-		facts: () => machine().internalFacts(),
+			machine()
+				.internalTurnSlot(sessionId, turn, size)
+				.catch(unlessGone<TurnSlot>({ state: "removed" })),
+		releaseSlot: (sessionId: string, turn: number): Promise<void> =>
+			machine().internalReleaseTurnSlot(sessionId, turn).catch(unlessGone(undefined)),
+		/**
+		 * The session's turn is paused while the machine is away (`on`): the machine wakes it when its runner is back.
+		 * A machine that is gone has nothing to wake it with, so the session looks again at once.
+		 */
+		pausedSession: (sessionId: string, on: boolean): Promise<boolean> =>
+			machine().internalPausedSession(sessionId, on).catch(unlessGone(true)),
+		attach: (sessionId: string, ticket: string): Promise<Attachment> =>
+			machine()
+				.internalAttach({ sessionId, ticket })
+				.catch(unlessGone<Attachment>({ ok: false, reason: "removed" })),
+		facts: (): Promise<MachineFacts> =>
+			machine()
+				.internalFacts()
+				.catch(unlessGone<MachineFacts>({ name: "", status: "removed", publicKey: "", report: null })),
 		removeSandbox: async (sandboxId: string | null, sessionId?: string) => {
 			try {
 				await machine().internalRemoveSandbox({ sandboxId, sessionId });

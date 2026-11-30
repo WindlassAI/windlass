@@ -298,6 +298,18 @@ export const jiraSettingsActions = {
 		return status(c);
 	}),
 };
+/**
+ * Sets the renewal for the earliest registration's renewal time (an import's release: the schedule set when it was
+ * registered is not in the export). Nothing when Jira is not connected or nothing is registered.
+ */
+export async function armJiraRenewal(c: Ctx) {
+	const site = (await stored(c))?.meta.site;
+	if (!site) return;
+	const rows = await registrations(c, site.id);
+	if (!rows.length) return;
+	const earliest = Math.min(...rows.map(row => row.expires));
+	await c.schedule.at(Math.max(Date.now() + 60_000, earliest - renewAhead), "internalJiraRenew");
+}
 export function renewJiraWebhooks(c: Ctx) {
 	return serial(c, async () => {
 		try {

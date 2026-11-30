@@ -434,7 +434,13 @@
       "paths": [
         "server/src/export.ts",
         "server/src/export/**",
+        "server/src/import.ts",
+        "server/src/import/**",
         "scripts/export-*.ts",
+        "scripts/import-*.ts",
+        "scripts/machine-orphans-check.ts",
+        "server/src/{engine-actors,machine-orphans}.ts",
+        "server/src/machines/orphans.ts",
         "scripts/{check-listeners,check-cleanup,check-wait,login-http}.ts",
         "scripts/check-secret.ts",
         "server/src/{registry,auth,tokens}.ts",
@@ -452,7 +458,14 @@
         "export-coverage": "tsx --test ../scripts/export-coverage-check.ts",
         "export-tables": "tsx --test ../scripts/export-tables-check.ts",
         "export-run": "tsx --test ../scripts/export-run-check.ts",
-        "export-e2e": "tsx ../scripts/export-e2e.ts"
+        "machine-orphans": "tsx --test ../scripts/machine-orphans-check.ts",
+        "export-e2e": "tsx ../scripts/export-e2e.ts",
+        "import-hold": "tsx --test ../scripts/import-hold-check.ts",
+        "import-restore": "tsx --test ../scripts/import-restore-check.ts",
+        "import-rows": "tsx --test ../scripts/import-rows-check.ts",
+        "import-roundtrip": "tsx ../scripts/import-roundtrip-e2e.ts",
+        "import-partial": "tsx ../scripts/import-partial-e2e.ts",
+        "import-hold-e2e": "tsx ../scripts/import-hold-e2e.ts"
       }
     },
     "sandbox-docker": {

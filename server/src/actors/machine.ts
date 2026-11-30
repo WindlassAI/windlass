@@ -19,6 +19,7 @@ import {
 	sandboxSlots,
 	type MachineSummary,
 	MACHINE_EXPIRY_MS,
+	REMOVED_MACHINE_KEEP_MS,
 	type HarnessOptions,
 	type MachineClaim,
 	type MachineStatus,
@@ -47,8 +48,21 @@ import {
 } from "../runner/control.js";
 import { grantIsValid, isSessionGone, sessionActor, type ActorClient } from "./internal.js";
 import { exportPage, exportSchema } from "../export/actions.js";
-import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
 import { machineSpec } from "../export/specs/machine.js";
+import {
+	hasAlarm,
+	heldWake,
+	holdActor,
+	holdStatus,
+	IMPORT_HOLD_TABLE,
+	type ImportHold,
+	readHold,
+	refuseWhileHeld,
+	releaseActor,
+} from "../import/hold.js";
+import { isRestoreInput, type RestoreInput, restoreSingleton } from "../import/restore.js";
 
 const SEEN_INTERVAL = 3 * 60_000;
 // A refused copy has no open socket. Give it time to retry before retiring the warning.
@@ -82,6 +96,9 @@ interface Vars {
 	live: Live | null;
 	work: Promise<void>;
 	greeting: Socket | null;
+	/** Set while the machine is held after an import (import/hold.ts): its runner is asked to come back later. */
+	importHold: ImportHold | null;
+	importReleased?: boolean;
 	/** The `internalForgetClaudeLogin` calls waiting for the runner's `claude-login-forgotten`. */
 	loginRemovals: Set<(answer: ClaudeLoginRemoval) => void>;
 }
@@ -323,6 +340,8 @@ async function revoke(c: Ctx, removeSandboxes: boolean, idle: boolean): Promise<
 			return;
 		}
 		revokeMachineLeases(c.key[0], c.key[1]);
+		// The owner's index forgets the machine below. Its actor goes too, once an offline runner has had time to hear.
+		await c.schedule.at(row.removed_at! + REMOVED_MACHINE_KEEP_MS, "forget");
 		const live = c.vars.live;
 		c.vars.live = null;
 		answerLoginRemovals(c, "offline");
@@ -422,19 +441,32 @@ export async function machineTables(db: RawAccess) {
 	await db.execute("CREATE TABLE IF NOT EXISTS pending (sandbox TEXT PRIMARY KEY)");
 	// The deleted sessions whose copy of their agent session the runner is still to remove (`internalRemoveBackup`).
 	await db.execute("CREATE TABLE IF NOT EXISTS pending_backups (session TEXT PRIMARY KEY)");
+	await db.execute(IMPORT_HOLD_TABLE);
 }
 
 export const machine = actor({
 	db: db({ onMigrate: machineTables }),
-	createVars: (): Vars => ({
+	createVars: async (c: { db: RawAccess }): Promise<Vars> => ({
 		retryOnFrame: false,
 		nextSlotCheck: 0,
 		live: null,
 		work: Promise.resolve(),
 		greeting: null,
 		loginRemovals: new Set(),
+		importHold: await readHold(c.db),
 	}),
-	onCreate: async (c, input?: Input) => {
+	onCreate: async (c, input?: Input | RestoreInput) => {
+		// An import: the machine's row as the import wrote it (removed, unless pairings are kept) and the hold
+		// (import/restore.ts). No expiry is armed and no reservation asked of the account: the release arms the expiry.
+		if (isRestoreInput(input)) {
+			const restored =
+				c.key.length === 2 &&
+				MACHINE_ID.test(c.key[1]!) &&
+				grantIsValid(input.grant, c.key, "machine") &&
+				(await restoreSingleton(c, "machine", "machine", input, row => (row.id === 1 ? row : null)));
+			if (!restored) c.destroy();
+			return;
+		}
 		if (
 			!input ||
 			c.key.length !== 2 ||
@@ -461,6 +493,8 @@ export const machine = actor({
 		}
 	},
 	onWake: async c => {
+		// Held after an import: what follows runs once the hold is released (import/hold.ts).
+		if (c.vars.importHold) return heldWake("machine", c.key, c.vars.importHold);
 		const row = await record(c);
 		if (row && (row.seen !== null || row.removed_at !== null)) {
 			await tell(c, row);
@@ -480,6 +514,11 @@ export const machine = actor({
 	onWebSocket: (c, raw) => {
 		if (!controlPath(c.request)) {
 			raw.close(1008, "Unknown path");
+			return;
+		}
+		// 1001, not 1008 (a refusal): the runner comes back, and finds the machine once its restore is released.
+		if (c.vars.importHold) {
+			raw.close(1001, "Restoring");
 			return;
 		}
 		const [uid, id] = c.key;
@@ -695,8 +734,24 @@ export const machine = actor({
 		internalExportSchema: c => exportSchema(c, machineSpec),
 		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
 			exportPage(c, machineSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, machineSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, machineSpec, { exportId, table, part }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, machineSpec, exportId),
+		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
+		internalImportStatus: c => holdStatus(c),
+		// Its expiry has no row and no wake sets it again: set here, from when the runner was last seen (or now). The
+		// release then wakes the machine, which tells the account index of it.
+		internalImportRelease: (c, exportId: string) =>
+			releaseActor(c, "machine", exportId, async () => {
+				const r = await record(c);
+				if (!r || r.removed_at !== null || (await hasAlarm(c.schedule, "expire"))) return;
+				await c.schedule.at(Math.max(Date.now(), (r.seen ?? r.created) + MACHINE_EXPIRY_MS), "expire");
+			}),
 		internalTurnSlot: async (c, session: string, turn: number, size = 1): Promise<TurnSlot> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const slot = await ordered(c, () => requestSlot(c, session, turn, size));
 			if (slot.state === "waiting" && Date.now() >= c.vars.nextSlotCheck) {
 				c.vars.nextSlotCheck = Date.now() + 60_000;
@@ -707,6 +762,7 @@ export const machine = actor({
 		/** A session's turn paused while this machine was away (`on`), or no longer waits for it. */
 		internalPausedSession: async (c, session: string, on: boolean): Promise<boolean> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			if (on)
 				await c.db.execute(
 					"INSERT OR REPLACE INTO paused_sessions (session, at) VALUES (?, ?)",
@@ -773,6 +829,8 @@ export const machine = actor({
 			limitByMachine = false,
 		): Promise<"unknown" | "active" | { removeSandboxes: boolean } | { retryAfter: number }> => {
 			requireServiceFor(c, "call");
+			// Held after an import: the runner is asked to try again later, as under its connection limit.
+			if (c.vars.importHold) return { retryAfter: 60 };
 			const r = await record(c);
 			if (!r || !signed(r.public_key, proof, signature)) return "unknown";
 			if (r.removed_at !== null) return { removeSandboxes: !!r.remove_sandboxes };
@@ -792,6 +850,7 @@ export const machine = actor({
 		},
 		internalAttach: async (c, input: { sessionId: string; ticket: string }): Promise<Attachment> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			return ordered(c, async (): Promise<Attachment> => {
 				const r = await record(c);
 				if (!r) return { ok: false, reason: "unknown" };
@@ -808,6 +867,7 @@ export const machine = actor({
 			{ sandboxId, sessionId }: { sandboxId: string | null; sessionId?: string },
 		): Promise<void> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			await ordered(c, async () => {
 				const r = await record(c);
 				if (!r || r.removed_at !== null) return;
@@ -830,6 +890,7 @@ export const machine = actor({
 		 */
 		internalRemoveBackup: async (c, { sessionId }: { sessionId: string }): Promise<void> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			if (typeof sessionId !== "string" || !NAME.test(sessionId))
 				throw new UserError("A session id is needed.", { code: "bad_request" });
 			await ordered(c, async () => {
@@ -845,6 +906,7 @@ export const machine = actor({
 		 */
 		internalForgetClaudeLogin: async (c): Promise<ClaudeLoginRemoval> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const live = c.vars.live;
 			if (!live) return "offline";
 			return new Promise<ClaudeLoginRemoval>(resolve => {
@@ -862,14 +924,33 @@ export const machine = actor({
 			requireServiceFor(c, "call");
 			await revoke(c, removeSandboxes, false);
 		},
+		/**
+		 * The operator's cleanup (src/machine-orphans.ts): removes and destroys this machine when its owner's index
+		 * does not name it, not even as a pairing being confirmed. A runner still connected is told it was removed.
+		 */
+		internalForgetOrphan: async (c): Promise<"forgotten" | "listed"> => {
+			requireServiceFor(c, "call");
+			if (await user(c).internalMachineIndexed(c.key[1])) return "listed";
+			await revoke(c, false, false);
+			c.destroy();
+			return "forgotten";
+		},
+		forget: async c => {
+			if (!c.scheduledFire)
+				throw new UserError("Only the machine's schedule can forget a removed machine.", { code: "forbidden" });
+			const r = await record(c);
+			if (r && r.removed_at !== null) c.destroy();
+		},
 		retryPublish: async (c, delay: number) => {
 			if (!c.scheduledFire)
 				throw new UserError("Only the machine's schedule can retry a publish.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			await ordered(c, async () => tell(c, await record(c), delay));
 		},
 		expireKeyWarning: async c => {
 			if (!c.scheduledFire)
 				throw new UserError("Only the machine's schedule can expire its key warning.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			await ordered(c, async () => {
 				const row = await record(c);
 				if (row && row.removed_at === null) await publish(c, row);
@@ -878,6 +959,7 @@ export const machine = actor({
 		expire: async c => {
 			if (!c.scheduledFire)
 				throw new UserError("Only the expiry schedule can remove an idle machine.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			await revoke(c, false, true);
 			const r = await record(c);
 			if (r.removed_at === null) await c.schedule.at((r.seen ?? r.created) + MACHINE_EXPIRY_MS, "expire");

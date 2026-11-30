@@ -12,7 +12,8 @@ import { internalConnection, requireServiceFor } from "../auth.js";
 import { isActorGone, userActor } from "./internal.js";
 import { isLinearId } from "../linear/app.js";
 import { exportPage, exportSchema } from "../export/actions.js";
-import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
 import { linearWorkspaceSpec } from "../export/specs/integrations.js";
 
 export const linearWorkspace = actor({
@@ -30,6 +31,11 @@ export const linearWorkspace = actor({
 		internalExportSchema: c => exportSchema(c, linearWorkspaceSpec),
 		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
 			exportPage(c, linearWorkspaceSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, linearWorkspaceSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, linearWorkspaceSpec, { exportId, table, part }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, linearWorkspaceSpec, exportId),
 		/** True when the team is this user's now, or already was; false when another user has it. */
 		internalClaim: async (c, input: { teamId: string; uid: string }): Promise<boolean> => {
 			requireServiceFor(c, "call");

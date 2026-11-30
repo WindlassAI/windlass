@@ -338,6 +338,9 @@ await check("repo-setup: draft guides with imported notes and delete them on clo
 		const { user } = await world(server, standin, {
 			WLP_FEATURE_TEST_GIT: join(server.storage, "git"),
 			WLP_GITHUB_WEBHOOK_SECRET: server.secret,
+			// Skills are off by default; this case covers their whole path, so it turns them on.
+			WLP_REPO_SETUP: "1",
+			WLP_REPO_SETUP_SKILLS: "1",
 		});
 		await user.saveRepositorySetup({ repositoryId: repo.id, command: "make prepare" });
 		await user.saveRepositoryChecks({ repositoryId: repo.id, checks: [{ name: "verify", command: "make verify" }] });
@@ -381,6 +384,7 @@ await check("repo-setup: draft guides with imported notes and delete them on clo
 						proposal.description === FILED_TEXT_WITHHELD && proposal.body === FILED_TEXT_WITHHELD,
 						"A skill's filed text was stored while notes were selected.",
 					);
+					// With notes selected the smoke check's reason names neither the filed command nor its output.
 					const reason = proposal.path.includes("/bad-read/")
 						? "Smoke check exited 1."
 						: proposal.path.includes("/bad-reference/")
@@ -410,6 +414,13 @@ await check("repo-setup: draft guides with imported notes and delete them on clo
 				"Skill preview appeared in the pull request body.",
 			);
 			assert(skills.droppedByReview.length === (repeat ? 0 : 1), "Missing review drop reason.");
+			const wiring = view.readiness.diagnosis?.wiring;
+			assert(
+				repeat
+					? wiring?.outcome === "skipped"
+					: wiring?.outcome === "ran" && wiring.notes.kept === 1 && wiring.notes.dropped === 1,
+				"Wrong wiring pass result: " + JSON.stringify(wiring),
+			);
 			assert(
 				!pull.body.includes("windlass-platform:verified") && !pull.body.includes("What was verified"),
 				"Setup PR contains session verification.",
@@ -545,6 +556,8 @@ await check("repo-setup: keep the failed phase on the owner's run", async () => 
 				WLP_FEATURE_TEST_GIT: join(server.storage, "git"),
 				WLP_TEST_SETUP_MODEL: "1",
 				WLP_ALLOWED_EMAILS: "ada@example.invalid",
+				WLP_REPO_SETUP: "1",
+				WLP_REPO_SETUP_SKILLS: "1",
 			},
 			"routing",
 		);

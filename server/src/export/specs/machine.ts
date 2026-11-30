@@ -16,5 +16,6 @@ export const machineSpec = defineSpec({
 		paused_sessions: { class: "live" },
 		pending: { class: "queue" },
 		pending_backups: { class: "queue" },
+		import_hold: { class: "transient", note: "Set by an import until it is released (import/hold.ts)." },
 	},
 });

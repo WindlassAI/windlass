@@ -5,15 +5,11 @@ import { SETUP_TURN_MS } from "../user-readiness.js";
 import { isGuide } from "../../repo-setup/guide-check.js";
 import { SetupPhase, setupAccounting } from "../../repo-setup/phase.js";
 import { REVIEW_MS, reviewSetup } from "../../repo-setup/review.js";
-import {
-	PUBLISH_RESERVE_MS,
-	publishLimit,
-	publishSetup,
-	SetupUnopenedProblem,
-	type SetupTurn,
-} from "../../repo-setup/publish.js";
+import { PUBLISH_RESERVE_MS, publishLimit, publishSetup, type SetupTurn } from "../../repo-setup/publish.js";
 import { privateLine, type AcceptedDraft } from "../../repo-setup/filing.js";
 import { openNote } from "../../repo-setup/notes.js";
+import { HISTORY_COMMITS, HISTORY_DIRECTORY, readHistory } from "../../repo-setup/wiring.js";
+import type { SetupProgress } from "../../factory/readiness.js";
 import { fileReadiness } from "../../factory/readiness-filing.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { UserError } from "rivetkit";
@@ -128,7 +124,6 @@ import type { Ctx, SessionMeta, ActiveTurn, HeldSecrets } from "./state.js";
 import { runnerLink, layerOf, machineOf } from "./runner.js";
 import { publish } from "./summary.js";
 import { platformNotes, saveBackup, dropWorkspace } from "./workspace.js";
-import { errorText } from "../../util.js";
 import {
 	tail,
 	TurnProblem,
@@ -799,6 +794,7 @@ export async function takeCredential(
 export async function openTurnSandbox(c: Ctx, t: TurnScope, layer: SandboxLayer): Promise<SandboxHandle> {
 	const { meta, active, turn, signal, run, requested } = t;
 	// Before anything is started: the setup command and Windlass are handed them, and what either says is shown without them.
+	if (meta.readiness) setupProgress(c, meta, "install");
 	active.secrets ??= await readSecrets(c, meta, turn);
 	for (const text of active.secrets.unopened.splice(0)) note(c, turn, "warn", text);
 	t.opening = true;
@@ -1245,6 +1241,17 @@ export async function turnTools(c: Ctx, t: TurnScope, opened: OpenedTurn): Promi
 	};
 }
 
+/** Tells the user's actor which step a running setup is on, for the readiness view. Best effort. */
+function setupProgress(c: Ctx, meta: SessionMeta, step: SetupProgress) {
+	const attempt = meta.readiness?.attempt;
+	if (!attempt) return;
+	void c.keepAwake(
+		userActor(c, meta.uid)
+			.internalSetupProgress(meta.sessionId, attempt, step)
+			.catch(error => c.log.warn({ msg: "could not report the setup step", error: describeError(error) })),
+	);
+}
+
 /** Repo setup: checks the repository out read-only and, for a draft, adds the evidence to the prompt. */
 export async function prepareSetup(
 	c: Ctx,
@@ -1266,10 +1273,29 @@ export async function prepareSetup(
 		: [];
 	const inputs = rows.map(row => openNote(meta.uid, setupProjectOf(meta)!.key, row));
 	setupPhase?.setNotes(inputs);
+	// The wiring pass needs the history before the setup commit; "Apply answers" continues the earlier draft without it.
+	const wiring = !draft
+		? null
+		: !config.repoSetupWiring
+			? "The wiring pass is turned off on this server."
+			: draft.answers
+				? "Continuing the earlier draft."
+				: { directory: HISTORY_DIRECTORY, commits: HISTORY_COMMITS };
 	common.reviewDirectory = await app.withToken(
 		installation.id,
 		{ repositoryId: repo.id, permissions: { contents: "read", metadata: "read" } },
-		token => readOnlyReview(sandbox, app.cloneUrl(owner, name), token, setup.commit, setup.commit, signal, inputs),
+		token =>
+			readOnlyReview(
+				sandbox,
+				app.cloneUrl(owner, name),
+				token,
+				setup.commit,
+				setup.commit,
+				signal,
+				inputs,
+				undefined,
+				typeof wiring === "object" && wiring ? wiring : undefined,
+			),
 		{ revokeAfter: true },
 	);
 	if (draft) {
@@ -1313,7 +1339,15 @@ export async function prepareSetup(
 			command => command && !privateLine(command, privacy),
 		);
 		t.text += "\nSaved repository commands (evidence): " + JSON.stringify(savedCommands);
+		const history =
+			typeof wiring === "string"
+				? wiring
+				: ((await readHistory(sandbox, common.reviewDirectory, draft.areas, signal)) ??
+					"The repository history could not be read.");
 		l.setupTurn = {
+			wiring: history,
+			events: l.caps.events,
+			progress: step => setupProgress(c, meta, step),
 			savedCommands,
 			app,
 			repository: repo,
@@ -1325,7 +1359,6 @@ export async function prepareSetup(
 			directory: common.reviewDirectory,
 			notes: inputs,
 			redact: s => held.redactor.text(s),
-			forgetUnopened: unopened => userActor(c, meta.uid).internalSetupUnopenedGone(meta.sessionId, unopened),
 		};
 		t.text +=
 			"\nRepository: " +
@@ -1578,7 +1611,7 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 	);
 	// These agents take no marker: the text is labelled in the prompt, and the timeline says so once.
 	if (t.handling.kind === "labelled") unmarked(c, t, t.handling.note);
-	const result = await runOrSetUp(t, l, {
+	const result = await runOrSetUp(c, t, l, {
 		...launchInput(t, l),
 		...(item && { unattended: true }),
 		...(ownServers && {
@@ -1652,10 +1685,14 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 }
 
 /** Runs the agent's turn, or for a setup draft the draft, review and revision turns over it (repo-setup/review.ts). */
-async function runOrSetUp(t: TurnScope, l: TurnLaunch, input: RunTurnInput): Promise<RunTurnResult> {
+async function runOrSetUp(c: Ctx, t: TurnScope, l: TurnLaunch, input: RunTurnInput): Promise<RunTurnResult> {
 	const { harness, sandbox, setup, setupTurn } = l;
 	const { setupPhase } = t;
-	if (!setupTurn || !setupPhase) return (t.result = await harness.runTurn(sandbox, input));
+	if (!setupTurn || !setupPhase) {
+		// A setup run that drafts nothing judges the saved setup and checks.
+		if (setup) setupProgress(c, t.meta, "checks");
+		return (t.result = await harness.runTurn(sandbox, input));
+	}
 	const reviewed = await reviewSetup(
 		setupTurn,
 		input,
@@ -1687,14 +1724,12 @@ async function publishSetupGuides(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 	const limit = publishLimit(t.turnEndsAt, Date.now());
 	const { noteIds } = setupTurn.request;
 	if (noteIds.length) await secretsActor(c, meta.uid, meta.sessionId).internalSetupNoteFiles(meta.sessionId, noteIds);
-	const publication = await publishSetup(setupTurn, accepted, signal, limit).catch(async (error: unknown) => {
-		// The commit is at GitHub without a pull request that shows it: the next run takes it up, once it is recorded.
-		if (error instanceof SetupUnopenedProblem) throw await recordUnopened(c, meta, error);
-		throw error;
-	});
+	const published = await publishSetup(setupTurn, accepted, signal, limit);
 	t.setupStage = "record";
-	if (!publication) note(c, t.turn, "info", "The guides are already up to date: nothing was published.");
-	else
+	if (!published) note(c, t.turn, "info", "The guides are already up to date: nothing was published.");
+	else {
+		const { warning, ...publication } = published;
+		if (warning) note(c, t.turn, "warn", warning);
 		await userActor(c, meta.uid).internalSetupPublished(
 			meta.sessionId,
 			publication,
@@ -1702,28 +1737,9 @@ async function publishSetupGuides(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 			meta.repo!.installationId,
 			setupTurn.commit,
 		);
+	}
 	setup.result = accepted.score;
 	await persist(c);
-}
-
-/**
- * Records a setup push that opened no pull request, trying three times (once when the session is not a setup session
- * the user actor knows, which no retry changes). Returns the problem to report: as it is once recorded; otherwise
- * saying where the guides are and what to do, since no later run will know.
- */
-async function recordUnopened(c: Ctx, meta: SessionMeta, problem: SetupUnopenedProblem): Promise<Error> {
-	for (let attempt = 1; ; attempt++) {
-		try {
-			await userActor(c, meta.uid).internalSetupPushed(meta.sessionId, problem.unopened);
-			return problem;
-		} catch (error) {
-			const said = errorText(error);
-			c.log.warn({ msg: "unopened setup push not recorded", attempt, error: said });
-			if (attempt === 3 || said.includes("Setup session unavailable"))
-				return new GithubProblem(problem.code, problem.unrecorded());
-			await delay(1000 * attempt);
-		}
-	}
 }
 
 /** Runs Windlass (or the repo setup phases over it), then the checks a checks-only delivery forces, then publishes accepted setup guides. */
@@ -1752,7 +1768,7 @@ export async function runWindlassAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Pro
 	};
 	// Told of no source (above): the timeline says once that the text went labelled only.
 	if (t.handling.kind === "labelled") unmarked(c, t, t.handling.note);
-	const result = await runOrSetUp(t, l, windlassInputOf(c, t, l, servers, clearPlanner));
+	const result = await runOrSetUp(c, t, l, windlassInputOf(c, t, l, servers, clearPlanner));
 	// On a checks-only delivery run every saved command the native diff-based gate omitted.
 	if (
 		item?.row.agent === "run_checks" &&

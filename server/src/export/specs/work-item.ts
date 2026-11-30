@@ -25,5 +25,6 @@ export const workItemSpec = defineSpec({
 		issue_actions: { class: "keep" },
 		issue_comment: { class: "keep" },
 		verdict_comment: { class: "keep" },
+		import_hold: { class: "transient", note: "Set by an import until it is released (import/hold.ts)." },
 	},
 });
