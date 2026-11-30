@@ -1,5 +1,6 @@
 /** TurnSandbox isolates process and credential handling behind provider operations. Stop tagged guest processes before detaching their client. */
 
+import { isPolicyFile, type PolicyFilePath } from "./policy-files.js";
 import { randomBytes } from "node:crypto";
 import { RUNNER_HTTP_PROXY } from "../runner/egress.js";
 import type { CredentialRef, HarnessId } from "../contract.js";
@@ -122,6 +123,13 @@ export interface TurnSandbox extends SandboxHandle {
 	writeSecretFile(path: string, content: string): Promise<void>;
 	/** Removes files. A no-op for those that are gone, and when the sandbox is. */
 	removeFiles(paths: string[]): Promise<void>;
+	/**
+	 * Writes a file of an agent's managed policy as root, whole, so that the agent's user can read and never change
+	 * it (`POLICY_FILE_SCRIPT`): what the session may start beyond what the image allows (`AcpProfile.serverPolicy`).
+	 * Absent where the sandbox cannot (a runner that does not say `serverPolicy`): the session then gets nothing that
+	 * needs it.
+	 */
+	writePolicyFile?(file: PolicyFile): Promise<void>;
 	/** Keep the sandbox running until the returned release is called. May reject if the lease cannot be maintained. */
 	holdForTurn(): Promise<() => Promise<void>>;
 	readonly windlassKeyProblem?: string;
@@ -282,6 +290,48 @@ export async function sweepSessionProcesses(sandbox: TurnSandbox, tokenPath?: st
 		result = await scan();
 	}
 	if (result?.code !== 0) throw new Error("Could not clear leftover sandbox processes.");
+}
+
+/** A file of an agent's managed policy for one session (`TurnSandbox.writePolicyFile`): one of `POLICY_FILES`. */
+export interface PolicyFile {
+	path: PolicyFilePath;
+	content: string;
+	/** The content goes after the image's own file of that path, kept beside it as `<path>.image`. */
+	afterImage?: true;
+}
+
+/**
+ * What `writePolicyFile` runs as root, the content on standard input: a file beside the path, mode 0644, renamed into
+ * place. `$1` is the path; with `$2` "after", the content goes after the image's own file, `<path>.image`. An image
+ * built before that copy was made in its Dockerfile has none: it is made here the first time, from the file as the
+ * image left it. Nothing is written through a link or over a file already there (`rm`, then `set -C`), as
+ * `SECRET_FILE_SCRIPT` does, and a link where the copy belongs is refused: the directories are root's, and this
+ * holds even if one were not.
+ */
+export const POLICY_FILE_SCRIPT =
+	'set -eu; umask 022; tmp="$1.wlp-new"; mkdir -p -- "$(dirname -- "$1")"; trap \'rm -f -- "$tmp"\' EXIT; ' +
+	'rm -f -- "$tmp"; set -C; ' +
+	'if [ "${2:-}" = after ]; then ' +
+	'if [ -L "$1.image" ] || [ -L "$1" ]; then echo "refusing a link at $1" >&2; exit 1; fi; ' +
+	'[ -e "$1.image" ] || cat -- "$1" > "$1.image"; cat -- "$1.image" - > "$tmp"; ' +
+	'else cat > "$tmp"; fi; ' +
+	'mv -fT -- "$tmp" "$1"';
+
+/** The arguments of `POLICY_FILE_SCRIPT` for a file: only for one of `POLICY_FILES`, written the way that file is. */
+export function policyFileArgs(file: PolicyFile): string[] {
+	if (!isPolicyFile(file)) throw new Error(`not a policy file the platform writes: ${file.path}`);
+	return ["sh", "-c", POLICY_FILE_SCRIPT, "sh", file.path, ...(file.afterImage ? ["after"] : [])];
+}
+
+/** What a provider throws when `POLICY_FILE_SCRIPT` did not end well: the path and what `sh` said, never the content. */
+export function policyWriteError(
+	file: PolicyFile,
+	result: { code: number | null; timedOut?: boolean; stderr: string },
+): Error | null {
+	if (result.code === 0) return null;
+	return new Error(
+		`cannot write ${file.path}: ${result.timedOut ? "timed out" : result.stderr.trim() || `exit ${result.code}`}`,
+	);
 }
 
 /** What `writeSecretFile` runs, the content on standard input: a file beside the path (`<path>.tmp`), mode 0600, renamed into place. `$1` is the path. */

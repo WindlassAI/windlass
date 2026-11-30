@@ -272,21 +272,21 @@ no repository; every other kind of work has one.
 | windlass | quick | machine | none |
 | windlass | part | Hosted | none |
 | windlass | part | machine | none |
-| claude | session | Hosted | own_mcp_servers_not_passed |
-| claude | session | machine | own_mcp_servers_not_passed |
-| claude | quick | Hosted | no_screenshots, own_mcp_servers_not_passed |
-| claude | quick | machine | no_screenshots, own_mcp_servers_not_passed |
-| claude | part | Hosted | no_screenshots, own_mcp_servers_not_passed |
-| claude | part | machine | no_screenshots, own_mcp_servers_not_passed |
+| claude | session | Hosted | none |
+| claude | session | machine | none |
+| claude | quick | Hosted | no_screenshots |
+| claude | quick | machine | no_screenshots |
+| claude | part | Hosted | no_screenshots |
+| claude | part | machine | no_screenshots |
 | opencode | session | Hosted | own_mcp_servers_unasked_only |
 | opencode | session | machine | own_mcp_servers_unasked_only |
 | opencode | quick | Hosted | no_screenshots, own_mcp_servers_unasked_only |
 | opencode | quick | machine | no_screenshots, own_mcp_servers_unasked_only |
 | opencode | part | Hosted | no_screenshots, own_mcp_servers_unasked_only |
 | opencode | part | machine | no_screenshots, own_mcp_servers_unasked_only |
-| codex | session | Hosted | own_mcp_servers_not_passed |
-| codex | session | machine | own_mcp_servers_not_passed |
-| codex | quick | Hosted | no_screenshots, own_mcp_servers_not_passed |
-| codex | quick | machine | no_screenshots, own_mcp_servers_not_passed |
-| codex | part | Hosted | no_screenshots, own_mcp_servers_not_passed |
-| codex | part | machine | no_screenshots, own_mcp_servers_not_passed |
+| codex | session | Hosted | own_mcp_servers_unasked_only |
+| codex | session | machine | own_mcp_servers_unasked_only |
+| codex | quick | Hosted | no_screenshots, own_mcp_servers_unasked_only |
+| codex | quick | machine | no_screenshots, own_mcp_servers_unasked_only |
+| codex | part | Hosted | no_screenshots, own_mcp_servers_unasked_only |
+| codex | part | machine | no_screenshots, own_mcp_servers_unasked_only |

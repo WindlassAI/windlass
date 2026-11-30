@@ -14,13 +14,17 @@ allow_managed_hooks_only = true
 
 # A shell snapshot runs the agent's login shell at each session start, and so ~/.bash_profile or
 # ~/.profile, which a repository's setup command can write: keep snapshots off.
+# A skill can name MCP servers it depends on, and Codex 0.171 would add them to the session (on by default): off, so
+# that a repository's skill adds none, whatever the list below names.
 [features]
 codex_hooks = true
 shell_snapshot = false
+skill_mcp_dependency_install = false
 
-# One MCP server only, the platform's (report, ask_person, push, fetch_base and publish), by its exact URL: the loopback endpoint
+# One MCP server by the image, the platform's (report, ask_person, push, fetch_base and publish), by its exact URL: the loopback endpoint
 # wlp-acp-mcp serves in front of codex-acp, which answers each request on the platform's ACP connection.
-# Codex starts no other MCP server from any config layer. The path is
+# Codex starts no other MCP server from any config layer but a session's own (Settings), which the platform names
+# after this file's text each turn, as root (server/src/sandbox/harnesses.ts, CODEX_SERVER_POLICY). The path is
 # the server's fixed id, `windlass-platform` (server/src/platform-tools.ts), in base64url.
 [mcp_servers.windlass_platform.identity]
 url = "http://127.0.0.1:17895/mcp-d2luZGxhc3MtcGxhdGZvcm0"

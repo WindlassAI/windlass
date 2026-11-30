@@ -50,6 +50,9 @@ import {
 	type ProcessEnd,
 	RUN_TAG,
 	SECRET_FILE_SCRIPT,
+	type PolicyFile,
+	policyFileArgs,
+	policyWriteError,
 	SWEEP_SCRIPT,
 	type SandboxProcess,
 	type StartOptions,
@@ -371,6 +374,16 @@ export class DockerSandboxHandle implements TurnSandbox {
 			throw new Error(
 				`cannot write ${path}: ${result.timedOut ? "timed out" : result.stderr.trim() || `exit ${result.code}`}`,
 			);
+	}
+
+	/** A file of the agent's managed policy, as root in the container: no capability is needed in a directory root owns. */
+	async writePolicyFile(file: PolicyFile): Promise<void> {
+		const result = await docker(["exec", "-i", "-u", "0:0", "-w", "/", this.container, ...policyFileArgs(file)], {
+			stdin: file.content,
+			timeoutMs: 30_000,
+		});
+		const failed = policyWriteError(file, result);
+		if (failed) throw failed;
 	}
 
 	/** Removes files. A no-op for those that are gone, and when the container is. */

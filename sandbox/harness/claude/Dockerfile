@@ -17,7 +17,9 @@ RUN cd /opt/wlp-claude \
  && rm -rf /tmp/wlp-claude-npm
 COPY --chmod=0644 managed-settings.json /etc/claude-code/managed-settings.json
 COPY --chmod=0755 wlp-claude-acp /usr/local/bin/wlp-claude-acp
-RUN chmod 0755 /etc/claude-code
+# A session's own MCP servers are named in a file of this directory, every turn, by the platform as root
+# (server/src/sandbox/provider.ts, POLICY_FILE_SCRIPT): root's, like the settings beside it.
+RUN chmod 0755 /etc/claude-code && install -d -o root -g root -m 0755 /etc/claude-code/managed-settings.d
 USER agent
 # User-scope defaults let a repository supply its own Claude settings.
 RUN mkdir -p /home/agent/.claude

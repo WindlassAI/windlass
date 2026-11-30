@@ -35,7 +35,7 @@ A `.codex/` written during a session stays unloaded as long as nothing trusts th
 
 A repository's `.codex/` cannot:
 
-- start an MCP server (`mcp_servers`). `requirements.toml` also allows only the platform's server, by its URL, so Codex starts no other MCP server from any config, including one a skill names. A `windlass_platform` entry there does not replace the platform's;
+- start an MCP server (`mcp_servers`). `requirements.toml` also allows only the platform's server, by its URL, so Codex starts no other MCP server from any config, including one a skill names. The list takes a server only by its exact name with its exact address, or its command and every argument. A person's own servers (Settings) set to run without asking are named after the image's text for each turn, as root, and declared in `session/new` ([MCP servers of the user's own](github-and-repositories.md#mcp-servers-of-the-users-own)); Codex asks about nothing in Container access, so one set to be asked about is left out. A `windlass_platform` entry there does not replace the platform's;
 - run a hook (`[hooks]` in `config.toml`, or `hooks.json`). `requirements.toml` also lets only managed hooks run, and the image has none;
 - run a command outside the sandbox with an exec policy rule (`decision = "allow"` in `rules/*.rules`);
 - widen the sandbox with `sandbox_mode`, `approval_policy`, `approvals_reviewer`, `sandbox_workspace_write` (`writable_roots`, `network_access`), `default_permissions` or `[permissions]` profiles;

@@ -12,7 +12,9 @@ import { HARNESS_IDS } from "../contract.js";
 import { type OpenedSecret, secretEnvironment, windlassEnvironment } from "../repo-secrets.js";
 import { acpServerPlan, shadowsOwnTool, withTransports, type AcpServerTerms } from "./acp-servers.js";
 import { capabilitiesOf } from "./harnesses.js";
-import { OPENCODE, turnTakesOwnServers } from "./harnesses.js";
+import { CLAUDE, CODEX, OPENCODE, turnTakesOwnServers } from "./harnesses.js";
+import { POLICY_FILES } from "./policy-files.js";
+import { POLICY_FILE_SCRIPT, policyFileArgs, policyWriteError } from "./provider.js";
 
 const OWN = OPENCODE.ownTools!.names;
 const OPEN: AcpServerTerms = { agent: "The agent", values: {}, ownTools: OWN };
@@ -33,6 +35,142 @@ test("only the servers set to run without asking", () => {
 			["asked", "The agent cannot be made to ask before its tools run, and it is set to be asked about"],
 			["also-asked", "The agent cannot be made to ask before its tools run, and it is set to be asked about"],
 		],
+	);
+});
+
+test("an agent held to asking gets the servers set to be asked about too, named for its rules", () => {
+	const ASKS: AcpServerTerms = { ...OPEN, asks: true };
+	const saved = [
+		{ name: "asked", definition: { url: "https://a.example/mcp" } },
+		free("free", { url: "https://b.example/mcp" }),
+		free("local", { command: "tracker-mcp" }),
+		free("a.b", { url: "https://c.example/mcp" }),
+		free("a__b", { url: "https://c.example/mcp" }),
+	];
+	const plan = acpServerPlan(saved, ASKS);
+	assert.deepEqual(names(plan), ["asked", "free", "local"]);
+	assert.deepEqual([plan.ask, plan.unasked], [["asked"], ["free", "local"]]);
+	assert.deepEqual(
+		plan.left.map(l => [l.name, l.why]),
+		[
+			["a.b", 'The agent reads its name as another could be read ("." or "__"): save it under another name'],
+			["a__b", 'The agent reads its name as another could be read ("." or "__"): save it under another name'],
+		],
+	);
+	// Nobody answers a work item's questions: none that would be asked about.
+	const item = acpServerPlan(saved, { ...ASKS, unattended: true });
+	assert.deepEqual([names(item), item.ask, item.unasked], [["free", "local"], [], ["free", "local"]]);
+	assert.equal(item.left[0]!.why, "it is set to be asked about, and nobody answers a work item's questions");
+	// A transport the agent does not take drops the server's rule with it.
+	const dropped = withTransports(plan, { http: false });
+	assert.deepEqual([names(dropped), dropped.ask, dropped.unasked], [["local"], [], ["local"]]);
+	// An agent not held to asking is named in no rule, and keeps a name a rule could not hold.
+	assert.deepEqual([acpServerPlan(saved, OPEN).ask, acpServerPlan(saved, OPEN).unasked], [[], []]);
+	assert.deepEqual(names(acpServerPlan(saved, OPEN)), ["free", "local", "a.b", "a__b"]);
+});
+
+test("a server its agent's policy file cannot name is left out, and said", () => {
+	const saved = [
+		free("wild", { url: "https://*.example.com/mcp" }),
+		free("docs", { url: "https://docs.example.com/mcp" }),
+		free("half", { command: "tracker-mcp", args: ["\ud800"] }),
+		free("a.b", { command: "tracker-mcp", args: ["\ud83d\ude00"] }),
+	];
+	const claude = acpServerPlan(saved, { ...OPEN, unnamed: CLAUDE.serverPolicy!.unnamed });
+	assert.deepEqual(names(claude), ["docs", "half", "a.b"]);
+	assert.deepEqual(claude.left, [
+		{
+			name: "wild",
+			why: "its address holds a *, which the agent's list of allowed servers reads as any text",
+			repeats: true,
+		},
+	]);
+	// Codex's file takes a name as a quoted key, a dot and all, and a `*` as itself; half a surrogate pair it cannot hold.
+	const codex = acpServerPlan(saved, { ...OPEN, unnamed: CODEX.serverPolicy!.unnamed });
+	assert.deepEqual(names(codex), ["wild", "docs", "a.b"]);
+	assert.deepEqual(codex.left, [
+		{ name: "half", why: "it holds a character the agent's list of allowed servers cannot hold", repeats: true },
+	]);
+	assert.match(
+		CODEX.serverPolicy!.file([{ name: "a.b", url: "https://a.example/mcp" }]).content,
+		/^\n\[mcp_servers\."a\.b"\.identity\]\n/,
+	);
+	// The transports are the record's, before any process starts: the file names no server the session will not declare.
+	assert.deepEqual([CLAUDE.serverPolicy!.transports, CODEX.serverPolicy!.transports], [["http", "sse"], ["http"]]);
+});
+
+test("a session's policy file names each server exactly, and nothing of its env or headers", () => {
+	const servers = [
+		{ name: "docs", url: "https://docs.example.com/mcp" },
+		{ name: "tracker", command: "npx", args: ["-y", 'tracker "mcp"'] },
+		{ name: "bare", command: "bare-mcp", args: [] },
+	];
+	const claude = CLAUDE.serverPolicy!.file(servers);
+	assert.equal(claude.path, "/etc/claude-code/managed-settings.d/50-wlp-servers.json");
+	assert.deepEqual(JSON.parse(claude.content), {
+		strictPluginOnlyCustomization: ["mcp"],
+		allowedMcpServers: [
+			{ serverUrl: "https://docs.example.com/mcp" },
+			{ serverCommand: ["npx", "-y", 'tracker "mcp"'] },
+			{ serverCommand: ["bare-mcp"] },
+		],
+	});
+	// No server: the file still keeps a repository's own out, and names none (an empty list would allow none at all).
+	assert.deepEqual(JSON.parse(CLAUDE.serverPolicy!.file([]).content), { strictPluginOnlyCustomization: ["mcp"] });
+	const codex = CODEX.serverPolicy!.file(servers);
+	assert.deepEqual([codex.path, codex.afterImage], ["/etc/codex/requirements.toml", true]);
+	assert.equal(
+		codex.content,
+		[
+			"",
+			'[mcp_servers."docs".identity]',
+			'url = "https://docs.example.com/mcp"',
+			"",
+			'[mcp_servers."tracker".identity]',
+			'command = { executable = "npx", args = [{ match = "exact", value = "-y" }, { match = "exact", value = "tracker \\"mcp\\"" }] }',
+			"",
+			'[mcp_servers."bare".identity]',
+			'command = { executable = "bare-mcp", args = [] }',
+			"",
+		].join("\n"),
+	);
+	assert.equal(CODEX.serverPolicy!.file([]).content, "");
+	assert.equal(OPENCODE.serverPolicy, undefined);
+	// Only these two files are ever written as root, each the way it is: on the server's side and on a runner's.
+	assert.deepEqual(
+		POLICY_FILES.map(f => [f.path, f.afterImage]),
+		[
+			[claude.path, false],
+			[codex.path, true],
+		],
+	);
+	// A path the type does not take either: what a frame from elsewhere could carry.
+	for (const file of [
+		{ path: "/etc/passwd", content: "" },
+		{ path: "/etc/codex/config.toml", content: "" },
+		{ path: "/etc/claude-code/managed-settings.json", content: "" },
+		{ path: "/etc/claude-code/managed-settings.d/60-other.json", content: "" },
+		{ path: codex.path, content: "" },
+		{ path: claude.path, content: "", afterImage: true as const },
+	])
+		assert.throws(() => policyFileArgs(file as never), /not a policy file the platform writes/, file.path);
+	assert.deepEqual(policyFileArgs({ path: claude.path, content: "" }).slice(3), ["sh", claude.path]);
+	assert.deepEqual(policyFileArgs({ path: codex.path, content: "", afterImage: true }).slice(3), [
+		"sh",
+		codex.path,
+		"after",
+	]);
+	// Nothing is written through a link or over what is there, and a failed write names the path, never the content.
+	assert.match(POLICY_FILE_SCRIPT, /rm -f -- "\$tmp"; set -C; /);
+	assert.match(POLICY_FILE_SCRIPT, /\[ -L "\$1\.image" \] \|\| \[ -L "\$1" \]; then .* exit 1/);
+	assert.equal(policyWriteError({ path: codex.path, content: "secret" }, { code: 0, stderr: "" }), null);
+	assert.equal(
+		policyWriteError({ path: codex.path, content: "secret" }, { code: 1, stderr: " no space \n" })?.message,
+		`cannot write ${codex.path}: no space`,
+	);
+	assert.equal(
+		policyWriteError({ path: codex.path, content: "secret" }, { code: null, timedOut: true, stderr: "" })?.message,
+		`cannot write ${codex.path}: timed out`,
 	);
 });
 

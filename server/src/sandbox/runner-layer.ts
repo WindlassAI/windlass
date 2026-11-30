@@ -644,6 +644,7 @@ class RunnerHandle implements TurnSandbox {
 	readonly readySetup?: TurnSandbox["readySetup"];
 	readonly image?: string;
 	readonly memoryEvents?: TurnSandbox["memoryEvents"];
+	readonly writePolicyFile?: TurnSandbox["writePolicyFile"];
 
 	constructor(
 		private readonly link: RunnerLink,
@@ -662,6 +663,15 @@ class RunnerHandle implements TurnSandbox {
 		markTurnSandbox(this);
 		if (found.memoryEvents)
 			this.memoryEvents = () => link.request("memoryEvents", { id }, { signal: AbortSignal.timeout(5_000) });
+		if (found.serverPolicy)
+			this.writePolicyFile = async file => {
+				await link.again("writePolicyFile", {
+					id,
+					path: file.path,
+					content: file.content,
+					...(file.afterImage && { afterImage: true as const }),
+				});
+			};
 		if (found.blockedNetwork)
 			this.blockedNetwork = (turn, retained) =>
 				link.request("blockedNetwork", { id, turn, retained }, { signal: AbortSignal.timeout(5_000) });

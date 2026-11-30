@@ -240,6 +240,7 @@ function applyCapabilities(owner: Executor, named: readonly string[] | undefined
 	owner.harnessKeyRelays = has("harness-key-relay");
 	owner.blockedNetwork = has("blocked-network");
 	owner.memoryEvents = has("memory-events");
+	owner.serverPolicy = has("server-policy");
 	owner.warmSpares = signed && has("warm-spares");
 	owner.spareReseed = owner.warmSpares && has("spare-reseed");
 	owner.spareSetupTimes = has("spare-setup-times");

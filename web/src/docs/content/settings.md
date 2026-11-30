@@ -75,13 +75,19 @@ Windlass asks before a call only in its Ask mode. In Full, the mode a work item 
 
 Your servers stay with a turn whatever it reads: the run's own logs and reviews, a web page, a server's result. A turn that carries text from someone else does not start until you choose **Run it anyway**; once you do, it runs with your servers as you set them.
 
-OpenCode gets the servers set to run without asking; it cannot be made to ask. Its commands could answer its questions themselves, so a server you want to be asked about is left out for OpenCode, and the timeline says so once. Each call shows in its timeline as one of its tool calls. Claude Code and Codex get none: their images allow only the platform's own MCP server. The section says this under its title.
+OpenCode gets the servers set to run without asking; it cannot be made to ask. Its commands could answer its questions themselves, so a server you want to be asked about is left out for OpenCode, and the timeline says so once. Each call shows in its timeline as one of its tool calls.
 
-OpenCode gets a server as Windlass would, or not at all, and the timeline says which it left out and why:
+Claude Code gets your servers as saved, by address or by command, and asks before each call as you set: with **Run this server's tools without asking** off it asks every time, in every mode, and offers no "always". A work item's turn, where nobody answers, gets only the servers it need not ask about.
+
+Codex gets the servers set to run without asking, by address or by command; like OpenCode, it cannot be made to ask in the access it runs with.
+
+For Claude Code and Codex the platform names a session's servers to the agent before each turn, in a file the agent cannot change, so nothing a repository names is started in their place. If that file cannot be written, the turn does not run and says so. On your own machine this needs a runner that can write that file; an older one leaves the servers out and the timeline says to update it.
+
+OpenCode, Claude Code and Codex get a server as Windlass would, or not at all, and the timeline says which it left out and why:
 
 - None in planning or review turns.
 - Not a server that reads a secret that is not saved, reads `${NAME}` anywhere but `env` and `headers`, names a working directory (`cwd`) or limits its tools (`tools`).
-- Not a server whose name could pass for the platform's tools or OpenCode's own, such as `windlass`, `apply` or `read`. Save it under another name.
+- Not a server whose name could pass for the platform's tools, such as `windlass`, or for OpenCode one of OpenCode's own, such as `apply` or `read`. For Claude Code, not one whose name holds a "." or "__", or whose address holds a `*`. Save it under another name.
 - On Hosted, where the network is limited to named hosts, not a server the sandbox cannot reach: a host that is not allowed, an IP address, or anything but `https` on port 443. Allow a host in the repository's network settings.
 
 > **Careful** With this on, nothing stops to ask if something the agent read talks it into misusing a tool of this server. Such a tool runs in the sandbox, with its network access.

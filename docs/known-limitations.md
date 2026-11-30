@@ -122,6 +122,21 @@ details.
   server runs in the sandbox as the agent's commands do. The settings
   page says so before one is saved; nothing asks again in a session. Each sandbox has a data volume of
   its own.
+- **Claude Code's asking before a user's own MCP server is as firm as its asking about commands.** For a server
+  to be asked about, the platform writes an ask rule for the session; Claude Code asks about it in every mode with
+  no "always", and no settings file of a repository's or the home's can allow it instead. A command of its own can
+  still reach the same address or run the same command itself: a server's `${NAME}` is read from the turn's saved secrets,
+  which its commands hold too, so where commands run without asking (`bypassPermissions`), the question
+  guards the tool, not the server.
+- **Codex gets only the user's own MCP servers set to run without asking.** In Container access Codex asks about
+  nothing, a server's tools included, whatever the server's approval setting. A server set to be asked about is
+  left out, once a session in the timeline, as for OpenCode.
+- **A session's MCP servers reach Claude Code and Codex only where the sandbox can write their policy file.**
+  Their images allow a server only by naming it, and the platform names a session's in a file only root can change.
+  A machine whose runner cannot write it (one from before `serverPolicy`) leaves the servers out, and the timeline
+  says to update the runner. A write that fails ends the turn before the agent starts: an earlier turn's file may
+  still name servers this turn does not declare. The file names a server by address or by command and arguments; `env` and `headers`
+  are not compared by either agent, which is why Claude Code also takes MCP servers from no file of a repository's.
 - **OpenCode gets only the user's own MCP servers set to run without asking.** OpenCode's
   commands are not confined, and nothing holds OpenCode to asking before a server's tools: its local server
   (`opencode acp`, 127.0.0.1) takes answers to its permission requests without a password, so a process left by one

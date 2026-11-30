@@ -10,10 +10,11 @@ import {
 	type HarnessCapabilities,
 	itemHarnessProblem,
 	machineLoginMessage,
+	asksAsSet,
 	takesServersInSessionNew,
 	unpaidTurn,
 } from "./harnesses.js";
-import { isTurnSandbox, type KeyTurnRelay, type SandboxProcess } from "./provider.js";
+import { isTurnSandbox, type KeyTurnRelay, type SandboxProcess, type TurnSandbox } from "./provider.js";
 import { hostedKeyEnv, redactKeyLease } from "./hosted-keys.js";
 import { openModelKeyRelay } from "./token-file.js";
 import {
@@ -297,7 +298,33 @@ interface AcpQuirks {
 	 * characters or more, and at the turn's end otherwise. Closing at once loses either. OpenCode sends no title.
 	 */
 	titleWaitMs?: number;
+	/**
+	 * What `session/new` carries besides the servers so that the agent asks before the tools of the person's servers
+	 * named in `ask` and runs those of `unasked` without asking, where its record holds it to asking (`asksAsSet`).
+	 */
+	serverRules?: (ask: readonly string[], unasked: readonly string[]) => Fields;
 }
+
+/**
+ * Claude Code's permission rules for the person's servers, as settings of the session's own
+ * (`_meta.claudeCode.options.settings`, which claude-agent-acp 0.109.0 hands to the CLI as its flag settings). An ask
+ * rule is asked about in every mode, bypassPermissions too, with no "always" among the answers, and is read before
+ * any allow rule, whichever settings file holds that one: a repository's cannot answer for the person.
+ */
+const claudeServerRules = (ask: readonly string[], unasked: readonly string[]): Fields => ({
+	_meta: {
+		claudeCode: {
+			options: {
+				settings: {
+					permissions: {
+						ask: ask.map(n => `mcp__${n}`),
+						allow: unasked.map(n => `mcp__${n}`),
+					},
+				},
+			},
+		},
+	},
+});
 
 const QUIRKS: Record<AcpProfile["id"], AcpQuirks> = {
 	claude: {
@@ -306,6 +333,7 @@ const QUIRKS: Record<AcpProfile["id"], AcpQuirks> = {
 		wrapsProviderErrors: false,
 		rateLimit: (meta, at) => claudeLimit(meta["_claude/rateLimit"], at),
 		titleWaitMs: 15_000,
+		serverRules: claudeServerRules,
 	},
 	opencode: { mcpNeedsBridge: false, errorInfo: false, wrapsProviderErrors: true },
 	codex: {
@@ -328,13 +356,60 @@ const QUIRKS: Record<AcpProfile["id"], AcpQuirks> = {
  * The person's own MCP servers for this turn, where the agent's record takes them in `session/new` (`userServers`).
  */
 function ownServers(profile: AcpProfile, input: RunTurnInput): AcpServerPlan {
-	if (!takesServersInSessionNew(profile.capabilities) || !input.servers?.length) return { servers: [], left: [] };
+	if (!takesServersInSessionNew(profile.capabilities) || !input.servers?.length)
+		return { servers: [], ask: [], unasked: [], left: [] };
 	return acpServerPlan(input.servers, {
 		agent: profile.name,
+		asks: asksAsSet(profile.capabilities),
+		unattended: !!input.unattended,
+		unnamed: profile.serverPolicy?.unnamed,
 		values: withoutOwnSignIn(input.secrets?.env ?? {}, profile.capabilities.ownSignIn).env,
 		ownTools: profile.ownTools?.names ?? [],
 		network: input.serverNetwork,
 	});
+}
+
+/** A turn that could not be held to its servers' policy: it does not run (acp-harness.ts, `withPolicy`). */
+class ServerPolicyError extends Error {}
+
+/**
+ * The plan as the sandbox can hold the agent to it: where the agent's image allows a server only by naming it
+ * (`AcpProfile.serverPolicy`), exactly the servers the turn declares are named in its policy file, as root, before its
+ * process starts, and every turn, so that a server taken away since is no longer named. The transports are the
+ * record's, known before the process starts. A sandbox that cannot write the file at all (a runner from before it)
+ * has written none, so the image's own list holds and the servers are left out. A write that fails may have left an
+ * earlier turn's file, naming servers this turn does not declare: the turn does not run.
+ */
+async function withPolicy(profile: AcpProfile, handle: TurnSandbox, planned: AcpServerPlan): Promise<AcpServerPlan> {
+	const policy = profile.serverPolicy;
+	if (!policy) return planned;
+	const plan = withTransports(planned, Object.fromEntries(policy.transports.map(t => [t, true])));
+	if (!handle.writePolicyFile) {
+		if (plan.servers.length === 0) return plan;
+		const why = `this machine's runner cannot name it to ${profile.name}: update the runner`;
+		return {
+			servers: [],
+			ask: [],
+			unasked: [],
+			left: [...plan.left, ...plan.servers.map(server => ({ name: server.name, why, repeats: true as const }))],
+		};
+	}
+	try {
+		await handle.writePolicyFile(
+			policy.file(
+				plan.servers.map(server =>
+					"type" in server
+						? { name: server.name, url: server.url }
+						: { name: server.name, command: server.command, args: server.args },
+				),
+			),
+		);
+	} catch (error) {
+		throw new ServerPolicyError(
+			`The list of MCP servers ${profile.name} may start could not be written in the sandbox, so this turn did not run. Try again. (${errorText(error)})`,
+		);
+	}
+	return plan;
 }
 
 async function waitForExit(run: SandboxProcess, ms: number) {
@@ -683,7 +758,7 @@ export class AcpHarness implements Harness {
 			mark("process");
 			if (saved.withheld.length) input.onOwnSignIn?.(saved.withheld);
 			const secretEnv = { ...saved.env, ...relayEnv };
-			let own = ownServers(profile, input);
+			let own = await withPolicy(profile, handle, ownServers(profile, input));
 			run = handle.start(profile.command, {
 				cwd: input.reviewDirectory ?? handle.cwd,
 				env: turnEnv(profile, input),
@@ -725,7 +800,17 @@ export class AcpHarness implements Harness {
 				input.onAcpNote?.(
 					`${profile.name} here cannot take the platform's tools, so this turn has no ${[...tools.keys()].join(" or ")}. A newer harness image on the machine has them.`,
 				);
-			own = withTransports(own, object(caps.mcpCapabilities));
+			// An agent whose policy file is written already declares exactly what that names: one that says here it takes
+			// less than its record does is not run.
+			const taken = withTransports(own, object(caps.mcpCapabilities));
+			if (profile.serverPolicy && taken.servers.length !== own.servers.length)
+				throw new ServerPolicyError(
+					`${profile.name} here does not take MCP servers the way its record says, so this turn did not run. Update the harness image on the machine.`,
+				);
+			own = taken;
+			// The record holds the agent to asking: without the rules that do, nothing would.
+			if (asksAsSet(profile.capabilities) && own.servers.length > 0 && !quirks.serverRules)
+				throw new ServerPolicyError(`${profile.name} has no rules to ask before your MCP servers' tools.`);
 			for (const left of own.left)
 				if (input.onServerLeft) input.onServerLeft(left);
 				else input.onAcpNote?.(leftNote(profile.name, left));
@@ -733,6 +818,7 @@ export class AcpHarness implements Harness {
 			const settings = {
 				cwd: input.reviewDirectory ?? handle.cwd,
 				mcpServers: [...(served ? [PLATFORM_MCP_SERVER] : []), ...own.servers],
+				...(own.servers.length > 0 && quirks.serverRules?.(own.ask, own.unasked)),
 			};
 			const prior = input.windlassSessionId;
 			// Enable updates synchronously at the open reply. Replay preceding a load reply is
