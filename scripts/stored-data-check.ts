@@ -4,7 +4,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { agentSession } from "../server/src/actors/agent-session.js";
 import { user } from "../server/src/actors/user.js";
-import { workItem } from "../server/src/actors/work-item.js";
+import { effectSession, workItem } from "../server/src/actors/work-item.js";
 import { advance, createItem } from "../server/src/factory/blueprint.js";
 import { checkRunPlace } from "../server/src/factory/default-place.js";
 import { resolveRun } from "../server/src/factory/resolve-run.js";
@@ -353,6 +353,28 @@ test("C2 recovers the bound planner and the approved route for an already queued
 	);
 	assert.deepEqual(stored.approvedPlan!.subtasks[0]!.resolved, resolved);
 	assert.deepEqual(stored.featurePlan!.subtasks[0]!.resolved, resolved);
+});
+
+test("C2 keeps planning in the item's own session for a Plan-first item filed before planners had one", async t => {
+	const filed = createItem({ ...base, mode: "orchestrate" });
+	const planning = advance(filed, { kind: "start", by: "owner", at: 2 });
+	const delivery = planning.effects.find(e => e.kind === "deliver");
+	assert.equal(planning.item.run?.step.kind, "refine");
+	assert.equal(delivery?.to, "planner");
+	const c = await oldItem(t, planning.item, meta, {
+		place: machine,
+		harness: "windlass",
+		model: "planning-model",
+		profile: "docker-windlass-sandbox",
+	});
+	const stored = c.vars.stored!;
+	assert.equal(stored.meta.plannerSessionId, undefined);
+	// Its planning turn, a withdrawal of it, and the builder after it all go to the item's own session.
+	assert.equal(effectSession(stored.meta, delivery!), meta.sessionId);
+	assert.equal(effectSession(stored.meta, { kind: "withdraw", key: "k", to: "planner" }), meta.sessionId);
+	const view = await workItem.config.actions!.internalView(c as never);
+	assert.equal(view.plannerSessionId, undefined);
+	assert.equal(view.sessionId, meta.sessionId);
 });
 
 test("M13 renders both retired reviewer reasons from stored top-level items", async t => {

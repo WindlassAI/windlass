@@ -847,6 +847,12 @@ export type VerifiedCheckEffect = {
 	existingOnly?: boolean;
 } & ({ state: "in_progress"; conclusion: null } | { state: "completed"; conclusion: CheckConclusion });
 
+/**
+ * Which of an item's sessions a turn runs in, where it is not the item's own: the reviewer's, the plan critic's
+ * or the planner's. Each has a session of its own, so a step never goes on from another step's conversation.
+ */
+export type TurnSession = "review" | "critic" | "planner";
+
 export type Effect =
 	| ({ kind: "requested_review"; to: "review" } & RequestedReview)
 	| ({ kind: "post_requested_review" } & RequestedReview)
@@ -880,7 +886,7 @@ export type Effect =
 			maxSteps: number;
 			fetchBase: string | null /** A builder's turn: the questions its run may still ask (`ask_person`). */;
 			asksLeft?: number;
-			to?: "review" | "critic";
+			to?: TurnSession;
 			checkout?: ReviewCheckout;
 			reviewerInput?: ReviewerInput /** `TurnPlan.untrusted`; for a reviewer's turn, always some. Absent: none. */;
 			untrusted?: string[] /** Every source of someone else's in `untrusted` is in `FactoryItem.unsandboxed`. */;
@@ -890,19 +896,19 @@ export type Effect =
 			budget?: import("./budget.js").TurnBudget;
 	  }
 	/** The turn of `key` is not wanted any more: take it out of the inbox, or stop it. */
-	| { kind: "release_review"; key: string; run: number; to: "review" }
-	| { kind: "withdraw"; key: string; to?: "review" | "critic" }
+	| { kind: "release_review"; key: string; run: number; to: "review" | "planner" }
+	| { kind: "withdraw"; key: string; to?: TurnSession }
 	/** Remove the session's sandbox (the person chose a fresh one); `sandbox_freed` with `plan` follows. */
 	| {
 			kind: "fresh_sandbox";
 			key: string;
 			at?: number;
 			plan: TurnPlan;
-			to?: "review" | "critic" /** "Start on a larger sandbox": the size of the new one. */;
+			to?: TurnSession /** "Start on a larger sandbox": the size of the new one. */;
 			hostedSize?: HostedSize;
 	  }
 	/** Ask the session whether the turn of `turn` still runs; it answers `turn_running` with `key`, or `turn_ended`. */
-	| { kind: "check_turn"; key: string; turn: string; at: number; to?: "review" | "critic" }
+	| { kind: "check_turn"; key: string; turn: string; at: number; to?: TurnSession }
 	/** Commit and push the session's branch, then open or update its pull request with the agent's report and the verified section. */
 	| { kind: "publish"; key: string; at?: number }
 	| { kind: "rerun_ci"; repo?: string; key: string; head: string; jobs: RerunnableJob[]; openItems: number }
