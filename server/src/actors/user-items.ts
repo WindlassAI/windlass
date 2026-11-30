@@ -2782,11 +2782,11 @@ export const itemActions = {
 		const profile = await apiCaller(c, input?.token, merge ? "items:merge" : "items:act");
 		knownItem(c, input.id);
 		const asked = apiInput(() => readAction(input.body));
-		// Running someone else's text outside the sandbox is a choice the person makes on the item's page, signed in: never
+		// Running text from someone else is a choice the person makes on the item's page, signed in: never
 		// a token's, which a model reading that same text may hold.
 		if (asked.kind === "act" && asked.action.kind === "answer" && asked.action.choice === "run_anyway")
 			throw new UserError(
-				"\"Run it anyway\" runs someone else's text outside the sandbox, so choose it on the item's page in Windlass, signed in.",
+				'"Run it anyway" runs text from someone else for the rest of the item, so choose it on the item\'s page in Windlass, signed in.',
 				{ code: "web_only" },
 			);
 		return apiAct(c, profile.uid, input.id, asked, input.idempotencyKey);

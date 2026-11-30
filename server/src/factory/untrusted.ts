@@ -167,6 +167,10 @@ export const runAnywayWords = (
 ) =>
 	`You ${how ? `${how} yourself, which is your choice` : "chose"} to run text from someone else (${sources(list).join("; ")}) with ${harnessName(agent)}, which runs its commands without asking. Later text from someone else on this ${scope} runs without asking again.`;
 
+/** The session's timeline line for its question about someone else's text; the question itself is `stopReason`. */
+export const askedWords = (list: readonly string[]) =>
+	`Asked you before running text from someone else (${sources(list).join("; ")}).`;
+
 /** What a session says once the person chose to leave someone else's text unrun. */
 export const leftWords = (list: readonly string[]) =>
 	`You left text from someone else (${sources(list).join("; ")}) unrun. You can read it and send your own instructions.`;

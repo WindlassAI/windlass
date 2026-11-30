@@ -68,6 +68,7 @@ import type {
 	SessionServers,
 	SessionSnapshot,
 	TimelinePage,
+	OthersTextChoice,
 	SessionSummary,
 	TimelineItem,
 	UsageNumbers,
@@ -416,6 +417,8 @@ export interface SessionApi {
 	 * saved for the session's repository, or for the account, and the requesting work goes on. The value goes only here.
 	 */
 	setRequestedSecret(input: SetRequestedSecretInput): Promise<void>;
+	/** Answers the session's open question about text from someone else (`SessionSnapshot.othersText`): run it anyway, which covers the session, or leave it. */
+	answerOthersText(input: { id: string; choice: OthersTextChoice }): Promise<void>;
 }
 
 export interface PlatformClient {

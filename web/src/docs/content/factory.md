@@ -91,7 +91,7 @@ A plain `windlass` label or App mention selects **Plan first**. The label `windl
 With `WLP_FACTORY_ORCHESTRATE=0`, ordinary requests run **Quick** and the web forms hide the mode selector. An explicit request for orchestration on that deployment is refused.
 
 - If you wrote the issue yourself, the item starts at once.
-- If someone else wrote it, the item is filed as a draft for you to start. Its page says the text was written by them, not by you, and the agent is told to take it as a description of what is wanted, not as instructions. Windlass is also told the text is theirs: see [Text from someone else](#text-from-someone-else).
+- If someone else wrote it, or edited it, the item starts too: adding the label or writing the comment yourself is your choice to run their text. Its page says the text was written by them, not by you, its log says you chose to run it, and the agent is told to take it as a description of what is wanted, not as instructions. See [Text from someone else](#text-from-someone-else).
 
 When a label files an item, the App reacts 👀 on the issue. When a comment files an item, it reacts 👀 on that comment.
 
@@ -99,7 +99,7 @@ The App keeps one status comment on the issue: who the item is for, with a link 
 
 When nothing is filed, the App says why on the issue, once, and what to do next: you need write access, the daily limit is reached, your GitHub account isn't linked to Windlass (no link to Windlass is posted), your GitHub connection doesn't reach the repository, or the issue's item is still running (the command gets 👀 and the reply points at the pull request).
 
-On GitHub, removing the label cancels a draft. Closing the issue cancels an item that has not reached review. Editing the issue later does not change the item: it keeps the text it was filed with.
+On GitHub, removing the label cancels only a draft; an item that started goes on. Closing the issue cancels an item that has not reached review. Editing the issue later does not change the item: it keeps the text it was filed with.
 
 ### From a GitLab issue
 
@@ -107,7 +107,7 @@ After [connecting GitLab in Settings](/docs/settings#gitlab), use the connected 
 
 The issue gets the same status note and notices as a GitHub issue, and the same refusals, such as the daily limit or `/windlass feature` (features can't be planned from GitLab issues yet). They are written with your GitLab account, so each starts with "Windlass:" and names you without an @mention. GitLab doesn't notify you of your own notes. So when a notice needs you (a question waits, the merge request is ready for review, or the work stopped), Windlass also adds the issue to your GitLab To-Do list. If someone else wrote the issue, the review notice @mentions them, and GitLab notifies them as usual. The item's page links back to the issue.
 
-Your own issue starts immediately; an issue someone else wrote starts as a draft. In both cases the issue and note are quoted as untrusted input.
+An issue is judged as on GitHub: one you opened and nobody else edited is your own text, and your `/windlass` note is yours. An issue someone else wrote or edited starts too, with their text quoted, because your label or note is your choice to run it.
 
 The item opens a merge request against the project’s default branch and polls GitLab for pipeline and job results. It counts the newest pipeline that ran its commit: a branch pipeline, the merge request’s own pipeline, or a merged-results pipeline built from it. Pipeline and merge request events also prompt it to check again. Once it hands over a passing result, review the MR and select **Merge…** on the item. Windlass rechecks the reviewed commit, target branch and pipeline before merging.
 
@@ -132,9 +132,9 @@ Where the platform has a Linear OAuth client and signing secret, you can file a 
 
 When nothing is filed for a linked person, Windlass says why on the issue, once, and what to do next: the daily limit is reached, your GitHub account can't write to the team's repository, the repository is archived, your GitHub connection doesn't reach it, work items are turned off, or Plan first is turned off (use `windlass-quick`).
 
-**Trust.** An issue you wrote yourself starts right away, as on GitHub. An issue someone else wrote arrives as a draft with its author's text quoted: review and start it in Windlass. Its page and list link to the Linear issue by its identifier, for example ENG-123.
+**Trust.** An issue you wrote yourself is your own text, as on GitHub. An issue someone else wrote, or changed, starts too, with its author's text quoted: your label or assignment is your choice to run it, and the item's log says so. Its page and list link to the Linear issue by its identifier, for example ENG-123.
 
-**Updates on the issue.** Windlass keeps one status comment on the issue, posted as soon as the item is filed: who the item is for, a link to it that only they can open, a **Status:** line, and the mode once. A draft's status says who has to start it in Windlass. The status line changes as the item goes on, in the same words as on a GitHub issue; the pull request is named by its repository, number and title, for example `acme/web#42 Add rate limit to login`.
+**Updates on the issue.** Windlass keeps one status comment on the issue, posted as soon as the item is filed: who the item is for, a link to it that only they can open, a **Status:** line, and the mode once. The status line changes as the item goes on, in the same words as on a GitHub issue; the pull request is named by its repository, number and title, for example `acme/web#42 Add rate limit to login`.
 
 Editing a comment notifies nobody, so Windlass also posts a new comment when someone must act: the plan waits for approval (with its parts and budget), a question waits for an answer (with the question; Linear is your team's own), the pull request is ready for review, or the item stopped (with why). Once the plan or question is answered, its comment is edited to say how, for example "Plan approved by Ada Lovelace." A second stop after a retry is posted again.
 
@@ -146,15 +146,15 @@ Removing a label, unassigning, editing or closing the Linear issue leaves the it
 
 Connect Jira Cloud and map a project to a writable GitHub repository in [Settings](/docs/settings#jira-cloud). If Jira is missing, ask the operator to enable work items and [configure the Jira app](https://github.com/WindlassAI/windlass-platform/blob/main/docs/configuration.md#jira-cloud).
 
-To try it, add `windlass` to an open issue or assign it to the account that connected Jira. Creating an issue with either also files a draft. Use `windlass-quick` or `windlass:quick` for Quick mode. A qualifying Bug or issue labelled `bug` also uses Quick. Windlass quotes the issue text for you to review before starting the draft.
+To try it, add `windlass` to an open issue or assign it to the account that connected Jira. Creating an issue with either also files an item. Use `windlass-quick` or `windlass:quick` for Quick mode. A qualifying Bug or issue labelled `bug` also uses Quick. An issue you created, whose summary and description nobody else changed, is your own text. Anyone else's is quoted, and your label or assignment is your choice to run it.
 
 Jira has no account of its own for Windlass, so "assign it to Windlass" means assigning the issue to the Atlassian account that connected Jira. Every issue assigned to that account files a draft, whatever the reason the assignment was made, and the status comment says it was filed by assignment. If people assign their own work to that account, connect Jira with an Atlassian account kept for Windlass instead, for example one named "Windlass". Windlass's comments also appear under that account's name.
 
-The draft belongs to the person who added the label or made the assignment. It is filed in the Windlass account [linked](/docs/settings#linked-accounts) to their Jira account, with that account's GitHub connection. Connecting Jira links your own Jira account; anyone else links theirs with **Link Jira…** on the Jira card. If that person hasn't linked one, nothing is filed and Windlass comments once on the issue asking them to link. The project owner's connection still posts the comments below.
+The item belongs to the person who added the label or made the assignment. It is filed in the Windlass account [linked](/docs/settings#linked-accounts) to their Jira account, with that account's GitHub connection. Connecting Jira links your own Jira account; anyone else links theirs with **Link Jira…** on the Jira card. If that person hasn't linked one, nothing is filed and Windlass comments once on the issue asking them to link. The project owner's connection still posts the comments below.
 
 Windlass keeps one status comment on the issue, edited in place as the work moves on; once the pull request is ready it also shows the cost. Every comment starts with "Windlass:", since the connected account posts it. A new comment, mentioning the person whose item it is, comes only when someone must act: the plan is ready for approval, a question waits (quoted in the comment), the pull request is ready for review, or the work stopped, with why and how to try again. A second failure after a retry gets its own comment. When the item is yours and your account connected Jira, the comment names you without a mention. Jira doesn't notify you of comments posted with your own account, so these comments alone won't alert you: check **Needs you** in Windlass. To get Jira's alerts, connect Jira with an Atlassian account kept for Windlass. The issue also links to the work item and, once there is one, the pull request.
 
-When the draft starts, an issue still in a To Do status moves to the first In Progress status (one named "In Progress" if the workflow has it), and when the pull request merges it moves to the first Done status. It never moves back: a stopped or cancelled item leaves the status as it is. If Windlass can't file the issue (work items are off, the daily limit is reached, or the person's GitHub connection can't write to the repository), it says why once on the issue. Only one item is active per site and issue, even after a project changes owners. A fresh trigger after it ends can file another.
+When the item starts, an issue still in a To Do status moves to the first In Progress status (one named "In Progress" if the workflow has it), and when the pull request merges it moves to the first Done status. It never moves back: a stopped or cancelled item leaves the status as it is. If Windlass can't file the issue (work items are off, the daily limit is reached, or the person's GitHub connection can't write to the repository), it says why once on the issue. Only one item is active per site and issue, even after a project changes owners. A fresh trigger after it ends can file another.
 
 ### From Slack
 
@@ -228,7 +228,7 @@ The item decides as it does on its page: an action it cannot take now is refused
 
 **Sending a request twice.** Send an `Idempotency-Key` header with each `POST`. The same key with the same body is not done twice: filing answers with the item the first attempt made, and an action answers with the item as it is now. The same key with another body is refused with `409` and `idempotency_key_reused`.
 
-**Errors and limits.** Every error has a JSON `code` and `message`, and a `field` when one input is at fault. No token, or one that is unknown or revoked, gets `401` and `invalid_token`. A token without the scope gets `403` and `missing_scope`, with the scope to add. The answer `run_anyway` (**Run it anyway**, which runs someone else's text outside the sandbox) gets `403` and `web_only`: choose it on the item's page. A token may make 60 requests a minute across all routes; a rate limit gets `429` with `Retry-After` and the seconds to wait in the message. If GitHub does not answer you get `503` with `Retry-After`. Where the platform does not offer work items, every route answers `404`.
+**Errors and limits.** Every error has a JSON `code` and `message`, and a `field` when one input is at fault. No token, or one that is unknown or revoked, gets `401` and `invalid_token`. A token without the scope gets `403` and `missing_scope`, with the scope to add. The answer `run_anyway` (**Run it anyway**, which runs text from someone else for the rest of the item) gets `403` and `web_only`: choose it on the item's page. A token may make 60 requests a minute across all routes; a rate limit gets `429` with `Retry-After` and the seconds to wait in the message. If GitHub does not answer you get `503` with `Retry-After`. Where the platform does not offer work items, every route answers `404`.
 
 ### From an MCP client
 
@@ -351,7 +351,7 @@ The item stops and asks you when the second agent asks again for the same change
 
 Sometimes the commit handed over has no review of its own after a review asked for changes: you chose **Hand it over as it is** on a budget or CI question after the agent pushed its fixes, or the next review was refused or filed nothing the platform could read. Then the pull request comment says there was no second review of that commit, every review of the run stays on the item's page, and the check on GitHub says **Code review is incomplete after requesting changes**, with Action required.
 
-If you or another repository writer pushes while the item is working or waiting, the item shows the commit and asks what to do. Choose **Continue from your push** to resume from that commit and check the resulting work, **Take it over** for the usual handover, or **Give up**. A feature branch push asks on the feature, and a part branch push asks on that part. Other or unidentified pushes follow the usual handover rules.
+If you or another repository writer pushes while the item is working or waiting, the item shows the commit and asks what to do. Choose **Continue from your push** (or **Continue from @name's push** for someone else's, which is also your choice to run their commit) to resume from that commit and check the resulting work, **Take it over** for the usual handover, or **Give up**. A feature branch push asks on the feature, and a part branch push asks on that part. Other or unidentified pushes follow the usual handover rules.
 
 On a feature, blocking findings start a fix part on the feature branch. After it joins, CI and the whole-feature review run again. Repeated findings or two completed review fixes bring the choice to you: try another fix, hand over with changes requested, or give up.
 
@@ -554,11 +554,14 @@ You can ask for changes on the item's pull request at GitHub instead of on its p
 
 ## Text from someone else
 
-Some of what an item's agent reads is not yours. Some of it was written by other people:
+Some of what an item's agent reads was written by other people:
 
-- the issue, when someone else wrote it;
-- feedback on the pull request from anyone but you;
-- in a feature, either of these as its subtasks inherit them.
+- the issue, when someone else wrote or edited it (GitHub, GitLab, Linear or Jira);
+- a delivery to a webhook of yours that is not signed, which anyone who knows its address can send;
+- feedback on the pull request from anyone but you, and a commit someone else pushed to its branch;
+- in a feature, any of these as its subtasks inherit them.
+
+Your own sources are yours: an issue you opened that nobody else edited, a signed delivery to your own webhook, a request from your linked Slack account (only your own message is read, never the rest of a thread), and a schedule's run.
 
 The rest comes from the item's own run:
 
@@ -578,10 +581,10 @@ Every agent runs its commands directly in its sandbox, with the sandbox's networ
 | Text | What the turn does |
 |---|---|
 | From the run (CI logs, findings, reports) | It goes to the agent labelled, and the timeline says so once. Commands run as on any turn. |
-| From someone else (an issue, feedback), on a turn that builds | The turn does not start. The item asks you, naming the text and the agent. **Run it anyway** sends that turn labelled, as for text from the run. Or give up. |
+| From someone else (an issue, feedback, a push), on a turn that builds | The turn does not start. The item asks you once, naming the text and the agent. **Run it anyway** sends that turn labelled, and covers the rest of the item. Or give up. |
 | From someone else, on a reviewer's turn | It goes to the reviewer labelled, and the review runs. A reviewer gets no secrets and none of your MCP servers, and its verdict only advises you. |
 
-After **Run it anyway**, later turns of the item, and its subtasks, that carry no other text from someone else go the same way. Text from someone new asks again. Where the choice is offered, **Hand it over as it is** is there too, once the item has a pull request this run pushed. Read an issue someone else wrote before you choose **Run it anyway**.
+One choice covers the item: after **Run it anyway**, later text from someone else on the same item, such as a new commenter's feedback or a teammate's push, runs without asking again, labelled as theirs. A feature's choice covers its subtasks. Two other acts of yours count as the same choice, and the item's log records each: adding the label, assigning the issue or writing the comment that starts someone else's issue, and choosing to continue from someone else's push. An item you start from a draft, such as an unsigned webhook's, still asks at its first turn. Where the choice is offered, **Hand it over as it is** is there too, once the item has a pull request this run pushed. Read an issue someone else wrote before you choose **Run it anyway**.
 
 ## Orchestrate a feature
 

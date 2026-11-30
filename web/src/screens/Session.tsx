@@ -24,6 +24,7 @@ import {
 	USAGE_LOW_SHARE,
 	type ItemView,
 	type MachineSummary,
+	type OthersTextChoice,
 	type SandboxPlace,
 	type SessionSnapshot,
 	type SessionSummary,
@@ -35,6 +36,7 @@ import { HarnessStatus } from "../components/HarnessStatus";
 import { Composer, ItemNote } from "../components/Composer";
 import { Conversation } from "../components/Conversation";
 import { CheckIcon, Mark, PauseIcon, PullRequestIcon, RefreshIcon, WarnIcon } from "../components/Icons";
+import { OthersTextAsk } from "../components/OthersTextAsk";
 import { SecretAsk, withoutValue } from "../components/SecretAsk";
 import { hasReason } from "../api/client";
 import { InteractiveProvider, QuestionDock, useQuestionFlow, type Interactive } from "../components/Question";
@@ -477,6 +479,21 @@ export function Session({
 		},
 		[api, explain, state.turnsEnded],
 	);
+	// The session's question about text from someone else, hidden once answered here, before its answer's line closes it.
+	const [answeredOthers, setAnsweredOthers] = useState<string | null>(null);
+	const othersText = state.othersText && state.othersText.id !== answeredOthers ? state.othersText : null;
+	const answerOthersText = useCallback(
+		async (id: string, choice: OthersTextChoice) => {
+			try {
+				await api.answerOthersText({ id, choice });
+			} catch (failure) {
+				if (hasReason(failure, "no_question")) api.resync();
+				throw new Error(explain(failure));
+			}
+			setAnsweredOthers(id);
+		},
+		[api, explain],
+	);
 	const continueWithout = useCallback(
 		async (request: { id: string; name: string }) => {
 			try {
@@ -612,6 +629,18 @@ export function Session({
 						<HarnessStatus key={h.id} harness={h} machineName={machineLabel(machine)} />
 					))}
 				<QuestionDock flow={flow} />
+				{othersText ? (
+					<div className="q-dock-wrap">
+						<div className="q-dock secret-dock">
+							<OthersTextAsk
+								key={othersText.id}
+								question={othersText}
+								offline={!online}
+								onChoose={choice => answerOthersText(othersText.id, choice)}
+							/>
+						</div>
+					</div>
+				) : null}
 				{secretRequest ? (
 					<div className="q-dock-wrap">
 						<div className="q-dock secret-dock">

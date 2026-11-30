@@ -659,6 +659,7 @@ export function createRivetClient(
 			forgetServer: name => act("forgetServer", { name }),
 			allowHost: host => act("allowHost", { host }),
 			setRequestedSecret: input => act("setRequestedSecret", input),
+			answerOthersText: input => act("answerOthersText", input),
 			timelineBefore: before => act("timelineBefore", { before }),
 			resync() {
 				for (const reload of reloads) reload();

@@ -100,7 +100,7 @@ import { attachmentStore } from "../sandbox/attach.js";
 import type { FeedbackNotice } from "./github-inbox.js";
 import { batchText, feedbackWords, fits, oversizedFeedback } from "../factory/feedback.js";
 import { recentSubject } from "../factory/intake.js";
-import { leftWords, runAnywayWords, stopReason, untrustedWords } from "../factory/untrusted.js";
+import { askedWords, leftWords, runAnywayWords, stopReason, untrustedWords } from "../factory/untrusted.js";
 import type { Fact } from "../factory/types.js";
 import { remoteLease, type RemoteLease } from "../sandbox/relay-leases.js";
 import { plansAllowed } from "../credentials/plans.js";
@@ -1228,7 +1228,7 @@ function askOthersText(c: Ctx, meta: SessionMeta, list: string[]) {
 	const text = stopReason(meta.harness ?? "windlass", list, "session");
 	const question = { id: `${meta.turns}:${c.vars.nextSeq}`, sources: list, text };
 	meta.othersText = question;
-	append(c, { turn: meta.turns, kind: "platform", level: "warn", text, othersText: question });
+	append(c, { turn: meta.turns, kind: "platform", level: "warn", text: askedWords(list), othersText: question });
 	void persist(c);
 }
 

@@ -1325,6 +1325,18 @@ button.output-more:hover {
 .secret-dock .input {
 	background: var(--bg);
 }
+/* The session's question about text from someone else: the platform's own sentence, at reading width. */
+.others-text-ask {
+	display: grid;
+	gap: 10px;
+	min-width: 0;
+}
+.others-text-ask-text {
+	max-width: 74ch;
+	color: var(--ink-dim);
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
 /* Under a line about a blocked host: the way to allow it, and to the repository's list. */
 .system-actions {
 	display: flex;
