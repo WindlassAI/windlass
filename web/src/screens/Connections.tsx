@@ -29,7 +29,7 @@ import {
 	anyAgentConnected,
 	runLine,
 	runPayer,
-} from "../lib/connections";
+} from "../lib/connections-page";
 import { type CredentialRow, connectionsTarget, credentialRows, usedByWords } from "../lib/connection-rows";
 import { type LimitRow, limitMeaning, limitRows } from "../lib/connection-limits";
 import { machineLabel, settingsKeyUpgrade } from "../lib/machines";
@@ -282,7 +282,10 @@ export function Connections() {
 	const payWith = usePayWith();
 	// The demo user connects no plans: only keys. What pays follows the saved Pay with choices once they are read.
 	const unpriced = read && auth.profile.demo ? { ...read, plans: { allowed: false, plans: [] } } : read;
-	const inputs = unpriced && payWith.choices ? { ...unpriced, payWith: payWith.choices } : unpriced;
+	// The page's own inputs: the shared read with the deployment's hosted profiles (lib/connections-page.ts).
+	const profiled: ConnectionInputs | null =
+		unpriced && platform.info ? { ...unpriced, hostedProfiles: platform.info.profiles } : unpriced;
+	const inputs = profiled && payWith.choices ? { ...profiled, payWith: payWith.choices } : profiled;
 	const models = useModels();
 	const now = useRunNow(connectionRead, inputs, machinesOffered ? machines : null, payWith, models);
 	const using = now.state === "ready" && now.row ? { agent: now.run.agent, row: now.row } : null;
@@ -414,7 +417,7 @@ export function Connections() {
 									key={row.provider}
 									row={row}
 									choices={payWith.choices ?? []}
-									account={row.plan?.account ?? (row.provider === "openai" ? (inputs?.chatgptAccount ?? null) : null)}
+									account={row.plan?.account ?? null}
 									target={target === `pay-${row.harness}`}
 									saving={payWith.saving === row.harness}
 									onSave={patch => void payWith.save(patch)}

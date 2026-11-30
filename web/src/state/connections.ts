@@ -52,9 +52,7 @@ export function useConnectionInputs(): {
 					...read,
 					chatgpt: chatgptPlanUsable(Boolean(chatgpt.status?.connected), read.plans),
 					canConnectChatgpt: !demo,
-					chatgptAccount: chatgpt.status?.email ?? null,
 					machinesOffered: platform.info?.machines != null,
-					hostedProfiles: platform.info?.profiles,
 				}
 			: null;
 	return {
@@ -157,8 +155,7 @@ export function useDefaultReads(
 
 /**
  * What a run line says pays (lib/connections.ts `paidByWords`): the Connections inputs with the saved Pay with
- * choices. A page that reads the connections already passes its read, so they are read once. Null until the choices
- * are read, and where they cannot be: what pays is then not said rather than guessed from the defaults.
+ * choices. A page that reads the connections already passes its read, so they are read once.
  */
 export function usePayerInputs(read: ReturnType<typeof useConnectionInputs>): ConnectionInputs | null {
 	const { choices } = usePayWith();

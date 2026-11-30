@@ -12,7 +12,7 @@ import { MachineIcon } from "./Icons";
 import { AgentGlyph } from "./ui/Pill";
 import { StatusTag, type StatusTone, Waiting } from "./ui/StatusTag";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "../lib/acp";
-import { type ConnectionCell, type ConnectionInputs, machineCell } from "../lib/connections";
+import { type ConnectionCell, type ConnectionInputs, machineCell } from "../lib/connections-page";
 import { machineLabel } from "../lib/machines";
 import { linkProps } from "../lib/router";
 import { useApp, useAuth } from "../state/app";

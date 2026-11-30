@@ -16,7 +16,7 @@ import {
 	planBadge,
 	runLine,
 	runPayer,
-} from "./connections";
+} from "./connections-page";
 import { connectionsTarget, credentialRowFor, credentialRows, usedByWords } from "./connection-rows";
 import { limitMeaning, limitRows } from "./connection-limits";
 import { clockTime } from "./format";

@@ -30,7 +30,7 @@ import {
 	rowOf,
 	usablePlan,
 	whyUnpaid,
-} from "./connections";
+} from "./connections-page";
 import type { LimitRow } from "./connection-limits";
 
 /** One plan or key on Connections and what it is used for, all derived from the harness records. */

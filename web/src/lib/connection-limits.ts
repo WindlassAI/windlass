@@ -31,7 +31,7 @@ import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "./acp";
 import { SOURCE_NAMES } from "./models";
 
 import { PLAN_ORDER } from "./connection-rows";
-import { type ConnectionInputs, machineCell, type PayPlace, usablePlan } from "./connections";
+import { type ConnectionInputs, machineCell, type PayPlace, usablePlan } from "./connections-page";
 
 /** A plan's limit on Connections: one provider's plan, the key beside it, and the Pay with choice that governs it. */
 export interface LimitRow {
