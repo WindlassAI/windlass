@@ -7,6 +7,7 @@ Most checks are standalone programs. Use the changed source path to find the che
 Run one command from the repository root.
 
 - `node scripts/agents-docs-check.ts` validates file references and command targets in agent guides.
+- `node scripts/agent-id-guard.ts` fails on a new comparison against an agent id; `--update` rewrites its baseline after one is removed.
 - `node scripts/ci-heavy.mjs select --files server/src/github/events.ts` prints the matching CI groups.
 - `node scripts/workflow-lint.ts .github/workflows/ci.yml` checks one workflow's permissions and action pins.
 - `cd server && WLP_CHECK_SECTIONS=issuing npx tsx ../scripts/connection-check.ts` runs one section of a sectioned check.
@@ -16,13 +17,14 @@ Run one command from the repository root.
 - `./ci-groups.json` maps source paths to heavy checks, shard arguments, environments and images. Its `about` field explains `core`, `docs` and shards.
 - `./ci-heavy.mjs` selects jobs from that map (`select --base`, `--files`, `--all`) and runs a group or shard's commands in the server workspace (`run`).
 - `./agents-docs-check.ts` checks paths from the repository root, explicit `./` and `../` paths from the guide, and commands from their working directory. The rules live in `server/src/repo-setup/guide-check.ts`.
+- `./agent-id-guard.ts` finds `=== "claude"`, `case "codex":`, `.includes("opencode")` and the like in `server/src`, `web/src`, `runner/src` and `cli/src`, outside tests, the web's mock API and `server/src/sandbox/harnesses.ts`. `./agent-id-baseline.json` lists the ones already there by file and expression; a new one fails, and so does a listed one that is gone. Its `OTHER_FIELDS` names the fields whose values only share a word with an id.
 - `./workflow-lint.ts` checks Actions permissions and requires actions pinned by commit.
 - `./e2e.ts` is the full actor and HTTP end-to-end run (the `e2e` script in `server/package.json`). `--section=core|usage|resume` splits it for root `pnpm test:core`, `test:usage` and `test:resume`.
 
 ## Naming
 
 - `*-check.ts` is a standalone check, run from `server/` with its tsx, as in `cd server && npx tsx ../scripts/setup-check.ts`. Some import `node:test` and need `tsx --test`, such as `./readiness-check.ts`, `./install-script-check.ts` and `./kept-sandbox-check.ts`. Copy the exact invocation from `./ci-groups.json` or root `package.json`.
-- `*-check.mjs` files are dependency-free. Relay and wizard checks run under `node --test` from the root, as in root `pnpm test:factory`. The `*-docker-check.mjs` files and `./codex-sandbox-escape-check.mjs` take an image argument and run under `tsx` in the `sandbox-docker` and `codex-docker` groups.
+- `*-check.mjs` files are dependency-free. Relay and wizard checks run under `node --test` from the root, as in root `pnpm test:factory`. The `*-docker-check.mjs` files, `./codex-sandbox-escape-check.mjs` and `./codex-check-sandbox-check.mjs` take an image argument and run under `tsx` in the `sandbox-docker` and `codex-docker` groups.
 - `*-e2e.ts` starts real servers on fresh state: `./e2e.ts`, `./factory-e2e.ts`, `./runner-e2e.ts` (first argument `inventory`, `fairness`, `claude`, `egress` or none) and `./connection-e2e.ts`.
 - `*-provider-test.ts` exercises a sandbox provider against a stand-in: `./e2b-provider-test.ts` and `./daytona-provider-test.ts`.
 - `*-standin.*` is a loopback HTTP stand-in for an external service, used by checks: `./github-standin.ts`, `./gitlab-standin.ts`, `./linear-standin.ts`, `./jira-standin.ts`, `./slack-standin.ts`, `./runner-standin.ts` and `./e2b-network-standin.mjs`, which models E2B egress for `e2b-provider-test.ts --docker`.
@@ -58,7 +60,7 @@ Each check parses its own filter, so the semantics differ. Copy the exact case n
 | `WEBHOOK_ONLY` | `./webhook-check.ts` | One case-sensitive prefix, not split on commas. |
 | `LINEAR_ONLY` | `./linear-check.ts` via `./check-sections.ts` | Comma-separated, trimmed prefixes. Later cases depend on state from earlier ones. |
 | `RUNNER_E2E_ONLY` | `./runner-e2e.ts` | A regular expression tested against case names, so `.` and `(` are special. |
-| `WLP_ESCAPE_ONLY` | `./codex-sandbox-escape-check.mjs` | A substring anywhere in the case name. |
+| `WLP_ESCAPE_ONLY` | `./codex-sandbox-escape-check.mjs`, `./codex-check-sandbox-check.mjs` | A substring anywhere in the case name. |
 
 `./runner-check.ts` uses flags instead, such as `--snapshots-only`, `--sizing-only`, `--profiles-only` and `--main-only`. Checks that import `node:test` take `--test-name-pattern`.
 

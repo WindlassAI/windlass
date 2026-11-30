@@ -21,6 +21,7 @@ import { setupProjectOf, OutputTail, lastLines } from "../../setup-command.js";
 import { judgeChecks } from "../../environments.js";
 import { outputExcerpt } from "../../factory/check-environment.js";
 import { PlatformChecks } from "../../sandbox/platform-checks.js";
+import { WORKSPACE_RESET_COMMAND, WORKSPACE_STATUS_COMMAND } from "../../github/git.js";
 import { cloneGitlab } from "../../gitlab/workspace.js";
 import { GitCredentialRefused } from "../../codehost/credential.js";
 import { hostFor } from "../../codehost/item.js";
@@ -438,10 +439,11 @@ async function buildEnvironment(
 		if (sandboxConnectionLost(error)) throw error;
 		return null;
 	};
-	const clean =
-		(
-			await sandbox.run("git status --porcelain", { cwd: sandbox.cwd, timeoutMs: 60_000, signal }).catch(unavailable)
-		)?.stdout.trim() === "";
+	// Read and put back with the platform's workspace git, which runs nothing the workspace's git configuration names.
+	const status = await sandbox
+		.run(WORKSPACE_STATUS_COMMAND, { cwd: sandbox.cwd, timeoutMs: 60_000, signal })
+		.catch(unavailable);
+	const clean = status?.exitCode === 0 && status.stdout === "";
 	note(
 		c,
 		turn,
@@ -487,9 +489,7 @@ async function buildEnvironment(
 	}
 	if (judged.failure) return { ...done, finishedAt: Date.now(), failure: judged.failure };
 	if (clean)
-		await sandbox
-			.run("git reset -q --hard HEAD && git clean -fdq", { cwd: sandbox.cwd, timeoutMs: 120_000, signal })
-			.catch(unavailable);
+		await sandbox.run(WORKSPACE_RESET_COMMAND, { cwd: sandbox.cwd, timeoutMs: 120_000, signal }).catch(unavailable);
 	if (signal.aborted) return { interrupted: true };
 	// A quick setup is validated, and keeps no image: starting cold costs little more than starting from one.
 	if (setup.result.durationMs < config.snapshotMinSetupMs) return { ...done, finishedAt: Date.now() };

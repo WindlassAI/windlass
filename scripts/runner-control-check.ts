@@ -1919,7 +1919,7 @@ try {
 	await checkControl(
 		"the changes view reads kept item A on a default two-core 12 GiB runner and item B claims its spare, including after restart",
 		async () => {
-			const { STATUS_COMMAND } = await import("../server/src/actors/agent-session.js");
+			const { WORKSPACE_STATUS_COMMAND: STATUS_COMMAND } = await import("../server/src/github/git.js");
 			const { Session } = await import("../runner/src/session.js");
 			const { sizeMachine } = await import("../runner/src/sizing.js");
 			const { machineLayer } = await import("../server/src/sandbox/runner-layer.js");

@@ -44,7 +44,8 @@ import {
 	PlanError,
 	unattendedKeys,
 } from "../factory/feature-plan.js";
-import { criticSessionId } from "../factory/feature-ids.js";
+import { criticSessionId, plannerSessionId } from "../factory/feature-ids.js";
+import { plannerFinished } from "../factory/change.js";
 import { contextAtPlace, partRun, resolveRun, runPlace, type RunSettings } from "../factory/resolve-run.js";
 import { limitApplies, type PlacementInventory } from "../factory/placement.js";
 import { hasPushCiAt, repositoryAdmission } from "../github/feature-ci.js";
@@ -91,6 +92,7 @@ import { codeHostIssue, issueNumber, noticeMarker, noticeText, statusMarker, sta
 import { linearWrite, namesPullRequest } from "../sources/linear.js";
 import {
 	recentSubject,
+	sessionBinding,
 	type GitlabBinding,
 	type IssueBinding,
 	type JiraBinding,
@@ -182,6 +184,7 @@ import {
 	type RequestedSecretSave,
 	secretsActor,
 	grantIsValid,
+	isRefusal,
 	isSessionGone,
 	itemActor,
 	sessionActor,
@@ -225,6 +228,13 @@ export interface ItemMeta {
 	/** The webhook it was filed from: nothing is posted back, and its name is what the page shows. */
 	webhook?: WebhookBinding;
 	criticSessionId?: string;
+	/**
+	 * The planner's own session, for an item filed since planners have one: its planning turns go there, and the
+	 * item's own session only ever builds. Absent on an item whose planner already ran in the item's session.
+	 */
+	plannerSessionId?: string;
+	/** The planner's session was made (at its first planning delivery): only then does the page link it. */
+	plannerMade?: true;
 	reviewerSessionId: string | null;
 	reviewBase: { head: string; sha: string } | null;
 	handoffReview: { recommendation: ItemReview["recommendation"]; reason: string | null } | null;
@@ -627,6 +637,7 @@ async function pageOf(c: Ctx, stored: Stored): Promise<ItemView> {
 	const view: ItemView = {
 		...summaryOf(stored),
 		blockedNetwork: itemNetwork(stored.meta),
+		blockedHostSessions: blockedHostSessions(stored.meta),
 		feedback: await feedbackView(c.db),
 		verifiedCheck:
 			(
@@ -659,6 +670,7 @@ async function pageOf(c: Ctx, stored: Stored): Promise<ItemView> {
 		...(stored.item.replanWhy && { replanWhy: stored.item.replanWhy }),
 		canRetry: canRetry(stored.item),
 		reviewerSessionId: stored.meta.reviewerSessionId ?? null,
+		...(stored.meta.plannerSessionId && stored.meta.plannerMade && { plannerSessionId: stored.meta.plannerSessionId }),
 		reviewNone:
 			stored.meta.handoffReview?.reason ??
 			(stored.item.reviewer && "off" in stored.item.reviewer ? REVIEW_OFF_REASON[stored.item.reviewer.off] : null),
@@ -854,7 +866,12 @@ type CheckReceipt = {
  */
 async function take(
 	c: Ctx,
-	fact: Fact | CheckReceipt | { kind: "issue_note"; at: number } | { kind: "network_reported"; at: number },
+	fact:
+		| Fact
+		| CheckReceipt
+		| { kind: "issue_note"; at: number }
+		| { kind: "network_reported"; at: number }
+		| { kind: "planner_made"; at: number },
 	{
 		baseSha,
 		nudged,
@@ -879,7 +896,10 @@ async function take(
 	// From here to the write being queued nothing is awaited: the decision is one step.
 	const before = stored.item;
 	const outcome: ReturnType<typeof advance> =
-		fact.kind === "issue_note" || fact.kind === "network_reported" || fact.kind === "check_recorded"
+		fact.kind === "issue_note" ||
+		fact.kind === "network_reported" ||
+		fact.kind === "planner_made" ||
+		fact.kind === "check_recorded"
 			? { item: { ...before, revision: before.revision + 1 }, effects: [], events: [] }
 			: advance(before, fact);
 	if (outcome.item === before) return false;
@@ -902,6 +922,9 @@ async function take(
 	}
 	if (outcome.item.run?.step.kind === "plan_review") stored.meta.criticSessionId = criticSessionId(outcome.item.id);
 	if (fact.kind === "default_place_ready") {
+		// The item's session was made just now, as its builder's: a planner it has plans in a session of its own.
+		if (stored.meta.pendingBuilder?.role === "planner")
+			stored.meta.plannerSessionId = plannerSessionId(outcome.item.id);
 		delete stored.meta.pendingBuilder;
 		stored.meta.reviewerSessionId = fact.reviewerSessionId;
 	}
@@ -982,6 +1005,10 @@ async function take(
 	}
 	if (stored.meta.reviewerSessionId && handoff?.continuedIn)
 		effects.push({ kind: "release_review", key: String(handoff.verdict.run), run: handoff.verdict.run, to: "review" });
+	// The item plans no more: its planner's sandbox is given back before the build, its parts or its summary need room. A
+	// release refused while the planner's turn is still stopping is tried again, as every effect is.
+	if (stored.meta.plannerSessionId && plannerFinished(before, next))
+		effects.push({ kind: "release_review", key: `planner/${next.run?.n ?? 0}`, run: next.run?.n ?? 0, to: "planner" });
 	const updates = itemUpdates(before, next, fact, {
 		handoff: !!handoff,
 		...(slackUser && { by: { source: "slack", person: slackUser } }),
@@ -2392,12 +2419,38 @@ function itemNetwork(meta: Pick<ItemMeta, "blockedSessions">) {
 }
 
 /**
+ * The session an effect about a turn goes to. An item filed before planners had a session of its own (no
+ * `plannerSessionId`) plans in its own session.
+ */
+export function effectSession(meta: ItemMeta, effect: object): string | null | undefined {
+	const to = "to" in effect ? effect.to : undefined;
+	if (to === "critic") return meta.criticSessionId;
+	if (to === "review") return meta.reviewerSessionId;
+	if (to === "planner") return meta.plannerSessionId ?? meta.sessionId;
+	return meta.sessionId;
+}
+
+/** By host, the session that saw it blocked last: a planner's or reviewer's block is allowed in that session's sandbox. */
+function blockedHostSessions(meta: Pick<ItemMeta, "blockedSessions">): Record<string, string> {
+	const latest = new Map<string, { at: number; sessionId: string }>();
+	for (const receipt of Object.values(meta.blockedSessions ?? {}))
+		for (const entry of receipt.network.hosts) {
+			if (entry.host === null) continue;
+			const kept = latest.get(entry.host);
+			if (!kept || entry.lastAt > kept.at) latest.set(entry.host, { at: entry.lastAt, sessionId: receipt.sessionId });
+		}
+	return Object.fromEntries([...latest].map(([host, { sessionId }]) => [host, sessionId]));
+}
+
+/**
  * The item's lifetime hosted seconds after the ledger's latest entries for its session: each hold
  * counted once, whenever it is seen, and kept after the ledger has let it go. Decided synchronously on
  * the stored meta, which the next write of the item stores.
  */
 function sessionsOf(meta: ItemMeta): string[] {
-	return [meta.sessionId, meta.reviewerSessionId, meta.criticSessionId].filter((id): id is string => !!id);
+	return [meta.sessionId, meta.reviewerSessionId, meta.criticSessionId, meta.plannerSessionId].filter(
+		(id): id is string => !!id,
+	);
 }
 
 const childSeconds = (item: FactoryItem) => (item.jobs ?? []).reduce((sum, j) => sum + j.spent.hostedSeconds, 0);
@@ -2485,6 +2538,9 @@ export function live(item: FactoryItem, effect: Effect): boolean {
 		return !ENDED.has(item.state) && item.head === effect.head && item.pr?.number === effect.pr;
 	// The managed PR sections say where the feature stands while it runs; an ended feature writes no more.
 	if (effect.kind === "link_prs") return crossRepo(item) && item.state !== "draft" && !ENDED.has(item.state);
+	// A planner's release left from an earlier run would free the sandbox a later run plans in, in the same session.
+	if (effect.kind === "release_review" && effect.to === "planner" && item.run && item.run.n !== effect.run)
+		return ENDED.has(item.state) || (item.run.step.kind !== "refine" && item.run.step.kind !== "plan_review");
 	if (effect.kind === "release_review" || effect.kind === "withdraw" || effect.kind === "ask") return true;
 	const run = item.run;
 	if (item.question?.kind === "machine_removed" || ENDED.has(item.state) || run === null) return false;
@@ -2884,7 +2940,9 @@ async function steerNote(c: Ctx, stored: Stored, note: string): Promise<boolean>
 		stored.item.state !== "working" ||
 		step?.turn !== "started" ||
 		step.kind === "review" ||
-		step.kind === "plan_review"
+		step.kind === "plan_review" ||
+		// A planner with a session of its own takes no note from the owner; it waits for the next builder turn.
+		(step.kind === "refine" && !!stored.meta.plannerSessionId)
 	)
 		return false;
 	return await sessionActor(c, stored.meta.uid, stored.meta.sessionId)
@@ -3419,12 +3477,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 		if (posted && once) await c.db.execute("INSERT OR IGNORE INTO issue_actions VALUES(?)", row.id);
 		return true;
 	}
-	const sessionId =
-		"to" in effect && effect.to === "critic"
-			? meta.criticSessionId
-			: "to" in effect && effect.to === "review"
-				? meta.reviewerSessionId
-				: meta.sessionId;
+	const sessionId = effectSession(meta, effect);
 	if (!sessionId) throw new Error("Review delivery has no reviewer session.");
 	const session = sessionActor(c, meta.uid, sessionId);
 	// Catch only the session RPC. A failure from GitHub or another actor still belongs to the retry queue.
@@ -3888,10 +3941,43 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			if (hostCaps(meta.repository.provider).hooks !== "app") return true; // The owner's index wakes these items.
 			return updateDirectory(c, meta, effect);
 		case "deliver": {
+			// A planner with a session of its own: made the first time it plans, at the item session's place.
+			if (effect.to === "planner" && meta.plannerSessionId) {
+				try {
+					await userActor(c, meta.uid).internalPlanner(meta.sessionId, item.context!, sessionBinding(meta));
+				} catch (error) {
+					// The item's own session is gone: the planner is never made, as a deleted session says.
+					if (isSessionGone(error)) {
+						await onGone(error);
+						return true;
+					}
+					// A refusal in words is the owner's to answer; anything else (GitHub, a machine reconnecting) is tried again.
+					if (!isRefusal(error)) throw error;
+					await take(c, {
+						kind: "turn_ended",
+						key: effect.key,
+						at: Date.now(),
+						outcome: "error",
+						verified: null,
+						flags: [],
+						changes: false,
+						report: null,
+						refused: describeError(error),
+						spend: { tokens: 0, hostedSeconds: item.spent.hostedSeconds },
+					});
+					return true;
+				}
+				if (!c.vars.stored || !live(c.vars.stored.item, effect)) return false;
+				if (!c.vars.stored.meta.plannerMade) {
+					c.vars.stored.meta.plannerMade = true;
+					await take(c, { kind: "planner_made", at: Date.now() });
+				}
+			}
 			if (effect.to === "critic") {
 				try {
 					await userActor(c, meta.uid).internalPlanCritic(meta.sessionId, item.context!);
 				} catch (error) {
+					if (!isRefusal(error)) throw error;
 					await take(c, {
 						kind: "review_ended",
 						key: effect.key,
@@ -4075,7 +4161,8 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			return true;
 		}
 		case "release_review":
-			await session.internalFreeSandbox(effect.run).catch(onGone);
+			// The reviewer's is freed up to the run it reviewed; the planner's, whole: it has no later turn.
+			await session.internalFreeSandbox(effect.to === "planner" ? undefined : effect.run).catch(onGone);
 			return true;
 		case "fresh_sandbox": {
 			// The person chose a new sandbox for a step whose sandbox could not be prepared: the session's is removed, as "Free" does.
@@ -4104,6 +4191,11 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			await session.internalWithdraw(effect.key).catch(onGone);
 			return true;
 		case "check_turn": {
+			// A planner not made yet has no turn to answer for: its delivery is still being tried, and the check waits for it.
+			if (effect.to === "planner" && meta.plannerSessionId && !meta.plannerMade) {
+				await take(c, { kind: "turn_running", at: Date.now(), key: effect.key });
+				return true;
+			}
 			const fact = await session.internalCheckTurn({ turn: effect.turn, check: effect.key }).catch(onGone);
 			if (fact === gone) return true;
 			// No receipt yet (including a started turn draining its network outbox). Keep the

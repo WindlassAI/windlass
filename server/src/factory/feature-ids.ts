@@ -13,6 +13,14 @@ export const itemSessionId = (item: string) =>
 		.digest("hex")
 		.slice(0, 16);
 
+/** The planner's own session: a planning turn never runs where the item's work is built. */
+export const plannerSessionId = (item: string) =>
+	"s_" +
+	createHash("sha256")
+		.update("planner\n" + item)
+		.digest("hex")
+		.slice(0, 16);
+
 export const criticSessionId = (item: string) =>
 	"s_" +
 	createHash("sha256")

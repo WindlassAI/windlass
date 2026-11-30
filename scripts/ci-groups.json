@@ -95,6 +95,7 @@
         "harness": "tsx ../scripts/harness-check.ts",
         "availability": "tsx --test src/sandbox/availability.test.ts",
         "agent-screenshots": "tsx --test src/sandbox/screenshots.test.ts",
+        "platform-checks": "tsx --test src/sandbox/platform-checks.test.ts",
         "resolve-run": "tsx --test ../scripts/resolve-run-check.ts",
         "models": "tsx ../scripts/models-check.ts",
         "model-providers": "tsx ../scripts/model-providers-check.ts",
@@ -620,16 +621,22 @@
         "runner/src/egress-proxy.mjs",
         "server/src/sandbox/codex-modes.ts",
         "server/src/sandbox/acp-harness.ts",
+        "server/src/sandbox/platform-checks.ts",
+        "server/src/sandbox/harnesses.ts",
+        "server/src/github/git.ts",
+        "server/src/github/private-git.py",
         "server/src/platform-tools.ts",
         "runner/src/docker-executor.ts",
         "fixtures/codex/**",
         "fixtures/opencode/channel.mjs",
         "scripts/codex-docker-check.mjs",
-        "scripts/codex-sandbox-escape-check.mjs"
+        "scripts/codex-sandbox-escape-check.mjs",
+        "scripts/codex-check-sandbox-check.mjs"
       ],
       "checks": {
         "codex-docker": "tsx ../scripts/codex-docker-check.mjs \"$WLP_CI_CODEX_IMAGE\"",
-        "codex-escape-docker": "tsx ../scripts/codex-sandbox-escape-check.mjs \"$WLP_CI_CODEX_IMAGE\""
+        "codex-escape-docker": "tsx ../scripts/codex-sandbox-escape-check.mjs \"$WLP_CI_CODEX_IMAGE\"",
+        "codex-check-sandbox-docker": "tsx ../scripts/codex-check-sandbox-check.mjs \"$WLP_CI_CODEX_IMAGE\""
       }
     }
   }

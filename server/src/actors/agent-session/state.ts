@@ -186,7 +186,10 @@ export interface SessionMeta {
 	// Cache the answer with acceptance so a retried key cannot enqueue another prompt.
 	submissions?: Array<Submission & PromptAnswer>;
 	/** Set for a work item's session: its turns come from the item's deliveries (session-inbox.ts), and no person prompts it. Absent: a person's. */
-	origin?: SessionCreateInput["origin"];
+	origin?: NonNullable<SessionCreateInput["origin"]> & {
+		/** Set only on sessions made before the planner had a session of its own; nothing sets it now. */
+		afterPlanning?: { model: string; effort: string | null };
+	};
 	review?: ItemReview;
 	reviewBase?: string;
 	/** The run that owns this checkout. Late cleanup for an earlier run cannot free it. */
