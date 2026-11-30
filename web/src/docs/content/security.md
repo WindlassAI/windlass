@@ -122,7 +122,8 @@ A secret reaches the sandbox as an environment variable, never on a command line
 - Where a repository has a secret of the same name as an account secret, its agents get the repository's.
 - A secret meant only for the setup command and MCP servers is left out of the commands' environment. Commands run in the same sandbox as those servers, so a command could still read it.
 - On your machine, secrets go only while **Send saved secrets to this machine** is on.
-- Claude Code and OpenCode sessions get no saved secrets.
+- Every agent gets them the same way: Windlass, Claude Code, Codex and OpenCode. You are not asked again in each session.
+- Planning, review and repository setup turns get none.
 
 > **Careful** Whatever the agent's commands can read, a manipulated agent could send out once a command has network access. Give a secret to the agent's commands only when it needs it.
 

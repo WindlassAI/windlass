@@ -322,7 +322,7 @@ Codex has one mode, **Container access**: commands run as `agent` in the session
 
 Codex ignores a repository's own Codex settings (`.codex/`), and a repository's setup command cannot change Codex's settings. Codex builds Quick work items: see [Codex items](/docs/factory#codex-items).
 
-None of these agents has a tool to publish: open the pull request from the session panel. None gets your saved secrets.
+None of these agents has a tool to publish: open the pull request from the session panel. Each gets the saved secrets meant for the agent's commands while **Send saved secrets to this machine** is on.
 
 ## What pays on your machine
 

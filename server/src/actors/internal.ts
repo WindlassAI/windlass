@@ -415,8 +415,6 @@ export interface SealedSecrets {
 	environment?: { usable: boolean; commit: string; validatedAt: number; checks: number };
 	/** Only the server-side redactor may use these values. The machine owner disabled sending them. */
 	redactOnly?: boolean;
-	/** Names the person explicitly shared with this ACP session. */
-	requestedNames?: string[];
 	screenshots?: boolean;
 	/** What the secrets are saved for; null when the session has no repository of the GitHub connection. */
 	project: string | null;

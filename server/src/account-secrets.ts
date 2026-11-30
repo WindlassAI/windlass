@@ -36,6 +36,7 @@
 import { type AccountSecret, type AccountSecrets, MAX_ACCOUNT_SECRETS, type SecretScope } from "./contract.js";
 import { type OpenedSecret, SecretProblem, type WindlassSecrets, windlassEnvironment } from "./repo-secrets.js";
 import type { DefaultsDb } from "./repository-defaults.js";
+import { turnTakesOwnServers } from "./sandbox/harnesses.js";
 
 /** What an account's sealed value is bound to where a repository's is bound to its repository. No repository's key can be this. */
 export const ACCOUNT_SECRET_PROJECT = "account";
@@ -67,6 +68,20 @@ export function accountSecretsFor(
 	repository: readonly Pick<OpenedSecret, "name">[],
 ): OpenedAccountSecret[] {
 	return account.filter(secret => !repository.some(other => other.name === secret.name));
+}
+
+/**
+ * The saved secrets a turn is handed, for any agent: its repository's and the account's, and none in a planning,
+ * plan critic, summary, readiness or review turn (`turnTakesOwnServers`). What becomes of them is the agent's
+ * record's to say (`HarnessCapabilities.savedSecrets`): `windlassEnvironment` for Windlass, `commandSecrets` and
+ * `serverSecrets` (sandbox/acp-servers.ts) for an ACP agent.
+ */
+export function turnSecrets(
+	turn: { planner: boolean; reviewer: boolean },
+	repository: readonly OpenedSecret[],
+	account: readonly OpenedAccountSecret[],
+): OpenedSecret[] {
+	return turnTakesOwnServers(turn) ? [...repository, ...accountSecretsFor(account, repository)] : [];
 }
 
 /**

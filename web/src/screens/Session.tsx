@@ -620,7 +620,6 @@ export function Session({
 								compact
 								request={secretRequest}
 								repository={summary.repository ? `${summary.repository.owner}/${summary.repository.name}` : null}
-								shared={summary.harness !== undefined && summary.harness !== null && summary.harness !== "windlass"}
 								offline={!online}
 								failure={secretFailure?.name === secretRequest.name ? secretFailure.message : null}
 								onAdd={value => addSecret(secretRequest, value)}

@@ -31,7 +31,7 @@ import { errorText } from "../util.js";
 /** What the turn asks for that this agent's record lacks (`HarnessCapabilities`): the person's servers only where it takes them in session/new. */
 function unsupported(input: RunTurnInput, caps: HarnessCapabilities): string | undefined {
 	if (input.servers?.length && !takesServersInSessionNew(caps)) return "servers";
-	if (input.secrets && (input.secrets.withholdEnv.length || input.secrets.passEnv.length))
+	if (caps.savedSecrets !== "env-lists" && (input.secrets?.withholdEnv.length || input.secrets?.passEnv.length))
 		return "saved environment variables";
 	// A tool that must not be served from inside the sandbox is refused, not left out: the turn would run without what its caller counts on.
 	return (

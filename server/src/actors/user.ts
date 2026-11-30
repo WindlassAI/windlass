@@ -1580,7 +1580,6 @@ async function applyPlaceChange(
 }
 
 async function forgetSession(c: UserCtx, id: string): Promise<void> {
-	await c.db.execute("DELETE FROM session_secret_grant WHERE session_id = ?", id);
 	await c.db.execute("DELETE FROM requested_secret_receipt WHERE session_id = ?", id);
 	await c.db.execute("DELETE FROM sessions WHERE id = ?", id);
 	c.vars.sessions.delete(id);
@@ -2119,9 +2118,8 @@ export const user = actor({
 			await db.execute(
 				"CREATE TABLE IF NOT EXISTS requested_secret_receipt (session_id TEXT PRIMARY KEY, request_id TEXT NOT NULL)",
 			);
-			await db.execute(
-				"CREATE TABLE IF NOT EXISTS session_secret_grant (session_id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(session_id, name))",
-			);
+			// Saved secrets reach every agent without a grant per session. One-time: remove after the first deploy that runs it.
+			await db.execute("DROP TABLE IF EXISTS session_secret_grant");
 			// Before the column checks below: the API token table is one of them.
 			for (const table of ITEM_TABLES) await db.execute(table);
 			for (const table of SCHEDULE_TABLES) await db.execute(table);
@@ -3439,8 +3437,6 @@ export const user = actor({
 						);
 					}
 					await tx.execute("INSERT OR REPLACE INTO requested_secret_receipt VALUES (?, ?)", sessionId, input.requestId);
-					if (session.harness && session.harness !== "windlass")
-						await tx.execute("INSERT OR IGNORE INTO session_secret_grant VALUES (?, ?)", sessionId, name);
 				});
 			} catch (error) {
 				if (error instanceof TooManySecrets) throw new UserError(error.message, { code: "too_many_secrets" });
@@ -3456,12 +3452,6 @@ export const user = actor({
 			const session = c.vars.sessions.get(id);
 			if (!session) return { project: null, secrets: [], checks: [], account: { secrets: [], servers: [] } };
 			const send = session.place.kind === "hosted" || (await machineSecrets(c.db, session.place.machineId)) === true;
-			const requestedNames =
-				send && session.harness && session.harness !== "windlass"
-					? (
-							await c.db.execute<{ name: string }>("SELECT name FROM session_secret_grant WHERE session_id = ?", id)
-						).map(row => row.name)
-					: undefined;
 			const redactOnly =
 				session.readiness ||
 				(!send && (session.item?.role === "reviewer" || (!!session.harness && session.harness !== "windlass")));
@@ -3482,7 +3472,7 @@ export const user = actor({
 			};
 			const project = sessionSetupKey(session);
 			if (project === null)
-				return { project: null, secrets: [], checks: [], account, requestedNames, ...(redactOnly && { redactOnly }) };
+				return { project: null, secrets: [], checks: [], account, ...(redactOnly && { redactOnly }) };
 			// The hosts its repository's list allows, for a hosted sandbox. A cross-repo feature's own session reads every
 			// repository of the feature, and is given the hosts of each one's list (`unionHosts`).
 			const feature = session.item && !session.item.planCritic ? c.vars.items.items.get(session.item.id) : undefined;
@@ -3550,7 +3540,6 @@ export const user = actor({
 				: undefined;
 			return {
 				project,
-				requestedNames,
 				network,
 				...(snapshotSetup?.command && { snapshotSetup }),
 				...(environment && { environment }),

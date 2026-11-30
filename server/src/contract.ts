@@ -285,8 +285,6 @@ export interface SessionCapabilities {
 	usage: "tokens" | "context" | "none";
 	/** Who runs the user's saved checks before a turn is called done: the agent's engine ("required"), or the platform between the agent's prompts ("platform"). */
 	checks: "required" | "platform";
-	/** Whether saved secrets are handed to the agent, with named variables withheld from commands or passed to them. */
-	envLists: boolean;
 	/** The platform's tools it can be given. Without "publish", the person publishes from the side panel. */
 	platformTools: readonly PlatformToolName[];
 	/** Screenshots with a builder's report. */

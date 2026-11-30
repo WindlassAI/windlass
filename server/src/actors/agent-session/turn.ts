@@ -52,9 +52,9 @@ import type {
 	TurnCheckpoint,
 } from "../../sandbox/api.js";
 import { MachineUnreachable, type machineActor } from "../../sandbox/runner-layer.js";
-import { accountSecretsFor, turnEnvironment } from "../../account-secrets.js";
+import { accountSecretsFor, turnSecrets } from "../../account-secrets.js";
 import { unaskedNote } from "../../personal-servers.js";
-import { type Redactor, MAX_SECRET_REQUESTS, secretRequestLimit } from "../../repo-secrets.js";
+import { type Redactor, MAX_SECRET_REQUESTS, secretRequestLimit, windlassEnvironment } from "../../repo-secrets.js";
 import { projectOf } from "../../server-approvals.js";
 import {
 	type ServerQuestionContext,
@@ -1563,19 +1563,11 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 	const ownServers =
 		takesServersInSessionNew(capabilitiesOf(meta.harness)) && turnTakesOwnServers({ planner, reviewer });
 	const egress = meta.place.kind === "hosted" ? layer.sandboxes.egress?.() : undefined;
-	// What a person's server reads as `${NAME}` (acp-servers.ts `serverSecrets`): of the turn's secrets, the
-	// repository's and the account's as Windlass is handed them, those for MCP servers only and those for commands
-	// that this session was granted (`request_secret`). A server that reads another is left out.
-	// What the agent's commands get: the secrets for commands that this session was granted, the repository's in a
-	// repository's session.
-	const forCommands = commandSecrets(
-		reviewer || meta.readiness ? [] : meta.repo ? held.opened : held.account,
-		held.requestedNames,
-	);
-	const forServers = serverSecrets(
-		reviewer || meta.readiness ? [] : [...held.opened, ...accountSecretsFor(held.account, held.opened)],
-		held.requestedNames,
-	);
+	// The turn's saved secrets, as Windlass is handed them (`turnSecrets`). The agent's commands get those saved for
+	// commands (acp-servers.ts `commandSecrets`); a person's server reads any of them as `${NAME}` (`serverSecrets`).
+	const saved = turnSecrets({ planner, reviewer }, held.opened, held.account);
+	const forCommands = commandSecrets(saved);
+	const forServers = serverSecrets(saved);
 	// These agents take no marker: the text is labelled in the prompt, and the timeline says so once.
 	if (t.handling.kind === "labelled") unmarked(c, t, t.handling.note);
 	const result = await runOrSetUp(t, l, {
@@ -1800,10 +1792,7 @@ function windlassInputOf(
 		...launchInput(t, l),
 		// Windlass gets the repository's secrets and the account's, with the names its commands are and are not to have in their environment; every saved value is taken out of what it says.
 		secrets: {
-			...turnEnvironment(
-				turnTakesOwnServers({ planner, reviewer }) ? held.opened : [],
-				turnTakesOwnServers({ planner, reviewer }) ? held.account : [],
-			),
+			...windlassEnvironment(turnSecrets({ planner, reviewer }, held.opened, held.account)),
 			redactor: held.redactor,
 		},
 		// The person's own servers, as they set them: a turn that carries someone else's text does not start until the

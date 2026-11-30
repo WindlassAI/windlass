@@ -23,7 +23,6 @@ export const userSpec = defineSpec({
 		setup_command: { class: "keep" },
 		repo_secret: { class: "sealed", sealed: ["sealed"] },
 		requested_secret_receipt: { class: "keep" },
-		session_secret_grant: { class: "keep" },
 		setup_offer: { class: "keep" },
 		snapshot_place: { class: "keep" },
 		setup_scan: { class: "derived" },

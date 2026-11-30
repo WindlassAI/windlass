@@ -473,7 +473,6 @@ assert.equal(
 	assert.deepEqual(Object.keys(sent).sort(), [
 		"cancelCall",
 		"checks",
-		"envLists",
 		"models",
 		"planMode",
 		"platformTools",
@@ -485,7 +484,6 @@ assert.equal(
 		cancelCall: false,
 		usage: "context",
 		checks: "platform",
-		envLists: false,
 		platformTools: [
 			"report",
 			"ask_person",
@@ -1956,6 +1954,7 @@ async function platformToolsCheck(state: string) {
 	);
 
 	const opened: unknown[] = [];
+	const started: StartOptions[] = [];
 	const lateReplies: unknown[] = [];
 	let variant: { acp: boolean; late: boolean } = { acp: true, late: false };
 	const sandbox = {
@@ -1968,6 +1967,7 @@ async function platformToolsCheck(state: string) {
 			return 0;
 		},
 		start(_argv: string[], opts: StartOptions) {
+			started.push(opts);
 			let finish!: (end: ProcessEnd) => void;
 			const ended = new Promise<ProcessEnd>(resolve => {
 				finish = resolve;
@@ -2178,6 +2178,55 @@ async function platformToolsCheck(state: string) {
 	await mcpPushCheck(harness, handle, opened, said);
 
 	await ownServersCheck(handle, opened);
+	await savedSecretsCheck(handle, started);
+}
+
+/**
+ * The saved secrets a turn hands an ACP agent (`savedSecrets: "command-env"`): in the agent process's protected
+ * environment, which its commands inherit, with nothing asked; taken out of what it says; and none where the turn
+ * hands none (a reviewer's, a planner's, a machine with sending turned off).
+ */
+async function savedSecretsCheck(handle: SandboxHandle, started: StartOptions[]) {
+	const { harnessOf } = await import("../server/src/sandbox/harness.js");
+	const { machineHarnesses } = await import("../server/src/sandbox/harnesses.js");
+	const value = "saved-value-for-the-agents-commands";
+	const redactor = new SecretRedactor([{ name: "DEPLOY_KEY", value }]);
+	const lists = { withholdEnv: [], passEnv: [], redactor };
+	let echoed = 0;
+	for (const profile of Object.values(machineHarnesses)) {
+		assert.equal(profile.capabilities.savedSecrets, "command-env", profile.name);
+		const harness = harnessOf({ machine: { name: "Bench" } } as SandboxLayer, profile.id);
+		const updates: AcpUpdate[] = [];
+		const asked: string[] = [];
+		// The first turn of a session, and of a work item: its prompt echoes the value, as a command printing it would.
+		const turn = await harness.runTurn(handle, {
+			prompt: "secret:" + value,
+			secrets: { ...lists, env: { DEPLOY_KEY: value } },
+			onRequestSecret: () => (asked.push("request_secret"), ""),
+			onAcpUpdate: u => updates.push(u),
+		});
+		assert.deepEqual(started.at(-1)!.secretEnv, { DEPLOY_KEY: value }, `${profile.name}: its environment`);
+		assert.ok(!JSON.stringify(started.at(-1)!.env ?? {}).includes(value), "never in the named environment");
+		assert.deepEqual(asked, [], `${profile.name}: nothing was asked`);
+		const said = JSON.stringify([updates, turn]);
+		assert.ok(!said.includes(value), `${profile.name}: redacted`);
+		// Codex's fixture turn stops at Codex's own setup, after the agent was started: the others echo the prompt.
+		if (turn.failure === null) {
+			assert.ok(said.includes("[secret:DEPLOY_KEY]"), `${profile.name}: marked`);
+			echoed += 1;
+		}
+		// A turn that is handed none starts the agent with none; the saved value is still taken out of what it says.
+		updates.length = 0;
+		const none = await harness.runTurn(handle, {
+			prompt: "secret:" + value,
+			secrets: { ...lists, env: {} },
+			onAcpUpdate: u => updates.push(u),
+		});
+		assert.equal(started.at(-1)!.secretEnv, undefined, `${profile.name}: none to hand`);
+		assert.ok(!JSON.stringify([updates, none]).includes(value));
+	}
+	assert.equal(echoed, 2, "Claude Code's and OpenCode's fixture turns ran to their end");
+	ok("each agent's commands inherit the saved secrets for commands with nothing asked; values are redacted");
 }
 
 /**

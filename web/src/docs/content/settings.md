@@ -80,7 +80,7 @@ OpenCode gets the servers set to run without asking; it cannot be made to ask. I
 OpenCode gets a server as Windlass would, or not at all, and the timeline says which it left out and why:
 
 - None in planning or review turns.
-- Not a server that reads a secret that is neither saved for MCP servers nor granted to the session's commands, reads `${NAME}` anywhere but `env` and `headers`, names a working directory (`cwd`) or limits its tools (`tools`).
+- Not a server that reads a secret that is not saved, reads `${NAME}` anywhere but `env` and `headers`, names a working directory (`cwd`) or limits its tools (`tools`).
 - Not a server whose name could pass for the platform's tools or OpenCode's own, such as `windlass`, `apply` or `read`. Save it under another name.
 - On Hosted, where the network is limited to named hosts, not a server the sandbox cannot reach: a host that is not allowed, an IP address, or anything but `https` on port 443. Allow a host in the repository's network settings.
 

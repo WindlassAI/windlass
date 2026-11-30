@@ -300,7 +300,6 @@ export interface ActiveTurn {
 }
 
 export interface HeldSecrets {
-	requestedNames?: string[];
 	/** Read before the turn had a number (the prompt's own row is redacted with them): what could not be opened, for the turn to tell once. */
 	unopened: string[];
 	snapshotSetup?: SealedSecrets["snapshotSetup"];

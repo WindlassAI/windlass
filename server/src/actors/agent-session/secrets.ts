@@ -86,7 +86,6 @@ export async function readSecrets(c: Ctx, meta: SessionMeta, turn: number | null
 	// Every value is taken out of what is shown, also one of the account's that a secret of the repository stands in for.
 	return {
 		unopened: turn === null ? unopened : [],
-		requestedNames: sealed.requestedNames,
 		snapshotSetup: project && sealed.project === project.key ? sealed.snapshotSetup : undefined,
 		environment: project && sealed.project === project.key ? sealed.environment : undefined,
 		screenshots: sealed.screenshots === true,

@@ -772,6 +772,16 @@ shows them again.
   | setup and MCP servers, any name (`NPM_TOKEN`, `SENTRY_DSN`) | setup command, MCP servers; kept out of commands' environment, which a command could get around |
   | also the agent's commands, any name (`PREVIEW_HOST`, `DEPLOY_KEY`) | setup command, MCP servers, commands |
 
+- **Claude Code, Codex and OpenCode.** The turns that hand Windlass the saved secrets hand them to these agents
+  too, the repository's and the account's (`turnSecrets`, `server/src/account-secrets.ts`): a person's session and
+  a work item's builder from their first turn, with nothing asked; never a planning, plan critic, summary,
+  readiness or review turn. These agents have no name lists (`savedSecrets: "command-env"` in the agent's record,
+  `server/src/sandbox/harnesses.ts`), so the platform puts only the secrets for the agent's commands into the
+  agent process's environment (`commandSecrets`, `server/src/sandbox/acp-servers.ts`), which its commands inherit.
+  A setup-and-servers secret is not in that environment at all. The agent process holds the values as Windlass's
+  does; neither sends its environment to its model provider, and what a command prints goes to the model for
+  every agent. Whether an agent's own shell rules drop a variable by its name before a command runs is the
+  agent's matter and is not checked here.
 - **When a change applies.** Secrets are read when a turn starts, and Windlass starts per turn, so servers and
   commands see a change from the next turn (a running turn keeps its own); the setup command, in sandboxes made
   after it. Deleting takes back nothing setup already made of a value.
@@ -980,8 +990,8 @@ from a repository (a repository's are in `.windlass/config.json`: [A project's M
   OpenCode cannot be held to asking before a server's tools ([Known limitations](known-limitations.md)), so it gets
   only the servers set to run without asking. Planning, plan critic, summary, readiness and review turns get none for any agent, nor the values they read
   (`turnTakesOwnServers`). For OpenCode the platform declares its own server first, then the person's, each with
-  `${NAME}` in `env` and `headers` read only from the secrets its commands get: those for commands granted to the
-  session (`request_secret`), the repository's in a repository's session. It leaves out, with a line in the timeline:
+  `${NAME}` in `env` and `headers` read from the turn's saved secrets of either scope, the repository's and the
+  account's, as Windlass's servers read them. It leaves out, with a line in the timeline:
   - a server set to be asked about (said once a session);
   - one whose name could pass for the platform's (`windlass`, or beginning with `windlass_platform`, read as OpenCode
     names tools: `<server>_<tool>`, any character but a letter, digit, `_` or `-` as `_`), or under which a tool would

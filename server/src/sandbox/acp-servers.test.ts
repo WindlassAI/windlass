@@ -7,7 +7,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isReservedServerName, shadowsPlatformServer } from "../personal-server-definition.js";
-import { acpServerPlan, serverSecrets, shadowsOwnTool, withTransports, type AcpServerTerms } from "./acp-servers.js";
+import { turnSecrets } from "../account-secrets.js";
+import { HARNESS_IDS } from "../contract.js";
+import { type OpenedSecret, windlassEnvironment } from "../repo-secrets.js";
+import {
+	acpServerPlan,
+	commandSecrets,
+	serverSecrets,
+	shadowsOwnTool,
+	withTransports,
+	type AcpServerTerms,
+} from "./acp-servers.js";
+import { capabilitiesOf } from "./harnesses.js";
 import { OPENCODE, turnTakesOwnServers } from "./harnesses.js";
 
 const OWN = OPENCODE.ownTools!.names;
@@ -132,10 +143,7 @@ test("a server is left out, and said, where it would get less or more than Windl
 		plan.left.map(l => l.name),
 		["dir", "some", "secret", "arg", "addr"],
 	);
-	assert.match(
-		plan.left[2]!.why,
-		/reads MISSING, and no secret of that name is saved for MCP servers or was granted to this session/,
-	);
+	assert.match(plan.left[2]!.why, /reads MISSING, and no secret of that name is saved/);
 	// `${NAME}` where the platform reads none is never handed over as written, nor read.
 	assert.match(plan.left[3]!.why, /reads a \$\{NAME\} in its command, arguments or address/);
 	assert.ok(!JSON.stringify(plan).includes("token-value"));
@@ -184,29 +192,71 @@ test("on a hosted sandbox limited to named hosts, a server it cannot reach is le
 	assert.deepEqual(names(both), ["both"]);
 });
 
-test("a server's ${NAME} reads the secrets saved for MCP servers and those granted to the session's commands", () => {
+test("a server's ${NAME} reads every saved secret of the turn, with no grant", () => {
 	const saved = [
-		{ name: "agent-granted", scope: "agent", value: "granted-value" },
-		{ name: "agent-not-granted", scope: "agent", value: "other-value" },
+		{ name: "for-commands", scope: "agent", value: "agent-value" },
 		{ name: "servers-only", scope: "setup", value: "setup-value" },
 	];
-	const values = serverSecrets(saved, ["agent-granted"]);
-	assert.deepEqual(values, { "agent-granted": "granted-value", "servers-only": "setup-value" });
-	// A secret for MCP servers only needs no grant: it is not for the agent's commands to ask for.
-	assert.deepEqual(serverSecrets(saved, undefined), { "servers-only": "setup-value" });
+	const values = serverSecrets(saved);
+	assert.deepEqual(values, { "for-commands": "agent-value", "servers-only": "setup-value" });
 	const env = (name: string) =>
 		free("s-" + name, { command: "x", env: { TOKEN: "${" + name.replace(/-/g, "_") + "}" } });
 	const renamed = Object.fromEntries(Object.entries(values).map(([k, v]) => [k.replace(/-/g, "_"), v]));
-	const plan = acpServerPlan([env("agent-granted"), env("agent-not-granted"), env("servers-only")], {
+	const plan = acpServerPlan([env("for-commands"), env("servers-only"), env("not-saved")], {
 		...OPEN,
 		values: renamed,
 	});
-	assert.deepEqual(names(plan), ["s-agent-granted", "s-servers-only"]);
+	assert.deepEqual(names(plan), ["s-for-commands", "s-servers-only"]);
 	assert.deepEqual(
 		plan.left.map(l => l.why),
-		["it reads agent_not_granted, and no secret of that name is saved for MCP servers or was granted to this session"],
+		["it reads not_saved, and no secret of that name is saved"],
 	);
-	assert.ok(!JSON.stringify(plan).includes("other-value"));
+});
+
+test("every ACP agent's commands get the saved secrets for commands on a first turn, as Windlass's do", () => {
+	const repository: OpenedSecret[] = [
+		{ name: "DEPLOY_KEY", scope: "agent", value: "repo-agent-value" },
+		{ name: "NPM_TOKEN", scope: "setup", value: "repo-setup-value" },
+		{ name: "SHARED", scope: "agent", value: "repo-shared-value" },
+	];
+	const account: OpenedSecret[] = [
+		{ name: "NOTES_TOKEN", scope: "agent", value: "account-agent-value" },
+		{ name: "TRACKER_TOKEN", scope: "setup", value: "account-setup-value" },
+		{ name: "SHARED", scope: "agent", value: "account-shared-value" },
+	];
+	const building = { planner: false, reviewer: false };
+	// What Windlass's commands may read: every secret but those its engine is told to withhold.
+	const windlass = windlassEnvironment(turnSecrets(building, repository, account));
+	const forWindlassCommands = Object.fromEntries(
+		Object.entries(windlass.env).filter(([name]) => !windlass.withholdEnv.includes(name)),
+	);
+	const acp = HARNESS_IDS.filter(id => capabilitiesOf(id).savedSecrets === "command-env");
+	assert.deepEqual([...acp].sort(), ["claude", "codex", "opencode"]);
+	assert.equal(capabilitiesOf("windlass").savedSecrets, "env-lists");
+	for (const id of acp) {
+		// A session's first turn and a work item's builder are the same turn kind: nothing was asked or granted.
+		const env = commandSecrets(turnSecrets(building, repository, account));
+		assert.deepEqual(
+			env,
+			{ DEPLOY_KEY: "repo-agent-value", SHARED: "repo-shared-value", NOTES_TOKEN: "account-agent-value" },
+			id,
+		);
+		assert.deepEqual(env, forWindlassCommands, `${id} and Windlass differ`);
+		// A session with no repository gets the account's.
+		assert.deepEqual(commandSecrets(turnSecrets(building, [], account)), {
+			NOTES_TOKEN: "account-agent-value",
+			SHARED: "account-shared-value",
+		});
+		// Reviewers, planners (the plan critic, summaries and repository setup among them) get none.
+		for (const turn of [
+			{ planner: false, reviewer: true },
+			{ planner: true, reviewer: false },
+		]) {
+			assert.deepEqual(commandSecrets(turnSecrets(turn, repository, account)), {}, id);
+			assert.deepEqual(serverSecrets(turnSecrets(turn, repository, account)), {}, id);
+			assert.deepEqual(windlassEnvironment(turnSecrets(turn, repository, account)).env, {});
+		}
+	}
 });
 
 test("a reason that is the same every turn is marked to be said once a session", () => {

@@ -61,8 +61,13 @@ export interface HarnessCapabilities {
 	projectServerApproval: boolean;
 	/** The user's saved checks, run before the turn is called done: by Windlass as required checks, or by the platform between the agent's prompts (platform-checks.ts). */
 	checks: "required" | "platform";
-	/** Named variables withheld from commands, and credential-looking ones passed to them (`withholdEnv`, `passEnv`). */
-	envLists: boolean;
+	/**
+	 * How a building turn's saved secrets reach its commands, the repository's and the account's alike: every one in
+	 * the engine's own environment, with the names it is to keep from its commands and to pass to them ("env-lists":
+	 * `withholdEnv`, `passEnv`); or only those for the agent's commands, in the agent's environment, which its
+	 * commands inherit ("command-env": the agent has no way to keep a name from them).
+	 */
+	savedSecrets: "env-lists" | "command-env";
 	/** A home of the session's own for its commands. */
 	sessionHome: boolean;
 	/**
@@ -135,7 +140,7 @@ export const WINDLASS_CAPABILITIES: HarnessCapabilities = Object.freeze({
 	userServers: "config-file",
 	projectServerApproval: true,
 	checks: "required",
-	envLists: true,
+	savedSecrets: "env-lists",
 	sessionHome: true,
 	usage: "tokens",
 	models: "account",
@@ -165,7 +170,7 @@ const ACP_BASE: HarnessCapabilities = Object.freeze({
 	userServers: { withheld: "it has not been shown to take them safely" },
 	projectServerApproval: false,
 	checks: "platform",
-	envLists: false,
+	savedSecrets: "command-env",
 	sessionHome: false,
 	usage: "context",
 	models: "harness",
@@ -939,7 +944,6 @@ export function sessionCapabilities(id: HarnessId | undefined): SessionCapabilit
 		cancelCall: caps.cancelCall,
 		usage: caps.usage,
 		checks: caps.checks,
-		envLists: caps.envLists,
 		platformTools: caps.platformTools,
 		reportScreenshots: caps.reportScreenshots,
 		models: caps.models,
