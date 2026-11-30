@@ -7,7 +7,13 @@ import type { HarnessId, MachineSummary, PayWithChoice, PayWithPatch } from "@co
 import { usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { useCallback, useEffect, useState } from "react";
 import type { Connections } from "../../../server/src/sandbox/connected-default.js";
-import { type ConnectionInputs, chatgptPlanUsable, connectionsOf } from "../lib/connections";
+import {
+	type ConnectionInputs,
+	anyAgentConnected,
+	chatgptPlanUsable,
+	connectionsOf,
+	defaultRefusal,
+} from "../lib/connections";
 import { useApp, useAuth } from "./app";
 import { PROVIDERS_CHANGED, readKeysAndPlans, useChatgpt, watchModelChanges } from "./hooks";
 
@@ -78,6 +84,33 @@ export function useConnections(
 	const hosted = useApp().platform.info?.profiles;
 	if (auth.profile.demo || !read.inputs || read.chatgptUnknown || !machines || !hosted) return undefined;
 	return connectionsOf(read.inputs, machines, hosted);
+}
+
+/** Whether what the account connected runs anything, as the home screen and the account menu say it. */
+export type WhatRuns =
+	| { state: "reading" }
+	| { state: "error"; error: string }
+	/** The server's default agent launches somewhere. */
+	| { state: "runs" }
+	/** No plan, key, ChatGPT sign-in or signed-in machine agent. */
+	| { state: "none" }
+	/** Something is connected, but nothing it pays for launches anywhere: the launch check's sentence. */
+	| { state: "refused"; why: string };
+
+/**
+ * Whether anything the account connected launches an agent at any place, from the one read the default agent is worked
+ * out from (`useConnections`, `connectedDefault`): `machines` is null while they are read.
+ */
+export function useWhatRuns(machines: readonly MachineSummary[] | null): WhatRuns {
+	const read = useConnectionInputs();
+	const connections = useConnections(machines, read);
+	const machinesOffered = useApp().platform.info?.machines != null;
+	if (!read.inputs && read.error) return { state: "error", error: read.error };
+	if (read.chatgptError) return { state: "error", error: read.chatgptError };
+	if (!connections || !read.inputs) return { state: "reading" };
+	const why = defaultRefusal(connections, machinesOffered);
+	if (why === null) return { state: "runs" };
+	return anyAgentConnected(read.inputs, connections.machines) ? { state: "refused", why } : { state: "none" };
 }
 
 /** How long a first read of what the default reads may take before it is said not to have answered. */

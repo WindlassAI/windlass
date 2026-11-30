@@ -38,8 +38,7 @@ import { linkProps } from "../lib/router";
 import { filterCount, type Filters } from "../lib/workspace";
 import { useApp, useAuth } from "../state/app";
 import { asking } from "../lib/items";
-import { anyAgentConnected } from "../lib/connections";
-import { useConnectionInputs } from "../state/connections";
+import { useWhatRuns } from "../state/connections";
 import { allowanceState, useFactoryLimits, useNow, type SessionsState } from "../state/hooks";
 import { LoadError, SkeletonRows } from "../components/ui";
 
@@ -67,10 +66,23 @@ export function useSavedRepositories(sessions: readonly SessionSummary[] | null)
 	return saved;
 }
 
-function AccountLine() {
+/** The link to Connections after what the account line says. */
+const connectLink = (words: string) => (
+	<>
+		{" · "}
+		<a className="link" {...linkProps({ name: "connections" })}>
+			{words}
+		</a>
+	</>
+);
+
+/**
+ * Who is signed in, and whether what they connected runs anything: as the server's default agent reads it, whichever
+ * plan, key or machine that is, so no one of them is asked for by name. `machines` is null while they are read.
+ */
+function AccountLine({ machines }: { machines: readonly MachineSummary[] | null }) {
 	const auth = useAuth();
-	// What matters is that something is connected, whichever plan or key it is: no one of them is asked for by name.
-	const { inputs } = useConnectionInputs();
+	const runs = useWhatRuns(machines);
 	const identity = useIdentity();
 	if (auth.profile.demo) {
 		return (
@@ -83,17 +95,19 @@ function AccountLine() {
 	return (
 		<p className="home-account">
 			<span className="home-account-who">{identity.name}</span>
-			{inputs === null ? (
+			{runs.state === "reading" ? (
 				<span className="tone-faint">checking connections…</span>
-			) : anyAgentConnected(inputs, []) ? (
+			) : runs.state === "runs" ? (
 				<span className="home-account-ok">Agent connected</span>
-			) : (
+			) : runs.state === "none" ? (
+				<span className="tone-faint">No plan or key connected{connectLink("Connect")}</span>
+			) : runs.state === "refused" ? (
 				<span className="tone-faint">
-					No plan or key connected ·{" "}
-					<a className="link" {...linkProps({ name: "connections" })}>
-						Connect
-					</a>
+					{runs.why}
+					{connectLink("Open Connections")}
 				</span>
+			) : (
+				<span className="tone-faint">Your connections could not be checked{connectLink("Open Connections")}</span>
 			)}
 		</p>
 	);
@@ -245,6 +259,8 @@ export interface HomeProps {
 	filters: Filters;
 	onFilters(filters: Filters): void;
 	machines: readonly MachineSummary[];
+	/** The machines as read: null while they are, so the account line waits for them. Defaults to `machines`. */
+	machinesRead?: readonly MachineSummary[] | null;
 	/** The first-run setup is on the page: the header's counts, ChatGPT line and meter are left out, having nothing in them yet. */
 	firstRun?: boolean;
 	onFirstRun?(showing: boolean): void;
@@ -258,6 +274,7 @@ export function Home({
 	filters,
 	onFilters,
 	machines,
+	machinesRead = machines,
 	firstRun = false,
 	onFirstRun,
 }: HomeProps) {
@@ -293,7 +310,7 @@ export function Home({
 							ceiling={ceiling}
 							waiting={waiting + asked}
 						/>
-						<AccountLine />
+						<AccountLine machines={machinesRead} />
 					</div>
 					<div className="ws-head-usage">
 						<UsageMeter numbers={usage} />

@@ -9,8 +9,8 @@ import { linkProps, useRoute, type Route } from "../lib/router";
 import type { Theme } from "../lib/theme";
 import { useApp } from "../state/app";
 import { useGithub } from "../state/github";
-import { anyAgentConnected } from "../lib/connections";
-import { useConnectionInputs } from "../state/connections";
+import { useWhatRuns } from "../state/connections";
+import { useMachines } from "../state/machines";
 import { shownInSettings } from "./GithubSettings";
 import { SectionMenu } from "./Nav";
 import { CheckIcon, MoonIcon, SunIcon, UserIcon, WarnIcon } from "./Icons";
@@ -58,11 +58,28 @@ function StatusRow({
 	);
 }
 
-/** Whether any plan or key is connected: no one of them is asked for by name. */
-function connectionsRow({ inputs, error }: ReturnType<typeof useConnectionInputs>): { tone: Tone; state: string } {
-	if (error) return { tone: "warn", state: "Check" };
-	if (!inputs) return { tone: "quiet", state: "checking…" };
-	return anyAgentConnected(inputs, []) ? { tone: "good", state: "connected" } : { tone: "warn", state: "Connect" };
+/**
+ * Whether what the account connected runs anything, as the server's default agent reads it (`useWhatRuns`): no one plan
+ * or key is asked for by name. Read when the menu opens, with the machines it is worked out from.
+ */
+function ConnectionsStatus({ onFollow }: { onFollow(): void }) {
+	const offered = useApp().platform.info?.machines != null;
+	const machines = useMachines(offered);
+	const runs = useWhatRuns(offered ? (machines.list ?? (machines.error ? [] : null)) : []);
+	const row: { tone: Tone; state: string } =
+		runs.state === "reading"
+			? { tone: "quiet", state: "checking…" }
+			: runs.state === "runs"
+				? { tone: "good", state: "connected" }
+				: runs.state === "none"
+					? { tone: "warn", state: "Connect" }
+					: { tone: "warn", state: "Check" };
+	return (
+		<>
+			<StatusRow name="Plans and keys" to={{ name: "connections" }} onFollow={onFollow} {...row} />
+			{runs.state === "refused" ? <p className="menu-note">{runs.why}</p> : null}
+		</>
+	);
 }
 
 function githubRow(github: ReturnType<typeof useGithub>): { tone: Tone; state: string } {
@@ -98,7 +115,6 @@ function SignedInMenu() {
 	const { auth, signOut, client, platform } = useApp();
 	const identity = useIdentity();
 	const github = useGithub();
-	const connections = useConnectionInputs();
 	const route = useRoute();
 	const [open, setOpen] = useState(false);
 	const button = useRef<HTMLButtonElement>(null);
@@ -154,14 +170,7 @@ function SignedInMenu() {
 					{auth.profile.demo ? <p className="menu-note">The demo runs a scripted model with real tool calls.</p> : null}
 					{client.kind === "mock" ? <p className="menu-note">Mock backend: nothing leaves this page.</p> : null}
 					<div className="menu-statuses">
-						{auth.profile.demo ? null : (
-							<StatusRow
-								name="Plans and keys"
-								to={{ name: "connections" }}
-								onFollow={close}
-								{...connectionsRow(connections)}
-							/>
-						)}
+						{auth.profile.demo || !open ? null : <ConnectionsStatus onFollow={close} />}
 						{github.enabled ? (
 							<StatusRow
 								name="GitHub"
