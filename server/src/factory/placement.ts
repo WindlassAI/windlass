@@ -16,7 +16,7 @@ import type {
 } from "../contract.js";
 import type { plannerMachines } from "../machines/details.js";
 import { SIZE_WEIGHT } from "../billing/meter.js";
-import { partRun, runAgent, type RunContext } from "./resolve-run.js";
+import { partRun, runAgent, runAtPlace, type RunContext } from "./resolve-run.js";
 import type { Connections } from "../sandbox/connected-default.js";
 import { PlanError, subtaskHarness } from "./feature-plan.js";
 import { retryAt, slotWait } from "./budget.js";
@@ -94,11 +94,6 @@ export interface PlacementInventory {
 	/** Account state from provider routing, when available. */
 	limited?: { machineId: string; harness: string; limitedUntil?: number; accountKey?: string }[];
 	models?: AgentModels;
-	/**
-	 * The feature's Windlass model, which a Windlass subtask with no resolved run and only an effort runs. A part with
-	 * a resolved run and no model runs the default of the place it lands on (`windlassModelAt`).
-	 */
-	featureModel?: string;
 	/**
 	 * The places (`placeKey`: "hosted", machine ids) that hold a fresh post-setup snapshot of the subtask's
 	 * repository for this user (user.ts `snapshotPlaces`): a sandbox there may skip setup. A bonus only.
@@ -217,19 +212,15 @@ export const freeMachineSlots = ({ max, busy }: Pick<ReturnType<typeof machineSl
 
 /**
  * Why the model or effort a subtask chose is not one its agent offers, by `list`; null where it is, or nothing
- * was chosen. Windlass without a model of its own runs the feature's (`featureModel`): an effort alone is held
- * to that model, and is not judged where the feature's model is not known.
+ * was chosen. Windlass without a model of its own runs `runs` (the default of its place, `windlassModelAt`): an
+ * effort alone is held to that model, and is not judged where it is not known.
  */
-export function agentModelRefusal(
-	agent: PlanSubtask["agent"],
-	list: ModelList | null | undefined,
-	featureModel?: string,
-) {
+export function agentModelRefusal(agent: PlanSubtask["agent"], list: ModelList | null | undefined, runs?: string) {
 	if (!agent || !list || (agent.model === undefined && agent.effort === undefined)) return null;
 	const machine = machineHarness(agent.harness) !== null;
-	if (agent.model === undefined && !machine && featureModel === undefined) return null;
+	if (agent.model === undefined && !machine && runs === undefined) return null;
 	try {
-		const model = chosenModel(list, agent.model ?? (machine ? undefined : featureModel));
+		const model = chosenModel(list, agent.model ?? (machine ? undefined : runs));
 		if (agent.effort !== undefined) checkItemEffort(list, model, agent.effort, machine);
 		return null;
 	} catch (error) {
@@ -247,9 +238,9 @@ export function agentModelRefusal(
 export function agentModelProblem(
 	agent: PlanSubtask["agent"],
 	list: ModelList | null | undefined,
-	featureModel?: string,
+	runs?: string,
 ): string | null {
-	return agentModelRefusal(agent, list, featureModel)?.reason ?? null;
+	return agentModelRefusal(agent, list, runs)?.reason ?? null;
 }
 
 /** A reason a place cannot run a subtask: a fragment said after the machine's name, or a whole sentence of its own. */
@@ -272,13 +263,11 @@ const machineFacts = (m: Machine): MachineFacts => ({
 });
 
 /**
- * The model a Windlass part runs at a place: its own; else, without a resolved run, the feature's (`featureModel`),
- * which may not be known yet; with a resolved run naming none, the default of that place's list (`windlassListAt`),
- * as its session is made there.
+ * The model a Windlass part runs at a place: its own (from its run as it is there, `runAtPlace`), else the default of
+ * that place's list (`windlassListAt`), as its session is made there.
  */
 function windlassModelAt(task: PlanSubtask, inventory: PlacementInventory, onMachine: boolean): string | undefined {
-	if (task.agent?.model) return task.agent.model;
-	return task.resolved ? windlassListAt(inventory.models, onMachine)?.defaultModel : inventory.featureModel;
+	return task.agent?.model ?? windlassListAt(inventory.models, onMachine)?.defaultModel;
 }
 
 /**
@@ -608,10 +597,12 @@ export function choosePlacement(
 	warm: string[] = [],
 	at = Date.now(),
 ) {
-	// A resolved run names its model or none: none runs the default of the place it lands on, as its session is made
-	// there (`windlassModelAt`), never a default read elsewhere.
-	if (task.resolved) task = { ...task, agent: runAgent(task.resolved) };
 	const candidates = [route.preferred, ...route.alternatives].map((place, i) => {
+		// The run as it is at this place (`runAtPlace`): a saved model or effort its list does not take gives way to
+		// its default; one chosen for the item or the part is judged.
+		const placed =
+			task.resolved && runAtPlace(task.resolved, windlassListAt(inventory.models, place.kind === "machine"));
+		const own = placed ? { ...task, agent: runAgent(placed) } : task;
 		let profile = task.resolved?.profile;
 		if (task.resolved && (task.resolved.place === "hosted") !== (place.kind === "hosted")) {
 			const prefer = place.kind === "hosted" ? "hosted" : place.machineId;
@@ -619,7 +610,7 @@ export function choosePlacement(
 		}
 		const needs = { ...task.needs, profile: task.needs?.profile ?? profile ?? undefined };
 		return candidate(
-			{ ...task, needs },
+			{ ...own, needs },
 			place,
 			inventory,
 			i === 0,

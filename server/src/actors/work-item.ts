@@ -462,7 +462,7 @@ async function viewOf(c: Ctx): Promise<ItemView> {
 		view.plan?.status === "proposed" &&
 		["plan_approval", "replan_approval", "single_suggested"].includes(view.question?.kind ?? "")
 	) {
-		const inventory = await placementInventory(c, stored.meta.uid, stored.item.agent?.model);
+		const inventory = await placementInventory(c, stored.meta.uid);
 		if (await take(c, { kind: "refresh_plan", version: view.plan.version, inventory, at: Date.now() }))
 			({ stored, view } = await read());
 	}
@@ -786,7 +786,7 @@ async function takeSessionFact(c: Ctx, stored: Stored, fact: Fact): Promise<void
 					if (enabled === null) throw new PlanError("The repository’s automatic approval setting could not be read.");
 					if (!enabled) throw new PlanError("Automatic approval is turned off for this repository.");
 					const parts = !item.featurePlan?.singleSuggested;
-					if (parts) fact.inventory = await placementInventory(c, meta.uid, item.agent?.model);
+					if (parts) fact.inventory = await placementInventory(c, meta.uid);
 					fact = { ...fact, by: "critic" };
 					// The order the owner's approval follows too: the plan and its parts' places first, then the CI.
 					checking = "validate the plan for approval";
@@ -1834,15 +1834,12 @@ function planRepositories({ item, meta }: Stored): Record<string, GithubId> {
 	};
 }
 
-/** `featureModel`: the feature's Windlass model, which a Windlass subtask choosing only an effort runs. */
 async function placementInventory(
 	c: Ctx,
 	uid: string,
-	featureModel: string | undefined,
 	snapshotRepository?: GithubId,
 ): Promise<PlacementInventory & { hostedCapacity: number }> {
-	const repositories = planRepositories(c.vars.stored!);
-	return { ...(await userActor(c, uid).internalPlacementInventory(repositories, snapshotRepository)), featureModel };
+	return userActor(c, uid).internalPlacementInventory(planRepositories(c.vars.stored!), snapshotRepository);
 }
 
 async function planCiBranches(c: Ctx, { item, meta }: Stored, repo?: FeatureRepoState) {
@@ -2916,12 +2913,7 @@ async function dispatchFeature(
 				kind: "place_child",
 				child: job.id,
 				key,
-				inventory: await placementInventory(
-					c,
-					meta.uid,
-					item.agent?.model,
-					crossRepo(item) ? undefined : meta.repository.id,
-				),
+				inventory: await placementInventory(c, meta.uid, crossRepo(item) ? undefined : meta.repository.id),
 				at: Date.now(),
 			});
 			return true;
@@ -3979,7 +3971,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			}
 			// A provider retry replays the delivered planner prompt, including its inventory.
 			if (effect.agent === "planner" && item.run!.step.attempt === 1) {
-				const inventory = await placementInventory(c, meta.uid, item.agent?.model);
+				const inventory = await placementInventory(c, meta.uid);
 				// Each agent's models in short: "sonnet (low/high)". The planner may propose one; the person approves it.
 				const listed = (list?: ModelList | null) =>
 					list?.models.map(m => (m.efforts.length ? `${m.id} (${m.efforts.join("/")})` : m.id));
@@ -4993,8 +4985,8 @@ export const workItem = actor({
 		internalFilePlan: async (c, input: { key: string; plan: unknown; via?: "mcp" }): Promise<string> => {
 			requireService(c);
 			try {
-				const { item, meta } = c.vars.stored!;
-				const inventory = await placementInventory(c, meta.uid, item.agent?.model);
+				const { meta } = c.vars.stored!;
+				const inventory = await placementInventory(c, meta.uid);
 				return (await take(c, { ...input, inventory, kind: "file_plan", at: Date.now() }))
 					? "Plan filed. End your turn."
 					: "This planning turn ended.";
@@ -5135,12 +5127,12 @@ export const workItem = actor({
 				}
 				if (fact.kind === "note") fact.steered = await steerNote(c, stored, fact.note);
 				if (fact.kind === "set_subtask_agent" || fact.kind === "edit_plan")
-					fact.inventory = await placementInventory(c, stored.meta.uid, stored.item.agent?.model);
+					fact.inventory = await placementInventory(c, stored.meta.uid);
 				const approving =
 					stored.item.featurePlan?.status === "proposed" &&
 					(fact.kind === "approve_plan" || (fact.kind === "answer" && fact.choice === "approve"));
 				if (approving && (fact.kind === "approve_plan" || fact.kind === "answer")) {
-					fact.inventory = await placementInventory(c, stored.meta.uid, stored.item.agent?.model);
+					fact.inventory = await placementInventory(c, stored.meta.uid);
 					if (advance(stored.item, fact).item.featurePlan?.status === "approved")
 						await checkFeatureCi(c, stored, fact.kind === "approve_plan" ? fact.bases : undefined);
 				}

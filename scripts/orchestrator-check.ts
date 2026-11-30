@@ -2661,24 +2661,24 @@ test("a re-plan can't keep a machine agent on a subtask it moves out of the hard
 	assert.match(String(fit.refused), /Claude Code runs only in Open isolation on “Mac”/);
 });
 
-test("a Windlass subtask choosing only an effort is held to the feature's model at approval", () => {
+test("a Windlass subtask choosing only an effort is held to the model its place runs at approval", () => {
 	const route = { preferred: { kind: "machine" as const, machineId: macId }, alternatives: [] };
 	const task = (effort: string) => ({
 		...proposal().subtasks[0],
 		place: { prefer: "Mac", reason: "here" },
 		agent: { harness: "windlass" as const, effort },
 	});
-	const fit = (effort: string, featureModel?: string) =>
+	// The model a part naming none runs is its place's default (`windlassListAt`), as its session is made there.
+	const fit = (effort: string, defaultModel?: string) =>
 		choosePlacement(task(effort), route, {
 			machines: plannerMachines([agentMac()]),
 			hostedProfiles: [],
-			models: { windlass: windlassModels },
-			featureModel,
+			...(defaultModel && { models: { windlass: { ...windlassModels, defaultModel } } }),
 		});
 	assert.match(String(fit("max", "gpt-5.5").refused), /Windlass: .*effort for gpt-5\.5 must be one of: medium, high/);
 	assert.match(String(fit("high", "gpt-5.5-mini").refused), /Windlass: gpt-5\.5-mini takes no reasoning effort/);
 	assert.equal(fit("high", "gpt-5.5").decision?.place.kind, "machine");
-	// The feature's model not known: the child's creation judges it.
+	// No list known: the child's creation judges it.
 	assert.equal(fit("max").decision?.place.kind, "machine");
 	// Approval refuses it with the reason, before any subtask runs.
 	const p = proposal();
@@ -2695,7 +2695,6 @@ test("a Windlass subtask choosing only an effort is held to the feature's model 
 					machines: plannerMachines([agentMac()]),
 					hostedProfiles: [],
 					models: { windlass: windlassModels },
-					featureModel: "gpt-5.5",
 				},
 			}),
 		/index: ‘Mac’: Windlass: .*effort for gpt-5\.5/,

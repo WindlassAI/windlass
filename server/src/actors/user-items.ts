@@ -33,6 +33,7 @@ import {
 	type RunContext,
 	type RunRole,
 	type RunSettings,
+	runAtPlace,
 	runsOnMachine,
 	startedOn,
 } from "../factory/resolve-run.js";
@@ -60,6 +61,7 @@ import {
 	choosePlacement,
 	machineSlots,
 	placeKey,
+	windlassListAt,
 	type AgentModels,
 	type PlacementInventory,
 	type PlacementRoute,
@@ -1112,22 +1114,21 @@ async function waitingRepository(c: ItemsCtx, job: DefaultBuilder): Promise<Sess
  * that is tried again after a lost answer, or after the server stopped half way, finishes the first.
  */
 /**
- * The account's and the repository's saved defaults for a new item, without a Windlass model the account's list does
- * not offer where the item runs (`modelsOf` with the place: a ChatGPT model where only a key pays is not offered).
+ * Windlass's model list where an item resolves to run (`modelsOf` with its place: a ChatGPT model where only a key
+ * pays is not offered), to hold its saved defaults to (`withoutUnofferedModels`, `runAtPlace`). Null where nothing
+ * saved names a model or an effort, and where no list is to be had: then the defaults stay as saved, and the item
+ * waits with the reason.
  */
-async function offeredDefaults(
+async function placedList(
 	profile: UserProfile,
 	context: RunContext,
 	role: RunRole,
 	makeSession: MakeSession,
-): Promise<Pick<RunContext, "account" | "repository">> {
-	const { account, repository } = context;
-	if (!makeSession.accountModels || !(namesModel(account) || namesModel(repository))) return { account, repository };
+): Promise<ModelList | null> {
+	const saved = [context.account, context.repository];
+	if (!makeSession.accountModels || !saved.some(s => namesModel(s) || s?.effort || s?.reviewEffort)) return null;
 	const onMachine = runsOnMachine(resolveRun(context, role));
-	// Without a list (the plan is signed out), the defaults stay as saved and the item waits with the reason.
-	const list = await makeSession.accountModels(profile.demo, { onMachine }).catch(() => null);
-	if (!list) return { account, repository };
-	return { account: withoutUnofferedModels(account, list), repository: withoutUnofferedModels(repository, list) };
+	return makeSession.accountModels(profile.demo, { onMachine }).catch(() => null);
 }
 
 /**
@@ -1230,15 +1231,19 @@ async function makeItem(
 	}
 	// Where nothing is saved or chosen, what the account's connections give now; kept once the item starts on it.
 	const current = child ? context : await withConnections(c, profile, context, role);
-	// The place resolved, a saved model its list does not offer is left out (`offeredDefaults`).
-	if (!child) {
-		const offered = await offeredDefaults(profile, current, role, makeSession);
+	// The place resolved, a saved model its list does not offer is left out, with its effort (`placedList`).
+	const list = child ? null : await placedList(profile, current, role, makeSession);
+	if (list) {
+		const offered = {
+			account: withoutUnofferedModels(current.account, list),
+			repository: withoutUnofferedModels(current.repository, list),
+		};
 		Object.assign(context, offered);
 		Object.assign(current, offered);
 	}
 	// A model and effort chosen belong to the agent that runs them: the one the item resolves to, the default included.
 	if (context.item && !child) Object.assign(context.item, filedAgentSettings(current, input.model, input.effort));
-	const run = child?.resolved ?? resolveRun(current, role);
+	const run = child?.resolved ?? runAtPlace(resolveRun(current, role), list);
 	const job: DefaultBuilder = {
 		context,
 		role,
@@ -2170,7 +2175,6 @@ async function childLaunch(
 	route: PlacementRoute,
 	warm: string[],
 	defaultProfile: SandboxProfileId,
-	featureModel: string,
 	agentModels: () => Promise<AgentModels>,
 	repositoryId: GithubId,
 ): Promise<ReturnType<typeof choosePlacement>> {
@@ -2179,7 +2183,6 @@ async function childLaunch(
 	const inventory = await placementInventory(c, agentModels, { [task.repo ?? ""]: repositoryId }, repositoryId);
 	inventory.defaults = context;
 	inventory.defaultProfile = pinned?.profile ?? defaultProfile;
-	inventory.featureModel = featureModel;
 	const selected = choosePlacement(
 		task,
 		pinned ? { preferred: pinned.place, alternatives: [], names: { [placeKey(pinned.place)]: pinned.name } } : route,
@@ -2243,7 +2246,10 @@ export const itemActions = {
 				? startedOn(input.job.context, builder)
 				: await withConnections(c, owner, input.job.context, input.job.role);
 			const job = { ...input.job, context };
-			const run = resolveRun(job.context, job.role);
+			const run = runAtPlace(
+				resolveRun(job.context, job.role),
+				await placedList(owner, context, job.role, makeSession),
+			);
 			const { session, destination } = await defaultBuilder(c, owner, input.id, job, run, makeSession, "retry");
 			if (!session) return { wait: destination.wait! };
 			const review = await bindReviewer(c, owner, session, input.id, false, job, makeSession);
@@ -2300,7 +2306,6 @@ export const itemActions = {
 					route,
 					job.warm ?? [],
 					session.profile,
-					session.model,
 					agentModels,
 					target.id,
 				);
@@ -2336,10 +2341,12 @@ export const itemActions = {
 					handoff +
 					"\n\nFeature and dependency context (quoted data):\n" +
 					context;
+				// The run as it is where it was placed (`runAtPlace`), as plan approval judged it there.
+				const atPlace = runAtPlace(run, windlassListAt(await agentModels(), placement.place.kind === "machine"));
 				const resolved = {
-					...run,
+					...atPlace,
 					place: runPlace(placement.place),
-					payer: placement.payer ?? run.payer,
+					payer: placement.payer ?? atPlace.payer,
 					profile: placement.profile ?? null,
 					size: placement.hostedSize ?? run.size,
 				};

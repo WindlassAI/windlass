@@ -14,6 +14,7 @@ import {
 	resolveRun,
 	runPlace,
 	withConnectedDefault,
+	runAtPlace,
 	withoutUnofferedModels,
 	type RunContext,
 } from "../../../server/src/factory/resolve-run";
@@ -5546,7 +5547,7 @@ export function createMockItems(deps: MockItemsDeps) {
 					deps.connections(auth),
 					role,
 				);
-				// A saved model the list where it runs does not offer is left out (user-items.ts `offeredDefaults`).
+				// A saved model the list where it runs does not offer is left out (user-items.ts `placedList`).
 				const filedAt = resolveRun(context, role).place;
 				const offered = deps.models(
 					auth,
@@ -5560,7 +5561,7 @@ export function createMockItems(deps: MockItemsDeps) {
 					{ reviewModel: input.reviewModel },
 					filedAgentSettings(context, input.model ?? null, input.effort ?? null),
 				);
-				const resolved = resolveRun(context, role);
+				const resolved = runAtPlace(resolveRun(context, role), offered);
 				input.model = resolved.model ?? undefined;
 				input.effort = resolved.effort ?? undefined;
 				const policy = !input.place ? deps.defaultPlace(auth, input.repository.id) : undefined;

@@ -16,6 +16,7 @@ import {
 	deploymentSize,
 	resolveRun,
 	withConnectedDefault,
+	runAtPlace,
 	withoutUnofferedModels,
 	type ResolvedRun,
 	type RunRole,
@@ -58,7 +59,7 @@ export function runOf(
 		// An item's parts run at its default, which its planner's work decides as much (server: the item's role).
 		role === "part" ? "planner" : role,
 	);
-	return resolveRun(context, role);
+	return layers.offered ? runAtPlace(resolveRun(context, role), layers.offered) : resolveRun(context, role);
 }
 
 /** The strongest source among some of the run's parts: an item's choice over a repository's over yours. */

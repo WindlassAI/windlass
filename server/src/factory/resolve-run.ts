@@ -185,8 +185,9 @@ export function startedOn(context: RunContext, builder: { place: SandboxPlace; h
 
 /**
  * A saved default with any Windlass model the account's list no longer offers left out, so the next layer's model
- * applies. The repository and Settings pages already say such a default is ignored (web/src/lib/repositories.ts,
- * `startingChoices`); without this, an item filed under it would wait on a model that cannot be had.
+ * applies, and the effort saved with it too: a saved effort belongs to its saved model. The repository and Settings
+ * pages already say such a default is ignored (web/src/lib/repositories.ts, `startingChoices`); without this, an item
+ * filed under it would wait on a model that cannot be had.
  */
 export function withoutUnofferedModels(settings: RunSettings | undefined, list: ModelList): RunSettings | undefined {
 	if (!settings) return settings;
@@ -194,9 +195,34 @@ export function withoutUnofferedModels(settings: RunSettings | undefined, list: 
 	if (offered(settings.model) && offered(settings.reviewModel)) return settings;
 	return {
 		...settings,
-		...(!offered(settings.model) && { model: null }),
-		...(!offered(settings.reviewModel) && { reviewModel: null }),
+		...(!offered(settings.model) && { model: null, effort: null }),
+		...(!offered(settings.reviewModel) && { reviewModel: null, reviewEffort: null }),
 	};
+}
+
+/**
+ * Windlass's run as it is at a place whose model list is `list` (`modelsOf` there): the one rule for filing, plan
+ * approval and launch. What the person chose for this item or part (`sources` "item") stays, to be judged. What came
+ * from a saved default gives way:
+ * - a saved model the list does not offer falls to the place's default, and the saved effort goes with it;
+ * - a saved effort the model that runs does not take is dropped.
+ * Another agent's run, and any run where the list is not known, is as resolved.
+ */
+export function runAtPlace(run: ResolvedRun, list: ModelList | null | undefined): ResolvedRun {
+	if (!list || !usesAccountModels(run.agent)) return run;
+	const sources = { ...run.sources };
+	let { model, effort, payer } = run;
+	if (model && sources.model !== "item" && !list.models.some(candidate => candidate.id === model)) {
+		model = null;
+		sources.model = "deployment";
+		payer = windlassProvider(list.defaultModel) ? "key" : "windlass";
+		sources.payer = "deployment";
+		if (sources.effort !== "item") effort = null;
+	}
+	const takes = list.models.find(candidate => candidate.id === (model ?? list.defaultModel))?.efforts;
+	if (effort && sources.effort !== "item" && takes && !takes.includes(effort)) effort = null;
+	if (effort === null && run.effort !== null) sources.effort = "deployment";
+	return { ...run, model, effort, payer, sources };
 }
 
 /**
