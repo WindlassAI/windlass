@@ -49,6 +49,7 @@ export function summaryOf(meta: SessionMeta): SessionSummary {
 						role: meta.origin.role ?? "builder",
 						subtaskScreenshots: meta.origin.subtaskScreenshots,
 						...(meta.origin.planCritic && { planCritic: true }),
+						...(meta.origin.planner && { planner: true }),
 					},
 				}
 			: {}),
