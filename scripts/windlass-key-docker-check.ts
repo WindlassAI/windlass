@@ -11,6 +11,7 @@ import { modelRelayResponse, type RelayRouteDeps } from "../server/src/model-rel
 import { docker } from "../server/src/sandbox/docker.js";
 import { BodyBudget, RelayLimiter, UserRate, openRelayLease } from "../server/src/sandbox/relay-leases.js";
 import { DockerSandboxHandle } from "../server/src/sandbox/sandboxes.js";
+import { unpaidTurn } from "../server/src/sandbox/harnesses.js";
 import { SandboxWindlass } from "../server/src/sandbox/turn.js";
 import { sealCredentialTransit } from "../server/src/credentials/transit.js";
 import { reportedModelUsage } from "../server/src/usage.js";
@@ -276,10 +277,7 @@ try {
 	}
 	for (provider of MODEL_PROVIDERS) {
 		const input = { prompt: "Say Hello.", model: provider + "/" + models[provider] };
-		await assert.rejects(
-			agent.runTurn(handle, input),
-			/Nothing was handed to this Windlass turn to pay for its model: check what is connected on Connections\./,
-		);
+		await assert.rejects(agent.runTurn(handle, input), { message: unpaidTurn("windlass") });
 		const spending: number[] = [];
 		const receipts: string[] = [];
 		const result = await agent.runTurn(handle, {

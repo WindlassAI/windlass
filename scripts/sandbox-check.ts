@@ -62,6 +62,7 @@ import {
 import type { SignInMaterial } from "../server/src/signin/material.js";
 import { sessionSandboxInput } from "../server/src/actors/internal.js";
 import { DockerWindlass } from "../server/src/sandbox/windlass.js";
+import { unpaidTurn } from "../server/src/sandbox/harnesses.js";
 import { sleep as wait } from "./check-wait.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -2540,7 +2541,7 @@ PYTHON`);
 			const refusedMs = Date.now() - started;
 			expect(
 				"an unscripted turn with no key or plan is refused before Windlass starts, with the Connections sentence",
-				/on Connections to run Windlass here/.test(refusal) && refusedMs < 5000,
+				refusal === unpaidTurn("windlass") && refusedMs < 5000,
 				`${refusal} (${refusedMs} ms)`,
 			);
 			expect(
