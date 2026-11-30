@@ -13,7 +13,7 @@ import {
 import { reportedModelUsage } from "../usage.js";
 import type { TurnUsage, WindlassEvent } from "../contract.js";
 import { isReservedServerName } from "../personal-servers.js";
-import { NO_REDACTION, type Redactor } from "../repo-secrets.js";
+import { NO_REDACTION, type Redactor, withoutOwnSignIn } from "../repo-secrets.js";
 import { windlassChecks } from "../repository-checks.js";
 import {
 	type ConfigServer,
@@ -56,7 +56,7 @@ import {
 	randomId,
 } from "./provider.js";
 import { hostedKeyEnv, redactKeyLease, windlassPlanEnv } from "./hosted-keys.js";
-import { unpaidTurn, windlassProvider } from "./harnesses.js";
+import { unpaidTurn, WINDLASS_CAPABILITIES, windlassProvider } from "./harnesses.js";
 import { openModelKeyRelay, rotatePlanToken, turnTokenFilePath, writePlanPlaceholder } from "./token-file.js";
 import { config } from "../config.js";
 import { errorText, sleep } from "../util.js";
@@ -326,6 +326,8 @@ class Turn {
 	private takenUp = false;
 	/** The turn's key or plan relay lease, closed when the turn ends. */
 	private keyLease: import("./provider.js").KeyTurnRelay | undefined;
+	/** The saved secrets Windlass was not started with: its turn's key variable has the name (`ownSignIn`). */
+	private ownSignIn: string[] = [];
 	/** A plan relay on a machine that a restarted server can take up (`TurnSandbox.resumePlanRelay`); null otherwise. */
 	private planLease: import("./provider.js").PlanRelayLease | null = null;
 	private processEnd: ProcessEnd | null = null;
@@ -552,8 +554,15 @@ class Turn {
 					...(scriptPath === null ? {} : { WINDLASS_ACP_SCRIPT: scriptPath }),
 				};
 				// The repository's secrets that Windlass may have, for the MCP servers that name them: never one of the turn's own variables.
+				// A saved secret under the key variable this turn signs in with is not handed over, and the turn says so.
+				const saved = withoutOwnSignIn(
+					input.secrets?.env ?? {},
+					WINDLASS_CAPABILITIES.ownSignIn.filter(name => name in keyEnv),
+				);
+				this.ownSignIn = saved.withheld;
+				if (saved.withheld.length) input.onOwnSignIn?.(saved.withheld);
 				const secretEnv = {
-					...Object.fromEntries(Object.entries(input.secrets?.env ?? {}).filter(([name]) => !(name in env))),
+					...Object.fromEntries(Object.entries(saved.env).filter(([name]) => !(name in env))),
 					...keyEnv,
 				};
 				this.mark("process");
@@ -993,7 +1002,8 @@ class Turn {
 			unattended: "deny",
 			// Reviewer commands use the image's read-only ~/.config/pnpm, while the engine uses its private config.
 			withholdEnv: ["WINDLASS_PROVIDER", ...(this.reviewerAgent ? ["XDG_CONFIG_HOME"] : [])],
-			passEnv: input.secrets?.passEnv ?? [],
+			// Not the key variable's name: Windlass's commands are not to be given the turn's placeholder.
+			passEnv: (input.secrets?.passEnv ?? []).filter(name => !this.ownSignIn.includes(name)),
 			requiredChecks: windlassChecks(input.checks ?? []),
 			...hostToolsMeta(this.hostTools, input.reportScreenshots, input.crossRepoPlan),
 		};

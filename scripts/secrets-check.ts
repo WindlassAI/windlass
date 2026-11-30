@@ -37,6 +37,7 @@ import {
 } from "../server/src/repo-secrets.js";
 import { isReservedSecretName, reservedSecretName } from "../server/src/contract.js";
 import { capabilitiesOf } from "../server/src/sandbox/harnesses.js";
+import { hostedKeyEnv, windlassPlanEnv } from "../server/src/sandbox/hosted-keys.js";
 import { SealError, createSealer } from "../server/src/signin/seal.js";
 import { OkReport } from "./check-report.js";
 
@@ -123,7 +124,7 @@ const reserved = [
 	"OPENCODE_PERMISSION",
 	"OPENAI_BASE_URL",
 	"INITIAL_AGENT_MODE",
-	// Git, TLS and what a program loads.
+	// Git and TLS.
 	"GIT_SSH_COMMAND",
 	"GIT_ASKPASS",
 	"GIT_CONFIG",
@@ -135,9 +136,7 @@ const reserved = [
 	"REQUESTS_CA_BUNDLE",
 	"CURL_CA_BUNDLE",
 	"OPENSSL_CONF",
-	"PYTHONPATH",
-	"RUBYOPT",
-	"JAVA_TOOL_OPTIONS",
+	"GCONV_PATH",
 ];
 const upper = (name: string) => name === name.toUpperCase();
 expect(
@@ -168,9 +167,27 @@ const allowed = [
 	"OPENAI_API_KEY",
 	"GEMINI_API_KEY",
 	"OPENROUTER_API_KEY",
+	// What only a person's own commands load: no agent and no helper of the platform's is such a program.
+	"PYTHONPATH",
+	"PYTHONSTARTUP",
+	"PYTHONHOME",
+	"PYTHONINSPECT",
+	"PYTHONUSERBASE",
+	"PYTHONWARNINGS",
+	"PERL5OPT",
+	"PERL5LIB",
+	"PERLLIB",
+	"RUBYOPT",
+	"RUBYLIB",
+	"RUBYGEMS_GEMDEPS",
+	"GEM_HOME",
+	"GEM_PATH",
+	"JAVA_TOOL_OPTIONS",
+	"JDK_JAVA_OPTIONS",
+	"DOTNET_STARTUP_HOOKS",
 ];
 expect(
-	"names that only look like them, a GitHub token, npm's settings and model keys are taken on both paths",
+	"names that only look like them, a GitHub token, npm's settings, model keys and what an interpreter loads are taken on both paths",
 	allowed.every(
 		name => cleanSecretName(name) === name && validRequestedSecretName(name) === upper(name) && upper(name),
 	),
@@ -205,15 +222,32 @@ expect(
 			new SecretRedactor(rows).text(rows[1]!.value) === secretMark("CODEX_CONFIG"),
 	);
 	const env = secretEnvironment(given);
-	const kept = (id: "windlass" | "claude" | "codex" | "opencode") =>
+	const kept = (id: "claude" | "codex" | "opencode") =>
 		Object.keys(withoutOwnSignIn(env, capabilitiesOf(id).ownSignIn).env).join();
 	expect(
 		"an agent is not handed the name it would sign in with, and the other agents are",
 		kept("claude") === "OPENAI_API_KEY,DEPLOY_KEY" &&
 			kept("codex") === "ANTHROPIC_API_KEY,DEPLOY_KEY" &&
-			kept("opencode") === "DEPLOY_KEY" &&
-			kept("windlass") === "ANTHROPIC_API_KEY,OPENAI_API_KEY,DEPLOY_KEY",
-		[kept("claude"), kept("codex"), kept("opencode"), kept("windlass")].join(" | "),
+			kept("opencode") === "DEPLOY_KEY",
+		[kept("claude"), kept("codex"), kept("opencode")].join(" | "),
+	);
+	// Windlass reads the key variable of the provider its turn names: the one a key-paid turn sets, none on a plan.
+	const lease = { placeholder: "wlp-model.fixture", env: { WINDLASS_MODEL_BASE_URL: "http://127.0.0.1:1" } } as never;
+	const windlass = (turnSets: Record<string, string>) =>
+		withoutOwnSignIn(
+			env,
+			capabilitiesOf("windlass").ownSignIn.filter(name => name in turnSets),
+		).withheld.join();
+	expect(
+		"Windlass is not handed the key variable its turn signs in with, by the same rule, and is on a plan",
+		windlass(hostedKeyEnv("windlass", { provider: "openai" }, lease)) === "OPENAI_API_KEY" &&
+			windlass(hostedKeyEnv("windlass", { provider: "anthropic" }, lease)) === "ANTHROPIC_API_KEY" &&
+			windlass(windlassPlanEnv(lease, "/run/token.json")) === "" &&
+			(["openai", "anthropic", "google", "openrouter"] as const).every(provider =>
+				Object.keys(hostedKeyEnv("windlass", { provider }, lease)).some(name =>
+					capabilitiesOf("windlass").ownSignIn.includes(name),
+				),
+			),
 	);
 	expect(
 		"its line says what was withheld, from whom and why",

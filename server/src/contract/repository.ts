@@ -351,11 +351,13 @@ export interface VerifiedFlag {
  * Names no secret may have, saved under Secrets or asked for by an agent: a variable of the name would change how
  * the sandbox, an agent or the platform's own commands run. A secret goes into the environment of the setup
  * command, of the agent and of its commands, so these would decide where programs are found and loaded (`PATH`,
- * `LD_*`, `PYTHONPATH`, `NODE_*`), how a shell starts (`BASH_ENV`, `ENV`), where an agent keeps its settings and
+ * `LD_*`, `NODE_*`), how a shell starts (`BASH_ENV`, `ENV`), where an agent keeps its settings and
  * whom it signs in to (`CLAUDE_*`, `CODEX_*`, `OPENCODE_*`, `ANTHROPIC_BASE_URL`), how git and TLS connect
  * (`GIT_SSH_COMMAND`, `GIT_CONFIG_*`, `SSL_CERT_FILE`, the proxy variables), or are the platform's own (`WLP_*`).
  * `DOCKER_*` is refused because the local Docker layer hands a value to `docker exec` through the client's own
- * environment. Allowed on purpose: `GH_TOKEN`, `GITHUB_TOKEN` and `NPM_CONFIG_*` (the platform's git and publish
+ * environment. Only what would break the platform or an agent itself is refused, not what a person may want for
+ * their own commands: `PYTHONPATH`, `RUBYOPT`, `JAVA_TOOL_OPTIONS` and the like are allowed (no agent is a Python,
+ * Ruby, Perl, Java or .NET program, and the platform's Python helpers run isolated, `python3 -I`). Allowed on purpose too: `GH_TOKEN`, `GITHUB_TOKEN` and `NPM_CONFIG_*` (the platform's git and publish
  * never run with a secret), and the model keys an application's tests need (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
  * ...), which an agent that would sign in with one is not handed (`HarnessCapabilities.ownSignIn`).
  */
@@ -417,23 +419,6 @@ const RESERVED_NAMES = [
 	"SSLKEYLOGFILE",
 	"CURL_HOME",
 	"GCONV_PATH",
-	"PYTHONPATH",
-	"PYTHONSTARTUP",
-	"PYTHONHOME",
-	"PYTHONINSPECT",
-	"PYTHONUSERBASE",
-	"PYTHONWARNINGS",
-	"PERL5OPT",
-	"PERL5LIB",
-	"PERLLIB",
-	"RUBYOPT",
-	"RUBYLIB",
-	"RUBYGEMS_GEMDEPS",
-	"GEM_HOME",
-	"GEM_PATH",
-	"JAVA_TOOL_OPTIONS",
-	"JDK_JAVA_OPTIONS",
-	"DOTNET_STARTUP_HOOKS",
 	"ANTHROPIC_AUTH_TOKEN",
 	"ANTHROPIC_BASE_URL",
 	"ANTHROPIC_MODEL",

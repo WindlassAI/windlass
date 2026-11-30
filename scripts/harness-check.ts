@@ -645,11 +645,6 @@ assert.equal(
 		"NODE_EXTRA_CA_CERTS",
 		"REQUESTS_CA_BUNDLE",
 		"CURL_CA_BUNDLE",
-		"PYTHONPATH",
-		"PYTHONSTARTUP",
-		"PERL5OPT",
-		"PERL5LIB",
-		"RUBYOPT",
 		"ANTHROPIC_AUTH_TOKEN",
 		"OPENAI_BASE_URL",
 		"CLAUDE_CODE_USE_BEDROCK",
@@ -659,7 +654,6 @@ assert.equal(
 		"DYLD_INSERT_LIBRARIES",
 		"NODE_OPTIONS",
 		"FTP_PROXY",
-		"JAVA_TOOL_OPTIONS",
 		"OPENSSL_CONF",
 		"GIT_SSL_CAINFO",
 		"SSH_ASKPASS",
@@ -667,7 +661,16 @@ assert.equal(
 		assert.equal(requestSecret({ ...args, name }, false, redactor).request, undefined);
 	}
 	// What a person may save under Secrets an agent may ask for: one rule (`isReservedSecretName`).
-	for (const name of ["GITHUB_TOKEN", "GH_TOKEN", "NPM_CONFIG_REGISTRY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"])
+	for (const name of [
+		"GITHUB_TOKEN",
+		"GH_TOKEN",
+		"NPM_CONFIG_REGISTRY",
+		"ANTHROPIC_API_KEY",
+		"OPENAI_API_KEY",
+		"PYTHONPATH",
+		"RUBYOPT",
+		"JAVA_TOOL_OPTIONS",
+	])
 		assert.equal(requestSecret({ ...args, name }, false, redactor).request?.name, name);
 	assert.equal(requestSecret(args, true, redactor).request, undefined);
 	assert.equal(requestSecret({ ...args, why: "" }, false, redactor).request, undefined);

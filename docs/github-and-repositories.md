@@ -747,8 +747,9 @@ shows them again.
   `WLP_*`, `WINDLASS_*`, `PATH`, `HOME`, `LD_*`, `XDG_*`, `BUN_*`, `NODE_*`, `BASH_*`, `ENV`, `IFS`, `DOCKER_*`,
   `E2B_*`, the locale and proxy variables, an agent's own settings (`CLAUDE_*`, `CODEX_*`, `OPENCODE_*`,
   `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_CUSTOM_HEADERS`, `OPENAI_BASE_URL`),
-  git and TLS plumbing (`GIT_SSH_COMMAND`, `GIT_CONFIG_*`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, ...) and what an
-  interpreter loads (`PYTHONPATH`, `RUBYOPT`, `JAVA_TOOL_OPTIONS`, ...). One list holds for Secrets and for a
+  and git and TLS plumbing (`GIT_SSH_COMMAND`, `GIT_CONFIG_*`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, ...). What only
+  a person's own commands load is allowed (`PYTHONPATH`, `RUBYOPT`, `JAVA_TOOL_OPTIONS`, ...): no agent is such a
+  program, and the platform's Python helpers run isolated (`python3 -I`). One list holds for Secrets and for a
   name an agent asks for (`isReservedSecretName`, `server/src/contract/repository.ts`). `GH_TOKEN`, `GITHUB_TOKEN`
   and `NPM_CONFIG_*` are allowed: the platform's own git and publish never run with a secret, so they only reach
   the setup command and the agent's commands, as the person chose. A row saved before its name was reserved is
@@ -769,8 +770,9 @@ shows them again.
   (`ownSignIn` in the agent's record: Claude Code `ANTHROPIC_API_KEY`; Codex `OPENAI_API_KEY`; OpenCode those two,
   `GEMINI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY` and `OPENROUTER_API_KEY`), hosted and on a machine alike, so it
   keeps paying through the relay; its commands and the platform's checks do not get it either, and the timeline
-  says so once a session. The other agents get it. Windlass signs in with the key variable its turn sets, which
-  takes the place of a saved secret of that name.
+  says so once a session. The other agents get it. Windlass is held to the same rule for the key variable its
+  key-paid turn sets (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `OPENROUTER_API_KEY`, by provider);
+  on a plan it signs in with none of them and is handed all.
 - **Windlass** gets them in its own environment. It keeps credential-looking names from the commands it
   sandboxes (its `packages/core/src/sandbox/policy.ts`) unless the session opener passes them, so the platform
   names every secret in `passEnv` with each `session/new` and `session/resume` (`windlassEnvironment`; names only,

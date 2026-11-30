@@ -69,7 +69,8 @@ export interface HarnessCapabilities {
 	savedSecrets: "pass-list" | "inherited";
 	/**
 	 * The variables the agent reads as its own sign-in. A saved secret of such a name is not put in its environment
-	 * (`withoutOwnSignIn`, repo-secrets.ts): with it the agent would stop paying through the platform's relay. None of
+	 * (`withoutOwnSignIn`, repo-secrets.ts), and the timeline says so: with it the agent would stop paying through
+	 * the platform's relay. None of
 	 * these agents has a setting that gives a variable to its commands and not to itself without writing the value
 	 * to a file or into its configuration, so its commands do not get it either.
 	 */
@@ -147,8 +148,9 @@ export const WINDLASS_CAPABILITIES: HarnessCapabilities = Object.freeze({
 	projectServerApproval: true,
 	checks: "required",
 	savedSecrets: "pass-list",
-	// Windlass signs in with the key variable the turn sets, which takes the place of a secret of that name (sandbox/turn.ts).
-	ownSignIn: [],
+	// Its key variable for each provider (hosted-keys.ts). It reads the one of the provider its turn names, so only
+	// the one a key-paid turn sets is withheld (sandbox/turn.ts); on a plan it signs in with none of them.
+	ownSignIn: ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"],
 	sessionHome: true,
 	usage: "tokens",
 	models: "account",

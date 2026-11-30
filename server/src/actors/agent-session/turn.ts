@@ -810,6 +810,13 @@ function notYetSaid(meta: SessionMeta, names: readonly string[]): string[] {
 	return fresh;
 }
 
+/** Says once a session, for any agent, which saved secrets it was not handed because it would sign in with them. */
+const ownSignInSaid = (c: Ctx, t: TurnScope) => (names: string[]) => {
+	if (!t.open) return;
+	for (const name of notYetSaid(t.meta, names))
+		note(c, t.turn, "warn", ownSignInNote(name, harnessName(t.meta.harness)));
+};
+
 /** Opens the turn's secrets and its sandbox. An environment build's turn ends here (it throws). */
 export async function openTurnSandbox(c: Ctx, t: TurnScope, layer: SandboxLayer): Promise<SandboxHandle> {
 	const { meta, active, turn, signal, run, requested } = t;
@@ -1585,10 +1592,7 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 	const result = await runOrSetUp(t, l, {
 		...launchInput(t, l),
 		...(item && { unattended: true }),
-		onOwnSignIn: names => {
-			if (!t.open) return;
-			for (const name of notYetSaid(meta, names)) note(c, turn, "warn", ownSignInNote(name, harnessName(meta.harness)));
-		},
+		onOwnSignIn: ownSignInSaid(c, t),
 		...(ownServers && {
 			servers: held.servers,
 			// A reason that is the same every turn (a server set to be asked about) is said once a session.
@@ -1841,6 +1845,7 @@ function windlassInputOf(
 		crossRepoPlan: planning && item?.crossRepoPlan === true,
 		onPlan: l.filePlan(),
 		script: meta.demo ? layer.windlass.demoScript(t.text, turn) : undefined,
+		onOwnSignIn: ownSignInSaid(c, t),
 		onEvent: event => {
 			if (!t.open) return;
 			const used = t.watch && reportedModelUsage(event);
