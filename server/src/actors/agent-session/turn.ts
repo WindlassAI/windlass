@@ -5,7 +5,7 @@ import { SETUP_TURN_MS } from "../user-readiness.js";
 import { isGuide } from "../../repo-setup/guide-check.js";
 import { SetupPhase, setupAccounting } from "../../repo-setup/phase.js";
 import { REVIEW_MS, PUBLISH_MS, reviewSetup } from "../../repo-setup/review.js";
-import { publishSetup, type SetupTurn } from "../../repo-setup/publish.js";
+import { publishSetup, SetupUnopenedProblem, type SetupTurn } from "../../repo-setup/publish.js";
 import { privateLine, type AcceptedDraft } from "../../repo-setup/filing.js";
 import { openNote } from "../../repo-setup/notes.js";
 import { fileReadiness } from "../../factory/readiness-filing.js";
@@ -118,7 +118,7 @@ import type { Ctx, SessionMeta, ActiveTurn, HeldSecrets } from "./state.js";
 import { runnerLink, layerOf, machineOf } from "./runner.js";
 import { publish } from "./summary.js";
 import { platformNotes, saveBackup, dropWorkspace } from "./workspace.js";
-import { shellQuote } from "../../util.js";
+import { errorText, shellQuote } from "../../util.js";
 import {
 	tail,
 	TurnProblem,
@@ -1634,14 +1634,26 @@ async function publishSetupGuides(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 	const { meta, signal } = t;
 	const { setup, setupTurn, accepted } = l;
 	if (!setup || !setupTurn || !accepted) return;
+	if (!accepted.files.size) {
+		// Only when the requested guides were all left out (review.ts): why is the run's outcome.
+		note(c, t.turn, "info", `Nothing was published. ${(accepted.leftOut ?? []).join("; ")}.`);
+		setup.result = accepted.score;
+		await persist(c);
+		return;
+	}
 	const { noteIds } = setupTurn.request;
 	if (noteIds.length) await secretsActor(c, meta.uid, meta.sessionId).internalSetupNoteFiles(meta.sessionId, noteIds);
 	t.setupStage = "publish";
-	const publication = await publishSetup(
-		setupTurn,
-		accepted,
-		AbortSignal.any([signal, AbortSignal.timeout(PUBLISH_MS)]),
-	);
+	// Its own limit ends before the turn's (which stops it as a person would), so that running out of time says so.
+	const limit = Math.max(1000, Math.min(PUBLISH_MS, t.turnEndsAt - Date.now() - 5000));
+	const publication = await publishSetup(setupTurn, accepted, signal, limit).catch(async (error: unknown) => {
+		// The commit is at GitHub without a pull request that shows it: the next run takes it up.
+		if (error instanceof SetupUnopenedProblem)
+			await userActor(c, meta.uid)
+				.internalSetupPushed(meta.sessionId, error.unopened)
+				.catch((saving: unknown) => c.log.warn({ msg: "unopened setup push not recorded", error: errorText(saving) }));
+		throw error;
+	});
 	t.setupStage = "record";
 	if (!publication) note(c, t.turn, "info", "The guides are already up to date: nothing was published.");
 	else

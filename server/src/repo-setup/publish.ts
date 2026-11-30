@@ -1,7 +1,19 @@
-import type { GithubApp } from "../github/app.js";
-import { infoOf, NothingChanged, publishWork, sessionRepository, type StoredRepository } from "../github/publish.js";
+import { GithubError, type GithubApp } from "../github/app.js";
+import { refHead } from "../github/feature.js";
+import { SETUP_BRANCH } from "../github/ids.js";
+import {
+	cutShort,
+	infoOf,
+	NothingChanged,
+	PullProblem,
+	publishWork,
+	sessionRepository,
+	type StoredRepository,
+} from "../github/publish.js";
+import { GithubProblem } from "../github/problem.js";
 import type { StoredConnection } from "../github/repos.js";
 import type { OutgoingListing } from "../github/git.js";
+import { freeName } from "../codehost/branch.js";
 import type { GithubId } from "../contract.js";
 import type { SandboxHandle } from "../sandbox/api.js";
 import { commitObjectRefusal, parseChanges, setupCommitRefusal } from "./commit-check.js";
@@ -15,7 +27,28 @@ import {
 	type AcceptedDraft,
 } from "./filing.js";
 import { isGuide } from "./guide-check.js";
-import type { DraftRequest, SetupNote, SkillFiling } from "./types.js";
+import type { DraftRequest, SetupNote, SetupUnopened, SkillFiling } from "./types.js";
+
+/**
+ * The most a publication may take: the GitHub API calls around it (a few, each at most 20 s, ordinarily well under
+ * one), the build's shallow fetch and commit (at most 3 minutes, git.ts `CLONE_TIMEOUT_MS`) and the push (at most
+ * 70 s, `PUSH_TIMEOUT_MS`). The setup turn keeps this much of its limit for it (review.ts).
+ */
+export const PUBLISH_MS = 5 * 60_000;
+
+/** Thrown when the setup commit reached its branch and GitHub opened no pull request: what to record for the next run. */
+export class SetupUnopenedProblem extends GithubProblem {
+	constructor(
+		problem: GithubProblem,
+		readonly unopened: SetupUnopened,
+		open: boolean,
+	) {
+		super(
+			problem.code,
+			`${problem.message} The guides are on ${unopened.branch}: the next setup run ${open ? "takes them up" : "opens the pull request for them"}.`,
+		);
+	}
+}
 
 /** The link a publish with skills adds for Claude Code, and its target. */
 const CLAUDE_SKILLS = ".claude/skills";
@@ -43,6 +76,8 @@ export interface SetupTurn {
 	redact(text: string): string;
 	/** What the turn's filings have read of the repository so far (`scanSetupRepository`). */
 	scan?: SetupScan;
+	/** The day a new setup branch is named for (YYYYMMDD); today's, in UTC, when absent. */
+	day?: string;
 }
 
 /** The most a setup turn reads of the repository at its pinned commit, over all its filings. */
@@ -258,48 +293,79 @@ export function setupBodies(
 	};
 }
 
-export async function publishSetup(turn: SetupTurn, draft: AcceptedDraft, signal: AbortSignal) {
+export async function publishSetup(
+	turn: SetupTurn,
+	draft: AcceptedDraft,
+	stop: AbortSignal,
+	limitMs: number = PUBLISH_MS,
+) {
 	const { app, connection, repository, sandbox, request, sessionId, commit } = turn;
+	const signal = AbortSignal.any([stop, AbortSignal.timeout(limitMs)]);
 	const resolved = await sessionRepository(app, connection, repository, "write");
-	const available = await app.withToken(
+	// With no setup pull request open, the commit goes on a branch of its own: a branch of an earlier publication that
+	// was closed or merged may still be there, and is never pushed over. Only a push of setup's own that opened no
+	// pull request (`SetupUnopened`) is taken up again, while its branch still ends at that push.
+	const left = request.unopened;
+	const { available, unopened, fresh } = await app.withToken(
 		resolved.installation.id,
-		{ repositoryId: repository.id, permissions: { metadata: "read", pull_requests: "read" } },
-		token => app.openSetupPull(token, repository.owner, repository.name, repository.id, repository.branch),
+		{ repositoryId: repository.id, permissions: { metadata: "read", contents: "read", pull_requests: "read" } },
+		async token => {
+			const { owner, name } = repository;
+			const available = await app.openSetupPull(token, owner, name, repository.id, repository.branch);
+			if (available) {
+				const ours = left?.branch === available.head && left.head === available.headSha;
+				return { available, unopened: ours ? left : null, fresh: null };
+			}
+			const headOf = (branch: string) =>
+				refHead(app, token, owner, name, branch).catch((error: unknown) => {
+					if (error instanceof GithubError && error.status === 404) return null;
+					throw error;
+				});
+			if (left && SETUP_BRANCH.test(left.branch) && (await headOf(left.branch)) === left.head)
+				return { available, unopened: left, fresh: null };
+			const day = turn.day ?? new Date().toISOString().slice(0, 10).replaceAll("-", "");
+			const fresh = await freeName("windlass/repo-setup-" + day, async branch => (await headOf(branch)) !== null);
+			return { available, unopened: null, fresh };
+		},
 	);
-	const branch = available?.head ?? "windlass/repo-setup-" + new Date().toISOString().slice(0, 10).replaceAll("-", "");
-	if (
-		branch === repository.branch ||
-		branch === resolved.repository.defaultBranch ||
-		!/^windlass\/repo-setup-\d{8}$/.test(branch)
-	)
+	const branch = available?.head ?? unopened?.branch ?? fresh!;
+	if (branch === repository.branch || branch === resolved.repository.defaultBranch || !SETUP_BRANCH.test(branch))
 		throw Error("The guide branch must be separate from the default branch.");
 	for (const path of draft.files.keys()) if (!safeTarget(path)) throw Error("Invalid guide path.");
 	// The platform's commit goes only on a setup branch whose head is the platform's own last publication: commits
 	// anyone else pushed there would ride along under a pull request that describes only guides.
 	const previous = request.previous;
-	if (available && (previous?.pull.number !== available.number || previous.head !== available.headSha))
+	if (available && !unopened && (previous?.pull.number !== available.number || previous.head !== available.headSha))
 		throw Error(
 			`The setup branch ${branch} has commits setup did not make. Merge or close its pull request, then run setup again.`,
 		);
 	// A collection of draft files replaces the previous publication, including files dropped by the reviewer.
+	const prior = unopened ?? (available ? previous : null);
 	const restored: string[] = [];
-	if (available && previous) {
-		restored.push(...previous.files.filter(path => !draft.files.has(path)));
-		if (previous.linkedToClaude && !draft.skills.size) restored.push(CLAUDE_SKILLS);
+	if (prior) {
+		restored.push(...prior.files.filter(path => !draft.files.has(path)));
+		if (prior.linkedToClaude && !draft.skills.size) restored.push(CLAUDE_SKILLS);
 		if (restored.some(path => !safeTarget(path) || (path !== CLAUDE_SKILLS && !isGuide(path))))
 			throw Error("The earlier draft changed. Review the pull request before changing this repository again.");
 	}
 	// The transport user makes the commit from the accepted bytes, on the parent, with the platform's author and
 	// message (github/publish.ts `pushBuilt`): no file, commit or git setting of the sandbox's user takes part. Git's
 	// listing of what it made is checked against the draft all the same before anything is pushed (commit-check.ts).
-	const parent = available ? available.headSha : commit;
+	const pushedBefore = available?.headSha ?? unopened?.head ?? null;
+	const parent = pushedBefore ?? commit;
 	const links = new Map(draft.skills.size ? [[CLAUDE_SKILLS, SKILLS_LINK]] : []);
 	let linked = false;
 	const check = (
 		listing: OutgoingListing,
 		made: { head: string; author: { name: string; email: string }; message: string },
 	) => {
-		linked = parseChanges(listing.changes)?.get(CLAUDE_SKILLS)?.to?.mode === "120000";
+		const changes = parseChanges(listing.changes);
+		linked = changes?.get(CLAUDE_SKILLS)?.to?.mode === "120000";
+		// Filing judged links on the commit setup read; the setup branch may be older and still have a link there.
+		if (pushedBefore)
+			for (const [path, change] of changes ?? [])
+				if ((change.from === "120000" || change.from === "160000") && !restored.includes(path))
+					return `${path} is still a ${change.from === "120000" ? "symbolic link" : "submodule"} on the setup branch ${branch}, which setup does not replace, though it is not one in the commit setup read. ${available ? `Merge or close pull request #${available.number}` : `Delete the branch ${branch}`}, then run setup again.`;
 		const refused =
 			setupCommitRefusal(listing, { head: made.head, parent, files: draft.files, links, restored }) ??
 			commitObjectRefusal(listing.commit, { parent, author: made.author, message: made.message });
@@ -307,9 +373,15 @@ export async function publishSetup(turn: SetupTurn, draft: AcceptedDraft, signal
 	};
 	const { body, privateBody } = setupBodies(draft, turn);
 	const pull = available ? infoOf(available, request.previous?.pull.pushedAt ?? Date.now(), "") : null;
-	signal.throwIfAborted();
+	if (signal.aborted)
+		throw new GithubProblem(
+			"github_failed",
+			`Nothing was pushed. ${cutShort({ signal, timeLimitMs: limitMs }, "before the commit was made")}`,
+		);
+	const keptLink = !!(draft.skills.size && prior?.linkedToClaude);
 	const result = await publishWork({
 		signal,
+		timeLimitMs: limitMs,
 		app,
 		connection,
 		repository,
@@ -317,7 +389,7 @@ export async function publishSetup(turn: SetupTurn, draft: AcceptedDraft, signal
 		sessionId,
 		branch,
 		pull,
-		pushed: available?.headSha ?? null,
+		pushed: pushedBefore,
 		retitle: true,
 		shownIsEnough: true,
 		message: { title: "Add repository guides", commit: "docs: add repository guides", body },
@@ -336,15 +408,22 @@ export async function publishSetup(turn: SetupTurn, draft: AcceptedDraft, signal
 		},
 	}).catch(error => {
 		if (error instanceof NothingChanged) return null;
+		// The commit is on the branch, and no pull request shows it: the next run opens one for it rather than strand it.
+		if (error instanceof PullProblem && error.head)
+			throw new SetupUnopenedProblem(
+				error,
+				{
+					branch,
+					head: error.head,
+					files: [...draft.files.keys()],
+					linkedToClaude: keptLink || linked || undefined,
+				},
+				!!available,
+			);
 		throw error;
 	});
 	// Every accepted file already has its bytes at the commit setup started from: there is nothing to propose.
 	if (!result) return null;
-	const keptLink = !!(
-		draft.skills.size &&
-		request.previous?.linkedToClaude &&
-		request.previous.pull.number === available?.number
-	);
 	return {
 		pull: result.pull,
 		linkedToClaude: keptLink || linked || undefined,

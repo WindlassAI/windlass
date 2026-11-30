@@ -3,7 +3,7 @@ import { dependencyHash, SHA, type TreeEntry } from "../sandbox/snapshot-key.js"
 import type { GithubId } from "../contract.js";
 import type { GitAccess, GitCredential } from "../codehost/types.js";
 import { VERIFIED_NAME, type CheckRunUpdate } from "./checks.js";
-import { decimalId, githubId, githubJsonInteger, parseGithubJson } from "./ids.js";
+import { decimalId, githubId, githubJsonInteger, parseGithubJson, SETUP_BRANCH } from "./ids.js";
 import { createPrivateKey, createSign, type KeyObject } from "node:crypto";
 import { githubClientSecret, githubConfig, githubPrivateKey } from "../config.js";
 import { redact } from "./redact.js";
@@ -1730,8 +1730,7 @@ export class GithubApp {
 			if (!Array.isArray(answer.body)) throw new Error("GitHub returned no pull request list.");
 			for (const raw of answer.body) {
 				const head = record(record(raw).head);
-				if (String(record(head.repo).id) !== String(id) || !/^windlass\/repo-setup-\d{8}$/.test(text(head.ref)))
-					continue;
+				if (String(record(head.repo).id) !== String(id) || !SETUP_BRANCH.test(text(head.ref))) continue;
 				const pull = this.pullOf(raw);
 				if (pull && pull.base === base) return pull;
 			}

@@ -11,6 +11,7 @@ import {
 	type RepositoryReadiness,
 } from "../factory/readiness.js";
 import type { SetupDiagnosis } from "../repo-setup/types.js";
+import { PUBLISH_MS, REVIEW_MS } from "../repo-setup/review.js";
 import type { SetupScan } from "../github/setup-checks.js";
 import { digest } from "../sandbox/snapshot-key.js";
 
@@ -33,7 +34,8 @@ export async function scheduleSetup(cron: Pick<ActorCron, "set" | "delete">, id:
 export const READINESS_TABLE = `CREATE TABLE IF NOT EXISTS readiness (
 	project TEXT NOT NULL, session TEXT PRIMARY KEY, at INTEGER NOT NULL, inputs TEXT, judgment TEXT, error TEXT, diagnosis TEXT)`;
 export const SETUP_TURN_MS = Math.min(config.turnTimeoutMs, 20 * 60_000);
-export const SETUP_LEASE_MS = SETUP_TURN_MS + 6 * 60_000;
+/** A draft run's whole limit (agent-session/turn.ts): the draft, then its review and publication. */
+export const SETUP_LEASE_MS = SETUP_TURN_MS + REVIEW_MS + PUBLISH_MS;
 
 type ReadinessScan = SetupScan & { ci: CiHistory | null; ciReadFailed: boolean };
 

@@ -8,10 +8,13 @@ import {
 	NOTES_TABLE,
 	PUBLICATION_TABLE,
 	readNotes,
+	readUnopened,
 	savePublication,
+	saveUnopened,
 	setupKnowledge,
+	UNOPENED_TABLE,
 } from "../repo-setup/notes.js";
-import type { DraftRequest, NoteInput, NoteDecision, SetupPublication } from "../repo-setup/types.js";
+import type { DraftRequest, NoteInput, NoteDecision, SetupPublication, SetupUnopened } from "../repo-setup/types.js";
 import { deploymentSize, resolveRun, type RunContext } from "../factory/resolve-run.js";
 import { checkRunPlace, changesPlace, changedPlace, hasRoom, placeProblem } from "../factory/default-place.js";
 import type {
@@ -1665,7 +1668,8 @@ async function assessRepository(
 				)
 			)
 				throw new UserError("Choose an answer for a current question.", { code: "bad_input" });
-			draft = { areas: scan.areas, later: scan.later, noteIds: selected, previous: publication, answers };
+			const unopened = await readUnopened(c.db, project);
+			draft = { areas: scan.areas, later: scan.later, noteIds: selected, previous: publication, unopened, answers };
 		}
 		await c.db.execute("UPDATE readiness SET inputs=? WHERE session=?", inputs.key, session);
 		const prompt = readinessPrompt(inputs.evidence, draft);
@@ -2140,6 +2144,7 @@ export const user = actor({
 			);
 			await db.execute(NOTES_TABLE);
 			await db.execute(PUBLICATION_TABLE);
+			await db.execute(UNOPENED_TABLE);
 			await db.execute("CREATE INDEX IF NOT EXISTS readiness_project ON readiness(project,at DESC)");
 			await db.execute(ENVIRONMENT_SCHEDULE_TABLE);
 			await db.execute(
@@ -3620,6 +3625,13 @@ export const user = actor({
 						data: { pr: publication.pull.number, head, base: source, merged: false },
 					});
 		},
+		// A setup push that opened no pull request: the next run publishes on its branch and opens one.
+		internalSetupPushed: async (c, session: string, unopened: SetupUnopened) => {
+			requireServiceFor(c, "call");
+			const s = c.vars.sessions.get(session);
+			if (!s?.readiness || !s.repository) throw new UserError("Setup session unavailable.", { code: "forbidden" });
+			await saveUnopened(c.db, setupKeyOf(s.repository.id), unopened);
+		},
 		// Reconcile missed close deliveries and installations without webhooks.
 		internalCheckSetupPulls: async (c, id: GithubId) => {
 			const job = "setup-note-cleanup-" + id;
@@ -3802,6 +3814,7 @@ export const user = actor({
 				await c.db.execute("DELETE FROM setup_notes WHERE project=?", project);
 				await retireDrafters(c, profile.uid, project);
 				await c.db.execute("DELETE FROM setup_publication WHERE project=?", project);
+				await c.db.execute("DELETE FROM setup_unopened WHERE project=?", project);
 				await changeEnvironments(c, host => forgetEnvironments(host, project));
 				const done = await changeApprovals(c, book => book.forgetProject(project));
 				await dropHostedSnapshots(profile.uid, String(repositoryId));

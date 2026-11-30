@@ -4,10 +4,10 @@ import { sessionRepository } from "../github/publish.js";
 import type { RunTurnInput, RunTurnResult } from "../sandbox/api.js";
 import { isTurnSandbox, sweepSessionProcesses } from "../sandbox/provider.js";
 import { FilingRefusal, pruneCitations, type AcceptedDraft } from "./filing.js";
-import { checkSetupFiling, type SetupTurn } from "./publish.js";
+import { checkSetupFiling, PUBLISH_MS, type SetupTurn } from "./publish.js";
 
+export { PUBLISH_MS };
 export const REVIEW_MS = 5 * 60_000;
-export const PUBLISH_MS = 60_000;
 type Decision = { path: string; verdict: "ok" | "fix" | "drop"; findings: string[] };
 
 /** Stops every process left in the setup's sandbox, where the sandbox can (provider.ts, `sweepSessionProcesses`). */
@@ -208,7 +208,9 @@ export async function reviewSetup(
 		}
 	}
 	observation.leftOut = accepted.leftOut;
-	if (!accepted.files.size) throw Error("The review left no files to publish.");
+	// Nothing was proposed because every requested guide is a link setup leaves alone: that is the outcome, not a failure.
+	if (!accepted.files.size && (original.files.size || !accepted.leftOut.length))
+		throw Error("The review left no files to publish.");
 	return {
 		filed: {
 			...accepted,

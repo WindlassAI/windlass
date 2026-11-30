@@ -27,8 +27,12 @@ export const wantedBranch = (title: string) => `windlass/${branchWords(title) ||
  * A standalone agent's branch: `windlass/<the title in whole words>`, or with "-2", "-3"… after it when
  * the code host already has that branch, so that a push never lands on another agent's branch.
  */
-export async function freeBranch(title: string, taken: (name: string) => Promise<boolean>): Promise<string> {
-	const wanted = wantedBranch(title);
+export function freeBranch(title: string, taken: (name: string) => Promise<boolean>): Promise<string> {
+	return freeName(wantedBranch(title), taken);
+}
+
+/** `wanted`, or `wanted` with "-2", "-3"… after it: the first name `taken` says the code host does not have. */
+export async function freeName(wanted: string, taken: (name: string) => Promise<boolean>): Promise<string> {
 	for (let n = 1; n <= 20; n++) {
 		const name = n === 1 ? wanted : `${wanted}-${n}`;
 		if (!(await taken(name))) return name;

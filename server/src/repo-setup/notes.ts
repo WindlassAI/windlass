@@ -3,7 +3,7 @@ import type { RawAccess } from "rivetkit/db";
 import { UserError } from "rivetkit";
 import { openSecret, sealSecret } from "../repo-secrets.js";
 import { serverSealer } from "../signin/seal.js";
-import type { NoteDecision, NoteInput, SetupKnowledge, SetupNote, SetupPublication } from "./types.js";
+import type { NoteDecision, NoteInput, SetupKnowledge, SetupNote, SetupPublication, SetupUnopened } from "./types.js";
 
 type Db = Pick<RawAccess, "execute">;
 export const NOTE_LIFETIME = 30 * 86400_000;
@@ -11,6 +11,8 @@ export const NOTES_TABLE = `CREATE TABLE IF NOT EXISTS setup_notes (
 	project TEXT NOT NULL, id TEXT PRIMARY KEY, bytes INTEGER NOT NULL, sealed TEXT NOT NULL, expires INTEGER NOT NULL, pr INTEGER, decision TEXT, drafter TEXT)`;
 export const PUBLICATION_TABLE =
 	"CREATE TABLE IF NOT EXISTS setup_publication (project TEXT PRIMARY KEY, result TEXT NOT NULL)";
+export const UNOPENED_TABLE =
+	"CREATE TABLE IF NOT EXISTS setup_unopened (project TEXT PRIMARY KEY, result TEXT NOT NULL)";
 const invalid = (message: string) => new UserError(message, { code: "bad_input" });
 
 export function splitNotes(files: NoteInput[]): NoteInput[] {
@@ -102,6 +104,7 @@ export async function savePublication(
 		publication.pull.number,
 	);
 	await db.execute("INSERT OR REPLACE INTO setup_publication VALUES (?,?)", project, JSON.stringify(publication));
+	await db.execute("DELETE FROM setup_unopened WHERE project=?", project);
 	for (const d of decisions)
 		await db.execute(
 			"UPDATE setup_notes SET pr=?,decision=?,drafter=? WHERE project=? AND id=?",
@@ -111,6 +114,16 @@ export async function savePublication(
 			project,
 			d.noteId,
 		);
+}
+
+/** The push of an earlier setup run that opened no pull request, if there is one (`SetupUnopened`). */
+export async function readUnopened(db: Db, project: string): Promise<SetupUnopened | null> {
+	const [saved] = await db.execute<{ result: string }>("SELECT result FROM setup_unopened WHERE project=?", project);
+	return saved ? JSON.parse(saved.result) : null;
+}
+
+export async function saveUnopened(db: Db, project: string, unopened: SetupUnopened) {
+	await db.execute("INSERT OR REPLACE INTO setup_unopened VALUES (?,?)", project, JSON.stringify(unopened));
 }
 
 export async function closeSetupPull(db: Db, project: string, pr: number, merged: boolean) {

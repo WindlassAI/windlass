@@ -358,6 +358,8 @@ export interface PublishInput extends PushInput {
 	built?: BuiltCommit;
 	/** With `built`: stops the build, and keeps the push from starting once it has aborted. A push that started runs to its end. */
 	signal?: AbortSignal;
+	/** The time limit `signal` carries, if any: a publish it cuts short says it took longer than that, not that it was stopped. */
+	timeLimitMs?: number;
 	privateBody?: string;
 	blockedNetwork?: BlockedNetwork;
 	/** The pull request the session has, if any. */
@@ -702,7 +704,7 @@ export interface BuiltCommit {
  * cut short, so that what reached GitHub is reported and recorded. Throws GithubProblem.
  */
 async function pushBuilt(
-	input: PushInput & { signal?: AbortSignal },
+	input: PushInput & { signal?: AbortSignal; timeLimitMs?: number },
 	built: BuiltCommit,
 	resolved: Awaited<ReturnType<typeof resolveRepository>>,
 	message: string,
@@ -749,9 +751,11 @@ async function pushBuilt(
 		if (made.marks.has("changedblob"))
 			throw new GithubProblem("github_failed", "Nothing was pushed. A file's bytes changed on the way to git.");
 		if (made.failure === "aborted")
+			throw new GithubProblem("github_failed", `Nothing was pushed. ${cutShort(input, "before the commit was made")}`);
+		if (made.failure === "timeout")
 			throw new GithubProblem(
-				"github_failed",
-				"Nothing was pushed. Publishing was stopped before the commit was made.",
+				"github_unreachable",
+				`Nothing was pushed. Fetching ${name} and making the commit took longer than ${CLONE_MINUTES} minutes and was stopped. Try again in a moment.`,
 			);
 		throw new GithubProblem(
 			"github_failed",
@@ -765,10 +769,7 @@ async function pushBuilt(
 	const refused = built.check(listing, { head: attempt.head, author, message });
 	if (refused || input.signal?.aborted) {
 		await discardBuilt(sandbox, attempt);
-		throw new GithubProblem(
-			"github_failed",
-			`Nothing was pushed. ${refused ?? "Publishing was stopped before the push."}`,
-		);
+		throw new GithubProblem("github_failed", `Nothing was pushed. ${refused ?? cutShort(input, "before the push")}`);
 	}
 	let pushed: GitOutcome;
 	try {
@@ -780,8 +781,21 @@ async function pushBuilt(
 		throw problemOf(error, account, name);
 	}
 	return settlePush(pushed, branch, attempt.head, built.edits.length, outcome =>
-		gitProblem(outcome, "push", name, account, branch),
+		outcome.failure === "diverged"
+			? new GithubProblem(
+					"github_failed",
+					`Nothing was pushed. ${branch} at GitHub already has commits that are not on this commit, so the push was refused rather than replace them. Delete that branch at GitHub, or merge or close its pull request and delete it, then try again.`,
+				)
+			: gitProblem(outcome, "push", name, account, branch),
 	);
+}
+
+/** Why a built publish stopped `when`: its time limit ran out (the signal's reason is a TimeoutError), or a person stopped it. */
+export function cutShort(input: { signal?: AbortSignal; timeLimitMs?: number }, when: string): string {
+	const reason: unknown = input.signal?.reason;
+	return reason instanceof DOMException && reason.name === "TimeoutError"
+		? `Publishing took longer than ${input.timeLimitMs ? `${Math.round(input.timeLimitMs / 1000)} s` : "its time limit"} and was stopped ${when}. Try again.`
+		: `Publishing was stopped ${when}.`;
 }
 
 export async function publishWork(input: PublishInput): Promise<Published> {

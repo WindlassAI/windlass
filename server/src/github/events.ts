@@ -1,7 +1,7 @@
 import { isAddressed } from "../codehost/address.js";
 import { VERIFIED_NAME } from "./checks.js";
 import type { GithubId } from "../contract.js";
-import { decimalId, githubId, ownApp } from "./ids.js";
+import { decimalId, githubId, ownApp, SETUP_BRANCH } from "./ids.js";
 import { sourceCaps } from "../sources/registry.js";
 
 /** The edge keeps just the inputs to a later lookup. GUID and receipt time come from the route. */
@@ -133,8 +133,7 @@ export function edge(
 						// Ready for review changes no commit: it only wakes the item's pull request poll, not the setup guide check.
 						...(target && action !== "ready_for_review" && { base: target }),
 						merged: pull.merged,
-						...(action === "closed" &&
-							/^windlass\/repo-setup-\d{8}$/.test(str(obj(pull.head).ref)) && { setupGuides: true as const }),
+						...(action === "closed" && SETUP_BRANCH.test(str(obj(pull.head).ref)) && { setupGuides: true as const }),
 						...(pull.merged === true &&
 							action === "closed" &&
 							str(obj(pull.base).ref) !== "" &&
