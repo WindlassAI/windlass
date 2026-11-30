@@ -513,7 +513,14 @@ test("weekly runs require opting in and share the manual claim", async () => {
 	await finishAssessment(db, "manual", "Could not read repository.");
 	const failed = await view();
 	assert.equal(failed.error, "Could not read repository.");
+	assert.equal(failed.runError, "Could not read repository.");
 	assert.equal(failed.ciReadFailed, true);
+	// A page that could not read the default branch shows that, and still says how the run ended.
+	const unread = await repositoryReadiness(db, "repo", inputs, false, "Could not read the default branch.");
+	assert.deepEqual(
+		[unread.error, unread.runError],
+		["Could not read the default branch.", "Could not read repository."],
+	);
 	sqlite.close();
 });
 

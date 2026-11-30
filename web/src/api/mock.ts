@@ -4885,6 +4885,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				run: finished ? "finished" : "new",
 				phase: null,
 				error: null,
+				runError: null,
 			},
 			defaults: policy.defaults,
 			approvals: [...approvals.values()],

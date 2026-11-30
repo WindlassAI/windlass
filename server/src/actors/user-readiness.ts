@@ -210,6 +210,7 @@ export async function repositoryReadiness(
 	);
 	const pending = !!attempt && !attempt.judgment && !attempt.error;
 	const running = pending && Date.now() - attempt.at < SETUP_LEASE_MS;
+	const runError = pending && !running ? "The setup check was interrupted." : (attempt?.error ?? null);
 	let latest = null;
 	if (inputs) {
 		const [last] = await db.execute<{ judgment: string; at: number }>(
@@ -245,7 +246,8 @@ export async function repositoryReadiness(
 		...(attempt?.diagnosis && { diagnosis: JSON.parse(attempt.diagnosis) as SetupDiagnosis }),
 		run: running ? "running" : attempt ? "finished" : "new",
 		phase: running ? (attempt.phase ?? null) : null,
-		error: scanError ?? (pending && !running ? "The setup check was interrupted." : (attempt?.error ?? null)),
+		error: scanError ?? runError,
+		runError,
 	};
 }
 
