@@ -406,10 +406,9 @@ function ownServers(profile: AcpProfile, sandbox: SandboxProfileId, input: RunTu
 		return { servers: [], ask: [], unasked: [], left: [] };
 	return acpServerPlan(input.servers, {
 		agent: profile.name,
-		// Held to asking only where the platform can write the rules that hold it.
-		asks: asksAsSet(profile.capabilities) && QUIRKS[profile.id].serverRules !== undefined,
+		asks: asksAsSet(profile.capabilities),
 		unattended: !!input.unattended,
-		exactNames: profile.serverPolicy !== undefined,
+		unnamed: profile.serverPolicy?.unnamed,
 		commands: !profile.sandboxedOn.includes(sandbox),
 		values: input.serverValues ?? {},
 		outsideText: !!input.serverOutsideText,
@@ -418,26 +417,34 @@ function ownServers(profile: AcpProfile, sandbox: SandboxProfileId, input: RunTu
 	});
 }
 
+/** A turn that could not be held to its servers' policy: it does not run (acp-harness.ts, `withPolicy`). */
+class ServerPolicyError extends Error {}
+
 /**
  * The plan as the sandbox can hold the agent to it: where the agent's image allows a server only by naming it
- * (`AcpProfile.serverPolicy`), the turn's servers are named in its policy file, as root, before its process starts,
- * and every turn, so that a server taken away since is no longer named. Where that cannot be written, none is given.
+ * (`AcpProfile.serverPolicy`), exactly the servers the turn declares are named in its policy file, as root, before its
+ * process starts, and every turn, so that a server taken away since is no longer named. The transports are the
+ * record's, known before the process starts. A sandbox that cannot write the file at all (a runner from before it)
+ * has written none, so the image's own list holds and the servers are left out. A write that fails may have left an
+ * earlier turn's file, naming servers this turn does not declare: the turn does not run.
  */
-async function withPolicy(profile: AcpProfile, handle: TurnSandbox, plan: AcpServerPlan): Promise<AcpServerPlan> {
-	if (!profile.serverPolicy) return plan;
-	const none = (why: string): AcpServerPlan => ({
-		servers: [],
-		ask: [],
-		unasked: [],
-		left: [...plan.left, ...plan.servers.map(server => ({ name: server.name, why, repeats: true as const }))],
-	});
-	if (!handle.writePolicyFile)
-		return plan.servers.length === 0
-			? plan
-			: none(`this machine's runner cannot name it to ${profile.name}: update the runner`);
+async function withPolicy(profile: AcpProfile, handle: TurnSandbox, planned: AcpServerPlan): Promise<AcpServerPlan> {
+	const policy = profile.serverPolicy;
+	if (!policy) return planned;
+	const plan = withTransports(planned, Object.fromEntries(policy.transports.map(t => [t, true])));
+	if (!handle.writePolicyFile) {
+		if (plan.servers.length === 0) return plan;
+		const why = `this machine's runner cannot name it to ${profile.name}: update the runner`;
+		return {
+			servers: [],
+			ask: [],
+			unasked: [],
+			left: [...plan.left, ...plan.servers.map(server => ({ name: server.name, why, repeats: true as const }))],
+		};
+	}
 	try {
 		await handle.writePolicyFile(
-			profile.serverPolicy(
+			policy.file(
 				plan.servers.map(server =>
 					"type" in server
 						? { name: server.name, url: server.url }
@@ -445,10 +452,12 @@ async function withPolicy(profile: AcpProfile, handle: TurnSandbox, plan: AcpSer
 				),
 			),
 		);
-		return plan;
 	} catch (error) {
-		return none(`it could not be named to ${profile.name} in the sandbox (${errorText(error)})`);
+		throw new ServerPolicyError(
+			`The list of MCP servers ${profile.name} may start could not be written in the sandbox, so this turn did not run. Try again. (${errorText(error)})`,
+		);
 	}
+	return plan;
 }
 
 async function waitForExit(run: SandboxProcess, ms: number) {
@@ -850,7 +859,17 @@ export class AcpHarness implements Harness {
 				input.onAcpNote?.(
 					`${profile.name} here cannot take the platform's tools, so this turn has no ${[...tools.keys()].join(" or ")}. A newer harness image on the machine has them.`,
 				);
-			own = withTransports(own, object(caps.mcpCapabilities));
+			// An agent whose policy file is written already declares exactly what that names: one that says here it takes
+			// less than its record does is not run.
+			const taken = withTransports(own, object(caps.mcpCapabilities));
+			if (profile.serverPolicy && taken.servers.length !== own.servers.length)
+				throw new ServerPolicyError(
+					`${profile.name} here does not take MCP servers the way its record says, so this turn did not run. Update the harness image on the machine.`,
+				);
+			own = taken;
+			// The record holds the agent to asking: without the rules that do, nothing would.
+			if (asksAsSet(profile.capabilities) && own.servers.length > 0 && !quirks.serverRules)
+				throw new ServerPolicyError(`${profile.name} has no rules to ask before your MCP servers' tools.`);
 			for (const left of own.left)
 				if (input.onServerLeft) input.onServerLeft(left);
 				else input.onAcpNote?.(leftNote(profile.name, left));

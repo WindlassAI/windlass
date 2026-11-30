@@ -123,9 +123,9 @@ describe("the section's lede and the switch", () => {
 
 	it("says in the dialog, briefly, what the switch does for each kind of agent", () => {
 		expect(unaskedMeans()).toBe(
-			"On: the platform answers for you and nothing interrupts you. Off: Windlass and Claude Code ask before each call of its tools. " +
-				"OpenCode and Codex get this server only with this on. " +
-				"While it is on, nothing stops to ask if something the agent read talks it into misusing them.",
+			"On: the platform answers for you. Off: Windlass and Claude Code ask before each call of this server's tools. " +
+				"OpenCode and Codex get this server only with this on, as does Claude Code in a work item. " +
+				"While on, nothing stops to ask if something the agent read talks it into misusing them.",
 		);
 		expect(unaskedKeeps()).toBe(
 			"Each call still shows in the timeline. Only this server as saved here is covered, never one a repository names.",

@@ -10,6 +10,7 @@ import {
 	type ModelProviderStatus,
 	type PlanProvider,
 } from "../contract.js";
+import { POLICY_FILES, type PolicyFilePath } from "./policy-files.js";
 import type {
 	HarnessOptions,
 	HarnessId,
@@ -244,10 +245,17 @@ export interface AcpProfile {
 	/**
 	 * The file of its managed policy that names the person's servers a session may start, for an agent whose image
 	 * allows an MCP server only by naming it exactly: written as root before each turn's process starts
-	 * (`TurnSandbox.writePolicyFile`), with the servers that turn declares and nothing of their `env` or `headers`.
-	 * Without it written, the agent gets none.
+	 * (`TurnSandbox.writePolicyFile`), with exactly the servers that turn declares and nothing of their `env` or
+	 * `headers`. A turn whose file cannot be written does not run; where the sandbox cannot write one at all, the
+	 * agent gets none. `transports`: how it reaches a server at an address, known before its process starts, so that
+	 * the file names no server the session will not declare. `unnamed`: why a server cannot be named in the file, in
+	 * one clause; null where it can.
 	 */
-	serverPolicy?: (servers: readonly PolicyServer[]) => { path: string; content: string; afterImage?: true };
+	serverPolicy?: {
+		file(servers: readonly PolicyServer[]): { path: PolicyFilePath; content: string; afterImage?: true };
+		transports: readonly ("http" | "sse")[];
+		unnamed(server: PolicyServer): string | null;
+	};
 	/** The providers whose Settings keys it can run on (`keyProviders`). */
 	keyProviders: readonly ModelProvider[];
 	/** The providers whose subscription plan it can run on, hosted, through the relay: Claude Code on a Claude plan, Codex on a ChatGPT plan. */
@@ -274,48 +282,75 @@ export interface AcpProfile {
 /** A server as a policy file names it: by its command and arguments, or by its address. */
 export type PolicyServer = { name: string; command: string; args: readonly string[] } | { name: string; url: string };
 
+/** The policy file of `POLICY_FILES` that is written whole, or after the image's own. */
+const policyPath = (afterImage: boolean): PolicyFilePath => POLICY_FILES.find(f => f.afterImage === afterImage)!.path;
+
+/** What a policy server's texts are: its name, and its address or its command and arguments. */
+const textsOf = (server: PolicyServer): readonly string[] =>
+	"url" in server ? [server.name, server.url] : [server.name, server.command, ...server.args];
+
 /**
  * Claude Code's managed settings for one session's servers, a file of its drop-in directory that the CLI reads with
  * the image's own (2.1.328): each server by its address or by its command with every argument, as the allowlist
  * compares them (`env` and `headers` are not compared). The allowlist admits a server whatever file names it, so it
  * also takes MCP servers from no file of the home's or a repository's (`strictPluginOnlyCustomization`): a
  * repository's `.mcp.json` naming the very same server stays out, and a plugin's copy of one never runs in place of
- * the person's.
+ * the person's. An address is a pattern there, `*` any text: one that holds a `*` is not named.
  */
-const claudeServerPolicy = (servers: readonly PolicyServer[]) => ({
-	path: "/etc/claude-code/managed-settings.d/50-wlp-servers.json",
-	content: `${JSON.stringify({
-		strictPluginOnlyCustomization: ["mcp"],
-		...(servers.length > 0 && {
-			allowedMcpServers: servers.map(server =>
-				"url" in server ? { serverUrl: server.url } : { serverCommand: [server.command, ...server.args] },
-			),
-		}),
-	})}\n`,
-});
+const CLAUDE_SERVER_POLICY: NonNullable<AcpProfile["serverPolicy"]> = {
+	file: servers => ({
+		path: policyPath(false),
+		content: `${JSON.stringify({
+			strictPluginOnlyCustomization: ["mcp"],
+			...(servers.length > 0 && {
+				allowedMcpServers: servers.map(server =>
+					"url" in server ? { serverUrl: server.url } : { serverCommand: [server.command, ...server.args] },
+				),
+			}),
+		})}\n`,
+	}),
+	transports: ["http", "sse"],
+	unnamed: server =>
+		"url" in server && server.url.includes("*")
+			? "its address holds a *, which the agent's list of allowed servers reads as any text"
+			: null,
+};
 
-/** A string as TOML writes one: JSON's escapes are TOML's, but for the DEL character. */
+/** Half of a surrogate pair by itself: not a character, and not text TOML can hold. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/** A string as TOML writes one: JSON's escapes are TOML's, but for the DEL character. Not for a lone surrogate (`unnamed`). */
 const toml = (text: string) => JSON.stringify(text).replace(/\x7f/g, "\\u007F");
 
 /**
  * Codex's requirements for one session's servers, after the image's own requirements.toml, the one file Codex 0.171
- * reads them from: each server by its exact name with its address, or with its command and every argument in order.
+ * reads them from: each server by its exact name, as a quoted key (codex-acp 2.9.0 passes a name on unchanged but
+ * for white space, which a saved name has none of), with its address, or with its command and every argument in
+ * order. A text that is not well-formed Unicode cannot be written there and would leave the file unreadable: such a
+ * server is not named.
  */
-const codexServerPolicy = (servers: readonly PolicyServer[]) => ({
-	path: "/etc/codex/requirements.toml",
-	afterImage: true as const,
-	content: servers
-		.map(server => {
-			const identity =
-				"url" in server
-					? `url = ${toml(server.url)}`
-					: `command = { executable = ${toml(server.command)}, args = [${server.args
-							.map(arg => `{ match = "exact", value = ${toml(arg)} }`)
-							.join(", ")}] }`;
-			return `\n[mcp_servers.${toml(server.name)}.identity]\n${identity}\n`;
-		})
-		.join(""),
-});
+const CODEX_SERVER_POLICY: NonNullable<AcpProfile["serverPolicy"]> = {
+	file: servers => ({
+		path: policyPath(true),
+		afterImage: true,
+		content: servers
+			.map(server => {
+				const identity =
+					"url" in server
+						? `url = ${toml(server.url)}`
+						: `command = { executable = ${toml(server.command)}, args = [${server.args
+								.map(arg => `{ match = "exact", value = ${toml(arg)} }`)
+								.join(", ")}] }`;
+				return `\n[mcp_servers.${toml(server.name)}.identity]\n${identity}\n`;
+			})
+			.join(""),
+	}),
+	transports: ["http"],
+	unnamed: server =>
+		textsOf(server).some(text => LONE_SURROGATE.test(text))
+			? "it holds a character the agent's list of allowed servers cannot hold"
+			: null,
+};
 
 /** The credential used by a machine agent for a turn. */
 export type SignInMethod = "api-key" | "chatgpt" | "subscription";
@@ -339,7 +374,7 @@ export const CLAUDE: AcpProfile = {
 	subtasks: true,
 	// Its adapter takes the platform's MCP server itself (platform-tools.ts), and the person's own in `session/new`. Its
 	// image's managed settings allow an MCP server only by naming it, so the platform names the session's servers in a
-	// drop-in file only root can change (`claudeServerPolicy`): by address or by command, as saved. It is held to
+	// drop-in file only root can change (`CLAUDE_SERVER_POLICY`): by address or by command, as saved. It is held to
 	// asking: an ask rule written for the session is asked about in every mode, with no "always", and outranks any
 	// allow rule a repository's or the home's settings hold (docs/known-limitations.md).
 	capabilities: acpCapabilities({
@@ -351,7 +386,7 @@ export const CLAUDE: AcpProfile = {
 	}),
 	// It names a server's tool `mcp__<server>__<tool>`, which none of its own is: no name of a server can take one.
 	ownTools: { version: "0.109.0", names: [] },
-	serverPolicy: claudeServerPolicy,
+	serverPolicy: CLAUDE_SERVER_POLICY,
 	keyProviders: ["anthropic"],
 	planProviders: ["anthropic"],
 	ownMachineLogin: true,
@@ -455,7 +490,7 @@ export const CODEX: AcpProfile = {
 	// image without it says so, and the turn runs without the tools (acp-harness.ts). Its collaboration plan mode is
 	// chosen per prompt. Its modes are the profile's (codex-modes.ts). requirements.toml allows a server only by its
 	// exact name with its exact address or command, so the platform names the session's servers after the image's own
-	// (`codexServerPolicy`). In the access it runs with where its commands are not in its sandbox, Codex asks about
+	// (`CODEX_SERVER_POLICY`). In the access it runs with where its commands are not in its sandbox, Codex asks about
 	// nothing, an MCP server set to be asked about included (docs/codex.md): it gets those set to run without asking.
 	capabilities: acpCapabilities({
 		platformTools: MCP_PLATFORM_TOOLS,
@@ -467,7 +502,7 @@ export const CODEX: AcpProfile = {
 	}),
 	// It names a server's tool `mcp__<server>__<tool>`, which none of its own is.
 	ownTools: { version: "0.171.0", names: [] },
-	serverPolicy: codexServerPolicy,
+	serverPolicy: CODEX_SERVER_POLICY,
 	keyProviders: ["openai"],
 	planProviders: ["openai"],
 };
@@ -1042,11 +1077,13 @@ export const asksAsSet = (caps: HarnessCapabilities): boolean =>
  * Which agents are handed the person's own MCP servers, which only those set to run without asking, and which none,
  * by name, with why for each of the last two (`userServers`), for the settings that save them: "every agent" would
  * promise what an agent without them never gets. `asking`: the agents that ask before a server's tools as the
- * person set.
+ * person set. `itemUnaskedOnly`: those of them that, in a work item's turn where nobody answers, get only the servers
+ * set to run without asking (an agent asked through `session/new`; Windlass's question in an item is the platform's).
  */
 export function userServerAgents(): {
 	given: string[];
 	asking: string[];
+	itemUnaskedOnly: string[];
 	unaskedOnly: { name: string; why: string }[];
 	withheld: { name: string; why: string }[];
 } {
@@ -1054,6 +1091,7 @@ export function userServerAgents(): {
 	const out = {
 		given: [] as string[],
 		asking: [] as string[],
+		itemUnaskedOnly: [] as string[],
 		unaskedOnly: [] as { name: string; why: string }[],
 		withheld: [] as { name: string; why: string }[],
 	};
@@ -1064,7 +1102,10 @@ export function userServerAgents(): {
 		if (withheld !== null) out.withheld.push({ name, why: withheld });
 		else if (unasked !== null) out.unaskedOnly.push({ name, why: unasked });
 		else out.given.push(name);
-		if (withheld === null && asksAsSet(capabilitiesOf(id))) out.asking.push(name);
+		if (withheld === null && asksAsSet(capabilitiesOf(id))) {
+			out.asking.push(name);
+			if (takesServersInSessionNew(capabilitiesOf(id))) out.itemUnaskedOnly.push(name);
+		}
 	}
 	return out;
 }

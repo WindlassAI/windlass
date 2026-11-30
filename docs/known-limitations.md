@@ -139,7 +139,8 @@ details.
 - **A session's MCP servers reach Claude Code and Codex only where the sandbox can write their policy file.**
   Their images allow a server only by naming it, and the platform names a session's in a file only root can change.
   A machine whose runner cannot write it (one from before `serverPolicy`) leaves the servers out, and the timeline
-  says to update the runner. The file names a server by address or by command and arguments; `env` and `headers`
+  says to update the runner. A write that fails ends the turn before the agent starts: an earlier turn's file may
+  still name servers this turn does not declare. The file names a server by address or by command and arguments; `env` and `headers`
   are not compared by either agent, which is why Claude Code also takes MCP servers from no file of a repository's.
 - **OpenCode gets only the user's own MCP servers set to run without asking.** On the Open profiles OpenCode's
   commands are not confined, and nothing holds OpenCode to asking before a server's tools: its local server

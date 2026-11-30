@@ -221,12 +221,19 @@ function withheldText(): string {
  * starts on for a new server (`NEW_SERVER_UNASKED`), so it says what turning it off does.
  */
 export function unaskedMeans(): string {
-	const { asking, unaskedOnly } = userServerAgents();
+	const { asking, itemUnaskedOnly, unaskedOnly } = userServerAgents();
 	const names = unaskedOnly.map(a => a.name);
-	const only = names.length
-		? ` ${and(names)} ${names.length === 1 ? "gets" : "get"} this server only with this on.`
-		: "";
-	return `On: the platform answers for you and nothing interrupts you. Off: ${and(asking)} ${asking.length === 1 ? "asks" : "ask"} before each call of its tools.${only} While it is on, nothing stops to ask if something the agent read talks it into misusing them.`;
+	const gets = (who: readonly string[]) => (who.length === 1 ? "gets" : "get");
+	const does = itemUnaskedOnly.length === 1 ? "does" : "do";
+	// In a work item nobody answers: an agent that would ask gets the server only with this on.
+	const item = itemUnaskedOnly.length === 0 ? "" : `${and(itemUnaskedOnly)} in a work item`;
+	const only =
+		names.length > 0
+			? ` ${and(names)} ${gets(names)} this server only with this on${item ? `, as ${does} ${item}` : ""}.`
+			: item
+				? ` ${item[0]?.toUpperCase()}${item.slice(1)} ${gets(itemUnaskedOnly)} this server only with this on.`
+				: "";
+	return `On: the platform answers for you. Off: ${and(asking)} ${asking.length === 1 ? "asks" : "ask"} before each call of this server's tools.${only} While on, nothing stops to ask if something the agent read talks it into misusing them.`;
 }
 
 /** What the switch does not do. */

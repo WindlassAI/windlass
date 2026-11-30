@@ -53,6 +53,7 @@ import {
 	SECRET_FILE_SCRIPT,
 	type PolicyFile,
 	policyFileArgs,
+	policyWriteError,
 	SWEEP_SCRIPT,
 	type SandboxProcess,
 	type StartOptions,
@@ -386,10 +387,8 @@ export class DockerSandboxHandle implements TurnSandbox {
 			stdin: file.content,
 			timeoutMs: 30_000,
 		});
-		if (result.code !== 0)
-			throw new Error(
-				`cannot write ${file.path}: ${result.timedOut ? "timed out" : result.stderr.trim() || `exit ${result.code}`}`,
-			);
+		const failed = policyWriteError(file, result);
+		if (failed) throw failed;
 	}
 
 	/** Removes files. A no-op for those that are gone, and when the container is. */

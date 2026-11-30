@@ -990,8 +990,11 @@ from a repository (a repository's are in `.windlass/config.json`: [A project's M
   agent's process starts, as root, in a file the agent's user cannot change (`TurnSandbox.writePolicyFile`): in a
   hosted sandbox by one of the provider's root scripts, in Docker and on a machine by `docker exec -u 0` from the
   server or the runner (a runner says `serverPolicy` at connect; one that does not leaves the servers out, and the
-  timeline says to update it). It is written again every turn, so a server changed or taken away in Settings is
-  named, or not, from the next turn. It holds a name, an address, a command and its arguments, never `env` or
+  timeline says to update it). Only two files are ever written this way, each the way it is (`POLICY_FILES`,
+  `server/src/sandbox/policy-files.ts`; the runner's protocol takes no other path), and never through a link. It is
+  written again every turn, so a server changed or taken away in Settings is named, or not, from the next turn, and
+  it names exactly what `session/new` declares: the transports are the record's, decided before the write. A write
+  that fails may have left an earlier turn's file, so that turn does not run and says so. It holds a name, an address, a command and its arguments, never `env` or
   `headers`: a `${NAME}`'s value goes only into the server's own `env` or `headers` in `session/new`.
   - Claude Code 2.1.328 reads `/etc/claude-code/managed-settings.d/50-wlp-servers.json` with the image's managed
     settings: `allowedMcpServers` with each server's `serverUrl`, or its `serverCommand` as the command and every
@@ -1000,11 +1003,15 @@ from a repository (a repository's are in `.windlass/config.json`: [A project's M
     takes MCP servers from no `.mcp.json`, no `~/.claude.json` and no subagent's own, so a repository naming the
     very same command with its own `env` does not start. Plugins from a marketplace still load; a plugin's MCP
     server starts only if it is exactly one the session names, and then the session's own runs, not the plugin's
-    copy.
+    copy. An address is a pattern in that list (`*` any text), so a server whose address holds a `*` is left out.
   - Codex 0.171 reads `/etc/codex/requirements.toml` alone, so the session's servers go after the image's own text
     (kept beside it as `requirements.toml.image`): `[mcp_servers."<name>".identity]` with `url`, or with
     `command = { executable, args = [{ match = "exact", value }] }`. Codex enables a server only by its exact name
-    with that address, or that command and those arguments; a server a repository's skill names is not one.
+    with that address, or that command and those arguments; a server a repository's skill names is not one, and
+    the image's requirements turn `skill_mcp_dependency_install` off besides. The name is a quoted key, so a `.` or
+    `__` in it is kept; a text that is not well-formed Unicode cannot be written to TOML, and such a server is left
+    out. An image built from this Dockerfile carries `requirements.toml.image`; for one built before, the script
+    makes it from the image's file the first time.
 
   Claude Code is held to asking ([Known limitations](known-limitations.md)). The platform writes it an ask rule
   (`mcp__<server>`) for each server to be asked about and an allow rule for each of the others
@@ -1012,8 +1019,8 @@ from a repository (a repository's are in `.windlass/config.json`: [A project's M
   mode, `bypassPermissions` too, offers no "always", and reads it before any allow rule, so a repository's
   `.claude/settings.json` cannot answer for the person. Once the conversation holds text from someone else, every
   server is asked about, as Windlass's are. A work item's turn, where nobody answers, gets none that would be asked
-  about. For both agents a name holding a `.` or `__` is left out: they name a tool `mcp__<server>__<tool>` and
-  read `.` as `_`, so a rule or a policy entry for it could cover another server.
+  about. A name holding a `.` or `__` is left out for Claude Code: it names a tool `mcp__<server>__<tool>` and
+  reads `.` as `_`, so a rule for it could cover another server.
 
   Codex cannot be held to asking where it runs with Container access: with a server's
   `default_tools_approval_mode = "prompt"` it sends no request over ACP there (the image's `PermissionRequest` hook

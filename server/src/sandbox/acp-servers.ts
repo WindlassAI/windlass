@@ -20,8 +20,9 @@
  *              are not, it can do no more than the agent's commands can.
  *   policy     An agent whose image allows a server only by naming it (`AcpProfile.serverPolicy`) is named the
  *              session's in a file only root can change, by name, address, command and arguments: nothing of `env`
- *              or `headers`, so no secret's value. Its names are held to those no rule or policy could read as
- *              another's (`exactNames`).
+ *              or `headers`, so no secret's value. A server that file cannot name is left out (`unnamed`), and so
+ *              is one reached by a transport the agent's record does not have: the file names exactly what the
+ *              session declares.
  *   secrets    `${NAME}` in `env` and `headers` is read only from what the agent's commands get (`commandSecrets`),
  *              so a server holds no value its commands were not given. A server that reads another is left out. `${NAME}` anywhere else (`command`, `args`, `url`) is not read by
  *              the platform either (`definitionReads`): such a server is left out rather than handed the text as written.
@@ -74,8 +75,10 @@ export interface AcpServerTerms {
 	asks?: boolean;
 	/** Whether nobody answers the turn's questions (a work item's): then no server that would be asked about. */
 	unattended?: boolean;
-	/** Whether a rule or a policy file names each server: then only a name that reads as no other's. */
-	exactNames?: boolean;
+	/** Why the agent's policy file cannot name a server, in one clause; null where it can (`AcpProfile.serverPolicy`). */
+	unnamed?: (
+		server: { name: string; command: string; args: readonly string[] } | { name: string; url: string },
+	) => string | null;
 	/** The agent's own tool names and permission keys (`AcpProfile.ownTools`). */
 	ownTools: readonly string[];
 	/** A hosted sandbox's limited network; absent where the sandbox's network is not limited by host. */
@@ -114,9 +117,9 @@ export function shadowsOwnTool(name: string, ownTools: readonly string[]): boole
 }
 
 /**
- * A name a permission rule or a policy file can hold for one server alone, for an agent that names a tool
- * `mcp__<server>__<tool>` and reads every character but a letter, a digit, `_` or `-` as `_`: none of those
- * characters, and no `__`, so that no two names read the same and none reads as another server with a tool.
+ * A name a permission rule can hold for one server alone, for an agent that names a tool `mcp__<server>__<tool>` and
+ * reads every character but a letter, a digit, `_` or `-` as `_`: none of those characters, and no `__`, so that no
+ * two names read the same and none reads as another server with a tool.
  */
 const RULE_NAME = /^[A-Za-z0-9-]+(?:_[A-Za-z0-9-]+)*$/;
 
@@ -214,7 +217,7 @@ export function acpServerPlan(saved: readonly TurnPersonalServer[], terms: AcpSe
 			leave(name, `its tools could take the names of ${agent}'s own: save it under another name`);
 			continue;
 		}
-		if ((terms.asks || terms.exactNames) && !RULE_NAME.test(name)) {
+		if (terms.asks && !RULE_NAME.test(name)) {
 			leave(name, `${agent} reads its name as another could be read ("." or "__"): save it under another name`);
 			continue;
 		}
@@ -249,6 +252,11 @@ export function acpServerPlan(saved: readonly TurnPersonalServer[], terms: AcpSe
 				leave(name, why);
 				continue;
 			}
+		}
+		const unnamed = terms.unnamed?.(command !== null ? { name, command, args } : { name, url: url! }) ?? null;
+		if (unnamed !== null) {
+			leave(name, unnamed, true);
+			continue;
 		}
 		if (terms.asks) (asked ? plan.ask : plan.unasked).push(name);
 		if (command !== null) plan.servers.push({ name, command, args, env: read });
