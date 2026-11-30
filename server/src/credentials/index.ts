@@ -88,10 +88,10 @@ export async function chatgptSignIn(db: DefaultsDb, uid: string): Promise<Chatgp
 export async function readConnections(
 	db: DefaultsDb,
 	uid: string,
-	machines: Connections["machines"],
+	places: Pick<Connections, "machines" | "hosted">,
 ): Promise<Connections> {
 	const [credentials, chatgpt] = await Promise.all([hostedCredentials(db, uid), chatgptSignIn(db, uid)]);
-	return { credentials, chatgpt, machines };
+	return { credentials, chatgpt, ...places };
 }
 
 /** The secret behind a reference and its generation (and a ChatGPT plan's token's expiry), or null when none is saved and usable. */

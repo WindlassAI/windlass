@@ -136,13 +136,18 @@ export function hostedCredentialsFrom(inputs: ConnectionInputs): HostedCredentia
 
 /**
  * What the account connected, as the server's default agent and place read it (`connectedDefault`): what pays on
- * Hosted, the ChatGPT sign-in with whether this user may pay with plans there, and the machines.
+ * Hosted, the ChatGPT sign-in with whether this user may pay with plans there, the machines and the hosted profiles.
  */
-export function connectionsOf(inputs: ConnectionInputs, machines: readonly MachineSummary[]): Connections {
+export function connectionsOf(
+	inputs: ConnectionInputs,
+	machines: readonly MachineSummary[],
+	hosted: Connections["hosted"],
+): Connections {
 	return {
 		credentials: hostedCredentialsFrom(inputs),
 		chatgpt: { connected: inputs.chatgpt, plansAllowed: inputs.plans.allowed },
 		machines,
+		hosted,
 	};
 }
 

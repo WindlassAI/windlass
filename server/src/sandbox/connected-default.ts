@@ -6,7 +6,7 @@
  * It depends on `./harnesses.ts` and `./availability.ts`, which import neither it nor each other's dependents.
  */
 import type { DefaultPlace, HarnessId, MachineSummary } from "../contract.js";
-import { type Role, availability } from "./availability.js";
+import { type HostedProfile, type Role, availability, credentialsOf } from "./availability.js";
 import {
 	type ChatgptSignIn,
 	DEFAULT_AGENT,
@@ -23,6 +23,8 @@ export interface Connections {
 	credentials: readonly HostedCredential[];
 	chatgpt: ChatgptSignIn;
 	machines: readonly MachineSummary[];
+	/** The deployment's hosted profiles, as listed (`sandboxes.profiles()`): an agent runs on Hosted only in one of them. */
+	hosted: readonly HostedProfile[];
 }
 
 /** What a saved or chosen setting already decides; the default fills in the rest. */
@@ -49,22 +51,42 @@ const byPreference = (a: MachineSummary, b: MachineSummary) =>
 /**
  * The default under what is fixed: an agent that can run at the place it names, never a pair that cannot.
  *
- * - On Hosted (fixed, or nothing fixed): the first agent something connected pays for there, Windlass first.
+ * - On Hosted (fixed, or nothing fixed): the first agent something connected pays for there and a hosted profile can
+ *   run (`availability`), Windlass first.
  * - On a machine (fixed, or where nothing pays on Hosted and the place is free): the first agent that runs there,
  *   Windlass where the ChatGPT sign-in or a key pays for it, another agent where it is signed in on that machine and
- *   can do the work (`availability`). With the place free, the best such machine (`byPreference`); an offline one
- *   still counts, and the work waits for it.
+ *   can do the work (`availability`). With the place free, the best such machine (`byPreference`); for unattended work
+ *   an offline one still counts, and the work waits for it; a session, which someone is waiting for, takes online ones only.
  * - Otherwise the fixed agent, else Windlass, on the place fixed or Hosted: it is refused there, with what to connect.
+ *
+ * `roles` is the work the agent must be able to do: every one of them (a Plan-first item's agent plans it and builds its parts).
  */
-export function connectedDefault(connections: Connections, fixed: Fixed = {}, role: Role = "quick"): ConnectedDefault {
-	const { credentials, chatgpt, machines } = connections;
+export function connectedDefault(
+	connections: Connections,
+	fixed: Fixed = {},
+	roles: Role | readonly Role[] = "quick",
+): ConnectedDefault {
+	const { credentials, chatgpt, machines, hosted } = connections;
+	const work: readonly Role[] = typeof roles === "string" ? [roles] : roles;
 	const agents = fixed.harness ? [fixed.harness] : PREFERRED;
 	const fallback = { harness: agents[0] ?? DEFAULT_AGENT };
 	const place = fixed.place ?? null;
-	const paysOnHosted = (agent: HarnessId) =>
-		(usesAccountModels(agent) && chatgptPays(chatgpt, false)) || hostedProviders(agent, credentials).length > 0;
+	const doesAll = (judge: (role: Role) => boolean) => work.every(judge);
+	// What pays is judged here; the rest (roles, profiles, the relay) is the agent's own rule on Hosted.
+	const runsOnHosted = (agent: HarnessId) =>
+		((usesAccountModels(agent) && chatgptPays(chatgpt, false)) || hostedProviders(agent, credentials).length > 0) &&
+		doesAll(
+			role =>
+				availability({
+					agent,
+					role,
+					place: { kind: "hosted", profiles: hosted },
+					credentials: credentialsOf(credentials),
+					repo: false,
+				}).ok,
+		);
 	if (place === null || place === "hosted") {
-		const paid = agents.find(paysOnHosted);
+		const paid = agents.find(runsOnHosted);
 		if (paid) return { harness: paid };
 		if (place === "hosted") return fallback;
 	}
@@ -73,10 +95,15 @@ export function connectedDefault(connections: Connections, fixed: Fixed = {}, ro
 			? chatgptPays(chatgpt, true) || hostedProviders(agent, credentials).length > 0
 			: machine.harnesses?.some(entry => entry.id === agent && entry.signIn === "token");
 		// What pays is judged above; the rest (isolation, runner, sign-in method) is the agent's own rule there.
-		return paid && availability({ agent, role, place: { kind: "machine", machine }, credentials: { keys: [] } }).ok;
+		return (
+			paid &&
+			doesAll(role => availability({ agent, role, place: { kind: "machine", machine }, credentials: { keys: [] } }).ok)
+		);
 	};
-	const candidates =
-		typeof place === "object" && place ? machines.filter(m => m.machineId === place.machine) : machines;
+	const fixedMachine = typeof place === "object" && place ? place.machine : null;
+	const candidates = machines.filter(m =>
+		fixedMachine ? m.machineId === fixedMachine : !work.includes("session") || m.status === "online",
+	);
 	for (const machine of [...candidates].sort(byPreference)) {
 		const agent = agents.find(candidate => runsOn(candidate, machine));
 		if (agent) return place === null ? { harness: agent, place: { machine: machine.machineId } } : { harness: agent };

@@ -49,6 +49,8 @@ export function runOf(
 			item: layers.item,
 		},
 		layers.connections ?? null,
+		// An item's parts run at its default, which its planner's work decides as much (server: the item's role).
+		role === "part" ? "planner" : role,
 	);
 	return resolveRun(context, role);
 }

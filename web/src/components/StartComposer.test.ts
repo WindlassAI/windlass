@@ -6,6 +6,7 @@
 import {
 	promptTitle,
 	type AuthResult,
+	type CreateItemInput,
 	type CreateSessionInput,
 	type GithubId,
 	type MachineSummary,
@@ -14,7 +15,7 @@ import {
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { SessionApi, UserApi } from "../api/client";
+import { PlatformError, type SessionApi, type UserApi } from "../api/client";
 import { createMockClient, type MockClient } from "../api/mock";
 import { withChatgpt } from "../test/connected";
 import { saveAuth } from "../lib/authStore";
@@ -978,4 +979,109 @@ it("opens an item's repository placement in the composer and honors an explicit 
 	await settle();
 	const filed = (await user.listItems()).find(i => i.title === "Check  hosted placement");
 	expect(filed?.place).toEqual({ kind: "hosted" });
+});
+
+/** The item composer on 7101 for an account with nothing saved; `filed` collects what it sends. */
+async function showItems(
+	options: { chatgpt?: boolean; change?(api: UserApi): Partial<UserApi> } = {},
+): Promise<CreateItemInput[]> {
+	const filed: CreateItemInput[] = [];
+	client = mock(undefined, options.chatgpt);
+	const user = client.user.bind(client);
+	(client as { user: (auth: AuthResult) => UserApi }).user = who => {
+		const api = user(who);
+		return {
+			...api,
+			createItem: (input: CreateItemInput) => (filed.push(input), api.createItem(input)),
+			...options.change?.(api),
+		};
+	};
+	saveAuth("mock", ada);
+	root = createRoot(host);
+	act(() =>
+		root!.render(
+			createElement(AppProvider, {
+				client,
+				children: createElement(StartComposer, { kind: "item", sessions: [], items: [], repositoryId: 7101 }),
+			}),
+		),
+	);
+	await settle();
+	return filed;
+}
+
+describe("what the item composer shows is what is filed", () => {
+	it("with nothing connected, files on the machine's signed-in agent the line shows, and names it with a model chosen", async () => {
+		const filed = await showItems({ chatgpt: false });
+		const line = host.querySelector(".run-line")!.textContent!;
+		expect(line).toContain("nas · Claude Code");
+		write("Log the build's duration");
+		await launchMenu("File as a draft");
+		await settle();
+		// Nothing chosen: nothing named, and the mock files what the server's default gives, which is what was shown.
+		expect(filed[0]).not.toHaveProperty("harness");
+		const first = (await client.user(ada).listItems()).find(i => i.title === "Log the build's duration");
+		expect([first?.agent?.harness, first?.place]).toEqual(["claude", { kind: "machine", machineId: "m_nas" }]);
+		// A model chosen belongs to the agent shown: the agent is sent with it.
+		open("agent");
+		pick("claude:opus");
+		write("Log the test count");
+		await launchMenu("File as a draft");
+		await settle();
+		expect(filed[1]).toMatchObject({ harness: "claude", model: "opus" });
+		const second = (await client.user(ada).listItems()).find(i => i.title === "Log the test count");
+		expect(second?.agent).toMatchObject({ harness: "claude", model: "opus" });
+	});
+
+	const fileButton = () => host.querySelector(".ui-split-main") as HTMLButtonElement;
+
+	it("files nothing while a read the default needs failed, says which, and files once it is read again", async () => {
+		let failing = true;
+		const filed = await showItems({
+			change: api => ({
+				modelPlans: () =>
+					failing ? Promise.reject(new PlatformError("network", "The server did not answer.")) : api.modelPlans(),
+			}),
+		});
+		write("Log the build's duration");
+		await settle();
+		const problem = host.querySelector('.start [role="alert"]');
+		expect(problem?.textContent).toContain("Your keys and plans could not be read");
+		expect(fileButton().disabled).toBe(true);
+		failing = false;
+		act(() => (problem!.querySelector("button") as HTMLButtonElement).click());
+		await settle();
+		expect(host.querySelector('.start [role="alert"]')).toBeNull();
+		await launchMenu("File as a draft");
+		await settle();
+		expect(filed).toHaveLength(1);
+	});
+
+	it("says when the machines or the ChatGPT sign-in could not be read, and files nothing", async () => {
+		await showItems({
+			change: api => ({
+				machines: () => Promise.reject(new PlatformError("network", "No answer.")),
+				watch: (events: Parameters<UserApi["watch"]>[0]) => api.watch({ ...events, onMachines: undefined }),
+			}),
+		});
+		write("Log the build's duration");
+		// The machines are asked twice, two seconds apart, before the read counts as failed.
+		await act(async () => void (await new Promise(resolve => setTimeout(resolve, 2_100))));
+		await settle();
+		expect(host.querySelector('.start [role="alert"]')?.textContent).toContain("Your machines could not be read");
+		expect(fileButton().disabled).toBe(true);
+		act(() => root?.unmount());
+		root = null;
+		client.dispose();
+		await showItems({
+			chatgpt: false,
+			change: () => ({ chatgpt: () => Promise.reject(new PlatformError("network", "No answer.")) }),
+		});
+		write("Log the build's duration");
+		await settle();
+		expect(host.querySelector('.start [role="alert"]')?.textContent).toContain(
+			"Your ChatGPT sign-in could not be checked",
+		);
+		expect(fileButton().disabled).toBe(true);
+	});
 });

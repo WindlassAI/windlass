@@ -31,8 +31,11 @@ import {
 	withoutUnofferedModels,
 	type ResolvedRun,
 	type RunContext,
+	type RunRole,
 	type RunSettings,
+	startedOn,
 } from "../factory/resolve-run.js";
+import type { Connections } from "../sandbox/connected-default.js";
 import { type DefaultDestination, checkRunPlace, placeMachines } from "../factory/default-place.js";
 import { isBranchName } from "../github/git.js";
 import type { SessionRepository } from "../contract.js";
@@ -1120,10 +1123,24 @@ async function savedContext(
 	return { account: withoutUnofferedModels(account, list), repository: withoutUnofferedModels(repository, list) };
 }
 
-/** The settings with the default the account's connections give now (`withConnectedDefault`); as saved for the demo. */
-async function withConnections(c: ItemsCtx, profile: UserProfile, context: RunContext): Promise<RunContext> {
+/** What the account connected now, at the places it can run: its machines and this deployment's hosted profiles. */
+export async function accountConnections(
+	c: { db: ItemsCtx["db"]; vars: { machines: ItemsCtx["vars"]["machines"] } },
+	uid: string,
+): Promise<Connections> {
+	const hosted = (await getLayer()).sandboxes.profiles();
+	return readConnections(c.db, uid, { machines: itemMachines(c.vars.machines), hosted });
+}
+
+/** The settings with the default the account's connections give now for this work (`withConnectedDefault`); as saved for the demo. */
+async function withConnections(
+	c: ItemsCtx,
+	profile: UserProfile,
+	context: RunContext,
+	role: RunRole,
+): Promise<RunContext> {
 	if (profile.demo) return context;
-	return withConnectedDefault(context, await readConnections(c.db, profile.uid, itemMachines(c.vars.machines)));
+	return withConnectedDefault(context, await accountConnections(c, profile.uid), role);
 }
 
 async function makeItem(
@@ -1194,10 +1211,11 @@ async function makeItem(
 			profile: input.profile,
 			machineProfile: input.profile,
 		};
-		Object.assign(context.item, filedAgentSettings(context, input.model, input.effort));
 	}
 	// Where nothing is saved or chosen, what the account's connections give now; kept once the item starts on it.
-	const current = child ? context : await withConnections(c, profile, context);
+	const current = child ? context : await withConnections(c, profile, context, role);
+	// A model and effort chosen belong to the agent that runs them: the one the item resolves to, the default included.
+	if (context.item && !child) Object.assign(context.item, filedAgentSettings(current, input.model, input.effort));
 	const run = child?.resolved ?? resolveRun(current, role);
 	const job: DefaultBuilder = {
 		context,
@@ -2083,9 +2101,9 @@ export async function placementInventory(
 	const personal = [...c.vars.sessions.values()].filter(s => !s.item && s.status !== "idle");
 	for (const m of machines)
 		m.personalRunning = personal.filter(s => s.place.kind === "machine" && s.place.machineId === m.machineId).length;
-	const [catalogs, hosted, accounts, defaults, fresh] = await Promise.all([
+	const [catalogs, connections, accounts, defaults, fresh] = await Promise.all([
 		models(),
-		hostedCredentials(c.db, c.key[0]!),
+		accountConnections(c, c.key[0]!),
 		providerAccounts(c.db, Date.now()),
 		partDefaults(c, repositories),
 		snapshotRepository === undefined
@@ -2102,7 +2120,9 @@ export async function placementInventory(
 		defaults,
 		machines,
 		models: catalogs,
-		hostedCredentials: hosted,
+		hostedCredentials: connections.credentials,
+		// The demo's items run as saved (`withConnections`), its parts too.
+		...(!c.vars.profile?.demo && { connections }),
 		limited: limitedAccounts(accounts),
 		dailyTokenWait: accountTokenWait(c),
 		snapshotPlaces: fresh,
@@ -2191,8 +2211,13 @@ export const itemActions = {
 			if (!owner) throw new Error("The item owner is unavailable.");
 			const item = await itemActor(c, owner.uid, input.id).internalSummary();
 			if (!item.awaitingPlace || item.state !== "waiting") return null;
-			// What the account connects now, and the machines it has now, decide a default the item has not started on.
-			const job = { ...input.job, context: await withConnections(c, owner, input.job.context) };
+			// What the account connects now, and the machines it has now, decide a default the item has not started on;
+			// once its builder exists (a reviewer waited), the builder's agent and place are the item's.
+			const builder = c.vars.sessions.get(itemSessionId(input.id));
+			const context = builder
+				? startedOn(input.job.context, builder)
+				: await withConnections(c, owner, input.job.context, input.job.role);
+			const job = { ...input.job, context };
 			const run = resolveRun(job.context, job.role);
 			const { session, destination } = await defaultBuilder(c, owner, input.id, job, run, makeSession, "retry");
 			if (!session) return { wait: destination.wait! };

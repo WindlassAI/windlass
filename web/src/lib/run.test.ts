@@ -66,6 +66,7 @@ const connections = (credentials: Connections["credentials"], machines: MachineS
 	credentials,
 	chatgpt: { connected: false, plansAllowed: true },
 	machines,
+	hosted: [{ id: "e2b-open", available: true, platformKeys: true }],
 });
 const claudePlan = { provider: "anthropic" as const, plan: true as const, checkedAt: 1 };
 
