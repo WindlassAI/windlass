@@ -116,6 +116,8 @@ import {
 	isSha,
 	marked,
 	nextTurn,
+	planSession,
+	turnSession,
 	NO_GATE,
 	noteHostedTime,
 	OUTCOME_WORDS,
@@ -632,7 +634,7 @@ function apply(c: Change, fact: Fact): boolean {
 			item.machineRemoved = true;
 			cancelActive(c);
 			if (item.state === "failed") return true;
-			if (item.run?.step.turn) c.effects.push({ kind: "withdraw", key: c.key });
+			if (item.run?.step.turn) c.effects.push({ kind: "withdraw", key: c.key, ...turnSession(item.run.step) });
 			askRemoved(c);
 			return true;
 		case "branch_push":
@@ -1198,7 +1200,7 @@ function branchPushed(c: Change, fact: Extract<Fact, { kind: "branch_push" }>): 
 		return false;
 	if (c.run.step.turn) {
 		if (c.run.step.turn === "started") (item.pushWithdrawals ??= []).push(c.key);
-		c.effects.push({ kind: "withdraw", key: c.key, ...(c.run.step.kind === "review" && { to: "review" as const }) });
+		c.effects.push({ kind: "withdraw", key: c.key, ...turnSession(c.run.step) });
 	}
 	item.foreignPush = true;
 	if (item.run.ci && item.run.ci.head === branch.head) item.run.ci.moved = head;
@@ -1522,9 +1524,17 @@ function finishGate(
 /** Keep the agent's words in Question.asked, separate from the platform message. */
 const AGENT_ASKS = "The agent stopped to ask you a question before it goes on.";
 
-export function sandboxEscapeQuestion(item: Pick<FactoryItem, "agent">, note: string): string {
+/**
+ * The question when the agent asked to leave its sandbox in "Strict" (`sandboxedOn`). A part of a Plan-first item
+ * runs as a child item placed when it started, and cannot move to another isolation: it is given up, and the
+ * feature filed again on "Open" (a part takes Open unless Strict is chosen, availability.ts `unattendedProfiles`).
+ */
+export function sandboxEscapeQuestion(item: Pick<FactoryItem, "agent" | "parent">, note: string): string {
 	const name = harnessName(item.agent?.harness ?? "windlass");
-	return `${name} asked to leave its sandbox, which “Strict” never allows, so the step was stopped. ${note} File the work again on “Open”, where ${name}'s commands run in the container without asking, or give up.`;
+	const open = `“Open”, where ${name}'s commands run in the container without asking`;
+	return item.parent
+		? `${name} asked to leave its sandbox, which “Strict” never allows, so this part was stopped. ${note} A part cannot move to another isolation once it has started: give up, and file the feature again on ${open}.`
+		: `${name} asked to leave its sandbox, which “Strict” never allows, so the step was stopped. ${note} File the work again on ${open}, or give up.`;
 }
 
 const answeredText = (note: string) => `The person answered your question:\n\n${note}\n\nGo on with the task.`;
@@ -1597,7 +1607,7 @@ function cancel(c: Change): void {
 		c.effects.push({
 			kind: "withdraw",
 			key: c.key,
-			...(run.step.kind === "plan_review" ? { to: "critic" as const } : run.step.kind === "review" && { to: "review" }),
+			...turnSession(run.step),
 		});
 	if (run !== null && run.endedAt === null) {
 		run.endedAt = c.at;
@@ -2055,9 +2065,7 @@ function takeChoice(
 			c.effects.push({
 				kind: "withdraw",
 				key: c.key,
-				...(item.run.step.kind === "plan_review"
-					? { to: "critic" as const }
-					: item.run.step.kind === "review" && { to: "review" }),
+				...turnSession(item.run.step),
 			});
 		cancelActive(c);
 		c.state("failed");
@@ -2292,7 +2300,7 @@ function takeChoice(
 				key: c.key,
 				plan: resumeWithNote,
 				hostedSize: larger,
-				...(resumeWithNote.to === "review" && { to: "review" as const }),
+				...planSession(resumeWithNote),
 			});
 			break;
 		}
@@ -2305,7 +2313,7 @@ function takeChoice(
 				kind: "fresh_sandbox",
 				key: c.key,
 				plan: resumeWithNote,
-				...(resumeWithNote.to === "review" && { to: "review" as const }),
+				...planSession(resumeWithNote),
 			});
 			break;
 		case "add_secret":

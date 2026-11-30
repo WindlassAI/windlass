@@ -35,7 +35,7 @@ import {
 import { billing } from "../../billing/config.js";
 import { GithubError, githubApp, type InstallationToken } from "../../github/app.js";
 import { gitlabApp } from "../../gitlab/connect.js";
-import { changedReviewPaths, checkoutReview, readOnlyReview } from "../../github/git.js";
+import { changedReviewPaths, checkoutReview, readOnlyReview, trackedFilesCommand } from "../../github/git.js";
 import { INPUTS_DIRECTORY } from "../../factory/cross-repo.js";
 import { GithubProblem, problemOf, resolveBoundRepository } from "../../github/repos.js";
 import type {
@@ -119,7 +119,6 @@ import type { Ctx, SessionMeta, ActiveTurn, HeldSecrets } from "./state.js";
 import { runnerLink, layerOf, machineOf } from "./runner.js";
 import { publish } from "./summary.js";
 import { platformNotes, saveBackup, dropWorkspace } from "./workspace.js";
-import { shellQuote } from "../../util.js";
 import {
 	tail,
 	TurnProblem,
@@ -1372,9 +1371,7 @@ fi`,
 			throw new ReviewRefused("could not establish that Windlass has no saved project approvals");
 	}
 	if (critic) {
-		const list =
-			`git -C ${shellQuote(directory)} ls-tree -r --name-only -z HEAD` +
-			(item.crossRepoPlan ? ` && find ${shellQuote(INPUTS_DIRECTORY)} -mindepth 2 -type f -print0` : "");
+		const list = trackedFilesCommand(directory, item.crossRepoPlan ? INPUTS_DIRECTORY : undefined);
 		const tree = await sandbox.run(list, { signal, timeoutMs: 10000 });
 		if (tree.exitCode !== 0 || tree.timedOut || tree.aborted || !tree.stdout.endsWith("\0"))
 			throw new TurnProblem("The critic could not read the tracked repository tree.");
@@ -2279,8 +2276,7 @@ export async function closeTurn(
 
 		// What the session's work rests on now, from what Windlass recorded of this turn's checks; a turn the platform could not run failed before any.
 		const saved = reviewer ? [] : (active.secrets?.checks ?? []);
-		let verified =
-			caps.checks === "none" ? null : active.checks.verified(turn, saved, result?.checks, meta.verified ?? null);
+		let verified: Verified | null = active.checks.verified(turn, saved, result?.checks, meta.verified ?? null);
 		if (outcome === "error" && verified?.state === "stopped") verified = { ...verified, state: "failed" };
 		meta.verified = verified;
 

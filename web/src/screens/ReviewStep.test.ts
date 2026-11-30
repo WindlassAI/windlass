@@ -6,7 +6,7 @@
  * item, and offers no prompt box and nothing to publish, which the server refuses it; its prompts are
  * the platform's and stand as such. Also the sentence about what the agent's own push does on GitHub.
  */
-import type { AuthResult, ItemSummary, ItemView, SandboxProfile } from "@contract";
+import { type AuthResult, type ItemSummary, type ItemView, publishRefusal, type SandboxProfile } from "@contract";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -185,6 +185,37 @@ describe("pages rendered with the mock", () => {
 		expect(first.querySelector(".user-text")).toBeNull();
 		expect(first.querySelector("button")).toBeNull();
 		expect(first.textContent).not.toContain("You:");
+	});
+
+	it("offers no push, pull request or continuation on a planner's own session, which the server refuses it", async () => {
+		vi.useFakeTimers();
+		client = createMockClient({ origin: "http://localhost:5173", items: "features" });
+		const begun = client.login.start();
+		await vi.advanceTimersByTimeAsync(1000);
+		const { redirectPrefix, url } = await begun;
+		const finished = client.login.finish(`${redirectPrefix}?code=abc&state=${new URL(url).searchParams.get("state")}`);
+		await vi.advanceTimersByTimeAsync(1000);
+		const signedIn: AuthResult = await finished;
+		saveAuth("mock", signedIn);
+		const listed = client.user(signedIn).listItems();
+		await vi.advanceTimersByTimeAsync(1000);
+		const item = (await listed).find(one => one.mode === "orchestrate") as ItemSummary;
+		const read = client.user(signedIn).item(item.id);
+		await vi.advanceTimersByTimeAsync(1000);
+		const plannerId = (await read).plannerSessionId as string;
+		expect(plannerId).toBeTruthy();
+		function Screen() {
+			const state = useSession(plannerId);
+			return createElement(Session, { sessionId: plannerId, state, machine: useSessionMachine(state.summary?.place) });
+		}
+		act(() => root.render(createElement(AppProvider, { client, children: createElement(Screen) })));
+		for (let step = 0; step < 10; step++) await act(async () => void (await vi.advanceTimersByTimeAsync(400)));
+
+		const panel = host.querySelector("aside#details") as HTMLElement;
+		expect(panel.querySelector(".gh-item-note")?.textContent).toBe(publishRefusal({ role: "builder", planner: true }));
+		expect([...panel.querySelectorAll("button")].map(button => button.textContent)).not.toEqual(
+			expect.arrayContaining([expect.stringMatching(/pull request|Push|Commit|Continue/)]),
+		);
 	});
 });
 

@@ -58,6 +58,7 @@ Other `server/src` folders: `server/src/github/`, `server/src/gitlab/`, `server/
 - Harness ids come from `HARNESS_IDS`, `MACHINE_HARNESS_IDS` and `isHarnessId` in `server/src/contract.ts`.
   Decide behaviour from the harness record in `server/src/sandbox/harnesses.ts` (`capabilitiesOf`,
   `keyProviders`, `usesAccountModels`), never with a check such as `harness === "claude"`.
+  `node scripts/agent-id-guard.ts` fails on a new such comparison; after removing an old one, run it with `--update` and commit `scripts/agent-id-baseline.json`.
 - Domain modules throw their own Problem or Error class (for example `SecretProblem` in
   `server/src/repo-secrets.ts`). The actor action maps it to RivetKit's `UserError` with a stable
   `code` (see the catches in `server/src/actors/user.ts`). `clientError` in `server/src/auth.ts`

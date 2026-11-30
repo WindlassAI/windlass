@@ -32,6 +32,7 @@ jobs:
       - run: corepack enable pnpm
       - run: pnpm install --frozen-lockfile
       - run: node scripts/agents-docs-check.ts
+      - run: node scripts/agent-id-guard.ts
       - run: pnpm lint:ci
       - run: pnpm typecheck
       # typecheck already covered web; build:bundle skips its second tsc run.

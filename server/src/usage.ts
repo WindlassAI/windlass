@@ -1015,7 +1015,7 @@ export function allowanceRefusal(numbers: UsageNumbers): string {
 	return `${said} ${resetWords(numbers)}`;
 }
 
-/** Who holds a place among the kept sandboxes, in words: an agent by its title, a work item's builder or reviewer by its item's. */
+/** Who holds a place among the kept sandboxes, in words: an agent by its title, a work item's builder, planner or reviewer by its item's. */
 export function keptHolder(
 	sessions: ReadonlyMap<string, Pick<SessionSummary, "title" | "item">>,
 	session: string,
@@ -1023,6 +1023,7 @@ export function keptHolder(
 	const held = sessions.get(session);
 	if (!held) return "a sandbox left behind by an agent that no longer exists";
 	if (held.item?.role === "reviewer") return `the reviewer of the item “${held.title}”`;
+	if (held.item?.planner) return `the planner of the item “${held.title}”`;
 	return held.item ? `the item “${held.title}”` : `“${held.title}”`;
 }
 
