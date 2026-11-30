@@ -180,7 +180,7 @@ Set these on each server in a deployment. An explicit `WLP_HOSTED_*` value takes
 | `WLP_HOSTED_IDLE_TIMEOUT_MS` / `WLP_HOSTED_TURN_LEASE_MS` | 120000 / 180000 | Idle and active leases |
 | `WLP_HOSTED_IDLE_ACTION` | `pause` | `pause` retains disk and memory. `destroy` discards both, as with `WLP_E2B_PAUSE=0` |
 | `WLP_HOSTED_SIZES` | `small` | Enabled sizes, comma-separated, always including small |
-| `WLP_HOSTED_AGENT_SCREENSHOTS` | unset | Agents (`claude`, `codex`, `opencode`), comma-separated, whose screenshots image is built for this provider: hosted Docker's `WLP_<AGENT>_SHOTS_IMAGE`, E2B's `<shots template>-<agent>`, Daytona's `<snapshot>-shots-<agent>`. An agent not listed works without screenshots, and a part that needs them is placed on a machine that has them or refused. Hosted Docker reads it too |
+| `WLP_HOSTED_AGENT_SCREENSHOTS` | unset | Agents (`claude`, `codex`, `opencode`), comma-separated, whose screenshots image is built for this provider: hosted Docker's `WLP_<AGENT>_SHOTS_IMAGE`, E2B's `<shots template>-<agent>`, Daytona's `<snapshot>[-<size>]-shots-<agent>`. An agent not listed works without screenshots, and a part that needs them is placed on a machine that has them or refused. Hosted Docker reads it too. The server reads it once as it starts and does not start with an id it does not know |
 | `WLP_HOSTED_MAX_VCPUS` / `WLP_HOSTED_MAX_MEMORY_MIB` | 8 / 8192 | Upper bounds for template builds |
 | `WLP_HOSTED_INNER_SANDBOX` / `WLP_HOSTED_OPEN_PROFILE` | 0 / 0 | Existing profile switches (`WLP_E2B_WINDLASS_SANDBOX` / `WLP_E2B_OPEN_PROFILE`) |
 | `WLP_HOSTED_WINDLASS_VERSION` | unset | Version in the deployed template |

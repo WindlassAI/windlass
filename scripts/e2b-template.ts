@@ -86,8 +86,14 @@ async function main(): Promise<number> {
 	console.log(
 		`# Built: template "${built.name}" (id ${built.templateId}, build ${built.buildId}), ${built.cpuCount} vCPU and ${built.memoryMB} MiB per sandbox.`,
 	);
-	if (harness) return 0;
 	const variable = templateVariables(size)[shots ? "shotsTemplate" : "template"];
+	// An agent's template is found by Windlass's template name and the agent's id: its variable keeps naming Windlass's.
+	if (harness) {
+		console.log(
+			`# A server finds it as ${variable} and "-${harness.id}"; leave ${variable} naming Windlass's template.${shots ? ` It uses it once WLP_HOSTED_AGENT_SCREENSHOTS lists ${harness.id}.` : ""} Next: scripts/e2b-check.ts (docs/operating.md, "E2B").`,
+		);
+		return 0;
+	}
 	console.log(
 		`# A server finds it by its name: WLP_SANDBOX=e2b ${variable}=${name}${size === "small" ? "" : `, and offers the size once WLP_E2B_SIZES lists ${size}`}. Next: scripts/e2b-check.ts (docs/operating.md, "E2B").`,
 	);
