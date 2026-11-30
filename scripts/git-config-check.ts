@@ -251,7 +251,7 @@ try {
 		const bare = join(root, "promisor-bare.git");
 		execFileSync("git", ["init", "-q", "--bare", bare]);
 		const missing = "0123456789abcdef0123456789abcdef01234567";
-		const attacks: Array<[string, Array<[string, string]>, boolean?]> = [
+		const attacks: Array<[string, Array<[string, string]>, ("worktree" | "commondir")?]> = [
 			[
 				"HTTP and askpass",
 				[
@@ -289,11 +289,21 @@ try {
 					["remote.origin.url", bare],
 					["remote.origin.uploadpack", evil],
 				],
-				true,
+				"worktree",
+			],
+			[
+				"file and uploadpack in the configuration .git/commondir names",
+				[
+					["protocol.file.allow", "always"],
+					["remote.origin.url", bare],
+					["remote.origin.uploadpack", evil],
+				],
+				"commondir",
 			],
 		];
 		let n = 0;
-		for (const [what, keys, worktree] of attacks) {
+		for (const [what, keys, where] of attacks) {
+			const worktree = where === "worktree";
 			const repo = `promisor-${++n}`;
 			const dir = join(root, repo);
 			execFileSync("git", ["init", "-q", dir]);
@@ -310,8 +320,19 @@ try {
 				"-m",
 				"x",
 			]);
+			// A git directory of another that `.git/commondir` names: git reads its configuration, not .git/config.
+			const common = join(root, `${repo}-common.git`);
+			if (where === "commondir") {
+				execFileSync("cp", ["-a", join(dir, ".git"), common]);
+				writeFileSync(join(dir, ".git", "commondir"), `${common}\n`);
+			}
 			const set = (key: string, value: string, file?: boolean) =>
-				execFileSync("git", ["-C", dir, "config", ...(file ? ["--worktree"] : []), key, value]);
+				execFileSync(
+					"git",
+					where === "commondir"
+						? ["config", "--file", join(common, "config"), key, value]
+						: ["-C", dir, "config", ...(file ? ["--worktree"] : []), key, value],
+				);
 			set("core.repositoryformatversion", "1");
 			if (worktree) set("extensions.worktreeConfig", "true");
 			for (const [key, value] of [

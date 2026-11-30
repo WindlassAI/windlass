@@ -91,12 +91,14 @@ const LOCAL_GIT = `${GIT_ENV} GIT_ALLOW_PROTOCOL= git ${LOCAL_FLAGS}`;
  * `plain_git`, and `wlp_local_guard <directory>`: before a read with it in a workspace that was not imported
  * (`plainGitRead`, `inputsGuard`), the second layer. It reads the repository's configuration as data and refuses
  * one that makes a partial clone, names a promisor remote or includes other files (`wlp:unsafe <key>`, status 3),
- * and a `.git` that is not a directory of its own.
+ * a `.git` that is a link or a file, and a `.git/commondir` (whose configuration git would read instead).
  */
 const PLAIN_GIT = [
 	`plain_git() { ${LOCAL_GIT} "$@" </dev/null; }`,
 	"wlp_local_guard() {",
 	`  if [ -L "$1/.git" ] || { [ -e "$1/.git" ] && [ ! -d "$1/.git" ]; }; then echo "wlp:unsafe .git"; return 3; fi`,
+	// A linked worktree's git directory reads the configuration of another (`commondir`), which this would not read.
+	`  if [ -e "$1/.git/commondir" ] || [ -L "$1/.git/commondir" ]; then echo "wlp:unsafe commondir"; return 3; fi`,
 	'  for f in "$1/.git/config" "$1/.git/config.worktree"; do',
 	'    [ -f "$f" ] || continue',
 	`    bad=$(plain_git config --no-includes --file "$f" --name-only --list 2>/dev/null | grep -iE ${shellQuote(String.raw`^(extensions\.partialclone|remote\..+\.promisor|include\..*|includeif\..*)$`)} | head -1) || true`,
@@ -1060,6 +1062,8 @@ const INPUT_REFUSALS: Record<string, (directory: string) => string> = {
 	committed: d => `${d} is in the repository's commit`,
 	present: d => `${d} is already in the workspace, and the platform did not put it there`,
 	exclude: d => `${d} could not be kept out of the repository (.git/info/exclude)`,
+	unsafe: () =>
+		"the workspace's git settings would make the platform's git read beyond the repository (a partial clone, a promisor remote, an included file, or a .git that is a link, a file or shares another's settings)",
 };
 
 function inputPaths(directory: string, alias?: string): void {
@@ -1087,8 +1091,10 @@ function inputsGuard(directory: string): string {
 		"	wlp_local_guard . >/dev/null || refuse unsafe",
 		`	if [ -n "$(plain_git ls-files -- ${d} | head -1)" ]; then refuse tracked; fi`,
 		`	if plain_git rev-parse -q --verify ${shellQuote(`HEAD:${directory}`)} >/dev/null 2>&1; then refuse committed; fi`,
-		"	exclude=$(plain_git rev-parse --git-path info/exclude) || refuse exclude",
-		'	mkdir -p -- "$(dirname -- "$exclude")" || refuse exclude',
+		// The repository's own .git (the guard refused a link, a file and a commondir), never a linked info or exclude.
+		"	exclude=.git/info/exclude",
+		'	if [ -L .git/info ] || [ -L "$exclude" ]; then refuse exclude; fi',
+		"	mkdir -p -- .git/info || refuse exclude",
 		`	grep -qxF -- ${line} "$exclude" 2>/dev/null || printf '%s\\n' ${line} >> "$exclude" || refuse exclude`,
 		"fi",
 		`if [ -e ${d} ] && { [ ! -f ${mark} ] || [ -L ${mark} ]; }; then refuse present; fi`,
