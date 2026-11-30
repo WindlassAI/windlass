@@ -27,7 +27,6 @@ import type {
 	RepositorySetup,
 	SandboxPlace,
 	SandboxProfileId,
-	SecretScope,
 	SessionSummary,
 	UsageNumbers,
 } from "../contract.js";
@@ -424,7 +423,7 @@ export interface SealedSecrets {
 	 * no secret either. Absent from a server that does not know of lists.
 	 */
 	network?: string[];
-	secrets: Array<{ name: string; scope: SecretScope; sealed: string }>;
+	secrets: Array<{ name: string; sealed: string }>;
 	/** The checks the user saved for that repository (repository-checks.ts); none without one. They are no secret: they come with the secrets because a turn needs both before it starts. */
 	checks: RepositoryCheck[];
 	/**
@@ -433,7 +432,7 @@ export interface SealedSecrets {
 	 * Windlass takes them and whether their tools run without asking (personal-servers.ts).
 	 */
 	account?: {
-		secrets: Array<{ name: string; scope: SecretScope; sealed: string }>;
+		secrets: Array<{ name: string; sealed: string }>;
 		servers: Array<{ name: string; definition: Record<string, unknown>; unasked: boolean }>;
 	};
 }

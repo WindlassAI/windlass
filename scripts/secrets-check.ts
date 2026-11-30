@@ -5,42 +5,33 @@
  *   cd server && npx tsx ../scripts/secrets-check.ts
  *
  * What it holds to: a name is an environment variable's and none the sandbox relies on; a value has a
- * least and a greatest length and is kept exactly; a scope comes to what it says where Windlass
- * sandboxes commands. Windlass is handed only what the scope permits. A sealed value opens for its user,
+ * least and a greatest length and is kept exactly; every secret is handed to the setup command, to
+ * Windlass and, by name, to the commands Windlass sandboxes. A sealed value opens for its user,
  * repository and name and as nothing else; the list a client gets has no value; and a saved value is
  * taken out of text, whole, escaped, line by line, and split over two pieces.
- *
- * With Windlass's source beside this repository (~/projects/light-harness, or WLP_WINDLASS_SOURCE),
- * the names Windlass keeps from sandboxed commands are read from it and held against the copy here.
  */
 
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { DefaultsDb } from "../server/src/repository-defaults.js";
 import { MAX_SECRET_NAME_CHARS, MAX_SECRET_VALUE_BYTES, MIN_SECRET_VALUE_CHARS } from "../server/src/contract.js";
 import {
-	CREDENTIAL_RULE,
 	NO_REDACTION,
 	RedactingStream,
 	SecretProblem,
 	SecretRedactor,
 	cleanSecretName,
-	cleanSecretScope,
 	cleanSecretValue,
 	isReservedName,
 	listedSecrets,
-	looksLikeCredential,
 	openSecret,
 	saveRepoSecret,
 	sealSecret,
 	secretMark,
-	setupEnvironment,
+	secretEnvironment,
 	windlassEnvironment,
 } from "../server/src/repo-secrets.js";
-import { SERVER_SECRET_NOTE } from "../server/src/contract/repository.js";
+import { secretNote } from "../server/src/contract/repository.js";
 import { SealError, createSealer } from "../server/src/signin/seal.js";
 import { OkReport } from "./check-report.js";
 
@@ -163,99 +154,32 @@ expect(
 		raw => !(refused(() => cleanSecretValue(raw)) ?? "").includes(value),
 	),
 );
-expect(
-	"a scope is one of the two",
-	cleanSecretScope("setup") === "setup" &&
-		cleanSecretScope("agent") === "agent" &&
-		["", "all", undefined, null, 1].every(scope => refused(() => cleanSecretScope(scope)) !== null),
-);
-
-// What a scope comes to.
-expect(
-	"the names Windlass keeps from sandboxed commands are told from the others",
-	["NPM_TOKEN", "DATABASE_URL", "aws_region", "GH_PAT", "API_KEY", "PGPASSWORD", "BASIC_AUTH"].every(
-		looksLikeCredential,
-	) && ["SENTRY_DSN", "PGHOST", "AUTHOR", "PATTERN", "REGION", "API_URL"].every(name => !looksLikeCredential(name)),
-);
+// Whom a secret is given to.
 const held = [
-	{ name: "NPM_TOKEN", scope: "setup" as const, value: made() },
-	{ name: "SENTRY_DSN", scope: "setup" as const, value: made() },
-	{ name: "PREVIEW_HOST", scope: "agent" as const, value: made() },
-	{ name: "DEPLOY_KEY", scope: "agent" as const, value: made() },
+	{ name: "NPM_TOKEN", value: made() },
+	{ name: "SENTRY_DSN", value: made() },
+	{ name: "PREVIEW_HOST", value: made() },
+	{ name: "DEPLOY_KEY", value: made() },
 ];
 const sorted = (names: Iterable<string>) => [...names].sort().join();
-expect(
-	"the setup command is handed every secret",
-	sorted(Object.keys(setupEnvironment(held))) === "DEPLOY_KEY,NPM_TOKEN,PREVIEW_HOST,SENTRY_DSN",
-);
 {
-	// What a command gets of Windlass's environment by Windlass's own rule (its `filterEnv`): never a withheld name, and a credential-looking one only when it runs without the sandbox or the name is passed.
-	const commandGets = (
-		handed: { env: Record<string, string>; withholdEnv: string[]; passEnv: string[] },
-		inSandbox: boolean,
-	) =>
-		sorted(
-			Object.keys(handed.env).filter(
-				name =>
-					!handed.withholdEnv.includes(name) &&
-					(!inSandbox || handed.passEnv.includes(name) || !looksLikeCredential(name)),
-			),
-		);
 	const handed = windlassEnvironment(held);
 	expect(
-		"Windlass is handed every secret, with the names of the first scope to withhold and the credential-looking names of the second to pass",
-		sorted(Object.keys(handed.env)) === "DEPLOY_KEY,NPM_TOKEN,PREVIEW_HOST,SENTRY_DSN" &&
-			sorted(handed.withholdEnv) === "NPM_TOKEN,SENTRY_DSN" &&
-			sorted(handed.passEnv) === "DEPLOY_KEY",
+		"the setup command and Windlass are handed every secret, with the saved values",
+		sorted(Object.keys(secretEnvironment(held))) === "DEPLOY_KEY,NPM_TOKEN,PREVIEW_HOST,SENTRY_DSN" &&
+			held.every(secret => handed.env[secret.name] === secret.value),
 	);
 	expect(
-		"so a command's environment gets exactly the second scope, whether or not Windlass confines it",
-		commandGets(handed, true) === "DEPLOY_KEY,PREVIEW_HOST" && commandGets(handed, false) === "DEPLOY_KEY,PREVIEW_HOST",
+		"Windlass is told to pass every one to the commands it sandboxes, whatever its name looks like",
+		sorted(handed.passEnv) === "DEPLOY_KEY,NPM_TOKEN,PREVIEW_HOST,SENTRY_DSN",
 	);
+	const said =
+		"MCP servers and the agent's commands; its value is hidden in the timeline, but what a command prints goes to the model.";
 	expect(
-		"and the values are the saved ones",
-		held.every(secret => handed.env[secret.name] === secret.value),
+		"where a secret is saved it is said whom it is given to, and that a command's output goes to the model",
+		secretNote() === `A secret is given to the setup command, ${said}` &&
+			secretNote(true) === `A secret is given to ${said}`,
 	);
-	expect(
-		"whatever is named to withhold or to pass is in the environment, and no name is in both lists",
-		[...handed.withholdEnv, ...handed.passEnv].every(name => name in handed.env) &&
-			!handed.withholdEnv.some(name => handed.passEnv.includes(name)),
-	);
-	expect(
-		"where secrets are saved it is said once that a command could still read one kept from its environment",
-		/kept out of the commands' environment/.test(SERVER_SECRET_NOTE) && /could still read it/.test(SERVER_SECRET_NOTE),
-	);
-}
-
-// Windlass's own lists, when its source is here.
-{
-	const source = join(
-		process.env.WLP_WINDLASS_SOURCE ?? join(homedir(), "projects", "light-harness"),
-		"packages",
-		"core",
-		"src",
-		"sandbox",
-		"policy.ts",
-	);
-	if (!existsSync(source)) {
-		console.log(`skip  Windlass's source is not at ${source}: its rule for credential names was not compared`);
-	} else {
-		const text = readFileSync(source, "utf8");
-		const list = (name: string): string[] =>
-			[...(new RegExp(`const ${name} = \\[([^\\]]*)\\]`).exec(text)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map(
-				match => match[1]!,
-			);
-		const same = (mine: readonly string[], theirs: string[]) =>
-			theirs.length > 0 && mine.length === theirs.length && mine.every((item, index) => item === theirs[index]);
-		expect(
-			"the names Windlass keeps from sandboxed commands are the ones this platform takes them to be",
-			same(CREDENTIAL_RULE.words, list("CREDENTIAL_WORDS")) &&
-				same(CREDENTIAL_RULE.segments, list("CREDENTIAL_SEGMENTS")) &&
-				same(CREDENTIAL_RULE.prefixes, list("CREDENTIAL_PREFIXES")) &&
-				same(CREDENTIAL_RULE.names, list("CREDENTIAL_NAMES")),
-			`Windlass's lists in ${source} differ from CREDENTIAL_RULE in server/src/repo-secrets.ts`,
-		);
-	}
 }
 
 // Sealing.
@@ -327,7 +251,7 @@ expect(
 {
 	const sqlite = new DatabaseSync(":memory:");
 	sqlite.exec(
-		"CREATE TABLE repo_secret (project TEXT, name TEXT, label TEXT, scope TEXT, sealed TEXT, updated_at INTEGER, PRIMARY KEY (project, name))",
+		"CREATE TABLE repo_secret (project TEXT, name TEXT, label TEXT, scope TEXT NOT NULL, sealed TEXT, updated_at INTEGER, PRIMARY KEY (project, name))",
 	);
 	const db: DefaultsDb = {
 		async execute<Row extends Record<string, unknown>>(query: string, ...args: unknown[]): Promise<Row[]> {
@@ -340,7 +264,6 @@ expect(
 		project: "here",
 		label: "acme/harbor",
 		sealed: "fixture",
-		scope: "setup" as const,
 		now: 10,
 	};
 	const save = (name: string) => saveRepoSecret(db, { ...initial, name });
@@ -377,21 +300,16 @@ expect(
 		name: winner,
 		label: "",
 		sealed: "replacement",
-		scope: "agent",
 		now: 20,
 	});
 	const row = sqlite
 		.prepare(
-			"SELECT label, scope, updated_at, sealed = 'replacement' AS updated FROM repo_secret WHERE project = 'here' AND name = ?",
+			"SELECT label, updated_at, sealed = 'replacement' AS updated FROM repo_secret WHERE project = 'here' AND name = ?",
 		)
 		.get(winner);
 	expect(
-		"at both limits a replacement updates the value, scope and time and keeps the last known label",
-		replaced === "replaced" &&
-			row?.label === initial.label &&
-			row.scope === "agent" &&
-			row.updated_at === 20 &&
-			row.updated === 1,
+		"at both limits a replacement updates the value and time and keeps the last known label",
+		replaced === "replaced" && row?.label === initial.label && row.updated_at === 20 && row.updated === 1,
 	);
 	sqlite.exec("DELETE FROM repo_secret WHERE project = 'here'");
 	const same = await Promise.all([save("SAME"), save("SAME")]);
@@ -418,20 +336,14 @@ expect(
 	];
 	const listed = listedSecrets(rows);
 	expect(
-		"the list has the name, the scope and the time",
+		"the list has the name and the time",
 		listed.secrets.length === 1 &&
 			listed.secrets[0]!.name === "NPM_TOKEN" &&
-			listed.secrets[0]!.scope === "setup" &&
 			listed.secrets[0]!.updatedAt === 1_700_000_000_000,
 	);
 	expect(
 		"and nothing else of a row: no value, sealed or not",
-		!JSON.stringify(listed).includes(secret) &&
-			Object.keys(listed.secrets[0]!).sort().join() === "name,scope,updatedAt",
-	);
-	expect(
-		"a scope it does not know is listed as the narrower one",
-		listedSecrets([{ name: "X_TOKEN", scope: "everything", updated_at: 1 }]).secrets[0]!.scope === "setup",
+		!JSON.stringify(listed).includes(secret) && Object.keys(listed.secrets[0]!).sort().join() === "name,updatedAt",
 	);
 }
 

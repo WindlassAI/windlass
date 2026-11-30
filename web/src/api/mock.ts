@@ -129,7 +129,6 @@ import {
 	type RepositoryView,
 	type SandboxProfile,
 	type SavedRepository,
-	type SecretScope,
 	type SessionRepository,
 	type SessionServer,
 	type SessionServers,
@@ -1068,7 +1067,7 @@ interface World {
 	/** The network lists the user saved, and the hosts the repository's sessions could not reach, by GitHub's id for it. */
 	network: Map<GithubId, { entries: string[]; updatedAt: number | null; requests: NetworkRequest[] }>;
 	/** The secrets the user saved, by repository and name. A value is not kept at all: nothing here could show one. */
-	secrets: Map<GithubId, Map<string, { scope: SecretScope; updatedAt: number }>>;
+	secrets: Map<GithubId, Map<string, { updatedAt: number }>>;
 	/** What new agents on a repository start with, where the user said so, by GitHub's id for it. */
 	defaults: Map<GithubId, SavedDefaults>;
 	/** The repositories whose work items' agents can take screenshots, with when that was saved (`RepositoryDefaults.screenshots`). */
@@ -1083,7 +1082,7 @@ interface World {
 		checks: { minute: number; used: number };
 		defaults: SavedDefaults | null;
 		servers: Map<string, { definition: Record<string, unknown>; unasked: boolean; updatedAt: number }>;
-		secrets: Map<string, { scope: SecretScope; updatedAt: number }>;
+		secrets: Map<string, { updatedAt: number }>;
 	};
 	/** The seconds of sandbox time counted today, by session: the seeded ones, and what the turns played here ran. */
 	spent: Map<string, number>;
@@ -4180,7 +4179,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				name: "RESEND_API_KEY",
 				why: "The release script sends the notes through Resend, and its integration test calls the API. Without the key the test is skipped, so the email step would ship unverified.",
 				notice:
-					"This request came through the agent's host tool connection.\nIf supplied, this will be saved for this repository with agent scope.",
+					"This request came through the agent's host tool connection.\nIf supplied, this will be saved for this repository: its agents will have it.",
 			};
 			mailing.timeline.splice(mailEnd, 0, {
 				seq: 0,
@@ -4367,14 +4366,14 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		world.setups.set(7101, { command: "npm ci", updatedAt: start - 3 * 24 * HOUR - 50 * MINUTE });
 		// acme/signal-flags has a setup command and no secrets: its prepared environments are the mock's (mock-environments.ts).
 		world.setups.set(7106, { command: "corepack pnpm install --frozen-lockfile", updatedAt: start - 5 * 24 * HOUR });
-		// And four secrets: each scope under a name that looks like a credential and under one that does not, covering both kinds of names.
+		// And four secrets, under names that look like credentials and names that do not.
 		world.secrets.set(
 			7101,
 			new Map([
-				["NPM_TOKEN", { scope: "setup" as const, updatedAt: start - 3 * 24 * HOUR - 48 * MINUTE }],
-				["SENTRY_DSN", { scope: "setup" as const, updatedAt: start - 26 * HOUR }],
-				["DEPLOY_KEY", { scope: "agent" as const, updatedAt: start - 5 * HOUR }],
-				["PREVIEW_HOST", { scope: "agent" as const, updatedAt: start - 40 * MINUTE }],
+				["NPM_TOKEN", { updatedAt: start - 3 * 24 * HOUR - 48 * MINUTE }],
+				["SENTRY_DSN", { updatedAt: start - 26 * HOUR }],
+				["DEPLOY_KEY", { updatedAt: start - 5 * HOUR }],
+				["PREVIEW_HOST", { updatedAt: start - 40 * MINUTE }],
 			]),
 		);
 
@@ -4387,11 +4386,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			// ada/tide-tables has a default model this deployment stopped offering: its page says so, and the launch form leaves it out.
 			world.defaults.set(7102, { model: "gpt-5.5-terra", updatedAt: start - 40 * 24 * HOUR });
 			// acme/quay has a secret and no agent: the list of agents names it under the groups.
-			world.secrets.set(7105, new Map([["QUAY_TOKEN", { scope: "setup" as const, updatedAt: start - 6 * 24 * HOUR }]]));
+			world.secrets.set(7105, new Map([["QUAY_TOKEN", { updatedAt: start - 6 * 24 * HOUR }]]));
 			world.names.set(7105, "acme/quay");
 			// acme/old-pier is no longer among the repositories the connection covers. What was saved for it is still there.
 			world.setups.set(7190, { command: "make deps", updatedAt: start - 60 * 24 * HOUR });
-			world.secrets.set(7190, new Map([["PIER_KEY", { scope: "agent" as const, updatedAt: start - 60 * 24 * HOUR }]]));
+			world.secrets.set(7190, new Map([["PIER_KEY", { updatedAt: start - 60 * 24 * HOUR }]]));
 			world.approvals.push({
 				project: "github:7190",
 				name: "tides",
@@ -4420,8 +4419,8 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				unasked: false,
 				updatedAt: start - 2 * 24 * HOUR,
 			});
-			world.account.secrets.set("ISSUES_TOKEN", { scope: "agent", updatedAt: start - 9 * 24 * HOUR });
-			world.account.secrets.set("DEPLOY_KEY", { scope: "setup", updatedAt: start - 30 * 24 * HOUR });
+			world.account.secrets.set("ISSUES_TOKEN", { updatedAt: start - 9 * 24 * HOUR });
+			world.account.secrets.set("DEPLOY_KEY", { updatedAt: start - 30 * 24 * HOUR });
 			// The sessions that have a sandbox had a turn since: their panels list the servers as that turn found them.
 			for (const session of world.sessions.values())
 				if (session.summary.sandbox !== "none" && session.summary.turns > 0) knowPersonal(world, session);
@@ -4594,18 +4593,17 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					: null;
 		if (!source) return null;
 		return reader === "agent"
-			? `${name} already exists for this ${source}; it is not offered to agents in this scope. Ask your person to change it under Secrets if you need it.`
-			: `${name} already exists for this ${source}, so nothing was saved. To let agents use it, change its scope under Secrets.`;
+			? `${name} cannot be requested; ask your person to set it under Secrets if you need it.`
+			: `${name} already exists for this ${source}, so nothing was saved. Change it under Secrets.`;
 	}
 
 	function secretsOf(world: World, repositoryId: GithubId): RepositorySecrets {
-		const saved = [
-			...(world.secrets.get(repositoryId) ?? new Map<string, { scope: SecretScope; updatedAt: number }>()).entries(),
-		].sort(([a], [b]) => (a < b ? -1 : 1));
+		const saved = [...(world.secrets.get(repositoryId) ?? new Map<string, { updatedAt: number }>()).entries()].sort(
+			([a], [b]) => (a < b ? -1 : 1),
+		);
 		return {
 			secrets: saved.map(([name, secret]) => ({
 				name,
-				scope: secret.scope,
 				updatedAt: secret.updatedAt,
 				...(world.account.secrets.has(name) ? { account: true } : {}),
 			})),
@@ -4613,31 +4611,18 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	}
 
 	/** Saves as the server does (server/src/repo-secrets.ts): the same refusals in the same words. The value is looked at and dropped. */
-	function saveSecret(
-		world: World,
-		repositoryId: GithubId,
-		secret: { name: string; value?: string; scope: SecretScope },
-	): void {
-		const { name, scope } = secret;
+	function saveSecret(world: World, repositoryId: GithubId, secret: { name: string; value: string }): void {
+		const { name } = secret;
 		checkSecretName(name);
-		if (scope !== "setup" && scope !== "agent")
-			throw badSecret("A secret is for the setup command and MCP servers, or for the agent's commands as well.");
-		const saved = world.secrets.get(repositoryId) ?? new Map<string, { scope: SecretScope; updatedAt: number }>();
-		if (secret.value === undefined) {
-			if (!saved.has(name))
-				throw new PlatformError("user", `No secret named ${name} is saved for this repository.`, {
-					reason: "secret_not_found",
-				});
-		} else {
-			checkSecretValue(secret.value);
-			if (!saved.has(name) && saved.size >= MAX_SECRETS_PER_REPOSITORY)
-				throw new PlatformError(
-					"user",
-					`A repository can have at most ${MAX_SECRETS_PER_REPOSITORY} secrets. Delete one first.`,
-					{ reason: "too_many_secrets" },
-				);
-		}
-		saved.set(name, { scope, updatedAt: now() });
+		const saved = world.secrets.get(repositoryId) ?? new Map<string, { updatedAt: number }>();
+		checkSecretValue(secret.value);
+		if (!saved.has(name) && saved.size >= MAX_SECRETS_PER_REPOSITORY)
+			throw new PlatformError(
+				"user",
+				`A repository can have at most ${MAX_SECRETS_PER_REPOSITORY} secrets. Delete one first.`,
+				{ reason: "too_many_secrets" },
+			);
+		saved.set(name, { updatedAt: now() });
 		world.secrets.set(repositoryId, saved);
 	}
 
@@ -5041,7 +5026,6 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		return {
 			secrets: saved.map(([name, secret]) => ({
 				name,
-				scope: secret.scope,
 				updatedAt: secret.updatedAt,
 				repositories: [...world.secrets.entries()]
 					.filter(([, secrets]) => secrets.has(name))
@@ -5058,7 +5042,6 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	 */
 	function knowPersonal(world: World, session: MockSession): void {
 		const repository = session.summary.repository ? world.secrets.get(session.summary.repository.id) : undefined;
-		// Every saved secret is handed to MCP servers, whatever its scope.
 		const handed = (name: string) => repository?.has(name) === true || world.account.secrets.has(name);
 		const before = session.servers;
 		const projects = before.filter(server => server.origin !== "user");
@@ -6316,7 +6299,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			},
 			async saveRepositorySecret(
 				repositoryId: GithubId,
-				secret: { name: string; value?: string; scope: SecretScope },
+				secret: { name: string; value: string },
 			): Promise<RepositorySecrets> {
 				await latency(340);
 				nameAtSave(world(), repositoryId);
@@ -6636,33 +6619,20 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				await latency(200);
 				return accountSecretsOf(world());
 			},
-			async saveAccountSecret(secret: { name: string; value?: string; scope: SecretScope }): Promise<AccountSecrets> {
+			async saveAccountSecret(secret: { name: string; value: string }): Promise<AccountSecrets> {
 				await latency(340);
 				const current = world();
-				// The rules of a repository's secret for the name, the scope and the value; without a value, only the scope changes.
+				// The rules of a repository's secret for the name and the value.
 				checkSecretName(secret.name);
-				if (secret.scope !== "setup" && secret.scope !== "agent")
+				checkSecretValue(secret.value);
+				if (!current.account.secrets.has(secret.name) && current.account.secrets.size >= MAX_ACCOUNT_SECRETS) {
 					throw new PlatformError(
 						"user",
-						"A secret is for the setup command and MCP servers, or for the agent's commands as well.",
-						{ reason: "bad_secret" },
+						`An account can keep ${MAX_ACCOUNT_SECRETS} secrets, and yours has that many. Delete one first.`,
+						{ reason: "too_many_secrets" },
 					);
-				if (secret.value === undefined) {
-					if (!current.account.secrets.has(secret.name))
-						throw new PlatformError("user", `No secret named ${secret.name} is saved for your account.`, {
-							reason: "secret_not_found",
-						});
-				} else {
-					checkSecretValue(secret.value);
-					if (!current.account.secrets.has(secret.name) && current.account.secrets.size >= MAX_ACCOUNT_SECRETS) {
-						throw new PlatformError(
-							"user",
-							`An account can keep ${MAX_ACCOUNT_SECRETS} secrets, and yours has that many. Delete one first.`,
-							{ reason: "too_many_secrets" },
-						);
-					}
 				}
-				current.account.secrets.set(secret.name, { scope: secret.scope, updatedAt: now() });
+				current.account.secrets.set(secret.name, { updatedAt: now() });
 				return accountSecretsOf(current);
 			},
 			async deleteAccountSecret(name: string): Promise<AccountSecrets> {
@@ -7378,12 +7348,12 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				const { world, session } = find();
 				const tooShort = () => typeof input.value !== "string" || input.value.trim().length < MIN_SECRET_VALUE_CHARS;
 				const shortWords = `A secret's value must be at least ${MIN_SECRET_VALUE_CHARS} characters long: a shorter one could not be taken out of what the platform shows.`;
-				// Saved for the repository with agent scope, or for the account without one. The value is not kept: nothing in the mock would read it.
+				// Saved for the repository, or for the account without one. The value is not kept: nothing in the mock would read it.
 				const save = (repositoryId: GithubId | null, name: string) =>
 					(repositoryId === null
 						? world.account.secrets
 						: (world.secrets.get(repositoryId) ?? world.secrets.set(repositoryId, new Map()).get(repositoryId)!)
-					).set(name, { scope: "agent", updatedAt: now() });
+					).set(name, { updatedAt: now() });
 				// An item's builder: the item's question is answered, as work-item.ts does, or asked again under a new id when the save is refused.
 				if (session.summary.item) {
 					if (tooShort()) throw new PlatformError("user", shortWords, { reason: "bad_secret" });

@@ -260,7 +260,7 @@ async function serverNode(): Promise<void> {
 	userActions.internalSessionSecrets = async (c, id) => {
 		const sealed = await readSecrets(c, id);
 		if (existsSync(join(process.env.RIVETKIT_STORAGE_PATH!, "unreadable-secret"))) {
-			sealed.account!.secrets.push({ name: "TEST", scope: "setup", sealed: "unreadable" });
+			sealed.account!.secrets.push({ name: "TEST", sealed: "unreadable" });
 		}
 		return sealed;
 	};
@@ -1441,16 +1441,10 @@ async function claudeChecks(
 			const back = await fetch(github.authorize("ada", url), { redirect: "manual" });
 			await user.githubComplete(back.headers.get("location")!.split("#github=")[1]!);
 			await check(
-				"Claude's commands get a saved secret for commands on a session's first turn, and none with the machine's switch off",
+				"Claude's commands get a saved secret on a session's first turn, and none with the machine's switch off",
 				async () => {
 					const value = randomBytes(16).toString("hex");
-					await user.saveRepositorySecret({ repositoryId: repo.id, name: "HARBOR_DEPLOY", value, scope: "agent" });
-					await user.saveRepositorySecret({
-						repositoryId: repo.id,
-						name: "HARBOR_SERVERS",
-						value: randomBytes(16).toString("hex"),
-						scope: "setup",
-					});
+					await user.saveRepositorySecret({ repositoryId: repo.id, name: "HARBOR_DEPLOY", value });
 					// A new session's first turn: what its agent was started with, and what the timeline shows of the value.
 					const firstTurn = async () => {
 						const created = await user.createSession({ ...launch, repository: { id: repo.id } });
@@ -1472,8 +1466,7 @@ async function claudeChecks(
 						}
 					};
 					const sent = await firstTurn();
-					assert(sent?.HARBOR_DEPLOY === value, "the agent was started without the secret saved for its commands");
-					assert(!("HARBOR_SERVERS" in sent), "a secret kept from commands is in the agent's environment");
+					assert(sent?.HARBOR_DEPLOY === value, "the agent was started without the saved secret");
 					await user.setMachineSecrets({ machineId: place.machineId, send: false });
 					try {
 						const withheld = await firstTurn();
@@ -1492,7 +1485,6 @@ async function claudeChecks(
 						repositoryId: repo.id,
 						name: "HARBOR_KEY",
 						value,
-						scope: "setup",
 					});
 					await user.setMachineSecrets({ machineId: place.machineId, send: false });
 					const created = await user.createSession({ ...launch, repository: { id: repo.id } });

@@ -9,15 +9,8 @@ import { test } from "node:test";
 import { isReservedServerName, shadowsPlatformServer } from "../personal-server-definition.js";
 import { turnSecrets } from "../account-secrets.js";
 import { HARNESS_IDS } from "../contract.js";
-import { type OpenedSecret, windlassEnvironment } from "../repo-secrets.js";
-import {
-	acpServerPlan,
-	commandSecrets,
-	serverSecrets,
-	shadowsOwnTool,
-	withTransports,
-	type AcpServerTerms,
-} from "./acp-servers.js";
+import { type OpenedSecret, secretEnvironment, windlassEnvironment } from "../repo-secrets.js";
+import { acpServerPlan, shadowsOwnTool, withTransports, type AcpServerTerms } from "./acp-servers.js";
 import { capabilitiesOf } from "./harnesses.js";
 import { OPENCODE, turnTakesOwnServers } from "./harnesses.js";
 
@@ -192,71 +185,47 @@ test("on a hosted sandbox limited to named hosts, a server it cannot reach is le
 	assert.deepEqual(names(both), ["both"]);
 });
 
-test("a server's ${NAME} reads every saved secret of the turn, with no grant", () => {
-	const saved = [
-		{ name: "for-commands", scope: "agent", value: "agent-value" },
-		{ name: "servers-only", scope: "setup", value: "setup-value" },
-	];
-	const values = serverSecrets(saved);
-	assert.deepEqual(values, { "for-commands": "agent-value", "servers-only": "setup-value" });
-	const env = (name: string) =>
-		free("s-" + name, { command: "x", env: { TOKEN: "${" + name.replace(/-/g, "_") + "}" } });
-	const renamed = Object.fromEntries(Object.entries(values).map(([k, v]) => [k.replace(/-/g, "_"), v]));
-	const plan = acpServerPlan([env("for-commands"), env("servers-only"), env("not-saved")], {
-		...OPEN,
-		values: renamed,
-	});
-	assert.deepEqual(names(plan), ["s-for-commands", "s-servers-only"]);
+test("a server's ${NAME} reads any saved secret of the turn, and is left out where none has the name", () => {
+	const env = (name: string) => free("s-" + name, { command: "x", env: { TOKEN: "${" + name + "}" } });
+	const values = secretEnvironment([{ name: "SAVED", value: "saved-value" }]);
+	const plan = acpServerPlan([env("SAVED"), env("NOT_SAVED")], { ...OPEN, values });
+	assert.deepEqual(names(plan), ["s-SAVED"]);
 	assert.deepEqual(
 		plan.left.map(l => l.why),
-		["it reads not_saved, and no secret of that name is saved"],
+		["it reads NOT_SAVED, and no secret of that name is saved"],
 	);
 });
 
-test("every ACP agent's commands get the saved secrets for commands on a first turn, as Windlass's do", () => {
+test("every agent is handed the same saved secrets on a first turn, and none on a planning or review turn", () => {
 	const repository: OpenedSecret[] = [
-		{ name: "DEPLOY_KEY", scope: "agent", value: "repo-agent-value" },
-		{ name: "NPM_TOKEN", scope: "setup", value: "repo-setup-value" },
-		{ name: "SHARED", scope: "agent", value: "repo-shared-value" },
+		{ name: "DEPLOY_KEY", value: "repo-value" },
+		{ name: "SHARED", value: "repo-shared-value" },
 	];
 	const account: OpenedSecret[] = [
-		{ name: "NOTES_TOKEN", scope: "agent", value: "account-agent-value" },
-		{ name: "TRACKER_TOKEN", scope: "setup", value: "account-setup-value" },
-		{ name: "SHARED", scope: "agent", value: "account-shared-value" },
+		{ name: "NOTES_TOKEN", value: "account-value" },
+		{ name: "SHARED", value: "account-shared-value" },
 	];
-	const building = { planner: false, reviewer: false };
-	// What Windlass's commands may read: every secret but those its engine is told to withhold.
-	const windlass = windlassEnvironment(turnSecrets(building, repository, account));
-	const forWindlassCommands = Object.fromEntries(
-		Object.entries(windlass.env).filter(([name]) => !windlass.withholdEnv.includes(name)),
+	// A session's first turn and a work item's builder are the same turn kind: nothing was asked or granted.
+	const building = turnSecrets({ planner: false, reviewer: false }, repository, account);
+	const all = { DEPLOY_KEY: "repo-value", SHARED: "repo-shared-value", NOTES_TOKEN: "account-value" };
+	// An ACP agent's environment, which its commands inherit; Windlass's, with every name passed to its commands.
+	assert.deepEqual(secretEnvironment(building), all);
+	assert.deepEqual(windlassEnvironment(building), { env: all, passEnv: ["DEPLOY_KEY", "SHARED", "NOTES_TOKEN"] });
+	assert.deepEqual(
+		HARNESS_IDS.map(id => capabilitiesOf(id).savedSecrets),
+		["pass-list", "inherited", "inherited", "inherited"],
 	);
-	const acp = HARNESS_IDS.filter(id => capabilitiesOf(id).savedSecrets === "command-env");
-	assert.deepEqual([...acp].sort(), ["claude", "codex", "opencode"]);
-	assert.equal(capabilitiesOf("windlass").savedSecrets, "env-lists");
-	for (const id of acp) {
-		// A session's first turn and a work item's builder are the same turn kind: nothing was asked or granted.
-		const env = commandSecrets(turnSecrets(building, repository, account));
-		assert.deepEqual(
-			env,
-			{ DEPLOY_KEY: "repo-agent-value", SHARED: "repo-shared-value", NOTES_TOKEN: "account-agent-value" },
-			id,
-		);
-		assert.deepEqual(env, forWindlassCommands, `${id} and Windlass differ`);
-		// A session with no repository gets the account's.
-		assert.deepEqual(commandSecrets(turnSecrets(building, [], account)), {
-			NOTES_TOKEN: "account-agent-value",
-			SHARED: "account-shared-value",
-		});
-		// Reviewers, planners (the plan critic, summaries and repository setup among them) get none.
-		for (const turn of [
-			{ planner: false, reviewer: true },
-			{ planner: true, reviewer: false },
-		]) {
-			assert.deepEqual(commandSecrets(turnSecrets(turn, repository, account)), {}, id);
-			assert.deepEqual(serverSecrets(turnSecrets(turn, repository, account)), {}, id);
-			assert.deepEqual(windlassEnvironment(turnSecrets(turn, repository, account)).env, {});
-		}
-	}
+	// A session with no repository gets the account's.
+	assert.deepEqual(secretEnvironment(turnSecrets({ planner: false, reviewer: false }, [], account)), {
+		NOTES_TOKEN: "account-value",
+		SHARED: "account-shared-value",
+	});
+	// Reviewers and planners (the plan critic, summaries and repository setup among them) get none.
+	for (const turn of [
+		{ planner: false, reviewer: true },
+		{ planner: true, reviewer: false },
+	])
+		assert.deepEqual(turnSecrets(turn, repository, account), []);
 });
 
 test("a reason that is the same every turn is marked to be said once a session", () => {

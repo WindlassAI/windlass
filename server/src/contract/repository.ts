@@ -347,23 +347,18 @@ export interface VerifiedFlag {
 	where: string[];
 }
 
-/** Repository secrets always reach setup. Agent scope also exposes them to agent commands; account secrets never go to repository setup. */
-export type SecretScope = "setup" | "agent";
-
 /**
- * Said once where secrets are saved. A secret that is not for the agent's commands is kept out of their
- * environment and handed to MCP servers only, but nothing in a sandbox confines a command: it runs as the
- * same user as the agent and its servers, and can read what they were handed.
+ * Said once where a secret is saved: whom it is given to, and what is and is not kept of its value. An account's
+ * secret (`account`) never goes to a repository's setup command.
  */
-export const SERVER_SECRET_NOTE =
-	"A secret that is not for the agent's commands is given to the setup command and to MCP servers only, and kept out of the commands' environment. Commands run in the same sandbox as those servers, so a command could still read it.";
+export const secretNote = (account = false): string =>
+	`A secret is given to ${account ? "" : "the setup command, "}MCP servers and the agent's commands; its value is hidden in the timeline, but what a command prints goes to the model.`;
 
 /** A secret as it is listed: never with its value, which is not sent to a client once it is saved. */
 export interface RepositorySecret {
 	/** The environment variable it is handed over as. */
 	name: string;
-	scope: SecretScope;
-	/** When its value or scope was last changed, ms since the epoch. */
+	/** When its value was last changed, ms since the epoch. */
 	updatedAt: number;
 	/** True when the user's account has a secret of this name too (`AccountSecret`): in this repository's sessions this one is used in its place. */
 	account?: boolean;

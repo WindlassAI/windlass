@@ -454,12 +454,6 @@ a.agent-group-name:hover .agent-group-owner {
 .usage .repo-saved .server-name {
 	font-weight: var(--weight-strong);
 }
-.usage .repo-saved .secret-scope {
-	padding: 1px 6px;
-	border-radius: 5px;
-	box-shadow: inset 0 0 0 1px var(--line-strong);
-	font-size: 11px;
-}
 .usage .repo-saved .secret-foot,
 .usage .repo-saved .server-foot {
 	margin-top: 2px;

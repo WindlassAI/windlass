@@ -62,12 +62,11 @@ export interface HarnessCapabilities {
 	/** The user's saved checks, run before the turn is called done: by Windlass as required checks, or by the platform between the agent's prompts (platform-checks.ts). */
 	checks: "required" | "platform";
 	/**
-	 * How a building turn's saved secrets reach its commands, the repository's and the account's alike: every one in
-	 * the engine's own environment, with the names it is to keep from its commands and to pass to them ("env-lists":
-	 * `withholdEnv`, `passEnv`); or only those for the agent's commands, in the agent's environment, which its
-	 * commands inherit ("command-env": the agent has no way to keep a name from them).
+	 * How a building turn's saved secrets reach its commands: in the engine's own environment, with their names for
+	 * it to pass to the commands it sandboxes ("pass-list": `passEnv`), or in the agent's environment, which its
+	 * commands inherit ("inherited").
 	 */
-	savedSecrets: "env-lists" | "command-env";
+	savedSecrets: "pass-list" | "inherited";
 	/** A home of the session's own for its commands. */
 	sessionHome: boolean;
 	/**
@@ -140,7 +139,7 @@ export const WINDLASS_CAPABILITIES: HarnessCapabilities = Object.freeze({
 	userServers: "config-file",
 	projectServerApproval: true,
 	checks: "required",
-	savedSecrets: "env-lists",
+	savedSecrets: "pass-list",
 	sessionHome: true,
 	usage: "tokens",
 	models: "account",
@@ -170,7 +169,7 @@ const ACP_BASE: HarnessCapabilities = Object.freeze({
 	userServers: { withheld: "it has not been shown to take them safely" },
 	projectServerApproval: false,
 	checks: "platform",
-	savedSecrets: "command-env",
+	savedSecrets: "inherited",
 	sessionHome: false,
 	usage: "context",
 	models: "harness",

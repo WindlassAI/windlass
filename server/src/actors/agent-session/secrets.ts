@@ -38,7 +38,6 @@ export async function readSecrets(c: Ctx, meta: SessionMeta, turn: number | null
 			try {
 				opened.push({
 					name: secret.name,
-					scope: secret.scope,
 					value: openSecret(sealer, meta.uid, project.key, secret.name, secret.sealed),
 				});
 			} catch {
@@ -60,7 +59,6 @@ export async function readSecrets(c: Ctx, meta: SessionMeta, turn: number | null
 		try {
 			account.push({
 				name: secret.name,
-				scope: secret.scope,
 				value: openSecret(sealer, meta.uid, ACCOUNT_SECRET_PROJECT, secret.name, secret.sealed),
 			});
 		} catch {

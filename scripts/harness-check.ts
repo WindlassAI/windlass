@@ -17,7 +17,7 @@ import {
 } from "../server/src/contract.js";
 import type { RunTurnInput, SandboxHandle, SandboxLayer } from "../server/src/sandbox/api.js";
 import { markTurnSandbox, type ProcessEnd, type StartOptions } from "../server/src/sandbox/provider.js";
-import { SecretRedactor } from "../server/src/repo-secrets.js";
+import { NO_REDACTION, SecretRedactor } from "../server/src/repo-secrets.js";
 import { modeSelection, optionsOf } from "../server/src/sandbox/acp-options.js";
 import { FakeAcpAgent } from "./acp-agent-fake.js";
 
@@ -1223,11 +1223,10 @@ async function clientCheck(state: string) {
 	}
 	const secret = "value-held-only-for-redaction";
 	const redactor = new SecretRedactor([{ name: "FIXTURE", value: secret }]);
-	const secrets = { env: {}, withholdEnv: [], passEnv: [], redactor };
+	const secrets = { env: {}, passEnv: [], redactor };
 	const input = { prompt: "secret:" + secret, secrets };
 	const guards: Partial<RunTurnInput>[] = [
 		{ servers: [{ name: "user", definition: {} }] },
-		{ secrets: { ...secrets, withholdEnv: ["FIXTURE"] } },
 		{ secrets: { ...secrets, passEnv: ["FIXTURE"] } },
 		{ script: { responses: [] } },
 		{ onEvent() {} },
@@ -2191,10 +2190,10 @@ async function savedSecretsCheck(handle: SandboxHandle, started: StartOptions[])
 	const { machineHarnesses } = await import("../server/src/sandbox/harnesses.js");
 	const value = "saved-value-for-the-agents-commands";
 	const redactor = new SecretRedactor([{ name: "DEPLOY_KEY", value }]);
-	const lists = { withholdEnv: [], passEnv: [], redactor };
+	const lists = { passEnv: [], redactor };
 	let echoed = 0;
 	for (const profile of Object.values(machineHarnesses)) {
-		assert.equal(profile.capabilities.savedSecrets, "command-env", profile.name);
+		assert.equal(profile.capabilities.savedSecrets, "inherited", profile.name);
 		const harness = harnessOf({ machine: { name: "Bench" } } as SandboxLayer, profile.id);
 		const updates: AcpUpdate[] = [];
 		const asked: string[] = [];
@@ -2254,7 +2253,7 @@ async function ownServersCheck(handle: SandboxHandle, opened: unknown[]) {
 		},
 		{ name: "docs", definition: { url: "https://docs.example.com/mcp" }, unasked: true },
 	];
-	const serverValues = { TRACKER_TOKEN: "placeholder-value" };
+	const secrets = { env: { TRACKER_TOKEN: "placeholder-value" }, passEnv: [], redactor: NO_REDACTION };
 	// Claude Code stands for the agents whose image takes none (Codex's withholding is its record's, checked above, and
 	// its fixture turn would need Codex's own setup); every agent that takes them is run.
 	const given = Object.values(machineHarnesses).filter(p => takesServersInSessionNew(p.capabilities));
@@ -2266,7 +2265,7 @@ async function ownServersCheck(handle: SandboxHandle, opened: unknown[]) {
 		const turn = await harness.runTurn(handle, {
 			prompt: "plain",
 			servers,
-			serverValues,
+			secrets,
 			onReport: () => "",
 			onAcpNote: n => notes.push(n),
 		});
@@ -2301,7 +2300,7 @@ async function ownServersCheck(handle: SandboxHandle, opened: unknown[]) {
 		await harness.runTurn(handle, {
 			prompt: "plain",
 			servers,
-			serverValues,
+			secrets,
 			serverNetwork: { mode: "restricted", hosts: ["api.openai.com"] },
 			onReport: () => "",
 			onAcpNote: n => limited.push(n),
@@ -2652,7 +2651,7 @@ async function platformChecksCheck(state: string) {
 			mode: "bypassPermissions",
 			unattended: true,
 			checks,
-			secrets: { env: {}, withholdEnv: [], passEnv: [], redactor },
+			secrets: { env: { TOKEN: secret }, passEnv: [], redactor },
 			onChecks: (event, note) => {
 				log.note(event);
 				events.push(event.type);
@@ -2663,7 +2662,8 @@ async function platformChecksCheck(state: string) {
 		return { result, verified: log.verified(1, checks ?? [], undefined, null), notes, events };
 	};
 
-	// Checks pass at once: one prompt, one run, in the session's directory, for the check's own time, with no secret.
+	// Checks pass at once: one prompt, one run, in the session's directory, for the check's own time, with the
+	// turn's saved secrets as the agent's commands have them (a failing one's output has the value taken out, below).
 	{
 		const { result, verified, notes, events } = await turn([0]);
 		assert.equal(result.failure, null);
@@ -2671,7 +2671,7 @@ async function platformChecksCheck(state: string) {
 		assert.equal(result.acp?.checks, "passed");
 		assert.equal(prompts.length, 1);
 		assert.deepEqual(ran, [
-			{ command: "npm test", cwd: "/workspace", timeoutMs: 30_000, env: undefined, secretEnv: undefined },
+			{ command: "npm test", cwd: "/workspace", timeoutMs: 30_000, env: undefined, secretEnv: { TOKEN: secret } },
 		]);
 		assert.deepEqual(events, ["snapshot.taken", "snapshot.taken", "checks.finished", "execution.succeeded"]);
 		assert.equal(verified.state, "passed");

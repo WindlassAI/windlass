@@ -176,7 +176,7 @@ test("a secret request says a secret is needed, names it and asks for its value 
 	const question = {
 		id: "q1",
 		kind: "secret_needed",
-		text: "A secret was requested for STRIPE_KEY.\nIf supplied, this will be saved for this repository with agent scope.",
+		text: "A secret was requested for STRIPE_KEY.\nIf supplied, this will be saved for this repository: its agents will have it.",
 		secret: { name: "STRIPE_KEY", why: "tests" },
 		choices: [{ id: "add_secret", label: "Add it and continue" }],
 	};
@@ -191,7 +191,7 @@ test("a secret request says a secret is needed, names it and asks for its value 
 		/The agent needs a secret value to go on\. A secret's value is entered in Windlass only, never here\./,
 	);
 	assert.match(asked, /\*\*Secret:\*\* `STRIPE_KEY`/);
-	assert.ok(!asked.includes("agent scope"));
+	assert.ok(!asked.includes("its agents will have it"));
 });
 
 test("an agent's question and an answer's note are posted as plain text: no live link, image, HTML, list or heading", () => {

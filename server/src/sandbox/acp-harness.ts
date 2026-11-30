@@ -31,8 +31,7 @@ import { errorText } from "../util.js";
 /** What the turn asks for that this agent's record lacks (`HarnessCapabilities`): the person's servers only where it takes them in session/new. */
 function unsupported(input: RunTurnInput, caps: HarnessCapabilities): string | undefined {
 	if (input.servers?.length && !takesServersInSessionNew(caps)) return "servers";
-	if (caps.savedSecrets !== "env-lists" && (input.secrets?.withholdEnv.length || input.secrets?.passEnv.length))
-		return "saved environment variables";
+	if (caps.savedSecrets !== "pass-list" && input.secrets?.passEnv.length) return "saved environment variables";
 	// A tool that must not be served from inside the sandbox is refused, not left out: the turn would run without what its caller counts on.
 	return (
 		["script", "onEvent", "onUnasked", "onServerQuestion", "onServerApproved", "onServers", "onPlanReview"] as const
@@ -332,7 +331,7 @@ function ownServers(profile: AcpProfile, input: RunTurnInput): AcpServerPlan {
 	if (!takesServersInSessionNew(profile.capabilities) || !input.servers?.length) return { servers: [], left: [] };
 	return acpServerPlan(input.servers, {
 		agent: profile.name,
-		values: input.serverValues ?? {},
+		values: input.secrets?.env ?? {},
 		ownTools: profile.ownTools?.names ?? [],
 		network: input.serverNetwork,
 	});
@@ -484,6 +483,7 @@ export class AcpHarness implements Harness {
 		const steps = new StepCounter(input.maxSteps);
 		const gate = new PlatformChecks(handle, input.checks ?? [], (event, note) => input.onChecks?.(event, note), {
 			agent: profile.name,
+			secretEnv: input.secrets?.env,
 			redactor,
 			signal: input.signal,
 			force: input.forceChecks,

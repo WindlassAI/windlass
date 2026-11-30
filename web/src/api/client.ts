@@ -64,7 +64,6 @@ import type {
 	RepositorySetup,
 	RepositoryView,
 	SavedRepository,
-	SecretScope,
 	SessionServers,
 	SessionSnapshot,
 	TimelinePage,
@@ -258,11 +257,8 @@ export interface UserApi
 	 * saved and never comes back.
 	 */
 	repositorySecrets(repositoryId: GithubId): Promise<RepositorySecrets>;
-	/** Saves a secret: with `value` a new one or a new value, without it only the scope. Throws with reason `bad_secret`, `too_many_secrets` or `secret_not_found`. */
-	saveRepositorySecret(
-		repositoryId: GithubId,
-		secret: { name: string; value?: string; scope: SecretScope },
-	): Promise<RepositorySecrets>;
+	/** Saves a secret: a new one, or a new value for the one of that name. Throws with reason `bad_secret` or `too_many_secrets`. */
+	saveRepositorySecret(repositoryId: GithubId, secret: { name: string; value: string }): Promise<RepositorySecrets>;
 	deleteRepositorySecret(repositoryId: GithubId, name: string): Promise<RepositorySecrets>;
 	repository(repositoryId: GithubId): Promise<RepositoryView>;
 	setSetupWeekly(repositoryId: GithubId, enabled: boolean): Promise<void>;
@@ -298,7 +294,7 @@ export interface UserApi
 	/** The account's secrets, without their values. */
 	accountSecrets(): Promise<AccountSecrets>;
 	/** Saves a secret of the account: a new one, or a new value for the one of that name. Throws with reason `bad_secret` or `too_many_secrets`. */
-	saveAccountSecret(secret: { name: string; value?: string; scope: SecretScope }): Promise<AccountSecrets>;
+	saveAccountSecret(secret: { name: string; value: string }): Promise<AccountSecrets>;
 	deleteAccountSecret(name: string): Promise<AccountSecrets>;
 	/** Today's sandbox time against the allowance, and how many sandboxes the user keeps of how many they may. */
 	allowance(): Promise<UsageNumbers>;

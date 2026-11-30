@@ -255,11 +255,10 @@ describe("the mock's account settings", () => {
 		const mock = make();
 		const user = mock.user(ada);
 		const value = "made-up-value-0123456789";
-		const list = await user.saveAccountSecret({ name: "DEPLOY_KEY", value, scope: "setup" });
+		const list = await user.saveAccountSecret({ name: "DEPLOY_KEY", value });
 		expect(list.secrets).toMatchObject([
 			{
 				name: "DEPLOY_KEY",
-				scope: "setup",
 				repositories: ["acme/harbor"],
 			},
 		]);
@@ -267,32 +266,13 @@ describe("the mock's account settings", () => {
 		// The repository's own list says that its secret stands in for the account's there.
 		const harbor = await user.repositorySecrets(7101);
 		expect(harbor.secrets.filter(secret => secret.account).map(secret => secret.name)).toEqual(["DEPLOY_KEY"]);
-		// Its scope alone is changed, as a repository's secret's is, on either kind of deployment.
-		for (const sandbox of ["docker", "e2b"] as const) {
-			const there = createMockClient({ pace: 0, sandbox });
-			const listed = await there.user(ada).saveAccountSecret({ name: "TRACKER_TOKEN", value, scope: "setup" });
-			expect(listed.secrets[0]).not.toHaveProperty("reach");
-			const wide = await there.user(ada).saveAccountSecret({ name: "TRACKER_TOKEN", scope: "agent" });
-			expect(wide.secrets[0]).toMatchObject({ name: "TRACKER_TOKEN", scope: "agent" });
-			there.dispose();
-		}
-		expect((await refusal(user.saveAccountSecret({ name: "PATH", value, scope: "setup" }))).reason).toBe("bad_secret");
-		expect((await refusal(user.saveAccountSecret({ name: "SHORT", value: "abc", scope: "setup" }))).reason).toBe(
-			"bad_secret",
-		);
+		expect((await refusal(user.saveAccountSecret({ name: "PATH", value }))).reason).toBe("bad_secret");
+		expect((await refusal(user.saveAccountSecret({ name: "SHORT", value: "abc" }))).reason).toBe("bad_secret");
 		for (let index = 1; index < MAX_ACCOUNT_SECRETS; index += 1)
-			await user.saveAccountSecret({ name: `KEPT_${index}`, value, scope: "setup" });
-		expect((await refusal(user.saveAccountSecret({ name: "ONE_MORE", value, scope: "setup" }))).reason).toBe(
-			"too_many_secrets",
-		);
-		expect((await refusal(user.saveAccountSecret({ name: "NOT_SAVED", scope: "agent" }))).reason).toBe(
-			"secret_not_found",
-		);
-		expect((await refusal(user.saveAccountSecret({ name: "KEPT_1", scope: "everyone" as never }))).reason).toBe(
-			"bad_secret",
-		);
+			await user.saveAccountSecret({ name: `KEPT_${index}`, value });
+		expect((await refusal(user.saveAccountSecret({ name: "ONE_MORE", value }))).reason).toBe("too_many_secrets");
 		// A new value for a saved name is taken at the limit, and a deleted one makes room.
-		await user.saveAccountSecret({ name: "DEPLOY_KEY", value, scope: "setup" });
+		await user.saveAccountSecret({ name: "DEPLOY_KEY", value });
 		expect((await user.deleteAccountSecret("DEPLOY_KEY")).secrets).toHaveLength(MAX_ACCOUNT_SECRETS - 1);
 		mock.dispose();
 	});
@@ -343,7 +323,6 @@ describe("the mock's account settings", () => {
 		await user.saveAccountSecret({
 			name: "ISSUES_TOKEN",
 			value: "made-up-value-0123456789",
-			scope: "setup",
 		});
 		await first.api.prompt({ text: "Say hello again." });
 		for (let waited = 0; (await first.api.servers()).servers[0]?.state !== "running"; waited += 1) {
@@ -351,7 +330,7 @@ describe("the mock's account settings", () => {
 			await new Promise(done => setTimeout(done, 5));
 		}
 
-		// A secret for MCP servers only reaches a server in a new session too: commands run in the same sandbox everywhere.
+		// The secret reaches a server in a new session too.
 		const open = await turn();
 		expect((await open.api.servers()).servers.find(server => server.name === "issues")).toMatchObject({
 			state: "running",
@@ -383,11 +362,9 @@ describe("the mock's account settings", () => {
 			["issues", false, true, [{ name: "ISSUES_TOKEN", saved: true }]],
 			["wiki", true, false, [{ name: "WIKI_TOKEN", saved: false }]],
 		]);
-		expect(
-			(await user.accountSecrets()).secrets.map(secret => [secret.name, secret.scope, secret.repositories]),
-		).toEqual([
-			["DEPLOY_KEY", "setup", ["acme/harbor"]],
-			["ISSUES_TOKEN", "agent", []],
+		expect((await user.accountSecrets()).secrets.map(secret => [secret.name, secret.repositories])).toEqual([
+			["DEPLOY_KEY", ["acme/harbor"]],
+			["ISSUES_TOKEN", []],
 		]);
 		const checks = await mock.session(ada, "checks").servers();
 		expect(checks.servers.map(server => `${server.name}:${server.origin ?? "project"}`)).toEqual([

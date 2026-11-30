@@ -992,11 +992,7 @@ class Turn {
 			attended: input.onQuestion !== undefined,
 			unattended: "deny",
 			// Reviewer commands use the image's read-only ~/.config/pnpm, while the engine uses its private config.
-			withholdEnv: [
-				"WINDLASS_PROVIDER",
-				...(input.secrets?.withholdEnv ?? []),
-				...(this.reviewerAgent ? ["XDG_CONFIG_HOME"] : []),
-			],
+			withholdEnv: ["WINDLASS_PROVIDER", ...(this.reviewerAgent ? ["XDG_CONFIG_HOME"] : [])],
 			passEnv: input.secrets?.passEnv ?? [],
 			requiredChecks: windlassChecks(input.checks ?? []),
 			...hostToolsMeta(this.hostTools, input.reportScreenshots, input.crossRepoPlan),

@@ -6175,7 +6175,6 @@ async function githubChecks(
 						repositoryId: harbor.id,
 						name: "CHECK_TOKEN",
 						value: secret,
-						scope: "setup",
 					}),
 					user.saveRepositoryChecks({ repositoryId: harbor.id, checks: [{ name: "test", command: `echo ${round}` }] }),
 				]);
@@ -7547,29 +7546,21 @@ async function serverApprovalChecks(
 			const listed = await mine.saveAccountSecret({
 				name: "NOTES_TOKEN",
 				value,
-				scope: "setup",
 			});
 			assert(
 				listed.secrets.length === 1 &&
 					listed.secrets[0]?.name === "NOTES_TOKEN" &&
-					listed.secrets[0]?.scope === "setup" &&
 					!plain([listed, await mine.account()]).includes(value),
 				"the list of the account's secrets is not one name without a value",
 			);
 			const withIt = await turn("Write a short program again");
 			const [now] = withIt.servers;
 			assert(now?.state === "running" && now.tools === 1 && now.origin === "user", `with its secret: ${plain(withIt)}`);
-			// Its user says it may also go where the agent's commands could read it: the scope alone is saved, no value comes back, and the server starts in every profile.
-			await refused(() => mine.saveAccountSecret({ name: "NOT_SAVED", scope: "agent" }), "secret_not_found");
-			const wide = await mine.saveAccountSecret({ name: "NOTES_TOKEN", scope: "agent" });
+			// An older client's save with a scope and no value changes nothing and is not refused.
+			const kept = await mine.saveAccountSecret({ name: "NOTES_TOKEN", scope: "agent" } as never);
 			assert(
-				wide.secrets[0]?.scope === "agent" && !plain(wide).includes(value),
-				`also for the agent's commands: ${plain(wide)}`,
-			);
-			const [everywhere] = (await turn("Write a short program a third time")).servers;
-			assert(
-				everywhere?.state === "running" && everywhere.tools === 1,
-				`with its secret also for the agent's commands: ${plain(everywhere)}`,
+				kept.secrets.length === 1 && kept.secrets[0]?.updatedAt === listed.secrets[0]?.updatedAt,
+				`a save with only a scope: ${plain(kept)}`,
 			);
 			assert(
 				!server.output.includes(value) && !plain((await wholeSnapshot(session.watch.conn)).timeline).includes(value),
@@ -7835,8 +7826,7 @@ async function preparedSessions(server: Server) {
 		}
 		try {
 			const secret = { repositoryId: repo.id, profile: "docker-hardened", name: "CHECK_TOKEN" };
-			const putSecret = () =>
-				user.saveRepositorySecret({ ...secret, value: randomBytes(16).toString("hex"), scope: "setup" });
+			const putSecret = () => user.saveRepositorySecret({ ...secret, value: randomBytes(16).toString("hex") });
 			await putSecret();
 			const beforeSeed = github.gitResponseBytes;
 			await turn(false, true);

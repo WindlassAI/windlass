@@ -13,10 +13,8 @@
  * Windlass's and never the platform's own; a definition is what Windlass's configuration takes, key
  * by key, and nothing else is stored; a server's tools ask unless its user said otherwise; servers
  * and secrets saved together all stay, and never more than an account may keep; an account's secret
- * is sealed for the account, is listed without its value, reaches what a repository's secret of its
- * scope reaches without the setup command (MCP servers only, and only where no command can read it
- * from Windlass's process, or the agent's commands as well, everywhere), and gives way to a
- * repository's secret of the same name; and the configuration file gets the
+ * is sealed for the account, is listed without its value, reaches what a repository's secret
+ * reaches without the setup command, and gives way to a repository's secret of the same name; and the configuration file gets the
  * user's servers and the platform's own, loses them again, and never lets a user's take the
  * platform's place.
  *
@@ -35,14 +33,13 @@ import {
 	ACCOUNT_SECRETS_TABLE,
 	ACCOUNT_SECRET_PROJECT,
 	type OpenedAccountSecret,
-	SecretNotFound,
 	TooManySecrets,
 	accountSecretNames,
 	accountSecretsFor,
 	deleteAccountSecret,
 	listedAccountSecrets,
 	saveAccountSecret,
-	turnEnvironment,
+	turnSecrets,
 } from "../server/src/account-secrets.js";
 import { PUBLISH_SERVER } from "../server/src/agent-publish.js";
 import {
@@ -72,7 +69,8 @@ import {
 	SecretRedactor,
 	openSecret,
 	sealSecret,
-	setupEnvironment,
+	secretEnvironment,
+	windlassEnvironment,
 } from "../server/src/repo-secrets.js";
 import type { DefaultsDb } from "../server/src/repository-defaults.js";
 import { personalServerReach, serverQuestionWords } from "../server/src/server-question.js";
@@ -480,7 +478,7 @@ expect(
 			changeServer(db, "tracker", { command: "new" }, false, 100),
 			addServer(db, "docs", { url: "https://docs.example.com/mcp" }, false, 100),
 			saveAccountDefaults(db, { model: "gpt-6-luna" }, 100),
-			saveAccountSecret(db, "DOCS_TOKEN", "setup", "sealed-value", 100),
+			saveAccountSecret(db, "DOCS_TOKEN", "sealed-value", 100),
 		]);
 		const servers = await readServers(db);
 		if (
@@ -529,41 +527,21 @@ const value = () => `v_${randomBytes(18).toString("base64url")}`;
 	expect("the sealed value does not hold the value in the clear", !sealed.includes(secret));
 
 	const { db, all } = database();
-	await saveAccountSecret(db, "TRACKER_TOKEN", "setup", sealed, 10);
+	await saveAccountSecret(db, "TRACKER_TOKEN", sealed, 10);
 	await saveAccountSecret(
 		db,
 		"DOCS_TOKEN",
-		"agent",
 		sealSecret(sealer, "u_ada", ACCOUNT_SECRET_PROJECT, "DOCS_TOKEN", value()),
 		20,
 	);
 	const next = sealSecret(sealer, "u_ada", ACCOUNT_SECRET_PROJECT, "TRACKER_TOKEN", value());
-	await saveAccountSecret(db, "TRACKER_TOKEN", "setup", next, 30);
-	const rows = all("SELECT name, scope, sealed, updated_at FROM account_secret ORDER BY name");
+	await saveAccountSecret(db, "TRACKER_TOKEN", next, 30);
+	const rows = all("SELECT name, sealed, updated_at FROM account_secret ORDER BY name");
 	expect(
 		"a value saved under a name that is saved takes the earlier one's place",
 		rows.length === 2 && rows[1]?.sealed === next && rows[1]?.updated_at === 30,
 	);
-	expect(
-		"a secret is saved with its scope, a repository's two",
-		plain(rows.map(row => row.scope)) === plain(["agent", "setup"]),
-	);
-	await saveAccountSecret(db, "TRACKER_TOKEN", "agent", undefined, 35);
-	const [rescoped] = all("SELECT scope, sealed, updated_at FROM account_secret WHERE name = 'TRACKER_TOKEN'");
-	expect(
-		"a scope saved without a value changes the scope and keeps the value",
-		rescoped?.scope === "agent" && rescoped.sealed === next && rescoped.updated_at === 35,
-	);
-	const absent = await saveAccountSecret(db, "NOWHERE", "agent", undefined, 36).then(
-		() => "saved",
-		(error: unknown) => (error instanceof SecretNotFound ? "not found" : String(error)),
-	);
-	expect(
-		"a scope for a name that is not saved is refused and adds nothing",
-		absent === "not found" && all("SELECT name FROM account_secret").length === 2,
-	);
-	await saveAccountSecret(db, "TRACKER_TOKEN", "setup", undefined, 30);
-	const listed = listedAccountSecrets(rows as Array<{ name: string; scope: string; updated_at: number }>, [
+	const listed = listedAccountSecrets(rows as Array<{ name: string; updated_at: number }>, [
 		{ name: "TRACKER_TOKEN", project: "github:7101", label: "acme/harbor" },
 		{ name: "TRACKER_TOKEN", project: "github:7190", label: "" },
 		{ name: "UNRELATED", project: "github:7102", label: "ada/tide-tables" },
@@ -572,10 +550,10 @@ const value = () => `v_${randomBytes(18).toString("base64url")}`;
 		"the list a client gets has names and times and no value, sealed or not",
 		!plain(listed).includes(next) &&
 			!plain(listed).includes("sealed") &&
-			plain(listed.secrets.map(one => [one.name, one.scope, one.updatedAt])) ===
+			plain(listed.secrets.map(one => [one.name, one.updatedAt])) ===
 				plain([
-					["DOCS_TOKEN", "agent", 20],
-					["TRACKER_TOKEN", "setup", 30],
+					["DOCS_TOKEN", 20],
+					["TRACKER_TOKEN", 30],
 				]),
 	);
 	expect(
@@ -589,15 +567,15 @@ const value = () => `v_${randomBytes(18).toString("base64url")}`;
 	const extra = 5;
 	for (let round = 0; round < 20; round += 1) {
 		const fresh = database();
-		await saveAccountSecret(fresh.db, "KEPT_0", "setup", "first", 1);
+		await saveAccountSecret(fresh.db, "KEPT_0", "first", 1);
 		const answers = await Promise.all([
 			...Array.from({ length: MAX_ACCOUNT_SECRETS + extra }, (_, index) =>
-				saveAccountSecret(fresh.db, `KEPT_${index + 1}`, "setup", `v${index}`, 100).then(
+				saveAccountSecret(fresh.db, `KEPT_${index + 1}`, `v${index}`, 100).then(
 					() => "saved",
 					(error: unknown) => (error instanceof TooManySecrets ? "limit" : String(error)),
 				),
 			),
-			saveAccountSecret(fresh.db, "KEPT_0", "setup", "second", 200).then(
+			saveAccountSecret(fresh.db, "KEPT_0", "second", 200).then(
 				() => "replaced",
 				(error: unknown) => String(error),
 			),
@@ -625,60 +603,44 @@ const value = () => `v_${randomBytes(18).toString("base64url")}`;
 	const tracker = value();
 	const repositorys = value();
 	const account: OpenedAccountSecret[] = [
-		{ name: "TRACKER_TOKEN", scope: "setup", value: tracker },
-		{ name: "SHARED_KEY", scope: "setup", value: value() },
-		{ name: "SENTRY_DSN", scope: "setup", value: value() },
+		{ name: "TRACKER_TOKEN", value: tracker },
+		{ name: "SHARED_KEY", value: value() },
+		{ name: "SENTRY_DSN", value: value() },
 	];
 	const repository: OpenedSecret[] = [
-		{ name: "SHARED_KEY", scope: "agent", value: repositorys },
-		{ name: "NPM_TOKEN", scope: "setup", value: value() },
+		{ name: "SHARED_KEY", value: repositorys },
+		{ name: "NPM_TOKEN", value: value() },
 	];
 
-	const alone = turnEnvironment([], account);
+	const building = { planner: false, reviewer: false };
+	const alone = windlassEnvironment(turnSecrets(building, [], account));
 	expect(
-		"with no repository, Windlass is handed every one of the account's secrets, each named as withheld from the agent's commands",
+		"with no repository, Windlass is handed every one of the account's secrets, each passed to its commands by name",
 		plain(Object.keys(alone.env).sort()) === plain(["SENTRY_DSN", "SHARED_KEY", "TRACKER_TOKEN"]) &&
-			plain([...alone.withholdEnv].sort()) === plain(["SENTRY_DSN", "SHARED_KEY", "TRACKER_TOKEN"]) &&
-			alone.passEnv.length === 0,
+			plain([...alone.passEnv].sort()) === plain(["SENTRY_DSN", "SHARED_KEY", "TRACKER_TOKEN"]),
 	);
 
-	const both = turnEnvironment(repository, account);
+	const both = windlassEnvironment(turnSecrets(building, repository, account));
 	expect(
 		"a repository's secret of the same name wins: its value is the one handed over",
 		both.env.SHARED_KEY === repositorys && both.env.TRACKER_TOKEN === tracker,
 	);
 	expect(
-		"and its scope is the one that holds: the repository's is for the agent's commands, so it is not withheld, and passed on by name",
-		!both.withholdEnv.includes("SHARED_KEY") &&
-			both.passEnv.includes("SHARED_KEY") &&
-			both.withholdEnv.includes("TRACKER_TOKEN") &&
-			both.withholdEnv.includes("NPM_TOKEN"),
+		"a planning or review turn is handed none",
+		[
+			{ planner: true, reviewer: false },
+			{ planner: false, reviewer: true },
+		].every(turn => turnSecrets(turn, repository, account).length === 0),
 	);
 	expect(
 		"the account's secrets a session is handed are those no secret of its repository has the name of",
 		plain(accountSecretsFor(account, repository).map(secret => secret.name)) === plain(["TRACKER_TOKEN", "SENTRY_DSN"]),
 	);
 
-	const setup = setupEnvironment(repository);
+	const setup = secretEnvironment(repository);
 	expect(
 		"the repository's setup command is handed the repository's secrets and none of the account's",
 		plain(Object.keys(setup).sort()) === plain(["NPM_TOKEN", "SHARED_KEY"]) && setup.SHARED_KEY === repositorys,
-	);
-
-	// One that is also for the agent's commands is not withheld, and passed on by name where its name would keep it from them.
-	const wide: OpenedAccountSecret[] = [
-		...account,
-		{ name: "WIKI_TOKEN", scope: "agent", value: value() },
-		{ name: "PREVIEW_HOST", scope: "agent", value: value() },
-	];
-	const handed = turnEnvironment([], wide);
-	expect(
-		"a secret also for the agent's commands is not withheld, and one for MCP servers only is handed over and withheld",
-		!handed.withholdEnv.includes("WIKI_TOKEN") &&
-			!handed.withholdEnv.includes("PREVIEW_HOST") &&
-			plain(handed.passEnv) === plain(["WIKI_TOKEN"]) &&
-			handed.withholdEnv.includes("TRACKER_TOKEN") &&
-			"TRACKER_TOKEN" in handed.env,
 	);
 
 	// Whatever a session shows has every saved value taken out, also the account's that the repository's stands in for.

@@ -1,8 +1,8 @@
 /**
  * A repository's secrets: named values (an API key, a registry token, a database address) a user saves
  * for a repository of their GitHub connection, which the platform hands to that repository's sessions
- * as environment variables. This file has the rules: what may be saved, what a scope comes to in each
- * kind of sandbox, how a value is sealed, and how saved values are taken out of text.
+ * as environment variables. This file has the rules: what may be saved, who is handed a
+ * secret, how a value is sealed, and how saved values are taken out of text.
  *
  * Whose they are. The user's, saved in their `user` actor, one row per repository and name, the value
  * sealed (signin/seal.ts, purpose "secret", bound to the user, the repository and the name). A session
@@ -11,14 +11,11 @@
  * Which repository a session's secrets are for is what its setup command is saved for
  * (`setupProjectOf`, setup-command.ts): a session on a pasted address or with no repository has none.
  *
- * Who gets them. The setup command gets every secret. Beyond that a secret has a scope, and Windlass hands
- * on its own environment by a rule (packages/core/src/sandbox/policy.ts, command.ts and mcp/config.ts in
- * its source): an MCP server gets the variables its definition names (`${NAME}`), from Windlass's own
- * environment, and a command gets every variable of it but those the session opener names in
- * `withholdEnv`. So every secret goes into Windlass's environment, and one that is not for the agent's
- * commands is named in `withholdEnv`. That keeps it out of a command's environment and no more: commands
- * run directly in the sandbox machine, as Windlass's user, and one can read a withheld variable from
- * Windlass's own process. Where secrets are saved, the interface says so once (`SERVER_SECRET_NOTE`).
+ * Who gets them. Every secret goes to the setup command, to MCP servers and to the agent's commands, on every
+ * agent. Windlass is handed them in its own environment: an MCP server gets the variables its definition names
+ * (`${NAME}`), and a command gets every variable but the credential-looking ones Windlass keeps from the commands
+ * it sandboxes, so the session opener names every secret in `passEnv`. An ACP agent is handed them in its
+ * environment, which its commands and the platform's checks get.
  *
  * Redaction. Every saved value of a session's repository is taken out of what the sandbox layer hands
  * on: a turn's events, a setup run's output, error text. `SecretRedactor` does it by value, also for
@@ -32,7 +29,6 @@ import {
 	MAX_SECRET_VALUE_BYTES,
 	MIN_SECRET_VALUE_CHARS,
 	type RepositorySecrets,
-	type SecretScope,
 } from "./contract.js";
 import type { DefaultsDb } from "./repository-defaults.js";
 import type { Sealer } from "./signin/seal.js";
@@ -50,26 +46,25 @@ export async function saveRepoSecret(
 		label,
 		name,
 		sealed,
-		scope,
 		now,
-	}: { uid: string; project: string; label: string; name: string; sealed: string; scope: SecretScope; now: number },
+	}: { uid: string; project: string; label: string; name: string; sealed: string; now: number },
 ): Promise<"saved" | "replaced" | "repository_full" | "account_full"> {
 	for (let attempt = 0; attempt < 2; attempt += 1) {
 		// Keep the pre-write existence check so RETURNING can distinguish two concurrent saves of the same name.
 		const [saved] = await db.execute<{ replaced: number }>(
 			`WITH prior AS MATERIALIZED (SELECT EXISTS (SELECT 1 FROM repo_secret WHERE project = ? AND name = ?) AS present)
+			-- scope: a column of stored tables that nothing reads any more; it takes a constant.
 			INSERT INTO repo_secret (project, name, label, scope, sealed, updated_at)
-			SELECT ?, ?, ?, ?, ?, ? FROM prior WHERE present OR (
+			SELECT ?, ?, ?, 'agent', ?, ? FROM prior WHERE present OR (
 				(SELECT COUNT(*) FROM repo_secret WHERE project = ?) < ? AND (SELECT COUNT(*) FROM repo_secret) < ?)
 			ON CONFLICT (project, name) DO UPDATE SET label = CASE WHEN excluded.label = '' THEN label ELSE excluded.label END,
-				scope = excluded.scope, sealed = excluded.sealed, updated_at = excluded.updated_at
+				sealed = excluded.sealed, updated_at = excluded.updated_at
 			RETURNING (SELECT present FROM prior) AS replaced`,
 			project,
 			name,
 			project,
 			name,
 			label,
-			scope,
 			sealed,
 			now,
 			project,
@@ -92,7 +87,7 @@ export async function saveRepoSecret(
 // What may be saved
 // ---------------------------------------------------------------------------------------------
 
-/** Thrown for a name, value or scope that cannot be saved; `message` is fit to show and never holds a value. */
+/** Thrown for a name or value that cannot be saved; `message` is fit to show and never holds a value. */
 export class SecretProblem extends Error {}
 
 /**
@@ -265,144 +260,36 @@ export function cleanSecretValue(raw: unknown): string {
 	return value;
 }
 
-export function cleanSecretScope(raw: unknown): SecretScope {
-	if (raw === "setup" || raw === "agent") return raw;
-	throw new SecretProblem("A secret is for the setup command and MCP servers, or for the agent's commands as well.");
-}
-
-// ---------------------------------------------------------------------------------------------
-// What a scope comes to
-// ---------------------------------------------------------------------------------------------
-
 /**
- * Windlass's `isCredentialName` (packages/core/src/sandbox/policy.ts), repeated: the names it keeps
- * from the commands it sandboxes unless it is told otherwise. The platform has to know the answer
- * before starting Windlass so it can explicitly pass credential-like names to sandboxed commands.
- */
-const CREDENTIAL_WORDS = [
-	"TOKEN",
-	"KEY",
-	"SECRET",
-	"PASSWORD",
-	"PASSWD",
-	"PASSPHRASE",
-	"CREDENTIAL",
-	"PRIVATE",
-	"COOKIE",
-];
-const CREDENTIAL_SEGMENTS = ["AUTH", "PAT"];
-const CREDENTIAL_PREFIXES = [
-	"AWS_",
-	"AZURE_",
-	"ARM_",
-	"GOOGLE_",
-	"GCLOUD_",
-	"GCP_",
-	"CLOUDSDK_",
-	"OCI_",
-	"DIGITALOCEAN_",
-	"HCLOUD_",
-	"LINODE_",
-	"VAULT_",
-	"OPENAI_",
-	"ANTHROPIC_",
-	"CLAUDE_",
-	"GEMINI_",
-	"MISTRAL_",
-	"GROQ_",
-	"COHERE_",
-	"OPENROUTER_",
-	"HF_",
-	"HUGGINGFACE_",
-	"HUGGING_FACE_",
-	"XAI_",
-	"DEEPSEEK_",
-	"TOGETHER_",
-	"FIREWORKS_",
-	"REPLICATE_",
-	"PERPLEXITY_",
-	"VOYAGE_",
-	"LANGCHAIN_",
-	"LANGSMITH_",
-];
-const CREDENTIAL_NAMES = [
-	"DATABASE_URL",
-	"KUBECONFIG",
-	"DOCKER_HOST",
-	"DOCKER_CONFIG",
-	"GPG_AGENT_INFO",
-	"DBUS_SESSION_BUS_ADDRESS",
-	"NETRC",
-];
-
-/** The four lists, for a check that holds them against Windlass's source (scripts/secrets-check.ts). */
-export const CREDENTIAL_RULE = {
-	words: CREDENTIAL_WORDS,
-	segments: CREDENTIAL_SEGMENTS,
-	prefixes: CREDENTIAL_PREFIXES,
-	names: CREDENTIAL_NAMES,
-};
-
-/** Whether Windlass keeps a variable of this name from the commands it sandboxes. */
-export function looksLikeCredential(name: string): boolean {
-	const upper = name.toUpperCase();
-	if (CREDENTIAL_NAMES.includes(upper)) return true;
-	if (CREDENTIAL_PREFIXES.some(prefix => upper.startsWith(prefix))) return true;
-	if (CREDENTIAL_WORDS.some(word => upper.includes(word))) return true;
-	return upper.split("_").some(segment => CREDENTIAL_SEGMENTS.includes(segment));
-}
-
-/**
- * A repository's secrets as a client is sent them: the name, the scope and when each last changed. Each
+ * A repository's secrets as a client is sent them: the name and when each last changed. Each
  * entry is made here from those fields and no other, so whatever else a row holds, the value
  * included, is not in the answer.
  */
-export function listedSecrets(
-	rows: ReadonlyArray<{ name: string; scope: string; updated_at: number }>,
-): RepositorySecrets {
-	return {
-		secrets: rows.map(row => {
-			const scope: SecretScope = row.scope === "agent" ? "agent" : "setup";
-			return { name: String(row.name), scope, updatedAt: Number(row.updated_at) };
-		}),
-	};
+export function listedSecrets(rows: ReadonlyArray<{ name: string; updated_at: number }>): RepositorySecrets {
+	return { secrets: rows.map(row => ({ name: String(row.name), updatedAt: Number(row.updated_at) })) };
 }
 
 /** A secret with its value, as a session holds it in memory for one turn. */
 export interface OpenedSecret {
 	name: string;
-	scope: SecretScope;
 	value: string;
 }
 
-/** What the repository's setup command is handed: every secret. */
-export function setupEnvironment(secrets: readonly OpenedSecret[]): Record<string, string> {
+/** Secrets as environment variables: what a setup command, an MCP server's `${NAME}`, an agent and a check are handed. */
+export function secretEnvironment(secrets: readonly OpenedSecret[]): Record<string, string> {
 	return Object.fromEntries(secrets.map(secret => [secret.name, secret.value]));
 }
 
-/** What Windlass is handed of a repository's secrets for one turn, and told about them when its session is opened. */
+/** What Windlass is handed of the saved secrets for one turn, and told about them when its session is opened. */
 export interface WindlassSecrets {
 	/** What is put into Windlass's own environment, where an MCP server's definition reads it: every secret. */
 	env: Record<string, string>;
-	/** Of those, the names no command the agent runs is to be given in its environment. */
-	withholdEnv: string[];
-	/** Of those, the credential-looking names that commands are to be given all the same. */
+	/** Their names: Windlass keeps a credential-looking variable from the commands it sandboxes unless it is named here. */
 	passEnv: string[];
 }
 
-/**
- * Every secret is in Windlass's environment. One that is not for the agent's commands is named in
- * `withholdEnv`, whatever its name; one for the agent's commands that Windlass would keep from them by
- * its name is named in `passEnv`.
- */
 export function windlassEnvironment(secrets: readonly OpenedSecret[]): WindlassSecrets {
-	return {
-		env: Object.fromEntries(secrets.map(secret => [secret.name, secret.value])),
-		withholdEnv: secrets.filter(secret => secret.scope === "setup").map(secret => secret.name),
-		passEnv: secrets
-			.filter(secret => secret.scope === "agent" && looksLikeCredential(secret.name))
-			.map(secret => secret.name),
-	};
+	return { env: secretEnvironment(secrets), passEnv: secrets.map(secret => secret.name) };
 }
 
 // ---------------------------------------------------------------------------------------------

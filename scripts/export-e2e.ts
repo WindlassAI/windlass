@@ -144,7 +144,7 @@ async function main() {
 		);
 		const { uid } = auth.profile;
 		const user = client.user.getOrCreate([uid], { params: { token: auth.token } });
-		await user.saveAccountSecret({ name: "EXPORT_CHECK", value: PLAINTEXT, scope: "agent" });
+		await user.saveAccountSecret({ name: "EXPORT_CHECK", value: PLAINTEXT });
 		const { id } = await user.createSession({});
 		const session = client.agentSession.get([uid, id], { params: { token: auth.token } });
 		await session.prompt({ text: "Say hello" } as never);

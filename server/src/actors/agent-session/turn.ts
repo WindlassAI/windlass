@@ -54,7 +54,13 @@ import type {
 import { MachineUnreachable, type machineActor } from "../../sandbox/runner-layer.js";
 import { accountSecretsFor, turnSecrets } from "../../account-secrets.js";
 import { unaskedNote } from "../../personal-servers.js";
-import { type Redactor, MAX_SECRET_REQUESTS, secretRequestLimit, windlassEnvironment } from "../../repo-secrets.js";
+import {
+	type Redactor,
+	MAX_SECRET_REQUESTS,
+	secretRequestLimit,
+	secretEnvironment,
+	windlassEnvironment,
+} from "../../repo-secrets.js";
 import { projectOf } from "../../server-approvals.js";
 import {
 	type ServerQuestionContext,
@@ -104,7 +110,7 @@ import {
 	withSettingsKeys,
 } from "../../sandbox/harnesses.js";
 import { stepLimitNote } from "../../sandbox/platform-steps.js";
-import { commandSecrets, leftNote, serverSecrets } from "../../sandbox/acp-servers.js";
+import { leftNote } from "../../sandbox/acp-servers.js";
 import { capabilitiesOf, harnessOf } from "../../sandbox/harness.js";
 import { privateSessionData } from "../../sandbox/session-data.js";
 import { sessionRepository } from "../../github/publish.js";
@@ -1563,11 +1569,6 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 	const ownServers =
 		takesServersInSessionNew(capabilitiesOf(meta.harness)) && turnTakesOwnServers({ planner, reviewer });
 	const egress = meta.place.kind === "hosted" ? layer.sandboxes.egress?.() : undefined;
-	// The turn's saved secrets, as Windlass is handed them (`turnSecrets`). The agent's commands get those saved for
-	// commands (acp-servers.ts `commandSecrets`); a person's server reads any of them as `${NAME}` (`serverSecrets`).
-	const saved = turnSecrets({ planner, reviewer }, held.opened, held.account);
-	const forCommands = commandSecrets(saved);
-	const forServers = serverSecrets(saved);
 	// These agents take no marker: the text is labelled in the prompt, and the timeline says so once.
 	if (t.handling.kind === "labelled") unmarked(c, t, t.handling.note);
 	const result = await runOrSetUp(t, l, {
@@ -1575,7 +1576,6 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 		...(item && { unattended: true }),
 		...(ownServers && {
 			servers: held.servers,
-			serverValues: forServers,
 			// A reason that is the same every turn (a server set to be asked about) is said once a session.
 			onServerLeft: left => {
 				if (!t.open) return;
@@ -1599,8 +1599,8 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 				? (request, withdrawn) => tracked(t, agentPublish(c, meta, active, sandbox, request, withdrawn))
 				: undefined,
 		secrets: {
-			env: forCommands,
-			withholdEnv: [],
+			// As Windlass is handed them (`turnSecrets`): for the agent's commands, a person's servers and the platform's checks.
+			env: secretEnvironment(turnSecrets({ planner, reviewer }, held.opened, held.account)),
 			passEnv: [],
 			redactor: held.redactor,
 		},
@@ -1739,7 +1739,7 @@ export async function runWindlassAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Pro
 		machine: machineOf(meta),
 		hostedEgress: meta.place.kind === "hosted" ? layer.sandboxes.egress?.() : undefined,
 		// Null for a session that is not on a repository of the GitHub connection: it can have none.
-		secrets: setupProjectOf(meta) ? held.opened.map(({ name, scope }) => ({ name, scope })) : null,
+		secrets: setupProjectOf(meta) ? held.opened.map(({ name }) => ({ name })) : null,
 		accountSecrets: accountSecretsFor(held.account, held.opened).map(secret => secret.name),
 	};
 	// Told of no source (above): the timeline says once that the text went labelled only.

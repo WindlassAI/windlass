@@ -90,7 +90,7 @@ A change holds from each agent's next turn. An account can keep 20 servers. A se
 
 ### Secrets
 
-Account secrets go to MCP servers by default: your own, and a repository's once you approve it. You can also give one to the agent's commands. A secret kept from the commands is left out of their environment, but they run in the same sandbox as those servers, so a command could still read it. A repository's setup command never gets an account secret. An account can keep 50. See [Secrets](/docs/security#secrets) for where each one goes.
+Account secrets go to MCP servers and to the agent's commands, for every agent of yours. A repository's setup command never gets an account secret. An account can keep 50. See [Secrets](/docs/security#secrets) for where each one goes.
 
 ### GitLab
 
@@ -206,7 +206,7 @@ Each row shows what this repository's work runs with and where it comes from: **
 
 ### Setup command
 
-A command that runs once when a workspace is created for the repository, before the agent starts: for example, to install dependencies. It runs with the sandbox's network access, for at most 10 minutes. Builder setup can receive repository secrets of either scope. Reviewer setup receives only setup-scoped secrets. On a machine, **Send saved secrets** must also be enabled.
+A command that runs once when a workspace is created for the repository, before the agent starts: for example, to install dependencies. It runs with the sandbox's network access, for at most 10 minutes. Setup receives the repository's secrets, for a builder and for a reviewer. On a machine, **Send saved secrets** must also be enabled.
 
 It can be 2,000 characters long. Put a longer one in a script in the repository and run that. A change applies to workspaces created after it: an agent that already has one is not set up again.
 
@@ -280,12 +280,12 @@ A change applies to each hosted agent from its next turn. **Allow for this repos
 
 ### Secrets
 
-Repository secrets go to the setup command, and to the MCP servers the repository names, where their definition reads it as `${NAME}`. Choose **Also the agent's commands** to give one to the agent's commands too. A secret kept from the commands is left out of their environment, but they run in the same sandbox as those servers, so a command could still read it.
+A repository secret is given to the setup command, to MCP servers that read it as `${NAME}`, and to the agent's commands. Its value is hidden in the timeline, but what a command prints goes to the model.
 
 - A repository can have 50 secrets, and you can have 2,000 over all your repositories.
 - A name uses letters, digits and underscores, does not start with a digit, and is up to 64 characters long. Names the sandbox or Windlass relies on are refused, such as `PATH`, `HOME` or names starting with `WLP_`.
 - A value is at least 8 characters long, so it can be found and taken out of what the platform shows, and at most 16,384 bytes. It can have several lines.
-- A saved value cannot be shown again. Leave the field empty to keep it.
+- A saved value cannot be shown again.
 
 ### MCP server approvals
 
