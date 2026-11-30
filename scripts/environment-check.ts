@@ -377,7 +377,7 @@ function stand(): Stand {
 				name: "box",
 				status: "online",
 				orchestrator: "yes",
-				profiles: [{ id: "docker-hardened", available: true }],
+				profile: { id: "docker-hardened", available: true },
 			} as unknown as MachineSummary,
 		],
 		host: null as unknown as EnvironmentHost,

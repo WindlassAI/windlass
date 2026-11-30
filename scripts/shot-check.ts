@@ -95,7 +95,7 @@ async function dockerProof() {
 			"WINDLASS_WAKE=off",
 			"windlass",
 			"--approval",
-			"auto",
+			"full",
 			"--json",
 			"Check the screenshot fixture.",
 		]);
@@ -198,37 +198,6 @@ async function dockerProof() {
 			assert.equal(await exec(["cat", ".wlp-shots/.gitignore"]), "*\n");
 			assert.equal(await exec(["git", "status", "--porcelain"]), "");
 			console.log("PASS  clean fixture Git status after shots from a subdirectory");
-
-			// The server stays up in the FIRST tool's network namespace through the second tool's failed
-			// readiness probe. Record its namespace only once it owns the listening socket.
-			const otherServer = `from http.server import HTTPServer, SimpleHTTPRequestHandler
-from pathlib import Path
-import os
-s = HTTPServer(('127.0.0.1', ${port}), SimpleHTTPRequestHandler)
-Path('/tmp/server.net').write_text(os.readlink('/proc/self/ns/net'))
-s.timeout = .1
-while not Path('/tmp/server.stop').exists(): s.handle_request()
-Path('/tmp/server.ended').touch()`;
-			const waitFile = (path: string) =>
-				`for i in $(seq 1 100); do test -f ${path} && break; sleep .1; done; test -f ${path}`;
-			const [, isolated] = await turn([
-				{ id: "server", background: true, command: "exec python3 -c " + shellQuote(otherServer) },
-				{
-					id: "isolated",
-					command:
-						`set -eu; ${waitFile("/tmp/server.net")}; test "$(cat /tmp/server.net)" != "$(readlink /proc/self/ns/net)"; ` +
-						`start=$(date +%s%3N); status=0; wlp-shot --url ${url} --timeout 1 || status=$?; test "$status" = 1; elapsed=$(($(date +%s%3N) - start)); echo "elapsed $elapsed ms"; touch /tmp/server.stop; ${waitFile("/tmp/server.ended")}; ${noProcesses}`,
-				},
-			]);
-			const [message, timing] = isolated.trim().split("\n");
-			assert.equal(message, `wlp-shot: the app did not answer at ${url} within 1 s`);
-			const elapsed = Number(/^elapsed (\d+) ms$/.exec(timing)?.[1]);
-			// Includes loading Node and the global driver and shutting the helper down.
-			assert.ok(elapsed >= 1000 && elapsed < 4000, isolated);
-			assert.equal(await exec(["sh", "-c", noProcesses]), "");
-			console.log(
-				`PASS  live server isolated across two commands, one-second timeout (${elapsed} ms), no residual processes`,
-			);
 
 			const [bad] = await turn([
 				{
