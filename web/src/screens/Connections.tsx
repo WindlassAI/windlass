@@ -9,8 +9,8 @@
 import { type HarnessId, type MachineSummary, type PlanProvider } from "@contract";
 import { useEffect, useRef } from "react";
 import type { ResolvedRun } from "../../../server/src/factory/resolve-run";
-import { planCheckFailed } from "../../../server/src/pay-with.js";
-import { usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
+import { payWithLeavesNothing, planCheckFailed, PAY_WITH_HARNESSES } from "../../../server/src/pay-with.js";
+import { planProviders, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { ChatgptPlan } from "../components/ChatgptPlan";
 import { ClaudePlan } from "../components/ClaudePlan";
 import { DefaultsProblem } from "../components/StartComposer";
@@ -20,6 +20,7 @@ import { LimitCard, LimitsSkeleton } from "../components/ConnectionLimits";
 import { SettingsGroup, SettingsLayout } from "../components/SettingsGroups";
 import { LoadError, Loading, Skeleton, SkeletonButton } from "../components/ui";
 import { AgentGlyph } from "../components/ui/Pill";
+import { HARNESS_NAMES } from "../lib/acp";
 import { windlassModelsAt } from "../lib/availability";
 import {
 	type ConnectionInputs,
@@ -31,7 +32,13 @@ import {
 	pageInputsOf,
 	runPayer,
 } from "../lib/connections-page";
-import { type CredentialRow, connectionsTarget, credentialRows, usedByWords } from "../lib/connection-rows";
+import {
+	type CredentialRow,
+	connectionsTarget,
+	credentialRows,
+	setAsideWords,
+	usedByWords,
+} from "../lib/connection-rows";
 import { type LimitRow, limitMeaning, limitRows } from "../lib/connection-limits";
 import { machineLabel, settingsKeyUpgrade } from "../lib/machines";
 import { harnessOptions } from "../lib/models";
@@ -44,19 +51,52 @@ import { useMachines } from "../state/machines";
 
 // ---- your connections ---------------------------------------------------------------------------------------------
 
-/** What a connected row is used for: the agent that runs on it, and quietly the others it could run. */
-function UsedBy({ row }: { row: CredentialRow }) {
+/**
+ * What a connected row is used for: the agent that runs on it, and quietly the others it could run. Where a Pay with
+ * choice sets it aside, the row says so with the way to change it: the plan's card under Pay with, or, where its plan
+ * cannot pay and so has no card, the full sentence and a button that lets the credential pay again.
+ */
+function UsedBy({
+	row,
+	limits,
+	onLetPay,
+}: {
+	row: CredentialRow;
+	limits: readonly LimitRow[] | null;
+	onLetPay(harness: HarnessId): void;
+}) {
 	const words = usedByWords(row);
 	if (!words) return null;
+	const aside = row.setAside;
+	const harness = aside?.agents[0];
+	const card = !!harness && !!limits?.some(one => one.choosable && one.harness === harness);
+	const short = aside ? setAsideWords(aside) : null;
+	const said = (part: string) =>
+		aside && harness && part === short && !card ? payWithLeavesNothing(harness, aside.payWith, "") : part;
 	return (
-		<p className="conn-uses">
-			<span>{words.used}</span>
-			{words.also.map(part => (
-				<span key={part} className="conn-uses-also">
-					{part}
-				</span>
-			))}
-		</p>
+		<>
+			<p className="conn-uses">
+				<span>{said(words.used)}</span>
+				{words.also.map(part => (
+					<span key={part} className="conn-uses-also">
+						{said(part)}
+					</span>
+				))}
+			</p>
+			{aside && harness ? (
+				<p className="conn-uses-action">
+					{card ? (
+						<a className="link" href={`#pay-${harness}`}>
+							Change what pays for {HARNESS_NAMES[harness]}
+						</a>
+					) : (
+						<button type="button" className="link" onClick={() => onLetPay(harness)}>
+							Let your {aside.payWith === "plan" ? "key" : "plan"} pay for {HARNESS_NAMES[harness]} too
+						</button>
+					)}
+				</p>
+			) : null}
+		</>
 	);
 }
 
@@ -67,6 +107,7 @@ function ConnectionList({
 	limits,
 	machines,
 	target,
+	onLetPay,
 }: {
 	inputs: ConnectionInputs;
 	/**
@@ -79,6 +120,8 @@ function ConnectionList({
 	limits: readonly LimitRow[] | null;
 	machines: readonly MachineSummary[];
 	target: string | null;
+	/** Saves Pay with's default for an agent: plan first, then key. */
+	onLetPay(harness: HarnessId): void;
 }) {
 	return (
 		<ul className="settings-list conn-list" aria-label="Your plans and keys">
@@ -89,7 +132,7 @@ function ConnectionList({
 					const limit = payWithRead ? limits?.find(one => one.provider === row.provider && !one.choosable) : undefined;
 					const uses = (
 						<>
-							{said ? <UsedBy row={row} /> : null}
+							{said ? <UsedBy row={row} limits={limits} onLetPay={onLetPay} /> : null}
 							{limit ? (
 								<p className="field-note conn-limit-note">
 									{limitMeaning(inputs.payWith ?? [], limit.fixed[0] ?? limit.harness, limit)}
@@ -98,15 +141,16 @@ function ConnectionList({
 						</>
 					);
 					const Row = row.id === "plan-openai" ? ChatgptPlan : ClaudePlan;
-					return <Row key={row.id} uses={uses} target={marked} plans={inputs.plans} />;
+					return <Row key={row.id} uses={uses} target={marked} plans={inputs.plans} idle={payWithRead && row.idle} />;
 				}
 				return (
 					<KeyRow
 						key={row.id}
 						provider={row.provider}
 						saved={inputs.keys.find(one => one.provider === row.provider)}
-						uses={said ? <UsedBy row={row} /> : null}
+						uses={said ? <UsedBy row={row} limits={limits} onLetPay={onLetPay} /> : null}
 						target={marked}
+						idle={payWithRead && row.idle}
 					/>
 				);
 			})}
@@ -225,6 +269,8 @@ function RunsYourWork({ now }: { now: RunNow }) {
 	if (now.state === "none" && now.failed)
 		return (
 			<p className="conn-runs" data-state="none">
+				Nothing pays for{" "}
+				{HARNESS_NAMES[PAY_WITH_HARNESSES.find(one => planProviders(one).includes(now.failed!)) ?? "windlass"]} yet.{" "}
 				{planCheckFailed(now.failed, " above")} To pick an agent yourself, use {settingsLink}.
 			</p>
 		);
@@ -349,6 +395,7 @@ export function Connections() {
 								limits={limits}
 								machines={list}
 								target={target}
+								onLetPay={harness => void payWith.save({ harness, payWith: "plan-then-key", whenLimited: null })}
 							/>
 							{upgrades.length > 0 ? (
 								<div className="settings-row settings-row-notes">
@@ -399,18 +446,18 @@ export function Connections() {
 				) : null}
 
 				{payWith.error && payWith.choices === null ? (
-					<SettingsGroup id="connections-pay" title="When a plan hits its limit">
+					<SettingsGroup id="connections-pay" title="Pay with">
 						<LoadError subject="What pays at a plan's limit" error={payWith.error} reload={payWith.reload} />
 					</SettingsGroup>
 				) : cards === null && inputs !== null && limitRows(inputs, [], limitContext).some(row => row.choosable) ? (
-					<SettingsGroup id="connections-pay" title="When a plan hits its limit">
+					<SettingsGroup id="connections-pay" title="Pay with">
 						<LimitsSkeleton />
 					</SettingsGroup>
 				) : cards?.length ? (
 					<SettingsGroup
 						id="connections-pay"
-						title="When a plan hits its limit"
-						lede="With a plan and a key from the same provider, choose what pays and what happens at the plan's limit."
+						title="Pay with"
+						lede="For an agent that can use both a plan and a key: which pays first, and what happens when the plan reaches its limit."
 					>
 						<div className="conn-pays">
 							{cards.map(row => (

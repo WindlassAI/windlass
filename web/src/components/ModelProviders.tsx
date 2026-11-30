@@ -211,12 +211,15 @@ export function KeyRow({
 	saved,
 	uses,
 	target = false,
+	idle = false,
 }: {
 	provider: ModelProvider;
 	saved: ModelProviderStatus | undefined;
 	uses?: ReactNode;
 	/** Whether a link names this row (`/connections#key-openai`): it is marked. */
 	target?: boolean;
+	/** Saved and checked, but paying for nothing now: its state is said quietly. */
+	idle?: boolean;
 }) {
 	const { client, explain } = useApp();
 	const auth = useAuth();
@@ -268,8 +271,8 @@ export function KeyRow({
 			uses={saved?.ok ? uses : null}
 			tag={
 				saved ? (
-					<StatusTag tone={saved.ok ? "good" : "bad"} className="provider-state">
-						{saved.ok ? "Connected" : "Check failed"}
+					<StatusTag tone={!saved.ok ? "bad" : idle ? "quiet" : "good"} className="provider-state">
+						{!saved.ok ? "Check failed" : idle ? "Not in use" : "Connected"}
 					</StatusTag>
 				) : (
 					<span className="provider-state" />

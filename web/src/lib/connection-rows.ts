@@ -18,7 +18,6 @@ import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "./acp";
 import { andList } from "./format";
 
 import {
-	CHANGE_PAY_WITH,
 	type ConnectionInputs,
 	type CredentialRowId,
 	cellId,
@@ -65,6 +64,11 @@ export interface CredentialRow {
 	 * "Plan only" on a key), with that choice. Empty where none.
 	 */
 	setAside: { agents: HarnessId[]; payWith: "plan" | "key" } | null;
+	/**
+	 * Connected, but paying for nothing now: no agent runs on it, it backs nothing up, and it pays on no machine the
+	 * account can pair. Its state is said quietly, not as a working connection.
+	 */
+	idle: boolean;
 }
 
 export const PLAN_ORDER: readonly PlanProvider[] = ["openai", "anthropic"];
@@ -130,6 +134,7 @@ export function credentialRows(
 			backupFor: [],
 			models: checked && connected?.models?.length ? connected.models.length : null,
 			setAside: aside.length ? { agents: aside, payWith: "key" } : null,
+			idle: checked && !runs.length && !onMachines.length && !(machineOnly && (inputs.machinesOffered ?? true)),
 		});
 	}
 	for (const provider of KEY_ORDER) {
@@ -164,6 +169,7 @@ export function credentialRows(
 			backupFor,
 			models: key?.ok && key.models?.length ? key.models.length : null,
 			setAside: aside.length ? { agents: aside, payWith: "plan" } : null,
+			idle: key?.ok === true && !runs.length && !backupFor.length,
 		});
 	}
 	// Connected first, a failed check next, then what could be connected; the order within each stays.
@@ -175,6 +181,12 @@ export function credentialRows(
 }
 
 const agentNames = (agents: readonly HarnessId[]) => andList(agents.map(harness => HARNESS_NAMES[harness]));
+
+/** A credential a Pay with choice sets aside, plainly: "Claude Code is set to pay with your key only." */
+export function setAsideWords(aside: { agents: HarnessId[]; payWith: "plan" | "key" }): string {
+	const verb = aside.agents.length > 1 ? "are" : "is";
+	return `${agentNames(aside.agents)} ${verb} set to pay with your ${aside.payWith === "key" ? "key" : "plan"} only.`;
+}
 
 /**
  * What a connected row says it is for: "Used by Windlass" and quietly "Also runs Codex · 2 models on this key" on the
@@ -193,9 +205,7 @@ export function usedByWords(row: CredentialRow): { used: string; also: string[] 
 			? null
 			: `${row.models === 1 ? "1 model" : `${row.models} models`} on this ${row.kind === "plan" ? "plan" : "key"}`;
 	const backup = row.backupFor.length ? `Backup for ${agentNames(row.backupFor)} when the plan can't pay` : null;
-	const aside = row.setAside
-		? `Not used for ${agentNames(row.setAside.agents)}: Pay with is “${row.setAside.payWith === "key" ? "Key only" : "Plan only"}”, which you can change${CHANGE_PAY_WITH}`
-		: null;
+	const aside = row.setAside ? setAsideWords(row.setAside) : null;
 	/** The quiet parts after the lead, in one order: the other agents, the backup, the choice that sets it aside, and the model count last. */
 	const quiet = (...parts: (string | null)[]) => [...parts, models].filter((part): part is string => !!part);
 	if (row.machineOnly && !row.machinesOffered) return { used: clause(PLAN_OFF), also: quiet(aside) };

@@ -2,6 +2,7 @@ import type { ModelPlans } from "@contract";
 import { type ReactNode, useState } from "react";
 import { useApp, useAuth } from "../state/app";
 import { PROVIDERS_CHANGED } from "../state/hooks";
+import { day } from "../lib/format";
 import { PlanRow, usePlanConnect } from "./PlanConnect";
 
 /**
@@ -9,7 +10,17 @@ import { PlanRow, usePlanConnect } from "./PlanConnect";
  * hands the token `claude setup-token` prints to the platform. After Connect the row watches for the plan to arrive.
  * `uses` says what it is used for once connected; `plans` are the page's, read again whenever a plan changes.
  */
-export function ClaudePlan({ uses, target, plans }: { uses?: ReactNode; target?: boolean; plans?: ModelPlans } = {}) {
+export function ClaudePlan({
+	uses,
+	target,
+	plans,
+	idle,
+}: {
+	uses?: ReactNode;
+	target?: boolean;
+	plans?: ModelPlans;
+	idle?: boolean;
+} = {}) {
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const {
@@ -69,9 +80,17 @@ export function ClaudePlan({ uses, target, plans }: { uses?: ReactNode; target?:
 			className="claude-plan"
 			dataProvider="claude-plan"
 			title="Claude plan"
-			line={plan ? `Connected as ${plan.account ?? "your Claude account"}` : "Use your Claude Pro or Max plan"}
+			line={
+				!plan
+					? "Use your Claude Pro or Max plan"
+					: plan.ok
+						? `Connected as ${plan.account ?? "your Claude account"}`
+						: // Not working: its row says why; the line says only when it was added.
+							`Added ${day(plan.addedAt)}`
+			}
 			uses={uses}
 			target={target}
+			idle={idle ?? false}
 			connected={connected}
 			plan={plan}
 			waiting={waiting}

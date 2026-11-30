@@ -10,7 +10,17 @@ import { PlanRow, usePlanConnect } from "./PlanConnect";
  * (`allowed`, WLP_PLAN_USERS) the sign-in also pays for hosted Codex. `uses` says what it is used for once connected
  * (lib/connections.ts `usedByWords`); `plans` are the page's, read again whenever the sign-in or a plan changes.
  */
-export function ChatgptPlan({ uses, target, plans }: { uses?: ReactNode; target?: boolean; plans?: ModelPlans } = {}) {
+export function ChatgptPlan({
+	uses,
+	target,
+	plans,
+	idle,
+}: {
+	uses?: ReactNode;
+	target?: boolean;
+	plans?: ModelPlans;
+	idle?: boolean;
+} = {}) {
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const { status, error: statusError } = useChatgpt();
@@ -64,6 +74,7 @@ export function ChatgptPlan({ uses, target, plans }: { uses?: ReactNode; target?
 			}
 			uses={uses}
 			target={target}
+			idle={idle ?? false}
 			connected={connected}
 			plan={plan}
 			waiting={waiting}

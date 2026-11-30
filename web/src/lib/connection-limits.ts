@@ -1,5 +1,5 @@
 /**
- * A plan's limit on Connections (screens/Connections.tsx, "When a plan hits its limit"): the plans turns can pay with,
+ * A plan's limit on Connections (screens/Connections.tsx, "Pay with"): the plans turns can pay with,
  * the key beside each and the Pay with choice that governs it, and what that choice does at the limit, as the turn's
  * start decides it (`payWithFor`, `decidePayer`). Pure: no React, no client.
  */
@@ -79,7 +79,9 @@ export function limitRows(
 		const plan = hosted ?? (throughPlatform ? usablePlan(provider, "machine", inputs) : null);
 		const choice = choices.find(one => one.harness === harness);
 		const changed = choice !== undefined && (choice.payWith !== "plan-then-key" || choice.whenLimited !== null);
-		if (!plan && !changed) return [];
+		// No card for a plan that cannot pay (not connected, or its check failed): a saved choice is undone on the row
+		// it sets aside instead.
+		if (!plan) return [];
 		// Windlass on a machine follows no Pay with there (agent-session.ts `machineChatgptPlan`).
 		const fixed = hosted
 			? HARNESS_DISPLAY_ORDER.filter(one => planWithoutChoice(one) && planProviders(one).includes(provider))

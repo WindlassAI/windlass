@@ -81,7 +81,10 @@ it("adds, checks, replaces and removes a provider key", async () => {
 		for (let i = 0; i < 40 && state("claude-plan") !== "Connected"; i++)
 			await act(async () => void (await new Promise(r => setTimeout(r, 200))));
 		expect(state("claude-plan")).toBe("Connected");
-		expect(row("claude-plan").textContent?.replace(/\u00a0/g, " ")).toContain("you@example.com · Max");
+		expect([...row("claude-plan").querySelectorAll(".conn-row-meta > span")].map(part => part.textContent)).toEqual([
+			"Connected as you@example.com",
+			"Max",
+		]);
 		expect(state("openai")).toBe("");
 
 		await press(row("openai"), "Add key");
@@ -166,7 +169,10 @@ it("connects the ChatGPT plan from a terminal, and says it runs only on the user
 			await act(async () => void (await new Promise(r => setTimeout(r, 200))));
 		expect(state()).toBe("Connected");
 		expect(row().querySelector(".plan-connect")).toBeNull();
-		expect(row().textContent?.replace(/\u00a0/g, " ")).toContain("Connected as ada@example.com · Plus");
+		expect([...(row()?.querySelectorAll(".conn-row-meta > span") ?? [])].map(part => part.textContent)).toEqual([
+			"Connected as ada@example.com",
+			"Plus",
+		]);
 		expect(row().textContent).toContain("Used by Windlass");
 		expect(row().textContent).toContain("2 models on this plan");
 		expect(row().textContent).toContain("Also runs Codex");
@@ -180,7 +186,10 @@ it("connects the ChatGPT plan from a terminal, and says it runs only on the user
 		const again = createRoot(host);
 		await act(async () => again.render(createElement(AppProvider, { client, children: createElement(Rows) })));
 		await settle();
-		expect(row().textContent?.replace(/\u00a0/g, " ")).toContain("Connected as ada@example.com · Plus");
+		expect([...(row()?.querySelectorAll(".conn-row-meta > span") ?? [])].map(part => part.textContent)).toEqual([
+			"Connected as ada@example.com",
+			"Plus",
+		]);
 		// Plans off for the account: no hosted turn pays with the sign-in, a turn on the user's own machine does.
 		expect(row().textContent).toContain("Pays only on your own machines");
 		expect(row().textContent).not.toContain("Used by");

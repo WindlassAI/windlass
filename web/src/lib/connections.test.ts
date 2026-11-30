@@ -101,7 +101,7 @@ describe("a hosted cell", () => {
 		const planOnlyNoPlan = inputs({ keys: [key("anthropic")], payWith: choose("claude", "plan") });
 		expect(hostedCell("claude", planOnlyNoPlan)).toMatchObject({
 			state: "none",
-			why: "Claude Code is set to pay with your plan only, and no Claude plan can pay. Connect it, or change what pays for it under “When a plan hits its limit”",
+			why: "Claude Code is set to pay with your plan only, and no Claude plan can pay. Connect it, or change what pays for it under “Pay with”",
 		});
 	});
 
@@ -430,7 +430,7 @@ describe("what runs your work", () => {
 
 	it("never names a key that is not saved: a qualified model with no key of its provider is not paid for", () => {
 		expect(line("windlass", "anthropic/claude-sonnet-5-5", "hosted", inputs(signedIn()))).toBe(
-			"Windlass on the model. Nothing connected can pay for anthropic/claude-sonnet-5-5 with Windlass. Add a key for its provider, or choose another model.",
+			"Nothing pays for Windlass on the model yet. Add a key for its provider, or choose another model.",
 		);
 		expect(runPayer("windlass", "anthropic/claude-sonnet-5-5", "hosted", inputs(signedIn())).row).toBeNull();
 	});
@@ -459,10 +459,10 @@ describe("what runs your work", () => {
 
 	it("says when nothing pays, and when the key that would has failed its check", () => {
 		expect(line("codex", null, "hosted", inputs())).toBe(
-			"Codex on the model. Nothing connected can pay for Codex on Hosted. Connect a plan or add a key on Connections.",
+			"Nothing pays for Codex on the model yet. Connect a plan or add a key on Connections.",
 		);
 		expect(line("codex", null, "hosted", inputs({ keys: [key("openai", false)] }))).toBe(
-			"Codex on the model. Nothing connected can pay for Codex on Hosted. Connect a plan or add a key on Connections.",
+			"Nothing pays for Codex on the model yet. Connect a plan or add a key on Connections.",
 		);
 	});
 });
@@ -521,12 +521,12 @@ describe("what pays, as the turn's start decides it", () => {
 		expect(credentialRowFor("claude", withKey)).toBe("key-anthropic");
 		const planOnly = { ...withKey, payWith: choose("claude", "plan") };
 		expect(line("claude", planOnly)).toBe(
-			"Claude Code on the model. Your Claude plan stopped working: the provider refused it twice in a row. Reconnect it on the Connections page.",
+			"Nothing pays for Claude Code on the model yet. Your Claude plan stopped working: the provider refused it twice in a row. Reconnect it on the Connections page.",
 		);
 		const alone = inputs({ plans: { allowed: true, plans: [invalid] } });
 		expect(paidBy("claude", undefined, "hosted", alone)).toBeNull();
 		expect(line("claude", alone)).toBe(
-			"Claude Code on the model. Your Claude plan stopped working: the provider refused it twice in a row. Reconnect it on the Connections page.",
+			"Nothing pays for Claude Code on the model yet. Your Claude plan stopped working: the provider refused it twice in a row. Reconnect it on the Connections page.",
 		);
 		expect(paidByWords("claude", "hosted", alone)).toEqual({
 			words:
@@ -537,7 +537,7 @@ describe("what pays, as the turn's start decides it", () => {
 		// Windlass on a ChatGPT plan that stopped working: its keys do not run the plan's models.
 		const windlass = inputs({ ...signedIn(true, { health: "invalid" }), keys: [key("google")] });
 		expect(line("windlass", windlass, "hosted", "gpt-6.2-sol")).toBe(
-			"Windlass on the model. Your ChatGPT plan stopped working: the provider refused it twice in a row. Reconnect it on the Connections page.",
+			"Nothing pays for Windlass on the model yet. Your ChatGPT plan stopped working: the provider refused it twice in a row. Reconnect it on the Connections page.",
 		);
 	});
 
@@ -557,12 +557,12 @@ describe("what pays, as the turn's start decides it", () => {
 	it("never says the ChatGPT sign-in pays on Hosted with plans off, and says it does on a machine", () => {
 		const off = inputs(signedIn(false));
 		expect(line("windlass", off, "hosted", "gpt-6.2-sol")).toBe(
-			"Windlass on the model. Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or add a key.",
+			"Nothing pays for Windlass on the model yet. Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or add a key.",
 		);
 		expect(credentialRowFor("windlass", off)).toBe("plan-openai");
 		// A key whose models Windlass runs, with the plan's model chosen.
 		expect(line("windlass", { ...off, keys: [key("anthropic")] }, "hosted", "gpt-6.2-sol")).toBe(
-			"Windlass on the model. Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or choose a model of one of your keys.",
+			"Nothing pays for Windlass on the model yet. Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or choose a model of one of your keys.",
 		);
 		expect(paidBy("codex", undefined, "hosted", off)).toBeNull();
 		const mac = listedFor(off, [{ id: "codex", adapter: "", image: "", signIn: "none" }]);
@@ -576,19 +576,16 @@ describe("what pays, as the turn's start decides it", () => {
 	it("keeps a saved Plan only that outlived the plan in view, with the way to change it", () => {
 		const gone = inputs({ keys: [key("anthropic")], payWith: choose("claude", "plan") });
 		expect(line("claude", gone)).toBe(
-			"Claude Code on the model. Claude Code is set to pay with your plan only, and no Claude plan can pay. Connect it, or change what pays for it under “When a plan hits its limit”.",
+			"Nothing pays for Claude Code on the model yet. Its Pay with choice leaves nothing to pay with: see Your connections above.",
 		);
+		// No card for a plan that is not connected: the key row says it and lets the key pay again.
 		const limits = limitRows(gone, gone.payWith!);
-		expect(limits).toMatchObject([{ provider: "anthropic", harness: "claude", plan: null, choosable: true }]);
-		expect(limitMeaning(gone.payWith!, "claude", limits[0]!)).toBe(
-			"Claude Code is set to pay with your plan only, and no Claude plan can pay. Connect it, or change what pays for it here.",
-		);
-		// The composer's link lands on that card, not on the key, which cannot help.
-		expect(connectionsTarget("claude-hosted", gone, limits)).toBe("pay-claude");
+		expect(limits).toEqual([]);
+		expect(connectionsTarget("claude-hosted", gone, limits)).toBe("key-anthropic");
 		// Plans turned off for the account since: the same.
 		const off = { ...gone, plans: { allowed: false, plans: [plan("anthropic")] } };
 		expect(line("claude", off)).toBe(
-			"Claude Code on the model. Claude Code is set to pay with your plan only, and no Claude plan can pay. Connect it, or change what pays for it under “When a plan hits its limit”.",
+			"Nothing pays for Claude Code on the model yet. Its Pay with choice leaves nothing to pay with: see Your connections above.",
 		);
 	});
 });
@@ -606,23 +603,21 @@ describe("what each row runs, under each Pay with choice", () => {
 		// Key only, a Claude plan and no key: the plan row says it is set aside and where to change that.
 		const keyOnly = inputs({ plans: { allowed: true, plans: [plan("anthropic")] }, payWith: choose("claude", "key") });
 		expect(said(keyOnly)).toEqual({
-			"plan-anthropic":
-				"Not used for Claude Code: Pay with is “Key only”, which you can change under “When a plan hits its limit”",
+			"plan-anthropic": "Claude Code is set to pay with your key only.",
 		});
 		expect(hostedCell("claude", keyOnly)).toMatchObject({
 			state: "none",
 			label: "Set to Key only",
-			why: "Claude Code is set to pay with your key only, and no Anthropic key is saved. Add one, or change what pays for it under “When a plan hits its limit”",
+			why: "Claude Code is set to pay with your key only, and no Anthropic key is saved. Add one, or change what pays for it under “Pay with”",
 		});
+		// The run line refers to the row, which says it in full.
 		expect(runPayer("claude", null, "hosted", keyOnly).paid?.words).toBe(
-			"Claude Code is set to pay with your key only, and no Anthropic key is saved. Add one, or change what pays for it under “When a plan hits its limit”",
+			"Its Pay with choice leaves nothing to pay with: see Your connections above",
 		);
 		// Plan only, a key and no plan.
 		const planOnly = inputs({ keys: [key("anthropic")], payWith: choose("claude", "plan") });
 		expect(hostedCell("claude", planOnly)).toMatchObject({ state: "none", label: "Set to Plan only" });
-		expect(usedByWords(credentialRows(planOnly)[0]!)?.also).toContain(
-			"Not used for Claude Code: Pay with is “Plan only”, which you can change under “When a plan hits its limit”",
-		);
+		expect(usedByWords(credentialRows(planOnly)[0]!)?.also).toContain("Claude Code is set to pay with your plan only.");
 	});
 
 	it("drops an agent from the row its choice rules out", () => {
@@ -631,8 +626,7 @@ describe("what each row runs, under each Pay with choice", () => {
 			"key-anthropic": "Runs Windlass and OpenCode",
 		});
 		expect(said(inputs({ ...both, payWith: choose("claude", "key") }))).toEqual({
-			"plan-anthropic":
-				"Not used for Claude Code: Pay with is “Key only”, which you can change under “When a plan hits its limit”",
+			"plan-anthropic": "Claude Code is set to pay with your key only.",
 			"key-anthropic": "Runs Windlass, Claude Code and OpenCode",
 		});
 		expect(said(inputs({ ...both, payWith: choose("claude", "plan") }))).toEqual({
@@ -755,19 +749,16 @@ describe("a limit card says only what can be done", () => {
 	const keyOnly = (harness: "claude" | "codex") => choose(harness, "key");
 	const planOnly = (harness: "claude" | "codex") => choose(harness, "plan");
 
-	it("offers the plan again only where there is one, and connecting it only where the account can", () => {
+	it("has a card only for a plan that can pay, and says there what a choice that leaves nothing does", () => {
+		// No plan connected: no card, whatever is saved.
 		const none = inputs({ payWith: keyOnly("claude") });
-		const [claude] = limitRows(none, none.payWith!);
-		expect(limitMeaning(none.payWith!, "claude", claude!)).toBe(
-			"Claude Code is set to pay with your key only, and no Anthropic key is saved. Add one, or change what pays for it here.",
-		);
+		expect(limitRows(none, none.payWith!)).toEqual([]);
+		const off = inputs({ payWith: planOnly("codex"), plans: { allowed: false, plans: [] } });
+		expect(limitRows(off, off.payWith!)).toEqual([]);
+		// A plan connected, Key only and no key: the card says it in full, where it can be changed.
 		const withPlan = inputs({ payWith: keyOnly("claude"), plans: { allowed: true, plans: [plan("anthropic")] } });
 		expect(limitMeaning(withPlan.payWith!, "claude", limitRows(withPlan, withPlan.payWith!)[0]!)).toBe(
 			"Claude Code is set to pay with your key only, and no Anthropic key is saved. Add one, or change what pays for it here.",
-		);
-		const off = inputs({ payWith: planOnly("codex"), plans: { allowed: false, plans: [] } });
-		expect(limitMeaning(off.payWith!, "codex", limitRows(off, off.payWith!)[0]!)).toBe(
-			"Codex is set to pay with your plan only, and no ChatGPT plan can pay. Connect it, or change what pays for it here.",
 		);
 	});
 

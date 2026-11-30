@@ -10,10 +10,10 @@ import { SkeletonBadge, SkeletonButton, SkeletonText } from "./ui/Skeleton";
 import { StatusTag, Waiting } from "./ui/StatusTag";
 
 /**
- * A line whose parts are split by " · " (an account and its plan, "ada@example.com · Plus"), with each dot kept with
- * the part after it, so a wrapped line never ends on one.
+ * A line whose parts are split by " · " (an account and its plan, "ada@example.com · Plus") as the row's parts, which
+ * the row separates itself (`ConnectionRow`), so a dot neither starts nor ends a wrapped line.
  */
-const keepDotsWithNext = (line: string) => line.replace(/ · /g, " ·\u00a0");
+const lineParts = (line: string) => line.split(" · ").map(part => <span key={part}>{part}</span>);
 
 /** The command a terminal runs to connect each plan (the `cli/` package); the connect page names them too. */
 export const CONNECT_COMMANDS: Record<PlanProvider, string> = {
@@ -152,7 +152,16 @@ export function PlanCommand({ provider, children }: { provider: PlanProvider; ch
  * A connected plan's state in a tag: its check failed, its health where the relays saw a problem, else connected. A
  * plan not connected shows no tag: it is something the account may add, not something missing.
  */
-export function PlanState({ connected, plan }: { connected: boolean; plan: ModelPlanStatus | null }) {
+export function PlanState({
+	connected,
+	plan,
+	idle = false,
+}: {
+	connected: boolean;
+	plan: ModelPlanStatus | null;
+	/** Connected, but paying for nothing now (Connections' rows): said quietly, not as a working connection. */
+	idle?: boolean;
+}) {
 	const now = useNow(60_000);
 	if (!connected) return <span className="provider-state" />;
 	if (plan && !plan.ok)
@@ -166,6 +175,12 @@ export function PlanState({ connected, plan }: { connected: boolean; plan: Model
 		return (
 			<StatusTag tone={badge.tone} pill className="provider-state">
 				{badge.text}
+			</StatusTag>
+		);
+	if (idle)
+		return (
+			<StatusTag tone="quiet" className="provider-state">
+				Not in use
 			</StatusTag>
 		);
 	return (
@@ -194,6 +209,7 @@ export function PlanRow({
 	busy,
 	error,
 	loading = false,
+	idle = false,
 	checking = false,
 	onCheck,
 	onConnect,
@@ -217,6 +233,8 @@ export function PlanRow({
 	error: string | null;
 	/** Whether what the row shows is still being read: its line, state and action are shapes until it is. */
 	loading?: boolean;
+	/** Connected, but paying for nothing now: its state is said quietly. */
+	idle?: boolean;
 	checking?: boolean;
 	/** Checks the connected plan again, as a key's Check does. */
 	onCheck?(): void;
@@ -253,9 +271,9 @@ export function PlanRow({
 					{title}
 				</>
 			}
-			meta={loading ? <SkeletonText lines={1} width={45} /> : keepDotsWithNext(line)}
+			meta={loading ? <SkeletonText lines={1} width={45} /> : lineParts(line)}
 			uses={loading || !connected ? null : uses}
-			tag={loading ? <SkeletonBadge /> : <PlanState connected={connected} plan={plan} />}
+			tag={loading ? <SkeletonBadge /> : <PlanState connected={connected} plan={plan} idle={idle} />}
 			actions={
 				loading ? (
 					<SkeletonButton />

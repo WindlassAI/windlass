@@ -234,7 +234,7 @@ const keyNames = (providers: readonly ModelProvider[]) => providers.map(provider
 export const clause = (sentence: string) => sentence.replace(/\.\s*$/, "");
 
 /** Where this page changes a Pay with choice, and checks or reconnects a plan, as its sentences name them. */
-export const CHANGE_PAY_WITH = " under “When a plan hits its limit”";
+export const CHANGE_PAY_WITH = " under “Pay with”";
 const ON_THE_PLAN_ROW = " above";
 
 /**
@@ -510,8 +510,15 @@ export function runPayer(
 	const where = place === "hosted" ? "hosted" : "machine";
 	const payer = paidBy(agent, model ?? undefined, where, inputs, now);
 	if (payer) return { paid: { words: payerName(payer), paying: true }, row: rowOf(payer) };
-	// Why, for this model, in the server's words: a cell judges the agent's default, which can differ.
-	const why = whyUnpaid(agent, model ?? undefined, place, inputs, now)?.words ?? cell.why;
+	// Why, for this model, in the server's words: a cell judges the agent's default, which can differ. A Pay with choice
+	// is said in full on the row it sets aside; the line refers to it.
+	const unpaid = whyUnpaid(agent, model ?? undefined, place, inputs, now);
+	if (unpaid?.cause === "choice")
+		return {
+			paid: { words: "Its Pay with choice leaves nothing to pay with: see Your connections above", paying: false },
+			row: null,
+		};
+	const why = unpaid?.words ?? cell.why;
 	return {
 		paid: { words: why ?? clause(hostedKeyMessage(agent, model ?? undefined, inputs.plans.allowed)), paying: false },
 		row: null,
@@ -527,8 +534,11 @@ export function runLine(
 	paid: RunPayer["paid"],
 ): string {
 	const where = run.place ? `, on ${run.place}` : "";
-	let said = "";
-	if (paid?.paying) said = `, paid by ${/^(your|this|its) /.test(paid.words) ? paid.words : `your ${paid.words}`}`;
-	else if (paid) said = `. ${paid.words}`;
+	// Nothing pays: the line says so first, then why and what to do (the reason's own "Nothing … can pay" is the lead).
+	if (paid && !paid.paying) {
+		const reason = paid.words.replace(/^Nothing connected (?:can pay|could be found to pay) for [^.]*\.\s*/, "");
+		return `Nothing pays for ${HARNESS_NAMES[run.agent]} on ${run.model}${where} yet.${reason ? ` ${reason}.` : ""}`;
+	}
+	const said = paid ? `, paid by ${/^(your|this|its) /.test(paid.words) ? paid.words : `your ${paid.words}`}` : "";
 	return `${HARNESS_NAMES[run.agent]} on ${run.model}${where}${said}.`;
 }

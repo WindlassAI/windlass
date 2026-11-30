@@ -1,5 +1,5 @@
 /**
- * Connections' "When a plan hits its limit" (screens/Connections.tsx): a card per plan with a key of the same provider
+ * Connections' "Pay with" (screens/Connections.tsx): a card per plan with a key of the same provider
  * (lib/connection-limits.ts `limitRows`), one form for every plan: what agents with no choice of their own do, then
  * Pay with and what happens at the limit, and what that means (`limitMeaning`).
  */
