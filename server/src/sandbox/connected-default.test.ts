@@ -302,7 +302,13 @@ test("a model chosen with no agent is filed under the agent the default resolves
 	const item = { ...saved.item, ...filedAgentSettings(current, "opus", "high") };
 	const run = resolveRun({ ...current, item }, "builder");
 	assert.deepEqual([run.agent, run.model, run.effort], ["claude", "opus", "high"]);
-	// Filed before the default is known, it would be Windlass's model, and Claude Code would run its own default.
+	// Filed before the default is known, it would be Windlass's model, and Windlass would run it.
 	const early = { ...saved.item, ...filedAgentSettings(saved, "opus", "high") };
-	assert.equal(resolveRun({ ...current, item: early }, "builder").model, null);
+	assert.equal(resolveRun({ ...current, item: early }, "builder").agent, "windlass");
+	// The agent it was filed under is pinned: connecting ChatGPT before a retry does not drop the model.
+	const retried = withConnectedDefault({ ...saved, item }, connections([], [mac], signedInChatgpt), "builder");
+	const again = resolveRun(retried, "builder");
+	assert.deepEqual([again.agent, again.model, again.effort], ["claude", "opus", "high"]);
+	// Nothing chosen pins nothing: the default is worked out again.
+	assert.deepEqual(filedAgentSettings(current, null, null), { machineModel: null, machineEffort: null });
 });
