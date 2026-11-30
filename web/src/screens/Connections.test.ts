@@ -530,9 +530,21 @@ it("says the ChatGPT plan pays only on the user's machines where plans are off, 
 	expect(tag("plan-openai")).toBe("Connected");
 	expect(uses("plan-openai")).toEqual(["Pays only on your own machines"]);
 	expect(runLine()).toBe(
-		"Windlass on GPT-6.1 Sol. Right now your ChatGPT plan pays only on your own machines here: add a key, or connect a machine.",
+		"Windlass on GPT-6.1 Sol. Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or add a key on Connections.",
 	);
 	expect(section("runs")?.textContent).not.toContain("nothing connected");
+});
+
+it("runs Windlass on the key's model where plans are off and a key is saved, as the server lists it on Hosted", async () => {
+	localStorage.setItem("wlp.mock.plan.u_conn", "1");
+	client = createMockClient({ pace: 0, machine: "none", plansOff: true, keys: true });
+	for (const provider of ["openai", "google", "openrouter"] as const)
+		await client.user(ada).removeModelProvider(provider);
+	render("/connections");
+	await settle();
+	expect(uses("plan-openai")).toEqual(["Pays only on your own machines"]);
+	expect(uses("key-anthropic")[0]).toMatch(/^Used by Windlass/);
+	expect(runLine()).toBe("Windlass on Claude Opus 5.5, paid by your Anthropic key.");
 });
 
 it("shows a ChatGPT plan whose check failed as such, with Check again, and the run line names it", async () => {

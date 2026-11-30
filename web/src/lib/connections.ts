@@ -3,8 +3,8 @@
  * the Connections page's rows: each plan and key the account connected and the agents it serves. One rule decides
  * (`paidBy`), the turn's start as the server applies it (`planPays`, `payWithFor`, `decidePayer`, `hostedPayer`) at
  * the place the turn runs: Hosted, or the user's machine, where the ChatGPT sign-in pays even with plans off for the
- * account (`planAllowedAt`). A machine's agent with a login of its own there follows its runner's report. Pure: no
- * React, no client.
+ * account (`planAllowedAt`). Windlass with no model named runs the model the server lists for it at that place. A
+ * machine's agent with a login of its own there follows its runner's report. Pure: no React, no client.
  */
 import {
 	type HarnessId,
@@ -26,9 +26,12 @@ import {
 	planPays,
 	planWithoutChoice,
 } from "../../../server/src/pay-with.js";
+import { standInModels, unpaidPlanModels } from "../../../server/src/account-models.js";
+import { PLAN_OFF } from "../../../server/src/sandbox/availability.js";
 import type { Connections } from "../../../server/src/sandbox/connected-default.js";
 import {
 	type HostedCredential,
+	hostedCatalog,
 	hostedPayer,
 	hostedProviders,
 	keyProviders,
@@ -38,10 +41,12 @@ import {
 	selectedKey,
 	usesAccountModels,
 	windlassKeyModel,
+	windlassModels,
 	windlassProvider,
 } from "../../../server/src/sandbox/harnesses.js";
 import type { ReportedHarness } from "./acp";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "./acp";
+import { windlassProblem } from "./availability";
 import { andList, clockTime } from "./format";
 import { SOURCE_NAMES } from "./models";
 
@@ -190,8 +195,26 @@ export interface Payer {
 	backup?: ModelProvider;
 }
 
-/** What a turn's start decides for `harness` on `model` at `where`, with the key and plan it chose between. */
-function decide(harness: HarnessId, model: string | undefined, where: PayPlace, inputs: ConnectionInputs, now: number) {
+/**
+ * The model the agent on the account's models (Windlass) runs at `where` with none chosen, as the server lists them
+ * there (`modelsOf`): the ChatGPT plan's (undefined) where the sign-in pays; else a key's, as for an account signed
+ * out (`unpaidPlanModels`). The demo's list is the deployment's.
+ */
+function accountDefault(where: PayPlace, inputs: ConnectionInputs): string | undefined {
+	if (!inputs.canConnectChatgpt) return undefined;
+	const keys = inputs.keys.filter(one => one.ok);
+	const list =
+		unpaidPlanModels(inputs.plans.allowed, where === "machine", keys) ??
+		(inputs.chatgpt ? null : windlassModels(standInModels("signed-out"), keys));
+	return list?.defaultModel;
+}
+
+/**
+ * What a turn's start decides for `harness` on `asked` at `where` (absent: the model it runs there with none chosen),
+ * with the key and plan it chose between.
+ */
+function decide(harness: HarnessId, asked: string | undefined, where: PayPlace, inputs: ConnectionInputs, now: number) {
+	const model = asked ?? (usesAccountModels(harness) ? accountDefault(where, inputs) : undefined);
 	const keys = inputs.keys.filter(one => one.ok);
 	// An agent with no ACP profile (Windlass) takes the key its model names; on a plan's model, the OpenAI key where
 	// it offers that model (user-payer.ts `keyFor`).
@@ -219,7 +242,7 @@ function decide(harness: HarnessId, model: string | undefined, where: PayPlace, 
 		: key
 			? { pay: "key" }
 			: { refuse: "" };
-	return { key, plan, rule, decision };
+	return { key, plan, rule, decision, model };
 }
 
 /**
@@ -270,10 +293,10 @@ export function whyUnpaid(
 	inputs: ConnectionInputs,
 	now = Date.now(),
 ): { cause: UnpaidCause; words: string } | null {
-	const { plan, rule, decision } = decide(harness, model, where, inputs, now);
+	const { plan, rule, decision, model: ran } = decide(harness, model, where, inputs, now);
 	if (!("refuse" in decision)) return null;
 	const [provider] = planProviders(harness);
-	if (!provider || !planPays(harness, model)) return null;
+	if (!provider || !planPays(harness, ran)) return null;
 	const planName = PLAN_NAMES[provider];
 	const okKeys = inputs.keys.filter(key => key.ok && keyProviders(harness).includes(key.provider));
 	const keyModels = usesAccountModels(harness) && okKeys.length ? okKeys.map(key => key.provider) : [];
@@ -290,12 +313,11 @@ export function whyUnpaid(
 	const connected = connectedPlan(provider, inputs);
 	if (!plan && connected && !connected.ok)
 		return { cause: "check-failed", words: said("failed its check", "whose check failed", "check it again above") };
+	// The server's sentence for a ChatGPT plan that pays only on the user's machines (`PLAN_OFF`), as a clause.
 	if (!plan && connected && where === "hosted" && usablePlan(provider, "machine", inputs))
 		return {
 			cause: "machines-only",
-			words: instead
-				? `this model needs your ${planName}, which pays only on your own machines here: run it on a machine, or ${instead}`
-				: `your ${planName} pays only on your own machines here: add a key, or connect a machine`,
+			words: `${PLAN_OFF[0]!.toLowerCase()}${PLAN_OFF.slice(1, -1)}: ${instead ? `run it on a machine, or ${instead}` : "add a key, or connect a machine"}`,
 		};
 	if (!PAY_WITH_HARNESSES.includes(harness)) return null;
 	if (rule.payWith === "plan") return { cause: "choice", words: `it is set to plan only, and no ${planName} can pay` };
@@ -334,6 +356,9 @@ export function accountCell(
 			now,
 		);
 	}
+	// The agent on the account's models runs any key's models, its default among them.
+	if (payer && usesAccountModels(harness))
+		return { id, state: "key", label: "Your keys", detail: keyNames(okKeys.map(key => key.provider)), action: null };
 	if (payer) {
 		const key = okKeys.find(one => one.provider === payer.provider);
 		return { id, state: "key", label: payerName(payer), detail: key ? `…${key.last4}` : null, action: null };
@@ -357,8 +382,6 @@ export function accountCell(
 			badge: { tone: "bad", text: "Check failed" },
 			why: unpaid.words,
 		};
-	if (usesAccountModels(harness) && okKeys.length)
-		return { id, state: "key", label: "Your keys", detail: keyNames(okKeys.map(key => key.provider)), action: null };
 	const failed = inputs.keys.find(key => !key.ok && ownKeys.includes(key.provider));
 	if (failed)
 		return {
@@ -589,9 +612,14 @@ export function credentialRows(
 	}
 	for (const provider of KEY_ORDER) {
 		const key = inputs.keys.find(one => one.provider === provider);
+		// The agent on the account's models runs on a key only where the key offers it a model (`hostedCatalog`).
+		const offersModel = (harness: HarnessId) =>
+			!usesAccountModels(harness) ||
+			(key !== undefined && (hostedCatalog(harness, [key])?.models.some(model => model.id !== "default") ?? false));
 		const runs = key?.ok
 			? HARNESS_DISPLAY_ORDER.filter(
-					harness => keyProviders(harness).includes(provider) && payWithLets(harness, "key", inputs),
+					harness =>
+						keyProviders(harness).includes(provider) && payWithLets(harness, "key", inputs) && offersModel(harness),
 				)
 			: [];
 		const id = `key-${provider}` as const;
@@ -680,7 +708,8 @@ export function connectionsTarget(
 
 /** What pays for a run, in words, and the row behind it where that is one of the account's plans or keys. */
 export interface RunPayer {
-	paid: { words: string; paying: boolean } | null;
+	/** `sentence`: the words are the server's own refusal, whole sentences (`windlassProblem`), not a clause. */
+	paid: { words: string; paying: boolean; sentence?: true } | null;
 	row: CredentialRowId | null;
 }
 
@@ -702,6 +731,9 @@ export function runPayer(
 	const where = place === "hosted" ? "hosted" : "machine";
 	const payer = paidBy(agent, model ?? undefined, where, inputs, now);
 	if (payer) return { paid: { words: payerName(payer), paying: true }, row: rowOf(payer) };
+	// Windlass unpaid: the launch check's own words for it at this place.
+	const refused = usesAccountModels(agent) ? windlassProblem(inputs, model, where === "machine") : null;
+	if (refused) return { paid: { words: refused, paying: false, sentence: true }, row: null };
 	// Why, for this model: a cell judges the agent's default, which can differ (a key's model pays, the plan's does not).
 	const why = whyUnpaid(agent, model ?? undefined, where, inputs, now)?.words;
 	const paying = cell.state === "plan" || cell.state === "key";
@@ -721,6 +753,7 @@ export function runLine(
 ): string {
 	const where = run.place ? `, on ${run.place}` : "";
 	let said = "";
+	if (paid?.sentence) return `${HARNESS_NAMES[run.agent]} on ${run.model}${where}. ${paid.words}`;
 	if (paid?.paying) said = `, paid by ${/^(your|this|its) /.test(paid.words) ? paid.words : `your ${paid.words}`}`;
 	else if (paid) said = `. Right now ${paid.words}`;
 	return `${HARNESS_NAMES[run.agent]} on ${run.model}${where}${said}.`;

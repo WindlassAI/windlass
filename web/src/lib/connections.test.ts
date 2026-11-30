@@ -2,12 +2,23 @@
  * What pays for each agent at each place, and the Connections page's rows: each plan and key and what it is used
  * for, the row an agent's link lands on, the line saying what runs work, and the plans whose limit has a choice.
  */
-import type { MachineSummary, ModelPlanStatus, ModelProviderStatus } from "@contract";
+import type { HarnessId, MachineSummary, ModelPlanStatus, ModelProviderStatus } from "@contract";
 import { describe, expect, it } from "vitest";
+import { standInModels, unpaidPlanModels } from "../../../server/src/account-models.js";
+import {
+	availability,
+	credentialsOf,
+	windlassCredentials,
+	windlassRefusal,
+} from "../../../server/src/sandbox/availability.js";
+import { connectedDefault } from "../../../server/src/sandbox/connected-default.js";
+import { windlassModels } from "../../../server/src/sandbox/harnesses.js";
+import { HARNESS_DISPLAY_ORDER } from "./acp";
 import {
 	anyAgentConnected,
 	cellId,
 	type ConnectionInputs,
+	connectionsOf,
 	connectionsTarget,
 	credentialRowFor,
 	credentialRows,
@@ -117,12 +128,13 @@ describe("a hosted cell", () => {
 		});
 	});
 
-	it("runs Windlass on the ChatGPT sign-in, or on any key", () => {
+	it("runs Windlass on the ChatGPT sign-in, or on any key that offers it a model", () => {
 		expect(hostedCell("windlass", inputs(signedIn()))).toMatchObject({ state: "plan", label: "ChatGPT plan" });
-		expect(hostedCell("windlass", inputs({ keys: [key("google")] }))).toMatchObject({
+		expect(hostedCell("windlass", inputs({ keys: [{ ...key("google"), windlassModels: ["m"] }] }))).toMatchObject({
 			state: "key",
 			detail: "Gemini",
 		});
+		expect(hostedCell("windlass", inputs({ keys: [key("google")] })).state).toBe("none");
 		expect(hostedCell("windlass", inputs()).state).toBe("none");
 	});
 });
@@ -326,8 +338,10 @@ describe("the Connections rows: each plan and key, and what it is used for", () 
 			["plan-anthropic", { used: "Runs Claude Code", also: null }],
 			["key-anthropic", { used: "Used by Windlass · 1 model", also: "Also runs Claude Code and OpenCode" }],
 		]);
-		const google = credentialRows(inputs({ keys: [key("google")] }))[0]!;
+		// Windlass runs on a Gemini key only where the key offers it a model.
+		const google = credentialRows(inputs({ keys: [{ ...key("google"), windlassModels: ["m"] }] }))[0]!;
 		expect(usedByWords(google)?.used).toBe("Runs Windlass and OpenCode · 1 model");
+		expect(usedByWords(credentialRows(inputs({ keys: [key("google")] }))[0]!)?.used).toBe("Runs OpenCode · 1 model");
 		// A failed key or one not saved says nothing about use.
 		expect(usedByWords(credentialRows(inputs({ keys: [key("google", false)] }))[0]!)).toBeNull();
 		expect(usedByWords(credentialRows(inputs())[0]!)).toBeNull();
@@ -391,7 +405,7 @@ describe("what runs your work", () => {
 
 	it("never names a key that is not saved: a qualified model with no key of its provider is not paid for", () => {
 		expect(line("windlass", "anthropic/claude-sonnet-5-5", "hosted", inputs(signedIn()))).toBe(
-			"Windlass on the model. Right now nothing connected pays for it.",
+			"Windlass on the model. Nothing connected can pay for anthropic/claude-sonnet-5-5 with Windlass. Add a key for its provider on Connections, or choose another model.",
 		);
 		expect(runPayer("windlass", "anthropic/claude-sonnet-5-5", "hosted", inputs(signedIn())).row).toBeNull();
 	});
@@ -517,12 +531,12 @@ describe("what pays, as the turn's start decides it", () => {
 	it("never says the ChatGPT sign-in pays on Hosted with plans off, and says it does on a machine", () => {
 		const off = inputs(signedIn(false));
 		expect(line("windlass", off, "hosted", "gpt-6.2-sol")).toBe(
-			"Windlass on the model. Right now your ChatGPT plan pays only on your own machines here: add a key, or connect a machine.",
+			"Windlass on the model. Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or add a key on Connections.",
 		);
 		expect(credentialRowFor("windlass", off)).toBe("plan-openai");
 		// A key whose models Windlass runs, with the plan's model chosen.
 		expect(line("windlass", { ...off, keys: [key("anthropic")] }, "hosted", "gpt-6.2-sol")).toBe(
-			"Windlass on the model. Right now this model needs your ChatGPT plan, which pays only on your own machines here: run it on a machine, or choose one of your Anthropic key's models.",
+			"Windlass on the model. Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or choose a model of one of your keys.",
 		);
 		expect(paidBy("codex", undefined, "hosted", off)).toBeNull();
 		const mac = { ...machine([{ id: "codex", adapter: "", image: "", signIn: "none", paysWith: true }]), name: "mac" };
@@ -729,5 +743,95 @@ describe("a limit card says only what can be done", () => {
 		expect(connectionsTarget("claude-hosted", broken, limits)).toBe("plan-anthropic");
 		const gone = inputs({ payWith: planOnly("claude") });
 		expect(connectionsTarget("claude-hosted", gone, limitRows(gone, gone.payWith!))).toBe("pay-claude");
+	});
+});
+
+describe("the page and the server", () => {
+	const keyOf = (provider: ModelProviderStatus["provider"], models: string[], windlass?: string[]) => ({
+		...key(provider),
+		models,
+		...(windlass && { windlassModels: windlass }),
+	});
+	const profiles = [{ id: "e2b-open" as const, available: true, platformKeys: true as const }];
+	const laptop = {
+		machineId: "m1",
+		name: "laptop",
+		status: "online",
+		os: "linux",
+		arch: "x64",
+		egress: "open",
+		warnings: [],
+		allowedProfiles: ["docker-hardened", "open"],
+		profiles: [
+			{ id: "docker-hardened", available: true },
+			{ id: "open", available: true },
+		],
+		harnesses: [
+			{ id: "codex", signIn: "token", method: "chatgpt", machineMethod: "chatgpt", modes: ["default"] },
+			{ id: "claude", signIn: "none", method: "subscription", modes: ["default"] },
+		],
+	} as unknown as MachineSummary;
+	const anthropicKey = keyOf("anthropic", ["claude-sonnet-5-5"]);
+	const accounts: [string, ConnectionInputs, MachineSummary[]][] = [
+		["the ChatGPT sign-in", inputs(signedIn()), []],
+		["the ChatGPT sign-in, plans off", inputs(signedIn(false)), []],
+		["the ChatGPT sign-in, plans off, an Anthropic key", inputs({ ...signedIn(false), keys: [anthropicKey] }), []],
+		["an OpenAI key", inputs({ keys: [keyOf("openai", ["gpt-6.1-sol"])] }), []],
+		["an Anthropic key", inputs({ keys: [anthropicKey] }), []],
+		["a Gemini key Windlass has no model of", inputs({ keys: [keyOf("google", ["gemini-3-pro"])] }), []],
+		["a Gemini key with a Windlass model", inputs({ keys: [keyOf("google", ["gemini-3-pro"], ["gemini-3-pro"])] }), []],
+		["an OpenRouter key", inputs({ keys: [keyOf("openrouter", ["qwen/qwen3-coder"])] }), []],
+		["a Claude plan", inputs({ plans: { allowed: true, plans: [plan("anthropic")] } }), []],
+		["nothing", inputs(), []],
+		["a machine with Codex signed in", inputs(), [laptop]],
+		["a machine and the ChatGPT sign-in, plans off", inputs(signedIn(false)), [laptop]],
+	];
+	/** Windlass's model with none chosen at a place, as the server lists it there (`modelsOf`). */
+	const windlassDefault = (given: ConnectionInputs, onMachine: boolean) =>
+		(
+			unpaidPlanModels(given.plans.allowed, onMachine, given.keys) ??
+			(given.chatgpt ? { defaultModel: "gpt-5.5-codex" } : windlassModels(standInModels("signed-out"), given.keys))
+		).defaultModel;
+	const serverPays = (harness: HarnessId, given: ConnectionInputs, place: "hosted" | MachineSummary) => {
+		const connections = connectionsOf(given, [], profiles);
+		const onMachine = place !== "hosted";
+		if (harness === "windlass")
+			return (
+				windlassRefusal(windlassCredentials(connections, onMachine, true), windlassDefault(given, onMachine)) === null
+			);
+		return availability({
+			agent: harness,
+			role: "quick",
+			place: place === "hosted" ? { kind: "hosted", profiles } : { kind: "machine", machine: place },
+			credentials: place === "hosted" ? credentialsOf(connections.credentials) : { keys: [] },
+		}).ok;
+	};
+	const paying = (cell: { state: string }) => ["plan", "key", "machine"].includes(cell.state);
+
+	it.each(accounts)("agree on what each agent runs on with %s", (_, given, machines) => {
+		for (const harness of HARNESS_DISPLAY_ORDER) {
+			expect([harness, paying(hostedCell(harness, given))]).toEqual([harness, serverPays(harness, given, "hosted")]);
+			for (const machine of machines)
+				expect([harness, paying(machineCell(harness, machine, given))]).toEqual([
+					harness,
+					serverPays(harness, given, machine),
+				]);
+		}
+		// Each connected row runs an agent on Hosted only where the server would pay for it with nothing else connected.
+		for (const row of credentialRows(given, null, machines)) {
+			if (row.state !== "on") continue;
+			const alone =
+				row.kind === "key"
+					? inputs({ keys: given.keys.filter(one => one.provider === row.provider) })
+					: { ...given, keys: [] };
+			for (const harness of row.runs)
+				expect([row.id, harness, serverPays(harness, alone, "hosted")]).toEqual([row.id, harness, true]);
+		}
+		// The run line's payer is the server's: Windlass's default at the place the default runs.
+		const chosen = connectedDefault(connectionsOf(given, machines, profiles));
+		const machine = chosen.place ? machines.find(one => one.machineId === chosen.place?.machine) : undefined;
+		const model = chosen.harness === "windlass" ? windlassDefault(given, machine !== undefined) : null;
+		const run = runPayer(chosen.harness, model ?? null, machine ?? "hosted", given);
+		expect(run.paid?.paying).toBe(serverPays(chosen.harness, given, machine ?? "hosted"));
 	});
 });

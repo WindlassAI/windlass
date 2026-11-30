@@ -28,6 +28,7 @@ import { LoadError, Loading, Select, Skeleton, SkeletonButton, SkeletonField } f
 import { AgentGlyph } from "../components/ui/Pill";
 import { StatusTag, type StatusTone, Waiting } from "../components/ui/StatusTag";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "../lib/acp";
+import { windlassModelsAt } from "../lib/availability";
 import {
 	type ConnectionCell,
 	type ConnectionInputs,
@@ -179,15 +180,17 @@ function useRunNow(
 	const defaults = account.settings?.defaults ?? null;
 	if (!defaults || !platform.info || (models.list === null && models.reading)) return { state: "loading" };
 	const credentials = hostedCredentialsFrom(inputs);
-	const run = runOf({
+	const layers = {
 		account: defaults,
 		sizes: platform.info.hostedSizes,
 		// As everywhere else (`useConnections`): the demo user starts on the deployment's agent.
 		connections: auth.profile.demo ? undefined : connectionsOf(inputs, machines, platform.info.profiles),
-	});
-	const list = usesAccountModels(run.agent)
-		? models.list
-		: harnessOptions(null, run.agent, undefined, credentials).models;
+	};
+	const placed = runOf(layers);
+	// Windlass's models as the server lists them at the run's place (`windlassModelsAt`), and the run held to them.
+	const offered = windlassModelsAt(models.list, inputs, placed.place !== "hosted");
+	const run = runOf({ ...layers, offered });
+	const list = usesAccountModels(run.agent) ? offered : harnessOptions(null, run.agent, undefined, credentials).models;
 	const modelId = run.model ?? (usesAccountModels(run.agent) ? (list?.defaultModel ?? null) : null);
 	const machine =
 		run.place === "hosted" || run.place === "any-machine"
