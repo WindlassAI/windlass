@@ -41,10 +41,18 @@ export const HELD_TYPES = [
 	"slackWorkspace",
 ] as const;
 
+/**
+ * The actor's hold, or null. A database without the table (one a check built by hand; every actor's `onMigrate` creates
+ * it) holds nothing: the actor behaves as it did before the hold existed.
+ */
 export async function readHold(db: Db): Promise<ImportHold | null> {
-	const [row] = await db.execute<{ export_id: string; at: number }>(
-		"SELECT export_id, at FROM import_hold WHERE id = 1",
-	);
+	const rows = await db
+		.execute<{ export_id: string; at: number }>("SELECT export_id, at FROM import_hold WHERE id = 1")
+		.catch((error: unknown) => {
+			if (/no such table: import_hold/.test(String((error as Error)?.message ?? error))) return [];
+			throw error;
+		});
+	const [row] = rows;
 	return row ? { exportId: row.export_id, at: Number(row.at) } : null;
 }
 

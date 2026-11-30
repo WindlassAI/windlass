@@ -245,3 +245,12 @@ test("only the import's token reaches the import actions, and it reaches nothing
 	assert.doesNotThrow(() => requireServiceConnection(importer, "call"));
 	assert.doesNotThrow(() => requireService(caller(t, "call").c));
 });
+
+test("a database without import_hold (a check's hand-made schema) holds nothing", async t => {
+	const sql = new DatabaseSync(":memory:");
+	t.after(() => sql.close());
+	const execute = async <Row>(query: string, ...args: unknown[]) =>
+		sql.prepare(query).all(...(args as SQLInputValue[])) as Row[];
+	assert.equal(await readHold({ execute } as never), null);
+	await assert.rejects(readHold({ execute: async () => Promise.reject(new Error("disk I/O error")) } as never));
+});

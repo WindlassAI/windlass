@@ -108,11 +108,24 @@ async function forceSleep(name: string, part: string) {
 			headers: { Authorization: "Bearer default", "Content-Type": "application/json" },
 			body: method === "GET" ? undefined : "{}",
 		});
-	const { actors } = (await (await control(`/actors?namespace=default&name=${name}`)).json()) as {
-		actors: { actor_id: string; key: string }[];
-	};
-	const record = actors.find(entry => entry.key.includes(part));
-	if (!record) throw new Error(`the engine lists no ${name} for ${part}`);
+	// An actor created a moment ago can take a moment to be listed.
+	const record = await waitFor(
+		`the engine to list ${name} ${part}`,
+		async () => {
+			let cursor = "";
+			for (;;) {
+				const page = (await (
+					await control(`/actors?namespace=default&name=${name}&limit=100${cursor && `&cursor=${cursor}`}`)
+				).json()) as { actors: { actor_id: string; key: string }[]; pagination?: { cursor?: string | null } };
+				const found = page.actors.find(entry => entry.key.split("/").includes(part));
+				if (found) return found;
+				cursor = page.pagination?.cursor ?? "";
+				if (!cursor || !page.actors.length) return undefined;
+			}
+		},
+		15_000,
+		250,
+	);
 	const slept = await control(`/actors/${record.actor_id}/sleep?namespace=default`, "POST");
 	if (!slept.ok) throw new Error(`the engine refused to sleep ${name}: HTTP ${slept.status}`);
 	// The engine answers before the actor has stopped: wait for its stop to be seen.
