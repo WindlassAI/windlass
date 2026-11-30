@@ -4365,7 +4365,7 @@ export const user = actor({
 			c,
 			exportId: string,
 			row: ExportRow,
-			perSession: { receipts: ExportRow[]; grants: ExportRow[] },
+			perSession: { receipts: ExportRow[] },
 		): Promise<{ imported: true }> => {
 			requireServiceFor(c, IMPORT_SUBJECT);
 			if (typeof exportId !== "string" || !EXPORT_ID.test(exportId))
@@ -4381,7 +4381,6 @@ export const user = actor({
 			await c.db.transaction(async tx => {
 				await insertRows(tx, "sessions", [row]);
 				await insertRows(tx, "requested_secret_receipt", ofSession(perSession?.receipts));
-				await insertRows(tx, "session_secret_grant", ofSession(perSession?.grants));
 			});
 			summary.capabilities = sessionCapabilities(summary.harness);
 			c.vars.sessions.set(id, summary);
