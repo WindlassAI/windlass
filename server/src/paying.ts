@@ -436,9 +436,10 @@ export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
 		if (problem) return refused(problem, "turn");
 		const provider =
 			selectedKey(agent, model, keys) ??
-			// OpenCode on its default model with no login of its own there: the runner picks one of the relayed keys'
-			// providers (`openCodeDefault`); which one is the runner's, so the first is said.
-			(agent === "opencode" && model === "default" && !entry.machineSignIns?.length ? keys[0] : undefined);
+			// An agent no plan pays for (its models name their key's provider: OpenCode), on its default model with no
+			// login of its own there: the runner picks one of the relayed keys' providers (`openCodeDefault`); which one
+			// is the runner's, so the first is said.
+			(!planProviders(agent).length && model === "default" && !entry.machineSignIns?.length ? keys[0] : undefined);
 		return provider ? { pays: { provider } } : { pays: "machine" };
 	}
 	// No machine named, or the agent not on it: what pays through the platform on a machine, the turn's rule alone.
