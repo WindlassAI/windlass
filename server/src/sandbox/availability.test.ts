@@ -22,7 +22,7 @@ import {
 import { ISOLATION_NAMES, PROFILE_ISOLATION, isolationName } from "../contract/isolation.js";
 import { checkRunPlace, placeProblem } from "../factory/default-place.js";
 import { agentProfileProblem } from "../factory/feature-plan.js";
-import { choosePlacement } from "../factory/placement.js";
+import { choosePlacement, reviewPart } from "../factory/placement.js";
 import { resolveRun } from "../factory/resolve-run.js";
 import { plannerMachines } from "../machines/details.js";
 import { machineProfiles } from "../machines/profiles.js";
@@ -844,4 +844,31 @@ test("a Windlass part with no model of its own is judged on the default of the p
 	// Judged on the account's default instead (the ChatGPT model, which nothing pays for here), it would be refused.
 	const unplaced = place({ windlass: account });
 	assert.ok("refused" in unplaced && /isn't enabled for hosted runs/.test(String(unplaced.refused)));
+});
+
+test("a part refused for good at review waits for nothing, whether or not its agent can run", () => {
+	const review = (needs: object, credentials: HostedCredential[]) => {
+		const task = { ...(part("windlass", "docker-hardened") as object), needs } as never as Parameters<
+			typeof reviewPart
+		>[0];
+		reviewPart(task, undefined, { kind: "hosted" }, false, {
+			machines: [],
+			hostedProfiles: ["docker-hardened"],
+			hostedCredentials: credentials,
+			hostedEgress: "restricted",
+			connections: { credentials, chatgpt: { connected: false, plansAllowed: true }, machines: [], hosted: [] },
+		});
+		return task;
+	};
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	// Open network asked where Hosted is restricted: a problem the owner decides, and no wait beside it.
+	const egress = review({ egress: "open" }, [key]);
+	assert.match(String(egress.placementProblem), /restricted network access/);
+	assert.equal(egress.placementCannotRun, undefined);
+	assert.equal(egress.placementWait, undefined);
+	// Nothing pays for Windlass here: it cannot run, and still waits for nothing.
+	const unpaid = review({}, []);
+	assert.match(String(unpaid.placementProblem), /Nothing connected can pay for Windlass/);
+	assert.equal(unpaid.placementCannotRun, true);
+	assert.equal(unpaid.placementWait, undefined);
 });

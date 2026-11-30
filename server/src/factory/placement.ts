@@ -183,7 +183,8 @@ export function bindRoute(
  * offline machine is a wait, never a refusal.
  */
 type Candidate =
-	| { refused: string; permanent: boolean; larger?: HostedSize; cannotRun?: true }
+	// `cannotRun`: the place refuses the part's agent itself (it cannot run there, or nothing pays for it there).
+	| { refused: string; permanent: boolean; larger?: HostedSize; cannotRun?: boolean }
 	| { wait: string; offline?: boolean; dailyCap?: boolean; providerUntil?: number; accountKey?: string }
 	| { decision: ChildPlacement; score: number };
 export function placementRetryAt(at: number, providerUntil?: number, dailyCap?: boolean) {
@@ -706,9 +707,11 @@ export function reviewPart(
 	try {
 		const route = bindRoute(task, parent, overflow, inventory.machines);
 		const fit = choosePlacement(task, route, { ...inventory, defaults: context });
-		if (fit.permanent) task.placementProblem = fit.refused;
-		if (fit.permanent && fit.cannotRun) task.placementCannotRun = true;
-		else if (fit.wait || fit.refused) task.placementWait = fit.wait ?? fit.refused;
+		// A part is refused for good (`placementProblem`) or waits (`placementWait`), never both.
+		if (fit.permanent) {
+			task.placementProblem = fit.refused;
+			if (fit.cannotRun) task.placementCannotRun = true;
+		} else if (fit.wait || fit.refused) task.placementWait = fit.wait ?? fit.refused;
 		if (fit.larger) task.requestedLargerSize = fit.larger;
 		const run = task.resolved;
 		const places = [route.preferred, ...route.alternatives].map(place =>
