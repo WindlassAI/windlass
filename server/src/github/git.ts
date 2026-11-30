@@ -1094,7 +1094,7 @@ function inputPaths(directory: string, alias?: string): void {
  * did not make. Inside the workspace's repository it is listed in `.git/info/exclude`, so nothing the
  * platform commits from the workspace can take it.
  */
-function inputsGuard(directory: string): string {
+export function inputsGuard(directory: string): string {
 	const d = shellQuote(directory),
 		mark = shellQuote(`${directory}/${INPUTS_MARK}`),
 		line = shellQuote(`/${directory}/`);
@@ -1108,10 +1108,12 @@ function inputsGuard(directory: string): string {
 		"	wlp_local_guard . >/dev/null || refuse unsafe",
 		`	if [ -n "$(plain_git ls-files -- ${d} | head -1)" ]; then refuse tracked; fi`,
 		`	if plain_git rev-parse -q --verify ${shellQuote(`HEAD:${directory}`)} >/dev/null 2>&1; then refuse committed; fi`,
-		// The repository's own .git (the guard refused a link, a file and a commondir), never a linked info or exclude.
+		// The repository's own .git (the guard refused a link, a file and a commondir), never a linked info or exclude,
+		// and an exclude only that is a regular file of its own: not a hard link to another, not a FIFO that would hang.
 		"	exclude=.git/info/exclude",
 		'	if [ -L .git/info ] || [ -L "$exclude" ]; then refuse exclude; fi',
 		"	mkdir -p -- .git/info || refuse exclude",
+		'	if [ -e "$exclude" ] && { [ ! -f "$exclude" ] || [ "$(stat -c %h -- "$exclude")" != 1 ]; }; then refuse unsafe; fi',
 		`	grep -qxF -- ${line} "$exclude" 2>/dev/null || printf '%s\\n' ${line} >> "$exclude" || refuse exclude`,
 		"fi",
 		`if [ -e ${d} ] && { [ ! -f ${mark} ] || [ -L ${mark} ]; }; then refuse present; fi`,
@@ -1420,7 +1422,7 @@ export async function outgoingPatch(sandbox: SandboxHandle, pending?: PushAttemp
 		`objects=$(${rangeDigest})`,
 		'patch="$private/patch"',
 		"status=0",
-		`GIT_NO_REPLACE_OBJECTS=1 git -c core.quotePath=false log -p -m --text --no-color --no-ext-diff --no-textconv --format='%H%n%B%x00' ${shellQuote(pending?.head ?? "")} --not "$@" -- 2>/dev/null | head -c ${limit} > "$patch" || status=$?`,
+		`git -c core.quotePath=false log -p -m --text --no-color --no-ext-diff --no-textconv --format='%H%n%B%x00' ${shellQuote(pending?.head ?? "")} --not "$@" -- 2>/dev/null | head -c ${limit} > "$patch" || status=$?`,
 		'bytes=$(wc -c < "$patch")',
 		`[ "$bytes" -lt ${limit} ] || exit 8`,
 		'[ "$status" = 0 ] || exit 1',

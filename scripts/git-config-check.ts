@@ -24,6 +24,7 @@ import {
 	WORKSPACE_RESET_COMMAND,
 	WORKSPACE_STATUS_COMMAND,
 	commitScript,
+	inputsGuard,
 	mergeBaseScript,
 	probeScript,
 	restorePathsScript,
@@ -131,6 +132,8 @@ function bash(
 			(error, stdout, stderr) =>
 				resolve({ code: error ? (typeof error.code === "number" ? error.code : null) : 0, stdout, stderr }),
 		);
+		// A script that ends before it reads its input (a refusal) closes the pipe first.
+		child.stdin?.on("error", () => undefined);
 		child.stdin?.end(stdin);
 	});
 }
@@ -407,6 +410,33 @@ try {
 		listener.close();
 	}
 
+	// The planning inputs' directory is kept out of the repository through .git/info/exclude: only one that is a
+	// regular file of its own is written, never one hard-linked to a file elsewhere or a FIFO that would hang.
+	{
+		const inputs = join(root, "inputs");
+		mkdirSync(inputs);
+		fixtureGit(inputs, "init", "-q");
+		const exclude = join(inputs, ".git", "info", "exclude");
+		const plain = await bash(inputsGuard(".windlass-inputs"), inputs, "", 10_000);
+		const outside = join(root, "outside-exclude");
+		writeFileSync(outside, "kept\n");
+		rmSync(exclude);
+		execFileSync("ln", [outside, exclude]);
+		const linked = await bash(inputsGuard(".windlass-inputs"), inputs, "", 10_000);
+		rmSync(exclude);
+		execFileSync("mkfifo", [exclude]);
+		const fifo = await bash(inputsGuard(".windlass-inputs"), inputs, "", 10_000);
+		expect(
+			"the inputs' exclude is written only as a regular file of its own: a hard link and a FIFO are refused at once",
+			plain.code === 0 &&
+				linked.code === 3 &&
+				linked.stdout.includes("wlp:refuse unsafe") &&
+				readFileSync(outside, "utf8") === "kept\n" &&
+				fifo.code === 3 &&
+				fifo.stdout.includes("wlp:refuse unsafe"),
+			`plain ${plain.code} ${plain.stderr.slice(-200)} | linked ${linked.code} ${linked.stdout} | fifo ${fifo.code} ${fifo.stdout}`,
+		);
+	}
 	// Update from base: the merge made in the sandbox is the same commit for the same answer, whenever it runs, so a
 	// redelivery after the base moved again returns the head already pushed (factory-e2e's "update from base").
 	{
