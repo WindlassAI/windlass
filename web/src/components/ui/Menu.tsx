@@ -61,6 +61,13 @@ export interface MenuItem {
 	title?: string;
 	/** The description wraps onto more lines instead of being cut short: for a choice whose line says what it means. */
 	wrap?: boolean;
+	/**
+	 * Keys the row takes while it is highlighted, before the menu's own (a row with controls of its own: ←→ over them):
+	 * true when it took the key. The focus stays on the list.
+	 */
+	onKey?(event: KeyboardEvent<HTMLElement>): boolean;
+	/** What ←→ do while the row is highlighted and takes them, for the key hints ("agent"). */
+	keyHint?: string;
 }
 
 export interface MenuGroup {
@@ -232,6 +239,10 @@ export function MenuList({ spec, surface, onClose, onPush, nested = false, takeF
 		if (event.nativeEvent.isComposing) return;
 		const at = enabled.indexOf(current);
 		const key = event.key;
+		if (activeItem?.onKey?.(event)) {
+			event.preventDefault();
+			return;
+		}
 		if (key === "ArrowDown" || key === "ArrowUp") {
 			event.preventDefault();
 			if (enabled.length === 0) return;
@@ -425,6 +436,12 @@ export function MenuList({ spec, surface, onClose, onPush, nested = false, takeF
 					<span>
 						<Kbd>↵</Kbd>choose
 					</span>
+					{activeItem?.keyHint ? (
+						<span>
+							<Kbd>←→</Kbd>
+							{activeItem.keyHint}
+						</span>
+					) : null}
 					{anySub ? (
 						<span>
 							<Kbd>→</Kbd>

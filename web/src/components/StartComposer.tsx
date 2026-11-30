@@ -3,7 +3,7 @@ import { resolveStartPlace } from "../../../server/src/start-place";
 import { connectedDefault } from "../../../server/src/sandbox/connected-default.js";
 import { checkRunPlace } from "../../../server/src/factory/default-place";
 import { isolationName } from "../../../server/src/contract/isolation";
-import { planningLine, runModelName, runOf } from "../lib/run";
+import { agentDefaultWords, defaultAgentOf, planningLine, runModelName, runOf } from "../lib/run";
 import { RunLine } from "./RunSettings";
 import { monthReset, monthState } from "../lib/hosted";
 import {
@@ -340,6 +340,10 @@ export function StartComposer({
 		draft?.place === "platform" ? null : (draft?.place ?? undefined),
 	);
 	const [harnessChoice, setHarness] = useState<HarnessId | null>(isHarnessId(draft?.harness) ? draft.harness : null);
+	// The agent row in the agent menu: opened or shut by the person (null: as the agent in use says), and the agent
+	// ←→ has reached in it.
+	const [agentOpenChoice, setAgentOpen] = useState<boolean | null>(null);
+	const [agentFocus, setAgentFocus] = useState<number | null>(null);
 	const [modeChoice, setMode] = useState<string | null>(draft?.mode ?? null);
 	const [sizeChoice, setSizeChoice] = useState<HostedSize | null>(null);
 	const [open, setOpen] = useState<Picker | null>(null);
@@ -571,6 +575,15 @@ export function StartComposer({
 	const harness: HarnessId =
 		wantedHarness !== "windlass" && agentProblemHere(wantedHarness) === null ? wantedHarness : "windlass";
 	const other = harness === "windlass" ? null : HARNESS_NAMES[harness];
+	// The agent a model was picked under. The automatic agent can change after (another place, a read that answered):
+	// the model belongs to the one it was picked for, so it is dropped rather than sent with another.
+	const modelAgent = useRef<HarnessId | null>(null);
+	useEffect(() => {
+		if (harnessChoice !== null || modelAgent.current === null || modelAgent.current === harness) return;
+		modelAgent.current = null;
+		setModel("");
+		setEffort("");
+	}, [harness, harnessChoice]);
 	// What pays for the agent here, as Connections says it: Pay with's answer, or a login kept on the machine.
 	const payerInputs = usePayerInputs(connectionRead);
 	// Windlass's models as the server lists them where this runs: a ChatGPT model only where the sign-in pays there.
@@ -1360,8 +1373,11 @@ export function StartComposer({
 
 	const shownList = other && machineProblem ? null : modelList;
 	const bySource = modelsBySource(harness, shownList);
+	// A model picks only the model: the menu lists the models of the agent in use, so it is that agent's, and an
+	// automatic agent stays automatic. Should the automatic agent change (another place), a model its list does not
+	// offer is not used: that agent's own default runs, as for any model a list leaves out.
 	const pickModel = (id: string) => {
-		setHarness(harness);
+		modelAgent.current = harness;
 		setModel(id);
 	};
 	const checkedModel = other && !model ? (modelList?.defaultModel ?? "") : model;
@@ -1424,91 +1440,121 @@ export function StartComposer({
 		setModel("");
 		setProviderTab(null);
 	};
-	// The agent follows from what is connected (`connectedDefault`), so choosing one is the exception: it sits below the
-	// models, shut, and opens by itself only when the agent in use is one the person chose or one with a problem. Until
-	// what the default is worked out from is read, no agent is named for it (`useDefaultReads`).
+	// The agent follows from what is connected (`connectedDefault`), so choosing one is the exception: one row below the
+	// models, shut, open by itself only when the agent in use is one the person chose or one with a problem. Until what
+	// the default is worked out from is read, no agent is named for it (`useDefaultReads`). The row is a row of the menu:
+	// ↑↓ reach it, ↵ opens and closes it, and while it is open ←→ move over the agents and ↵ takes one, the focus staying
+	// on the list.
 	const agentUnknown = harnessChoice === null && (defaultReads.pending || defaultReads.problem !== null);
-	const agentSwitch = (
-		<details className="picker-agent-change" open={harnessChoice !== null || harnessProblem !== null || undefined}>
-			<summary>
-				<span className="picker-agent-summary">
-					{agentUnknown ? (
-						<>
-							Runs with <strong>the agent your connections pay for</strong>
-							<span className="picker-agent-where">checking…</span>
-						</>
-					) : (
-						<>
-							Runs with <strong>{HARNESS_NAMES[harness]}</strong>
-							<span className="picker-agent-where">
-								{[
-									harnessChoice === null ? "automatic" : null,
-									chosenMachine ? `on ${machineName}` : harness === "windlass" ? "hosted or any machine" : "hosted",
-								]
-									.filter(Boolean)
-									.join(" · ")}
-							</span>
-						</>
-					)}
-				</span>
-				<span className="picker-agent-action">Change</span>
-			</summary>
-			<div className="picker-agents">
-				<div className="agent-switch" role="group" aria-label="Switch agent">
-					{agentButtons.map(({ id, reason }) => {
-						const chosen = harness === id;
-						return (
-							<Tooltip
-								key={id}
-								content={
-									reason
-										? `${HARNESS_NAMES[id]}: ${reason}${unconnected.some(one => one === id) ? " Select it to connect." : ""}`
-										: HARNESS_NAMES[id]
-								}
-							>
-								<button
-									type="button"
-									className={`agent-switch-button${chosen ? " agent-switch-chosen" : ""}`}
-									aria-pressed={chosen}
-									aria-label={HARNESS_NAMES[id]}
-									aria-disabled={!!reason || undefined}
-									onPointerDown={event => event.preventDefault()}
-									onClick={() => {
-										if (!reason) chooseAgent(id);
-										else if (unconnected.some(one => one === id)) navigate(connectRoute(id));
-									}}
-								>
-									<AgentLogo id={id} size={17} />
-								</button>
-							</Tooltip>
-						);
-					})}
-				</div>
-				{harnessChoice !== null ? (
-					<button
-						type="button"
-						className="ui-menu-action start-back"
-						onPointerDown={event => event.preventDefault()}
-						onClick={() => {
+	// Whose default the agent is: the one saved or the connections', where it is the one wanted (`harnessProblem` says
+	// when it is not).
+	const automaticRun = item ? runOf({ ...itemLayers, item: itemPlace }, itemRole) : savedRun;
+	const automatic = defaultAgentOf(
+		{
+			agent: harness,
+			sources: wantedHarness === harness ? automaticRun.sources : { ...automaticRun.sources, agent: "deployment" },
+		},
+		!agentUnknown,
+	);
+	const agentOpen = agentOpenChoice ?? (harnessChoice !== null || harnessProblem !== null);
+	const toggleAgents = () => {
+		setAgentFocus(null);
+		setAgentOpen(!agentOpen);
+	};
+	const takeAgent = (index: number) => {
+		const button = agentButtons[index];
+		if (!button) return;
+		if (!button.reason) chooseAgent(button.id);
+		else if (unconnected.includes(button.id)) navigate(connectRoute(button.id));
+	};
+	const placeWords = chosenMachine
+		? `on ${machineName}`
+		: usesAccountModels(harness)
+			? "hosted or any machine"
+			: "hosted";
+	const agentRows: MenuItem[] = [
+		{
+			id: "agent-row",
+			label: agentUnknown ? (
+				"Runs with the agent your connections pay for"
+			) : (
+				<>
+					Runs with <strong>{HARNESS_NAMES[harness]}</strong>
+				</>
+			),
+			textValue: `Runs with ${HARNESS_NAMES[harness]}`,
+			description: agentUnknown
+				? "checking…"
+				: `${harnessChoice === null ? agentDefaultWords(automatic) : "Chosen for this run"} · ${placeWords}`,
+			trailing: <span className="picker-agent-action">{agentOpen ? "Close" : "Change"}</span>,
+			keepOpen: true,
+			onSelect: () => (agentOpen && agentFocus !== null ? takeAgent(agentFocus) : toggleAgents()),
+			keyHint: agentOpen ? "agent" : undefined,
+			onKey: event => {
+				if (!agentOpen || (event.key !== "ArrowRight" && event.key !== "ArrowLeft")) return false;
+				const count = agentButtons.length;
+				const at = agentFocus ?? agentButtons.findIndex(button => button.id === harness);
+				setAgentFocus((at + (event.key === "ArrowRight" ? 1 : count - 1) + count) % count);
+				return true;
+			},
+		},
+		...(harnessChoice !== null
+			? [
+					{
+						id: "agent-back",
+						label: "Back to automatic",
+						keepOpen: true,
+						onSelect: () => {
 							setHarness(null);
 							setModel("");
 							setProviderTab(null);
-						}}
-					>
-						Back to automatic
-					</button>
-				) : null}
-				{unconnected.some(id => id !== harness) ? (
-					<p className="picker-connect" role="note">
-						Optional: another agent runs on its own plan or key, added on{" "}
-						<a className="link" {...linkProps({ name: "connections" })}>
-							Connections
-						</a>
-						.
-					</p>
-				) : null}
+							setAgentFocus(null);
+							setAgentOpen(null);
+						},
+					},
+				]
+			: []),
+	];
+	const agentSwitch = (
+		<div className="picker-agents" hidden={!agentOpen}>
+			<div className="agent-switch" role="group" aria-label="Switch agent">
+				{agentButtons.map(({ id, reason }, index) => {
+					const chosen = harness === id;
+					return (
+						<Tooltip
+							key={id}
+							content={
+								reason
+									? `${HARNESS_NAMES[id]}: ${reason}${unconnected.some(one => one === id) ? " Select it to open Connections." : ""}`
+									: HARNESS_NAMES[id]
+							}
+						>
+							<button
+								type="button"
+								tabIndex={-1}
+								className={`agent-switch-button${chosen ? " agent-switch-chosen" : ""}${agentFocus === index ? " agent-switch-focus" : ""}`}
+								aria-pressed={chosen}
+								aria-label={HARNESS_NAMES[id]}
+								aria-disabled={!!reason || undefined}
+								onPointerDown={event => event.preventDefault()}
+								onClick={() => takeAgent(index)}
+							>
+								<AgentLogo id={id} size={17} />
+							</button>
+						</Tooltip>
+					);
+				})}
 			</div>
-		</details>
+			{unconnected.some(id => id !== harness) ? (
+				<p className="picker-connect" role="note">
+					Optional: another agent runs on its own plan or key, added on{" "}
+					<a className="link" {...linkProps({ name: "connections" })} onPointerDown={event => event.preventDefault()}>
+						Connections
+					</a>
+					.
+				</p>
+			) : null}
+		</div>
 	);
 	const providerTabs =
 		tabs.length > 1 ? (
@@ -1542,7 +1588,7 @@ export function StartComposer({
 	const connectInUse = unconnected.includes(harness) ? (
 		<p className="picker-connect" role="note">
 			<a className="link" {...linkProps(connectRoute(harness))}>
-				Connect {HARNESS_NAMES[harness]}
+				Open Connections
 			</a>
 		</p>
 	) : null;
@@ -1584,7 +1630,7 @@ export function StartComposer({
 		maxHeight: 540,
 		filter: bySource.size && (modelList?.models.length ?? 0) > 7 ? { placeholder: "Filter models…" } : undefined,
 		header: agentHeader,
-		groups: modelGroups,
+		groups: [...modelGroups, { id: "agent", items: agentRows }],
 		footer: (
 			<>
 				{agentSwitch}
@@ -2057,6 +2103,7 @@ export function StartComposer({
 								harness={harness}
 								name={HARNESS_NAMES[harness]}
 								model={agentModel}
+								shown={other && !model ? "default model" : agentModel}
 								dot={agentWarn ? "warn" : modelChanged ? "changed" : null}
 								dotLabel={
 									harnessProblem

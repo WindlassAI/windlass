@@ -83,45 +83,20 @@
 	gap: 10px;
 	min-width: 0;
 }
-/* The agent choice, below the models and shut: one line saying which agent runs, with the way to change it. */
-.picker-agent-change {
-	padding: 6px 8px;
+/* The agents under the agent row, shown while it is open. */
+.ui-menu-footer .picker-agents {
+	padding: 4px 8px 6px;
 }
-.picker-agent-change > summary {
-	display: flex;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: 10px;
-	cursor: pointer;
-	list-style: none;
-	font-size: 12px;
-	color: var(--ink-dim);
-}
-.picker-agent-change > summary::-webkit-details-marker {
+.picker-agents[hidden] {
 	display: none;
 }
-.picker-agent-summary {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	gap: 6px;
-	min-width: 0;
-}
-.picker-agent-summary strong {
-	font-weight: var(--weight-medium);
-	color: var(--ink);
-}
+/* "Change" or "Close" at the agent row's end: the way to open it, and the way to put it away. */
 .picker-agent-action {
 	flex: none;
+	font-size: 12px;
 	color: var(--ink-dim);
 	text-decoration: underline;
 	text-underline-offset: 2px;
-}
-.picker-agent-change[open] .picker-agent-action {
-	display: none;
-}
-.picker-agent-change[open] > .picker-agents {
-	margin-top: 8px;
 }
 /* Agents nothing pays for yet: one quiet line to Connections, never a list of things to connect. */
 .picker-connect {
@@ -150,6 +125,11 @@
 .agent-switch-button:hover {
 	background: var(--bg-hover);
 }
+/* The agent ←→ reached from the agent row: the focus stays on the list, so this is its ring. */
+.agent-switch-focus {
+	outline: var(--focus-width) solid var(--accent);
+	outline-offset: 1px;
+}
 .agent-switch-chosen {
 	border-color: var(--ink-faint);
 	background: var(--bg-active);
@@ -160,14 +140,6 @@
 }
 .agent-switch-button[aria-disabled="true"]:hover {
 	background: none;
-}
-.picker-agent-where {
-	overflow: hidden;
-	font-size: 11.5px;
-	font-weight: var(--weight-regular);
-	color: var(--ink-faint);
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 .ui-menu-header > .picker-providers {
 	display: flex;
@@ -950,3 +922,12 @@
 	min-width: 0;
 }
 
+
+/* The agent pill: the model gives way, never the agent's name. */
+.tray-agent .ui-pill-value {
+	flex: 0 1 auto;
+}
+.tray-agent .ui-pill-secondary {
+	flex: none;
+	max-width: none;
+}

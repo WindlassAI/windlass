@@ -159,6 +159,9 @@ describe("filing a work item", () => {
 		expect(choices.indexOf("Model")).toBeGreaterThan(-1);
 		expect(choices.indexOf("Model")).toBeLessThan(choices.indexOf("Agentoptional"));
 		expect(choices.at(-1)).toBe("Agentoptional");
+		// Nothing named files the agent the server resolves, said by name on the choice itself, not in a tooltip.
+		expect(radio("")?.closest("label")?.textContent).toBe("Automatic (Windlass)");
+		expect(radio("")?.checked).toBe(true);
 		// The usable machines can be chosen, an offline one too.
 		expect(radio("m_nas")?.disabled).toBe(false);
 		expect(radio("m_workshop")?.disabled).toBe(false);
@@ -280,12 +283,14 @@ describe("filing a work item", () => {
 		change();
 		act(() => radio("m_nas")!.click());
 		expect(radio("claude")?.disabled).toBe(false);
-		// The machine's runner was started with Claude Code only: the others are listed, with the reason and the fix.
+		// The machine's runner was started with Claude Code only: the others are listed, with the reason and the fix on
+		// each. The agent is optional, so no reason is written out under it for an agent nobody chose.
 		expect(radio("codex")?.disabled).toBe(true);
 		expect(radio("opencode")?.disabled).toBe(true);
-		expect(text()).toContain(
-			"Codex: The runner on “nas” was not started with Codex. Restart it with --harness codex added.",
+		expect(radio("codex")?.closest("label")?.title).toBe(
+			"The runner on “nas” was not started with Codex. Restart it with --harness codex added.",
 		);
+		expect(text()).not.toContain("Codex: The runner on “nas” was not started with Codex.");
 		expect(text()).not.toContain("Not available on");
 	});
 

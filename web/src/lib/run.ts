@@ -68,6 +68,49 @@ export function sourceOf(
 		.reduce((a, b) => (ORDER.indexOf(b) > ORDER.indexOf(a) ? b : a), "deployment");
 }
 
+/**
+ * Whose default the agent is where none is chosen for this run: what the account's connections pay for
+ * (`connectedDefault`, the resolver's lowest layer), the default saved in Settings, or this repository's.
+ */
+export type AgentDefaultFrom = "connections" | "account" | "repository" | "item";
+
+/** The agent a run resolves to with none chosen on it, and whose default that is (`agentDefaultWords`). */
+export interface DefaultAgent {
+	/** Null while what it is worked out from (the connections) is still read. */
+	agent: HarnessId | null;
+	from: AgentDefaultFrom;
+}
+
+/**
+ * The default agent of a run resolved with no agent of its own (`runOf` without an item's or this layer's agent):
+ * `known` false while the connections it may come from are read, so no agent is named for it yet.
+ */
+export function defaultAgentOf(run: Pick<ResolvedRun, "agent" | "sources">, known = true): DefaultAgent {
+	const source = run.sources.agent;
+	const from: AgentDefaultFrom = source === "deployment" ? "connections" : source;
+	return { agent: known || from !== "connections" ? run.agent : null, from };
+}
+
+/**
+ * "Automatic (Windlass)", "Your default (Claude Code)", "This repository's default (Codex)", and for a feature's
+ * parts "This item's agent (…)": one wording everywhere.
+ */
+export function agentDefaultWords({ agent, from }: DefaultAgent): string {
+	const name = agent ? HARNESS_NAMES[agent] : "checking…";
+	if (from === "account") return `Your default (${name})`;
+	if (from === "repository") return `This repository's default (${name})`;
+	if (from === "item") return `This item's agent (${name})`;
+	return `Automatic (${name})`;
+}
+
+/** What the words say about where the agent comes from, for a field's note. */
+export const AGENT_DEFAULT_NOTES: Record<AgentDefaultFrom, string> = {
+	connections: "The agent your plans, keys and machines run",
+	account: "The agent saved in Settings → Models",
+	repository: "The agent saved for this repository",
+	item: "The agent chosen for this item",
+};
+
 export const SOURCE_WORDS: Record<RunSource, string> = {
 	deployment: "the default",
 	account: "your default",

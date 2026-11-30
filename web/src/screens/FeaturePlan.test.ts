@@ -1280,7 +1280,7 @@ describe("agents in a feature's plan", () => {
 		// nothing that pays for Windlass.
 		const rows = [...document.querySelectorAll('[role="menuitemradio"]')];
 		expect(rows.map(one => one.querySelector(".ui-item-label")?.textContent)).toEqual([
-			"The default",
+			"Automatic (Windlass)",
 			"Windlass",
 			"Claude Code",
 			"Codex",
@@ -1304,7 +1304,7 @@ describe("agents in a feature's plan", () => {
 		);
 		// Back to the default for the templates: nothing of it is left to confirm.
 		act(() => pill("Agent: Claude Code", row("templates")).click());
-		act(() => menuRow("The default")!.click());
+		act(() => menuRow("Automatic")!.click());
 		await act(async () => button("Save as version 3")?.click());
 		await settle();
 		expect((await api().item(feature.id)).plan?.subtasks[0]?.agent).toBeUndefined();

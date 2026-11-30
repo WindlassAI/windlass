@@ -37,7 +37,7 @@ import { Dialog } from "../components/Dialog";
 import { PlaceChoice, machineUnusable } from "../components/PlaceChoice";
 import { hostedPickerProblem, itemAgentProblem, windlassModelsAt, windlassProblem } from "../lib/availability";
 import { RunLine } from "../components/RunSettings";
-import { planningLine, runModelName, runOf } from "../lib/run";
+import { AGENT_DEFAULT_NOTES, agentDefaultWords, defaultAgentOf, planningLine, runModelName, runOf } from "../lib/run";
 import { ACCOUNT_AGENTS, subtaskHarnessProblem, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_NAMES, MACHINE_HARNESS_ORDER } from "../lib/acp";
 import { ChevronIcon, WarnIcon } from "../components/Icons";
@@ -431,13 +431,12 @@ export function NewItemDialog({
 		mode === "orchestrate" ? "part" : "builder",
 	);
 	const windlassAgent = agentRun.agent === "windlass";
-	// What Automatic files: the agent the server resolves with none named here. Where it hangs on the connections, it is
-	// not named until they are read.
-	const automaticKnown =
-		!!layers.connections || !!(saved.defaults?.harness ?? account.settings?.defaults.harness ?? null);
-	const automaticAgent = automaticKnown
-		? runOf({ ...layers, item: placeLayer }, mode === "orchestrate" ? "part" : "builder").agent
-		: null;
+	// What Automatic files: the agent the server resolves with none named here, and whose default it is. Where it hangs
+	// on the connections, it is not named until they are read.
+	const automatic = defaultAgentOf(
+		runOf({ ...layers, item: placeLayer }, mode === "orchestrate" ? "part" : "builder"),
+		!!layers.connections,
+	);
 	const selectedLayers = {
 		...layers,
 		item: {
@@ -483,7 +482,8 @@ export function NewItemDialog({
 			? windlassProblem(connection.inputs, planning.model, onMachine)
 			: null);
 	// On a machine the reasons differ by agent, so they are written out; on Hosted they are one, and stay a tooltip.
-	const unavailable = chosenMachine ? agents.filter(({ reason }) => reason) : [];
+	// The agent is optional: a rule against one is said only for the one chosen (the others say it as their tooltip).
+	const unavailable = chosenMachine ? agents.filter(({ id, reason }) => reason && id === agentChoice) : [];
 	const catalog = useCatalog(agent === "windlass" ? null : chosenMachine, agent === "windlass" ? "claude" : agent);
 	const modelList =
 		agent === "windlass" ? windlassList : harnessOptions(chosenMachine, agent, catalog.options, keys).models;
@@ -764,10 +764,8 @@ export function NewItemDialog({
 									// Nothing named: the agent your defaults or your connections give, said by name.
 									{
 										value: "" as const,
-										label: "Automatic",
-										title: automaticAgent
-											? `${HARNESS_NAMES[automaticAgent]}, as your defaults and connections say`
-											: "Worked out from your connections once they are read",
+										label: agentDefaultWords(automatic),
+										title: AGENT_DEFAULT_NOTES[automatic.from],
 									},
 									...[...ACCOUNT_AGENTS.map(id => ({ id, reason: windlassReason })), ...agents].map(
 										({ id, reason }) => ({

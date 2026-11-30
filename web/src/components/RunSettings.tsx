@@ -33,6 +33,10 @@ import {
 	runOf,
 	runWords,
 	sourceOf,
+	AGENT_DEFAULT_NOTES,
+	agentDefaultWords,
+	defaultAgentOf,
+	type DefaultAgent,
 	type RunSource,
 } from "../lib/run";
 import { sizeLabel, sizeName } from "../lib/sizes";
@@ -286,9 +290,9 @@ function AgentFields({
 	review?: Pick<AccountDefaultsPatch, "reviewModel" | "reviewEffort">;
 	/**
 	 * The layer these fields save to, and the agent it runs when none is named on it: the server's default under the
-	 * layers below (`runOf` with the connections), null while what that is worked out from is still read.
+	 * layers below (`defaultAgentOf`), its agent null while what that is worked out from is still read.
 	 */
-	inherited?: { from: ResolvedRun["sources"]["agent"]; agent: HarnessId | null; words: "Automatic" | "Your default" };
+	inherited?: { layer: "account" | "repository"; automatic: DefaultAgent };
 }) {
 	const id = useId();
 	const list = inputs.modelsOf(run);
@@ -298,7 +302,7 @@ function AgentFields({
 	const problem = inputs.agentProblem(run.agent, run.place, run.profile, review?.reviewModel ?? run.model);
 	// An agent named on this page. Otherwise it is the one inherited: your default's on a repository, else the one
 	// the connections pay for.
-	const chosenAgent = !!inherited && run.sources.agent === inherited.from;
+	const chosenAgent = !!inherited && run.sources.agent === inherited.layer;
 	return (
 		<>
 			<div className="run-fields">
@@ -369,11 +373,8 @@ function AgentFields({
 							options={[
 								{
 									value: "" as const,
-									label: `${inherited?.words ?? "Automatic"} (${inherited ? (inherited.agent ? HARNESS_NAMES[inherited.agent] : "checking your connections…") : HARNESS_NAMES[run.agent]})`,
-									description:
-										inherited?.words === "Your default"
-											? "The agent in Settings → Models"
-											: "The agent your plans and keys pay for",
+									label: agentDefaultWords(inherited?.automatic ?? defaultAgentOf(run)),
+									description: AGENT_DEFAULT_NOTES[(inherited?.automatic ?? defaultAgentOf(run)).from],
 								},
 								...HARNESS_DISPLAY_ORDER.map(agent => {
 									const profiles = run.place !== "hosted" && agent !== "windlass" ? itemProfiles(agent) : [];
@@ -578,12 +579,11 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 				disabled={saving}
 				onChange={change}
 				inherited={{
-					from: "account",
-					agent: inputs.connections
-						? runOf({ account: { ...defaults, harness: null }, sizes: inputs.sizes, connections: inputs.connections })
-								.agent
-						: null,
-					words: "Automatic",
+					layer: "account",
+					automatic: defaultAgentOf(
+						runOf({ account: { ...defaults, harness: null }, sizes: inputs.sizes, connections: inputs.connections }),
+						!!inputs.connections,
+					),
 				}}
 			/>
 			<h3 className="usage-title">{planningTitle(run.agent)}</h3>
@@ -727,13 +727,12 @@ export function RepositoryOverrides({
 					disabled={saving}
 					onChange={change}
 					inherited={{
-						from: "repository",
+						layer: "repository",
 						// Your default needs no read; the agent the connections pay for does.
-						agent:
-							account.settings.defaults.harness || inputs.connections
-								? runOf({ ...layers, repository: { ...defaults, harness: null } }).agent
-								: null,
-						words: account.settings.defaults.harness ? "Your default" : "Automatic",
+						automatic: defaultAgentOf(
+							runOf({ ...layers, repository: { ...defaults, harness: null } }),
+							!!inputs.connections,
+						),
 					}}
 				/>
 			</OverrideRow>

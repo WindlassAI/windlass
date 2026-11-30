@@ -29,7 +29,15 @@ import { AgentGlyph, Pill } from "../components/ui/Pill";
 import { machineLabel } from "../lib/machines";
 import { useConnectionInputs, usePayerInputs } from "../state/connections";
 import { HARNESS_NAMES } from "../lib/acp";
-import { SOURCE_WORDS, placeName, payerWords, runModelName, sourceOf } from "../lib/run";
+import {
+	SOURCE_WORDS,
+	agentDefaultWords,
+	defaultAgentOf,
+	placeName,
+	payerWords,
+	runModelName,
+	sourceOf,
+} from "../lib/run";
 import { runAgent, type ResolvedRun } from "../../../server/src/factory/resolve-run";
 import {
 	HOSTED,
@@ -1344,9 +1352,9 @@ function agentMenu(row: AgentRow, title: string): MenuSpec {
 				items: [
 					{
 						id: "default",
-						label: "The default",
+						label: inherited ? agentDefaultWords(defaultAgentOf(inherited)) : "Automatic",
 						description: inherited
-							? `${HARNESS_NAMES[inherited.agent]} · ${runModelName(inherited, usesAccountModels(inherited.agent) ? row.list : null)}, ${SOURCE_WORDS[sourceOf(inherited, ["agent", "model"])]}.`
+							? `${runModelName(inherited, usesAccountModels(inherited.agent) ? row.list : null)}, ${SOURCE_WORDS[sourceOf(inherited, ["agent", "model"])]}.`
 							: "What the feature runs with.",
 						wrap: true,
 						checked: current === null,
