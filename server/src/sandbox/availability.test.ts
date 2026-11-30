@@ -36,6 +36,7 @@ import {
 	availableProfiles,
 	refusalText,
 	windlassCredentials,
+	windlassLaunchRefusal,
 	windlassRefusal,
 } from "./availability.js";
 import { reportedCodexModes } from "./codex-modes.js";
@@ -775,4 +776,31 @@ test("an agent that builds Plan-first parts plans the items it builds, where it 
 	);
 	// Nobody watches planning: the agent must be paid for there already.
 	assert.equal(plan("claude", machines.signedOut), "nothing_pays");
+});
+
+test("a session judges what pays for Windlass's model before the model: a ChatGPT model with plans off is refused for that", async () => {
+	const { ModelProblem, chosenModel, unpaidPlanModels } = await import("../account-models.js");
+	// The ordinary account: a ChatGPT sign-in, plans off on Hosted, an Anthropic key.
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	const credentials = windlassCredentials(
+		{ credentials: [key], chatgpt: { connected: true, plansAllowed: false } },
+		false,
+		true,
+	);
+	const listed = unpaidPlanModels(false, false, [key])!;
+	assert.equal(listed.defaultModel, "anthropic/claude-sonnet-5");
+	assert.ok(!listed.models.some(m => m.id === "gpt-6.1-sol"));
+	// The list alone would say the ChatGPT model is not offered; payment is judged first and says why.
+	assert.throws(() => chosenModel(listed, "gpt-6.1-sol"), ModelProblem);
+	assert.equal(
+		windlassLaunchRefusal(credentials, listed, "gpt-6.1-sol"),
+		"Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or choose a model of one of your keys.",
+	);
+	// Nothing asked: this place's default, the key's model, runs.
+	assert.equal(windlassLaunchRefusal(credentials, listed, undefined), null);
+	assert.equal(windlassLaunchRefusal(credentials, listed, "anthropic/claude-sonnet-5"), null);
+	// On a machine the sign-in pays: the account's own list stands.
+	assert.equal(unpaidPlanModels(false, true, [key]), null);
+	// Where payment is not judged (the demo, a build), nothing is refused here.
+	assert.equal(windlassLaunchRefusal(null, listed, "gpt-6.1-sol"), null);
 });

@@ -13,6 +13,7 @@ import {
 	type EgressMode,
 	type HarnessId,
 	type MachineSummary,
+	type ModelList,
 	type ModelProvider,
 	type PayWithChoice,
 	type PlanProvider,
@@ -425,6 +426,20 @@ export function windlassRefusal(credentials: Credentials, model?: string): strin
 			? { says: PLAN_OFF, fix: planOffFix(agent, found.detail === WITH_KEYS, (found.unpaid ?? UNPAID).machines) }
 			: windlassUnpaid(agent, found.detail, found.unpaid ?? UNPAID);
 	return `${says} ${fix.text}`;
+}
+
+/**
+ * Why Windlass cannot launch on `asked` (absent: `models`' default, this place's list), judged before the model is
+ * chosen from the list: what pays first, so a model nothing here pays for is refused for that, not as one this place's
+ * list leaves out. Null when it can, and where payment is not judged (null credentials).
+ */
+export function windlassLaunchRefusal(
+	credentials: Credentials | null,
+	models: ModelList,
+	asked: unknown,
+): string | null {
+	if (!credentials) return null;
+	return windlassRefusal(credentials, typeof asked === "string" && asked !== "" ? asked : models.defaultModel);
 }
 
 function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {

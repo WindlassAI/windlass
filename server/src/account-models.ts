@@ -26,7 +26,7 @@
  * the sign-in, and scripts/models-check.ts runs it against a database of its own.
  */
 
-import { windlassProvider } from "./sandbox/harnesses.js";
+import { chatgptPays, windlassModels, windlassProvider, type CheckedProvider } from "./sandbox/harnesses.js";
 import { PROVIDER_NAMES, type ModelChoice, type ModelList } from "./contract.js";
 import { errorText } from "./util.js";
 
@@ -72,6 +72,20 @@ export function standInModels(source: Exclude<ModelList["source"], "account" | "
 		defaultModel: STAND_IN_MODELS[0]!.id,
 		fetchedAt: null,
 	};
+}
+
+/**
+ * Windlass's models at a place where the ChatGPT sign-in cannot pay (`chatgptPays`: on Hosted only where plans are
+ * allowed): the keys' only, one of them the default, as for an account signed out. Null where it can pay: the
+ * account's list stands. The server's lists (`modelsOf`) and the web's pickers ask this, so they show one default.
+ */
+export function unpaidPlanModels(
+	plansAllowed: boolean,
+	onMachine: boolean,
+	keys: readonly CheckedProvider[],
+): ModelList | null {
+	if (chatgptPays({ connected: true, plansAllowed }, onMachine)) return null;
+	return windlassModels(standInModels("signed-out"), keys);
 }
 
 /** How long a plan's list is served before Windlass is asked again. */

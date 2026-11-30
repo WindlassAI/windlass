@@ -200,6 +200,7 @@ import {
 	credentialsOf,
 	refusalText,
 	windlassCredentials,
+	windlassLaunchRefusal,
 	windlassRefusal,
 } from "../sandbox/availability.js";
 import { codexModes } from "../sandbox/codex-modes.js";
@@ -1380,10 +1381,10 @@ async function makeSession(
 				: build
 					? standInModels("demo")
 					: await modelsOf(c, profile.demo, windlass ? { onMachine: place.kind === "machine" } : undefined);
-		const model = modelInput(() => chosenModel(models, input.model), options && machine ? "bad_input" : undefined);
-		// Windlass's model as it will run: the one asked for, else the default of what pays for it here.
-		const unpaid = windlass && windlassRefusal(windlass, model);
+		// What pays for Windlass's model is judged before the model is chosen from the list (`windlassLaunchRefusal`).
+		const unpaid = windlassLaunchRefusal(windlass, models, input.model);
 		if (unpaid) throw new UserError(unpaid, { code: "harness_signed_out" });
+		const model = modelInput(() => chosenModel(models, input.model), options && machine ? "bad_input" : undefined);
 		if (credentials && acp && !hostedPayer(acp.id, model, credentials))
 			throw new UserError(hostedKeyMessage(harness, model, (await connections()).chatgpt.plansAllowed), {
 				code: "harness_signed_out",
@@ -1843,7 +1844,7 @@ function itemSession(c: CreateCtx): MakeSession {
 		(profile: UserProfile, input: CreateSessionInput, item: ItemSessionInput) =>
 			makeSession(c, profile, input, null, item),
 		{
-			accountModels: (demo: boolean) => modelsOf(c, demo),
+			accountModels: (demo: boolean, place: { onMachine: boolean }) => modelsOf(c, demo, place),
 		},
 	);
 }

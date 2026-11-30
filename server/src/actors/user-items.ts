@@ -438,8 +438,11 @@ export interface ItemSessionInput {
 }
 export interface MakeSession {
 	(owner: UserProfile, input: CreateSessionInput, item: ItemSessionInput): Promise<SessionSummary>;
-	/** The account's Windlass models, to leave out a saved default model they no longer offer (`withoutUnofferedModels`). */
-	accountModels?(demo: boolean): Promise<ModelList>;
+	/**
+	 * The account's Windlass models as they can be paid for at a place (`modelsOf`), to leave out a saved default model
+	 * they do not offer there (`withoutUnofferedModels`).
+	 */
+	accountModels?(demo: boolean, place: { onMachine: boolean }): Promise<ModelList>;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1107,18 +1110,21 @@ async function waitingRepository(c: ItemsCtx, job: DefaultBuilder): Promise<Sess
  * before anything is asked of the engine, and one that exists already is taken as made: a creation
  * that is tried again after a lost answer, or after the server stopped half way, finishes the first.
  */
-/** The account's and the repository's saved defaults for a new item, without a model the account no longer offers. */
-async function savedContext(
-	c: ItemsCtx,
+/**
+ * The account's and the repository's saved defaults for a new item, without a Windlass model the account's list does
+ * not offer where the item runs (`modelsOf` with the place: a ChatGPT model where only a key pays is not offered).
+ */
+async function offeredDefaults(
 	profile: UserProfile,
-	project: string,
+	context: RunContext,
+	role: RunRole,
 	makeSession: MakeSession,
-): Promise<RunContext> {
-	const account = await readAccountDefaults(c.db);
-	const repository = await readDefaults(c.db, project);
+): Promise<Pick<RunContext, "account" | "repository">> {
+	const { account, repository } = context;
 	if (!makeSession.accountModels || !(namesModel(account) || namesModel(repository))) return { account, repository };
+	const onMachine = resolveRun(context, role).place !== "hosted";
 	// Without a list (the plan is signed out), the defaults stay as saved and the item waits with the reason.
-	const list = await makeSession.accountModels(profile.demo).catch(() => null);
+	const list = await makeSession.accountModels(profile.demo, { onMachine }).catch(() => null);
 	if (!list) return { account, repository };
 	return { account: withoutUnofferedModels(account, list), repository: withoutUnofferedModels(repository, list) };
 }
@@ -1200,9 +1206,11 @@ async function makeItem(
 			: `i_${submission ? hex16(`${uid}\n${submission.key}`) : randomBytes(8).toString("hex")}`);
 	const sessionId = itemSessionId(itemId);
 	const issue = github && { number: github.origin.issue.number, installationId: github.installationId };
-	const context: RunContext =
-		child?.context ??
-		(await savedContext(c, profile, `${onGitlab ? "gitlab" : "github"}:${input.repository.id}`, makeSession));
+	const project = `${onGitlab ? "gitlab" : "github"}:${input.repository.id}`;
+	const context: RunContext = child?.context ?? {
+		account: await readAccountDefaults(c.db),
+		repository: await readDefaults(c.db, project),
+	};
 	const role = child?.role ?? (input.mode === "orchestrate" ? "planner" : "builder");
 	if (!child) {
 		const offered = hostedSizesForPlan(
@@ -1221,6 +1229,12 @@ async function makeItem(
 	}
 	// Where nothing is saved or chosen, what the account's connections give now; kept once the item starts on it.
 	const current = child ? context : await withConnections(c, profile, context, role);
+	// The place resolved, a saved model its list does not offer is left out (`offeredDefaults`).
+	if (!child) {
+		const offered = await offeredDefaults(profile, current, role, makeSession);
+		Object.assign(context, offered);
+		Object.assign(current, offered);
+	}
 	// A model and effort chosen belong to the agent that runs them: the one the item resolves to, the default included.
 	if (context.item && !child) Object.assign(context.item, filedAgentSettings(current, input.model, input.effort));
 	const run = child?.resolved ?? resolveRun(current, role);
