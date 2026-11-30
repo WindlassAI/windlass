@@ -8,7 +8,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UserApi } from "../api/client";
-import { createMockClient, type MockClient, type MockMachineState } from "../api/mock";
+import { createMockClient, type MockClient, type MockMachineState, type MockOptions } from "../api/mock";
+import { modelWords } from "../lib/models";
 import { saveAuth } from "../lib/authStore";
 import { AppProvider } from "../state/app";
 import { NewItemDialog } from "./Items";
@@ -26,9 +27,17 @@ async function wait(steps = 6): Promise<void> {
 	for (let step = 0; step < steps; step++) await act(async () => void (await vi.advanceTimersByTimeAsync(400)));
 }
 
-/** Signs in with a connected ChatGPT plan and records the requests to file an item. */
-async function start(machine: MockMachineState, failDefaults = false): Promise<void> {
-	client = createMockClient({ origin: "http://localhost:5173", machine });
+/**
+ * Signs in with a connected ChatGPT plan and records the requests to file an item. `options` change the mock;
+ * `before` changes the account before the form opens.
+ */
+async function start(
+	machine: MockMachineState,
+	failDefaults = false,
+	options: Partial<MockOptions> = {},
+	before?: (account: UserApi) => Promise<unknown>,
+): Promise<AuthResult> {
+	client = createMockClient({ origin: "http://localhost:5173", machine, ...options });
 	const begun = client.login.start();
 	await vi.advanceTimersByTimeAsync(1000);
 	const { redirectPrefix, url } = await begun;
@@ -40,6 +49,11 @@ async function start(machine: MockMachineState, failDefaults = false): Promise<v
 	const approved = account.approvePlanConnect("KQ2M-8XF4", "openai");
 	await vi.advanceTimersByTimeAsync(4000);
 	await approved;
+	if (before) {
+		const changed = before(account);
+		await vi.advanceTimersByTimeAsync(4000);
+		await changed;
+	}
 	saveAuth("mock", auth);
 	const user = client.user.bind(client);
 	(client as { user: (auth: AuthResult) => UserApi }).user = who => {
@@ -70,6 +84,7 @@ async function start(machine: MockMachineState, failDefaults = false): Promise<v
 		),
 	);
 	await wait();
+	return auth;
 }
 
 const text = () => host.textContent ?? "";
@@ -281,5 +296,31 @@ describe("filing a work item", () => {
 		change();
 		expect(radio("m_nas")).toBeNull();
 		expect(radio("claude")?.disabled).toBe(true);
+	});
+});
+
+describe("an account plans are off for on Hosted, with a ChatGPT sign-in and an Anthropic key", () => {
+	// Built, not written out: the key's shape without a literal key in the source.
+	const anthropicKey = ["sk", "ant", "api03", "x".repeat(32)].join("-");
+
+	it("shows the key's model as Windlass's, files it, and the mock runs what was shown", async () => {
+		const auth = await start("off", false, { plansOff: true }, account =>
+			account.saveModelProvider({ provider: "anthropic", key: anthropicKey }),
+		);
+		const line = runLine();
+		expect(line).toContain("Windlass");
+		// A ChatGPT model is not one the sign-in pays for here: it is neither shown nor run.
+		expect(line).not.toMatch(/GPT/);
+		expect(text()).not.toMatch(/isn't enabled for hosted runs/);
+		typeTitle("Log the build time");
+		await file();
+		expect(sent).toHaveLength(1);
+		expect(sent[0]).not.toHaveProperty("model");
+		const listing = client.user(auth).listItems();
+		await vi.advanceTimersByTimeAsync(2000);
+		const filed = (await listing).find(item => item.title === "Log the build time");
+		expect(filed?.agent?.harness).toBe("windlass");
+		expect(filed?.agent?.model).toMatch(/^anthropic\//);
+		expect(line).toContain(modelWords(filed!.agent!.model));
 	});
 });

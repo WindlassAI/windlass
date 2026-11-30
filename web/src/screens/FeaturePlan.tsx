@@ -644,7 +644,7 @@ function PlanBody({
 			plansAllowed: review.plansAllowed,
 			windlass: review.windlass(machine !== null),
 			list: usesAccountModels(harness)
-				? review.accountModels
+				? review.accountModels(machine !== null)
 				: harnessOptions(
 						machine,
 						harness,
@@ -1611,7 +1611,7 @@ function PlanRoutes({
 	plan: FeaturePlan;
 	machines: MachineSummary[] | null;
 	catalogs: Catalogs;
-	accountModels: ModelList | null;
+	accountModels(onMachine: boolean): ModelList | null;
 	refusal: string | null;
 }) {
 	const heading = useId();
@@ -1644,7 +1644,7 @@ function PlanRoutes({
 					const agent = agentParts(
 						task.resolved ? runAgent(task.resolved) : task.agent,
 						usesAccountModels(harness)
-							? accountModels
+							? accountModels(preferredMachine(task, parent, machines) !== null)
 							: machineModels(preferredMachine(task, parent, machines), harness, catalogs),
 					);
 					return (

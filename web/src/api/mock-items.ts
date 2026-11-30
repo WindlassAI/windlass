@@ -14,6 +14,7 @@ import {
 	resolveRun,
 	runPlace,
 	withConnectedDefault,
+	withoutUnofferedModels,
 	type RunContext,
 } from "../../../server/src/factory/resolve-run";
 import type { Connections } from "../../../server/src/sandbox/connected-default.js";
@@ -5545,6 +5546,15 @@ export function createMockItems(deps: MockItemsDeps) {
 					deps.connections(auth),
 					role,
 				);
+				// A saved model the list where it runs does not offer is left out (user-items.ts `offeredDefaults`).
+				const filedAt = resolveRun(context, role).place;
+				const offered = deps.models(
+					auth,
+					"windlass",
+					filedAt === "hosted" ? null : typeof filedAt === "object" ? filedAt.machine : "any-machine",
+				);
+				context.account = withoutUnofferedModels(context.account, offered);
+				context.repository = withoutUnofferedModels(context.repository, offered);
 				Object.assign(
 					filed,
 					{ reviewModel: input.reviewModel },

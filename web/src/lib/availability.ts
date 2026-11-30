@@ -8,6 +8,8 @@ import {
 	windlassRefusal,
 } from "../../../server/src/sandbox/availability.js";
 import type { HostedCredential } from "../../../server/src/sandbox/harnesses.js";
+import { unpaidPlanModels } from "../../../server/src/account-models.js";
+import type { ModelList } from "@contract";
 import { type ConnectionInputs, connectionsOf } from "./connections";
 
 /**
@@ -77,4 +79,19 @@ export function windlassProblem(
 		windlassCredentials(connectionsOf(inputs, [], []), onMachine, inputs.machinesOffered ?? true),
 		model || undefined,
 	);
+}
+
+/**
+ * Windlass's models at a place as the server lists them there (`modelsOf` with the place): where the ChatGPT sign-in
+ * cannot pay (`unpaidPlanModels`), only the keys', a key's model the default, so what is shown is what runs. Null
+ * until the list and the connections are read; the account's list as it is for the demo.
+ */
+export function windlassModelsAt(
+	list: ModelList | null,
+	inputs: ConnectionInputs | null,
+	onMachine: boolean,
+): ModelList | null {
+	if (!list || !inputs) return null;
+	if (!inputs.canConnectChatgpt) return list;
+	return unpaidPlanModels(inputs.plans.allowed, onMachine, inputs.keys) ?? list;
 }

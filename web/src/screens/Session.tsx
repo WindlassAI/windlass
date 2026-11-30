@@ -51,6 +51,7 @@ import type { ToolBlock } from "../lib/timeline";
 import { useApp, useAuth } from "../state/app";
 import { takeHandover } from "../state/handover";
 import { useConnectionInputs } from "../state/connections";
+import { windlassModelsAt } from "../lib/availability";
 import { allowanceState, useAllowance, useHostedCredentials, useModels, useNow, type useSession } from "../state/hooks";
 import {
 	requestPublish,
@@ -383,7 +384,8 @@ export function Session({
 		state.summary?.place.kind === "hosted" && state.summary.harness !== "windlass" ? state.summary.harness : undefined;
 	const keys = useHostedCredentials(!!hostedAgent);
 	// A plan is offered for a hosted agent only where the user may pay with plans.
-	const plansAllowed = useConnectionInputs().inputs?.plans.allowed ?? false;
+	const connectionInputs = useConnectionInputs().inputs;
+	const plansAllowed = connectionInputs?.plans.allowed ?? false;
 	const auth = useAuth();
 	const api = useMemo(() => client.session(auth, sessionId), [client, auth, sessionId]);
 	const handover = useMemo(() => takeHandover(sessionId), [sessionId]);
@@ -642,7 +644,11 @@ export function Session({
 					<Composer
 						status={summary.status}
 						online={online}
-						models={summary.capabilities.models === "harness" ? harnessModelsOf(summary) : models.list}
+						models={
+							summary.capabilities.models === "harness"
+								? harnessModelsOf(summary)
+								: windlassModelsAt(models.list, connectionInputs, summary.place.kind === "machine")
+						}
 						model={summary.model}
 						effort={summary.effort ?? null}
 						modelProblem={

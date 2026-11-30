@@ -103,7 +103,7 @@ import { ProviderLogo } from "./AgentLogos";
 import { SplitButton } from "./ui/Button";
 import { Tooltip } from "./ui/Tooltip";
 import { useSurface } from "./ui/useMediaQuery";
-import { itemAgentProblem, sessionAgentProblem, windlassProblem } from "../lib/availability";
+import { itemAgentProblem, sessionAgentProblem, windlassModelsAt, windlassProblem } from "../lib/availability";
 import { machineLabel } from "../lib/machines";
 
 import { ITEM_MODE_WORDS, orchestrateProblem } from "../lib/feature";
@@ -537,10 +537,11 @@ export function StartComposer({
 				(usesAccountModels(itemAgent) ? { effort: effortChoice } : { machineEffort: effortChoice })),
 		},
 	};
-	const itemRun = item ? runOf(selectedLayers, itemRole) : null;
-	const planning = item && itemRole === "part" ? runOf(selectedLayers, "planner") : null;
+	// Where the item runs does not depend on its model: the place is worked out first, then the model from the list
+	// of that place (`windlassList`).
+	const placeRun = item ? runOf(selectedLayers, itemRole) : null;
 	const machineCatalogs = useCatalogs(item && !machinesReading ? mine : null);
-	const destination = itemRun ? checkRunPlace(itemRun, mine, agentModelsOf(mine, machineCatalogs, null)) : undefined;
+	const destination = placeRun ? checkRunPlace(placeRun, mine, agentModelsOf(mine, machineCatalogs, null)) : undefined;
 	const itemMachineId =
 		placeChoice !== undefined
 			? placeChoice
@@ -573,6 +574,14 @@ export function StartComposer({
 	const other = harness === "windlass" ? null : HARNESS_NAMES[harness];
 	// What pays for the agent here, as Connections says it: Pay with's answer, or a login kept on the machine.
 	const payerInputs = usePayerInputs(connectionRead);
+	// Windlass's models as the server lists them where this runs: a ChatGPT model only where the sign-in pays there.
+	const windlassList = windlassModelsAt(models.list, connectionRead.inputs, chosenMachine !== null);
+	const placedRepository = startingChoices(saved.defaults, info, windlassList);
+	const placedAccount = startingChoices(account.settings?.defaults ?? null, info, windlassList, "account");
+	const placedDefaults = layerChoices(placedRepository, placedAccount);
+	const modelLayers = { ...selectedLayers, offered: windlassList };
+	const itemRun = item ? runOf(modelLayers, itemRole) : null;
+	const planning = item && itemRole === "part" ? runOf(modelLayers, "planner") : null;
 	const paidBy = other && payerInputs ? paidByWords(harness, chosenMachine ?? "hosted", payerInputs) : null;
 	const sizes =
 		chosenMachine === null
@@ -640,14 +649,14 @@ export function StartComposer({
 		other && chosenMachine && launchProfile && profile && launchProfile !== profile
 			? `This one runs in ${isolationName(profile)} isolation. ${isolationProblem(chosenMachine, launchProfile) ?? ""}`.trim()
 			: null;
-	const modelList = other ? options.models : models.list;
+	const modelList = other ? options.models : windlassList;
 	const offers = (id: string) => modelList?.models.some(candidate => candidate.id === id) === true;
 	// An empty model lets the harness select its reported default.
 	const reportedDefault = other && modelList !== null && modelList.models.length > 0 ? modelList.defaultModel : null;
 	const harnessModel = (id: string) => (offers(id) ? (id === reportedDefault ? "" : id) : null);
-	const resolvedAgent = itemRun ?? defaultRun;
+	const resolvedAgent = itemRun ?? runOf({ ...itemLayers, offered: windlassList });
 	const wantedModel = modelChoice || (resolvedAgent.agent === harness ? (resolvedAgent.model ?? "") : "");
-	const model = other ? (harnessModel(wantedModel) ?? "") : startingModel(wantedModel, defaults, models.list);
+	const model = other ? (harnessModel(wantedModel) ?? "") : startingModel(wantedModel, placedDefaults, windlassList);
 	const efforts = effortsOf(modelList, model === "" && reportedDefault !== null ? reportedDefault : model);
 	// Nothing connected pays for Windlass's model here: the session is refused when started, the item when filed. A
 	// session sends the model shown; an item the one its defaults resolve to, unless one is chosen, and its planner's.
@@ -684,14 +693,13 @@ export function StartComposer({
 
 	const defaultProfile = startPlace?.profile ?? defaults.profile;
 	const profileChanged = !other && defaultProfile !== null && profile !== defaultProfile;
-	const modelChanged = !other && defaults.model !== null && model !== defaults.model;
+	const modelChanged = !other && placedDefaults.model !== null && model !== placedDefaults.model;
 	const ignored = {
 		profile: startPlace?.profile
 			? null
 			: (repositoryDefaults.ignored.profile ??
 				(repositoryDefaults.profile === null ? accountDefaults.ignored.profile : null)),
-		model:
-			repositoryDefaults.ignored.model ?? (repositoryDefaults.model === null ? accountDefaults.ignored.model : null),
+		model: placedRepository.ignored.model ?? (placedRepository.model === null ? placedAccount.ignored.model : null),
 	};
 	const defaultsErrors = [
 		chosen && saved.error
@@ -1575,7 +1583,7 @@ export function StartComposer({
 				) : null}
 				{modelChanged ? (
 					<button type="button" className="ui-menu-action start-back" onClick={() => setModel("")}>
-						Back to the default ({whose(defaults.from.model)}: {cleanModelName(defaults.model ?? "")})
+						Back to the default ({whose(placedDefaults.from.model)}: {cleanModelName(placedDefaults.model ?? "")})
 					</button>
 				) : null}
 			</>
@@ -2152,13 +2160,13 @@ export function StartComposer({
 							<RunLine
 								run={itemRun}
 								machines={machinesReading ? null : mine}
-								list={other ? options.models : models.list}
+								list={other ? options.models : windlassList}
 								lead={itemRole === "part" ? "Parts run on" : "Runs on"}
 								onChange={() => setOpen("agent")}
 								changeLabel="Change for this item"
 							/>
 							{planning && (
-								<p className="field-note">{planningLine(planning.agent, runModelName(planning, models.list))}</p>
+								<p className="field-note">{planningLine(planning.agent, runModelName(planning, windlassList))}</p>
 							)}
 							{destination?.wait ? (
 								<p className="field-note tone-warn">

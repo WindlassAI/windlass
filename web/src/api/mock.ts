@@ -3,7 +3,8 @@
  * timeline and broadcast transient deltas until the next durable event. This client owns the
  * timers for replay, pending questions and cancellation.
  */
-import { modelRefusal, turnEffort } from "../../../server/src/account-models.js";
+import { modelRefusal, turnEffort, unpaidPlanModels } from "../../../server/src/account-models.js";
+import { windlassCredentials, windlassLaunchRefusal } from "../../../server/src/sandbox/availability.js";
 import { cleanDefaults, DefaultsProblem } from "../../../server/src/repository-defaults";
 import { changedPlace, changesPlace, placeProblem, savedPlace } from "../../../server/src/factory/default-place";
 import { PAY_WITH_HARNESSES, payWithPatchOf, PayWithProblem } from "../../../server/src/pay-with.js";
@@ -286,6 +287,8 @@ export interface MockOptions {
 	 * next hour, "invalid" refused twice. Default "ok".
 	 */
 	plans?: "ok" | "limited" | "invalid";
+	/** True plays an account plans are off for (`?plans=off`, `WLP_PLAN_USERS` not naming it): its ChatGPT sign-in pays only on its machines. */
+	plansOff?: boolean;
 	/** How the agent on the user's machine finds that machine when its page opens (`MockMachineSession`). Default "answering". */
 	machineSession?: MockMachineSession;
 	/** How the user's work items and API tokens stand when the page loads (mock-items.ts, `MockItemsState`). Default "all". */
@@ -1308,7 +1311,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			return userApi(auth).createSession(asked);
 		},
 		models: (auth, harness, machineId) => {
-			if (harness === "windlass") return modelsFor(worldOf(auth).profile);
+			if (harness === "windlass") return placedModelsFor(worldOf(auth), machineId !== null);
 			const options = machineId
 				? machinesOf(auth)
 						.list.find(one => one.machineId === machineId)
@@ -1360,7 +1363,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			if (world.profile.demo) return null;
 			const inputs = {
 				keys: [...world.account.providers.values()],
-				plans: { allowed: true, plans: plansOf(world) },
+				plans: { allowed: !options.plansOff, plans: plansOf(world) },
 				chatgpt: world.planConnected || !!world.chatgptOnly,
 				canConnectChatgpt: true,
 			};
@@ -1453,7 +1456,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	function hostedCredentialsOf(world: World): HostedCredential[] {
 		return [
 			...world.account.providers.values(),
-			...plansOf(world).map(p => ({
+			...(options.plansOff ? [] : plansOf(world)).map(p => ({
 				provider: p.provider,
 				plan: true as const,
 				checkedAt: p.checkedAt,
@@ -4974,6 +4977,23 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					};
 		return windlassModels(account, [...(worlds.get(profile.uid)?.account.providers.values() ?? [])]);
 	}
+	/** Windlass's models at a place, as the server lists them there (`modelsOf` with the place, `unpaidPlanModels`). */
+	function placedModelsFor(world: World, onMachine: boolean): ModelList {
+		if (world.profile.demo) return modelsFor(world.profile);
+		const keys = [...world.account.providers.values()];
+		return unpaidPlanModels(!options.plansOff, onMachine, keys) ?? modelsFor(world.profile);
+	}
+	/** Why Windlass cannot launch on `asked` at a place, as the server judges it first (`windlassLaunchRefusal`). */
+	function windlassLaunchProblem(world: World, onMachine: boolean, models: ModelList, asked: unknown): string | null {
+		if (world.profile.demo) return null;
+		const chatgpt = { connected: world.planConnected || !!world.chatgptOnly, plansAllowed: !options.plansOff };
+		const paying = windlassCredentials(
+			{ credentials: hostedCredentialsOf(world), chatgpt },
+			onMachine,
+			machineState !== "off",
+		);
+		return windlassLaunchRefusal(paying, models, asked);
+	}
 	/** A model a client named, held against the user's list as the server holds it. */
 	function checkModel(models: ModelList, model: string): void {
 		const reason = modelRefusal(models, model);
@@ -5931,7 +5951,14 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					if (input.publishUnasked)
 						throw new PlatformError("user", publishAsksEveryTime(HARNESS_NAMES[harness]), { reason: "bad_input" });
 				}
-				const models = harness !== "windlass" ? initialHarnessModels(options) : modelsFor(world().profile);
+				const models = harness !== "windlass" ? initialHarnessModels(options) : placedModelsFor(world(), !!machine);
+				// What pays for Windlass's model is judged before the model, as the server does (user.ts `makeSession`). The
+				// mock judges it only for a model this place's list leaves out, where it decides which refusal is said.
+				const unpaid =
+					harness === "windlass" && input.model && modelRefusal(models, input.model)
+						? windlassLaunchProblem(world(), !!machine, models, input.model)
+						: null;
+				if (unpaid) throw new PlatformError("user", unpaid, { reason: "harness_signed_out" });
 				if (input.model) {
 					if (machine && harness !== "windlass" && options && !models.models.some(m => m.id === input.model))
 						throw new PlatformError("user", "Choose a model offered by this machine.", { reason: "bad_input" });
@@ -6634,7 +6661,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				machinesChanged(auth);
 			},
 			async modelPlans() {
-				return { allowed: true, plans: structuredClone(plansOf(world())) };
+				return { allowed: !options.plansOff, plans: structuredClone(plansOf(world())) };
 			},
 			// The mock has no terminal: approving a code connects the named plan a few seconds later, as the command would.
 			async approvePlanConnect(userCode, provider) {

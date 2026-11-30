@@ -16,7 +16,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { PlatformError, type SessionApi, type UserApi } from "../api/client";
-import { createMockClient, type MockClient } from "../api/mock";
+import { createMockClient, type MockClient, type MockOptions } from "../api/mock";
+import { modelWords } from "../lib/models";
 import { withChatgpt } from "../test/connected";
 import { saveAuth } from "../lib/authStore";
 import { PROVIDERS_CHANGED } from "../state/hooks";
@@ -67,8 +68,12 @@ async function settle(steps = 12): Promise<void> {
  * `machines`, the mock also launches Claude Code on a model those machines report, as the server does
  * once runners report their models: it leaves the model out of what it hands on.
  */
-function mock(machines?: (list: MachineSummary[]) => MachineSummary[], chatgpt = true): MockClient {
-	const plain = createMockClient({ pace: 0, origin: "http://localhost:5173" });
+function mock(
+	machines?: (list: MachineSummary[]) => MachineSummary[],
+	chatgpt = true,
+	options: MockOptions = {},
+): MockClient {
+	const plain = createMockClient({ pace: 0, origin: "http://localhost:5173", ...options });
 	const made = chatgpt ? withChatgpt(plain) : plain;
 	const user = made.user.bind(made);
 	const session = made.session.bind(made);
@@ -110,9 +115,10 @@ async function show(
 		/** Signed in to ChatGPT, which pays for Windlass on Hosted (the default); false: nothing connected. */
 		chatgpt?: boolean;
 		before?(client: MockClient): Promise<void>;
+		mock?: MockOptions;
 	} = {},
 ): Promise<void> {
-	client = mock(options.machines, options.chatgpt);
+	client = mock(options.machines, options.chatgpt, options.mock);
 	saveAuth("mock", options.who ?? ada);
 	await options.before?.(client);
 	root ??= createRoot(host);
@@ -1006,10 +1012,16 @@ it("opens an item's repository placement in the composer and honors an explicit 
 
 /** The item composer on 7101 for an account with nothing saved; `filed` collects what it sends. */
 async function showItems(
-	options: { chatgpt?: boolean; change?(api: UserApi): Partial<UserApi> } = {},
+	options: {
+		chatgpt?: boolean;
+		change?(api: UserApi): Partial<UserApi>;
+		mock?: MockOptions;
+		before?(client: MockClient): Promise<void>;
+	} = {},
 ): Promise<CreateItemInput[]> {
 	const filed: CreateItemInput[] = [];
-	client = mock(undefined, options.chatgpt);
+	client = mock(undefined, options.chatgpt, options.mock);
+	await options.before?.(client);
 	const user = client.user.bind(client);
 	(client as { user: (auth: AuthResult) => UserApi }).user = who => {
 		const api = user(who);
@@ -1160,5 +1172,44 @@ describe("what the item composer shows is what is filed", () => {
 		await launchMenu("File as a draft");
 		await settle();
 		expect(filed).toHaveLength(1);
+	});
+});
+
+describe("for an account plans are off for on Hosted, with a ChatGPT sign-in and an Anthropic key", () => {
+	// Built, not written out: the key's shape without a literal key in the source.
+	const anthropicKey = ["sk", "ant", "api03", "x".repeat(32)].join("-");
+	const withKey = async (made: MockClient) => {
+		await made.user(ada).saveModelProvider({ provider: "anthropic", key: anthropicKey });
+	};
+	const plansOff = { plansOff: true, machine: "off" } as const;
+
+	it("starts Windlass on the key's model the composer shows, not the saved ChatGPT default", async () => {
+		await show({ mock: plansOff, before: withKey });
+		// acme/harbor saves gpt-6-luna, which the sign-in cannot pay for here: it is said to be ignored, and not run.
+		const shown = value("agent");
+		expect(shown).not.toMatch(/GPT/i);
+		expect(host.querySelector(".start")?.textContent).not.toMatch(/isn't enabled for hosted runs/);
+		write("Run the tests and fix what fails");
+		await enter();
+		expect(created).toHaveLength(1);
+		expect(created[0]?.harness).toBe("windlass");
+		expect(created[0]?.model).toMatch(/^anthropic\//);
+		// What was sent is what the agent pill showed.
+		expect(shown).toContain(modelWords(created[0]!.model!));
+	});
+
+	it("files an item whose run line names the key's model, and the mock runs that model", async () => {
+		const filed = await showItems({ mock: plansOff, before: withKey });
+		const line = host.querySelector(".run-line")!.textContent!;
+		expect(line).toContain("Windlass");
+		expect(line).not.toMatch(/GPT/);
+		write("Log the build's duration");
+		await launchMenu("File as a draft");
+		await settle();
+		expect(filed).toHaveLength(1);
+		expect(filed[0]).not.toHaveProperty("model");
+		const item = (await client.user(ada).listItems()).find(i => i.title === "Log the build's duration");
+		expect(item?.agent?.model).toMatch(/^anthropic\//);
+		expect(line).toContain(modelWords(item!.agent!.model));
 	});
 });
