@@ -20,6 +20,8 @@
       "Edit(//**/.claude/**)",
       "Edit(//**/.claude.json)",
       "Edit(//**/.mcp.json)",
+      "Edit(//**/.git)",
+      "Edit(//**/.git/**)",
       "WebFetch",
       "WebSearch"
     ]

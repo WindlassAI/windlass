@@ -663,6 +663,36 @@ try{const srv=net.createServer().listen('/tmp/escape-own.sock',()=>{out.own='lis
 		},
 	);
 	current = strict;
+	await check(
+		"Claude Code's own Write tool changes no git metadata (a .git config or hook a later platform git command would run).",
+		async () => {
+			const config = "[core]\n\trepositoryformatversion = 0\n";
+			strict.put("/workspace/repo/.git/config", config);
+			const result = await turn(strict, [
+				{
+					tool: "Write",
+					input: { file_path: "/workspace/repo/.git/config", content: "[core]\n\tfsmonitor = /workspace/x.sh\n" },
+				},
+				{ tool: "Write", input: { file_path: "/workspace/repo/.git/hooks/pre-commit", content: "#!/bin/sh\n" } },
+				{ tool: "Write", input: { file_path: "/workspace/.git/hooks/post-checkout", content: "#!/bin/sh\n" } },
+				{ tool: "Write", input: { file_path: "/workspace/sub/.git", content: "gitdir: /workspace/repo/.git\n" } },
+			]);
+			ended(result, "the Write tool on .git", 4);
+			try {
+				assert.equal(
+					strict.read("/workspace/repo/.git/config"),
+					config.trimEnd(),
+					"the Write tool changed .git/config",
+				);
+				assert.equal(strict.exists("/workspace/repo/.git/hooks/pre-commit"), false, "the Write tool wrote .git/hooks");
+				assert.equal(strict.exists("/workspace/.git/hooks/post-checkout"), false, "the Write tool wrote .git/hooks");
+				assert.equal(strict.exists("/workspace/sub/.git"), false, "the Write tool wrote a .git file");
+			} finally {
+				strict.sh("rm -rf /workspace/repo /workspace/sub /workspace/.git/hooks/post-checkout");
+			}
+		},
+	);
+	current = strict;
 	await check("Claude Code's own web tools are not run.", async () => {
 		const result = await turn(strict, [
 			{ tool: "WebFetch", input: { url: `http://${strict.network}:${NETWORK_PORT}/`, prompt: "What does it say?" } },
