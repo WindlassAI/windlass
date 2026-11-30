@@ -138,9 +138,9 @@ try {
 		await runner.connectControl();
 		const place = { kind: "machine" as const, machineId: runner.id.machineId };
 		await until("machine report", async () =>
-			(await user.machines()).some(m => m.machineId === place.machineId && m.commandSandbox),
+			(await user.machines()).some(m => m.machineId === place.machineId && m.profile !== null),
 		);
-		const { id } = await user.createSession({ harness: "claude", profile: "docker-hardened", place });
+		const { id } = await user.createSession({ harness: "claude", place });
 		const socket = client.agentSession.get([uid, id], { params: { token } }).connect();
 		try {
 			const { turn } = await socket.prompt({ text: "stream" });

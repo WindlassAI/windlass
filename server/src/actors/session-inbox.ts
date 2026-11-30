@@ -18,6 +18,7 @@
  * is harmless.
  */
 
+import { readStored } from "../contract/profiles.js";
 import type { AgentAsk } from "../agent-publish.js";
 import { ownsPath } from "../factory/feature-plan.js";
 import { sources, UNTRUSTED_SOURCE_MAX } from "../factory/untrusted.js";
@@ -239,7 +240,7 @@ export async function inboxRow(db: RawAccess, key: string): Promise<InboxRow | n
 /** The fact the item was sent when the turn of `key` ended; null while it has not. */
 export async function endedFact(db: RawAccess, key: string): Promise<Fact | null> {
 	const [row] = await db.execute<{ ended: string | null }>("SELECT ended FROM inbox WHERE key = ?", key);
-	return row?.ended ? (JSON.parse(row.ended) as Fact) : null;
+	return row?.ended ? readStored<Fact>(row.ended) : null;
 }
 
 /** A delivery, checked; null for one that cannot be taken. */
@@ -535,7 +536,7 @@ export async function sendOutbox(c: InboxCtx, uid: string): Promise<void> {
 			now,
 		);
 		for (const row of rows) {
-			const message = JSON.parse(row.message) as OutboxMessage;
+			const message = readStored<OutboxMessage>(row.message);
 			try {
 				if (message.to === "network")
 					await itemActor(c, uid, message.itemId).internalBlockedNetwork({

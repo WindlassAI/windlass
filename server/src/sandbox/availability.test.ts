@@ -19,13 +19,11 @@ import {
 	type SandboxProfile,
 	type SandboxProfileId,
 } from "../contract.js";
-import { ISOLATION_NAMES, PROFILE_ISOLATION, isolationName } from "../contract/isolation.js";
 import { checkRunPlace, placeProblem } from "../factory/default-place.js";
-import { agentProfileProblem } from "../factory/feature-plan.js";
 import { choosePlacement, reviewPart } from "../factory/placement.js";
 import { resolveRun } from "../factory/resolve-run.js";
 import { plannerMachines } from "../machines/details.js";
-import { machineProfiles } from "../machines/profiles.js";
+import { machineProfile } from "../machines/profiles.js";
 import {
 	type Ask,
 	type Availability,
@@ -33,19 +31,16 @@ import {
 	type Place,
 	type Role,
 	availability,
-	availableProfiles,
 	refusalText,
 	windlassCredentials,
 	windlassLaunchRefusal,
 	windlassRefusal,
 } from "./availability.js";
-import { reportedCodexModes } from "./codex-modes.js";
 import {
 	type HostedCredential,
 	harnessName,
 	hostedAgentProblem,
 	itemHarnessProblem,
-	itemProfileProblem,
 	listedHarness,
 	machineHarness,
 	machinePayerProblem,
@@ -57,24 +52,17 @@ import {
 
 const profile = (id: SandboxProfileId, own: Partial<SandboxProfile> = {}): SandboxProfile => ({
 	id,
-	name: ISOLATION_NAMES[PROFILE_ISOLATION[id]],
 	summary: "",
 	layers: [],
-	approval: PROFILE_ISOLATION[id] === "strict" ? "auto" : "full",
-	commandNetwork: PROFILE_ISOLATION[id] === "open",
-	commandsCanReadAccessToken: PROFILE_ISOLATION[id] === "open",
+	commandNetwork: true,
 	available: true,
 	...own,
 });
 
 type Hosted = Place & { kind: "hosted" };
-/** A hosted deployment whose Open profiles can use the account's plans and keys; Strict takes Windlass only. */
-const hosted: Hosted = {
-	kind: "hosted",
-	egress: "open",
-	profiles: [profile("e2b"), profile("e2b-open", { platformKeys: true }), profile("daytona", { platformKeys: true })],
-};
-const hostedNoRelay: Hosted = { kind: "hosted", egress: "open", profiles: [profile("e2b"), profile("e2b-open")] };
+/** A hosted deployment whose sandboxes can use the account's plans and keys. */
+const hosted: Hosted = { kind: "hosted", egress: "open", profile: profile("e2b-open", { platformKeys: true }) };
+const hostedNoRelay: Hosted = { kind: "hosted", egress: "open", profile: profile("e2b-open") };
 
 const everything: Credentials = { chatgpt: true, keys: ["openai", "anthropic"], plans: ["openai", "anthropic"] };
 const chatgptOnly: Credentials = { chatgpt: true, keys: [] };
@@ -83,27 +71,21 @@ const keysOnly: Credentials = { chatgpt: false, keys: ["openai", "anthropic"] };
 interface MachineOptions {
 	agents?: Exclude<HarnessId, "windlass">[];
 	signedIn?: boolean;
-	strictAllowed?: boolean;
-	codexChecked?: boolean;
 	codexMethod?: boolean;
 	unknown?: boolean;
-	commandSandbox?: boolean;
 	egress?: MachineSummary["egress"];
 	warnings?: MachineSummary["warnings"];
 	keys?: ModelProvider[];
 	plans?: PlanProvider[];
 }
 
-/** A machine as the Machines page lists it: a runner's report through the server's `machineProfiles` and `listedHarness`. */
+/** A machine as the Machines page lists it: a runner's report through the server's `machineProfile` and `listedHarness`. */
 function machineOf(name: string, options: MachineOptions = {}): MachineSummary {
 	const {
 		agents = ["claude", "opencode", "codex"],
 		signedIn = true,
-		strictAllowed = true,
-		codexChecked = true,
 		codexMethod = true,
 		unknown = false,
-		commandSandbox = true,
 		egress = "open",
 		warnings = [],
 		keys = [],
@@ -118,16 +100,9 @@ function machineOf(name: string, options: MachineOptions = {}): MachineSummary {
 			...base,
 			id: "codex" as const,
 			...(signedIn && codexMethod && { method: "chatgpt" as const }),
-			modes: reportedCodexModes(codexChecked),
+			modes: ["agent-full-access"],
 		},
 	};
-	// The runner always allows Open, and the server refuses a report that does not (runner/control.ts).
-	const allowedProfiles: MachineSummary["allowedProfiles"] = strictAllowed
-		? ["docker-hardened", "docker-windlass-sandbox"]
-		: ["docker-hardened"];
-	const sandbox = commandSandbox
-		? { ok: true as const }
-		: { ok: false as const, reason: "Bubblewrap could not start." };
 	return {
 		machineId: name,
 		name,
@@ -138,17 +113,13 @@ function machineOf(name: string, options: MachineOptions = {}): MachineSummary {
 		since: 0,
 		agents: 0,
 		sandboxes: [],
-		commandSandbox: sandbox,
 		freeDiskBytes: 100 * 2 ** 30,
 		slots: { max: 4, unit: { cpus: 2, memoryBytes: 4 * 2 ** 30, pids: 512 }, busy: 0, queued: 0 },
 		sendSecrets: true,
 		egress,
-		allowedProfiles,
 		warnings,
-		profiles: machineProfiles(name, {
+		profile: machineProfile(name, {
 			docker: { ok: true },
-			commandSandbox: sandbox,
-			allowedProfiles,
 			egress,
 		} as never),
 		harnesses: agents.map(id => listedHarness(raw[id], keys, plans)),
@@ -157,9 +128,6 @@ function machineOf(name: string, options: MachineOptions = {}): MachineSummary {
 
 const machines = {
 	ready: machineOf("ready"),
-	strictDenied: machineOf("strict-denied", { strictAllowed: false }),
-	codexUnchecked: machineOf("codex-unchecked", { codexChecked: false }),
-	noCommandSandbox: machineOf("no-command-sandbox", { commandSandbox: false, codexChecked: false }),
 	noClaude: machineOf("no-claude", { agents: ["opencode", "codex"] }),
 	signedOut: machineOf("signed-out", { signedIn: false }),
 	signedOutKeys: machineOf("signed-out-keys", { signedIn: false, keys: ["openai", "anthropic"] }),
@@ -176,23 +144,17 @@ const on = (machine: MachineSummary): Place => ({ kind: "machine", machine });
 const cell = (result: Availability) => (result.ok ? "yes" : result.code);
 
 function table(role: Role, places: Place[], credentials: Credentials): string[] {
-	const columns = places.flatMap(place =>
-		(place.kind === "hosted" ? place.profiles : place.machine.profiles).map(p => ({
-			place,
-			profile: p.id,
-			label:
-				place.kind === "hosted"
-					? `Hosted ${isolationName(p.id)} (${p.id})`
-					: `${machineLabel(place.machine)} ${isolationName(p.id)}`,
-		})),
-	);
+	const columns = places.map(place => ({
+		place,
+		label: place.kind === "hosted" ? `Hosted (${place.profile?.id})` : machineLabel(place.machine),
+	}));
 	return [
 		`| ${role} | ${columns.map(c => c.label).join(" | ")} |`,
 		`| --- | ${columns.map(() => "---").join(" | ")} |`,
 		...HARNESS_IDS.map(
 			agent =>
 				`| ${agent} | ${columns
-					.map(c => cell(availability({ agent, role, place: c.place, profile: c.profile, credentials })))
+					.map(c => cell(availability({ agent, role, place: c.place, credentials })))
 					.join(" | ")} |`,
 		),
 		"",
@@ -202,11 +164,10 @@ function table(role: Role, places: Place[], credentials: Credentials): string[] 
 const SECTIONS: [string, Place[], Credentials][] = [
 	["Hosted, ChatGPT plan, OpenAI and Anthropic keys and plans", [hosted], everything],
 	["Hosted, ChatGPT plan only", [hosted], chatgptOnly],
-	["Hosted where no profile can use plans or keys, keys only", [hostedNoRelay], keysOnly],
-	["Machines: ready; owner has not allowed Strict", [machines.ready, machines.strictDenied].map(on), everything],
+	["Hosted without a relay for plans or keys, keys only", [hostedNoRelay], keysOnly],
 	[
-		`Machines: ${harnessName("codex")}'s sandbox not checked; no command sandbox; runner started without ${harnessName("claude")}`,
-		[machines.codexUnchecked, machines.noCommandSandbox, machines.noClaude].map(on),
+		`Machines: ready; runner started without ${harnessName("claude")}`,
+		[machines.ready, machines.noClaude].map(on),
 		everything,
 	],
 	[
@@ -240,29 +201,16 @@ function rendered(): string {
 	lines.push("## Notes on what is allowed", "", "| agent | work | place | notes |", "| --- | --- | --- | --- |");
 	for (const agent of HARNESS_IDS)
 		for (const role of ["session", "quick", "part"] as const)
-			for (const [label, place, id] of [
-				["Hosted Open", hosted, "e2b-open"],
-				["machine Open", on(machines.ready), "docker-hardened"],
-				["machine Strict", on(machines.ready), "docker-windlass-sandbox"],
+			for (const [label, place] of [
+				["Hosted", hosted],
+				["machine", on(machines.ready)],
 			] as const) {
-				const result = availability({ agent, role, place, profile: id, credentials: everything });
+				const result = availability({ agent, role, place, credentials: everything });
 				if (result.ok)
 					lines.push(
 						`| ${agent} | ${role} | ${label} | ${result.notes.map(n => n.code + (n.confirm ? " (confirm)" : "")).join(", ") || "none"} |`,
 					);
 			}
-	lines.push("", "## Profiles when none is named, the one taken first", "");
-	lines.push(
-		"| agent | work | Hosted | ready | strict-denied | codex-unchecked |",
-		"| --- | --- | --- | --- | --- | --- |",
-	);
-	for (const agent of HARNESS_IDS)
-		for (const role of ["session", "quick"] as const)
-			lines.push(
-				`| ${agent} | ${role} | ${[hosted, ...[machines.ready, machines.strictDenied, machines.codexUnchecked].map(on)]
-					.map(place => availableProfiles({ agent, role, place, credentials: everything }).join(", ") || "none")
-					.join(" | ")} |`,
-			);
 	return lines.join("\n") + "\n";
 }
 
@@ -276,18 +224,8 @@ test("the matrix is the committed one", () => {
 // Today's rules
 
 const ROLE_CODES = ["role_is_windlass_only", "agent_quick_only", "agent_sessions_only"];
-/** Rules that answer before an agent's profile is looked at. */
-const EARLIER = [
-	...ROLE_CODES,
-	"runner_outdated",
-	"runner_signing_disabled",
-	"machine_not_connected",
-	"machine_lacks_agent",
-];
 const PAYER_CODES = ["nothing_pays", "not_signed_in", "sign_in_unknown", "model_not_payable"];
-const MACHINE_PROFILES: SandboxProfileId[] = ["docker-hardened", "docker-windlass-sandbox"];
-
-const part = (agent: HarnessId, id: SandboxProfileId) =>
+const part = (agent: HarnessId) =>
 	({
 		key: "t",
 		title: "t",
@@ -297,7 +235,6 @@ const part = (agent: HarnessId, id: SandboxProfileId) =>
 		owns: [],
 		budget: { tokens: 1 },
 		agent: { harness: agent },
-		needs: { profile: id },
 	}) as never;
 
 const hostedList = (credentials: Credentials): HostedCredential[] => [
@@ -314,7 +251,7 @@ test("it decides as today's rules do", () => {
 		compared++;
 		if (today !== ours)
 			differences.push(
-				`${rule}: ${ask.agent} ${ask.role} ${where} ${ask.profile ?? ""}: today ${today ? "allows" : "refuses"}, availability ${ours ? "allows" : "refuses"}`,
+				`${rule}: ${ask.agent} ${ask.role} ${where}: today ${today ? "allows" : "refuses"}, availability ${ours ? "allows" : "refuses"}`,
 			);
 	};
 	const not = (result: Availability, codes: string[]) => result.ok || !codes.includes(result.code);
@@ -323,21 +260,13 @@ test("it decides as today's rules do", () => {
 		const place = on(machine);
 		for (const agent of HARNESS_IDS) {
 			const entry = machineHarness(agent) && machine.harnesses?.find(h => h.id === agent);
-			for (const id of MACHINE_PROFILES) {
-				const ask = (role: Role): Ask => ({ agent, role, place, profile: id, credentials: everything });
+			{
+				const ask = (role: Role): Ask => ({ agent, role, place, credentials: everything });
 				const quick = availability(ask("quick"));
 				const built = availability(ask("part"));
 
 				same("itemHarnessProblem", name, ask("quick"), itemHarnessProblem(agent) === null, not(quick, ROLE_CODES));
 				same("subtaskHarnessProblem", name, ask("part"), subtaskHarnessProblem(agent) === null, not(built, ROLE_CODES));
-				if (not(quick, EARLIER))
-					same(
-						"itemProfileProblem",
-						name,
-						ask("quick"),
-						itemProfileProblem(agent, id) === null,
-						not(quick, ["agent_needs_isolation"]),
-					);
 				if (entry && (quick.ok || PAYER_CODES.includes(quick.code)))
 					same(
 						"machinePayerProblem",
@@ -351,13 +280,10 @@ test("it decides as today's rules do", () => {
 						"worksWithoutAsking",
 						name,
 						ask("quick"),
-						worksWithoutAsking(agent, id),
+						worksWithoutAsking(agent),
 						quick.notes.some(n => n.code === "works_without_asking"),
 					);
-				const run = resolveRun(
-					{ item: { place: { machine: machine.machineId }, harness: agent, machineProfile: id } },
-					"builder",
-				);
+				const run = resolveRun({ item: { place: { machine: machine.machineId }, harness: agent } }, "builder");
 				same("checkRunPlace", name, ask("quick"), !checkRunPlace(run, [machine]).wait, quick.ok);
 				same(
 					"choosePlacement",
@@ -365,21 +291,13 @@ test("it decides as today's rules do", () => {
 					ask("part"),
 					placed(
 						choosePlacement(
-							part(agent, id),
+							part(agent),
 							{ preferred: { kind: "machine", machineId: machine.machineId }, alternatives: [] },
-							{ machines: plannerMachines([machine]), hostedProfiles: [], hostedCredentials: hostedList(everything) },
+							{ machines: plannerMachines([machine]), hosted: null, hostedCredentials: hostedList(everything) },
 						),
 					),
 					built.ok,
 				);
-				if (built.ok || built.code === "agent_needs_isolation" || !EARLIER.includes(built.code))
-					same(
-						"agentProfileProblem",
-						name,
-						ask("part"),
-						agentProfileProblem(part(agent, id)) === null,
-						not(built, ["agent_needs_isolation"]),
-					);
 			}
 		}
 	}
@@ -391,36 +309,28 @@ test("it decides as today's rules do", () => {
 		["hosted without a relay, keys only", hostedNoRelay, keysOnly],
 	];
 	for (const [name, place, credentials] of hostedPlaces) {
-		const keyProfiles = place.profiles.filter(p => p.available && p.platformKeys).map(p => p.id);
+		const relay = place.profile?.available === true && place.profile.platformKeys === true;
 		for (const agent of HARNESS_IDS) {
 			const acp = machineHarness(agent);
-			for (const { id } of place.profiles) {
-				const ask = (role: Role): Ask => ({ agent, role, place, profile: id, credentials });
+			{
+				const ask = (role: Role): Ask => ({ agent, role, place, credentials });
 				const quick = availability(ask("quick"));
 				const built = availability(ask("part"));
-				if (not(quick, ROLE_CODES))
+				if (quick.ok)
 					same(
-						"itemProfileProblem",
+						"worksWithoutAsking",
 						name,
 						ask("quick"),
-						itemProfileProblem(agent, id) === null,
-						not(quick, ["agent_needs_isolation"]),
+						worksWithoutAsking(agent),
+						quick.notes.some(n => n.code === "works_without_asking"),
 					);
 				if (quick.ok)
 					same(
 						"worksWithoutAsking",
 						name,
 						ask("quick"),
-						worksWithoutAsking(agent, id),
+						worksWithoutAsking(agent),
 						quick.notes.some(n => n.code === "works_without_asking"),
-					);
-				if (not(built, EARLIER))
-					same(
-						"agentProfileProblem",
-						name,
-						ask("part"),
-						agentProfileProblem(part(agent, id)) === null,
-						not(built, ["agent_needs_isolation"]),
 					);
 				same(
 					"choosePlacement",
@@ -428,12 +338,11 @@ test("it decides as today's rules do", () => {
 					ask("part"),
 					placed(
 						choosePlacement(
-							part(agent, id),
+							part(agent),
 							{ preferred: { kind: "hosted" }, alternatives: [] },
 							{
 								machines: [],
-								hostedProfiles: place.profiles.filter(p => p.available).map(p => p.id),
-								keyProfiles,
+								hosted: place.profile,
 								hostedCredentials: hostedList(credentials),
 								hostedEgress: place.egress,
 							},
@@ -449,7 +358,7 @@ test("it decides as today's rules do", () => {
 					"hostedAgentProblem",
 					name,
 					ask,
-					hostedAgentProblem(acp.id, hostedList(credentials), keyProfiles.length > 0, true) === null,
+					hostedAgentProblem(acp.id, hostedList(credentials), relay, true) === null,
 					availability(ask).ok,
 				);
 			}
@@ -457,26 +366,12 @@ test("it decides as today's rules do", () => {
 	}
 
 	assert.deepEqual(differences, []);
-	assert.ok(compared > 600, `only ${compared} comparisons ran`);
+	assert.ok(compared > 200, `only ${compared} comparisons ran`);
 });
 
 // Sentences
 
 test("a refusal is one sentence and what to do about it", () => {
-	const strict = availability({
-		agent: "claude",
-		role: "quick",
-		place: on(machines.ready),
-		profile: "docker-windlass-sandbox",
-		credentials: everything,
-	});
-	assert.deepEqual(strict, {
-		ok: false,
-		code: "agent_needs_isolation",
-		message: `${harnessName("claude")} runs only in Open isolation on “ready”.`,
-		fix: { text: "Choose Open isolation.", where: "here" },
-	});
-
 	const missing = availability({
 		agent: "claude",
 		role: "session",
@@ -490,26 +385,12 @@ test("a refusal is one sentence and what to do about it", () => {
 		fix: { text: "Restart it with --harness claude added.", where: "machine-shell" },
 	});
 
-	const denied = availability({
-		agent: "codex",
-		role: "session",
-		place: on(machines.strictDenied),
-		profile: "docker-windlass-sandbox",
-		credentials: everything,
-	});
-	assert.equal(denied.ok, false);
-	assert.equal(
-		!denied.ok && denied.fix?.text,
-		"Restart the runner with --allow-profile docker-windlass-sandbox, or choose another isolation.",
-	);
-
 	// An agent a plan pays for is connected on Connections; OpenCode signs in on the machine.
 	const unpaid = (agent: HarnessId) =>
 		availability({
 			agent,
 			role: "quick",
 			place: on(machines.signedOut),
-			profile: "docker-hardened",
 			credentials: everything,
 		});
 	assert.equal(cell(unpaid("claude")), "nothing_pays");
@@ -665,7 +546,7 @@ test("the ChatGPT sign-in pays for Windlass where the user may pay with it: laun
 
 	// A Windlass part on a machine with a model nothing pays for is refused when the plan is approved.
 	const windlassPart = {
-		...(part("windlass", "docker-hardened") as object),
+		...(part("windlass") as object),
 		agent: { harness: "windlass", model: "google/gemini-3-pro" },
 	};
 	const approve = (chatgpt?: ReturnType<typeof signIn>) =>
@@ -674,9 +555,9 @@ test("the ChatGPT sign-in pays for Windlass where the user may pay with it: laun
 			{ preferred: { kind: "machine", machineId: machines.ready.machineId }, alternatives: [] },
 			{
 				machines: plannerMachines([machines.ready]),
-				hostedProfiles: [],
+				hosted: null,
 				hostedCredentials: [],
-				...(chatgpt && { connections: { credentials: [], chatgpt, machines: [], hosted: [] } }),
+				...(chatgpt && { connections: { credentials: [], chatgpt, machines: [], hosted: null } }),
 			},
 		);
 	const refused = approve(signIn(true));
@@ -688,40 +569,25 @@ test("the ChatGPT sign-in pays for Windlass where the user may pay with it: laun
 	assert.ok("decision" in approve());
 });
 
-test("without a profile it takes the agent's own default, else says why not", () => {
+test("it names the place's profile, else says why not", () => {
 	const quick = (agent: HarnessId, machine: MachineSummary) =>
 		availability({ agent, role: "quick", place: on(machine), credentials: everything });
 	const codex = quick("codex", machines.ready);
-	assert.equal(codex.ok && codex.profile, "docker-windlass-sandbox");
-	const unchecked = quick("codex", machines.codexUnchecked);
-	assert.equal(unchecked.ok && unchecked.profile, "docker-hardened");
-	// "It needs Open" says nothing when Open is what cannot be used.
+	assert.equal(codex.ok && codex.profile, "docker-hardened");
+	const onHosted = availability({ agent: "codex", role: "quick", place: hosted, credentials: everything });
+	assert.equal(onHosted.ok && onHosted.profile, "e2b-open");
 	assert.equal(cell(quick("claude", machines.signedOut)), "nothing_pays");
 });
 
 test("a work item's place says the rule and what to do, not a list of things to check", () => {
 	const claude = harnessName("claude");
-	const strict = `${claude} runs only in Open isolation on “ready”. Choose Open isolation.`;
-	const run = resolveRun(
-		{ item: { place: { machine: "ready" }, harness: "claude", machineProfile: "docker-windlass-sandbox" } },
+	// A profile saved while it was a choice is not read: the item runs in the machine's own.
+	const saved = resolveRun(
+		{ item: { place: { machine: "ready" }, harness: "claude", machineProfile: "docker-hardened" } as never },
 		"builder",
 	);
-	const refusedStrict = checkRunPlace(run, [machines.ready]);
-	assert.equal(refusedStrict.wait, strict);
-	// No wait cures it, so a filing that chose it is refused with the same sentence.
-	assert.deepEqual(refusedStrict.refusal, { code: "bad_input", message: strict });
-	// What may change on its own is waited for: the owner allowing Strict, a machine that has no network.
-	const denied = resolveRun(
-		{ item: { place: { machine: "strict-denied" }, harness: "codex", machineProfile: "docker-windlass-sandbox" } },
-		"builder",
-	);
-	assert.equal(checkRunPlace(denied, [machines.strictDenied]).refusal, undefined);
-	assert.equal(
-		placeProblem({ place: { machine: "ready" }, harness: "claude", machineProfile: "docker-windlass-sandbox" }, [
-			machines.ready,
-		]),
-		strict,
-	);
+	assert.equal(checkRunPlace(saved, [machines.ready]).wait, undefined);
+	assert.equal(placeProblem({ place: { machine: "ready" }, harness: "claude" }, [machines.ready]), null);
 	// A machine whose runner was not started with the agent says so, with the flag to add.
 	const missing = resolveRun({ item: { place: { machine: "no-claude" }, harness: "claude" } }, "builder");
 	assert.equal(
@@ -735,36 +601,19 @@ test("a work item's place says the rule and what to do, not a list of things to 
 	assert.equal(placeProblem({ place: "any-machine", harness: "claude" }, [machines.noClaude, machines.ready]), null);
 });
 
-test("a part of an agent with a sandbox of its own runs wherever its Quick item may: in Open unless its sandbox is chosen", () => {
-	const place = (id?: SandboxProfileId) =>
+test("a part is placed on its machine whatever profile a stored plan still names", () => {
+	const place = (needs: object) =>
 		choosePlacement(
-			{
-				...(part("codex", "docker-hardened") as object),
-				...(id ? { needs: { profile: id } } : { needs: {} }),
-			} as never,
+			{ ...(part("codex") as object), needs } as never,
 			{ preferred: { kind: "machine", machineId: machines.ready.machineId }, alternatives: [] },
-			{ machines: plannerMachines([machines.ready]), hostedProfiles: [], hostedCredentials: [] },
+			{ machines: plannerMachines([machines.ready]), hosted: null, hostedCredentials: [] },
 		);
-	// Open first, where its work and its checks have the network, as before. The platform runs its checks in its own
-	// command sandbox in Strict (platform-checks.ts), so Strict, chosen, is no reason to refuse.
-	const first = place();
-	assert.equal("decision" in first && first.decision?.profile, "docker-hardened");
-	const open = place("docker-hardened");
-	assert.equal("decision" in open && open.decision?.profile, "docker-hardened");
-	const strict = place("docker-windlass-sandbox");
-	assert.equal("decision" in strict && strict.decision?.profile, "docker-windlass-sandbox");
-	const quick = availability({ agent: "codex", role: "quick", place: on(machines.ready), credentials: everything });
-	assert.equal(quick.ok && quick.profile, "docker-windlass-sandbox");
-	const repair = availability({ agent: "codex", role: "repair", place: on(machines.ready), credentials: everything });
-	assert.equal(repair.ok && repair.profile, "docker-hardened");
-	const chosen = availability({
-		agent: "codex",
-		role: "repair",
-		place: on(machines.ready),
-		credentials: everything,
-		profile: "docker-windlass-sandbox",
-	});
-	assert.ok(chosen.ok && chosen.notes.some(note => note.code === "checks_sandboxed"));
+	const first = place({});
+	assert.equal("decision" in first && first.decision?.place.kind, "machine");
+	// A placement names no profile: the session's is its place's (availability.ts `profileOf`).
+	assert.equal("decision" in first && "profile" in (first.decision ?? {}), false);
+	const former = place({ profile: "docker-windlass-sandbox" });
+	assert.deepEqual("decision" in former && former.decision, "decision" in first && first.decision);
 });
 
 test("an agent that can file a review reviews, where it can build", () => {
@@ -845,7 +694,7 @@ test("a Windlass part with no model of its own is judged on the default of the p
 	);
 	assert.equal(account.defaultModel, "gpt-6.1-sol");
 	const task = {
-		...(part("windlass", "docker-hardened") as object),
+		...(part("windlass") as object),
 		needs: {},
 		resolved: resolveRun({ item: { harness: "windlass", place: "hosted" } }, "part"),
 	} as never;
@@ -855,13 +704,13 @@ test("a Windlass part with no model of its own is judged on the default of the p
 			{ preferred: { kind: "hosted" }, alternatives: [] },
 			{
 				machines: [],
-				hostedProfiles: ["docker-hardened"],
+				hosted: { id: "docker-hardened" as const, available: true },
 				hostedCredentials: [key],
 				connections: {
 					credentials: [key],
 					chatgpt: { connected: true, plansAllowed: false },
 					machines: [],
-					hosted: [],
+					hosted: null,
 				},
 				models,
 			},
@@ -878,15 +727,13 @@ test("a Windlass part with no model of its own is judged on the default of the p
 
 test("a part refused for good at review waits for nothing, whether or not its agent can run", () => {
 	const review = (needs: object, credentials: HostedCredential[]) => {
-		const task = { ...(part("windlass", "docker-hardened") as object), needs } as never as Parameters<
-			typeof reviewPart
-		>[0];
+		const task = { ...(part("windlass") as object), needs } as never as Parameters<typeof reviewPart>[0];
 		reviewPart(task, undefined, { kind: "hosted" }, false, {
 			machines: [],
-			hostedProfiles: ["docker-hardened"],
+			hosted: { id: "docker-hardened" as const, available: true },
 			hostedCredentials: credentials,
 			hostedEgress: "restricted",
-			connections: { credentials, chatgpt: { connected: false, plansAllowed: true }, machines: [], hosted: [] },
+			connections: { credentials, chatgpt: { connected: false, plansAllowed: true }, machines: [], hosted: null },
 		});
 		return task;
 	};
@@ -942,12 +789,12 @@ test("a saved model and effort that a place's list does not take give way there;
 		credentials: [key],
 		chatgpt: { connected: true, plansAllowed: false },
 		machines: [],
-		hosted: [],
+		hosted: null,
 	};
 	const feature = { account: saved, item: { place: { machine: "m_mac" } } };
 	const place = (agent?: object) => {
 		const task = {
-			...(part("windlass", "docker-hardened") as object),
+			...(part("windlass") as object),
 			needs: {},
 			place: { prefer: "hosted", reason: "" },
 			...(agent && { agent: { harness: "windlass", ...agent } }),
@@ -957,7 +804,7 @@ test("a saved model and effort that a place's list does not take give way there;
 			{ preferred: { kind: "hosted" }, alternatives: [] },
 			{
 				machines: [],
-				hostedProfiles: ["docker-hardened"],
+				hosted: { id: "docker-hardened" as const, available: true },
 				hostedCredentials: [key],
 				connections,
 				defaults: feature,
@@ -1019,18 +866,24 @@ test("every role's run at a place is held to that place's list: reviewer, critic
 		credentials: [key],
 		chatgpt: { connected: true, plansAllowed: false },
 		machines: [],
-		hosted: [],
+		hosted: null,
 	};
 	const feature = { account: { model: "gpt-6.1-sol" }, item: { place: { machine: "m_mac" } } };
 	const task = {
-		...(part("windlass", "docker-hardened") as object),
+		...(part("windlass") as object),
 		needs: {},
 		place: { prefer: "hosted", reason: "" },
 	} as never as Parameters<typeof partRun>[1];
 	const unread = choosePlacement(
 		{ ...(task as object), resolved: partRun(feature, task) } as never,
 		{ preferred: { kind: "hosted" }, alternatives: [] },
-		{ machines: [], hostedProfiles: ["docker-hardened"], hostedCredentials: [key], connections, defaults: feature },
+		{
+			machines: [],
+			hosted: { id: "docker-hardened" as const, available: true },
+			hostedCredentials: [key],
+			connections,
+			defaults: feature,
+		},
 	);
 	assert.ok(!("permanent" in unread && unread.permanent), JSON.stringify(unread));
 });
@@ -1258,16 +1111,16 @@ test("filing a Plan-first item judges its planner's run as the planner session's
 });
 
 test("an agent's report says it files no screenshots unless the place has its screenshots image", () => {
-	const screenshotNote = (agent: HarnessId, place: Place, profile?: SandboxProfileId) => {
-		const result = availability({ agent, role: "quick", place, credentials: everything, ...(profile && { profile }) });
+	const screenshotNote = (agent: HarnessId, place: Place) => {
+		const result = availability({ agent, role: "quick", place, credentials: everything });
 		assert.ok(result.ok, `${agent} runs a Quick item here`);
 		return result.notes.some(n => n.code === "no_screenshots");
 	};
 	// Hosted, by the deployment's list (WLP_HOSTED_AGENT_SCREENSHOTS): unset, as on a deployment without the images, none.
-	assert.equal(screenshotNote("claude", hosted, "e2b-open"), true);
-	assert.equal(screenshotNote("claude", { ...hosted, agentScreenshots: ["claude"] }, "e2b-open"), false);
-	assert.equal(screenshotNote("codex", { ...hosted, agentScreenshots: ["claude"] }, "e2b-open"), true);
-	assert.equal(screenshotNote("windlass", hosted, "e2b"), false);
+	assert.equal(screenshotNote("claude", hosted), true);
+	assert.equal(screenshotNote("claude", { ...hosted, agentScreenshots: ["claude"] }), false);
+	assert.equal(screenshotNote("codex", { ...hosted, agentScreenshots: ["claude"] }), true);
+	assert.equal(screenshotNote("windlass", hosted), false);
 	// On a machine, by its runner's report: started with --screenshots, and holding that agent's screenshots image.
 	const shots = (machine: MachineSummary, agents: boolean): MachineSummary => ({
 		...machine,
@@ -1277,7 +1130,5 @@ test("an agent's report says it files no screenshots unless the place has its sc
 	assert.equal(screenshotNote("claude", on(machines.ready)), true);
 	assert.equal(screenshotNote("claude", on(shots(machines.ready, false))), true);
 	assert.equal(screenshotNote("claude", on(shots(machines.ready, true))), false);
-	// Never where the agent's commands run in its own sandbox: Codex in Strict.
-	assert.equal(screenshotNote("codex", on(shots(machines.ready, true)), "docker-windlass-sandbox"), true);
-	assert.equal(screenshotNote("codex", on(shots(machines.ready, true)), "docker-hardened"), false);
+	assert.equal(screenshotNote("codex", on(shots(machines.ready, true))), false);
 });

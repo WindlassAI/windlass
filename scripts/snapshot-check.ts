@@ -323,7 +323,7 @@ if (process.argv.includes("--docker")) {
 			await cache.select(other, uid, profile),
 			await cache.select({ ...source, generation: digest(["edited"]) }, uid, profile),
 			await cache.select({ ...source, repo: "321" }, uid, profile),
-			await cache.select(source, uid, "docker-windlass-sandbox"),
+			await cache.select(source, uid, "docker-hardened"),
 		])
 			assert.equal(mismatch.hit, false);
 		assert.equal(await cache.has(uid, source.repo), true);

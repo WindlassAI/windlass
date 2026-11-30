@@ -2,9 +2,9 @@
  * Scripted models for demo turns (WINDLASS_ACP_SCRIPT): short scenarios of real tool calls that do
  * something visible in the workspace. No model is called; the tools really run in the sandbox.
  *
- * Every scenario works in a sandbox whose commands have no network (`docker-windlass-sandbox`) and in
- * an unsandboxed container alike, and does not depend on what earlier turns left in the workspace. One
- * of them asks for the network, which is a question to the user where commands are sandboxed.
+ * Every scenario works whether or not its commands have the network, and does not depend on what earlier
+ * turns left in the workspace. One of them asks for the network, which is a question to the user where
+ * Windlass asks first (its Ask mode).
  *
  * A scripted model cannot read what it is told: it plays its responses in order, one per model call.
  * So every text is worded to be right whatever the user did meanwhile (allowed a call or declined it,

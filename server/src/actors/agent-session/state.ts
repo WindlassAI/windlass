@@ -65,8 +65,6 @@ export interface SessionMeta {
 	secretAsks?: number;
 	secretRefusalRun?: string;
 	declinedSecrets?: string[];
-	/** The current conversation has seen outside text, including turns on harnesses without a taint marker. */
-	secretRequestBlocked?: boolean;
 	/** The person's servers the timeline said once were left out for this session's agent, with why (acp-servers.ts `repeats`). */
 	ownServersNoted?: string[];
 	size?: number;
@@ -110,8 +108,6 @@ export interface SessionMeta {
 	sandbox: "none" | "running" | "paused";
 	// Shared data survives replacement. Only the provider-confirmed sandbox ID owns its data.
 	ownDataSandbox?: string | null;
-	// The panel shows the account secret restrictions observed by the last turn.
-	accountSecrets?: string | null;
 	/** Whether `repoUrl` has been cloned into the current sandbox. */
 	cloned: boolean;
 	/** The agent this session runs. Absent means Windlass. */
@@ -142,8 +138,6 @@ export interface SessionMeta {
 	pull?: PullRequestInfo | null;
 	/** What the session's work rests on since its last turn ended (verified.ts): what a pull request's description is given. */
 	verified?: Verified | null;
-	// Missing permission requires a fresh publish approval.
-	publishUnasked?: boolean;
 	// A restore must match the saved session ID, size and hash.
 	backup?: { windlassSessionId: string; size: number; sha256: string; at: number; turn: number } | null;
 	/** The last turn that may have changed Windlass's session. The copy is behind while its `turn` is lower. */
@@ -154,8 +148,6 @@ export interface SessionMeta {
 	freshWorkspace?: boolean;
 	/** The timeline said once that text from someone else went to this session's agent as labelled text only (factory/untrusted.ts). */
 	untrustedUnmarkedNoted?: boolean;
-	/** Windlass said this session's conversation holds untrusted content (`taint.noticed`), and has not cleared it since. */
-	tainted?: boolean;
 	// Project server definitions from the most recent Windlass report.
 	servers?: KnownServer[];
 	/** When `servers`, or what is remembered of their approvals through this session, last changed. */
@@ -232,7 +224,7 @@ export interface Asked {
 
 /** How a question about a request of the agent's to publish ended. */
 export type PublishAnswer =
-	| { kind: "allowed"; how: "once" | "session" }
+	| { kind: "allowed" }
 	/** `note` is what the user wrote for the agent. */
 	| { kind: "declined"; note?: string }
 	| { kind: "expired" }
@@ -302,7 +294,6 @@ export interface ActiveTurn {
 		providerRefusal?: ItemProviderRefusal;
 		/** Stopped at the delivery's budget while it ran (budget-watch.ts): the item asks its budget question. */
 		budgetStopped?: boolean;
-		escaped?: string;
 		sandboxFailed?: string;
 		outOfMemory?: OutOfMemory;
 	};

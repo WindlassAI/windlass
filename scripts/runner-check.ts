@@ -199,7 +199,7 @@ async function realMachine(runnerImage: string) {
 				"--platform",
 				platform,
 				"--allow-profile",
-				"docker-windlass-sandbox",
+				"docker-hardened",
 			],
 			{ stdio: ["ignore", "pipe", "pipe"] },
 		);
@@ -221,52 +221,15 @@ async function realMachine(runnerImage: string) {
 		await until(
 			async () => {
 				const current = (await user.machines()).find(m => m.machineId === machine.machineId);
-				health = current?.commandSandbox?.ok === false ? current.commandSandbox.reason : "";
 				return current?.status === "online" && current.freeDiskBytes !== null;
 			},
 			"The real machine actor did not accept the runner's hello and report.",
 			60_000,
 		);
 		const connected = (await user.machines()).find(m => m.machineId === machine.machineId)!;
-		assert.deepEqual(connected.allowedProfiles, ["docker-hardened", "docker-windlass-sandbox"]);
-		ok(
-			"The packaged runner reported its opt-in and bubblewrap probe: " +
-				(connected.commandSandbox?.ok ? "passed." : health),
-		);
+		assert.equal(connected.profile?.id, "docker-hardened");
+		ok("The packaged runner reported its one profile.");
 		assert.match(output, /Paired with an account without a GitHub login/);
-		// The test client sees only the runner's filesystem. Inspect through the host daemon.
-		const filterPath = "/usr/local/bin/seccomp-bwrap.json";
-		const nameForFilter = "wlp-check-seccomp-" + randomBytes(6).toString("hex");
-		const { stdout: created } = await exec("docker", [
-			"exec",
-			name,
-			"docker",
-			"create",
-			"--pull",
-			"never",
-			"--name",
-			nameForFilter,
-			"--security-opt",
-			"seccomp=" + filterPath,
-			runnerImage,
-			"status",
-		]);
-		try {
-			const { stdout } = await exec("docker", [
-				"inspect",
-				"--format",
-				"{{json .HostConfig.SecurityOpt}}",
-				created.trim(),
-			]);
-			const option = (JSON.parse(stdout) as string[]).find(opt => opt.startsWith("seccomp="));
-			assert.deepEqual(
-				JSON.parse(option!.slice(8)),
-				JSON.parse(await readFile(join(root, "sandbox/seccomp-bwrap.json"), "utf8")),
-			);
-			ok("The runner image’s Docker CLI sent the bundled seccomp JSON to the host daemon.");
-		} finally {
-			await docker(["rm", nameForFilter], { check: true });
-		}
 		const pruneStarted = performance.now();
 		await assert.rejects(
 			exec("docker", ["exec", name, "windlass-runner", "prune"], { timeout: 3_000 }),
@@ -717,10 +680,10 @@ AbortSignal.timeout = ms => timeout(ms === ${PAIRING_TTL_MS} ? 6500 : ms);\n`,
 			return;
 		}
 		if (process.argv.includes("--profiles-only")) {
-			const windlass = "docker-windlass-sandbox",
-				hardened = "docker-hardened";
+			const hardened = "docker-hardened";
+			// What a container made by an earlier runner may still be labelled with.
+			const former = "docker-windlass-sandbox";
 			const policyFlag = "--allow-profile";
-			const denied = /--allow-profile docker-windlass-sandbox/;
 			let service: ReturnType<typeof run>;
 			async function start(flags: string[] = [], dir = state) {
 				srv.state.report = null;
@@ -737,30 +700,14 @@ AbortSignal.timeout = ms => timeout(ms === ${PAIRING_TTL_MS} ? 6500 : ms);\n`,
 				await until(() => !srv.online(), "Runner stayed connected");
 			}
 			const initial = await start();
-			assert.deepEqual(initial.allowedProfiles, [hardened]);
-			assert(!initial.commandSandbox.ok && denied.test(initial.commandSandbox.reason));
-			await srv.attach();
-			const refuse = async (request: Promise<unknown>) => {
-				await assert.rejects(request, denied);
-				assert.equal(srv.state.lastErrorKind, "refused");
-			};
-			await refuse(srv.channel(sessionId).request("create", { profile: windlass }));
-			ok("A new pairing reports hardened only and refuses a Windlass create on the wire.");
+			assert.equal(initial.allowedProfiles, undefined);
 			await stopRunner();
-			const legacy = join(tmp, "legacy");
-			await mkdir(legacy, { mode: 0o700 });
-			// The pre-policy state volume contained a pair.json but no profile policy.
-			await copyFile(join(state, "pair.json"), join(legacy, "pair.json"));
-			assert.deepEqual((await start([], legacy)).allowedProfiles, [hardened, windlass]);
-			await stopRunner();
-			const allowed = await start([policyFlag, hardened, policyFlag, windlass]);
-			assert.deepEqual(allowed.allowedProfiles, [hardened, windlass]);
-			await stopRunner();
-			assert.deepEqual((await start()).allowedProfiles, [hardened, windlass]);
-			ok("An upgraded pairing keeps both profiles and an explicit opt-in survives restart.");
+			// A command line written for an earlier runner still starts.
+			await start([policyFlag, hardened, policyFlag, former]);
+			ok("The runner reports no profile policy, and starts with --allow-profile on its command line.");
 			await srv.attach();
 			const handoff = srv.channel(sessionId);
-			for (const profile of allowed.commandSandbox.ok ? ([hardened, windlass] as const) : ([hardened] as const)) {
+			for (const profile of [hardened] as const) {
 				const id = await handoff.request("create", { profile });
 				const path = tokenFilePath(id);
 				await handoff.request("writeSecretFile", {
@@ -827,14 +774,6 @@ AbortSignal.timeout = ms => timeout(ms === ${PAIRING_TTL_MS} ? 6500 : ms);\n`,
 			await handoff.request("destroy", { id: a });
 			assert.ok(await volumeGone(own(a)));
 			assert.ok(!(await volumeGone(own(b))));
-			// The session's next sandbox, with the Windlass sandbox profile: the machine volume, without A's data.
-			if (allowed.commandSandbox.ok) {
-				const shared = await handoff.request("create", { profile: windlass });
-				assert.equal(await mountsOf(shared), `wlp-machine-${machineId}:${DATA_DIR}`);
-				assert.ok(!(await markers(handoff, shared)).includes("marker-a"));
-				await handoff.request("destroy", { id: shared });
-				assert.equal((await docker(["volume", "inspect", `wlp-machine-${machineId}`])).code, 0);
-			}
 			srv.reset(srv.other);
 			ok(
 				"Hardened sessions each mount a data volume of their own and cannot see each other's Windlass data; destroy removes it; the Windlass sandbox profile keeps the machine volume.",
@@ -861,33 +800,20 @@ AbortSignal.timeout = ms => timeout(ms === ${PAIRING_TTL_MS} ? 6500 : ms);\n`,
 					"--label",
 					"dev.windlass-platform.session=" + sessionId,
 					"--label",
-					"dev.windlass-platform.profile=" + windlass,
+					"dev.windlass-platform.profile=" + former,
 					image,
 				],
 				{ check: true },
 			);
-			assert.deepEqual((await start([policyFlag, hardened])).allowedProfiles, [hardened]);
+			await start();
 			await srv.attach();
 			const channel = srv.channel(sessionId);
-			await refuse(channel.request("connect", { id }));
-			await refuse(channel.request("create", { profile: hardened }));
-			await refuse(channel.request("ask", { id, argv: ["true"] }));
+			// The runner answers for it and says which profile it was made with: the server removes such a container.
+			assert.equal((await channel.request("connect", { id }))?.profile, former);
 			assert.equal(await channel.request("state", { id }), "running");
 			await channel.request("destroy", { id });
-			ok("After revocation connect, repeat create and direct commands are refused while removal works.");
+			ok("A container made with the former profile is found, named as such on connect, and removed on request.");
 			await stopRunner();
-			await assert.rejects(
-				exec(process.execPath, [bundle, "run", policyFlag, "e2b"], { env: env(state) }),
-				(e: { stderr?: string }) => !!e.stderr?.includes("--allow-profile"),
-			);
-			ok("The CLI rejects an unknown profile id before connecting.");
-			await writeFile(join(state, `profiles-${machineId}.json`), '["e2b"]');
-			await assert.rejects(
-				exec(process.execPath, [bundle, "run"], { env: env(state), timeout: 10_000 }),
-				(e: { stderr?: string }) => !!e.stderr?.includes("Invalid profile policy"),
-			);
-			ok("A malformed saved policy stops the service before connecting.");
-			await rm(join(state, `profiles-${machineId}.json`));
 			// Prune removes a session volume left without its container, and leaves another machine's.
 			const orphan = `wlp-machine-${machineId}-${randomBytes(6).toString("hex")}`;
 			const foreignMachine = "m_" + randomBytes(8).toString("hex");
@@ -1038,12 +964,12 @@ require("node:module").syncBuiltinESMExports();`,
 							harness,
 							uid,
 							sessionId,
-							profile: provider === hostedE2b ? "e2b" : create.profile,
+							profile: provider === hostedE2b ? "e2b-open" : create.profile,
 						}),
 						provider === hostedDocker
 							? /configured platform model relay/
 							: provider === hostedE2b
-								? /microVM-only profile and a configured model relay/
+								? /needs a configured model relay/
 								: new RegExp("fake sandbox does not run " + name),
 					);
 				}
@@ -1107,7 +1033,6 @@ require("node:module").syncBuiltinESMExports();`,
 			);
 			assert.ok((await docker(["container", "inspect", orphanSetup])).code !== 0, "Reconnect left the abandoned setup");
 			await srv.attach();
-			await assert.rejects(ch.request("create", { ...create, profile: "docker-windlass-sandbox" }), /docker-hardened/);
 
 			// An unlabelled namesake is never mounted or overwritten.
 			await docker(["volume", "create", volume], { check: true });
@@ -1605,15 +1530,13 @@ PATH="$CHECK_DOCKER_PATH" exec docker "$@"
 				undefined,
 				bundle,
 				{ ...wrappedDocker, CHECK_DF_LOG: measured },
-				{ flags: ["--allow-profile", "docker-windlass-sandbox"] },
+				{ flags: ["--allow-profile", "docker-hardened"] },
 			);
 			await until(() => !!srv.state.report, "Runner did not report.");
 			assert.equal(await readFile(measured, "utf8"), "df\n");
 			await srv.attach();
 			const ch = srv.channel(sessionId);
-			const id = await ch.request("create", {
-				profile: srv.state.report!.commandSandbox.ok ? "docker-windlass-sandbox" : "docker-hardened",
-			});
+			const id = await ch.request("create", { profile: "docker-hardened" });
 			assert.ok((await readFile(measured, "utf8")).split("df\n").length >= 3);
 			await checkOutages(ch, id, service.child);
 			return;
@@ -1935,7 +1858,7 @@ PATH="$CHECK_DOCKER_PATH" exec docker "$@"
 			undefined,
 			bundle,
 			{ ...wrappedDocker, CHECK_DF_LOG: measured },
-			{ flags: ["--allow-profile", "docker-windlass-sandbox"] },
+			{ flags: ["--allow-profile", "docker-hardened"] },
 		);
 		await until(() => !!srv.state.report, "Healthy runner did not report again.");
 		ok("An unavailable daemon is reported, and a missing pin or less than 5 GB free prevents sandbox creation.");
@@ -1954,20 +1877,7 @@ PATH="$CHECK_DOCKER_PATH" exec docker "$@"
 		);
 		let ch = srv.channel(sessionId);
 		let id: string;
-		try {
-			id = await ch.request("create", { profile: "docker-windlass-sandbox" });
-			ok("Bubblewrap starts in the created sandbox.");
-		} catch (error) {
-			assert.match((error as Error).message, /Bubblewrap could not start in the new sandbox/);
-			assert.equal(
-				srv.state.report!.commandSandbox.ok,
-				false,
-				"Startup probe must reflect this kernel's create-time result.",
-			);
-			assert.equal((await docker(["ps", "-aq", ...ownedFilters])).stdout.trim(), "");
-			ok("This kernel refused the create-time bubblewrap probe; the runner removed the failed sandbox.");
-			id = await ch.request("create", { profile: "docker-hardened" });
-		}
+		id = await ch.request("create", { profile: "docker-hardened" });
 		assert.ok((await readFile(measured, "utf8")).split("df\n").length >= 3);
 		const raw = id.slice(-12);
 		assert.equal(id, "m" + machineId + "-" + raw);

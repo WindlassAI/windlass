@@ -130,8 +130,7 @@ Hobby plan. [operating.md, "E2B"](operating.md#e2b) explains each.
 | `WLP_E2B_TURN_LEASE_MS` | a sandbox's own timeout while a turn runs, renewed every third of it (default three minutes) |
 | `WLP_E2B_MAX_RUNTIME_MS` | how long the plan lets a sandbox run without a pause (default one hour; set this to match the provider account’s runtime limit) |
 | `WLP_E2B_PAUSE` | `0` for an account that cannot pause: sandboxes are killed where they would be paused (default 1) |
-| `WLP_E2B_WINDLASS_SANDBOX` | `1`: promise Windlass's own sandbox in the E2B profile, once `scripts/e2b-check.ts` has shown it works (default 0) |
-| `WLP_E2B_OPEN_PROFILE` | `1`: also offer "E2B, microVM only" (`e2b-open`) (default 0: listed, not offered) |
+| `WLP_E2B_WINDLASS_SANDBOX`, `WLP_E2B_OPEN_PROFILE` | no longer read: every hosted sandbox runs its commands directly in the microVM. A deployment that still sets them (or `WLP_HOSTED_INNER_SANDBOX`, `WLP_HOSTED_OPEN_PROFILE`) starts as before |
 | `WLP_E2B_WINDLASS_VERSION` | the Windlass version in the template, to show before the first sandbox was made (default: learned from the first sandbox). The model relay is used on E2B for ChatGPT when this says 0.6.0 or later. Windlass Settings keys require 0.7.1 or later |
 | `WLP_E2B_CPU`, `WLP_E2B_MEMORY_MB` | `sandbox/e2b/build.sh` only: override the size's CPUs and memory, for a test build under another name (the server prices a size at its own figures) |
 

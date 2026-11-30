@@ -46,14 +46,7 @@
 import { createHash, createPublicKey } from "node:crypto";
 import { endpointShape, helloFields, removalFields, welcomeFields } from "./frame-auth.js";
 import { MACHINE_HARNESS_IDS, type HarnessOptions, type MachineProbe, type PlatformConnection } from "../contract.js";
-import {
-	MACHINE_PROFILES,
-	MIN_RUNNER_VERSION,
-	machineProfile,
-	outdatedRunner,
-	type MachineProfile,
-	positiveLimit,
-} from "./protocol.js";
+import { MIN_RUNNER_VERSION, machineProfile, outdatedRunner, type MachineProfile, positiveLimit } from "./protocol.js";
 import {
 	type Assert,
 	type Of,
@@ -425,7 +418,7 @@ const harnesses = list(
 	),
 	4,
 );
-const profileList = list(machineProfile, MACHINE_PROFILES.length);
+const profileList = list(machineProfile, 2);
 export const validAllowedProfiles = is<MachineProfile[]>(
 	v => profileList(v) && v.includes("docker-hardened") && new Set(v).size === v.length,
 );
@@ -449,7 +442,10 @@ const report = object({
 	name: optional(validMachineName),
 	host: optional(host),
 	slots: optional(slots),
-	/** Absent on pre-policy runners, which allowed both Docker profiles. */
+	/**
+	 * Sent by runners that still took `--allow-profile`: read and not used, since a machine has one profile.
+	 * Remove once `MIN_RUNNER_VERSION` is a release that no longer sends it.
+	 */
 	allowedProfiles: optional(validAllowedProfiles),
 	/** Accepted for compatibility with older runner reports. */
 	claudeLogin: optional(oneOf(true)),
@@ -457,14 +453,17 @@ const report = object({
 	harnesses: optional(harnesses),
 	kind: oneOf("report"),
 	docker: probe,
-	/** The bubblewrap probe (BWRAP_PROBE) in a container of the "docker-windlass-sandbox" profile. */
-	commandSandbox: probe,
+	/**
+	 * Sent by every runner, since a server released before sandboxes ran commands directly refuses a report
+	 * without it: read and not used. Remove once the runner stops sending it (docker-executor.ts).
+	 */
+	commandSandbox: optional(probe),
 	/** The runner was started with --screenshots and has a pinned screenshots image. */
 	screenshots: optional(boolean),
 	environmentBuild: optional(oneOf(true)),
 	warmSpares: optional(object({ ready: is<number>(v => count(v) && v <= 2) })),
 	gitMirrors: optional(boolean),
-	/** A Windlass session in a new hardened sandbox gets a data volume of its own (SESSION_VOLUME_PROFILES). */
+	/** A Windlass session in a new sandbox gets a data volume of its own. */
 	sessionVolumes: optional(boolean),
 	blockedNetwork: optional(boolean),
 	/** Windlass's Settings-key turns can send their model requests through the machine's model relay (docs/model-relay.md). */

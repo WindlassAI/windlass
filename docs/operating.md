@@ -183,7 +183,7 @@ Set these on each server in a deployment. An explicit `WLP_HOSTED_*` value takes
 | `WLP_HOSTED_SIZES` | `small` | Enabled sizes, comma-separated, always including small |
 | `WLP_HOSTED_AGENT_SCREENSHOTS` | unset | Agents (`claude`, `codex`, `opencode`), comma-separated, whose screenshots image is built for this provider: hosted Docker's `WLP_<AGENT>_SHOTS_IMAGE`, E2B's `<shots template>-<agent>`, Daytona's `<snapshot>[-<size>]-shots-<agent>`. An agent not listed works without screenshots, and a part that needs them is placed on a machine that has them or refused. Hosted Docker reads it too. The server reads it once as it starts and does not start with an id it does not know |
 | `WLP_HOSTED_MAX_VCPUS` / `WLP_HOSTED_MAX_MEMORY_MIB` | 8 / 8192 | Upper bounds for template builds |
-| `WLP_HOSTED_INNER_SANDBOX` / `WLP_HOSTED_OPEN_PROFILE` | 0 / 0 | Existing profile switches (`WLP_E2B_WINDLASS_SANDBOX` / `WLP_E2B_OPEN_PROFILE`) |
+| `WLP_HOSTED_INNER_SANDBOX` / `WLP_HOSTED_OPEN_PROFILE` | not read | Chose between two hosted profiles while there were two (`WLP_E2B_WINDLASS_SANDBOX` / `WLP_E2B_OPEN_PROFILE`). A deployment that still sets them starts as before |
 | `WLP_HOSTED_WINDLASS_VERSION` | unset | Version in the deployed template |
 | `WLP_HOSTED_NETWORK` / `WLP_HOSTED_NETWORK_ALLOW` | `open` / `@npm,@pypi,@github` | Deployment network policy and restricted-mode presets |
 | `WLP_HOSTED_NETWORK_MAX_HOSTS` | 64 | Total allowed hosts in a restricted list, including platform hosts |
@@ -228,30 +228,18 @@ also count toward the provider's concurrency limit.
 
 `sandbox/e2b/build.sh --print` shows what E2B would be asked to build and needs no key. The template is made
 from the Docker image's own `sandbox/Dockerfile`, so a microVM has what a container has: the user `agent`,
-`/workspace`, Windlass's data directory, `wlp-run`, git, bubblewrap and Windlass. A server on E2B needs no
+`/workspace`, Windlass's data directory, `wlp-run`, git and Windlass. A server on E2B needs no
 Docker: Windlass's sign-in commands run from `WLP_WINDLASS_BIN`, an executable for the server's own machine.
 E2B's SDK (`e2b` 2.63.0, loaded only by a server on E2B) needs Node 22.19 or later.
 
-- **What the profile promises.** Whether Windlass's bubblewrap sandbox works inside a deployment's microVMs is
-  for the check to show (it worked in the template on 2026-11-15), so by default the profile promises nothing
-  of it: commands may have network and may read the session's access token. Windlass runs with
-  `--approval auto` and probes bubblewrap itself: where the probe passes it sandboxes commands, where it fails
-  it asks before every command. The check prints which (`ANSWER:`).
-  If bubblewrap works, `WLP_E2B_WINDLASS_SANDBOX=1` makes the profile promise what the first Docker profile
-  promises, and every new sandbox is held to it: one in which the probe fails is removed and not handed out.
-- **A second profile: E2B, microVM only** (`e2b-open`), offered only where the servers run with
-  `WLP_E2B_OPEN_PROFILE=1`; without it the picker lists it as not available, and a server refuses to launch a
-  session with it whatever the browser sends. Windlass runs with `--approval full` and sandboxes no command:
-  commands run directly in the microVM, with its network and a writable home directory (package installs,
-  tools that write `~/.config`), and nothing asks first. What that gives up: a command can reach any host, and
-  can read the turn's token file, which holds a placeholder when the model relay is enabled (the sign-in is
-  never in the microVM, in this profile too). One thing stays: once something from the web or an MCP server is
-  in the conversation, Windlass's taint rule sandboxes commands again and asks before network or a write
-  outside the workspace. A sandboxed command then finds a home of the session's own ([Sandboxes](architecture.md#sandbox-profiles) above): what
-  the commands before it left in the home is read-only there, and what it adds is kept apart for the session.
-  The user chooses per session; the E2B profile above stays the picker's default. A
-  sandbox's profile is in its metadata (`wlp_profile`), so every server runs a session's Windlass the same way;
-  sessions launched with `e2b-open` keep it after the flag is turned off, and only new ones are refused.
+- **What the profile promises** (`e2b-open`). The microVM is the boundary, and nothing inside it confines a
+  command: Windlass runs with `--approval full`, and commands run directly in the microVM, with its network (the
+  deployment's mode) and a writable home directory (package installs, tools that write `~/.config`), and nothing
+  asks first. A command can read the turn's token file, which holds a placeholder when the model relay is
+  enabled (the sign-in is never in the microVM). A sandbox's profile is in its metadata (`wlp_profile`). A
+  sandbox made while the deployment offered a second profile, in which Windlass confined each command, carries
+  `e2b` there: it is taken as one of `e2b-open` the next time a server connects to it, and its next turn runs
+  Windlass with `--approval full` in the same microVM.
 - **A turn** is the same process as in a container, `wlp-run exec <tag> windlass acp`, started through E2B's
   command API; the access token file is written the same way, the token on the command's standard input.
 - **Windlass's data directory is on the microVM's own disk**, not on a volume (E2B's volumes are a private beta

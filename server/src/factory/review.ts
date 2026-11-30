@@ -8,7 +8,6 @@ import {
 	MAX_PUBLISH_TITLE_CHARS,
 	REVIEW_LIMITS as limit,
 	type SandboxPlace,
-	type SandboxProfile,
 	type WindlassEvent,
 	type ItemReview,
 	type ItemReport,
@@ -21,7 +20,6 @@ import {
 } from "../contract.js";
 import { type AgentReport, CONTROL, REPORT_TAKEN } from "../agent-publish.js";
 import { shotRequest, textOf, type TextRedactor, type ShotRequest } from "./attachments.js";
-import { commandSandbox } from "../repo-secrets.js";
 import { config } from "../config.js";
 import { createHash } from "node:crypto";
 import { NO_CHECKS_RAN, noChecksSet, verdictHeadline } from "./verdict.js";
@@ -30,8 +28,9 @@ import type { CheckReview, EarlierFinding } from "./types.js";
 import { hostCaps } from "../codehost/capabilities.js";
 import { flagWords, sectionOf } from "../verified.js";
 
-export function criticAllowed(place: SandboxPlace, profile: SandboxProfile): boolean {
-	return place.kind === "hosted" && commandSandbox(profile) === "windlass";
+/** The plan's critic runs hosted, in its restricted reviewer session (no write, edit, shell or subagent tool). */
+export function criticAllowed(place: SandboxPlace): boolean {
+	return place.kind === "hosted";
 }
 
 export const REVIEW_OFF_REASON = {
@@ -652,8 +651,6 @@ type CommentReview = CommentRepo & {
 	filed: ItemReview | null;
 	reason: string | null;
 	unfinished?: boolean;
-	/** It was handed over to merge itself (auto-merge): nobody is asked to review it. */
-	merging?: boolean;
 };
 
 /** Where a link to the item's page goes, and who can open it. */
@@ -837,8 +834,7 @@ export function itemComment(
 		throw new Error("Invalid item id for the verdict comment.");
 	const caps = hostCaps(verdict.host);
 	let headline = verdictHeadline(verdict, review?.filed?.recommendation, review?.unfinished).replace(/\.$/, "");
-	if (headline === "Ready for review")
-		headline = review?.merging ? "Checks and review passed; merging automatically" : "Ready for your review";
+	if (headline === "Ready for review") headline = "Ready for your review";
 	const paragraphs = [`<!-- windlass-item:${verdict.item} -->`];
 	if (feedback) paragraphs.push(feedbackComment(feedback.who));
 	paragraphs.push(`**${headline}** (checked at ${commentText(verdict.head.slice(0, 7), 7)})`);

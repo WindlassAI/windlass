@@ -1,17 +1,17 @@
 /** The account's settings, secrets, model providers and API tokens. */
 
-import type { HarnessId, SandboxProfileId } from "../contract.js";
+import type { HarnessId } from "../contract.js";
 import type { PlanProvider } from "./connect.js";
-import type { RepositoryAutonomy, RepositoryDefaults, SecretReach, SecretScope } from "./repository.js";
+import type { RepositoryAutonomy, RepositoryDefaults, SecretScope } from "./repository.js";
 import type { UsageWindow } from "./timeline.js";
 
 /** Account defaults apply after explicit launch and repository choices. Ignore unavailable profiles and models. */
 export type AccountDefaults = Omit<RepositoryDefaults, keyof RepositoryAutonomy | "screenshots">;
 
 export type AccountDefaultsPatch = Partial<Omit<AccountDefaults, "updatedAt" | "previousStartPlace">>;
-export type RepositoryDefaultsPatch = Partial<
-	Omit<RepositoryDefaults, "updatedAt" | "mergeKinds" | "previousStartPlace">
-> & { offer?: import("../factory/readiness-track.js").Offer };
+export type RepositoryDefaultsPatch = Partial<Omit<RepositoryDefaults, "updatedAt" | "previousStartPlace">> & {
+	offer?: import("../factory/readiness-track.js").Offer;
+};
 
 /** User-owned MCP definition supplied to every session independent of repository configuration. */
 /**
@@ -41,9 +41,6 @@ export interface PersonalServer {
 
 /** Show the server's reach before saving because user-owned MCP servers start without project approval. */
 export interface PersonalServerReach {
-	profile: SandboxProfileId;
-	/** The profile's display name. */
-	name: string;
 	/** For a server that is started by a command. */
 	command: string;
 	/** For a server that is reached at an address. */
@@ -55,8 +52,8 @@ export interface AccountSettings {
 	defaults: AccountDefaults;
 	/** By name. */
 	servers: PersonalServer[];
-	/** One entry for each sandbox this deployment can run. */
-	serverReach: PersonalServerReach[];
+	/** What such a server can reach in this deployment's Hosted sandbox. */
+	serverReach: PersonalServerReach;
 	/** How many servers and account secrets a user may keep, and how long a server's definition may be as JSON, in bytes. */
 	limits: { servers: number; definitionBytes: number; secrets: number };
 }
@@ -69,8 +66,6 @@ export interface AccountSecret {
 	scope: SecretScope;
 	/** When its value or scope was last changed, ms since the epoch. */
 	updatedAt: number;
-	/** What it reaches in the sandbox the list was asked for. */
-	reach: SecretReach;
 	/** Repository-specific value and scope override the account secret in these repositories. */
 	repositories: string[];
 }
@@ -207,8 +202,6 @@ export const PLAN_LIMITED = "plan_limited";
 
 export interface AccountSecrets {
 	secrets: AccountSecret[];
-	/** The profile `reach` is said for. */
-	profile: SandboxProfileId;
 }
 
 /**

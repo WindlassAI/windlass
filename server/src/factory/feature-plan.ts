@@ -20,12 +20,9 @@ import {
 	anyOf,
 	subtaskHarnessProblem,
 	harnessName,
-	hostedProfiles,
 	knownHarness,
-	machineHarness,
 	worksWithoutAsking,
 } from "../sandbox/harnesses.js";
-import { isolationName } from "../contract/isolation.js";
 import { MAX_ACCEPTANCE_CRITERIA, MAX_ITEM_BODY_CHARS, MAX_NOTE_CHARS, MAX_TITLE_CHARS } from "../contract.js";
 
 /**
@@ -355,18 +352,6 @@ export function agentOf(value: unknown): SubtaskAgent | undefined {
 	return { harness, ...(model !== undefined && { model }), ...(effort !== undefined && { effort }) };
 }
 
-/** A subtask's agent must support its requested sandbox profile at some place. */
-export function agentProfileProblem(task: Pick<PlanSubtask, "agent" | "needs">): string | null {
-	const agent = task.agent,
-		profile = task.needs?.profile;
-	// The profiles of its record, on a machine or hosted; Windlass runs in any.
-	const acp = agent && machineHarness(agent.harness);
-	if (!acp || profile === undefined) return null;
-	const profiles = [...acp.profiles, ...hostedProfiles];
-	if (profiles.includes(profile)) return null;
-	return `${acp.name} runs only in ${anyOf([...new Set(profiles.map(isolationName))])} isolation.`;
-}
-
 function placementFields(s: Record<string, unknown>): Pick<PlanSubtask, "place" | "needs" | "agent"> {
 	const result: Pick<PlanSubtask, "place" | "needs" | "agent"> = {};
 	if (s.place !== undefined) {
@@ -399,16 +384,7 @@ function placementFields(s: Record<string, unknown>): Pick<PlanSubtask, "place" 
 			);
 			needs.hostedSize = n.hostedSize;
 		}
-		if (n.profile !== undefined) {
-			requirePlan(
-				n.profile === "docker-hardened" ||
-					n.profile === "docker-windlass-sandbox" ||
-					n.profile === "e2b-open" ||
-					n.profile === "daytona",
-				"Choose a supported sandbox profile.",
-			);
-			needs.profile = n.profile;
-		}
+		// A part once named its sandbox profile. A place has one now, so a plan that still names one is taken without it.
 		// Before subtasks named their agent, a need named its harness: read as the agent.
 		if (n.harness !== undefined) result.agent = agentOf({ harness: n.harness });
 		for (const key of ["cpus", "memoryGiB"] as const)
@@ -431,8 +407,6 @@ function placementFields(s: Record<string, unknown>): Pick<PlanSubtask, "place" 
 		if (agent) result.agent = agent;
 		else delete result.agent;
 	}
-	const profile = agentProfileProblem(result);
-	requirePlan(profile === null, profile!);
 	return result;
 }
 

@@ -11,25 +11,14 @@
  * Which repository a session's secrets are for is what its setup command is saved for
  * (`setupProjectOf`, setup-command.ts): a session on a pasted address or with no repository has none.
  *
- * Who gets them. The setup command gets every secret. Beyond that a secret has a scope, and what the
- * scope can be made to mean is decided by Windlass, which hands on its own environment by a rule
- * (packages/core/src/sandbox/policy.ts, command.ts and mcp/config.ts in its source):
- *
- *   an MCP server      gets the variables its definition names (`${NAME}`), from Windlass's own environment
- *   a sandboxed command gets every variable of Windlass's environment except those whose names look
- *                      like credentials (`looksLikeCredential` below repeats that rule)
- *   an unsandboxed command (approval "full" until untrusted content is in the conversation, and any
- *                      command where Windlass's sandbox does not work) gets all of them
- *
- * The session opener sets two lists in Windlass's metadata:
- * a variable in `withholdEnv` is given to no command and still to an MCP server, and a credential-looking
- * one in `passEnv` is given to sandboxed commands too. With them a scope is exact where Windlass
- * sandboxes every command: a secret for the setup command and MCP servers is handed to Windlass and
- * named in `withholdEnv`, and one for the agent's commands as well is named in `passEnv` when its name
- * would keep it from them. Where commands run without Windlass's sandbox, a withheld variable is not
- * given to a command and can still be read by it, from Windlass's own process, so withholding is not
- * relied on there: a secret that is not for the agent's commands stays out of Windlass's
- * environment, MCP servers go without it, and the interface says so.
+ * Who gets them. The setup command gets every secret. Beyond that a secret has a scope, and Windlass hands
+ * on its own environment by a rule (packages/core/src/sandbox/policy.ts, command.ts and mcp/config.ts in
+ * its source): an MCP server gets the variables its definition names (`${NAME}`), from Windlass's own
+ * environment, and a command gets every variable of it but those the session opener names in
+ * `withholdEnv`. So every secret goes into Windlass's environment, and one that is not for the agent's
+ * commands is named in `withholdEnv`. That keeps it out of a command's environment and no more: commands
+ * run directly in the sandbox machine, as Windlass's user, and one can read a withheld variable from
+ * Windlass's own process. Where secrets are saved, the interface says so once (`SERVER_SECRET_NOTE`).
  *
  * Redaction. Every saved value of a session's repository is taken out of what the sandbox layer hands
  * on: a turn's events, a setup run's output, error text. `SecretRedactor` does it by value, also for
@@ -43,8 +32,6 @@ import {
 	MAX_SECRET_VALUE_BYTES,
 	MIN_SECRET_VALUE_CHARS,
 	type RepositorySecrets,
-	type SandboxProfile,
-	type SecretReach,
 	type SecretScope,
 } from "./contract.js";
 import type { DefaultsDb } from "./repository-defaults.js";
@@ -366,64 +353,17 @@ export function looksLikeCredential(name: string): boolean {
 }
 
 /**
- * What a profile promises about the commands the agent runs (sandbox/profiles.ts):
- *
- *   "windlass"   Windlass sandboxes every one of them: approval "auto", and the profile promises its sandbox
- *   "none"       they run directly in the sandbox machine: approval "full"
- *   "unknown"    approval "auto" where it has not been established that Windlass's sandbox works (E2B
- *                before its check has passed): a command runs sandboxed, or, asked about first, without
- */
-export type CommandSandbox = "windlass" | "none" | "unknown";
-
-/** The fields of a profile that say it. */
-type Promises = Pick<SandboxProfile, "approval" | "commandNetwork" | "commandsCanReadAccessToken">;
-
-export function commandSandbox(profile: Promises): CommandSandbox {
-	if (profile.approval === "full") return "none";
-	return !profile.commandNetwork && !profile.commandsCanReadAccessToken ? "windlass" : "unknown";
-}
-
-/** Whose a secret is: a repository's goes to its setup command whatever its scope, an account's has no setup command to go to (account-secrets.ts). */
-export type SecretOwner = "repository" | "account";
-/** What is left of a secret that MCP servers are not given. */
-const LEFT: Record<SecretOwner, string> = {
-	repository: "Only the setup command gets it.",
-	account: "So nothing is given it there.",
-};
-
-/**
- * Which processes can receive a secret of this scope in the selected profile.
- */
-export function secretReach(scope: SecretScope, profile: Promises, owner: SecretOwner = "repository"): SecretReach {
-	const left = LEFT[owner];
-	if (scope === "agent") return { servers: true, commands: "yes", note: null };
-	const sandbox = commandSandbox(profile);
-	if (sandbox === "windlass") return { servers: true, commands: "no", note: null };
-	return {
-		servers: false,
-		commands: "no",
-		note:
-			sandbox === "none"
-				? `MCP servers are not given it in this sandbox: the agent's commands run there without Windlass's sandbox, where a command can read whatever Windlass was handed for an MCP server from Windlass's own process. ${left}`
-				: `MCP servers are not given it in this sandbox: it has not been established that Windlass can sandbox the agent's commands there, and a command it cannot sandbox can read whatever Windlass was handed for an MCP server from Windlass's own process. ${left}`,
-	};
-}
-
-/**
- * A repository's secrets as a client is sent them: the name, the scope, when each last changed, and
- * what it reaches in a sandbox of `profile`. Each
+ * A repository's secrets as a client is sent them: the name, the scope and when each last changed. Each
  * entry is made here from those fields and no other, so whatever else a row holds, the value
  * included, is not in the answer.
  */
 export function listedSecrets(
 	rows: ReadonlyArray<{ name: string; scope: string; updated_at: number }>,
-	profile: SandboxProfile,
 ): RepositorySecrets {
 	return {
-		profile: profile.id,
 		secrets: rows.map(row => {
 			const scope: SecretScope = row.scope === "agent" ? "agent" : "setup";
-			return { name: String(row.name), scope, updatedAt: Number(row.updated_at), reach: secretReach(scope, profile) };
+			return { name: String(row.name), scope, updatedAt: Number(row.updated_at) };
 		}),
 	};
 }
@@ -442,45 +382,27 @@ export function setupEnvironment(secrets: readonly OpenedSecret[]): Record<strin
 
 /** What Windlass is handed of a repository's secrets for one turn, and told about them when its session is opened. */
 export interface WindlassSecrets {
-	/** What is put into Windlass's own environment: the secrets that reach MCP servers (`secretReach`). */
+	/** What is put into Windlass's own environment, where an MCP server's definition reads it: every secret. */
 	env: Record<string, string>;
-	/** Of those, the names no command the agent runs is to be given. */
+	/** Of those, the names no command the agent runs is to be given in its environment. */
 	withholdEnv: string[];
-	/** Of those, the credential-looking names that sandboxed commands are to be given all the same. */
+	/** Of those, the credential-looking names that commands are to be given all the same. */
 	passEnv: string[];
 }
 
 /**
- * Every secret in Windlass's environment that is not for the agent's commands is named in
- * `withholdEnv`, whatever its name, and such a secret is in its environment only where commands are
- * held in its sandbox, which is where withholding cannot be got around; a secret for the agent's
- * commands that Windlass would keep from sandboxed ones by its name is named in `passEnv`.
+ * Every secret is in Windlass's environment. One that is not for the agent's commands is named in
+ * `withholdEnv`, whatever its name; one for the agent's commands that Windlass would keep from them by
+ * its name is named in `passEnv`.
  */
-export function windlassEnvironment(secrets: readonly OpenedSecret[], profile: Promises): WindlassSecrets {
-	const handed = secrets.filter(secret => secretReach(secret.scope, profile).servers);
+export function windlassEnvironment(secrets: readonly OpenedSecret[]): WindlassSecrets {
 	return {
-		env: Object.fromEntries(handed.map(secret => [secret.name, secret.value])),
-		withholdEnv: handed.filter(secret => secret.scope === "setup").map(secret => secret.name),
-		passEnv: handed
+		env: Object.fromEntries(secrets.map(secret => [secret.name, secret.value])),
+		withholdEnv: secrets.filter(secret => secret.scope === "setup").map(secret => secret.name),
+		passEnv: secrets
 			.filter(secret => secret.scope === "agent" && looksLikeCredential(secret.name))
 			.map(secret => secret.name),
 	};
-}
-
-/**
- * Why Windlass was not handed a saved secret an MCP server's definition reads, for the question
- * about that server: the sentence of `secretReach`. Null for a name that is not a saved secret, and
- * for one Windlass was handed.
- */
-export function withheldFromServers(
-	name: string,
-	secrets: readonly Pick<OpenedSecret, "name" | "scope">[],
-	profile: Promises,
-): string | null {
-	const secret = secrets.find(item => item.name === name);
-	if (!secret) return null;
-	const reach = secretReach(secret.scope, profile);
-	return reach.servers ? null : reach.note;
 }
 
 // ---------------------------------------------------------------------------------------------

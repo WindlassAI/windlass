@@ -6,18 +6,19 @@
  *
  *   asking     Such an agent cannot be held to asking before a server's tools run (OpenCode: its commands can
  *              answer or rewrite its permission rules; docs/known-limitations.md). So it gets only the servers the
- *              person set to run without asking, and none in a turn that starts with text from someone else in the
- *              session. Text it reads later in the turn does not cut them off, as Windlass's taint does.
+ *              person set to run without asking. Text from someone else does not change that: a turn that carries
+ *              it does not start until the person chose to run it (factory/untrusted.ts), the one gate for it.
  *   names      A name that could pass for the platform's server or one of its tools is left out
  *              (`shadowsPlatformServer`), and so is one under which a tool would take the name of one of the agent's
  *              own (`AcpProfile.ownTools`): `<server>_<tool>` replaces the agent's tool of that name. A remote server
  *              picks its own tools, so the name is what is checked.
- *   commands   A server started by a command runs as the agent's child, outside any command sandbox of the agent's
- *              own. Where the agent's commands are held in one (`AcpProfile.sandboxedOn`), it is left out; where they
- *              are not, it can do no more than the agent's commands can.
- *   secrets    `${NAME}` in `env` and `headers` is read only from what the agent's commands get (`commandSecrets`),
- *              so a server holds no value its commands were not given. A server that reads another is left out. `${NAME}` anywhere else (`command`, `args`, `url`) is not read by
- *              the platform either (`definitionReads`): such a server is left out rather than handed the text as written.
+ *   commands   A server started by a command runs as the agent's child, in the sandbox the agent's commands run
+ *              in: it can do no more than they can.
+ *   secrets    `${NAME}` in `env` and `headers` is read from what a server may have (`serverSecrets`): the secrets
+ *              saved for MCP servers only, as Windlass's servers get them, and those for the agent's commands that
+ *              the session was granted. A server that reads another is left out. `${NAME}` anywhere else (`command`,
+ *              `args`, `url`) is not read by the platform either (`definitionReads`): such a server is left out
+ *              rather than handed the text as written.
  *   network    On a hosted sandbox whose network is limited to named hosts, a server reached at a host the sandbox
  *              cannot reach is left out with where to allow it: the agent would drop it without a word.
  *   the rest   What ACP cannot carry is not dropped silently: a server whose definition names a working directory
@@ -54,12 +55,8 @@ export type ServerNetwork = { mode: "restricted" | "none"; hosts: readonly strin
 export interface AcpServerTerms {
 	/** The agent, by name, for the reasons. */
 	agent: string;
-	/** Whether a server started by a command may be given: not where the agent's commands are in a sandbox of its own. */
-	commands: boolean;
 	/** What `${NAME}` reads: the values that reach MCP servers in this sandbox. */
 	values: Readonly<Record<string, string>>;
-	/** Whether the session holds text from someone else as the turn starts: then no server is given. */
-	outsideText: boolean;
 	/** The agent's own tool names and permission keys (`AcpProfile.ownTools`). */
 	ownTools: readonly string[];
 	/** A hosted sandbox's limited network; absent where the sandbox's network is not limited by host. */
@@ -67,16 +64,34 @@ export interface AcpServerTerms {
 }
 
 /**
- * What an ACP agent's commands get of the saved secrets, and so all its servers' `${NAME}` may read: those for the
- * agent's commands (scope "agent") that this session was granted (`request_secret`). The caller passes the
- * repository's in a repository's session, the account's otherwise, and none to a reviewer.
+ * What a person's server may read as `${NAME}`, for every agent that takes their servers in `session/new`: the one
+ * rule. A secret saved for MCP servers only (scope "setup") reaches it, as it reaches a server Windlass starts
+ * (repo-secrets.ts `windlassEnvironment`); the agent's commands run in the same sandbox and could read it there,
+ * which the page says where the secret is saved (`SERVER_SECRET_NOTE`). A secret for the agent's commands (scope
+ * "agent") reaches it once this session was granted it (`request_secret`), as it reaches those commands. `saved`
+ * is what the turn holds: the repository's and the account's, none for a reviewer.
+ */
+export function serverSecrets(
+	saved: readonly { name: string; scope: string; value: string }[],
+	granted: readonly string[] | undefined,
+): Record<string, string> {
+	return {
+		...commandSecrets(saved, granted),
+		...Object.fromEntries(saved.filter(s => s.scope === "setup").map(s => [s.name, s.value])),
+	};
+}
+
+/**
+ * What an ACP agent's commands get of the saved secrets: those for the agent's commands (scope "agent") that this
+ * session was granted (`request_secret`). The caller passes the repository's in a repository's session, the
+ * account's otherwise, and none to a reviewer.
  */
 export function commandSecrets(
-	secrets: readonly { name: string; scope: string; value: string }[],
+	saved: readonly { name: string; scope: string; value: string }[],
 	granted: readonly string[] | undefined,
 ): Record<string, string> {
 	return Object.fromEntries(
-		secrets.filter(s => s.scope === "agent" && granted?.includes(s.name)).map(s => [s.name, s.value]),
+		saved.filter(s => s.scope === "agent" && granted?.includes(s.name)).map(s => [s.name, s.value]),
 	);
 }
 
@@ -167,20 +182,12 @@ export function acpServerPlan(saved: readonly TurnPersonalServer[], terms: AcpSe
 			leave(name, `${agent} cannot be made to ask before its tools run, and it is set to be asked about`, true);
 			continue;
 		}
-		if (terms.outsideText) {
-			leave(name, `this session holds text from someone else, and ${agent} would run its tools without asking`);
-			continue;
-		}
 		if (shadowsPlatformServer(name)) {
 			leave(name, "its name could pass for the platform's own tools: save it under another name");
 			continue;
 		}
 		if (shadowsOwnTool(name, terms.ownTools)) {
 			leave(name, `its tools could take the names of ${agent}'s own: save it under another name`);
-			continue;
-		}
-		if (command !== null && !terms.commands) {
-			leave(name, `it is started by a command, which would run outside ${agent}'s command sandbox`);
 			continue;
 		}
 		if (definition.cwd !== undefined) {
@@ -200,7 +207,10 @@ export function acpServerPlan(saved: readonly TurnPersonalServer[], terms: AcpSe
 		}
 		const read = pairs(command !== null ? definition.env : definition.headers, terms.values);
 		if ("missing" in read) {
-			leave(name, `it reads ${read.missing}, and this session's commands were not given a secret of that name`);
+			leave(
+				name,
+				`it reads ${read.missing}, and no secret of that name is saved for MCP servers or was granted to this session`,
+			);
 			continue;
 		}
 		// Started by its command if it names one (a saved definition never names both): only an address is reached.

@@ -12,12 +12,7 @@ interface Described {
 }
 
 export { isMachineIdName, machineLabel } from "@contract";
-import { type EgressMode, type MachineSummary, type SandboxProfileId, isMachineIdName, isolationName } from "@contract";
-
-/** "Strict" or "Open": a profile by its id alone, where no profile object is at hand (a saved default). */
-export function machineProfileName(id: SandboxProfileId): string {
-	return isolationName(id);
-}
+import { type EgressMode, type MachineSummary, isMachineIdName } from "@contract";
 
 /** The host name the runner reported, where the label does not show it whole: shown beside the label, for finding the container. */
 export function machineHostNote(machine: Described): string | null {
@@ -75,11 +70,10 @@ export function workspaceNetwork(egress?: EgressMode, hosted = false, domains?: 
 	}
 }
 
-export function hardenedItemNote(machine: MachineSummary): string {
-	if (machine.profiles.find(profile => profile.available)?.id !== "docker-hardened") return "";
-	return (
-		" It runs in Open isolation: commands run freely. " + workspaceNetwork(machine.egress, false, machine.egressDomains)
-	);
+/** What a work item's commands do and reach on this machine; nothing while it cannot make a sandbox. */
+export function machineItemNote(machine: MachineSummary): string {
+	if (!machine.profile?.available) return "";
+	return " Commands run freely. " + workspaceNetwork(machine.egress, false, machine.egressDomains);
 }
 
 /** Free disk in a sentence: "61 GB", "3.2 GB", "820 MB". */

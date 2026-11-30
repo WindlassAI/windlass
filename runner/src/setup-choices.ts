@@ -30,7 +30,6 @@ export interface LimitsChoice {
 }
 export interface SetupChoices {
 	agents?: MachineHarness[];
-	windlassSandbox?: boolean;
 	network?: NetworkChoice;
 	limits?: LimitsChoice;
 	screenshots?: boolean;
@@ -56,7 +55,6 @@ export function validChoices(value: unknown): SetupChoices | null {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
 	const c = value as Record<string, unknown>;
 	if (c.agents !== undefined && !(strings(c.agents, 3) && c.agents.every(isMachineHarness))) return null;
-	if (c.windlassSandbox !== undefined && typeof c.windlassSandbox !== "boolean") return null;
 	if (c.screenshots !== undefined && typeof c.screenshots !== "boolean") return null;
 	if (c.extra !== undefined && !strings(c.extra, 24)) return null;
 	const n = c.network as NetworkChoice | undefined;
@@ -91,8 +89,6 @@ export function startFlags(platform: string, c: SetupChoices): string[] {
 	const flags = ["--platform", platform];
 	for (const id of c.agents ?? []) flags.push("--harness", id);
 	if (c.screenshots) flags.push("--screenshots");
-	flags.push("--allow-profile", "docker-hardened");
-	if (c.windlassSandbox) flags.push("--allow-profile", "docker-windlass-sandbox");
 	const net = c.network ?? { mode: "restricted" };
 	flags.push("--egress", net.mode);
 	if (net.mode === "restricted" && net.allow?.length) flags.push("--egress-allow", net.allow.join(","));
@@ -120,8 +116,6 @@ export function fromFlags(
 	base: SetupChoices,
 ): SetupChoices {
 	const c = structuredClone(base);
-	const profiles = values["allow-profile"] as string[] | undefined;
-	if (profiles) c.windlassSandbox = profiles.includes("docker-windlass-sandbox");
 	const mode = values.egress as string | undefined,
 		allow = values["egress-allow"] as string | undefined,
 		domains = values["egress-domains"] as string | undefined;

@@ -95,14 +95,6 @@
 												"restricted"
 											]
 										},
-										"profile": {
-											"enum": [
-												"docker-hardened",
-												"docker-windlass-sandbox",
-												"e2b-open",
-												"daytona"
-											]
-										},
 										"hostedSize": {
 											"enum": [
 												"small",

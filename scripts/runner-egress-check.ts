@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { CLONE_GIT_START, cloneScript } from "../server/src/github/git.js";
 import { parseRunnerFrame } from "../server/src/runner/control.js";
-import { machineProfiles } from "../server/src/machines/profiles.js";
+import { machineProfile } from "../server/src/machines/profiles.js";
 
 const report = {
 	kind: "report",
@@ -29,8 +29,7 @@ test("the wire accepts each egress mode and older reports", () => {
 });
 test("machine profiles describe command networking separately from model networking", () => {
 	for (const mode of ["restricted", "none", "open"] as const) {
-		const [inner, hardened] = machineProfiles("fixture", { ...report, sandboxes: [], egress: mode });
-		assert.equal(inner.commandNetwork, false);
+		const hardened = machineProfile("fixture", { ...report, sandboxes: [], egress: mode });
 		assert.equal(hardened.commandNetwork, mode !== "none");
 		assert.match(
 			hardened.commandNetworkText!,
@@ -131,7 +130,7 @@ test("both harness providers construct the same runner-owned network configurati
 	Object.assign(globalThis, { SANDBOX_IMAGE: "fixture", SHOTS_IMAGE_PIN: "", HARNESS_IMAGES: { claude: "fixture" } });
 	const { Executor } = await import("../runner/src/docker-executor.js");
 	for (const mode of ["restricted", "none", "open"] as const) {
-		const owner = new Executor({ uid: "u_fixture", machineId: "m_fixture" }, {}, false, true, ["docker-hardened"], {
+		const owner = new Executor({ uid: "u_fixture", machineId: "m_fixture" }, {}, false, true, {
 			mode,
 			allow: [],
 		});
@@ -161,7 +160,7 @@ test("restoring a kept restricted session prepares the current helper image pin"
 			{ mode: 0o700 },
 		);
 		process.env.PATH = dir + ":" + path;
-		const owner = new Executor({ uid: "u_test", machineId: "m_fixture" }, {}, false, false, ["docker-hardened"], {
+		const owner = new Executor({ uid: "u_test", machineId: "m_fixture" }, {}, false, false, {
 			mode: "restricted",
 			allow: [],
 		});
@@ -485,7 +484,7 @@ test("the report names the list's size only to a server that reads it", async ()
 		assert.equal(parseRunnerFrame(JSON.stringify({ ...listed, egressDomains: bad })), null, String(bad));
 	assert.equal("egressDomains" in reportFor(listed, ["git-mirrors"]), false);
 	assert.equal(reportFor(listed, ["egress-domains"]).egressDomains, 3);
-	const [, hardened] = machineProfiles("fixture", { ...listed, sandboxes: [] });
+	const hardened = machineProfile("fixture", { ...listed, sandboxes: [] });
 	assert.equal(
 		hardened.commandNetworkText,
 		"commands can reach only the 3 public hosts the owner allows, through the web proxy",
@@ -564,7 +563,7 @@ test("the welcome names the platform's git host to a runner that reads it, and t
 		assert.equal(parseServerFrame(JSON.stringify({ ...welcome, gitHost: bad })), null, String(bad));
 	Object.assign(globalThis, { SANDBOX_IMAGE: "fixture", SHOTS_IMAGE_PIN: "", HARNESS_IMAGES: { claude: "fixture" } });
 	const { Executor } = await import("../runner/src/docker-executor.js");
-	const owner = new Executor({ uid: "u_fixture", machineId: "m_fixture" }, {}, false, false, ["docker-hardened"], {
+	const owner = new Executor({ uid: "u_fixture", machineId: "m_fixture" }, {}, false, false, {
 		mode: "restricted",
 		allow: [],
 		domains: ["registry.npmjs.org"],
@@ -700,7 +699,7 @@ test("the runner samples the observation socket with curl in the broker", async 
 	const dir = mkdtempSync(join(tmpdir(), "observe-"));
 	const path = process.env.PATH;
 	const id = "a".repeat(64);
-	const owner = new Executor({ uid: "u_fixture", machineId: "m_fixture" }, {}, false, false, ["docker-hardened"], {
+	const owner = new Executor({ uid: "u_fixture", machineId: "m_fixture" }, {}, false, false, {
 		mode: "restricted",
 		allow: [],
 	});
@@ -747,7 +746,7 @@ test("migration removes the legacy brokers and their named socket volumes", asyn
 	const { Executor } = await import("../runner/src/docker-executor.js");
 	const dir = mkdtempSync(join(tmpdir(), "egress-migrate-"));
 	const path = process.env.PATH;
-	const owner = new Executor({ uid: "u_fixture", machineId: "m_fixture" }, {}, false, false, ["docker-hardened"], {
+	const owner = new Executor({ uid: "u_fixture", machineId: "m_fixture" }, {}, false, false, {
 		mode: "restricted",
 		allow: [],
 	});

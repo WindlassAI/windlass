@@ -1160,7 +1160,9 @@ await section("the agent asks: what a request may hold, and what becomes of an o
 	);
 
 	// Windlass's configuration file in the sandbox: a server an older platform left there under its name goes, whether or not the platform's list names it (server/src/windlass-config.ts).
-	const { PLATFORM_WAKE, TURN_TIME_HOOK, platformConfig } = await import("../server/src/windlass-config.js");
+	const { PLATFORM_APPROVAL, PLATFORM_WAKE, TURN_TIME_HOOK, platformConfig } = await import(
+		"../server/src/windlass-config.js"
+	);
 	const held = { approval: { untrustedPaths: ["**"] }, mcp: { servers: { tracker: { command: "tracker-mcp" } } } };
 	const left = JSON.stringify({
 		...held,
@@ -1169,7 +1171,12 @@ await section("the agent asks: what a request may hold, and what becomes of an o
 	expect(
 		"the server an older platform left under its own name goes from Windlass's configuration",
 		JSON.stringify(JSON.parse(platformConfig(left, null, [])?.config as string)) ===
-			JSON.stringify({ ...held, hooks: { beforeTool: [TURN_TIME_HOOK] }, wake: PLATFORM_WAKE }),
+			JSON.stringify({
+				mcp: held.mcp,
+				hooks: { beforeTool: [TURN_TIME_HOOK] },
+				wake: PLATFORM_WAKE,
+				approval: { ...held.approval, ...PLATFORM_APPROVAL },
+			}),
 	);
 
 	// What a request may hold.
@@ -1231,43 +1238,18 @@ await section("the agent asks: what a request may hold, and what becomes of an o
 		asks.publishRequest({ title: "x", branch: where.branch, base: "main" }, where, NO_REDACTION).ok,
 	);
 	const message = { title: "T", body: "", commit: "T" };
+	const asked = asks.publishQuestionWords({
+		repository: "ada/harbor",
+		branch: where.branch,
+		base: "main",
+		message,
+		open: null,
+	});
 	expect(
-		"where commands are not held in Windlass's sandbox the question cannot be answered for the session, and says why",
-		asks
-			.publishQuestionWords({
-				repository: "ada/harbor",
-				branch: where.branch,
-				base: "main",
-				message,
-				open: null,
-				sandbox: "windlass",
-			})
-			.choices.map(choice => choice.id)
-			.join() === "once,session,deny" &&
-			asks
-				.publishQuestionWords({
-					repository: "ada/harbor",
-					branch: where.branch,
-					base: "main",
-					message,
-					open: null,
-					sandbox: "none",
-				})
-				.choices.map(choice => choice.id)
-				.join() === "once,deny" &&
-			asks
-				.publishQuestionWords({
-					repository: "ada/harbor",
-					branch: where.branch,
-					base: "main",
-					message,
-					open: null,
-					sandbox: "unknown",
-				})
-				.details.some(detail => detail.includes("could have asked this in the agent's name")) &&
-			asks.publishUnaskedProblem("windlass") === null &&
-			asks.publishUnaskedProblem("none") !== null &&
-			asks.publishUnaskedProblem("unknown") !== null,
+		"the question about a publish cannot be answered for the session, and says why",
+		asked.choices.map(choice => choice.id).join() === "once,deny" &&
+			asked.details.some(detail => detail.includes("could have asked this in the agent's name")) &&
+			/asked each time/.test(asks.PUBLISH_ASKS_EVERY_TIME),
 	);
 
 	// The same `publishWork`, with the agent's commit message and with an open pull request given its title and description.
@@ -2264,7 +2246,7 @@ await section(
 		const repository = stored(harbor, adaInstallation);
 		const variants: Array<{ name: string; plant: (cwd: string, marker: string) => string }> = [
 			{
-				// Inside bubblewrap a command may not write .git/config, but it can make .git borrow another configuration.
+				// A command that leaves .git/config alone can still make .git borrow another configuration.
 				name: "a commondir whose configuration defines a filter",
 				plant: (cwd, marker) => {
 					const other = join(cwd, "..", "borrowed");
@@ -4366,7 +4348,7 @@ await section("spare recipe: consecutive single work items on the same base", as
 			repo,
 			repoUrl: repo.url,
 			harness: "windlass",
-			profile: "docker-windlass-sandbox",
+			profile: "docker-hardened",
 			origin: { kind: "item", role: "builder", itemId: "i_" + item },
 			publishBranch: "windlass/item-" + item,
 		} as const;

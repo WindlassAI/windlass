@@ -72,8 +72,6 @@ export type Status =
 	| { kind: "question_waiting" }
 	| { kind: "pull_request"; pr: number }
 	| { kind: "ready"; pr: number; cost: number | null }
-	/** Handed over to merge itself (auto-merge): nobody needs to review it. */
-	| { kind: "merging"; pr: number }
 	| { kind: "done"; pr: number | null; cost: number | null }
 	| { kind: "failed"; stop: string | null; by: string | null }
 	| { kind: "cancelled"; by: string | null; why: string | null }
@@ -114,8 +112,7 @@ export function statusOf(item: FactoryItem, note: StatusNote | null = null): Sta
 	}
 	if (item.question)
 		return asksPlan(item) ? { kind: "plan_waiting", questions: planQuestionsOpen(item) } : { kind: "question_waiting" };
-	if (item.state === "review" && pr)
-		return item.run?.ci?.autoMergeKey ? { kind: "merging", pr } : { kind: "ready", pr, cost: costOf(item) };
+	if (item.state === "review" && pr) return { kind: "ready", pr, cost: costOf(item) };
 	if (note?.kind === "reopened") return { kind: "running_again", by: note.by };
 	if (pr) return { kind: "pull_request", pr };
 	return { kind: "working", planning: item.mode === "orchestrate" && !item.approvedPlan };
@@ -201,8 +198,6 @@ export function statusLine(status: Status, place: Place, _owner: string): string
 			return `${capital(changeName(place, status.pr))} is open; ${place.host.ci.named} and review are running.`;
 		case "ready":
 			return `${capital(changeName(place, status.pr))} is ready for review.${cost(status.cost)}`;
-		case "merging":
-			return `${capital(changeName(place, status.pr))} passed its checks and review, and is being merged.`;
 		case "done":
 			return (status.pr === null ? "Done." : `Done: ${changeName(place, status.pr)} was merged.`) + cost(status.cost);
 		case "failed":
@@ -289,8 +284,6 @@ export function cardLine(status: Status): string {
 	switch (status.kind) {
 		case "ready":
 			return "Ready for review";
-		case "merging":
-			return "Passed its checks and review; being merged";
 		case "done":
 			return "Merged";
 		case "failed":

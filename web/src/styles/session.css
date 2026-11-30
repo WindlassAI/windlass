@@ -3565,7 +3565,7 @@ dd.kv-clip > svg {
 	font-weight: var(--weight-regular);
 }
 
-/* Where it runs: the place, its isolation as a chip, its size and price. */
+/* Where it runs: the place, its size and price. */
 .panel-where {
 	display: flex;
 	align-items: center;
@@ -3582,17 +3582,6 @@ dd.kv-clip > svg {
 	max-width: 100%;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.panel-where-profile {
-	padding: 1px 8px;
-	border-radius: var(--radius-pill);
-	background: var(--accent-wash);
-	box-shadow: inset 0 0 0 1px var(--accent-wash-strong);
-	font-size: var(--text-11);
-	font-weight: var(--weight-medium);
-	color: var(--accent-text);
-	line-height: 18px;
 	white-space: nowrap;
 }
 .panel-where-size {

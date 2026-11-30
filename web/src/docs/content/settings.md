@@ -6,7 +6,7 @@ Choose **Settings** in the top bar (in the account menu on a phone). What you sa
 
 Three places choose what runs, each saving as soon as you change it:
 
-- **Machines → Where work runs**: the default place, Hosted or one of your machines. For a machine, its isolation and what happens when it is offline: **Wait for it**, or **Offer Hosted**, where the item asks you before it moves. Nothing moves to another place, payer or sandbox without asking. See [Where work runs](/docs/machines#where-work-runs).
+- **Machines → Where work runs**: the default place, Hosted or one of your machines. For a machine, what happens when it is offline: **Wait for it**, or **Offer Hosted**, where the item asks you before it moves. Nothing moves to another place, payer or sandbox without asking. See [Where work runs](/docs/machines#where-work-runs).
 - **Connections**: what pays for each agent, hosted and on each of your machines: your plans and your API keys, or an agent's own login on a machine. See [Connections](#connections).
 - **Settings → Models** has two choices. **Builds with** sets the agent, model and effort. **Plans & reviews with** sets the Windlass model and effort for planning and summaries, and for the review of what Windlass builds. Work another agent builds is reviewed by that agent, on the model it builds with; its approval never merges on its own. **Same as building** uses the usual Windlass model.
 - **A repository's Overrides**: a different place, build agent, planning model or hosted sandbox for that repository only.
@@ -71,23 +71,26 @@ These keys authorize model requests on your behalf. The platform stores them enc
 
 Add servers of your own with **Add…**. They give your Windlass sessions their tools, whatever the repository. Windlass starts them without asking first. **Run this server's tools without asking** is on for a server you add: the platform answers for you, and each call still shows in the timeline with a line that says it was allowed for you. Turn it off to have Windlass ask before each call. A server saved before keeps its setting.
 
-OpenCode gets the servers set to run without asking; it cannot be made to ask. Its commands could answer its questions themselves, so a server you want to be asked about is left out for OpenCode, and the timeline says so once. Each call shows in its timeline as one of its tool calls. Claude Code and Codex get none: their images allow only the platform's own MCP server, and Codex would start any other outside its command sandbox. The section says this under its title.
+Windlass asks before a call only in its Ask mode. In Full, the mode a work item runs in, it asks about no tool, so the setting changes nothing there.
+
+Your servers stay with a turn whatever it reads: the run's own logs and reviews, a web page, a server's result. A turn that carries text from someone else does not start until you choose **Run it anyway**; once you do, it runs with your servers as you set them.
+
+OpenCode gets the servers set to run without asking; it cannot be made to ask. Its commands could answer its questions themselves, so a server you want to be asked about is left out for OpenCode, and the timeline says so once. Each call shows in its timeline as one of its tool calls. Claude Code and Codex get none: their images allow only the platform's own MCP server. The section says this under its title.
 
 OpenCode gets a server as Windlass would, or not at all, and the timeline says which it left out and why:
 
-- None while the conversation holds text from someone else that the platform put into a prompt, such as an issue, a review or CI logs. Text OpenCode reads itself, such as a web page or a file, never cuts a server off.
 - None in planning or review turns.
-- Not a server that reads a secret the session's commands were not given, reads `${NAME}` anywhere but `env` and `headers`, names a working directory (`cwd`) or limits its tools (`tools`).
+- Not a server that reads a secret that is neither saved for MCP servers nor granted to the session's commands, reads `${NAME}` anywhere but `env` and `headers`, names a working directory (`cwd`) or limits its tools (`tools`).
 - Not a server whose name could pass for the platform's tools or OpenCode's own, such as `windlass`, `apply` or `read`. Save it under another name.
 - On Hosted, where the network is limited to named hosts, not a server the sandbox cannot reach: a host that is not allowed, an IP address, or anything but `https` on port 443. Allow a host in the repository's network settings.
 
-> **Careful** With this on, nothing stops to ask if something the agent read talks it into misusing a tool of this server. Such a tool runs outside the command sandbox, with network access.
+> **Careful** With this on, nothing stops to ask if something the agent read talks it into misusing a tool of this server. Such a tool runs in the sandbox, with its network access.
 
 A change holds from each agent's next turn. An account can keep 20 servers. A server's name can be up to 64 characters long.
 
 ### Secrets
 
-Account secrets go to MCP servers by default: your own, and a repository's once you approve it. You can also give one to the agent's commands. A repository's setup command never gets an account secret. An account can keep 50. See [Secrets](/docs/security#secrets) for where each one goes.
+Account secrets go to MCP servers by default: your own, and a repository's once you approve it. You can also give one to the agent's commands. A secret kept from the commands is left out of their environment, but they run in the same sandbox as those servers, so a command could still read it. A repository's setup command never gets an account secret. An account can keep 50. See [Secrets](/docs/security#secrets) for where each one goes.
 
 ### GitLab
 
@@ -189,11 +192,11 @@ Choose a repository in the rail of **Agents**, then **Saved settings**. Sections
 
 ### Overrides
 
-Each row shows what this repository's work runs with and where it comes from: **Place**, **Agent** and, where there is a choice, **Hosted sandbox** (its size and isolation). Choose **Override for this repository** to change one here; **Use your default** removes the override. Without a saved size, work items run on **Medium**. A choice made when you file an item still wins. See [Hosted sizes](/docs/start-an-agent#hosted-sizes).
+Each row shows what this repository's work runs with and where it comes from: **Place**, **Agent** and, where there is a choice, **Hosted size**. Choose **Override for this repository** to change one here; **Use your default** removes the override. Without a saved size, work items run on **Medium**. A choice made when you file an item still wins. See [Hosted sizes](/docs/start-an-agent#hosted-sizes).
 
 ### Work item approvals
 
-**Auto-approve small plans** and **Auto-merge single items** are separate opt-ins. See [Automatic approvals and merges](/docs/factory#automatic-approvals-and-merges).
+**Auto-approve small plans** is an opt-in. See [Automatic plan approval](/docs/factory#automatic-plan-approval). Reviews do not merge by themselves: you merge.
 
 **Wait for CI on each part** is off by default. With it off, parts can join the feature after their local checks pass, and the Factory watches CI on the assembled branch. Turn it on before the branch opens to require push CI on each part as well. See [Subtasks](/docs/factory#subtasks).
 
@@ -203,7 +206,7 @@ Each row shows what this repository's work runs with and where it comes from: **
 
 ### Setup command
 
-A command that runs once when a workspace is created for the repository, before the agent starts: for example, to install dependencies. It runs with network access, outside the agent's command sandbox, for at most 10 minutes. Builder setup can receive repository secrets of either scope. Reviewer setup receives only setup-scoped secrets. On a machine, **Send saved secrets** must also be enabled.
+A command that runs once when a workspace is created for the repository, before the agent starts: for example, to install dependencies. It runs with the sandbox's network access, for at most 10 minutes. Builder setup can receive repository secrets of either scope. Reviewer setup receives only setup-scoped secrets. On a machine, **Send saved secrets** must also be enabled.
 
 It can be 2,000 characters long. Put a longer one in a script in the repository and run that. A change applies to workspaces created after it: an agent that already has one is not set up again.
 
@@ -277,7 +280,7 @@ A change applies to each hosted agent from its next turn. **Allow for this repos
 
 ### Secrets
 
-Repository secrets go to the setup command, and to the MCP servers the repository names, where their definition reads it as `${NAME}`. Choose **Also the agent's commands** to give one to the agent's commands too.
+Repository secrets go to the setup command, and to the MCP servers the repository names, where their definition reads it as `${NAME}`. Choose **Also the agent's commands** to give one to the agent's commands too. A secret kept from the commands is left out of their environment, but they run in the same sandbox as those servers, so a command could still read it.
 
 - A repository can have 50 secrets, and you can have 2,000 over all your repositories.
 - A name uses letters, digits and underscores, does not start with a digit, and is up to 64 characters long. Names the sandbox or Windlass relies on are refused, such as `PATH`, `HOME` or names starting with `WLP_`.

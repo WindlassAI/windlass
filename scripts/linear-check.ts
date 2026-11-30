@@ -651,7 +651,6 @@ async function run() {
 			await owner.saveAccountDefaults({
 				place: { machine: mac },
 				harness: "claude",
-				machineProfile: "docker-hardened",
 			});
 
 			const quick = created(eng, { labels: ["windlass:quick"] });
@@ -919,6 +918,23 @@ async function run() {
 			}
 		});
 
+		/**
+		 * A Linear issue's text is someone else's until its history shows otherwise, and every agent runs its commands
+		 * directly: the item's first turn stops and asks. Its owner runs it anyway, as they would after reading the issue.
+		 * `noticed` answers only once the question is a comment on the issue, for a case that counts the comments.
+		 */
+		const runAnyway = async (id: string, noticed = false) => {
+			const stop = await until("the stop for someone else's text", async () => {
+				const question = (await owner.item(id)).question;
+				return question?.kind === "turn_refused" ? question : undefined;
+			});
+			assert.deepEqual(stop.choices.map(choice => choice.id).sort(), ["give_up", "run_anyway"]);
+			if (noticed)
+				await until("the stop's question on the issue", async () =>
+					linear.comments.get(stableId(`${id}:ask:${stop.id}`)),
+				);
+			await owner.actOnItem({ id, action: { kind: "answer", question: stop.id, choice: "run_anyway" } });
+		};
 		const ensureWritebackMapping = async () => {
 			if ((await owner.linear()).state !== "connected")
 				await owner.linearComplete(ticketFrom(await callback(await begin())));
@@ -929,6 +945,7 @@ async function run() {
 			async () => {
 				await ensureWritebackMapping();
 				const updatesBefore = linear.writes.filter(w => w === "issueUpdate").length;
+				await owner.savePersonalServer({ name: "notes", definition: { command: "cat" } });
 				const { issue, payload } = created(eng, {
 					labels: ["windlass:quick"],
 					title: "Print hello",
@@ -937,6 +954,22 @@ async function run() {
 				const { itemId } = await qualifying(payload);
 				const id = itemId!;
 				await owner.actOnItem({ id, action: { kind: "start" } });
+				// The stop is the one gate for the issue's text: before the choice the turn does not run, so nothing of the
+				// person's has started; after it, the building turn has their own MCP server as they saved it.
+				const session = client.agentSession.get([uid, (await owner.item(id)).sessionId], {
+					params: { token: auth.token },
+				});
+				await until(
+					"the stop before any server starts",
+					async () => (await owner.item(id)).question?.kind === "turn_refused",
+				);
+				assert.deepEqual((await session.servers()).servers, []);
+				await runAnyway(id, true);
+				await until("the person's server in the turn run anyway", async () =>
+					(await session.servers()).servers.some(
+						server => server.name === "notes" && server.origin === "user" && server.state === "running",
+					),
+				);
 				const pr = await until(
 					"the Linear item's pull request",
 					async () => (await owner.item(id)).pullRequest,
@@ -964,10 +997,11 @@ async function run() {
 						statusOf(issue, id).includes(`**Status:** Done: [${name}`) &&
 						linear.attachments.get(issue.id)?.subtitle === "Merged",
 				);
-				// One status comment edited in place and one notice, across the lost replies: no item ids anywhere.
-				assert.equal(commentsOn(issue).length, 2, JSON.stringify(commentsOn(issue)));
+				// One status comment edited in place, the stop for the issue's own text and one ready notice, across
+				// the lost replies: no item ids anywhere.
+				assert.equal(commentsOn(issue).length, 3, JSON.stringify(commentsOn(issue)));
 				assert.match(
-					notices()[0]!.body,
+					notices().find(c => c.body.includes("is ready for review"))!.body,
 					new RegExp(`^Ada Owner, \\[${name.replace("/", "\\/")} .*\\]\\(${pr.url}\\) is ready for review\\.$`),
 				);
 				assert.ok(commentsOn(issue).every(c => !c.body.includes(id) || c.body.includes(`/items/${id}`)));
@@ -989,8 +1023,7 @@ async function run() {
 			"writeback asks the question in plain words with its choices, adds the answer under it, and reports each stop, a second one after a retry too",
 			async () => {
 				await ensureWritebackMapping();
-				await owner.saveRepositoryDefaults({ repositoryId: repo.id, profile: "docker-hardened" });
-				try {
+				{
 					const { issue, payload } = created(eng, { labels: ["windlass:quick"] });
 					const { itemId } = await qualifying(payload);
 					const id = itemId!;
@@ -1021,8 +1054,6 @@ async function run() {
 						}
 					}
 					assert.equal(issue.stateType, "started");
-				} finally {
-					await owner.saveRepositoryDefaults({ repositoryId: repo.id, profile: null });
 				}
 			},
 		);
@@ -1033,8 +1064,11 @@ async function run() {
 			const { itemId } = await qualifying(payload);
 			const id = itemId!;
 			await owner.actOnItem({ id, action: { kind: "start" } });
-			const plan = await until("first plan approval", async () => (await owner.item(id)).question);
-			assert.equal(plan.kind, "plan_approval");
+			await runAnyway(id, true);
+			const plan = await until("first plan approval", async () => {
+				const question = (await owner.item(id)).question;
+				return question?.kind === "plan_approval" ? question : undefined;
+			});
 			await owner.actOnItem({
 				id,
 				action: { kind: "answer", question: plan.id, choice: "revise", note: "Clarify the scope." },
@@ -1059,8 +1093,8 @@ async function run() {
 				first.body.endsWith("\n\n**Ada Owner asked for changes:**\n\n> Clarify the scope."),
 			);
 			assert.ok(first.body.startsWith("Ada Owner, the plan for this issue is ready for your approval: "), first.body);
-			// The status comment and the two notices, each once.
-			assert.equal(commentsOn(issue).length, 3);
+			// The status comment, the stop for the issue's own text and the two notices, each once.
+			assert.equal(commentsOn(issue).length, 4);
 			await owner.actOnItem({ id, action: { kind: "cancel" } });
 		});
 
@@ -1072,6 +1106,7 @@ async function run() {
 			linear.graphqlFailure = 503;
 			try {
 				await owner.actOnItem({ id, action: { kind: "start" } });
+				await runAnyway(id);
 				await until("a PR while Linear is down", async () => (await owner.item(id)).pullRequest, 45_000);
 				await owner.actOnItem({ id, action: { kind: "cancel" } });
 				assert.equal((await owner.item(id)).state, "cancelled");

@@ -30,7 +30,6 @@ import {
 	cleanSecretName,
 	cleanSecretScope,
 	cleanSecretValue,
-	commandSandbox,
 	isReservedName,
 	listedSecrets,
 	looksLikeCredential,
@@ -38,12 +37,10 @@ import {
 	saveRepoSecret,
 	sealSecret,
 	secretMark,
-	secretReach,
 	setupEnvironment,
 	windlassEnvironment,
-	withheldFromServers,
 } from "../server/src/repo-secrets.js";
-import { PROFILES, e2bProfile } from "../server/src/sandbox/profiles.js";
+import { SERVER_SECRET_NOTE } from "../server/src/contract/repository.js";
 import { SealError, createSealer } from "../server/src/signin/seal.js";
 import { OkReport } from "./check-report.js";
 
@@ -174,60 +171,12 @@ expect(
 );
 
 // What a scope comes to.
-const sandboxed = PROFILES.find(profile => profile.id === "docker-windlass-sandbox")!;
-const hardened = PROFILES.find(profile => profile.id === "docker-hardened")!;
-const e2bUnknown = e2bProfile({ windlassSandbox: false });
-const e2bSandboxed = e2bProfile({ windlassSandbox: true });
-expect(
-	"each profile is read as what it promises of the agent's commands",
-	commandSandbox(sandboxed) === "windlass" &&
-		commandSandbox(e2bSandboxed) === "windlass" &&
-		commandSandbox(hardened) === "none" &&
-		commandSandbox(e2bUnknown) === "unknown" &&
-		commandSandbox(PROFILES.find(profile => profile.id === "e2b-open")!) === "none",
-);
 expect(
 	"the names Windlass keeps from sandboxed commands are told from the others",
 	["NPM_TOKEN", "DATABASE_URL", "aws_region", "GH_PAT", "API_KEY", "PGPASSWORD", "BASIC_AUTH"].every(
 		looksLikeCredential,
 	) && ["SENTRY_DSN", "PGHOST", "AUTHOR", "PATTERN", "REGION", "API_URL"].every(name => !looksLikeCredential(name)),
 );
-const e2bOpen = PROFILES.find(profile => profile.id === "e2b-open")!;
-const everyProfile = [sandboxed, e2bSandboxed, hardened, e2bOpen, e2bUnknown];
-
-{
-	expect(
-		"setup and MCP servers, commands sandboxed, whatever the name: MCP servers get it, commands do not, and nothing has to be said",
-		[sandboxed, e2bSandboxed].every(
-			profile =>
-				JSON.stringify(secretReach("setup", profile)) === JSON.stringify({ servers: true, commands: "no", note: null }),
-		),
-	);
-	expect(
-		"also the agent's commands, in every profile and whatever the name: MCP servers and commands get it, and nothing has to be said",
-		everyProfile.every(
-			profile =>
-				JSON.stringify(secretReach("agent", profile)) ===
-				JSON.stringify({ servers: true, commands: "yes", note: null }),
-		),
-	);
-	for (const [label, profile, words] of [
-		["commands not sandboxed", hardened, "run there without Windlass's sandbox"],
-		["commands not sandboxed until untrusted content arrives", e2bOpen, "run there without Windlass's sandbox"],
-		["a sandbox of which nothing is promised", e2bUnknown, "has not been established"],
-	] as const) {
-		const reach = secretReach("setup", profile);
-		expect(
-			`setup and MCP servers, ${label}: only the setup command gets it, whatever the name, and the sentence says that a command could read it from Windlass's process`,
-			!reach.servers &&
-				reach.commands === "no" &&
-				(reach.note ?? "").includes(words) &&
-				(reach.note ?? "").includes("from Windlass's own process") &&
-				(reach.note ?? "").endsWith("Only the setup command gets it."),
-		);
-	}
-}
-
 const held = [
 	{ name: "NPM_TOKEN", scope: "setup" as const, value: made() },
 	{ name: "SENTRY_DSN", scope: "setup" as const, value: made() },
@@ -252,54 +201,29 @@ expect(
 					(!inSandbox || handed.passEnv.includes(name) || !looksLikeCredential(name)),
 			),
 		);
-	for (const profile of [sandboxed, e2bSandboxed]) {
-		const handed = windlassEnvironment(held, profile);
-		expect(
-			`in ${profile.name}, Windlass is handed every secret, with the names of the first scope to withhold and the credential-looking names of the second to pass`,
-			sorted(Object.keys(handed.env)) === "DEPLOY_KEY,NPM_TOKEN,PREVIEW_HOST,SENTRY_DSN" &&
-				sorted(handed.withholdEnv) === "NPM_TOKEN,SENTRY_DSN" &&
-				sorted(handed.passEnv) === "DEPLOY_KEY",
-		);
-		expect(
-			"so a sandboxed command gets exactly the second scope, and so would one that ran without the sandbox",
-			commandGets(handed, true) === "DEPLOY_KEY,PREVIEW_HOST" &&
-				commandGets(handed, false) === "DEPLOY_KEY,PREVIEW_HOST",
-		);
-		expect(
-			"and the values are the saved ones",
-			held.every(secret => handed.env[secret.name] === secret.value),
-		);
-	}
-	for (const profile of [hardened, e2bOpen, e2bUnknown]) {
-		const handed = windlassEnvironment(held, profile);
-		expect(
-			`in ${profile.name}, where a withheld variable could be read all the same, Windlass is handed only what is also for commands, and nothing to withhold`,
-			sorted(Object.keys(handed.env)) === "DEPLOY_KEY,PREVIEW_HOST" &&
-				handed.withholdEnv.length === 0 &&
-				sorted(handed.passEnv) === "DEPLOY_KEY",
-		);
-		expect(
-			"so a command gets the second scope there with the sandbox and without",
-			commandGets(handed, true) === "DEPLOY_KEY,PREVIEW_HOST" &&
-				commandGets(handed, false) === "DEPLOY_KEY,PREVIEW_HOST",
-		);
-	}
+	const handed = windlassEnvironment(held);
 	expect(
-		"whatever is named to withhold or to pass is in the environment, and no name is in both lists",
-		everyProfile.every(profile => {
-			const handed = windlassEnvironment(held, profile);
-			return (
-				[...handed.withholdEnv, ...handed.passEnv].every(name => name in handed.env) &&
-				!handed.withholdEnv.some(name => handed.passEnv.includes(name))
-			);
-		}),
+		"Windlass is handed every secret, with the names of the first scope to withhold and the credential-looking names of the second to pass",
+		sorted(Object.keys(handed.env)) === "DEPLOY_KEY,NPM_TOKEN,PREVIEW_HOST,SENTRY_DSN" &&
+			sorted(handed.withholdEnv) === "NPM_TOKEN,SENTRY_DSN" &&
+			sorted(handed.passEnv) === "DEPLOY_KEY",
 	);
 	expect(
-		"a saved secret that is kept from MCP servers is said with its reason, one that is handed over or not saved is not",
-		withheldFromServers("SENTRY_DSN", held, sandboxed) === null &&
-			withheldFromServers("OTHER", held, sandboxed) === null &&
-			(withheldFromServers("SENTRY_DSN", held, hardened) ?? "").includes("from Windlass's own process") &&
-			withheldFromServers("DEPLOY_KEY", held, hardened) === null,
+		"so a command's environment gets exactly the second scope, whether or not Windlass confines it",
+		commandGets(handed, true) === "DEPLOY_KEY,PREVIEW_HOST" && commandGets(handed, false) === "DEPLOY_KEY,PREVIEW_HOST",
+	);
+	expect(
+		"and the values are the saved ones",
+		held.every(secret => handed.env[secret.name] === secret.value),
+	);
+	expect(
+		"whatever is named to withhold or to pass is in the environment, and no name is in both lists",
+		[...handed.withholdEnv, ...handed.passEnv].every(name => name in handed.env) &&
+			!handed.withholdEnv.some(name => handed.passEnv.includes(name)),
+	);
+	expect(
+		"where secrets are saved it is said once that a command could still read one kept from its environment",
+		/kept out of the commands' environment/.test(SERVER_SECRET_NOTE) && /could still read it/.test(SERVER_SECRET_NOTE),
 	);
 }
 
@@ -492,24 +416,22 @@ expect(
 			project: "github:7101",
 		},
 	];
-	const listed = listedSecrets(rows, sandboxed);
+	const listed = listedSecrets(rows);
 	expect(
-		"the list has the name, the scope, the time and what it reaches",
-		listed.profile === sandboxed.id &&
-			listed.secrets.length === 1 &&
+		"the list has the name, the scope and the time",
+		listed.secrets.length === 1 &&
 			listed.secrets[0]!.name === "NPM_TOKEN" &&
 			listed.secrets[0]!.scope === "setup" &&
-			listed.secrets[0]!.updatedAt === 1_700_000_000_000 &&
-			listed.secrets[0]!.reach.servers,
+			listed.secrets[0]!.updatedAt === 1_700_000_000_000,
 	);
 	expect(
 		"and nothing else of a row: no value, sealed or not",
 		!JSON.stringify(listed).includes(secret) &&
-			Object.keys(listed.secrets[0]!).sort().join() === "name,reach,scope,updatedAt",
+			Object.keys(listed.secrets[0]!).sort().join() === "name,scope,updatedAt",
 	);
 	expect(
 		"a scope it does not know is listed as the narrower one",
-		listedSecrets([{ name: "X_TOKEN", scope: "everything", updated_at: 1 }], sandboxed).secrets[0]!.scope === "setup",
+		listedSecrets([{ name: "X_TOKEN", scope: "everything", updated_at: 1 }]).secrets[0]!.scope === "setup",
 	);
 }
 

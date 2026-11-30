@@ -202,12 +202,25 @@ async function run() {
 			const text = (lead?.text as { text: string } | undefined)?.text ?? "";
 			return text.startsWith("*") ? text.slice(text.indexOf("\n") + 1) : text;
 		};
+		/**
+		 * A Slack request's text is someone else's to the platform, and every agent runs its commands directly: the
+		 * item's first turn stops and asks. Its owner runs it anyway.
+		 */
+		const runAnyway = async (id: string) => {
+			const stop = await until(`the stop of ${id} for someone else's text`, async () => {
+				const question = (await member.item(id)).question;
+				return question?.kind === "turn_refused" ? question : undefined;
+			});
+			assert.deepEqual(stop.choices.map(choice => choice.id).sort(), ["give_up", "run_anyway"]);
+			await member.actOnItem({ id, action: { kind: "answer", question: stop.id, choice: "run_anyway" } });
+		};
 		const plan = await until("mention item", async () => (await items())[0]);
 		assert.equal(plan.mode, "orchestrate");
 		assert.equal(plan.repository.id, repo.id);
 		const planStatus = await statusMessage(plan.id);
 		assert.equal(planStatus.thread, request.event.thread_ts);
 		assert.ok(planStatus.text.startsWith("Slow filing: "), "the status message names the item");
+		await runAnyway(plan.id);
 		const proposal = await receipt(plan.id, "waiting for approval here");
 		assert.equal(proposal.thread, request.event.thread_ts);
 		assert.ok(
@@ -295,6 +308,7 @@ async function run() {
 		);
 		await ack(send(singleAsk));
 		const single = await until("one-implementer item", async () => (await items()).find(i => i.id !== plan.id));
+		await runAnyway(single.id);
 		const plansIn = (thread: string, id: string) =>
 			about(id).filter(m => m.thread === thread && m.text.includes(", plan ready"));
 		const suggestion = await until(
@@ -476,6 +490,7 @@ async function run() {
 		const root = await statusMessage(quick.id);
 		assert.equal(root.thread, null);
 		assert.ok(root.text.startsWith("Fix café: "), "the channel sees what was asked");
+		await runAnyway(quick.id);
 		const opened = await receipt(quick.id, "is open;");
 		assert.equal(opened.thread, root.ts);
 		// The cancelled plan item may have opened its feature PR first: merge the quick item's own PR.
@@ -498,7 +513,6 @@ async function run() {
 			"status message merged",
 			async () => root.text.includes("Done: ") && JSON.stringify(root.blocks).includes("🟢"),
 		);
-		await member.saveRepositoryDefaults({ repositoryId: repo.id, profile: "docker-hardened" });
 		// Link-only mode: no question text in the channel, but the choice buttons stay.
 		assert.equal(
 			(

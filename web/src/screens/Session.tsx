@@ -211,12 +211,10 @@ function BarPublishButton({ summary }: { summary: SessionSummary }) {
 
 /** The model and the mode, after what runs the session. */
 function CrumbModel({ summary }: { summary: SessionSummary }) {
-	const { platform } = useApp();
-	const profile = platform.info?.profiles.find(one => one.id === summary.profile);
 	return (
 		<>
 			<span>{sessionModelWords(summary)}</span>
-			{profile ? <span>{currentMode(summary, profile).name}</span> : null}
+			<span>{currentMode(summary).name}</span>
 		</>
 	);
 }
@@ -666,7 +664,7 @@ export function Session({
 								: undefined
 						}
 						harness={summary.capabilities.models === "harness" ? HARNESS_NAMES[summary.harness ?? "windlass"] : null}
-						modes={sessionModes(summary, profile)}
+						modes={sessionModes(summary)}
 						mode={summary.mode}
 						onMode={setMode}
 						planMode={summary.capabilities.planMode ? { on: planMode, onChange: setPlanMode } : null}

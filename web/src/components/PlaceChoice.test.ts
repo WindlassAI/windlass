@@ -1,14 +1,11 @@
-/** The harnesses the composer offers on a machine, for an agent and for a work item, and the profiles an item of each runs in. */
+/** The harnesses the composer offers on a machine, for an agent and for a work item. */
 import type { MachineSummary } from "@contract";
 import { afterEach, describe, expect, it } from "vitest";
 import { OPENCODE } from "../../../server/src/sandbox/harnesses.js";
 import { agentChoices } from "../lib/subtask-agents";
-import { itemAgentLine, itemHarnesses, itemProfilesHere, offeredHarnesses, onPullRequest } from "./PlaceChoice";
+import { itemAgentLine, itemHarnesses, offeredHarnesses, onPullRequest } from "./PlaceChoice";
 
-const machine = (
-	harnesses: { id: string; signIn: string; modes?: string[] }[],
-	profiles = ["docker-hardened", "docker-windlass-sandbox"],
-) =>
+const machine = (harnesses: { id: string; signIn: string; modes?: string[] }[]) =>
 	({
 		machineId: "m_1",
 		name: "Bench",
@@ -19,7 +16,7 @@ const machine = (
 			...(h.signIn === "token" && h.id === "claude" && { method: "subscription" }),
 			...h,
 		})),
-		profiles: profiles.map(id => ({ id, available: true })),
+		profile: { id: "docker-hardened", available: true },
 	}) as unknown as MachineSummary;
 
 describe("itemHarnesses", () => {
@@ -58,52 +55,14 @@ describe("itemHarnesses", () => {
 	});
 });
 
-describe("itemProfilesHere", () => {
-	it("runs a Codex item in Codex's sandbox first, once its probe passed, and on Docker, hardened", () => {
-		expect(
-			itemProfilesHere(
-				machine([{ id: "codex", signIn: "token", modes: ["agent-full-access", "read-only", "workspace-write"] }]),
-				"codex",
-			),
-		).toEqual(["docker-windlass-sandbox", "docker-hardened"]);
-		expect(
-			itemProfilesHere(machine([{ id: "codex", signIn: "token", modes: ["agent-full-access"] }]), "codex"),
-		).toEqual(["docker-hardened"]);
-		expect(
-			itemProfilesHere(
-				machine([{ id: "codex", signIn: "token", modes: ["workspace-write"] }], ["docker-hardened"]),
-				"codex",
-			),
-		).toEqual(["docker-hardened"]);
-	});
-
-	it("runs Claude Code and OpenCode items only on Docker, hardened", () => {
-		const bench = machine([{ id: "claude", signIn: "token" }]);
-		expect(itemProfilesHere(bench, "claude")).toEqual(["docker-hardened"]);
-		expect(
-			itemProfilesHere(machine([{ id: "claude", signIn: "token" }], ["docker-windlass-sandbox"]), "claude"),
-		).toEqual([]);
-	});
-});
-
 describe("itemAgentLine", () => {
-	it("says Codex works without asking only in Open isolation", () => {
-		expect(itemAgentLine("codex", "docker-hardened")).toMatch(
-			/^Codex works in Open isolation, without asking, and runs Quick\./,
-		);
-		expect(itemAgentLine("codex", "docker-windlass-sandbox")).toMatch(
-			/^Codex works in its own sandbox, without network, and runs Quick\. A request to leave the sandbox ends the step\./,
-		);
-		expect(itemAgentLine("claude", "docker-hardened")).toMatch(/^Claude Code works in Open isolation, without asking/);
+	it("says every machine agent works without asking", () => {
+		expect(itemAgentLine("codex")).toMatch(/^Codex works without asking, and runs Quick\./);
+		expect(itemAgentLine("claude")).toMatch(/^Claude Code works without asking, and runs Quick\./);
 	});
-	it("says the platform runs the repository's saved checks for every machine agent, in its own sandbox too", () => {
+	it("says the platform runs the repository's saved checks for every machine agent", () => {
 		for (const harness of ["claude", "opencode", "codex"] as const)
-			expect(itemAgentLine(harness, "docker-hardened")).toMatch(
-				/The platform runs your repository's saved checks when it ends a turn/,
-			);
-		expect(itemAgentLine("codex", "docker-windlass-sandbox")).toMatch(
-			/The platform runs your repository's saved checks when it ends a turn/,
-		);
+			expect(itemAgentLine(harness)).toMatch(/The platform runs your repository's saved checks when it ends a turn/);
 	});
 });
 
@@ -116,9 +75,7 @@ describe("itemAgentLine, by the agent's checks flag", () => {
 
 	it("says nothing of the checks for an agent whose engine runs them", () => {
 		OPENCODE.capabilities = Object.freeze({ ...kept, checks: "required" as const });
-		expect(itemAgentLine("opencode", "docker-hardened")).toBe(
-			"OpenCode works in Open isolation, without asking, and runs Quick.",
-		);
+		expect(itemAgentLine("opencode")).toBe("OpenCode works without asking, and runs Quick.");
 		expect(onPullRequest("opencode")).toBe("");
 		expect(onPullRequest("claude")).toBe(
 			" The platform runs this repository's saved checks when it ends a turn, and CI's result is on the pull request.",

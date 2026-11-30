@@ -273,7 +273,7 @@ export async function sessionServers(c: Ctx, meta: SessionMeta): Promise<Session
 	const approvals = known.some(server => server.origin !== "user") ? await serverApprovals.of(c, meta) : [];
 	const project = projectOf(meta);
 	const context: ServerQuestionContext = {
-		profile: sandboxes.profile(meta.profile),
+		profile: sandboxes.profile(),
 		demo: meta.demo,
 		dataInSandbox: await privateSessionData(meta, sandboxes, meta.sandboxId),
 		project,
@@ -283,10 +283,7 @@ export async function sessionServers(c: Ctx, meta: SessionMeta): Promise<Session
 	const view = serversView(project, known, approvals, forgettingWords(context), server =>
 		serverPanelWords(server, context),
 	);
-	// Why a server of the user's own that reads an account's secret does not start here, where that is so.
-	return known.some(server => server.origin === "user")
-		? { ...view, accountSecrets: meta.accountSecrets ?? null }
-		: view;
+	return view;
 }
 
 // A tool-call question may interrupt this question and requeue it with a fresh timeout.

@@ -18,12 +18,10 @@ Two terms used throughout:
 - **Saved for a repository** means kept in the user's `user` actor under GitHub's id for the repository (a
   rename keeps it), never read from the repository itself, where an agent can edit files. A session on a
   pasted address, or on no repository, has no setup command, checks or secrets of a repository.
-- **Unsandboxed profiles** are `docker-hardened`, `e2b-open`, and E2B before its sandbox check has passed.
-  There a command the agent runs is outside Windlass's command sandbox and runs as Windlass's user, so it can
-  read Windlass's environment through `/proc`, write Windlass's configuration file in the sandbox, and write
-  on the engine's connection to the platform (Windlass's standard output). In the sandboxed profiles
-  (`docker-windlass-sandbox`, E2B with its sandbox promised) a command sees no process but its own and can do
-  none of this. Where a promise does not hold by construction, the platform does not rely on it.
+- **Commands are not confined inside a sandbox.** A command the agent runs runs as the agent's own user in
+  the container or microVM, so it can read Windlass's environment through `/proc`, write Windlass's
+  configuration file in the sandbox, and write on the engine's connection to the platform (Windlass's standard
+  output). Where a promise does not hold by construction, the platform does not rely on it.
 
 ## GitHub
 
@@ -314,7 +312,7 @@ support takes the plain clone path.
 3. GitHub emails each installation owner. Each installation keeps its current permissions until its owner approves the update.
 4. For a personal installation, open **Settings → Applications → Installed GitHub Apps → *your App* → Configure** and accept the request at the top. For an organization installation, open **Organization settings → GitHub Apps → *your App* → Configure** and accept there as well. Repeat for every installation.
 5. GitHub sends `installation.new_permissions_accepted`. Windlass logs the delivery and posts on the next verification. Before approval, the item logs one permission message per run and still hands over its verdict, comment and review request.
-6. Optionally require `windlass/verified` in a repository's branch protection rule or ruleset and select your App as its source. Enable auto-merge separately if desired.
+6. Optionally require `windlass/verified` in a repository's branch protection rule or ruleset and select your App as its source.
 
 [GitHub's installation permission approval guide](https://docs.github.com/en/apps/using-github-apps/approving-updated-permissions-for-a-github-app)
 
@@ -326,8 +324,8 @@ panel's own code and per-step tokens (`server/src/github/publish.ts`). The tools
 
 | Tool | Does | Asked about |
 |---|---|---|
-| `publish` | commit, push the session's branch, open its pull request (or push to the open one and set the call's title and description; the title is the commit message when none is given). A person's session only | yes, unless the session lets the agent publish without asking; always in unsandboxed profiles |
-| `push` | commit with the agent's message and push the session's branch, as often as it likes; no pull request | never, in any profile |
+| `publish` | commit, push the session's branch, open its pull request (or push to the open one and set the call's title and description; the title is the commit message when none is given). A person's session only | yes, every time |
+| `push` | commit with the agent's message and push the session's branch, as often as it likes; no pull request | never |
 | `fetch_base` | fetch the base branch as `origin/<base>` and the session's branch as GitHub has it as `origin/<branch>`, with a read-only token, for a rebase or merge | never |
 | `report` | a work item's agent files what it did, in place of `publish` ([Work items](work-items.md)) | — |
 
@@ -378,16 +376,14 @@ panel's own code and per-step tokens (`server/src/github/publish.ts`). The tools
   Workflows permission). Frequent pushes mean frequent CI.
 - **The user's question** for `publish`, where tool calls' questions go: "Allow the agent to open a pull
   request?" (or "... to push to pull request #12?") with repository, branch and base, commit message, title and
-  description; "Allow once", "Allow for this session", "Don't allow", and a note for the agent. No answer within
-  `WLP_QUESTION_TIMEOUT_MS` declines; the agent is told, and the turn goes on. In unsandboxed profiles a command
-  could have made the call, so every request is asked, says so, and offers no "Allow for this session"; `push`
-  and `fetch_base` stay unasked there, since a forged one only pushes the workspace (which the command could
-  change anyway) to the session's branch. That row is from reading the connection's design; a forged host call
-  has not been tried.
-- **"Let the agent publish without asking"** (`SessionSummary.publishUnasked`) is set in the launch form once a
-  repository is picked, in the panel under "Pull request", or by "Allow for this session". It is per session,
-  not saved with the repository like the setup command and secrets: it is a permission given to an agent, and
-  saved per repository it would hold for later sessions nobody decided it for.
+  description; "Allow once", "Don't allow", and a note for the agent. No answer within
+  `WLP_QUESTION_TIMEOUT_MS` declines; the agent is told, and the turn goes on. An agent's commands run directly in
+  the sandbox, so a command could have made the call: every request is asked, says so, and offers no way to allow
+  the rest of the session (`PUBLISH_ASKS_EVERY_TIME`, `server/src/agent-publish.ts`). `push` and `fetch_base` stay
+  unasked, since a forged one only pushes the workspace (which the command could change anyway) to the session's
+  branch. That is from reading the connection's design; a forged host call has not been tried.
+- **No session lets the agent publish without asking.** `publishUnasked` is still accepted from clients that send
+  it at launch, and ignored; `setPublishUnasked` refuses to turn it on.
 - **Timeline lines**, one per call. A publish's starts with who allowed it ("The agent asked to publish, and
   you allowed it once. Opened pull request #12 …"), or says it was not allowed or why it failed. A push's names
   the branch and commit and what the pull request's description reports ("… its description reports: 2 checks
@@ -766,18 +762,16 @@ shows them again.
   and sends both lists with every `session/new` and `session/resume` (names only, not stored): every
   setup-and-servers secret goes in `withholdEnv`, and a commands secret with a credential-looking name in
   `passEnv` (`windlassEnvironment`). `looksLikeCredential` mirrors Windlass's filter, and
-  `scripts/secrets-check.ts` compares them when Windlass's source is beside this repository. In sandboxed profiles
-  this is exact: a command neither gets a withheld variable nor can read Windlass's process.
-- **Unsandboxed profiles.** A command could read a withheld value from Windlass's environment, so a secret not
-  for commands stays out of it altogether, and MCP servers go without:
+  `scripts/secrets-check.ts` compares them when Windlass's source is beside this repository.
+- **What withholding is worth.** It keeps a secret out of a command's environment and no more: a command runs as
+  Windlass's user and could read a withheld value from Windlass's own process. Secrets says so once, where they
+  are saved (`SERVER_SECRET_NOTE`):
 
-  | The secret | Sandboxed profiles | Unsandboxed profiles |
-  |---|---|---|
-  | setup and MCP servers, any name (`NPM_TOKEN`, `SENTRY_DSN`) | setup command, MCP servers | setup command only |
-  | also the agent's commands, any name (`PREVIEW_HOST`, `DEPLOY_KEY`) | setup command, MCP servers, commands | setup command, MCP servers, commands, also the ones Windlass sandboxes again once content from the web or an MCP server is in the conversation |
+  | The secret | Reaches |
+  |---|---|
+  | setup and MCP servers, any name (`NPM_TOKEN`, `SENTRY_DSN`) | setup command, MCP servers; kept out of commands' environment, which a command could get around |
+  | also the agent's commands, any name (`PREVIEW_HOST`, `DEPLOY_KEY`) | setup command, MCP servers, commands |
 
-  Where a secret reaches less than its scope, the list says why for the session's sandbox or the one chosen in
-  the launch form (`secretReach`). Not promised there: that an MCP server gets nothing it is not meant to.
 - **When a change applies.** Secrets are read when a turn starts, and Windlass starts per turn, so servers and
   commands see a change from the next turn (a running turn keeps its own); the setup command, in sandboxes made
   after it. Deleting takes back nothing setup already made of a value.
@@ -824,15 +818,13 @@ call questions go.
   One reported mid-turn (`_windlass/mcp_changed`) is asked without holding the turn: approved, it starts at once
   and the model gets its tools next step; unanswered, the question ends with the turn. A tool call's question goes
   first; a server's question then comes back with its full time.
-- **The question's first sentence** explains Windlass's "runs outside the sandbox, with your permissions" for the
-  profile (`server/src/server-question.ts`): the server is a process in the sandbox machine outside Windlass's
-  command sandbox, with network and access to Windlass's data directory, where the turn's token file is.
+- **The question's first sentence** says where the server runs (`server/src/server-question.ts`): it is a
+  process in the sandbox machine, as the agent's commands are, with network and access to Windlass's data
+  directory, where the turn's token file is.
 
-  | Profile | The question's first sentence |
-  |---|---|
-  | commands sandboxed by Windlass | "It runs in this session's container, but outside Windlass's sandbox around commands: unlike the agent's commands, it has the network and can read Windlass's own data, including the session's access token, which lasts about an hour and cannot be renewed." |
-  | Docker, hardened | "It runs in this session's container, as the agent's commands do here: like them, it has the network and can read Windlass's own data, including ..." |
-  | E2B before its check has passed | "It runs in this session's microVM and is never inside Windlass's sandbox around commands, whether or not that sandbox works here: it has the network and can read Windlass's own data, including ..." |
+  "It runs in this session's container, as the agent's commands do here: like them, it has the network and can
+  read Windlass's own data, including the session's access token and any replacement during the turn. Each token
+  lasts about an hour from issue." On E2B it says "microVM".
 
   A demo session has no access token, and its question says that instead.
 - **Outcome lines** say the server started with how many tools (the agent has them from this turn), or that it
@@ -882,9 +874,9 @@ call questions go.
   they share Windlass's data". A `docker-hardened` sandbox has a data volume of its own
   ([machines](machines.md#per-session-data-volumes)), so there, as on E2B, Windlass's record stays in the
   sandbox and the platform's record is what the user's other sessions go by.
-- **Tool calls.** Sandboxed profiles ask before every MCP tool call, through the platform's question. In the
-  hardened profile the first call runs unasked; its result is untrusted content, so from then on Windlass asks
-  before unsandboxable commands and the next MCP call. Only for the user's own servers can the platform answer,
+- **Tool calls.** In `ask` Windlass asks before every MCP tool call, through the platform's question; in `full`,
+  the mode a session starts in and an item's, it asks about none. A server's result does not change that partway
+  through a turn (Windlass's taint rule is off). Only for the user's own servers can the platform answer,
   where the user said so ([Account settings](#account-settings)).
 
 ```sh
@@ -980,19 +972,16 @@ from a repository (a repository's are in `.windlass/config.json`: [A project's M
 
   | Agent | How | Remote (`url`) | Local (`command`) |
   | --- | --- | --- | --- |
-  | Windlass | its configuration file (below) | every profile; asked about as the person set | every profile; asked about as the person set |
-  | OpenCode | `session/new`'s `mcpServers` (`server/src/sandbox/acp-servers.ts`), not through `wlp-acp-mcp` | Open, hosted and machine: only servers set to run without asking; on a hosted sandbox limited to named hosts, only at a host it reaches (or the sandbox's loopback) | the same, without the host check: OpenCode has no command sandbox of its own, so the server can do no more than its commands |
+  | Windlass | its configuration file (below) | everywhere; asked about as the person set | everywhere; asked about as the person set |
+  | OpenCode | `session/new`'s `mcpServers` (`server/src/sandbox/acp-servers.ts`), not through `wlp-acp-mcp` | hosted and machine: only servers set to run without asking; on a hosted sandbox limited to named hosts, only at a host it reaches (or the sandbox's loopback) | the same, without the host check: the server runs where OpenCode's commands run, so it can do no more than they can |
   | Claude Code | none | its image's managed settings allow only the platform's server (`allowManagedMcpServersOnly`) | the same |
-  | Codex | none | `requirements.toml` allows only the platform's server: Codex starts an MCP server outside its command sandbox | the same |
+  | Codex | none | `requirements.toml` allows only the platform's server | the same |
 
   OpenCode cannot be held to asking before a server's tools ([Known limitations](known-limitations.md)), so it gets
-  only the servers set to run without asking, and none while the conversation holds text from someone else the
-  platform put into a prompt (`sessionHoldsOutsideText`, the rule `request_secret` goes by; text OpenCode reads
-  itself is not seen). Planning, plan critic, summary, readiness and review turns get none for any agent, nor the values they read
+  only the servers set to run without asking. Planning, plan critic, summary, readiness and review turns get none for any agent, nor the values they read
   (`turnTakesOwnServers`). For OpenCode the platform declares its own server first, then the person's, each with
   `${NAME}` in `env` and `headers` read only from the secrets its commands get: those for commands granted to the
-  session (`request_secret`), the repository's in a repository's session. It is never handed them on a profile whose
-  command sandbox is Windlass's. It leaves out, with a line in the timeline:
+  session (`request_secret`), the repository's in a repository's session. It leaves out, with a line in the timeline:
   - a server set to be asked about (said once a session);
   - one whose name could pass for the platform's (`windlass`, or beginning with `windlass_platform`, read as OpenCode
     names tools: `<server>_<tool>`, any character but a letter, digit, `_` or `-` as `_`), or under which a tool would
@@ -1035,12 +1024,10 @@ from a repository (a repository's are in `.windlass/config.json`: [A project's M
   deleted server stops starting; a running turn keeps its own. The page says so.
 - **Starting is never asked about** (Windlass asks only for a project's servers), so what such a server gets is
   stated on the settings page, in the dialog before saving, and first in the question about a project's server
-  (`personalServerReach`, `server/src/server-question.ts`), per sandbox the deployment can run: "It runs in a
-  session's container, but outside Windlass's sandbox around commands: unlike the agent's commands, it has the
-  network and can read Windlass's own data, including the session's access token, which lasts about an hour and
-  cannot be renewed."
-- **Tool calls without a question.** Sandboxed profiles ask before each MCP tool call, and every profile asks
-  once untrusted content (a server's first result) is in the conversation. A per-server setting, on for a newly added server (`NEW_SERVER_UNASKED`, `server/src/contract/account.ts`; one saved before keeps its own, and a change that leaves it out keeps it),
+  (`personalServerReach`, `server/src/server-question.ts`), for the deployment's Hosted sandbox: "It runs in a
+  session's container, as the agent's commands do here: like them, it has the network and can read Windlass's
+  own data, including the session's access token and any replacement during the turn."
+- **Tool calls without a question.** In `ask` Windlass asks before each MCP tool call. A per-server setting, on for a newly added server (`NEW_SERVER_UNASKED`, `server/src/contract/account.ts`; one saved before keeps its own, and a change that leaves it out keeps it),
   lets its tools run without asking (`PersonalServer.unasked`, a column, never a definition key): Windlass still
   asks, and the sandbox layer answers "once" per call as for the publish tool (`permission`,
   `server/src/sandbox/turn.ts`), with a line under the call: "Allowed for you without asking: your settings let
@@ -1055,11 +1042,11 @@ from a repository (a repository's are in `.windlass/config.json`: [A project's M
     server, or one with the setting off, stops being answered from the next turn.
   - *Trust*: the setting is not `untrusted: false`. Results stay untrusted (the model is told so, and from the
     first result on anything that can send data out is asked again). Since Windlass drops remembered approvals
-    after untrusted content, the platform has it remember nothing and answers every call itself; in
-    `docker-hardened` and `e2b-open`, from the second call on. Trusting output is Windlass's own
+    after untrusted content, the platform has it remember nothing and answers every call itself, from
+    the second call on. Trusting output is Windlass's own
     `"untrusted": false` in the definition, a separate decision.
   - *The risk* is said in the dialog before saving: nothing stops to ask if something the agent read talks it
-    into misusing that server's tools, which run outside the command sandbox with network.
+    into misusing that server's tools, which run in the sandbox with its network.
   - A subagent's call is still asked.
 - **No credentials in a definition.** It is stored unencrypted, shown on the page, written into a sandbox file
   and shown in the session panel. The dialog says to save credentials as secrets read as `${NAME}`, and flags an

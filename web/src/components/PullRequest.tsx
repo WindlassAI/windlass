@@ -30,7 +30,6 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { BranchName } from "./BranchName";
 import { PROVIDER_NAMES, ProviderIcon } from "./ProviderIcon";
 import { hostWords, requestNumber } from "../lib/host";
-import { acpHarnessName } from "../lib/acp";
 import { relativeTime } from "../lib/format";
 import { useApp, useAuth } from "../state/app";
 import { useNow } from "../state/hooks";
@@ -39,13 +38,9 @@ import { setPanelHidden, setPublishFeedback, usePanelHidden, usePublishRequests 
 import { ContinueButton, stackChoice } from "./ContinueSession";
 import { Dialog } from "./Dialog";
 import { CrossIcon, ExternalIcon, InfoIcon, MergedIcon, PullRequestIcon, RefreshIcon, WarnIcon } from "./Icons";
-import { Check } from "./ui/Check";
 import { Tooltip } from "./ui/Tooltip";
+import { PUBLISH_ASKS_EVERY_TIME } from "../../../server/src/agent-publish.js";
 import { Loading, SkeletonLines } from "./ui";
-
-/** What letting the agent publish without asking means, in one sentence, as the panel says it. */
-export const PUBLISH_UNASKED_MEANS =
-	"The agent may have the platform open or update this session's pull request, with the agent's title and description, without you being asked each time.";
 
 /** In the place of the way out, on an item's second reviewer: the server takes no push or pull request from it. */
 export const REVIEWER_PUBLISHES_NOTHING =
@@ -57,27 +52,8 @@ export const REVIEWER_PUBLISHES_NOTHING =
  */
 export const AGENT_PUSH_MEANS = "It can push its own branch at any time, which runs your CI with its secrets.";
 
-/**
- * Why the setting cannot be on in a sandbox of `profile`, or null where it can: only where Windlass
- * sandboxes every command the agent runs. Elsewhere a command could ask in the agent's name, so the
- * server asks about every request and refuses the setting (`publishUnaskedProblem` there).
- */
-export function publishAlwaysAsked(
-	profile: Pick<SandboxProfile, "approval" | "commandNetwork" | "commandsCanReadAccessToken">,
-): string | null {
-	if (profile.approval === "full")
-		return "In this sandbox the agent's commands run outside Windlass's sandbox, and one of them could ask in the agent's name.";
-	if (profile.commandNetwork || profile.commandsCanReadAccessToken)
-		return "In this sandbox it is not established that Windlass's sandbox holds the agent's commands, and one of them could then ask in the agent's name.";
-	return null;
-}
-
-/**
- * Why an agent that reaches the platform's tools over MCP (Claude Code, OpenCode, Codex) is asked about
- * every publish, whatever the profile: the server refuses the setting for it (`publishAsksEveryTime` there).
- */
-export const publishAskedOverMcp = (agent: string) =>
-	`${agent} reaches its publish tool from inside the sandbox, where any process could call it in the agent's name.`;
+/** Why every publish is asked about, whatever the agent: the server's own sentence (`PUBLISH_ASKS_EVERY_TIME`). */
+export const PUBLISH_ASKED = PUBLISH_ASKS_EVERY_TIME;
 
 /** "ⓘ": the longer sentences behind a short label, on hover and on focus. */
 function More({ children }: { children: string }) {
@@ -90,84 +66,22 @@ function More({ children }: { children: string }) {
 	);
 }
 
-/**
- * The setting itself: on or off, in one line, with what it means behind an ⓘ. Where it cannot be on, what
- * holds instead stands in its place, with why behind the ⓘ.
- */
-export function PublishUnaskedCheck({
-	checked,
-	disabled,
-	onChange,
-	profile,
-	agent = null,
-}: {
-	checked: boolean;
-	disabled: boolean;
-	onChange(checked: boolean): void;
-	profile: SandboxProfile | null;
-	agent?: string | null;
-}) {
-	const asked = agent !== null ? publishAskedOverMcp(agent) : profile === null ? null : publishAlwaysAsked(profile);
-	if (asked !== null) {
-		return (
-			<p className="check-text gh-asked">
-				<span className="check-name">
-					You're asked each time it publishes <More>{`${asked} ${AGENT_PUSH_MEANS}`}</More>
-				</span>
-			</p>
-		);
-	}
+/** What holds for an agent's requests to publish, in one line, with why behind an ⓘ. */
+export function PublishAsked() {
 	return (
-		<Check checked={checked} disabled={disabled} onChange={on => onChange(on)}>
+		<p className="check-text gh-asked">
 			<span className="check-name">
-				Let the agent open and update it <More>{`${PUBLISH_UNASKED_MEANS} ${AGENT_PUSH_MEANS}`}</More>
+				You're asked each time it publishes <More>{`${PUBLISH_ASKED} ${AGENT_PUSH_MEANS}`}</More>
 			</span>
-		</Check>
+		</p>
 	);
 }
 
-/** The setting of a session that exists: changed at once, and the session's summary says what it is. */
-function AgentPublishing({
-	sessionId,
-	summary,
-	profile,
-}: {
-	sessionId: string;
-	summary: SessionSummary;
-	profile: SandboxProfile;
-}) {
-	const { client, explain } = useApp();
-	const auth = useAuth();
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-	const set = (unasked: boolean) => {
-		setBusy(true);
-		setError(null);
-		client
-			.session(auth, sessionId)
-			.setPublishUnasked(unasked)
-			.then(
-				() => setBusy(false),
-				(failure: unknown) => {
-					setError(explain(failure));
-					setBusy(false);
-				},
-			);
-	};
+/** In a session that exists: the same line. */
+function AgentPublishing() {
 	return (
 		<div className="gh-agent">
-			<PublishUnaskedCheck
-				checked={summary.publishUnasked === true}
-				disabled={busy}
-				onChange={set}
-				profile={profile}
-				agent={acpHarnessName(summary)}
-			/>
-			{error ? (
-				<p className="panel-empty tone-bad" role="alert">
-					<WarnIcon size={13} /> {error}
-				</p>
-			) : null}
+			<PublishAsked />
 		</div>
 	);
 }
@@ -381,7 +295,6 @@ function PublishDialog({
 export function PullRequestSection({
 	sessionId,
 	summary,
-	profile,
 	turnsEnded,
 	files,
 	onPublished,
@@ -592,7 +505,7 @@ export function PullRequestSection({
 					The work item's steps push the work and open or update the pull request.
 				</p>
 			) : (
-				<AgentPublishing sessionId={sessionId} summary={summary} profile={profile} />
+				<AgentPublishing />
 			)}
 			{/* At the page's end, not in the panel: a hidden panel (display: none) would hide the dialog with it. */}
 			{dialog && state && !readOnly

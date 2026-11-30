@@ -39,7 +39,6 @@ const {
 } = await localListeners();
 const ENDPOINT = `http://127.0.0.1:${ENGINE_PORT}`;
 const API = `http://127.0.0.1:${HTTP_PORT}`;
-const PROFILE = "docker-windlass-sandbox" as const;
 const EXPORT_ID = `x_${randomBytes(8).toString("hex")}`;
 const storage = mkdtempSync(join(tmpdir(), "wlp-import-hold-"));
 const env: Record<string, string | undefined> = {
@@ -160,7 +159,7 @@ async function main() {
 		);
 		const { uid } = auth.profile;
 		const user = client.user.getOrCreate([uid], { params: { token: auth.token } });
-		const { id } = await user.createSession({ profile: PROFILE } as never);
+		const { id } = await user.createSession({});
 		const session = client.agentSession.get([uid, id], { params: { token: auth.token } });
 		const turn = async (text: string) => {
 			const before = ((await session.snapshot()) as SessionSnapshot).timeline.filter(
@@ -219,10 +218,7 @@ async function main() {
 			"a held session refuses a turn",
 			(await codeOf(session.prompt({ text: "Not now" } as never))) === "restoring",
 		);
-		expect(
-			"a held account refuses a new session",
-			(await codeOf(user.createSession({ profile: PROFILE } as never))) === "restoring",
-		);
+		expect("a held account refuses a new session", (await codeOf(user.createSession({}))) === "restoring");
 		expect("a held account refuses to delete a session", (await codeOf(user.deleteSession(id))) === "restoring");
 		const read = (await session.snapshot()) as SessionSnapshot;
 		const listed = await user.listSessions();
@@ -284,7 +280,7 @@ async function main() {
 		);
 		await turn("Say hello once released");
 		expect("a released session runs a turn", true);
-		const another = await user.createSession({ profile: PROFILE } as never);
+		const another = await user.createSession({});
 		expect("a released account creates a session", typeof another.id === "string");
 
 		// --- Restored through the create input --------------------------------------------------------

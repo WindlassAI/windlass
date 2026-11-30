@@ -137,15 +137,6 @@ index 77c41de..0b9f3a2 100644
  })
 `;
 
-const MADE_DIFF = `diff --git a/made.txt b/made.txt
-new file mode 100644
-index 0000000..ce01362
---- /dev/null
-+++ b/made.txt
-@@ -0,0 +1 @@
-+hello
-`;
-
 function backoffRecorder() {
 	const events: WindlassEvent[] = [];
 	const startedAt = 1794666100000;
@@ -432,8 +423,6 @@ export const SCRIPTS = {
 	},
 	answer: { events: run("demo-two-turns-in-one-session", 0) },
 	answerAgain: { events: run("demo-two-turns-in-one-session", 1) },
-	sandboxed: { events: run("real-scripted-bwrap"), workspace: { "made.txt": { status: "??", diff: MADE_DIFF } } },
-	refused: { events: run("real-scripted-hardened") },
 	usageLimit: { events: run("demo-a-non-retryable-error-usage-limit") },
 	signedOut: { events: run("demo-a-non-retryable-error-authentication") },
 	cancelled: { events: run("demo-cancel-while-one-tool-is-running") },
@@ -477,8 +466,6 @@ export function chooseScript(text: string, rotation: number): ScriptName {
 		return /subagent/.test(words) ? "subagentNetwork" : "network";
 	if (/subagent/.test(words)) return "subagents";
 	if (/backoff/.test(words)) return "backoff";
-	if (/refus|approv|unattended|without the sandbox/.test(words)) return "refused";
-	if (/sandbox/.test(words)) return "sandboxed";
 	if (/build|slow|long|stop|cancel/.test(words)) return "build";
 	if (/parallel|both files/.test(words)) return "parallel";
 	if (/check/.test(words)) return "checks";

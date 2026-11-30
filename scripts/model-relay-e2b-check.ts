@@ -221,7 +221,7 @@ try {
 	const id = await layer.sandboxes.create({
 		uid: "relay-check",
 		sessionId: `relay-check-${deployment}`,
-		profile: "e2b",
+		profile: "e2b-open",
 	});
 	const handle = await layer.sandboxes.connect(id);
 	expect(

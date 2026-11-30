@@ -99,7 +99,7 @@ async function relayGuest(
 		envs: {},
 		onTimeout: "kill",
 	});
-	return new E2bSandboxHandle(owner, connection, connection.sandboxId, uid, "e2b", "auto", undefined, session);
+	return new E2bSandboxHandle(owner, connection, connection.sandboxId, uid, "e2b-open", undefined, session);
 }
 
 async function machineKeyChecks() {
@@ -880,7 +880,7 @@ const code = async (res: Response) =>
 		} as never);
 		const ready = await sandboxes.modelRelayReady();
 		const line = await sandboxes.prepareModelRelay();
-		const hardened = sandboxes.profiles().find(p => p.id === "docker-hardened")!;
+		const hardened = sandboxes.profile();
 		expect(
 			`hosted Docker with Windlass ${version}: the relay is ${on ? "on" : "off"}, and the profile says so`,
 			ready === on && (hardened.modelRelay === true) === on && /off/.test(line) === !on,

@@ -198,7 +198,7 @@ interface Box {
 	harness?: "claude" | "opencode" | "codex";
 	id: string;
 	sessionId: string;
-	profile: "docker-windlass-sandbox" | "docker-hardened";
+	profile: "docker-hardened";
 	state: "running" | "paused";
 	files: Map<string, string>;
 	/** The engines running in it, which outlive the runner process that started them, as in a container. */
@@ -485,7 +485,7 @@ export class StandInRunner {
 					id: `${this.id.machineId}-${randomBytes(6).toString("hex")}`,
 					sessionId,
 					size: op.args.size,
-					profile: op.args.profile,
+					profile: "docker-hardened",
 					harness: op.args.harness,
 					state: "running",
 					files: new Map(),

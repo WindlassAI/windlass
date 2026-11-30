@@ -160,17 +160,10 @@ try {
 	const boxes = new HostedSandboxes(new DaytonaProvider(fake, settings));
 	assert.equal(boxes.hasSnapshot, undefined);
 	assert.equal(boxes.idleStopMs, 120_000);
-	assert.deepEqual(
-		boxes
-			.profiles()
-			.filter(p => p.available)
-			.map(p => p.id),
-		["daytona"],
-	);
-	assert.equal(boxes.profile("daytona").accessTokenReadable, false);
-	assert.equal(boxes.profile("e2b").available, false);
+	assert.deepEqual([boxes.profile().id, boxes.profile().available], ["daytona", true]);
+	assert.equal(boxes.profile().modelRelay, true);
 	const input = { uid: "alice", sessionId: "test", profile: "daytona" as const, hostedSize: "standard" as const };
-	await assert.rejects(boxes.create({ ...input, profile: "e2b" }), /allow-list/);
+	await assert.rejects(boxes.create({ ...input, profile: "e2b-open" }), /unknown sandbox profile: e2b-open/);
 	const id = await boxes.create(input),
 		vm = fake.machines.get(id)!;
 	assert.deepEqual(vm.labels, {

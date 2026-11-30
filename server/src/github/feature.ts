@@ -1,35 +1,4 @@
-import { mergeKindAllowed, taskKind, type TaskKind } from "../factory/readiness-track.js";
-import { GithubError, GraphqlRefusal, type GithubApp, type Pull } from "./app.js";
-import { ciState, readCi, type CiTarget } from "./ci.js";
-
-/** Called under the item write queue, after checking its review, feedback and repository setting. */
-export async function mergeReviewedPull(
-	app: GithubApp,
-	token: string,
-	target: CiTarget,
-	pull: Pick<Pull, "number" | "title" | "base" | "baseSha">,
-	reviewedBase?: string,
-	kinds?: TaskKind[],
-) {
-	const ci = await readCi(app, target);
-	if (ci.kind !== "read" || ci.head !== target.head || ciState(ci) !== "passed")
-		throw new Error("CI no longer passes on the reviewed head.");
-	const compared = await compareBranches(app, token, target.owner, target.name, pull.base, target.head);
-	if (compared.behind > 0) return "behind";
-	if (compared.base !== reviewedBase || compared.base !== pull.baseSha)
-		throw new Error("The base branch changed before merge.");
-	if (kinds) {
-		// GitHub caps comparisons at 300 files. A partial list cannot authorize a merge.
-		const files = compared.files;
-		const kind =
-			files?.length && files.length < 300
-				? taskKind(files.flatMap(f => (f.previous_filename ? [f.previous_filename, f.filename] : [f.filename])))
-				: null;
-		if (!mergeKindAllowed(kinds, kind)) throw new Error("Automatic merge is off for this kind of change.");
-	}
-	await app.squashMerge(token, target.owner, target.name, pull.number, target.head, pull.title);
-	return "merged";
-}
+import { GithubError, GraphqlRefusal, type GithubApp } from "./app.js";
 
 export function featureBranch(item: string) {
 	if (!/^i_[a-z0-9]+$/.test(item)) throw new Error("Invalid feature identity.");

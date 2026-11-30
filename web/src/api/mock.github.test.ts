@@ -125,7 +125,6 @@ describe("the mock's GitHub", () => {
 	it("launches an agent on a repository and records what it was launched on", async () => {
 		const user = make().user(ada);
 		const session = await user.createSession({
-			profile: "docker-windlass-sandbox",
 			repository: { id: 7101, branch: "release/2.4" },
 		});
 		expect(session.repository).toEqual({
@@ -140,7 +139,6 @@ describe("the mock's GitHub", () => {
 		expect(session.repoUrl).toBe("https://github.com/acme/harbor.git");
 		expect(session.pullRequest).toBeNull();
 		const pasted = await user.createSession({
-			profile: "docker-windlass-sandbox",
 			repoUrl: "https://github.com/someone/public.git",
 		});
 		expect(pasted.repository).toBeUndefined();

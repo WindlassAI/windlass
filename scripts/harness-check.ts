@@ -83,12 +83,6 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 		say("claude", false, now),
 		/^This sandbox was made without screenshots.*Run this part in a new sandbox\.$/,
 	);
-	// Codex takes none in Strict, where its commands run in its own sandbox: no new sandbox there would help.
-	const codexNow = { screenshots: true, harnesses: [{ id: "codex", screenshots: true }] };
-	assert.equal(
-		say("codex", false, codexNow, machine, "docker-windlass-sandbox"),
-		"Codex takes no screenshots in Strict isolation. Choose Open isolation for this part, or another agent.",
-	);
 	assert.match(
 		say("claude", false, { screenshots: true, harnesses: [{ id: "claude" }] }),
 		/Start it with --screenshots, and update it if it has no Claude Code screenshots image/,
@@ -404,7 +398,6 @@ assert.equal(
 		harnessName,
 		machineHarnesses,
 		sessionCapabilities,
-		takesUntrustedMarker,
 		userServerAgents,
 	} = await import("../server/src/sandbox/harnesses.js");
 	// The settings that save the person's servers name who gets them, who only some, and why each other does not, by the records.
@@ -426,18 +419,10 @@ assert.equal(
 	assert.deepEqual(CLAUDE.capabilities.userServers, { withheld: "its image allows only the platform's MCP server" });
 	assert.deepEqual(CODEX.capabilities.userServers, { withheld: "its image allows only the platform's MCP server" });
 	{
-		const { findProfile } = await import("../server/src/sandbox/profiles.js");
-		const { commandSandbox } = await import("../server/src/repo-secrets.js");
-		const { hostedProfiles, takesServersInSessionNew } = await import("../server/src/sandbox/harnesses.js");
+		const { takesServersInSessionNew } = await import("../server/src/sandbox/harnesses.js");
 		for (const profile of Object.values(machineHarnesses)) {
 			if (!takesServersInSessionNew(profile.capabilities)) continue;
 			const dockerfile = readFileSync(new URL(`../sandbox/harness/${profile.id}/Dockerfile`, import.meta.url), "utf8");
-			// It starts a server of a command itself: only where its commands are not in a sandbox of its own, which none is.
-			assert.deepEqual(profile.sandboxedOn, [], `${profile.name}: Settings promises it servers of every kind`);
-			// The values a server reads follow `secretReach`, which hands a secret for MCP servers only to an agent whose
-			// commands Windlass's sandbox keeps it from: never where that is the profile's command sandbox (turn.ts checks too).
-			for (const id of [...profile.profiles, ...hostedProfiles].filter(id => id !== "daytona"))
-				assert.notEqual(commandSandbox(findProfile(id)), "windlass", `${profile.name} on ${id}`);
 			// Its own tool names are those of the version its image pins: read again from that version's source when it changes.
 			const pinned = /--version\)" = (\d+\.\d+\.\d+)/.exec(dockerfile)?.[1];
 			assert.ok(profile.ownTools, `${profile.name}: names its own tools`);
@@ -465,23 +450,15 @@ assert.equal(
 		const caps = profile.capabilities;
 		assert.ok(
 			caps.events === "acp" &&
-				caps.untrustedMarker === "none" &&
 				caps.steps === "platform" &&
 				caps.checks === "platform" &&
 				!caps.cancelCall &&
 				caps.usage === "context" &&
 				caps.models === "harness",
-			`${profile.name}: an ACP agent takes no marker, has the platform run its checks and count its steps, and reports context`,
+			`${profile.name}: an ACP agent has the platform run its checks and count its steps, and reports context`,
 		);
-		assert.equal(takesUntrustedMarker(profile.id), false, `${profile.name} takes no marker`);
 	}
-	assert.ok(
-		WINDLASS_CAPABILITIES.untrustedMarker === "taint" &&
-			WINDLASS_CAPABILITIES.steps === "engine" &&
-			takesUntrustedMarker("windlass") &&
-			takesUntrustedMarker(undefined),
-		"Windlass takes the marker, and its engine keeps the step limit",
-	);
+	assert.ok(WINDLASS_CAPABILITIES.steps === "engine", "Windlass's engine keeps the step limit");
 	assert.deepEqual(
 		[CLAUDE, OPENCODE, CODEX].filter(p => p.capabilities.planMode).map(p => p.id),
 		["codex"],
@@ -647,7 +624,7 @@ assert.equal(
 		assert.match(notice, /saved for your account: every agent of yours will have it/);
 	}
 	const args = { name: "SERVICE_TOKEN", why: "Run the integration test." };
-	assert.deepEqual(requestSecret(args, false, false, redactor), {
+	assert.deepEqual(requestSecret(args, false, redactor), {
 		request: args,
 		told: "Asked your person for SERVICE_TOKEN; stop here and say what you will do once it is set.",
 	});
@@ -690,14 +667,11 @@ assert.equal(
 		"GIT_SSL_CAINFO",
 		"SSH_ASKPASS",
 	]) {
-		assert.equal(requestSecret({ ...args, name }, false, false, redactor).request, undefined);
+		assert.equal(requestSecret({ ...args, name }, false, redactor).request, undefined);
 	}
-	assert.deepEqual(requestSecret(args, false, true, redactor), {
-		told: "A request coming from third-party text was not shown as a secret prompt.",
-	});
-	assert.equal(requestSecret(args, true, false, redactor).request, undefined);
-	assert.equal(requestSecret({ ...args, why: "" }, false, false, redactor).request, undefined);
-	assert.equal(requestSecret({ ...args, why: "x".repeat(241) }, false, false, redactor).request, undefined);
+	assert.equal(requestSecret(args, true, redactor).request, undefined);
+	assert.equal(requestSecret({ ...args, why: "" }, false, redactor).request, undefined);
+	assert.equal(requestSecret({ ...args, why: "x".repeat(241) }, false, redactor).request, undefined);
 	for (const reach of ["host", "sandbox"] as const) {
 		const tools = (await import("../server/src/platform-tools.js")).turnPlatformTools(
 			{ onRequestSecret: call } as never,
@@ -1671,24 +1645,20 @@ async function clientCheck(state: string) {
 	{
 		const { CLAUDE, OPENCODE } = await import("../server/src/sandbox/harnesses.js");
 		const { initialSessionModes } = await import("../server/src/sandbox/profiles.js");
-		assert.equal(initialSessionModes("docker-hardened", "claude", true).mode, "bypassPermissions");
+		assert.equal(initialSessionModes("claude", true).mode, "bypassPermissions");
 		assert.equal(
-			initialSessionModes("docker-hardened", "claude", true, [{ id: "default", name: "Manual", description: null }])
-				.mode,
+			initialSessionModes("claude", true, [{ id: "default", name: "Manual", description: null }]).mode,
 			"bypassPermissions",
 		);
-		assert.equal(initialSessionModes("docker-hardened", "opencode", true).mode, "build");
-		assert.equal(initialSessionModes("docker-hardened", "claude", false).mode, "auto");
-		assert.deepEqual(
-			[CLAUDE.itemModes, OPENCODE.itemModes],
-			[{ "docker-hardened": "bypassPermissions" }, { "docker-hardened": "build" }],
-		);
+		assert.equal(initialSessionModes("opencode", true).mode, "build");
+		assert.equal(initialSessionModes("claude", false).mode, "auto");
+		assert.deepEqual([CLAUDE.itemMode, OPENCODE.itemMode], ["bypassPermissions", "build"]);
 		answers.length = 0;
 		methods.length = 0;
 		const chosen: string[] = [];
 		const item = await harness.runTurn(handle, {
 			prompt: "itemwork",
-			mode: CLAUDE.itemModes["docker-hardened"],
+			mode: CLAUDE.itemMode,
 			unattended: true,
 			onAcpModes: id => {
 				chosen.push(id);
@@ -2277,18 +2247,6 @@ async function ownServersCheck(handle: SandboxHandle, opened: unknown[]) {
 			assert.match(why(name), new RegExp(`could take the names of ${profile.name}'s own: save it under another name`));
 		assert.match(why("asked"), new RegExp(`${profile.name} cannot be made to ask before its tools run`));
 		assert.equal(notes.length, 6);
-		// Text from someone else in the session as the turn starts: none at all.
-		await harness.runTurn(handle, {
-			prompt: "plain",
-			servers,
-			serverValues,
-			serverOutsideText: true,
-			onReport: () => "",
-		});
-		assert.deepEqual(
-			(opened.at(-1) as Array<{ name: string }>).map(s => s.name),
-			["windlass_platform"],
-		);
 		// On a hosted sandbox limited to named hosts, a server at a host it cannot reach is left out, and said.
 		const limited: string[] = [];
 		await harness.runTurn(handle, {
@@ -2435,13 +2393,12 @@ async function mcpPushCheck(
 			base: "main",
 			message: { title: "t", body: "", commit: "t" },
 			open: null,
-			sandbox: "windlass",
 			...(via && { via }),
 		});
 	assert.deepEqual(
 		question().choices.map(c => c.id),
-		["once", "session", "deny"],
-		"a Windlass call where commands are sandboxed may be allowed for the session",
+		["once", "deny"],
+		"a Windlass call is never allowed for the session either: its commands could have made it",
 	);
 	assert.deepEqual(
 		question("mcp").choices.map(c => c.id),
@@ -2455,7 +2412,7 @@ async function mcpPushCheck(
 	);
 	assert.equal(publishing.callLine("mcp", "Pushed."), `Pushed. ${publishing.MCP_CALL_WORDS}`);
 	assert.equal(publishing.callLine(undefined, "Pushed."), "Pushed.");
-	assert.match(publishing.publishAsksEveryTime("Claude Code"), /^Claude Code asks you every time it wants to publish/);
+	assert.match(publishing.PUBLISH_ASKS_EVERY_TIME, /you are asked each time the agent wants to publish/);
 	ok(
 		"over MCP the tools say their limits, a publish is asked every time and never for the session, and each line says any process may have made the call",
 	);
@@ -2585,9 +2542,6 @@ async function platformChecksCheck(state: string) {
 				timedOut: false,
 				aborted: false,
 			});
-			// What the platform reads and puts back around a check in its command sandbox (platform-checks.ts): nothing to do here.
-			if (!command.includes("/usr/bin/bwrap") && (command.includes("wlp:link") || command.includes("rmdir --")))
-				return answer(0, command.includes("wlp:started") ? "wlp:started\n" : "");
 			// The snapshot: the tree, its base commit, and src/add.ts as it differs from that commit in this tree.
 			if (command.includes("git write-tree")) {
 				const id = tree.toString(16).padStart(40, "0");
@@ -2772,54 +2726,6 @@ async function platformChecksCheck(state: string) {
 		assert.equal(none.verified.state, "none_set");
 		assert.equal(none.result.acp?.checks, "not_configured");
 		ok("a turn that changed nothing, or nothing a check covers, or has no checks: no check runs");
-	}
-
-	// Where the agent's commands are sandboxed (Codex on "Docker + Windlass sandbox"), its checks run in the platform's command sandbox, and fail as anywhere else.
-	{
-		const { PlatformChecks, isolatedCommand } = await import("../server/src/sandbox/platform-checks.js");
-		const log = new VerificationLog();
-		const gate = new PlatformChecks(handle, saved, event => log.note(event), { agent: "Codex", isolated: true });
-		ran.length = 0;
-		exits = [0, 1];
-		await gate.begin();
-		tree++;
-		const again = await gate.settle();
-		assert.deepEqual(
-			// The check's own run also writes its start marker, a path of its own each time (platform-checks.ts `started`).
-			ran.map(r => r.command.replace(/^: > \/tmp\/wlp-check-started-[0-9a-f]+ \|\| exit 125\n/m, "")),
-			[isolatedCommand("/workspace", "true"), isolatedCommand("/workspace", "npm test")],
-			"a probe of the command sandbox, then the check inside it",
-		);
-		assert.match(ran[1]!.command, /--unshare-all[\s\S]*--clearenv/);
-		assert.match(again ?? "", /did not pass: test/, "the agent is sent back with the failing check");
-		const verified = log.verified(1, saved, undefined, null);
-		assert.deepEqual(
-			verified.run?.checks.map(c => [c.name, c.status]),
-			[["test", "failed"]],
-		);
-		ok(
-			"in a sandbox of the agent's own, each check runs in the platform's command sandbox, and a failing one sends the agent back",
-		);
-	}
-
-	// The platform's command sandbox does not start: each check is recorded as not started, and the agent is not sent back.
-	{
-		const { PlatformChecks } = await import("../server/src/sandbox/platform-checks.js");
-		const log = new VerificationLog();
-		const gate = new PlatformChecks(handle, saved, event => log.note(event), { agent: "Codex", isolated: true });
-		ran.length = 0;
-		exits = [1];
-		await gate.begin();
-		tree++;
-		assert.equal(await gate.settle(), null);
-		assert.equal(ran.length, 1, "only the probe ran");
-		const verified = log.verified(1, saved, undefined, null);
-		assert.deepEqual([verified.state, verified.unresolved?.reason], ["unresolved", "not_started"]);
-		assert.deepEqual(
-			verified.run?.checks.map(c => [c.name, c.status, c.startError]),
-			[["test", "could_not_start", "The workspace command sandbox could not start."]],
-		);
-		ok("where the platform's command sandbox cannot start, each check is recorded as not started");
 	}
 
 	// The step limit: the third tool call goes past a limit of 2, the turn is cancelled, no check runs, and the count is kept.

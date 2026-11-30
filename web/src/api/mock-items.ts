@@ -41,7 +41,6 @@ import {
 import { finishedItems, itemSize } from "../../../server/src/factory/usage-summary.js";
 import { withAgent } from "../lib/subtask-agents";
 import { harnessName, knownHarness, subtaskHarnessProblem } from "../../../server/src/sandbox/harnesses.js";
-import { profilesForItems } from "../../../server/src/factory/default-place.js";
 import { itemAgentProblem } from "../lib/availability";
 import { checkItemEffort } from "../../../server/src/account-models.js";
 import {
@@ -92,7 +91,6 @@ import {
 	type PlanSubtask,
 	type MachineSummary,
 	type SandboxPlace,
-	type SandboxProfileId,
 	type SessionRepository,
 	type SessionSummary,
 	type StepKind,
@@ -131,9 +129,7 @@ export const MOCK_ITEMS_STATES = [
 export type MockItemsState = (typeof MOCK_ITEMS_STATES)[number];
 
 export interface MockItemsDeps {
-	hosted(
-		auth: AuthResult,
-	): Pick<PlacementInventory, "hostedProfiles" | "keyProfiles" | "hostedCredentials" | "hostedSizes" | "hostedRates">;
+	hosted(auth: AuthResult): Pick<PlacementInventory, "hosted" | "hostedCredentials" | "hostedSizes" | "hostedRates">;
 	defaultPlace(auth: AuthResult, repo: GithubId): ItemPlaceDefaults | undefined;
 	/** The settings layers a new item resolves over, as the server reads them (user-items.ts, `makeItem`). */
 	runContext(auth: AuthResult, repo: GithubId): RunContext;
@@ -155,11 +151,8 @@ export interface MockItemsDeps {
 	later(ms: number, action: () => void): unknown;
 	/** The user's open live feeds. */
 	feeds(auth: AuthResult): Iterable<UserFeed>;
-	/** Makes the item's agent, as `createSession` does: on this platform's first sandbox unless `profile` says which. */
-	session(
-		auth: AuthResult,
-		input: Omit<CreateSessionInput, "profile"> & { profile?: SandboxProfileId },
-	): Promise<SessionSummary>;
+	/** Makes the item's agent, as `createSession` does, in its place's one sandbox. */
+	session(auth: AuthResult, input: CreateSessionInput): Promise<SessionSummary>;
 	discardSession(auth: AuthResult, id: string): Promise<void>;
 	/** The models an item's new agent would offer: the account's for Windlass, what the machine reported for another harness. */
 	models(auth: AuthResult, harness: HarnessId, machineId: string | null): ModelList;
@@ -1652,9 +1645,7 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 	function onMachines(): Seed[] {
 		if (machines === null) return [];
 		const usable = machines.filter(
-			machine =>
-				!machine.warnings.some(warning => warning.kind === "outdated") &&
-				machine.profiles.some(profile => profile.available),
+			machine => !machine.warnings.some(warning => warning.kind === "outdated") && machine.profile?.available === true,
 		);
 		const online = usable.find(machine => machine.status === "online");
 		const away = usable.find(machine => machine.status === "offline");
@@ -3049,7 +3040,6 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 			reason,
 			units: 1,
 			sendSecrets: true,
-			profile: "docker-windlass-sandbox",
 		};
 		flag.placement = {
 			place: onNas,
@@ -3057,7 +3047,6 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 			reason,
 			units: 1,
 			sendSecrets: true,
-			profile: "docker-windlass-sandbox",
 		};
 		flag.spent = { ...flag.spent, turns: 2 };
 		const golden = child(exporting, "golden", {
@@ -3081,7 +3070,6 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 			reason,
 			units: 1,
 			sendSecrets: true,
-			profile: "docker-windlass-sandbox",
 		};
 		golden.events.push({ ...golden.events[golden.events.length - 1]!, at: ago(6), said: LONG_GATE_LINE });
 		const stream = child(exporting, "stream", {
@@ -3112,7 +3100,6 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 			reason: "Approved overflow from ‘nas’",
 			units: 1,
 			sendSecrets: true,
-			profile: "docker-windlass-sandbox",
 		};
 		stream.wait = {
 			reason: "person",
@@ -3481,7 +3468,6 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 		reason: "Same place as the feature",
 		units: 1,
 		sendSecrets: true,
-		profile: "docker-windlass-sandbox",
 	};
 	const render = child(table, "render", {
 		n: 72,
@@ -3506,7 +3492,6 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 		reason: "Approved overflow from ‘studio’",
 		units: 1,
 		sendSecrets: true,
-		profile: "docker-windlass-sandbox",
 	};
 	// Screenshots each part filed with its report: the feature's page gathers them (`partScreenshots`).
 	withShots(
@@ -3657,7 +3642,6 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 		reason: "Same place as the feature",
 		units: 1,
 		sendSecrets: true,
-		profile: "docker-windlass-sandbox",
 	};
 	alerts.children = [detect].map(summaryOf);
 
@@ -4077,7 +4061,6 @@ function seededFeatures(at: number, uid: string, long = false): ItemView[] {
 		reason: importPlan.subtasks[2]!.place!.reason,
 		units: 1,
 		sendSecrets: true,
-		profile: "docker-windlass-sandbox",
 	};
 	importing.children = [parser, units, cache].map(summaryOf);
 	importing.subtasks = [
@@ -4692,7 +4675,6 @@ export function createMockItems(deps: MockItemsDeps) {
 			title: input.title,
 			repository: input.repository,
 			place: destination.place,
-			profile: destination.profile,
 			harness: destination.harness,
 			model: input.model,
 		});
@@ -4858,7 +4840,7 @@ export function createMockItems(deps: MockItemsDeps) {
 			title: sub.title,
 			place: fit.decision.place,
 			repository: { id: item.repository.id, branch: "windlass/feature-" + item.id },
-			...(agentHarness !== "windlass" && { harness: agentHarness, profile: fit.decision.profile }),
+			...(agentHarness !== "windlass" && { harness: agentHarness }),
 			...(agent?.model && { model: agent.model }),
 		});
 		if (item.revision !== revision) throw conflict("The plan changed.");
@@ -5571,8 +5553,6 @@ export function createMockItems(deps: MockItemsDeps) {
 					place: input.place && runPlace(input.place),
 					harness: input.harness,
 					hostedSize: input.hostedSize,
-					profile: input.profile,
-					machineProfile: input.profile,
 				};
 				// As the server files it (user-items.ts `makeItem`): the connected default first, then the model and
 				// effort filed under the agent that runs them.
@@ -5602,7 +5582,6 @@ export function createMockItems(deps: MockItemsDeps) {
 				if (destination) {
 					input.place = destination.place;
 					input.harness = destination.harness;
-					input.profile = destination.profile ?? input.profile;
 				} else if (!input.place && typeof resolved.place === "object")
 					input.place = { kind: "machine", machineId: resolved.place.machine };
 				// On a machine, its first available sandbox unless the one asked for is available (user-items.ts, `itemProfile`).
@@ -5610,14 +5589,10 @@ export function createMockItems(deps: MockItemsDeps) {
 					input.place?.kind === "machine" ? { kind: "machine", machineId: input.place.machineId } : { kind: "hosted" };
 				// The builder's agent, as user-items.ts `cleanItemInput` and user.ts `makeSession` take it.
 				const harness = resolved.agent;
-				let profile: SandboxProfileId | undefined;
 				if (!destination?.wait && place.kind === "machine") {
 					const machine = machineFor(auth, place.machineId);
-					// The isolations the server lets a work item run this agent in there (`profilesForItems`): the one asked
-					// for where it is among them, else the agent's own. With none, the server's rule, in its words.
-					const usable = profilesForItems(machine, harness).map(one => one.id);
-					const chosen = usable.find(id => id === input.profile) ?? usable[0];
-					if (!chosen) {
+					// Where the server lets a work item run this agent on the machine; else its rule, in its words.
+					if (itemAgentProblem(machine, harness) !== null || !machine.profile?.available) {
 						const offered = machine.harnesses?.find(one => one.id === harness);
 						throw new PlatformError(
 							"user",
@@ -5633,7 +5608,6 @@ export function createMockItems(deps: MockItemsDeps) {
 							},
 						);
 					}
-					profile = chosen;
 				}
 				// The effort every turn runs at: one the agent reported for the item's model, as the server holds it.
 				if (input.effort !== undefined && input.effort !== null) {
@@ -5652,11 +5626,7 @@ export function createMockItems(deps: MockItemsDeps) {
 						: await deps.session(auth, {
 								title,
 								repository: input.repository,
-								...(place.kind === "machine"
-									? { place, profile }
-									: harness !== "windlass"
-										? { profile: input.profile ?? deps.hosted(auth).keyProfiles?.[0] }
-										: {}),
+								...(place.kind === "machine" && { place }),
 								...(harness !== "windlass" && { harness }),
 								...(input.model ? { model: input.model } : {}),
 							});
@@ -5788,7 +5758,7 @@ export function createMockItems(deps: MockItemsDeps) {
 				{ reason: "runner_outdated" },
 			);
 		}
-		if (machine.profiles.length === 0)
+		if (machine.profile === null)
 			throw new PlatformError(
 				"user",
 				`"${machine.name}" has not connected yet. Start its runner, and once the Machines page shows it online, start the agent again.`,

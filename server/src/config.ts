@@ -168,15 +168,9 @@
  *   WLP_E2B_PAUSE=0            for an account that cannot pause: a sandbox is killed where it would be
  *                              paused (its timeout, `suspend`), and the session's files and its Windlass
  *                              session are lost each time (default 1: pause)
- *   WLP_E2B_WINDLASS_SANDBOX=1 promise Windlass's own sandbox in the E2B profile (no network for
- *                              commands, the access token out of their reach) and remove any new
- *                              sandbox in which bubblewrap does not work. Only once scripts/e2b-check.ts
- *                              has shown that it does (default 0: nothing is promised of it)
- *   WLP_E2B_OPEN_PROFILE=1     also offer "E2B, microVM only" (`e2b-open`): Windlass sandboxes no
- *                              command and runs with --approval full, so commands have the microVM's
- *                              network, a writable home directory and the turn's access token, and
- *                              nothing asks first. Users choose it per session; the E2B profile stays
- *                              the default (default 0: listed, not offered)
+ *   WLP_E2B_WINDLASS_SANDBOX, WLP_E2B_OPEN_PROFILE (and WLP_HOSTED_INNER_SANDBOX, WLP_HOSTED_OPEN_PROFILE)
+ *                              no longer read: every hosted sandbox runs its commands directly in the
+ *                              microVM. A deployment that still sets them starts as before
  *   WLP_E2B_WINDLASS_VERSION   the Windlass version in the template, to show it before the first sandbox
  *                              was made (default: learned from the first sandbox)
  *   WLP_E2B_NETWORK            what the deployment's sandboxes may reach, enforced by E2B outside the

@@ -59,11 +59,6 @@ test("each state has one status line, with the host's names for the change and i
 		],
 		[{ kind: "cancelled", by: "@parth", why: null }, "Cancelled by @parth. To start over, y.", ""],
 		[{ kind: "running_again", by: "@parth" }, "Running again (retried by @parth).", ""],
-		[
-			{ kind: "merging", pr: 42 },
-			"Pull request #42 passed its checks and review, and is being merged.",
-			"Merge request !42 passed its checks and review, and is being merged.",
-		],
 	];
 	for (const [status, onGithub, onGitlab] of lines) {
 		assert.equal(statusLine(status, github, "@parth"), onGithub);
@@ -90,8 +85,9 @@ test("where an item stands, from the item and what its last ending said", () => 
 	const pr = { number: 7, url: "u" };
 	assert.deepEqual(statusOf(item({ pr })), { kind: "pull_request", pr: 7 });
 	assert.deepEqual(statusOf(item({ pr, state: "review" })), { kind: "ready", pr: 7, cost: 3.4 });
+	// An item a server from before left waiting to merge itself reads as ready for its person.
 	const merging = { ci: { autoMergeKey: "k" } } as unknown as FactoryItem["run"];
-	assert.deepEqual(statusOf(item({ pr, state: "review", run: merging })), { kind: "merging", pr: 7 });
+	assert.deepEqual(statusOf(item({ pr, state: "review", run: merging })), { kind: "ready", pr: 7, cost: 3.4 });
 	assert.equal(
 		statusOf(item({ pr, state: "waiting", question: { id: "q", kind: "rounds" } as never })).kind,
 		"question_waiting",

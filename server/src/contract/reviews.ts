@@ -139,7 +139,8 @@ export interface ItemReview {
 	head: string;
 	base: string;
 	verdictId: string;
-	by: { sessionId: string; model: string; via?: "host" | "mcp"; commandSandbox?: "windlass" | "none" | "unknown" };
+	/** A review filed while a review could merge by itself also has `commandSandbox` here: read and not used. */
+	by: { sessionId: string; model: string; via?: "host" | "mcp" };
 	at: number;
 	state: "filed" | "none";
 	said: string | null;

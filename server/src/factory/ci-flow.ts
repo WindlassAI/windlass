@@ -1,5 +1,4 @@
 // Publishing the branch and deciding what an item's CI reading means.
-import { mergeCandidate } from "./autonomy.js";
 import { hostCaps } from "../codehost/capabilities.js";
 import { CI_POLLING, type CiReading, ciPollEvery, workflowOverdue } from "../codehost/ci.js";
 import { spellSeconds } from "../usage.js";
@@ -163,8 +162,6 @@ function ciWaitSentence(head: string, reading: CiReading): string {
 	}
 }
 
-const HANDOFF_READS = 4;
-
 export function updateFromBase(c: Change): boolean {
 	const { item, run } = c;
 	const head = run.ci?.head;
@@ -281,31 +278,6 @@ export function decideCi(c: Change, fact: Extract<Fact, { kind: "ci_read" }>): v
 		const review = ci.moved
 			? skippedReview(MOVED)
 			: (ci.secondReview ?? skippedReview("this item was handed over before second reviews were available"));
-		const wouldMerge =
-			c.item.state !== "review" &&
-			fact.autoMergeSingles &&
-			fact.prHead === ci.head &&
-			verdictAt(c, ci).verdict.result === "pass";
-		// GitHub computes mergeability and the base comparison lazily after main moves: read again before handing over.
-		if (
-			wouldMerge &&
-			(fact.mergeable === null || fact.baseAhead === undefined) &&
-			c.run.step.attempt < HANDOFF_READS &&
-			mergeCandidate(c.item, review, true)
-		)
-			return waitForReading();
-		if (wouldMerge && mergeCandidate(c.item, review)) {
-			if (fact.baseAhead !== undefined && fact.baseAhead > 0) {
-				ci.baseTip = fact.baseTip;
-				if (updateFromBase(c)) return;
-			}
-			if (fact.baseAhead === 0 && fact.baseTip) {
-				handoff(c, review, true);
-				ci.autoMergeKey = c.key;
-				c.effects.push({ kind: "auto_merge", key: c.key, head: ci.head, baseTip: fact.baseTip, pr: c.item.pr!.number });
-				return;
-			}
-		}
 		return handoff(c, review);
 	}
 

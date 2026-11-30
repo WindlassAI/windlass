@@ -10,6 +10,8 @@ import { withChatgpt } from "../test/connected";
 import { chooseOption, optionsOf } from "../test/select";
 import { Machines } from "./Machines";
 import { Settings } from "./Settings";
+import { SERVER_SECRET_NOTE } from "@contract";
+import { SettingsSecrets } from "../components/Secrets";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -225,12 +227,53 @@ it("chooses the default agent in Settings → Models, and says what plans and re
 	}
 });
 
-it("chooses the default place on Machines, its isolation and what happens when it is offline", async () => {
+it("says once, where a secret for MCP servers only is saved, that the agent's commands could still read it: the server's sentence", async () => {
+	const s = await screen("secrets", () => createElement(SettingsSecrets, { onChanged: () => undefined }));
+	try {
+		const notes = () =>
+			[...s.host.querySelectorAll(".secret-applies")].filter(note => note.textContent === SERVER_SECRET_NOTE);
+		// Nothing saved for MCP servers only: nothing to say.
+		expect(notes()).toHaveLength(0);
+		expect(SERVER_SECRET_NOTE).toMatch(/a command could still read it/);
+	} finally {
+		s.close();
+	}
+	// With two such secrets saved, the sentence is there once.
+	const client = withChatgpt(createMockClient({ pace: 0 }));
+	const auth = {
+		token: "mock:user:u_secrets_saved:ada@example.com",
+		profile: { uid: "u_secrets_saved", email: "ada@example.com", demo: false },
+	};
+	saveAuth("mock", auth);
+	for (const name of ["TRACKER_TOKEN", "OTHER_TOKEN"])
+		await client.user(auth).saveAccountSecret({ name, value: "made-up-value-0123456789", scope: "setup" });
+	const host = document.body.appendChild(document.createElement("div"));
+	const root = createRoot(host);
+	try {
+		await act(async () =>
+			root.render(
+				createElement(AppProvider, {
+					client,
+					children: createElement(SettingsSecrets, { onChanged: () => undefined }),
+				}),
+			),
+		);
+		for (let i = 0; i < 10; i++) await act(async () => void (await new Promise(r => setTimeout(r, 2))));
+		expect(
+			[...host.querySelectorAll(".secret-applies")].filter(note => note.textContent === SERVER_SECRET_NOTE),
+		).toHaveLength(1);
+	} finally {
+		act(() => root.unmount());
+		host.remove();
+	}
+});
+
+it("chooses the default place on Machines and what happens when it is offline, with no isolation to choose", async () => {
 	const s = await screen("place", () => createElement(Machines, { adding: false }));
 	try {
 		expect(s.field("Runs on")?.dataset.value).toBe("hosted");
 		await s.select("Runs on", "m_nas");
-		expect(s.field("Isolation")).toBeDefined();
+		expect(s.field("Isolation")).toBeUndefined();
 		await act(async () => [...s.host.querySelectorAll<HTMLInputElement>(".run-fields .segmented input")][1]!.click());
 		await s.settle();
 		const defaults = (await s.user.account()).defaults;

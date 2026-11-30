@@ -13,10 +13,7 @@ import { dropPreviousSnapshots } from "./snapshot-retention.js";
 import { digest, type SnapshotSelection, type SnapshotSource } from "../../server/src/sandbox/snapshot-key.js";
 import { availableParallelism, freemem, loadavg, totalmem } from "node:os";
 import { MODEL_PROVIDERS, type HarnessOptions, type ModelProvider } from "../../server/src/contract.js";
-import { innerModesReason, reportedCodexModes } from "../../server/src/sandbox/codex-modes.js";
-import { PROFILE_RUN_FLAGS } from "../../server/src/sandbox/docker-flags.js";
-import { commonRunFlags } from "../../server/src/sandbox/profiles.js";
-import { tmpName } from "../../server/src/sandbox/docker.js";
+import { CODEX_MODE } from "../../server/src/contract/profiles.js";
 import { currentProvider, installedProvider } from "./opencode-login.js";
 import {
 	ensureRelay,
@@ -31,11 +28,16 @@ import {
 import { probeHarnessOptions } from "./harness-options.js";
 import claudePackage from "../../sandbox/harness/claude/package.json";
 import { MAX_REPORTED_SANDBOXES, type Report } from "../../server/src/runner/control.js";
-import { PROFILE_DENIED, type Args, type Operation, type Value } from "../../server/src/runner/protocol.js";
+import {
+	MACHINE_PROFILE,
+	machineProfile,
+	type Args,
+	type Operation,
+	type Value,
+} from "../../server/src/runner/protocol.js";
 import { BackupStore, dockerBackupIO } from "./session-backups.js";
 import { ENVIRONMENT_SLOT_WAIT, SandboxUserError } from "../../server/src/sandbox/api.js";
 import { LABEL, LABEL_ARG, docker } from "../../server/src/sandbox/docker.js";
-import { DOCKER_BWRAP_PROBE } from "../../server/src/sandbox/docker-flags.js";
 import { NAME, WORKSPACE, type ForwardedKeyLease } from "../../server/src/sandbox/provider.js";
 import { containerName, DockerSandboxes, DockerSandboxHandle } from "../../server/src/sandbox/sandboxes.js";
 import { tokenFilePath } from "../../server/src/sandbox/token-file.js";
@@ -51,8 +53,6 @@ import { readsModelRelay } from "../../server/src/model-relay-url.js";
 import { probeImage } from "../../server/src/sandbox/tokens.js";
 import { audit, safeSentence } from "./audit.js";
 import {
-	bubblewrap,
-	checkBubblewrap,
 	externalId,
 	harnessImage,
 	harnessShotsImage,
@@ -218,7 +218,6 @@ export class Executor extends MachineDocker {
 			this.network.domains(),
 			this.slots,
 			this.screenshots,
-			this.allowedProfiles,
 			this.sessionVolumes,
 		]);
 	}
@@ -241,19 +240,18 @@ export class Executor extends MachineDocker {
 		}
 	}
 	private async buildSpare(raw: string, spec: SpareSpec, signal: AbortSignal) {
-		const { spare, profile, harness, prepared, screenshots, size, mirrorRepo } = spec.args;
+		const { spare, harness, prepared, screenshots, size, mirrorRepo } = spec.args;
 		const { uid } = this.identity;
 		if (read(this.claimFile(raw)) !== undefined) throw new SpareBuildError("bound");
 		if ((await this.disk()) <= Math.max(5e9, this.storeLimits().free)) throw new SpareBuildError("disk");
 		signal.throwIfAborted();
-		if (harness) this.requireHarness(profile, harness);
-		this.requireProfile(profile);
+		if (harness) this.requireHarness(harness);
 		const provider = this.providerFor(harness);
 		await provider.create({
 			reservedId: raw.slice(-12),
 			uid,
 			sessionId: SPARE_SESSION,
-			profile,
+			profile: MACHINE_PROFILE,
 			harness,
 			screenshots,
 			size,
@@ -267,10 +265,6 @@ export class Executor extends MachineDocker {
 		const box = await provider.connect(raw, { ownData: true });
 		if (!box || (!harness && !box.ownData)) throw new SpareBuildError("private-data");
 		signal.throwIfAborted();
-		if (profile === bubblewrap) {
-			const probe = await checkBubblewrap(timeoutMs => box.ask(DOCKER_BWRAP_PROBE, { timeoutMs }), signal);
-			if (!probe.ok) throw new SpareBuildError("bubblewrap");
-		}
 		if (prepared) {
 			if (!box.snapshot || box.snapshot.inputs !== prepared.inputs || box.snapshot.generation !== prepared.generation)
 				throw new SpareBuildError("snapshot");
@@ -493,7 +487,6 @@ export class Executor extends MachineDocker {
 	private readonly codexProvider?: DockerSandboxes;
 	private codexOptions?: HarnessOptions;
 	private nextCodexProbe = 0;
-	private codexInner?: boolean;
 	private readonly opencodePin?: string;
 	private readonly opencodeProvider?: DockerSandboxes;
 	private opencodeLogin?: ReturnType<typeof currentProvider>;
@@ -516,7 +509,6 @@ export class Executor extends MachineDocker {
 	private pending: Promise<unknown> = Promise.resolve();
 	private dockerHealth: Report["docker"] = { ok: false, reason: "Docker has not been checked." };
 	publishReport?: () => void;
-	private commandSandbox: Report["commandSandbox"] = { ok: false, reason: "The Windlass sandbox probe has not run." };
 	private freeDiskBytes: number | null = null;
 	// A peer without session-volumes expects the shared machine volume and would lose a workspace on the next turn.
 	sessionVolumes = false;
@@ -554,7 +546,6 @@ export class Executor extends MachineDocker {
 		private readonly limits: Limits,
 		readonly screenshots = false,
 		readonly claude = false,
-		private readonly allowedProfiles: Profile[] = ["docker-hardened"],
 		policy: Egress = open,
 		readonly opencode = false,
 		readonly codex = false,
@@ -650,15 +641,12 @@ export class Executor extends MachineDocker {
 	prepareClaudeRelay() {
 		return prepareRelay(this);
 	}
-	requireHarness(profile: Profile, harness: MachineHarness = "claude") {
-		const record = MACHINE_HARNESSES[harness];
+	requireHarness(harness: MachineHarness = "claude") {
 		// The pin and the provider are set together (constructor).
-		if (!this.installed(harness).provider) throw new Refusal(record.notEnabled);
-		if (profile !== "docker-hardened" && !(record.innerProfile && profile === bubblewrap && this.codexInner))
-			throw new Refusal(record.profileRefusal);
+		if (!this.installed(harness).provider) throw new Refusal(MACHINE_HARNESSES[harness].notEnabled);
 	}
-	async prepareHarness(profile: Profile, harness: MachineHarness = "claude") {
-		this.requireHarness(profile, harness);
+	async prepareHarness(harness: MachineHarness = "claude") {
+		this.requireHarness(harness);
 		const { pin } = this.installed(harness);
 		const missing = MACHINE_HARNESSES[harness].missingImage;
 		if (!missing) return this.ensureImage(pin);
@@ -745,39 +733,6 @@ export class Executor extends MachineDocker {
 		let options: HarnessOptions | undefined;
 		try {
 			await this.ensureImage(pin);
-			if (this.codexInner === undefined && this.allowedProfiles.includes(bubblewrap)) {
-				let passed = true;
-				for (const mode of ["read-only", "workspace-write"]) {
-					const result = await docker(
-						[
-							"run",
-							"--rm",
-							"--name",
-							tmpName(),
-							"--pull",
-							"never",
-							"--log-driver",
-							"none",
-							...this.pairingLabelFlags,
-							...commonRunFlags(1, "none"),
-							...PROFILE_RUN_FLAGS[bubblewrap]!,
-							pin,
-							"codex",
-							"-c",
-							`sandbox_mode="${mode}"`,
-							"sandbox",
-							"--",
-							"/bin/true",
-						],
-						{ timeoutMs: 30_000 },
-					);
-					if (result.code !== 0) {
-						passed = false;
-						break;
-					}
-				}
-				this.codexInner = passed;
-			}
 			// Codex has no login here: the signed-out native catalog, read offline.
 			options = await probeHarnessOptions(this, pin, undefined, true);
 		} catch {}
@@ -897,8 +852,7 @@ export class Executor extends MachineDocker {
 			const harnessMatches = !harness
 				? !prefixed
 				: isMachineHarness(harness) && (prefixed ? prefixed === harness : MACHINE_HARNESSES[harness].unprefixedNames);
-			if (!raw || !harnessMatches || !NAME.test(sessionId) || (profile !== bubblewrap && profile !== "docker-hardened"))
-				continue;
+			if (!raw || !harnessMatches || !NAME.test(sessionId) || !machineProfile(profile)) continue;
 			const id = externalId(this.identity.machineId, raw);
 			found.add(id);
 			const box = this.boxes.get(id) ?? {
@@ -1031,22 +985,11 @@ export class Executor extends MachineDocker {
 				await this.refreshClaudeOptions();
 				await this.refreshOpenCodeOptions();
 				await this.refreshCodexOptions();
-				// Keep the result of a real sandbox create after this initial bubblewrap check.
-				const first = this.freeDiskBytes === null;
 				this.freeDiskBytes = await this.disk();
-				if (first)
-					this.commandSandbox = this.allowedProfiles.includes(bubblewrap)
-						? await this.probe()
-						: { ok: false, reason: PROFILE_DENIED };
 			});
-		} catch (error) {
+		} catch {
 			if (signal.aborted) return;
 			this.freeDiskBytes = null;
-			if (!this.commandSandbox.ok)
-				this.commandSandbox = {
-					ok: false,
-					reason: error instanceof RunnerError ? error.message : "The sandbox image could not be checked.",
-				};
 		}
 	}
 	get modelRelayReady(): boolean {
@@ -1105,8 +1048,7 @@ export class Executor extends MachineDocker {
 				image: this.codexPin.split("@").at(-1)!,
 				// No login of its own here: a plan or a Settings key pays for its turns.
 				signIn: !this.dockerHealth.ok ? "unknown" : "none",
-				modes: reportedCodexModes(!!this.codexInner),
-				...(!this.codexInner && { modeReason: innerModesReason }),
+				modes: [CODEX_MODE.id],
 				...(this.codexOptions && { options: this.codexOptions }),
 			});
 		if (this.opencodePin)
@@ -1131,7 +1073,6 @@ export class Executor extends MachineDocker {
 			...(this.sessionBackups && { sessionBackups: true }),
 			modelRelay: this.modelRelayReady,
 			egress: this.network.policy.mode,
-			allowedProfiles: this.allowedProfiles,
 			slots: this.slots,
 			host: {
 				cpus: availableParallelism(),
@@ -1153,7 +1094,12 @@ export class Executor extends MachineDocker {
 					}
 				: {}),
 			...(this.screenshots ? { screenshots: true } : {}),
-			commandSandbox: this.commandSandbox,
+			// A server released before sandboxes ran commands directly refuses a report without this field.
+			// Remove once no deployment a runner of this release may connect to is that old (its server reads the field as optional).
+			commandSandbox: {
+				ok: false,
+				reason: "This runner makes no command sandbox: commands run directly in the container.",
+			},
 			freeDiskBytes: this.freeDiskBytes,
 			storeLimits: this.reportedStoreLimits(),
 			sandboxes: [...this.boxes.entries()]
@@ -1170,9 +1116,6 @@ export class Executor extends MachineDocker {
 		)
 			throw new SandboxUserError("This machine has reached its own limit on running sandboxes, set by --max-running.");
 	}
-	private requireProfile(profile: Profile) {
-		if (!this.allowedProfiles.includes(profile)) throw new Refusal(PROFILE_DENIED);
-	}
 	private requireEgress(box: Box) {
 		if (this.egressError) throw new Refusal(this.egressError);
 		if ((box.egress || "open") !== this.network.policy.mode)
@@ -1180,8 +1123,7 @@ export class Executor extends MachineDocker {
 				"This kept sandbox has a different network policy. Save its workspace and recreate the sandbox to use the runner’s current --egress setting.",
 			);
 	}
-	async existing(sessionId: string, profile: Profile, harness?: MachineHarness) {
-		this.requireProfile(profile);
+	async existing(sessionId: string, harness?: MachineHarness) {
 		if (this.egressError) throw new Refusal(this.egressError);
 		// The owner may have removed the container since discovery. Refresh just this
 		// session once the rest of the inventory is known, before applying capacity limits.
@@ -1191,7 +1133,6 @@ export class Executor extends MachineDocker {
 		for (const [id, box] of this.boxes) {
 			if (box.sessionId === sessionId) {
 				this.requireRelaySession(box);
-				this.requireProfile(box.profile);
 				this.requireEgress(box);
 				if (box.harness !== harness) throw new Refusal("This session already has a sandbox with a different harness.");
 				if (!box.workspaceChecked) {
@@ -1210,7 +1151,6 @@ export class Executor extends MachineDocker {
 	}
 	async create(
 		sessionId: string,
-		profile: Profile,
 		screenshots = false,
 		harness?: MachineHarness,
 		size = 1,
@@ -1221,9 +1161,9 @@ export class Executor extends MachineDocker {
 		privateData = false,
 	): Promise<string> {
 		// Another create could have finished while this one waited for the image.
-		if (harness) this.requireHarness(profile, harness);
+		if (harness) this.requireHarness(harness);
 		screenshots = this.agentScreenshots(harness, screenshots);
-		const existing = await this.existing(sessionId, profile, harness);
+		const existing = await this.existing(sessionId, harness);
 		if (existing) return existing;
 		if (environmentBuild && this.spares.raws.length && !this.environmentFits(size))
 			throw new SandboxUserError(ENVIRONMENT_SLOT_WAIT);
@@ -1234,7 +1174,7 @@ export class Executor extends MachineDocker {
 			!privateData &&
 			!environmentBuild &&
 			spare &&
-			this.spareSpec({ spare, profile, harness, screenshots, size, prepared, mirrorRepo });
+			this.spareSpec({ spare, profile: MACHINE_PROFILE, harness, screenshots, size, prepared, mirrorRepo });
 		const spec =
 			this.warmSpares && this.sessionVolumes && (this.limits.spares ?? 1) > 0 && validSpec(candidate)
 				? candidate
@@ -1263,7 +1203,7 @@ export class Executor extends MachineDocker {
 			if (this.waitForSpareRemoval(size)) await retiring;
 			if (this.freeDiskBytes < 5_000_000_000) throw new Refusal("Docker needs at least 5 GB free to create a sandbox.");
 		}
-		const input = { uid: this.identity.uid, sessionId, profile, size, mirrorRepo };
+		const input = { uid: this.identity.uid, sessionId, profile: MACHINE_PROFILE, size, mirrorRepo };
 		const raw =
 			claimed ??
 			(harness
@@ -1279,7 +1219,7 @@ export class Executor extends MachineDocker {
 		this.boxes.set(id, {
 			raw,
 			sessionId,
-			profile,
+			profile: MACHINE_PROFILE,
 			harness,
 			size,
 			claim: claimed ? claim : undefined,
@@ -1296,19 +1236,9 @@ export class Executor extends MachineDocker {
 			await this.remove(id);
 			if (claimed) {
 				console.info(`spare.skip id=${claimed} reason=network`);
-				return this.create(sessionId, profile, screenshots, harness, size, prepared, mirrorRepo);
+				return this.create(sessionId, screenshots, harness, size, prepared, mirrorRepo);
 			}
 			throw error;
-		}
-		if (profile === bubblewrap && !claimed) {
-			const box = new DockerSandboxHandle(raw, profile, this.identity.uid);
-			try {
-				this.commandSandbox = await checkBubblewrap(timeoutMs => box.ask(DOCKER_BWRAP_PROBE, { timeoutMs }));
-				if (!this.commandSandbox.ok) throw new Refusal(this.commandSandbox.reason);
-			} catch (error) {
-				await this.remove(id);
-				throw error;
-			}
 		}
 		if (claimed) console.info(`spare.claim id=${claimed} reason=recipe-match`);
 		else {
@@ -1405,10 +1335,9 @@ export class Executor extends MachineDocker {
 		const box = this.owned(id, session);
 		if (!box || box.state !== "running")
 			throw new Refusal("Commands require a running sandbox owned by this machine and session.");
-		this.requireProfile(box.profile);
 		this.requireEgress(box);
 		this.requireRelaySession(box);
-		if (box.harness) this.requireHarness(box.profile, box.harness);
+		if (box.harness) this.requireHarness(box.harness);
 		box.usedAt = Date.now();
 		return box;
 	}
@@ -1438,10 +1367,9 @@ export class Executor extends MachineDocker {
 		}
 		if (op === "connect") {
 			this.requireRelaySession(box);
-			this.requireProfile(box.profile);
 			this.requireEgress(box);
 			if (box.harness) {
-				this.requireHarness(box.profile, box.harness);
+				this.requireHarness(box.harness);
 				await this.ownedVolume(true, relaySocketVolume(this, box.harness));
 			}
 			if (box.state === "paused") {
@@ -1502,7 +1430,7 @@ export class Executor extends MachineDocker {
 		// The server names the token by the external sandbox id; the provider knows the raw id.
 		if (box.state === "running") {
 			const path = tokenFilePath(id);
-			await new DockerSandboxHandle(box.raw, box.profile, this.identity.uid).removeFiles([path, path + ".tmp"]);
+			await new DockerSandboxHandle(box.raw, MACHINE_PROFILE, this.identity.uid).removeFiles([path, path + ".tmp"]);
 		}
 		// Its turns' leases end with it: the relay's files of them, their forwarders and the conversations' entries.
 		await this.endRelays(id, box.raw, box.harness);

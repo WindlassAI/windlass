@@ -4,13 +4,13 @@
  * something is saved for. The refusals are held against the server's own words.
  */
 import { describe, expect, it } from "vitest";
-import type { ModelList, SandboxProfile, TimelineItem } from "@contract";
+import type { ModelList, TimelineItem } from "@contract";
 import { ChecksProblem, cleanChecks } from "../../../server/src/repository-checks";
 import { DefaultsProblem, cleanDefaults } from "../../../server/src/repository-defaults";
 import { NetworkProblem, cleanEntries } from "../../../server/src/repository-network";
 import { readinessItem } from "../../../server/src/factory/readiness";
 import { PlatformError, type SessionFeed } from "./client";
-import { MOCK_FORGETTING, MOCK_PROFILES, createMockClient } from "./mock";
+import { MOCK_FORGETTING, createMockClient } from "./mock";
 
 const ada = {
 	token: "mock:user:u_repo:ada@example.com",
@@ -28,13 +28,9 @@ async function refusal(call: Promise<unknown>): Promise<PlatformError> {
 	throw new Error("the call was not refused");
 }
 
-function serverRefusal(
-	raw: unknown,
-	profiles: readonly SandboxProfile[],
-	models: ModelList,
-): { code: string; message: string } {
+function serverRefusal(raw: unknown, models: ModelList): { code: string; message: string } {
 	try {
-		cleanDefaults(raw, profiles, models);
+		cleanDefaults(raw, models);
 	} catch (error) {
 		if (error instanceof DefaultsProblem) return { code: error.code, message: error.message };
 		throw error;
@@ -49,7 +45,7 @@ describe("the mock's repository page", () => {
 		expect(view).toMatchObject({
 			id: 7101,
 			name: "acme/harbor",
-			defaults: { profile: "docker-hardened", model: "gpt-6-luna" },
+			defaults: { model: "gpt-6-luna" },
 			forgetting: MOCK_FORGETTING,
 			saved: { setup: true, secrets: 4 },
 		});
@@ -61,7 +57,7 @@ describe("the mock's repository page", () => {
 		// A repository nothing is saved for has a page all the same, with nothing on it.
 		expect(await mock.user(ada).repository(7110)).toMatchObject({
 			name: null,
-			defaults: { profile: null, model: null, updatedAt: null },
+			defaults: { model: null, updatedAt: null },
 			approvals: [],
 			saved: { setup: false, secrets: 0 },
 		});
@@ -94,29 +90,13 @@ describe("the mock's repository page", () => {
 	it("saves a default field by field, and keeps nothing once both are cleared", async () => {
 		const mock = make();
 		const user = mock.user(ada);
-		expect(await user.saveRepositoryDefaults(7103, { model: "gpt-6-luna" })).toMatchObject({
-			profile: null,
-			model: "gpt-6-luna",
-		});
-		expect(await user.saveRepositoryDefaults(7103, { profile: "docker-hardened" })).toMatchObject({
-			profile: "docker-hardened",
-			model: "gpt-6-luna",
-		});
-		expect(await user.saveRepositoryDefaults(7103, {})).toMatchObject({
-			profile: "docker-hardened",
-			model: "gpt-6-luna",
-		});
-		expect(await user.saveRepositoryDefaults(7103, { model: null })).toMatchObject({
-			profile: "docker-hardened",
-			model: null,
-		});
-		expect(await user.saveRepositoryDefaults(7103, { profile: null })).toEqual({
+		expect(await user.saveRepositoryDefaults(7103, { model: "gpt-6-luna" })).toMatchObject({ model: "gpt-6-luna" });
+		expect(await user.saveRepositoryDefaults(7103, {})).toMatchObject({ model: "gpt-6-luna" });
+		expect(await user.saveRepositoryDefaults(7103, { model: null })).toEqual({
 			place: null,
 			harness: null,
-			machineProfile: null,
 			placeFallback: null,
 			screenshots: false,
-			profile: null,
 			model: null,
 			hostedSize: null,
 			updatedAt: null,
@@ -128,16 +108,17 @@ describe("the mock's repository page", () => {
 		mock.dispose();
 	});
 
-	it("refuses a sandbox the deployment does not offer and a model that is not among the user's, in the server's words", async () => {
+	it("reads no sandbox a client still sends, and refuses a model that is not among the user's in the server's words", async () => {
 		const mock = make();
 		const user = mock.user(ada);
 		const models = await user.models();
-		for (const change of [{ profile: "firecracker" as const }, { profile: "nowhere" as never }, { model: "gpt-3" }]) {
-			const refused = await refusal(user.saveRepositoryDefaults(7101, change));
-			const server = serverRefusal(change, MOCK_PROFILES, models);
-			expect([refused.reason, refused.message]).toEqual([server.code, server.message]);
-		}
-		expect((await user.repository(7101)).defaults).toMatchObject({ profile: "docker-hardened", model: "gpt-6-luna" });
+		for (const change of [{ profile: "docker-hardened" }, { profile: "nowhere" }])
+			expect(await user.saveRepositoryDefaults(7101, change as never)).not.toHaveProperty("profile");
+		const change = { model: "gpt-3" };
+		const refused = await refusal(user.saveRepositoryDefaults(7101, change));
+		const server = serverRefusal(change, models);
+		expect([refused.reason, refused.message]).toEqual([server.code, server.message]);
+		expect((await user.repository(7101)).defaults).toMatchObject({ model: "gpt-6-luna" });
 		mock.dispose();
 	});
 
@@ -254,7 +235,7 @@ describe("the mock's repository page", () => {
 
 	it("keeps a default the user's plan stopped offering as it was saved", async () => {
 		const mock = make();
-		expect((await mock.user(ada).repository(7102)).defaults).toMatchObject({ profile: null, model: "gpt-5.5-terra" });
+		expect((await mock.user(ada).repository(7102)).defaults).toMatchObject({ model: "gpt-5.5-terra" });
 		expect((await mock.user(ada).models()).models.map(model => model.id)).not.toContain("gpt-5.5-terra");
 		mock.dispose();
 	});
@@ -305,12 +286,12 @@ describe("the mock's repository page", () => {
 		]);
 		const emptied = await user.forgetRepository(7190);
 		expect(emptied).toMatchObject({
-			defaults: { profile: null, model: null },
+			defaults: { model: null },
 			approvals: [],
 			saved: { setup: false, secrets: 0, checks: 0, network: 0 },
 		});
 		expect((await user.repositorySetup(7190)).command).toBe("");
-		expect((await user.repositorySecrets(7190, "docker-windlass-sandbox")).secrets).toEqual([]);
+		expect((await user.repositorySecrets(7190)).secrets).toEqual([]);
 		expect((await user.savedRepositories()).some(repository => repository.id === 7190)).toBe(false);
 		// Independent agents stay when the repository settings are forgotten.
 		const independentIds = async () =>

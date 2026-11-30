@@ -229,7 +229,7 @@ it("counts any plan, key, ChatGPT sign-in or signed-in machine agent as an agent
 });
 
 describe("whether the default agent launches anywhere", () => {
-	const hosted = [{ id: "e2b-open" as const, available: true, platformKeys: true as const }];
+	const hosted = { id: "e2b-open" as const, available: true, platformKeys: true as const };
 	const refusal = (given: ConnectionInputs, machines: MachineSummary[] = [], offered = true) =>
 		defaultRefusal(connectionsOf(given, machines, hosted), offered);
 	const signedIn = {
@@ -237,7 +237,7 @@ describe("whether the default agent launches anywhere", () => {
 		status: "online",
 		egress: "open",
 		warnings: [],
-		profiles: [{ id: "docker-hardened", available: true }],
+		profile: { id: "docker-hardened", available: true },
 	} as unknown as MachineSummary;
 
 	it("launches on a ChatGPT plan that may pay, a key Windlass has models for, or a machine's signed-in agent", () => {

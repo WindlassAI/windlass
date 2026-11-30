@@ -360,7 +360,7 @@ describe("a save the server refuses as secret_exists", () => {
 		expect(host.querySelector(".item-question .secret-notice")?.textContent).toContain("inside the agent's sandbox");
 
 		// Saved under Secrets since the agent asked.
-		const saving = user.saveRepositorySecret(7101, "docker-windlass-sandbox", {
+		const saving = user.saveRepositorySecret(7101, {
 			name: "RESEND_API_KEY",
 			value: "re_other_0e9d1c2b3a4f",
 			scope: "agent",
@@ -381,7 +381,7 @@ describe("a save the server refuses as secret_exists", () => {
 		expect(reopened.id).not.toBe(before.id);
 
 		// Taken out of Secrets again: the retry answers the new question, which the old id could not.
-		const removing = user.deleteRepositorySecret(7101, "docker-windlass-sandbox", "RESEND_API_KEY");
+		const removing = user.deleteRepositorySecret(7101, "RESEND_API_KEY");
 		await vi.advanceTimersByTimeAsync(1000);
 		await removing;
 		type(VALUE);

@@ -44,17 +44,7 @@ let service: ReturnType<typeof spawn> | undefined;
 let output = "";
 async function start(extra: string[] = []) {
 	srv.state.report = null;
-	const flags = [
-		"--name",
-		"Wave ARM fixture",
-		"--platform",
-		srv.platform,
-		"--harness",
-		"claude",
-		"--allow-profile",
-		"docker-windlass-sandbox",
-		...extra,
-	];
+	const flags = ["--name", "Wave ARM fixture", "--platform", srv.platform, "--harness", "claude", ...extra];
 	const sock = "/var/run/docker.sock";
 	service = runnerImage
 		? spawn(
@@ -134,7 +124,7 @@ try {
 	console.log("PASS named runner reports its name, egress mode and Claude relay");
 	await srv.attach();
 	let first = srv.channel(srv.sessionId);
-	const a = await first.request("create", { profile: "docker-windlass-sandbox" });
+	const a = await first.request("create", { profile: "docker-hardened" });
 	const agent = physical(a);
 	await srv.attach(srv.other);
 	let second = srv.channel(srv.other);
@@ -253,7 +243,7 @@ try {
 					callId: "local",
 					name: "shell",
 					input: {
-						command: "if curl -fsS --max-time 3 https://example.com; then exit 1; fi; echo inner-isolated > proof.txt",
+						command: "curl -fsS --max-time 10 -o /dev/null https://example.com && echo ran-directly > proof.txt",
 					},
 				},
 				{ type: "finish", reason: "tool_calls" },
@@ -267,9 +257,9 @@ try {
 	await first.request("writeTextFile", { id: a, path: "/tmp/egress-script.json", content: JSON.stringify(script) });
 	await probe(
 		agent,
-		"full fake-model turn and bubblewrap command isolation",
-		"WINDLASS_ACP_SCRIPT=/tmp/egress-script.json windlass --approval auto --json hi > /tmp/egress-turn && rg -q egress-proof-finished /tmp/egress-turn && cat proof.txt",
-		/^inner-isolated$/,
+		"full fake-model turn: its command runs directly, with the sandbox's egress",
+		"WINDLASS_ACP_SCRIPT=/tmp/egress-script.json windlass --approval full --json hi > /tmp/egress-turn && rg -q egress-proof-finished /tmp/egress-turn && cat proof.txt",
+		/^ran-directly$/,
 	);
 	await first.request("suspend", { id: a });
 	await first.request("connect", { id: a });

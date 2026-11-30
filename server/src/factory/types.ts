@@ -171,7 +171,7 @@ export interface RunReview {
 	/** The builder was given a review's questions to answer in this run: the next `needs_person` asks the person. */
 	questioned?: true;
 	/** This round's filing, once filed: what "Hand it over as it is" keeps. */
-	filed?: { id: string; trustedApproval?: boolean } & CheckReview;
+	filed?: { id: string } & CheckReview;
 	/** The run's last filing before this round, which this round's head has none of until it files. */
 	before?: { id: string } & CheckReview;
 }
@@ -222,7 +222,6 @@ export interface FeatureCi extends BaseFailureDecision {
 export interface FeatureJob {
 	askMachine?: boolean;
 	offerHosted?: boolean;
-	hostedProfile?: ChildPlacement["profile"];
 	reviewFix?: { reviewedHead?: string };
 	ciFix?: { head: string; fingerprint: string };
 	conflictFix?: { target: string; child?: string; retry?: true };
@@ -478,7 +477,7 @@ export interface ItemProviderRefusal extends ProviderRefusal {
 	retry: Pick<TurnPlan, "text" | "fetchBase" | "untrusted">;
 }
 
-/** A turn the session did not start on "Docker, hardened" for someone else's text, whatever the agent (untrusted.ts, `untrustedTurn`). */
+/** A turn the session did not start for someone else's text, whatever the agent (untrusted.ts, `untrustedTurn`). */
 export interface UntrustedRefusal {
 	sources: string[];
 	retry: Pick<TurnPlan, "text" | "fetchBase" | "untrusted">;
@@ -683,7 +682,6 @@ export type StepFact =
 			sentence: string;
 			askMachine?: boolean;
 			offerHosted?: boolean;
-			hostedProfile?: ChildPlacement["profile"];
 			refused?: boolean;
 			dailyCap?: boolean;
 			providerUntil?: number;
@@ -715,10 +713,10 @@ export type StepFact =
 			at: number;
 			key: string;
 			role?: import("./resolve-run.js").RunRole;
-			actual?: Pick<
-				import("./resolve-run.js").ResolvedRun,
-				"place" | "agent" | "model" | "effort" | "profile" | "payer"
-			> & { size?: HostedSize | number | null; payerSource?: "account" | "deployment" };
+			actual?: Pick<import("./resolve-run.js").ResolvedRun, "place" | "agent" | "model" | "effort" | "payer"> & {
+				size?: HostedSize | number | null;
+				payerSource?: "account" | "deployment";
+			};
 	  }
 	/** The session's answer to `check_turn`: that turn still runs. `key` is the check's. */
 	| { kind: "turn_running"; at: number; key: string }
@@ -757,8 +755,6 @@ export type StepFact =
 			/** Retain the refused delivery and its sources for explicit owner approval. */
 			untrustedRefusal?: UntrustedRefusal;
 			providerRefusal?: ItemProviderRefusal;
-			/** Platform-authored explanation of a refused sandbox escape. */
-			escaped?: string;
 			/** Sandbox setup failed before the agent ran. */
 			sandboxFailed?: string;
 			/** Measured hosted memory and limit in MiB, plus the sandbox size. */
@@ -820,7 +816,6 @@ export type StepFact =
 			featureHead?: string;
 			repo?: string;
 			paths?: string[];
-			autoMergeSingles?: boolean;
 			at: number;
 			key: string;
 			head: string;
@@ -834,7 +829,8 @@ export type StepFact =
 			openItems: number;
 			webhooks: boolean;
 	  }
-	| { kind: "auto_merge_result"; behind?: boolean; at: number; key: string; head: string; reason: string | null }
+	/** Answers an `auto_merge` effect a server from before left for the item: it goes to its person (review-flow.ts `autoMergeHandedOver`). */
+	| { kind: "auto_merge_result"; at: number; key: string; head: string; reason: string | null }
 	| {
 			kind: "pr_read";
 			pushCi?: CiReading;
@@ -871,6 +867,7 @@ export type Effect =
 	| ({ kind: "post_requested_review" } & RequestedReview)
 	| { kind: "discard_placement"; key: string }
 	| { kind: "resolve_default_place"; key: string; at: number }
+	/** Read from the effects an item stored, never made: reviews do not merge by themselves. Answered with `auto_merge_result`. */
 	| { kind: "auto_merge"; key: string; head: string; baseTip?: string; pr: number }
 	| VerifiedCheckEffect
 	| { kind: "sandbox_retry"; key: string; at: number; plan: TurnPlan }
@@ -939,8 +936,6 @@ export type Effect =
 			words: string;
 			continuedIn?: number;
 			reviewDone?: true;
-			/** Handed over to merge itself (auto-merge): its comment and check say it is being merged. */
-			merging?: true;
 			/** How often GitHub refused to mark the feature PR ready for review: it is tried again after a wait, then handed to the person. */
 			readyRefusals?: number;
 			/** The run's last review asked for changes (or for the person), and no review was filed for the head handed over. */

@@ -44,7 +44,6 @@ import {
 	type RunnerFrame,
 	type ServerFrame,
 } from "../../server/src/runner/control.js";
-import type { MachineProfile } from "../../server/src/runner/protocol.js";
 import { audit, safeSentence } from "./audit.js";
 import { Executor } from "./docker-executor.js";
 import { Session } from "./session.js";
@@ -111,7 +110,6 @@ export async function pair(
 	signal: AbortSignal,
 	say: (message: string) => void,
 	name: string,
-	profiles?: MachineProfile[],
 	setup = false,
 ) {
 	const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -177,7 +175,7 @@ export async function pair(
 			if (platform.startsWith("https:") && !endpoint.startsWith("https:"))
 				throw new RunnerError("The gateway needs HTTPS.");
 			say("Platform key fingerprint: " + fingerprint(status.platformRoot));
-			const paired = storePair({ machineId: status.machineId, uid: status.uid }, privateKey, platform, profiles, {
+			const paired = storePair({ machineId: status.machineId, uid: status.uid }, privateKey, platform, {
 				endpoint,
 				platformRoot: status.platformRoot,
 				maxSerial: 0,

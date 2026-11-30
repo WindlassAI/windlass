@@ -3,9 +3,7 @@ import { SIZE_WEIGHT } from "../billing/meter.js";
 import type { OutOfMemory } from "../sandbox/api.js";
 import {
 	MAX_ITEM_BODY_CHARS,
-	isolationName,
 	outOfMemoryWords,
-	type HarnessId,
 	type ReviewRecord,
 	type TurnOutcome,
 	type Verified,
@@ -245,9 +243,8 @@ export class Change {
 	}
 }
 
-export function hostedChoice(_agent?: HarnessId, profile?: FeatureJob["hostedProfile"]) {
-	const isolation = profile ? ` (${isolationName(profile)})` : "";
-	return { id: "use_hosted" as const, label: "Run on Hosted" + isolation };
+export function hostedChoice() {
+	return { id: "use_hosted" as const, label: "Run on Hosted" };
 }
 
 export const IMPLEMENT: TurnPlan = {
@@ -1060,7 +1057,7 @@ export function askPlacement(c: Change, job: FeatureJob) {
 					? [choice("use_windlass"), choice("use_claude"), choice("use_opencode")]
 					: []),
 				...(job.askMachine ? [choice("wait")] : []),
-				...(job.offerHosted ? [hostedChoice(job.task.resolved?.agent, job.hostedProfile)] : []),
+				...(job.offerHosted ? [hostedChoice()] : []),
 				{ id: "revise" as const, label: "Revise the placement" },
 				{ id: "again", label: "Retry allowed places" },
 				{ id: "give_up", label: "Give up the subtask" },

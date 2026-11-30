@@ -29,7 +29,7 @@ The runner takes one command. With none, it runs `run`.
 | Command | What it does |
 | --- | --- |
 | `run` | Runs the runner's service. This is the default. |
-| `setup` | Sets the machine up in your terminal, one step at a time: pairs it, signs OpenCode in, asks for its profiles, network and limits, then starts the runner in the background and waits until it is online. See [Setup](#setup) and [Add a machine](/docs/machines#1-start-the-runner). `npx @windlassai/cli connect --machine` runs it for you with its defaults, and pairs the machine from a page you approve in the browser (see [Connect it with one command](/docs/machines#connect-it-with-one-command)). With `--harness`, it asks line by line to sign OpenCode in where it is given, then prints the command that starts the runner instead. |
+| `setup` | Sets the machine up in your terminal, one step at a time: pairs it, signs OpenCode in, asks for its network and limits, then starts the runner in the background and waits until it is online. See [Setup](#setup) and [Add a machine](/docs/machines#1-start-the-runner). `npx @windlassai/cli connect --machine` runs it for you with its defaults, and pairs the machine from a page you approve in the browser (see [Connect it with one command](/docs/machines#connect-it-with-one-command)). With `--harness`, it asks line by line to sign OpenCode in where it is given, then prints the command that starts the runner instead. |
 | `pair` | Makes a new pairing code, for example after the code expired or after the machine was removed. |
 | `status` | Says whether the runner is connected, its network mode, the limits in force, and for each pairing OpenCode's sign-in status, its sandboxes and its data volume. |
 | `log` | Prints the runner's own record of what it was asked to do, for the last 14 days. |
@@ -51,7 +51,7 @@ docker run -it --rm --log-driver none -v /var/run/docker.sock:/var/run/docker.so
 | --- | --- |
 | `setup` | Every step. Your earlier answers are the defaults. |
 | `setup --quick` | Only what is missing: a pairing, a name, OpenCode not signed in, a step never answered. |
-| `setup name`, `setup agents`, `setup profile`, `setup network`, `setup limits` | That step alone, then the summary and the start. The machine must be paired. |
+| `setup name`, `setup agents`, `setup network`, `setup limits` | That step alone, then the summary and the start. The machine must be paired. |
 | `setup opencode` | Signs OpenCode in, and adds it to the agents the machine offers. |
 | `setup --no-tui` | The same steps as numbered lines: Enter takes the default, `b` goes back and `q` cancels. Setup uses lines by itself when it has no terminal; then it takes the defaults and signs nothing in. |
 
@@ -59,7 +59,7 @@ Setup keeps its answers in `setup.json` in the volume. The options of [Run optio
 
 ### Codex
 
-Enable Codex during `windlass-runner setup`, or start the runner with `--harness codex`. It needs no sign-in on the machine: it pays with your ChatGPT plan or your OpenAI key, as **Connections → Pay with** says. A plan's token goes to a relay on the machine for each turn, never into the session. Commands in a session can use that relay to make model requests while the turn runs. On the hardened Docker profile, **Container access** runs commands as `agent` in the session’s container under the machine’s egress setting; the container is the boundary. On the Windlass sandbox profile, once the machine passes its Codex probe, Codex offers **Read-only** and **Workspace access** (the default). In both, commands run in Codex’s own sandbox without network. Read-only changes no files, and Workspace access changes files only in the workspace. Codex may ask to run a command outside its sandbox or to edit outside it, and on this profile every such request is refused, even one you would allow. The timeline notes each refusal. Container access and Auto review are not offered there, because that profile’s container is loosened so that a sandbox can run inside it. Choose **Plan mode** to request a plan before changes.
+Enable Codex during `windlass-runner setup`, or start the runner with `--harness codex`. It needs no sign-in on the machine: it pays with your ChatGPT plan or your OpenAI key, as **Connections → Pay with** says. A plan's token goes to a relay on the machine for each turn, never into the session. Commands in a session can use that relay to make model requests while the turn runs. Its mode is **Container access**: commands run as `agent` in the session’s container under the machine’s egress setting, and Codex asks for nothing. Choose **Plan mode** to request a plan before changes.
 
 ### Status
 
@@ -120,31 +120,17 @@ These options go after the runner image, with the `run` command or with no comma
 | `--egress MODE` | `restricted` for a new pairing; `open` for one made before network modes | The network mode of the agents' commands: `restricted`, `open` or `none`. See [Network access](/docs/machines#network-access). Claude Code, OpenCode and Codex keep their model relay in all three. |
 | `--egress-allow HOST[,HOST]` | Empty | In `restricted` mode, let commands reach these hosts on your private network. Exact DNS names, up to 64. Given alone, it means `--egress restricted`. The machine's own addresses, Docker's networks and metadata addresses stay blocked. |
 | `--egress-domains ENTRY[,ENTRY]` | Any public host | In `restricted` mode, let commands reach only these public hosts: DNS names, `*.name` for subdomains, or the presets `@npm`, `@pypi`, `@github`, `@crates` and `@go`. The platform's git host and `api.openai.com` are always added. Up to 64 hosts. A wildcard on a public suffix (`*.github.io`, `*.amazonaws.com`) is refused. Given alone, it means `--egress restricted`. See [Only some public hosts](/docs/machines#only-some-public-hosts). |
-| `--allow-profile ID` | `docker-hardened` | Which Docker profiles agents may use here. Repeat it for both. |
+| `--allow-profile ID` | None | No longer used. It is accepted so that an older start command keeps working, and the runner says so once: "--allow-profile is no longer used: every sandbox runs its commands directly in its container." |
 | `--harness claude` | Off | Offers Claude Code on this machine. Needs a runner built with the Claude Code image. |
 | `--harness opencode` | Off | Offers OpenCode on this machine. Needs a runner built with the OpenCode image. Repeat `--harness` to offer more than one agent. |
 | `--harness codex` | Off | Offers Codex on this machine. Needs a runner built with the Codex image. See [Codex](#codex). |
 | `--screenshots` | Off | Lets work-item sandboxes here take screenshots. Needs a runner built with the screenshots image. |
 
-The runner saves `--name`, `--egress`, `--egress-allow`, `--egress-domains` and `--allow-profile` for this pairing, and uses them again when it restarts without them. `--harness` and `--screenshots` are not saved: give them each time you start the runner.
+The runner saves `--name`, `--egress`, `--egress-allow` and `--egress-domains` for this pairing, and uses them again when it restarts without them. `--harness` and `--screenshots` are not saved: give them each time you start the runner.
 
 `N` is a positive whole number. A turn that would pass `--max-running` or `--max-sandboxes` ends with, for example, "This machine has reached its own limit on kept sandboxes, set by --max-sandboxes." The Machines page shows these limits under **Sandbox limit**, and says they are set on the machine, not there.
 
 `SIZE` is a number with `MB`, `GB` or `TB`, such as `20GB` or `512MB`. The platform can cap the snapshot options: it can hold `--snapshot-disk` and `--snapshot-user` to at most its own limit, and `--keep-free` to at least its own. A small machine can lower `--keep-free`, down to the platform's floor. The Machines page shows the limits in force under **Snapshot storage**. These options need runner 0.3.2 or later. A [prepared environment](/docs/settings#environment) is kept under the same limits: when a build's image does not fit, the build says so and sessions start cold.
-
-### Allowed profiles
-
-A new pairing allows only `docker-hardened`. A pairing made before this setting existed allows both, until you give `--allow-profile`. To allow Windlass's own command sandbox as well, start the runner with both:
-
-```sh
---allow-profile docker-hardened --allow-profile docker-windlass-sandbox
-```
-
-`docker-hardened` is always allowed, even if you leave it out. The runner saves your choice for this pairing, and uses it again when it restarts with no `--allow-profile`. To withdraw the Windlass profile, start it with `--allow-profile docker-hardened` alone. Its existing workspaces stay on disk.
-
-If an agent asks for a profile the machine does not allow, it is refused: "This machine’s owner has not allowed the Windlass sandbox profile. Start the runner with --allow-profile docker-windlass-sandbox to allow it."
-
-See [The two Docker profiles](/docs/security#the-two-docker-profiles) for what each one protects.
 
 ## Environment
 
@@ -172,14 +158,13 @@ Pass a variable with `-e`, for example `-e WLP_RUNNER_CPUS=2`, before the image 
 | "--egress-domains: *.github.io is refused. github.io is a public suffix (publicsuffix.org): …" | A wildcard on a name where different owners' sites live would reach any of them. Name the exact hosts. See [Only some public hosts](/docs/machines#only-some-public-hosts). |
 | "Use --egress, --egress-allow and --egress-domains with setup or run." | Give them to `setup` or `run`, or with no command, not to `pair` or another command. |
 | "Use --name with setup, run or pair and a printable name of 1 to 64 characters." | Shorten the name, or take out control characters. |
-| "Use --allow-profile with setup or run and a profile ID: docker-hardened or docker-windlass-sandbox." | Give one of the two profile IDs. |
 | "Use --slots, --slot-cpus, --slot-memory and --sandbox-memory with run or setup." | Give the sizing options to `run` or `setup` only. |
 | "Use --snapshot-disk, --snapshot-user and --keep-free with run or setup." | Give the snapshot options to `run` or `setup` only. |
 | "Give --snapshot-disk a size such as 20GB or 512MB." | Write the size with `MB`, `GB` or `TB`. The two snapshot sizes must be above 0. |
 | "Choose --harness claude, --harness opencode or --harness codex." | Those are the agents a runner can offer. |
 | "Use --harness opencode with a runner built with the pinned OpenCode image." | This runner image has no OpenCode. Use the image from the Machines page. Claude Code says the same for `--harness claude`. |
 | "The runner is already using this state. Use login <agent> in the running runner." | The line-by-line setup cannot run beside the runner. Use `login` in the running container, remove it first, or run `setup` without `--harness`. |
-| "Use setup, setup --quick, or setup with one of: name, agents, opencode, profile, network, limits." | Give one of those steps, or none. |
+| "Use setup, setup --quick, or setup with one of: name, agents, opencode, network, limits." | Give one of those steps, or none. |
 | "Pair this machine first: run setup." | A single step needs a paired machine. Run `setup` with no step. |
 | "The runner is not online after 3 minutes …" or "The runner stopped. Read why with: docker logs windlass-runner" | Setup started the runner, but it did not report **Online**. Read `docker logs windlass-runner`. |
 | "Invalid setup.json. Repair or remove that file in the runner state volume." | Remove `setup.json` from the volume; setup then asks every step again. |

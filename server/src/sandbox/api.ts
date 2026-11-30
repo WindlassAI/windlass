@@ -115,6 +115,14 @@ export interface ConnectOptions {
 	network?: readonly string[];
 	/** Whether this Docker sandbox has a private data volume (runner session-volumes capability). */
 	ownData?: boolean;
+	/**
+	 * Called before a sandbox is removed at connect because it was made in the isolation mode that no longer
+	 * exists (a machine's loosened container, or one on the user's shared data volume): the caller's one chance to
+	 * copy something out of it, where it can still be used (`sandbox`), and to say why it was replaced. What it
+	 * throws is logged and the sandbox is removed all the same.
+	 * Remove with `FORMER_MACHINE_PROFILE` (runner/protocol.ts): once no such sandbox can be left.
+	 */
+	replacing?: (sandbox?: SandboxHandle) => Promise<void>;
 }
 
 export const ENVIRONMENT_SLOT_WAIT = "Waiting for a free slot alongside the machine’s warm spare.";
@@ -201,9 +209,8 @@ export interface Sandboxes {
 	allowedHosts?(): readonly string[];
 	/** Apply hosts only to a sandbox this server holds, without starting it or extending its lease. False defers the change to connect. */
 	setNetwork?(id: string, hosts: readonly string[]): Promise<boolean>;
-	/** Every profile, available or not, in the order the picker shows them. */
-	profiles(): SandboxProfile[];
-	profile(id: SandboxProfileId): SandboxProfile;
+	/** The place's one profile, available or not. */
+	profile(): SandboxProfile;
 	/** Start an empty workspace or matching snapshot. An unavailable profile or the E2B running cap raises SandboxUserError. */
 	create(input: CreateSandboxInput): Promise<string>;
 	hasSnapshot?(uid: string, repo: string): Promise<boolean>;
@@ -379,16 +386,11 @@ export interface RunTurnInput {
 	/** The effective ACP mode and choices on open. fallbackFrom names a requested mode the agent no longer offers. */
 	onAcpModes?: (mode: string, offered: SessionMode[], fallbackFrom?: string) => void;
 	onAcpNote?: (text: string) => void;
-	/** Unattended turns require the requested mode and grant individual permissions once. Machine harnesses require hardened isolation. */
+	/** Unattended turns require the requested mode and grant individual permissions once. */
 	unattended?: boolean;
 	prompt: string;
-	/** Outside sources taint the session before the first step. Engines without marker support receive the prompt and trigger onUntrustedUnmarked. */
-	untrusted?: string[];
-	onUntrustedUnmarked?: () => void;
-	/** Full replacement task and its own outside sources if the saved conversation cannot resume. Then resumed is false. */
-	fresh?: { prompt: string; untrusted?: string[] };
-	/** Stop automatic personal-server tool approvals as soon as the session reports taint. */
-	unaskedUntilTainted?: boolean;
+	/** Full replacement task if the saved conversation cannot resume. Then resumed is false. */
+	fresh?: { prompt: string };
 	/** Windlass's own session to continue (`session/resume`); omitted for the first turn. */
 	windlassSessionId?: string;
 	model?: string;
@@ -405,8 +407,6 @@ export interface RunTurnInput {
 	 * `${NAME}`, those of the secrets that reach MCP servers in this sandbox. Windlass reads them from its environment.
 	 */
 	serverValues?: Record<string, string>;
-	/** For such an agent: the session holds text from someone else as the turn starts, so none of `servers` is given. */
-	serverOutsideText?: boolean;
 	/** For such an agent: each of `servers` left out, with why (acp-servers.ts); without it, each goes to `onAcpNote`. */
 	onServerLeft?: (left: import("./acp-servers.js").LeftServer) => void;
 	/** For such an agent on a hosted sandbox whose network is limited by host: what it reaches (acp-servers.ts). */

@@ -14,7 +14,6 @@ describe("the start composer's draft across the visit to GitHub", () => {
 			JSON.stringify({
 				prompt: "Add a health check",
 				repoUrl: "",
-				profile: "docker-hardened",
 				model: "gpt-6-luna",
 				modelFor: "windlass",
 				modelName: "GPT-6 Luna",
@@ -27,7 +26,6 @@ describe("the start composer's draft across the visit to GitHub", () => {
 		expect(takeLaunchDraft()).toEqual({
 			prompt: "Add a health check",
 			repoUrl: "",
-			profile: "docker-hardened",
 			model: "gpt-6-luna",
 			modelFor: "windlass",
 			modelName: "GPT-6 Luna",
@@ -49,7 +47,6 @@ describe("the start composer's draft across the visit to GitHub", () => {
 		expect(takeLaunchDraft()).toEqual({
 			prompt: "",
 			repoUrl: "",
-			profile: null,
 			model: "",
 			modelFor: null,
 			modelName: null,

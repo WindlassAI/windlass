@@ -49,7 +49,6 @@ const {
 } = await localListeners();
 const ENDPOINT = `http://127.0.0.1:${ENGINE_PORT}`;
 const API = `http://127.0.0.1:${HTTP_PORT}`;
-const PROFILE = "docker-windlass-sandbox" as const;
 const PLAINTEXT = `roundtrip-${randomBytes(6).toString("hex")}`;
 const out = mkdtempSync(join(tmpdir(), "wlp-roundtrip-out-"));
 const storages: string[] = [];
@@ -178,11 +177,11 @@ async function main() {
 	);
 	const { uid } = auth.profile;
 	const user = client.user.getOrCreate([uid], { params: { token: auth.token } });
-	await user.saveAccountSecret({ profile: PROFILE, name: "ROUNDTRIP", value: PLAINTEXT, scope: "agent" });
+	await user.saveAccountSecret({ name: "ROUNDTRIP", value: PLAINTEXT, scope: "agent" });
 	const apiToken = await user.createApiToken({ name: "roundtrip", scopes: ["items:read"] });
 	const sessions: Record<string, number> = {};
 	for (const text of ["Say hello", "Say hello twice"]) {
-		const { id } = await user.createSession({ profile: PROFILE } as never);
+		const { id } = await user.createSession({});
 		const session = client.agentSession.get([uid, id], { params: { token: auth.token } });
 		await session.prompt({ text } as never);
 		const done = await waitFor(
@@ -201,7 +200,7 @@ async function main() {
 	// An account as busy as a live one: many sessions, each with a title, so its index is large.
 	const started = Date.now();
 	for (let n = 0; n < MANY_SESSIONS; n++) {
-		const { id } = await user.createSession({ profile: PROFILE } as never);
+		const { id } = await user.createSession({});
 		await user.renameSession(id, `Session ${n}: tidy the runner logs and fix the flaky deploy check`.slice(0, 80));
 	}
 	console.log(`      ${MANY_SESSIONS} more sessions in ${Math.round((Date.now() - started) / 1000)}s`);

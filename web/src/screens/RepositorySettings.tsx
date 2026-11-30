@@ -11,7 +11,6 @@ import { SettingsSecrets } from "../components/Secrets";
 import { RepositoryApprovals } from "../components/Servers";
 import { SetupEditor } from "../components/SetupCommand";
 import { ownAgents } from "../lib/repositories";
-import { runOf } from "../lib/run";
 import { sectionOf, useHash } from "../lib/router";
 import { useApp, useAuth } from "../state/app";
 import { useAccount, useNow } from "../state/hooks";
@@ -99,13 +98,6 @@ function AutonomySettings({ page, view }: { page: RepositoryPage; view: Reposito
 						Up to three subtasks. A reviewer must accept the recommended answer to every open question.
 					</span>
 				</Check>
-				<Check checked={!!view.defaults.autoMergeSingles} disabled={busy} onChange={on => save("autoMergeSingles", on)}>
-					<span className="check-name">Auto-merge single items</span>
-					<span className="check-means">
-						Merge when checks, CI and review pass.
-						{view.defaults.mergeKinds && " Enabled for: " + view.defaults.mergeKinds.join(", ") + "."}
-					</span>
-				</Check>
 				<Check
 					checked={!!view.defaults.waitForCiOnEachPart}
 					disabled={busy}
@@ -116,6 +108,7 @@ function AutonomySettings({ page, view }: { page: RepositoryPage; view: Reposito
 						Require GitHub CI to pass on each part before it joins the feature branch.
 					</span>
 				</Check>
+				<p className="field-note">Reviews do not merge by themselves: you merge each pull request.</p>
 				{error && (
 					<p className="field-note tone-bad" role="alert">
 						{error}
@@ -129,7 +122,6 @@ function AutonomySettings({ page, view }: { page: RepositoryPage; view: Reposito
 const hasOverrides = (view: RepositoryView) =>
 	[
 		view.defaults.place,
-		view.defaults.machineProfile,
 		view.defaults.placeFallback,
 		view.defaults.harness,
 		view.defaults.model,
@@ -138,7 +130,6 @@ const hasOverrides = (view: RepositoryView) =>
 		view.defaults.reviewEffort,
 		view.defaults.machineModel,
 		view.defaults.machineEffort,
-		view.defaults.profile,
 		view.defaults.hostedSize,
 	].some(value => value != null);
 
@@ -170,9 +161,7 @@ function ForgetDialog({
 		view.saved.secrets > 0 ? (view.saved.secrets === 1 ? "its one secret" : `its ${view.saved.secrets} secrets`) : null,
 		view.saved.network > 0 ? "its network list" : null,
 		hasOverrides(view) ? "its overrides of your defaults" : null,
-		view.defaults.autoApprovePlans || view.defaults.autoMergeSingles || view.defaults.waitForCiOnEachPart
-			? "work item approval settings"
-			: null,
+		view.defaults.autoApprovePlans || view.defaults.waitForCiOnEachPart ? "work item approval settings" : null,
 		view.defaults.screenshots ? "permission to take screenshots" : null,
 		view.approvals.length > 0
 			? view.approvals.length === 1
@@ -243,7 +232,7 @@ function ForgetDialog({
 }
 
 export function RepositorySettings({ page }: { page: RepositoryPage }) {
-	const { client, platform } = useApp();
+	const { client } = useApp();
 	const auth = useAuth();
 	const account = useAccount();
 	const now = useNow(15_000);
@@ -252,13 +241,6 @@ export function RepositorySettings({ page }: { page: RepositoryPage }) {
 	const [generation, setGeneration] = useState(0);
 	const { view, sessions } = page;
 	const name = page.name ?? `Repository ${page.id}`;
-	const info = platform.info;
-	const hostedProfile = runOf({
-		account: account.settings?.defaults,
-		repository: view?.defaults,
-		item: { place: "hosted" },
-	}).profile;
-	const secretsProfile = info?.profiles.some(p => p.id === hostedProfile && p.available) ? hostedProfile : null;
 	const anything =
 		view !== null &&
 		(view.saved.setup ||
@@ -268,7 +250,6 @@ export function RepositorySettings({ page }: { page: RepositoryPage }) {
 			hasOverrides(view) ||
 			view.defaults.screenshots ||
 			view.defaults.autoApprovePlans ||
-			view.defaults.autoMergeSingles ||
 			view.defaults.waitForCiOnEachPart ||
 			view.approvals.length > 0);
 
@@ -367,7 +348,6 @@ export function RepositorySettings({ page }: { page: RepositoryPage }) {
 					<SettingsSecrets
 						key={generation}
 						repository={{ id: page.id, name, count: view.saved.secrets }}
-						profile={secretsProfile}
 						onChanged={page.reload}
 					/>
 

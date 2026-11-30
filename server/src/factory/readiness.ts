@@ -91,7 +91,7 @@ export interface RepositoryReadiness {
 	/** What to show: a failed read of the default branch for this page, else `runError`. */
 	error: string | null;
 	/**
-	 * The latest setup run's own error once it has ended: refused (nothing pays, isolation refused), interrupted, or a
+	 * The latest setup run's own error once it has ended: refused (nothing pays), interrupted, or a
 	 * push that may not have completed. Null while it runs, when it finished without one, or when none has run. A page
 	 * that could not read the default branch still has the run's outcome here.
 	 */

@@ -132,6 +132,14 @@ async function refusedToken(
 		const stopped = await pollUntil(60_000)("the item to stop on the refused project token", async () => {
 			const item = await user.item(row.id);
 			assert.ok(item.question?.kind !== "rounds", `counted as cut off: ${item.question?.text}`);
+			// The issue's text is someone else's: the turn stops for that first, and its person runs it anyway.
+			if (item.question?.kind === "turn_refused" && item.question.text.includes("text from someone else")) {
+				await user.actOnItem({
+					id: row.id,
+					action: { kind: "answer", question: item.question.id, choice: "run_anyway" },
+				});
+				return undefined;
+			}
 			return item.question?.text.includes(said) && item;
 		});
 		assert.equal(stopped.question?.kind, "turn_refused");
@@ -297,19 +305,16 @@ async function intakeChecks(
 			// The redelivered trigger meets a running item: it is answered once, and files nothing.
 			const running = written(target).filter(n => n.body.includes("already working on this issue"));
 			assert.equal(running.length, 1);
-			if (sections.includes("untrusted") && via === "note") {
-				const session = client.agentSession.get([uid, row.sessionId], { params: { token: ownerAuth.token } });
-				const mark = await pollUntil(30_000)("GitLab issue and note markers on Windlass's prompt", async () => {
-					const { timeline } = await wholeSnapshot(session);
-					return timeline.flatMap(e =>
-						e.kind === "windlass" && e.event.type === "fake.prompt_untrusted" ? [e.event.data?.source] : [],
-					)[0];
-				});
-				assert.equal(mark, kept.untrusted.join("; "));
-			}
 			if (sections.includes("intake") && via === "label") {
 				await user.actOnItem({ id: row.id, action: { kind: "start" } });
 				const until = pollUntil(60_000);
+				// The issue's text is someone else's: the building turn stops until the person runs it anyway.
+				const stop = await until("the stop for the issue's text", async () => {
+					const question = (await user.item(row.id)).question;
+					return question?.kind === "turn_refused" ? question : undefined;
+				});
+				assert.match(stop.text, /This turn carries text from someone else \(GitLab issue #\d+/);
+				await user.actOnItem({ id: row.id, action: { kind: "answer", question: stop.id, choice: "run_anyway" } });
 				const mr = await until("the builder's pushed branch and MR", async () => {
 					const current = await user.item(row.id);
 					assert.ok(
@@ -410,8 +415,7 @@ async function intakeChecks(
 				console.log("PASS intake: an issue whose item ended is filed again, once");
 			}
 			const turn = { agent: "windlass" as const, untrusted: kept.untrusted, unsandboxed: false };
-			assert.equal(untrustedTurn({ ...turn, profile: "docker-windlass-sandbox" }).kind, "marked");
-			assert.equal(untrustedTurn({ ...turn, profile: "docker-hardened" }).kind, "stop");
+			assert.equal(untrustedTurn({ ...turn, reviewer: false }).kind, "stop");
 		}
 		console.log("PASS intake/untrusted: canonical label and note tasks file once with GitLab sources");
 	}
@@ -453,6 +457,13 @@ async function intakeChecks(
 			checkProvenance(): ReturnType<typeof readProvenance>;
 		};
 		assert.deepEqual((await probe.checkProvenance()).untrusted, ["the webhook “Grafana”"]);
+		// A webhook's payload is someone else's text: the building turn stops until the person runs it anyway.
+		const stop = await pollUntil(60_000)("the stop for the webhook's text", async () => {
+			const question = (await user.item(row.id)).question;
+			return question?.kind === "turn_refused" ? question : undefined;
+		});
+		assert.match(stop.text, /This turn carries text from someone else \(the webhook “Grafana”\)/);
+		await user.actOnItem({ id: row.id, action: { kind: "answer", question: stop.id, choice: "run_anyway" } });
 		// Its merge request is opened as any GitLab item's is, and closes no issue.
 		const mr = await pollUntil(60_000)("the webhook item's merge request", async () => {
 			const current = await user.item(row.id);

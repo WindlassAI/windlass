@@ -365,7 +365,6 @@ export function reviewEnded(c: Change, fact: Extract<Fact, { kind: "review_ended
 	c.tookReview = filed.id;
 	pending.filed = {
 		id: filed.id,
-		trustedApproval: filed.by.via === "host" && filed.by.commandSandbox === "windlass",
 		...assessment,
 	};
 	pending.open = open;
@@ -484,7 +483,7 @@ function personFirst(c: Change, ci: CiProgress, filed: ItemReview, toBuilder: bo
 	return true;
 }
 
-export function handoff(c: Change, review: HandoffReview, merging = false): void {
+export function handoff(c: Change, review: HandoffReview): void {
 	const { item, run } = c;
 	const ci = run.ci;
 	if (item.head === null || item.pr === null || ci === null || ci.head !== item.head)
@@ -494,7 +493,7 @@ export function handoff(c: Change, review: HandoffReview, merging = false): void
 	ci.handed ??= c.key;
 	ci.secondReview ??= review;
 	if (review.reviewNone) c.say(`No second review: ${review.reviewNone.replace(/\.$/, "")}.`);
-	handVerdict(c, ci, review, { reviewDone: merging || reviewDone, merging });
+	handVerdict(c, ci, review, { reviewDone });
 	run.endedAt ??= c.at;
 	c.state("review");
 	c.enter("merged");
@@ -508,15 +507,9 @@ export function handoff(c: Change, review: HandoffReview, merging = false): void
 }
 
 /**
- * `reviewDone`: no review is requested from the person (they reviewed it already, or it merges itself); `merging`: it was
- * handed over to merge itself (auto-merge), so its comment and check say it is being merged, not that it waits for review.
+ * `reviewDone`: no review is requested from the person: they reviewed it already.
  */
-function handVerdict(
-	c: Change,
-	ci: CiProgress,
-	review: HandoffReview,
-	{ reviewDone, merging }: { reviewDone: boolean; merging: boolean },
-): void {
+function handVerdict(c: Change, ci: CiProgress, review: HandoffReview, { reviewDone }: { reviewDone: boolean }): void {
 	const unfinished = unfinishedReview(c.run, review);
 	const record = verdictAt(c, ci, review, unfinished);
 	c.effects.push({
@@ -524,13 +517,12 @@ function handVerdict(
 		...record,
 		...review,
 		...(reviewDone ? { reviewDone: true as const } : {}),
-		...(merging ? { merging: true as const } : {}),
 		...(unfinished ? { unfinished: true as const } : {}),
 	});
 	const { verdict } = record;
 	const key = verdict.moved ?? verdict.head;
 	if (!c.item.parent && isSha(key)) {
-		pushCheck(c, verdict, review, unfinished, merging);
+		pushCheck(c, verdict, review, unfinished);
 		// A feedback fix, or a fix of a second review, may have a different SHA. Its evidence belongs to the new head.
 		for (const check of c.item.pendingChecks ?? [])
 			if ((check.feedback || check.reviewRound !== undefined) && check.sha !== key) {
@@ -555,9 +547,9 @@ function handVerdict(
 }
 
 /** The handed-over commit's windlass/verified, as the hand-off left it. */
-function pushCheck(c: Change, verdict: Verdict, review: HandoffReview, unfinished: boolean, merging: boolean): void {
+function pushCheck(c: Change, verdict: Verdict, review: HandoffReview, unfinished: boolean): void {
 	const assessment = review.review !== null ? (review.assessment ?? null) : null;
-	const title = checkTitle(verdict, assessment, unfinished, merging);
+	const title = checkTitle(verdict, assessment, unfinished);
 	c.effects.push({
 		kind: "verified_check",
 		key: verdict.moved ?? verdict.head,
@@ -570,15 +562,21 @@ function pushCheck(c: Change, verdict: Verdict, review: HandoffReview, unfinishe
 	});
 }
 
+/** What an item says when a merge an earlier server started for it is handed to its person instead. */
+export const AUTO_MERGE_REMOVED =
+	"Windlass no longer merges a pull request by itself. Checks and review passed: review it and merge it yourself.";
+
 /**
- * The automatic merge was handed over to the item's person: its comment and windlass/verified, which said it was being
- * merged, now ask for their review.
+ * A merge that a server from before reviews stopped merging by themselves had started for this item is handed over
+ * to the item's person: its comment and windlass/verified, which said it was being merged, now ask for their review.
+ * Remove with the `auto_merge` effect and the `auto_merge_result` fact, once no item filed before this release
+ * can still be waiting in review.
  */
 export function autoMergeHandedOver(c: Change, ci: CiProgress, review: HandoffReview): void {
 	const record = verdictAt(c, ci);
 	c.effects.push({ kind: "handoff", ...record, ...review });
 	const { verdict } = record;
-	if (!c.item.parent && isSha(verdict.moved ?? verdict.head)) pushCheck(c, verdict, review, false, false);
+	if (!c.item.parent && isSha(verdict.moved ?? verdict.head)) pushCheck(c, verdict, review, false);
 }
 
 /** A PR read during the pinned review has its own attempt, independent of reviewer deliveries and refilings. */
@@ -670,8 +668,6 @@ export function prRead(c: Change, fact: Extract<Fact, { kind: "pr_read" }>): voi
 			run.endedAt = c.at;
 			c.item.question = null;
 		}
-		if (fact.state === "merged" && run.ci?.autoMergeKey && fact.mergedByApp && fact.prHead === run.ci.head)
-			c.say("Merged automatically: verdict pass, CI green, review approved.");
 		c.sayOfItem(
 			fact.state === "merged" ? "The pull request was merged." : "The pull request was closed without merging.",
 		);

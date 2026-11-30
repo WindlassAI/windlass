@@ -4,7 +4,8 @@
 import { errorText } from "../util.js";
 import { digest } from "../sandbox/snapshot-key.js";
 import { actor, event, UserError } from "rivetkit";
-import { PUBLISH_SESSION, publishUnaskedProblem, publishAsksEveryTime } from "../agent-publish.js";
+import { PUBLISH_ASKS_EVERY_TIME } from "../agent-publish.js";
+import { CODEX_MODE, readStored } from "../contract/profiles.js";
 import { db } from "rivetkit/db";
 import {
 	assertOrigin,
@@ -74,7 +75,6 @@ import {
 	validRequestedSecretName,
 	cleanSecretValue,
 	sealSecret,
-	commandSandbox,
 } from "../repo-secrets.js";
 import { SERVER_START, serverForgottenNote, serverPanelApprovedNote } from "../server-question.js";
 import { setupProjectOf } from "../setup-command.js";
@@ -105,7 +105,6 @@ import { remoteLease, type RemoteLease } from "../sandbox/relay-leases.js";
 import { plansAllowed } from "../credentials/plans.js";
 import { AcpPromptRequired } from "../sandbox/acp-harness.js";
 import { initialSessionModes } from "../sandbox/profiles.js";
-import { codexModes, innerModesReason } from "../sandbox/codex-modes.js";
 import {
 	chatgptPays,
 	windlassProvider,
@@ -1319,8 +1318,8 @@ async function startPrompt(
 			const offered = facts.report?.harnesses?.find(entry => entry.id === meta.harness);
 			if (!offered)
 				throw new UserError(`This machine does not offer ${harnessName(meta.harness)}.`, { code: "bad_input" });
-			if (offered.id === "codex" && !codexModes(meta.profile, offered.modes ?? []).some(m => m.id === meta.mode))
-				throw new UserError(offered.modeReason ?? innerModesReason, { code: "bad_input" });
+			if (offered.id === "codex" && meta.mode !== CODEX_MODE.id)
+				throw new UserError(`${harnessName("codex")} runs in “${CODEX_MODE.name}” only.`, { code: "bad_input" });
 			// Pay with decides here as hosted: what pays, or the prompt waits or asks.
 			if (machinePaysWith(offered.id, offered))
 				credential = await turnCredential(c, meta, offered, model, undefined, undefined, input.payWith === "key");
@@ -1780,7 +1779,6 @@ async function itemTurnStarted(
 			agent: meta.harness ?? "windlass",
 			model: credential.model,
 			effort,
-			profile: meta.profile,
 			size: meta.place.kind === "machine" ? (meta.origin?.size ?? 1) : (meta.hostedSize ?? null),
 			// Windlass's ChatGPT models are the platform's, whether a machine's sign-in or the hosted plan pays.
 			payer:
@@ -1874,7 +1872,6 @@ async function itemTurnEnded(
 			...(row.agent === "summary" && item.said && { reportProblem: item.said }),
 			...(item.refused ? { refused: item.refused, policyRefusal: item.policyRefusal } : {}),
 			...(item.refused && item.untrustedRefusal && { untrustedRefusal: item.untrustedRefusal }),
-			...(item.escaped && { escaped: item.escaped }),
 		};
 	}
 	// What the turn used, for its cost (factory/cost.ts). One that could not run ("error") and reported nothing cost nothing.
@@ -1928,7 +1925,7 @@ async function finishItemTurn(c: Ctx, meta: SessionMeta, row: InboxRow, fallback
 		const previous = await endedFact(c.db, row.key);
 		if (previous) return previous;
 		const [pending] = await c.db.execute<{ data: string }>("SELECT data FROM attachment_filing WHERE key=?", row.key);
-		const fact = pending ? (JSON.parse(pending.data) as EndedFact) : fallback;
+		const fact = pending ? readStored<EndedFact>(pending.data) : fallback;
 		if (pending || (fact.kind === "review_ended" && attachmentStore())) {
 			const ledger = userActor(c, meta.uid);
 			const filing =
@@ -2066,19 +2063,13 @@ export const agentSession = actor({
 				...(input.place.kind === "hosted" && isHostedSize(input.hostedSize) && { hostedSize: input.hostedSize }),
 				harness: input.harness,
 				profile: input.profile,
-				...initialSessionModes(
-					input.profile,
-					input.harness,
-					!!input.origin,
-					input.codexModes ?? input.harnessOptions?.modes,
-				),
+				...initialSessionModes(input.harness, !!input.origin, input.harnessOptions?.modes),
 				...(input.harnessOptions && { harnessModels: initialHarnessModels(input.harnessOptions) }),
 				...(input.mode !== undefined && { mode: input.mode }),
 				model: String(input.model),
 				effort: input.origin?.effort ?? (!input.origin && typeof input.effort === "string" ? input.effort : null),
 				repoUrl: typeof input.repoUrl === "string" ? input.repoUrl : null,
 				repo: typeof input.repo === "object" && input.repo !== null ? input.repo : null,
-				publishUnasked: typeof input.repo === "object" && input.repo !== null && input.publishUnasked === true,
 				createdAt: input.createdAt,
 				updatedAt: input.createdAt,
 				lastUsedAt: input.createdAt,
@@ -2117,7 +2108,7 @@ export const agentSession = actor({
 	createVars: async (c): Promise<SessionVars> => {
 		const [row] = await c.db.execute<{ data: string }>("SELECT data FROM meta WHERE id = 1");
 		const [last] = await c.db.execute<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM timeline");
-		const meta = row ? (JSON.parse(row.data) as SessionMeta) : null;
+		const meta = row ? readStored<SessionMeta>(row.data) : null;
 		if (meta?.origin && meta.place.kind === "machine" && machineHarness(meta.harness) && !meta.origin.payer) {
 			const origin = meta.origin as typeof meta.origin & { filedWithKey?: true };
 			if (origin.filedWithKey) origin.payer = "key";
@@ -2461,7 +2452,7 @@ export const agentSession = actor({
 			try {
 				const { sandboxes } = await layerOf(c, meta);
 				await within(snapshotFacts(c), PROFILE_WAIT_MS);
-				const profile = sandboxes.profile(meta.profile);
+				const profile = sandboxes.profile();
 				return await serial(c, async () => {
 					await writeItems(c).catch(error =>
 						c.log.error({ msg: "could not write the timeline", error: describeError(error) }),
@@ -2516,14 +2507,10 @@ export const agentSession = actor({
 			await requireSessionUser(c);
 			const meta = liveMeta(c);
 			if (meta.origin)
-				throw new UserError("A work item and its reviewer use the profile’s approval mode.", { code: "bad_input" });
+				throw new UserError("A work item and its reviewer run in their agent’s own mode.", { code: "bad_input" });
 			const mode = input?.mode;
-			if (meta.harness === "codex" && meta.place.kind === "machine") {
-				const facts = await runnerLink(c, meta.place.machineId).facts();
-				const offered = facts.report?.harnesses?.find(h => h.id === "codex");
-				if (!codexModes(meta.profile, offered?.modes ?? []).some(m => m.id === mode))
-					throw new UserError(offered?.modeReason ?? innerModesReason, { code: "bad_input" });
-			}
+			if (meta.harness === "codex" && mode !== CODEX_MODE.id)
+				throw new UserError(`${harnessName("codex")} runs in “${CODEX_MODE.name}” only.`, { code: "bad_input" });
 			const beforeHarnessOpen = capabilitiesOf(meta.harness).events === "acp" && !meta.availableModes.length;
 			if (
 				typeof mode !== "string" ||
@@ -2904,44 +2891,7 @@ export const agentSession = actor({
 			const meta = liveMeta(c);
 			if (typeof input !== "object" || input === null || typeof input.unasked !== "boolean")
 				throw new UserError("Say whether the agent may publish without asking.", { code: "bad_input" });
-			if (!meta.repo)
-				throw new UserError(
-					"This agent does not work on a repository of your GitHub connection, so it has nowhere to publish to.",
-					{ code: "publish_blocked" },
-				);
-			if (input.unasked) {
-				if (!capabilitiesOf(meta.harness).platformTools.includes("publish"))
-					throw new UserError("This agent has no publish tool. Publish from the panel.", { code: "publish_blocked" });
-				// Its publish comes over MCP, which any process in the container may reach: it asks every time.
-				if (meta.harness && meta.harness !== "windlass")
-					throw new UserError(publishAsksEveryTime(harnessName(meta.harness)), { code: "publish_blocked" });
-				const { sandboxes } = await layerOf(c, meta);
-				const problem = publishUnaskedProblem(commandSandbox(sandboxes.profile(meta.profile)));
-				if (problem !== null) throw new UserError(problem, { code: "publish_blocked" });
-			}
-			const active = c.vars.turn;
-			// A request that is being asked about is allowed by turning this on, as by its own "Allow for this session".
-			const asked =
-				input.unasked && active && !active.stopping && !active.closed
-					? [active.question, ...active.aside].find(candidate => candidate?.pending.publish !== undefined)
-					: undefined;
-			if (active && asked) {
-				if (active.question === asked) takeQuestion(c, meta, active);
-				meta.publishUnasked = true;
-				asked.answer({ choice: PUBLISH_SESSION });
-			} else if ((meta.publishUnasked === true) !== input.unasked) {
-				meta.publishUnasked = input.unasked;
-				note(
-					c,
-					meta.turns,
-					"info",
-					input.unasked
-						? "You let the agent publish this session's work without asking, in the session's panel."
-						: "You turned off publishing without asking in the session's panel: the agent's next request to publish is put to you.",
-				);
-			}
-			publish(c);
-			await persist(c);
+			if (input.unasked) throw new UserError(PUBLISH_ASKS_EVERY_TIME, { code: "publish_blocked" });
 			return summaryOf(meta);
 		},
 

@@ -81,9 +81,9 @@ export function useConnections(
 	read: ReturnType<typeof useConnectionInputs>,
 ): Connections | undefined {
 	const auth = useAuth();
-	const hosted = useApp().platform.info?.profiles;
+	const hosted = useApp().platform.info?.profile;
 	if (auth.profile.demo || !read.inputs || read.chatgptUnknown || !machines || !hosted) return undefined;
-	return connectionsOf(read.inputs, machines, hosted);
+	return connectionsOf(read.inputs, machines, hosted.available ? hosted : null);
 }
 
 /** Whether what the account connected runs anything, as the home screen and the account menu say it. */
@@ -127,8 +127,8 @@ export function useWhatRuns(
 		if (read.chatgptError) return { state: "error", error: read.chatgptError };
 		if (!read.inputs || read.chatgptUnknown || !info) return { state: "reading" };
 		const judge = (list: readonly MachineSummary[]): WhatRuns => {
-			// A deployment that lists no hosted profiles runs nothing on Hosted.
-			const connections = connectionsOf(read.inputs!, list, info.profiles ?? []);
+			// A deployment whose hosted profile cannot be used runs nothing on Hosted.
+			const connections = connectionsOf(read.inputs!, list, info.profile.available ? info.profile : null);
 			const why = defaultRefusal(connections, info.machines != null);
 			if (why === null) return { state: "runs" };
 			const connected = anyAgentConnected(read.inputs!, list) || read.inputs!.plans.plans.some(plan => plan.ok);

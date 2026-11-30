@@ -484,8 +484,9 @@ describe("a step the provider failed", () => {
 	});
 });
 
-describe("a refused call", () => {
-	const view = viewOf("real-scripted-hardened");
+// Recorded while Windlass had a command sandbox: a session from then still shows its timeline this way.
+describe("a refused call in an old timeline", () => {
+	const view = viewOf("old-timeline-refused-command");
 	const [call] = toolBlocks(turn(view));
 
 	it("is refused, with the reason in words", () => {
@@ -540,8 +541,8 @@ describe("a refused call", () => {
 	});
 });
 
-describe("a sandboxed call", () => {
-	const view = viewOf("real-scripted-bwrap");
+describe("a sandboxed call in an old timeline", () => {
+	const view = viewOf("old-timeline-sandboxed-command");
 
 	it("is marked as having run in Windlass's sandbox", () => {
 		const [call] = toolBlocks(turn(view));

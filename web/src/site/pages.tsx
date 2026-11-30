@@ -82,7 +82,7 @@ function landingMarkdown(): string {
 		"",
 		...FACTORY_STEPS.map((step, index) => `${index + 1}. **${step.label}**: ${step.text}`),
 		"",
-		"GitLab issues come in as quick items; the windlass/verified check and auto-merge are GitHub's.",
+		"GitLab issues come in as quick items; the windlass/verified check is GitHub's.",
 		"",
 		"## Proof, not promises",
 		"",

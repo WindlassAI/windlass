@@ -156,7 +156,7 @@ export type TimelineItem =
 			/** A message sent while the turn was paused: held, and given to the agent when the turn resumes. */
 			held?: boolean;
 	  }
-	/** Something the platform did around a turn: "Starting a hosted sandbox (Strict)", "Cloning repository". */
+	/** Something the platform did around a turn: "Starting a hosted sandbox", "Cloning repository". */
 	| {
 			seq: number;
 			at: number;

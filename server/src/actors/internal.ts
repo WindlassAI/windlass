@@ -32,7 +32,7 @@ import type {
 	UsageNumbers,
 } from "../contract.js";
 import type { Fact } from "../factory/types.js";
-import { reportsScreenshots, type SignInMethod } from "../sandbox/harnesses.js";
+import { capabilitiesOf, type SignInMethod } from "../sandbox/harnesses.js";
 import type { Delivery, TurnAnswer, TurnRelease, TurnRequest } from "./session-inbox.js";
 import type { ItemCreateInput, ItemPublishAnswer } from "./work-item.js";
 import type { ItemFacts } from "./user-items.js";
@@ -57,7 +57,6 @@ export interface SessionCreateInput {
 	mode?: string;
 	harness?: HarnessId;
 	harnessOptions?: HarnessOptions;
-	codexModes?: HarnessOptions["modes"];
 	/** A service token bound to this actor's key: proof that `user` created it. */
 	grant: string;
 	title: string;
@@ -71,7 +70,6 @@ export interface SessionCreateInput {
 	/** Set when the session is launched on a repository of the user's GitHub connection; `repoUrl` is then its address. */
 	repo?: StoredRepository | null;
 	/** With `repo`: whether the agent may have the platform publish without the user being asked each time. */
-	publishUnasked?: boolean;
 	demo: boolean;
 	createdAt: number;
 	/**
@@ -131,8 +129,6 @@ export interface Continuation {
 	 */
 	machineCopy?: MachineCopy | null;
 	handoff: Handoff | null;
-	tainted: boolean;
-	secretRequestBlocked: boolean;
 }
 
 /** The earlier session's copy on a machine, still to be copied to the continuing session's name (`Continuation.machineCopy`). */
@@ -157,8 +153,6 @@ export interface ForkSource {
 	/** The branch the session pushed to, once it has pushed. */
 	pushedBranch: string | null;
 	pull: number | null;
-	tainted: boolean;
-	secretRequestBlocked: boolean;
 	/** The agent's session and its saved copy, when the copy is of that session and up to date. */
 	copy: { windlassSessionId: string; backup: SavedBackup } | null;
 	handoff: Handoff | null;
@@ -183,10 +177,9 @@ export interface EnvironmentBuildOrigin {
 export function itemScreenshots(
 	item: { subtaskScreenshots?: boolean } | undefined,
 	harness: SessionSummary["harness"],
-	profile: SandboxProfileId,
 	allowed: boolean,
 ): boolean {
-	return allowed && !!item && item.subtaskScreenshots !== false && reportsScreenshots(harness, profile);
+	return allowed && !!item && item.subtaskScreenshots !== false && capabilitiesOf(harness).reportScreenshots;
 }
 
 /** The image requested when creating or replacing a session's sandbox. */
@@ -208,7 +201,7 @@ export function sessionSandboxInput(
 		privateData: !!session.readiness || origin?.role === "reviewer",
 		screenshots: session.environmentBuild
 			? screenshots && session.environmentBuild.screenshots
-			: itemScreenshots(origin, session.harness, profile, screenshots),
+			: itemScreenshots(origin, session.harness, screenshots),
 	};
 }
 

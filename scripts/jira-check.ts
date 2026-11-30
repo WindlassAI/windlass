@@ -163,6 +163,12 @@ async function run() {
 		);
 		await until("reconcile lost comment reply", async () => jira.readAfterPost);
 		await a.actOnItem({ id: quick.id, action: { kind: "start" } });
+		// The issue's text is someone else's: the building turn stops until the person runs it anyway.
+		const stop = await until("the stop for the issue's text", async () => {
+			const question = (await a.item(quick.id)).question;
+			return question?.kind === "turn_refused" ? question : undefined;
+		});
+		await a.actOnItem({ id: quick.id, action: { kind: "answer", question: stop.id, choice: "run_anyway" } });
 		const pr = await until("pull request", async () => (await a.item(quick.id)).pullRequest);
 		// Named by the pull request's own title at the code host.
 		const title = github.pulls.find(p => p.number === pr.number)!.title;
@@ -189,10 +195,12 @@ async function run() {
 		for (const comment of jira.comments.filter(c => c.issue === "acme/101")) {
 			assert.match(jira.text(comment), /^Windlass:/);
 			assert.doesNotMatch(jira.text(comment), /i_[0-9a-f]{16}|\[windlass:/);
-			assert.match(String((comment.properties[0]?.value as { key: string }).key), /^(status|notice:ready:\d+)$/);
+			assert.match(
+				String((comment.properties[0]?.value as { key: string }).key),
+				/^(status|notice:ready:\d+|notice:question:.+)$/,
+			);
 		}
 
-		await a.saveRepositoryDefaults({ repositoryId: repo.id, profile: "docker-hardened" });
 		assigned.fields.issuetype.name = "Bug";
 		const assignment = {
 			...jira.event(assigned, hook),

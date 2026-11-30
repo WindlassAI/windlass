@@ -1,16 +1,10 @@
-import type { HarnessId, MachineSummary, SandboxProfileId } from "@contract";
+import type { HarnessId, MachineSummary } from "@contract";
 import { useId, useState, type ReactNode } from "react";
 import { HARNESS_NAMES, type ReportedHarness } from "../lib/acp";
 import { linkProps } from "../lib/router";
 import { MachineState } from "./MachineState";
 import { machineLabel } from "../lib/machines";
-import { profilesForItems } from "../../../server/src/factory/default-place.js";
-import {
-	capabilitiesOf,
-	checksSentence,
-	machineHarness,
-	worksWithoutAsking,
-} from "../../../server/src/sandbox/harnesses.js";
+import { capabilitiesOf, checksSentence, machineHarness } from "../../../server/src/sandbox/harnesses.js";
 
 export type PlacePurpose = "agent" | "item";
 
@@ -23,9 +17,8 @@ export function machineUnusable(
 	if (machine.warnings.some(w => w.kind === "signing-disabled"))
 		return "This runner requires signed connections to be enabled on the platform.";
 	if (machine.warnings.some(warning => warning.kind === "outdated")) return "Its runner needs an update.";
-	if (machine.profiles.length === 0) return machine.status === "waiting" ? "Not connected yet." : "Still connecting.";
-	if (purpose === "item" && !machine.profiles.some(profile => profile.available))
-		return "Can't run sandboxes right now.";
+	if (machine.profile === null) return machine.status === "waiting" ? "Not connected yet." : "Still connecting.";
+	if (purpose === "item" && !machine.profile.available) return "Can't run sandboxes right now.";
 	return null;
 }
 
@@ -213,11 +206,8 @@ export const offeredHarnesses = (machine: MachineSummary | null): ReportedHarnes
 export const itemHarnesses = (machine: MachineSummary | null): ReportedHarness[] =>
 	offeredHarnesses(machine).filter(harness => machineHarness(harness.id)?.items === true && harness.signIn === "token");
 
-export function itemAgentLine(harness: Exclude<HarnessId, "windlass">, profile: SandboxProfileId): string {
-	const name = HARNESS_NAMES[harness];
-	const how = worksWithoutAsking(harness, profile)
-		? `${name} works in Open isolation, without asking, and runs Quick.`
-		: `${name} works in its own sandbox, without network, and runs Quick. A request to leave the sandbox ends the step.`;
+export function itemAgentLine(harness: Exclude<HarnessId, "windlass">): string {
+	const how = `${HARNESS_NAMES[harness]} works without asking, and runs Quick.`;
 	const sentence = checksSentence(harness);
 	return sentence ? `${how} ${sentence}` : how;
 }
@@ -226,9 +216,4 @@ export function onPullRequest(harness: HarnessId): string {
 	return capabilitiesOf(harness).checks === "platform"
 		? " The platform runs this repository's saved checks when it ends a turn, and CI's result is on the pull request."
 		: "";
-}
-
-/** The isolations of the machine a work item can run this agent in, as the server decides it (`profilesForItems`). */
-export function itemProfilesHere(machine: MachineSummary | null, harness: HarnessId): SandboxProfileId[] {
-	return machine ? profilesForItems(machine, harness).map(profile => profile.id) : [];
 }

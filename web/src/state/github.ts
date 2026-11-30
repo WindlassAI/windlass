@@ -106,7 +106,6 @@ export interface LaunchDraft {
 	title?: string | null;
 	prompt: string;
 	repoUrl: string;
-	profile: string | null;
 	model: string;
 	/** The agent the model was picked under, and its name in that agent's list: kept with it (`keptModel`). */
 	modelFor?: string | null;
@@ -129,7 +128,6 @@ export function takeLaunchDraft(): LaunchDraft | null {
 		...(typeof draft.title === "string" && { title: draft.title }),
 		prompt: text(draft.prompt),
 		repoUrl: text(draft.repoUrl),
-		profile: chosen(draft.profile),
 		model: text(draft.model),
 		modelFor: chosen(draft.modelFor),
 		modelName: chosen(draft.modelName),

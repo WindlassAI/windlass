@@ -20,11 +20,10 @@
  * Every tool here is declared `read`, each for its own reason (`platformTools`), and the one that
  * needs the person, `publish`, asks them itself, inside the call. Two questions about one publish,
  * Windlass's and the platform's, would be one too many; and only the platform's can be trusted
- * where it matters. Where commands run directly in the sandbox machine they run as Windlass's user
- * and can write on the engine's own connection: a command there can make a call in the agent's
- * name without Windlass having decided anything, so Windlass's question would guard nothing. That
- * is why such a session's agent is never let publish unasked (`publishUnaskedProblem`): there every
- * request is put to the user, whoever made it. docs/github-and-repositories.md, "The agent's own tools", says the same.
+ * where it matters. Commands run directly in the sandbox machine, as Windlass's user, and can write
+ * on the engine's own connection: a command can make a call in the agent's name without Windlass
+ * having decided anything, so Windlass's question would guard nothing. That is why no agent is let
+ * publish unasked (`PUBLISH_ASKS_EVERY_TIME`): every request is put to the user, whoever made it. docs/github-and-repositories.md, "The agent's own tools", says the same.
  *
  * This file has what is the same everywhere: the tools' declarations, what a request may hold, and
  * the words of the question, of the timeline's lines and of what the agent is told. Windlass takes the
@@ -48,7 +47,7 @@ import {
 	type QuestionChoice,
 	type QuestionPublish,
 } from "./contract.js";
-import { unavailableSecretName, validRequestedSecretName, type CommandSandbox, type Redactor } from "./repo-secrets.js";
+import { unavailableSecretName, validRequestedSecretName, type Redactor } from "./repo-secrets.js";
 import { isRecord } from "./util.js";
 
 export { PUBLISH_SERVER } from "./personal-server-definition.js";
@@ -293,10 +292,8 @@ export interface PlatformToolOffer {
  *               Windlass would ask in `auto` and refuse it in an item's unattended turn.
  *   fetch_base  reads the base branch into `origin/<base>` in the workspace, and changes nothing else.
  *   publish     opens or updates a pull request under the person's name: the person is asked, by the
- *               platform, inside the call (agent-session.ts, `agentPublish`), unless they let the
- *               agent publish unasked where commands cannot make the call. Declared `write`, Windlass
- *               would ask too in `auto` and not at all in `full`, and an approval it kept for the
- *               session would stand beside the panel's own switch, which is the one the person sees.
+ *               platform, inside the call (agent-session.ts, `agentPublish`), every time. Declared `write`, Windlass
+ *               would not ask at all in `full`.
  *               Never offered in an item's turn.
  *
  * What each answers is the platform's own sentence (with the person's own note, or GitHub's refusal,
@@ -471,7 +468,6 @@ export function platformTools(offer: PlatformToolOffer, questionTimeoutMs: numbe
 											tags: { type: "array", items: { type: "string" } },
 											screenshots: { type: "boolean" },
 											egress: { enum: ["open", "restricted"] },
-											profile: { enum: ["docker-hardened", "docker-windlass-sandbox", "e2b-open", "daytona"] },
 											hostedSize: { enum: ["small", "standard", "large"] },
 											cpus: { type: "number", description: "More than 0." },
 											memoryGiB: { type: "number", description: "More than 0." },
@@ -707,10 +703,8 @@ export function secretRequestNotice(sandbox: boolean, account: boolean): string 
 export function requestSecret(
 	given: Record<string, unknown>,
 	already: boolean,
-	untrusted: boolean,
 	redactor: Redactor,
 ): { request?: SecretRequest; told: string } {
-	if (untrusted) return { told: "A request coming from third-party text was not shown as a secret prompt." };
 	if (already) return { told: ASK_AGAIN };
 	const { name, why } = given;
 	if (!validRequestedSecretName(name) || redactor.text(name) !== name)
@@ -819,27 +813,14 @@ export function publishRequest(
 
 /** The ids of the question's answers. */
 export const PUBLISH_ONCE = "once";
-export const PUBLISH_SESSION = "session";
 export const PUBLISH_DENY = "deny";
 
 /**
- * Why an agent cannot be let publish unasked in a sandbox whose commands are not held in Windlass's
- * sandbox, or not known to be: a command there could ask in the agent's name, and with nobody asked
- * that would be a publish a command made by itself. Null where Windlass sandboxes every command.
+ * Why no agent is let publish unasked: its commands run directly in the sandbox, as its own user, and one
+ * could ask in the agent's name. With nobody asked that would be a publish a command made by itself.
  */
-export function publishUnaskedProblem(sandbox: CommandSandbox): string | null {
-	if (sandbox === "windlass") return null;
-	return sandbox === "none"
-		? "In this sandbox the agent's commands run outside Windlass's sandbox and could ask in the agent's name, so you are asked each time the agent wants to publish."
-		: "In this sandbox it is not established that Windlass's sandbox holds the agent's commands, which could then ask in the agent's name, so you are asked each time the agent wants to publish.";
-}
-
-/**
- * Why an agent that takes the platform's tools over MCP (Claude Code, OpenCode, Codex) cannot be let
- * publish unasked: any process in its container may make the call, so every request is put to the user.
- */
-export const publishAsksEveryTime = (agent: string) =>
-	`${agent} asks you every time it wants to publish: its publish tool is reached from inside the sandbox, where any process could call it, so it cannot publish without asking.`;
+export const PUBLISH_ASKS_EVERY_TIME =
+	"The agent's commands run beside it in the sandbox and could ask in the agent's name, so you are asked each time the agent wants to publish.";
 
 /** Said in the timeline of each push, fetch and publish that came over MCP (`TurnPublishRequest.via`). */
 export const MCP_CALL_WORDS =
@@ -855,9 +836,7 @@ export interface PublishQuestionInput {
 	message: PublishMessage & { commit: string };
 	/** The session's pull request when it is open: the push goes to it. */
 	open: PullRequestInfo | null;
-	/** What the session's profile promises about the agent's commands: where they are not sandboxed the question says so, and cannot be answered for the whole session. */
-	sandbox: CommandSandbox;
-	/** "mcp": the request came over MCP (`TurnPublishRequest.via`), so the question says any process may have made it, and cannot be answered for the whole session. */
+	/** "mcp": the request came over MCP (`TurnPublishRequest.via`), so the question says any process may have made it. */
 	via?: "mcp";
 }
 
@@ -870,8 +849,6 @@ export function publishQuestionWords(input: PublishQuestionInput): {
 	publish: QuestionPublish;
 } {
 	const { open } = input;
-	// "For this session" only where no command can make the call: Windlass's sandbox holds them, and the call came by Windlass.
-	const forSession = input.sandbox === "windlass" && input.via !== "mcp";
 	return {
 		title: open
 			? `Allow the agent to push to pull request #${open.number}?`
@@ -887,24 +864,12 @@ export function publishQuestionWords(input: PublishQuestionInput): {
 				? [
 						"This request came over MCP from inside the sandbox: any process there could have made it in the agent's name, so it is asked every time.",
 					]
-				: input.sandbox === "windlass"
-					? []
-					: [
-							"In this sandbox a command the agent ran could have asked this in the agent's name: its commands are not held in Windlass's sandbox.",
-						]),
+				: [
+						"A command the agent ran could have asked this in the agent's name: its commands run beside it in the sandbox.",
+					]),
 		],
 		choices: [
 			{ id: PUBLISH_ONCE, label: "Allow once", approve: true, remembers: null },
-			...(forSession
-				? [
-						{
-							id: PUBLISH_SESSION,
-							label: "Allow for this session",
-							approve: true,
-							remembers: "publishing for the agent without asking, for the rest of this session",
-						},
-					]
-				: []),
 			{ id: PUBLISH_DENY, label: "Don't allow", approve: false, remembers: null },
 		],
 		publish: {
@@ -923,16 +888,8 @@ export function publishQuestionWords(input: PublishQuestionInput): {
 // The timeline's lines, and what the agent is told
 // ---------------------------------------------------------------------------------------------
 
-/** How a request came to be allowed. */
-export type PublishAllowed = "unasked" | "once" | "session";
-
 /** The first sentence of the line about a request that was allowed: who allowed it. */
-export function publishAllowedWords(allowed: PublishAllowed): string {
-	if (allowed === "once") return "The agent asked to publish, and you allowed it once.";
-	if (allowed === "session")
-		return "The agent asked to publish, and you allowed it for the rest of this session: it is not asked about again, unless Pull request in the session's panel says otherwise.";
-	return "The agent asked to publish, which this session allows without asking.";
-}
+export const PUBLISH_ALLOWED_WORDS = "The agent asked to publish, and you allowed it.";
 
 /** What was published, for the agent: the pull request's address first. */
 export function publishedForAgent(input: {
@@ -982,8 +939,8 @@ export function publishUnanswered(title: string, waited: string): { said: string
 export const PUBLISH_WITHDRAWN = "Not published. The request was withdrawn before the user answered.";
 
 /** Publishing was allowed and did not go through. `why` is the sentence a publish from the panel fails with. */
-export function publishFailed(allowed: PublishAllowed, why: string): { said: string; told: string } {
-	return { said: `${publishAllowedWords(allowed)} It did not go through: ${why}`, told: `Not published. ${why}` };
+export function publishFailed(why: string): { said: string; told: string } {
+	return { said: `${PUBLISH_ALLOWED_WORDS} It did not go through: ${why}`, told: `Not published. ${why}` };
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -12,7 +12,7 @@
  * key; a stale key changes nothing. No clock is read: every time is a fact's `at`.
  */
 import { defaultPlaceRetryAt } from "./default-place.js";
-import { criticPrompt, mergeCandidate, smallPlanProblem } from "./autonomy.js";
+import { criticPrompt, smallPlanProblem } from "./autonomy.js";
 import { MAX_SECRET_REQUESTS, secretRequestLimit } from "../repo-secrets.js";
 import { isDeepStrictEqual } from "node:util";
 import type { FeatureRepository, HarnessId, ItemAgent, Verified, VerifiedCheck } from "../contract.js";
@@ -43,7 +43,6 @@ import {
 	subtaskHarness,
 	unsupportedParts,
 	unattendedKeys,
-	agentProfileProblem,
 	agentOf,
 } from "./feature-plan.js";
 import {
@@ -168,6 +167,7 @@ import {
 	watchingParts,
 } from "./feature-flow.js";
 import {
+	AUTO_MERGE_REMOVED,
 	autoMergeHandedOver,
 	fixAfterReview,
 	keptReview,
@@ -347,7 +347,7 @@ function askRunPlace(c: Change, reason: string) {
 	const hosted = !c.item.awaitingReviewer && run?.place !== "hosted" && run?.fallback === "hosted" && !c.item.useHosted;
 	// A recovered run keeps its filed place, even if no machine is available yet.
 	const choices: Question["choices"] = [choice("wait")];
-	if (hosted) choices.push(hostedChoice(run?.agent));
+	if (hosted) choices.push(hostedChoice());
 	choices.push(choice("give_up"));
 	ask(c, "run_place", reason, choices, null, null);
 }
@@ -611,8 +611,6 @@ function apply(c: Change, fact: Fact): boolean {
 			const next = { ...task, agent };
 			reviewPart(next, item.context, item.place, !!plan.overflow, fact.inventory);
 			if (!agent) delete next.agent;
-			const problem = agentProfileProblem(next);
-			if (problem) throw new PlanError(problem);
 			if (next.placementProblem) throw new PlanError(next.placementProblem);
 			for (const p of [plan, item.approvedPlan]) {
 				const kept = p?.subtasks.find(s => s.key === fact.key);
@@ -923,26 +921,10 @@ function stepFact(c: Change, fact: StepFact): boolean {
 				fact.head !== c.item.head
 			)
 				return false;
-			if (fact.behind && run.ci.secondReview && mergeCandidate(c.item, run.ci.secondReview) && updateFromBase(c)) {
-				delete run.ci.autoMergeKey;
-				run.endedAt = null;
-				return true;
-			}
-			if (fact.reason !== null) {
-				delete run.ci.autoMergeKey;
-				c.say("Automatic merge handed over: " + fact.reason);
-				autoMergeHandedOver(c, run.ci, run.ci.secondReview ?? skippedReview(PERSON_HANDOVER));
-			} else {
-				prRead(c, {
-					mergedByApp: true,
-					kind: "pr_read",
-					key,
-					at: c.at,
-					state: "merged",
-					prHead: fact.head,
-					webhooks: !!run.ci?.webhooks,
-				});
-			}
+			// A merge an earlier server started for this item: nothing merges by itself now, so it goes to its person.
+			delete run.ci.autoMergeKey;
+			c.say(fact.reason ?? AUTO_MERGE_REMOVED);
+			autoMergeHandedOver(c, run.ci, run.ci.secondReview ?? skippedReview(PERSON_HANDOVER));
 			return true;
 		case "ci_rerun_started":
 			if (c.item.ciReruns?.[rerunKey(fact)]) return false;
@@ -1357,17 +1339,8 @@ function turnEnded(c: Change, fact: Extract<Fact, { kind: "turn_ended" }>): void
 		});
 	if (unmeasured) return ask(c, "budget", unmeasured, [...handOver(item), choice("give_up")], "tokens", null);
 
-	if (fact.escaped)
-		return ask(
-			c,
-			"turn_refused",
-			sandboxEscapeQuestion(item, fact.escaped),
-			[...handOver(item), choice("give_up")],
-			null,
-			null,
-		);
 	const result = gateResult(fact.outcome, fact.verified, kind === "run_checks");
-	// Refused on "Docker, hardened" for someone else's text: the person may run that very turn anyway, labelled only.
+	// Refused for someone else's text: the person may run that very turn anyway, labelled only.
 	if (fact.refused && fact.untrustedRefusal?.sources.length) {
 		const resume: TurnPlan = { ...IMPLEMENT, kind, ...fact.untrustedRefusal.retry, newStep: false };
 		return ask(
@@ -1537,19 +1510,6 @@ function finishGate(
 /** Keep the agent's words in Question.asked, separate from the platform message. */
 const AGENT_ASKS = "The agent stopped to ask you a question before it goes on.";
 
-/**
- * The question when the agent asked to leave its sandbox in "Strict" (`sandboxedOn`). A part of a Plan-first item
- * runs as a child item placed when it started, and cannot move to another isolation: it is given up, and the
- * feature filed again on "Open" (a part takes Open unless Strict is chosen, availability.ts `unattendedProfiles`).
- */
-export function sandboxEscapeQuestion(item: Pick<FactoryItem, "agent" | "parent">, note: string): string {
-	const name = harnessName(item.agent?.harness ?? "windlass");
-	const open = `“Open”, where ${name}'s commands run in the container without asking`;
-	return item.parent
-		? `${name} asked to leave its sandbox, which “Strict” never allows, so this part was stopped. ${note} A part cannot move to another isolation once it has started: give up, and file the feature again on ${open}.`
-		: `${name} asked to leave its sandbox, which “Strict” never allows, so the step was stopped. ${note} File the work again on ${open}, or give up.`;
-}
-
 const answeredText = (note: string) => `The person answered your question:\n\n${note}\n\nGo on with the task.`;
 
 function environmentChecks(verified: Verified): Array<{ check: VerifiedCheck; failure: EnvironmentFailure }> {
@@ -1664,8 +1624,6 @@ function proposePlan(c: Change, fact: Extract<Fact, { kind: "edit_plan" | "file_
 				if (!approved) continue;
 				if (approved.agent) task.agent = structuredClone(approved.agent);
 				else delete task.agent;
-				const problem = agentProfileProblem(task);
-				if (problem) throw new PlanError(task.title + ": " + problem);
 			}
 		if (approvedPlan && planScope(plan) !== planScope(approvedPlan)) {
 			plan.questions = plan.questions.filter(q => q.id !== "scope-change");
@@ -1879,11 +1837,10 @@ function placementRefused(
 	c: Change,
 	job: FeatureJob,
 	reason: string,
-	options: Pick<FeatureJob, "askMachine" | "offerHosted" | "hostedProfile">,
+	options: Pick<FeatureJob, "askMachine" | "offerHosted">,
 ): true {
 	job.askMachine = options.askMachine;
 	job.offerHosted = options.offerHosted;
-	job.hostedProfile = options.hostedProfile;
 	job.placementRefusal = reason;
 	// Other children keep their places and may finish integration before the feature asks.
 	if (!c.item.jobs!.some(j => j !== job && activeJob(j) && !j.placementRefusal))
@@ -2070,11 +2027,9 @@ function takeChoice(
 			refused.route = { preferred: { kind: "hosted" }, alternatives: [] };
 			refused.task = { ...refused.task, place: { prefer: "hosted", reason: "The owner chose Hosted for this part." } };
 			refused.task.resolved = shownPartRun(item.context ?? {}, refused.task, item.windlassModels);
-			if (refused.hostedProfile) refused.task.resolved.profile = refused.hostedProfile;
 		}
 		delete refused.askMachine;
 		delete refused.offerHosted;
-		delete refused.hostedProfile;
 		delete refused.placement;
 		delete refused.placementRefusal;
 		c.state("waiting", { reason: "children", sentence: "Checking the selected place.", retryAt: null });

@@ -108,7 +108,6 @@ const TURN_SANDBOX = Symbol.for("windlass-platform.turn-sandbox");
 /** Supply only platform-generated paths and process tags to these operations. */
 export interface TurnSandbox extends SandboxHandle {
 	readonly uid: string;
-	readonly approval: "auto" | "full";
 	/** Starts argv with stdin open. Start failures resolve ended with an error. */
 	start(argv: string[], options?: StartOptions): SandboxProcess;
 	/** Adopt a surviving runner process and replay output after the server's checkpoint. Null if unavailable. */
@@ -290,26 +289,3 @@ export const SECRET_FILE_SCRIPT =
 	'set -eu; umask 077; tmp="$1.tmp"; trap \'rm -f -- "$tmp"\' EXIT; rm -f -- "$tmp"; set -C; cat > "$tmp"; mv -fT -- "$tmp" "$1"';
 
 export const RUN_TAG = /^[A-Za-z0-9_-]+$/;
-
-/** Keep in sync with Windlass's bubblewrap startup probe. Providers test the actual sandbox before offering containment. */
-export const BWRAP_PROBE = [
-	"bwrap",
-	"--die-with-parent",
-	"--unshare-user-try",
-	"--unshare-pid",
-	"--unshare-ipc",
-	"--unshare-uts",
-	"--unshare-cgroup-try",
-	"--unshare-net",
-	"--ro-bind",
-	"/",
-	"/",
-	"--dev",
-	"/dev",
-	"--proc",
-	"/proc",
-	"--tmpfs",
-	"/tmp",
-	"--",
-	"true",
-];

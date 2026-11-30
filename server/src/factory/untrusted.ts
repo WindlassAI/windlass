@@ -1,5 +1,5 @@
 /**
- * Text the platform hands an item's agent without vouching for it, and how Windlass is told.
+ * Text the platform hands an item's agent without vouching for it, and what a turn does with it.
  *
  * Someone else's issue (GitHub, Linear or Jira), CI logs, GitHub feedback from people other than the item's person, a second
  * reviewer's findings, the builder's report the reviewer reads, and the reports of other subtasks are
@@ -7,30 +7,36 @@
  * prompt for the model ("quoted data", "untrusted text"), and also names where they came from on the
  * turn: each `TurnPlan` and `deliver` effect carries `untrusted`, the sources in the person's words.
  *
- * The session sends the sources with the prompt, as Windlass 0.6.0 takes them
- * (`session/prompt` `_meta["windlass/untrusted"]: { source }`, its docs/acp.md): the session is tainted
- * before the turn's first step, so a command that would use the network or run outside Windlass's
- * sandbox, and a tool that could send data out, asks again; in an item's unattended turn that is refused
- * and recorded. Taint stays for the rest of the session.
+ * Every agent runs its commands directly in the sandbox, so none can contain a command the text talks it
+ * into. One rule holds for all of them (`untrustedTurn`), by the text a turn STARTS with: text someone else
+ * wrote stops a builder's turn until the person chooses to run it anyway, and the run's own text goes to the
+ * agent labelled. A reviewer's turn is never stopped: it runs with all of it labelled (see `UntrustedTurn.reviewer`).
  *
- * Trusted, and never marked: the platform's own sentences, the item's body when the person wrote it (on
+ * The stop is the one gate for someone else's text. Once the person chose to run it, the turn has everything a
+ * building turn has, the person's own MCP servers as they set them and `request_secret` included: nothing else is
+ * held back for a turn's text, and the stop's question says what running it means (`stopReason`).
+ *
+ * Text an agent reads itself partway through a turn (a web page, a file, a tool's result) changes nothing here
+ * or in the agent: the platform does not see it, and Windlass's own taint rule is off (windlass-config.ts).
+ *
+ * Trusted: the platform's own sentences, the item's body when the person wrote it (on
  * the page, through the API, or as the issue's own author), the person's notes and answers (an
  * `ask_person` answer among them), and the person's own feedback on GitHub. The repository's files are
- * the workspace, which Windlass trusts by decision.
+ * the workspace.
  *
  * A cross-repo feature's other repository (factory/cross-repo.ts) is the same: its tree, which the
  * planner reads at `.windlass-inputs/<alias>`, is a repository the person bound at filing with write
  * access, the bar the primary meets, so it is trusted as the primary's files are, whoever owns it. No
  * issue or third party chose it. The combined run's result is the run's own text, like CI logs, and is
- * marked as such (`untrustedWords.integration`).
+ * labelled as such (`untrustedWords.integration`).
  */
 
-import type { HarnessId, SandboxProfileId } from "../contract.js";
-import { harnessName, machineHarness, takesUntrustedMarker } from "../sandbox/harnesses.js";
+import type { HarnessId } from "../contract.js";
+import { harnessName, userServersWithheld } from "../sandbox/harnesses.js";
 import { sourceCaps } from "../sources/registry.js";
 import { SOURCE_IDS, type SourceId } from "../sources/types.js";
 
-/** The longest source Windlass takes (its docs/acp.md, `_meta["windlass/untrusted"]`). */
+/** The longest one source is kept at, on a delivery or a stored row (session-inbox.ts `untrustedOf`). */
 export const UNTRUSTED_SOURCE_MAX = 200;
 
 /** A commit as the person reads it; a head that is no commit id (a branch git named instead) as it is. */
@@ -86,35 +92,30 @@ export function sources(...lists: Array<readonly string[] | undefined | null>): 
 	];
 }
 
-/** One source for Windlass: the sources joined, cut to its limit (never refused for length). Null for none. */
-export function untrustedSource(list: readonly string[] | undefined): string | null {
-	const joined = sources(list).join("; ");
-	if (!joined) return null;
-	return joined.length <= UNTRUSTED_SOURCE_MAX ? joined : joined.slice(0, UNTRUSTED_SOURCE_MAX - 1).trimEnd() + "…";
-}
-
 /**
  * What a turn does with its outside text: the one rule for every agent (`untrustedTurn`).
  *
  *   "none"      no outside text.
- *   "marked"    Windlass is told the sources with the prompt (`untrustedSource`); an engine before 0.6.0
- *               cannot be, and the timeline says so once (`unmarkedNote`).
- *   "labelled"  the text goes in the labelled prompt only, and the timeline says so once (`note`).
+ *   "labelled"  the text goes in the labelled prompt, and the timeline says so once (`note`).
  *   "stop"      the turn does not start: the item asks, with `reason`, and the person may run it anyway
  *               (`FactoryItem.unsandboxed`), after which the same turn goes "labelled".
  */
 export type UntrustedHandling =
 	| { kind: "none" }
-	| { kind: "marked"; sources: string[] }
 	| { kind: "labelled"; sources: string[]; note: string }
 	| { kind: "stop"; sources: string[]; reason: string };
 
 /** What `untrustedTurn` decides by. */
 export interface UntrustedTurn {
-	/** The agent (`HarnessId`): its record says whether it takes the marker (`untrustedMarker`), and its name goes in the refusal and the notes (`harnessName`). */
+	/** The agent (`HarnessId`): its name goes in the refusal and the notes (`harnessName`). */
 	agent: HarnessId;
-	/** The sandbox profile the turn runs in. */
-	profile: SandboxProfileId;
+	/**
+	 * The turn is a reviewer's (the second review, a requested review, the plan critic): never stopped. A reviewer
+	 * is handed no secrets and none of the person's MCP servers, and its verdict only advises the person, who
+	 * merges: nothing merges by itself. So text from someone else, which a review exists to read (the pull
+	 * request, its comments, another writer's commits), goes labelled, and the timeline says so once.
+	 */
+	reviewer: boolean;
 	/** The turn's sources (`TurnPlan.untrusted`), the run's own and someone else's. */
 	untrusted: readonly string[] | undefined;
 	/** A reconstructed session prompt also quotes earlier turns. Only this turn's own sources can stop it. */
@@ -124,95 +125,26 @@ export interface UntrustedTurn {
 }
 
 /**
- * The one decision, for every agent, of how a turn takes its outside text.
- *
- * On "Docker, hardened" no agent can contain a command the text talks it into. Windlass runs with approval
- * "full" there, and once told it puts commands back into its bubblewrap sandbox, which Docker's default
- * seccomp profile does not let start: every command would ask, and an item's turn refuses what asks. The
- * other agents cannot be told at all, and run every command without asking. So there nothing is marked:
- * the run's own text (CI logs, findings, reports) goes labelled only, and someone else's (`thirdParty`)
- * stops the turn until the person chooses to run it anyway, then goes labelled only too.
- *
- * ACP agents on the open E2B profile also run commands directly, so the same third-party check applies.
- * On other profiles an agent that takes the marker is told, and the rest receive the labelled prompt.
+ * The one decision, for every agent and place, of how a turn takes its outside text. The run's own text
+ * (CI logs, findings, reports) goes labelled; someone else's (`thirdParty`) stops a builder's turn until the
+ * person chooses to run it anyway, then goes labelled too; a reviewer's turn takes both labelled.
  */
 export function untrustedTurn(turn: UntrustedTurn): UntrustedHandling {
 	const list = sources(turn.untrusted);
 	if (!list.length) return { kind: "none" };
-	const marker = takesUntrustedMarker(turn.agent);
-	const openVm = turn.profile === "e2b-open" || turn.profile === "daytona";
-	if (turn.profile === "docker-hardened" || (openVm && !marker)) {
-		const outside = turn.unsandboxed ? [] : thirdParty(turn.currentSources ?? list);
-		if (outside.length)
-			return {
-				kind: "stop",
-				sources: outside,
-				reason: openVm
-					? `This turn includes text from someone else (${outside.join(", ")}). ${harnessName(turn.agent)} runs commands directly in the sandbox. Run it anyway or give up.`
-					: hardenedRefusal(turn.agent, outside),
-			};
-		return {
-			kind: "labelled",
-			sources: list,
-			note: marker
-				? hardenedUnmarkedNote(list)
-				: agentUnmarkedNote(
-						harnessName(turn.agent),
-						list,
-						machineHarness(turn.agent)?.sandboxedOn.includes(turn.profile) ?? false,
-					),
-		};
-	}
-	if (marker) return { kind: "marked", sources: list };
-	return {
-		kind: "labelled",
-		sources: list,
-		note: agentUnmarkedNote(
-			harnessName(turn.agent),
-			list,
-			machineHarness(turn.agent)?.sandboxedOn.includes(turn.profile) ?? false,
-		),
-	};
+	const outside = turn.unsandboxed || turn.reviewer ? [] : thirdParty(turn.currentSources ?? list);
+	if (outside.length) return { kind: "stop", sources: outside, reason: stopReason(turn.agent, outside) };
+	return { kind: "labelled", sources: list, note: labelledNote(turn.agent, list) };
 }
 
-/** Why a turn with someone else's text does not start on "Docker, hardened" (`untrustedTurn`), in the words of its agent. */
-export const hardenedRefusal = (agent: HarnessId, list: readonly string[]) => {
-	const name = harnessName(agent);
-	const marker = takesUntrustedMarker(agent);
-	const what = marker
-		? `On “Open” ${name} cannot sandbox commands once it is told of such text, so the text would go to the agent labelled only, and its commands would run outside Windlass's sandbox, with the container's network and the session's access token.`
-		: `On “Open” ${name} cannot be told which text is not yours, so the text would go to it labelled only, and its commands would run without asking, with the container's network and the session's access.`;
-	// Codex runs its commands in its own sandbox there (`sandboxedOn`): it is filed again as itself. Any other agent is filed with Windlass.
-	const own = machineHarness(agent)?.sandboxedOn.includes("docker-windlass-sandbox") ?? false;
-	const elsewhere =
-		marker || own
-			? `file the work again on “Strict”${own ? `, where ${name} runs its commands in its own sandbox` : ""}`
-			: `file the work again with Windlass on “Strict”`;
-	return `This turn carries text from someone else (${sources(list).join("; ")}). ${what} Run it anyway, ${elsewhere}, or give up.`;
-};
+/** Why a turn with someone else's text does not start (`untrustedTurn`). */
+export const stopReason = (agent: HarnessId, list: readonly string[]) =>
+	`This turn carries text from someone else (${sources(list).join("; ")}). If you run it, ${harnessName(agent)} acts on that text with its commands${userServersWithheld(agent) === null ? " and with your MCP servers" : ""}. Run it anyway, or give up.`;
 
-/** What the item says once the person chose to run someone else's text anyway, in the words of its agent. */
+/** What the item says once the person chose to run someone else's text anyway. */
 export const runAnywayWords = (agent: HarnessId, list: readonly string[]) =>
-	takesUntrustedMarker(agent)
-		? `You chose to run text from someone else (${sources(list).join("; ")}) without ${harnessName(agent)}'s sandbox.`
-		: `You chose to run text from someone else (${sources(list).join("; ")}) with ${harnessName(agent)}, which runs its commands without asking.`;
+	`You chose to run text from someone else (${sources(list).join("; ")}) with ${harnessName(agent)}, which runs its commands without asking.`;
 
-/** Once per session, on "Docker, hardened", where Windlass is told of no source (`untrustedTurn`). */
-export const hardenedUnmarkedNote = (list: readonly string[]) =>
-	`On “Open” Windlass is not told that this text is not yours (${sources(list).join("; ")}), since it could not sandbox commands once told. The text went to the agent as labelled text only, and commands run as on any turn.`;
-
-/** Once per session, when the sandbox's Windlass does not take the marker (before 0.6.0). */
-export const unmarkedNote = (list: readonly string[]) =>
-	`This sandbox's Windlass cannot be told which text came from someone else (${sources(list).join("; ")}); it went to the agent as labelled text only. Windlass 0.6.0 or later marks it.`;
-
-/**
- * Once per session, for an agent that has no marker at all (Claude Code, OpenCode, Codex). `sandboxed`: its
- * commands run in its own sandbox without network, and a request to leave it ends the step (Codex on
- * "Docker + Windlass sandbox", harnesses.ts `sandboxedOn`). Whether such a turn runs at all on "Docker,
- * hardened" is decided by `untrustedTurn`, the same for every agent.
- */
-export const agentUnmarkedNote = (agent: string, list: readonly string[], sandboxed = false) =>
-	`${agent} cannot be told which text came from someone else (${sources(list).join("; ")}); it went to the agent as labelled text only, ` +
-	(sandboxed
-		? "and its commands run in its own sandbox without network."
-		: "and the agent runs its commands without asking.");
+/** Once per session: the turn's outside text went to the agent labelled, and nothing else holds it. */
+export const labelledNote = (agent: HarnessId, list: readonly string[]) =>
+	`This turn carries text that is not yours (${sources(list).join("; ")}). It went to ${harnessName(agent)} as labelled text only, and the agent runs its commands without asking.`;
