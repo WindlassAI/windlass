@@ -2350,7 +2350,7 @@ async function platformChecksCheck(state: string) {
 			});
 			// What the platform reads and puts back around a check in its command sandbox (platform-checks.ts): nothing to do here.
 			if (!command.includes("/usr/bin/bwrap") && (command.includes("wlp:link") || command.includes("rmdir --")))
-				return answer(0);
+				return answer(0, command.includes("wlp:started") ? "wlp:started\n" : "");
 			// The snapshot: the tree, its base commit, and src/add.ts as it differs from that commit in this tree.
 			if (command.includes("git write-tree")) {
 				const id = tree.toString(16).padStart(40, "0");
@@ -2548,7 +2548,8 @@ async function platformChecksCheck(state: string) {
 		tree++;
 		const again = await gate.settle();
 		assert.deepEqual(
-			ran.map(r => r.command),
+			// The check's own run also writes its start marker, a path of its own each time (platform-checks.ts `started`).
+			ran.map(r => r.command.replace(/^: > \/tmp\/wlp-check-started-[0-9a-f]+ \|\| exit 125\n/m, "")),
 			[isolatedCommand("/workspace", "true"), isolatedCommand("/workspace", "npm test")],
 			"a probe of the command sandbox, then the check inside it",
 		);

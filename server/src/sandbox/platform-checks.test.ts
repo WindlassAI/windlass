@@ -228,6 +228,23 @@ test("a check that exits 125 is a failure like any other where nothing is wrong 
 	}
 });
 
+test("a wrapper that fails before the check starts is a check not started, never a failure of the code", {
+	skip: !bwrap,
+}, async () => {
+	const box = sandboxed();
+	try {
+		// .codex is missing and cannot be made: the workspace's top is not writable.
+		execFileSync("chmod", ["555", box.cwd]);
+		const result = await box.check("true");
+		execFileSync("chmod", ["755", box.cwd]);
+		assert.equal(result.status, "could_not_start", JSON.stringify(result));
+		assert.match(result.startError, /could not prepare the workspace's protected names/);
+	} finally {
+		execFileSync("chmod", ["755", box.cwd]);
+		box.done();
+	}
+});
+
 test("where the protected names cannot be read, no check starts", async () => {
 	const cwd = repository();
 	try {

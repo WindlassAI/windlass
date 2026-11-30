@@ -51,6 +51,7 @@ import { data, fence } from "../factory/reviewer-task.js";
 import { NO_REDACTION, RedactingStream, type Redactor } from "../repo-secrets.js";
 import { outputTail } from "../verified.js";
 import { environmentFailure } from "../factory/check-environment.js";
+import { randomBytes } from "node:crypto";
 import { DATA_DIR, shellQuote } from "./provider.js";
 import { machineHarnesses } from "./harnesses.js";
 import { sandboxConnectionLost, type SandboxHandle } from "./api.js";
@@ -234,13 +235,15 @@ const MADE = (p: string) =>
  *                         not started; should one appear in between, this exits 125 before bwrap starts
  *
  * The command runs as a login shell (`bash -lc`), as Codex runs its own, so that the home's profile puts its
- * tools on PATH. `home` is for tests.
+ * tools on PATH. `home` is for tests. `started`: a path outside the workspace, written just before bwrap starts, so
+ * that the platform tells a check that ran from a wrapper that failed before it (`madeCleanupScript`).
  */
 export function isolatedCommand(
 	cwd: string,
 	command: string,
 	readOnly: readonly string[] = [],
 	home: string = AGENT_HOME,
+	started?: string,
 ): string {
 	const names = protectedNames(readOnly);
 	const args = [
@@ -314,6 +317,8 @@ export function isolatedCommand(
 		`set -- ${args.map(shellQuote).join(" ")}`,
 		...before,
 		`for p in ${masks}; do [ -e "$p" ] || continue; d=$(dirname -- "$p"); [ "$(realpath -m -- "$d")" = "$d" ] || continue; if [ -L "$p" ]; then r=$(realpath -e -- "$p") || continue; else r=$p; fi; case "$r" in ${ws}|${ws}/*) continue ;; ${shown}) ;; *) continue ;; esac; if [ -d "$r" ]; then set -- "$@" --tmpfs "$r" --remount-ro "$r"; else set -- "$@" --ro-bind /dev/null "$r"; fi; done`,
+		// Written outside the sandbox, where no check can write (its /tmp is a tmpfs of its own): the check started.
+		...(started ? [`: > ${shellQuote(started)} || exit 125`] : []),
 		`exec "$@" -- /bin/bash -lc ${shellQuote(command)}`,
 	].join("\n");
 }
@@ -344,14 +349,20 @@ function problemWords(output: string): string | null {
 	return null;
 }
 
-/** Run after each check of `isolatedCommand`, in a run of its own: removes the directories it made for missing names (empty, mode 500). */
-export function madeCleanupScript(cwd: string, readOnly: readonly string[] = []): string {
+/**
+ * Run after each check of `isolatedCommand`, in a run of its own: removes the directories it made for missing names
+ * (empty, mode 500), and says `wlp:started` where the wrapper wrote `started`, which it then removes.
+ */
+export function madeCleanupScript(cwd: string, readOnly: readonly string[] = [], started?: string): string {
+	const marker = started
+		? [`if [ -e ${shellQuote(started)} ]; then echo wlp:started; rm -f -- ${shellQuote(started)}; fi`]
+		: [];
 	return protectedNames(readOnly)
 		.map(name => {
 			const p = shellQuote(`${cwd}/${name}`);
 			return `if ${MADE(p)}; then rmdir -- ${p} 2>/dev/null || true; fi`;
 		})
-		.concat("true")
+		.concat(marker, "true")
 		.join("\n");
 }
 
@@ -563,11 +574,18 @@ export class PlatformChecks {
 		}
 	}
 
-	/** After a run of `isolatedCommand`, in a run of its own with its own limit and no stop signal (`madeCleanupScript`). */
-	private async removeMade(): Promise<void> {
-		await this.handle
-			.run(madeCleanupScript(this.handle.cwd, this.options.readOnly), { cwd: this.handle.cwd, timeoutMs: SNAPSHOT_MS })
-			.catch(() => undefined);
+	/**
+	 * After a run of `isolatedCommand`, in a run of its own with its own limit and no stop signal (`madeCleanupScript`):
+	 * whether the check started (`started`).
+	 */
+	private async removeMade(started?: string): Promise<boolean> {
+		const got = await this.handle
+			.run(madeCleanupScript(this.handle.cwd, this.options.readOnly, started), {
+				cwd: this.handle.cwd,
+				timeoutMs: SNAPSHOT_MS,
+			})
+			.catch(() => null);
+		return /^wlp:started$/m.test(got?.stdout ?? "");
 	}
 
 	private async runOne(check: RepositoryCheck, building = false): Promise<PlatformCheckResult> {
@@ -590,9 +608,11 @@ export class PlatformChecks {
 			const why = await this.problems();
 			if (why) return notStarted(why);
 		}
+		const started = this.options.isolated ? `/tmp/wlp-check-started-${randomBytes(12).toString("hex")}` : undefined;
+		let cleaned = false;
 		try {
 			const command = this.options.isolated
-				? isolatedCommand(this.handle.cwd, check.command, this.options.readOnly)
+				? isolatedCommand(this.handle.cwd, check.command, this.options.readOnly, AGENT_HOME, started)
 				: check.command;
 			const got = await this.handle.run(command, {
 				cwd: this.handle.cwd,
@@ -604,10 +624,14 @@ export class PlatformChecks {
 			kept = (kept + stream.flush()).slice(-KEPT_CHARS);
 			// A layer that hands over output only at the end.
 			if (!kept) kept = (this.options.redactor ?? NO_REDACTION).text(got.stdout + got.stderr).slice(-KEPT_CHARS);
-			// 125: the wrapper met a link before bwrap started, or the check itself exited so; the platform looks again.
-			if (this.options.isolated && got.exitCode === 125) {
-				const why = await this.problems();
-				if (why) return notStarted(why);
+			// The wrapper failed before the check started (a protected name changed, one could not be made): not the code's.
+			if (this.options.isolated) {
+				cleaned = true;
+				if (!(await this.removeMade(started)) && !got.aborted)
+					return notStarted(
+						(await this.problems()) ??
+							"The platform could not prepare the workspace's protected names, so the check did not start.",
+					);
 			}
 			const status: CheckStatus = got.aborted
 				? "interrupted"
@@ -639,7 +663,7 @@ export class PlatformChecks {
 			};
 		} finally {
 			// What the sandbox made for missing names goes, however the check ended.
-			if (this.options.isolated) await this.removeMade();
+			if (this.options.isolated && !cleaned) await this.removeMade(started);
 		}
 	}
 
