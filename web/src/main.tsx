@@ -78,6 +78,8 @@ async function createPlatformClient(): Promise<PlatformClient> {
 		const client = createMockClient({
 			questionTimeoutMs: mockQuestionTimeout(),
 			github: params.get("github") !== "off",
+			// `?repoSetup=off` a deployment without Repo setup (WLP_REPO_SETUP unset).
+			repoSetup: params.get("repoSetup") !== "off",
 			sandbox: params.get("sandbox") === "e2b" ? "e2b" : "docker",
 			usage: usage === "low" || usage === "used" || usage === "full" ? usage : undefined,
 			// `?billing=exempt|free|free-low|free-used|pro|pro-capped|pro-past-due` a deployment with plans, the account in that state (`MockBillingState`).

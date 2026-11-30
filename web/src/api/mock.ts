@@ -315,6 +315,8 @@ export interface MockOptions {
 	 * `items: "none"` and `machine: "none"` (main.tsx sets both) it is the account the first-run setup opens for.
 	 */
 	fresh?: boolean;
+	/** False plays a deployment without Repo setup (WLP_REPO_SETUP unset, `?repoSetup=off`): platform info leaves it out. Default true. */
+	repoSetup?: boolean;
 }
 
 /**
@@ -7713,6 +7715,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 								screenshots: options.screenshots !== false,
 							},
 						}),
+				...(options.repoSetup === false ? {} : { repoSetup: true as const }),
 			};
 		},
 		login: {
