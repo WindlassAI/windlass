@@ -61,6 +61,7 @@ import {
 	refuseWhileHeld,
 	releaseActor,
 } from "../import/hold.js";
+import { isRestoreInput, type RestoreInput, restoreSingleton } from "../import/restore.js";
 
 const SEEN_INTERVAL = 3 * 60_000;
 // A refused copy has no open socket. Give it time to retry before retiring the warning.
@@ -453,7 +454,18 @@ export const machine = actor({
 		loginRemovals: new Set(),
 		importHold: await readHold(c.db),
 	}),
-	onCreate: async (c, input?: Input) => {
+	onCreate: async (c, input?: Input | RestoreInput) => {
+		// An import: the machine's row as the import wrote it (removed, unless pairings are kept) and the hold
+		// (import/restore.ts). No expiry is armed and no reservation asked of the account: the release arms the expiry.
+		if (isRestoreInput(input)) {
+			const restored =
+				c.key.length === 2 &&
+				MACHINE_ID.test(c.key[1]!) &&
+				grantIsValid(input.grant, c.key, "machine") &&
+				(await restoreSingleton(c, "machine", "machine", input, row => (row.id === 1 ? row : null)));
+			if (!restored) c.destroy();
+			return;
+		}
 		if (
 			!input ||
 			c.key.length !== 2 ||

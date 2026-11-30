@@ -282,6 +282,8 @@ import {
 	refuseWhileHeld,
 	releaseActor,
 } from "../import/hold.js";
+import { isRestoreInput, jsonColumn, type RestoreInput, restoreSingleton } from "../import/restore.js";
+import { scrubSessionMeta } from "../import/scrub.js";
 export { recordPushHead } from "./agent-session/publish.js";
 export { noteTurnMemory } from "./agent-session/turn.js";
 
@@ -2037,8 +2039,18 @@ export const agentSession = actor({
 	}),
 
 	// Only the user actor signs a create grant for this exact session key.
-	onCreate: async (c, input: SessionCreateInput | undefined) => {
+	onCreate: async (c, input: SessionCreateInput | RestoreInput | undefined) => {
 		try {
+			// An import: the session's own meta, made idle, and the hold (import/restore.ts). Nothing else of a creation.
+			if (isRestoreInput(input)) {
+				if (grantIsValid(input.grant, c.key, "agentSession"))
+					await restoreSingleton(c, "agentSession", "meta", input, row => {
+						const meta = jsonColumn(row, "data");
+						if (row.id !== 1 || meta?.uid !== c.key[0] || meta.sessionId !== c.key[1]) return null;
+						return { id: 1, data: JSON.stringify(scrubSessionMeta(meta)) };
+					});
+				return;
+			}
 			if (!input || !grantIsValid(input.grant, c.key, "agentSession")) return;
 			const meta: SessionMeta = {
 				uid: c.key[0],

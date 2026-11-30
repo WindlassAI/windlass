@@ -1,7 +1,9 @@
 /**
  * The import hold through real actors on fake sandboxes: a user and a session that work as before with no hold (also
  * after they slept), then held for an import (turns and new sessions refused with `restoring`, reads answered, a wake
- * that stops at the hold), then released (the next wake runs in full, and turns run again).
+ * that stops at the hold), then released (the next wake runs in full, and turns run again). Then a session restored
+ * through the `restore` create input from that session's exported meta: it wakes held and idle and stays, while one
+ * created with a grant for another key removes itself.
  *
  *   cd server && npx tsx ../scripts/import-hold-e2e.ts
  *
@@ -26,6 +28,9 @@ process.env.WLP_SECRET = randomBytes(24).toString("hex");
 const { createClient } = await import("../server/src/client.js");
 const { IMPORT_SUBJECT } = await import("../server/src/auth.js");
 const { issueServiceToken } = await import("../server/src/tokens.js");
+const { EXPORT_SUBJECT } = await import("../server/src/auth.js");
+const { createRestored } = await import("../server/src/import/restore.js");
+const { createGrant } = await import("../server/src/actors/internal.js");
 
 const SERVER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../server");
 const {
@@ -281,6 +286,52 @@ async function main() {
 		expect("a released session runs a turn", true);
 		const another = await user.createSession({ profile: PROFILE } as never);
 		expect("a released account creates a session", typeof another.id === "string");
+
+		// --- Restored through the create input --------------------------------------------------------
+		const exported = await client.agentSession
+			.get([uid, id], { params: { token: issueServiceToken(EXPORT_SUBJECT) } })
+			.internalExportSchema();
+		const [metaRow] = exported.snapshot.meta!;
+		const restoredId = `${id}r`;
+		const meta = {
+			...JSON.parse(String(metaRow!.data)),
+			sessionId: restoredId,
+			status: "running",
+			sandboxId: "sb_gone",
+		};
+		const row = { id: 1, data: JSON.stringify(meta) };
+		expect(
+			"a session is created from its exported meta, and a second creation finds it",
+			(await createRestored(client, "agentSession", [uid, restoredId], EXPORT_ID, row)) === "created" &&
+				(await createRestored(client, "agentSession", [uid, restoredId], EXPORT_ID, row)) === "existed",
+		);
+		const restored = client.agentSession.get([uid, restoredId], { params: { token: auth.token } });
+		await forceSleep("agentSession", restoredId);
+		const back = (await restored.snapshot()) as SessionSnapshot;
+		expect(
+			"the restored session wakes held, idle and without a sandbox, with its title",
+			back.summary.status === "idle" &&
+				back.summary.title === JSON.parse(String(metaRow!.data)).title &&
+				(await client.agentSession.get([uid, restoredId], importer()).internalImportStatus()).held?.exportId ===
+					EXPORT_ID &&
+				(await codeOf(restored.prompt({ text: "Not yet" } as never))) === "restoring",
+		);
+		const forgedId = `${id}f`;
+		await client.agentSession.create([uid, forgedId], {
+			input: { grant: createGrant("agentSession", [uid, `${id}z`]), restore: { exportId: EXPORT_ID, row } } as never,
+			params: importer().params,
+		});
+		expect(
+			"a restore with a grant for another key leaves no session",
+			(await waitFor(
+				"the forged session to be gone",
+				async () =>
+					(await codeOf(client.agentSession.get([uid, forgedId], { params: { token: auth.token } }).snapshot())) !==
+					"ok",
+				20_000,
+				250,
+			).catch(() => false)) === true,
+		);
 	} finally {
 		await client.dispose();
 		await stopServer();
