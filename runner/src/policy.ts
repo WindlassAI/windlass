@@ -23,9 +23,11 @@ import { Refusal, RunnerError, type Identity } from "./state.js";
 
 declare const SANDBOX_IMAGE: string;
 declare const SHOTS_IMAGE_PIN: string;
-declare const HARNESS_IMAGES: Partial<Record<MachineHarness, string>>;
+declare const HARNESS_IMAGES: Partial<Record<MachineHarness | `${MachineHarness}-shots`, string>>;
 export type MachineHarness = NonNullable<Args<"create">["harness"]>;
 export const harnessImage = (id: MachineHarness) => HARNESS_IMAGES[id];
+/** The agent's image built on the screenshots sandbox image; none in a runner bundled before it existed. */
+export const harnessShotsImage = (id: MachineHarness) => HARNESS_IMAGES[`${id}-shots`];
 export const shotsImage = SHOTS_IMAGE_PIN;
 export const image = SANDBOX_IMAGE;
 export const imagePins = () => ({ sandbox: image, "sandbox-shots": shotsImage, ...HARNESS_IMAGES });
@@ -90,7 +92,10 @@ function imageRole(pin: string) {
 	if (pin === shotsImage) return "screenshots";
 	if (pin === harnessImage("claude")) return "Claude Code";
 	if (pin === harnessImage("codex")) return "Codex";
-	return "OpenCode";
+	if (pin === harnessImage("opencode")) return "OpenCode";
+	if (pin === harnessShotsImage("claude")) return "Claude Code screenshots";
+	if (pin === harnessShotsImage("codex")) return "Codex screenshots";
+	return "OpenCode screenshots";
 }
 
 async function pullImage(pin: string, platform: string, progress: boolean) {
@@ -157,7 +162,8 @@ async function fetchImage(
 }
 
 export async function prepareImages(agents: MachineHarness[], screenshots: boolean, mode: "setup" | "run") {
-	const pins = [image, ...agents.map(id => harnessImage(id)!), ...(screenshots ? [shotsImage] : [])];
+	const agentShots = screenshots ? agents.flatMap(id => harnessShotsImage(id) ?? []) : [];
+	const pins = [image, ...agents.map(id => harnessImage(id)!), ...(screenshots ? [shotsImage, ...agentShots] : [])];
 	const platform = pins.some(pin => pin.includes("@")) ? await daemonPlatform() : undefined;
 	for (const pin of new Set(pins)) {
 		if (mode === "setup" || pin.includes("@")) await fetchImage(pin, mode, platform);

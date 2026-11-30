@@ -11,8 +11,9 @@ if (!outfile || !imagePin.test(pin))
 const harnessImages = {};
 for (const entry of pins) {
 	const [id, image, extra] = entry.split("=");
-	if (!["claude", "opencode", "codex"].includes(id) || !imagePin.test(image) || extra !== undefined)
-		throw new Error("Pass a harness image as <harness>=<immutable image digest>.");
+	const harness = id?.replace(/-shots$/, "");
+	if (!["claude", "opencode", "codex"].includes(harness) || !imagePin.test(image) || extra !== undefined)
+		throw new Error("Pass a harness image as <harness>[-shots]=<immutable image digest>.");
 	harnessImages[id] = image;
 }
 const relay = await build({

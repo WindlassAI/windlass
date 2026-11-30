@@ -39,7 +39,7 @@ import {
 	type SessionSnapshot,
 } from "../contract.js";
 import type { LocalModelRelay } from "./plan-relay.js";
-import { harnessName, machineHarness } from "./harnesses.js";
+import { harnessName, machineHarness, machineScreenshots } from "./harnesses.js";
 import { describeError, serviceParams } from "../auth.js";
 import { type ChannelSocket, type ConversationRecord, ConversationLost, ServerChannel } from "../runner/channel.js";
 import { machineProfiles } from "../machines/profiles.js";
@@ -876,7 +876,6 @@ class RunnerSandboxes implements Sandboxes {
 		if (input.profile !== "docker-windlass-sandbox" && input.profile !== "docker-hardened")
 			throw new SandboxUserError("That sandbox does not run on a machine of yours: choose Strict or Open.");
 		// A `create` lost with its conversation may have made the sandbox: the runner answers the repeat with that one.
-		// Request the screenshots image only when this runner offers it.
 		const agent = input.harness ? machineHarness(input.harness) : null;
 		if (agent && !agent.profiles.includes(input.profile))
 			throw new SandboxUserError(
@@ -900,7 +899,8 @@ class RunnerSandboxes implements Sandboxes {
 			throw new SandboxUserError(
 				`This machine's runner does not offer ${harnessName(input.harness)}. Update it and start it with --harness ${input.harness}.`,
 			);
-		const screenshots = !!(input.screenshots && !input.harness && report?.screenshots);
+		// Request the screenshots image only where this runner has it for this agent, as a warm spare is seeded (`connect`).
+		const screenshots = !!input.screenshots && machineScreenshots(report ?? undefined, input.harness);
 		const spare =
 			report?.warmSpares && input.spareRecipe
 				? await input.spareRecipe(report.warmSpares.ready).catch(() => undefined)

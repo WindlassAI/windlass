@@ -1517,7 +1517,8 @@ require("node:module").syncBuiltinESMExports();`,
 				for (const screenshots of [false, true]) {
 					const id = await channel.request("create", { profile: "docker-hardened", screenshots });
 					const name = containerName(id.slice(-12));
-					assert.equal((await channel.request("connect", { id }))?.screenshots === true, enabled);
+					// The connect answer says what this box was made from (its label), not what the runner could make.
+					assert.equal((await channel.request("connect", { id }))?.screenshots === true, enabled && screenshots);
 					const actual = await docker(["inspect", "-f", "{{.Config.Image}}", name], { check: true });
 					assert.equal(actual.stdout.trim(), enabled && screenshots ? shotsPin : image);
 					assert.equal(await channel.request("create", { profile: "docker-hardened", screenshots: !screenshots }), id);

@@ -119,10 +119,10 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Pass the dry-run base to the matching native harness jobs
-        if: needs.plan.outputs.publish == 'false' && matrix.variant == 'base'
+        if: needs.plan.outputs.publish == 'false'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dry-base-${{ matrix.arch }}
+          name: dry-${{ matrix.variant }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/native.tar
           compression-level: 0
           if-no-files-found: error
@@ -161,10 +161,13 @@ jobs:
       matrix:
         arch: [arm64, amd64]
         harness: [claude, opencode, codex]
+        # shots: the agent on the screenshots sandbox image, published as windlass-platform-<harness>-shots.
+        variant: [base, shots]
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     permissions: *package-write
     env:
-      ROLE: ${{ matrix.harness }}
+      ROLE: ${{ matrix.variant == 'shots' && format('{0}-shots', matrix.harness) || matrix.harness }}
+      BASE: ${{ matrix.variant == 'shots' && 'sandbox-shots' || 'sandbox' }}
     steps:
       - *checkout
       - *buildx
@@ -172,16 +175,16 @@ jobs:
       - if: needs.plan.outputs.publish == 'false'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: dry-base-${{ matrix.arch }}
+          name: dry-${{ matrix.variant }}-${{ matrix.arch }}
           path: ${{ runner.temp }}
       - id: base
         env:
-          DIGEST: ${{ needs.sandbox-index.outputs.sandbox }}
+          DIGEST: ${{ matrix.variant == 'shots' && needs.sandbox-index.outputs.sandbox-shots || needs.sandbox-index.outputs.sandbox }}
         run: |
           # Every harness image copies the shared ACP bridge from the `shared` context (sandbox/harness/build.sh).
           contexts="shared=sandbox/harness/shared"
           if [[ -n "$DIGEST" ]]; then
-            echo "ref=$REGISTRY/windlass-platform-sandbox@$DIGEST" >> "$GITHUB_OUTPUT"
+            echo "ref=$REGISTRY/windlass-platform-$BASE@$DIGEST" >> "$GITHUB_OUTPUT"
           else
             mkdir "$RUNNER_TEMP/base"
             tar -xf "$RUNNER_TEMP/native.tar" -C "$RUNNER_TEMP/base"
@@ -213,6 +216,9 @@ jobs:
       claude: ${{ steps.merge.outputs.claude }}
       opencode: ${{ steps.merge.outputs.opencode }}
       codex: ${{ steps.merge.outputs.codex }}
+      claude-shots: ${{ steps.merge.outputs.claude-shots }}
+      opencode-shots: ${{ steps.merge.outputs.opencode-shots }}
+      codex-shots: ${{ steps.merge.outputs.codex-shots }}
     steps:
       - *checkout
       - *node
@@ -221,7 +227,7 @@ jobs:
       - *download-digests
       - id: merge
         env: *version
-        run: node scripts/release-check.ts indexes "$VERSION" "$RUNNER_TEMP/digests" claude opencode codex
+        run: node scripts/release-check.ts indexes "$VERSION" "$RUNNER_TEMP/digests" claude opencode codex claude-shots opencode-shots codex-shots
 
   runner:
     needs: [plan, sandbox-index, harness, harness-index]
@@ -248,8 +254,8 @@ jobs:
             echo 'Skipping the dry runner build because no runner release has been published.' >> "$GITHUB_STEP_SUMMARY"
           else
             gh release download "$tag" --pattern release.json --dir "$RUNNER_TEMP"
-            if ! jq -e '.images.codex' "$RUNNER_TEMP/release.json" >/dev/null; then
-              echo 'The previous release predates Codex. The dry run builds the native harnesses and skips the runner until all sibling pins are available.' >> "$GITHUB_STEP_SUMMARY"
+            if ! jq -e '.images.codex and .images["opencode-shots"]' "$RUNNER_TEMP/release.json" >/dev/null; then
+              echo 'The previous release predates Codex or the agents'"'"' screenshots images. The dry run builds the native harnesses and skips the runner until all sibling pins are available.' >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             node scripts/release-check.ts validate "$RUNNER_TEMP/release.json"
@@ -269,6 +275,9 @@ jobs:
           CLAUDE: ${{ needs.harness-index.outputs.claude }}
           CODEX: ${{ needs.harness-index.outputs.codex }}
           OPENCODE: ${{ needs.harness-index.outputs.opencode }}
+          CLAUDE_SHOTS: ${{ needs.harness-index.outputs.claude-shots }}
+          CODEX_SHOTS: ${{ needs.harness-index.outputs.codex-shots }}
+          OPENCODE_SHOTS: ${{ needs.harness-index.outputs.opencode-shots }}
         run: |
           if [[ "${DRY_PINS:-}" == true ]]; then
             pins="$RUNNER_TEMP/release.json"
@@ -277,12 +286,15 @@ jobs:
             CLAUDE=$(jq -er '.images.claude.index' "$pins")
             CODEX=$(jq -er '.images.codex.index' "$pins")
             OPENCODE=$(jq -er '.images.opencode.index' "$pins")
+            CLAUDE_SHOTS=$(jq -er '.images["claude-shots"].index' "$pins")
+            CODEX_SHOTS=$(jq -er '.images["codex-shots"].index' "$pins")
+            OPENCODE_SHOTS=$(jq -er '.images["opencode-shots"].index' "$pins")
             export WLP_RUNNER_PLATFORMS=linux/amd64,linux/arm64 WLP_RUNNER_ARCHIVE="$RUNNER_TEMP/runner.tar"
           else
             export WLP_RUNNER_PUSH="$REGISTRY/windlass-runner:runner-v$WLP_RELEASE_VERSION"
           fi
           prefix="$REGISTRY/windlass-platform"
-          export WLP_RUNNER_HARNESSES="claude=$prefix-claude@$CLAUDE opencode=$prefix-opencode@$OPENCODE codex=$prefix-codex@$CODEX"
+          export WLP_RUNNER_HARNESSES="claude=$prefix-claude@$CLAUDE opencode=$prefix-opencode@$OPENCODE codex=$prefix-codex@$CODEX claude-shots=$prefix-claude-shots@$CLAUDE_SHOTS opencode-shots=$prefix-opencode-shots@$OPENCODE_SHOTS codex-shots=$prefix-codex-shots@$CODEX_SHOTS"
           result=$(scripts/runner-build.sh --screenshots "$prefix-sandbox@$SANDBOX" "$prefix-sandbox-shots@$SHOTS")
           echo "digest=$result" >> "$GITHUB_OUTPUT"
       - if: needs.plan.outputs.publish == 'true'
@@ -319,9 +331,12 @@ jobs:
           CLAUDE: ${{ needs.harness-index.outputs.claude }}
           CODEX: ${{ needs.harness-index.outputs.codex }}
           OPENCODE: ${{ needs.harness-index.outputs.opencode }}
+          CLAUDE_SHOTS: ${{ needs.harness-index.outputs.claude-shots }}
+          CODEX_SHOTS: ${{ needs.harness-index.outputs.codex-shots }}
+          OPENCODE_SHOTS: ${{ needs.harness-index.outputs.opencode-shots }}
           RUNNER: ${{ needs.runner.outputs.digest }}
         run: |
-          INDEX_DIGESTS=$(jq -cn '{runner:env.RUNNER,sandbox:env.SANDBOX,"sandbox-shots":env.SHOTS,claude:env.CLAUDE,opencode:env.OPENCODE,codex:env.CODEX}')
+          INDEX_DIGESTS=$(jq -cn '{runner:env.RUNNER,sandbox:env.SANDBOX,"sandbox-shots":env.SHOTS,claude:env.CLAUDE,opencode:env.OPENCODE,codex:env.CODEX,"claude-shots":env.CLAUDE_SHOTS,"opencode-shots":env.OPENCODE_SHOTS,"codex-shots":env.CODEX_SHOTS}')
           export INDEX_DIGESTS
           node scripts/release-check.ts manifest "$VERSION" > release.json
           jq -r '.images[] | .ref + "@" + .index' release.json > "$RUNNER_TEMP/refs"

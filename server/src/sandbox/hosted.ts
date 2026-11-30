@@ -1,5 +1,5 @@
 import { SandboxWindlass, type TurnOptions } from "./turn.js";
-import type { EgressMode, HostedSizeOption, SandboxProfile, SandboxProfileId } from "../contract.js";
+import type { EgressMode, HarnessId, HostedSizeOption, SandboxProfile, SandboxProfileId } from "../contract.js";
 import {
 	SandboxUserError,
 	type SandboxLayer,
@@ -11,6 +11,7 @@ import {
 	type SandboxPrice,
 } from "./api.js";
 import type { TurnSandbox } from "./provider.js";
+import { hostedAgentScreenshots } from "./hosted-settings.js";
 
 type SnapshotOperations = Required<
 	Pick<Sandboxes, "hasSnapshot" | "saveSnapshot" | "dropSnapshots" | "sweepSnapshots">
@@ -46,7 +47,11 @@ export class HostedSandboxes implements Sandboxes {
 	readonly dropSnapshots?: Sandboxes["dropSnapshots"];
 	readonly sweepSnapshots?: Sandboxes["sweepSnapshots"];
 
-	constructor(readonly provider: HostedSandboxProvider) {
+	/** `agentScreenshots`: the agents other than Windlass whose screenshots image the deployment has (`config.hostedAgentScreenshots`). */
+	constructor(
+		readonly provider: HostedSandboxProvider,
+		private readonly agentScreenshots: readonly HarnessId[] = [],
+	) {
 		if (!provider.supportsAllowList && provider.network.mode !== "open")
 			throw new SandboxUserError("This provider cannot enforce the deployment's network allow-list.");
 		const snapshots = provider.artifacts;
@@ -98,7 +103,11 @@ export class HostedSandboxes implements Sandboxes {
 	async create(input: CreateSandboxInput) {
 		if (!this.provider.supportsAllowList && input.profile !== this.provider.openProfileId)
 			throw new SandboxUserError(ALLOW_LIST_UNAVAILABLE);
-		return this.provider.provision(input);
+		// An agent whose screenshots template or snapshot the deployment does not list gets its base one (hosted-settings.ts).
+		return this.provider.provision({
+			...input,
+			screenshots: !!input.screenshots && hostedAgentScreenshots(input.harness, this.agentScreenshots),
+		});
 	}
 
 	list(uid: string) {
@@ -126,9 +135,10 @@ export function hostedLayer(
 	provider: HostedSandboxProvider & { forgetTokenFiles(uid: string): Promise<void> },
 	version: () => Promise<string | null>,
 	turn?: TurnOptions,
+	agentScreenshots: readonly HarnessId[] = [],
 ) {
 	return {
-		sandboxes: new HostedSandboxes(provider),
+		sandboxes: new HostedSandboxes(provider, agentScreenshots),
 		windlass: new SandboxWindlass({ version, problem: async () => null }, turn),
 		tokens,
 		backups: backups ?? null,

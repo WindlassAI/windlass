@@ -42,7 +42,6 @@ function unsupported(input: RunTurnInput, caps: HarnessCapabilities): string | u
 	if (input.servers?.length && !takesServersInSessionNew(caps)) return "servers";
 	if (input.secrets && (input.secrets.withholdEnv.length || input.secrets.passEnv.length))
 		return "saved environment variables";
-	if (input.reportScreenshots) return "report screenshots";
 	// A tool that must not be served from inside the sandbox is refused, not left out: the turn would run without what its caller counts on.
 	return (
 		["script", "onEvent", "onUnasked", "onServerQuestion", "onServerApproved", "onServers", "onPlanReview"] as const
@@ -480,7 +479,7 @@ export class AcpHarness implements Harness {
 		const mcp = tools.size
 			? new PlatformMcpServer(
 					tools,
-					platformToolDeclarations(tools, { screenshots: false, mcp: true }),
+					platformToolDeclarations(tools, { screenshots: input.reportScreenshots === true, mcp: true }),
 					() => phase === "running",
 					said => input.onAcpNote?.(said),
 				)

@@ -1,3 +1,4 @@
+import type { HarnessId } from "../../contract.js";
 import type { SandboxLayer } from "../api.js";
 import { hostedLayer } from "../hosted.js";
 import type { TurnOptions } from "../turn.js";
@@ -12,6 +13,8 @@ interface E2bLayerOptions extends Pick<E2bProviderOptions, "log" | "now" | "slee
 	client?: E2bClient;
 	settings?: E2bSettings;
 	turn?: TurnOptions;
+	/** The agents whose screenshots template the deployment lists (`config.hostedAgentScreenshots`). Absent: none. */
+	agentScreenshots?: readonly HarnessId[];
 }
 
 export function createE2bSandboxLayer(parts: LayerParts, options: E2bLayerOptions = {}) {
@@ -24,5 +27,5 @@ export function createE2bSandboxLayer(parts: LayerParts, options: E2bLayerOption
 			version ??= value;
 		},
 	});
-	return hostedLayer(parts, provider, async () => version, options.turn);
+	return hostedLayer(parts, provider, async () => version, options.turn, options.agentScreenshots);
 }
