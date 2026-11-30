@@ -589,7 +589,7 @@ export const HANDLERS: Partial<
 				await c
 					.client()
 					.user.get([uid], params)
-					.internalSetupPullClosed(d.installationId, d.repositoryId, d.data.pr, d.data.merged, d.data.setupBranch);
+					.internalSetupPullClosed(d.installationId, d.repositoryId, d.data.pr, d.data.merged);
 		}
 		await checkGuides(d, c);
 		if (d.action === "opened") return;

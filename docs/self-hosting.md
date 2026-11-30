@@ -95,6 +95,10 @@ up its index before it reports ready: allow up to 25 minutes on a deployment wit
 
 You can go from any release to any later one unless the notes of a release in between name it as a required stop.
 
+Settings a release turns off by default stay off on upgrade until the server env file sets them. Repo setup is one:
+a stack that used it must set `WLP_REPO_SETUP=1` in its server env file before upgrading to a release that has the
+setting ([configuration.md, "Repo setup"](configuration.md#repo-setup)).
+
 ## Roll back
 
 Run the same three commands from the previous release's bundle. If the release you are leaving changed the engine,

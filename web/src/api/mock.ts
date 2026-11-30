@@ -34,6 +34,7 @@ import { connectionsOf } from "../lib/connections";
 import { codexModes } from "../../../server/src/sandbox/codex-modes.js";
 import { applyOffers, offered, type OfferRow } from "../../../server/src/factory/readiness-track";
 import { setupReport } from "../../../server/src/factory/readiness";
+import type { SetupDiagnosis } from "../../../server/src/repo-setup/types";
 import { mockEnvironments, mockRebuild, mockSchedule } from "./mock-environments";
 import { PROFILES, initialSessionModes, offeredProfiles, profilesFor } from "../../../server/src/sandbox/profiles.js";
 import { githubId } from "../../../server/src/github/ids.js";
@@ -315,6 +316,10 @@ export interface MockOptions {
 	 * `items: "none"` and `machine: "none"` (main.tsx sets both) it is the account the first-run setup opens for.
 	 */
 	fresh?: boolean;
+	/** False plays a deployment without Repo setup (WLP_REPO_SETUP unset, `?repoSetup=off`): its card, chip and section are left out. Default true. */
+	repoSetup?: boolean;
+	/** True makes every setup run end with an error and no guide pull request (`?setupError=1`), as a lost push does. */
+	setupError?: boolean;
 }
 
 /**
@@ -687,6 +692,23 @@ const mockRepository = (
 	pushedHoursAgo,
 	branches: ["main", ...branches],
 });
+
+/** What a mock setup run's diagnosis says: its wiring pass ran on Claude Code, so it was read-only by instruction only. */
+const MOCK_SETUP_DIAGNOSIS: SetupDiagnosis = {
+	skills: { filings: [], kept: 0, droppedByReview: [] },
+	wiring: { outcome: "ran", readOnly: "instruction", notes: { returned: 7, kept: 5, dropped: 2 }, ms: 148_000 },
+	phase: "review",
+	model: "claude-sonnet-5-5",
+	toolOffered: true,
+	attempts: 1,
+	rejections: [],
+	lastMessage: null,
+	outcome: "accepted",
+	stopReason: null,
+};
+
+/** The steps a running setup reports, in order (RepositoryReadiness.phase). */
+const SETUP_PHASES = ["install", "checks", "learn", "guide"] as const;
 
 const GITHUB_REPOSITORIES: MockRepository[] = [
 	mockRepository(7101, "acme", "harbor", "private", 2, ["fix/tide-tables", "release/2.4", "release/2.3"]),
@@ -1124,7 +1146,20 @@ interface World {
 	planAddedAt: number;
 	guideChecks: Map<GithubId, RepositoryView["guideCheck"]>;
 	knowledge: Map<GithubId, RepositoryView["knowledge"]>;
-	readiness: Map<GithubId, { at: number; finished: boolean; weekly: boolean }>;
+	/** `running` while a setup run plays (a few seconds at the mock's pace); `finished` once one has. */
+	readiness: Map<
+		GithubId,
+		{
+			at: number;
+			finished: boolean;
+			weekly: boolean;
+			running?: boolean;
+			runningSince?: number;
+			/** The run ended with this error (RepositoryReadiness.runError). */
+			error?: string;
+			diagnosis?: SetupDiagnosis;
+		}
+	>;
 	profile: UserProfile;
 	sessions: Map<string, MockSession>;
 	feeds: Set<UserFeed>;
@@ -4452,6 +4487,57 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		world.setups.set(7101, { command: "npm ci", updatedAt: start - 3 * 24 * HOUR - 50 * MINUTE });
 		// acme/signal-flags has a setup command and no secrets: its prepared environments are the mock's (mock-environments.ts).
 		world.setups.set(7106, { command: "corepack pnpm install --frozen-lockfile", updatedAt: start - 5 * 24 * HOUR });
+		// It finished onboarding four days ago and its guide pull request is merged: its page shows a repository agents can work in.
+		world.checks.set(7106, { checks: [{ name: "test", command: "pnpm test" }], updatedAt: start - 5 * 24 * HOUR });
+		// Its wiring pass ran on Windlass, read-only by its tools.
+		world.readiness.set(7106, {
+			at: start - 4 * 24 * HOUR,
+			finished: true,
+			weekly: true,
+			diagnosis: { ...MOCK_SETUP_DIAGNOSIS, wiring: { ...MOCK_SETUP_DIAGNOSIS.wiring!, readOnly: "tools" } },
+		});
+		world.knowledge.set(7106, {
+			notes: [],
+			publication: {
+				pull: {
+					number: 18,
+					url: "https://github.com/acme/signal-flags/pull/18",
+					state: "merged",
+					title: "Add repository guides",
+					branch: "windlass/repo-setup-20261125",
+					base: "main",
+					pushedAt: start - 4 * 24 * HOUR,
+					verified: "",
+				},
+				files: ["AGENTS.md", "src/flags/AGENTS.md", ".agents/skills/add-flag/SKILL.md"],
+			},
+		});
+		// acme/charts's setup was refused: nothing on the account pays for its agent on Hosted, so no guide was written.
+		world.readiness.set(7108, {
+			at: start - 2 * HOUR,
+			finished: true,
+			weekly: true,
+			error:
+				"Nothing on this account pays for Claude Code on Hosted. Connect an Anthropic key or a Claude plan in Settings, or run setup on one of your machines.",
+		});
+		// acme/harbor-infrastructure's guide pull request was closed without merging: no guide reached main.
+		world.readiness.set(7109, { at: start - 9 * 24 * HOUR, finished: true, weekly: false });
+		world.knowledge.set(7109, {
+			notes: [],
+			publication: {
+				pull: {
+					number: 31,
+					url: "https://github.com/acme/harbor-infrastructure/pull/31",
+					state: "closed",
+					title: "Add repository guides",
+					branch: "windlass/repo-setup-20261121",
+					base: "main",
+					pushedAt: start - 9 * 24 * HOUR,
+					verified: "",
+				},
+				files: ["AGENTS.md"],
+			},
+		});
 		// And four secrets: each scope under a name that looks like a credential and under one that does not, covering both kinds of names.
 		world.secrets.set(
 			7101,
@@ -4819,7 +4905,8 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		}
 		const hasSetup = world.setups.has(repositoryId);
 		const hasChecks = !!world.checks.get(repositoryId)?.checks.length;
-		const finished = assessment?.finished;
+		// A run that ended with an error proved nothing: its findings read as before it ran.
+		const finished = assessment?.finished && !assessment.error;
 		const latest = assessment
 			? setupReport(
 					[
@@ -4880,8 +4967,16 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				latest,
 				switchNote: policy.switchNote,
 				weekly: assessment?.weekly ?? false,
-				run: finished ? "finished" : "new",
-				error: null,
+				run: assessment?.running ? "running" : assessment?.finished ? "finished" : "new",
+				// A playing run walks through the four steps evenly over its few seconds.
+				phase: assessment?.running
+					? SETUP_PHASES[
+							Math.min(3, Math.floor((now() - (assessment.runningSince ?? now())) / (2000 * Math.max(pace, 0.001))))
+						]!
+					: null,
+				error: assessment?.running ? null : (assessment?.error ?? null),
+				runError: assessment?.running ? null : (assessment?.error ?? null),
+				...(assessment?.diagnosis && { diagnosis: assessment.diagnosis }),
 			},
 			defaults: policy.defaults,
 			approvals: [...approvals.values()],
@@ -6486,52 +6581,84 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			},
 			async runReadiness(repositoryId, selected = [], answers): Promise<RepositoryView> {
 				const repo = await this.githubRepository(repositoryId);
-				const k = repositoryViewOf(world(), repositoryId).knowledge;
-				const pull = k.publication?.pull ?? {
-					number: 42,
-					url: `https://github.com/${repo.owner}/${repo.name}/pull/42`,
-					state: "open" as const,
-					title: "Add repository guides",
-					branch: "windlass/repo-setup-" + new Date(now()).toISOString().slice(0, 10).replaceAll("-", ""),
-					base: "main",
-					pushedAt: now(),
-					verified: "",
-				};
-				const { guideCheck } = repositoryViewOf(world(), repositoryId);
-				if (guideCheck.enabled)
-					world().guideChecks.set(repositoryId, {
-						enabled: true,
-						result: {
-							conclusion: "success",
-							title: "No new broken references in the contributor guides",
-							url: pull.url + "/checks",
-						},
+				const world_ = world();
+				const finish = () => {
+					const k = repositoryViewOf(world_, repositoryId).knowledge;
+					const weekly = world_.readiness.get(repositoryId)?.weekly ?? false;
+					// `?setupError=1`: the push's answer was lost and one read of the branch did not find it, so nothing is recorded.
+					if (options.setupError) {
+						world_.readiness.set(repositoryId, {
+							at: now(),
+							finished: true,
+							weekly,
+							error:
+								"The guides were pushed to GitHub but the answer was lost. The push may not have completed. Run setup again.",
+						});
+						return;
+					}
+					// A run updates the open guide pull request; after a merged or closed one it opens a new one.
+					const earlier = k.publication?.pull;
+					const open = earlier?.state === "open" || earlier?.state === "draft";
+					const number = open ? earlier.number : earlier ? earlier.number + 1 : 42;
+					const pull = (open ? earlier : null) ?? {
+						number,
+						url: `https://github.com/${repo.owner}/${repo.name}/pull/${number}`,
+						state: "open" as const,
+						title: "Add repository guides",
+						branch: "windlass/repo-setup-" + new Date(now()).toISOString().slice(0, 10).replaceAll("-", ""),
+						base: "main",
+						pushedAt: now(),
+						verified: "",
+					};
+					const { guideCheck } = repositoryViewOf(world_, repositoryId);
+					if (guideCheck.enabled)
+						world_.guideChecks.set(repositoryId, {
+							enabled: true,
+							result: {
+								conclusion: "success",
+								title: "No new broken references in the contributor guides",
+								url: pull.url + "/checks",
+							},
+						});
+					world_.knowledge.set(repositoryId, {
+						publication: { pull, files: ["AGENTS.md", "src/services/AGENTS.md"] },
+						notes: k.notes.map(n =>
+							!selected.includes(n.id)
+								? n
+								: {
+										...n,
+										decision: answers?.[n.id]
+											? { noteId: n.id, verdict: "stale", reason: "No matching build record.", uses: [] }
+											: {
+													noteId: n.id,
+													verdict: "question",
+													question: "Does this note still apply to the current build?",
+													reason: "The saved build does not confirm this note.",
+													uses: [],
+												},
+									},
+						),
 					});
-				world().knowledge.set(repositoryId, {
-					publication: { pull, files: ["AGENTS.md", "src/services/AGENTS.md"] },
-					notes: k.notes.map(n =>
-						!selected.includes(n.id)
-							? n
-							: {
-									...n,
-									decision: answers?.[n.id]
-										? { noteId: n.id, verdict: "stale", reason: "No matching build record.", uses: [] }
-										: {
-												noteId: n.id,
-												verdict: "question",
-												question: "Does this note still apply to the current build?",
-												reason: "The saved build does not confirm this note.",
-												uses: [],
-											},
-								},
-					),
-				});
-				world().readiness.set(repositoryId, {
-					at: now(),
-					finished: true,
-					weekly: world().readiness.get(repositoryId)?.weekly ?? false,
-				});
-				return repositoryViewOf(world(), repositoryId);
+					world_.readiness.set(repositoryId, {
+						at: now(),
+						finished: true,
+						weekly,
+						diagnosis: MOCK_SETUP_DIAGNOSIS,
+					});
+				};
+				// At the demo's pace the run is seen running for a few seconds, as a real one is for minutes; tests (pace 0) finish at once.
+				if (pace > 0) {
+					const current = world_.readiness.get(repositoryId);
+					world_.readiness.set(repositoryId, {
+						at: current?.at ?? now(),
+						finished: current?.finished ?? false,
+						weekly: current?.weekly ?? false,
+						running: true,
+						runningSince: now(),
+					});
+					later(8000, finish);
+				} else finish();
+				return repositoryViewOf(world_, repositoryId);
 			},
 			async repository(repositoryId: GithubId): Promise<RepositoryView> {
 				await latency(180);
@@ -7712,6 +7839,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 								screenshots: options.screenshots !== false,
 							},
 						}),
+				...(options.repoSetup === false ? {} : { repoSetup: true as const }),
 			};
 		},
 		login: {

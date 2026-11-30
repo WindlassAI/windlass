@@ -126,6 +126,8 @@ export interface PlatformInfo {
 	machines?: MachinesInfo;
 	/** Absent disables items and API token actions. A deployment-wide screenshot refusal overrides repository settings. */
 	items?: { reviewer: boolean; orchestrate?: boolean; screenshots?: boolean };
+	/** Present when the deployment offers Repo setup (WLP_REPO_SETUP=1); absent, the pages leave it out. */
+	repoSetup?: true;
 	/** Set when the deployment takes payment for plans (WLP_BILLING_PROVIDER). Absent: no plans, the deployment's own limits, and nothing of billing shown. */
 	billing?: { plans: PlanInfo[] };
 }
