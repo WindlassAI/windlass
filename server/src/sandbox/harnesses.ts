@@ -192,6 +192,12 @@ export interface AcpProfile {
 	 */
 	sandboxedOn: SandboxProfileId[];
 	/**
+	 * What the agent's own command sandbox keeps read-only in the workspace on `sandboxedOn` (names at the
+	 * workspace's top). The platform's command sandbox for its checks keeps them read-only too, so that a check
+	 * can change no more than the agent's own commands can (platform-checks.ts, `isolatedCommand`).
+	 */
+	readOnlyInWorkspace: readonly string[];
+	/**
 	 * How a work item counts the tokens this agent reports. "budget": against the item's token budget (an
 	 * API key, billed by token). "subscription": shown, never counted, since a subscription is not billed by
 	 * token; the item's turns and active time bound it instead. "sign-in": by the machine's sign-in method,
@@ -246,6 +252,7 @@ export const CLAUDE: AcpProfile = {
 	// Offered where the adapter is not root (the container's agent user is uid 1000) and the managed settings do not disable it.
 	itemModes: { "docker-hardened": "bypassPermissions" },
 	sandboxedOn: [],
+	readOnlyInWorkspace: [],
 	itemTokens: "sign-in",
 	itemSignIns: ["subscription", "api-key"],
 	items: true,
@@ -269,6 +276,7 @@ export const OPENCODE: AcpProfile = {
 	// Its permission config asks before edits and commands; an item's turn answers those itself (acp-harness.ts, `unattended`).
 	itemModes: { "docker-hardened": "build" },
 	sandboxedOn: [],
+	readOnlyInWorkspace: [],
 	itemTokens: "budget",
 	items: true,
 	subtasks: true,
@@ -293,6 +301,8 @@ export const CODEX: AcpProfile = {
 	// refused (codex-modes.ts); Container access asks nothing, the container being the boundary.
 	itemModes: { "docker-windlass-sandbox": "workspace-write", "docker-hardened": "agent-full-access" },
 	sandboxedOn: ["docker-windlass-sandbox"],
+	// Workspace access: Codex's commands can change the workspace but these (docs/codex.md).
+	readOnlyInWorkspace: [".git", ".agents", ".codex", ".aws"],
 	itemTokens: "sign-in",
 	itemSignIns: ["chatgpt", "api-key"],
 	items: true,

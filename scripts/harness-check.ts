@@ -2348,8 +2348,11 @@ async function platformChecksCheck(state: string) {
 				timedOut: false,
 				aborted: false,
 			});
-			if (command.includes("git write-tree")) return answer(0, `${tree.toString(16).padStart(40, "0")}\n`);
-			if (command.startsWith("git diff")) return answer(0, "src/add.ts\0");
+			// The snapshot: the tree, its base commit, and src/add.ts as it differs from that commit in this tree.
+			if (command.includes("git write-tree")) {
+				const id = tree.toString(16).padStart(40, "0");
+				return answer(0, `${id}\n${"b".repeat(40)}\n:100644 100644 ${"0".repeat(40)} ${id} M\0src/add.ts\0wlp:end\0`);
+			}
 			ran.push({ command, cwd: opts.cwd, timeoutMs: opts.timeoutMs, env: opts.env, secretEnv: opts.secretEnv });
 			const code = exits.shift() ?? 0;
 			opts.onStdout?.(`ran ${command}\n`);

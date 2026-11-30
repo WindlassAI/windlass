@@ -20,12 +20,15 @@
  *
  * Where the agent's own commands run in a sandbox of its own (Codex on "Docker + Windlass sandbox",
  * harnesses.ts `sandboxedOn`), each check runs in the platform's command sandbox instead (`isolated`,
- * `isolatedCommand`): the workspace and the image's toolchain, no network, no inherited environment. Where that
+ * `isolatedCommand`), which allows it no more than the agent's own allows its commands: no network, no inherited
+ * environment, no other process; it reads the image, `/etc` and the home (but its credentials), and writes the
+ * workspace (but what the agent's sandbox keeps read-only there, and `.git`) and a fresh `/tmp`. Where that
  * sandbox cannot start, each check that applies is recorded as not started, with the reason.
  *
- * What changed is read from git: the workspace's state is a tree written from a private index (the real one
- * is not touched), when the turn starts and at each run. Where git cannot say (no repository), every check
- * runs. Nothing is run at all for a repository without checks.
+ * What changed is read with the platform's own workspace git (`snapshotScript`): the workspace's state is a tree
+ * written from a private copy of the repository, its index and its files, which runs nothing the workspace's git
+ * configuration names, when the turn starts and at each run. Where git cannot say (no repository, or one whose
+ * configuration names a program), every check runs. Nothing is run at all for a repository without checks.
  *
  * What happened is told as the events Windlass records of its own gate (`snapshot.taken`, `checks.finished`
  * with its `evidence`, `synthetic.appended` of origin `check_report`, `step.started`, `execution.succeeded`
@@ -47,6 +50,7 @@ import { environmentFailure } from "../factory/check-environment.js";
 import { shellQuote } from "./provider.js";
 import { sandboxConnectionLost, type SandboxHandle } from "./api.js";
 import { errorText } from "../util.js";
+import { WORKSPACE_GIT_START } from "../github/git.js";
 
 /** How many times one turn's agent is sent back with failing checks (the factory's `RULES.gateRounds`). */
 export const PLATFORM_CHECK_ROUNDS = 2;
@@ -157,10 +161,56 @@ function needsForcedChecks(verified: Verified, saved: readonly RepositoryCheck[]
 	);
 }
 
-/** Run only in the workspace and image toolchain. No network, inherited environment, token directory or agent home. */
-export function isolatedCommand(cwd: string, command: string): string {
-	// The image's pnpm wrapper can use the pinned package manager installed during repository setup.
-	const cache = "/home/agent/.cache/node/corepack/v1/pnpm";
+/** The agent user's home in a session's sandbox. */
+export const AGENT_HOME = "/home/agent";
+
+/**
+ * Where, under the agent's home, credentials and other agents' session data are kept: a check sees an empty
+ * directory or file there instead. The agent's own commands could read them (Codex's sandbox reads the whole
+ * file system), but a check has no use for them, so it is not shown them.
+ */
+export const HOME_MASKS = [
+	".ssh",
+	".gnupg",
+	".netrc",
+	".git-credentials",
+	".config/git/credentials",
+	".npmrc",
+	".yarnrc",
+	".yarnrc.yml",
+	".pypirc",
+	".cargo/credentials",
+	".cargo/credentials.toml",
+	".docker",
+	".kube",
+	".aws",
+	".azure",
+	".config/gcloud",
+	".config/gh",
+	".config/glab-cli",
+	".config/opencode",
+	".local/share/opencode",
+	".local/share/windlass",
+	".claude",
+	".claude.json",
+	".codex",
+] as const;
+
+/** A name at the workspace's top that a check may not change: no path separator, not `.` or `..`. */
+const TOP_NAME = /^(?!\.{1,2}$)[A-Za-z0-9._-]+$/;
+
+/**
+ * Run only in the workspace and the image's toolchain: no network, no inherited environment, no other process,
+ * a fresh `/tmp`. It can read what the agent's own commands can (the image, `/etc`, the agent's home but its
+ * credentials, `HOME_MASKS`) and write only the workspace and `/tmp`, and never `readOnly` in the workspace
+ * (`AcpProfile.readOnlyInWorkspace`), nor `.git`, which the platform's own git reads (github/git.ts). One of
+ * those that is a link is left alone: a bind through it would show the check whatever it names. The command
+ * runs as a login shell, as Codex runs its own, so that the home's profile puts its tools on PATH.
+ */
+export function isolatedCommand(cwd: string, command: string, readOnly: readonly string[] = []): string {
+	const names = [...new Set([".git", ...readOnly])];
+	const bad = names.find(name => !TOP_NAME.test(name));
+	if (bad !== undefined) throw new Error(`not a name at the workspace's top: ${bad}`);
 	const args = [
 		"/usr/bin/bwrap",
 		"--unshare-all",
@@ -179,17 +229,27 @@ export function isolatedCommand(cwd: string, command: string): string {
 		"--ro-bind-try",
 		"/lib64",
 		"/lib64",
+		"--ro-bind",
+		"/etc",
+		"/etc",
 		"--proc",
 		"/proc",
 		"--dev",
 		"/dev",
 		"--tmpfs",
 		"/tmp",
-		"--dir",
-		"/tmp/home",
+		"--ro-bind-try",
+		AGENT_HOME,
+		AGENT_HOME,
 		"--setenv",
 		"HOME",
-		"/tmp/home",
+		AGENT_HOME,
+		"--setenv",
+		"USER",
+		"agent",
+		"--setenv",
+		"LANG",
+		"C.UTF-8",
 		"--setenv",
 		"PATH",
 		"/usr/local/bin:/usr/bin:/bin",
@@ -199,11 +259,16 @@ export function isolatedCommand(cwd: string, command: string): string {
 		"--chdir",
 		cwd,
 	];
-	// Bind the opened directory after checking its resolved path, so a renamed link cannot substitute another directory.
+	const workspace = names.map(name => shellQuote(`${cwd}/${name}`)).join(" ");
+	const home = HOME_MASKS.map(path => shellQuote(`${AGENT_HOME}/${path}`)).join(" ");
+	// After the binds above, in this order: the workspace's read-only names, then the masks, so that nothing bound later shows what a mask hides.
 	return [
 		`set -- ${args.map(shellQuote).join(" ")}`,
-		`if [ -d ${cache} ] && exec 3<${cache}; then if [ "$(/usr/bin/readlink /proc/self/fd/3)" = ${cache} ]; then set -- "$@" --ro-bind-fd 3 /tmp/home/.cache/node/corepack/v1/pnpm; else exec 3<&-; fi; fi`,
-		`exec "$@" -- /bin/bash -c ${shellQuote(command)}`,
+		`for p in ${workspace}; do if [ -e "$p" ] && [ ! -L "$p" ]; then set -- "$@" --ro-bind "$p" "$p"; fi; done`,
+		`for p in ${home}; do if [ -d "$p" ]; then set -- "$@" --tmpfs "$p" --remount-ro "$p"; elif [ -e "$p" ]; then set -- "$@" --ro-bind /dev/null "$p"; fi; done`,
+		// Not exec'd: this shell carries the run's tag (wlp-run), which bwrap clears for the command, so stopping the run
+		// stops this shell, and bwrap and everything in the sandbox die with it (--die-with-parent).
+		`"$@" -- /bin/bash -lc ${shellQuote(command)}`,
 	].join("\n");
 }
 
@@ -215,15 +280,53 @@ function tailOf(text: string, max: number): string {
 	return line >= 0 && line < cut.length - 1 ? cut.slice(line + 1) : cut;
 }
 
-/** The workspace's state as a git tree, from a private copy of the index; null where git cannot say. */
-const SNAPSHOT_SCRIPT = `set -eu
-git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 3
-tmp=$(mktemp)
-trap 'rm -f "$tmp" "$tmp.lock"' EXIT
-index=$(git rev-parse --git-path index)
-if [ -f "$index" ]; then cp "$index" "$tmp"; else rm -f "$tmp"; fi
-GIT_INDEX_FILE="$tmp" git -c core.fsmonitor=false add -A -- . >/dev/null 2>&1
-GIT_INDEX_FILE="$tmp" git write-tree`;
+/**
+ * The workspace's state as a git tree, and what differs in it from a commit (`base`, by default HEAD), read with
+ * the platform's own workspace git (github/git.ts `WORKSPACE_GIT_START`): a private repository, index and copy of
+ * the files, its own configuration and `SAFE_FLAGS`. The workspace's `.git/config` is only screened, and one
+ * that names a program (a filter, a diff or merge driver) makes the script print `wlp:unsafe …` and stop, so
+ * nothing a check or the agent wrote there runs. It prints the tree, the commit, and `git diff-index` of that
+ * commit against the tree's index, ended by `wlp:end`, where the commit is there.
+ */
+export function snapshotScript(base?: string): string {
+	if (base !== undefined && !COMMIT.test(base)) throw new Error("Invalid snapshot base.");
+	return [
+		WORKSPACE_GIT_START,
+		"git add -A -- . >/dev/null 2>&1",
+		"id=$(git write-tree)",
+		base === undefined ? `base=$(git rev-parse -q --verify 'HEAD^{commit}' || true)` : `base=${base}`,
+		`printf '%s\\n%s\\n' "$id" "$base"`,
+		`if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then git diff-index --cached --no-renames -z "$base" --; printf 'wlp:end\\0'; fi`,
+	].join("\n");
+}
+
+/** What the timeline is told where the workspace's git configuration stopped the platform's git (`wlp:unsafe`). */
+export const UNSAFE_WORDS =
+	"The workspace's git configuration names a program or another repository, which the platform's git does not run under, so it could not tell what changed and ran every check.";
+
+const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
+/** One snapshot: its tree, and each path that differs from `base`, with its mode and object there (`null`: not known). */
+interface Snapshot {
+	id: string;
+	base: string | null;
+	delta: Map<string, string> | null;
+}
+
+/** `git diff-index -z` raw output, ended by `wlp:end`: each path and its mode and object in the index; null where it was cut short. */
+function deltaOf(raw: string): Map<string, string> | null {
+	if (!raw.endsWith("wlp:end\0")) return null;
+	const fields = raw.slice(0, -"wlp:end\0".length).split("\0");
+	fields.pop();
+	if (fields.length % 2 !== 0) return null;
+	const delta = new Map<string, string>();
+	for (let i = 0; i < fields.length; i += 2) {
+		const meta = fields[i]!.split(" ");
+		if (meta.length < 5 || !meta[0]!.startsWith(":")) return null;
+		delta.set(fields[i + 1]!, `${meta[1]} ${meta[3]}`);
+	}
+	return delta;
+}
 
 const TREE = /^[0-9a-f]{40,64}$/;
 
@@ -248,7 +351,9 @@ function runWords(results: readonly PlatformCheckResult[]): string {
  * prompt has gone.
  */
 export class PlatformChecks {
-	private start: string | null = null;
+	private start: Snapshot | null = null;
+	/** The workspace's git configuration was one the platform's git does not run under (`snapshotScript`). */
+	private unsafe = false;
 	private began = false;
 	private sendBacks = 0;
 	private seq = 0;
@@ -267,6 +372,8 @@ export class PlatformChecks {
 			signal?: AbortSignal;
 			force?: boolean;
 			isolated?: boolean;
+			/** With `isolated`: what in the workspace the check may not change, beside `.git` (`AcpProfile.readOnlyInWorkspace`). */
+			readOnly?: readonly string[];
 		},
 	) {}
 
@@ -275,35 +382,36 @@ export class PlatformChecks {
 		return { type, seq: Date.now() * 100 + (this.seq++ % 100), time: Date.now(), data };
 	}
 
-	private async snapshot(point: string): Promise<string | null> {
+	private async snapshot(point: string, base?: string | null): Promise<Snapshot | null> {
 		try {
-			const got = await this.handle.run(SNAPSHOT_SCRIPT, {
+			const got = await this.handle.run(snapshotScript(base ?? undefined), {
 				cwd: this.handle.cwd,
 				timeoutMs: SNAPSHOT_MS,
 				signal: this.options.signal,
 			});
-			const id = got.exitCode === 0 ? got.stdout.trim() : "";
+			if (/^wlp:unsafe /m.test(got.stdout)) this.unsafe = true;
+			if (got.exitCode !== 0) return null;
+			const [id = "", head = ""] = got.stdout.split("\n", 2).map(line => line.trim());
 			if (!TREE.test(id)) return null;
+			const second = got.stdout.indexOf("\n", got.stdout.indexOf("\n") + 1);
 			this.emit(this.event("snapshot.taken", { id, point }));
-			return id;
+			return {
+				id,
+				base: COMMIT.test(head) ? head : null,
+				delta: COMMIT.test(head) && second >= 0 ? deltaOf(got.stdout.slice(second + 1)) : null,
+			};
 		} catch {
 			return null;
 		}
 	}
 
-	private async changed(from: string | null, to: string | null): Promise<string[] | null> {
+	/** The paths that differ between two snapshots, from what each says differs from the same commit; null where that is not known. */
+	private changed(from: Snapshot | null, to: Snapshot | null): string[] | null {
 		if (from === null || to === null) return null;
-		if (from === to) return [];
-		try {
-			const got = await this.handle.run(`git diff --name-only -z --no-renames --relative ${from} ${to}`, {
-				cwd: this.handle.cwd,
-				timeoutMs: SNAPSHOT_MS,
-				signal: this.options.signal,
-			});
-			return got.exitCode === 0 ? got.stdout.split("\0").filter(Boolean) : null;
-		} catch {
-			return null;
-		}
+		if (from.id === to.id) return [];
+		if (from.base === null || from.base !== to.base || from.delta === null || to.delta === null) return null;
+		const paths = new Set([...from.delta.keys(), ...to.delta.keys()]);
+		return [...paths].filter(path => from.delta!.get(path) !== to.delta!.get(path));
 	}
 
 	/** Before the turn's prompt: the state its changes are measured from. Runs nothing for a repository without checks. */
@@ -327,7 +435,9 @@ export class PlatformChecks {
 		const startedAt = Date.now();
 		const base = { name: check.name, command: check.command, showOutput: check.showOutput === true };
 		try {
-			const command = this.options.isolated ? isolatedCommand(this.handle.cwd, check.command) : check.command;
+			const command = this.options.isolated
+				? isolatedCommand(this.handle.cwd, check.command, this.options.readOnly)
+				: check.command;
 			const got = await this.handle.run(command, {
 				cwd: this.handle.cwd,
 				timeoutMs: (check.timeoutSeconds ?? DEFAULT_CHECK_SECONDS) * 1000,
@@ -392,9 +502,9 @@ export class PlatformChecks {
 		if (!this.began) await this.begin();
 		const agent = this.options.agent;
 		if (!this.checks.length) return this.end({ status: "not_configured" });
-		const now = this.options.force ? null : await this.snapshot("checks_end");
+		const now = this.options.force ? null : await this.snapshot("checks_end", this.start?.base);
 		if (this.options.signal?.aborted) return null;
-		const changed = this.options.force ? null : await this.changed(this.start, now);
+		const changed = this.options.force ? null : this.changed(this.start, now);
 		// The agent put every file back as it was at the turn's start after its checks had run: nothing needs checking.
 		if (changed?.length === 0)
 			return this.end(
@@ -411,7 +521,7 @@ export class PlatformChecks {
 		let unavailable: string | undefined;
 		if (this.options.isolated) {
 			try {
-				const probe = await this.handle.run(isolatedCommand(this.handle.cwd, "true"), {
+				const probe = await this.handle.run(isolatedCommand(this.handle.cwd, "true", this.options.readOnly), {
 					cwd: this.handle.cwd,
 					timeoutMs: SNAPSHOT_MS,
 					signal: this.options.signal,
@@ -449,7 +559,7 @@ export class PlatformChecks {
 		const failing = failed.filter(r => !environment.includes(r));
 		const notStarted = results.filter(r => r.startError);
 		const level = failing.length || notStarted.length ? "warn" : "info";
-		const said = `The platform ran the repository's checks${this.sendBacks ? " again" : ""}: ${runWords(results)}.`;
+		const said = `${this.unsafe ? `${UNSAFE_WORDS} ` : ""}The platform ran the repository's checks${this.sendBacks ? " again" : ""}: ${runWords(results)}.`;
 		this.emit(
 			this.event("checks.finished", {
 				evidence: {
@@ -510,7 +620,8 @@ export class PlatformChecks {
 
 	/** The turn ends before the gate did (stopped, the step limit): the state it ends on, so a run of checks says whether files changed after it. */
 	async close(): Promise<void> {
-		if (this.ended === null && this.ran && !this.options.signal?.aborted) await this.snapshot("turn_end");
+		if (this.ended === null && this.ran && !this.options.signal?.aborted)
+			await this.snapshot("turn_end", this.start?.base);
 	}
 
 	/** The prompt from `settle` went to the agent: it was sent back. */

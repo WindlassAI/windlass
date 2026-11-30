@@ -510,8 +510,9 @@ export class AcpHarness implements Harness {
 			redactor,
 			signal: input.signal,
 			force: input.forceChecks,
-			// Where the agent's own commands are confined (`sandboxedOn`), its checks are too: no network, no environment.
+			// Where the agent's own commands are confined (`sandboxedOn`), its checks are too, and change no more than they can.
 			isolated: profile.sandboxedOn.includes(handle.profile),
+			readOnly: profile.readOnlyInWorkspace,
 		});
 		let configs = optionsOf([]);
 		let modes = modeSelection(null, []);
