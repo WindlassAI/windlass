@@ -43,7 +43,7 @@ const linearSources = (origin: { linear: { identifier: string; author: string; t
 		},
 	}).flatMap(untrustedOf);
 const { trackerName, taskOfTracker } = await import("../server/src/factory/intake.js");
-const { harnessName } = await import("../server/src/sandbox/harnesses.js");
+const { harnessName, userServersWithheld } = await import("../server/src/sandbox/harnesses.js");
 const { deliveryOf, receive, inboxRow, INBOX_TABLES } = await import("../server/src/actors/session-inbox.js");
 
 let passes = 0;
@@ -286,7 +286,7 @@ async function turn(promptMeta: string[] | null) {
 	for (const agent of ["windlass", "claude", "opencode", "codex"] as const) {
 		const name = harnessName(agent);
 		// The question names the person's MCP servers only for an agent that is handed them.
-		const agentTakesServers = agent === "windlass" || agent === "opencode";
+		const agentTakesServers = userServersWithheld(agent) === null;
 		const stop = decide(agent, issueRow);
 		expect(
 			`${name}: someone else's issue stops the turn, naming ${name} and the source, to run anyway or give up`,
