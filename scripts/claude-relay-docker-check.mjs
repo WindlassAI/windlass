@@ -76,7 +76,9 @@ async function status(name, bearer, host = "127.0.0.1:17892") {
 		host,
 	]);
 }
-const isolation = name => checkIsolation(name, cmd, token, "claude-agent-sdk-linux-", "/run/wlp-harness/claude/token");
+// The checked CLI runs as /opt/wlp-claude/claude-cli: wlp-claude-cli sits at the SDK's path and execs it (sandbox/harness/claude/Dockerfile).
+const isolation = name =>
+	checkIsolation(name, cmd, token, "/opt/wlp-claude/claude-cli", "/run/wlp-harness/claude/token");
 const envFlags = env => Object.entries(env).flatMap(([k, v]) => ["-e", k + "=" + v]);
 let adapter;
 async function turn(first, proxyEnv, checkFirstTurn, text = "Say relay check passed.", env = saved.get(first).env) {
