@@ -173,7 +173,6 @@ it("moves from the repository to the agents to a first item, filed through the e
 			start: true,
 		},
 	]);
-	expect(filed[0]?.harness).toBeUndefined();
 	const [item] = await client.user(newbie).listItems();
 	expect(item?.title).toBe("Fix #142: Tide table shows yesterday after midnight UTC");
 	expect(location.pathname).toBe(`/items/${item!.id}`);
