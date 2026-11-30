@@ -12,7 +12,7 @@ import {
 	setupKnowledge,
 } from "../repo-setup/notes.js";
 import type { DraftRequest, NoteInput, NoteDecision, SetupPublication } from "../repo-setup/types.js";
-import { deploymentSize, resolveRun, type RunContext } from "../factory/resolve-run.js";
+import { deploymentSize, resolveRun, runPlace, type RunContext } from "../factory/resolve-run.js";
 import { checkRunPlace, changesPlace, changedPlace, hasRoom, placeProblem } from "../factory/default-place.js";
 import type {
 	AccountDefaultsPatch,
@@ -21,7 +21,7 @@ import type {
 	RepositoryDefaultsPatch,
 } from "../contract.js";
 import { digest, snapshotGeneration } from "../sandbox/snapshot-key.js";
-import { placementInventory } from "./user-items.js";
+import { accountConnections, placementInventory } from "./user-items.js";
 import type { AgentModels } from "../factory/placement.js";
 import { mayUse } from "../access.js";
 import { githubId, isGithubId } from "../github/ids.js";
@@ -199,7 +199,6 @@ import { codexModes } from "../sandbox/codex-modes.js";
 import {
 	DEFAULT_AGENT,
 	capabilitiesOf,
-	connectedAgent,
 	hostedCatalog,
 	hostedKeyMessage,
 	hostedPayer,
@@ -214,16 +213,11 @@ import {
 import { AccountModels, MODELS_TABLE, checkItemEffort, chosenModel, standInModels } from "../account-models.js";
 import { modelProviderActions } from "../credentials/keys.js";
 import { CREDENTIAL_TABLES, credentialActions, hostedCredentials } from "../credentials/index.js";
+import { connectedDefault } from "../sandbox/connected-default.js";
 import { PAY_WITH_TABLE, PayWithProblem, payWithPatchOf, readPayWith, savePayWith } from "../pay-with.js";
 import { PAY_ONCE_TABLE, type PayerAnswer, turnPayer, useKeyOnce } from "./user-payer.js";
 import { planReading, relaySeenOf } from "../credentials/plan-health.js";
-import {
-	MODEL_PLAN_COLUMNS,
-	loadChatgptSignIn,
-	moveSignInToPlan,
-	observePlan,
-	planStatuses,
-} from "../credentials/plans.js";
+import { MODEL_PLAN_COLUMNS, moveSignInToPlan, observePlan, planStatuses } from "../credentials/plans.js";
 import {
 	ACCOUNT_SECRETS_TABLE,
 	ACCOUNT_SECRET_PROJECT,
@@ -1222,17 +1216,26 @@ async function makeSession(
 		continued,
 	}: { build?: EnvironmentBuildOrigin; readiness?: SessionCreateInput["readiness"]; continued?: ContinuedSession } = {},
 ): Promise<SessionSummary> {
-	const place = launchPlace(input.place);
 	if (input.size !== undefined && ![1, 2, 4].includes(input.size))
 		throw new UserError("Choose a sandbox size of 1, 2 or 4 slots.", { code: "bad_input" });
 	const size = item?.size ?? input.size ?? 1;
-	// With no agent named, the one the account's connections pay for (`connectedAgent`): Windlass wherever it can be.
-	const harness =
-		input.harness ??
-		(profile.demo
-			? DEFAULT_AGENT
-			: connectedAgent(await hostedCredentials(c.db, c.key[0]!), (await loadChatgptSignIn(c.db)) !== null));
-	if (knownHarness(harness) === null) throw new UserError("Choose an available harness.", { code: "bad_input" });
+	// With no agent or no place named, what the account's connections pay for, under what was named
+	// (`connectedDefault`): the person's choice is honoured or refused, never replaced.
+	const named = input.place === undefined ? undefined : launchPlace(input.place);
+	const asked = input.harness === undefined ? undefined : knownHarness(input.harness);
+	if (asked === null) throw new UserError("Choose an available harness.", { code: "bad_input" });
+	const connected =
+		profile.demo || (asked !== undefined && named !== undefined)
+			? null
+			: connectedDefault(
+					await accountConnections(c, c.key[0]!),
+					{ harness: asked, place: named && runPlace(named) },
+					"session",
+				);
+	const place =
+		named ??
+		(connected?.place ? { kind: "machine" as const, machineId: connected.place.machine } : { kind: "hosted" as const });
+	const harness = asked ?? connected?.harness ?? DEFAULT_AGENT;
 	// The ACP agent's record; null for Windlass.
 	const acp = machineHarness(harness);
 	const caps = capabilitiesOf(harness);

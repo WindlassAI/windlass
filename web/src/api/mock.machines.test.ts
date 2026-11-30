@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { saveAuth } from "../lib/authStore";
 import { NewAgent } from "../screens/NewAgent";
 import { AppProvider } from "../state/app";
+import { withChatgpt } from "../test/connected";
 import type { UserFeed, UserApi } from "./client";
 import { createMockClient, MOCK_MACHINE_STATES, type MockClient, type MockMachineSession } from "./mock";
 
@@ -315,7 +316,8 @@ describe("the start composer's agent picker", () => {
 		host = document.createElement("div");
 		document.body.append(host);
 		root = createRoot(host);
-		client = createMockClient({ pace: 0, origin: "http://localhost:5173", machine });
+		// Signed in to ChatGPT, so the agent starts on this platform with Windlass and not on nas's signed-in agent.
+		client = withChatgpt(createMockClient({ pace: 0, origin: "http://localhost:5173", machine }));
 		saveAuth("mock", auth);
 		const user = client.user.bind(client);
 		(client as { user: (auth: AuthResult) => UserApi }).user = who => {
