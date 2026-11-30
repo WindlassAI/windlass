@@ -197,6 +197,7 @@ import { initialSessionModes } from "../sandbox/profiles.js";
 import { type Code, availability, credentialsOf, refusalText } from "../sandbox/availability.js";
 import { codexModes } from "../sandbox/codex-modes.js";
 import {
+	DEFAULT_AGENT,
 	capabilitiesOf,
 	connectedAgent,
 	hostedCatalog,
@@ -208,6 +209,7 @@ import {
 	machineHarnesses,
 	initialHarnessModels,
 	sessionCapabilities,
+	usesAccountModels,
 } from "../sandbox/harnesses.js";
 import { AccountModels, MODELS_TABLE, checkItemEffort, chosenModel, standInModels } from "../account-models.js";
 import { modelProviderActions } from "../credentials/keys.js";
@@ -260,7 +262,7 @@ import {
 	saveRepoSecret,
 	sealSecret,
 } from "../repo-secrets.js";
-import { criticSessionId } from "../factory/feature-ids.js";
+import { criticSessionId, plannerSessionId } from "../factory/feature-ids.js";
 import {
 	DEFAULTS_TABLE,
 	migrateDefaults,
@@ -1228,7 +1230,7 @@ async function makeSession(
 	const harness =
 		input.harness ??
 		(profile.demo
-			? "windlass"
+			? DEFAULT_AGENT
 			: connectedAgent(await hostedCredentials(c.db, c.key[0]!), (await loadChatgptSignIn(c.db)) !== null));
 	if (knownHarness(harness) === null) throw new UserError("Choose an available harness.", { code: "bad_input" });
 	// The ACP agent's record; null for Windlass.
@@ -1379,6 +1381,7 @@ async function makeSession(
 			role: item.role,
 			subtaskScreenshots: item.subtaskScreenshots,
 			...(item.planCritic && { planCritic: true as const }),
+			...(item.planner && { planner: true as const }),
 		};
 		summary = {
 			id: readiness?.attempt ?? item?.sessionId ?? continued?.sessionId ?? `s_${randomBytes(8).toString("hex")}`,
@@ -1428,9 +1431,6 @@ async function makeSession(
 							kind: "item" as const,
 							itemId: item.itemId,
 							...itemRole,
-							...(item.afterPlanning && {
-								afterPlanning: { ...item.afterPlanning, model: item.afterPlanning.model ?? models.defaultModel },
-							}),
 							...(item.owns && { owns: item.owns }),
 							...(item.childBranch && { childBranch: item.childBranch }),
 							...(size > 1 && { size }),
@@ -2922,6 +2922,56 @@ export const user = actor({
 					role: "reviewer",
 					effort: run.effort ?? undefined,
 					planCritic: true,
+					hostedSize: builder.hostedSize,
+				},
+			);
+		},
+
+		/**
+		 * The planner's own session of a Plan-first item, made the first time it plans: at the item session's place,
+		 * isolation, repository and agent, on the planning model. The item's own session only ever builds, so a
+		 * builder never goes on from a planner's conversation.
+		 */
+		internalPlanner: async (
+			c,
+			builderId: string,
+			context: RunContext,
+			binding: import("../factory/intake.js").SessionBinding,
+		): Promise<void> => {
+			requireServiceFor(c, "call");
+			const builder = c.vars.sessions.get(builderId),
+				profile = c.vars.profile;
+			if (!profile || !builder?.item || builder.item.role === "reviewer" || !builder.repository)
+				throw new UserError("This item's session is gone, so its planner cannot start.", { code: "session_not_found" });
+			const sessionId = plannerSessionId(builder.item.id);
+			if (c.vars.sessions.has(sessionId)) return;
+			const { id, branch } = builder.repository;
+			const run = resolveRun(context, "planner");
+			const harness = builder.harness ?? "windlass";
+			const model =
+				run.model ?? (usesAccountModels(harness) ? (await modelsOf(c, profile.demo)).defaultModel : undefined);
+			await makeSession(
+				c,
+				profile,
+				{
+					title: builder.title,
+					place: builder.place,
+					profile: builder.profile,
+					harness,
+					...(model !== undefined && { model }),
+					repository: { id, branch },
+				},
+				null,
+				{
+					sessionId,
+					itemId: builder.item.id,
+					role: "builder",
+					planner: true,
+					payer: run.payer,
+					// The repository is reached as the item's builder reached it: the issue's installation, or the GitLab project.
+					...(binding.issue && { issue: binding.issue }),
+					...(binding.gitlab && { gitlab: binding.gitlab }),
+					effort: run.effort ?? undefined,
 					hostedSize: builder.hostedSize,
 				},
 			);

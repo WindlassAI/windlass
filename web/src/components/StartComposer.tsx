@@ -733,7 +733,8 @@ export function StartComposer({
 			const repository = chosen ? { id: chosen.repository.id, branch: chosen.branch } : undefined;
 			const input = {
 				place: chosenMachine ? { kind: "machine" as const, machineId: chosenMachine.machineId } : undefined,
-				...(other ? { harness } : {}),
+				// The agent shown, by name: with none named the server runs the account's default, which may be another.
+				harness,
 				profile,
 				mode: mode?.id,
 				model: model || undefined,
@@ -780,6 +781,8 @@ export function StartComposer({
 			...(placeChoice !== undefined && {
 				place: placeChoice === null ? { kind: "hosted" } : { kind: "machine", machineId: placeChoice },
 			}),
+			// The agent chosen, Windlass included. Otherwise none: the server resolves the agent the run line shows, from
+			// the item's defaults when it is placed, and refuses a saved one that cannot run rather than replace it.
 			...(harnessChoice && { harness: harnessChoice }),
 			...(profileChoice && { profile: profileChoice }),
 			...(modelChoice && { model: modelChoice }),

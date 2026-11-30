@@ -7,6 +7,7 @@ Most checks are standalone programs. Use the changed source path to find the che
 Run one command from the repository root.
 
 - `node scripts/agents-docs-check.ts` validates file references and command targets in agent guides.
+- `node scripts/agent-id-guard.ts` fails on a new comparison against an agent id; `--update` rewrites its baseline after one is removed.
 - `node scripts/ci-heavy.mjs select --files server/src/github/events.ts` prints the matching CI groups.
 - `node scripts/workflow-lint.ts .github/workflows/ci.yml` checks one workflow's permissions and action pins.
 - `cd server && WLP_CHECK_SECTIONS=issuing npx tsx ../scripts/connection-check.ts` runs one section of a sectioned check.
@@ -16,6 +17,7 @@ Run one command from the repository root.
 - `./ci-groups.json` maps source paths to heavy checks, shard arguments, environments and images. Its `about` field explains `core`, `docs` and shards.
 - `./ci-heavy.mjs` selects jobs from that map (`select --base`, `--files`, `--all`) and runs a group or shard's commands in the server workspace (`run`).
 - `./agents-docs-check.ts` checks paths from the repository root, explicit `./` and `../` paths from the guide, and commands from their working directory. The rules live in `server/src/repo-setup/guide-check.ts`.
+- `./agent-id-guard.ts` finds `=== "claude"`, `case "codex":`, `.includes("opencode")` and the like in `server/src`, `web/src`, `runner/src` and `cli/src`, outside tests, the web's mock API and `server/src/sandbox/harnesses.ts`. `./agent-id-baseline.json` lists the ones already there by file and expression; a new one fails, and so does a listed one that is gone. Its `OTHER_FIELDS` names the fields whose values only share a word with an id.
 - `./workflow-lint.ts` checks Actions permissions and requires actions pinned by commit.
 - `./e2e.ts` is the full actor and HTTP end-to-end run (the `e2e` script in `server/package.json`). `--section=core|usage|resume` splits it for root `pnpm test:core`, `test:usage` and `test:resume`.
 

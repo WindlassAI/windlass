@@ -185,7 +185,8 @@ it("badges a limited plan with its reset, and offers to reconnect one that stopp
 	render("/connections");
 	await settle();
 	const limited = cell("codex-hosted")?.querySelector(".conn-badge");
-	expect(limited?.textContent).toMatch(/^Limited until \d\d:\d\d$/);
+	// The reset is an hour away: after 23:00 that is tomorrow, and the badge then says the day as well.
+	expect(limited?.textContent).toMatch(/^Limited until (\d{1,2} \w+, )?\d\d:\d\d$/);
 	expect(limited?.className).toContain("ui-status-warn");
 	expect(cell("windlass-hosted")?.querySelector(".conn-badge")?.textContent).toMatch(/^Limited until/);
 	// The intro no longer says Pay with waits for a release.
