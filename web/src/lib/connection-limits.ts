@@ -20,7 +20,7 @@ import {
 	payWithFor,
 	planWithoutChoice,
 } from "../../../server/src/pay-with.js";
-import { payWithLeavesNothing } from "../../../server/src/pay-with.js";
+import { payWithCause, payWithChange } from "../../../server/src/pay-with.js";
 import {
 	hostedKeyMessage,
 	planAllowedAt,
@@ -162,10 +162,10 @@ export function limitMeaning(
 	if (item.payWith === "key") {
 		if (hasKey) return said(`only your ${keyName} key pays. The plan is not used.`);
 		// The choice leaves nothing: the server's sentence for that cause, which says how to undo it here.
-		return payWithLeavesNothing(harness, "key", " here");
+		return `${payWithCause(harness, "key")} ${payWithChange("key", " here")}`;
 	}
 	if (!row.plan) {
-		if (item.payWith === "plan") return payWithLeavesNothing(harness, "plan", " here");
+		if (item.payWith === "plan") return `${payWithCause(harness, "plan")} ${payWithChange("plan", " here")}`;
 		return hasKey
 			? said(`no ${planName} can pay, so your ${keyName} key does.`)
 			: said(`no ${planName} can pay. ${refusal()}`);

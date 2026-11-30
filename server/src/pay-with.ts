@@ -280,7 +280,6 @@ export function planCheckFailed(provider: PlanProvider, where: string = ON_CONNE
 	return `Your ${PLAN_NAMES[provider]} failed its last check, so it pays for nothing until a check passes. Check it again or reconnect it${where}.`;
 }
 
-
 const clock = (at: number) => new Date(at).toISOString().slice(11, 16) + " UTC";
 
 /** The rule applied: guardrails first (an unverified filer never pays with the owner's plan), then health and the cap. */

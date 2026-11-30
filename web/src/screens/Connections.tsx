@@ -9,7 +9,7 @@
 import { type HarnessId, type MachineSummary, PLAN_NAMES, type PlanProvider } from "@contract";
 import { useEffect, useRef } from "react";
 import type { ResolvedRun } from "../../../server/src/factory/resolve-run";
-import { PAY_WITH_HARNESSES, payWithLeavesNothing } from "../../../server/src/pay-with.js";
+import { PAY_WITH_HARNESSES, payWithCause, payWithChange } from "../../../server/src/pay-with.js";
 import { planProviders, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { ChatgptPlan } from "../components/ChatgptPlan";
 import { ClaudePlan } from "../components/ClaudePlan";
@@ -83,7 +83,7 @@ function UsedBy({
 			</>
 		) : (
 			<>
-				{payWithLeavesNothing(harness, aside.payWith, " here")}{" "}
+				{`${payWithCause(harness, aside.payWith)} ${payWithChange(aside.payWith, " here")}`}{" "}
 				<button type="button" className="link" onClick={() => onLetPay(harness)}>
 					Let your {aside.payWith === "plan" ? "key" : "plan"} pay for {HARNESS_NAMES[harness]} too
 				</button>

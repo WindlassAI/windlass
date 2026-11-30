@@ -364,8 +364,8 @@ export function machineCell(
 	const ownLogin = machineHarness(harness)?.ownMachineLogin === true;
 	// No login of its own there: Pay with decides as hosted (agent-session.ts `machinePaysWith`). A login kept on the
 	// machine wins for that machine.
-	// The listing says what pays there, Pay with applied (`listedPaying`): where it pays and Hosted does not (the
-	// ChatGPT plan pays on a machine where Hosted plans are off), it says so rather than follow Hosted.
+	// The listing says what pays there, Pay with applied (`listedPaying`), and the launch judges it: where it differs
+	// from Hosted (the ChatGPT plan pays on a machine where Hosted plans are off), it says so rather than follow Hosted.
 	const offered = ownLogin && { ownLogin: { state: "offered" as const, machineId: machine.machineId } };
 	const hostedPays = hosted.state === "plan" || hosted.state === "key";
 	if (entry.paysWith && entry.signIn === "token" && !hostedPays) {
@@ -374,6 +374,9 @@ export function machineCell(
 			? { id, state: "plan", label: PLAN_NAMES[plan], detail: null, action: null, ...offered }
 			: { id, state: "key", label: "Your key", detail: keyNames(entry.platformKeys ?? []), action: null, ...offered };
 	}
+	// The listing says nothing pays there though Hosted does (a runner that relays no keys): the launch refuses it there.
+	if (entry.paysWith && entry.signIn !== "token" && hostedPays)
+		return { id, state: "none", label: "Not connected", detail: null, action: null, ...offered };
 	if (entry.paysWith)
 		return { ...hosted, id, detail: hosted.state === "none" ? null : "Same as Hosted", action: null, ...offered };
 	if (ownLogin && entry.signIn === "token")

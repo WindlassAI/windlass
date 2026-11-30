@@ -1,42 +1,32 @@
 /**
- * What the composer, run settings, the feature plan and the first-run setup show and decide about what pays stays as
- * the base had it: every function they call from the shared connection libraries (lib/connections.ts, lib/run.ts
- * `payerWords`, lib/availability.ts, state/connections.ts `connectionInputsOf`) is run over an enumerated space of
- * accounts, places and runs, and each output must equal the one recorded from the base
- * (`connections-shared.golden.json`, written from `origin/fix/refuse-at-launch`). The Connections page has its own
- * library (lib/connections-page.ts) and is not in here.
- *
- * A temporary guard, for this change only: the follow-up that brings Pay with to the launch and the default changes
- * these outputs on purpose, and replaces this recording with assertions against the server's own answer
- * (paying.ts `whatPays`). Until then, record again only when a change to those screens is meant:
- * `WLP_WRITE_GOLDEN=1 npx vitest run src/lib/connections-shared.test.ts`.
+ * What the composer, run settings, the feature plan and the first-run setup say about what pays is what the server
+ * decides: the functions they call from the shared connection libraries (lib/connections.ts `hostedCell` and
+ * `paidByWords`, lib/run.ts `payerWords`, lib/availability.ts's launch checks and `windlassProblem`, state/connections.ts
+ * `connectionInputsOf`) are run over an enumerated space of accounts and places, and each answer is held to the
+ * server's own (paying.ts `whatPays`: the launch check with the inputs the launch passes, then the turn's start). The
+ * Connections page has its own library (lib/connections-page.ts) and its own test (connections-server.test.ts).
  */
-import { readFileSync, writeFileSync } from "node:fs";
 import type {
 	HarnessId,
 	MachineSummary,
+	ModelList,
 	ModelPlanStatus,
 	ModelProviderStatus,
 	PayWithChoice,
 	SandboxProfile,
 } from "@contract";
 import { describe, expect, it } from "vitest";
-import { listedHarness, planAllowedAt } from "../../../server/src/sandbox/harnesses.js";
+import { standInModels } from "../../../server/src/account-models.js";
+import { listedPaying } from "../../../server/src/pay-with.js";
+import { type Paying, whatPays } from "../../../server/src/paying.js";
+import { machineHarness, planAllowedAt, windlassModels } from "../../../server/src/sandbox/harnesses.js";
 import { connectionInputsOf } from "../state/connections";
 import { HARNESS_DISPLAY_ORDER } from "./acp";
 import { hostedItemAgentProblem, itemAgentProblem, windlassModelsAt, windlassProblem } from "./availability";
-import {
-	anyAgentConnected,
-	type ConnectionInputs,
-	connectionsOf,
-	hostedCell,
-	hostedCredentialsFrom,
-	machineCell,
-	paidByWords,
-} from "./connections";
+import { type ConnectionInputs, hostedCell, hostedCredentialsFrom, paidByWords } from "./connections";
+import { payingAccount } from "./connections-page";
 import { payerWords } from "./run";
 
-const GOLDEN = new URL("./connections-shared.golden.json", import.meta.url);
 /** A fixed time: no output may depend on the clock (no limited plan is in here, whose badge names a local time). */
 const NOW = 1_800_000_000_000;
 const PROFILES = [
@@ -142,52 +132,19 @@ const machineFor = (inputs: ConnectionInputs, agents: Reported[], index: number)
 	sendSecrets: false,
 	warnings: [],
 	egress: "open",
+	// As user-machines.ts lists it: the plans usable on a machine (not one that stopped working), Pay with applied.
 	harnesses: agents.map(entry =>
-		listedHarness(
+		listedPaying(
 			entry,
 			inputs.keys.filter(k => k.ok).map(k => k.provider),
 			inputs.plans.plans
-				.filter(p => p.ok && planAllowedAt(p.provider, inputs.plans.allowed, true))
+				.filter(p => p.ok && p.health !== "invalid" && planAllowedAt(p.provider, inputs.plans.allowed, true))
+				.filter(p => p.provider !== "openai" || inputs.chatgpt)
 				.map(p => p.provider),
+			inputs.payWith ?? [],
 		),
 	),
 });
-
-/** Every output of the shared functions for one account, in a fixed order. */
-function outputs(inputs: ConnectionInputs): unknown[] {
-	const machines = REPORTS.map((agents, index) => machineFor(inputs, agents, index));
-	const out: unknown[] = [
-		anyAgentConnected(inputs, machines),
-		anyAgentConnected(inputs, []),
-		hostedCredentialsFrom(inputs),
-		// What the default reads (machines aside, which are the fixture's own).
-		{ ...connectionsOf(inputs, [], PROFILES), hosted: undefined },
-	];
-	for (const harness of HARNESS_DISPLAY_ORDER as HarnessId[]) {
-		const hosted = hostedCell(harness, inputs, NOW);
-		out.push(hosted, paidByWords(harness, "hosted", inputs, NOW));
-		for (const machine of machines)
-			out.push(machineCell(harness, machine, hosted), paidByWords(harness, machine, inputs, NOW));
-		for (const place of ["hosted", { machine: "m0" }, { machine: "m1" }, "any-machine"] as const)
-			for (const payer of ["unconfirmed", "windlass", "machine", "key"] as const)
-				out.push(payerWords({ agent: harness, place, payer, model: "gpt-6.1-sol" }, machines, inputs));
-		if (harness !== "windlass") {
-			out.push(hostedItemAgentProblem(PROFILES, hostedCredentialsFrom(inputs), harness));
-			for (const machine of machines) out.push(itemAgentProblem(machine, harness));
-		}
-	}
-	for (const model of [undefined, "gpt-6.1-sol", "anthropic/claude-sonnet-5-5", "google/gemini-3-pro"])
-		for (const onMachine of [false, true]) out.push(windlassProblem(inputs, model, onMachine));
-	for (const onMachine of [false, true])
-		out.push(
-			windlassModelsAt(
-				{ source: "account", models: [], defaultModel: "gpt-5.5-codex", fetchedAt: 1 },
-				inputs,
-				onMachine,
-			),
-		);
-	return out;
-}
 
 /** Every account in the space, as the shared hook hands it over (`connectionInputsOf`). */
 function* accounts(): Generator<[string, ConnectionInputs]> {
@@ -208,49 +165,113 @@ function* accounts(): Generator<[string, ConnectionInputs]> {
 					}
 }
 
-/**
- * The recording, compact: each distinct output once (`values`), each distinct row of outputs once as two base-36
- * digits per output (`rows`), and each account's row (`cases`).
- */
-type Golden = { values: string[]; rows: string[]; cases: number[] };
-const digits = (n: number) => n.toString(36).padStart(2, "0");
-const undigits = (row: string) =>
-	Array.from({ length: row.length / 2 }, (_, i) => Number.parseInt(row.slice(2 * i, 2 * i + 2), 36));
+/** Whether the server's answer has something pay (a plan the turn waits for, or asks about, included). */
+const paid = (paying: Paying) => !("refused" in paying);
+/** Whether the server's launch check lets the run start: refused at the turn only, or not refused at all. */
+const launches = (paying: Paying) => !("refused" in paying) || paying.at === "turn";
 
-describe("the shared connection functions, as the base has them", () => {
-	it("give every output the base gave, for every account in the space", () => {
-		const cases = [...accounts()].map(
-			([name, inputs]) => [name, outputs(inputs).map(v => JSON.stringify(v) ?? "undefined")] as const,
-		);
-		if (process.env.WLP_WRITE_GOLDEN === "1") {
-			const values: string[] = [];
-			const seenValue = new Map<string, number>();
-			const rows: string[] = [];
-			const seenRow = new Map<string, number>();
-			const at = (value: string) => {
-				if (!seenValue.has(value)) seenValue.set(value, values.push(value) - 1);
-				return seenValue.get(value)!;
-			};
-			const caseRows = cases.map(([, said]) => {
-				const row = said.map(value => digits(at(value))).join("");
-				if (!seenRow.has(row)) seenRow.set(row, rows.push(row) - 1);
-				return seenRow.get(row)!;
-			});
-			writeFileSync(GOLDEN, `${JSON.stringify({ values, rows, cases: caseRows } satisfies Golden)}\n`);
-		}
-		const golden = JSON.parse(readFileSync(GOLDEN, "utf8")) as Golden;
-		expect(cases.length).toBe(golden.cases.length);
-		const differences: string[] = [];
-		let compared = 0;
-		for (const [i, [name, said]] of cases.entries()) {
-			const expected = undigits(golden.rows[golden.cases[i]!]!).map(n => golden.values[n]!);
-			expect(said.length).toBe(expected.length);
-			for (const [j, value] of said.entries()) {
-				compared++;
-				if (value !== expected[j]) differences.push(`${name}, output ${j}: base ${expected[j]}, now ${value}`);
+/**
+ * Windlass's model with none chosen at a place, as the web lists it there (`windlassModelsAt`, which the server's
+ * `modelsOf` mirrors): the keys' list where the ChatGPT sign-in cannot pay there, else the account's.
+ */
+function windlassModelAt(inputs: ConnectionInputs, onMachine: boolean): string {
+	const account: ModelList = inputs.chatgpt
+		? {
+				source: "account",
+				models: [{ id: "gpt-6.1-sol", name: null, efforts: [] }],
+				defaultModel: "gpt-6.1-sol",
+				fetchedAt: 1,
 			}
+		: standInModels("signed-out");
+	// The server's list has the keys' models too (signin.ts `modelsOf`: `windlassModels`).
+	const listed = windlassModels(account, inputs.keys);
+	return windlassModelsAt(listed, inputs, onMachine)?.defaultModel ?? listed.defaultModel;
+}
+
+describe("the shared connection functions say what the server decides", () => {
+	it("for every account, agent and place: what pays, what launches, and why not", () => {
+		const wrong: string[] = [];
+		let judged = 0;
+		for (const [name, inputs] of accounts()) {
+			// The demo pays for nothing and judges nothing (`paymentJudged`): the server is not asked.
+			if (!inputs.canConnectChatgpt) continue;
+			const account = { ...payingAccount(inputs), hostedProfiles: PROFILES };
+			const machines = REPORTS.map((agents, index) => machineFor(inputs, agents, index));
+			for (const harness of HARNESS_DISPLAY_ORDER as HarnessId[])
+				for (const place of ["hosted" as const, ...machines]) {
+					const onMachine = place !== "hosted";
+					const where = place === "hosted" ? "hosted" : place.name;
+					const windlass = !machineHarness(harness);
+					const model = windlass ? windlassModelAt(inputs, onMachine) : undefined;
+					const server = whatPays(account, {
+						agent: harness,
+						place: place === "hosted" ? { kind: "hosted" } : { kind: "machine", machine: place },
+						...(model && { model }),
+						at: NOW,
+					});
+					judged++;
+					// The composer's words: paid exactly where the server pays.
+					const words = paidByWords(harness, place, inputs, NOW);
+					if (words && words.paying !== paid(server))
+						wrong.push(
+							`${name} ${harness} ${where}: says “${words.words}”, server ${paid(server) ? "pays" : "refuses"}`,
+						);
+					// The run line says what the cell says (and so what the server decides).
+					const line = payerWords(
+						{
+							agent: harness,
+							place: place === "hosted" ? "hosted" : { machine: place.machineId },
+							payer: "unconfirmed",
+							...(model && { model }),
+						},
+						machines,
+						inputs,
+					);
+					if (!windlass && line !== (words?.words ?? null))
+						wrong.push(`${name} ${harness} ${where}: the run line says “${line}”, the cell “${words?.words}”`);
+					// The pickers' launch checks: no screen offers a launch the server refuses, nor refuses one it takes.
+					const problem = windlass
+						? windlassProblem(inputs, model, onMachine)
+						: place === "hosted"
+							? hostedItemAgentProblem(PROFILES, hostedCredentialsFrom(inputs), harness, undefined, inputs.payWith)
+							: itemAgentProblem(place, harness, undefined, inputs.payWith);
+					if ((problem === null) !== launches(server))
+						wrong.push(
+							`${name} ${harness} ${where}: picker ${problem === null ? "offers it" : `refuses “${problem}”`}, server ${launches(server) ? "launches" : "refuses at launch"}`,
+						);
+				}
 		}
-		expect(differences.slice(0, 10)).toEqual([]);
-		expect(compared).toBeGreaterThan(50_000);
+		expect(wrong.slice(0, 10)).toEqual([]);
+		expect(judged).toBeGreaterThan(5_000);
+	});
+
+	it("say why for the four accounts the web once called paid", () => {
+		const read = (keys: ModelProviderStatus[], plans: ModelPlanStatus[], allowed = true) => {
+			const inputs = connectionInputsOf(
+				{ keys, plans: { allowed, plans } },
+				{ status: { connected: plans.some(one => one.provider === "openai") }, error: null },
+				false,
+				true,
+			);
+			if (!inputs) throw new Error("connectionInputsOf gave nothing for a full read");
+			return inputs;
+		};
+		// A Claude plan whose check failed, and no key: nothing pays, and nothing says the plan does.
+		expect(hostedCell("claude", read([], [plan("anthropic", { ok: false })]), NOW).state).toBe("none");
+		// A ChatGPT sign-in plans are off for on Hosted.
+		expect(hostedCell("windlass", read([], [plan("openai")], false), NOW)).toMatchObject({
+			state: "none",
+			unpaid: { words: "your ChatGPT plan is not enabled here" },
+		});
+		// A ChatGPT plan that stopped working, and no key.
+		expect(hostedCell("codex", read([], [plan("openai", { health: "invalid" })]), NOW)).toMatchObject({
+			state: "bad",
+			unpaid: { words: "its plan stopped working" },
+		});
+		// A Gemini key that lists Windlass no model.
+		expect(hostedCell("windlass", read([key("google")], []), NOW)).toMatchObject({
+			state: "none",
+			unpaid: { words: "your keys give it no model" },
+		});
 	});
 });

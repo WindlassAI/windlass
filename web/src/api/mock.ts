@@ -17,7 +17,8 @@ import {
 	listedPaying,
 	narrowingChoice,
 	PAY_WITH_HARNESSES,
-	payWithLeavesNothing,
+	payWithCause,
+	payWithChange,
 	payWithPatchOf,
 	PayWithProblem,
 } from "../../../server/src/pay-with.js";
@@ -7278,7 +7279,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 							"user",
 							offered.paysWith
 								? narrowingChoice(payWithOf(world), harness)
-									? payWithLeavesNothing(harness, narrowingChoice(payWithOf(world), harness)!)
+									? `${payWithCause(harness, narrowingChoice(payWithOf(world), harness)!)} ${payWithChange(narrowingChoice(payWithOf(world), harness)!)}`
 									: `Nothing can pay for ${name} on “${machine?.name ?? "your machine"}” yet. Connect a plan or add a key on Connections.`
 								: `${name} on “${machine?.name ?? "your machine"}” is not signed in. Run windlass-runner login ${harness} there.`,
 							{ reason: "harness_signed_out" },
