@@ -1552,6 +1552,14 @@ async function claudeChecks(
 				await user.actOnItem({ id: waiting.id, action: { kind: "cancel" } });
 				// Strict runs Claude Code in its own sandbox, only where the runner reported that its check of that sandbox
 				// passed (`sandboxChecked`): until then the filing is refused where it is chosen, not filed to wait for it.
+				// The stand-in runner reports Claude Code without the check (runner-standin.ts) until it is set below.
+				const entry = runner.fake.report.harnesses![0]!;
+				const reported = async () =>
+					(await user.machines()).find(m => m.machineId === place.machineId)?.harnesses?.[0]?.sandboxChecked;
+				assert(
+					entry.id === "claude" && !entry.sandboxChecked && !(await reported()),
+					"the report already had the check",
+				);
 				const before = (await user.listItems()).length;
 				const strictItem = { ...raw, place, mode: "single", profile: "docker-windlass-sandbox" } as const;
 				const strict = await user.createItem({ ...strictItem, start: true }).then(
@@ -1564,15 +1572,15 @@ async function claudeChecks(
 					`Strict was not refused at filing before the sandbox check: ${strict?.code} ${strict?.message}`,
 				);
 				assert((await user.listItems()).length === before, "a refused filing left an item");
-				const entry = runner.fake.report.harnesses![0]!;
+				assert(
+					!(await user.listSessions()).some(s => s.harness === "claude" && s.profile === "docker-windlass-sandbox"),
+					"a Strict Claude Code session was made before the check",
+				);
+				// Now the runner reports that its check of Claude Code's sandbox passed.
 				entry.sandboxChecked = true;
 				runner.report();
 				try {
-					await until(
-						"the sandbox check's report",
-						async () =>
-							(await user.machines()).find(m => m.machineId === place.machineId)?.harnesses?.[0]?.sandboxChecked,
-					);
+					await until("the sandbox check's report", reported);
 					const checked = await user.createItem(strictItem);
 					const sandboxed = (await user.listSessions()).find(s => s.id === checked.sessionId);
 					assert(
@@ -1585,11 +1593,7 @@ async function claudeChecks(
 				} finally {
 					delete entry.sandboxChecked;
 					runner.report();
-					await until(
-						"the report without the sandbox check",
-						async () =>
-							!(await user.machines()).find(m => m.machineId === place.machineId)?.harnesses?.[0]?.sandboxChecked,
-					);
+					await until("the report without the sandbox check", async () => !(await reported()));
 				}
 				const planFirst = await user.createItem({ ...raw, place, mode: "orchestrate", start: false });
 				assert(

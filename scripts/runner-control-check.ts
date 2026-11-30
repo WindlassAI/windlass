@@ -293,6 +293,84 @@ expect(
 			{ ...harness, id: "other" },
 		].every(invalid => parseRunnerFrame(JSON.stringify({ ...plainReport, harnesses: [invalid] })) === null),
 );
+{
+	// A session's launch (`makeSession`) judges the machine as `launchMachineProfiles` reads it from the stored report.
+	// Claude Code in Strict is refused there unless that report says the runner's check of its whole sandbox passed.
+	const { config } = await import("../server/src/config.js");
+	const { launchMachineProfiles } = await import("../server/src/actors/user-machines.js");
+	const { availability } = await import("../server/src/sandbox/availability.js");
+	const { reportedCodexModes } = await import("../server/src/sandbox/codex-modes.js");
+	const machines = config.machines;
+	config.machines = { runnerImage: null, publicUrl: "http://localhost" };
+	const claude = { id: "claude", adapter: "a", image: "i", signIn: "token" } as const;
+	const codex = { id: "codex", adapter: "a", image: "i", signIn: "none", modes: reportedCodexModes(true) } as const;
+	const strictReport = (harnesses: object[], capabilities = ["sandbox-checked"]) =>
+		parseRunnerFrame(
+			JSON.stringify(
+				reportFor(
+					{
+						...plainReport,
+						commandSandbox: { ok: true },
+						allowedProfiles: ["docker-hardened", "docker-windlass-sandbox"],
+						harnesses,
+					} as Report,
+					capabilities,
+				),
+			),
+		);
+	const launched = async (report: ReturnType<typeof strictReport>) => {
+		assert.ok(report && report.kind === "report", "the fixture report was refused");
+		const facts = JSON.stringify({ report, runnerVersion: MIN_RUNNER_VERSION, warnings: [] });
+		const db = {
+			execute: async (sql: string) =>
+				sql.includes("FROM machines") ? [{ name: "Box", os: "linux", arch: "x64", facts }] : [],
+		};
+		const machine = await launchMachineProfiles(db as never, "u_fixture", "m_0123456789abcdef");
+		return (["session", "quick"] as const).map(role =>
+			availability({
+				agent: "claude",
+				role,
+				place: { kind: "machine", machine },
+				profile: "docker-windlass-sandbox",
+				credentials: { keys: [] },
+				repo: false,
+			}),
+		);
+	};
+	try {
+		const verdicts = {
+			checked: await launched(strictReport([{ ...claude, sandboxChecked: true }])),
+			"no field": await launched(strictReport([claude])),
+			"a server that does not name sandbox-checked": await launched(
+				strictReport([{ ...claude, sandboxChecked: true }], []),
+			),
+			"the check reported for another agent only": await launched(strictReport([claude, codex])),
+		};
+		const { checked, ...unchecked } = verdicts;
+		expect(
+			"a session or work item launches Claude Code in Strict on a machine whose runner reported its sandbox check",
+			checked.every(v => v.ok && v.profile === "docker-windlass-sandbox"),
+		);
+		for (const [why, results] of Object.entries(unchecked))
+			expect(
+				`a session or work item's launch refuses Claude Code in Strict without the sandbox check: ${why}`,
+				results.every(
+					v =>
+						!v.ok &&
+						v.code === "sandbox_check_missing" &&
+						/the runner's check of Claude Code's own sandbox has not passed/.test(v.message),
+				),
+			);
+		// A report that sends Claude Code's check in Codex's form, or Codex's as one flag, is refused whole.
+		expect(
+			"a sandbox check in the wrong form for the agent is refused",
+			strictReport([{ ...claude, modes: reportedCodexModes(true) }]) === null &&
+				strictReport([{ ...codex, sandboxChecked: true }]) === null,
+		);
+	} finally {
+		config.machines = machines;
+	}
+}
 for (const op of ["start", "finish", "cancel"]) {
 	expect(
 		"the control socket rejects retired login operation " + op,
@@ -673,6 +751,31 @@ try {
 				error => error instanceof Refusal && error.message.includes("--allow-profile " + profile),
 			),
 		);
+	await checkControl(
+		"the runner itself refuses Claude Code in Strict, and reports no check, until its check of that sandbox passed",
+		async () => {
+			const images = (globalThis as { HARNESS_IMAGES?: object }).HARNESS_IMAGES;
+			Object.assign(globalThis, { HARNESS_IMAGES: { ...images, claude: "fixture" } });
+			try {
+				const machine = new LocalExecutor({ uid: "u_fixture", machineId }, {}, false, true, [
+					"docker-hardened",
+					profile,
+				]);
+				const checked = () => machine.report().harnesses?.find(h => h.id === "claude")?.sandboxChecked;
+				assert.throws(() => machine.requireHarness(profile, "claude"), Refusal);
+				assert.equal(checked(), undefined);
+				machine.requireHarness("docker-hardened", "claude");
+				(machine as unknown as { innerProbed: Record<string, boolean> }).innerProbed.claude = false;
+				assert.throws(() => machine.requireHarness(profile, "claude"), Refusal);
+				assert.equal(checked(), undefined);
+				(machine as unknown as { innerProbed: Record<string, boolean> }).innerProbed.claude = true;
+				machine.requireHarness(profile, "claude");
+				assert.equal(checked(), true);
+			} finally {
+				Object.assign(globalThis, { HARNESS_IMAGES: images });
+			}
+		},
+	);
 	const success = { code: 0, stderr: "", stdout: "" };
 	const timeout = { code: null, stderr: "", stdout: "" };
 	const execFailure = { code: 1, stderr: "Error response from daemon: container is restarting", stdout: "" };

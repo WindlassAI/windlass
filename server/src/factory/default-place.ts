@@ -44,10 +44,16 @@ function itemAvailability(machine: MachineSummary, harness: HarnessId, profile?:
 	});
 }
 /**
- * The rules no wait cures: the choice itself has to change, or the runner be started another way. Chosen when
- * filing, they are refused there; a saved default waits and says why, as for anything else.
+ * The rules no wait is relied on to cure: the choice itself has to change, or the runner be started another way.
+ * An agent's own sandbox that its runner has not checked is one: the item would sit waiting on a check that may never
+ * pass. Chosen when filing, they are refused there; a saved default waits and says why, as for anything else.
  */
-const NO_WAIT_CURES: readonly Code[] = ["agent_needs_isolation", "machine_lacks_agent", "profile_unknown"];
+const NO_WAIT_CURES: readonly Code[] = [
+	"agent_needs_isolation",
+	"machine_lacks_agent",
+	"profile_unknown",
+	"sandbox_check_missing",
+];
 
 /** A machine's report says what pays for its agents, and Windlass's payer is the turn's to judge. */
 const NO_CREDENTIALS = { keys: [] };

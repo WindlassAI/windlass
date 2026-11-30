@@ -31,6 +31,7 @@ import {
 	type Availability,
 	type Credentials,
 	type Place,
+	AGENT_ROLES,
 	type Role,
 	availability,
 	availableProfiles,
@@ -696,6 +697,92 @@ test("a runner's sandbox check is read only in the form the agent's record repor
 		),
 		"sandbox_check_missing",
 	);
+});
+
+test("an agent whose check is of its whole sandbox runs in Strict on a machine only where its runner reported that check", async () => {
+	const unchecked = new RegExp(`the runner's check of ${harnessName("claude")}'s own sandbox has not passed`);
+	const { parseRunnerFrame, reportFor } = await import("../runner/control.js");
+	const strict = "docker-windlass-sandbox" as const;
+	const claudeOf = (machine: MachineSummary) => machine.harnesses!.find(h => h.id === "claude")!;
+	const others = (machine: MachineSummary) => machine.harnesses!.filter(h => h.id !== "claude");
+	const withClaude = (entry: object): MachineSummary => ({
+		...machines.claudeUnchecked,
+		harnesses: [...others(machines.claudeUnchecked), { ...claudeOf(machines.claudeUnchecked), ...entry }],
+	});
+	// A report that came through an older server's filter: the runner leaves the field out for it (runner/control.ts).
+	const wire = {
+		kind: "report" as const,
+		commandSandbox: { ok: true as const },
+		docker: { ok: true as const },
+		freeDiskBytes: null,
+		sandboxes: [],
+		harnesses: [
+			{ id: "claude" as const, signIn: "token" as const, adapter: "a", image: "i", sandboxChecked: true as const },
+		],
+	};
+	const older = parseRunnerFrame(JSON.stringify(reportFor(wire, [])));
+	assert.ok(older && older.kind === "report");
+	const notChecked: Record<string, MachineSummary> = {
+		"no field": machines.claudeUnchecked,
+		"an older runner or server": {
+			...machines.claudeUnchecked,
+			harnesses: [...others(machines.claudeUnchecked), ...older.harnesses!.map(h => listedHarness(h, []))],
+		},
+		"the check reported for another agent": {
+			...machines.claudeUnchecked,
+			harnesses: machines.claudeUnchecked.harnesses!.map(h =>
+				h.id === "claude" ? h : { ...h, sandboxChecked: true as const },
+			),
+		},
+		"the form of a check by mode": withClaude({ modes: reportedCodexModes(true) }),
+		"a value other than true": withClaude({ sandboxChecked: "true" }),
+	};
+	// The roles the agent may take in Strict where its check passed: a part is refused there for its own reason.
+	const strictAsk = (role: Role, machine: MachineSummary) =>
+		availability({ agent: "claude", role, place: on(machine), profile: strict, credentials: everything });
+	const roles = AGENT_ROLES.claude.filter(role => strictAsk(role, machines.ready).ok);
+	assert.ok(roles.includes("session") && roles.includes("quick"), roles.join());
+	for (const [why, machine] of Object.entries(notChecked)) {
+		for (const role of AGENT_ROLES.claude) assert.ok(!strictAsk(role, machine).ok, `${why}, ${role}`);
+		for (const role of roles) {
+			const asked = availability({
+				agent: "claude",
+				role,
+				place: on(machine),
+				profile: strict,
+				credentials: everything,
+			});
+			assert.equal(cell(asked), "sandbox_check_missing", `${why}, ${role}`);
+			assert.match(asked.ok ? "" : asked.message, unchecked, `${why}, ${role}`);
+			// Without a profile named, Strict is never the one chosen, nor listed as one the agent can use.
+			const any = availability({ agent: "claude", role, place: on(machine), credentials: everything });
+			assert.notEqual(any.ok && any.profile, strict, `${why}, ${role}`);
+			assert.ok(
+				!availableProfiles({ agent: "claude", role, place: on(machine), credentials: everything }).includes(strict),
+			);
+		}
+		// A filing that names Strict is refused with the rule's sentence; a saved default waits on it, saying the same.
+		for (const source of ["item", "account"] as const) {
+			const run = resolveRun(
+				{ [source]: { place: { machine: machine.machineId }, harness: "claude", machineProfile: strict } },
+				"builder",
+			);
+			const placed = checkRunPlace(run, [machine]);
+			assert.match(placed.wait ?? "", unchecked, `${why}, ${source}`);
+			assert.equal(placed.refusal?.code, "bad_input", `${why}, ${source}`);
+			assert.equal(placed.refusal?.message, placed.wait, `${why}, ${source}`);
+		}
+	}
+	// Checked, a filing that names Strict is placed there.
+	const checked = resolveRun(
+		{ item: { place: { machine: machines.ready.machineId }, harness: "claude", machineProfile: strict } },
+		"builder",
+	);
+	assert.deepEqual(checkRunPlace(checked, [machines.ready]), {
+		place: { kind: "machine", machineId: machines.ready.machineId },
+		harness: "claude",
+		profile: strict,
+	});
 });
 
 test("a secret named like an agent's own variables is not handed to it, nor requested", async () => {
