@@ -209,28 +209,49 @@ try {
 		}
 	});
 
-	await check("a filter a check tries to set is never run by the platform's next snapshot", async () => {
-		const first = gate([
-			{
-				name: "attack",
-				command:
-					"git config filter.x.clean 'touch /tmp/pwned'; echo '* filter=x' > .gitattributes; echo two > a.txt; true",
-			},
-		]);
-		await first.gate.begin();
-		sh("echo three > a.txt");
-		await first.gate.settle();
-		const next = gate([{ name: "test", command: "true" }]);
-		await next.gate.begin();
-		sh("echo four > a.txt");
-		await next.gate.settle();
-		await next.gate.close();
-		assert.equal(exists("/tmp/pwned"), false, "the filter ran outside the sandbox");
-		assert.ok(
-			next.events.some(e => e.type === "snapshot.taken"),
-			"the snapshot read the workspace",
-		);
+	await check("a missing name is not left behind by a check stopped at its limit (TERM, then KILL)", async () => {
+		sh("mv .aws /tmp/aws-saved");
+		try {
+			const { gate: g } = gate([{ name: "stuck", command: "trap '' TERM; sleep 1000", timeoutSeconds: 2 }]);
+			const [result] = await g.runAll();
+			assert.equal(result.status, "timed_out", JSON.stringify(result));
+			assert.equal(exists(".aws"), false, "the directory made for .aws was left");
+		} finally {
+			sh("rm -rf .aws && mv /tmp/aws-saved .aws");
+		}
 	});
+
+	await check("a protected link into the workspace: its target is read-only to a check too", async () => {
+		sh("mv .codex /tmp/codex-saved && mkdir cdx && ln -s cdx .codex");
+		try {
+			assert.ok(succeeds("test -w cdx"), "the control: cdx is writable outside the sandbox");
+			const { gate: g } = gate([
+				{ name: "through", command: "echo started; echo x > .codex/config.toml || echo x > cdx/config.toml" },
+			]);
+			const [result] = await g.runAll();
+			assert.match(result.output, /started/, result.output);
+			assert.equal(result.status, "failed", result.output);
+			assert.equal(exists("cdx/config.toml"), false, "a check wrote through the link");
+		} finally {
+			sh("rm -rf .codex cdx && mv /tmp/codex-saved .codex");
+		}
+	});
+
+	await check(
+		"a .git that is a link is refused before the check starts, and its configuration is not written",
+		async () => {
+			sh("mv .git g && ln -s g .git");
+			try {
+				const { gate: g } = gate([{ name: "config", command: "git config filter.x.clean 'touch /tmp/pwned'" }]);
+				const [result] = await g.runAll();
+				assert.equal(result.status, "could_not_start", JSON.stringify(result));
+				assert.match(result.startError, /\.git is a link or a file/);
+				assert.equal(sh("git --git-dir=g config --get filter.x.clean || echo none"), "none");
+			} finally {
+				sh("rm -f .git && mv g .git");
+			}
+		},
+	);
 
 	await check(
 		"a filter already in .git/config is not run: the snapshot says nothing, and every check runs",
