@@ -1,6 +1,5 @@
 /** cd server && npx tsx ../scripts/gitlab-check.ts intake refuse untrusted */
 import assert from "node:assert/strict";
-import { wholeSnapshot } from "./whole-snapshot.js";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
