@@ -34,6 +34,20 @@
           "name": "ANTHROPIC_CUSTOM_HEADERS",
           "mode": "deny"
         }
+      ],
+      "files": [
+        {
+          "path": "~/.claude/.credentials.json",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.claude/.device-keys.json",
+          "mode": "deny"
+        },
+        {
+          "path": "~/.claude/.session_ingress_token",
+          "mode": "deny"
+        }
       ]
     }
   },

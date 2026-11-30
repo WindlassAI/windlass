@@ -24,6 +24,7 @@ import {
 	type SandboxObservation,
 } from "../api.js";
 import { capReached, META } from "../e2b/sandboxes.js";
+import { machineHarnesses } from "../harnesses.js";
 import type { HostedSandboxProvider } from "../hosted.js";
 import { offeredSize } from "../hosted-settings.js";
 import { PROFILES } from "../profiles.js";
@@ -255,6 +256,13 @@ export class DaytonaProvider implements HostedSandboxProvider {
 		try {
 			await this.checkCapacity(true);
 			const handle = this.guest(vm);
+			// Its image is right for this profile only if built so (harnesses.ts `profileCheck`: Claude Code's Open
+			// policy, from ROOT_SETUP). Otherwise every command of the session would fail: the sandbox is not used.
+			const check = input.harness ? machineHarnesses[input.harness].profileCheck?.[input.profile] : undefined;
+			if (check && (await handle.ask([...check]))?.code !== 0)
+				throw new Error(
+					`The Daytona snapshot "${snapshot}" was built without ${machineHarnesses[input.harness!].name}'s step for Daytona, so its commands would all fail: rebuild its image with --build-arg ROOT_SETUP="$(cd server && npx tsx ../scripts/harness-root-setup.ts ${input.harness} daytona)" (docs/operating.md, "Daytona").`,
+				);
 			const init = await handle.ask(["sh", "-ec", INIT_WORKSPACE + " && windlass --version"]);
 			const version = /^Windlass\s+(\S+)/im.exec(init?.stdout ?? "")?.[1];
 			if (init?.code !== 0 || !readsModelRelay(version))

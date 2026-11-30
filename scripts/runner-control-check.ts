@@ -378,14 +378,15 @@ expect(
 	const { launchFlags } = await import("../server/src/sandbox/docker-flags.js");
 	const { CLAUDE } = await import("../server/src/sandbox/harnesses.js");
 	expect(
-		"Claude Code's containers choose Open's policy as root on Open only, and by no variable",
+		"Claude Code's containers choose their policy as root, by profile, and by no variable",
 		launchFlags("claude", "docker-hardened").length === 0 &&
 			launchFlags("claude", "docker-windlass-sandbox").length === 0 &&
 			launchFlags("opencode", "docker-hardened").length === 0 &&
 			launchFlags(undefined, "docker-hardened").length === 0 &&
 			JSON.stringify(CLAUDE.rootSetup?.["docker-hardened"]) ===
 				JSON.stringify(["/usr/local/sbin/wlp-claude-policy", "open"]) &&
-			CLAUDE.rootSetup?.["docker-windlass-sandbox"]?.length === 0,
+			JSON.stringify(CLAUDE.rootSetup?.["docker-windlass-sandbox"]) ===
+				JSON.stringify(["/usr/local/sbin/wlp-claude-policy", "strict"]),
 	);
 	// Every profile an agent with `rootSetup` may run on has a decision: its own profiles and every hosted one.
 	const { hostedProfiles, machineHarnesses } = await import("../server/src/sandbox/harnesses.js");
@@ -398,6 +399,19 @@ expect(
 						agent.rootSetup[profile]!.every(arg => /^[A-Za-z0-9_./=-]+$/.test(arg)) &&
 						(agent.rootSetup[profile]!.length === 0 || agent.rootSetup[profile]![0]!.startsWith("/")),
 				);
+	// The hosted images (E2B's template, Daytona's snapshot) are built for one profile, Open: an agent whose image they
+	// bake is never offered on them where it runs in its own sandbox, and Daytona's, which cannot run the step, checks it.
+	for (const agent of Object.values(machineHarnesses))
+		if (agent.rootSetup) {
+			expect(
+				`${agent.name} runs in its own sandbox on no hosted profile (their images are built for Open)`,
+				hostedProfiles.every(profile => !agent.sandboxedOn.includes(profile)),
+			);
+			expect(
+				`${agent.name} on Daytona, which has no root at run time, is checked at each create (profileCheck)`,
+				(agent.rootSetup.daytona?.length ?? 0) === 0 || (agent.profileCheck?.daytona?.length ?? 0) > 0,
+			);
+		}
 	// E2B's harness template is built with it, and Daytona's image takes it as ROOT_SETUP.
 	const { describeTemplate } = await import("../server/src/sandbox/e2b/template.js");
 	expect(

@@ -13,11 +13,11 @@ export CLAUDE_CODE_ENABLE_TASKS=false
 export CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=3600000 MCP_TOOL_TIMEOUT=3600000
 adapter=/opt/wlp-claude/node_modules/.bin/claude-agent-acp
 # Open (the root-owned policy at the CLI's one managed-settings path is Open's: wlp-claude-policy): as it is.
-if cmp -s /etc/claude-code/managed-settings.json /etc/claude-code-open/managed-settings.json; then
+if /usr/bin/cmp -s /etc/claude-code/managed-settings.json /etc/claude-code-open/managed-settings.json; then
 	exec "$adapter" "$@"
 fi
-# Strict: the adapter, and the CLI and commands it starts, get only the variables named here, whatever else the
-# container or the caller set, so that no variable the adapter, the CLI, node or the loader reads (a CLI path, a
+# Strict: the adapter, and the CLI and commands it starts, get only the variables named here, of all those the
+# container and the platform's `docker exec` set, so that no variable the adapter, the CLI, node or the loader reads (a CLI path, a
 # settings path, NODE_OPTIONS, LD_PRELOAD, PATH) can matter unless it is in this list:
 #   - the image's own (HOME, LANG, NO_COLOR, pnpm's version) and the platform's process tag (wlp-run);
 #   - the session's model address and credential (the relay's: runner/src/claude-relay.ts, machine-harnesses.ts);
@@ -26,6 +26,8 @@ fi
 #   - the repository's secrets, named by WLP_RUN_SECRETS (server/src/sandbox/sandboxes.ts), whose names the server
 #     already refuses where they would configure a program (repo-secrets.ts); a name this script reads itself, or
 #     one starting CLAUDE_, ANTHROPIC_, LD_, NODE_, BASH_ or WLP_, is dropped here as well.
+# No pathname expansion below: names are split on spaces, never globbed.
+set -f
 keep="HOME LANG NO_COLOR TERM TZ HOSTNAME WLP_RUN_TAG WLP_IMAGE_PNPM_VERSION
 ANTHROPIC_BASE_URL ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
 HTTP_PROXY HTTPS_PROXY http_proxy https_proxy ALL_PROXY all_proxy NO_PROXY no_proxy NODE_USE_ENV_PROXY

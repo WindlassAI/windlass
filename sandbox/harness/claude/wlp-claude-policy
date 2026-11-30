@@ -21,4 +21,4 @@ dst=/etc/claude-code/managed-settings.json
 cp "$src" "$dst.new"
 chmod 0644 "$dst.new"
 mv -f "$dst.new" "$dst"
-cmp -s "$src" "$dst"
+/usr/bin/cmp -s "$src" "$dst"

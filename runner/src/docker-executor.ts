@@ -1195,6 +1195,9 @@ export class Executor extends MachineDocker {
 				this.requireProfile(box.profile);
 				this.requireEgress(box);
 				if (box.harness !== harness) throw new Refusal("This session already has a sandbox with a different harness.");
+				// A container keeps the profile it was made for (its flags, and an agent's policy chosen then): never another's.
+				if (box.profile !== profile)
+					throw new Refusal("This session already has a sandbox with a different isolation profile.");
 				if (!box.workspaceChecked) {
 					if (!(await hasWorkspaceGit(box.raw))) {
 						await this.remove(id);

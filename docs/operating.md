@@ -501,6 +501,16 @@ Tier 1 offers only the Open profile, subject to the organization's egress policy
 The running estimate includes CPU, RAM and disk before free storage allowances. Stopped VMs can still incur storage charges. Override `usdPerVcpuSecond`, `usdPerGiBSecond` and `usdPerDiskGiBSecond` under `daytona.linux-vm` in `WLP_HOSTED_RATE_CARD_FILE`. [Daytona pricing](https://www.daytona.io/pricing)
 
 
+## Claude Code's managed policy: rebuild order
+
+Claude Code's image holds two managed policies and leaves Strict's in force. Each provider puts Open's in place for an Open profile (`rootSetup` and `profileCheck` in `server/src/sandbox/harnesses.ts`). Local Docker and E2B do it as root at each create, with `/usr/local/sbin/wlp-claude-policy`. E2B and Daytona also build it into the template or snapshot. Rebuild what a deployment runs from the current harness image **before** deploying a server that expects it:
+
+1. **Hosted Docker:** the image and the server change together. Build or pull the current Claude Code image (`sandbox/harness/build.sh claude`) and deploy the server naming it in `WLP_CLAUDE_IMAGE`, in one step. A new server with an older image refuses each Claude Code create and names the image to rebuild (it has no `wlp-claude-policy`). An older server with the new image would leave Strict's policy on Open, so every command would fail.
+2. **E2B:** rebuild the harness template from the current image (`sandbox/e2b/build.sh` with `WLP_E2B_HARNESS=claude` and `WLP_E2B_HARNESS_IMAGE`), then deploy the server. A new server with an older template refuses each create and names the template.
+3. **Daytona:** rebuild the snapshot's image from the current harness image with `ROOT_SETUP` (see "Daytona" above), create the snapshot, then deploy the server. A snapshot built without `ROOT_SETUP` would run every command under Strict's policy on Open's VM, so every command would fail. The server checks the installed policy at each create and refuses such a snapshot, saying how to rebuild it.
+
+An older server with a newer E2B template or Daytona snapshot keeps working on Open, since both have Open's policy built in. Machines need nothing: a runner release carries both its image and the code that creates its containers.
+
 ## Recover a platform login
 
 For a signed-out owner, verify ownership independently. Obtain the exact existing Windlass UID from a trusted account record or backup and the provider subject from the owner’s authenticated provider account. For GitHub, verify the numeric user ID on the deployment’s configured GitHub API host. For Google, use the verified ID token’s `sub` for the configured OAuth client. The owner should wait to use provider sign-in until the link is in place.

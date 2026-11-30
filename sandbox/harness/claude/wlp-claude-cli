@@ -15,7 +15,7 @@
 #     are put back as the image made them, and it does not start if one cannot be.
 set -eu
 cli=/opt/wlp-claude/claude-cli
-if cmp -s /etc/claude-code/managed-settings.json /etc/claude-code-open/managed-settings.json; then
+if /usr/bin/cmp -s /etc/claude-code/managed-settings.json /etc/claude-code-open/managed-settings.json; then
 	exec "$cli" "$@"
 fi
 # wlp-claude-acp already started the adapter with only the variables it names; the adapter adds its own for the
@@ -41,7 +41,7 @@ for name in .bashrc .bash_profile .bash_login .bash_logout .bash_aliases .profil
 	rm -rf "$HOME/$name" 2>/dev/null || true
 	if [ -f "$kept" ]; then cp "$kept" "$HOME/$name" 2>/dev/null || true; fi
 	if [ -f "$kept" ]; then
-		cmp -s "$kept" "$HOME/$name" || { echo "wlp-claude-cli: could not restore ~/$name" >&2; exit 1; }
+		/usr/bin/cmp -s "$kept" "$HOME/$name" || { echo "wlp-claude-cli: could not restore ~/$name" >&2; exit 1; }
 	elif [ -e "$HOME/$name" ] || [ -L "$HOME/$name" ]; then
 		echo "wlp-claude-cli: could not remove ~/$name" >&2
 		exit 1

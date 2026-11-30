@@ -201,7 +201,8 @@ export interface AcpProfile {
 	launchEnv?: Partial<Record<SandboxProfileId, Record<string, string>>>;
 	/**
 	 * What its image needs, as root, to be right for each profile it may run on: a command (absolute path), or `[]`
-	 * where the image as built is right. With this field, every profile of `profiles` and of `hostedProfiles` must have
+	 * where the image as built is right (none of Claude Code's: Strict's step installs Strict's policy too, so that
+	 * every create decides). With this field, every profile of `profiles` and of `hostedProfiles` must have
 	 * an entry (runner-control-check.ts). Where it runs: local Docker and a person's machine, in the container once it
 	 * is created and before anything of the agent's starts (sandboxes.ts `create`, the container removed if it fails);
 	 * E2B, in the harness template as it is built and again as root at every create (e2b/template.ts,
@@ -212,6 +213,18 @@ export interface AcpProfile {
 	 * (sandbox/harness/claude/wlp-claude-policy).
 	 */
 	rootSetup?: Partial<Record<SandboxProfileId, readonly string[]>>;
+	/**
+	 * Profiles where its entry point (`command`) starts it with only the variables it names, and so is told which are
+	 * the repository's secrets: WLP_RUN_SECRETS, set only for that command, without the names of `reservedEnvPrefixes`
+	 * (sandboxes.ts `start`). Claude Code on Strict (sandbox/harness/claude/wlp-claude-acp).
+	 */
+	namesSecretsOn?: readonly SandboxProfileId[];
+	/**
+	 * An unprivileged command that exits 0 where its image is right for a profile on which the provider cannot run
+	 * `rootSetup` itself (Daytona: the step is built into the image). Run at each create; the sandbox is not used if
+	 * it fails (daytona/provider.ts).
+	 */
+	profileCheck?: Partial<Record<SandboxProfileId, readonly string[]>>;
 	/**
 	 * `_meta` of its `session/new`, `session/resume` and `session/load` on each profile (acp-harness.ts). Claude
 	 * Code on Strict: its SDK options read the managed policy only (no user, project or local settings, so no
@@ -290,11 +303,21 @@ export const CLAUDE: AcpProfile = {
 	itemModes: { "docker-hardened": "bypassPermissions", "docker-windlass-sandbox": "bypassPermissions" },
 	sandboxedOn: ["docker-windlass-sandbox"],
 	sandboxCheck: "whole",
+	namesSecretsOn: ["docker-windlass-sandbox"],
 	rootSetup: {
 		"docker-hardened": OPEN_POLICY,
 		"e2b-open": OPEN_POLICY,
 		daytona: OPEN_POLICY,
-		"docker-windlass-sandbox": [],
+		"docker-windlass-sandbox": ["/usr/local/sbin/wlp-claude-policy", "strict"],
+	},
+	// Daytona has no root at run time: its image is built with Open's policy (ROOT_SETUP), and checked at each create.
+	profileCheck: {
+		daytona: [
+			"/usr/bin/cmp",
+			"-s",
+			"/etc/claude-code/managed-settings.json",
+			"/etc/claude-code-open/managed-settings.json",
+		],
 	},
 	sessionMeta: {
 		"docker-windlass-sandbox": { claudeCode: { options: { settingSources: [], strictMcpConfig: true } } },

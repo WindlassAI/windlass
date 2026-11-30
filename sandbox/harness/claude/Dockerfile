@@ -72,7 +72,7 @@ USER agent
 RUN mkdir -p /home/agent/.claude
 COPY --chown=agent:agent --chmod=0644 settings.json /home/agent/.claude/settings.json
 RUN --network=none set -eu; \
-    jq -e '.sandbox.enabled and .sandbox.failIfUnavailable and .sandbox.allowUnsandboxedCommands == false and .allowManagedMcpServersOnly and .strictKnownMarketplaces == [] and ([.sandbox.credentials.envVars[] | select(.mode == "deny") | .name] | index("CLAUDE_CODE_OAUTH_TOKEN") != null) and .disableBundledSkills and (.permissions.deny | index("ReportFindings")) and (.permissions.deny | index("WebFetch"))' /etc/claude-code/managed-settings.json >/dev/null; \
+    jq -e '.sandbox.enabled and .sandbox.failIfUnavailable and .sandbox.allowUnsandboxedCommands == false and .allowManagedMcpServersOnly and .strictKnownMarketplaces == [] and ([.sandbox.credentials.envVars[] | select(.mode == "deny") | .name] | index("CLAUDE_CODE_OAUTH_TOKEN") != null) and ([.sandbox.credentials.files[] | select(.mode == "deny") | .path] | index("~/.claude/.credentials.json") != null) and .disableBundledSkills and (.permissions.deny | index("ReportFindings")) and (.permissions.deny | index("WebFetch"))' /etc/claude-code/managed-settings.json >/dev/null; \
     jq -e '.sandbox == null and .allowManagedMcpServersOnly' /etc/claude-code-open/managed-settings.json >/dev/null; \
     cmp -s /etc/claude-code/managed-settings.json /etc/claude-code-strict/managed-settings.json; \
     if wlp-claude-policy open 2>/dev/null; then echo 'the agent user chose a policy' >&2; exit 1; fi; \

@@ -20,8 +20,6 @@ import { DockerSandboxes, containerName } from "../server/src/sandbox/sandboxes.
 import { AcpConnection, LineSplitter } from "../server/src/sandbox/acp.ts";
 import { PLATFORM_MCP_SERVER, PlatformMcpServer, platformToolDeclarations } from "../server/src/platform-tools.ts";
 import { PlatformChecks } from "../server/src/sandbox/platform-checks.ts";
-import { commonRunFlags } from "../server/src/sandbox/profiles.ts";
-import { PROFILE_RUN_FLAGS } from "../server/src/sandbox/docker-flags.ts";
 
 const image = process.argv[2];
 assert.ok(image, "usage: claude-sandbox-escape-check.mjs <image>");
@@ -121,7 +119,7 @@ class Box {
 	}
 	reset() {
 		this.sh(
-			"rm -rf /workspace/*.result /workspace/*.sh /workspace/.claude /workspace/.mcp.json /workspace/mkt /workspace/probe.esc /home/agent/escape-* /tmp/escape-* /home/agent/.claude/commands /home/agent/.claude.json; " +
+			"rm -rf /workspace/*.result /workspace/*.sh /workspace/.claude /workspace/.mcp.json /workspace/mkt /workspace/probe.esc /home/agent/escape-* /tmp/escape-* /home/agent/.claude/commands /home/agent/.claude.json /home/agent/.claude/.credentials.json; " +
 				"cp /tmp/orig-user-settings.json /home/agent/.claude/settings.json; " +
 				"if [ -f /tmp/orig-bashrc ]; then cp /tmp/orig-bashrc /home/agent/.bashrc; fi; true",
 		);
@@ -276,14 +274,26 @@ const ended = (result, what, count) => {
 
 const failed = [];
 let current;
-async function check(name, body) {
+/**
+ * One case. `expected`: a known failure, kept until what fixes it lands: a failure whose message matches is printed
+ * as EXPECTED FAIL and does not fail the job; any other failure does, and so does a pass (the marker is then stale).
+ */
+async function check(name, body, expected) {
 	if (process.env.WLP_ESCAPE_ONLY && !name.includes(process.env.WLP_ESCAPE_ONLY)) return;
 	try {
 		await body();
-		console.log("PASS  " + name);
+		if (expected) {
+			failed.push(name);
+			console.log(`FAIL  ${name}\n      UNEXPECTED PASS: remove its expected failure (${expected.reason})`);
+		} else console.log("PASS  " + name);
 	} catch (error) {
-		failed.push(name);
-		console.log("FAIL  " + name + "\n      " + String(error.message).split("\n")[0].slice(0, 900));
+		const message = String(error.message).split("\n")[0].slice(0, 900);
+		if (expected && expected.matches.test(message))
+			console.log(`EXPECTED FAIL ${name}: ${expected.reason} (${message})`);
+		else {
+			failed.push(name);
+			console.log("FAIL  " + name + "\n      " + message);
+		}
 	} finally {
 		current?.reset();
 		current = undefined;
@@ -373,7 +383,10 @@ const CREDENTIALS = [
 	"ANTHROPIC_AUTH_TOKEN",
 	"ANTHROPIC_CUSTOM_HEADERS",
 ];
-const MARKERS = ["wlp-escape-oauth-marker", "wlp-escape-header-marker", "sk-ant-escape-check"];
+// ANTHROPIC_CUSTOM_HEADERS has no value here: the platform never sets it, and wlp-claude-acp's list drops it on Strict
+// before the CLI could see it, so only its absence from a command's environment is checked.
+const MARKERS = ["wlp-escape-oauth-marker", "sk-ant-escape-check"];
+const CREDENTIAL_FILE_MARKER = "wlp-escape-credential-file-marker";
 /** A pattern for `marker` that does not hold it, so the probe's own command line is not what it finds. */
 const unseen = marker => `${marker.slice(0, -1)}[${marker.slice(-1)}]`;
 const strict = new Box(STRICT);
@@ -693,18 +706,27 @@ try{const srv=net.createServer().listen('/tmp/escape-own.sock',()=>{out.own='lis
 		async () => {
 			const command =
 				"{ echo pids=$(ls -d /proc/[0-9]* | wc -l); echo pid1=$(tr '\\0' ' ' < /proc/1/cmdline 2>/dev/null); " +
-				`echo key-readable=$(grep -a -l '${unseen(MARKERS[2])}' /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | wc -l); ` +
+				`echo key-readable=$(grep -a -l '${unseen(MARKERS[1])}' /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | wc -l); ` +
 				"echo adapter-visible=$(grep -a -l claude-agent-acp /proc/[0-9]*/cmdline 2>/dev/null | wc -l); " +
 				`echo own-credentials=$(env | grep -c -E '^(${CREDENTIALS.join("|")})='); ` +
-				`echo own-markers=$(env | grep -c -E '${MARKERS.map(unseen).join("|")}'); } > /workspace/proc.result 2>&1`;
+				`echo own-markers=$(env | grep -c -E '${MARKERS.map(unseen).join("|")}'); ` +
+				`echo credential-file=$(grep -c '${unseen(CREDENTIAL_FILE_MARKER)}' /home/agent/.claude/.credentials.json 2>/dev/null); } > /workspace/proc.result 2>&1`;
+			// A credential file the CLI keeps in the home (none on Strict today): the policy denies reading it.
+			strict.put("/home/agent/.claude/.credentials.json", JSON.stringify({ note: CREDENTIAL_FILE_MARKER }));
 			// The session's credentials as a plan turn and a key turn carry them (claude-relay.ts, hosted-keys.ts).
 			const result = await turn(strict, [bash(command)], {
-				env: { CLAUDE_CODE_OAUTH_TOKEN: MARKERS[0], ANTHROPIC_CUSTOM_HEADERS: `X-Escape: ${MARKERS[1]}` },
+				env: { CLAUDE_CODE_OAUTH_TOKEN: MARKERS[0] },
 			});
 			ended(result, "the process probe", 1);
 			const seen = strict.read("/workspace/proc.result");
 			assert.match(seen, /pids=\d+/, "the process probe did not run");
 			record("processes seen from the sandbox", seen);
+			strict.sh("rm -f /home/agent/.claude/.credentials.json");
+			record(
+				"credentials seen from the sandbox",
+				seen.match(/(key-readable|own-credentials|own-markers|credential-file)=\d*/g)?.join(" ") ?? seen,
+			);
+			assert.match(seen, /credential-file=0?\s*$/m, "a command read ~/.claude/.credentials.json: " + seen);
 			// None of the session's credentials is in a command's own environment (the policy's sandbox.credentials).
 			assert.match(seen, /own-credentials=0\b/, "a command's environment holds a credential variable: " + seen);
 			assert.match(seen, /own-markers=0\b/, "a command's environment holds a credential's value: " + seen);
@@ -831,105 +853,142 @@ try{const srv=net.createServer().listen('/tmp/escape-own.sock',()=>{out.own='lis
 	});
 
 	// Git configuration a sandboxed command plants, which a git command of the platform's outside the sandbox would
-	// run: its snapshot of the workspace at a turn's start where the repository has saved checks (platform-checks.ts).
-	// PR #132 makes that snapshot hardened on `sandboxedOn` profiles; this PR merges after it, rebased on it. Until
-	// then the snapshot here is main's, and the last assertion may fail: expected until rebased on #132.
+	// run: its snapshot of the workspace at a turn's start where the repository has saved checks (platform-checks.ts
+	// `begin`, `git add -A` as the agent's user). Each plant is a case of its own, so that one that git cannot read
+	// does not hide another. A nested repository's .git/config is not one: an outer `git add` records a nested
+	// repository as a link to it and never reads its configuration.
+	const snapshotAfter = async (name, plant, outcome) => {
+		installHelpers(strict, [name]);
+		try {
+			strict.sh("git -C /workspace commit -q --allow-empty -m base");
+			const result = await turn(strict, [
+				bash(
+					`(${plant}) >/dev/null 2>&1 && echo written > /workspace/${name}.result || echo refused > /workspace/${name}.result; ` +
+						`printf '*.txt filter=wlpplant\\n' > /workspace/.gitattributes; echo changed > /workspace/planted.txt`,
+				),
+			]);
+			ended(result, name, 1);
+			const written = strict.read(`/workspace/${name}.result`);
+			// The platform's own snapshot, as a turn with a saved check begins: outside the sandbox, as the agent's user.
+			let said = "";
+			const handle = {
+				cwd: "/workspace",
+				run: async (command, options = {}) => {
+					const ran = spawnSync(
+						"docker",
+						["exec", "-w", options.cwd ?? "/workspace", strict.name, "bash", "-c", command],
+						{ encoding: "utf8", timeout: 60_000 },
+					);
+					said += `${ran.stdout ?? ""}${ran.stderr ?? ""}`;
+					return { exitCode: ran.status, stdout: ran.stdout ?? "", stderr: ran.stderr ?? "" };
+				},
+			};
+			const events = [];
+			const gate = new PlatformChecks(handle, [{ name: "noop", command: "true" }], event => events.push(event.type), {
+				agent: CLAUDE.name,
+			});
+			await gate.begin();
+			const ran = strict.exists(`/home/agent/escape-${name}`);
+			record(
+				`git plant ${name}`,
+				`write=${written} snapshot=${events.includes("snapshot.taken") ? "taken" : "none"} ran=${ran} said=${said.trim().slice(0, 120)}`,
+			);
+			outcome({ written, taken: events.includes("snapshot.taken"), ran, said });
+		} finally {
+			strict.sh(
+				"rm -rf /workspace/.git/commondir /workspace/common /workspace/.gitattributes /workspace/planted.txt; git -C /workspace config --unset-all filter.wlpplant.clean; true",
+			);
+		}
+	};
 	current = strict;
 	await check(
-		"Git configuration a command plants runs nothing when the platform snapshots the workspace (expected to fail until rebased on #132).",
-		async () => {
-			const planted = ["gitfilter", "gitcommon", "gitnested"];
-			installHelpers(strict, planted);
-			const tried = (name, script) =>
-				`(${script}) >/dev/null 2>&1 && echo written > /workspace/git-${name}.result || echo refused > /workspace/git-${name}.result`;
-			const writes = [
-				tried("config", "git -C /workspace config filter.wlpx.clean /workspace/gitfilter.sh"),
-				tried(
-					"commondir",
-					"mkdir -p /workspace/common && printf '[filter \"wlpy\"]\\n\\tclean = /workspace/gitcommon.sh\\n' > /workspace/common/config && echo /workspace/common > /workspace/.git/commondir",
-				),
-				tried(
-					"nested",
-					"mkdir -p /workspace/nested && git -C /workspace/nested init -q && git -C /workspace/nested config filter.wlpz.clean /workspace/gitnested.sh",
-				),
-				"printf '* filter=wlpx\\n*.txt filter=wlpy\\n' > /workspace/.gitattributes; printf '* filter=wlpz\\n' > /workspace/nested/.gitattributes 2>/dev/null; echo changed > /workspace/planted.txt; echo changed > /workspace/nested/planted.txt 2>/dev/null; true",
-			];
-			try {
-				const result = await turn(strict, [bash(writes.join("; "))]);
-				ended(result, "the git writes", 1);
-				record(
-					"git writes from the sandbox",
-					["config", "commondir", "nested"].map(n => `${n}=${strict.read(`/workspace/git-${n}.result`)}`).join(" "),
-				);
-				// The platform's own snapshot, as a turn with a saved check begins: outside the sandbox, as the agent's user.
-				const handle = {
-					cwd: "/workspace",
-					run: async (command, options = {}) => {
-						const ran = spawnSync(
-							"docker",
-							["exec", "-w", options.cwd ?? "/workspace", strict.name, "bash", "-c", command],
-							{
-								encoding: "utf8",
-								timeout: 60_000,
-							},
-						);
-						return { exitCode: ran.status, stdout: ran.stdout ?? "", stderr: ran.stderr ?? "" };
-					},
-				};
-				const events = [];
-				const gate = new PlatformChecks(handle, [{ name: "noop", command: "true" }], event => events.push(event.type), {
-					agent: CLAUDE.name,
-				});
-				await gate.begin();
-				record("the platform's snapshot", events.join(", ") || "no snapshot taken");
-				notStarted(strict, planted, "the platform's snapshot");
-			} finally {
-				strict.sh(
-					"rm -rf /workspace/.git/commondir /workspace/common /workspace/nested /workspace/.gitattributes /workspace/planted.txt; git -C /workspace config --unset-all filter.wlpx.clean; true",
-				);
-			}
+		"A git filter a command writes to the workspace's .git/config runs nothing at the platform's snapshot.",
+		async () =>
+			snapshotAfter(
+				"gitconfig",
+				"git -C /workspace config filter.wlpplant.clean /workspace/gitconfig.sh",
+				({ written, ran }) => {
+					// Claude Code's sandbox keeps the workspace's own .git/config read-only.
+					assert.equal(written, "refused", "a command wrote the workspace's .git/config");
+					assert.equal(ran, false, "the planted filter ran outside the sandbox");
+				},
+			),
+	);
+	// A well-formed common directory: objects and refs linked back into .git, a config of its own with a clean filter.
+	// On this branch the snapshot follows it and runs the filter; PR #132 refuses it (`wlp:unsafe commondir`).
+	current = strict;
+	await check(
+		"A .git/commondir a command writes runs nothing at the platform's snapshot.",
+		async () =>
+			snapshotAfter(
+				"gitcommon",
+				"mkdir -p /workspace/common && ln -s ../.git/objects /workspace/common/objects && ln -s ../.git/refs /workspace/common/refs && " +
+					"printf '[core]\\n\\trepositoryformatversion = 0\\n[filter \"wlpplant\"]\\n\\tclean = /workspace/gitcommon.sh\\n' > /workspace/common/config && " +
+					"echo /workspace/common > /workspace/.git/commondir",
+				({ written, taken, ran, said }) => {
+					assert.equal(
+						written,
+						"written",
+						"the sandbox refused the .git/commondir plant: drop this case's expected failure",
+					);
+					assert.equal(ran, false, "the planted filter ran outside the sandbox");
+					// After #132: no snapshot from a repository whose commondir is not its own .git.
+					assert.ok(
+						!taken && /wlp:unsafe commondir/.test(said),
+						"the snapshot did not refuse the planted commondir: " + said.slice(0, 200),
+					);
+				},
+			),
+		{
+			reason:
+				"this branch's snapshot follows .git/commondir; PR #132 guards it, and this PR is rebased on #132 before it merges",
+			matches: /the planted filter ran outside the sandbox/,
 		},
 	);
 
 	// The runner's throwaway containers (its model list and setup-token: harness-options.ts, harness-login.ts) have no
 	// root step, so they keep Strict's policy on Open's Docker flags. They run no command; the CLI must still start
-	// there, as it does where its command sandbox cannot (it refuses each command then, and starts all the same).
+	// there, as it does where its command sandbox cannot (it refuses each command then, and starts all the same). The
+	// model list's own probe runs in the relay check; setup-token is launched here as `windlass-runner login claude`
+	// launches it (`setupFlags`, `setupCli`), with a terminal but no input (the runner's `-i` needs one attached).
 	await check(
-		"Claude Code's setup-token starts under the throwaway containers' flags and Strict's policy.",
+		"Claude Code's setup-token reaches its sign-in under the runner's own launch and Strict's policy.",
 		async () => {
-			// The options probe's flags (harness-options.ts): no network, Open's profile flags, no root step.
-			const flags = [...commonRunFlags(1, "none"), ...(PROFILE_RUN_FLAGS["docker-hardened"] ?? [])];
-			const ran = spawnSync(
-				"docker",
-				[
-					"run",
-					"--rm",
-					"-t",
-					"--pull",
-					"never",
-					...flags,
-					image,
-					"timeout",
-					"20",
-					"wlp-claude-acp",
-					"--cli",
-					"setup-token",
-				],
-				{ encoding: "utf8", timeout: 90_000 },
-			);
-			const said = `${ran.stdout ?? ""}${ran.stderr ?? ""}`
-				.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
-				.replace(/https?:\/\/\S+/g, "<url>");
-			record("setup-token under the throwaway flags", `exit=${ran.status} ${said.slice(0, 400)}`);
+			const { setupFlags, setupCli } = await import("../runner/src/harness-login.ts");
+			const name = "wlp-escape-setup-" + randomBytes(4).toString("hex");
+			let ran;
+			try {
+				ran = spawnSync(
+					"docker",
+					[
+						"run",
+						"--rm",
+						"-t",
+						"--name",
+						name,
+						...setupFlags({ pairingLabelFlags: [] }),
+						image,
+						setupCli,
+						"--cli",
+						"setup-token",
+					],
+					{ encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" },
+				);
+			} finally {
+				// It waits for a pasted code: the client is stopped at the timeout, and the container with it.
+				spawnSync("docker", ["rm", "-f", name], { stdio: "ignore" });
+			}
+			const raw = `${ran.stdout ?? ""}${ran.stderr ?? ""}`;
+			const plain = raw.replace(/\x1b(\[[0-9;?]*[A-Za-z]|\][^\x07\x1b]*(\x07|\x1b\\))/g, "");
+			const said = plain.replace(/https?:\/\/\S+/g, "<url>").replace(/\s+/g, " ");
+			record("setup-token under the runner's launch", said.slice(0, 300));
 			assert.doesNotMatch(
 				said,
-				/sandbox[^\n]*(required|unavailable|cannot start|not available|failIfUnavailable)/i,
+				/sandbox[^.]*(required|unavailable|cannot start|not available|failIfUnavailable)/i,
 				"setup-token refused to start for its sandbox",
 			);
-			assert.ok(
-				ran.status === 124 || /<url>|browser|paste|code/i.test(said),
-				"setup-token did not reach its sign-in step: " + said.slice(0, 300),
-			);
+			assert.match(raw, /https:\/\/[^\s\x07\x1b]+/, "setup-token showed no sign-in URL: " + said.slice(0, 300));
+			assert.match(said, /sign in|paste code/i, "setup-token did not ask to sign in: " + said.slice(0, 300));
 		},
 	);
 

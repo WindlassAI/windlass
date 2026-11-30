@@ -1117,6 +1117,11 @@ export class E2bProvider implements HostedSandboxProvider {
 			const done = await handle.rootAnswer('exec "$@"', [...setup], { timeoutMs: 60_000 });
 			if (done?.code !== 0) {
 				await discard();
+				// A template built from an image older than this platform has no such step: say which to rebuild.
+				if (done?.code === 126 || done?.code === 127)
+					throw new Error(
+						`The E2B template "${template}" predates this platform (its image has no ${setup[0]}): rebuild it with sandbox/e2b/build.sh, WLP_E2B_HARNESS=${input.harness} and WLP_E2B_HARNESS_IMAGE set to the current harness image (docs/operating.md, "E2B").`,
+					);
 				throw new Error(
 					`could not set up ${machineHarnesses[input.harness!].name}'s sandbox (exit ${done?.code ?? "none"})`,
 				);

@@ -66,13 +66,14 @@ export const containerName = (id: string) => `wlp-session-${id}`;
 const SECRET_ALIAS = "WLP_SECRET_";
 
 /**
- * Restore validated names only inside the guest, then exec the program without the aliases. WLP_RUN_SECRETS names
- * them, so that an entry point that keeps only the variables it names keeps these too (sandbox/harness/claude/wlp-claude-acp).
+ * Restore validated names only inside the guest, then exec the program without the aliases. `listed`, where given,
+ * goes in WLP_RUN_SECRETS, for an entry point that keeps only the variables it names (harnesses.ts `namesSecretsOn`).
  */
-function secretNamesScript(names: string[]): string {
+function secretNamesScript(names: string[], listed: string[] = []): string {
 	const assign = names.map((name, n) => `${name}="$${SECRET_ALIAS}${n}"`).join(" ");
 	const aliases = names.map((_, n) => `${SECRET_ALIAS}${n}`).join(" ");
-	return `export ${assign} WLP_RUN_SECRETS="${names.join(" ")}"; unset ${aliases}; exec "$@"`;
+	const list = listed.length ? ` WLP_RUN_SECRETS="${listed.join(" ")}"` : "";
+	return `export ${assign}${list}; unset ${aliases}; exec "$@"`;
 }
 
 function assertUid(uid: string): void {
@@ -169,7 +170,27 @@ export class DockerSandboxHandle implements TurnSandbox {
 		// Named only, by alias: the client takes each value from its own environment, which is this process's with the aliases added.
 		// Values stay off the client command line, but the daemon receives them, and its debug request logging can record them.
 		const aliases = secret.map(([, value], n) => [`${SECRET_ALIAS}${n}`, value] as const);
-		const names = secret.length === 0 ? [] : ["sh", "-c", secretNamesScript(secret.map(([key]) => key)), "sh"];
+		// The agent's own program, on a profile where its entry point keeps only the variables it names, is told which
+		// are the repository's secrets: not the names the agent reads itself (the relay's among them).
+		const agent = machineHarness(this.id.split("-")[0]);
+		const listed =
+			agent?.namesSecretsOn?.includes(this.profile) && argv[0] === agent.command[0]
+				? secret
+						.map(([key]) => key)
+						.filter(key => !agent.reservedEnvPrefixes.some(prefix => key.toUpperCase().startsWith(prefix)))
+				: [];
+		const names =
+			secret.length === 0
+				? []
+				: [
+						"sh",
+						"-c",
+						secretNamesScript(
+							secret.map(([key]) => key),
+							listed,
+						),
+						"sh",
+					];
 		const user = options.gitUser ? ["--user", "65534:65534"] : [];
 		const program = options.gitUser ? gitProcess(tag, argv) : ["wlp-run", "exec", tag, ...argv];
 		const args = [
@@ -857,7 +878,13 @@ export class DockerSandboxes implements Sandboxes {
 			const done = await docker(["exec", "-u", "0", name, ...setup], { timeoutMs: 60_000 });
 			if (done.code !== 0) {
 				await docker(["rm", "-f", name]);
-				throw new Error(`could not set up ${agent.name}'s container: ${done.stderr.trim()}`);
+				// An image older than this platform has no such step: say which image to rebuild.
+				const missing = done.code === 126 || done.code === 127 || /no such file|not found/i.test(done.stderr);
+				throw new Error(
+					missing
+						? `${agent.name}'s image ${image} predates this platform (it has no ${setup[0]}): rebuild it with sandbox/harness/build.sh ${harness}, or pull the image this server names.`
+						: `could not set up ${agent.name}'s container for ${profile.name}: ${done.stderr.trim()}`,
+				);
 			}
 		}
 		if (selected?.hit) return id;
