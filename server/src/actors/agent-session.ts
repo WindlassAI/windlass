@@ -260,7 +260,6 @@ import {
 export { acpRecorder } from "./agent-session/timeline.js";
 export { applySandboxClamp } from "./agent-session/meter.js";
 export {
-	STATUS_COMMAND,
 	DIFF_COMMAND,
 	observeNetwork,
 	spareHead,
@@ -2175,12 +2174,9 @@ export const agentSession = actor({
 			note(c, turn, "warn", cutWords);
 			const events = await windlassEventsOf(c, turn);
 			// What the turn recorded before it was cut off says whether it changed the workspace after the checks last ran.
-			if (capabilitiesOf(meta.harness).checks === "none") meta.verified = null;
-			else {
-				const cut = new VerificationLog();
-				for (const event of events) cut.note(event);
-				meta.verified = cut.cutOff(turn, meta.verified ?? null);
-			}
+			const cutLog = new VerificationLog();
+			for (const event of events) cutLog.note(event);
+			meta.verified = cutLog.cutOff(turn, meta.verified ?? null);
 			// The tokens its finished model requests reported: the turn row and an item's spend count them, as the account's ledger already did.
 			const usage = cutTurnUsage(events);
 			note(c, turn, "info", cutTurnUsageNote(usage));

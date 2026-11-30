@@ -7,7 +7,7 @@ import type { ExecResult, SandboxHandle } from "../sandbox/api.js";
 import type { WorkDiff } from "../verified.js";
 import { GithubProblem } from "./problem.js";
 import { redact } from "./redact.js";
-import { SAFE_FLAGS, TRANSPORT_FLAGS } from "./git-flags.js";
+import { LOCAL_FLAGS, SAFE_FLAGS, TRANSPORT_FLAGS } from "./git-flags.js";
 import { errorText, shellQuote } from "../util.js";
 
 const CLONE_TIMEOUT_MS = 3 * 60 * 1000;
@@ -79,13 +79,38 @@ function tokenGit(host: string, username: GitUsername = "x-access-token"): strin
 	].join("\n");
 }
 
-/** Git with an empty environment and no configuration but its own, for the steps of a token script that need no token. */
-const GIT_ENV = `env -i PATH=${SYSTEM_PATH} HOME=/nonexistent LANG=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1`;
-const PLAIN_GIT = `plain_git() { ${GIT_ENV} git ${SAFE_FLAGS} "$@" </dev/null; }`;
+/** Git with an empty environment and no configuration but its own, for the steps of a token script that need no token: no prompt, no askpass (an empty `GIT_ASKPASS` stops git looking further), no lazy fetch where git has it. */
+const GIT_ENV = `env -i PATH=${SYSTEM_PATH} HOME=/nonexistent LANG=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= SSH_ASKPASS= GIT_NO_LAZY_FETCH=1`;
+/**
+ * Git that needs no network, with no transport, no askpass, no prompt and no lazy fetch whatever a configuration
+ * says (`LOCAL_FLAGS`; `GIT_ALLOW_PROTOCOL=` empty allows no protocol, over every `protocol.*.allow` of a
+ * configuration): every git of the platform's in a workspace but a clone or a fetch, which take their own.
+ */
+const LOCAL_ENV = `${GIT_ENV} GIT_ALLOW_PROTOCOL=`;
+const LOCAL_GIT = `${LOCAL_ENV} git ${LOCAL_FLAGS}`;
+/**
+ * `plain_git`, and `wlp_local_guard <directory>`: before a read with it in a workspace that was not imported
+ * (`plainGitRead`, `inputsGuard`), the second layer. It reads the repository's configuration as data and refuses
+ * one that makes a partial clone, names a promisor remote or includes other files (`wlp:unsafe <key>`, status 3),
+ * a `.git` that is a link or a file, and a `.git/commondir` (whose configuration git would read instead).
+ */
+const PLAIN_GIT = [
+	`plain_git() { ${LOCAL_GIT} "$@" </dev/null; }`,
+	"wlp_local_guard() {",
+	`  if [ -L "$1/.git" ] || { [ -e "$1/.git" ] && [ ! -d "$1/.git" ]; }; then echo "wlp:unsafe .git"; return 3; fi`,
+	// A linked worktree's git directory reads the configuration of another (`commondir`), which this would not read.
+	`  if [ -e "$1/.git/commondir" ] || [ -L "$1/.git/commondir" ]; then echo "wlp:unsafe commondir"; return 3; fi`,
+	'  for f in "$1/.git/config" "$1/.git/config.worktree"; do',
+	'    [ -f "$f" ] || continue',
+	`    bad=$(plain_git config --no-includes --file "$f" --name-only --list 2>/dev/null | grep -iE ${shellQuote(String.raw`^(extensions\.partialclone|remote\..+\.promisor|include\..*|includeif\..*)$`)} | head -1) || true`,
+	'    if [ -n "$bad" ]; then echo "wlp:unsafe $bad"; return 3; fi',
+	"  done",
+	"}",
+].join("\n");
 
 /** Defense in depth: refuse repository-defined programs, redirects and included configuration
  * even though Git only uses the platform's private config. The guard reads keys as inert data. */
-const UNSAFE_KEYS = String.raw`^(filter\.|diff\.external$|diff\..+\.(command|textconv)$|merge\..+\.driver$|core\.(sshcommand|pager|editor|worktree|gitproxy|askpass|alternaterefscommand)$|include\.|includeif\.|credential\.|gpg\.|url\.|protocol\.|remote\..+\.(uploadpack|receivepack|vcs)$|uploadpack\.|submodule\..+\.update$|ssh\.)`;
+const UNSAFE_KEYS = String.raw`^(filter\.|diff\.external$|diff\..+\.(command|textconv)$|merge\..+\.driver$|core\.(sshcommand|pager|editor|worktree|gitproxy|askpass|alternaterefscommand)$|include\.|includeif\.|credential\.|gpg\.|url\.|protocol\.|remote\..+\.(uploadpack|receivepack|vcs)$|uploadpack\.|submodule\..+\.update$|ssh\.|extensions\.partialclone$|remote\..+\.promisor$)`;
 
 // This helper is shipped with the server and passed as script text to the sandbox. -I keeps
 // workspace modules and Python's user site out of its imports.
@@ -100,7 +125,7 @@ const WORKSPACE_GUARD = [
 	`  links=$(set -o pipefail; git ls-files --stage | awk '/^160000 / {found=1} END {print found+0}') || { echo "wlp:unsafe unreadable"; exit 3; }`,
 	`  if [ "$links" != 0 ]; then echo "wlp:unsafe gitlink"; exit 3; fi`,
 	// The find child gets the same private git directory and clean config as the parent.
-	`  nested=$(${GIT_ENV} GIT_DIR="$private/repo" GIT_WORK_TREE="$tree" timeout 4s find . -path ./.git -prune -o -type d -name node_modules -exec git ${SAFE_FLAGS} check-ignore -q -- {} \\; -prune -o -name .git -printf x -quit) || { echo "wlp:unsafe unreadable"; exit 3; }`,
+	`  nested=$(${GIT_ENV} GIT_DIR="$private/repo" GIT_WORK_TREE="$tree" timeout 4s find . -path ./.git -prune -o -type d -name node_modules -exec git ${LOCAL_FLAGS} check-ignore -q -- {} \\; -prune -o -name .git -printf x -quit) || { echo "wlp:unsafe unreadable"; exit 3; }`,
 	`  if [ -n "$nested" ]; then echo "wlp:unsafe nested"; exit 3; fi`,
 	"}",
 ].join("\n");
@@ -144,6 +169,67 @@ function capture(paths = "."): string {
 
 export const WORKSPACE_HEAD_COMMAND = privateStart() + "\ngit rev-parse --verify 'HEAD^{commit}'";
 export const WORKSPACE_GIT_START = privateStart() + "\n" + capture();
+/** The workspace's status, porcelain v1 with NULs; nothing for a clean one. Status must avoid the workspace index lock while the agent runs Git. */
+export const WORKSPACE_STATUS_COMMAND = `${WORKSPACE_GIT_START}\ngit --no-optional-locks status --porcelain=v1 -z --untracked-files=all --ignore-submodules=all`;
+
+/**
+ * Puts tracked files back as HEAD has them and removes untracked ones that are not ignored, with the platform's
+ * workspace git (`privateStart`: no program the workspace's configuration names runs). `wlp:reset` when done.
+ */
+export const WORKSPACE_RESET_COMMAND = [
+	privateStart(),
+	"git reset -q --hard HEAD",
+	"git clean -q -fd",
+	"bridge export index",
+	"echo wlp:reset",
+].join("\n");
+
+/**
+ * Git in `directory` (`-C`, so the script's own directory is unchanged) as `LOCAL_GIT`, for a read of objects,
+ * refs or the index only (`cat-file -e`, `ls-tree`, `ls-files`, `rev-parse`). It reads the workspace's
+ * `.git/config`, which could name a program for such a read only through a fetch (a promisor remote's lazy fetch
+ * of a missing object, and the askpass or credential helper that fetch could start): `LOCAL_GIT` allows no
+ * transport, empties askpass and credential helpers, and sets `GIT_NO_LAZY_FETCH`. Filters, diff and merge
+ * drivers and textconv run only where file contents are hashed, compared or written, which these reads never
+ * do; hooks and fsmonitor are off. Anything that touches the files (add, status, diff against them, checkout)
+ * uses `privateStart` instead.
+ */
+export function plainGitRead(directory: string, args: string): string {
+	const d = shellQuote(directory);
+	return `${PLAIN_GIT}\nwlp_local_guard ${d} || exit 3\nplain_git -C ${d} ${args}`;
+}
+
+/** Whether the repository in `directory` has the commit `sha` (`plainGitRead`). */
+export function workspaceHasCommit(directory: string, sha: string): string {
+	return plainGitRead(directory, `cat-file -e ${shellQuote(`${commitId(sha)}^{commit}`)}`);
+}
+
+/**
+ * The files HEAD tracks in `directory`, NUL-separated (`plainGitRead`), and then every file at least one directory
+ * down in `inputs`, relative to the script's own directory, where that is given.
+ */
+export function trackedFilesCommand(directory: string, inputs?: string): string {
+	const tracked = plainGitRead(directory, "ls-tree -r --name-only -z HEAD");
+	return inputs === undefined ? tracked : `${tracked} && find ${shellQuote(inputs)} -mindepth 2 -type f -print0`;
+}
+
+/**
+ * Restores `paths` (already quoted for the shell) in the index and the files from `commit`, with the platform's
+ * workspace git, and writes the index back.
+ */
+export function restorePathsScript(commit: string, paths: string): string {
+	return [
+		privateStart(),
+		`git restore --source=${commitId(commit)} --staged --worktree -- ${paths}`,
+		"bridge export index",
+	].join("\n");
+}
+
+/**
+ * Lines that make `git` in the rest of a script the platform's workspace git (`privateStart`), over the files where
+ * they are, for a script run in the workspace that does not change it (base tests, a hardened snapshot).
+ */
+export const WORKSPACE_GIT_READ = privateStart();
 
 /** Plain clones run during initial sandbox setup. */
 export const CLONE_GIT_START = [
@@ -398,6 +484,21 @@ export function mergeBaseForCi(
 	at: number,
 	author: CommitInput["author"],
 ) {
+	return run(sandbox, mergeBaseScript(branch, base, baseSha, head, at, author), {
+		stdin: "",
+		timeoutMs: COMMIT_TIMEOUT_MS,
+	});
+}
+
+/** The script of `mergeBaseForCi`: the same answer (`at`) makes the same merge commit, so a retry recognizes its own. */
+export function mergeBaseScript(
+	branch: string,
+	base: string,
+	baseSha: string,
+	head: string,
+	at: number,
+	author: CommitInput["author"],
+): string {
 	const date = shellQuote(new Date(at).toISOString());
 	const ref = shellQuote("refs/heads/" + branch);
 	const script = [
@@ -414,7 +515,8 @@ export function mergeBaseForCi(
 		'rc=0; git merge-tree --write-tree "$original" "$base" > "$private/merge" || rc=$?',
 		'if [ "$rc" = 1 ] && [ "$candidate" = "$original" ]; then echo wlp:conflict; exit 0; fi',
 		'[ "$rc" = 0 ] || exit "$rc"',
-		`merged=$(${GIT_ENV} GIT_AUTHOR_DATE=${date} GIT_COMMITTER_DATE=${date} git ${SAFE_FLAGS} --git-dir="$private/repo" -c user.name=${shellQuote(author.name)} -c user.email=${shellQuote(author.email)} commit-tree "$(head -1 "$private/merge")" -p "$original" -p "$base" -m ${shellQuote("Merge " + base + " into " + branch)})`,
+		// The dates go after `env -i` (in LOCAL_ENV), or the commit would take the time of the run and a replay would differ.
+		`merged=$(${LOCAL_ENV} GIT_AUTHOR_DATE=${date} GIT_COMMITTER_DATE=${date} git ${LOCAL_FLAGS} --git-dir="$private/repo" -c user.name=${shellQuote(author.name)} -c user.email=${shellQuote(author.email)} commit-tree "$(head -1 "$private/merge")" -p "$original" -p "$base" -m ${shellQuote("Merge " + base + " into " + branch)})`,
 		'for tip in "$remote" "$local_head"; do [ "$tip" = "$original" ] || [ "$tip" = "$merged" ] || { echo "The item branch moved since CI." >&2; exit 1; }; done',
 		'if [ "$local_head" != "$merged" ]; then',
 		'  git diff --quiet HEAD -- || { echo "The workspace has uncommitted changes." >&2; exit 1; }',
@@ -423,7 +525,7 @@ export function mergeBaseForCi(
 		"fi",
 		'echo "wlp:head $merged"',
 	].join("\n");
-	return run(sandbox, script, { stdin: "", timeoutMs: COMMIT_TIMEOUT_MS });
+	return script;
 }
 
 /** Runs `workCheckoutScript`. */
@@ -754,7 +856,7 @@ export function commitScript(input: CommitInput, attempt = input.sessionId): str
 		// and assume-unchanged/skip-worktree bits. Only captured bytes may supply new blobs.
 		'git ls-files --stage -z > "$private/staged"',
 		'rm -f "$private/repo/index"',
-		`${GIT_ENV} git ${SAFE_FLAGS} --git-dir="$private/repo" --work-tree="$tree" update-index -z --index-info < "$private/staged"`,
+		`${LOCAL_GIT} --git-dir="$private/repo" --work-tree="$tree" update-index -z --index-info < "$private/staged"`,
 		`git add -A -- ${COMMIT_PATHS}`,
 		"git rm -r -q -f --cached --ignore-unmatch -- .wlp-shots",
 		'if git diff --cached --quiet && [ ! -f "$private/repo/MERGE_HEAD" ]; then',
@@ -773,10 +875,10 @@ export function commitScript(input: CommitInput, attempt = input.sessionId): str
 		// An earlier agent commit could contain a screenshot already removed from HEAD.
 		// Look up the root entry of each outgoing tree, including either side of a merge.
 		"set -o pipefail",
-		`git rev-list --no-commit-header --format='%T:.wlp-shots' "$head" --not "$@" | ${GIT_ENV} git ${SAFE_FLAGS} --git-dir="$private/repo" cat-file --batch-check > "$private/shots"`,
+		`git rev-list --no-commit-header --format='%T:.wlp-shots' "$head" --not "$@" | ${LOCAL_GIT} --git-dir="$private/repo" cat-file --batch-check > "$private/shots"`,
 		'if grep -qv " missing$" "$private/shots"; then echo "An outgoing commit contains .wlp-shots. Remove it from the commits to push." >&2; exit 1; fi',
 		// The transport user accepts only a pack. Metadata, paths, refs and config stay here.
-		`printf '%s\\n' "$head" "$@" | ${GIT_ENV} git ${SAFE_FLAGS} --git-dir="$private/repo" pack-objects --stdout --revs > "$private/transfer.pack"`,
+		`printf '%s\\n' "$head" "$@" | ${LOCAL_GIT} --git-dir="$private/repo" pack-objects --stdout --revs > "$private/transfer.pack"`,
 		'chmod 444 "$private/transfer.pack"; chmod 711 "$private"',
 		`rm -rf "$private/tree" "$private/message"; mv -T "$private" ${destination}`,
 	].join("\n");
@@ -977,6 +1079,8 @@ const INPUT_REFUSALS: Record<string, (directory: string) => string> = {
 	committed: d => `${d} is in the repository's commit`,
 	present: d => `${d} is already in the workspace, and the platform did not put it there`,
 	exclude: d => `${d} could not be kept out of the repository (.git/info/exclude)`,
+	unsafe: () =>
+		"the workspace's git settings would make the platform's git read beyond the repository (a partial clone, a promisor remote, an included file, or a .git that is a link, a file or shares another's settings)",
 };
 
 function inputPaths(directory: string, alias?: string): void {
@@ -990,7 +1094,7 @@ function inputPaths(directory: string, alias?: string): void {
  * did not make. Inside the workspace's repository it is listed in `.git/info/exclude`, so nothing the
  * platform commits from the workspace can take it.
  */
-function inputsGuard(directory: string): string {
+export function inputsGuard(directory: string): string {
 	const d = shellQuote(directory),
 		mark = shellQuote(`${directory}/${INPUTS_MARK}`),
 		line = shellQuote(`/${directory}/`);
@@ -1001,10 +1105,15 @@ function inputsGuard(directory: string): string {
 		`refuse() { echo "wlp:refuse $1"; exit 3; }`,
 		`if [ -L ${d} ]; then refuse symlink; fi`,
 		"if [ -e .git ]; then",
+		"	wlp_local_guard . >/dev/null || refuse unsafe",
 		`	if [ -n "$(plain_git ls-files -- ${d} | head -1)" ]; then refuse tracked; fi`,
 		`	if plain_git rev-parse -q --verify ${shellQuote(`HEAD:${directory}`)} >/dev/null 2>&1; then refuse committed; fi`,
-		"	exclude=$(plain_git rev-parse --git-path info/exclude) || refuse exclude",
-		'	mkdir -p -- "$(dirname -- "$exclude")" || refuse exclude',
+		// The repository's own .git (the guard refused a link, a file and a commondir), never a linked info or exclude,
+		// and an exclude only that is a regular file of its own: not a hard link to another, not a FIFO that would hang.
+		"	exclude=.git/info/exclude",
+		'	if [ -L .git/info ] || [ -L "$exclude" ]; then refuse exclude; fi',
+		"	mkdir -p -- .git/info || refuse exclude",
+		'	if [ -e "$exclude" ] && { [ ! -f "$exclude" ] || [ "$(stat -c %h -- "$exclude")" != 1 ]; }; then refuse unsafe; fi',
 		`	grep -qxF -- ${line} "$exclude" 2>/dev/null || printf '%s\\n' ${line} >> "$exclude" || refuse exclude`,
 		"fi",
 		`if [ -e ${d} ] && { [ ! -f ${mark} ] || [ -L ${mark} ]; }; then refuse present; fi`,
@@ -1173,7 +1282,8 @@ export async function cloneReadyBase(
 			`mirror=${mirrorPath(owner)}`,
 			'if mountpoint -q -- "$mirror" && exec 9<"$mirror" && flock -s -w 3 9 && [ -d "$mirror/repo.git/objects" ]; then',
 			`  printf '%s\\n' ${shellQuote(MIRROR_CONFIG)} | cmp -s - "$mirror/repo.git/config"`,
-			`  plain_git -c protocol.file.allow=always clone --quiet --no-local --branch ${shellQuote(branch)} -- "$mirror/repo.git" repo`,
+			// The platform's own mirror, by the file protocol, which plain_git allows none of.
+			`  ${GIT_ENV} GIT_ALLOW_PROTOCOL=file git ${LOCAL_FLAGS} -c protocol.file.allow=always clone --quiet --no-local --branch ${shellQuote(branch)} -- "$mirror/repo.git" repo`,
 			`  plain_git -C repo remote set-url origin ${shellQuote(url)}`,
 			"else",
 			`  ${GIT_ENV} ${PROXY_ENV} git ${SAFE_FLAGS} clone --quiet --branch ${shellQuote(branch)} -- ${shellQuote(url)} repo`,
@@ -1195,16 +1305,18 @@ export function refreshReadyClone(url: string, branch?: string, commit?: string)
 	return [
 		"set -eu",
 		CLONE_GIT_START,
+		// Only the fetch and ls-remote need the network; the rest is local git.
+		PLAIN_GIT,
 		"tree=$(pwd -P)",
-		'branch=$(git -C "$tree" symbolic-ref --short HEAD)',
+		'branch=$(plain_git -C "$tree" symbolic-ref --short HEAD)',
 		branch
 			? `test "$branch" = ${shellQuote(branch)}`
 			: `test "$(git ls-remote --symref -- ${shellQuote(url)} HEAD | head -1 | cut -f1)" = "ref: refs/heads/$branch"`,
-		'status=$(git -C "$tree" status --porcelain)',
+		'status=$(plain_git -C "$tree" status --porcelain)',
 		'test -z "$status"',
 		`git -C "$tree" fetch --quiet -- ${shellQuote(url)} "+refs/heads/$branch:refs/remotes/origin/$branch"`,
-		'git -C "$tree" merge --quiet --ff-only "refs/remotes/origin/$branch"',
-		`test "$(git -C "$tree" rev-parse HEAD)" = "${commit || '$(git -C "$tree" rev-parse "refs/remotes/origin/$branch")'}"`,
+		'plain_git -C "$tree" merge --quiet --ff-only "refs/remotes/origin/$branch"',
+		`test "$(plain_git -C "$tree" rev-parse HEAD)" = "${commit || '$(plain_git -C "$tree" rev-parse "refs/remotes/origin/$branch")'}"`,
 	].join("\n");
 }
 
@@ -1301,16 +1413,16 @@ export async function outgoingPatch(sandbox: SandboxHandle, pending?: PushAttemp
 		// Open the exchange file without following agent-owned symlinks. index-pack verifies
 		// object IDs and rebuilds the index inside a directory only the transport uid can write.
 		BRIDGE,
-		`(private=${shellQuote(handoverDirectory(pending?.id ?? "missing"))}; bridge pack) | ${GIT_ENV} git ${SAFE_FLAGS} --git-dir=repo index-pack --stdin --strict >/dev/null`,
+		`(private=${shellQuote(handoverDirectory(pending?.id ?? "missing"))}; bridge pack) | ${LOCAL_GIT} --git-dir=repo index-pack --stdin --strict >/dev/null`,
 		`sha=${pending ? commitId(pending.head) : "missing"}`,
 		...outgoingBoundaries(pending?.baseSha ?? null, pending?.pushed ?? null, '"$sha"'),
 		'git fsck --full --no-reflogs --no-dangling --no-progress "$sha" "$@" >/dev/null',
-		`git rev-list --no-commit-header --format='%T:.wlp-shots' "$sha" --not "$@" | ${GIT_ENV} git ${SAFE_FLAGS} --git-dir=repo cat-file --batch-check > shots`,
+		`git rev-list --no-commit-header --format='%T:.wlp-shots' "$sha" --not "$@" | ${LOCAL_GIT} --git-dir=repo cat-file --batch-check > shots`,
 		'if grep -qv " missing$" shots; then exit 1; fi',
 		`objects=$(${rangeDigest})`,
 		'patch="$private/patch"',
 		"status=0",
-		`GIT_NO_REPLACE_OBJECTS=1 git -c core.quotePath=false log -p -m --text --no-color --no-ext-diff --no-textconv --format='%H%n%B%x00' ${shellQuote(pending?.head ?? "")} --not "$@" -- 2>/dev/null | head -c ${limit} > "$patch" || status=$?`,
+		`git -c core.quotePath=false log -p -m --text --no-color --no-ext-diff --no-textconv --format='%H%n%B%x00' ${shellQuote(pending?.head ?? "")} --not "$@" -- 2>/dev/null | head -c ${limit} > "$patch" || status=$?`,
 		'bytes=$(wc -c < "$patch")',
 		`[ "$bytes" -lt ${limit} ] || exit 8`,
 		'[ "$status" = 0 ] || exit 1',

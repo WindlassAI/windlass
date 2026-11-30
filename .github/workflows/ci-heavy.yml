@@ -112,6 +112,11 @@ jobs:
           node-version: '22.22.2'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The platform's command sandbox for checks (server/src/sandbox/platform-checks.test.ts) runs bubblewrap here,
+      # which needs user namespaces; see the same setting for the Docker jobs below.
+      - run: |
+          command -v bwrap >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends bubblewrap; }
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: node scripts/ci-heavy.mjs run "$JOB"
         env:
           JOB: ${{ matrix.job }}

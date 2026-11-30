@@ -735,7 +735,7 @@ test("a work item's place says the rule and what to do, not a list of things to 
 	assert.equal(placeProblem({ place: "any-machine", harness: "claude" }, [machines.noClaude, machines.ready]), null);
 });
 
-test("a part of an agent with a sandbox of its own is placed in Open, and refused in Strict, where its Quick item may run", () => {
+test("a part of an agent with a sandbox of its own runs wherever its Quick item may: in Open unless its sandbox is chosen", () => {
 	const place = (id?: SandboxProfileId) =>
 		choosePlacement(
 			{
@@ -745,16 +745,26 @@ test("a part of an agent with a sandbox of its own is placed in Open, and refuse
 			{ preferred: { kind: "machine", machineId: machines.ready.machineId }, alternatives: [] },
 			{ machines: plannerMachines([machines.ready]), hostedProfiles: [], hostedCredentials: [] },
 		);
-	const open = place();
+	// Open first, where its work and its checks have the network, as before. The platform runs its checks in its own
+	// command sandbox in Strict (platform-checks.ts), so Strict, chosen, is no reason to refuse.
+	const first = place();
+	assert.equal("decision" in first && first.decision?.profile, "docker-hardened");
+	const open = place("docker-hardened");
 	assert.equal("decision" in open && open.decision?.profile, "docker-hardened");
 	const strict = place("docker-windlass-sandbox");
-	assert.equal(
-		"refused" in strict && strict.refused,
-		`${harnessName("codex")} runs only in Open isolation on “ready”. Choose Open isolation.`,
-	);
-	// A Quick item of Codex's still takes its sandbox, in Strict, first.
+	assert.equal("decision" in strict && strict.decision?.profile, "docker-windlass-sandbox");
 	const quick = availability({ agent: "codex", role: "quick", place: on(machines.ready), credentials: everything });
 	assert.equal(quick.ok && quick.profile, "docker-windlass-sandbox");
+	const repair = availability({ agent: "codex", role: "repair", place: on(machines.ready), credentials: everything });
+	assert.equal(repair.ok && repair.profile, "docker-hardened");
+	const chosen = availability({
+		agent: "codex",
+		role: "repair",
+		place: on(machines.ready),
+		credentials: everything,
+		profile: "docker-windlass-sandbox",
+	});
+	assert.ok(chosen.ok && chosen.notes.some(note => note.code === "checks_sandboxed"));
 });
 
 test("an agent that can file a review reviews, where it can build", () => {
