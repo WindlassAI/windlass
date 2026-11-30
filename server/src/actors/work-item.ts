@@ -205,6 +205,7 @@ import {
 	refuseWhileHeld,
 	releaseActor,
 } from "../import/hold.js";
+import { isRestoreInput, jsonColumn, type RestoreInput, restoreSingleton } from "../import/restore.js";
 
 /** What the item knows around the blueprint's `FactoryItem`. */
 export interface ItemMeta {
@@ -4805,8 +4806,19 @@ export const workItem = actor({
 	}),
 
 	// Only `user` creates an item. An actor made any other way stays without a row and removes itself on wake.
-	onCreate: async (c, input: ItemCreateInput | undefined) => {
+	onCreate: async (c, input: ItemCreateInput | RestoreInput | undefined) => {
 		try {
+			// An import: the item's own row, without its schedule id, and the hold (import/restore.ts). No effects are
+			// decided, no Jira issue activated, no source told.
+			if (isRestoreInput(input)) {
+				if (grantIsValid(input.grant, c.key, "workItem"))
+					await restoreSingleton(c, "workItem", "item", input, row => {
+						const data = jsonColumn(row, "data") as { item?: { id?: unknown }; meta?: { uid?: unknown } } | null;
+						if (row.id !== 1 || data?.item?.id !== c.key[1] || data.meta?.uid !== c.key[0]) return null;
+						return { ...row, due: null };
+					});
+				return;
+			}
 			if (!input || !grantIsValid(input.grant, c.key, "workItem") || input.item?.id !== c.key[1]) return;
 			let item = input.item;
 			const events: ItemEvent[] = [];

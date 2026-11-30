@@ -456,6 +456,7 @@
         "export-run": "tsx --test ../scripts/export-run-check.ts",
         "export-e2e": "tsx ../scripts/export-e2e.ts",
         "import-hold": "tsx --test ../scripts/import-hold-check.ts",
+        "import-restore": "tsx --test ../scripts/import-restore-check.ts",
         "import-hold-e2e": "tsx ../scripts/import-hold-e2e.ts"
       }
     },
