@@ -337,6 +337,13 @@ export class Executor extends MachineDocker {
 	agentScreenshots(harness: MachineHarness | undefined, asked: boolean) {
 		return this.screenshots && asked && (!harness || !!harnessShotsImage(harness));
 	}
+	/** The spare a create claims or a seed asks for, both read the same way: otherwise a seeded spare never matches its create. */
+	spareSpec(args: SpareSpec["args"]): SpareSpec {
+		return {
+			context: this.spareContext(),
+			args: { ...args, screenshots: this.agentScreenshots(args.harness, !!args.screenshots) },
+		};
+	}
 	private relayNonce(raw: string) {
 		return dockerOutput([
 			"inspect",
@@ -1215,6 +1222,7 @@ export class Executor extends MachineDocker {
 	): Promise<string> {
 		// Another create could have finished while this one waited for the image.
 		if (harness) this.requireHarness(profile, harness);
+		screenshots = this.agentScreenshots(harness, screenshots);
 		const existing = await this.existing(sessionId, profile, harness);
 		if (existing) return existing;
 		if (environmentBuild && this.spares.raws.length && !this.environmentFits(size))
@@ -1222,12 +1230,11 @@ export class Executor extends MachineDocker {
 		if (this.limits.maxSandboxes !== undefined && this.boxes.size >= this.limits.maxSandboxes)
 			throw new SandboxUserError("This machine has reached its own limit on kept sandboxes, set by --max-sandboxes.");
 		this.room();
-		const candidate = !privateData &&
+		const candidate =
+			!privateData &&
 			!environmentBuild &&
-			spare && {
-				context: this.spareContext(),
-				args: { spare, profile, harness, screenshots, size, prepared, mirrorRepo },
-			};
+			spare &&
+			this.spareSpec({ spare, profile, harness, screenshots, size, prepared, mirrorRepo });
 		const spec =
 			this.warmSpares && this.sessionVolumes && (this.limits.spares ?? 1) > 0 && validSpec(candidate)
 				? candidate
@@ -1260,18 +1267,12 @@ export class Executor extends MachineDocker {
 		const raw =
 			claimed ??
 			(harness
-				? await withLoginVolume(this, () =>
-						this.providerFor(harness).create({
-							...input,
-							harness,
-							screenshots: this.agentScreenshots(harness, screenshots),
-						}),
-					)
+				? await withLoginVolume(this, () => this.providerFor(harness).create({ ...input, harness, screenshots }))
 				: await this.provider.create({
 						...input,
 						fromSnapshot: prepared,
 						privateData: privateData || prepared?.privateData,
-						screenshots: this.screenshots && screenshots,
+						screenshots,
 						ownData: this.sessionVolumes,
 					}));
 		const id = externalId(this.identity.machineId, raw);
@@ -1333,17 +1334,14 @@ export class Executor extends MachineDocker {
 	seedSpare(session: string, id: string, spare: SpareRecipe, screenshots = false) {
 		const box = this.owned(id, session);
 		if (!box || !this.canReseed) return false;
-		const spec = {
-			context: this.spareContext(),
-			args: {
-				profile: box.profile,
-				harness: box.harness,
-				size: box.size ?? 1,
-				screenshots: this.agentScreenshots(box.harness, screenshots),
-				mirrorRepo: spare.connected?.repo,
-				spare,
-			},
-		};
+		const spec = this.spareSpec({
+			profile: box.profile,
+			harness: box.harness,
+			size: box.size ?? 1,
+			screenshots,
+			mirrorRepo: spare.connected?.repo,
+			spare,
+		});
 		if (!validSpec(spec)) return false;
 		this.spares.used(spec);
 		this.needsSpareSeed = false;
@@ -1477,7 +1475,8 @@ export class Executor extends MachineDocker {
 						...(this.spareSetupTimes && box.claim.setup && { readySetup: box.claim.setup }),
 					}),
 				...(box.harness ? { harness: box.harness } : {}),
-				...(this.agentScreenshots(box.harness, true) ? { screenshots: true } : {}),
+				// What this box was made from, not what a new one would be; a Windlass box from before boxes were labelled, as then.
+				...((handle.screenshots ?? (!box.harness && this.screenshots)) ? { screenshots: true } : {}),
 				...(this.canReseed && { needsSpareSeed: true as const }),
 				...(handle.ownData && this.sessionVolumes ? { ownData: true as const } : {}),
 				// A harness uses its credential relay for forwarded platform leases.

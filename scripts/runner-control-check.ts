@@ -1006,6 +1006,100 @@ try {
 		}
 	});
 
+	await checkControl(
+		"an agent's create asks its runner for the screenshots image where it has one, and claims the spare seeded for it",
+		async () => {
+			const machineId = "m_0123456789abcdef",
+				uid = "u_fixture",
+				raw = "0123456789ab",
+				id = `m${machineId}-${raw}`;
+			const { Executor } = await import("../runner/src/docker-executor.js");
+			const { spareKey, validSpec } = await import("../runner/src/warm-spares.js");
+			const { machineLayer } = await import("../server/src/sandbox/runner-layer.js");
+			const recipe = {
+				url: "https://example.org/r.git",
+				connected: {
+					repo: "42",
+					branch: "main",
+					commit: "c".repeat(40),
+					generation: "a".repeat(64),
+					command: "make deps",
+					timeoutMs: 3000,
+				},
+			};
+			const images = (agentShots: boolean) =>
+				Object.assign(globalThis, {
+					SANDBOX_IMAGE: "sha256:" + "0".repeat(64),
+					SHOTS_IMAGE_PIN: "fixture-shots",
+					HARNESS_IMAGES: { claude: "fixture-claude", ...(agentShots && { "claude-shots": "fixture-claude-shots" }) },
+				});
+			try {
+				// [asked for screenshots, the runner bundled with Claude Code's screenshots image, what the runner is asked]
+				for (const [asked, bundled, sent] of [
+					[true, true, true],
+					[false, true, undefined],
+					[true, false, undefined],
+				] as const) {
+					images(bundled);
+					const runner = new Executor({ uid, machineId }, {}, true, true);
+					Object.assign(runner, {
+						warmSpares: true,
+						sessionVolumes: true,
+						spareReseed: true,
+						dockerHealth: { ok: true },
+					});
+					// The spare the first Claude Code session seeds, as its turn resumes (agent-session/sandbox.ts).
+					runner.boxes.set(id, {
+						raw,
+						sessionId: "s_first",
+						state: "running",
+						profile: "docker-hardened",
+						harness: "claude",
+						usedAt: 0,
+						busy: 0,
+						workspaceChecked: true,
+					});
+					assert.equal(runner.seedSpare("s_first", id, recipe, asked), true);
+					const seeded = runner["spares"].recipe!;
+					// The next session's create, through the server's runner layer, as the runner receives it.
+					let received: Args<"create"> | undefined;
+					const link = {
+						who: { uid, sessionId: "s_next", machineId },
+						facts: async () => ({ report: runner.report() }),
+						again: async (name: "create", args: Args<"create">) => {
+							assert.ok(validArgs(name, args));
+							received = args;
+							return id;
+						},
+					};
+					await machineLayer(link as never, {} as never).sandboxes.create({
+						uid,
+						sessionId: "s_next",
+						profile: "docker-hardened",
+						harness: "claude",
+						screenshots: asked,
+						mirrorRepo: "42",
+						spareRecipe: async () => recipe,
+					});
+					assert.equal(received?.screenshots, sent, `asked ${asked}, bundled ${bundled}`);
+					assert.equal(received?.spare?.url, recipe.url);
+					const claimed = runner.spareSpec({
+						spare: received!.spare!,
+						profile: received!.profile,
+						harness: received!.harness,
+						screenshots: received!.screenshots,
+						size: received!.size,
+						mirrorRepo: received!.mirrorRepo,
+					});
+					assert.ok(validSpec(claimed));
+					assert.equal(spareKey(claimed), spareKey(seeded), `the spare matches: asked ${asked}, bundled ${bundled}`);
+				}
+			} finally {
+				images(false);
+			}
+		},
+	);
+
 	await checkControl("an idle stop reports the paused sandbox immediately", async () => {
 		const machineId = "m_0123456789abcdef";
 		Object.assign(globalThis, { SANDBOX_IMAGE: "sha256:" + "0".repeat(64) });

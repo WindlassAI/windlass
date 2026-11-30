@@ -118,6 +118,8 @@ export class DockerSandboxHandle implements TurnSandbox {
 		/** The image the container was made from (`SandboxHandle.image`). */
 		readonly image?: string,
 		session?: string,
+		/** Made from the screenshots image; absent for a container made before each was labelled with its image. */
+		readonly screenshots?: boolean,
 	) {
 		markTurnSandbox(this);
 		// The user names the lease in the relay, whose ceiling per user counts by it.
@@ -379,7 +381,8 @@ export class DockerSandboxHandle implements TurnSandbox {
 
 interface Inspected {
 	session?: string;
-	screenshots: boolean;
+	/** Made from the screenshots image; absent for a container made before each was labelled with its image. */
+	screenshots?: boolean;
 	snapshot?: SnapshotSource;
 	/** The Docker image id the container was made from. */
 	image?: string;
@@ -619,7 +622,8 @@ export class DockerSandboxes implements Sandboxes {
 			session: labels[LABEL + ".session"],
 			ownData,
 			sharedData: ownName !== undefined && SESSION_VOLUME_PROFILES.includes(profile) && data !== undefined && !ownData,
-			screenshots: labels[variantLabel] === "shots",
+			// Absent on a container made before every one was labelled with its image.
+			screenshots: variantLabel in labels ? labels[variantLabel] === "shots" : undefined,
 			snapshot: sourceFromLabels(labels),
 			memory: Number(memory),
 			image: /^sha256:[a-f0-9]{64}$/.test(image ?? "") ? image : undefined,
@@ -796,12 +800,13 @@ export class DockerSandboxes implements Sandboxes {
 				"--label",
 				`${LABEL}.profile=${input.profile}`,
 				...(this.machine === "" ? [] : ["--label", `${MACHINE_LABEL}=${this.machine}`]),
+				// The image it was made from, which a connect reports (`DockerSandboxHandle.screenshots`) and a snapshot keeps.
+				"--label",
+				variantLabel + "=" + (screenshots ? "shots" : "base"),
 				...(selected && input.fromSnapshot
 					? [
 							"--label",
 							candidateLabel + "=" + (input.fromSnapshot.writer ? selected.key : ""),
-							"--label",
-							variantLabel + "=" + (screenshots ? "shots" : "base"),
 							"--label",
 							attemptLabel + "=" + input.fromSnapshot.attempt,
 						]
@@ -1001,7 +1006,7 @@ export class DockerSandboxes implements Sandboxes {
 		const name = containerName(id);
 		// Re-resolve the selected pin: a mutable tag may have moved during setup.
 		const base = found.screenshots ? this.shotsImage : this.image;
-		return this.snapshots(base, found.screenshots).save(name, found.uid, found.profile, source);
+		return this.snapshots(base, found.screenshots === true).save(name, found.uid, found.profile, source);
 	}
 
 	async sweepSnapshots(retained: (uid: string) => Promise<ReadonlySet<string> | null>) {
@@ -1091,6 +1096,7 @@ export class DockerSandboxes implements Sandboxes {
 			() => this.limits().free,
 			found.image,
 			found.session,
+			found.screenshots,
 		);
 	}
 
