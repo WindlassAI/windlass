@@ -117,7 +117,7 @@ const raw = (id: "claude" | "codex" | "opencode", signIn: Raw["signIn"], extra: 
 
 /** Machines as the runner reports them; each is listed for the account by the server (`listedHarness`). */
 const MACHINES: Record<string, { report: Raw[]; warnings?: MachineSummary["warnings"] }> = {
-	"Codex signed in there, Claude Code not": {
+	"one agent signed in there, the other not": {
 		report: [raw("codex", "token", { method: "chatgpt" }), raw("claude", "none")],
 	},
 	"no agent signed in there": { report: [raw("codex", "none"), raw("claude", "none")] },
@@ -125,7 +125,7 @@ const MACHINES: Record<string, { report: Raw[]; warnings?: MachineSummary["warni
 		report: [raw("codex", "token", { method: "chatgpt" }), raw("claude", "token"), raw("opencode", "token")],
 	},
 	"an outdated runner": { report: [raw("codex", "none"), raw("claude", "none")], warnings: [{ kind: "outdated" }] },
-	"Codex missing there": { report: [raw("claude", "none")] },
+	"an agent missing there": { report: [raw("claude", "none")] },
 };
 
 function listedMachine(name: string, saved: ModelProvider[], plans: PlanProvider[]): MachineSummary {
@@ -404,7 +404,7 @@ test("an outdated runner, or an agent missing from the machine, is refused at th
 		repo: false,
 	});
 	assert.ok(!verdict.ok && "refused" in old && old.refused === refusalText(verdict));
-	const missing = listedMachine("Codex missing there", [], ["anthropic", "openai"]);
+	const missing = listedMachine("an agent missing there", [], ["anthropic", "openai"]);
 	const absent = whatPays(account, { agent: "codex", place: { kind: "machine", machine: missing }, at: NOW });
 	assert.ok("refused" in absent && absent.at === "launch", JSON.stringify(absent));
 });
