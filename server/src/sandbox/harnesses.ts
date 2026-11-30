@@ -61,8 +61,20 @@ export interface HarnessCapabilities {
 	projectServerApproval: boolean;
 	/** The user's saved checks, run before the turn is called done: by Windlass as required checks, or by the platform between the agent's prompts (platform-checks.ts). */
 	checks: "required" | "platform";
-	/** Named variables withheld from commands, and credential-looking ones passed to them (`withholdEnv`, `passEnv`). */
-	envLists: boolean;
+	/**
+	 * How a building turn's saved secrets reach its commands: in the engine's own environment, with their names for
+	 * it to pass to the commands it sandboxes ("pass-list": `passEnv`), or in the agent's environment, which its
+	 * commands inherit ("inherited").
+	 */
+	savedSecrets: "pass-list" | "inherited";
+	/**
+	 * The variables the agent reads as its own sign-in. A saved secret of such a name is not put in its environment
+	 * (`withoutOwnSignIn`, repo-secrets.ts), and the timeline says so: with it the agent would stop paying through
+	 * the platform's relay. None of
+	 * these agents has a setting that gives a variable to its commands and not to itself without writing the value
+	 * to a file or into its configuration, so its commands do not get it either.
+	 */
+	ownSignIn: readonly string[];
 	/** A home of the session's own for its commands. */
 	sessionHome: boolean;
 	/**
@@ -135,7 +147,10 @@ export const WINDLASS_CAPABILITIES: HarnessCapabilities = Object.freeze({
 	userServers: "config-file",
 	projectServerApproval: true,
 	checks: "required",
-	envLists: true,
+	savedSecrets: "pass-list",
+	// Its key variable for each provider (hosted-keys.ts). It reads the one of the provider its turn names, so only
+	// the one a key-paid turn sets is withheld (sandbox/turn.ts); on a plan it signs in with none of them.
+	ownSignIn: ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"],
 	sessionHome: true,
 	usage: "tokens",
 	models: "account",
@@ -165,7 +180,8 @@ const ACP_BASE: HarnessCapabilities = Object.freeze({
 	userServers: { withheld: "it has not been shown to take them safely" },
 	projectServerApproval: false,
 	checks: "platform",
-	envLists: false,
+	savedSecrets: "inherited",
+	ownSignIn: [],
 	sessionHome: false,
 	usage: "context",
 	models: "harness",
@@ -264,6 +280,8 @@ export const CLAUDE: AcpProfile = {
 		backups: true,
 		reportScreenshots: true,
 		userServers: { withheld: "its image allows only the platform's MCP server" },
+		// Claude Code ranks it above the plan's token.
+		ownSignIn: ["ANTHROPIC_API_KEY"],
 	}),
 	keyProviders: ["anthropic"],
 	planProviders: ["anthropic"],
@@ -331,6 +349,14 @@ export const OPENCODE: AcpProfile = {
 		backups: true,
 		reportScreenshots: true,
 		userServers: { via: "session-new", unaskedOnly: "it cannot be made to ask" },
+		// OpenCode takes a provider's key from the environment for each provider the platform pays it through.
+		ownSignIn: [
+			"ANTHROPIC_API_KEY",
+			"OPENAI_API_KEY",
+			"GEMINI_API_KEY",
+			"GOOGLE_GENERATIVE_AI_API_KEY",
+			"OPENROUTER_API_KEY",
+		],
 	}),
 	ownTools: OPENCODE_OWN_TOOLS,
 	keyProviders: MODEL_PROVIDERS,
@@ -366,6 +392,7 @@ export const CODEX: AcpProfile = {
 		reportScreenshots: true,
 		// Its image allows the platform's server only (requirements.toml, docs/codex.md).
 		userServers: { withheld: "its image allows only the platform's MCP server" },
+		ownSignIn: ["OPENAI_API_KEY"],
 	}),
 	keyProviders: ["openai"],
 	planProviders: ["openai"],
@@ -959,7 +986,6 @@ export function sessionCapabilities(id: HarnessId | undefined): SessionCapabilit
 		cancelCall: caps.cancelCall,
 		usage: caps.usage,
 		checks: caps.checks,
-		envLists: caps.envLists,
 		platformTools: caps.platformTools,
 		reportScreenshots: caps.reportScreenshots,
 		models: caps.models,

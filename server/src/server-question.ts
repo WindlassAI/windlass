@@ -39,7 +39,7 @@
  * web/src/api/mock.ts repeats these texts for the web app's mock.
  */
 
-import type { EgressMode, PersonalServerReach, QuestionChoice, SandboxProfile, SecretScope } from "./contract.js";
+import type { EgressMode, PersonalServerReach, QuestionChoice, SandboxProfile } from "./contract.js";
 import type { TurnServerOutcome, TurnServerQuestion } from "./sandbox/api.js";
 import type { ApprovalProject } from "./server-approvals.js";
 
@@ -61,7 +61,7 @@ export interface ServerQuestionContext {
 	 * variable a definition reads. Null for a session that is not on a repository of the GitHub
 	 * connection, which can have none. Absent where it is not known (the panel's words need none).
 	 */
-	secrets?: Array<{ name: string; scope: SecretScope }> | null;
+	secrets?: Array<{ name: string }> | null;
 	/**
 	 * The names of the account's secrets this session's turn is handed (account-secrets.ts): those no
 	 * secret of the repository has the name of. Absent where there are none, or it is not known.

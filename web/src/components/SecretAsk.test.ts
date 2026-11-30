@@ -42,7 +42,7 @@ const WHY =
 	'Needed for the test. <img src=x onerror="alert(1)"> **bold** [click](https://evil.example/steal) <b>now</b>';
 const request = { name: "RESEND_API_KEY", why: WHY };
 const NOTICE =
-	"This request came from inside the agent's sandbox; a program there, not only the agent, could have made it.\nIf supplied, this will be saved for this repository with agent scope. <b>**not bold**</b>";
+	"This request came from inside the agent's sandbox; a program there, not only the agent, could have made it.\nIf supplied, this will be saved for this repository: its agents will have it. <b>**not bold**</b>";
 
 function render(patch: Partial<SecretAskProps> = {}) {
 	const props: SecretAskProps = {
@@ -146,7 +146,7 @@ describe("the reason", () => {
 		);
 		const account = host.querySelector(".secret-ask-account.callout-warn");
 		expect(account?.textContent).toContain("Saved for your account, not one repository.");
-		expect(account?.textContent).toContain("Every agent of yours can read it");
+		expect(account?.textContent).toContain("Every agent of yours gets it.");
 		expect(field().getAttribute("aria-describedby")).toContain(account!.id);
 		expect(account!.compareDocumentPosition(field()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
@@ -363,7 +363,6 @@ describe("a save the server refuses as secret_exists", () => {
 		const saving = user.saveRepositorySecret(7101, {
 			name: "RESEND_API_KEY",
 			value: "re_other_0e9d1c2b3a4f",
-			scope: "agent",
 		});
 		await vi.advanceTimersByTimeAsync(1000);
 		await saving;

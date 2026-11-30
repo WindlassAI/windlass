@@ -696,7 +696,7 @@ export function secretRequestNotice(sandbox: boolean, account: boolean): string 
 		: "This request came through the agent's host tool connection.";
 	const scope = account
 		? "If supplied, this will be saved for your account: every agent of yours will have it."
-		: "If supplied, this will be saved for this repository with agent scope.";
+		: "If supplied, this will be saved for this repository: its agents will have it.";
 	return source + "\n" + scope;
 }
 

@@ -1059,7 +1059,7 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 					name: "RESEND_API_KEY",
 					why: "The release script sends the notes through Resend, and its integration test calls the API. Without the key the test is skipped, so the email step would ship unverified.",
 					notice:
-						"This request came from inside the agent's sandbox; a program there, not only the agent, could have made it.\nIf supplied, this will be saved for this repository with agent scope.",
+						"This request came from inside the agent's sandbox; a program there, not only the agent, could have made it.\nIf supplied, this will be saved for this repository: its agents will have it.",
 				},
 			},
 			run: {

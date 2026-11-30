@@ -1,7 +1,7 @@
 // Opening the session's sealed secrets and the redactor built from them.
 import { snapshotsFor, config } from "../../config.js";
-import { type OpenedAccountSecret, ACCOUNT_SECRET_PROJECT } from "../../account-secrets.js";
-import { type OpenedSecret, openSecret, SecretRedactor, type Redactor } from "../../repo-secrets.js";
+import { ACCOUNT_SECRET_PROJECT } from "../../account-secrets.js";
+import { type OpenedSecret, handedOver, openSecret, SecretRedactor, type Redactor } from "../../repo-secrets.js";
 import { setupProjectOf } from "../../setup-command.js";
 import { serverSealer } from "../../signin/seal.js";
 import { secretsActor } from "../internal.js";
@@ -38,7 +38,6 @@ export async function readSecrets(c: Ctx, meta: SessionMeta, turn: number | null
 			try {
 				opened.push({
 					name: secret.name,
-					scope: secret.scope,
 					value: openSecret(sealer, meta.uid, project.key, secret.name, secret.sealed),
 				});
 			} catch {
@@ -54,13 +53,12 @@ export async function readSecrets(c: Ctx, meta: SessionMeta, turn: number | null
 			`${closed.length === 1 ? `The secret ${closed[0]}` : `The secrets ${closed.join(", ")}`} saved for ${project.label} could not be opened by this server, so ${closed.length === 1 ? "it is" : "they are"} not handed over. Save ${closed.length === 1 ? "it" : "them"} again under Secrets in the session's panel.`,
 		);
 	}
-	const account: OpenedAccountSecret[] = [];
+	const account: OpenedSecret[] = [];
 	const shut: string[] = [];
 	for (const secret of sealed.account?.secrets ?? []) {
 		try {
 			account.push({
 				name: secret.name,
-				scope: secret.scope,
 				value: openSecret(sealer, meta.uid, ACCOUNT_SECRET_PROJECT, secret.name, secret.sealed),
 			});
 		} catch {
@@ -84,14 +82,16 @@ export async function readSecrets(c: Ctx, meta: SessionMeta, turn: number | null
 	if (capabilitiesOf(meta.harness).events === "acp" && (closed.length || shut.length))
 		throw new TurnProblem("The platform could not read all saved values to redact the harness session.");
 	// Every value is taken out of what is shown, also one of the account's that a secret of the repository stands in for.
+	const repository = handedOver(opened);
+	const own = handedOver(account);
 	return {
 		unopened: turn === null ? unopened : [],
-		requestedNames: sealed.requestedNames,
+		reserved: [...new Set([...repository.reserved, ...own.reserved])],
 		snapshotSetup: project && sealed.project === project.key ? sealed.snapshotSetup : undefined,
 		environment: project && sealed.project === project.key ? sealed.environment : undefined,
 		screenshots: sealed.screenshots === true,
-		opened: sealed.redactOnly ? [] : opened,
-		account: sealed.redactOnly ? [] : account,
+		opened: sealed.redactOnly ? [] : repository.given,
+		account: sealed.redactOnly ? [] : own.given,
 		servers: (sealed.account?.servers ?? []).map(({ name, definition, unasked }) => ({ name, definition, unasked })),
 		checks: project && sealed.project === project.key ? (sealed.checks ?? []) : [],
 		...(sealed.network !== undefined && {

@@ -276,13 +276,6 @@ class Conversation {
 							this.requireActive();
 							options.secretEnv = { ...secrets, ...credentials.env };
 							if (box.harness === "opencode") argv = ["env", "-u", "WLP_SESSION_BEARER", ...argv];
-							if (box.harness === "claude")
-								argv = [
-									"env",
-									"-u",
-									keys.anthropic && !plan ? "CLAUDE_CODE_OAUTH_TOKEN" : "ANTHROPIC_API_KEY",
-									...argv,
-								];
 						}
 						p = h.start(argv, options, op.args.tag);
 					} catch (error) {

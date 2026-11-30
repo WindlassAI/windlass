@@ -76,7 +76,6 @@ import type {
 	RepositorySetup,
 	RepositoryView,
 	SavedRepository,
-	SecretScope,
 } from "./repository.js";
 import type { AcpContext, LiveDelta, ModelKeySpend, NetworkBlockedItem, TimelineItem, TurnUsage } from "./timeline.js";
 import type { BillingPeriod, BillingView, UsageNumbers, UsageView } from "./usage.js";
@@ -180,18 +179,13 @@ export interface UserActions extends SlackSettingsActions, LinkedAccountsActions
 	/** Return metadata. Secret values stay on the server. */
 	repositorySecrets(input: { repositoryId: GithubId }): Promise<RepositorySecrets>;
 	/**
-	 * Saves a secret of a repository. With `value`: a new secret, or a new value for the one of that
-	 * name. Without: only the scope of the one of that name is changed. It reaches a setup command in
-	 * sandboxes made from then on, and Windlass from each session's next turn. Throws a UserError with
-	 * code `bad_secret` for a name or value that cannot be saved, `too_many_secrets` at
-	 * MAX_SECRETS_PER_REPOSITORY, and `secret_not_found` for a scope change of a name that is not saved.
+	 * Saves a secret of a repository: a new one, or a new value for the one of that name. It reaches a setup
+	 * command in sandboxes made from then on, and agents from each session's next turn. Throws a UserError with
+	 * code `bad_secret` for a name or value that cannot be saved and `too_many_secrets` at
+	 * MAX_SECRETS_PER_REPOSITORY. A call with no value changes nothing, and a `scope` is ignored: secrets had two
+	 * scopes once, and an older client may still send either.
 	 */
-	saveRepositorySecret(input: {
-		repositoryId: GithubId;
-		name: string;
-		value?: string;
-		scope: SecretScope;
-	}): Promise<RepositorySecrets>;
+	saveRepositorySecret(input: { repositoryId: GithubId; name: string; value: string }): Promise<RepositorySecrets>;
 	/** Deletes a secret of a repository. A sandbox whose setup command already had it keeps what that command made of it. */
 	deleteRepositorySecret(input: { repositoryId: GithubId; name: string }): Promise<RepositorySecrets>;
 	/** Local settings survive loss of GitHub access. */
@@ -266,13 +260,11 @@ export interface UserActions extends SlackSettingsActions, LinkedAccountsActions
 	/** The names and times of the account's secrets. No value. */
 	accountSecrets(): Promise<AccountSecrets>;
 	/**
-	 * Saves a secret of the account, as `saveRepositorySecret` saves a repository's. With `value`: a
-	 * new one, or a new value for the one of that name. Without: only the scope of the one of that
-	 * name is changed. It holds from each session's next turn. Throws a UserError with code
-	 * `bad_secret` for a name or value that cannot be saved, `too_many_secrets` at
-	 * `AccountSettings.limits.secrets`, and `secret_not_found` for a scope change of a name that is not saved.
+	 * Saves a secret of the account, as `saveRepositorySecret` saves a repository's. It holds from each session's
+	 * next turn. Throws a UserError with code `bad_secret` for a name or value that cannot be saved and
+	 * `too_many_secrets` at `AccountSettings.limits.secrets`.
 	 */
-	saveAccountSecret(input: { name: string; value?: string; scope: SecretScope }): Promise<AccountSecrets>;
+	saveAccountSecret(input: { name: string; value: string }): Promise<AccountSecrets>;
 	deleteAccountSecret(input: { name: string }): Promise<AccountSecrets>;
 	listSessions(): Promise<SessionSummary[]>;
 	createSession(input: CreateSessionInput): Promise<SessionSummary>;
@@ -513,7 +505,7 @@ export interface AgentSessionActions {
 	 * first. `limit` asks for fewer items. Throws a UserError with code `bad_input` for a `before` or `limit` that is no positive whole number.
 	 */
 	timelineBefore(input: { before: number; limit?: number }): Promise<TimelinePage>;
-	/** Create the missing secret at agent scope and continue. A name saved since the request returns secret_exists.
+	/** Save the missing secret and continue. A name saved since the request returns secret_exists.
 	 * A failed item save reopens the question with its error and a new id. */
 	setRequestedSecret(input: SetRequestedSecretInput): Promise<void>;
 	/**

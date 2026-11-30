@@ -234,6 +234,8 @@ export class StandInRunner {
 
 	/** Messages received by the in-process fixture, for assertions about cancellation and steering. */
 	readonly acpInput: string[] = [];
+	/** The protected environment each start of the fixture agent was given: what its commands would inherit. */
+	readonly acpStarts: Array<{ sessionId: string; secretEnv: Record<string, string> }> = [];
 
 	readonly fake = new FakeRunner();
 	id!: { uid: string; machineId: string };
@@ -543,6 +545,7 @@ export class StandInRunner {
 				const isEngine = op.args.argv[0] === "windlass" && op.args.argv[1] === "acp";
 				let engine: AgentProcess | null;
 				if (op.args.argv[0] === "wlp-claude-acp" && box.harness === "claude" && this.options.claude) {
+					this.acpStarts.push({ sessionId, secretEnv: { ...op.args.options?.secretEnv } });
 					const agent = new FakeAcpAgent(line => {
 						if (this.options.onAcpUpdate && JSON.parse(line).method === "session/update") this.options.onAcpUpdate();
 						channel.output(op.id, 1, line);

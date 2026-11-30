@@ -1083,7 +1083,6 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 			await user.saveRepositorySecret({
 				repositoryId: harbor.id,
 				name: "TEST_VALUE",
-				scope: "agent",
 				value: "fixture-secret-value",
 			});
 			const item = await user.createItem({
@@ -1585,7 +1584,6 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 				await user.saveRepositorySecret({
 					repositoryId: harbor.id,
 					name: "SETUP_FIXTURE",
-					scope: "setup",
 					value: "fixture-only",
 				});
 				const base = standin.branchHead(harbor, "main")!;
@@ -2445,18 +2443,15 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 				await user.saveRepositorySecret({
 					repositoryId: harbor.id,
 					name: "BUILD_ONLY",
-					scope: "agent",
 					value: "fixture-builder-only-value",
 				});
 				await user.saveRepositorySecret({
 					repositoryId: harbor.id,
 					name: "SETUP_ONLY",
-					scope: "setup",
 					value: "fixture-setup-only-value",
 				});
 				await user.saveAccountSecret({
 					name: "ACCOUNT_ONLY",
-					scope: "agent",
 					value: "fixture-account-only-value",
 				});
 				// Saved to ask, as before new servers ran their tools without asking: the reviewer gets none either way.
@@ -2545,9 +2540,9 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 				assert(
 					setup?.kind === "platform" &&
 						setup.text.includes("SETUP_ONLY") &&
-						!setup.text.includes("BUILD_ONLY") &&
+						setup.text.includes("BUILD_ONLY") &&
 						!setup.text.includes("ACCOUNT_ONLY"),
-					"reviewer setup secret scopes differ",
+					"the reviewer's setup was not handed the repository's secrets, or was handed the account's",
 				);
 				assert(
 					view.review?.state === "filed" && view.review.recommendation === "approve" && view.reviews.length === 1,
@@ -6668,10 +6663,9 @@ try {
 				}),
 			"item_conflict",
 		);
-		// A setup-only account value appeared after the question was shown. It must also prevent a repository shadow.
+		// An account value appeared after the question was shown. It must also prevent a repository shadow.
 		await user.saveAccountSecret({
 			name: q.secret.name,
-			scope: "setup",
 			value: randomBytes(32).toString("hex"),
 		});
 		await refused(
@@ -6684,10 +6678,6 @@ try {
 				reopened.id !== q.id &&
 				reopened.text.includes("already exists for this account"),
 			"save conflict did not reopen the question with the error",
-		);
-		assert(
-			(await user.accountSecrets()).secrets.some(s => s.name === q.secret!.name && s.scope === "setup"),
-			"save widened the existing scope",
 		);
 		await user.deleteAccountSecret({ name: q.secret.name });
 		await refused(
@@ -6705,7 +6695,7 @@ try {
 		);
 		const list = await user.repositorySecrets({ repositoryId: harbor.id });
 		assert(
-			list.secrets.some(s => s.name === q.secret!.name && s.scope === "agent"),
+			list.secrets.some(s => s.name === q.secret!.name),
 			"repository secret missing",
 		);
 		const pull = standin.pulls.find(p => p.repository === harbor.id && p.number === view.pullRequest?.number);
@@ -6723,7 +6713,7 @@ try {
 		const profile = "docker-hardened",
 			name = "SERVICE_TOKEN";
 		for (const store of ["repository", "account"] as const) {
-			const fixture = { profile, name, scope: "setup" as const, value: randomBytes(32).toString("hex") };
+			const fixture = { profile, name, value: randomBytes(32).toString("hex") };
 			if (store === "repository") await user.saveRepositorySecret({ repositoryId: harbor.id, ...fixture });
 			else await user.saveAccountSecret(fixture);
 			try {
@@ -6755,7 +6745,7 @@ try {
 				else await user.deleteAccountSecret({ name });
 			}
 		}
-		return "both setup-only names were refused";
+		return "both saved names were refused";
 	});
 
 	await check("ask-secret: skip and give up", async () => {
@@ -6798,7 +6788,7 @@ try {
 		const session = client.agentSession.get([auth.profile.uid, created.id], { params: { token: auth.token } });
 		for (const [name, refusal] of [
 			["FIRST_TOKEN", null],
-			["GITHUB_TOKEN", "cannot be requested"],
+			["ANTHROPIC_BASE_URL", "cannot be requested"],
 			["SECOND_TOKEN", null],
 			["THIRD_TOKEN", "three questions have already been recorded"],
 			["FOURTH_TOKEN", "three questions have already been recorded"],
@@ -6849,7 +6839,6 @@ try {
 		const name = request.name;
 		const saved = await user.saveAccountSecret({
 			name,
-			scope: "agent",
 			value: randomBytes(32).toString("hex"),
 		});
 		await refused(
@@ -6877,7 +6866,7 @@ try {
 		);
 		const list = await user.accountSecrets();
 		assert(
-			!snapshot.secretRequest && list.secrets.some(s => s.name === request.name && s.scope === "agent"),
+			!snapshot.secretRequest && list.secrets.some(s => s.name === request.name),
 			"the account request was not fulfilled",
 		);
 		assert(

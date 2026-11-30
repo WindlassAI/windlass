@@ -154,14 +154,14 @@ A name has 1 to 64 printable characters. The runner saves it and uses it again w
 A machine runs the agents you start on it. It receives what they need, and nothing once it is removed:
 
 - your repository's files;
-- the saved secrets each agent is allowed, while **Send saved secrets to this machine** is on;
+- your saved secrets, while **Send saved secrets to this machine** is on;
 - a plan's token for each turn a plan pays for: a Claude plan's, or a ChatGPT access token, which lasts about an hour. It goes to a relay on the machine for that turn and never into the agent's container or onto the disk. See [Plans on your machine](#plans-on-your-machine).
 
 The platform does not control this machine. What a session there shows of checks and changes is what the machine reports. See [Sandboxes and security](/docs/security#on-your-machine) for what the platform can and cannot do there.
 
 ### Saved secrets
 
-Each machine has the switch **Send saved secrets to this machine**. It is on for a new machine. When it is on, each turn of an agent there gets the saved secrets it is allowed, the repository's and the account's. Turned off, none are sent, and whatever needs one fails on this machine. A change holds from each agent's next turn.
+Each machine has the switch **Send saved secrets to this machine**. It is on for a new machine. When it is on, each turn of an agent there gets the saved secrets, the repository's and the account's. Turned off, none are sent, and whatever needs one fails on this machine. A change holds from each agent's next turn.
 
 ## Run agents on it
 
@@ -322,7 +322,7 @@ Codex has one mode, **Container access**: commands run as `agent` in the session
 
 Codex ignores a repository's own Codex settings (`.codex/`), and a repository's setup command cannot change Codex's settings. Codex builds Quick work items: see [Codex items](/docs/factory#codex-items).
 
-None of these agents has a tool to publish: open the pull request from the session panel. None gets your saved secrets.
+None of these agents has a tool to publish: open the pull request from the session panel. Each gets your saved secrets while **Send saved secrets to this machine** is on.
 
 ## What pays on your machine
 

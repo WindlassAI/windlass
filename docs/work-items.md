@@ -270,9 +270,9 @@ as well as an item's:
   changed path run (Bun.Glob, as Windlass reads them: `*` within a directory, `**` at any depth), every one
   where git cannot say what changed. None saved: nothing runs, and the turn is `none_set`.
 - **How.** `sandbox/platform-checks.ts` runs each with `sandbox.run` (`bash -c`) in the session's
-  directory, as the agent's user, for its `timeoutSeconds` (120 when unset), in the saved order, with no
-  saved secret: these agents' own commands get none either. Saved values are taken out of the output, also
-  split over two pieces of it.
+  directory, as the agent's user, for its `timeoutSeconds` (120 when unset), in the saved order, with the
+  turn's saved secrets as the agent's commands have them. Saved values are taken out of the output, also split
+  over two pieces of it.
 - **Sending back.** A failing check (or one that timed out) sends the agent one more `session/prompt` in the
   same platform turn. The prompt says it is the platform's, and fences each failing check's command and the
   end of its output as data (`fence`/`data` of `factory/reviewer-task.ts`: no line of it can close the fence).
@@ -353,8 +353,9 @@ So each tool served this way has to be bounded when such a process calls it:
   decided from the checks and CI. The worst is a wrong report, which the agent's own later call replaces.
 - `ask_person` puts one question per turn to the person, with the same redaction and hidden-character
   stripping. The person's answer goes to the next turn. The budget and turn backstop bound the run.
-- `request_secret` asks for a missing variable by name. The person can save the value for the next turn
-  or continue without it. The builder cannot request another secret once the run has had three questions.
+- `request_secret` asks for a variable that is not saved yet, by name. The person can save the value for the
+  next turn or continue without it. It is saved for the repository (the account
+  where the session has none), and reaches every later turn and session as any saved secret does. The builder cannot request another secret once the run has had three questions.
 - `push` commits the workspace and pushes it to the session's own branch, which the platform names. A
   call that names another branch is refused, however it spells it, and nothing else in a call is read but
   the commit message: no ref, force, lease or remote. The token is the platform's, minted for the one
@@ -550,7 +551,7 @@ cd server && npx tsx ../scripts/mcp-check.ts                                    
 With `WLP_FACTORY_REVIEWER=on`, top-level items get a separate reviewer session using the
 builder's place, profile, agent and model. Feature parts are reviewed together on the feature PR.
 The reviewer sets up on the pinned base and inspects the exact pushed head. Setup receives the
-permitted setup secrets. Review commands follow the reviewer's profile. It reads the task,
+repository's secrets. Review commands follow the reviewer's profile. It reads the task,
 evidence, builder's report and owner's decisions; both sessions count toward the item's budget.
 
 A single item's blocking findings go back to its builder, then through checks, CI and review again.

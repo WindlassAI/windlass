@@ -900,7 +900,6 @@ function SecretQuestion({
 			}
 			request={secret}
 			repository={`${view.repository.owner}/${view.repository.name}`}
-			shared={view.agent !== undefined && view.agent.harness !== "windlass"}
 			offline={acting.busy !== null}
 			failure={failure}
 			onAdd={async value => {

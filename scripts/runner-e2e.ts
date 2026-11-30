@@ -260,7 +260,7 @@ async function serverNode(): Promise<void> {
 	userActions.internalSessionSecrets = async (c, id) => {
 		const sealed = await readSecrets(c, id);
 		if (existsSync(join(process.env.RIVETKIT_STORAGE_PATH!, "unreadable-secret"))) {
-			sealed.account!.secrets.push({ name: "TEST", scope: "setup", sealed: "unreadable" });
+			sealed.account!.secrets.push({ name: "TEST", sealed: "unreadable" });
 		}
 		return sealed;
 	};
@@ -1441,6 +1441,80 @@ async function claudeChecks(
 			const back = await fetch(github.authorize("ada", url), { redirect: "manual" });
 			await user.githubComplete(back.headers.get("location")!.split("#github=")[1]!);
 			await check(
+				"Claude's commands get a saved secret on a session's first turn, and none with the machine's switch off",
+				async () => {
+					const value = randomBytes(16).toString("hex");
+					await user.saveRepositorySecret({ repositoryId: repo.id, name: "HARBOR_DEPLOY", value });
+					// A new session's first turn: what its agent was started with, and what the timeline shows of the value.
+					const firstTurn = async () => {
+						const created = await user.createSession({ ...launch, repository: { id: repo.id } });
+						const seen = new Watch(client, uid, created.id, token);
+						try {
+							const { turn } = await seen.conn.prompt({ text: `secret:${value}` });
+							const end = await seen.untilEnded(turn);
+							assert(end.outcome === "succeeded", `the turn ended ${end.outcome}`);
+							const saved = await wholeSnapshot(seen.conn);
+							const content = JSON.stringify([saved, seen.items, seen.deltas]);
+							assert(
+								!content.includes(value) && content.includes("[secret:HARBOR_DEPLOY]"),
+								"saved secret exposed or redaction missing",
+							);
+							assert(!saved.secretRequest, "the session asked for a secret that is saved");
+							return runner.acpStarts.findLast(start => start.sessionId === created.id)?.secretEnv;
+						} finally {
+							await seen.conn.dispose();
+						}
+					};
+					const sent = await firstTurn();
+					assert(sent?.HARBOR_DEPLOY === value, "the agent was started without the saved secret");
+					await user.setMachineSecrets({ machineId: place.machineId, send: false });
+					try {
+						const withheld = await firstTurn();
+						assert(withheld && !("HARBOR_DEPLOY" in withheld), "the machine's switch is off and the secret was sent");
+					} finally {
+						await user.setMachineSecrets({ machineId: place.machineId, send: true });
+					}
+					return "sent with nothing asked, redacted in the timeline, withheld with the switch off";
+				},
+			);
+			await check(
+				"Claude is not handed a saved ANTHROPIC_API_KEY, gets other model keys, and the timeline says so once a session",
+				async () => {
+					const own = randomBytes(16).toString("hex");
+					const other = randomBytes(16).toString("hex");
+					await user.saveRepositorySecret({ repositoryId: repo.id, name: "ANTHROPIC_API_KEY", value: own });
+					await user.saveRepositorySecret({ repositoryId: repo.id, name: "OPENAI_API_KEY", value: other });
+					const created = await user.createSession({ ...launch, repository: { id: repo.id } });
+					const seen = new Watch(client, uid, created.id, token);
+					try {
+						for (const text of ["plain", "plain again"]) {
+							const end = await seen.untilEnded((await seen.conn.prompt({ text })).turn);
+							assert(end.outcome === "succeeded", `the turn ended ${end.outcome}`);
+						}
+						const starts = runner.acpStarts.filter(start => start.sessionId === created.id);
+						assert(
+							starts.length === 2 &&
+								starts.every(
+									start => !("ANTHROPIC_API_KEY" in start.secretEnv) && start.secretEnv.OPENAI_API_KEY === other,
+								),
+							`the agent's environment: ${starts.map(start => Object.keys(start.secretEnv)).join(" | ")}`,
+						);
+						const said = (await wholeSnapshot(seen.conn)).timeline.filter(
+							item =>
+								item.kind === "platform" &&
+								item.text ===
+									"ANTHROPIC_API_KEY was not given to Claude Code: it would sign in with it instead of your plan or key. Its commands do not get it either; save it under another name if your tests need it.",
+						);
+						assert(said.length === 1, `the line was said ${said.length} times in two turns`);
+					} finally {
+						await seen.conn.dispose();
+						await user.deleteRepositorySecret({ repositoryId: repo.id, name: "ANTHROPIC_API_KEY" });
+						await user.deleteRepositorySecret({ repositoryId: repo.id, name: "OPENAI_API_KEY" });
+					}
+					return "withheld on both turns, said once";
+				},
+			);
+			await check(
 				"Claude redacts a saved repository secret in the prompt, streamed chunks and tool output",
 				async () => {
 					const value = randomBytes(16).toString("hex");
@@ -1448,7 +1522,6 @@ async function claudeChecks(
 						repositoryId: repo.id,
 						name: "HARBOR_KEY",
 						value,
-						scope: "setup",
 					});
 					await user.setMachineSecrets({ machineId: place.machineId, send: false });
 					const created = await user.createSession({ ...launch, repository: { id: repo.id } });

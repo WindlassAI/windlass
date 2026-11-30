@@ -27,7 +27,6 @@ import type {
 	RepositorySetup,
 	SandboxPlace,
 	SandboxProfileId,
-	SecretScope,
 	SessionSummary,
 	UsageNumbers,
 } from "../contract.js";
@@ -419,8 +418,6 @@ export interface SealedSecrets {
 	environment?: { usable: boolean; commit: string; validatedAt: number; checks: number };
 	/** Only the server-side redactor may use these values. The machine owner disabled sending them. */
 	redactOnly?: boolean;
-	/** Names the person explicitly shared with this ACP session. */
-	requestedNames?: string[];
 	screenshots?: boolean;
 	/** What the secrets are saved for; null when the session has no repository of the GitHub connection. */
 	project: string | null;
@@ -430,7 +427,7 @@ export interface SealedSecrets {
 	 * no secret either. Absent from a server that does not know of lists.
 	 */
 	network?: string[];
-	secrets: Array<{ name: string; scope: SecretScope; sealed: string }>;
+	secrets: Array<{ name: string; sealed: string }>;
 	/** The checks the user saved for that repository (repository-checks.ts); none without one. They are no secret: they come with the secrets because a turn needs both before it starts. */
 	checks: RepositoryCheck[];
 	/**
@@ -439,7 +436,7 @@ export interface SealedSecrets {
 	 * Windlass takes them and whether their tools run without asking (personal-servers.ts).
 	 */
 	account?: {
-		secrets: Array<{ name: string; scope: SecretScope; sealed: string }>;
+		secrets: Array<{ name: string; sealed: string }>;
 		servers: Array<{ name: string; definition: Record<string, unknown>; unasked: boolean }>;
 	};
 }

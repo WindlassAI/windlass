@@ -396,7 +396,6 @@ async function check() {
 		await user.saveAccountSecret({
 			name: "EXAMPLE_SETTING",
 			value: "fixture value",
-			scope: "setup",
 		});
 		const readSecrets = () =>
 			secretsActor({ client: () => client }, uid, launched.id).internalSessionSecrets(launched.id);

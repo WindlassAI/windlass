@@ -317,10 +317,9 @@ export interface TurnUnaskedCall {
 }
 
 export interface TurnSecrets {
+	/** The turn's saved secrets: for the agent's commands, the MCP servers that read one as `${NAME}`, and the platform's checks. */
 	env: Record<string, string>;
-	/** Names in `env` that no command the agent runs is to be given (Windlass's `withholdEnv`). */
-	withholdEnv: string[];
-	/** Names in `env` that look like credentials and that sandboxed commands are to be given all the same (Windlass's `passEnv`). */
+	/** Names in `env` that Windlass is to give the commands it sandboxes although they look like credentials (its `passEnv`). */
 	passEnv: string[];
 	redactor: Redactor;
 }
@@ -398,15 +397,12 @@ export interface RunTurnInput {
 	/** Scripted responses bypass sign-in and the model. Tool calls still run in the sandbox. */
 	script?: ScriptedModel;
 	signal?: AbortSignal;
-	/** Inject scoped values via secretEnv. Redact all saved values, including setup-only secrets and values split across streamed chunks, before returning any output. */
+	/** Inject the values via secretEnv. Redact all saved values, also ones split across streamed chunks, before returning any output. */
 	secrets?: TurnSecrets;
 	/** Replace previously managed servers before opening the session and remove them at turn end. Preserve unrelated config; leave an unreadable file alone. */
 	servers?: TurnPersonalServer[];
-	/**
-	 * For an agent that takes `servers` in `session/new` (acp-servers.ts): the values their definitions may read as
-	 * `${NAME}`, those of the secrets that reach MCP servers in this sandbox. Windlass reads them from its environment.
-	 */
-	serverValues?: Record<string, string>;
+	/** The names in `secrets.env` the agent was not handed: it reads them as its own sign-in (`HarnessCapabilities.ownSignIn`). */
+	onOwnSignIn?: (names: string[]) => void;
 	/** For such an agent: each of `servers` left out, with why (acp-servers.ts); without it, each goes to `onAcpNote`. */
 	onServerLeft?: (left: import("./acp-servers.js").LeftServer) => void;
 	/** For such an agent on a hosted sandbox whose network is limited by host: what it reaches (acp-servers.ts). */

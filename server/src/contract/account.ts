@@ -2,7 +2,7 @@
 
 import type { HarnessId } from "../contract.js";
 import type { PlanProvider } from "./connect.js";
-import type { RepositoryAutonomy, RepositoryDefaults, SecretScope } from "./repository.js";
+import type { RepositoryAutonomy, RepositoryDefaults } from "./repository.js";
 import type { UsageWindow } from "./timeline.js";
 
 /** Account defaults apply after explicit launch and repository choices. Ignore unavailable profiles and models. */
@@ -62,11 +62,11 @@ export interface AccountSettings {
 export interface AccountSecret {
 	/** The environment variable a server's definition reads it as. */
 	name: string;
-	/** A repository's secret's scopes, without the setup command: "setup" is MCP servers only, "agent" the agent's commands as well. */
-	scope: SecretScope;
-	/** When its value or scope was last changed, ms since the epoch. */
+	/** When its value was last changed, ms since the epoch. */
 	updatedAt: number;
-	/** Repository-specific value and scope override the account secret in these repositories. */
+	/** Saved before its name was reserved (`isReservedSecretName`): it is handed to nothing. */
+	reserved?: true;
+	/** A secret of the same name in these repositories is used there in place of this one. */
 	repositories: string[];
 }
 

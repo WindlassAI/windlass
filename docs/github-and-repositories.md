@@ -461,7 +461,7 @@ agent's first turn there.
 - **Once per sandbox.** The clone marks it due; the session marks it done before it starts, so a server stopping
   under it does not cause a rerun. If it cannot be read from the user's actor when due, the turn is refused: the
   agent never works in a sandbox whose setup is still to run. After a replacement it runs at the base branch;
-  dependency changes on the session's branch are left to the agent's own commands (without setup-only secrets).
+  dependency changes on the session's branch are left to the agent's own commands.
 - **Shown** where the clone's line is: the command, live output, how it ended and how long it took. An item at
   start and at end (`kind: "setup"`), `setup.output` deltas between on the model's streaming feed; the ending
   item keeps the last 32,000 characters. Stop stops it, and the turn.
@@ -736,42 +736,53 @@ a database address) per repository, each under an environment variable's name; t
 repository's sessions as environment variables, never writes them into the repository or workspace, and never
 shows them again.
 
-- **Storage.** One row per repository and name: name, scope, last change, and the value sealed
+- **Storage.** One row per repository and name: name, last change, and the value sealed
   (`server/src/signin/seal.ts`: AES-256-GCM under a key derived for this purpose from `WLP_SIGNIN_KEY` or
   `WLP_SECRET`, bound to user, repository and name, so a value moved to another row does not open;
   [Sign-ins](architecture.md#sign-ins) says what this protects against).
-- **Write-only.** The value goes from the browser to the actor once; nothing sends it back. The list has names,
-  scopes, dates and reach, and its query does not read the value column. A value can be replaced or deleted.
+- **Write-only.** The value goes from the browser to the actor once; nothing sends it back. The list has names
+  and dates, and its query does not read the value column. A value can be replaced or deleted.
 - **Rules.** A name is an environment variable's (letters, digits, underscores, not starting with a digit, at
-  most 64 characters), and not one the sandbox, Windlass or platform commands rely on: `WLP_*`, `WINDLASS_*`,
-  `PATH`, `HOME`, `LD_*`, `XDG_*` (Windlass's data), `BUN_*` and `NODE_*` (Windlass is a Bun program), `BASH_*`,
-  `ENV`, `IFS`, `DOCKER_*`, `E2B_*`, the locale and proxy variables, and a few more (`isReservedName`,
-  `server/src/repo-secrets.ts`). A value is 8 characters or more (shorter could not be redacted without ordinary
+  most 64 characters), and not one that would change how the sandbox, an agent or the platform's commands run:
+  `WLP_*`, `WINDLASS_*`, `PATH`, `HOME`, `LD_*`, `XDG_*`, `BUN_*`, `NODE_*`, `BASH_*`, `ENV`, `IFS`, `DOCKER_*`,
+  `E2B_*`, the locale and proxy variables, an agent's own settings (`CLAUDE_*`, `CODEX_*`, `OPENCODE_*`,
+  `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_CUSTOM_HEADERS`, `OPENAI_BASE_URL`),
+  and git and TLS plumbing (`GIT_SSH_COMMAND`, `GIT_CONFIG_*`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, ...). What only
+  a person's own commands load is allowed (`PYTHONPATH`, `RUBYOPT`, `JAVA_TOOL_OPTIONS`, ...): no agent is such a
+  program, and the platform's Python helpers run isolated (`python3 -I`). One list holds for Secrets and for a
+  name an agent asks for (`isReservedSecretName`, `server/src/contract/repository.ts`). `GH_TOKEN`, `GITHUB_TOKEN`
+  and `NPM_CONFIG_*` are allowed: the platform's own git and publish never run with a secret, so they only reach
+  the setup command and the agent's commands, as the person chose. A row saved before its name was reserved is
+  handed to nothing: the timeline says so once a session, and the list marks it. A value is 8 characters or more (shorter could not be redacted without ordinary
   words) and at most 16,384 bytes, multi-line allowed. 50 per repository, 2,000 per user.
-- **Two scopes.** Every secret goes to the setup command. "Setup and MCP servers" (default) also goes to the MCP
-  servers the repository names (read as `${NAME}`), not to the agent's commands. "Also the agent's commands" goes
-  to those too; the interface explains that a manipulated agent could send out what its commands can read once
-  one has network, and that command output goes to the model. The first scope keeps a value from commands, not
-  from the model: a server tool that returns it has shown it.
-- **How Windlass enforces a scope.** By its rule (`packages/core/src/sandbox/policy.ts`, `command.ts`,
-  `mcp/config.ts`): an MCP server gets the variables its definition names; a sandboxed command gets all but
-  credential-looking names (containing `TOKEN`, `KEY`, `SECRET`, `PASSWORD`, ..., starting `AWS_`, `OPENAI_`, ...,
-  or `DATABASE_URL`, ...); an unsandboxed command gets all. The opener adjusts it with two name lists (its
-  docs/safety.md, "A command's environment"): `withholdEnv` (no command, servers still) and `passEnv`
-  (credential-looking, given to sandboxed commands anyway). The platform puts secrets in Windlass's environment
-  and sends both lists with every `session/new` and `session/resume` (names only, not stored): every
-  setup-and-servers secret goes in `withholdEnv`, and a commands secret with a credential-looking name in
-  `passEnv` (`windlassEnvironment`). `looksLikeCredential` mirrors Windlass's filter, and
-  `scripts/secrets-check.ts` compares them when Windlass's source is beside this repository.
-- **What withholding is worth.** It keeps a secret out of a command's environment and no more: a command runs as
-  Windlass's user and could read a withheld value from Windlass's own process. Secrets says so once, where they
-  are saved (`SERVER_SECRET_NOTE`):
-
-  | The secret | Reaches |
-  |---|---|
-  | setup and MCP servers, any name (`NPM_TOKEN`, `SENTRY_DSN`) | setup command, MCP servers; kept out of commands' environment, which a command could get around |
-  | also the agent's commands, any name (`PREVIEW_HOST`, `DEPLOY_KEY`) | setup command, MCP servers, commands |
-
+- **Whom a secret is given to.** The setup command, MCP servers (read as `${NAME}`) and the agent's commands, on
+  every agent. Its value is hidden in the timeline, while what a command prints goes to the model; the screens
+  carry no note of this, the user documentation says it. Secrets had two
+  scopes once; the stored tables keep the column, new rows write a constant into it, and nothing reads it. A
+  client that still sends a scope is not refused: the scope is ignored, and a save without a value changes
+  nothing.
+- **Which turns.** A person's session and a work item's builder, from their first turn, with nothing asked,
+  the repository's and the account's (`turnSecrets`, `server/src/account-secrets.ts`). Never a planning, plan
+  critic, summary, readiness or review turn. A reviewer's sandbox still runs the setup command with the
+  repository's secrets. On a machine, only while its switch sends them.
+- **A name an agent would sign in with.** A model key may be saved (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...):
+  an application's tests need one. The agent that reads the name as its own sign-in is not handed it
+  (`ownSignIn` in the agent's record: Claude Code `ANTHROPIC_API_KEY`; Codex `OPENAI_API_KEY`; OpenCode those two,
+  `GEMINI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY` and `OPENROUTER_API_KEY`), hosted and on a machine alike, so it
+  keeps paying through the relay; its commands and the platform's checks do not get it either, and the timeline
+  says so once a session. The other agents get it. Windlass is held to the same rule for the key variable its
+  key-paid turn sets (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or `OPENROUTER_API_KEY`, by provider);
+  on a plan it signs in with none of them and is handed all.
+- **Windlass** gets them in its own environment. It keeps credential-looking names from the commands it
+  sandboxes (its `packages/core/src/sandbox/policy.ts`) unless the session opener passes them, so the platform
+  names every secret in `passEnv` with each `session/new` and `session/resume` (`windlassEnvironment`; names only,
+  not stored).
+- **Claude Code, Codex and OpenCode** get them in the agent process's environment, which its commands inherit
+  (`savedSecrets: "inherited"` in the agent's record, `server/src/sandbox/harnesses.ts`). The saved checks the
+  platform runs for these agents get the same variables, and their output is redacted as a command's is. None
+  of the agents sends its environment to its model provider. Codex's `shell_environment_policy` could drop
+  names containing `KEY`, `SECRET` or `TOKEN`; its default (`ignore_default_excludes = true`, `inherit = "all"`)
+  keeps them, the image sets no policy, and a repository's own `.codex/` is not loaded.
 - **When a change applies.** Secrets are read when a turn starts, and Windlass starts per turn, so servers and
   commands see a change from the next turn (a running turn keeps its own); the setup command, in sandboxes made
   after it. Deleting takes back nothing setup already made of a value.
@@ -785,26 +796,27 @@ shows them again.
   project server's description), the end of standard error, failure sentences, the failed-setup note, and log
   lines quoting them. A value split across two streamed pieces is held back until whole. The session's actor
   repeats it for every timeline item and the workspace diff. Windlass's own `[REDACTED:env]` for its
-  credential-named variables comes first. Not caught: transformed values (base64, a part) and values of secrets
-  deleted or replaced since.
+  credential-named variables comes first. A value is also found with `%` escapes, as an address holds it, and in base64, alone or after other text (a
+  Basic `user:value` header). Not caught: other transformations (a part, a hash) and values of secrets deleted or
+  replaced since.
 - **Not protected from** a process that got the value: setup can write it into a workspace file (a `.npmrc`)
-  that commands read and a push publishes; a server can send it anywhere; a commands secret a command prints is
+  that commands read and a push publishes; a server can send it anywhere; a secret a command prints is
   in Windlass's conversation record (sandbox and bucket copy) and goes to the model unless Windlass redacts its
-  name.
+  name. The same holds for the other agents' session backups (Claude Code's transcripts, Codex's rollouts,
+  OpenCode's exports): they are the agent's own files, and a value a command printed is in them.
 - **Readers.** Only a session of the same user, for its own repository: `internalSessionSecrets` takes a service
   token for exactly that user and session and looks the repository up in the user actor's own index, not the
   call. It returns sealed values, opened by the server running the turn. Another user on the same repository has
   separate secrets.
 - **Managed** in the session panel's "Secrets", the launch form ("Manage…" once a repository is chosen) and the
-  repository's Settings: add, replace, change scope, delete. Value fields are password fields, empty when shown,
+  repository's Settings: add, replace, delete. Value fields are password fields, empty when shown,
   multi-line values hidden the same way.
 
 ```sh
-cd server && npx tsx ../scripts/secrets-check.ts    # names, limits, scopes, sealing, the list, redaction
+cd server && npx tsx ../scripts/secrets-check.ts    # names, limits, whom a secret is given to, sealing, the list, redaction
 ```
 
-The mock has four secrets for acme/harbor (`?mock=1`), each scope under a credential-looking name and another;
-it stores only names and scopes.
+The mock has four secrets for acme/harbor (`?mock=1`); it stores only names.
 
 ## A project's MCP servers
 
@@ -980,8 +992,8 @@ from a repository (a repository's are in `.windlass/config.json`: [A project's M
   OpenCode cannot be held to asking before a server's tools ([Known limitations](known-limitations.md)), so it gets
   only the servers set to run without asking. Planning, plan critic, summary, readiness and review turns get none for any agent, nor the values they read
   (`turnTakesOwnServers`). For OpenCode the platform declares its own server first, then the person's, each with
-  `${NAME}` in `env` and `headers` read only from the secrets its commands get: those for commands granted to the
-  session (`request_secret`), the repository's in a repository's session. It leaves out, with a line in the timeline:
+  `${NAME}` in `env` and `headers` read from the turn's saved secrets, the repository's and the
+  account's, as Windlass's servers read them. It leaves out, with a line in the timeline:
   - a server set to be asked about (said once a session);
   - one whose name could pass for the platform's (`windlass`, or beginning with `windlass_platform`, read as OpenCode
     names tools: `<server>_<tool>`, any character but a letter, digit, `_` or `-` as `_`), or under which a tool would
@@ -1065,20 +1077,15 @@ A repository's secrets ([A repository's secrets](#a-repositorys-secrets)) with a
 - **Stored the same way**, bound to user, account and name (it opens neither as another user's, nor as a
   repository's secret of the name, nor under another name); write-only; the same name and value rules; 50 per
   account, enforced in one statement.
-- **Scopes**, in the same column and values, with one rule (`secretReach`, `windlassEnvironment`): "MCP servers
-  only" (default; the repository's "setup and MCP servers") is in Windlass's environment for `${NAME}` and in
-  `withholdEnv`; "Also the agent's commands" also reaches commands, in `passEnv` where needed. A project's server
-  reading the name gets it once approved, and its question names the account secret separately from the
-  repository's. The scope changes without the value.
-- **Unsandboxed profiles**, as for a repository's: a servers-only secret stays out, and a server reading it does
-  not start; a commands secret is handed over and its server starts. Settings show each secret's reach for the
-  chosen profile; the session panel says which reach servers, under one that could not start.
-- **Same name as a repository's secret**: the session gets the repository's, value and scope, as the more
-  particular choice. Both lists say so under the secret, and both values are redacted.
+- **Given to** MCP servers and the agent's commands, as a repository's is, and never to a setup command. A
+  project's server reading the name gets it once approved, and its question names the account secret separately
+  from the repository's.
+- **Same name as a repository's secret**: the session gets the repository's, as the more particular choice. Both
+  lists say so under the secret, and both values are redacted.
 - **Redaction** as a repository's: every account value becomes `[secret:NAME]`, also where not handed over.
 
 ```sh
-cd server && npx tsx ../scripts/account-check.ts   # defaults, names, definitions, the setting, limits under interleaving saves, sealing, scopes and reach, the configuration file
+cd server && npx tsx ../scripts/account-check.ts   # defaults, names, definitions, the setting, limits under interleaving saves, sealing, whom a secret reaches, the configuration file
 cd server && pnpm e2e                              # one step of its last section: through the actors, on the fake layer
 cd server && npx tsx ../scripts/mcp-check.ts       # its section on a user's own server: a real Windlass asks about a tool, and is answered where the setting is on
 ```

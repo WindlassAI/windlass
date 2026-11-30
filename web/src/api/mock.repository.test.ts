@@ -267,7 +267,13 @@ describe("the mock's repository page", () => {
 		});
 		expect((await refusal(user.githubRepository(7190))).reason).toBe("github_gone");
 		// What is saved for the one that is gone is still there, under the name it had.
-		expect(await user.repository(7190)).toMatchObject({ name: "acme/old-pier", saved: { setup: true, secrets: 1 } });
+		expect(await user.repository(7190)).toMatchObject({ name: "acme/old-pier", saved: { setup: true, secrets: 2 } });
+		// One of them was saved before its name was reserved: the list marks it.
+		expect((await user.repositorySecrets(7190)).secrets).toMatchObject([
+			{ name: "CODEX_HOME", reserved: true },
+			{ name: "PIER_KEY" },
+		]);
+		expect((await user.repositorySecrets(7190)).secrets[1]).not.toHaveProperty("reserved");
 		await user.githubDisconnect();
 		expect((await refusal(user.githubRepository(7105))).reason).toBe("github_not_connected");
 		expect((await refusal(make({ github: false }).user(ada).githubRepository(7105))).reason).toBe("github_off");

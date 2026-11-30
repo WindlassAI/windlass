@@ -111,24 +111,24 @@ The runner makes an Ed25519 key pair when it pairs. The private key stays on the
 
 You can save secrets for a repository and for your account. A secret's value goes to the platform once and is never shown again. Values are stored encrypted.
 
-A secret reaches the sandbox as an environment variable, never on a command line. Who gets it depends on what you choose for it:
+A secret reaches the sandbox as an environment variable, never on a command line. It is given to:
 
-| Secret | Default | With **Also the agent's commands** |
-| --- | --- | --- |
-| Repository secret | The setup command, and the MCP servers the repository names that read it as `${NAME}` | The agent's commands too |
-| Account secret | MCP servers only: your own, and a repository's once you approve it | The agent's commands too |
+- the repository's setup command (a repository secret only, never an account secret);
+- MCP servers that read it as `${NAME}`: your own, the ones the repository names, and a repository's once you approve it;
+- the agent's commands, and the saved checks the platform runs.
 
-- A repository's setup command never gets an account secret.
-- Where a repository has a secret of the same name as an account secret, its agents get the repository's.
-- A secret meant only for the setup command and MCP servers is left out of the commands' environment. Commands run in the same sandbox as those servers, so a command could still read it.
+Where a repository has a secret of the same name as an account secret, its agents get the repository's.
+
 - On your machine, secrets go only while **Send saved secrets to this machine** is on.
-- Claude Code and OpenCode sessions get no saved secrets.
+- Every agent gets them the same way: Windlass, Claude Code, Codex and OpenCode. You are not asked again in each session.
+- Planning, review and repository setup turns get none.
+- A reviewer's sandbox still runs the repository's setup command with the repository's secrets.
 
-> **Careful** Whatever the agent's commands can read, a manipulated agent could send out once a command has network access. Give a secret to the agent's commands only when it needs it.
+> **Careful** A secret's value is hidden in the timeline, but what a command prints goes to the model, and a manipulated agent could send a secret out once a command has network access. Save only what the agent needs.
 
 ### Values are taken out of what you see
 
-The platform takes every saved value out of what it shows and keeps of an agent's work: the timeline, the output of commands and error messages. It shows `[secret:NAME]` instead. A value that a program changes before printing it, into base64 say, is not recognised.
+The platform takes every saved value out of what it shows and keeps of an agent's work: the timeline, the output of commands and error messages. It shows `[secret:NAME]` instead. A value is also found with `%` escapes, as in an address, and in base64. A value that a program changes in another way before printing it is not recognised. An agent's own session files, which the platform backs up (Claude Code's transcripts, Codex's rollouts, OpenCode's exports), can hold a value that a command printed.
 
 Before a push, the platform also looks for saved values in the changes. If it finds one, nothing is pushed.
 

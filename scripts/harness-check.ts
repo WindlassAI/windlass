@@ -17,7 +17,7 @@ import {
 } from "../server/src/contract.js";
 import type { RunTurnInput, SandboxHandle, SandboxLayer } from "../server/src/sandbox/api.js";
 import { markTurnSandbox, type ProcessEnd, type StartOptions } from "../server/src/sandbox/provider.js";
-import { SecretRedactor } from "../server/src/repo-secrets.js";
+import { NO_REDACTION, SecretRedactor } from "../server/src/repo-secrets.js";
 import { modeSelection, optionsOf } from "../server/src/sandbox/acp-options.js";
 import { FakeAcpAgent } from "./acp-agent-fake.js";
 
@@ -473,7 +473,6 @@ assert.equal(
 	assert.deepEqual(Object.keys(sent).sort(), [
 		"cancelCall",
 		"checks",
-		"envLists",
 		"models",
 		"planMode",
 		"platformTools",
@@ -485,7 +484,6 @@ assert.equal(
 		cancelCall: false,
 		usage: "context",
 		checks: "platform",
-		envLists: false,
 		platformTools: [
 			"report",
 			"ask_person",
@@ -634,7 +632,6 @@ assert.equal(
 		"A".repeat(65),
 		"PATH",
 		"WLP_SESSION_BEARER",
-		"GITHUB_TOKEN",
 		"ANTHROPIC_BASE_URL",
 		"INITIAL_AGENT_MODE",
 		"BAD-NAME",
@@ -648,27 +645,33 @@ assert.equal(
 		"NODE_EXTRA_CA_CERTS",
 		"REQUESTS_CA_BUNDLE",
 		"CURL_CA_BUNDLE",
-		"PYTHONPATH",
-		"PYTHONSTARTUP",
-		"PERL5OPT",
-		"PERL5LIB",
-		"RUBYOPT",
-		"ANTHROPIC_API_KEY",
 		"ANTHROPIC_AUTH_TOKEN",
-		"OPENAI_API_KEY",
 		"OPENAI_BASE_URL",
+		"CLAUDE_CODE_USE_BEDROCK",
+		"CODEX_CONFIG",
+		"OPENCODE_PERMISSION",
 		"LD_PRELOAD",
 		"DYLD_INSERT_LIBRARIES",
 		"NODE_OPTIONS",
 		"FTP_PROXY",
-		"JAVA_TOOL_OPTIONS",
 		"OPENSSL_CONF",
-		"NPM_CONFIG_CAFILE",
 		"GIT_SSL_CAINFO",
 		"SSH_ASKPASS",
 	]) {
 		assert.equal(requestSecret({ ...args, name }, false, redactor).request, undefined);
 	}
+	// What a person may save under Secrets an agent may ask for: one rule (`isReservedSecretName`).
+	for (const name of [
+		"GITHUB_TOKEN",
+		"GH_TOKEN",
+		"NPM_CONFIG_REGISTRY",
+		"ANTHROPIC_API_KEY",
+		"OPENAI_API_KEY",
+		"PYTHONPATH",
+		"RUBYOPT",
+		"JAVA_TOOL_OPTIONS",
+	])
+		assert.equal(requestSecret({ ...args, name }, false, redactor).request?.name, name);
 	assert.equal(requestSecret(args, true, redactor).request, undefined);
 	assert.equal(requestSecret({ ...args, why: "" }, false, redactor).request, undefined);
 	assert.equal(requestSecret({ ...args, why: "x".repeat(241) }, false, redactor).request, undefined);
@@ -1225,11 +1228,10 @@ async function clientCheck(state: string) {
 	}
 	const secret = "value-held-only-for-redaction";
 	const redactor = new SecretRedactor([{ name: "FIXTURE", value: secret }]);
-	const secrets = { env: {}, withholdEnv: [], passEnv: [], redactor };
+	const secrets = { env: {}, passEnv: [], redactor };
 	const input = { prompt: "secret:" + secret, secrets };
 	const guards: Partial<RunTurnInput>[] = [
 		{ servers: [{ name: "user", definition: {} }] },
-		{ secrets: { ...secrets, withholdEnv: ["FIXTURE"] } },
 		{ secrets: { ...secrets, passEnv: ["FIXTURE"] } },
 		{ script: { responses: [] } },
 		{ onEvent() {} },
@@ -1965,6 +1967,7 @@ async function platformToolsCheck(state: string) {
 	);
 
 	const opened: unknown[] = [];
+	const started: StartOptions[] = [];
 	const lateReplies: unknown[] = [];
 	let variant: { acp: boolean; late: boolean } = { acp: true, late: false };
 	const sandbox = {
@@ -1977,6 +1980,7 @@ async function platformToolsCheck(state: string) {
 			return 0;
 		},
 		start(_argv: string[], opts: StartOptions) {
+			started.push(opts);
 			let finish!: (end: ProcessEnd) => void;
 			const ended = new Promise<ProcessEnd>(resolve => {
 				finish = resolve;
@@ -2187,6 +2191,55 @@ async function platformToolsCheck(state: string) {
 	await mcpPushCheck(harness, handle, opened, said);
 
 	await ownServersCheck(handle, opened);
+	await savedSecretsCheck(handle, started);
+}
+
+/**
+ * The saved secrets a turn hands an ACP agent (`savedSecrets: "inherited"`): in the agent process's protected
+ * environment, which its commands inherit, with nothing asked; taken out of what it says; and none where the turn
+ * hands none (a reviewer's, a planner's, a machine with sending turned off).
+ */
+async function savedSecretsCheck(handle: SandboxHandle, started: StartOptions[]) {
+	const { harnessOf } = await import("../server/src/sandbox/harness.js");
+	const { machineHarnesses } = await import("../server/src/sandbox/harnesses.js");
+	const value = "saved-value-for-the-agents-commands";
+	const redactor = new SecretRedactor([{ name: "DEPLOY_KEY", value }]);
+	const lists = { passEnv: [], redactor };
+	let echoed = 0;
+	for (const profile of Object.values(machineHarnesses)) {
+		assert.equal(profile.capabilities.savedSecrets, "inherited", profile.name);
+		const harness = harnessOf({ machine: { name: "Bench" } } as SandboxLayer, profile.id);
+		const updates: AcpUpdate[] = [];
+		const asked: string[] = [];
+		// The first turn of a session, and of a work item: its prompt echoes the value, as a command printing it would.
+		const turn = await harness.runTurn(handle, {
+			prompt: "secret:" + value,
+			secrets: { ...lists, env: { DEPLOY_KEY: value } },
+			onRequestSecret: () => (asked.push("request_secret"), ""),
+			onAcpUpdate: u => updates.push(u),
+		});
+		assert.deepEqual(started.at(-1)!.secretEnv, { DEPLOY_KEY: value }, `${profile.name}: its environment`);
+		assert.ok(!JSON.stringify(started.at(-1)!.env ?? {}).includes(value), "never in the named environment");
+		assert.deepEqual(asked, [], `${profile.name}: nothing was asked`);
+		const said = JSON.stringify([updates, turn]);
+		assert.ok(!said.includes(value), `${profile.name}: redacted`);
+		// Codex's fixture turn stops at Codex's own setup, after the agent was started: the others echo the prompt.
+		if (turn.failure === null) {
+			assert.ok(said.includes("[secret:DEPLOY_KEY]"), `${profile.name}: marked`);
+			echoed += 1;
+		}
+		// A turn that is handed none starts the agent with none; the saved value is still taken out of what it says.
+		updates.length = 0;
+		const none = await harness.runTurn(handle, {
+			prompt: "secret:" + value,
+			secrets: { ...lists, env: {} },
+			onAcpUpdate: u => updates.push(u),
+		});
+		assert.equal(started.at(-1)!.secretEnv, undefined, `${profile.name}: none to hand`);
+		assert.ok(!JSON.stringify([updates, none]).includes(value));
+	}
+	assert.equal(echoed, 2, "Claude Code's and OpenCode's fixture turns ran to their end");
+	ok("each agent's commands inherit the saved secrets for commands with nothing asked; values are redacted");
 }
 
 /**
@@ -2214,7 +2267,7 @@ async function ownServersCheck(handle: SandboxHandle, opened: unknown[]) {
 		},
 		{ name: "docs", definition: { url: "https://docs.example.com/mcp" }, unasked: true },
 	];
-	const serverValues = { TRACKER_TOKEN: "placeholder-value" };
+	const secrets = { env: { TRACKER_TOKEN: "placeholder-value" }, passEnv: [], redactor: NO_REDACTION };
 	// Claude Code stands for the agents whose image takes none (Codex's withholding is its record's, checked above, and
 	// its fixture turn would need Codex's own setup); every agent that takes them is run.
 	const given = Object.values(machineHarnesses).filter(p => takesServersInSessionNew(p.capabilities));
@@ -2226,7 +2279,7 @@ async function ownServersCheck(handle: SandboxHandle, opened: unknown[]) {
 		const turn = await harness.runTurn(handle, {
 			prompt: "plain",
 			servers,
-			serverValues,
+			secrets,
 			onReport: () => "",
 			onAcpNote: n => notes.push(n),
 		});
@@ -2261,7 +2314,7 @@ async function ownServersCheck(handle: SandboxHandle, opened: unknown[]) {
 		await harness.runTurn(handle, {
 			prompt: "plain",
 			servers,
-			serverValues,
+			secrets,
 			serverNetwork: { mode: "restricted", hosts: ["api.openai.com"] },
 			onReport: () => "",
 			onAcpNote: n => limited.push(n),
@@ -2612,7 +2665,7 @@ async function platformChecksCheck(state: string) {
 			mode: "bypassPermissions",
 			unattended: true,
 			checks,
-			secrets: { env: {}, withholdEnv: [], passEnv: [], redactor },
+			secrets: { env: { TOKEN: secret }, passEnv: [], redactor },
 			onChecks: (event, note) => {
 				log.note(event);
 				events.push(event.type);
@@ -2623,7 +2676,8 @@ async function platformChecksCheck(state: string) {
 		return { result, verified: log.verified(1, checks ?? [], undefined, null), notes, events };
 	};
 
-	// Checks pass at once: one prompt, one run, in the session's directory, for the check's own time, with no secret.
+	// Checks pass at once: one prompt, one run, in the session's directory, for the check's own time, with the
+	// turn's saved secrets as the agent's commands have them (a failing one's output has the value taken out, below).
 	{
 		const { result, verified, notes, events } = await turn([0]);
 		assert.equal(result.failure, null);
@@ -2631,7 +2685,7 @@ async function platformChecksCheck(state: string) {
 		assert.equal(result.acp?.checks, "passed");
 		assert.equal(prompts.length, 1);
 		assert.deepEqual(ran, [
-			{ command: "npm test", cwd: "/workspace", timeoutMs: 30_000, env: undefined, secretEnv: undefined },
+			{ command: "npm test", cwd: "/workspace", timeoutMs: 30_000, env: undefined, secretEnv: { TOKEN: secret } },
 		]);
 		assert.deepEqual(events, ["snapshot.taken", "snapshot.taken", "checks.finished", "execution.succeeded"]);
 		assert.equal(verified.state, "passed");

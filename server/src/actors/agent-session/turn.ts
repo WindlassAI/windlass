@@ -48,9 +48,17 @@ import type {
 	TurnCheckpoint,
 } from "../../sandbox/api.js";
 import { MachineUnreachable, type machineActor } from "../../sandbox/runner-layer.js";
-import { accountSecretsFor, turnEnvironment } from "../../account-secrets.js";
+import { accountSecretsFor, turnSecrets } from "../../account-secrets.js";
 import { unaskedNote } from "../../personal-servers.js";
-import { type Redactor, MAX_SECRET_REQUESTS, secretRequestLimit } from "../../repo-secrets.js";
+import {
+	type Redactor,
+	MAX_SECRET_REQUESTS,
+	secretRequestLimit,
+	ownSignInNote,
+	reservedNote,
+	secretEnvironment,
+	windlassEnvironment,
+} from "../../repo-secrets.js";
 import { projectOf } from "../../server-approvals.js";
 import {
 	type ServerQuestionContext,
@@ -99,7 +107,7 @@ import {
 	withSettingsKeys,
 } from "../../sandbox/harnesses.js";
 import { stepLimitNote } from "../../sandbox/platform-steps.js";
-import { commandSecrets, leftNote, serverSecrets } from "../../sandbox/acp-servers.js";
+import { leftNote } from "../../sandbox/acp-servers.js";
 import { capabilitiesOf, harnessOf } from "../../sandbox/harness.js";
 import { privateSessionData } from "../../sandbox/session-data.js";
 import { sessionRepository } from "../../github/publish.js";
@@ -792,6 +800,20 @@ export async function takeCredential(
 	return { layer, credential, takeRequest };
 }
 
+/** Of saved secrets that are not handed over, those the timeline has not named in this session; they count as said. */
+function notYetSaid(meta: SessionMeta, names: readonly string[]): string[] {
+	const fresh = names.filter(name => !meta.secretsNoted?.includes(name));
+	if (fresh.length) meta.secretsNoted = [...(meta.secretsNoted ?? []), ...fresh].slice(-200);
+	return fresh;
+}
+
+/** Says once a session, for any agent, which saved secrets it was not handed because it would sign in with them. */
+const ownSignInSaid = (c: Ctx, t: TurnScope) => (names: string[]) => {
+	if (!t.open) return;
+	for (const name of notYetSaid(t.meta, names))
+		note(c, t.turn, "warn", ownSignInNote(name, harnessName(t.meta.harness)));
+};
+
 /** Opens the turn's secrets and its sandbox. An environment build's turn ends here (it throws). */
 export async function openTurnSandbox(c: Ctx, t: TurnScope, layer: SandboxLayer): Promise<SandboxHandle> {
 	const { meta, active, turn, signal, run, requested } = t;
@@ -799,6 +821,8 @@ export async function openTurnSandbox(c: Ctx, t: TurnScope, layer: SandboxLayer)
 	if (meta.readiness) setupProgress(c, meta, "install");
 	active.secrets ??= await readSecrets(c, meta, turn);
 	for (const text of active.secrets.unopened.splice(0)) note(c, turn, "warn", text);
+	const reserved = notYetSaid(meta, active.secrets.reserved);
+	if (reserved.length) note(c, turn, "warn", reservedNote(reserved));
 	t.opening = true;
 	const sandbox = await openSandbox(c, meta, turn, signal, layer, active.secrets, !requested && !meta.readiness);
 	t.opening = false;
@@ -1597,27 +1621,14 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 	const ownServers =
 		takesServersInSessionNew(capabilitiesOf(meta.harness)) && turnTakesOwnServers({ planner, reviewer });
 	const egress = meta.place.kind === "hosted" ? layer.sandboxes.egress?.() : undefined;
-	// What a person's server reads as `${NAME}` (acp-servers.ts `serverSecrets`): of the turn's secrets, the
-	// repository's and the account's as Windlass is handed them, those for MCP servers only and those for commands
-	// that this session was granted (`request_secret`). A server that reads another is left out.
-	// What the agent's commands get: the secrets for commands that this session was granted, the repository's in a
-	// repository's session.
-	const forCommands = commandSecrets(
-		reviewer || meta.readiness ? [] : meta.repo ? held.opened : held.account,
-		held.requestedNames,
-	);
-	const forServers = serverSecrets(
-		reviewer || meta.readiness ? [] : [...held.opened, ...accountSecretsFor(held.account, held.opened)],
-		held.requestedNames,
-	);
 	// These agents take no marker: the text is labelled in the prompt, and the timeline says so once.
 	if (t.handling.kind === "labelled") unmarked(c, t, t.handling.note);
 	const result = await runOrSetUp(c, t, l, {
 		...launchInput(t, l),
 		...(item && { unattended: true }),
+		onOwnSignIn: ownSignInSaid(c, t),
 		...(ownServers && {
 			servers: held.servers,
-			serverValues: forServers,
 			// A reason that is the same every turn (a server set to be asked about) is said once a session.
 			onServerLeft: left => {
 				if (!t.open) return;
@@ -1641,8 +1652,8 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 				? (request, withdrawn) => tracked(t, agentPublish(c, meta, active, sandbox, request, withdrawn))
 				: undefined,
 		secrets: {
-			env: forCommands,
-			withholdEnv: [],
+			// As Windlass is handed them (`turnSecrets`): for the agent's commands, a person's servers and the platform's checks.
+			env: secretEnvironment(turnSecrets({ planner, reviewer }, held.opened, held.account)),
 			passEnv: [],
 			redactor: held.redactor,
 		},
@@ -1764,7 +1775,7 @@ export async function runWindlassAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Pro
 		machine: machineOf(meta),
 		hostedEgress: meta.place.kind === "hosted" ? layer.sandboxes.egress?.() : undefined,
 		// Null for a session that is not on a repository of the GitHub connection: it can have none.
-		secrets: setupProjectOf(meta) ? held.opened.map(({ name, scope }) => ({ name, scope })) : null,
+		secrets: setupProjectOf(meta) ? held.opened.map(({ name }) => ({ name })) : null,
 		accountSecrets: accountSecretsFor(held.account, held.opened).map(secret => secret.name),
 	};
 	// Told of no source (above): the timeline says once that the text went labelled only.
@@ -1818,10 +1829,7 @@ function windlassInputOf(
 		...launchInput(t, l),
 		// Windlass gets the repository's secrets and the account's, with the names its commands are and are not to have in their environment; every saved value is taken out of what it says.
 		secrets: {
-			...turnEnvironment(
-				turnTakesOwnServers({ planner, reviewer }) ? held.opened : [],
-				turnTakesOwnServers({ planner, reviewer }) ? held.account : [],
-			),
+			...windlassEnvironment(turnSecrets({ planner, reviewer }, held.opened, held.account)),
 			redactor: held.redactor,
 		},
 		// The person's own servers, as they set them: a turn that carries someone else's text does not start until the
@@ -1855,6 +1863,7 @@ function windlassInputOf(
 		crossRepoPlan: planning && item?.crossRepoPlan === true,
 		onPlan: l.filePlan,
 		script: meta.demo ? layer.windlass.demoScript(t.text, turn) : undefined,
+		onOwnSignIn: ownSignInSaid(c, t),
 		onEvent: event => {
 			if (!t.open) return;
 			const used = t.watch && reportedModelUsage(event);

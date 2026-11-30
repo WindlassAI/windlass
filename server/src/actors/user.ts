@@ -136,7 +136,6 @@ import {
 	type MachineSummary,
 	type MachineHostUpdate,
 	type SavedRepository,
-	type SecretScope,
 	type SessionSummary,
 	type UsageNumbers,
 	type UserProfile,
@@ -239,7 +238,6 @@ import { MODEL_PLAN_COLUMNS, moveSignInToPlan, observePlan, planStatuses } from 
 import {
 	ACCOUNT_SECRETS_TABLE,
 	ACCOUNT_SECRET_PROJECT,
-	SecretNotFound,
 	TooManySecrets,
 	accountSecretNames,
 	deleteAccountSecret,
@@ -266,7 +264,6 @@ import {
 	unavailableSecretName,
 	validRequestedSecretName,
 	cleanSecretName,
-	cleanSecretScope,
 	cleanSecretValue,
 	listedSecrets,
 	saveRepoSecret,
@@ -703,12 +700,12 @@ async function requestedSecretConflict(
 	if (!row) return null;
 	return reader === "agent"
 		? unavailableSecretName(name)
-		: `${name} already exists for this ${row.source}, so nothing was saved. To let agents use it, change its scope under Secrets.`;
+		: `${name} already exists for this ${row.source}, so nothing was saved. Change it under Secrets.`;
 }
 
 async function listSecrets(db: RawAccess, project: string): Promise<RepositorySecrets> {
-	const rows = await db.execute<{ name: string; scope: string; updated_at: number }>(
-		"SELECT name, scope, updated_at FROM repo_secret WHERE project = ? ORDER BY name",
+	const rows = await db.execute<{ name: string; updated_at: number }>(
+		"SELECT name, updated_at FROM repo_secret WHERE project = ? ORDER BY name",
 		project,
 	);
 	const listed = listedSecrets(rows);
@@ -740,41 +737,22 @@ async function saveSecret(
 	project: string,
 	label: string,
 	name: string,
-	value: string | undefined,
-	scope: SecretScope,
+	value: string,
 ): Promise<void> {
-	let saved: "kept" | "new" | "replaced" = "kept";
-	if (value === undefined) {
-		const [found] = await c.db.execute<{ n: number }>(
-			"SELECT COUNT(*) AS n FROM repo_secret WHERE project = ? AND name = ?",
-			project,
-			name,
-		);
-		if ((found?.n ?? 0) === 0)
-			throw new UserError(`No secret named ${name} is saved for this repository.`, { code: "secret_not_found" });
-		await c.db.execute(
-			"UPDATE repo_secret SET scope = ?, updated_at = ? WHERE project = ? AND name = ?",
-			scope,
-			Date.now(),
-			project,
-			name,
-		);
-	} else {
-		// The limits and the write are one conditional statement: saves at the same moment cannot pass a limit together.
-		const result = await saveRepoSecret(c.db, {
-			uid,
-			project,
-			label,
-			name,
-			sealed: sealSecret(serverSealer(), uid, project, name, value),
-			scope,
-			now: Date.now(),
-		});
-		checkSecretLimit(result);
-		saved = result === "replaced" ? "replaced" : "new";
-	}
+	// The limits and the write are one conditional statement: saves at the same moment cannot pass a limit together.
+	const result = await saveRepoSecret(c.db, {
+		uid,
+		project,
+		label,
+		name,
+		sealed: sealSecret(serverSealer(), uid, project, name, value),
+		now: Date.now(),
+	});
+	checkSecretLimit(result);
 	// The name, never anything of the value: not its length either.
-	console.log(`[wlp] secret.saved uid=${uid} project=${project} name=${name} scope=${scope} value=${saved}`);
+	console.log(
+		`[wlp] secret.saved uid=${uid} project=${project} name=${name} value=${result === "replaced" ? "replaced" : "new"}`,
+	);
 }
 
 function secretInput<T>(clean: () => T): T {
@@ -1052,8 +1030,8 @@ async function accountView(db: RawAccess): Promise<AccountSettings> {
  * column is not read, of either table, so no value can be in the answer.
  */
 async function listAccountSecrets(db: RawAccess): Promise<AccountSecrets> {
-	const rows = await db.execute<{ name: string; scope: string; updated_at: number }>(
-		"SELECT name, scope, updated_at FROM account_secret ORDER BY name",
+	const rows = await db.execute<{ name: string; updated_at: number }>(
+		"SELECT name, updated_at FROM account_secret ORDER BY name",
 	);
 	const shared =
 		rows.length === 0
@@ -1604,7 +1582,6 @@ async function applyPlaceChange(
 }
 
 async function forgetSession(c: UserCtx, id: string): Promise<void> {
-	await c.db.execute("DELETE FROM session_secret_grant WHERE session_id = ?", id);
 	await c.db.execute("DELETE FROM requested_secret_receipt WHERE session_id = ?", id);
 	await c.db.execute("DELETE FROM sessions WHERE id = ?", id);
 	c.vars.sessions.delete(id);
@@ -2180,9 +2157,8 @@ export const user = actor({
 			await db.execute(
 				"CREATE TABLE IF NOT EXISTS requested_secret_receipt (session_id TEXT PRIMARY KEY, request_id TEXT NOT NULL)",
 			);
-			await db.execute(
-				"CREATE TABLE IF NOT EXISTS session_secret_grant (session_id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(session_id, name))",
-			);
+			// Saved secrets reach every agent without a grant per session. One-time: remove after the first deploy that runs it.
+			await db.execute("DROP TABLE IF EXISTS session_secret_grant");
 			// Before the column checks below: the API token table is one of them.
 			for (const table of ITEM_TABLES) await db.execute(table);
 			for (const table of SCHEDULE_TABLES) await db.execute(table);
@@ -3488,18 +3464,16 @@ export const user = actor({
 
 		saveRepositorySecret: async (
 			c,
-			input: { repositoryId: GithubId; name: string; value?: string; scope: SecretScope },
+			input: { repositoryId: GithubId; name: string; value: string },
 		): Promise<RepositorySecrets> => {
 			const user = requireUser(c);
 			const project = setupKeyOf(input?.repositoryId);
 			const name = secretInput(() => cleanSecretName(input?.name));
-			const scope = secretInput(() => cleanSecretScope(input?.scope));
-			const value =
-				input?.value === undefined || input?.value === null
-					? undefined
-					: secretInput(() => cleanSecretValue(input.value));
+			// No value: an older client changing a scope, which secrets no longer have.
+			const value = input?.value == null ? null : secretInput(() => cleanSecretValue(input.value));
 			try {
-				await saveSecret(c, user.uid, project, await labelFor(c, input.repositoryId, project), name, value, scope);
+				if (value !== null)
+					await saveSecret(c, user.uid, project, await labelFor(c, input.repositoryId, project), name, value);
 				return await listSecrets(c.db, project);
 			} catch (error) {
 				throw clientError(c.log, error, "The secret could not be saved. Try again.");
@@ -3552,13 +3526,9 @@ export const user = actor({
 						// An item recovering after a restart replays the exact ciphertext it already saved.
 						const same =
 							project === ACCOUNT_SECRET_PROJECT
-								? await tx.execute(
-										"SELECT 1 FROM account_secret WHERE name = ? AND sealed = ? AND scope = 'agent'",
-										name,
-										sealed,
-									)
+								? await tx.execute("SELECT 1 FROM account_secret WHERE name = ? AND sealed = ?", name, sealed)
 								: await tx.execute(
-										"SELECT 1 FROM repo_secret WHERE project = ? AND name = ? AND sealed = ? AND scope = 'agent'",
+										"SELECT 1 FROM repo_secret WHERE project = ? AND name = ? AND sealed = ?",
 										project,
 										name,
 										sealed,
@@ -3568,7 +3538,7 @@ export const user = actor({
 					}
 					const conflict = await requestedSecretConflict(tx, project, name, "person");
 					if (conflict) throw new UserError(conflict, { code: "secret_exists" });
-					if (project === ACCOUNT_SECRET_PROJECT) await saveAccountSecret(tx, name, "agent", sealed, Date.now());
+					if (project === ACCOUNT_SECRET_PROJECT) await saveAccountSecret(tx, name, sealed, Date.now());
 					else {
 						const repo = session.repository!;
 						checkSecretLimit(
@@ -3577,15 +3547,12 @@ export const user = actor({
 								project,
 								label: `${repo.owner}/${repo.name}`,
 								name,
-								scope: "agent",
 								sealed,
 								now: Date.now(),
 							}),
 						);
 					}
 					await tx.execute("INSERT OR REPLACE INTO requested_secret_receipt VALUES (?, ?)", sessionId, input.requestId);
-					if (session.harness && session.harness !== "windlass")
-						await tx.execute("INSERT OR IGNORE INTO session_secret_grant VALUES (?, ?)", sessionId, name);
 				});
 			} catch (error) {
 				if (error instanceof TooManySecrets) throw new UserError(error.message, { code: "too_many_secrets" });
@@ -3601,33 +3568,26 @@ export const user = actor({
 			const session = c.vars.sessions.get(id);
 			if (!session) return { project: null, secrets: [], checks: [], account: { secrets: [], servers: [] } };
 			const send = session.place.kind === "hosted" || (await machineSecrets(c.db, session.place.machineId)) === true;
-			const requestedNames =
-				send && session.harness && session.harness !== "windlass"
-					? (
-							await c.db.execute<{ name: string }>("SELECT name FROM session_secret_grant WHERE session_id = ?", id)
-						).map(row => row.name)
-					: undefined;
 			const redactOnly =
 				session.readiness ||
 				(!send && (session.item?.role === "reviewer" || (!!session.harness && session.harness !== "windlass")));
 			const kept =
 				send || redactOnly
-					? await c.db.execute<{ name: string; scope: string; sealed: string }>(
-							"SELECT name, scope, sealed FROM account_secret ORDER BY name",
+					? await c.db.execute<{ name: string; sealed: string }>(
+							"SELECT name, sealed FROM account_secret ORDER BY name",
 						)
 					: [];
 			await refreshSecretRows(c.db, serverSealer(), c.key[0], ACCOUNT_SECRET_PROJECT, kept);
 			const account = {
 				secrets: kept.map(row => ({
 					name: row.name,
-					scope: row.scope === "agent" ? ("agent" as const) : ("setup" as const),
 					sealed: row.sealed,
 				})),
 				servers: (await readServers(c.db)).map(({ name, definition, unasked }) => ({ name, definition, unasked })),
 			};
 			const project = sessionSetupKey(session);
 			if (project === null)
-				return { project: null, secrets: [], checks: [], account, requestedNames, ...(redactOnly && { redactOnly }) };
+				return { project: null, secrets: [], checks: [], account, ...(redactOnly && { redactOnly }) };
 			// The hosts its repository's list allows, for a hosted sandbox. A cross-repo feature's own session reads every
 			// repository of the feature, and is given the hosts of each one's list (`unionHosts`).
 			const feature = session.item && !session.item.planCritic ? c.vars.items.items.get(session.item.id) : undefined;
@@ -3651,8 +3611,8 @@ export const user = actor({
 					: (lists[0]?.hosts ?? []);
 			const rows =
 				send || redactOnly
-					? await c.db.execute<{ name: string; scope: string; sealed: string }>(
-							"SELECT name, scope, sealed FROM repo_secret WHERE project = ? ORDER BY name",
+					? await c.db.execute<{ name: string; sealed: string }>(
+							"SELECT name, sealed FROM repo_secret WHERE project = ? ORDER BY name",
 							project,
 						)
 					: [];
@@ -3695,7 +3655,6 @@ export const user = actor({
 				: undefined;
 			return {
 				project,
-				requestedNames,
 				network,
 				...(snapshotSetup?.command && { snapshotSetup }),
 				...(environment && { environment }),
@@ -3703,7 +3662,6 @@ export const user = actor({
 				screenshots,
 				secrets: rows.map(row => ({
 					name: row.name,
-					scope: row.scope === "agent" ? "agent" : "setup",
 					sealed: row.sealed,
 				})),
 				checks,
@@ -4226,33 +4184,25 @@ export const user = actor({
 			}
 		},
 
-		saveAccountSecret: async (
-			c,
-			input: { name: string; value?: string; scope: SecretScope },
-		): Promise<AccountSecrets> => {
+		saveAccountSecret: async (c, input: { name: string; value: string }): Promise<AccountSecrets> => {
 			const user = requireUser(c);
 			const name = secretInput(() => cleanSecretName(input?.name));
-			const scope = secretInput(() => cleanSecretScope(input?.scope));
-			const value =
-				input?.value === undefined || input?.value === null
-					? undefined
-					: secretInput(() => cleanSecretValue(input.value));
-			try {
-				await saveAccountSecret(
-					c.db,
-					name,
-					scope,
-					value === undefined ? undefined : sealSecret(serverSealer(), user.uid, ACCOUNT_SECRET_PROJECT, name, value),
-					Date.now(),
-				);
-			} catch (error) {
-				if (error instanceof TooManySecrets) throw new UserError(error.message, { code: "too_many_secrets" });
-				if (error instanceof SecretNotFound) throw new UserError(error.message, { code: "secret_not_found" });
-				throw clientError(c.log, error, "The secret could not be saved. Try again.");
+			// No value: an older client changing a scope, which secrets no longer have.
+			const value = input?.value == null ? null : secretInput(() => cleanSecretValue(input.value));
+			if (value !== null) {
+				try {
+					await saveAccountSecret(
+						c.db,
+						name,
+						sealSecret(serverSealer(), user.uid, ACCOUNT_SECRET_PROJECT, name, value),
+						Date.now(),
+					);
+				} catch (error) {
+					if (error instanceof TooManySecrets) throw new UserError(error.message, { code: "too_many_secrets" });
+					throw clientError(c.log, error, "The secret could not be saved. Try again.");
+				}
+				console.log(`[wlp] secret.saved uid=${user.uid} project=${ACCOUNT_SECRET_PROJECT} name=${name}`);
 			}
-			console.log(
-				`[wlp] secret.saved uid=${user.uid} project=${ACCOUNT_SECRET_PROJECT} name=${name} scope=${scope} value=${value === undefined ? "kept" : "saved"}`,
-			);
 			try {
 				return await listAccountSecrets(c.db);
 			} catch (error) {

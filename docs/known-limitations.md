@@ -158,12 +158,6 @@ details.
   engine reports them for the session. A subagent's calls are reported another way and are not acted on, so
   one that called the tool would wait until the tool's time is up and be told that the platform did not
   answer. This has not been tried.
-- **An MCP server's secret cannot be kept from commands.** A secret for "setup and MCP servers" is left
-  out of the commands' environment and handed to Windlass for its MCP servers
-  ([A repository's secrets](github-and-repositories.md#a-repositorys-secrets)). Windlass does not give a command
-  the variable, but a command of the same user can read it from Windlass's process. The page says so
-  where the secret is saved. What would close it: MCP servers started with an environment that is not
-  Windlass's own, or as another user.
 - **A server that Windlass starts from its own record says nothing of secrets.** When a variable such a
   server reads is not set, no question is put, so the sentence about what would set it is not said: the
   panel lists the server as one that could not start, with Windlass's reason, which names the variable.

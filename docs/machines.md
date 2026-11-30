@@ -254,7 +254,7 @@ across turns and sleeps. Removing the sandbox removes that conversation.
 In a person's session with a repository the adapter receives `publish`, `push` and `fetch_base` over
 MCP, and a publish is put to the person every time; a work item's builder gets `report`, `ask_person`,
 `push` and `fetch_base` ([The platform's tools for every agent](work-items.md#the-platforms-tools-for-every-agent)).
-Neither gets saved secrets or user MCP servers. The tools need the harness images of this version (Claude Code's managed policy allows the platform's endpoint,
+Both get the saved secrets ([A repository's secrets](github-and-repositories.md#a-repositorys-secrets)) while the machine's switch sends them; neither gets user MCP servers. The tools need the harness images of this version (Claude Code's managed policy allows the platform's endpoint,
 and OpenCode's image runs `wlp-acp-mcp`). The platform's notes about the workspace (a prepared image, a
 new sandbox, a setup that did not finish) go before the next prompt in either. Individual tool-call cancellation is unavailable for Claude Code. A runner
 whose server names `session-backups` keeps a copy of the conversation on the machine

@@ -12,8 +12,8 @@
  * The same rules as Windlass's for required checks (its docs/user-guide.md, "Required checks"): each runs with
  * `bash -c` in the directory the session works in, for its time limit (Windlass's default 120 s), when the turn
  * changed a file its `when` patterns cover (Bun.Glob: `*` within one directory, `**` at any depth, `{a,b}`), in
- * the saved order. No secret of the repository is handed to a check: these agents' own commands get none
- * either. A check that could not be started (the sandbox went) says nothing about the code; when it is the only
+ * the saved order. A check is handed the turn's saved secrets, as the agent's commands are, and their values are
+ * taken out of its output. A check that could not be started (the sandbox went) says nothing about the code; when it is the only
  * kind that did not pass, the turn ends at once (`not_started`), and the agent is not sent back. Nor is it for one
  * that ran and failed because the sandbox could not run its command (factory/check-environment.ts): when only such
  * checks failed, the turn ends at once (`environment`), and the factory asks the person.
@@ -256,6 +256,8 @@ export class PlatformChecks {
 		private readonly emit: (event: WindlassEvent, note?: ChecksNote) => void,
 		private readonly options: {
 			agent: string;
+			/** The turn's saved secrets, which the agent's commands have too. */
+			secretEnv?: Record<string, string>;
 			redactor?: Redactor;
 			signal?: AbortSignal;
 			force?: boolean;
@@ -326,6 +328,7 @@ export class PlatformChecks {
 			const got = await this.handle.run(check.command, {
 				cwd: this.handle.cwd,
 				timeoutMs: (check.timeoutSeconds ?? DEFAULT_CHECK_SECONDS) * 1000,
+				secretEnv: this.options.secretEnv,
 				signal: this.options.signal,
 				onStdout: keep,
 				onStderr: keep,

@@ -212,7 +212,7 @@ describe("the question's words", () => {
 		// Handed to Windlass: the definition reads it, so approving gives it to the server.
 		const given = serverQuestionWords(harbor({ secrets: ["HARBOR_TOKEN"] }), {
 			...context,
-			secrets: [{ name: "HARBOR_TOKEN", scope: "setup" }],
+			secrets: [{ name: "HARBOR_TOKEN" }],
 		});
 		expect(given.details[3]).toBe(
 			"Its definition reads the secret HARBOR_TOKEN saved for this repository: approving gives its value to the server.",

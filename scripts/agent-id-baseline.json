@@ -23,7 +23,6 @@
 	},
 	"runner/src/session.ts": {
 		"basename(op.args.argv[0] ?? \"\") === \"windlass\"": 1,
-		"box.harness === \"claude\"": 1,
 		"box.harness === \"opencode\"": 1,
 		"harness === \"windlass\"": 1
 	},
@@ -62,7 +61,7 @@
 	},
 	"server/src/actors/user.ts": {
 		"location.harness === \"windlass\"": 1,
-		"session.harness !== \"windlass\"": 3
+		"session.harness !== \"windlass\"": 1
 	},
 	"server/src/actors/work-item.ts": {
 		"settings.harness === \"windlass\"": 1
@@ -180,9 +179,6 @@
 	"web/src/screens/FeaturePlan.tsx": {
 		"task.resolved.agent === \"windlass\"": 1
 	},
-	"web/src/screens/Item.tsx": {
-		"view.agent.harness !== \"windlass\"": 1
-	},
 	"web/src/screens/Items.tsx": {
 		"agent === \"windlass\"": 3
 	},
@@ -192,8 +188,7 @@
 		"info.runnerHarnesses?.includes(\"opencode\")": 1
 	},
 	"web/src/screens/Session.tsx": {
-		"state.summary.harness !== \"windlass\"": 1,
-		"summary.harness !== \"windlass\"": 1
+		"state.summary.harness !== \"windlass\"": 1
 	},
 	"web/src/site/Landing.tsx": {
 		"agent.id === \"windlass\"": 1,
