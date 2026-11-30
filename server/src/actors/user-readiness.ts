@@ -11,6 +11,8 @@ import {
 	type RepositoryReadiness,
 } from "../factory/readiness.js";
 import type { SetupDiagnosis } from "../repo-setup/types.js";
+import { REVIEW_MS } from "../repo-setup/review.js";
+import { PUBLISH_RESERVE_MS } from "../repo-setup/publish.js";
 import type { SetupScan } from "../github/setup-checks.js";
 import { digest } from "../sandbox/snapshot-key.js";
 
@@ -33,7 +35,11 @@ export async function scheduleSetup(cron: Pick<ActorCron, "set" | "delete">, id:
 export const READINESS_TABLE = `CREATE TABLE IF NOT EXISTS readiness (
 	project TEXT NOT NULL, session TEXT PRIMARY KEY, at INTEGER NOT NULL, inputs TEXT, judgment TEXT, error TEXT, diagnosis TEXT)`;
 export const SETUP_TURN_MS = Math.min(config.turnTimeoutMs, 20 * 60_000);
-export const SETUP_LEASE_MS = SETUP_TURN_MS + 6 * 60_000;
+/**
+ * How long a started setup holds its repository: a draft run's whole limit (agent-session/turn.ts: the draft, its
+ * review and its publication, which ends within its own limit), and 2 minutes more for the turn to start and to end.
+ */
+export const SETUP_LEASE_MS = SETUP_TURN_MS + REVIEW_MS + PUBLISH_RESERVE_MS + 2 * 60_000;
 
 type ReadinessScan = SetupScan & { ci: CiHistory | null; ciReadFailed: boolean };
 
@@ -200,6 +206,37 @@ export async function claimAssessment(db: Db, project: string, session: string, 
 		now - SETUP_LEASE_MS,
 	);
 	return rows.length > 0;
+}
+
+/**
+ * Renews a running setup's lease from `now`, when its turn, or a resumed segment of it, starts: the time it waited for
+ * a machine's turn slot, or was paused, does not count against it. "ended" when the attempt is finished or cancelled
+ * already, "taken" when another setup of the repository holds the lease now (this one's lapsed while it waited).
+ */
+export async function renewAssessment(
+	db: Db,
+	project: string,
+	session: string,
+	now: number,
+): Promise<"renewed" | "ended" | "taken"> {
+	const rows = await db.execute(
+		`UPDATE readiness SET at=? WHERE session=? AND project=? AND judgment IS NULL AND error IS NULL
+		AND NOT EXISTS (SELECT 1 FROM readiness WHERE project=? AND session<>? AND judgment IS NULL AND error IS NULL AND at>?)
+		RETURNING session`,
+		now,
+		session,
+		project,
+		project,
+		session,
+		now - SETUP_LEASE_MS,
+	);
+	if (rows.length) return "renewed";
+	const [own] = await db.execute(
+		"SELECT 1 FROM readiness WHERE session=? AND project=? AND judgment IS NULL AND error IS NULL",
+		session,
+		project,
+	);
+	return own ? "taken" : "ended";
 }
 
 export async function finishAssessment(

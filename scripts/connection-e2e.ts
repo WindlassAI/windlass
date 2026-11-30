@@ -37,7 +37,7 @@
 import { localListeners } from "./check-listeners.js";
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { type IncomingMessage, type ServerResponse, createServer, request as httpRequest } from "node:http";
 import { type AddressInfo, type Socket, connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -53,6 +53,7 @@ import type {
 } from "../server/src/contract.js";
 import { Report } from "./check-report.js";
 import { sleep, waitFor } from "./check-wait.js";
+import { removeDir, stopEngine } from "./check-cleanup.js";
 
 const SERVER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../server");
 const {
@@ -366,15 +367,8 @@ class Server {
 			await waitFor("the server to exit", () => this.child === null, 40_000, 100).catch(() => child.kill("SIGKILL"));
 			await sleep(300);
 		}
-		try {
-			const runtime = JSON.parse(
-				readFileSync(join(this.storage, ".rivetkit", "var", "engine", "runtime.json"), "utf8"),
-			) as { pid?: number };
-			if (typeof runtime.pid === "number") process.kill(runtime.pid, "SIGKILL");
-		} catch {
-			// No engine left, which is the point.
-		}
-		rmSync(this.storage, { recursive: true, force: true });
+		await stopEngine(this.storage, { sig: "SIGKILL" });
+		await removeDir(this.storage);
 	}
 }
 

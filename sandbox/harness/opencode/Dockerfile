@@ -10,9 +10,18 @@ RUN set -eu; case "$(dpkg --print-architecture)" in \
     tar -xzf /tmp/opencode.tar.gz -C /usr/local/bin opencode; rm /tmp/opencode.tar.gz
 COPY LICENSE /usr/local/share/doc/opencode/LICENSE
 COPY config.json /etc/wlp-opencode/opencode/opencode.json
+# OpenCode's managed config (1.19.6 config/managed.ts), merged after every other file: the same ask rules again, over
+# any config file a command could write. An agent's own permission (from a file under its home) still comes after it,
+# which is why that home is one root owns (wlp-opencode-acp).
+COPY managed.json /etc/opencode/opencode.json
 COPY --chmod=0755 wlp-opencode-acp /usr/local/bin/
+# The home OpenCode reads a .opencode/ from (wlp-opencode-acp): empty, and not the agent user's to write.
+RUN install -d -o root -g root -m 0755 /etc/wlp-opencode/home
 # Serves OpenCode the MCP server the platform declares over ACP (the platform's report and ask_person).
 COPY --from=shared --chmod=0755 wlp-acp-mcp.mjs /usr/local/bin/
 USER agent
-RUN --network=none test "$(opencode --version)" = 1.19.6 && node --check /usr/local/bin/wlp-acp-mcp.mjs
+RUN --network=none test "$(opencode --version)" = 1.19.6 && node --check /usr/local/bin/wlp-acp-mcp.mjs \
+    && test ! -w /etc/wlp-opencode/home && test -z "$(ls -A /etc/wlp-opencode/home)" \
+    && test ! -w /etc/wlp-opencode/opencode && test ! -w /etc/wlp-opencode/opencode/opencode.json \
+    && test ! -w /etc/opencode && test ! -w /etc/opencode/opencode.json
 LABEL dev.windlass-platform=1 dev.windlass-platform.harness=opencode dev.windlass-platform.adapter="OpenCode 1.19.6"

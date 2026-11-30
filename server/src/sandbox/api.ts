@@ -432,6 +432,17 @@ export interface RunTurnInput {
 	secrets?: TurnSecrets;
 	/** Replace previously managed servers before opening the session and remove them at turn end. Preserve unrelated config; leave an unreadable file alone. */
 	servers?: TurnPersonalServer[];
+	/**
+	 * For an agent that takes `servers` in `session/new` (acp-servers.ts): the values their definitions may read as
+	 * `${NAME}`, those of the secrets that reach MCP servers in this sandbox. Windlass reads them from its environment.
+	 */
+	serverValues?: Record<string, string>;
+	/** For such an agent: the session holds text from someone else as the turn starts, so none of `servers` is given. */
+	serverOutsideText?: boolean;
+	/** For such an agent: each of `servers` left out, with why (acp-servers.ts); without it, each goes to `onAcpNote`. */
+	onServerLeft?: (left: import("./acp-servers.js").LeftServer) => void;
+	/** For such an agent on a hosted sandbox whose network is limited by host: what it reaches (acp-servers.ts). */
+	serverNetwork?: import("./acp-servers.js").ServerNetwork;
 	/** Required repository checks for this session. The platform runs them at prompt end for agents using platform checks. */
 	checks?: RepositoryCheck[];
 	/** A checks-only builder turn runs all saved platform checks, even on an unchanged tree. */
@@ -456,7 +467,7 @@ export interface RunTurnInput {
 	onControl?: (control: TurnControl) => void;
 	/** Platform tool callbacks own authorization. The call waits for the result; settlement or turn end aborts the signal and discards late results. */
 	onPublish?: (request: TurnPublishRequest, signal: AbortSignal) => Promise<string>;
-	/** Host declarations accepted when Windlass opened this session. */
+	/** The platform's tools the agent was given: the host declarations Windlass accepted, or those served over MCP. */
 	onHostTools?: (names: string[]) => void;
 	onSetup?: RunTurnInput["onReport"];
 	onSetupReview?: RunTurnInput["onReport"];

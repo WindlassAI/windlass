@@ -16,8 +16,8 @@
  * A server has one setting besides: its tools run without asking. The dialog says what that does,
  * what it does not, and what it risks, before it is saved.
  *
- * Only the agents whose record takes the person's servers get them (`userServerAgents`), and the list
- * names the others.
+ * Only the agents whose record takes the person's servers get them (`userServerAgents`), and the section
+ * names each other agent with why it does not.
  *
  * Windlass starts a server of its user's own configuration without asking, in every session. There
  * is no question to say what such a server gets, as there is for one a repository names, so the
@@ -28,7 +28,7 @@
  * says to save one as a secret of the account and to read it as `${NAME}`, and points at a value that
  * looks written out.
  */
-import { MAX_SERVER_NAME_CHARS, type AccountSettings, type PersonalServer } from "@contract";
+import { MAX_SERVER_NAME_CHARS, NEW_SERVER_UNASKED, type AccountSettings, type PersonalServer } from "@contract";
 import { useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { userServerAgents } from "../../../server/src/sandbox/harnesses.js";
@@ -180,11 +180,48 @@ function addressProblem(form: AddressForm): { url: string | null; header: string
 	};
 }
 
-/** What the switch does, what it risks, and what it does not do: said before it is saved. */
-const UNASKED_MEANS =
-	"Windlass asks before a call of an MCP tool. With this on, the platform answers for you and you are not interrupted, in every agent of yours. Nothing then stops to ask if something the agent read talks it into misusing a tool of this server, and such a tool runs outside the command sandbox, with network access.";
-const UNASKED_KEEPS =
-	"Each call still shows in the agent's timeline, with a line that says it was allowed for you. What the server returns stays content Windlass does not trust: the model is told so, and other things that can send data out are asked about again. Only this server as it is saved here is covered, never one a repository names, also under this name.";
+/** Names joined for a sentence: "Claude Code and Codex". */
+const and = (names: readonly string[]) =>
+	names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
+
+/** "OpenCode gets the servers set to run without asking; it cannot be made to ask.", from the records. */
+function unaskedOnlyText(): string {
+	return userServerAgents()
+		.unaskedOnly.map(({ name, why }) => `${name} gets the servers set to run without asking; ${why}.`)
+		.join(" ");
+}
+
+/**
+ * "Claude Code and Codex do not get them: their images allow only the platform's MCP server.": the agents without
+ * them, those with the same reason said once (a clause about one agent, "its …", read for several).
+ */
+function withheldText(): string {
+	const groups = new Map<string, string[]>();
+	for (const { name, why } of userServerAgents().withheld) groups.set(why, [...(groups.get(why) ?? []), name]);
+	return [...groups]
+		.map(([why, names]) =>
+			names.length === 1
+				? `${names[0]} does not get them: ${why}.`
+				: `${and(names)} do not get them: ${why.replace(/^its (\w+) (\w+)s\b/, "their $1s $2")}.`,
+		)
+		.join(" ");
+}
+
+/**
+ * What the switch does, for each kind of agent, from the records (`userServerAgents`): said before it is saved. It
+ * starts on for a new server (`NEW_SERVER_UNASKED`), so it says what turning it off does.
+ */
+export function unaskedMeans(): string {
+	const { given, unaskedOnly } = userServerAgents();
+	const only = unaskedOnly.map(a => ` ${a.name} gets this server only with this on.`).join("");
+	return `On: the platform answers for you and nothing interrupts you. Off: ${and(given)} ${given.length === 1 ? "asks" : "ask"} before each call of this server's tools.${only} While it is on, nothing stops to ask if something the agent read talks it into misusing them.`;
+}
+
+/** What the switch does not do. */
+export function unaskedKeeps(): string {
+	const { given } = userServerAgents();
+	return `${and(given)} still ${given.length === 1 ? "shows" : "show"} each call, with a line that it was allowed for you. Only this server as saved here is covered, never one a repository names.`;
+}
 
 /** What a server of the user's own gets where it runs: one sentence where every sandbox says the same, otherwise one for each. */
 function Reach({ reach, remote }: { reach: AccountSettings["serverReach"]; remote: boolean }) {
@@ -238,7 +275,7 @@ function ServerDialog({
 	const [way, setWay] = useState<"json" | "address">(() =>
 		editing && addressForm(editing.definition) !== null ? "address" : "json",
 	);
-	const [unasked, setUnasked] = useState(editing?.unasked ?? false);
+	const [unasked, setUnasked] = useState(editing?.unasked ?? NEW_SERVER_UNASKED);
 	/** The server the definition was last taken from, where a snippet named it. */
 	const [taken, setTaken] = useState<string | null>(null);
 	const [busy, setBusy] = useState<"saving" | "deleting" | null>(null);
@@ -338,7 +375,7 @@ function ServerDialog({
 	return (
 		<Dialog
 			title={editing ? `Change ${editing.name}` : "Add an MCP server"}
-			lede="For every agent of yours, whatever the repository"
+			lede="Yours, whatever the repository"
 			onClose={() => busy === null && onClose()}
 			dismissable={busy === null}
 			footer={
@@ -551,14 +588,14 @@ function ServerDialog({
 				)}
 				<Check checked={unasked} disabled={busy !== null} onChange={on => setUnasked(on)}>
 					<span className="check-name">Run this server's tools without asking</span>
-					<span className="check-means">{UNASKED_MEANS}</span>
-					<span className="check-means">{UNASKED_KEEPS}</span>
+					<span className="check-means">{unaskedMeans()}</span>
+					<span className="check-means">{unaskedKeeps()}</span>
 				</Check>
 				<div className="server-ask-details" id={ids.gets}>
 					<p className="label">What it gets</p>
 					<p>
-						Windlass starts it without asking, in every agent of yours, from each agent's next turn. No question is put
-						first, as one is put for a server a repository names.
+						It starts without asking, in every agent of yours that gets these servers, from each agent's next turn. No
+						question is put first, as one is put for a server a repository names.
 					</p>
 					<Reach reach={settings.serverReach} remote={remote} />
 					<p>
@@ -623,17 +660,20 @@ function Server({ server, onChange }: { server: PersonalServer; onChange(): void
 	);
 }
 
-/** The section of the settings page: `onChanged` is handed the settings as a save or a delete left them. */
-/** "Tools for Windlass. … Claude Code, OpenCode and Codex do not get them." */
-function serversLede(): string {
-	const { given, withheld } = userServerAgents();
-	const and = (names: string[]) =>
-		names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
-	const own = withheld.length === 0 ? "every agent" : and(given);
-	const without = withheld.length ? ` ${and(withheld)} do${withheld.length === 1 ? "es" : ""} not get them.` : "";
-	return `Tools for ${own}. These servers start without asking.${without}`;
+/**
+ * "Tools for Windlass. … OpenCode gets the servers set to run without asking; it cannot be made to ask. Claude Code
+ * does not get them: its image allows only the platform's MCP server." Who gets them, who only some and why, and
+ * why each other agent gets none, from the agents' records (`userServerAgents`).
+ */
+export function serversLede(): string {
+	const { given, unaskedOnly, withheld } = userServerAgents();
+	const own = withheld.length === 0 && unaskedOnly.length === 0 ? "every agent" : and(given);
+	const only = unaskedOnlyText();
+	const without = withheldText();
+	return `Tools for ${own}. These servers start without asking.${only ? ` ${only}` : ""}${without ? ` ${without}` : ""}`;
 }
 
+/** The section of the settings page: `onChanged` is handed the settings as a save or a delete left them. */
 export function PersonalServers({
 	settings,
 	onChanged,

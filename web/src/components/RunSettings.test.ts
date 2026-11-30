@@ -68,13 +68,25 @@ it("shows a repository's inherited place and agent with their source, overrides 
 		await press(row("Place"), "Use your default");
 		expect((await user.repository(7103)).defaults.place).toBeNull();
 		expect(row("Place").textContent).toContain("your default");
+		// The agent is the last field of its row, after the model and effort.
+		const agentSelect = () => [...row("Agent").querySelectorAll<HTMLButtonElement>("button.select")].at(-1)!;
 		const chooseAgent = async () => {
 			await press(row("Agent"), "Override for this repository");
-			await chooseOption(row("Agent").querySelector<HTMLElement>(".select")!, "claude");
+			await chooseOption(agentSelect(), "claude");
 			await settle();
 		};
 		await chooseAgent();
 		expect((await user.repository(7103)).defaults.machineProfile).toBeNull();
+		expect((await user.repository(7103)).defaults.harness).toBe("claude");
+		// The model comes first; the agent is the last field, optional, and "Automatic" clears the one named.
+		expect(row("Agent").querySelector(".select")!.id).toMatch(/-model$/);
+		expect(agentSelect().labels?.[0]?.textContent).toBe("Agentoptional");
+		await chooseOption(agentSelect(), "");
+		await settle();
+		expect((await user.repository(7103)).defaults.harness).toBeNull();
+		expect(agentSelect().textContent).toContain("Automatic (Windlass)");
+		await chooseOption(agentSelect(), "claude");
+		await settle();
 		await press(row("Agent"), "Use your default");
 		expect(row("Place").textContent).toContain("Strict");
 		await press(row("Place"), "Override for this repository");

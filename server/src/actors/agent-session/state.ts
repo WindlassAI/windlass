@@ -66,6 +66,8 @@ export interface SessionMeta {
 	declinedSecrets?: string[];
 	/** The current conversation has seen outside text, including turns on harnesses without a taint marker. */
 	secretRequestBlocked?: boolean;
+	/** The person's servers the timeline said once were left out for this session's agent, with why (acp-servers.ts `repeats`). */
+	ownServersNoted?: string[];
 	size?: number;
 	/** A session that only builds the repository's prepared environment (user-environments.ts): one turn, no agent. */
 	environmentBuild?: EnvironmentBuildOrigin;

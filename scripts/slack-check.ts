@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,7 @@ import { GithubStandin } from "./github-standin.js";
 import { pollUntil } from "./issue-intake-fixture.js";
 import { loginHttp } from "./login-http.js";
 import { SlackStandin } from "./slack-standin.js";
+import { removeDir, stopChild, stopEngine } from "./check-cleanup.js";
 
 const until = pollUntil(60_000);
 const origin = "http://127.0.0.1:5173";
@@ -55,7 +56,6 @@ async function run() {
 		cwd: fileURLToPath(new URL("../server", import.meta.url)),
 		stdio: "ignore",
 	});
-	const stopped = new Promise(resolve => child.once("exit", resolve));
 	try {
 		await until(
 			"platform HTTP",
@@ -614,19 +614,11 @@ async function run() {
 			"PASS signed requests, named channel discovery, installer link, private links named before use, Sign in with Slack, member links and revocation, member access, asynchronous filing, retries, thread replies, plan approval and answers from Slack, a one-implementer plan whose questions are answered in Slack before its approval, help and replies for channels not connected, the hand-off, Retry, the status message, and disconnect",
 		);
 	} finally {
-		child.kill("SIGTERM");
-		const guard = setTimeout(() => child.kill("SIGKILL"), 15_000);
-		await stopped;
-		clearTimeout(guard);
-		try {
-			const { pid } = JSON.parse(readFileSync(join(storage, ".rivetkit/var/engine/runtime.json"), "utf8"));
-			process.kill(pid, "SIGTERM");
-		} catch {
-			/* engine already stopped */
-		}
+		await stopChild(child);
+		await stopEngine(storage);
 		await slack.stop();
 		await github.stop();
-		rmSync(storage, { recursive: true, force: true });
+		await removeDir(storage);
 	}
 }
 

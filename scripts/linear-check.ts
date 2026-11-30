@@ -6,7 +6,7 @@ import { loginHttp } from "./login-http.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { pollUntil, readProvenance } from "./issue-intake-fixture.js";
 import { GithubStandin } from "./github-standin.js";
 import { LinearStandin, type StandinIssue, type StandinPerson, type StandinTeam } from "./linear-standin.js";
+import { removeDir, stopChild, stopEngine } from "./check-cleanup.js";
 import { localListeners } from "./check-listeners.js";
 import { sectionMatcher } from "./check-sections.js";
 
@@ -189,7 +190,6 @@ async function run() {
 	child.stderr.on("data", b => {
 		logs += b.toString();
 	});
-	const exited = new Promise<void>(resolve => child.once("exit", () => resolve()));
 
 	try {
 		await until(
@@ -1263,19 +1263,11 @@ async function run() {
 				assert.ok(!logs.includes(secret), "a credential appeared in the platform's output");
 		});
 	} finally {
-		if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-		const guard = setTimeout(() => child.kill("SIGKILL"), 15_000);
-		await exited;
-		clearTimeout(guard);
-		try {
-			const { pid } = JSON.parse(readFileSync(join(storage, ".rivetkit/var/engine/runtime.json"), "utf8"));
-			if (Number.isSafeInteger(pid) && pid > 1) process.kill(pid, "SIGTERM");
-		} catch {
-			/* The engine went with its node. */
-		}
+		await stopChild(child);
+		await stopEngine(storage);
 		await linear.close();
 		await github.stop();
-		rmSync(storage, { recursive: true, force: true });
+		await removeDir(storage);
 	}
 	if (failed.length) throw new Error(failed.length + " Linear check(s) failed: " + failed.join("; "));
 	console.log("linear-check: all passed");

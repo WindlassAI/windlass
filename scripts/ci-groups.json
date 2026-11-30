@@ -32,6 +32,7 @@
         "server/src/repo-setup/**",
         "scripts/agents-docs-check.ts",
         "scripts/readiness-check.ts",
+        "scripts/setup-commit-git-check.ts",
         "server/src/factory/reviewer-task.ts",
         "server/src/factory/verified-check.ts",
         "server/src/github/**",
@@ -94,6 +95,7 @@
         "continue-session": "tsx ../scripts/continue-session-check.ts",
         "harness": "tsx ../scripts/harness-check.ts",
         "availability": "tsx --test src/sandbox/availability.test.ts",
+        "acp-servers": "tsx --test src/sandbox/acp-servers.test.ts",
         "agent-screenshots": "tsx --test src/sandbox/screenshots.test.ts",
         "connected-default": "tsx --test src/sandbox/connected-default.test.ts",
         "platform-checks": "tsx --test src/sandbox/platform-checks.test.ts",
@@ -108,6 +110,7 @@
     "session-network": "tsx --test ../scripts/session-network-check.ts",
         "repository": "tsx ../scripts/repository-check.ts",
         "repo-setup": "tsx ../scripts/readiness-check.ts",
+        "setup-commit-git": "tsx --test ../scripts/setup-commit-git-check.ts",
         "review": "tsx ../scripts/review-check.ts",
         "reviewer-task": "tsx ../scripts/reviewer-task-check.ts",
         "runner-control": "tsx ../scripts/runner-control-check.ts",
@@ -150,6 +153,7 @@
     "actors": {
       "timeout": 20,
       "paths": [
+        "scripts/check-cleanup.ts",
         "scripts/check-sections.ts",
         "server/src/index.ts",
         "server/src/registry.ts",
@@ -204,6 +208,7 @@
     "machines": {
       "timeout": 20,
       "paths": [
+        "scripts/check-cleanup.ts",
         "server/src/runner/**",
         "server/src/machines/**",
         "server/src/runner-routes.ts",
@@ -238,6 +243,7 @@
     "factory": {
       "timeout": 25,
       "paths": [
+        "scripts/check-cleanup.ts",
         "scripts/check-listeners.ts",
         "server/src/factory/**",
         "server/src/github/**",
@@ -284,6 +290,7 @@
     "webhook": {
       "timeout": 20,
       "paths": [
+        "scripts/check-cleanup.ts",
         "scripts/check-listeners.ts",
         "scripts/issue-intake-fixture.ts",
         "server/src/github/**",
@@ -303,6 +310,7 @@
     "gitlab": {
       "timeout": 15,
       "paths": [
+        "scripts/check-cleanup.ts",
         "scripts/gitlab-{check,protocol-check,standin,workspace-fixture}.ts",
         "scripts/{check-listeners,check-sections,issue-intake-fixture,login-http}.ts",
         "server/src/gitlab/**",
@@ -322,6 +330,7 @@
     "linear": {
       "timeout": 20,
       "paths": [
+        "scripts/check-cleanup.ts",
         "scripts/check-listeners.ts",
         "scripts/issue-intake-fixture.ts",
         "server/src/linear/**",
@@ -348,6 +357,7 @@
     "jira": {
       "timeout": 20,
       "paths": [
+        "scripts/check-cleanup.ts",
         "server/src/jira/**",
         "server/src/sources/**",
         "server/src/factory/**",
@@ -368,6 +378,7 @@
     "hooks": {
       "timeout": 15,
       "paths": [
+        "scripts/check-cleanup.ts",
         "server/src/hooks/**",
         "server/src/sources/**",
         "server/src/contract{,/hooks}.ts",
@@ -384,6 +395,7 @@
     "slack": {
       "timeout": 20,
       "paths": [
+        "scripts/check-cleanup.ts",
         "server/src/slack/**",
         "server/src/sources/**",
         "server/src/contract{,/slack}.ts",
@@ -402,6 +414,7 @@
     "schedules": {
       "timeout": 15,
       "paths": [
+        "scripts/check-cleanup.ts",
         "server/src/schedules/**",
         "server/src/sources/**",
         "server/src/contract{,/schedules,/items}.ts",
@@ -512,6 +525,7 @@
       "timeout": 30,
       "images": ["base"],
       "paths": [
+        "scripts/check-cleanup.ts",
         "sandbox/Dockerfile",
         "sandbox/wlp-run",
         "sandbox/seccomp-bwrap.json",
@@ -561,6 +575,7 @@
       "timeout": 25,
       "images": ["base", "shots"],
       "paths": [
+        "scripts/check-cleanup.ts",
         "runner/**",
         "sandbox/Dockerfile",
         "sandbox/wlp-run",
@@ -588,7 +603,9 @@
         "scripts/{claude-relay,opencode}-docker-check.mjs",
         "scripts/machine-backup-check.ts",
         "server/src/sandbox/{backup-scripts,machine-backups,session-files}.ts",
-        "scripts/opencode-provider-registry.mjs"
+        "scripts/opencode-provider-registry.mjs",
+        "server/src/sandbox/acp-servers.ts",
+        "sandbox/harness/opencode/**"
       ],
       "shards": {
         "runner": { "only": ["runner"], "images": ["base"] },

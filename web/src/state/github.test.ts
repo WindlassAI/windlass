@@ -16,6 +16,8 @@ describe("the start composer's draft across the visit to GitHub", () => {
 				repoUrl: "",
 				profile: "docker-hardened",
 				model: "gpt-6-luna",
+				modelFor: "windlass",
+				modelName: "GPT-6 Luna",
 				effort: "low",
 				place: "m_nas",
 				harness: "claude",
@@ -27,6 +29,8 @@ describe("the start composer's draft across the visit to GitHub", () => {
 			repoUrl: "",
 			profile: "docker-hardened",
 			model: "gpt-6-luna",
+			modelFor: "windlass",
+			modelName: "GPT-6 Luna",
 			effort: "low",
 			place: "m_nas",
 			harness: "claude",
@@ -38,12 +42,17 @@ describe("the start composer's draft across the visit to GitHub", () => {
 	});
 
 	it("reads a choice not made as none, and what is not a string as nothing", () => {
-		sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ prompt: 7, place: "", harness: null, mode: ["ask"] }));
+		sessionStorage.setItem(
+			DRAFT_KEY,
+			JSON.stringify({ prompt: 7, place: "", harness: null, mode: ["ask"], modelFor: 3, modelName: "" }),
+		);
 		expect(takeLaunchDraft()).toEqual({
 			prompt: "",
 			repoUrl: "",
 			profile: null,
 			model: "",
+			modelFor: null,
+			modelName: null,
 			effort: "",
 			place: null,
 			harness: null,

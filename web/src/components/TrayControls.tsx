@@ -67,6 +67,7 @@ export function AgentPill({
 	harness,
 	name,
 	model,
+	shown = model,
 	dot,
 	dotLabel,
 	changed,
@@ -76,6 +77,8 @@ export function AgentPill({
 	harness: string;
 	name: string;
 	model: string;
+	/** The model as the pill shows it, where shorter than its name (an agent's own default: "default model"). */
+	shown?: string;
 	dot: Dot;
 	dotLabel?: string;
 	changed: boolean;
@@ -93,8 +96,9 @@ export function AgentPill({
 			<span className="ui-pill-icon">
 				<AgentGlyph harness={harness} accent={harness === "windlass"} />
 			</span>
-			<span className="ui-pill-value tray-hide-phone">{name}</span>
-			<span className="ui-pill-secondary tray-hide-phone">{model}</span>
+			{/* The model is the choice; the agent that runs it follows from what is connected. */}
+			<span className="ui-pill-value tray-hide-phone">{shown}</span>
+			<span className="ui-pill-secondary tray-hide-phone">{name}</span>
 			<PillDot dot={dot} label={dotLabel} />
 			<ChevronDownIcon size={12} className="ui-pill-chevron" />
 		</button>

@@ -47,6 +47,8 @@ import {
 	machineScreenshots,
 	reportsScreenshots,
 	signInWords,
+	userServersUnaskedOnly,
+	userServersWithheld,
 	windlassProvider,
 	worksWithoutAsking,
 	windlassKeyModels,
@@ -79,8 +81,14 @@ const acpRoles = (agent: AcpProfile): readonly Role[] => [
 		: []),
 	// An agent that can file a review reviews the work it built.
 	...(agent.items && agent.capabilities.platformTools.includes("file_review") ? (["reviewer"] as const) : []),
+	// An agent that can file setup guides and their review sets up a repository where Windlass can't be paid for.
+	...(agent.items &&
+	agent.capabilities.platformTools.includes("file_repo_setup") &&
+	agent.capabilities.platformTools.includes("file_repo_setup_review")
+		? (["setup"] as const)
+		: []),
 ];
-/** The work each agent may do, from its record's `items` and `subtasks`. Windlass does every step. */
+/** The work each agent may do, from its record's `items`, `subtasks` and platform tools. Windlass does every step. */
 export const AGENT_ROLES: Readonly<Record<HarnessId, readonly Role[]>> = {
 	windlass: ROLES,
 	claude: acpRoles(machineHarnesses.claude),
@@ -181,6 +189,7 @@ export type NoteCode =
 	| "no_screenshots"
 	| "publish_asks_every_time"
 	| "own_mcp_servers_not_passed"
+	| "own_mcp_servers_unasked_only"
 	| "first_prompt_refused";
 
 export interface Note {
@@ -569,8 +578,18 @@ function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {
 		notes.push({ code: "no_screenshots", message: `${name} files no screenshots with its report.` });
 	if (acp && caps.platformTools.includes("publish"))
 		notes.push({ code: "publish_asks_every_time", message: `${name} asks you every time it wants to publish.` });
-	if (caps.userServers === "none")
-		notes.push({ code: "own_mcp_servers_not_passed", message: `Your own MCP servers are not passed to ${name}.` });
+	const withheld = userServersWithheld(agent);
+	if (withheld !== null)
+		notes.push({
+			code: "own_mcp_servers_not_passed",
+			message: `Your own MCP servers are not passed to ${name}: ${withheld}.`,
+		});
+	const unaskedOnly = userServersUnaskedOnly(agent);
+	if (unaskedOnly !== null)
+		notes.push({
+			code: "own_mcp_servers_unasked_only",
+			message: `${name} gets only your MCP servers set to run without asking: ${unaskedOnly}.`,
+		});
 	const entry = place.kind === "machine" ? place.machine.harnesses?.find(h => h.id === agent) : undefined;
 	if (entry?.signIn === "none")
 		notes.push({

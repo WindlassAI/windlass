@@ -801,8 +801,13 @@ export async function readDiff(c: Ctx, meta: SessionMeta, sandbox: SandboxHandle
 	return text.length > MAX_DIFF_CHARS ? text.slice(0, MAX_DIFF_CHARS) : text;
 }
 
-/** Reads the workspace from a running sandbox and keeps the copy. Null, and no copy kept, when it could not be read. Never throws. */
+/**
+ * Reads the workspace from a running sandbox and keeps the copy. Null, and no copy kept, when it could not be read,
+ * and for a setup draft's session: its agent read the owner's sealed notes and may have written them into files there.
+ * Never throws.
+ */
 export async function copyWorkspace(c: Ctx, meta: SessionMeta, sandbox: SandboxHandle): Promise<WorkspaceCopy | null> {
+	if (meta.readiness?.draft) return null;
 	try {
 		const files = await readFiles(c, sandbox);
 		const diff = files === null ? null : await readDiff(c, meta, sandbox);
