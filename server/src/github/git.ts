@@ -16,7 +16,7 @@ const CLONE_TIMEOUT_MS = 3 * 60 * 1000;
 const MIRROR_STALL_SECONDS = 8;
 // A push is one action of the session's actor, which may take two minutes in all: the commit and the push fit in it together.
 const COMMIT_TIMEOUT_MS = 30 * 1000;
-const PUSH_TIMEOUT_MS = 70 * 1000;
+export const PUSH_TIMEOUT_MS = 70 * 1000;
 const PROBE_TIMEOUT_MS = 20 * 1000;
 
 const SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
@@ -712,8 +712,17 @@ function nothingNew(baseSha: string | null, pushed: string | null): string[] {
 }
 
 /** Require a confirmed lower bound. A previous push can also exclude history if present. */
-function outgoingBoundaries(baseSha: string | null, pushed: string | null, head: string): string[] {
-	const missing = 'echo "Call fetch_base to refresh the missing publishing base." >&2; exit 9';
+/**
+ * Lists the commits the push must not send as "$@", and stops when `head` does not rest on one of them. `built`: a
+ * commit `buildCommit` made from fetched commits, which no agent's fetch_base or merge has a part in.
+ */
+function outgoingBoundaries(baseSha: string | null, pushed: string | null, head: string, built = false): string[] {
+	const missing = built
+		? 'echo "The commit setup read could not be found in the copy fetched for the push." >&2; exit 9'
+		: 'echo "Call fetch_base to refresh the missing publishing base." >&2; exit 9';
+	const unrelated = built
+		? "The setup commit does not rest on the commit setup read."
+		: "Call fetch_base and reconcile the workspace with its publishing base.";
 	const lines = ["set --"];
 	if (baseSha) {
 		lines.push(`git cat-file -e '${commitId(baseSha)}^{commit}' 2>/dev/null || { ${missing}; }`, `set -- ${baseSha}`);
@@ -722,7 +731,7 @@ function outgoingBoundaries(baseSha: string | null, pushed: string | null, head:
 		lines.push(`if git cat-file -e '${commitId(pushed)}^{commit}' 2>/dev/null; then set -- "$@" ${pushed}; fi`);
 	lines.push(
 		`[ "$#" -gt 0 ] || { ${missing}; }`,
-		`git merge-base ${head} "$@" >/dev/null || { echo "Call fetch_base and reconcile the workspace with its publishing base." >&2; exit 9; }`,
+		`git merge-base ${head} "$@" >/dev/null || { echo ${shellQuote(unrelated)} >&2; exit 9; }`,
 	);
 	return lines;
 }
@@ -797,12 +806,14 @@ export function probeScript(baseSha: string | null, pushed: string | null): stri
 	].join("\n");
 }
 
-export interface PushAttempt {
+interface PushAttempt {
 	id: string;
 	head: string;
 	baseSha: string | null;
 	pushed: string | null;
 	objects?: string;
+	/** Made by `buildCommit`, not from the workspace. */
+	built?: true;
 }
 
 const rangeDigest = 'git rev-list --objects --no-object-names "$sha" --not "$@" -- | sha256sum';
@@ -837,7 +848,7 @@ function pushScript(
 		'git() { plain_git --git-dir="$private/repo" "$@"; }',
 		`sha=${commitId(range.head)}`,
 		"verify_range() {",
-		...outgoingBoundaries(range.baseSha, range.pushed, '"$sha"'),
+		...outgoingBoundaries(range.baseSha, range.pushed, '"$sha"', range.built),
 		`actual=$(${rangeDigest}); [ "\${actual%% *}" = ${range.objects} ] || { echo wlp:changedrange; exit 4; }`,
 		"}",
 		"verify_range",
@@ -1392,10 +1403,19 @@ export interface CommitBuild {
 	author: { name: string; email: string };
 }
 
-/** A path the build may name on its command line: plain segments of word characters, dots and dashes, none `.`, `..` or `.git`. */
+/** A relative path of plain segments: word characters, dots and dashes. */
+export function plainPath(path: string): boolean {
+	return /^[\w.-]+(?:\/[\w.-]+)*$/.test(path);
+}
+
+/** A repository path setup may write and name on git's command line: `plainPath`, and no segment `.`, `..` or `.git`. */
+export function safePath(path: string): boolean {
+	return plainPath(path) && !path.split("/").some(p => [".", "..", ".git"].includes(p.toLowerCase()));
+}
+
+/** `path` for the build's command line, once `safePath` allows it. */
 function treePath(path: string): string {
-	if (!/^[\w.-]+(?:\/[\w.-]+)*$/.test(path) || path.split("/").some(p => [".", "..", ".git"].includes(p.toLowerCase())))
-		throw new Error("Invalid tree path.");
+	if (!safePath(path)) throw new Error("Invalid tree path.");
 	return shellQuote(path);
 }
 
@@ -1470,7 +1490,7 @@ export function commitListingBody(build: Pick<CommitBuild, "parent" | "scanned" 
 	return [
 		"set -o pipefail",
 		BUILD_GIT,
-		...outgoingBoundaries(scanned, build.pushed === null ? null : commitId(build.pushed), '"$sha"'),
+		...outgoingBoundaries(scanned, build.pushed === null ? null : commitId(build.pushed), '"$sha"', true),
 		`objects=$(${rangeDigest})`,
 		'echo "wlp:built $sha ${objects%% *}"',
 		'echo "wlp:setupcommit"',
@@ -1580,7 +1600,7 @@ export async function buildCommit(
 		failure: null,
 		said: "",
 		marks,
-		attempt: { id, head: read.head, baseSha: build.scanned, pushed: build.pushed, objects: read.objects },
+		attempt: { id, head: read.head, baseSha: build.scanned, pushed: build.pushed, objects: read.objects, built: true },
 		listing: read.listing,
 	};
 }

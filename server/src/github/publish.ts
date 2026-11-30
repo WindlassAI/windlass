@@ -704,7 +704,8 @@ export interface BuiltCommit {
  * pushes it to `input.branch` with a write token, as a fast-forward of `input.pushed` or a new branch. The workspace
  * takes no part: no commit of the sandbox's user, and no file it wrote, is read or pushed. A commit that changes
  * nothing is not pushed. `input.signal` stops the build and keeps the push from starting; a push that started is not
- * cut short, so that what reached GitHub is reported and recorded. Throws GithubProblem.
+ * cut short, so that what reached GitHub is reported and recorded. A push that failed, or whose result never came
+ * back, counts as pushed when the branch at GitHub now ends at the commit. Throws GithubProblem.
  */
 async function pushBuilt(
 	input: PushInput & { signal?: AbortSignal; timeLimitMs?: number },
@@ -774,6 +775,22 @@ async function pushBuilt(
 		await discardBuilt(sandbox, attempt);
 		throw new GithubProblem("github_failed", `Nothing was pushed. ${refused ?? cutShort(input, "before the push")}`);
 	}
+	// The paths the commit changes: a restore or the link may change nothing.
+	const committedFiles = listing.changes.split("\0").filter(Boolean).length / 2;
+	const head = attempt.head;
+	// GitHub may have taken the push whose answer was lost (a time limit, a dropped sandbox): its branch says.
+	const landed = () =>
+		app
+			.withToken(
+				installation.id,
+				{ repositoryId: repository.id, permissions: { metadata: "read", contents: "read" } },
+				token => refHead(app, token, resolved.repository.owner, resolved.repository.name, branch),
+			)
+			.then(
+				at => at === head,
+				() => false,
+			);
+	const pushedAnyway: Pushed = { pushed: true, forced: false, head, committedFiles };
 	let pushed: GitOutcome;
 	try {
 		pushed = await withGitCredential(credential, "write", ({ token, username }) =>
@@ -781,9 +798,13 @@ async function pushBuilt(
 		);
 	} catch (error) {
 		await discardBuilt(sandbox, attempt);
+		if (await landed()) return pushedAnyway;
 		throw problemOf(error, account, name);
 	}
-	return settlePush(pushed, branch, attempt.head, built.edits.length, outcome =>
+	// Refused before anything was sent: the range changed, or the build's copy is gone.
+	const unsent = pushed.marks.has("changedrange") || pushed.marks.has("nohandover");
+	if (!pushed.ok && !unsent && (await landed())) return pushedAnyway;
+	return settlePush(pushed, branch, head, committedFiles, outcome =>
 		outcome.failure === "diverged"
 			? new GithubProblem(
 					"github_failed",

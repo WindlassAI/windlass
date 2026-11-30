@@ -4425,6 +4425,7 @@ await section(
 		// A setup session never clones the repository: its stored repository has no base (agent-session/sandbox.ts).
 		const repository = stored(guides, installation);
 		const sandbox = localSandbox("setup-publish");
+		const forgotten: SetupUnopened[] = [];
 		const turn = {
 			repository,
 			connection,
@@ -4445,6 +4446,9 @@ await section(
 			// The branch is named for the day: a fixed one, so that a run across midnight names the same branches.
 			day: "20261130",
 			app,
+			forgetUnopened: async (unopened: SetupUnopened) => {
+				forgotten.push(unopened);
+			},
 		};
 		const draft = (files: Record<string, string>, skills = false) => ({
 			score: { findings: [] },
@@ -4619,8 +4623,64 @@ await section(
 			afterMerge?.pull.branch === fourth &&
 				afterMerge.pull.number !== opened?.pull.number &&
 				standin.fileOn(guides, fourth, "AGENTS.md") === "# Guide, after the merge\n" &&
-				standin.branchHead(guides, third) === left?.head,
+				standin.branchHead(guides, third) === left?.head &&
+				forgotten.length === 1 &&
+				forgotten[0]?.branch === third,
 			JSON.stringify(afterMerge),
+		);
+		const afterMergePull = standin.pulls.find(p => p.number === afterMerge?.pull.number && p.repository === guides.id);
+		if (afterMergePull) afterMergePull.state = "closed";
+		turn.request.unopened = null;
+		// GitHub takes the push and its answer is lost (the run's time limit, a dropped sandbox); then no pull request opens.
+		turn.sandbox = {
+			...sandbox,
+			async run(command: string, options?: ExecOptions) {
+				const result = await sandbox.run(command, options);
+				return command.includes("push --porcelain")
+					? { ...result, exitCode: null, timedOut: true, stdout: "", stderr: "" }
+					: result;
+			},
+		};
+		turn.app = Object.assign(Object.create(app), {
+			createPull: async () => {
+				throw new Error("GitHub did not answer.");
+			},
+		});
+		const lost = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, answer lost\n" }), signal()).catch(
+			(error: unknown) => error,
+		);
+		const lostLeft = lost instanceof SetupUnopenedProblem ? lost.unopened : null;
+		const fifth = "windlass/repo-setup-20261130-5";
+		expect(
+			"a push whose answer was lost is read back from GitHub: at the built commit, it is recorded with its branch and head",
+			lostLeft?.branch === fifth &&
+				!!lostLeft.head &&
+				lostLeft.head === standin.branchHead(guides, fifth) &&
+				standin.fileOn(guides, fifth, "AGENTS.md") === "# Guide, answer lost\n",
+			String(lost),
+		);
+		turn.sandbox = sandbox;
+		turn.app = app;
+		// A pull request from the same name was closed at another commit (its branch deleted, the name free again): it
+		// does not keep the next run from taking up the recorded push.
+		if (afterMergePull)
+			standin.pulls.push({
+				...afterMergePull,
+				number: Math.max(...standin.pulls.map(p => p.number)) + 1,
+				head: fifth,
+				headSha: first.head,
+				merged: true,
+				comments: [],
+			});
+		turn.request.unopened = lostLeft;
+		const takenUp = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, answer lost\n" }), signal());
+		expect(
+			"a recorded push is taken up though an older pull request from its branch name was closed at another commit",
+			takenUp?.pull.branch === fifth &&
+				takenUp.pull.state === "open" &&
+				takenUp.head === lostLeft?.head &&
+				standin.branchHead(guides, fifth) === lostLeft?.head,
+			JSON.stringify(takenUp),
 		);
 	},
 );

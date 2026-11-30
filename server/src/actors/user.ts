@@ -11,6 +11,7 @@ import {
 	readUnopened,
 	savePublication,
 	saveUnopened,
+	dropUnopened,
 	setupKnowledge,
 	UNOPENED_TABLE,
 } from "../repo-setup/notes.js";
@@ -3631,6 +3632,13 @@ export const user = actor({
 			const s = c.vars.sessions.get(session);
 			if (!s?.readiness || !s.repository) throw new UserError("Setup session unavailable.", { code: "forbidden" });
 			await saveUnopened(c.db, setupKeyOf(s.repository.id), unopened);
+		},
+		// A recorded setup push the next run could not take up (its branch is gone or moved on): the record goes.
+		internalSetupUnopenedGone: async (c, session: string, unopened: SetupUnopened) => {
+			requireServiceFor(c, "call");
+			const s = c.vars.sessions.get(session);
+			if (!s?.readiness || !s.repository) throw new UserError("Setup session unavailable.", { code: "forbidden" });
+			await dropUnopened(c.db, setupKeyOf(s.repository.id), unopened);
 		},
 		// Reconcile missed close deliveries and installations without webhooks.
 		internalCheckSetupPulls: async (c, id: GithubId) => {

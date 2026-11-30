@@ -875,8 +875,9 @@ export class GithubStandin {
 			head: {
 				repo: { id: repository.id },
 				ref: pull.head,
-				...(pull.headSha && { sha: pull.headSha }),
 				...(/^windlass\/(?:feature-i_|repo-setup-)/.test(pull.head) && { sha: this.branchHead(repository, pull.head) }),
+				// Where a check sets it, as GitHub keeps a closed pull request's last head whatever its branch does after.
+				...(pull.headSha && { sha: pull.headSha }),
 			},
 			base: { ref: pull.base, sha: this.branchHead(repository, pull.base) },
 		};

@@ -126,6 +126,16 @@ export async function saveUnopened(db: Db, project: string, unopened: SetupUnope
 	await db.execute("INSERT OR REPLACE INTO setup_unopened VALUES (?,?)", project, JSON.stringify(unopened));
 }
 
+/** Drops the record of `unopened`, if it is still the one kept: a later record stays. */
+export async function dropUnopened(db: Db, project: string, unopened: SetupUnopened) {
+	await db.execute(
+		"DELETE FROM setup_unopened WHERE project=? AND json_extract(result,'$.branch')=? AND json_extract(result,'$.head')=?",
+		project,
+		unopened.branch,
+		unopened.head,
+	);
+}
+
 /** A closed or merged setup pull request: its notes go, and so does a recorded push on its branch (`SetupUnopened`). */
 export async function closeSetupPull(db: Db, project: string, pr: number, merged: boolean, branch?: string) {
 	await db.execute(

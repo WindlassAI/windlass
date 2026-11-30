@@ -4,8 +4,14 @@
 import { SETUP_TURN_MS } from "../user-readiness.js";
 import { isGuide } from "../../repo-setup/guide-check.js";
 import { SetupPhase, setupAccounting } from "../../repo-setup/phase.js";
-import { REVIEW_MS, PUBLISH_MS, reviewSetup } from "../../repo-setup/review.js";
-import { publishSetup, SetupUnopenedProblem, type SetupTurn } from "../../repo-setup/publish.js";
+import { REVIEW_MS, reviewSetup } from "../../repo-setup/review.js";
+import {
+	PUBLISH_MS,
+	publishLimit,
+	publishSetup,
+	SetupUnopenedProblem,
+	type SetupTurn,
+} from "../../repo-setup/publish.js";
 import { privateLine, type AcceptedDraft } from "../../repo-setup/filing.js";
 import { openNote } from "../../repo-setup/notes.js";
 import { fileReadiness } from "../../factory/readiness-filing.js";
@@ -1315,6 +1321,7 @@ export async function prepareSetup(
 			directory: common.reviewDirectory,
 			notes: inputs,
 			redact: s => held.redactor.text(s),
+			forgetUnopened: unopened => userActor(c, meta.uid).internalSetupUnopenedGone(meta.sessionId, unopened),
 		};
 		t.text +=
 			"\nRepository: " +
@@ -1629,9 +1636,6 @@ async function runOrSetUp(t: TurnScope, l: TurnLaunch, input: RunTurnInput): Pro
 	return (t.result = reviewed.result);
 }
 
-/** Below this much time a setup publication is not started: an ordinary build and push take most of it. */
-const PUBLISH_FLOOR_MS = 30_000;
-
 /** Publishes the guides a setup draft's review accepted, as a pull request on the setup branch, and records it. */
 async function publishSetupGuides(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<void> {
 	const { meta, signal } = t;
@@ -1644,23 +1648,15 @@ async function publishSetupGuides(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 		await persist(c);
 		return;
 	}
+	// From here a failure is the publication's, the refusal to start one included.
+	t.setupStage = "publish";
 	// Its own limit ends before the turn's (which stops it as a person would), so that running out of time says so.
-	const limit = Math.min(PUBLISH_MS, t.turnEndsAt - Date.now() - 5000);
-	// Too little is left for the build and the push to finish: nothing is started.
-	if (limit < PUBLISH_FLOOR_MS)
-		throw new GithubProblem(
-			"github_failed",
-			"Nothing was pushed: the run had no time left to publish the guides. Run setup again.",
-		);
+	const limit = publishLimit(t.turnEndsAt, Date.now());
 	const { noteIds } = setupTurn.request;
 	if (noteIds.length) await secretsActor(c, meta.uid, meta.sessionId).internalSetupNoteFiles(meta.sessionId, noteIds);
-	t.setupStage = "publish";
 	const publication = await publishSetup(setupTurn, accepted, signal, limit).catch(async (error: unknown) => {
-		// The commit is at GitHub without a pull request that shows it: the next run takes it up.
-		if (error instanceof SetupUnopenedProblem)
-			await userActor(c, meta.uid)
-				.internalSetupPushed(meta.sessionId, error.unopened)
-				.catch((saving: unknown) => c.log.warn({ msg: "unopened setup push not recorded", error: errorText(saving) }));
+		// The commit is at GitHub without a pull request that shows it: the next run takes it up, once it is recorded.
+		if (error instanceof SetupUnopenedProblem) throw await recordUnopened(c, meta, error);
 		throw error;
 	});
 	t.setupStage = "record";
@@ -1675,6 +1671,27 @@ async function publishSetupGuides(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 		);
 	setup.result = accepted.score;
 	await persist(c);
+}
+
+/**
+ * Records a setup push that opened no pull request, trying three times. Returns the problem to report: as it is once
+ * recorded; otherwise saying where the guides are, since no later run will know.
+ */
+async function recordUnopened(c: Ctx, meta: SessionMeta, problem: SetupUnopenedProblem): Promise<Error> {
+	for (let attempt = 1; ; attempt++) {
+		try {
+			await userActor(c, meta.uid).internalSetupPushed(meta.sessionId, problem.unopened);
+			return problem;
+		} catch (error) {
+			c.log.warn({ msg: "unopened setup push not recorded", attempt, error: errorText(error) });
+			if (attempt === 3)
+				return new GithubProblem(
+					problem.code,
+					`${problem.refused} The guides are on ${problem.unopened.branch} at GitHub, and setup could not record that: open a pull request from ${problem.unopened.branch}, or delete that branch, then run setup again.`,
+				);
+			await delay(1000 * attempt);
+		}
+	}
 }
 
 /** Runs Windlass (or the repo setup phases over it), then the checks a checks-only delivery forces, then publishes accepted setup guides. */

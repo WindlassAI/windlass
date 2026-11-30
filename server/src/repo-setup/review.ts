@@ -6,7 +6,6 @@ import { isTurnSandbox, sweepSessionProcesses } from "../sandbox/provider.js";
 import { FilingRefusal, pruneCitations, type AcceptedDraft } from "./filing.js";
 import { checkSetupFiling, PUBLISH_MS, type SetupTurn } from "./publish.js";
 
-export { PUBLISH_MS };
 export const REVIEW_MS = 5 * 60_000;
 type Decision = { path: string; verdict: "ok" | "fix" | "drop"; findings: string[] };
 

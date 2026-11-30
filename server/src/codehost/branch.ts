@@ -41,7 +41,10 @@ export async function freeName(wanted: string, taken: (name: string) => Promise<
 }
 
 /** `freeBranch` against the repository at its code host, with one token for every name it tries. A refusal other than "no such branch" is thrown. */
-export function freeBranchAt(bound: BoundHost, title: string): Promise<string> {
+export function freeBranchAt(
+	bound: Pick<BoundHost, "host" | "owner" | "name" | "withToken">,
+	title: string,
+): Promise<string> {
 	return bound.withToken({ contents: "read" }, token =>
 		freeBranch(title, branch => bound.host.hasBranch(token, bound.owner, bound.name, branch)),
 	);

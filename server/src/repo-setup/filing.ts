@@ -5,6 +5,7 @@ import { record as row } from "../github/app.js";
 import { readinessJudgment } from "../factory/readiness-filing.js";
 import type { Judgment } from "../factory/readiness.js";
 import { pushTokenKinds, redact } from "../github/redact.js";
+import { safePath } from "../github/git.js";
 import { checkGuide, guideTree, skillPath } from "./guide-check.js";
 import type { DraftRequest, NoteDecision, SetupNote, SkillFiling, Verdict } from "./types.js";
 
@@ -293,7 +294,7 @@ export function validateDraft(args: unknown, ctx: DraftContext, stats?: SkillFil
 			throw Error(`${reason}: leave ${f.path} out and file the other guides.`);
 		}
 		if (!skill) allowed.delete(f.path);
-		if (!safeTarget(f.path) || privateLine(f.path, ctx)) throw Error("An area name cannot be published safely.");
+		if (!safePath(f.path) || privateLine(f.path, ctx)) throw Error("An area name cannot be published safely.");
 		if (ctx.paths.includes(f.path) && !ctx.read.has(f.path)) throw Error("An existing guide could not be read safely.");
 		if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(f.content))
 			throw Error("Remove the entire private key before filing.");
@@ -438,10 +439,6 @@ export function evidencePaths(args: unknown) {
 	return paths;
 }
 
-export function safeTarget(path: string) {
-	return path.split("/").every(p => /^[\w.-]+$/.test(p) && !["..", ".", ".git"].includes(p.toLowerCase()));
-}
-
 export function skillFrontmatter(lines: string[]) {
 	const end = lines.indexOf("---", 1);
 	if (lines[0] !== "---" || end < 2) return;
@@ -482,5 +479,5 @@ export function smokeCommand(content: string) {
 	if (line?.length !== 1) return null;
 	const command = line[0].replace(/^`([^`]+)`$/, "$1");
 	const path = /^(?:test -[efd]|ls --) ([\w.-]+(?:\/[\w.-]+)*)$/.exec(command)?.[1];
-	return path && safeTarget(path) ? command : null;
+	return path && safePath(path) ? command : null;
 }

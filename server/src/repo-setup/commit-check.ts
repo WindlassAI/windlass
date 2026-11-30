@@ -1,7 +1,5 @@
 import { blobOid, storedMessage, type OutgoingListing } from "../github/git.js";
 
-export { blobOid };
-
 /** A path's entry in a tree: its mode and object id. */
 export interface TreeEntry {
 	mode: string;
@@ -59,6 +57,20 @@ export function parseChanges(text: string): Map<string, TreeChange> | null {
 	return changes;
 }
 
+/**
+ * The first path the commit changes that was a symbolic link or a submodule and is not one setup puts back (under a
+ * `restored` path): setup never replaces one, as the guide would land somewhere else, or nowhere.
+ */
+export function replacedLink(
+	changes: ReadonlyMap<string, TreeChange>,
+	restored: readonly string[],
+): { path: string; kind: "symbolic link" | "submodule" } | null {
+	for (const [path, { from }] of changes)
+		if ((from === "120000" || from === "160000") && !restored.some(r => path === r || path.startsWith(r + "/")))
+			return { path, kind: from === "120000" ? "symbolic link" : "submodule" };
+	return null;
+}
+
 const same = (a: TreeEntry | null | undefined, b: TreeEntry | null | undefined) =>
 	(a ?? null) === null ? (b ?? null) === null : !!b && a!.mode === b.mode && a!.oid === b.oid;
 
@@ -69,14 +81,17 @@ const same = (a: TreeEntry | null | undefined, b: TreeEntry | null | undefined) 
  * their target) and the paths it restores (to the scanned commit's entry), and holding each accepted file. A pure
  * function of git's listing (`buildCommit`) and the server's draft.
  */
-export function setupCommitRefusal(listing: OutgoingListing, expect: SetupCommitExpectation): string | null {
+export function setupCommitRefusal(
+	listing: OutgoingListing,
+	expect: SetupCommitExpectation,
+	changes = parseChanges(listing.changes),
+): string | null {
 	const commits = listing.commits.split("\n").filter(Boolean);
 	if (commits.length !== 1) return `The setup commit is ${commits.length} commits, not one.`;
 	const [head, ...parents] = commits[0]!.split(" ");
 	if (head !== expect.head) return "The setup commit is not the one that was scanned.";
 	if (parents.length !== 1 || parents[0] !== expect.parent)
 		return "The setup commit is not on the commit setup started from.";
-	const changes = parseChanges(listing.changes);
 	const after = parseTree(listing.after);
 	const before = parseTree(listing.before);
 	if (!changes || !after || !before) return "Git's listing of the setup commit could not be read.";
@@ -89,14 +104,12 @@ export function setupCommitRefusal(listing: OutgoingListing, expect: SetupCommit
 		for (const [p, entry] of kept) wanted.set(p, entry);
 	}
 	const linked = new Map([...expect.links].map(([path, target]) => [path, { mode: "120000", oid: blobOid(target) }]));
-	const restoring = (path: string) => expect.restored.some(r => path === r || path.startsWith(r + "/"));
 	const allowed = (path: string, { from, to }: TreeChange) =>
 		wanted.has(path) ? same(wanted.get(path), to) : linked.has(path) && from === "000000" && same(linked.get(path), to);
 	if (!changes.size) return "The setup commit changes nothing.";
+	const link = replacedLink(changes, expect.restored);
+	if (link) return `${link.path} is a ${link.kind} in the repository, and setup does not replace it.`;
 	for (const [path, change] of changes) {
-		// A link or a submodule the repository has is never replaced: the guide would land somewhere else, or nowhere.
-		if ((change.from === "120000" || change.from === "160000") && !restoring(path))
-			return `${path} is a ${change.from === "120000" ? "symbolic link" : "submodule"} in the repository, and setup does not replace it.`;
 		if (!allowed(path, change))
 			return wanted.has(path) || linked.has(path)
 				? `${path} in the setup commit is not what was accepted.`

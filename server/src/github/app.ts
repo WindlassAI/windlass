@@ -15,7 +15,7 @@ import { redact } from "./redact.js";
 /** The REST API version every request names; the one GitHub's documentation showed when this was written. */
 export const GITHUB_API_VERSION = "2026-03-10";
 const USER_AGENT = "windlass-platform";
-const REQUEST_TIMEOUT_MS = 20_000;
+export const REQUEST_TIMEOUT_MS = 20_000;
 /** Listings are read a hundred a page (GitHub's most), up to this many pages. */
 const MAX_PAGES = 10;
 /** A kept read-only token is not used again within this long of its expiry (GitHub's tokens last an hour). */
@@ -1752,16 +1752,22 @@ export class GithubApp {
 		}
 	}
 
-	/** Whether a pull request from `head` was ever closed or merged: its branch is then not built on again. */
-	async closedPullFrom(token: string, owner: string, name: string, head: string): Promise<boolean> {
+	/**
+	 * Whether a pull request from `head` that ended at `sha` was closed or merged: that push is then not built on again.
+	 * One closed earlier from the same name, at another commit (its branch deleted, the name used again), does not count.
+	 */
+	async closedPullFrom(token: string, owner: string, name: string, head: string, sha: string): Promise<boolean> {
 		const answer = await this.call({
 			path: `/repos/${owner}/${name}/pulls`,
-			query: { state: "closed", head: `${owner}:${head}`, per_page: 5 },
+			query: { state: "closed", head: `${owner}:${head}`, per_page: 100 },
 			auth: { bearer: token },
 			what: `look for a closed pull request in ${owner}/${name}`,
 		});
 		if (!Array.isArray(answer.body)) throw new Error("GitHub returned no pull request list.");
-		return answer.body.some(raw => text(record(record(raw).head).ref) === head);
+		return answer.body.some(raw => {
+			const at = record(record(raw).head);
+			return text(at.ref) === head && text(at.sha) === sha;
+		});
 	}
 
 	/** The open pull request from `head` into `base`, if there is one: GitHub allows one per pair of branches. */

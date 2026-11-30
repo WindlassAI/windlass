@@ -1,4 +1,4 @@
-import { GithubError, type GithubApp } from "../github/app.js";
+import { GithubError, REQUEST_TIMEOUT_MS, type GithubApp } from "../github/app.js";
 import { baseContains, refHead } from "../github/feature.js";
 import { SETUP_BRANCH } from "../github/ids.js";
 import {
@@ -13,15 +13,15 @@ import {
 } from "../github/publish.js";
 import { GithubProblem } from "../github/problem.js";
 import type { StoredConnection } from "../github/repos.js";
-import type { OutgoingListing } from "../github/git.js";
-import { freeName } from "../codehost/branch.js";
+import { plainPath, PUSH_TIMEOUT_MS, safePath, type OutgoingListing } from "../github/git.js";
+import { freeBranchAt } from "../codehost/branch.js";
+import { githubCodeHost } from "../codehost/github.js";
 import type { GithubId } from "../contract.js";
 import type { SandboxHandle } from "../sandbox/api.js";
-import { commitObjectRefusal, parseChanges, setupCommitRefusal } from "./commit-check.js";
+import { commitObjectRefusal, parseChanges, replacedLink, setupCommitRefusal } from "./commit-check.js";
 import {
 	evidencePaths,
 	privateLine,
-	safeTarget,
 	smokeCommand,
 	pruneCitations,
 	validateDraft,
@@ -31,23 +31,55 @@ import { isGuide } from "./guide-check.js";
 import type { DraftRequest, SetupNote, SetupUnopened, SkillFiling } from "./types.js";
 
 /**
- * The most a publication may take: the GitHub API calls around it (a few, each at most 20 s, ordinarily well under
- * one), the build's shallow fetch and commit (at most 3 minutes, git.ts `CLONE_TIMEOUT_MS`) and the push (at most
- * 70 s, `PUSH_TIMEOUT_MS`). The setup turn keeps this much of its limit for it (review.ts).
+ * What a publication keeps for after its build: the push, which is never cut short once it starts (git.ts
+ * `PUSH_TIMEOUT_MS`), then at most six calls to GitHub of at most 20 s each (reading the branch when the push's answer
+ * was lost, a token, the repository's visibility, and reading, opening or updating the pull request).
  */
-export const PUBLISH_MS = 5 * 60_000;
+export const AFTER_BUILD_MS = PUSH_TIMEOUT_MS + 6 * REQUEST_TIMEOUT_MS;
+
+/**
+ * The whole of a publication, from its first call to GitHub to its pull request: 3 minutes for the calls before the
+ * build and the build's shallow fetch and commit (as git.ts caps the build), then `AFTER_BUILD_MS`. A publication
+ * given `limitMs` stops its build at `limitMs - AFTER_BUILD_MS`, so it ends within `limitMs` whatever follows. The
+ * setup turn keeps this much of its limit for it (review.ts), and a setup's lease is longer (user-readiness.ts).
+ */
+export const PUBLISH_MS = 3 * 60_000 + AFTER_BUILD_MS;
+
+/** The least time a publication is started with: 30 s for its build, and what comes after it. */
+const PUBLISH_FLOOR_MS = AFTER_BUILD_MS + 30_000;
+
+/**
+ * The limit of a publication that starts `now`, in a turn that ends at `endsAt`: `PUBLISH_MS`, or what is left of
+ * the turn short of 5 s, so that running out of time is said as such before the turn is stopped. Throws when that
+ * is too little for a build and a push to finish: nothing is started.
+ */
+export function publishLimit(endsAt: number, now: number): number {
+	const limit = Math.min(PUBLISH_MS, endsAt - now - 5000);
+	if (limit < PUBLISH_FLOOR_MS)
+		throw new GithubProblem(
+			"github_failed",
+			"Nothing was pushed: the run had no time left to publish the guides. Run setup again.",
+		);
+	return limit;
+}
 
 /** Thrown when the setup commit reached its branch and GitHub opened no pull request: what to record for the next run. */
 export class SetupUnopenedProblem extends GithubProblem {
+	/** What GitHub refused, without what the next run does. */
+	readonly refused: string;
 	constructor(
 		problem: GithubProblem,
 		readonly unopened: SetupUnopened,
 		open: boolean,
 	) {
+		const refused = problem.message.endsWith(OPEN_AGAIN)
+			? problem.message.slice(0, -OPEN_AGAIN.length) + "."
+			: problem.message;
 		super(
 			problem.code,
-			`${problem.message.endsWith(OPEN_AGAIN) ? problem.message.slice(0, -OPEN_AGAIN.length) + "." : problem.message} The guides are on ${unopened.branch}: the next setup run ${open ? "takes them up" : "opens the pull request for them"}.`,
+			`${refused} The guides are on ${unopened.branch}: the next setup run ${open ? "takes them up" : "opens the pull request for them"}.`,
 		);
+		this.refused = refused;
 	}
 }
 
@@ -79,6 +111,8 @@ export interface SetupTurn {
 	scan?: SetupScan;
 	/** The day a new setup branch is named for (YYYYMMDD); today's, in UTC, when absent. */
 	day?: string;
+	/** Drops the record of a push that is not taken up, as it no longer can be (`SetupUnopened`). */
+	forgetUnopened?(unopened: SetupUnopened): Promise<void>;
 }
 
 /** The most a setup turn reads of the repository at its pinned commit, over all its filings. */
@@ -155,8 +189,7 @@ export async function scanSetupRepository(
 					if (linkTargets.has(f.path)) {
 						// Said back to the agent and the owner, so only a plain relative path is named.
 						const target = f.text.trim();
-						if (/^[\w.-]+(?:\/[\w.-]+)*$/.test(target) && target.length <= 100)
-							fresh.links.set(f.path, "a symbolic link to " + target);
+						if (plainPath(target) && target.length <= 100) fresh.links.set(f.path, "a symbolic link to " + target);
 						continue;
 					}
 					fresh.read.set(f.path, f.text);
@@ -301,14 +334,15 @@ export async function publishSetup(
 	limitMs: number = PUBLISH_MS,
 ) {
 	const { app, connection, repository, sandbox, request, sessionId, commit } = turn;
-	const signal = AbortSignal.any([stop, AbortSignal.timeout(limitMs)]);
+	// The build stops in time for the push and the pull request to finish within `limitMs` (`AFTER_BUILD_MS`).
+	const signal = AbortSignal.any([stop, AbortSignal.timeout(Math.max(0, limitMs - AFTER_BUILD_MS))]);
 	const resolved = await sessionRepository(app, connection, repository, "write");
 	// With no setup pull request open, the commit goes on a branch of its own: a branch of an earlier publication that
 	// was closed or merged may still be there, and is never pushed over. Only a push of setup's own that opened no
-	// pull request (`SetupUnopened`) is taken up again, while its branch still ends at that push, no pull request from
-	// that branch was closed or merged and the base branch does not hold it already.
+	// pull request (`SetupUnopened`) is taken up again, while its branch still ends at that push, no pull request that
+	// ended at that push was closed or merged and the base branch does not hold it already; otherwise it is forgotten.
 	const left = request.unopened;
-	const { available, unopened, fresh } = await app.withToken(
+	const { available, unopened, stale } = await app.withToken(
 		resolved.installation.id,
 		{ repositoryId: repository.id, permissions: { metadata: "read", contents: "read", pull_requests: "read" } },
 		async token => {
@@ -319,7 +353,7 @@ export async function publishSetup(
 			});
 			if (available) {
 				const ours = left?.branch === available.head && left.head === available.headSha;
-				return { available, unopened: ours ? left : null, fresh: null };
+				return { available, unopened: ours ? left : null, stale: false };
 			}
 			const headOf = (branch: string) =>
 				refHead(app, token, owner, name, branch).catch((error: unknown) => {
@@ -330,19 +364,35 @@ export async function publishSetup(
 				left &&
 				SETUP_BRANCH.test(left.branch) &&
 				(await headOf(left.branch)) === left.head &&
-				!(await app.closedPullFrom(token, owner, name, left.branch)) &&
+				!(await app.closedPullFrom(token, owner, name, left.branch, left.head)) &&
 				!(await baseContains(app, token, owner, name, repository.branch, left.head))
 			)
-				return { available, unopened: left, fresh: null };
-			const day = turn.day ?? new Date().toISOString().slice(0, 10).replaceAll("-", "");
-			const fresh = await freeName("windlass/repo-setup-" + day, async branch => (await headOf(branch)) !== null);
-			return { available, unopened: null, fresh };
+				return { available, unopened: left, stale: false };
+			return { available, unopened: null, stale: !!left };
 		},
 	);
-	const branch = available?.head ?? unopened?.branch ?? fresh!;
+	if (stale && left) await turn.forgetUnopened?.(left);
+	const day = turn.day ?? new Date().toISOString().slice(0, 10).replaceAll("-", "");
+	const branch =
+		available?.head ??
+		unopened?.branch ??
+		(await freeBranchAt(
+			{
+				host: githubCodeHost(app),
+				owner: repository.owner,
+				name: repository.name,
+				withToken: (permissions, step) =>
+					app.withToken(
+						resolved.installation.id,
+						{ repositoryId: repository.id, permissions: { metadata: "read", ...permissions } },
+						step,
+					),
+			},
+			"repo setup " + day,
+		));
 	if (branch === repository.branch || branch === resolved.repository.defaultBranch || !SETUP_BRANCH.test(branch))
 		throw Error("The guide branch must be separate from the default branch.");
-	for (const path of draft.files.keys()) if (!safeTarget(path)) throw Error("Invalid guide path.");
+	for (const path of draft.files.keys()) if (!safePath(path)) throw Error("Invalid guide path.");
 	// The platform's commit goes only on a setup branch whose head is the platform's own last publication: commits
 	// anyone else pushed there would ride along under a pull request that describes only guides.
 	const previous = request.previous;
@@ -356,7 +406,7 @@ export async function publishSetup(
 	if (prior) {
 		restored.push(...prior.files.filter(path => !draft.files.has(path)));
 		if (prior.linkedToClaude && !draft.skills.size) restored.push(CLAUDE_SKILLS);
-		if (restored.some(path => !safeTarget(path) || (path !== CLAUDE_SKILLS && !isGuide(path))))
+		if (restored.some(path => !safePath(path) || (path !== CLAUDE_SKILLS && !isGuide(path))))
 			throw Error("The earlier draft changed. Review the pull request before changing this repository again.");
 	}
 	// The transport user makes the commit from the accepted bytes, on the parent, with the platform's author and
@@ -373,12 +423,11 @@ export async function publishSetup(
 		const changes = parseChanges(listing.changes);
 		linked = changes?.get(CLAUDE_SKILLS)?.to?.mode === "120000";
 		// Filing judged links on the commit setup read; the setup branch may be older and still have a link there.
-		if (pushedBefore)
-			for (const [path, change] of changes ?? [])
-				if ((change.from === "120000" || change.from === "160000") && !restored.includes(path))
-					return `${path} is still a ${change.from === "120000" ? "symbolic link" : "submodule"} on the setup branch ${branch}, which setup does not replace, though it is not one in the commit setup read. ${available ? `Merge or close pull request #${available.number}` : `Delete the branch ${branch}`}, then run setup again.`;
+		const link = pushedBefore && changes && replacedLink(changes, restored);
+		if (link)
+			return `${link.path} is still a ${link.kind} on the setup branch ${branch}, which setup does not replace, though it is not one in the commit setup read. ${available ? `Merge or close pull request #${available.number}` : `Delete the branch ${branch}`}, then run setup again.`;
 		const refused =
-			setupCommitRefusal(listing, { head: made.head, parent, files: draft.files, links, restored }) ??
+			setupCommitRefusal(listing, { head: made.head, parent, files: draft.files, links, restored }, changes) ??
 			commitObjectRefusal(listing.commit, { parent, author: made.author, message: made.message });
 		return refused && `${refused} Run setup again.`;
 	};

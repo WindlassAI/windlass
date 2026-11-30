@@ -11,7 +11,8 @@ import {
 	type RepositoryReadiness,
 } from "../factory/readiness.js";
 import type { SetupDiagnosis } from "../repo-setup/types.js";
-import { PUBLISH_MS, REVIEW_MS } from "../repo-setup/review.js";
+import { REVIEW_MS } from "../repo-setup/review.js";
+import { PUBLISH_MS } from "../repo-setup/publish.js";
 import type { SetupScan } from "../github/setup-checks.js";
 import { digest } from "../sandbox/snapshot-key.js";
 
@@ -34,8 +35,11 @@ export async function scheduleSetup(cron: Pick<ActorCron, "set" | "delete">, id:
 export const READINESS_TABLE = `CREATE TABLE IF NOT EXISTS readiness (
 	project TEXT NOT NULL, session TEXT PRIMARY KEY, at INTEGER NOT NULL, inputs TEXT, judgment TEXT, error TEXT, diagnosis TEXT)`;
 export const SETUP_TURN_MS = Math.min(config.turnTimeoutMs, 20 * 60_000);
-/** A draft run's whole limit (agent-session/turn.ts): the draft, then its review and publication. */
-export const SETUP_LEASE_MS = SETUP_TURN_MS + REVIEW_MS + PUBLISH_MS;
+/**
+ * How long a started setup holds its repository: a draft run's whole limit (agent-session/turn.ts: the draft, its
+ * review and its publication, which ends within its own limit), and 2 minutes more for the turn to start and to end.
+ */
+export const SETUP_LEASE_MS = SETUP_TURN_MS + REVIEW_MS + PUBLISH_MS + 2 * 60_000;
 
 type ReadinessScan = SetupScan & { ci: CiHistory | null; ciReadFailed: boolean };
 

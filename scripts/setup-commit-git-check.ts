@@ -394,3 +394,23 @@ test("a first publication pushed to the setup branch, then a second one built on
 	]);
 	git(tree.origin, ["fsck", "--no-progress", "--no-dangling"]);
 });
+
+test("a publication ends within its limit and its lease, and none starts with too little time for the push", async () => {
+	const { AFTER_BUILD_MS, PUBLISH_MS, publishLimit } = await import("../server/src/repo-setup/publish.js");
+	const { REVIEW_MS } = await import("../server/src/repo-setup/review.js");
+	const { SETUP_LEASE_MS, SETUP_TURN_MS } = await import("../server/src/actors/user-readiness.js");
+	// After the build: the push (70 s, never cut short) and six calls to GitHub of at most 20 s.
+	assert.equal(AFTER_BUILD_MS, 70_000 + 6 * 20_000);
+	assert.equal(PUBLISH_MS, 3 * 60_000 + AFTER_BUILD_MS);
+	// A draft run's limit is the draft, the review and the publication: the lease outlasts it.
+	assert.ok(SETUP_LEASE_MS - (SETUP_TURN_MS + REVIEW_MS + PUBLISH_MS) >= 60_000);
+	const endsAt = 10 * 60 * 60_000;
+	assert.equal(publishLimit(endsAt, endsAt - 60 * 60_000), PUBLISH_MS);
+	// Short of the turn's end by 5 s, so that running out of time is said before the turn is stopped.
+	assert.equal(publishLimit(endsAt, endsAt - 4 * 60_000), 4 * 60_000 - 5000);
+	assert.equal(publishLimit(endsAt, endsAt - AFTER_BUILD_MS - 35_000), AFTER_BUILD_MS + 30_000);
+	assert.throws(
+		() => publishLimit(endsAt, endsAt - AFTER_BUILD_MS - 34_000),
+		(error: Error) => error.message.startsWith("Nothing was pushed: the run had no time left to publish the guides."),
+	);
+});
