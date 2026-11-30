@@ -73,11 +73,13 @@ Add servers of your own with **Add…**. They give your Windlass sessions their 
 
 OpenCode gets the servers set to run without asking; it cannot be made to ask. Its commands could answer its questions themselves, so a server you want to be asked about is left out for OpenCode, and the timeline says so once. Each call shows in its timeline as one of its tool calls.
 
-Claude Code gets the servers reached at an address, and asks before each call as you set: with **Run this server's tools without asking** off it asks every time, in every mode, and offers no "always". Once a session holds text from someone else (an issue, a review, CI logs), it asks about every server. A work item's turn, where nobody answers, gets only the servers it need not ask about. It gets no server started by a command: its image can allow a command only by naming it in advance. A server whose name holds a "." or "__" is left out for Claude Code; save it under another name.
+Claude Code gets your servers as saved, by address or by command, and asks before each call as you set: with **Run this server's tools without asking** off it asks every time, in every mode, and offers no "always". Once a session holds text from someone else (an issue, a review, CI logs), it asks about every server. A work item's turn, where nobody answers, gets only the servers it need not ask about.
 
-Codex gets none: its image allows servers only by names fixed when it is built. The section says each of these under its title.
+Codex gets the servers set to run without asking, by address or by command; like OpenCode, it cannot be made to ask in the access it runs with.
 
-OpenCode gets a server as Windlass would, or not at all, and the timeline says which it left out and why:
+For Claude Code and Codex the platform names a session's servers to the agent before each turn, in a file the agent cannot change, so nothing a repository names is started in their place. A server whose name holds a "." or "__" is left out for them; save it under another name. On your own machine this needs a runner that can write that file; an older one leaves the servers out and the timeline says to update it.
+
+OpenCode, Claude Code and Codex get a server as Windlass would, or not at all, and the timeline says which it left out and why:
 
 - None while the conversation holds text from someone else that the platform put into a prompt, such as an issue, a review or CI logs. Text OpenCode reads itself, such as a web page or a file, never cuts a server off.
 - None in planning or review turns.

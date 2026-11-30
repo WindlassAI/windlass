@@ -524,6 +524,8 @@ export class Executor extends MachineDocker {
 	startTimes = false;
 	blockedNetwork = false;
 	memoryEvents = false;
+	/** The server named `server-policy`: a connect says the runner writes a session's policy file (`writePolicyFile`). */
+	serverPolicy = false;
 	environmentImage = false;
 	/** The server named `session-backups`: the runner keeps its sessions' copies (session-backups.ts). */
 	sessionBackups = false;
@@ -1483,6 +1485,7 @@ export class Executor extends MachineDocker {
 				...((box.harness ? this.harnessKeyRelays : this.modelRelayReady) ? { modelRelay: true as const } : {}),
 				...(this.blockedNetwork && box.egress === "restricted" ? { blockedNetwork: true as const } : {}),
 				...(this.memoryEvents && { memoryEvents: true as const }),
+				...(this.serverPolicy && { serverPolicy: true as const }),
 				...(this.startTimes && box.startTimes
 					? {
 							startTimes: this.warmSpares

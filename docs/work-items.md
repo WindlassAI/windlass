@@ -329,7 +329,7 @@ in `agent-publish.ts`), how a call runs (`runPlatformTool`), and where each may 
   ACP connection, which the platform answers (`PlatformMcpServer`). Claude Code's adapter (0.109.0) takes
   such a server itself and serves it to the CLI on a loopback HTTP endpoint with a per-connection bearer
   token; the image's managed policy allows that endpoint (`allowedMcpServers` by `serverUrl`, the
-  server's fixed id in the path) and, of what `session/new` declares, the person's own servers at an address, and the tools say to load at once (`anthropic/alwaysLoad`) rather than
+  server's fixed id in the path) and, for a session, the person's own servers that the platform names in a drop-in file beside it, and the tools say to load at once (`anthropic/alwaysLoad`) rather than
   behind tool search. OpenCode (1.19.6) takes MCP servers only by URL, so its image runs it under
   `wlp-acp-mcp` (`sandbox/harness/shared/`), which does the same: it tells the platform the agent takes
   `acp` servers, swaps each for a loopback HTTP endpoint with an HMAC bearer token, and sends each request

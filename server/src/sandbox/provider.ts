@@ -123,6 +123,13 @@ export interface TurnSandbox extends SandboxHandle {
 	writeSecretFile(path: string, content: string): Promise<void>;
 	/** Removes files. A no-op for those that are gone, and when the sandbox is. */
 	removeFiles(paths: string[]): Promise<void>;
+	/**
+	 * Writes a file of an agent's managed policy as root, whole, so that the agent's user can read and never change
+	 * it (`POLICY_FILE_SCRIPT`): what the session may start beyond what the image allows (`AcpProfile.serverPolicy`).
+	 * Absent where the sandbox cannot (a runner that does not say `serverPolicy`): the session then gets nothing that
+	 * needs it.
+	 */
+	writePolicyFile?(file: PolicyFile): Promise<void>;
 	/** Keep the sandbox running until the returned release is called. May reject if the lease cannot be maintained. */
 	holdForTurn(): Promise<() => Promise<void>>;
 	readonly windlassKeyProblem?: string;
@@ -283,6 +290,36 @@ export async function sweepSessionProcesses(sandbox: TurnSandbox, tokenPath?: st
 		result = await scan();
 	}
 	if (result?.code !== 0) throw new Error("Could not clear leftover sandbox processes.");
+}
+
+/** A file of an agent's managed policy under /etc, for one session (`TurnSandbox.writePolicyFile`). */
+export interface PolicyFile {
+	path: string;
+	content: string;
+	/**
+	 * The content is added after the image's own file of that path, a copy of which is kept beside it
+	 * (`<path>.image`) the first time: for a policy read from one file only.
+	 */
+	afterImage?: true;
+}
+
+/** The paths `writePolicyFile` takes: a file under /etc, in a directory only root can change. */
+export const POLICY_FILE_PATH = /^\/etc\/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)+[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
+
+/**
+ * What `writePolicyFile` runs as root, the content on standard input: a file beside the path, mode 0644, renamed into
+ * place. `$1` is the path; with `$2` "after", the image's own file is kept as `<path>.image` the first time and the
+ * content goes after it. Nothing here is the agent's: its user owns none of these directories.
+ */
+export const POLICY_FILE_SCRIPT =
+	'set -eu; umask 022; tmp="$1.wlp-new"; mkdir -p -- "$(dirname -- "$1")"; trap \'rm -f -- "$tmp"\' EXIT; ' +
+	'if [ "${2:-}" = after ]; then [ -e "$1.image" ] || cp -- "$1" "$1.image"; cat -- "$1.image" - > "$tmp"; else cat > "$tmp"; fi; ' +
+	'mv -fT -- "$tmp" "$1"';
+
+/** The arguments of `POLICY_FILE_SCRIPT` for a file, refusing a path it does not take. */
+export function policyFileArgs(file: PolicyFile): string[] {
+	if (!POLICY_FILE_PATH.test(file.path)) throw new Error(`not a policy file's path: ${file.path}`);
+	return ["sh", "-c", POLICY_FILE_SCRIPT, "sh", file.path, ...(file.afterImage ? ["after"] : [])];
 }
 
 /** What `writeSecretFile` runs, the content on standard input: a file beside the path (`<path>.tmp`), mode 0600, renamed into place. `$1` is the path. */

@@ -200,6 +200,8 @@ const probe = either(object({ ok: oneOf(true) }), object({ ok: oneOf(false), rea
  *   start-times      the first connect's `startTimes` after a create (docs/architecture.md, "Start times")
  *   store-limits     the report's `storeLimits`: the snapshot and Git mirror limits in force (docs/machines.md)
  *   memory-events    a connect's `memoryEvents`: the session can read its container's memory limit and OOM kills
+ *   server-policy    a connect's `serverPolicy` and the `writePolicyFile` operation: the runner writes, as root in
+ *                    the container, the file that names the MCP servers a session's agent may start
  *   blocked-network  restricted proxy observation on the session socket (report and connect flags)
  *   sign-in-reason   a harness entry's `signInReason`: why its sign-in could not be checked ("unknown")
  *   harness-screenshots  a harness entry's `screenshots`: a sandbox of that agent asking for screenshots gets
@@ -232,6 +234,7 @@ export const SERVER_CAPABILITIES = [
 	"environment-image",
 	"resumable-conversation",
 	"memory-events",
+	"server-policy",
 	"session-backups",
 	"harness-screenshots",
 ] as const;

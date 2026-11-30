@@ -110,30 +110,25 @@ describe("the form for a server that is reached at an address", () => {
 });
 
 describe("the section's lede and the switch", () => {
-	it("names who gets the servers, who only some of them and why, and why the others get none, once", () => {
+	it("names who gets the servers, who only those set to run without asking and why, once", () => {
 		expect(serversLede()).toBe(
-			"Tools for Windlass. These servers start without asking. " +
-				"Claude Code gets the servers reached at an address; its image can allow a command only by naming it in advance. " +
-				"OpenCode gets the servers set to run without asking; it cannot be made to ask. " +
-				"Codex does not get them: its image allows servers only by names fixed when it is built.",
+			"Tools for Windlass and Claude Code. These servers start without asking. " +
+				"OpenCode and Codex get the servers set to run without asking; they cannot be made to ask.",
 		);
-		const { addressOnly, unaskedOnly, withheld } = userServerAgents();
-		for (const { name, why } of addressOnly)
-			expect(serversLede()).toContain(`${name} gets the servers reached at an address; ${why}.`);
-		for (const { name } of withheld) expect(serversLede()).toContain(name);
-		for (const { name, why } of unaskedOnly)
-			expect(serversLede()).toContain(`${name} gets the servers set to run without asking; ${why}.`);
+		const { given, unaskedOnly, withheld } = userServerAgents();
+		for (const { name } of [...unaskedOnly, ...withheld]) expect(serversLede()).toContain(name);
+		for (const name of given) expect(serversLede()).toContain(name);
 		expect(serversLede()).not.toMatch(/every agent/);
 	});
 
 	it("says in the dialog, briefly, what the switch does for each kind of agent", () => {
 		expect(unaskedMeans()).toBe(
 			"On: the platform answers for you and nothing interrupts you. Off: Windlass and Claude Code ask before each call of its tools. " +
-				"OpenCode gets this server only with this on. " +
+				"OpenCode and Codex get this server only with this on. " +
 				"While it is on, nothing stops to ask if something the agent read talks it into misusing them.",
 		);
 		expect(unaskedKeeps()).toBe(
-			"Windlass still shows each call, with a line that it was allowed for you. Only this server as saved here is covered, never one a repository names.",
+			"Each call still shows in the timeline. Only this server as saved here is covered, never one a repository names.",
 		);
 		expect(`${unaskedMeans()} ${unaskedKeeps()}`.split(/\s+/).length).toBeLessThanOrEqual(75);
 	});

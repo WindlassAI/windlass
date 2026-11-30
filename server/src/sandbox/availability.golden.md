@@ -256,27 +256,27 @@ no repository; every other kind of work has one.
 | windlass | part | Hosted Open | none |
 | windlass | part | machine Open | none |
 | windlass | part | machine Strict | none |
-| claude | session | Hosted Open | publish_asks_every_time, own_mcp_servers_address_only |
-| claude | session | machine Open | publish_asks_every_time, own_mcp_servers_address_only |
-| claude | quick | Hosted Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_address_only |
-| claude | quick | machine Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_address_only |
-| claude | part | Hosted Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_address_only |
-| claude | part | machine Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_address_only |
+| claude | session | Hosted Open | publish_asks_every_time |
+| claude | session | machine Open | publish_asks_every_time |
+| claude | quick | Hosted Open | works_without_asking, no_screenshots, publish_asks_every_time |
+| claude | quick | machine Open | works_without_asking, no_screenshots, publish_asks_every_time |
+| claude | part | Hosted Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time |
+| claude | part | machine Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time |
 | opencode | session | Hosted Open | publish_asks_every_time, own_mcp_servers_unasked_only |
 | opencode | session | machine Open | publish_asks_every_time, own_mcp_servers_unasked_only |
 | opencode | quick | Hosted Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
 | opencode | quick | machine Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
 | opencode | part | Hosted Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
 | opencode | part | machine Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
-| codex | session | Hosted Open | publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | session | machine Open | publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | session | machine Strict | checks_sandboxed, publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | quick | Hosted Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | quick | machine Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | quick | machine Strict | leaving_sandbox_ends_step, checks_sandboxed, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | part | Hosted Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | part | machine Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | part | machine Strict | leaving_sandbox_ends_step, checks_sandboxed, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| codex | session | Hosted Open | publish_asks_every_time, own_mcp_servers_unasked_only |
+| codex | session | machine Open | publish_asks_every_time, own_mcp_servers_unasked_only |
+| codex | session | machine Strict | checks_sandboxed, publish_asks_every_time, own_mcp_servers_unasked_only |
+| codex | quick | Hosted Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
+| codex | quick | machine Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
+| codex | quick | machine Strict | leaving_sandbox_ends_step, checks_sandboxed, no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
+| codex | part | Hosted Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
+| codex | part | machine Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
+| codex | part | machine Strict | leaving_sandbox_ends_step, checks_sandboxed, no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
 
 ## Profiles when none is named, the one taken first
 

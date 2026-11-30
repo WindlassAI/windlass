@@ -13,9 +13,8 @@ import {
 	machineLoginMessage,
 	asksAsSet,
 	takesServersInSessionNew,
-	userServersAddressOnly,
 } from "./harnesses.js";
-import { isTurnSandbox, type KeyTurnRelay, type SandboxProcess } from "./provider.js";
+import { isTurnSandbox, type KeyTurnRelay, type SandboxProcess, type TurnSandbox } from "./provider.js";
 import { hostedKeyEnv, redactKeyLease } from "./hosted-keys.js";
 import { openModelKeyRelay } from "./token-file.js";
 import {
@@ -405,19 +404,51 @@ const QUIRKS: Record<AcpProfile["id"], AcpQuirks> = {
 function ownServers(profile: AcpProfile, sandbox: SandboxProfileId, input: RunTurnInput): AcpServerPlan {
 	if (!takesServersInSessionNew(profile.capabilities) || !input.servers?.length)
 		return { servers: [], ask: [], unasked: [], left: [] };
-	const reach = userServersAddressOnly(profile.id);
 	return acpServerPlan(input.servers, {
 		agent: profile.name,
 		// Held to asking only where the platform can write the rules that hold it.
 		asks: asksAsSet(profile.capabilities) && QUIRKS[profile.id].serverRules !== undefined,
 		unattended: !!input.unattended,
-		...(reach !== null && { addressOnly: reach }),
+		exactNames: profile.serverPolicy !== undefined,
 		commands: !profile.sandboxedOn.includes(sandbox),
 		values: input.serverValues ?? {},
 		outsideText: !!input.serverOutsideText,
 		ownTools: profile.ownTools?.names ?? [],
 		network: input.serverNetwork,
 	});
+}
+
+/**
+ * The plan as the sandbox can hold the agent to it: where the agent's image allows a server only by naming it
+ * (`AcpProfile.serverPolicy`), the turn's servers are named in its policy file, as root, before its process starts,
+ * and every turn, so that a server taken away since is no longer named. Where that cannot be written, none is given.
+ */
+async function withPolicy(profile: AcpProfile, handle: TurnSandbox, plan: AcpServerPlan): Promise<AcpServerPlan> {
+	if (!profile.serverPolicy) return plan;
+	const none = (why: string): AcpServerPlan => ({
+		servers: [],
+		ask: [],
+		unasked: [],
+		left: [...plan.left, ...plan.servers.map(server => ({ name: server.name, why, repeats: true as const }))],
+	});
+	if (!handle.writePolicyFile)
+		return plan.servers.length === 0
+			? plan
+			: none(`this machine's runner cannot name it to ${profile.name}: update the runner`);
+	try {
+		await handle.writePolicyFile(
+			profile.serverPolicy(
+				plan.servers.map(server =>
+					"type" in server
+						? { name: server.name, url: server.url }
+						: { name: server.name, command: server.command, args: server.args },
+				),
+			),
+		);
+		return plan;
+	} catch (error) {
+		return none(`it could not be named to ${profile.name} in the sandbox (${errorText(error)})`);
+	}
 }
 
 async function waitForExit(run: SandboxProcess, ms: number) {
@@ -780,7 +811,7 @@ export class AcpHarness implements Harness {
 			});
 			mark("process");
 			const secretEnv = { ...input.secrets?.env, ...relayEnv };
-			let own = ownServers(profile, handle.profile, input);
+			let own = await withPolicy(profile, handle, ownServers(profile, handle.profile, input));
 			run = handle.start(profile.command, {
 				cwd: input.reviewDirectory ?? handle.cwd,
 				env: turnEnv(profile, input),

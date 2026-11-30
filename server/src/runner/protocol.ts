@@ -224,6 +224,8 @@ const operations = {
 				modelRelay: optional(oneOf(true)),
 				blockedNetwork: optional(oneOf(true)),
 				memoryEvents: optional(oneOf(true)),
+				/** The runner takes `writePolicyFile` for this sandbox, said only to a server that named `server-policy`. */
+				serverPolicy: optional(oneOf(true)),
 				/** On the first connect after its create, what making it took (SandboxHandle.runnerStart), said only to a server that named `start-times`. */
 				needsSpareSeed: optional(oneOf(true)),
 				readyKey: optional(fingerprint),
@@ -272,6 +274,8 @@ const operations = {
 		count,
 	],
 	writeSecretFile: [object({ ...sandbox, path: string, content: string }), nil],
+	/** A file of the agent's managed policy, written as root in the container (`TurnSandbox.writePolicyFile`): only by a runner whose connect said `serverPolicy`. */
+	writePolicyFile: [object({ ...sandbox, path: string, content: string, afterImage: optional(oneOf(true)) }), nil],
 	removeFiles: [object({ ...sandbox, paths: list(string) }), nil],
 	/**
 	 * A Settings key's lease for one turn (docs/model-relay.md): Windlass's through the machine's model relay, only to a

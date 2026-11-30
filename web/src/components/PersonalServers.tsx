@@ -184,28 +184,30 @@ function addressProblem(form: AddressForm): { url: string | null; header: string
 const and = (names: readonly string[]) =>
 	names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
 
-/** "Claude Code gets the servers reached at an address; its image can allow a command only by naming it in advance.", from the records. */
-function addressOnlyText(): string {
-	return userServerAgents()
-		.addressOnly.map(({ name, why }) => `${name} gets the servers reached at an address; ${why}.`)
-		.join(" ");
-}
-
-/** "OpenCode gets the servers set to run without asking; it cannot be made to ask.", from the records. */
-function unaskedOnlyText(): string {
-	return userServerAgents()
-		.unaskedOnly.map(({ name, why }) => `${name} gets the servers set to run without asking; ${why}.`)
-		.join(" ");
+/** The agents named with one reason, said once: [why, names]. */
+function byReason(agents: readonly { name: string; why: string }[]): [string, string[]][] {
+	const groups = new Map<string, string[]>();
+	for (const { name, why } of agents) groups.set(why, [...(groups.get(why) ?? []), name]);
+	return [...groups];
 }
 
 /**
- * "Claude Code and Codex do not get them: their images allow only the platform's MCP server.": the agents without
- * them, those with the same reason said once (a clause about one agent, "its …", read for several).
+ * "OpenCode and Codex get the servers set to run without asking; they cannot be made to ask.", from the records: the
+ * agents with the same reason said once (a clause about one agent, "it …", read for several).
  */
+function unaskedOnlyText(): string {
+	return byReason(userServerAgents().unaskedOnly)
+		.map(([why, names]) =>
+			names.length === 1
+				? `${names[0]} gets the servers set to run without asking; ${why}.`
+				: `${and(names)} get the servers set to run without asking; ${why.replace(/^it /, "they ")}.`,
+		)
+		.join(" ");
+}
+
+/** "Codex does not get them: …": the agents without them, those with the same reason said once ("its …" read for several). */
 function withheldText(): string {
-	const groups = new Map<string, string[]>();
-	for (const { name, why } of userServerAgents().withheld) groups.set(why, [...(groups.get(why) ?? []), name]);
-	return [...groups]
+	return byReason(userServerAgents().withheld)
 		.map(([why, names]) =>
 			names.length === 1
 				? `${names[0]} does not get them: ${why}.`
@@ -220,14 +222,16 @@ function withheldText(): string {
  */
 export function unaskedMeans(): string {
 	const { asking, unaskedOnly } = userServerAgents();
-	const only = unaskedOnly.map(a => ` ${a.name} gets this server only with this on.`).join("");
+	const names = unaskedOnly.map(a => a.name);
+	const only = names.length
+		? ` ${and(names)} ${names.length === 1 ? "gets" : "get"} this server only with this on.`
+		: "";
 	return `On: the platform answers for you and nothing interrupts you. Off: ${and(asking)} ${asking.length === 1 ? "asks" : "ask"} before each call of its tools.${only} While it is on, nothing stops to ask if something the agent read talks it into misusing them.`;
 }
 
 /** What the switch does not do. */
 export function unaskedKeeps(): string {
-	const { given } = userServerAgents();
-	return `${and(given)} still ${given.length === 1 ? "shows" : "show"} each call, with a line that it was allowed for you. Only this server as saved here is covered, never one a repository names.`;
+	return "Each call still shows in the timeline. Only this server as saved here is covered, never one a repository names.";
 }
 
 /** What a server of the user's own gets where it runs: one sentence where every sandbox says the same, otherwise one for each. */
@@ -668,14 +672,14 @@ function Server({ server, onChange }: { server: PersonalServer; onChange(): void
 }
 
 /**
- * "Tools for Windlass. … Claude Code gets the servers reached at an address; … OpenCode gets the servers set to run
- * without asking; it cannot be made to ask. Codex does not get them: …" Who gets them, who only some and why, and
- * why each other agent gets none, from the agents' records (`userServerAgents`).
+ * "Tools for Windlass and Claude Code. … OpenCode and Codex get the servers set to run without asking; they cannot be
+ * made to ask." Who gets them, who only some and why, and why any other agent gets none, from the agents' records
+ * (`userServerAgents`).
  */
 export function serversLede(): string {
-	const { given, addressOnly, unaskedOnly, withheld } = userServerAgents();
-	const own = withheld.length + unaskedOnly.length + addressOnly.length === 0 ? "every agent" : and(given);
-	const rest = [addressOnlyText(), unaskedOnlyText(), withheldText()].filter(text => text !== "");
+	const { given, unaskedOnly, withheld } = userServerAgents();
+	const own = withheld.length + unaskedOnly.length === 0 ? "every agent" : and(given);
+	const rest = [unaskedOnlyText(), withheldText()].filter(text => text !== "");
 	return [`Tools for ${own}. These servers start without asking.`, ...rest].join(" ");
 }
 

@@ -29,6 +29,8 @@ import {
 	type ProcessEnd,
 	RUN_TAG,
 	SECRET_FILE_SCRIPT,
+	type PolicyFile,
+	policyFileArgs,
 	SWEEP_SCRIPT,
 	type SandboxProcess,
 	type StartOptions,
@@ -456,6 +458,15 @@ export abstract class HostedGuest implements TurnSandbox {
 	abstract writeTextFile(path: string, content: string): Promise<void>;
 
 	private readonly writes = new Map<string, Promise<void>>();
+
+	/** A file of the agent's managed policy, as root: one of the provider's fixed scripts, never a command of a session's. */
+	async writePolicyFile(file: PolicyFile): Promise<void> {
+		const result = await this.plain(policyFileArgs(file), { root: true, stdin: file.content, timeoutMs: 30_000 });
+		if (result.code !== 0)
+			throw new Error(
+				`cannot write ${file.path}: ${result.timedOut ? "timed out" : result.stderr.trim() || `exit ${result.code}`}`,
+			);
+	}
 
 	async writeSecretFile(path: string, content: string): Promise<void> {
 		const previous = this.writes.get(path) ?? Promise.resolve();

@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isReservedServerName, shadowsPlatformServer } from "../personal-server-definition.js";
 import { acpServerPlan, commandSecrets, shadowsOwnTool, withTransports, type AcpServerTerms } from "./acp-servers.js";
-import { OPENCODE, turnTakesOwnServers } from "./harnesses.js";
+import { CLAUDE, CODEX, OPENCODE, turnTakesOwnServers } from "./harnesses.js";
+import { POLICY_FILE_PATH, policyFileArgs } from "./provider.js";
 
 const OWN = OPENCODE.ownTools!.names;
 const OPEN: AcpServerTerms = { agent: "The agent", commands: true, values: {}, outsideText: false, ownTools: OWN };
@@ -36,11 +37,7 @@ test("only the servers set to run without asking, and none once text from someon
 });
 
 test("an agent held to asking gets the servers set to be asked about too, named for its rules", () => {
-	const ASKS: AcpServerTerms = {
-		...OPEN,
-		asks: true,
-		addressOnly: "its image names no command",
-	};
+	const ASKS: AcpServerTerms = { ...OPEN, asks: true };
 	const saved = [
 		{ name: "asked", definition: { url: "https://a.example/mcp" } },
 		free("free", { url: "https://b.example/mcp" }),
@@ -49,31 +46,26 @@ test("an agent held to asking gets the servers set to be asked about too, named 
 		free("a__b", { url: "https://c.example/mcp" }),
 	];
 	const plan = acpServerPlan(saved, ASKS);
-	assert.deepEqual(names(plan), ["asked", "free"]);
-	assert.deepEqual([plan.ask, plan.unasked], [["asked"], ["free"]]);
+	assert.deepEqual(names(plan), ["asked", "free", "local"]);
+	assert.deepEqual([plan.ask, plan.unasked], [["asked"], ["free", "local"]]);
 	assert.deepEqual(
 		plan.left.map(l => [l.name, l.why]),
 		[
-			[
-				"local",
-				"it is started by a command, and The agent takes only servers reached at an address: its image names no command",
-			],
 			["a.b", 'The agent reads its name as another could be read ("." or "__"): save it under another name'],
 			["a__b", 'The agent reads its name as another could be read ("." or "__"): save it under another name'],
 		],
 	);
 	// Text from someone else in the session: every server is asked about, as Windlass's are.
 	const outside = acpServerPlan(saved, { ...ASKS, outsideText: true });
-	assert.deepEqual([names(outside), outside.ask, outside.unasked], [["asked", "free"], ["asked", "free"], []]);
+	assert.deepEqual(
+		[names(outside), outside.ask, outside.unasked],
+		[["asked", "free", "local"], ["asked", "free", "local"], []],
+	);
 	// Nobody answers a work item's questions: none that would be asked about.
 	const item = acpServerPlan(saved, { ...ASKS, unattended: true });
-	assert.deepEqual([names(item), item.ask, item.unasked], [["free"], [], ["free"]]);
+	assert.deepEqual([names(item), item.ask, item.unasked], [["free", "local"], [], ["free", "local"]]);
 	assert.equal(item.left[0]!.why, "it is set to be asked about, and nobody answers a work item's questions");
-	const itemOutside = acpServerPlan(saved, {
-		...ASKS,
-		unattended: true,
-		outsideText: true,
-	});
+	const itemOutside = acpServerPlan(saved, { ...ASKS, unattended: true, outsideText: true });
 	assert.deepEqual(itemOutside.servers, []);
 	assert.match(
 		itemOutside.left[1]!.why,
@@ -81,9 +73,59 @@ test("an agent held to asking gets the servers set to be asked about too, named 
 	);
 	// A transport the agent does not take drops the server's rule with it.
 	const dropped = withTransports(plan, { http: false });
-	assert.deepEqual([names(dropped), dropped.ask, dropped.unasked], [[], [], []]);
-	// An agent not held to asking is named in no rule.
+	assert.deepEqual([names(dropped), dropped.ask, dropped.unasked], [["local"], [], ["local"]]);
+	// An agent not held to asking is named in no rule; one named in a policy file keeps to names that read one way.
 	assert.deepEqual([acpServerPlan(saved, OPEN).ask, acpServerPlan(saved, OPEN).unasked], [[], []]);
+	assert.deepEqual(names(acpServerPlan(saved, OPEN)), ["free", "local", "a.b", "a__b"]);
+	assert.deepEqual(names(acpServerPlan(saved, { ...OPEN, exactNames: true })), ["free", "local"]);
+});
+
+test("a session's policy file names each server exactly, and nothing of its env or headers", () => {
+	const servers = [
+		{ name: "docs", url: "https://docs.example.com/mcp" },
+		{ name: "tracker", command: "npx", args: ["-y", 'tracker "mcp"'] },
+		{ name: "bare", command: "bare-mcp", args: [] },
+	];
+	const claude = CLAUDE.serverPolicy!(servers);
+	assert.equal(claude.path, "/etc/claude-code/managed-settings.d/50-wlp-servers.json");
+	assert.deepEqual(JSON.parse(claude.content), {
+		strictPluginOnlyCustomization: ["mcp"],
+		allowedMcpServers: [
+			{ serverUrl: "https://docs.example.com/mcp" },
+			{ serverCommand: ["npx", "-y", 'tracker "mcp"'] },
+			{ serverCommand: ["bare-mcp"] },
+		],
+	});
+	// No server: the file still keeps a repository's own out, and names none (an empty list would allow none at all).
+	assert.deepEqual(JSON.parse(CLAUDE.serverPolicy!([]).content), { strictPluginOnlyCustomization: ["mcp"] });
+	const codex = CODEX.serverPolicy!(servers);
+	assert.deepEqual([codex.path, codex.afterImage], ["/etc/codex/requirements.toml", true]);
+	assert.equal(
+		codex.content,
+		[
+			"",
+			'[mcp_servers."docs".identity]',
+			'url = "https://docs.example.com/mcp"',
+			"",
+			'[mcp_servers."tracker".identity]',
+			'command = { executable = "npx", args = [{ match = "exact", value = "-y" }, { match = "exact", value = "tracker \\"mcp\\"" }] }',
+			"",
+			'[mcp_servers."bare".identity]',
+			'command = { executable = "bare-mcp", args = [] }',
+			"",
+		].join("\n"),
+	);
+	assert.equal(CODEX.serverPolicy!([]).content, "");
+	assert.equal(OPENCODE.serverPolicy, undefined);
+	for (const path of [claude.path, codex.path]) assert.match(path, POLICY_FILE_PATH);
+	for (const path of ["/etc/passwd", "/etc/../home/agent/x", "/home/agent/.claude/settings.json", "/etc/codex/"])
+		assert.doesNotMatch(path, POLICY_FILE_PATH);
+	assert.throws(() => policyFileArgs({ path: "/tmp/x", content: "" }), /not a policy file's path/);
+	assert.deepEqual(policyFileArgs({ path: codex.path, content: "", afterImage: true }).slice(3), [
+		"sh",
+		codex.path,
+		"after",
+	]);
 });
 
 test("a name that could pass for the platform's server or one of its tools is never handed over", () => {

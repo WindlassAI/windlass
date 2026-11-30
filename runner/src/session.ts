@@ -215,6 +215,7 @@ class Conversation {
 		if (
 			op.name === "start" ||
 			op.name === "writeSecretFile" ||
+			op.name === "writePolicyFile" ||
 			(op.name === "run" && Object.keys(op.args.options?.secretEnv ?? {}).length)
 		)
 			box.snapshotCandidate = false;
@@ -336,6 +337,13 @@ class Conversation {
 				case "writeTextFile":
 				case "writeSecretFile":
 					await h[op.name](op.args.path, op.args.content);
+					return null;
+				case "writePolicyFile":
+					await h.writePolicyFile({
+						path: op.args.path,
+						content: op.args.content,
+						...(op.args.afterImage && { afterImage: true }),
+					});
 					return null;
 				case "removeFiles":
 					await h.removeFiles(op.args.paths);
