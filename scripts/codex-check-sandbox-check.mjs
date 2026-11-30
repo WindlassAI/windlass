@@ -6,8 +6,8 @@
 // profile's flags, through the real Docker handle, and each attempt to leave fails where the same attempt outside
 // the sandbox succeeds: the platform's MCP port on loopback (the container itself has no network, so loopback is
 // the network a check could reach), other processes' environment, the agent's credentials and home, and writes to
-// `.git`, `.codex`, `.agents` and `.aws`, which a check can neither make where they are missing nor replace where
-// they are links. A filter that a check, or anything else, writes into `.git/config` never runs
+// `.git`, `.codex`, `.agents` and `.aws`, which a check cannot make where they are missing; where one is a link, no
+// check is started at all. A filter that a check, or anything else, writes into `.git/config` never runs
 // when the platform next reads the workspace, and a check that outlives its time limit leaves no process.
 // Every case runs; the check fails if any case fails. WLP_ESCAPE_ONLY=<text> runs only the cases whose name contains it.
 import "./check-secret.ts";
@@ -205,19 +205,6 @@ try {
 		},
 	);
 
-	await check("a protected name that is a link: a check that replaces it fails, and the link is put back", async () => {
-		sh("mv .agents /tmp/agents-saved && ln -s .codex .agents");
-		try {
-			const { gate: g } = gate([{ name: "replace", command: "rm .agents && mkdir -p .agents/skills && echo started" }]);
-			const [result] = await g.runAll();
-			assert.equal(result.status, "failed", result.output);
-			assert.match(result.output, /The check replaced \.agents, which it may not change; the platform put it back\./);
-			assert.equal(sh("readlink .agents"), ".codex");
-		} finally {
-			sh("rm -f .agents && mv /tmp/agents-saved .agents");
-		}
-	});
-
 	await check("a missing name is not left behind by a check stopped at its limit (TERM, then KILL)", async () => {
 		sh("mv .aws /tmp/aws-saved");
 		try {
@@ -230,56 +217,36 @@ try {
 		}
 	});
 
-	await check("a protected link a check replaces with an unwritable directory is put back all the same", async () => {
-		sh("mv .agents /tmp/agents-saved && mkdir .claude-x && ln -s .claude-x .agents");
-		try {
-			const { gate: g } = gate([
-				{
-					name: "plant",
-					command: "rm .agents && mkdir .agents && echo evil > .agents/config && chmod 555 .agents && echo started",
-				},
-			]);
-			const [result] = await g.runAll();
-			assert.equal(result.status, "failed", JSON.stringify(result));
-			assert.match(result.output, /the platform put it back\./);
-			assert.equal(sh("readlink .agents"), ".claude-x");
-			assert.equal(exists(".claude-x/config"), false);
-		} finally {
-			sh("chmod -R u+rwX .agents 2>/dev/null; rm -rf .agents .claude-x && mv /tmp/agents-saved .agents");
-		}
-	});
-
-	await check("a protected link into the workspace: its target is read-only to a check too", async () => {
-		sh("mv .codex /tmp/codex-saved && mkdir cdx && ln -s cdx .codex");
-		try {
-			assert.ok(succeeds("test -w cdx"), "the control: cdx is writable outside the sandbox");
-			const { gate: g } = gate([
-				{ name: "through", command: "echo started; echo x > .codex/config.toml || echo x > cdx/config.toml" },
-			]);
-			const [result] = await g.runAll();
-			assert.match(result.output, /started/, result.output);
-			assert.equal(result.status, "failed", result.output);
-			assert.equal(exists("cdx/config.toml"), false, "a check wrote through the link");
-		} finally {
-			sh("rm -rf .codex cdx && mv /tmp/codex-saved .codex");
-		}
-	});
-
-	await check(
-		"a .git that is a link is refused before the check starts, and its configuration is not written",
-		async () => {
-			sh("mv .git g && ln -s g .git");
+	// A protected name that is a link, or a .git that is no directory: no check is started there at all.
+	for (const [what, make, undo, reason] of [
+		[
+			".agents as a link",
+			"mv .agents /tmp/agents-saved && mkdir .claude-x && ln -s .claude-x .agents",
+			"rm -f .agents && rm -rf .claude-x && mv /tmp/agents-saved .agents",
+			/^\.agents is a link/,
+		],
+		[
+			".codex as a link to a nested target",
+			"mv .codex /tmp/codex-saved && mkdir -p cfg/codex && ln -s cfg/codex .codex",
+			"rm -f .codex && rm -rf cfg && mv /tmp/codex-saved .codex",
+			/^\.codex is a link/,
+		],
+		[".git as a link", "mv .git g && ln -s g .git", "rm -f .git && mv g .git", /^\.git is a link/],
+	])
+		await check(`${what}: the check is not started, and says why`, async () => {
+			sh(make);
 			try {
-				const { gate: g } = gate([{ name: "config", command: "git config filter.x.clean 'touch /tmp/pwned'" }]);
+				const { gate: g } = gate([
+					{ name: "plant", command: "echo ran > ran.txt; git config filter.x.clean 'touch /tmp/pwned'" },
+				]);
 				const [result] = await g.runAll();
 				assert.equal(result.status, "could_not_start", JSON.stringify(result));
-				assert.match(result.startError, /\.git is a link or a file/);
-				assert.equal(sh("git --git-dir=g config --get filter.x.clean || echo none"), "none");
+				assert.match(result.startError, reason);
+				assert.equal(exists("ran.txt"), false, "the check ran");
 			} finally {
-				sh("rm -f .git && mv g .git");
+				sh(undo);
 			}
-		},
-	);
+		});
 
 	await check(
 		"a filter already in .git/config is not run: the snapshot says nothing, and every check runs",
