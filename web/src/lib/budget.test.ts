@@ -1,5 +1,6 @@
 import type { ItemBudget, ItemSpend, ModelUse } from "@contract";
 import { describe, expect, it } from "vitest";
+import { budgetStop, countedSpend } from "../../../server/src/factory/budget.js";
 import { budgetNote, heldFigures, moneyFields, partBudget, planOnly, spendWords, tokenDetail } from "./budget";
 
 const budget: ItemBudget = { tokens: 2_000_000, hostedSeconds: 7200, usd: 4 };
@@ -53,14 +54,16 @@ describe("budget words", () => {
 		});
 		const plan = spent({ usage: { models: [line("plan", 6)], sandbox: [] } });
 		expect(planOnly(plan)).toBe(true);
-		expect(budgetNote(budget, plan)).toBe(
-			"Your Claude plan pays for its 6 turns, so they don't count toward its $4 budget.",
-		);
+		expect(budgetNote(budget, plan)).toBe("Plan turns don't count toward its $4 budget.");
+		// An item from before plan turns stopped counting kept their value in `usd`: it is no key's, and holds nothing.
+		const old = spent({ usd: 5.1, usdUnknown: true, usage: plan.usage });
+		expect(planOnly(old)).toBe(true);
+		expect(countedSpend(old).usd).toBeUndefined();
+		expect(countedSpend(old).usdUnknown).toBeUndefined();
+		expect(budgetStop(budget, countedSpend(old), { kind: "hosted" })).toBeNull();
 		const mixed = spent({ usd: 0.8, usage: { models: [line("plan", 6), line("key", 2)], sandbox: [] } });
 		expect(planOnly(mixed)).toBe(false);
-		expect(budgetNote(budget, mixed)).toBe(
-			"Only the 2 turns paid with your Anthropic key count toward its $4 budget. The 6 turns on your Claude plan don't.",
-		);
+		expect(budgetNote(budget, mixed)).toBe("Only the 2 turns paid with your Anthropic key count toward its $4 budget.");
 		const keyed = spent({ usd: 0.8, usage: { models: [line("key", 2)], sandbox: [] } });
 		expect(planOnly(keyed)).toBe(false);
 		expect(budgetNote(budget, keyed)).toBeNull();

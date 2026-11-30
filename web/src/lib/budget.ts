@@ -3,6 +3,7 @@
  * its turns, a plan's turns not counted, and tokens only while some key turn could not be priced.
  */
 import type { ItemBudget, ItemSpend } from "@contract";
+export { planOnly } from "../../../server/src/factory/budget.js";
 import { budgetUnits, countsToBudget, partShare, spellTokens, spellUsd } from "../../../server/src/factory/budget.js";
 import { payerName } from "./cost";
 import { plural } from "./format";
@@ -63,27 +64,20 @@ export function moneyFields(
 	}));
 }
 
-/** Whether a plan carried every turn of the item so far: its dollar budget has counted nothing, so it shows no meter. */
-export function planOnly(spent: Pick<ItemSpend, "usage" | "usd">): boolean {
-	const lines = spent.usage?.models ?? [];
-	return lines.length > 0 && !spent.usd && !lines.some(countsToBudget);
-}
-
 /**
- * Which of an item's own turns its dollar budget counted, where a plan carried some: "Your Claude plan pays for its 6
- * turns, so they don't count toward its $5 budget." Null where keys alone paid, or the item has no dollar budget.
+ * Which of an item's own turns its dollar budget counted, where a plan carried some: "Plan turns don't count toward
+ * its $5 budget.", or on a mixed item "Only the 2 turns paid with your Anthropic key count toward its $5 budget." Null
+ * where keys alone paid, or the item has no dollar budget. What the plan's turns were worth is `planValue` (cost.ts).
  */
 export function budgetNote(budget: ItemBudget, spent: Pick<ItemSpend, "usage">): string | null {
 	const lines = spent.usage?.models ?? [];
 	const plans = lines.filter(line => !countsToBudget(line));
 	if (budget.usd === undefined || plans.length === 0) return null;
-	const turns = (of: typeof lines) => of.reduce((sum, line) => sum + line.turns, 0);
-	const names = (of: typeof lines) => [...new Set(of.map(payerName))].join(" and ");
 	const keys = lines.filter(countsToBudget);
 	const cap = spellUsd(budget.usd);
-	if (keys.length === 0) {
-		const who = names(plans);
-		return `${who.charAt(0).toUpperCase()}${who.slice(1)} pays for its ${plural(turns(plans), "turn")}, so they don't count toward its ${cap} budget.`;
-	}
-	return `Only the ${plural(turns(keys), "turn")} paid with ${names(keys)} count toward its ${cap} budget. The ${plural(turns(plans), "turn")} on ${names(plans)} don't.`;
+	if (keys.length === 0) return `Plan turns don't count toward its ${cap} budget.`;
+	const turns = keys.reduce((sum, line) => sum + line.turns, 0);
+	const names = [...new Set(keys.map(payerName))].join(" and ");
+	const verb = turns === 1 ? "counts" : "count";
+	return `Only the ${plural(turns, "turn")} paid with ${names} ${verb} toward its ${cap} budget.`;
 }

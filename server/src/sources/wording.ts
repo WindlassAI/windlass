@@ -9,7 +9,7 @@
  */
 
 import type { HostCaps } from "../codehost/capabilities.js";
-import { spellUsd } from "../factory/budget.js";
+import { countedSpend, spellUsd } from "../factory/budget.js";
 import { openPlanQuestions } from "../factory/feature-plan.js";
 import type { FactoryItem } from "../factory/types.js";
 import type { ModeReason } from "./types.js";
@@ -81,7 +81,10 @@ export type Status =
 export type StatusNote = { kind: "failed" | "cancelled" | "reopened"; by: string | null; why: string | null };
 
 /** What API keys paid for the item so far, when every part of it could be priced; none where a plan carried it all. */
-export const costOf = (item: FactoryItem) => (item.spent.usdUnknown || !item.spent.usd ? null : item.spent.usd);
+export function costOf(item: FactoryItem): number | null {
+	const spent = countedSpend(item.spent);
+	return spent.usdUnknown || !spent.usd ? null : spent.usd;
+}
 
 /** How many of the item's plan questions are still to answer: none can approve the plan until they are. */
 export const planQuestionsOpen = (item: FactoryItem) =>

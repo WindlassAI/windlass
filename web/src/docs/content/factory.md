@@ -451,11 +451,11 @@ The choices depend on the item. Only the item that owns the pull request can han
 An item's budget is $5 by default of what API keys pay for its turns, and on this platform 2 hours of hosted sandbox time:
 
 - **A turn on an API key** (a Settings key, or the machine's own key) counts what it cost, priced as **What an item cost** prices it, when the turn ends.
-- **A turn on your Claude or ChatGPT plan** (or a machine's own Claude Code sign-in) counts nothing: the plan charges nothing more for it. Its turns and tokens are shown under **Cost so far**, and the item's turn and time limits still hold it (see [Limits](#limits)).
+- **A turn on your Claude or ChatGPT plan** (or a machine's own Claude Code sign-in) counts nothing: the plan charges nothing more for it. **Cost so far** still shows what that work would have cost at API prices, for information only, for example "About $15 of work at API prices, paid by your Claude plan." Where it can't be priced, it shows the turns and tokens instead. The item's turn and time limits still hold it (see [Limits](#limits)).
 - **A key turn that cannot be priced** (a model the price catalog does not list, a turn that reported nothing): while any key turn of the item is unpriced, tokens hold the item too, 2,000,000 by default, counted cost-weighted (an input token read from the prompt cache counts as a tenth). Tokens are otherwise shown only under **How this is counted**.
 - **Hosted sandbox time** counts whatever pays for the model, because the platform pays for the sandbox. On your own machine there is no sandbox-time limit.
 
-**Cost so far** shows the figure, for example "$0.40 of $5 budget". Where a plan carried some turns, it says which counted, for example "Only the 2 turns paid with your Anthropic key count toward its $5 budget. The 6 turns on your Claude plan don't."
+**Cost so far** shows the figure, for example "$0.40 of $5 budget". Where a plan carried some turns, it says which counted, for example "Only the 2 turns paid with your Anthropic key count toward its $5 budget."
 
 When the budget is used, the item pauses and asks, for example "Used $5.10 of its $5 budget on API keys. Give it more to continue."
 

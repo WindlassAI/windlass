@@ -234,8 +234,8 @@ export const planHeadings = {
 	parts: (count: number) => (count === 1 ? "1 part:" : `${count} parts:`),
 	checks: "Checks:",
 	budget: "Budget:",
-	/** The budget's amount, after its heading. */
-	upTo: (usd: string) => `up to about ${usd}.`,
+	/** The budget's amount, after its heading: it holds only what API keys pay for. */
+	upTo: (usd: string) => `up to about ${usd} on API keys. Work your plan pays for doesn't count.`,
 	/** Under the notice that says they hold the approval (wording.ts `questionsFirst`): only where they are answered. */
 	questions: (n: number) => (n === 1 ? "Question to answer in Windlass:" : "Questions to answer in Windlass:"),
 	single: (count: number) =>

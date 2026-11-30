@@ -147,6 +147,24 @@ export function agentTurn(
 export const countsToBudget = (meter: Pick<TurnMeter, "payer"> | undefined): boolean =>
 	!meter || PAID_BY_TOKEN.has(meter.payer);
 
+/**
+ * Whether a plan carried every model turn of the item: its dollar budget has counted none. An item from before plan
+ * turns stopped counting still holds their value in `usd`; `countedSpend` reads that as no key's.
+ */
+export function planOnly(spent: Pick<ItemSpend, "usage">): boolean {
+	const lines = spent.usage?.models ?? [];
+	return lines.length > 0 && !lines.some(countsToBudget);
+}
+
+/** An item's spend as its budget counts it: no dollars, priced or not, where a plan carried every turn. */
+export function countedSpend(spent: ItemSpend): ItemSpend {
+	if (!planOnly(spent)) return spent;
+	const counted = { ...spent };
+	delete counted.usd;
+	delete counted.usdUnknown;
+	return counted;
+}
+
 /** A turn's spend: its tokens count only where its agent's are counted, cost-weighted. */
 export function turnSpend(usage: TurnUsage | null, agent?: AgentTurn): TurnSpend {
 	const counted = !agent || agent.counted;

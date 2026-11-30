@@ -24,7 +24,8 @@ import { usePlanReview, type PlanActing as Acting } from "./usePlanReview";
 import { CostByModel, ItemCost, priceSource } from "../components/ItemCost";
 import { ItemSpend } from "../components/ItemSpend";
 import { budgetNote, figureWords, heldFigures, planOnly, tokenDetail } from "../lib/budget";
-import { costWords, summaryCost } from "../lib/cost";
+import { countedSpend } from "../../../server/src/factory/budget.js";
+import { costWords, planValue, summaryCost } from "../lib/cost";
 import { agentFacts, agentLine, agentWhenStarts, subscriptionSpend } from "../lib/item-agent";
 import { Menu, type MenuItem } from "../components/ui/Menu";
 import { Dialog } from "../components/Dialog";
@@ -646,7 +647,9 @@ const BUDGET_FIELDS: Array<{
  */
 const budgetFields = (view: Pick<ItemView, "place" | "budget" | "spent">) => {
 	const plan = planOnly(view.spent);
-	const held: string[] = heldFigures(view.budget, view.spent).filter(figure => !(plan && figure === "usd"));
+	const held: string[] = heldFigures(view.budget, countedSpend(view.spent)).filter(
+		figure => !(plan && figure === "usd"),
+	);
 	return BUDGET_FIELDS.filter(field =>
 		field.key === "hostedSeconds" ? view.place.kind === "hosted" : held.includes(field.key),
 	);
@@ -1139,7 +1142,10 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 	const step = view.run?.step;
 	// A feature's figure is its cost (the Total above, the Subtasks box's too): its own allowance is no second meter.
 	const rows = budgetFields(view).filter(field => view.mode !== "orchestrate" || field.key === "hostedSeconds");
+	// What plan turns were worth goes beside the budget, never in it; which turns counted follows it.
+	const value = rates ? planValue(summaryCost(view, rates)) : null;
 	const counted = view.mode === "orchestrate" ? null : budgetNote(view.budget, view.spent);
+	const notes = [value && `${value}.`, counted].filter(Boolean).join(" ");
 	const hosted = view.place.kind === "hosted";
 	const children = view.children ?? [];
 	const partAgents = [...new Set(children.flatMap(child => (child.agent ? [agentLine(child.agent)] : [])))];
@@ -1182,7 +1188,7 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 			)}
 			<div className="usage-card item-cost-card">
 				<ItemCost view={view} rates={rates} />
-				<ItemSpend spent={view.spent} budget={view.budget} fields={rows} agent={view.agent} />
+				<ItemSpend spent={countedSpend(view.spent)} budget={view.budget} fields={rows} agent={view.agent} />
 				{facts.length > 0 ? (
 					<dl className="item-cost-foot">
 						{facts.map(fact => (
@@ -1194,7 +1200,7 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 					</dl>
 				) : null}
 			</div>
-			{counted && <p className="usage-note item-budget-note">{counted}</p>}
+			{notes && <p className="usage-note item-budget-note">{notes}</p>}
 			<details className="usage-note item-cost-how">
 				<summary>How this is counted</summary>
 				<CostByModel view={view} rates={rates} />
@@ -1203,7 +1209,8 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 						<dt>Budget</dt>
 						<dd>
 							Only turns an API key pays for count, at what they cost. Turns on your Claude or ChatGPT plan cost you
-							nothing extra and don't count; the item's turn and time limits still apply.
+							nothing extra and don't count; what they would have cost is shown for information. The item's turn and
+							time limits still apply.
 							{hosted && " Hosted sandbox time counts whoever pays for the model."}
 						</dd>
 					</div>

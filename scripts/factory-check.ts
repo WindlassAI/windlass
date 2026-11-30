@@ -4184,6 +4184,24 @@ drive("a mixed item: the key's turn after a plan's is asked about on the key's d
 	},
 ]);
 {
+	// An item from before plan turns stopped counting kept their value in `usd`: where a plan carried every turn it is
+	// no key's, so the item is not held, and the budget question it sat on goes on when answered.
+	const old = newItem();
+	const { addTurn, noUsage } = await import("../server/src/factory/cost.js");
+	const usage = noUsage();
+	addTurn(usage, {
+		...planMeter,
+		usage: { inputTokens: 9, cachedInputTokens: 0, outputTokens: 1, reasoningTokens: 0 },
+	});
+	old.spent = { ...old.spent, turns: 1, usd: 5.1, usdUnknown: true, usage };
+	const started = advance(old, { kind: "start", by: "person:u1", at: T0 } as Fact);
+	expect(
+		"an old plan-paid item that counted its plan's value is not held by it",
+		started.item.question === null && started.effects.some(e => e.kind === "deliver"),
+		`asked ${started.item.question?.cause}`,
+	);
+}
+{
 	// Hosted sandbox time holds whoever pays for the model: the platform pays for the sandbox. A machine has no such stop.
 	const hostedPlan = newItem();
 	const { chargeTurn } = await import("../server/src/factory/change.js");

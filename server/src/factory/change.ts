@@ -19,6 +19,7 @@ import { MAX_PROVIDER_WAIT, MINUTE, providerWait, usageRefusal } from "../provid
 import { PLATFORM_TOOLS, refusalMessage } from "../provider-refusal.js";
 import {
 	budgetStop,
+	countedSpend,
 	countsToBudget,
 	itemAgent,
 	noteAgentTurn,
@@ -555,7 +556,7 @@ export const failuresOf = (run: Run): string[] => run.failures ?? (run.lastFailu
 function heldBudget(c: Change): { budget: ItemBudget; spent: ItemSpend } {
 	const { item } = c;
 	const working = item.workingSince === null ? 0 : Math.max(0, c.at - item.workingSince) / 1000;
-	const spent = { ...item.spent, activeSeconds: item.spent.activeSeconds + working };
+	const spent = countedSpend({ ...item.spent, activeSeconds: item.spent.activeSeconds + working });
 	// A feature's own turns (planning, summary, review) are held to its own allowance; its subtasks hold to theirs.
 	const feature = item.mode === "orchestrate";
 	return {

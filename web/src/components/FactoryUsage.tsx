@@ -3,7 +3,7 @@ import { linkProps } from "../lib/router";
 import { FoldRows } from "./Fold";
 import { useItems } from "../state/items";
 import { useCostRates } from "../state/hooks";
-import { costWords, summaryCost, usd } from "../lib/cost";
+import { costWords, planValue, summaryCost, usd } from "../lib/cost";
 import type { CostRates, FactoryLimits, ItemSummary } from "@contract";
 import { spendWords } from "../lib/budget";
 import { CostFigure } from "./CostFigure";
@@ -118,6 +118,7 @@ export function FactoryUsage({ value }: { value: FactoryLimits }) {
 												<a className="usage-agent" {...linkProps({ name: "item", id: item.id })}>
 													{item.title}
 												</a>
+												{rates ? <PlanValue item={item} rates={rates} /> : null}
 											</th>
 											<td className="usage-number factory-cost-figure">
 												{rates ? <CostFigure words={costWords(summaryCost(item, rates)) ?? "—"} /> : "…"}
@@ -149,4 +150,10 @@ export function FactoryUsage({ value }: { value: FactoryLimits }) {
 			) : null}
 		</>
 	);
+}
+
+/** Under an item's title: what the turns its plan carried were worth, which no budget counts (lib/cost.ts `planValue`). */
+function PlanValue({ item, rates }: { item: ItemSummary; rates: CostRates }) {
+	const value = planValue(summaryCost(item, rates));
+	return value ? <span className="factory-plan-value">{value}</span> : null;
 }

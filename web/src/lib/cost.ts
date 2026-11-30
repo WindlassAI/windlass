@@ -14,7 +14,7 @@ import {
 	type PayerCost,
 } from "../../../server/src/factory/cost.js";
 import { SMALL_PLAN_LIMIT } from "../../../server/src/factory/feature-plan.js";
-import { plural, sandboxTime } from "./format";
+import { compact, plural, sandboxTime } from "./format";
 import { SOURCE_NAMES } from "./models";
 
 /** "$1.23", "$0.004" under a cent, "$0.00" for nothing. */
@@ -56,6 +56,30 @@ export function payerAmount(payer: PayerCost): string {
 export function lineWords(line: CostLine): string {
 	if (line.unknown) return capital(knownWords(line.knownUsd, true));
 	return onPlan(line) ? `≈ ${usd(line.usd ?? 0)} at API prices` : usd(line.usd ?? 0);
+}
+
+/**
+ * What the turns a plan carried would have cost on a key, as information: it never counts toward a budget. "About $15
+ * of work at API prices, paid by your ChatGPT plan". Where part could not be priced, "At least $2 …"; where none could
+ * (a model without a price, an agent that reported nothing), the turns and tokens known, never an invented dollar
+ * figure. Null where no plan carried a turn.
+ */
+export function planValue(cost: ItemCost): string | null {
+	const plans = cost.payers.filter(onPlan);
+	if (plans.length === 0) return null;
+	const by = `paid by ${[...new Set(plans.map(payerName))].join(" and ")}`;
+	const known = plans.reduce((sum, payer) => sum + payer.usd, 0);
+	const dollars = known >= 10 ? `$${Math.round(known)}` : usd(known);
+	if (!plans.some(payer => payer.unknown)) return `About ${dollars} of work at API prices, ${by}`;
+	if (known > 0) return `At least ${dollars} of work at API prices, ${by}`;
+	const turns = plural(
+		plans.reduce((sum, payer) => sum + payer.turns, 0),
+		"turn",
+	);
+	const tokens = cost.lines
+		.filter(onPlan)
+		.reduce((sum, line) => sum + line.tokens.inputTokens + line.tokens.outputTokens, 0);
+	return tokens > 0 ? `${turns} and ${compact(tokens)} tokens, ${by}` : `${turns}, ${by}`;
 }
 
 /** What an item's summary used, its parts' too for a feature, priced. */
