@@ -4687,20 +4687,21 @@ await section(
 		const takenUpPull = standin.pulls.find(p => p.number === takenUp?.pull.number && p.repository === guides.id);
 		if (takenUpPull) takenUpPull.state = "closed";
 		turn.request.unopened = null;
-		const { currentDeadline, setDeadlineClock } = await import("../server/src/deadline.js");
-		// The calls made after the push, and the sandbox commands started after it.
-		let afterPush: Array<{ what: string; failed: string | null }> | null = null;
-		const started: string[] = [];
+		const { CLEANUP_MS, currentDeadline, now, setDeadlineClock } = await import("../server/src/deadline.js");
+		// The calls made after the push, with the time each was given, and the sandbox commands started after it.
+		let afterPush: Array<{ what: string; failed: string | null; limitMs: number | null }> | null = null;
+		const started: Array<{ command: string; timeoutMs: number | undefined }> = [];
 		turn.app = Object.assign(Object.create(app), {
 			call: async (call: Parameters<typeof app.call>[0], redirect?: RequestRedirect) => {
 				if (!afterPush) return app.call(call, redirect);
 				const calls = afterPush;
+				const limitMs = call.deadline === undefined ? null : call.deadline - now();
 				try {
 					const answer = await app.call(call, redirect);
-					calls.push({ what: call.what, failed: null });
+					calls.push({ what: call.what, failed: null, limitMs });
 					return answer;
 				} catch (error) {
-					calls.push({ what: call.what, failed: error instanceof Error ? error.message : String(error) });
+					calls.push({ what: call.what, failed: error instanceof Error ? error.message : String(error), limitMs });
 					throw error;
 				}
 			},
@@ -4711,7 +4712,7 @@ await section(
 			turn.sandbox = {
 				...sandbox,
 				async run(command: string, options?: ExecOptions) {
-					if (afterPush) started.push(command);
+					if (afterPush) started.push({ command, timeoutMs: options?.timeoutMs });
 					const result = await sandbox.run(command, options);
 					if (afterPush || !command.includes("push --porcelain")) return result;
 					afterPush = [];
@@ -4722,15 +4723,23 @@ await section(
 			};
 		};
 		const REVOKE = "revoke an installation token";
-		// After the push only cleanup ran: the write token's revoke (answered) and the transport's removal; every
-		// other call found no time left, and at least one was made.
-		const onlyCleanup = () =>
-			!!afterPush &&
-			afterPush.some(call => call.what === REVOKE && call.failed === null) &&
-			afterPush.some(call => call.what !== REVOKE) &&
-			afterPush.filter(call => call.what !== REVOKE).every(call => call.failed?.includes("no time was left")) &&
-			started.length > 0 &&
-			started.every(command => command.startsWith("/bin/rm -rf -- "));
+		// After the push only cleanup ran, two steps each on the cleanup limit: the write token's revoke (answered) and
+		// the transport's removal. Every other call found no time left, and at least one was made.
+		const onlyCleanup = () => {
+			if (!afterPush) return false;
+			const revokes = afterPush.filter(call => call.what === REVOKE);
+			const others = afterPush.filter(call => call.what !== REVOKE);
+			return (
+				revokes.length === 1 &&
+				revokes[0]?.failed === null &&
+				revokes[0].limitMs === CLEANUP_MS &&
+				others.length > 0 &&
+				others.every(call => call.failed?.includes("no time was left")) &&
+				started.length === 1 &&
+				started[0]?.command.startsWith("/bin/rm -rf -- ") === true &&
+				started[0].timeoutMs === CLEANUP_MS
+			);
+		};
 		try {
 			deadlineAtPush(true);
 			const sixth = "windlass/repo-setup-20261130-6";

@@ -43,17 +43,17 @@ export const AFTER_BUILD_MS = PUSH_TIMEOUT_MS + 4 * REQUEST_TIMEOUT_MS;
 /**
  * The whole of a publication, from its first call to GitHub to its pull request. Given `limitMs`, its build (the calls
  * before it, the shallow fetch and the commit) stops at `limitMs - AFTER_BUILD_MS`, 150 s of `PUBLISH_MS`, and every
- * call and sandbox command ends by `limitMs`. The setup turn keeps this much of its limit for it (review.ts), and a
- * setup's lease is longer (user-readiness.ts).
+ * call and sandbox command ends by `limitMs`, cleanup aside. The setup turn keeps `PUBLISH_RESERVE_MS` of its limit
+ * for it (review.ts), and a setup's lease is longer (user-readiness.ts).
  */
 export const PUBLISH_MS = 5 * 60_000;
 
 /**
  * What cleanup may add after a publication's deadline, as it is never cut off (deadline.ts `withoutDeadline`): at
- * most three steps of `CLEANUP_MS` follow the push (its transport directory's removal, the write token's revoke, and
- * the build's removal again when the push threw), 15 s.
+ * most two steps of `CLEANUP_MS` follow the push (its transport directory's removal and the write token's revoke; when
+ * no write token came, the build's removal alone), 10 s.
  */
-const CLEANUP_AFTER_MS = 3 * CLEANUP_MS;
+const CLEANUP_AFTER_MS = 2 * CLEANUP_MS;
 
 /**
  * What the setup turn keeps of its limit for a publication (review.ts, agent-session/turn.ts): `PUBLISH_MS`, the

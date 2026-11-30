@@ -403,17 +403,17 @@ test("a publication's build keeps two and a half minutes, its lease outlasts the
 	const { SETUP_LEASE_MS, SETUP_TURN_MS } = await import("../server/src/actors/user-readiness.js");
 	assert.equal(PUBLISH_MS, 5 * 60_000);
 	assert.ok(PUBLISH_MS - AFTER_BUILD_MS >= 150_000, `the build gets ${(PUBLISH_MS - AFTER_BUILD_MS) / 1000} s`);
-	// The turn keeps the publication, the cleanup that may follow its deadline (three steps of 5 s), and 5 s.
-	assert.equal(PUBLISH_RESERVE_MS, PUBLISH_MS + 3 * 5000 + 5000);
+	// The turn keeps the publication, the cleanup that may follow its deadline (two steps of 5 s), and 5 s.
+	assert.equal(PUBLISH_RESERVE_MS, PUBLISH_MS + 2 * 5000 + 5000);
 	// A draft run's limit is the draft, the review and the publication: the lease outlasts it.
 	assert.ok(SETUP_LEASE_MS - (SETUP_TURN_MS + REVIEW_MS + PUBLISH_RESERVE_MS) >= 60_000);
 	const endsAt = 10 * 60 * 60_000;
 	assert.equal(publishLimit(endsAt, endsAt - 60 * 60_000), PUBLISH_MS);
 	// Short of the turn's end by the cleanup and 5 s, so that running out of time is said before the turn is stopped.
-	assert.equal(publishLimit(endsAt, endsAt - 4 * 60_000), 4 * 60_000 - 20_000);
-	assert.equal(publishLimit(endsAt, endsAt - AFTER_BUILD_MS - 50_000), AFTER_BUILD_MS + 30_000);
+	assert.equal(publishLimit(endsAt, endsAt - 4 * 60_000), 4 * 60_000 - 15_000);
+	assert.equal(publishLimit(endsAt, endsAt - AFTER_BUILD_MS - 45_000), AFTER_BUILD_MS + 30_000);
 	assert.throws(
-		() => publishLimit(endsAt, endsAt - AFTER_BUILD_MS - 49_000),
+		() => publishLimit(endsAt, endsAt - AFTER_BUILD_MS - 44_000),
 		(error: Error) => error.message.startsWith("Nothing was pushed: the run had no time left to publish the guides."),
 	);
 });
@@ -544,6 +544,60 @@ test("once a deadline has passed, a token's revoke and the transport's removal s
 		setDeadlineClock();
 		host.close();
 	}
+});
+
+test("a push whose answer was lost counts as not there only when GitHub's branch read says so", async () => {
+	const { createServer } = await import("node:http");
+	const { generateKeyPairSync } = await import("node:crypto");
+	const { GithubApp } = await import("../server/src/github/app.js");
+	const { branchLanded } = await import("../server/src/github/publish.js");
+	const head = "1".repeat(40);
+	// What the stand-in answers, by case: the token's mint, then the branch read.
+	const answers: Record<string, { mint: [number, string]; ref?: [number, string] }> = {
+		yes: { mint: [201, ""], ref: [200, JSON.stringify({ object: { sha: head } })] },
+		other: { mint: [201, ""], ref: [200, JSON.stringify({ object: { sha: "2".repeat(40) } })] },
+		gone: { mint: [201, ""], ref: [404, JSON.stringify({ message: "Not Found" })] },
+		limited: { mint: [201, ""], ref: [403, JSON.stringify({ message: "You have exceeded a secondary rate limit" })] },
+		throttled: { mint: [201, ""], ref: [429, JSON.stringify({ message: "Too Many Requests" })] },
+		garbled: { mint: [201, ""], ref: [200, "<html>not json</html>"] },
+		unminted: { mint: [403, JSON.stringify({ message: "Resource not accessible by integration" })] },
+		failing: { mint: [201, ""], ref: [502, ""] },
+	};
+	let current = "yes";
+	const server = createServer((request, response) => {
+		const answer = answers[current]!;
+		const [status, body] = request.method === "POST" ? answer.mint : (answer.ref ?? [500, ""]);
+		const minted = JSON.stringify({ token: "t", expires_at: new Date(Date.now() + 3_600_000).toISOString() });
+		response
+			.writeHead(status, { "content-type": "application/json" })
+			.end(request.method === "POST" && status === 201 ? minted : body);
+	});
+	await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+	const api = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
+	const key = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" });
+	const app = new GithubApp(
+		{ appId: "1", slug: "app", clientId: "client", apiUrl: api, webUrl: api },
+		{ clientSecret: () => null, privateKey: () => String(key) },
+	);
+	const outcomes: Record<string, string> = {};
+	try {
+		for (const name of Object.keys(answers)) {
+			current = name;
+			outcomes[name] = await branchLanded(app, 7, 8, "o", "r", "b", head);
+		}
+	} finally {
+		server.close();
+	}
+	assert.deepEqual(outcomes, {
+		yes: "yes",
+		other: "no",
+		gone: "no",
+		limited: "unknown",
+		throttled: "unknown",
+		garbled: "unknown",
+		unminted: "unknown",
+		failing: "unknown",
+	});
 });
 
 test("a setup's lease runs from its turn's start: a long wait for a slot does not let a second setup in", async () => {

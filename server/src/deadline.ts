@@ -17,15 +17,17 @@ export function setDeadlineClock(next?: () => number): void {
 }
 
 /**
- * The most one cleanup step (a token's revoke, a transport directory's removal) takes under a deadline, however late
- * it is: it runs outside the deadline (`withoutDeadline`), on a limit of its own.
+ * The least one cleanup step (a token's revoke, a transport directory's removal) is given under a deadline, and the
+ * most it runs past it: it runs outside the deadline (`withoutDeadline`), on its usual limit while that much time is
+ * left, and on this once it is not.
  */
 export const CLEANUP_MS = 5_000;
 
 /**
  * Runs `step` with a deadline every GitHub call (github/app.ts `request`) and git command in a sandbox (github/git.ts)
  * under it is held to, however many it makes: each gets what is left, and none starts once nothing is left, except
- * cleanup, which runs on `CLEANUP_MS` of its own. An outer deadline that ends sooner still holds.
+ * cleanup, which runs on `CLEANUP_MS` of its own. An outer deadline that ends sooner still holds, but for cleanup
+ * (`withoutDeadline`), which drops every deadline so that a token is revoked and the sandbox cleared even late.
  */
 export function withDeadline<T>(deadline: number, step: () => Promise<T>): Promise<T> {
 	const outer = deadlines.getStore();
@@ -33,11 +35,12 @@ export function withDeadline<T>(deadline: number, step: () => Promise<T>): Promi
 }
 
 /**
- * Runs cleanup outside the deadline the work is held to, so that a revoke or a removal still happens once the deadline
- * has passed. `step` is given the limit it keeps to: `CLEANUP_MS` under a deadline, or `otherwise` with none.
+ * Runs cleanup outside every deadline the work is held to, so that a revoke or a removal still happens once one has
+ * passed. `step` is given the limit it keeps to: `otherwise`, or under a deadline what is left of it, never less than
+ * `CLEANUP_MS`.
  */
 export function withoutDeadline<T>(otherwise: number, step: (limitMs: number) => Promise<T>): Promise<T> {
-	const limitMs = deadlines.getStore() === undefined ? otherwise : CLEANUP_MS;
+	const limitMs = deadlines.getStore() === undefined ? otherwise : Math.max(CLEANUP_MS, timeLeft(otherwise));
 	return deadlines.exit(() => step(limitMs));
 }
 

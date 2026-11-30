@@ -791,24 +791,21 @@ async function pushBuilt(
 	// The paths the commit changes: a restore or the link may change nothing.
 	const committedFiles = listing.changes.split("\0").filter(Boolean).length / 2;
 	const head = attempt.head;
-	// GitHub may have taken the push whose answer was lost (a time limit, a dropped sandbox): its branch says, if it
-	// can be read. A branch that is not there, or a refusal to read it, is "no"; no answer at all (a time limit, the
-	// network, GitHub's own failure) is "unknown".
-	const landed = (): Promise<"yes" | "no" | "unknown"> =>
-		app
-			.withToken(
-				installation.id,
-				{ repositoryId: repository.id, permissions: { metadata: "read", contents: "read" } },
-				token => refHead(app, token, resolved.repository.owner, resolved.repository.name, branch),
-			)
-			.then(
-				at => (at === head ? "yes" : "no"),
-				(error: unknown) =>
-					error instanceof GithubError && (error.status === 0 || error.status >= 500) ? "unknown" : "no",
-			);
+	// GitHub may have taken the push whose answer was lost (a time limit, a dropped sandbox): its branch says.
+	const landed = () =>
+		branchLanded(
+			app,
+			installation.id,
+			repository.id,
+			resolved.repository.owner,
+			resolved.repository.name,
+			branch,
+			head,
+		);
 	const pushedAnyway: Pushed = { pushed: true, forced: false, head, committedFiles };
 	let pushed: GitOutcome;
-	// Set once the write token is there and the push is handed over: before that, nothing can have been sent.
+	// Set once the write token is there and the push is handed over: before that, nothing can have been sent, and the
+	// build's transport directory is still there (once handed over, `pushWithToken` removes it however it ends).
 	let started = false;
 	try {
 		pushed = await withGitCredential(credential, "write", ({ token, username }) => {
@@ -816,7 +813,7 @@ async function pushBuilt(
 			return pushWithToken(sandbox, token, { attempt, url, branch, lease: null, username, workspace: false });
 		});
 	} catch (error) {
-		await discardBuilt(sandbox, attempt);
+		if (!started) await discardBuilt(sandbox, attempt);
 		const at = started ? await landed() : "no";
 		if (at === "yes") return pushedAnyway;
 		if (at === "unknown") throw new PushUnknown(problemOf(error, account, name), head);
@@ -842,6 +839,32 @@ async function pushBuilt(
 				)
 			: gitProblem(outcome, "push", name, account, branch),
 	);
+}
+
+/**
+ * Whether `branch` at GitHub ends at `head`, for a push whose answer was lost. "no" only when the branch read itself
+ * answers that there is no such branch (404) or names another commit; "yes" only when it names `head`; anything else
+ * (no token, a refusal or rate limit, no answer, an answer that cannot be read) is "unknown". A wrong "unknown" only
+ * records a push the next run checks before taking it up; a wrong "no" would leave a branch nobody knows of.
+ */
+export function branchLanded(
+	app: GithubApp,
+	installationId: GithubId,
+	repositoryId: GithubId,
+	owner: string,
+	name: string,
+	branch: string,
+	head: string,
+): Promise<"yes" | "no" | "unknown"> {
+	return app
+		.withToken(installationId, { repositoryId, permissions: { metadata: "read", contents: "read" } }, async token => {
+			try {
+				return (await refHead(app, token, owner, name, branch)) === head ? "yes" : "no";
+			} catch (error) {
+				return error instanceof GithubError && error.status === 404 ? "no" : "unknown";
+			}
+		})
+		.catch(() => "unknown" as const);
 }
 
 /** Why a built publish stopped `when`: its time limit ran out (the signal's reason is a TimeoutError), or a person stopped it. */
