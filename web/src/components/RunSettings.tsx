@@ -541,8 +541,9 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 			</Loading>
 		);
 	const run = runOf({ account: defaults, sizes: inputs.sizes, connections: inputs.connections });
-	// Windlass's planning model: it plans and reviews what Windlass builds, and checks plans and writes summaries for
-	// every agent. Another agent plans and reviews what it builds itself, on the model it builds with.
+	// Windlass's planning model: it plans and reviews what Windlass builds, and checks plans wherever something pays
+	// for it. Another agent plans, reviews and summarizes what it builds itself, on the model it builds with, and checks
+	// plans where nothing pays for Windlass (the critic follows what is connected).
 	const planning = runOf({ account: defaults, sizes: inputs.sizes, connections: inputs.connections }, "critic");
 	const change = (patch: AccountDefaultsPatch) =>
 		save(async () => {
@@ -553,9 +554,15 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 		<div className="run-default">
 			<h3 className="usage-title">Builds with</h3>
 			<AgentFields run={run} inputs={inputs} disabled={saving} onChange={change} />
-			<h3 className="usage-title">{planningTitle(run.agent)}</h3>
-			{run.agent !== "windlass" && <p className="field-note">{planningLine(run.agent, "")}</p>}
-			<AgentFields run={planning} inputs={inputs} disabled={saving} review={defaults} onChange={change} />
+			{usesAccountModels(planning.agent) ? (
+				<>
+					<h3 className="usage-title">{planningTitle(run.agent)}</h3>
+					{run.agent !== "windlass" && <p className="field-note">{planningLine(run.agent, "")}</p>}
+					<AgentFields run={planning} inputs={inputs} disabled={saving} review={defaults} onChange={change} />
+				</>
+			) : (
+				<p className="field-note">{criticLine(run.agent, planning.agent)}</p>
+			)}
 			{status}
 		</div>
 	);
@@ -563,7 +570,15 @@ export function DefaultAgent({ account }: { account: AccountState }) {
 
 /** The heading over Windlass's planning model: what it does there, given the agent that builds. */
 function planningTitle(builder: HarnessId): string {
-	return builder === "windlass" ? "Plans & reviews with" : "Checks plans & writes summaries with";
+	return builder === "windlass" ? "Plans & reviews with" : "Checks plans with";
+}
+
+/** Who checks plans where nothing connected pays for Windlass: another agent, in its own session, whose decision only advises. */
+function criticLine(builder: HarnessId, critic: HarnessId): string {
+	const name = HARNESS_NAMES[critic];
+	return critic === builder
+		? `${name} plans, reviews and summarizes the work too, and checks its plans. Its plans come to you for approval.`
+		: `${name} checks plans, since nothing connected pays for Windlass. Its plans come to you for approval.`;
 }
 
 // ---- a repository's overrides ---------------------------------------------------------------------
@@ -690,23 +705,25 @@ export function RepositoryOverrides({
 			>
 				<AgentFields run={run} inputs={inputs} disabled={saving} onChange={change} />
 			</OverrideRow>
-			<OverrideRow
-				title={planningTitle(run.agent).replace(/ with$/, "")}
-				value={[
-					run.agent === "windlass" ? null : `${HARNESS_NAMES[run.agent]} plans and reviews; Windlass:`,
-					runWords(planning, inputs.list, inputs.modelsOf(planning), { place: false }),
-				]
-					.filter(Boolean)
-					.join(" ")}
-				source={sourceOf(planning, ["model", "effort"]) === "repository" ? "repository" : "account"}
-				overridden={defaults.reviewModel != null || defaults.reviewEffort != null}
-				open={open === "review"}
-				disabled={saving}
-				onOpen={() => setOpen("review")}
-				onReset={() => reset({ reviewModel: null, reviewEffort: null })}
-			>
-				<AgentFields run={planning} inputs={inputs} disabled={saving} review={defaults} onChange={change} />
-			</OverrideRow>
+			{usesAccountModels(planning.agent) && (
+				<OverrideRow
+					title={planningTitle(run.agent).replace(/ with$/, "")}
+					value={[
+						run.agent === "windlass" ? null : `${HARNESS_NAMES[run.agent]} plans and reviews; Windlass:`,
+						runWords(planning, inputs.list, inputs.modelsOf(planning), { place: false }),
+					]
+						.filter(Boolean)
+						.join(" ")}
+					source={sourceOf(planning, ["model", "effort"]) === "repository" ? "repository" : "account"}
+					overridden={defaults.reviewModel != null || defaults.reviewEffort != null}
+					open={open === "review"}
+					disabled={saving}
+					onOpen={() => setOpen("review")}
+					onReset={() => reset({ reviewModel: null, reviewEffort: null })}
+				>
+					<AgentFields run={planning} inputs={inputs} disabled={saving} review={defaults} onChange={change} />
+				</OverrideRow>
+			)}
 			{hostedValue ? (
 				<OverrideRow
 					title="Hosted sandbox"
