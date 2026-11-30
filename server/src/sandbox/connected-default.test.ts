@@ -203,11 +203,15 @@ test("an item's lowest layer is worked out from the connections of the moment un
 });
 
 test("the default can do the work asked of it: a Plan-first item's planning and parts, not only a Quick build", () => {
-	// Codex here may only run in its own sandbox (Strict): it builds Quick items, never Plan-first parts.
+	// Codex here may only run in its own sandbox (Strict). The platform runs its saved checks there, so it plans and
+	// builds Plan-first parts on that machine as well as Quick items.
 	const strictOnly: MachineSummary = { ...machine("nas", ["codex"]), allowedProfiles: ["docker-windlass-sandbox"] };
 	const mac = machine("mac", ["claude"]);
 	assert.deepEqual(connectedDefault(connections([], [strictOnly]), {}, "quick").place, { machine: "m_nas" });
-	assert.deepEqual(connectedDefault(connections([], [strictOnly]), {}, ["planner", "part"]), { harness: "windlass" });
+	assert.deepEqual(connectedDefault(connections([], [strictOnly]), {}, ["planner", "part"]), {
+		harness: "codex",
+		place: { machine: "m_nas" },
+	});
 	assert.deepEqual(connectedDefault(connections([], [strictOnly, mac]), {}, ["planner", "part"]), {
 		harness: "claude",
 		place: { machine: "m_mac" },
