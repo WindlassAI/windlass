@@ -167,10 +167,8 @@ function outputs(inputs: ConnectionInputs): unknown[] {
 		for (const machine of machines)
 			out.push(machineCell(harness, machine, hosted), paidByWords(harness, machine, inputs, NOW));
 		for (const place of ["hosted", { machine: "m0" }, { machine: "m1" }, "any-machine"] as const)
-			for (const payer of [undefined, "plan", "key"] as const)
-				out.push(
-					payerWords({ agent: harness, place, ...(payer && { payer }), model: "gpt-6.1-sol" }, machines, inputs),
-				);
+			for (const payer of ["unconfirmed", "windlass", "machine", "key"] as const)
+				out.push(payerWords({ agent: harness, place, payer, model: "gpt-6.1-sol" }, machines, inputs));
 		if (harness !== "windlass") {
 			out.push(hostedItemAgentProblem(PROFILES, hostedCredentialsFrom(inputs), harness));
 			for (const machine of machines) out.push(itemAgentProblem(machine, harness));
