@@ -316,7 +316,7 @@ it("keeps a saved Plan only in view once the plan is gone, says nothing pays, an
 	expect(card.className).toContain("conn-target");
 	expect(card.querySelector(".conn-pay-what")?.textContent).toContain("Not connected");
 	expect(card.querySelector(".conn-pay-meaning")?.textContent).toBe(
-		"When Claude Code runs, it is set to plan only, and no Claude plan can pay. Connect your plan on the Connections page to run this agent here.",
+		"Claude Code is set to pay with your plan only, and no Claude plan can pay. Connect it, or change what pays for it here.",
 	);
 	await chooseOption(card.querySelector<HTMLButtonElement>("#pay-claude-with")!, "plan-then-key");
 	await settle();

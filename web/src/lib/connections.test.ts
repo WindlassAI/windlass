@@ -565,7 +565,7 @@ describe("what pays, as the turn's start decides it", () => {
 		const limits = limitRows(gone, gone.payWith!);
 		expect(limits).toMatchObject([{ provider: "anthropic", harness: "claude", plan: null, choosable: true }]);
 		expect(limitMeaning(gone.payWith!, "claude", limits[0]!)).toBe(
-			"It is set to plan only, and no Claude plan can pay. Connect your plan on the Connections page to run this agent here.",
+			"Claude Code is set to pay with your plan only, and no Claude plan can pay. Connect it, or change what pays for it here.",
 		);
 		// The composer's link lands on that card, not on the key, which cannot help.
 		expect(connectionsTarget("claude-hosted", gone, limits)).toBe("pay-claude");
@@ -743,15 +743,15 @@ describe("a limit card says only what can be done", () => {
 		const none = inputs({ payWith: keyOnly("claude") });
 		const [claude] = limitRows(none, none.payWith!);
 		expect(limitMeaning(none.payWith!, "claude", claude!)).toBe(
-			"It is set to key only, and no Anthropic key is saved. Connect your Claude plan or add an Anthropic key on Connections to run Claude Code here.",
+			"Claude Code is set to pay with your key only, and no Anthropic key is saved. Add one, or change what pays for it here.",
 		);
 		const withPlan = inputs({ payWith: keyOnly("claude"), plans: { allowed: true, plans: [plan("anthropic")] } });
 		expect(limitMeaning(withPlan.payWith!, "claude", limitRows(withPlan, withPlan.payWith!)[0]!)).toBe(
-			"It is set to key only, and no Anthropic key is saved. Connect your Claude plan or add an Anthropic key on Connections to run Claude Code here.",
+			"Claude Code is set to pay with your key only, and no Anthropic key is saved. Add one, or change what pays for it here.",
 		);
 		const off = inputs({ payWith: planOnly("codex"), plans: { allowed: false, plans: [] } });
 		expect(limitMeaning(off.payWith!, "codex", limitRows(off, off.payWith!)[0]!)).toBe(
-			"It is set to plan only, and no ChatGPT plan can pay. Connect your plan on the Connections page to run this agent here.",
+			"Codex is set to pay with your plan only, and no ChatGPT plan can pay. Connect it, or change what pays for it here.",
 		);
 	});
 

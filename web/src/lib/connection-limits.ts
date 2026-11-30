@@ -20,6 +20,7 @@ import {
 	payWithFor,
 	planWithoutChoice,
 } from "../../../server/src/pay-with.js";
+import { payWithLeavesNothing } from "../../../server/src/pay-with.js";
 import {
 	hostedKeyMessage,
 	planAllowedAt,
@@ -158,10 +159,11 @@ export function limitMeaning(
 	};
 	if (item.payWith === "key") {
 		if (hasKey) return said(`only your ${keyName} key pays. The plan is not used.`);
-		return said(`it is set to key only, and no ${keyName} key is saved. ${refusal()}`);
+		// The choice leaves nothing: the server's sentence for that cause, which says how to undo it here.
+		return payWithLeavesNothing(harness, "key", " here");
 	}
 	if (!row.plan) {
-		if (item.payWith === "plan") return said(`it is set to plan only, and no ${planName} can pay. ${refusal()}`);
+		if (item.payWith === "plan") return payWithLeavesNothing(harness, "plan", " here");
 		return hasKey
 			? said(`no ${planName} can pay, so your ${keyName} key does.`)
 			: said(`no ${planName} can pay. ${refusal()}`);
