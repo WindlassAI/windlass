@@ -1072,3 +1072,33 @@ test("a stand-in model list judges nothing saved, and a run is launched only at 
 	assert.throws(() => checkPlacedFor(run, "hosted"), /placed for machine was given for hosted/);
 	assert.throws(() => checkPlacedFor(run, undefined), /given for no place/);
 });
+
+test("Windlass's refusal as the Connections page says it: the same sentence, without sending the person to that page", () => {
+	const off = windlassCredentials({ credentials: [], chatgpt: { connected: true, plansAllowed: false } }, false, false);
+	assert.equal(
+		windlassRefusal(off),
+		"Your ChatGPT plan isn't enabled for hosted runs on this account. Add a key on Connections.",
+	);
+	assert.equal(
+		windlassRefusal(off, undefined, { onConnections: true }),
+		"Your ChatGPT plan isn't enabled for hosted runs on this account. Add a key.",
+	);
+	const nothing = windlassCredentials(
+		{ credentials: [], chatgpt: { connected: false, plansAllowed: true } },
+		false,
+		true,
+	);
+	assert.equal(
+		windlassRefusal(nothing, undefined, { onConnections: true }),
+		"Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key.",
+	);
+	const keyed = windlassCredentials(
+		{ credentials: [{ provider: "anthropic", checkedAt: 1 }], chatgpt: { connected: false, plansAllowed: true } },
+		false,
+		true,
+	);
+	assert.equal(
+		windlassRefusal(keyed, "google/gemini-3-pro", { onConnections: true }),
+		"Nothing connected can pay for google/gemini-3-pro with Windlass. Add a key for its provider, or choose another model.",
+	);
+});
