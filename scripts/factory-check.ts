@@ -4691,7 +4691,7 @@ expect(
 				!escaped.effects.some(e => e.kind === "publish" || e.kind === "deliver"),
 			JSON.stringify({ question, effects: escaped.effects.map(e => e.kind) }),
 		);
-		// A part of a Plan-first item on Strict: asked the same, never left waiting. Its only choice is to give up, which
+		// A part of a Plan-first item on Strict: the person is asked (the part waits for the answer, not stuck). Its only choice is to give up, which
 		// ends the part (its feature decides what follows); the question says how to run it on Open, as no choice can.
 		const part = { ...codexItem("chatgpt"), parent: { itemId: "i_feature", key: "first", title: "Feature" } };
 		let p = advance(part, { kind: "start", at: T0, by: "person:u1" });

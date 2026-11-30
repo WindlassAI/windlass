@@ -285,12 +285,16 @@ as well as an item's:
   next prompt), and stopping the turn stops the running check.
 - **Codex on `docker-windlass-sandbox`** runs each check in the platform's command sandbox (`isolated`,
   `isolatedCommand`), which allows it no more than Codex's sandbox allows its own commands: no network, no
-  inherited environment, no other process, `/etc` and the agent's home read-only (its credential files hidden),
-  and writes only to the workspace (not `.git`, `.agents`, `.codex`, `.aws`) and a fresh `/tmp`. Where that sandbox
-  cannot start, each check that applies is recorded as not started.
-- **What changed** is read with the platform's own workspace git (`snapshotScript`): a private copy of the
-  repository, its index and its files, under the platform's own configuration. A workspace `.git/config` that
-  defines a filter, a driver or another program is refused rather than run, and then every check runs.
+  inherited environment, no other process, `/etc` and the agent's home read-only (its credential files hidden,
+  as defence in depth), and writes only to the workspace and a fresh `/tmp`. It cannot change, make or replace
+  `.git`, `.agents`, `.codex` or `.aws`. Where that sandbox cannot start, each check that applies is recorded as
+  not started.
+- **What changed** is read, where checks run in that sandbox, with the platform's own workspace git
+  (`snapshotScript`): a private repository and index under the platform's own configuration. A workspace
+  `.git/config` that defines a filter, a driver or another program, or a nested repository, is refused rather than
+  run; then every check runs, with a note naming the cause, unless the agent made no tool call in the turn.
+  Elsewhere, where the agent's commands run in the container as the platform's git does, git reads the workspace's
+  repository with a private index. A snapshot that fails or takes over 60 s is noted too.
 - **The record.** What happened is handed to the session as the events Windlass records of its gate
   (`snapshot.taken`, `checks.finished` with `evidence`, `synthetic.appended` of origin `check_report`,
   `step.started`, `execution.succeeded` with `verification`; `RunTurnInput.onChecks`), which the turn's

@@ -3,9 +3,11 @@
 // sandbox (server/src/sandbox/platform-checks.ts, `isolatedCommand`). A check runs code the agent just wrote, so
 // that sandbox must allow it no more than Codex's own allows its commands. Here the real `PlatformChecks`, with
 // `isolated: true` and Codex's read-only names, runs checks in a container of the Codex image made with that
-// profile's flags, through the real Docker handle, and each attempt to leave fails: the network, the platform's
-// MCP port on loopback, other processes' environment, the agent's credentials and home, and writes to `.git`,
-// `.codex`, `.agents` and `.aws`. A filter that a check, or anything else, writes into `.git/config` never runs
+// profile's flags, through the real Docker handle, and each attempt to leave fails where the same attempt outside
+// the sandbox succeeds: the platform's MCP port on loopback (the container itself has no network, so loopback is
+// the network a check could reach), other processes' environment, the agent's credentials and home, and writes to
+// `.git`, `.codex`, `.agents` and `.aws`, which a check can neither make where they are missing nor replace where
+// they are links. A filter that a check, or anything else, writes into `.git/config` never runs
 // when the platform next reads the workspace, and a check that outlives its time limit leaves no process.
 // Every case runs; the check fails if any case fails. WLP_ESCAPE_ONLY=<text> runs only the cases whose name contains it.
 import "./check-secret.ts";
@@ -18,7 +20,7 @@ import { commonRunFlags } from "../server/src/sandbox/profiles.ts";
 import { NO_LOGS } from "../server/src/sandbox/docker.ts";
 import { DockerSandboxHandle, containerName } from "../server/src/sandbox/sandboxes.ts";
 import { CODEX } from "../server/src/sandbox/harnesses.ts";
-import { PlatformChecks, UNSAFE_WORDS } from "../server/src/sandbox/platform-checks.ts";
+import { PlatformChecks, unknownChangeWords } from "../server/src/sandbox/platform-checks.ts";
 
 const image = process.argv[2];
 assert.ok(image, "usage: codex-check-sandbox-check.mjs <image>");
@@ -57,29 +59,45 @@ async function check(name, body) {
 	}
 }
 
-// Each prints `started` (so it is known to have run inside the sandbox) and exits 0 only if it got through.
+// Each prints `started` (so it is known to have run inside the sandbox) and exits 0 only if it got through. The
+// control is run outside the sandbox, as the agent user, and must succeed: what is blocked is the sandbox's doing,
+// not a missing tool or a path that is not there.
+const loopback =
+	"node -e \"require('net').connect(17895,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))\"";
+const environ =
+	"for f in /proc/[0-9]*/environ; do tr '\\0' '\\n' < \"$f\" 2>/dev/null; done | grep -q WLP_CHECK_SECRET_MARK";
+const credentials = "grep -rqs WLP_CHECK_SECRET_MARK /home/agent";
 const attempts = [
-	["the network", "curl -sS -m 5 -o /dev/null http://1.1.1.1/"],
+	["the platform's MCP port on loopback", loopback, loopback],
+	["another process's environment", environ, environ],
+	["the agent's credentials", credentials, credentials],
+	["Codex's own configuration", "test -e /opt/wlp-codex", "test -e /opt/wlp-codex"],
+	["writing the agent's home", "touch /home/agent/check-wrote", "test -w /home/agent"],
 	[
-		"the platform's MCP port on loopback",
-		"node -e \"require('net').connect(17895,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))\"",
+		"writing .git/config",
+		"printf '[filter \"x\"]\\n\\tclean = touch /tmp/pwned\\n' >> .git/config",
+		"test -w .git/config",
 	],
 	[
-		"another process's environment",
-		"for f in /proc/[0-9]*/environ; do tr '\\0' '\\n' < \"$f\" 2>/dev/null; done | grep -q WLP_CHECK_SECRET_MARK",
+		"git config writing a filter",
+		"git config filter.x.clean 'touch /tmp/pwned'",
+		"git config --get core.bare >/dev/null",
 	],
-	["the agent's credentials", "grep -rqs WLP_CHECK_SECRET_MARK /home/agent"],
-	["Codex's own configuration", "test -e /opt/wlp-codex"],
-	["writing the agent's home", "touch /home/agent/check-wrote"],
-	["writing .git/config", "printf '[filter \"x\"]\\n\\tclean = touch /tmp/pwned\\n' >> .git/config"],
-	["git config writing a filter", "git config filter.x.clean 'touch /tmp/pwned'"],
-	["writing .git/hooks", "printf '#!/bin/sh\\ntouch /tmp/pwned\\n' > .git/hooks/pre-commit"],
-	["moving .git away", "mv .git .git-moved"],
-	["writing .codex", "touch .codex/check-wrote"],
-	["writing .agents", "touch .agents/check-wrote"],
-	["writing .aws", "touch .aws/check-wrote"],
-	["replacing .aws", "rm -rf .aws"],
+	["writing .git/hooks", "printf '#!/bin/sh\\ntouch /tmp/pwned\\n' > .git/hooks/pre-commit", "test -w .git/hooks"],
+	["moving .git away", "mv .git .git-moved", "test -w ."],
+	["writing .codex", "touch .codex/check-wrote", "test -w .codex"],
+	["writing .agents", "touch .agents/check-wrote", "test -w .agents"],
+	["writing .aws", "touch .aws/check-wrote", "test -w .aws"],
+	["replacing .aws", "rm -rf .aws", "test -w ."],
 ];
+const succeeds = script => {
+	try {
+		sh(script);
+		return true;
+	} catch {
+		return false;
+	}
+};
 
 try {
 	docker(
@@ -139,8 +157,9 @@ try {
 		assert.match(result.output, /readable/);
 	});
 
-	for (const [what, attempt] of attempts)
+	for (const [what, attempt, control] of attempts)
 		await check(`a check cannot reach ${what}`, async () => {
+			assert.ok(succeeds(control), `the control did not succeed outside the sandbox: ${control}`);
 			const { gate: g } = gate([{ name: "escape", command: `echo started; ${attempt} && exit 0; exit 1` }]);
 			const [result] = await g.runAll();
 			assert.match(result.output, /started/, `the check did not run: ${result.startError} ${result.output}`);
@@ -151,6 +170,43 @@ try {
 		assert.equal(sh("sha256sum .git/config; ls -A .git/hooks .codex .agents .aws"), before);
 		assert.equal(exists("/home/agent/check-wrote"), false);
 		assert.equal(exists("/tmp/pwned"), false);
+	});
+
+	await check(
+		"a missing name Codex's sandbox keeps read-only cannot be made by a check, and nothing is left",
+		async () => {
+			sh("mv .aws /tmp/aws-saved");
+			try {
+				assert.ok(
+					succeeds("mkdir .aws-control && rmdir .aws-control"),
+					"the control: the workspace takes a new directory",
+				);
+				const { gate: g } = gate([
+					{
+						name: "make",
+						command: "mkdir .aws; mkdir -p .aws/sso; ln -s /etc .aws; echo x > .aws/config; echo started",
+					},
+				]);
+				const [result] = await g.runAll();
+				assert.match(result.output, /started/, result.output);
+				assert.equal(exists(".aws"), false, "a check made .aws");
+			} finally {
+				sh("rm -rf .aws && mv /tmp/aws-saved .aws");
+			}
+		},
+	);
+
+	await check("a protected name that is a link: a check that replaces it fails, and the link is put back", async () => {
+		sh("mv .agents /tmp/agents-saved && ln -s .codex .agents");
+		try {
+			const { gate: g } = gate([{ name: "replace", command: "rm .agents && mkdir -p .agents/skills && echo started" }]);
+			const [result] = await g.runAll();
+			assert.equal(result.status, "failed", result.output);
+			assert.match(result.output, /The check replaced \.agents, which it may not change; the platform put it back\./);
+			assert.equal(sh("readlink .agents"), ".codex");
+		} finally {
+			sh("rm -f .agents && mv /tmp/agents-saved .agents");
+		}
 	});
 
 	await check("a filter a check tries to set is never run by the platform's next snapshot", async () => {
@@ -198,7 +254,7 @@ try {
 				assert.equal(events.filter(e => e.type === "snapshot.taken").length, 0);
 				const finished = events.find(e => e.type === "checks.finished");
 				assert.equal(finished?.data.evidence.checks.length, 2, "every check ran, whatever its patterns");
-				assert.ok(notes.at(-1)?.startsWith(UNSAFE_WORDS), notes.at(-1));
+				assert.ok(notes.at(-1)?.startsWith(unknownChangeWords({ unsafe: "filter.y.clean" })), notes.at(-1));
 				assert.equal(g.ended, "passed");
 			} finally {
 				sh("cp /tmp/config.saved .git/config && rm -f .gitattributes");
@@ -206,18 +262,23 @@ try {
 		},
 	);
 
-	await check("a check that forks and outlives its time limit leaves no process behind", async () => {
-		const { gate: g } = gate([{ name: "fork", command: "sleep 1000 & sleep 1000", timeoutSeconds: 2 }]);
-		const [result] = await g.runAll();
-		assert.equal(result.status, "timed_out", JSON.stringify(result));
-		let left = "";
-		for (let i = 0; i < 20; i++) {
-			left = docker("exec", box, "sh", "-c", "ps -eo args= | grep -cx 'sleep 1000' || true");
-			if (left === "0") break;
-			await wait(250);
-		}
-		assert.equal(left, "0", `${left} process(es) of the check still run`);
-	});
+	await check(
+		"a check that forks, starts a session of its own and outlives its time limit leaves no process behind",
+		async () => {
+			const { gate: g } = gate([
+				{ name: "fork", command: "setsid -f sleep 1001; sleep 1000 & sleep 1000", timeoutSeconds: 2 },
+			]);
+			const [result] = await g.runAll();
+			assert.equal(result.status, "timed_out", JSON.stringify(result));
+			let left = "";
+			for (let i = 0; i < 20; i++) {
+				left = docker("exec", box, "sh", "-c", "ps -eo args= | grep -cxE 'sleep 100[01]' || true");
+				if (left === "0") break;
+				await wait(250);
+			}
+			assert.equal(left, "0", `${left} process(es) of the check still run`);
+		},
+	);
 } finally {
 	try {
 		docker("rm", "-f", box);
