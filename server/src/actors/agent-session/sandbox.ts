@@ -48,8 +48,6 @@ const CLONE_TIMEOUT_MS = 3 * 60 * 1000;
 const GIT_TIMEOUT_MS = 30 * 1000;
 const MAX_DIFF_CHARS = 400_000;
 
-export const STATUS_COMMAND = WORKSPACE_STATUS_COMMAND;
-
 // Include untracked files through a private temporary index.
 export const DIFF_COMMAND = [
 	WORKSPACE_GIT_START,
@@ -735,7 +733,7 @@ export async function openSandbox(
 
 /** Null when git could not say. */
 export async function readFiles(c: Ctx, sandbox: SandboxHandle): Promise<WorkspaceFile[] | null> {
-	const status = await sandbox.run(STATUS_COMMAND, { timeoutMs: GIT_TIMEOUT_MS });
+	const status = await sandbox.run(WORKSPACE_STATUS_COMMAND, { timeoutMs: GIT_TIMEOUT_MS });
 	if (status.exitCode !== 0) {
 		c.log.warn({
 			msg: "git status failed in the sandbox",

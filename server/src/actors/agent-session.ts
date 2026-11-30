@@ -257,7 +257,6 @@ import {
 export { acpRecorder } from "./agent-session/timeline.js";
 export { applySandboxClamp } from "./agent-session/meter.js";
 export {
-	STATUS_COMMAND,
 	DIFF_COMMAND,
 	observeNetwork,
 	spareHead,
