@@ -15,14 +15,7 @@ import type {
 import { SIZE_WEIGHT } from "../billing/meter.js";
 import { choice } from "./answered.js";
 import { runAgent } from "./resolve-run.js";
-import {
-	SUBTASK_HARNESSES,
-	anyOf,
-	subtaskHarnessProblem,
-	harnessName,
-	knownHarness,
-	worksWithoutAsking,
-} from "../sandbox/harnesses.js";
+import { SUBTASK_HARNESSES, anyOf, subtaskHarnessProblem, harnessName, knownHarness } from "../sandbox/harnesses.js";
 import { MAX_ACCEPTANCE_CRITERIA, MAX_ITEM_BODY_CHARS, MAX_NOTE_CHARS, MAX_TITLE_CHARS } from "../contract.js";
 
 /**
@@ -112,17 +105,7 @@ export function planRecovery(plan: FeaturePlan, completed: ReadonlySet<string>) 
 function agentWords(agent: SubtaskAgent | undefined): string {
 	if (!agent) return "the resolved default agent";
 	const choice = [agent.model ?? "its default model", ...(agent.effort ? [agent.effort + " effort"] : [])].join(", ");
-	return (
-		`${harnessName(agent.harness)} (${choice})` + (worksWithoutAsking(agent.harness) ? ", works without asking" : "")
-	);
-}
-
-/** The keys of the subtasks still to run whose agent works without asking: approval needs the person's confirmation of each. */
-export function unattendedKeys(
-	plan: Pick<FeaturePlanEdit, "subtasks">,
-	completed: ReadonlySet<string> = new Set(),
-): string[] {
-	return plan.subtasks.filter(s => !completed.has(s.key) && worksWithoutAsking(subtaskHarness(s))).map(s => s.key);
+	return `${harnessName(agent.harness)} (${choice})`;
 }
 
 /** The choices that approve a proposed plan: as planned, or as one implementer. */
@@ -154,7 +137,6 @@ export function approvalHeld(
 
 export function approvalText(plan: FeaturePlan): string {
 	const words = (b: SubtaskBudget) => b.tokens.toLocaleString("en-US") + " tokens";
-	const unattended = plan.subtasks.filter(s => worksWithoutAsking(subtaskHarness(s))).map(s => `“${s.title}”`);
 	const cross = crossRepoPlan(plan);
 	const final = plan.finalIntegration;
 	return [
@@ -170,11 +152,6 @@ export function approvalText(plan: FeaturePlan): string {
 				agentWords(s.resolved ? runAgent(s.resolved) : s.agent) +
 				(s.needs?.hostedSize ? " · hosted size " + s.needs.hostedSize : ""),
 		),
-		...(unattended.length
-			? [
-					`${unattended.join(", ")} would run an agent that works without asking: it runs every command and edit in its sandbox without asking you. The planner proposed it from the item's text; approve only after confirming each one.`,
-				]
-			: []),
 		...(cross && final
 			? [
 					"Merge order — " +

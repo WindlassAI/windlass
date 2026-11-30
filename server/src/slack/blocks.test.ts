@@ -370,7 +370,7 @@ test("presses and dialogs that answer a plan question are read back as the item'
 	assert.equal(submit(revise, "Split it")?.value.c, "revise");
 });
 
-test("plan post leaves Approve to Windlass when a part works without asking", () => {
+test("plan post offers Approve for a plan with a Claude Code part, as for any other", () => {
 	const ask = question({
 		kind: "plan_approval",
 		choices: [
@@ -378,7 +378,8 @@ test("plan post leaves Approve to Windlass when a part works without asking", ()
 			{ id: "revise", label: "Revise" },
 		],
 	});
-	const unattended = plan({
+	const withClaude = plan({
+		questions: [],
 		subtasks: [
 			{
 				key: "s",
@@ -393,15 +394,15 @@ test("plan post leaves Approve to Windlass when a part works without asking", ()
 		],
 	});
 	assert.deepEqual(
-		slackChoices(ask, unattended).map(c => c.id),
-		["revise"],
+		slackChoices(ask, withClaude).map(c => c.id),
+		["approve", "revise"],
 	);
-	const post = planPost("i_1", ask, unattended, url, words);
+	const post = planPost("i_1", ask, withClaude, url, words);
 	assert.deepEqual(
 		elements(post.full!.blocks).map(b => b.action_id),
-		["revise", "open"],
+		["approve", "revise", "open"],
 	);
-	assert.match(texts(post.full!.blocks), /works without asking/);
+	assert.doesNotMatch(texts(post.full!.blocks), /without asking|Confirm/);
 });
 
 test("question post offers each pressable choice and marks the recommended one", () => {
@@ -555,8 +556,8 @@ const singleAsk = (over: Partial<ItemQuestion> = {}) =>
 	question({
 		id: "single-q",
 		kind: "single_suggested",
-		text: "Automatic approval requires a plan based on trusted inputs.\nOne small docs edit to CONTRIBUTING.md.",
-		criticReason: "Automatic approval requires a plan based on trusted inputs.",
+		text: "The item has no budget to check the plan against.\nOne small docs edit to CONTRIBUTING.md.",
+		criticReason: "The item has no budget to check the plan against.",
 		recommended: "run_single",
 		choices: [choice("run_single"), choice("orchestrate_anyway")],
 		...over,
@@ -587,7 +588,7 @@ test("a one-implementer plan is posted as a plan, listing its open questions and
 	assert.ok(!sections.some(text => text.includes("Automatic approval")));
 	assert.match(
 		full,
-		/"type":"context","elements":\[\{"type":"plain_text","text":"Automatic approval requires a plan based on trusted inputs\./,
+		/"type":"context","elements":\[\{"type":"plain_text","text":"The item has no budget to check the plan against\./,
 	);
 	assert.ok(sections.includes("Keep the old index?\nRecommended: No"));
 	assert.ok(sections.includes("*Checks*\n• pnpm test passes"));

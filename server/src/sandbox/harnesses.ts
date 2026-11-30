@@ -533,6 +533,8 @@ export function machinePayerProblem(
 	itemMachine?: string,
 ) {
 	const profile = machineHarnesses[entry.id];
+	// An item's turn starts where the runner could not check the sign-in (`itemSignInMessage`).
+	if (itemMachine && entry.signIn === "unknown") return null;
 	if (entry.signIn !== "token")
 		return itemMachine
 			? itemSignInMessage(profile, itemMachine, entry.signIn)
@@ -970,25 +972,16 @@ export function machineLoginMessage(profile: AcpProfile, machine: string): strin
 	return `${profile.name} on “${machine}” is not signed in. Run windlass-runner login ${profile.id} there.`;
 }
 
-/** Why a work item cannot run this agent, by the machine's reported sign-in: only "token" is known to be signed in. */
+/**
+ * Why a work item cannot run this agent, by the machine's reported sign-in: refused only where the runner says it
+ * is signed out. Where the runner could not check, the turn starts, and a signed-out agent says so itself.
+ */
 export function itemSignInMessage(
 	profile: AcpProfile,
 	machine: string,
 	signIn: "token" | "none" | "unknown",
 ): string | null {
-	if (signIn === "token") return null;
-	if (signIn === "none") return machineLoginMessage(profile, machine);
-	if (profile.planProviders.length)
-		return `“${machine}” could not say whether ${profile.name} has a login of its own there, and nothing else can pay for it. ${PAY_WITH_HINT}`;
-	return `“${machine}” could not say whether ${profile.name} is signed in there, and a work item runs only where it is. Check that Docker runs there, or run windlass-runner login ${profile.id} there.`;
-}
-
-/**
- * Whether a work item's agent is one whose every command and edit the item answers for: each machine harness a
- * work item may run, since nobody answers an item's questions (`itemMode`).
- */
-export function worksWithoutAsking(id: HarnessId | undefined): boolean {
-	return machineHarness(id)?.items === true;
+	return signIn === "none" ? machineLoginMessage(profile, machine) : null;
 }
 
 /**

@@ -1571,8 +1571,7 @@ export function StartComposer({
 				{agentSwitch}
 				{item && other ? (
 					<p className="ui-menu-note">
-						{subtaskHarnessProblem(harness) ??
-							`Windlass plans the work. ${other} can build approved parts without asking.`}
+						{subtaskHarnessProblem(harness) ?? `Windlass plans the work. ${other} can build approved parts.`}
 						{capabilitiesOf(harness).checks === "platform"
 							? " The platform runs this repository's saved checks when it ends a turn."
 							: ""}

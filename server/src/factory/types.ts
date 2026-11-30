@@ -107,8 +107,6 @@ export interface Run extends ItemRun {
 	confirmFeatureCi?: true;
 	/** Read CI once before the owner takes the branch. */
 	takingPush?: true;
-	/** All planning deliveries in this run were checked for third-party input. Absent on older runs. */
-	planInputsTrusted?: boolean;
 	/** Ordered policy positions taken and the evidence that prompted each one. */
 	autoHistory?: Record<string, { position: number; fingerprint: string }[]>;
 	/** Delivery and original commit of the automatic local verification attempt. */
@@ -227,7 +225,6 @@ export interface FeatureJob {
 	startedAt?: number;
 	wait?: string;
 	placementRefusal?: string;
-	repairOffer?: ChildPlacement;
 	placementWaitSince?: number;
 	/** Last serialized integration result, retained so a restarted child can receive it again. */
 	join?: JoinResult;
@@ -355,8 +352,6 @@ export interface FactoryItem {
 	mode?: import("../contract.js").ItemMode;
 	singleBudget?: ItemBudget;
 	filedTurn?: string;
-	/** The plan of `filedTurn` came over MCP, which any process in the planner's container can reach: the owner approves it. */
-	filedVia?: "mcp";
 	replans?: number;
 	/** Why the feature was last planned again, as its revised plan's card says it. */
 	replanWhy?: string;
@@ -607,9 +602,8 @@ export type Fact =
 			spent: ItemSpend;
 			budget?: ItemBudget;
 	  }
-	| { kind: "file_plan"; inventory?: PlacementInventory; at: number; key: string; plan: unknown; via?: "mcp" }
+	| { kind: "file_plan"; inventory?: PlacementInventory; at: number; key: string; plan: unknown }
 	| { kind: "edit_plan"; inventory?: PlacementInventory; at: number; by: string; version: number; plan: unknown }
-	/** `agents`: the subtasks whose agent works without asking that the person confirmed (`ItemAction`). */
 	| { kind: "refresh_plan"; version: number; inventory: PlacementInventory; at: number }
 	| {
 			kind: "approve_plan";
@@ -617,7 +611,6 @@ export type Fact =
 			at: number;
 			by: string;
 			version: number;
-			agents?: string[];
 			bases?: Record<string, string>;
 	  }
 	| { kind: "run_single"; at: number; by: string }
@@ -642,7 +635,6 @@ export type Fact =
 			choice: ChoiceId;
 			note?: string;
 			budget?: Partial<ItemBudget>;
-			agents?: string[];
 	  }
 	| { kind: "ci_rerun_result"; repo?: string; at: number; head: string; accepted: string[]; said: string }
 	/** The ledger has counted more hosted sandbox time for the item's session (it settles after a turn ends, and then while nothing else happens). */

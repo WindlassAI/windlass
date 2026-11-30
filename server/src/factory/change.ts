@@ -331,7 +331,6 @@ export const withNote = (text: string, note: string | null) =>
 
 export function beginRun(c: Change, plan: TurnPlan): void {
 	resetRun(c, plan.kind);
-	if (plan.kind === "refine") c.run.planInputsTrusted = !thirdParty(plan.untrusted).length;
 	nextTurn(c, plan);
 }
 
@@ -667,7 +666,6 @@ export function nextTurn(c: Change, plan: TurnPlan): void {
 		const note = ASKING.has(plan.kind) ? (item.ownerNote ?? null) : null;
 		if (note !== null) delete item.ownerNote;
 		const untrusted = marked(plan.untrusted);
-		if (plan.kind === "refine" && thirdParty(plan.untrusted).length) run.planInputsTrusted = false;
 		// The whole task goes with its own sources: the session sends one text or the other, with the sources of that one.
 		const freshPrompt = fresh && {
 			fresh: {
@@ -1049,18 +1047,16 @@ export function askPlan(c: Change, criticReason?: string, criticFindings?: strin
 }
 
 export function askPlacement(c: Change, job: FeatureJob) {
-	const choices: Question["choices"] = job.repairOffer
-		? [{ id: "approve", label: "Run this repair without asking" }, choice("give_up")]
-		: [
-				...(job.task.resolved?.agent === "codex"
-					? [choice("use_windlass"), choice("use_claude"), choice("use_opencode")]
-					: []),
-				...(job.askMachine ? [choice("wait")] : []),
-				...(job.offerHosted ? [hostedChoice()] : []),
-				{ id: "revise" as const, label: "Revise the placement" },
-				{ id: "again", label: "Retry allowed places" },
-				{ id: "give_up", label: "Give up the subtask" },
-			];
+	const choices: Question["choices"] = [
+		...(job.task.resolved?.agent === "codex"
+			? [choice("use_windlass"), choice("use_claude"), choice("use_opencode")]
+			: []),
+		...(job.askMachine ? [choice("wait")] : []),
+		...(job.offerHosted ? [hostedChoice()] : []),
+		{ id: "revise" as const, label: "Revise the placement" },
+		{ id: "again", label: "Retry allowed places" },
+		{ id: "give_up", label: "Give up the subtask" },
+	];
 	ask(c, "placement_refused", job.task.title + ": " + job.placementRefusal, choices, null, null, undefined, {
 		child: job.id,
 	});

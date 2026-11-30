@@ -329,8 +329,8 @@ in `agent-publish.ts`), how a call runs (`runPlatformTool`), and where each may 
 A builder gets `report`, `ask_person`, `push` and `fetch_base`. A person's session on a connected
 repository gets `publish`, `push` and `fetch_base`. Both can get `request_secret`: supplying a value
 takes a separate owner action. A summary can file a report. A planner files a plan, through a host tool
-on Windlass or up to three times a turn over MCP on another agent; a plan filed over MCP is marked so and always
-goes to its owner, never to automatic approval. The critic files its decision through a host tool only. A reviewer gets `file_review`, through a host tool on Windlass
+on Windlass or up to three times a turn over MCP on another agent; either way it is taken only while its planning
+turn runs, and automatic approval judges it the same. The critic files its decision through a host tool only. A reviewer gets `file_review`, through a host tool on Windlass
 or once per turn over MCP on a machine agent. A call is answered only
 while the turn's prompt runs; one before it or after it reaches no handler. Over MCP one turn may push
 at most 5 times and fetch the base at most 3 times (`MCP_LIMITS`); a call past that reaches no handler,
@@ -420,7 +420,7 @@ need answers. Completed parts stay done. Cancelling the feature cancels its chil
 
 A repository can enable `autoApprovePlans` for small plans. The independent critic, a Windlass session on
 Hosted with no shell, write, edit or subagent tool, no MCP servers and no secrets, must approve,
-the usual preflight must pass, and parts needing explicit confirmation still go to the owner.
+and the usual preflight must pass. No agent's parts need a confirmation of their own.
 For a two-repository feature each repository must opt in. Each gets its own draft PR and CI policy.
 The combined Actions run checks both pinned heads and records the approved merge order. See
 [Cross-repo features](../web/src/docs/content/factory.md#cross-repo-features).
@@ -460,13 +460,8 @@ pin and sends `placement_wait` with `refused`, so the feature asks `placement_re
 any other failure is retried. The child's budget counts by its agent (`itemTokens`, `unmeasuredTurn`), and
 only counted tokens reach the feature through `child_update`.
 
-Approval: `approve_plan` (and `answer` with `approve`) carries `agents`, the keys the owner confirmed.
-`approveFeature` refuses (`bad_input`, "<title>: confirm that it runs Claude Code, which works without
-asking.") unless it names every subtask still to run whose agent works without asking
-(`unattendedKeys`, `worksWithoutAsking`). The planner reads untrusted issue text, so its choice of such an
-agent is never approved without that confirmation; `approvalText` names each subtask's agent and says so.
-The web card lists them under **Agents that work without asking** and keeps **Approve** disabled until
-each is ticked. A re-plan's `file_plan` copies each approved subtask's agent, by key, over the
+Approval: `approve_plan` (and `answer` with `approve`) approves every part alike, whatever its agent;
+`approvalText` names each subtask's agent. A re-plan's `file_plan` copies each approved subtask's agent, by key, over the
 planner's. After approval, `set_subtask_agent` can change an unstarted part's agent, model and effort while the feature dispatches subtasks. Placement is checked again.
 
 ```sh

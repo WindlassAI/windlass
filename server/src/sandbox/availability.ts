@@ -45,7 +45,6 @@ import {
 	userServersUnaskedOnly,
 	userServersWithheld,
 	windlassProvider,
-	worksWithoutAsking,
 	windlassKeyModels,
 } from "./harnesses.js";
 
@@ -164,14 +163,12 @@ export type Code =
 	| "machine_not_connected"
 	| "machine_lacks_agent"
 	| "not_signed_in"
-	| "sign_in_unknown"
 	| "sign_in_method"
 	| "model_not_payable"
 	| "no_network_for_repo";
 
 /** What is allowed but differs from Windlass, and would otherwise go unsaid. */
 export type NoteCode =
-	| "works_without_asking"
 	| "no_screenshots"
 	| "publish_asks_every_time"
 	| "own_mcp_servers_not_passed"
@@ -181,8 +178,6 @@ export type NoteCode =
 export interface Note {
 	code: NoteCode;
 	message: string;
-	/** The person confirms it before the work starts (a part or repair the planner placed). */
-	confirm?: true;
 }
 export interface Fix {
 	text: string;
@@ -290,11 +285,6 @@ const RULES: Record<Code, { says: (w: Words) => string; fix?: (w: Words) => Fix 
 			text: `On that machine, run: docker exec -it windlass-runner windlass-runner login ${w.id}`,
 			where: "machine-shell",
 		}),
-	},
-	sign_in_unknown: {
-		says: w =>
-			`The runner ${w.place} couldn't check whether ${w.agent} is signed in, and work nobody watches runs only where it is.`,
-		fix: () => ({ text: "Check that Docker is running on the machine.", where: "machine-shell" }),
 	},
 	sign_in_method: {
 		says: w => `${w.agent} ${w.place} pays with ${w.detail}, and its work items run only on ${w.allowed} for now.`,
@@ -513,12 +503,6 @@ function notesFor(ask: Ask): Note[] {
 	const caps = capabilitiesOf(agent);
 	const name = harnessName(agent);
 	const notes: Note[] = [];
-	if (unattended(role) && worksWithoutAsking(agent))
-		notes.push({
-			code: "works_without_asking",
-			message: `${name} runs every command and edit without asking you.`,
-			...((role === "part" || role === "repair") && { confirm: true as const }),
-		});
 	if (unattended(role) && !screenshotsHere(ask))
 		notes.push({ code: "no_screenshots", message: `${name} files no screenshots with its report.` });
 	if (acp && caps.platformTools.includes("publish"))
@@ -616,10 +600,10 @@ function refusal(ask: Ask): Refusal | null {
 	if (acp && !entry) return { code: "machine_lacks_agent" };
 	if (!offered.available) return { code: "profile_unavailable", detail: offered.unavailableReason };
 	if (acp && entry) {
-		if (unattended(role)) {
+		// A runner that could not check the sign-in holds nothing back: a signed-out agent says so when its turn starts.
+		if (unattended(role) && entry.signIn !== "unknown") {
 			// An agent a plan pays for is connected on Connections; the others sign in on the machine.
 			if (entry.signIn === "none") return { code: acp.planProviders.length ? "nothing_pays" : "not_signed_in" };
-			if (entry.signIn === "unknown") return { code: "sign_in_unknown" };
 			if (itemSignInMethodProblem(acp, machine.name, entry.method))
 				return {
 					code: "sign_in_method",

@@ -307,11 +307,8 @@ export interface TurnLaunch extends OpenedTurn {
 	onPush: RunTurnInput["onPush"];
 	onFetchBase: RunTurnInput["onFetchBase"];
 	onReview: RunTurnInput["onReview"];
-	/**
-	 * A planning turn's `file_plan`. `via` "mcp": the agent takes it over MCP, which any process in its container
-	 * can reach, so the plan is marked and goes to the owner (blueprint.ts, `considerCritic`).
-	 */
-	filePlan: (via?: "mcp") => RunTurnInput["onPlan"];
+	/** A planning turn's `file_plan`. */
+	filePlan: RunTurnInput["onPlan"];
 }
 
 export function newTurnScope(
@@ -1230,7 +1227,7 @@ export async function turnTools(c: Ctx, t: TurnScope, opened: OpenedTurn): Promi
 		onPush,
 		onFetchBase,
 		onReview: undefined,
-		filePlan: via =>
+		filePlan:
 			planning && item
 				? request =>
 						tracked(
@@ -1238,7 +1235,6 @@ export async function turnTools(c: Ctx, t: TurnScope, opened: OpenedTurn): Promi
 							itemActor(c, meta.uid, item.row.itemId).internalFilePlan({
 								key: item.row.key,
 								plan: held.redactor.deep(request.arguments),
-								...(via && { via }),
 							}),
 						)
 				: undefined,
@@ -1548,7 +1544,7 @@ function launchInput(t: TurnScope, l: TurnLaunch): RunTurnInput {
 		...(l.planning &&
 			l.platformTool("file_plan") && {
 				crossRepoPlan: active.item?.crossRepoPlan === true,
-				onPlan: l.filePlan("mcp"),
+				onPlan: l.filePlan,
 			}),
 	};
 }
@@ -1835,7 +1831,7 @@ function windlassInputOf(
 		repoSetup: !!meta.readiness,
 		clearPlanner,
 		crossRepoPlan: planning && item?.crossRepoPlan === true,
-		onPlan: l.filePlan(),
+		onPlan: l.filePlan,
 		script: meta.demo ? layer.windlass.demoScript(t.text, turn) : undefined,
 		onEvent: event => {
 			if (!t.open) return;

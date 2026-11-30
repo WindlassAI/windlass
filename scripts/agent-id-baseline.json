@@ -67,9 +67,6 @@
 	"server/src/actors/work-item.ts": {
 		"settings.harness === \"windlass\"": 1
 	},
-	"server/src/factory/blueprint.ts": {
-		"resolveRun(item.context, \" \").agent !== \"windlass\"": 1
-	},
 	"server/src/factory/budget.ts": {
 		"harness === \"windlass\"": 1
 	},

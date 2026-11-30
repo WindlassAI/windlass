@@ -1640,8 +1640,7 @@ function placementFeature(
 		machines: plannerMachines(machines),
 		hosted: { id: "docker-hardened" as const, available: true },
 	};
-	const agents = agent && agent.harness !== "windlass" ? plan.subtasks.map(s => s.key) : undefined;
-	const approved = advance(item, { kind: "approve_plan", at: 4, by: "person", version: 1, inventory, agents }).item;
+	const approved = advance(item, { kind: "approve_plan", at: 4, by: "person", version: 1, inventory }).item;
 	return advance(approved, { kind: "feature_ready", key: currentKey(approved)!, at: 5, head, pr }).item;
 }
 function dispatch(item: ReturnType<typeof placementFeature>, machines: MachineSummary[]) {
@@ -2388,39 +2387,30 @@ test("plan proposals preserve an explicit agent for the approval check", () => {
 	assert.equal("profile" in (proposed(profile).featurePlan?.subtasks[0]?.needs ?? {}), false);
 });
 
-test("approval names each agent that works without asking, and needs the person's confirmation of every one", () => {
+test("approval names each part's agent and approves a Claude Code part with nothing more to confirm", () => {
 	const plan = mixedPlan();
 	plan.subtasks[0].title = "Build the search index";
 	const item = proposed(plan);
-	assert.match(
-		item.question!.text,
-		/Build the search index .* Claude Code \(sonnet, high effort\), works without asking/,
-	);
+	assert.match(item.question!.text, /Build the search index .* Claude Code \(sonnet, high effort\)/);
 	assert.match(item.question!.text, /page .* the resolved default agent/);
-	assert.match(item.question!.text, /“Build the search index” would run an agent that works without asking/);
+	assert.doesNotMatch(item.question!.text, /without asking|confirm/i);
 	const inventory = { machines: plannerMachines([agentMac()]), hosted: null };
 	const approve = { kind: "approve_plan" as const, version: 1, at: 4, by: "person:owner", inventory };
-	for (const agents of [undefined, [], ["page"]])
-		assert.throws(
-			() => advance(item, { ...approve, agents }),
-			/index: confirm that it runs Claude Code, which works without asking/,
-		);
-	assert.throws(
-		() =>
-			advance(item, {
-				kind: "answer",
-				at: 4,
-				by: "person:owner",
-				question: item.question!.id,
-				choice: "approve",
-				inventory,
-			}),
-		/confirm that it runs Claude Code/,
-	);
-	assert.equal(advance(item, { ...approve, agents: ["index"] }).item.featurePlan?.status, "approved");
+	assert.equal(advance(item, approve).item.featurePlan?.status, "approved");
+	// The question's own Approve, as Slack answers it.
+	const answered = advance(item, {
+		kind: "answer",
+		at: 4,
+		by: "person:owner",
+		question: item.question!.id,
+		choice: "approve",
+		inventory,
+	}).item;
+	assert.equal(answered.featurePlan?.status, "approved");
+	assert.equal(answered.approvedPlan?.subtasks[0]?.agent?.harness, "claude");
 });
 
-test("the planner's proposal cannot pick an agent the place does not offer, has not signed in, or a model it does not list", () => {
+test("the planner's proposal cannot pick an agent the place does not offer, one its runner says is signed out, or a model it does not list", () => {
 	const route = { preferred: { kind: "machine" as const, machineId: macId }, alternatives: [] };
 	const task = (agent: SubtaskAgent) => ({
 		...proposal().subtasks[0],
@@ -2448,11 +2438,13 @@ test("the planner's proposal cannot pick an agent the place does not offer, has 
 		agentMac({ harnesses: [{ ...signedIn[0], signIn: "none" }] }),
 		/Nothing connected can pay for Claude Code on “Mac”/,
 	);
-	refused(
-		{ harness: "claude" },
-		agentMac({ harnesses: [{ ...signedIn[0], signIn: "unknown" }] }),
-		/couldn't check whether Claude Code is signed in/,
-	);
+	// A runner that could not check the sign-in holds the part back from nothing: a signed-out agent says so at its turn.
+	const unchecked = choosePlacement(task({ harness: "claude" }), route, {
+		machines: plannerMachines([agentMac({ harnesses: [{ ...signedIn[0], signIn: "unknown" }] })]),
+		hosted: { id: "docker-hardened" as const, available: true },
+		models,
+	});
+	assert.equal(unchecked.decision?.harness, "claude");
 	refused({ harness: "claude", model: "opus" }, agentMac(), /Claude Code: That model is not offered/);
 	refused(
 		{ harness: "claude", model: "sonnet", effort: "max" },
@@ -2564,7 +2556,6 @@ test("the planner's proposal cannot pick an agent the place does not offer, has 
 				version: 1,
 				at: 4,
 				by: "person",
-				agents: ["index"],
 				inventory: { machines: plannerMachines([agentMac({ harnesses: [signedIn[0]] })]), hosted: null },
 			}),
 		/index: The runner on “Mac” was not started with OpenCode/,
@@ -2614,7 +2605,6 @@ test("a re-plan keeps each remaining subtask's agent unless the person changes i
 		version: 1,
 		at: 4,
 		by: "person",
-		agents: ["index"],
 		inventory,
 	}).item;
 	item = advance(item, { kind: "feature_ready", key: currentKey(item)!, at: 5, head, pr }).item;
@@ -2668,18 +2658,14 @@ test("a re-plan keeps each remaining subtask's agent unless the person changes i
 		edited.featurePlan?.subtasks.map(s => s.agent?.harness),
 		["claude", "opencode"],
 	);
-	assert.throws(
-		() =>
-			advance(edited, {
-				kind: "approve_plan",
-				version: edited.featurePlan!.version,
-				at: 11,
-				by: "person",
-				agents: ["index"],
-				inventory,
-			}),
-		/page: confirm that it runs OpenCode/,
-	);
+	const approvedAgain = advance(edited, {
+		kind: "approve_plan",
+		version: edited.featurePlan!.version,
+		at: 11,
+		by: "person",
+		inventory,
+	}).item;
+	assert.equal(approvedAgain.featurePlan?.status, "approved");
 });
 
 test("a plan that still names a sandbox profile for a part is taken without it", () => {
@@ -2877,7 +2863,6 @@ test("a plan with mixed agents is approved, and every child starts on its own ag
 		version: 1,
 		at: 4,
 		by: "person",
-		agents: ["index"],
 		inventory,
 	}).item;
 	item = advance(item, { kind: "feature_ready", key: currentKey(item)!, at: 5, head, pr }).item;
@@ -4204,18 +4189,14 @@ test("cross-repo: the planner's copy of the sibling holds its files read-only wi
 	}
 });
 
-test("approval resolves the current defaults before confirming or placing each part", () => {
+test("approval resolves the current defaults before placing each part", () => {
 	const item = proposed(proposal());
 	const approve = { kind: "approve_plan", at: 4, version: 1, by: "owner" } as const;
 	const inventory = { machines: [], hosted: null, defaults: { repository: { harness: "claude" as const } } };
-	const refreshed = advance(item, { ...approve, inventory, agents: ["index", "page"] }).item;
+	const refreshed = advance(item, { ...approve, inventory }).item;
 	assert.equal(refreshed.featurePlan?.status, "proposed");
 	assert.equal(refreshed.featurePlan?.version, 2);
 	assert.equal(advance(refreshed, { ...approve, inventory }).item, refreshed);
-	assert.throws(
-		() => advance(refreshed, { ...approve, version: 2, inventory, agents: ["index"] }),
-		/page: confirm that it runs Claude Code/,
-	);
 	const changed = advance(item, {
 		...approve,
 		inventory: { ...inventory, defaults: { repository: { harness: "codex" } } },

@@ -37,13 +37,7 @@ import { isAddressed } from "../codehost/address.js";
 import { readStored, type FeedbackBatch, type FeedbackEntry, type HostedSplit } from "../contract.js";
 import { GithubProblem } from "../github/repos.js";
 import { requiredCiBranches } from "../factory/autonomy.js";
-import {
-	APPROVALS,
-	editablePartAgents,
-	openPlanQuestions,
-	PlanError,
-	unattendedKeys,
-} from "../factory/feature-plan.js";
+import { APPROVALS, editablePartAgents, openPlanQuestions, PlanError } from "../factory/feature-plan.js";
 import { criticSessionId, plannerSessionId } from "../factory/feature-ids.js";
 import { plannerFinished } from "../factory/change.js";
 import { contextAtPlace, partRun, plainRun, resolveRun, runPlace, type RunSettings } from "../factory/resolve-run.js";
@@ -100,7 +94,7 @@ import {
 import { CHECK_DENIED, checkConclusion, checkSummary, checkTitle, evidenceLine } from "../factory/verified-check.js";
 import type { CheckRunUpdate } from "../github/checks.js";
 import type { GithubUser } from "../github/app.js";
-import { SUBTASK_HARNESSES, hostedCatalog, worksWithoutAsking } from "../sandbox/harnesses.js";
+import { SUBTASK_HARNESSES, hostedCatalog } from "../sandbox/harnesses.js";
 import {
 	hostedSizeFor,
 	type ItemReview,
@@ -667,7 +661,6 @@ async function pageOf(c: Ctx, stored: Stored): Promise<ItemView> {
 				run?.step.kind,
 				(stored.item.jobs ?? []).map(j => j.task.key),
 			),
-			unattended: unattendedKeys(plan, completed),
 			completedSubtasks: [...completed],
 		}),
 		...(stored.item.replanWhy && { replanWhy: stored.item.replanWhy }),
@@ -4451,13 +4444,6 @@ function factOf(action: ItemAction, by: string, at: number): Fact {
 			throw bad(`A note is text of at most ${MAX_NOTE_CHARS} characters.`);
 		return value;
 	};
-	// The subtasks whose agent works without asking that the person confirmed on the approval card.
-	const agentsOf = (value: unknown): { agents?: string[] } => {
-		if (value === undefined || value === null) return {};
-		if (!Array.isArray(value) || value.length > 6 || !value.every(key => typeof key === "string" && key.length <= 32))
-			throw bad("Confirm the subtasks by their keys.");
-		return { agents: value as string[] };
-	};
 	switch (action?.kind) {
 		case "cancel_subtask":
 			return { kind: action.kind, key: action.key, by, at };
@@ -4482,7 +4468,6 @@ function factOf(action: ItemAction, by: string, at: number): Fact {
 				version: action.version,
 				by,
 				at,
-				...agentsOf(action.agents),
 				...(bases ? { bases: bases as Record<string, string> } : {}),
 			};
 		}
@@ -4529,7 +4514,6 @@ function factOf(action: ItemAction, by: string, at: number): Fact {
 				choice: action.choice,
 				note: note(answerNote, false),
 				budget,
-				...agentsOf(action.agents),
 			};
 		}
 		default:
@@ -4903,19 +4887,11 @@ export const workItem = actor({
 			if (
 				!s ||
 				!job ||
-				job.repairOffer ||
 				!activeJob(job) ||
 				s.item.run?.step.kind !== "subtasks" ||
 				s.item.featurePlan?.status !== "approved" ||
 				(s.item.question && !paused) ||
 				ENDED.has(s.item.state)
-			)
-				return null;
-			if (
-				!job.placement &&
-				(job.ciFix || job.conflictFix || job.reviewFix) &&
-				job.task.resolved &&
-				worksWithoutAsking(job.task.resolved.agent)
 			)
 				return null;
 			const completed = s.item.jobs?.filter(j => j.state === "done") ?? [];
@@ -4949,7 +4925,7 @@ export const workItem = actor({
 				...(s.item.unsandboxed?.length && { unsandboxed: s.item.unsandboxed }),
 			};
 		},
-		internalFilePlan: async (c, input: { key: string; plan: unknown; via?: "mcp" }): Promise<string> => {
+		internalFilePlan: async (c, input: { key: string; plan: unknown }): Promise<string> => {
 			requireService(c);
 			try {
 				const { meta } = c.vars.stored!;

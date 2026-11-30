@@ -177,10 +177,6 @@ export function pageView(view: ItemView, linkOf: (id: string) => string) {
 		plan: plan && {
 			version: plan.version,
 			status: plan.status,
-			...(view.unattended?.length && {
-				approve_on_page:
-					"Some parts run an agent that works without asking. Approving them is confirmed on the item's page.",
-			}),
 			from_agent: {
 				goal: clip(plan.spec.goal, 1_000),
 				parts: plan.subtasks.map(part => ({

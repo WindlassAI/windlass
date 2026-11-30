@@ -1215,7 +1215,6 @@ const REFUSAL_CODES: Record<Code, string> = {
 	machine_not_connected: "machine_not_connected",
 	machine_lacks_agent: "bad_input",
 	not_signed_in: "harness_signed_out",
-	sign_in_unknown: "harness_signed_out",
 	sign_in_method: "bad_input",
 	model_not_payable: "harness_signed_out",
 	no_network_for_repo: "bad_input",

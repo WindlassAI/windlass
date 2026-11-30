@@ -5209,13 +5209,32 @@ const pushedRun = (head: string) => [
 	for (const recommended of ["Maybe", " ", "x".repeat(81), 42])
 		assert.throws(() => start({ ...plan, questions: [{ ...newline, recommended }] }));
 	expect("the critic accepts every recommendation or leaves all open questions for the owner", true);
-	const outside = start(plan, true, { ...feature, untrusted: ["issue #7 by @alex"] });
-	assert.equal(outside.item.question?.kind, "plan_approval");
-	assert.equal(effect(outside.last, "deliver"), undefined);
-	const oldCritic = structuredClone(critic.item);
-	delete oldCritic.run!.planInputsTrusted;
-	assert.equal(walk(oldCritic, [finish("approve", [])]).item.question?.kind, "plan_approval");
-	expect("third-party issues and in-flight plans with unknown provenance require the owner", true);
+	// Someone else's issue stops the planner's turn. Once the person chose Run it anyway, its plan is judged like any other.
+	const theirs = ["issue #7 by @alex"];
+	const stoppedPlanning = walk({ ...feature, untrusted: theirs }, [
+		{ kind: "start" },
+		{
+			...turnEnded("succeeded", null),
+			outcome: "error",
+			refused: "This turn carries text from someone else.",
+			untrustedRefusal: { sources: theirs, retry: { text: "Plan it.", fetchBase: null, untrusted: theirs } },
+		},
+	]);
+	assert.deepEqual(
+		stoppedPlanning.item.question?.choices.map(o => o.id),
+		["give_up", "run_anyway"],
+	);
+	const ranAnyway = walk(stoppedPlanning.item, [
+		{ kind: "answer", choice: "run_anyway" },
+		{ kind: "file_plan", plan },
+		{ ...turnEnded("succeeded", null), autoApprovePlans: true },
+	]);
+	assert.deepEqual(ranAnyway.item.unsandboxed, theirs);
+	assert.equal(effect(ranAnyway.last, "deliver")?.to, "critic");
+	const afterAnyway = walk(ranAnyway.item, [finish("approve", [])]);
+	assert.equal(afterAnyway.item.approvedPlan?.approvedBy, "critic");
+	assert.ok(!afterAnyway.item.question && effect(afterAnyway.last, "dispatch"));
+	expect("after Run it anyway, a plan from someone else's issue is approved automatically like any other", true);
 
 	const reviewed = walk(newItem(), [...pushedRun(H(1)), ciFact(passedCi)]).item;
 	for (const others of [true, false]) {
@@ -5246,10 +5265,9 @@ const pushedRun = (head: string) => [
 			{ ...turnEnded("succeeded", null), autoApprovePlans: true },
 		]);
 		assert.equal(replan.item.featurePlan?.questions.length, 0);
-		if (others) assert.equal(replan.item.question?.kind, "replan_approval");
-		else assert.equal(effect(replan.last, "deliver")?.to, "critic");
+		assert.equal(effect(replan.last, "deliver")?.to, "critic");
 	}
-	expect("sending another writer’s feedback to the planner still leaves re-plan approval with the owner", true);
+	expect("a re-plan from feedback goes to the critic, whoever wrote the feedback the person sent", true);
 
 	const single = { ...plan, singleSuggested: "One implementer can do this.", subtasks: [] };
 	const automatic = walk(start(single).item, [finish("approve", [])]);
@@ -5273,15 +5291,20 @@ const pushedRun = (head: string) => [
 	])
 		assert.equal(start(proposal).item.question?.kind, "plan_approval");
 	const planning = walk(feature, [{ kind: "start" }]).item;
-	// The same plan, filed by the planner's host tool and over MCP, where any process in its container could have filed it.
+	// A plan is judged the same however its planner filed it (a host tool, or the platform's MCP server for Claude Code,
+	// Codex and OpenCode): it goes to the critic, whose approval approves it. A filing after the planning turn is not taken.
 	const ended = { ...turnEnded("succeeded", null), autoApprovePlans: true };
-	const byHost = walk(planning, [{ kind: "file_plan", plan }, ended]);
-	assert.equal(effect(byHost.last, "deliver")?.to, "critic");
-	const overMcp = walk(planning, [{ kind: "file_plan", plan, via: "mcp" }, ended]);
-	assert.equal(overMcp.item.question?.kind, "plan_approval");
-	assert.match(overMcp.item.question!.text, /planner whose tools only it can call/);
-	assert.ok(!effect(overMcp.last, "deliver"), "a plan filed over MCP reached the critic");
-	expect("a plan filed over MCP goes to its owner, never to the critic's automatic approval", true);
+	const anyPlanner = walk(planning, [{ kind: "file_plan", plan }, ended]);
+	assert.equal(effect(anyPlanner.last, "deliver")?.to, "critic");
+	const late = { ...plan, subtasks: [part("a"), part("late")] };
+	assert.equal(walk(anyPlanner.item, [{ kind: "file_plan", plan: late }]).item, anyPlanner.item);
+	const byCritic = walk(anyPlanner.item, [finish("approve", [])]).item;
+	assert.equal(byCritic.approvedPlan?.approvedBy, "critic");
+	assert.deepEqual(
+		byCritic.approvedPlan?.subtasks.map(s => s.key),
+		["a", "b"],
+	);
+	expect("a plan the critic approved is approved automatically whichever agent's planner filed it", true);
 	// The planner's own session refused at launch (nothing pays for its model): the planning turn ends with the
 	// launch's sentence, for its owner to answer (work-item.ts takes it as the turn's refusal).
 	// Its fact as work-item.ts builds it from the launch's refusal: for good only where `isLaunchRefusal` says so.
@@ -6081,11 +6104,11 @@ const pushedRun = (head: string) => [
 		{ kind: "update_feature", target: H(3) },
 	]).item;
 	const failedMerge = { kind: "feature_updated", key: updating.joining!.key, result: { conflicts: ["src/setup.ts"] } };
-	// Planned parts use Windlass, but a newly generated repair inherits unattended Claude.
+	// Planned parts use Windlass, but a newly generated repair inherits Claude Code: it starts unasked, as a Windlass repair does.
 	const withRepairDefault = { ...updating, context: { account: { harness: "claude" as const } } };
 	const generated = walk(withRepairDefault, [failedMerge]).item;
 	const newFix = generated.jobs!.at(-1)!;
-	const offer = walk(generated, [
+	const placedRepair = walk(generated, [
 		{
 			kind: "place_child",
 			child: newFix.id,
@@ -6097,16 +6120,10 @@ const pushedRun = (head: string) => [
 			},
 		},
 	]);
-	assert.equal(offer.item.jobs!.at(-1)!.placement, undefined);
-	assert.equal(effect(offer.last, "dispatch"), undefined);
-	assert.match(offer.item.question!.text, /Claude Code on hosted\? It works without asking/);
-	assert.deepEqual(
-		offer.item.question!.choices.map(choice => choice.id),
-		["approve", "give_up"],
-	);
-	const consented = walk(offer.item, [{ kind: "answer", choice: "approve" }]);
-	assert.equal(consented.item.jobs!.at(-1)!.placement?.place.kind, "hosted");
-	assert.equal(effect(consented.last, "dispatch")?.child, newFix.id);
+	assert.equal(placedRepair.item.question, null);
+	assert.equal(placedRepair.item.jobs!.at(-1)!.task.resolved?.agent, "claude");
+	assert.equal(placedRepair.item.jobs!.at(-1)!.placement?.place.kind, "hosted");
+	assert.equal(effect(placedRepair.last, "dispatch")?.child, newFix.id);
 	const fixing = walk(updating, [failedMerge]).item;
 	const repair = fixing.jobs!.at(-1)!;
 	assert.ok(repair.dispatchKey);
@@ -7365,6 +7382,25 @@ const pushedRun = (head: string) => [
 	expect(
 		"an unknown reset or one beyond six hours asks the owner, with the known reset in UTC",
 		end().item.question?.kind === "turn_refused" && end(at + 361 * MINUTE).item.question?.text.includes("UTC") === true,
+	);
+}
+
+{
+	// Started where its runner could not check the sign-in, the agent turned out signed out: its own error, with what to do.
+	const providerRefusal = {
+		kind: "harness_signed_out",
+		message:
+			"Authentication required. Nothing can pay for Claude Code on “nas” yet. Connect a plan or add a key on Connections.",
+		retry: { text: "Use the original instructions.", fetchBase: null },
+	};
+	const running = walk(newItem(), [{ kind: "start" }, { kind: "turn_started" }]);
+	const failed = walk(running.item, [{ ...turnEnded("succeeded", null), outcome: "failed", providerRefusal }]);
+	expect(
+		"a signed-out agent's turn asks once with the agent's sentence and what to do, and delivers no retry",
+		failed.item.question?.text.includes(providerRefusal.message) === true &&
+			failed.last.effects.filter(e => e.kind === "ask").length === 1 &&
+			!effect(failed.last, "deliver"),
+		failed.item.question?.text,
 	);
 }
 

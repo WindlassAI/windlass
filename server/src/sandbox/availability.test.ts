@@ -41,11 +41,11 @@ import {
 	harnessName,
 	hostedAgentProblem,
 	itemHarnessProblem,
+	itemSignInMessage,
 	listedHarness,
 	machineHarness,
 	machinePayerProblem,
 	subtaskHarnessProblem,
-	worksWithoutAsking,
 } from "./harnesses.js";
 
 // Places and credentials
@@ -207,9 +207,7 @@ function rendered(): string {
 			] as const) {
 				const result = availability({ agent, role, place, credentials: everything });
 				if (result.ok)
-					lines.push(
-						`| ${agent} | ${role} | ${label} | ${result.notes.map(n => n.code + (n.confirm ? " (confirm)" : "")).join(", ") || "none"} |`,
-					);
+					lines.push(`| ${agent} | ${role} | ${label} | ${result.notes.map(n => n.code).join(", ") || "none"} |`);
 			}
 	return lines.join("\n") + "\n";
 }
@@ -224,7 +222,7 @@ test("the matrix is the committed one", () => {
 // Today's rules
 
 const ROLE_CODES = ["role_is_windlass_only", "agent_quick_only", "agent_sessions_only"];
-const PAYER_CODES = ["nothing_pays", "not_signed_in", "sign_in_unknown", "model_not_payable"];
+const PAYER_CODES = ["nothing_pays", "not_signed_in", "model_not_payable"];
 const part = (agent: HarnessId) =>
 	({
 		key: "t",
@@ -275,14 +273,6 @@ test("it decides as today's rules do", () => {
 						machinePayerProblem(entry, undefined, entry.platformKeys ?? [], machine.name) === null,
 						quick.ok,
 					);
-				if (quick.ok)
-					same(
-						"worksWithoutAsking",
-						name,
-						ask("quick"),
-						worksWithoutAsking(agent),
-						quick.notes.some(n => n.code === "works_without_asking"),
-					);
 				const run = resolveRun({ item: { place: { machine: machine.machineId }, harness: agent } }, "builder");
 				same("checkRunPlace", name, ask("quick"), !checkRunPlace(run, [machine]).wait, quick.ok);
 				same(
@@ -316,22 +306,6 @@ test("it decides as today's rules do", () => {
 				const ask = (role: Role): Ask => ({ agent, role, place, credentials });
 				const quick = availability(ask("quick"));
 				const built = availability(ask("part"));
-				if (quick.ok)
-					same(
-						"worksWithoutAsking",
-						name,
-						ask("quick"),
-						worksWithoutAsking(agent),
-						quick.notes.some(n => n.code === "works_without_asking"),
-					);
-				if (quick.ok)
-					same(
-						"worksWithoutAsking",
-						name,
-						ask("quick"),
-						worksWithoutAsking(agent),
-						quick.notes.some(n => n.code === "works_without_asking"),
-					);
 				same(
 					"choosePlacement",
 					name,
@@ -366,7 +340,7 @@ test("it decides as today's rules do", () => {
 	}
 
 	assert.deepEqual(differences, []);
-	assert.ok(compared > 200, `only ${compared} comparisons ran`);
+	assert.ok(compared > 150, `only ${compared} comparisons ran`);
 });
 
 // Sentences
@@ -577,6 +551,35 @@ test("it names the place's profile, else says why not", () => {
 	const onHosted = availability({ agent: "codex", role: "quick", place: hosted, credentials: everything });
 	assert.equal(onHosted.ok && onHosted.profile, "e2b-open");
 	assert.equal(cell(quick("claude", machines.signedOut)), "nothing_pays");
+});
+
+test("a runner that could not check the sign-in holds no work back; one that says signed out does", () => {
+	for (const agent of ["claude", "opencode"] as const) {
+		for (const role of ["quick", "part", "repair"] as const)
+			assert.equal(
+				cell(availability({ agent, role, place: on(machines.signInUnknown), credentials: everything })),
+				"yes",
+				`${agent} ${role}`,
+			);
+		const entry = machines.signInUnknown.harnesses!.find(h => h.id === agent)!;
+		assert.equal(entry.signIn, "unknown");
+		assert.equal(machinePayerProblem(entry, undefined, entry.platformKeys ?? [], "sign-in-unknown"), null);
+		const run = resolveRun({ item: { place: { machine: "sign-in-unknown" }, harness: agent } }, "builder");
+		assert.equal(checkRunPlace(run, [machines.signInUnknown]).wait, undefined);
+	}
+	// Signed out, as the runner reports it: refused with what to do.
+	const signedOut = availability({
+		agent: "claude",
+		role: "quick",
+		place: on(machines.signedOut),
+		credentials: everything,
+	});
+	assert.equal(cell(signedOut), "nothing_pays");
+	assert.equal(itemSignInMessage(machineHarness("opencode")!, "nas", "unknown"), null);
+	assert.equal(
+		itemSignInMessage(machineHarness("opencode")!, "nas", "none"),
+		"OpenCode on “nas” is not signed in. Run windlass-runner login opencode there.",
+	);
 });
 
 test("a work item's place says the rule and what to do, not a list of things to check", () => {

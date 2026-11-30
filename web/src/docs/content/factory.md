@@ -164,7 +164,7 @@ The item uses your saved defaults and shares the daily limit with GitHub, Linear
 
 In the thread, a plan has **Approve**, **Request changes** and **Open in Windlass**. **Request changes** asks what should change and sends your words with the request for a revised plan, as on the web. The plan's own questions are answered on the card: a button for each option (a menu when there are many), the recommended one marked, **Answer…** for a question without options, and **Use the recommended answers**. The answers are saved as on the web, the card shows them, and **Approve** appears once none are open. A question says what is needed in plain words, such as "the pipeline failed after a push to the merge request", and has one button for each choice that needs no more input; with **Post plan and question details** on, it also gives the specifics and lists the choices only Windlass takes. Only the Slack member linked to the item’s owner can press them. Others get a private note and nothing changes. Once a question is answered, in Slack or on the web, its message shows the answer and loses its buttons. A button from an older question is refused.
 
-A plan with parts that run an agent that works without asking is approved in Windlass. Requests for secrets and questions that quote the agent link to Windlass. Windlass never posts the agent’s own words or check output to Slack.
+Requests for secrets and questions that quote the agent link to Windlass. Windlass never posts the agent’s own words or check output to Slack.
 
 A mention in an item’s thread files nothing. If a question is open, its owner can reply with a choice’s label, such as `@Windlass Give up`. Anything else gets a private link to the item.
 
@@ -369,7 +369,7 @@ Turn on **Allow screenshots for work items** in the repository's settings, under
 
 The setting starts off. The repository owner can change it under **Work item approvals**.
 
-**Auto-approve small plans** gives a structurally valid plan one independent, read-only critic turn on the account's standard default model. The plan can suggest a single item or contain up to three parts. Its total token budget, including the feature's own allowance, must fit within three single-item budgets. Plans based on another person’s issue or feedback go to you for approval. For each open question, the planner must recommend an answer and the critic must accept it. Otherwise the plan goes to you. You can read the accepted answers in the plan. Unordered parts with overlapping files or an agent needing explicit confirmation also send the plan to you. For a feature spanning repositories, each repository must enable automatic approval. The feature pays for the critic. A revision recommendation shows you the findings. An unavailable critic or a failed approval check also leaves the decision with you.
+**Auto-approve small plans** gives a structurally valid plan one independent, read-only critic turn on the account's standard default model. The plan can suggest a single item or contain up to three parts. Its total token budget, including the feature's own allowance, must fit within three single-item budgets. A plan is judged the same whichever agent planned it. An item with another person’s issue or feedback first stops for **Run it anyway**; after you choose it, its plan is judged like any other. For each open question, the planner must recommend an answer and the critic must accept it. Otherwise the plan goes to you. You can read the accepted answers in the plan. Unordered parts with overlapping files also send the plan to you. For a feature spanning repositories, each repository must enable automatic approval. The feature pays for the critic. A revision recommendation shows you the findings. An unavailable critic or a failed approval check also leaves the decision with you.
 
 Reviews do not merge by themselves. When checks, CI and the second review pass, the item is handed to you, and you merge the pull request.
 
@@ -621,7 +621,6 @@ When the plan is ready, the item waits under **Needs you**: "Its plan waits for 
 - Answer the plan's questions, if it has any. Each is one short question with its choices, or a box for your answer; **Why it asks** opens the planner's background.
 - Change a subtask's token budget. You can also change where it runs, see [Placement](#placement), and which agent, model and effort it runs, see [Each subtask's agent](#each-subtasks-agent). **Allotted to subtasks** shows their total against what the feature may spend in all. Once children exist, it also shows their actual spend.
 - Choose **Save as version N** to keep changes to budgets, places or agents, or **Discard changes**. Answers alone need no saving.
-- Tick each subtask listed under **Agents that work without asking**, if there are any.
 - Choose **Approve version N** to start the subtasks. With answers typed and nothing else changed, the button is **Approve**: it saves your answers as the next version and approves that version in one press.
 - Choose **Ask for a new plan** to have the planner try again, or **Give up**.
 
@@ -652,7 +651,7 @@ A subtask with no agent of its own shows the agent it resolves to and where that
 
 A subtask on Claude Code or OpenCode runs on its own model and effort. It never takes the feature's Windlass model: with no model chosen, it runs the agent's default. A choice the place does not offer, for example an agent the machine does not have or a model it does not list, shows **can't place** and the reason, and approval is refused the same way. If the machine changes after approval, for example the agent is signed out, the subtask can't be placed when the feature gets to it, and the feature asks you with the reason.
 
-**Works without asking.** Claude Code and OpenCode work without asking: they run every command and edit in their sandbox without asking you. Wherever such a subtask is shown, it says **works without asking**. The planner reads the item's text, which may come from an issue anyone could file. An inherited agent needs the same confirmation as one the planner chose: the approval card lists each such subtask under **Agents that work without asking**, and **Approve version N** stays unavailable until you tick every one. An approval sent any other way that does not name each one is refused. To run one on Windlass instead, choose **Windlass** for it and save.
+**No extra confirmation.** Every agent runs its commands in its sandbox without asking you, Windlass included, so a subtask on Claude Code, Codex or OpenCode is approved, and repaired, like one on Windlass.
 
 **Budgets per agent.** A subtask's budget counts its turns at API prices whatever pays for them, as an item's does (see [When the budget is used](#when-the-budget-is-used)).
 

@@ -32,7 +32,6 @@ function savedDrafts(plan: FeaturePlan | null) {
 function usePlanDraft(plan: FeaturePlan | null) {
 	const [draft, setDraft] = useState(() => savedDrafts(plan));
 	const [answers, setAnswers] = useState<Record<string, string>>({});
-	const [confirmed, setConfirmed] = useState<string[]>([]);
 	const reset = () => {
 		if (plan) setDraft(savedDrafts(plan));
 		setAnswers({});
@@ -41,9 +40,7 @@ function usePlanDraft(plan: FeaturePlan | null) {
 	return {
 		...draft,
 		answers,
-		confirmed,
 		reset,
-		clearConfirmations: () => setConfirmed([]),
 		setBudget: (key: string, text: string) => setDraft(now => ({ ...now, budgets: { ...now.budgets, [key]: text } })),
 		setPlace: (key: string, place: PlaceDraft) =>
 			setDraft(now => ({ ...now, places: { ...now.places, [key]: place } })),
@@ -51,8 +48,6 @@ function usePlanDraft(plan: FeaturePlan | null) {
 			setDraft(now => ({ ...now, agents: { ...now.agents, [key]: agent } })),
 		setOverflow: (overflow: boolean) => setDraft(now => ({ ...now, overflow })),
 		setAnswer: (id: string, text: string) => setAnswers(now => ({ ...now, [id]: text })),
-		setConfirmed: (key: string, on: boolean) =>
-			setConfirmed(now => (on ? [...new Set([...now, key])] : now.filter(one => one !== key))),
 	};
 }
 
@@ -77,10 +72,9 @@ export function usePlanReview(view: ItemView | null, acting: PlanActing) {
 	const keyProfile = platform.info?.profile.available === true && platform.info.profile.platformKeys === true;
 	const catalogs = useCatalogs(open || plan?.status === "approved" ? machines : null);
 
-	// Feed updates to the same version keep edits. A new version needs fresh confirmations.
+	// Feed updates to the same version keep edits.
 	useEffect(() => {
 		draft.reset();
-		draft.clearConfirmations();
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [view?.id, plan?.version ?? 0]);
 
@@ -100,8 +94,6 @@ export function usePlanReview(view: ItemView | null, acting: PlanActing) {
 	const edits =
 		!!plan && (draft.overflow !== (plan.overflow ?? false) || rows.some(row => row.routeEdited || row.budgetEdited));
 	const answersOnly = !edits && Object.values(draft.answers).some(answer => answer.trim() !== "");
-	const unattended = plan && !plan.singleSuggested ? (view?.unattended ?? []) : [];
-	const confirmed = unattended.filter(key => draft.confirmed.includes(key));
 	const save = () => {
 		if (!plan) return Promise.resolve(false);
 		const questions = plan.questions.map(question => {
@@ -119,11 +111,7 @@ export function usePlanReview(view: ItemView | null, acting: PlanActing) {
 		if (single && answersOnly && !(await save())) return false;
 		// Saving answers closes the old question. Start the single run on the new version.
 		if (single) return acting.act(answersOnly ? { kind: "run_single" } : single);
-		return acting.act({
-			kind: "approve_plan",
-			version: plan.version,
-			...(unattended.length > 0 && { agents: confirmed }),
-		});
+		return acting.act({ kind: "approve_plan", version: plan.version });
 	};
 
 	const problems: Pick<ReturnType<typeof budgetProblems>, "fields" | "any"> = plan
@@ -145,9 +133,7 @@ export function usePlanReview(view: ItemView | null, acting: PlanActing) {
 		plansAllowed,
 		windlass,
 		accountModels,
-		unattended,
 		refusal: acting.failed?.kind === "approve_plan" && acting.failed.reason === "bad_input" ? acting.error : null,
-		unconfirmed: unattended.length - confirmed.length,
 		unansweredLeft: plan ? openPlanQuestions(plan, draft.answers).length : 0,
 		pool: plan ? featureTotal(plan, budgets) : null,
 		allotted: sumBudgets(Object.values(budgets)),
