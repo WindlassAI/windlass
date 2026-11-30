@@ -320,6 +320,7 @@ function Onboarding({
 							<FirstItemStep
 								repository={repository}
 								inputs={inputs}
+								machines={machines}
 								onFiled={() => onSave({ step: 4, repository, dismissed: true })}
 							/>
 						) : null}
@@ -732,13 +733,15 @@ const OWN = -1;
 function FirstItemStep({
 	repository,
 	inputs,
+	machines,
 	onFiled,
 }: {
 	repository: PickedRepository;
 	inputs: ConnectionInputs;
+	machines: readonly MachineSummary[];
 	onFiled(): void;
 }) {
-	const { client, explain } = useApp();
+	const { client, explain, platform } = useApp();
 	const auth = useAuth();
 	const [issues, setIssues] = useState<StarterIssue[] | null>(null);
 	const [chosen, setChosen] = useState(0);
@@ -762,7 +765,10 @@ function FirstItemStep({
 	}, [client, auth, repository.id]);
 	const tasks = starterTasks(issues ?? []);
 	// The agent the account's connections pay for, as the server decides it for anything filed with none chosen.
-	const agent = anyAgentConnected(inputs, []) ? connectedDefault(connectionsOf(inputs, [])).harness : null;
+	const hosted = platform.info?.profiles ?? [];
+	const agent = anyAgentConnected(inputs, machines)
+		? connectedDefault(connectionsOf(inputs, machines, hosted)).harness
+		: null;
 	const own = chosen === OWN ? itemOf(text) : null;
 	const task = own
 		? { title: own.title, body: own.body || text.trim() }

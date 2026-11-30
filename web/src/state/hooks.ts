@@ -42,12 +42,12 @@ export function watchModelChanges(read: (isCurrent: () => boolean) => void) {
 	};
 }
 
-/** The saved keys and the connected plans, read together; plans read as none where they cannot be read. */
+/** The saved keys and the connected plans, read together: either failing fails both, so a plan is never taken for off. */
 export function readKeysAndPlans(user: {
 	modelProviders(): Promise<ModelProviderStatus[]>;
 	modelPlans(): Promise<ModelPlans>;
 }): Promise<[ModelProviderStatus[], ModelPlans]> {
-	return Promise.all([user.modelProviders(), user.modelPlans().catch(() => ({ allowed: false, plans: [] }))]);
+	return Promise.all([user.modelProviders(), user.modelPlans()]);
 }
 
 /** What hosted agents can pay with: the saved keys and the connected plans (`HostedCredential`). */
