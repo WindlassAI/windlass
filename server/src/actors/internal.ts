@@ -32,7 +32,7 @@ import type {
 	UsageNumbers,
 } from "../contract.js";
 import type { Fact } from "../factory/types.js";
-import type { SignInMethod } from "../sandbox/harnesses.js";
+import { reportsScreenshots, type SignInMethod } from "../sandbox/harnesses.js";
 import type { Delivery, TurnAnswer, TurnRelease, TurnRequest } from "./session-inbox.js";
 import type { ItemCreateInput, ItemPublishAnswer } from "./work-item.js";
 import type { ItemFacts } from "./user-items.js";
@@ -183,9 +183,10 @@ export interface EnvironmentBuildOrigin {
 export function itemScreenshots(
 	item: { subtaskScreenshots?: boolean } | undefined,
 	harness: SessionSummary["harness"],
+	profile: SandboxProfileId,
 	allowed: boolean,
 ): boolean {
-	return allowed && !!item && item.subtaskScreenshots !== false && (harness ?? "windlass") === "windlass";
+	return allowed && !!item && item.subtaskScreenshots !== false && reportsScreenshots(harness, profile);
 }
 
 /** The image requested when creating or replacing a session's sandbox. */
@@ -207,7 +208,7 @@ export function sessionSandboxInput(
 		privateData: !!session.readiness || origin?.role === "reviewer",
 		screenshots: session.environmentBuild
 			? screenshots && session.environmentBuild.screenshots
-			: itemScreenshots(origin, session.harness, screenshots),
+			: itemScreenshots(origin, session.harness, profile, screenshots),
 	};
 }
 

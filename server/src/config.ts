@@ -321,7 +321,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type AccessRules, readAccessRules } from "./access.js";
-import { MACHINE_HARNESS_IDS, QUESTION_TIMEOUT_MS } from "./contract.js";
+import { MACHINE_HARNESS_IDS, type MachineHarnessId, QUESTION_TIMEOUT_MS } from "./contract.js";
+import { readAgentScreenshots } from "./sandbox/hosted-settings.js";
 import { APPROVAL_TTL_MS } from "./server-approvals.js";
 import { DEFAULT_DAILY_SECONDS, DEFAULT_HOLD_SECONDS, DEFAULT_MAX_KEPT, type UsageLimits } from "./usage.js";
 import type { FactoryLimits, MachinesInfo } from "./contract.js";
@@ -426,6 +427,8 @@ export interface Config {
 	usage: UsageLimits;
 	/** The software factory's deployment defaults for user limits (WLP_FACTORY_*). */
 	factory: ReturnType<typeof readFactory>;
+	/** The agents other than Windlass whose screenshots image hosted sandboxes have (WLP_HOSTED_AGENT_SCREENSHOTS). */
+	hostedAgentScreenshots: readonly MachineHarnessId[];
 	/** Whether users may file work items (WLP_ITEMS=1). */
 	items: boolean;
 	/** Whether users may file work items on a timer (WLP_SCHEDULES=1). */
@@ -1196,6 +1199,7 @@ export const config: Config = {
 		holdSeconds: readCount("WLP_USAGE_HOLD_SECONDS", DEFAULT_HOLD_SECONDS, 5, 3_600, false) ?? DEFAULT_HOLD_SECONDS,
 	},
 	factory: readFactory(),
+	hostedAgentScreenshots: readAgentScreenshots(process.env),
 	items: process.env.WLP_ITEMS === "1",
 	schedules: process.env.WLP_SCHEDULES === "1",
 	inboundHooks: process.env.WLP_INBOUND_WEBHOOKS === "1",

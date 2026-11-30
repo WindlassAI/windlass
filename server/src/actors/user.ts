@@ -218,9 +218,11 @@ import {
 	machineHarness,
 	machineHarnesses,
 	initialHarnessModels,
+	machineScreenshots,
 	sessionCapabilities,
 	usesAccountModels,
 } from "../sandbox/harnesses.js";
+import { hostedAgentScreenshots } from "../sandbox/hosted-settings.js";
 import { AccountModels, MODELS_TABLE, checkItemEffort, chosenModel, standInModels } from "../account-models.js";
 import { modelProviderActions } from "../credentials/keys.js";
 import { CREDENTIAL_TABLES, credentialActions, hostedCredentials } from "../credentials/index.js";
@@ -1333,7 +1335,9 @@ async function makeSession(
 		const verdict = availability({
 			agent: harness,
 			role: item ? "quick" : "session",
-			place: machine ? { kind: "machine", machine } : { kind: "hosted", profiles },
+			place: machine
+				? { kind: "machine", machine }
+				: { kind: "hosted", profiles, agentScreenshots: config.hostedAgentScreenshots },
 			profile: input.profile,
 			credentials: credentialsOf(credentials ?? []),
 			repo: false,
@@ -3564,8 +3568,10 @@ export const user = actor({
 					: undefined;
 			const screenshots = (await readDefaults(c.db, project)).screenshots && config.factory.screenshots;
 			const browserImage =
-				itemScreenshots(session.item, session.harness, screenshots) &&
-				(session.place.kind === "hosted" || c.vars.machines.get(session.place.machineId)?.screenshots === true);
+				itemScreenshots(session.item, session.harness, session.profile, screenshots) &&
+				(session.place.kind === "hosted"
+					? hostedAgentScreenshots(session.harness, config.hostedAgentScreenshots)
+					: machineScreenshots(c.vars.machines.get(session.place.machineId), session.harness));
 			const environment = snapshotSetup?.command
 				? await sessionEnvironment(
 						c,

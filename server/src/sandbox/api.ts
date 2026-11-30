@@ -72,7 +72,7 @@ export type ProxyBlockedHost = Pick<
 export interface SandboxHandle {
 	readonly id: string;
 	readonly cwd: string;
-	/** On a personal machine, the connected runner's permission to use its browser. */
+	/** On a personal machine, whether its runner made this sandbox from the screenshots image (the connect's `screenshots`). */
 	readonly runnerScreenshots?: boolean;
 	readonly snapshot?: SnapshotSource;
 	/** Provider image ID or template build, when the provider reports it. */

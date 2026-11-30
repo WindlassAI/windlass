@@ -25,7 +25,11 @@
  *
  *   report      text for the person, taken as a claim and never as the verdict (whether the work is
  *               ready is decided from the checks and CI). A rogue call can file a wrong report, which the
- *               agent's own later call replaces, and which the person reads labelled as the agent's.
+ *               agent's own later call replaces, and which the person reads labelled as the agent's. Its
+ *               screenshots are PNGs a sandbox process made in `.wlp-shots/`, at most 4 of 2 MiB a report,
+ *               read and checked by the provider (sandbox/attach.ts). Calls are not counted: what is stored
+ *               is bounded by the item's and account's attachment caps, and a turn keeps only the
+ *               screenshots of the report that stands (internalReserveAttachment, internalSettleAttachments).
  *   ask_person  one question, with the limits Windlass's has (one per turn, its length and options,
  *               the same cleaning), the answer coming from the person as the next turn's message.
  *   request_secret asks the person to supply a missing variable. The request names the sandbox as its

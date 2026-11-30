@@ -14,7 +14,7 @@ import { audit, safeSentence } from "./audit.js";
 import { type Box, Executor } from "./docker-executor.js";
 import { cleanClaudeOutput, claudeStream } from "./claude-output.js";
 import { readMemoryEvents } from "./memory-events.js";
-import { shotsImage } from "./policy.js";
+import { harnessShotsImage, shotsImage } from "./policy.js";
 import { Refusal } from "./state.js";
 import { MACHINE_HARNESSES } from "./machine-harnesses.js";
 
@@ -133,12 +133,12 @@ class Conversation {
 					return o.existing(this.session, profile, harness);
 				});
 				if (existing) return existing;
-				const screenshots = !harness && op.args.screenshots === true && o.screenshots;
+				const screenshots = o.agentScreenshots(harness, op.args.screenshots === true);
 				// What making it takes, for the first connect to tell a server that named `start-times` (docs/architecture.md, "Start times").
 				const began = Date.now();
 				let pulled = await o.ensureImage(); // The disk-space helper always uses the base pin.
 				if (harness) pulled = (await o.prepareHarness(profile, harness)) === true || pulled;
-				if (screenshots) pulled = (await o.ensureImage(shotsImage)) || pulled;
+				if (screenshots) pulled = (await o.ensureImage(harness ? harnessShotsImage(harness)! : shotsImage)) || pulled;
 				const imaged = Date.now();
 				return o.serial(async () => {
 					this.requireActive();
