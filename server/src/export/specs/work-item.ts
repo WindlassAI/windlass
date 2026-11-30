@@ -5,9 +5,13 @@ export const workItemSpec = defineSpec({
 	type: "workItem",
 	version: 1,
 	tables: {
-		item: { class: "keep", handles: ["due"], note: "data is {item, meta}." },
-		effects: { class: "queue", note: "The outbox (auto_merge, integrate, deliver, ...), performed on wake." },
-		events: { class: "keep", note: "Append-only by seq." },
+		item: { class: "keep", handles: ["due"], snapshot: true, note: "data is {item, meta}." },
+		effects: {
+			class: "queue",
+			snapshot: true,
+			note: "The outbox (auto_merge, integrate, deliver, ...), performed on wake.",
+		},
+		events: { class: "keep", appendOnly: "seq" },
 		feature_ci_preview: { class: "derived" },
 		checks: { class: "keep" },
 		slack_receipts: { class: "keep" },

@@ -36,6 +36,9 @@ import { asksHelp, slackAsker, slackReplies } from "../slack/words.js";
 import { type ActorClient, userActor } from "./internal.js";
 import { resolveFiler } from "./issue-intake.js";
 import { surfaceAccountsOf } from "./surface-accounts.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import { slackWorkspaceSpec } from "../export/specs/integrations.js";
 
 type Install = { owner: string; name: string; bot: string; sealed: string };
 type Mapping = { id: string; name: string; repository: string; generation: string; details: number };
@@ -242,6 +245,9 @@ export const slackWorkspace = actor({
 	}),
 	createVars: () => ({ queue: Promise.resolve() as Promise<unknown> }),
 	actions: {
+		internalExportSchema: c => exportSchema(c, slackWorkspaceSpec),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, slackWorkspaceSpec, { table, after, options }),
 		async internalInstall(c, row: Install) {
 			requireServiceFor(c, "call");
 			const saved = await c.db.execute(

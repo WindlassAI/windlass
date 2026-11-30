@@ -6,6 +6,9 @@ import { internalConnection, requireServiceFor } from "../auth.js";
 import { config } from "../config.js";
 import type { LinkedLogin, LoginProvider } from "../contract.js";
 import { loginIssuer, type Identity } from "../platform-login.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import { accountIdentitiesSpec } from "../export/specs/directories.js";
 
 export async function identityTables(sql: RawAccess) {
 	await sql.execute(
@@ -114,6 +117,9 @@ export const accountIdentities = actor({
 	onBeforeConnect: internalConnection,
 	db: db({ onMigrate: identityTables }),
 	actions: {
+		internalExportSchema: c => exportSchema(c, accountIdentitiesSpec),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, accountIdentitiesSpec, { table, after, options }),
 		internalAdmit: (c, address: string): Promise<boolean> => {
 			requireServiceFor(c, "call");
 			return admitLogin(c.db, address, config.httpLimits.loginAddress, config.httpLimits.loginTotal);

@@ -192,6 +192,9 @@ import {
 } from "./internal.js";
 import type { DefaultBuilder, ItemFacts } from "./user-items.js";
 import { isLaunchRefusal } from "../sandbox/availability.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import { workItemSpec } from "../export/specs/work-item.js";
 
 /** What the item knows around the blueprint's `FactoryItem`. */
 export interface ItemMeta {
@@ -4876,6 +4879,10 @@ export const workItem = actor({
 	},
 
 	actions: {
+		// Behind the write queue and in one transaction: the item row, its effects and the events bound agree.
+		internalExportSchema: c => exportSchema(c, workItemSpec, read => queued(c, () => c.db.transaction(tx => read(tx)))),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, workItemSpec, { table, after, options }),
 		// --- called by `user` only ---------------------------------------------------------------
 
 		internalFeatureTarget: async (c): Promise<TargetStatus | null> => {

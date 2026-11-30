@@ -38,8 +38,10 @@ export function coverageProblems(
 				problems.push(`${key}.${table}: a sealed table must name its sealed columns`);
 			if (rule.sealed?.length && rule.class !== "sealed" && isExported(rule))
 				problems.push(`${key}.${table}: exported with sealed columns, so its class must be sealed`);
-			if (!isExported(rule) && (rule.handles?.length || rule.clear?.length))
-				problems.push(`${key}.${table}: handles or clear on a table that is not exported`);
+			if (rule.appendOnly && !columns.includes(rule.appendOnly))
+				problems.push(`${key}.${table}: appendOnly names column ${rule.appendOnly}, which the table does not have`);
+			if (!isExported(rule) && (rule.handles?.length || rule.clear?.length || rule.appendOnly || rule.snapshot))
+				problems.push(`${key}.${table}: export reading rules on a table that is not exported`);
 		}
 	}
 	return problems;

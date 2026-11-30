@@ -7,9 +7,14 @@ export const agentSessionSpec = defineSpec({
 	tables: {
 		meta: {
 			class: "keep",
+			snapshot: true,
 			note: "SessionMeta JSON. The import scrubs it to idle (no run, no sandbox, no idleCheck handle, no runner lease); backup names the bucket copy.",
 		},
-		timeline: { class: "keep", note: "Append-only by seq; read up to the seq recorded when the export began." },
+		timeline: {
+			class: "keep",
+			appendOnly: "seq",
+			note: "Append-only by seq; read up to the seq recorded when the export began.",
+		},
 		workspace: { class: "keep" },
 		inbox: { class: "queue", note: "Deliveries from the item; pending rows would start turns." },
 		outbox: { class: "queue" },

@@ -76,7 +76,7 @@ test("sealed columns and class agree", () => {
 	// A skipped table may name its sealed columns for the record: they are never exported.
 	assert.deepEqual(check({ class: "transient", sealed: ["sealed"] }), []);
 	assert.deepEqual(check({ class: "live", clear: ["sealed"] }), [
-		"a.t: handles or clear on a table that is not exported",
+		"a.t: export reading rules on a table that is not exported",
 	]);
 });
 
