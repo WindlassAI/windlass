@@ -560,6 +560,8 @@ export interface ItemInternal {
 		} /** Where the subtask's outside text came from (factory/untrusted.ts). Absent from an older parent. */;
 		untrusted?: string[] /** The feature's `FactoryItem.unsandboxed`. */;
 		unsandboxed?: string[];
+		/** The feature's `FactoryItem.runsOthers`: its choice covers its parts. */
+		runsOthers?: string[];
 	} | null>;
 	/** A cross-repo feature's planning turn of `key`: the other repositories it reads, and where in the workspace. */
 	internalPlanningInputs(key: string): Promise<{
@@ -581,7 +583,12 @@ export interface ItemInternal {
 	internalScreenshotSets(): Promise<Omit<PartScreenshots, "itemId" | "key" | "title">[]>;
 	internalMergeGitlab(reviewedHead: string): Promise<ItemView>;
 	/** `slack`: pressed in Slack by that member, for that question only. */
-	internalAct(input: { action: ItemAction; by: string; slack?: { user: string; question: string } }): Promise<ItemView>;
+	internalAct(input: {
+		action: ItemAction;
+		by: string;
+		slack?: { user: string; question: string };
+		person?: true;
+	}): Promise<ItemView>;
 	/** A fact about the item's turn; resolves once it is stored. */
 	internalFact(fact: Fact): Promise<void>;
 }

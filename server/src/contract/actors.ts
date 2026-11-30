@@ -57,6 +57,8 @@ import type {
 	ItemListPage,
 	ItemSummary,
 	ItemView,
+	OthersTextChoice,
+	OthersTextQuestion,
 	SecretRequest,
 	SetRequestedSecretInput,
 } from "./items.js";
@@ -434,6 +436,8 @@ export interface TimelinePage {
 export interface SessionSnapshot {
 	/** The open request in a person’s session. Item requests live on the item question. */
 	secretRequest?: SecretRequest & { id: string };
+	/** The session's open question about text from someone else. A person's own session only: an item asks on the item. */
+	othersText?: OthersTextQuestion;
 	summary: SessionSummary;
 	profile: SandboxProfile;
 	/** The harness's conversation id, once the first turn created it. */
@@ -508,6 +512,8 @@ export interface AgentSessionActions {
 	/** Save the missing secret and continue. A name saved since the request returns secret_exists.
 	 * A failed item save reopens the question with its error and a new id. */
 	setRequestedSecret(input: SetRequestedSecretInput): Promise<void>;
+	/** Answers the session's open question about text from someone else (`SessionSnapshot.othersText`). */
+	answerOthersText(input: { id: string; choice: OthersTextChoice }): Promise<void>;
 	/**
 	 * Starts a turn and returns as soon as it is accepted; the work arrives as events. While a turn is
 	 * running it steers that turn instead: the message is stored as a `user` item with `steer: true`,

@@ -289,6 +289,18 @@ export interface SecretRequest {
 	notice?: string;
 }
 
+/**
+ * A person's own session asks before it runs text from someone else (GitHub feedback from another account): run it
+ * anyway, or leave it. One choice to run covers the rest of the session. `text` is the platform's own question.
+ */
+export interface OthersTextQuestion {
+	id: string;
+	/** Where the text came from, in the person's words: "GitHub feedback from @ada". */
+	sources: string[];
+	text: string;
+}
+export type OthersTextChoice = "run_anyway" | "leave";
+
 export interface SetRequestedSecretInput {
 	/** The open item question's id or SessionSnapshot.secretRequest.id, on the requesting session. */
 	requestId: string;
@@ -463,9 +475,9 @@ export interface LinearIssueOrigin {
 	filer?: ItemFiler;
 }
 
-/** Jira text is always third-party, even when the consenting account wrote it. */
+/** `trusted`: as Linear's, by the issue's changelog. */
 export interface JiraIssueOrigin {
-	jira: { id: string; identifier: string; url: string; author: string; trusted: false };
+	jira: { id: string; identifier: string; url: string; author: string; trusted: boolean };
 	sender: string;
 	issue?: undefined;
 	linear?: undefined;
@@ -473,9 +485,9 @@ export interface JiraIssueOrigin {
 	filer?: ItemFiler;
 }
 
-/** A GitLab issue: `iid` is its number in its project; author and sender are GitLab usernames. */
+/** A GitLab issue: `iid` is its number in its project; author and sender are GitLab usernames. `trusted`: as GitHub's. */
 export interface GitlabIssueOrigin {
-	gitlab: { iid: string; url: string; author: string; trusted: false };
+	gitlab: { iid: string; url: string; author: string; trusted: boolean };
 	sender: string;
 	issue?: undefined;
 	linear?: undefined;
@@ -515,7 +527,7 @@ export interface ItemSummary {
 	hook?: import("./hooks.js").ItemHook;
 	/**
 	 * Where someone other than its person wrote its title and text: those sources, in the person's words (an issue
-	 * by someone else, a webhook's sender, a Slack request; factory/untrusted.ts `thirdParty`). Absent: its person's own.
+	 * by someone else, an unsigned webhook's sender; factory/untrusted.ts `thirdParty`). Absent: its person's own.
 	 */
 	fromOthers?: string[];
 	state: ItemState;

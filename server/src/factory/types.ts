@@ -377,12 +377,17 @@ export interface FactoryItem {
 	 */
 	untrusted?: string[];
 	/**
-	 * The sources of someone else's text (untrusted.ts, `thirdParty`) the person chose to run anyway on
-	 * "Docker, hardened" ("Run it anyway"), where no agent can contain what such text talks it into: a
-	 * turn whose such sources are all here goes there labelled only. A subtask starts with its feature's.
-	 * Absent: none.
+	 * Sources of someone else's text (untrusted.ts, `thirdParty`) the person let run one by one, before a choice
+	 * covered the whole item: a turn whose such sources are all here runs labelled. Kept as it was stored.
 	 */
 	unsandboxed?: string[];
+	/**
+	 * The person chose to run text from someone else on this item: the sources they were shown when they chose ("Run
+	 * it anyway", continuing from someone's push, starting a draft, or asking for someone else's issue themselves).
+	 * One choice covers the item: every later turn with text from someone else runs, labelled, without asking again. A
+	 * subtask starts with its feature's. Only the signed-in person can make it (`Fact.person`). Absent: not chosen.
+	 */
+	runsOthers?: string[];
 	/** Decided when the builder binds to its place. */
 	reviewer?: { on: true } | { off: "deployment" | "feature" | "machine" | "profile" };
 	place: SandboxPlace;
@@ -621,7 +626,11 @@ export type Fact =
 	  }
 	| { kind: "run_single"; at: number; by: string }
 	| { kind: "set_subtask_agent"; inventory?: PlacementInventory; at: number; by: string; key: string; agent: unknown }
-	| { kind: "start"; at: number; by: Cause }
+	/**
+	 * `chose`: the person asked for someone else's issue themselves, and how (sources/bindings.ts `askedBy`): their
+	 * choice to run its text. `person`: as on an answer; Start pressed by them on a draft is the same choice.
+	 */
+	| { kind: "start"; at: number; by: Cause; chose?: string; person?: true }
 	| { kind: "machine_removed"; at: number }
 	| { kind: "cancel"; at: number; by: Cause }
 	| { kind: "retry"; at: number; by: Cause }
@@ -641,6 +650,12 @@ export type Fact =
 			choice: ChoiceId;
 			note?: string;
 			budget?: Partial<ItemBudget>;
+			/**
+			 * The signed-in person made it, on the item's page or with their verified Slack account. Only such an act can
+			 * choose to run text from someone else for the item: one from an API token or an MCP client, which a model
+			 * reading that text may hold, never does.
+			 */
+			person?: true;
 	  }
 	| { kind: "ci_rerun_result"; repo?: string; at: number; head: string; accepted: string[]; said: string }
 	/** The ledger has counted more hosted sandbox time for the item's session (it settles after a turn ends, and then while nothing else happens). */
@@ -891,7 +906,7 @@ export type Effect =
 			to?: TurnSession;
 			checkout?: ReviewCheckout;
 			reviewerInput?: ReviewerInput /** `TurnPlan.untrusted`; for a reviewer's turn, always some. Absent: none. */;
-			untrusted?: string[] /** Every source of someone else's in `untrusted` is in `FactoryItem.unsandboxed`. */;
+			untrusted?: string[] /** `untrusted` has text from someone else, and the person chose to run it (`FactoryItem.runsOthers`, or each of its sources in `unsandboxed`). */;
 			unsandboxed?: true /** A builder's turn that goes on with its step: the prompt for an agent without the step's conversation (session-inbox.ts `Delivery.fresh`). */;
 			fresh?: { text: string; untrusted: string[]; unsandboxed?: true };
 			/** Where the turn is stopped while it runs (budget.ts `turnBudget`); absent where nothing measurable holds the item. */

@@ -17,10 +17,31 @@ import type { RunTurnInput, SandboxHandle } from "../server/src/sandbox/api.js";
 import { markTurnSandbox, type ProcessEnd, type SandboxProcess } from "../server/src/sandbox/provider.js";
 
 const { SandboxWindlass } = await import("../server/src/sandbox/turn.js");
-const { UNTRUSTED_SOURCE_MAX, untrustedTurn, labelledNote, thirdParty, untrustedWords } = await import(
-	"../server/src/factory/untrusted.js"
-);
-const { linearSources } = await import("../server/src/actors/issue-intake.js");
+const {
+	UNTRUSTED_SOURCE_MAX,
+	COVERS,
+	untrustedTurn,
+	labelledNote,
+	sessionWords,
+	runAnywayWords,
+	stopReason,
+	thirdParty,
+	untrustedWords,
+} = await import("../server/src/factory/untrusted.js");
+const { bindingsOf, untrustedOf } = await import("../server/src/sources/bindings.js");
+/** The sources a Linear item carries, by its stored binding, as every source's are read. */
+const linearSources = (origin: { linear: { identifier: string; author: string; trusted: boolean } }) =>
+	bindingsOf({
+		linear: {
+			origin: { linear: { id: "lin-1", url: "https://linear.app/a/issue/ENG-12", ...origin.linear }, sender: "Ada" },
+			workspaceId: "ws-1",
+			teamId: "team-1",
+			generation: 1,
+			via: "label",
+			triggeredAt: 0,
+			senderId: "u-1",
+		},
+	}).flatMap(untrustedOf);
 const { trackerName, taskOfTracker } = await import("../server/src/factory/intake.js");
 const { harnessName } = await import("../server/src/sandbox/harnesses.js");
 const { deliveryOf, receive, inboxRow, INBOX_TABLES } = await import("../server/src/actors/session-inbox.js");
@@ -275,7 +296,9 @@ async function turn(promptMeta: string[] | null) {
 					`If you run it, ${name} acts on that text with its commands${agentTakesServers ? " and with your MCP servers" : ""}.`,
 				) &&
 				stop.reason.includes(ISSUE) &&
-				stop.reason.endsWith("Run it anyway, or give up."),
+				stop.reason.includes("Run it anyway, or give up.") &&
+				stop.reason.endsWith(COVERS.item) &&
+				/covers the rest of this item/.test(stop.reason),
 			JSON.stringify(stop),
 		);
 		const anyway = decide(agent, anywayRow);
@@ -284,7 +307,54 @@ async function turn(promptMeta: string[] | null) {
 			anyway.kind === "labelled" && anyway.note === labelledNote(agent, [ISSUE]),
 			JSON.stringify(anyway),
 		);
-		expect(`${name}: the run's own text goes labelled only`, decide(agent, ciRow).kind === "labelled");
+		const ci = decide(agent, ciRow);
+		expect(`${name}: the run's own text goes labelled only`, ci.kind === "labelled");
+		expect(
+			`${name}: the note calls the run's own CI logs the run's own, never someone else's or "not yours"`,
+			ci.kind === "labelled" &&
+				ci.note.includes("the run's own logs, reviews and reports (CI logs of 1111111)") &&
+				!/someone else|not yours/.test(ci.note),
+			JSON.stringify(ci),
+		);
+		const mixed = untrustedTurn({
+			agent,
+			reviewer: false,
+			untrusted: [ISSUE, "CI logs of 1111111"],
+			unsandboxed: true,
+		});
+		expect(
+			`${name}: with both, the note names each as what it is`,
+			mixed.kind === "labelled" &&
+				mixed.note.includes(
+					`text from someone else (${ISSUE}) and the run's own logs, reviews and reports (CI logs of 1111111)`,
+				),
+			JSON.stringify(mixed),
+		);
+		expect(
+			`${name}: the note for someone else's text calls it that`,
+			anyway.kind === "labelled" && anyway.note.includes(`text from someone else (${ISSUE})`),
+		);
+		// A person's own session asks the same question, in the same words, and its choice covers the session.
+		const inSession = stopReason(agent, ["GitHub feedback from @ada"], "session");
+		expect(
+			`${name}: a session's question is the item's, offering to run it or leave it, for the rest of the session`,
+			inSession.includes(`If you run it, ${name} acts on that text with its commands`) &&
+				inSession.includes("Run it anyway, or leave it.") &&
+				inSession.endsWith(COVERS.session) &&
+				!/untrusted|taint|outside text/i.test(inSession),
+			inSession,
+		);
+		expect(
+			`${name}: the choice is recorded as the person's, for the item or the session`,
+			runAnywayWords(agent, [ISSUE]).startsWith(`You chose to run text from someone else (${ISSUE}) with ${name}`) &&
+				runAnywayWords(agent, [ISSUE]).endsWith("on this item runs without asking again.") &&
+				runAnywayWords(agent, [ISSUE], "labelled this issue").startsWith(
+					`You labelled this issue yourself, which is your choice to run text from someone else (${ISSUE})`,
+				) &&
+				runAnywayWords(agent, ["GitHub feedback from @ada"], undefined, "session").endsWith(
+					"in this session runs without asking again.",
+				),
+		);
 		// A reviewer reads someone else's text as its work, holds no secrets or servers of the person's, and only advises.
 		const review = decide(agent, issueRow, true);
 		expect(
@@ -359,4 +429,14 @@ async function turn(promptMeta: string[] | null) {
 }
 
 assert.ok(passes > 0);
+{
+	// A session's turn that carries someone else's text nobody was asked about names what it carries, whatever the source.
+	const said = sessionWords.notRun(["the webhook “Sentry prod”"]);
+	expect(
+		"the session's refusal names its source, not GitHub feedback",
+		said.includes("text from someone else (the webhook “Sentry prod”)") && !said.includes("GitHub feedback"),
+		said,
+	);
+}
+
 console.log(`\n${passes} passed${process.exitCode ? ", some failed" : ""}`);

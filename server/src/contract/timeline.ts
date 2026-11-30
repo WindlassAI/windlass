@@ -2,7 +2,7 @@
 
 import type { HarnessId, TurnOutcome } from "../contract.js";
 import type { ModelProvider } from "./account.js";
-import type { BlockedNetwork, SecretRequest } from "./items.js";
+import type { BlockedNetwork, OthersTextChoice, OthersTextQuestion, SecretRequest } from "./items.js";
 import { MAX_TITLE_CHARS } from "./limits.js";
 import type { Verified } from "./repository.js";
 
@@ -165,6 +165,8 @@ export type TimelineItem =
 			modelKey?: ModelKeySpend;
 			/** The agent’s request, with its reason as quoted plain text. */
 			secretRequest?: SecretRequest & { id: string };
+			/** The session's question about text from someone else, on the line that asks it; with `answer` on the line that says what the person chose. */
+			othersText?: OthersTextQuestion & { answer?: OthersTextChoice };
 			level: "info" | "warn" | "error";
 			text: string;
 			/**

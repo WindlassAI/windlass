@@ -1,7 +1,7 @@
 /**
  * Text the platform hands an item's agent without vouching for it, and what a turn does with it.
  *
- * Someone else's issue (GitHub, Linear or Jira), CI logs, GitHub feedback from people other than the item's person, a second
+ * Someone else's issue (GitHub, GitLab, Linear or Jira), CI logs, GitHub feedback from people other than the item's person, a second
  * reviewer's findings, the builder's report the reviewer reads, and the reports of other subtasks are
  * all written by someone (or something) other than the item's person. The platform labels them in the
  * prompt for the model ("quoted data", "untrusted text"), and also names where they came from on the
@@ -16,12 +16,18 @@
  * building turn has, the person's own MCP servers as they set them and `request_secret` included: nothing else is
  * held back for a turn's text, and the stop's question says what running it means (`stopReason`).
  *
+ * One choice covers the item (`FactoryItem.unsandboxed`): later text from someone else on it, a new commenter's
+ * feedback or a teammate's push, runs labelled without asking again, and a feature's choice covers its parts. The
+ * person makes the choice by answering "Run it anyway", by continuing from someone else's push, or by asking for
+ * someone else's issue themselves (their own label, assignment or comment: sources/bindings.ts `askedBy`). A
+ * person's own session asks the same question before it runs such text, and its choice covers that session.
+ *
  * Text an agent reads itself partway through a turn (a web page, a file, a tool's result) changes nothing here
  * or in the agent: the platform does not see it, and Windlass's own taint rule is off (windlass-config.ts).
  *
- * Trusted: the platform's own sentences, the item's body when the person wrote it (on
- * the page, through the API, or as the issue's own author), the person's notes and answers (an
- * `ask_person` answer among them), and the person's own feedback on GitHub. The repository's files are
+ * Trusted: the platform's own sentences, the item's body when it is the person's own (written on the page or
+ * through the API, or a filing its source shows is theirs: sources/registry.ts `ownFiling`), the person's notes and
+ * answers (an `ask_person` answer among them), and the person's own feedback on GitHub. The repository's files are
  * the workspace.
  *
  * A cross-repo feature's other repository (factory/cross-repo.ts) is the same: its tree, which the
@@ -49,7 +55,6 @@ export const untrustedWords = {
 	 * "ENG-12"), `author` as the source names them. A matching sender name does not make the text trusted.
 	 */
 	source: (id: SourceId, display = "", author = "") => sourceCaps(id).untrusted?.words(display, author) ?? "",
-	gitlabNote: (id: string) => `GitLab note ${id}`,
 	ci: (head: string) => `CI logs of ${short(head)}`,
 	push: (head: string, pusher: string) => `commit ${short(head)} pushed by @${pusher}`,
 	feedback: (writers: string) => `GitHub feedback from ${writers}`,
@@ -75,7 +80,6 @@ export function thirdParty(list: readonly string[] | undefined | null): string[]
 /** Source prefixes produced by `untrustedWords` for third-party text: each work source's filings, then the rest. */
 const THIRD_PARTY = [
 	...SOURCE_IDS.flatMap(id => sourceCaps(id).untrusted?.pattern ?? []),
-	/^GitLab note \d+$/,
 	/^GitHub feedback from /,
 	/^commit [a-f0-9]+ pushed by @/,
 ];
@@ -139,9 +143,22 @@ export function untrustedTurn(turn: UntrustedTurn): UntrustedHandling {
 
 const RUN_OR_GIVE_UP = "Run it anyway, or give up.";
 
+/** What one choice to run text from someone else covers: the item it was made on, or the person's own session. */
+export const COVERS = {
+	item: "Your choice covers the rest of this item: later text from someone else on it runs without asking again.",
+	session: "Your choice covers the rest of this session: later text from someone else in it runs without asking again.",
+};
+
+/** Someone else's text as every sentence here names it, with where it came from. */
+const theirs = (list: readonly string[]) => `text from someone else (${sources(list).join("; ")})`;
+
+/** What running text from someone else means, as the question that offers it says. */
+const acts = (agent: HarnessId) =>
+	`${harnessName(agent)} acts on that text with its commands${userServersWithheld(agent) === null ? " and with your MCP servers" : ""}`;
+
 /** Why a turn with someone else's text does not start (`untrustedTurn`). */
-export const stopReason = (agent: HarnessId, list: readonly string[]) =>
-	`This turn carries text from someone else (${sources(list).join("; ")}). If you run it, ${harnessName(agent)} acts on that text with its commands${userServersWithheld(agent) === null ? " and with your MCP servers" : ""}. ${RUN_OR_GIVE_UP}`;
+export const stopReason = (agent: HarnessId, list: readonly string[], scope: keyof typeof COVERS = "item") =>
+	`This turn carries ${theirs(list)}. If you run it, ${acts(agent)}. ${scope === "item" ? RUN_OR_GIVE_UP : "Run it anyway, or leave it."} ${COVERS[scope]}`;
 
 /**
  * A planner's stop where the repository approves small plans automatically: running it can start work without
@@ -153,10 +170,40 @@ export const plannerStopReason = (reason: string) =>
 		`The plan it files may then be approved and its parts started without asking you again. ${RUN_OR_GIVE_UP}`,
 	);
 
-/** What the item says once the person chose to run someone else's text anyway. */
-export const runAnywayWords = (agent: HarnessId, list: readonly string[]) =>
-	`You chose to run text from someone else (${sources(list).join("; ")}) with ${harnessName(agent)}, which runs its commands without asking.`;
+/**
+ * What the item or session says once the person chose to run someone else's text. `how`: they chose by asking for
+ * someone else's issue themselves (sources/bindings.ts `askedBy`), not by answering the question.
+ */
+export const runAnywayWords = (
+	agent: HarnessId,
+	list: readonly string[],
+	how?: string,
+	scope: keyof typeof COVERS = "item",
+) =>
+	`You ${how ? `${how} yourself, which is your choice` : "chose"} to run ${theirs(list)} with ${harnessName(agent)}, which runs its commands without asking. Later text from someone else ${scope === "item" ? "on this item" : "in this session"} runs without asking again.`;
 
-/** Once per session: the turn's outside text went to the agent labelled, and nothing else holds it. */
-export const labelledNote = (agent: HarnessId, list: readonly string[]) =>
-	`This turn carries text that is not yours (${sources(list).join("; ")}). It went to ${harnessName(agent)} as labelled text only, and the agent runs its commands without asking.`;
+/** What a person's own session says around its question about someone else's text; the question itself is `stopReason`. */
+export const sessionWords = {
+	/** The timeline's line for the question. */
+	asked: (list: readonly string[]) => `Asked you before running ${theirs(list)}.`,
+	/** The person chose to leave it unrun. */
+	left: (list: readonly string[]) => `You left ${theirs(list)} unrun. ${READ_IT}`,
+	/** A turn that carries it and was never asked about: not run. */
+	notRun: (list: readonly string[]) => `This prompt was not run because it carries ${theirs(list)}. ${READ_IT}`,
+};
+const READ_IT = "You can read it and send your own instructions.";
+
+/**
+ * Once per session: what the turn carried went to the agent labelled. Text from someone else is named as that; CI
+ * logs, review findings and reports are the run's own, never called someone else's.
+ */
+export function labelledNote(agent: HarnessId, list: readonly string[]): string {
+	const all = sources(list),
+		outside = thirdParty(all),
+		own = all.filter(source => !outside.includes(source));
+	const carried = [
+		...(outside.length ? [theirs(outside)] : []),
+		...(own.length ? [`the run's own logs, reviews and reports (${own.join("; ")})`] : []),
+	].join(" and ");
+	return `This turn carries ${carried}. It went to ${harnessName(agent)} labelled, and the agent runs its commands without asking.`;
+}

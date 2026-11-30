@@ -144,8 +144,13 @@ async function run() {
 		]);
 		const [quick] = await a.listItems();
 		assert.equal(quick.title, labelled.fields.summary);
-		assert.deepEqual([quick.mode, quick.state, quick.origin?.jira?.trusted], ["single", "draft", false]);
-		assert.match((await a.item(quick.id)).task.body, /> Print a greeting/);
+		// Ada created the issue and its changelog shows no other writer: her own text (Linear's sole-author rule), which
+		// starts at once and is not quoted.
+		assert.deepEqual([quick.mode, quick.origin?.jira?.trusted, quick.fromOthers], ["single", true, undefined]);
+		assert.notEqual(quick.state, "draft");
+		const quickBody = (await a.item(quick.id)).task.body;
+		assert.match(quickBody, /Print a greeting/);
+		assert.doesNotMatch(quickBody, /> Print a greeting/);
 		// One status comment per item, signed "Windlass:" and edited in place; no internal id in anything a person reads.
 		const status = (item: string, says: RegExp) =>
 			until(`status ${says}`, async () => {
@@ -156,19 +161,12 @@ async function run() {
 		const notice = (item: string, key: RegExp) => until(`notice ${key}`, async () => jira.marked(item, key)[0]);
 		const filedStatus = await status(
 			quick.id,
-			/^Windlass: working on this for Ada · Open in Windlass \(only they can open it\)\nStatus: Draft\. Waiting to be started in Windlass\.\nQuick: no plan, work starts right away\.$/,
+			/^Windlass: working on this for Ada · Open in Windlass \(only they can open it\)\nStatus: .+\nQuick: no plan, work starts right away\.$/,
 		);
 		assert.ok(
 			filedStatus.body.content[0]!.content.some(n => n.marks?.[0]?.attrs?.href === `${origin}/items/${quick.id}`),
 		);
 		await until("reconcile lost comment reply", async () => jira.readAfterPost);
-		await a.actOnItem({ id: quick.id, action: { kind: "start" } });
-		// The issue's text is someone else's: the building turn stops until the person runs it anyway.
-		const stop = await until("the stop for the issue's text", async () => {
-			const question = (await a.item(quick.id)).question;
-			return question?.kind === "turn_refused" ? question : undefined;
-		});
-		await a.actOnItem({ id: quick.id, action: { kind: "answer", question: stop.id, choice: "run_anyway" } });
 		const pr = await until("pull request", async () => (await a.item(quick.id)).pullRequest);
 		// Named by the pull request's own title at the code host.
 		const title = github.pulls.find(p => p.number === pr.number)!.title;
@@ -195,12 +193,11 @@ async function run() {
 		for (const comment of jira.comments.filter(c => c.issue === "acme/101")) {
 			assert.match(jira.text(comment), /^Windlass:/);
 			assert.doesNotMatch(jira.text(comment), /i_[0-9a-f]{16}|\[windlass:/);
-			assert.match(
-				String((comment.properties[0]?.value as { key: string }).key),
-				/^(status|notice:ready:\d+|notice:question:.+)$/,
-			);
+			assert.match(String((comment.properties[0]?.value as { key: string }).key), /^(status|notice:ready:\d+)$/);
 		}
 
+		// Her own issue is not stopped for its text, so the question the notices are checked on is a turn its provider refused.
+		assigned.fields.summary += " (auth-fail)";
 		assigned.fields.issuetype.name = "Bug";
 		const assignment = {
 			...jira.event(assigned, hook),
@@ -209,11 +206,10 @@ async function run() {
 		};
 		assert.equal(await jira.post(url, assignment), true);
 		const failed = (await a.listItems()).find(i => i.origin?.jira?.id === assigned.id)!;
-		assert.equal(failed.state, "draft");
+		assert.notEqual(failed.state, "draft");
 		assert.equal(failed.mode, "single");
-		await a.actOnItem({ id: failed.id, action: { kind: "start" } });
 		const giveUp = async () => {
-			const q = await until("untrusted Jira input", async () => (await a.item(failed.id)).question);
+			const q = await until("the refused turn's question", async () => (await a.item(failed.id)).question);
 			assert.equal(q.kind, "turn_refused");
 			await a.actOnItem({ id: failed.id, action: { kind: "answer", question: q.id, choice: "give_up" } });
 		};
@@ -240,7 +236,7 @@ async function run() {
 		const stale = await site.internalGeneration(uid, assigned.id, Date.now() + 1);
 		assert.ok(stale.kind === "file");
 		await a.actOnItem({ id: failed.id, action: { kind: "retry" } });
-		// "Running again" stands only until the retried work says more: here the hardened sandbox refuses the issue's text again at once.
+		// "Running again" stands only until the retried work says more: here the turn is refused again at once.
 		await status(failed.id, /Status: (Running again \(retried by Ada\)\.|Waiting for an answer to a question )/);
 		await assert.rejects(site.internalReserveIssue(uid, assigned.id, "replacement", stale));
 		// Interrupt a separate filing after its reservation, before the work-item actor exists.
@@ -267,10 +263,7 @@ async function run() {
 		await assert.rejects(a.actOnItem({ id: failed.id, action: { kind: "retry" } }), { code: "item_conflict" });
 		assert.equal(await jira.post(url, jira.event(interrupted, hook, jira.bob)), true);
 		assert.equal(await site.internalActivateIssue(interrupted.id, uid, "i_0000000000000103", 1), false);
-		assert.equal(
-			(await b.listItems()).filter(i => i.origin?.jira?.id === interrupted.id && i.state === "draft").length,
-			1,
-		);
+		assert.equal((await b.listItems()).filter(i => i.origin?.jira?.id === interrupted.id).length, 1);
 		const page = { ended: true, source: "jira" as const, limit: 1 };
 		const [first] = await a.listItems(page),
 			[second] = await a.listItems({ ...page, before: { id: first.id, createdAt: first.createdAt } });
@@ -280,10 +273,7 @@ async function run() {
 		[hook, url] = [...jira.hooks][0];
 		const twin = jira.event(jira.issue("harbor", assigned.id, ["windlass"]), hook, jira.bob);
 		assert.equal(await jira.post(url, twin), true);
-		assert.equal(
-			(await b.listItems()).filter(i => i.origin?.jira?.id === assigned.id && i.state === "draft").length,
-			2,
-		);
+		assert.equal((await b.listItems()).filter(i => i.origin?.jira?.id === assigned.id).length, 2);
 
 		// The person who labels files in their own account: Ada labels on b's project and the item is a's.
 		const prompts = (key: string) =>
@@ -302,7 +292,89 @@ async function run() {
 		assert.deepEqual(filed.origin?.filer, { surface: "jira", externalUserId: "acct:ada", verified: true });
 		assert.equal((await b.listItems()).filter(i => i.origin?.jira?.id === "105").length, 0);
 		// Its comments are written by the project's owner, with b's connection.
-		assert.equal((await status(filed.id, /Status: Draft/)).author.accountId, jira.bob.accountId);
+		assert.equal((await status(filed.id, /Status: /)).author.accountId, jira.bob.accountId);
+		assert.equal(filed.origin?.jira?.trusted, true);
+
+		// Someone else's issue that Ada labels herself: their text, quoted, and her label is the choice to run it, so it
+		// starts and its first turn is not stopped; the item's log says who chose and when.
+		const { runAnywayWords } = await import("../server/src/factory/untrusted.js");
+		const bobs = jira.issue("harbor", "117", ["windlass"]);
+		bobs.fields.creator = jira.bob;
+		assert.equal(await jira.post(url, jira.event(bobs, hook, jira.ada)), true);
+		const theirs = (await a.listItems()).find(i => i.origin?.jira?.id === "117")!;
+		const bobSource = "Jira issue ENG-117 by Bob";
+		assert.deepEqual([theirs.origin?.jira?.trusted, theirs.fromOthers], [false, [bobSource]]);
+		assert.notEqual(theirs.state, "draft");
+		const theirView = await a.item(theirs.id);
+		assert.match(theirView.task.body, /> Print a greeting/);
+		const chose = theirView.events.filter(
+			e => e.said === runAnywayWords("windlass", [bobSource], "labelled this issue"),
+		);
+		assert.deepEqual(
+			chose.map(e => e.by),
+			[`person:${uid}`],
+			theirView.events.map(e => e.said).join(" | "),
+		);
+		assert.ok(chose[0]!.at > 0);
+		await until("someone else's issue runs its first turn without the stop", async () => {
+			const view = await a.item(theirs.id);
+			assert.notEqual(view.question?.kind, "turn_refused", view.question?.text);
+			// Plan first: the planner's turn ran on the issue's text and filed its plan.
+			return view.question?.kind === "plan_approval";
+		});
+		// Her own issue whose description someone else changed is not hers alone: someone else's text too.
+		const edited = jira.issue("harbor", "118", ["windlass"]);
+		jira.changelogs.set("harbor/118", [
+			{ author: jira.ada, items: [{ field: "labels" }] },
+			{ author: jira.bob, items: [{ field: "description" }] },
+		]);
+		assert.equal(await jira.post(url, jira.event(edited, hook, jira.ada)), true);
+		const changed = (await a.listItems()).find(i => i.origin?.jira?.id === "118")!;
+		assert.deepEqual([changed.origin?.jira?.trusted, changed.fromOthers], [false, ["Jira issue ENG-118 by Ada"]]);
+		// Others changing fields that are not its text leave it hers.
+		const relabelled = jira.issue("harbor", "119", ["windlass"]);
+		jira.changelogs.set("harbor/119", [{ author: jira.bob, items: [{ field: "labels" }, { field: "status" }] }]);
+		assert.equal(await jira.post(url, jira.event(relabelled, hook, jira.ada)), true);
+		const hers = (await a.listItems()).find(i => i.origin?.jira?.id === "119")!;
+		assert.deepEqual([hers.origin?.jira?.trusted, hers.fromOthers], [true, undefined]);
+		// A changelog that cannot be read proves nothing: her own issue reads as someone else's.
+		jira.changelogFailure = true;
+		try {
+			const unread = jira.issue("harbor", "122", ["windlass"]);
+			assert.equal(await jira.post(url, jira.event(unread, hook, jira.ada)), true);
+			assert.equal((await a.listItems()).find(i => i.origin?.jira?.id === "122")!.origin?.jira?.trusted, false);
+		} finally {
+			jira.changelogFailure = false;
+		}
+		// The reporter can be set to anyone: an issue someone else created with her as its reporter is not hers.
+		const reported = jira.issue("harbor", "121", ["windlass"]);
+		Object.assign(reported.fields, { creator: jira.bob, reporter: jira.ada });
+		assert.equal(await jira.post(url, jira.event(reported, hook, jira.ada)), true);
+		const notHers = (await a.listItems()).find(i => i.origin?.jira?.id === "121")!;
+		assert.deepEqual([notHers.origin?.jira?.trusted, notHers.fromOthers], [false, ["Jira issue ENG-121 by Bob"]]);
+		// Assigning a teammate's issue to the account that connected Jira is taking it as ordinary work, not a choice to
+		// run it: a draft, with no choice recorded. Start, pressed by the person in Windlass, is the choice.
+		const taken = jira.issue("harbor", "120", [], true);
+		taken.fields.assignee = jira.bob;
+		const selfAssigned = {
+			...jira.event(taken, hook, jira.bob),
+			webhookEvent: "jira:issue_updated",
+			changelog: { items: [{ field: "assignee", from: null, to: jira.bob.accountId }] },
+		};
+		assert.equal(await jira.post(url, selfAssigned), true);
+		const draft = (await b.listItems()).find(i => i.origin?.jira?.id === "120")!;
+		assert.deepEqual([draft.state, draft.origin?.jira?.trusted], ["draft", false]);
+		const chosen = /your choice to run text from someone else/;
+		assert.ok(!(await b.item(draft.id)).events.some(e => chosen.test(e.said)));
+		const begun = await b.actOnItem({ id: draft.id, action: { kind: "start" } });
+		assert.equal(
+			begun.events.filter(
+				e => e.said === runAnywayWords("windlass", ["Jira issue ENG-120 by Ada"], "started this item"),
+			).length,
+			1,
+			begun.events.map(e => e.said).join(" | "),
+		);
+		await b.actOnItem({ id: draft.id, action: { kind: "cancel" } });
 		// Unlinking makes Ada unlinked again.
 		assert.deepEqual((await a.unlinkAccount({ surface: "jira", tenant: "atlassian" })).accounts, []);
 		const after = jira.issue("harbor", "106", ["windlass"]);

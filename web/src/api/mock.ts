@@ -13,6 +13,7 @@ import { cleanDefaults, DefaultsProblem } from "../../../server/src/repository-d
 import { changedPlace, changesPlace, placeProblem, savedPlace } from "../../../server/src/factory/default-place";
 import { PAY_WITH_HARNESSES, payWithPatchOf, PayWithProblem } from "../../../server/src/pay-with.js";
 import { pageOf } from "../../../server/src/actors/agent-session/pages.js";
+import { runAnywayWords, stopReason, untrustedWords, sessionWords } from "../../../server/src/factory/untrusted.js";
 import type { AccountDefaultsPatch, RepositoryDefaultsPatch } from "@contract";
 import { shiftMonths } from "../../../server/src/billing/meter.js";
 import { machineDetails } from "../../../server/src/machines/details.js";
@@ -174,6 +175,8 @@ import {
 	type SlackStatus,
 	type SlackMapping,
 	type LinearTeamList,
+	type OthersTextChoice,
+	type OthersTextQuestion,
 } from "@contract";
 import {
 	PlatformError,
@@ -1001,6 +1004,8 @@ interface MockSession {
 	question: PendingQuestion | null;
 	/** The agent's open `request_secret` (`SessionSnapshot.secretRequest`): a person's own session only; an item's asks on the item. Closed when a turn starts. */
 	secretRequest?: SecretRequest & { id: string };
+	/** The session's open question about text from someone else (`SessionSnapshot.othersText`). */
+	othersText?: OthersTextQuestion;
 	/** Declines the question when nobody answers it. */
 	questionTimer: ReturnType<typeof setTimeout> | null;
 	/** Carries the turn on once the question is answered. */
@@ -4300,6 +4305,35 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			mailing.seq = mailing.timeline.length;
 			mailing.secretRequest = secretRequest;
 		}
+		// One whose pull request a teammate commented on: their feedback waits for the person's choice to run it.
+		const reviewed = history(
+			"berth-labels",
+			"Rename the berth labels",
+			"docker-hardened",
+			12 * MINUTE,
+			[{ text: "Rename the berth labels in the list to match the harbour map.", script: "steps", effort: "low" }],
+			{ sandbox: "paused", repository: sessionRepository("acme", "harbor") },
+		);
+		const reviewedEnd = reviewed.timeline.at(-1);
+		if (reviewedEnd) {
+			const sources = [untrustedWords.feedback("@lin-ops")];
+			const othersText = {
+				id: `${reviewedEnd.turn}:${reviewed.timeline.length + 1}`,
+				sources,
+				text: stopReason("windlass", sources, "session"),
+			};
+			reviewed.timeline.push({
+				seq: reviewed.timeline.length + 1,
+				at: reviewedEnd.at + 60_000,
+				turn: reviewedEnd.turn,
+				kind: "platform",
+				level: "warn",
+				text: sessionWords.asked(sources),
+				othersText,
+			});
+			reviewed.seq = reviewed.timeline.length;
+			reviewed.othersText = othersText;
+		}
 		// And one with no repository: what it is given is saved for the account, so every agent of the person would have it.
 		const pinging = history(
 			"build-ping",
@@ -7064,6 +7098,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		pending: [...session.pending],
 		question: session.question,
 		...(!session.summary.item && session.secretRequest && { secretRequest: session.secretRequest }),
+		...(!session.summary.item && session.othersText && { othersText: session.othersText }),
 		...(session.summary.place.kind === "machine" ? { machine: session.machine?.reach ?? null } : {}),
 	});
 
@@ -7584,6 +7619,25 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				save(repositoryId, request.name);
 				const text = `${request.name} is now set in your environment.`;
 				await api.prompt({ text });
+			},
+			async answerOthersText(input: { id: string; choice: OthersTextChoice }): Promise<void> {
+				await latency(180);
+				const { session } = find();
+				const asked = session.othersText;
+				// As the server: only the open question is answered, by one of its two choices.
+				if (!asked || asked.id !== input.id || (input.choice !== "run_anyway" && input.choice !== "leave"))
+					throw new PlatformError("user", "That question is no longer open.", { reason: "no_question" });
+				delete session.othersText;
+				store(session, {
+					turn: session.summary.turns,
+					kind: "platform",
+					level: "info",
+					text:
+						input.choice === "run_anyway"
+							? runAnywayWords("windlass", asked.sources, undefined, "session")
+							: sessionWords.left(asked.sources),
+					othersText: { ...asked, answer: input.choice },
+				});
 			},
 			async forgetServer(name: string): Promise<SessionServers> {
 				const forced = nextServers === "forget";

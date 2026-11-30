@@ -1,7 +1,8 @@
 /**
  * The work item a webhook delivery becomes: a title, the sender's fields and its JSON as quoted text, and the key
  * that makes a repeat of the same alert the same filing. All of it is the sender's text: bounded, without hidden
- * characters, quoted, and filed as untrusted (sources/registry.ts `webhook`).
+ * characters and quoted. A delivery signed with the owner's secret is filed as their own text; an unsigned one as
+ * text from someone else (sources/registry.ts `ownFiling`).
  */
 
 import { createHash } from "node:crypto";

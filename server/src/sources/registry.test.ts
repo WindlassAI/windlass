@@ -46,7 +46,6 @@ test("someone else's filing is named as before, and is third-party", () => {
 		untrustedWords.source("jira", "PROJ_X-7", "Ada"),
 		untrustedWords.source("slack"),
 		untrustedWords.source("webhook", "“Sentry prod”"),
-		untrustedWords.gitlabNote("99"),
 	];
 	assert.deepEqual(words, [
 		"issue #12 by @octo",
@@ -55,7 +54,6 @@ test("someone else's filing is named as before, and is third-party", () => {
 		"Jira issue PROJ_X-7 by Ada",
 		"a Slack request",
 		"the webhook “Sentry prod”",
-		"GitLab note 99",
 	]);
 	assert.deepEqual(thirdParty([...words, " a Slack request ", "GitHub feedback from @a", "CI logs of abc1234"]), [
 		...words,

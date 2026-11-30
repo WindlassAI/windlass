@@ -12,6 +12,7 @@ import type { ChoiceId, FeaturePlan, ItemQuestion } from "../contract.js";
 import { CHOICES, REVIEW_ASKS } from "../factory/answered.js";
 import { spellUsd } from "../factory/budget.js";
 import { openPlanQuestions } from "../factory/feature-plan.js";
+import { COVERS } from "../factory/untrusted.js";
 import { sourceCaps } from "./registry.js";
 import type { Resolution } from "./updates.js";
 import { stopWords } from "./wording.js";
@@ -116,7 +117,12 @@ export function askWords(
 		}
 		case "branch_push":
 			return words(
-				`${safe && question.push?.author ? `${safe(question.push.author)} pushed` : "Someone pushed"} to the branch Windlass works on. Decide how the work goes on.`,
+				`${safe && question.push?.author ? `${safe(question.push.author)} pushed` : "Someone pushed"} to the branch Windlass works on. Decide how the work goes on.${
+					// The item's own question says so for someone else's push (blueprint.ts `branchPushed`).
+					question.text.endsWith(COVERS.item)
+						? ` Continuing runs their commit, text from someone else. ${COVERS.item}`
+						: ""
+				}`,
 			);
 		case "push_ci":
 			return words(`${capital(ci)} failed after a push to ${request}. Decide whether the agent fixes it.`);
