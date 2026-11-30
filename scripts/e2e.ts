@@ -916,8 +916,6 @@ async function main(server: Server | null): Promise<void> {
 	// --- platform ---------------------------------------------------------------------------------
 
 	let availableProfile = "docker-hardened";
-	/** Whether that profile holds every command of the agent in Windlass's sandbox: there the account's secrets are given to MCP servers. */
-	let commandsSandboxed = true;
 	let models: string[] = [];
 	await check("platform info over HTTP, from any server, with no actor", async () => {
 		const response = await platformInfo();
@@ -944,7 +942,6 @@ async function main(server: Server | null): Promise<void> {
 				"windlassVersion is null: is the sandbox image built?",
 			);
 		availableProfile = first.id;
-		commandsSandboxed = false;
 		if (OWN_SERVER) {
 			// The information is no actor's: none named "platform" exists, whoever asked.
 			const listed = (await (await controlPlane("/actors?namespace=default&name=platform")).json()) as {
@@ -1265,33 +1262,25 @@ async function main(server: Server | null): Promise<void> {
 		return "profile, model, repository address";
 	});
 
-	await check("Windlass refuses full on a command-sandbox profile at creation", async () => {
-		return await refused(() => userConn.createSession({ mode: "full" }), "bad_input");
+	await check("Windlass refuses a mode it does not offer at creation", async () => {
+		return await refused(() => userConn.createSession({ mode: "auto" }), "bad_input");
 	});
 
-	for (const [profile, expected] of [
-		["docker-hardened", "auto"],
-		["docker-hardened", "full"],
-	] as const) {
-		await check(`Windlass offers ask and ${expected} on ${profile} and validates changes`, async () => {
-			const made = await userConn.createSession({ profile });
-			try {
-				assert(
-					made.mode === expected && plain(made.availableModes.map(m => m.id)) === plain(["ask", expected]),
-					plain(made),
-				);
-				const agent = client.agentSession.get([uid, made.id], { params: { token } });
-				await refused(() => agent.setMode({ mode: expected === "auto" ? "full" : "auto" }), "bad_input");
-				assert(
-					(await agent.setMode({ mode: "ask" })).mode === "ask" && (await agent.snapshot()).summary.mode === "ask",
-					"mode was not saved",
-				);
-				return `default ${expected}, saved ask`;
-			} finally {
-				await userConn.deleteSession(made.id);
-			}
-		});
-	}
+	await check("Windlass offers ask and full, starts on full, and validates changes", async () => {
+		const made = await userConn.createSession({});
+		try {
+			assert(made.mode === "full" && plain(made.availableModes.map(m => m.id)) === plain(["ask", "full"]), plain(made));
+			const agent = client.agentSession.get([uid, made.id], { params: { token } });
+			await refused(() => agent.setMode({ mode: "auto" }), "bad_input");
+			assert(
+				(await agent.setMode({ mode: "ask" })).mode === "ask" && (await agent.snapshot()).summary.mode === "ask",
+				"mode was not saved",
+			);
+			return "default full, saved ask";
+		} finally {
+			await userConn.deleteSession(made.id);
+		}
+	});
 
 	let session: SessionSummary | null = null;
 	await check("createSession", async () => {
@@ -2609,12 +2598,10 @@ async function main(server: Server | null): Promise<void> {
 					asked.choices[0].remembers?.includes("30 days") && asked.choices[1].remembers === null,
 					`remembers: ${plain(asked.choices.map(choice => choice.remembers))}`,
 				);
-				// The fake profile is the one whose commands Windlass sandboxes: the question says what the server can do that they cannot.
+				// The server runs where the agent's commands run, and the question says it has what they have.
 				assert(
 					asked.details.length === 3 &&
-						/outside Windlass's sandbox around commands: unlike the agent's commands, it has the network/.test(
-							asked.details[0],
-						),
+						/as the agent's commands do here: like them, it has the network/.test(asked.details[0]),
 					`details: ${plain(asked.details)}`,
 				);
 				assert(
@@ -2726,7 +2713,8 @@ async function main(server: Server | null): Promise<void> {
 				const asked = await askAbout("try (mcp-env)");
 				assert(plain(asked.server?.unset) === plain(["HARBOR_TOKEN"]), `unset: ${plain(asked.server?.unset)}`);
 				// The session has no repository to save a secret for; a secret of the account would set the variable: any, where its sandbox gives them all to MCP servers.
-				const remedy = `A variable is set by saving a secret for a repository of your GitHub connection, and this session is not on one. ${commandsSandboxed ? "A secret of your account under that name, saved in your settings, sets it for MCP servers too." : "A secret of your account under that name, saved in your settings, sets it for MCP servers in this sandbox if it is also for the agent's commands."}`;
+				const remedy =
+					"A variable is set by saving a secret for a repository of your GitHub connection, and this session is not on one. A secret of your account under that name, saved in your settings, sets it for MCP servers too.";
 				assert(
 					asked.details.length === 4 &&
 						asked.details[3] ===
@@ -4475,7 +4463,7 @@ async function submissionChecks(
 	const launched = key();
 	const once = key();
 	const steer = key();
-	const made = await user.createSession({ profile: profile as never, title: "Sent twice", idempotencyKey: launched });
+	const made = await user.createSession({ title: "Sent twice", idempotencyKey: launched });
 	const handle = client.agentSession.get([uid, made.id], { params: { token } });
 	const watch = new Watch(client, uid, made.id, token);
 	await watch.conn.snapshot();
@@ -4548,7 +4536,7 @@ async function submissionChecks(
 					"idempotency_key_reused",
 				);
 				await refused(
-					() => user.createSession({ profile: profile as never, title: "Another one", idempotencyKey: launched }),
+					() => user.createSession({ title: "Another one", idempotencyKey: launched }),
 					"idempotency_key_reused",
 				);
 				await refused(

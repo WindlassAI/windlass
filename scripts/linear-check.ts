@@ -918,6 +918,18 @@ async function run() {
 			}
 		});
 
+		/**
+		 * A Linear issue's text is someone else's until its history shows otherwise, and every agent runs its commands
+		 * directly: the item's first turn stops and asks. Its owner runs it anyway, as they would after reading the issue.
+		 */
+		const runAnyway = async (id: string) => {
+			const stop = await until("the stop for someone else's text", async () => {
+				const question = (await owner.item(id)).question;
+				return question?.kind === "turn_refused" ? question : undefined;
+			});
+			assert.deepEqual(stop.choices.map(choice => choice.id).sort(), ["give_up", "run_anyway"]);
+			await owner.actOnItem({ id, action: { kind: "answer", question: stop.id, choice: "run_anyway" } });
+		};
 		const ensureWritebackMapping = async () => {
 			if ((await owner.linear()).state !== "connected")
 				await owner.linearComplete(ticketFrom(await callback(await begin())));
@@ -936,6 +948,7 @@ async function run() {
 				const { itemId } = await qualifying(payload);
 				const id = itemId!;
 				await owner.actOnItem({ id, action: { kind: "start" } });
+				await runAnyway(id);
 				const pr = await until(
 					"the Linear item's pull request",
 					async () => (await owner.item(id)).pullRequest,
@@ -988,7 +1001,7 @@ async function run() {
 			"writeback asks the question in plain words with its choices, adds the answer under it, and reports each stop, a second one after a retry too",
 			async () => {
 				await ensureWritebackMapping();
-				try {
+				{
 					const { issue, payload } = created(eng, { labels: ["windlass:quick"] });
 					const { itemId } = await qualifying(payload);
 					const id = itemId!;
@@ -1019,8 +1032,6 @@ async function run() {
 						}
 					}
 					assert.equal(issue.stateType, "started");
-				} finally {
-					// Nothing to put back: no default was saved for this.
 				}
 			},
 		);
@@ -1031,8 +1042,11 @@ async function run() {
 			const { itemId } = await qualifying(payload);
 			const id = itemId!;
 			await owner.actOnItem({ id, action: { kind: "start" } });
-			const plan = await until("first plan approval", async () => (await owner.item(id)).question);
-			assert.equal(plan.kind, "plan_approval");
+			await runAnyway(id);
+			const plan = await until("first plan approval", async () => {
+				const question = (await owner.item(id)).question;
+				return question?.kind === "plan_approval" ? question : undefined;
+			});
 			await owner.actOnItem({
 				id,
 				action: { kind: "answer", question: plan.id, choice: "revise", note: "Clarify the scope." },
@@ -1070,6 +1084,7 @@ async function run() {
 			linear.graphqlFailure = 503;
 			try {
 				await owner.actOnItem({ id, action: { kind: "start" } });
+				await runAnyway(id);
 				await until("a PR while Linear is down", async () => (await owner.item(id)).pullRequest, 45_000);
 				await owner.actOnItem({ id, action: { kind: "cancel" } });
 				assert.equal((await owner.item(id)).state, "cancelled");

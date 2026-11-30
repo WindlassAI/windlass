@@ -2,7 +2,7 @@
  * The question about a project's MCP server, against a real Windlass. Run with:
  *
  *   cd server && npx tsx ../scripts/mcp-check.ts
- *   Add --report to check only the platform's own tools (its host tools) in both Docker profiles, and
+ *   Add --report to check only the platform's own tools (its host tools), and
  *   --image <tag> to run against another sandbox image (one with an unreleased Windlass, say).
  *
  * It makes sandboxes on local Docker, puts the small repository of fixtures/mcp-repo into their
@@ -17,11 +17,11 @@
  *   - that approving starts it, that the model's first request of that turn has its tools, and that
  *     the model calls one in that turn and in a later message, without being asked again;
  *   - that the server reaches what the platform's question says it reaches: the network and Windlass's
- *     data directory, where a command the agent runs in Windlass's sandbox reaches neither;
+ *     data directory, as a command the agent runs reaches both (no command sandbox is in the image);
  *   - that a changed definition is asked about again;
  *   - that a definition which reads a variable that is not set is named in the question, and reported
  *     with Windlass's own sentence when it is approved all the same;
- *   - where an approval is remembered on Docker (the user's data volume, so the user's other sessions);
+ *   - where Windlass remembers an approval on Docker (the session's own data volume, so no other session);
  *   - what the layer says of the project's servers as a turn goes (`onServers`), which is what a
  *     session's panel lists;
  *   - and the platform's own memory of an approval (server/src/server-approvals.ts), where each sandbox
@@ -373,9 +373,8 @@ const asked = (found: TurnRun, callId: string) =>
 	found.events.some(e => e.type.startsWith("approval.") && dataOf(e).callId === callId);
 
 /**
- * The platform's own tools as Windlass's host tools, in a profile where Windlass asks before risky
- * calls (`docker-windlass-sandbox`, approval "auto") and in one where it does not (`docker-hardened`,
- * "full"). The callbacks stand in for the session's (agent-session.ts), which decide and do the work;
+ * The platform's own tools as Windlass's host tools, where Windlass runs commands without asking
+ * (`docker-hardened`, "full"). The callbacks stand in for the session's (agent-session.ts), which decide and do the work;
  * what is shown here is Windlass's side and the layer's: which tools a turn is offered, that no call
  * is asked about or refused for want of a person, that each callback is called once with what the
  * model wrote, and that its answer is the call's result.
@@ -473,7 +472,7 @@ async function checkPlatformTools(profile: SandboxProfileId): Promise<void> {
 
 	// A person's turn: attended. The platform's publish asks the person itself, inside the call; Windlass asks nothing.
 	const published: Record<string, unknown>[] = [];
-	const wait = profile === "docker-hardened" ? 65_000 : 2_000;
+	const wait = 65_000;
 	const person = await turn(
 		handle,
 		"Publish, then push.",
@@ -624,7 +623,7 @@ async function checkOtherServers(): Promise<void> {
 		project: projectOf({ sessionId: "mcp-strict", repoUrl: null }),
 	};
 
-	await section("docker-windlass-sandbox: the question, and both answers", async () => {
+	await section("the question, and both answers", async () => {
 		const handle = await sandbox(uid, "docker-hardened", "mcp-strict");
 
 		// Nobody can be asked: the layer asks Windlass nothing, and the server stays stopped.
@@ -727,9 +726,9 @@ async function checkOtherServers(): Promise<void> {
 			outputOf(approved, "a1").split("\n").at(-1),
 		);
 		expect(
-			"in this profile Windlass asks before each call of an MCP tool, through the question the platform already puts",
-			approved.toolQuestions.length === 1 && approved.toolQuestions[0]?.title === "Allow the MCP tool harbor/berth?",
-			approved.toolQuestions[0]?.title,
+			"Windlass runs that first call of the approved server's tool without a question: nothing from outside is in the conversation yet",
+			approved.toolQuestions.length === 0,
+			approved.toolQuestions.map(question => question.title).join(" | "),
 		);
 		const ran = approved.servers.at(-1)?.[0];
 		expect(
@@ -795,14 +794,14 @@ async function checkOtherServers(): Promise<void> {
 		);
 		expect("the approved server can reach the network", reach.includes("network: reachable"));
 		expect(
-			"a command in the same turn has no network and cannot see the data directory or the token fixture",
-			command.includes("NET_BLOCKED") && command.includes("DATA_HIDDEN") && command.includes("TOKEN_HIDDEN"),
+			"a command in the same turn runs directly in the container, as the server does: with the network, the data directory and the token fixture",
+			command.includes("NET_OK") && command.includes("DATA_READABLE") && command.includes("TOKEN_READABLE"),
 			command.trim().split("\n").join(" | "),
 		);
 		await handle.run(`rm -f /dev/shm/access-token-mcp-check.json`);
 	});
 
-	await section("docker-windlass-sandbox: a changed definition, and a variable that is not set", async () => {
+	await section("a changed definition, and a variable that is not set", async () => {
 		const handle = (await layer.sandboxes.connect([...created][0] ?? "")) as DockerSandboxHandle;
 
 		await define(handle, { command: "python3", args: ["tools/harbor_mcp.py", "--berths", "12 or more"] });
@@ -874,7 +873,7 @@ async function checkOtherServers(): Promise<void> {
 		);
 	});
 
-	await section("where an approval is remembered on Docker", async () => {
+	await section("where Windlass remembers an approval on Docker", async () => {
 		const first = (await layer.sandboxes.connect([...created][0] ?? "")) as DockerSandboxHandle;
 		const kept = await first.run(
 			`grep -l 'mcp-server:harbor:${approvedPrint}' ${DATA_DIR}/approvals/*.json | wc -l; grep -h '"workspace"' ${DATA_DIR}/approvals/*.json | sort -u`,
@@ -892,8 +891,9 @@ async function checkOtherServers(): Promise<void> {
 			first.container,
 		]);
 		expect(
-			"which on Docker is the user's volume, not the session's container",
-			mounts.stdout.trim() === `wlp-user-${uid}:${DATA_DIR}`,
+			"which on Docker is the session's own data volume, not one the user's sessions share",
+			new RegExp(`^wlp-session-data-\\S+:${DATA_DIR}$`).test(mounts.stdout.trim()) &&
+				!mounts.stdout.includes("wlp-user-"),
 			mounts.stdout.trim(),
 		);
 
@@ -905,8 +905,8 @@ async function checkOtherServers(): Promise<void> {
 			{ server: () => false },
 		);
 		expect(
-			"so another session of the same user, with the same definition, is not asked and has the server",
-			same.asked.length === 0 && mcpOutcome(same, "o1") === "result",
+			"so another session of the same user, with the same definition, is asked: the platform's own memory is what spares the question (below)",
+			same.asked.length === 1 && mcpOutcome(same, "o1") === "refused",
 			outputOf(same, "o1").split("\n").at(-1),
 		);
 
@@ -1301,7 +1301,7 @@ async function checkOtherServers(): Promise<void> {
 		},
 	);
 
-	await section("docker-hardened: the same question where commands are not sandboxed", async () => {
+	await section("the same question in another user's sandbox, and what the server and a command reach", async () => {
 		const handle = await sandbox(uidOther, "docker-hardened", "mcp-hardened");
 		const found = await turn(
 			handle,
@@ -1485,9 +1485,12 @@ async function checkOtherServers(): Promise<void> {
 				asked.asked.length === 0 && own?.origin === "user" && own.state === "running",
 				JSON.stringify(own),
 			);
+			// Windlass runs commands and tools without asking until content from outside is in the conversation: the
+			// first call's result is such content, so from the second call on it asks.
 			expect(
-				"with the setting off, each call of its tool is put to the user, and runs when allowed",
-				asked.toolQuestions.length === 2 &&
+				"with the setting off, the first call runs unasked and the second, after the server's result, is put to the user, and runs when allowed",
+				asked.toolQuestions.length === 1 &&
+					asked.toolQuestions[0]?.callId === "o2" &&
 					asked.unasked.length === 0 &&
 					ran(asked) &&
 					outcomeOf(asked) === "succeeded",
@@ -1499,7 +1502,7 @@ async function checkOtherServers(): Promise<void> {
 				windlassSessionId: asked.result.windlassSessionId ?? undefined,
 			});
 			expect(
-				"with it on, nobody is asked and both calls run",
+				"with it on, in that session (which now holds the server's results), nobody is asked and both calls run",
 				unaskedRun.toolQuestions.length === 0 && ran(unaskedRun) && outcomeOf(unaskedRun) === "succeeded",
 				`${unaskedRun.toolQuestions.length} question(s); ${outputOf(unaskedRun, "o1")} | ${outputOf(unaskedRun, "o2")}`,
 			);
@@ -1524,8 +1527,8 @@ async function checkOtherServers(): Promise<void> {
 				JSON.stringify(tainted),
 			);
 
-			// An item's turn, in a session not yet tainted: the first call is answered for the user; its result taints the session part way
-			// through the turn, and from then on the layer answers for nobody, so the second call is put to the item's question (here, allowed).
+			// An item's turn, in a session not yet tainted: Windlass runs the first call without asking anyone; its result taints the session
+			// part way through the turn, and from then on the layer answers for nobody, so the second call is put to the item's question (here, allowed).
 			const fresh = await sandbox(uid, "docker-hardened", "mcp-own-taint");
 			await fresh.writeTextFile("/workspace/.windlass/config.json", none);
 			const item = await turn(fresh, "Find berths for Ada and Bo", twoCalls(), {
@@ -1536,8 +1539,9 @@ async function checkOtherServers(): Promise<void> {
 			expect(
 				"an item's turn: once Windlass says the session is tainted, part way through the turn, the call after it is asked, not answered unasked",
 				taintAt >= 0 &&
-					JSON.stringify(allowed(item)) === JSON.stringify(["o1:tracker/berth"]) &&
+					allowed(item).length === 0 &&
 					item.toolQuestions.length === 1 &&
+					item.toolQuestions[0]?.callId === "o2" &&
 					ran(item),
 				`taint at ${taintAt}; answered ${answers(item).join(", ")}; unasked ${allowed(item).join(", ")}; ${item.toolQuestions.length} question(s)`,
 			);
@@ -1597,8 +1601,11 @@ async function checkOtherServers(): Promise<void> {
 				`${theirs.asked.length} question(s) about the server; ${JSON.stringify(named)}`,
 			);
 			expect(
-				"and the setting does not cover it: each call of its tool is put to the user",
-				theirs.toolQuestions.length === 2 && theirs.unasked.length === 0 && ran(theirs),
+				"and the setting does not cover it: the call Windlass asks about, after the first result, is put to the user",
+				theirs.toolQuestions.length === 1 &&
+					theirs.toolQuestions[0]?.callId === "o2" &&
+					theirs.unasked.length === 0 &&
+					ran(theirs),
 				`${theirs.toolQuestions.length} question(s); told of ${allowed(theirs).join(", ") || "none"}`,
 			);
 			// Named by the repository exactly as the user defines it, Windlass starts it on the user's own word and still says it is the project's: not covered either.
@@ -1617,21 +1624,12 @@ async function checkOtherServers(): Promise<void> {
 				`${same.asked.length} question(s) about the server; ${same.toolQuestions.length} about its calls`,
 			);
 
-			// Where commands are not sandboxed Windlass runs the first call unasked and asks from the first result on: the setting answers there too.
-			const hardened = await sandbox(uid, "docker-hardened", "mcp-own-hardened");
+			// In a session that holds nothing from outside yet, the setting answers what Windlass asks: the second call.
+			const hardened = await sandbox(uid, "docker-hardened", "mcp-own-quiet");
 			await hardened.writeTextFile("/workspace/.windlass/config.json", none);
-			const plainRun = await turn(hardened, "Find berths for Ada and Bo", twoCalls(), { own: [tracker] });
+			const quietRun = await turn(hardened, "Find berths for Ada and Bo", twoCalls(), { own: [quiet] });
 			expect(
-				"docker-hardened, setting off: the first call runs unasked and the second, after the server's result, is put to the user",
-				plainRun.toolQuestions.length === 1 && plainRun.toolQuestions[0]?.callId === "o2" && ran(plainRun),
-				`${plainRun.toolQuestions.map(question => question.callId).join(", ")}`,
-			);
-			const quietRun = await turn(hardened, "Find berths for Ada and Bo again", twoCalls(), {
-				own: [quiet],
-				windlassSessionId: plainRun.result.windlassSessionId ?? undefined,
-			});
-			expect(
-				"docker-hardened, setting on: nobody is asked, and the layer answered what Windlass asked",
+				"a new session with the setting on: nobody is asked, and the layer answered what Windlass asked",
 				quietRun.toolQuestions.length === 0 &&
 					quietRun.unasked.length >= 1 &&
 					quietRun.unasked.length === answers(quietRun).length &&
@@ -1645,8 +1643,7 @@ async function checkOtherServers(): Promise<void> {
 async function main(): Promise<void> {
 	info(`Windlass in ${IMAGE_USED}: ${(await layer.windlass.version()) ?? "unknown"}; run ${run}`);
 	if (!process.argv.includes("--report")) await checkOtherServers();
-	for (const profile of ["docker-hardened", "docker-hardened"] as const)
-		await section(`${profile}: the platform's own tools`, () => checkPlatformTools(profile));
+	await section("the platform's own tools", () => checkPlatformTools("docker-hardened"));
 	await section("a call the platform does not answer in time", () => checkUnanswered());
 	await section("a sandbox without host tools", checkMissingHostTools);
 	await section("cleanup", async () => {

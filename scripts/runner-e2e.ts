@@ -814,7 +814,10 @@ async function linkChecks(): Promise<void> {
 				report: {
 					kind: "report",
 					docker: { ok: true },
-					commandSandbox: { ok: false, reason: "Bubblewrap could not start" },
+					commandSandbox: {
+						ok: false,
+						reason: "This runner makes no command sandbox: commands run directly in the container.",
+					},
 					freeDiskBytes: 10e9,
 					sandboxes: [],
 				},
@@ -882,12 +885,11 @@ async function claudeChecks(
 ) {
 	const runner = new StandInRunner(ORIGIN, ENDPOINT, { claude: true, stateDir });
 	const user = client.user.get([uid], { params: { token } });
-	const profile = "docker-hardened" as const;
 	await runner.pair(user);
 	try {
 		await runner.connectControl();
 		const place = { kind: "machine" as const, machineId: runner.id.machineId };
-		const launch = { place, profile, harness: "claude" } as const;
+		const launch = { place, harness: "claude" } as const;
 		await until("the second machine's report", async () =>
 			(await user.machines()).find(m => m.machineId === place.machineId && m.profile !== null),
 		);
@@ -920,21 +922,27 @@ async function claudeChecks(
 				return await ready();
 			});
 		try {
-			await check("Claude launch accepts only an offering machine and the hardened profile", async () => {
-				const refused = await Promise.all([
-					refusal(user.createSession({ ...launch, place: { kind: "hosted" } })),
-					refusal(user.createSession({ ...launch })),
-					refusal(user.createSession({ ...launch, place: windlassPlace })),
-				]);
-				assert(refused.join() === "profile_unavailable,bad_input,bad_input", refused.join(", "));
-				assert(
-					session.harness === "claude" &&
-						session.model === "default" &&
-						(await snapshot()).summary.harness === "claude",
-					"wrong harness or initial model",
-				);
-				return refused.join(", ");
-			});
+			await check(
+				"Claude launch accepts only a machine that offers it, and reads no profile a client names",
+				async () => {
+					const refused = await Promise.all([
+						refusal(user.createSession({ ...launch, place: { kind: "hosted" } })),
+						refusal(user.createSession({ ...launch, place: windlassPlace })),
+					]);
+					assert(refused.join() === "profile_unavailable,bad_input", refused.join(", "));
+					// A profile a client still names is not read: the launch is taken in the machine's one profile.
+					const named = await user.createSession({ ...launch, profile: "docker-windlass-sandbox" as never });
+					assert(named.profile === "docker-hardened" && named.harness === "claude", JSON.stringify(named));
+					await user.deleteSession(named.id);
+					assert(
+						session.harness === "claude" &&
+							session.model === "default" &&
+							(await snapshot()).summary.harness === "claude",
+						"wrong harness or initial model",
+					);
+					return refused.join(", ");
+				},
+			);
 			await check("Claude creation refuses an unknown reported model with bad_input", async () => {
 				const options = {
 					defaultModel: "opus",
@@ -1471,7 +1479,7 @@ async function claudeChecks(
 				},
 			);
 			await check("Windlass and Claude on the same stand-in retain their respective event kinds", async () => {
-				const other = await user.createSession({ place, profile });
+				const other = await user.createSession({ place });
 				const seen = new Watch(client, uid, other.id, token);
 				try {
 					const { turn } = await seen.conn.prompt({ text: "Write the primes" });
@@ -1489,7 +1497,7 @@ async function claudeChecks(
 				return "both engines isolated";
 			});
 			await check("Windlass sends the selected approval on open and resume", async () => {
-				const other = await user.createSession({ place, profile, mode: "ask" });
+				const other = await user.createSession({ place, mode: "ask" });
 				const seen = new Watch(client, uid, other.id, token);
 				try {
 					for (const [method, expected] of [
@@ -1529,7 +1537,6 @@ async function claudeChecks(
 					...raw,
 					place: { kind: "hosted" },
 					mode: "single",
-					profile,
 					start: true,
 				});
 				assert(waiting.question?.kind === "run_place" && waiting.awaitingPlace, "missing placement question");
@@ -1538,24 +1545,13 @@ async function claudeChecks(
 					"started a builder on an unavailable placement",
 				);
 				await user.actOnItem({ id: waiting.id, action: { kind: "cancel" } });
-				// An isolation the agent never runs in is refused where it is chosen, not filed to wait for it.
-				const before = (await user.listItems()).length;
-				const strict = await user.createItem({ ...raw, place, mode: "single", start: true }).then(
-					() => null,
-					(error: Error & { code?: string }) => error,
-				);
-				assert(
-					strict?.code === "bad_input" && /runs only in Open isolation on/.test(strict.message),
-					`Strict was not refused at filing: ${strict?.code} ${strict?.message}`,
-				);
-				assert((await user.listItems()).length === before, "a refused filing left an item");
 				const planFirst = await user.createItem({ ...raw, place, mode: "orchestrate", start: false });
 				assert(
 					planFirst.mode === "orchestrate" && planFirst.resolved?.agent === "claude",
 					"A Plan-first item was not planned by the agent that builds it",
 				);
 				await user.actOnItem({ id: planFirst.id, action: { kind: "cancel" } });
-				const item = await user.createItem({ ...raw, place, mode: "single", profile });
+				const item = await user.createItem({ ...raw, place, mode: "single" });
 				const builder = (await user.listSessions()).find(s => s.id === item.sessionId);
 				assert(
 					item.agent?.harness === "claude" &&
@@ -1841,7 +1837,7 @@ async function main(): Promise<void> {
 				},
 			);
 			await check("Codex refuses a forged sandbox mode and prompts with the machine login command", async () => {
-				const launch = { place, profile: "docker-hardened" as const, harness: "codex" as const };
+				const launch = { place, harness: "codex" as const };
 				assert(
 					(await refusal(user.createSession({ ...launch, mode: "workspace-write" }))) === "bad_input",
 					"forged launch mode accepted",
@@ -1863,21 +1859,11 @@ async function main(): Promise<void> {
 				}
 				return "restricted mode refused at create and setMode, signed-out turn refused";
 			});
-			await check("Codex keeps a saved restricted mode when the machine loses its inner sandbox", async () => {
-				const report = runner.fake.report;
-				const codex = report.harnesses!.find(h => h.id === "codex")!;
-				report.allowedProfiles = ["docker-hardened", "docker-hardened"];
-				codex.modes = ["agent-full-access", "workspace-write"];
-				codex.signIn = "token";
-				runner.report();
-				const hasInner = async () =>
-					(await user.machines())
-						.find(m => m.machineId === place.machineId)
-						?.harnesses?.find(h => h.id === "codex")
-						?.modes?.includes("workspace-write");
-				await until("Codex sandbox probe passed", hasInner);
-				// A runner from before Auto review was withdrawn still reports it: the platform never offers it.
+			await check("Codex has its one mode, whatever modes a machine's runner reports", async () => {
+				const codex = runner.fake.report.harnesses!.find(h => h.id === "codex")!;
+				// A runner from before reports the modes of Codex's own sandbox, and Auto review: none of them is offered.
 				codex.modes = ["agent-full-access", "read-only", "workspace-write", "agent"];
+				codex.signIn = "token";
 				runner.report();
 				await until(
 					"Codex reported every mode",
@@ -1885,66 +1871,28 @@ async function main(): Promise<void> {
 						(await user.machines()).find(m => m.machineId === place.machineId)?.harnesses?.find(h => h.id === "codex")
 							?.modes?.length === 4,
 				);
-				assert(
-					(await refusal(
-						user.createSession({
-							place,
-							harness: "codex",
-							mode: "agent-full-access",
-						}),
-					)) === "bad_input",
-					"Container access offered on the Windlass sandbox profile",
-				);
-				assert(
-					(await refusal(user.createSession({ place, harness: "codex", mode: "agent" }))) === "bad_input",
-					"Auto review offered on the Windlass sandbox profile",
-				);
-				const plain = await user.createSession({ place, harness: "codex" });
-				const plainSeen = new Watch(client, uid, plain.id, token);
-				try {
-					const summary = (await plainSeen.conn.snapshot()).summary;
+				const others = ["workspace-write", "read-only", "agent"];
+				for (const mode of others)
 					assert(
-						summary.mode === "workspace-write",
-						`default Codex mode on the Windlass sandbox profile is ${summary.mode}`,
+						(await refusal(user.createSession({ place, harness: "codex", mode }))) === "bad_input",
+						`${mode} was taken at launch`,
 					);
-					assert(
-						summary.availableModes.map(m => m.id).join() === "read-only,workspace-write",
-						"Windlass sandbox profile offered more than Read-only and Workspace access",
-					);
-					assert(
-						(await refusal(plainSeen.conn.setMode({ mode: "agent" }))) === "bad_input",
-						"setMode reached Auto review on the Windlass sandbox profile",
-					);
-					assert(
-						(await refusal(plainSeen.conn.setMode({ mode: "agent-full-access" }))) === "bad_input",
-						"setMode reached Container access on the Windlass sandbox profile",
-					);
-				} finally {
-					await plainSeen.conn.dispose();
-					await user.deleteSession(plain.id);
-				}
-				const created = await user.createSession({
-					place,
-					harness: "codex",
-					mode: "workspace-write",
-				});
+				const created = await user.createSession({ place, harness: "codex" });
 				const seen = new Watch(client, uid, created.id, token);
 				try {
-					codex.modes = ["agent-full-access"];
-					codex.modeReason = "The machine's Codex sandbox probe failed.";
-					runner.report();
-					await until("Codex sandbox probe failed", async () => (await hasInner()) === false);
-					const denied = await seen.conn.prompt({ text: "hello" }).then(
-						() => "",
-						(error: Error) => error.message,
+					const summary = (await seen.conn.snapshot()).summary;
+					assert(
+						summary.mode === "agent-full-access" &&
+							summary.availableModes.map(m => m.id).join() === "agent-full-access",
+						`Codex's modes: ${summary.mode} of ${summary.availableModes.map(m => m.id).join()}`,
 					);
-					assert(denied.includes(codex.modeReason), "turn omitted the probe failure");
-					assert((await seen.conn.snapshot()).summary.mode === "workspace-write", "saved mode escalated");
+					for (const mode of others)
+						assert((await refusal(seen.conn.setMode({ mode }))) === "bad_input", `setMode reached ${mode}`);
 				} finally {
 					await seen.conn.dispose();
 					await user.deleteSession(created.id);
 				}
-				return "turn refused before creating a container and the saved mode is preserved";
+				return "Container access only: the other modes are refused at launch and at setMode";
 			});
 			if (process.argv[2] === "inventory") return;
 			const { machineFairnessChecks } = await import("./machine-fairness-check.js");

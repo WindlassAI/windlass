@@ -714,11 +714,11 @@ try {
 				args: { profile: "docker-hardened" as const, spare: { url: "https://example.org/r.git" } },
 			};
 			assert.ok(validSpec(base));
-			assert.ok(validSpec({ ...base, args: { ...base.args, profile: "docker-hardened" } }));
+			// A spec a server from before still names with the former profile is the machine's one profile.
+			assert.ok(validSpec({ ...base, args: { ...base.args, profile: "docker-windlass-sandbox" as never } }));
 			// An agent's spare may take screenshots: its screenshots image, where the runner has one.
 			assert.ok(validSpec({ ...base, args: { ...base.args, harness: "claude", screenshots: true } }));
 			for (const args of [
-				{ profile: "docker-hardened", harness: "claude" },
 				{ spare: { url: "https://secret@example.org/r" } },
 				{ spare: { ...base.args.spare, prompt: "anything" } },
 			])
@@ -740,7 +740,6 @@ try {
 				return pool.raws[0]!;
 			};
 			for (const other of [
-				{ ...base, args: { ...base.args, profile: "docker-hardened" as const } },
 				{ ...base, args: { ...base.args, harness: "codex" as const } },
 				{ ...base, context: "other" },
 				{ ...base, args: { ...base.args, size: 2 } },
@@ -2120,22 +2119,26 @@ try {
 		await until(() => dropped);
 	});
 
-	await checkControl("the Windlass spare selects its own data volume before Docker can run setup", async () => {
-		const runner = new LocalExecutor({ uid: "u_fixture", machineId }, {});
-		const reached = new Error("volume selected");
-		const volumes: (string | undefined)[] = [];
-		runner.ownedVolume = async (_create, _name, sandbox) => {
-			volumes.push(sandbox);
-			throw reached;
-		};
-		const input = { uid: "u_fixture", sessionId: "@ready", profile, reservedId: raw } as const;
-		await assert.rejects(runner.provider.create({ ...input, ownData: "required" }), error => error === reached);
-		await assert.rejects(
-			runner.provider.create({ ...input, sessionId: session, ownData: true }),
-			error => error === reached,
-		);
-		assert.deepEqual(volumes, [raw, undefined]);
-	});
+	await checkControl(
+		"a spare and a session each select a data volume of their own before Docker can run setup",
+		async () => {
+			const runner = new LocalExecutor({ uid: "u_fixture", machineId }, {});
+			const reached = new Error("volume selected");
+			const volumes: (string | undefined)[] = [];
+			runner.ownedVolume = async (_create, _name, sandbox) => {
+				volumes.push(sandbox);
+				throw reached;
+			};
+			const input = { uid: "u_fixture", sessionId: "@ready", profile, reservedId: raw } as const;
+			await assert.rejects(runner.provider.create({ ...input, ownData: "required" }), error => error === reached);
+			await assert.rejects(
+				runner.provider.create({ ...input, sessionId: session, ownData: true }),
+				error => error === reached,
+			);
+			// Every sandbox has a data volume of its own: none is on the user's shared volume.
+			assert.deepEqual(volumes, [raw, raw]);
+		},
+	);
 
 	await checkControl(
 		"the executor admits on free disk, claims once, binds the new session and falls back cold under pressure",

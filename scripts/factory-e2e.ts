@@ -2404,7 +2404,7 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 			assert(info.items?.reviewer === true, `platform info has items: ${JSON.stringify(info.items)}`);
 			return "items: { reviewer: true }";
 		});
-		await check("reviewer: builder and reviewer keep their profile mode", async () => {
+		await check("reviewer: builder and reviewer keep the mode of an item's agent", async () => {
 			const item = await user.createItem({
 				mode: "single",
 				repository: { id: harbor.id },
@@ -2418,9 +2418,10 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 				const agent = client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } });
 				await refused(() => agent.setMode({ mode: "ask" }), "bad_input");
 				const { summary } = await agent.snapshot();
-				assert(summary.mode === "auto" && summary.availableModes.length === 0, JSON.stringify(summary));
+				// An item's Windlass runs commands without asking (Full): nobody is there to answer in Ask.
+				assert(summary.mode === "full" && summary.availableModes.length === 0, JSON.stringify(summary));
 			}
-			return "both sessions refused setMode and retained auto";
+			return "both sessions refused setMode and retained full";
 		});
 		await check(
 			"reviewer: actual turn offer, independent filing, head, comment, ownership and both ledgers",
@@ -2734,20 +2735,35 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 						builder.includes("No check for the empty page"),
 					"the builder's fix turn lacks the finding",
 				);
-				// Each reviewer turn reached Windlass marked as the builder's report, and the fix turn as the reviewer's findings.
+				// The builder's report (to the reviewer) and the reviewer's findings (to the builder) are the run's own text:
+				// each goes labelled in its prompt with no marker, so Windlass is not tainted by them, and each session's
+				// timeline says once that the text went labelled only.
 				const reviewerMarks = await untrustedMarks(view.reviewerSessionId!),
 					builderMarks = await untrustedMarks(view.sessionId);
-				const report = `the builder's report on pull request #${view.pullRequest?.number}`;
 				assert(
-					reviewerMarks.prompts.length === 2 &&
-						reviewerMarks.prompts.every(p => p === report) &&
-						reviewerMarks.taint === report,
+					reviewerMarks.prompts.length === 0 && reviewerMarks.taint === null,
 					`reviewer marks ${JSON.stringify(reviewerMarks)}`,
 				);
 				assert(
-					builderMarks.prompts.join() ===
-						(await import("../server/src/factory/untrusted.js")).untrustedWords.review(first.head),
+					builderMarks.prompts.length === 0 && builderMarks.taint === null,
 					`builder marks ${JSON.stringify(builderMarks)}`,
+				);
+				const { labelledNote, untrustedWords } = await import("../server/src/factory/untrusted.js");
+				const notesOf = async (sessionId: string) =>
+					(
+						await client.agentSession.get([auth.profile.uid, sessionId], { params: { token: auth.token } }).snapshot()
+					).timeline.flatMap(entry => (entry.kind === "platform" ? [entry.text] : []));
+				const report = `the builder's report on pull request #${view.pullRequest?.number}`;
+				assert(
+					(await notesOf(view.reviewerSessionId!)).filter(text => text === labelledNote("windlass", [report]))
+						.length === 1,
+					"the reviewer's timeline does not say once that the builder's report went labelled only",
+				);
+				assert(
+					(await notesOf(view.sessionId)).filter(
+						text => text === labelledNote("windlass", [untrustedWords.review(first.head)]),
+					).length === 1,
+					"the builder's timeline does not say once that the reviewer's findings went labelled only",
 				);
 				return `2 reviews, 1 fix turn, round 2 answered r1.f1; check ${view.verifiedCheck?.conclusion}`;
 			},
@@ -6528,65 +6544,62 @@ try {
 					asked.run?.rounds.ci === 1,
 				`${stateOf(asked)}; ${said(asked).join(" / ")}`,
 			);
-			// The fix turn's prompt reached Windlass marked as CI's (the fake records `_meta["windlass/untrusted"]` and taints the session once, as 0.6.0 does).
+			// The fix turn's prompt reached Windlass labelled and with no marker: the platform marks none of its own text
+			// (the fake records `_meta["windlass/untrusted"]` and would taint the session, as 0.6.0 does).
 			const marks = await untrustedMarks(item.sessionId);
-			const source = (await import("../server/src/factory/untrusted.js")).untrustedWords.ci(pull.head);
-			assert(marks.prompts.join() === source && marks.taint === source, `marks ${JSON.stringify(marks)}`);
-			return `${fixes} CI failures, ${asked.run.rounds.ci} fix round; ${asked.question.text}; marked “${source}”`;
+			assert(marks.prompts.length === 0 && marks.taint === null, `marks ${JSON.stringify(marks)}`);
+			return `${fixes} CI failures, ${asked.run.rounds.ci} fix round; ${asked.question.text}; no marker`;
 		},
 	);
 
-	await check(
-		"untrusted: on Docker, hardened, a CI fix turn runs, labelled only, and the timeline says so once",
-		async () => {
-			const item = await user.createItem({
-				mode: "single",
-				repository: { id: harbor.id },
-				title: "Loosen the bolts",
-				body: "Make the bolts loose.",
-				start: true,
-			});
-			const pushed = await untilItem(user, item.id, "the push", view => view.pullRequest !== null, 60_000);
-			const pull = standin.pulls.find(one => one.repository === harbor.id && one.number === pushed.pullRequest?.number);
-			assert(pull, "no pull request");
-			setCi(harbor, pull.head, "failure", "service test (secret)");
-			const asked = await untilItem(user, item.id, "the question", view => view.question !== null, CI_WAIT_MS * 2);
-			const fixes = said(asked).filter(line => line.startsWith("CI failed")).length;
-			// The fix turn ran (the same failure came back after it), as on a profile that marks the text.
-			assert(
-				asked.question?.kind === "rounds" &&
-					/same failure/.test(asked.question.text) &&
-					fixes === 2 &&
-					asked.run?.rounds.ci === 1,
-				`${stateOf(asked)}; ${said(asked).join(" / ")}`,
-			);
-			const marks = await untrustedMarks(item.sessionId);
-			assert(
-				marks.prompts.length === 0 && marks.taint === null,
-				`the fix turn reached Windlass marked: ${JSON.stringify(marks)}`,
-			);
-			const { labelledNote, untrustedWords } = await import("../server/src/factory/untrusted.js");
-			const timeline = (
-				await client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } }).snapshot()
-			).timeline;
-			assert(
-				timeline.some(e => e.kind === "platform" && e.text === "A secret request was refused.") &&
-					!timeline.some(e => e.kind === "platform" && e.secretRequest),
-				"outside text produced a secret prompt or no refusal notice",
-			);
-			const notes = timeline.filter(
-				entry => entry.kind === "platform" && entry.text === labelledNote("windlass", [untrustedWords.ci(pull.head)]),
-			);
-			assert(
-				notes.length === 1,
-				`the timeline's line: ${notes.length}; ${JSON.stringify(timeline.filter(entry => entry.kind === "platform").map(entry => (entry as { text?: string }).text))}`,
-			);
-			const prompt = JSON.stringify(timeline.filter(entry => entry.kind === "user"));
-			assert(prompt.includes("untrusted"), "the CI log was not labelled in the prompt");
-			await user.actOnItem({ id: item.id, action: { kind: "cancel" } });
-			return `${fixes} CI failures, the fix ran unmarked; “${notes[0] && (notes[0] as { text: string }).text}”`;
-		},
-	);
+	await check("untrusted: a CI fix turn runs, labelled only, and the timeline says so once", async () => {
+		const item = await user.createItem({
+			mode: "single",
+			repository: { id: harbor.id },
+			title: "Loosen the bolts",
+			body: "Make the bolts loose.",
+			start: true,
+		});
+		const pushed = await untilItem(user, item.id, "the push", view => view.pullRequest !== null, 60_000);
+		const pull = standin.pulls.find(one => one.repository === harbor.id && one.number === pushed.pullRequest?.number);
+		assert(pull, "no pull request");
+		setCi(harbor, pull.head, "failure", "service test (secret)");
+		const asked = await untilItem(user, item.id, "the question", view => view.question !== null, CI_WAIT_MS * 2);
+		const fixes = said(asked).filter(line => line.startsWith("CI failed")).length;
+		// The fix turn ran (the same failure came back after it).
+		assert(
+			asked.question?.kind === "rounds" &&
+				/same failure/.test(asked.question.text) &&
+				fixes === 2 &&
+				asked.run?.rounds.ci === 1,
+			`${stateOf(asked)}; ${said(asked).join(" / ")}`,
+		);
+		const marks = await untrustedMarks(item.sessionId);
+		assert(
+			marks.prompts.length === 0 && marks.taint === null,
+			`the fix turn reached Windlass marked: ${JSON.stringify(marks)}`,
+		);
+		const { labelledNote, untrustedWords } = await import("../server/src/factory/untrusted.js");
+		const timeline = (
+			await client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } }).snapshot()
+		).timeline;
+		assert(
+			timeline.some(e => e.kind === "platform" && e.text === "A secret request was refused.") &&
+				!timeline.some(e => e.kind === "platform" && e.secretRequest),
+			"outside text produced a secret prompt or no refusal notice",
+		);
+		const notes = timeline.filter(
+			entry => entry.kind === "platform" && entry.text === labelledNote("windlass", [untrustedWords.ci(pull.head)]),
+		);
+		assert(
+			notes.length === 1,
+			`the timeline's line: ${notes.length}; ${JSON.stringify(timeline.filter(entry => entry.kind === "platform").map(entry => (entry as { text?: string }).text))}`,
+		);
+		const prompt = JSON.stringify(timeline.filter(entry => entry.kind === "user"));
+		assert(prompt.includes("untrusted"), "the CI log was not labelled in the prompt");
+		await user.actOnItem({ id: item.id, action: { kind: "cancel" } });
+		return `${fixes} CI failures, the fix ran unmarked; “${notes[0] && (notes[0] as { text: string }).text}”`;
+	});
 
 	await check("ask-secret: an item accepts the value only through the secret action", async () => {
 		const item = await user.createItem({
