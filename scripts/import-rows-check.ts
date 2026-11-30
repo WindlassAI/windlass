@@ -2,8 +2,8 @@
  * The import's per-row rules (server/src/import/policy.ts, actor-rows.ts) on each actor type's own schema, in memory:
  * what the import script expects to read back is what the actor writes, table by table, for every rule a restore
  * applies (the token generation, idle sessions, cleared NOT NULL columns, billing marked sent, machines removed or
- * kept); schedule-handle tables are refused; a held type takes rows only for the export that holds it; and only the
- * import's token reaches the actions. Every write goes through the import's own sender (`writeRows`), each call
+ * kept); schedule-handle tables are refused; a held type takes rows only for the export that holds it; only the
+ * import's token reaches the actions; and what a partial restore takes of an export. Every write goes through the import's own sender (`writeRows`), each call
  * measured as RivetKit encodes it against the registry's incoming limit, at the sizes of a live export: a session with
  * thousands of timeline items and items larger than one call, an account with many sessions, and a session's inbox
  * whose columns were added by later migrations (so its rows come out in another column order than a new table's).
@@ -19,7 +19,7 @@ import { test, type TestContext } from "node:test";
 import { IMPORT_SUBJECT } from "../server/src/auth.js";
 import type { ExportRow } from "../server/src/export/actor-tables.js";
 import { EXPORT_SPECS } from "../server/src/export/specs/index.js";
-import { CALL_BYTES, expected, orphanIndexRows, pages, writeRows } from "../server/src/import/cli.js";
+import { CALL_BYTES, expected, orphanIndexRows, pages, withoutOrphans, writeRows } from "../server/src/import/cli.js";
 import {
 	type ColumnInfo,
 	type ImportPart,
@@ -31,6 +31,7 @@ import {
 import { rowParts, wireBytes } from "../server/src/import/wire.js";
 import { type ImportPolicy, importRow } from "../server/src/import/policy.js";
 import { migratedColumns } from "../server/src/import/schema.js";
+import { actorOfPath, mergedRows, planFor, type Scope } from "../server/src/import/scope.js";
 import { registry } from "../server/src/registry.js";
 import { issueServiceToken } from "../server/src/tokens.js";
 
@@ -311,13 +312,46 @@ test("pages and orphan index rows", () => {
 		pages(big).map(page => page.length),
 		[1, 1, 1],
 	);
+	const present = new Set(["user/u", "agentSession/u/s_1"]);
+	const index = { sessions: [{ id: "s_1" }, { id: "s_2" }], items: [], machines: [] };
+	assert.deepEqual(orphanIndexRows("u", index, present), [
+		{ type: "agentSession", key: ["u", "s_2"], detail: "user.sessions names an actor the export lacks; left out" },
+	]);
+	assert.deepEqual(withoutOrphans("u", index, present).sessions, [{ id: "s_1" }]);
+});
+
+test("a partial restore's scope: a user's own actors restored, directories merged by the user's rows", () => {
+	const users: Scope = { kind: "users", uids: new Set(["u_a"]) };
+	assert.equal(planFor(users, "user", ["u_a"]), "restore");
+	assert.equal(planFor(users, "agentSession", ["u_a", "s"]), "restore");
+	assert.equal(planFor(users, "agentSession", ["u_b", "s"]), "skip");
+	assert.equal(planFor(users, "accountIdentities", ["platform"]), "merge");
+	assert.equal(planFor(users, "githubInbox", ["123"]), "skip", "a shared queue is not restored with one user");
+	const sessions: Scope = { kind: "sessions", sessions: [["u_a", "s_1"]] };
+	assert.equal(planFor(sessions, "agentSession", ["u_a", "s_1"]), "restore");
+	assert.equal(planFor(sessions, "agentSession", ["u_a", "s_2"]), "skip");
+	assert.equal(planFor(sessions, "user", ["u_a"]), "skip", "the account is only told of the session");
+	assert.equal(planFor({ kind: "all" }, "githubInbox", ["123"]), "restore");
+
+	const uids = new Set(["u_a"]);
+	const identities = [
+		{ provider: "google", sub: "1", uid: "u_a" },
+		{ provider: "google", sub: "2", uid: "u_b" },
+	];
+	assert.deepEqual(mergedRows("accountIdentities", "login_identity", identities, uids, {}), [identities[0]]);
+	const install = [{ id: 1, owner: "u_a" }];
+	const all = { install, mapping: [{ id: "C1" }], thread: [{ uid: "u_a" }, { uid: "u_b" }] };
+	assert.deepEqual(mergedRows("slackWorkspace", "install", install, uids, all), install);
+	assert.deepEqual(mergedRows("slackWorkspace", "mapping", all.mapping, uids, all), all.mapping);
+	assert.deepEqual(mergedRows("slackWorkspace", "thread", all.thread, uids, all), [{ uid: "u_a" }]);
 	assert.deepEqual(
-		orphanIndexRows([
-			{ type: "user", key: ["u"], rows: { sessions: [{ id: "s_1" }, { id: "s_2" }], items: [], machines: [] } },
-			{ type: "agentSession", key: ["u", "s_1"], rows: {} },
-		]),
-		[{ type: "agentSession", key: ["u", "s_2"], detail: "user.sessions names an actor the export lacks" }],
+		mergedRows("slackWorkspace", "mapping", all.mapping, new Set(["u_b"]), all),
+		[],
+		"another owner's channel mappings stay out",
 	);
+	assert.deepEqual(mergedRows("githubHooks", "sweeps", [{ singleton: 1 }], uids, {}), []);
+	assert.deepEqual(mergedRows("surfaceAccounts", "tenant", [{ id: 1, name: "t" }], uids, {}), [{ id: 1, name: "t" }]);
+	assert.deepEqual(actorOfPath("actors/agentSession/u_a/s%2F1"), { type: "agentSession", key: ["u_a", "s/1"] });
 });
 
 test("a long timeline with items larger than one call: every call under the limit, read back as written", async t => {

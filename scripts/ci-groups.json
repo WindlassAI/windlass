@@ -464,6 +464,7 @@
         "import-restore": "tsx --test ../scripts/import-restore-check.ts",
         "import-rows": "tsx --test ../scripts/import-rows-check.ts",
         "import-roundtrip": "tsx ../scripts/import-roundtrip-e2e.ts",
+        "import-partial": "tsx ../scripts/import-partial-e2e.ts",
         "import-hold-e2e": "tsx ../scripts/import-hold-e2e.ts"
       }
     },
