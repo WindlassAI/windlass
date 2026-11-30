@@ -13,8 +13,10 @@ import {
 	runAgent,
 	resolveRun,
 	runPlace,
+	withConnectedDefault,
 	type RunContext,
 } from "../../../server/src/factory/resolve-run";
+import type { Connections } from "../../../server/src/sandbox/connected-default.js";
 import {
 	approvalText,
 	planRecovery,
@@ -134,6 +136,8 @@ export interface MockItemsDeps {
 	defaultPlace(auth: AuthResult, repo: GithubId): ItemPlaceDefaults | undefined;
 	/** The settings layers a new item resolves over, as the server reads them (user-items.ts, `makeItem`). */
 	runContext(auth: AuthResult, repo: GithubId): RunContext;
+	/** What the account connected, as the server reads it for the default agent and place (`accountConnections`); null for the demo. */
+	connections(auth: AuthResult): Connections | null;
 	waitingRepository(auth: AuthResult, input: CreateItemInput["repository"]): Promise<SessionRepository>;
 	state?: MockItemsState;
 	/** True writes the seeded features' texts at length (`?long=1`, `longFeatures`). */
@@ -5526,20 +5530,27 @@ export function createMockItems(deps: MockItemsDeps) {
 					});
 				const partProblem = input.mode !== "single" && subtaskHarnessProblem(requested);
 				if (partProblem) throw new PlatformError("user", partProblem, { reason: "bad_input" });
-				const context = deps.runContext(auth, input.repository.id);
-				context.item = {
+				const role = input.mode === "single" ? "builder" : "planner";
+				const filed = {
 					place: input.place && runPlace(input.place),
 					harness: input.harness,
 					hostedSize: input.hostedSize,
 					profile: input.profile,
 					machineProfile: input.profile,
 				};
+				// As the server files it (user-items.ts `makeItem`): the connected default first, then the model and
+				// effort filed under the agent that runs them.
+				const context = withConnectedDefault(
+					{ ...deps.runContext(auth, input.repository.id), item: filed },
+					deps.connections(auth),
+					role,
+				);
 				Object.assign(
-					context.item,
+					filed,
 					{ reviewModel: input.reviewModel },
 					filedAgentSettings(context, input.model ?? null, input.effort ?? null),
 				);
-				const resolved = resolveRun(context, input.mode === "single" ? "builder" : "planner");
+				const resolved = resolveRun(context, role);
 				input.model = resolved.model ?? undefined;
 				input.effort = resolved.effort ?? undefined;
 				const policy = !input.place ? deps.defaultPlace(auth, input.repository.id) : undefined;
@@ -5549,7 +5560,8 @@ export function createMockItems(deps: MockItemsDeps) {
 					input.place = destination.place;
 					input.harness = destination.harness;
 					input.profile = destination.profile ?? input.profile;
-				}
+				} else if (!input.place && typeof resolved.place === "object")
+					input.place = { kind: "machine", machineId: resolved.place.machine };
 				// On a machine, its first available sandbox unless the one asked for is available (user-items.ts, `itemProfile`).
 				const place: SandboxPlace =
 					input.place?.kind === "machine" ? { kind: "machine", machineId: input.place.machineId } : { kind: "hosted" };
