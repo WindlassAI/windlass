@@ -9,6 +9,7 @@ export const githubInboxSpec = defineSpec({
 		deliveries: { class: "queue" },
 		timer: { class: "handle" },
 		hook_start: { class: "transient" },
+		import_hold: { class: "transient", note: "Set by an import until it is released (import/hold.ts)." },
 	},
 });
 
@@ -27,6 +28,7 @@ export const githubHooksSpec = defineSpec({
 		pending_redelivery: { class: "transient" },
 		redelivery_turn: { class: "transient" },
 		redelivered: { class: "transient" },
+		import_hold: { class: "transient", note: "Set by an import until it is released (import/hold.ts)." },
 	},
 });
 
@@ -69,7 +71,11 @@ export const userGitlabSpec = defineSpec({
 export const gitlabInboxSpec = defineSpec({
 	type: "gitlabInbox",
 	version: 1,
-	tables: { inbox: { class: "queue" }, wake: { class: "handle" } },
+	tables: {
+		inbox: { class: "queue" },
+		wake: { class: "handle" },
+		import_hold: { class: "transient", note: "Set by an import until it is released (import/hold.ts)." },
+	},
 });
 
 export const jiraSiteSpec = defineSpec({
@@ -91,6 +97,7 @@ export const slackWorkspaceSpec = defineSpec({
 		thread: { class: "keep" },
 		inbox: { class: "queue" },
 		pressed: { class: "transient" },
+		import_hold: { class: "transient", note: "Set by an import until it is released (import/hold.ts)." },
 	},
 });
 

@@ -42,6 +42,9 @@ export interface UserVars {
 	keptGeneration: number;
 	items: ItemsState;
 	machines: Map<string, MachineSummary>;
+	/** Set while the account is held after an import (import/hold.ts): it starts no work and its wake waits for the release. */
+	importHold: import("../../import/hold.js").ImportHold | null;
+	importReleased?: boolean;
 }
 
 export interface UserCtx {

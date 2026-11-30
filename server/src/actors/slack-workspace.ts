@@ -39,12 +39,27 @@ import { surfaceAccountsOf } from "./surface-accounts.js";
 import { exportPage, exportSchema } from "../export/actions.js";
 import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
 import { slackWorkspaceSpec } from "../export/specs/integrations.js";
+import {
+	holdActor,
+	holdStatus,
+	IMPORT_HOLD_TABLE,
+	type ImportHold,
+	readHold,
+	refuseWhileHeld,
+	releaseActor,
+} from "../import/hold.js";
 
 type Install = { owner: string; name: string; bot: string; sealed: string };
 type Mapping = { id: string; name: string; repository: string; generation: string; details: number };
 /** The thread an item posts into, recorded with its first message. */
 type Thread = { uid: string; item: string; generation: string };
-type Ctx = { db: RawAccess; key: string[]; vars: { queue: Promise<unknown> }; client(): ActorClient };
+type Vars = {
+	queue: Promise<unknown>;
+	/** Set while held after an import (import/hold.ts): deliveries are stored and not sent on, nothing is posted. */
+	importHold: ImportHold | null;
+	importReleased?: boolean;
+};
+type Ctx = { db: RawAccess; key: string[]; vars: Vars; client(): ActorClient };
 const unavailable = () => new UserError("This Slack connection is no longer available.", { code: "slack_unavailable" });
 
 function serial<T>(c: Ctx, work: () => Promise<T>) {
@@ -241,13 +256,25 @@ export const slackWorkspace = actor({
 			);
 			// Messages whose buttons a press was taken from.
 			await db.execute("CREATE TABLE IF NOT EXISTS pressed (ts TEXT PRIMARY KEY, at INTEGER NOT NULL)");
+			await db.execute(IMPORT_HOLD_TABLE);
 		},
 	}),
-	createVars: () => ({ queue: Promise.resolve() as Promise<unknown> }),
+	createVars: async (c: { db: RawAccess }): Promise<Vars> => ({
+		queue: Promise.resolve() as Promise<unknown>,
+		importHold: await readHold(c.db),
+	}),
 	actions: {
 		internalExportSchema: c => exportSchema(c, slackWorkspaceSpec),
 		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
 			exportPage(c, slackWorkspaceSpec, { table, after, options }),
+		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
+		internalImportStatus: c => holdStatus(c),
+		// A delivery is sent on by its own schedule, which no wake sets again: one is set for each that waits.
+		internalImportRelease: (c, exportId: string) =>
+			releaseActor(c, "slackWorkspace", exportId, async () => {
+				const waiting = await c.db.execute<{ id: string }>("SELECT id FROM inbox WHERE payload IS NOT NULL");
+				for (const { id } of waiting) await c.schedule.after(0, "internalDeliver", id);
+			}),
 		async internalInstall(c, row: Install) {
 			requireServiceFor(c, "call");
 			const saved = await c.db.execute(
@@ -347,6 +374,8 @@ export const slackWorkspace = actor({
 		},
 		async internalDeliver(c, id: string) {
 			if (!c.scheduledFire) throw unavailable();
+			// Held after an import: the delivery stays as it is, and the release sets its schedule again.
+			if (c.vars.importHold) return;
 			await serial(c, async () => {
 				const [row] = await c.db.execute<{
 					payload: string;
@@ -379,6 +408,7 @@ export const slackWorkspace = actor({
 			requireServiceFor(c, "call");
 			if ((a.value.c === "revise" || a.value.c === "plan_write") && a.note === undefined) {
 				// The modal must open within three seconds of the press. Opening it changes nothing.
+				refuseWhileHeld(c);
 				const { bearer, owner, refusal } = await authorize(c, a);
 				const where = { ...a.value, ch: a.channelId, ...(a.threadTs && { th: a.threadTs }) };
 				const modal = a.value.c === "revise" ? revisionModal : planAnswerModal;
@@ -406,6 +436,7 @@ export const slackWorkspace = actor({
 			item: { uid: string; id: string },
 		) {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			return serial(c, async () => {
 				const row = await install(c);
 				const [mapping] = await c.db.execute<{ details: number }>(
@@ -433,6 +464,7 @@ export const slackWorkspace = actor({
 		},
 		async internalUpdate(c, channel: string, generation: string, ts: string, post: SlackPost) {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			await serial(c, async () => {
 				const row = await install(c);
 				const [mapping] = await c.db.execute<{ details: number }>(
