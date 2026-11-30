@@ -61,6 +61,9 @@ export interface SessionMeta {
 	};
 	githubFeedback?: { pending?: FeedbackPrompt; seen: { id: string; at: number }[] };
 	secretRequest?: SessionSnapshot["secretRequest"];
+	/** The open question about text from someone else, and when the person chose to run such text in this session. */
+	othersText?: SessionSnapshot["othersText"];
+	runsOthersText?: number;
 	/** Plain sessions have no item run. Count requests and remember skipped names across their turns. */
 	secretAsks?: number;
 	secretRefusalRun?: string;

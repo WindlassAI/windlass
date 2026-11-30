@@ -376,10 +376,10 @@ export interface FactoryItem {
 	 */
 	untrusted?: string[];
 	/**
-	 * The sources of someone else's text (untrusted.ts, `thirdParty`) the person chose to run anyway on
-	 * "Docker, hardened" ("Run it anyway"), where no agent can contain what such text talks it into: a
-	 * turn whose such sources are all here goes there labelled only. A subtask starts with its feature's.
-	 * Absent: none.
+	 * The person chose to run text from someone else on this item (untrusted.ts): the sources they were shown when they
+	 * chose ("Run it anyway", continuing from someone's push, or asking for someone else's issue themselves). One choice
+	 * covers the item: every later turn with text from someone else runs, labelled, without asking again. A subtask
+	 * starts with its feature's. Absent: they have not chosen.
 	 */
 	unsandboxed?: string[];
 	/** Decided when the builder binds to its place. */
@@ -622,7 +622,8 @@ export type Fact =
 	  }
 	| { kind: "run_single"; at: number; by: string }
 	| { kind: "set_subtask_agent"; inventory?: PlacementInventory; at: number; by: string; key: string; agent: unknown }
-	| { kind: "start"; at: number; by: Cause }
+	/** `chose`: the person asked for someone else's issue themselves, and how (sources/bindings.ts `askedBy`): their choice to run its text. */
+	| { kind: "start"; at: number; by: Cause; chose?: string }
 	| { kind: "machine_removed"; at: number }
 	| { kind: "cancel"; at: number; by: Cause }
 	| { kind: "retry"; at: number; by: Cause }
@@ -893,7 +894,7 @@ export type Effect =
 			to?: TurnSession;
 			checkout?: ReviewCheckout;
 			reviewerInput?: ReviewerInput /** `TurnPlan.untrusted`; for a reviewer's turn, always some. Absent: none. */;
-			untrusted?: string[] /** Every source of someone else's in `untrusted` is in `FactoryItem.unsandboxed`. */;
+			untrusted?: string[] /** `untrusted` has text from someone else, and the person chose to run it on this item (`FactoryItem.unsandboxed`). */;
 			unsandboxed?: true /** A builder's turn that goes on with its step: the prompt for an agent without the step's conversation (session-inbox.ts `Delivery.fresh`). */;
 			fresh?: { text: string; untrusted: string[]; unsandboxed?: true };
 			/** Where the turn is stopped while it runs (budget.ts `turnBudget`); absent where nothing measurable holds the item. */

@@ -169,8 +169,15 @@ import {
 } from "../contract.js";
 import { createItem, RULES } from "../factory/blueprint.js";
 import { finishedItems } from "../factory/usage-summary.js";
-import { sources, thirdParty, untrustedWords } from "../factory/untrusted.js";
-import { bindingsOf, legacyBindings, submissionIdentity, untrustedOf } from "../sources/bindings.js";
+import { sources, untrustedWords } from "../factory/untrusted.js";
+import {
+	askedBy,
+	bindingsOf,
+	legacyBindings,
+	originBinding,
+	submissionIdentity,
+	untrustedOf,
+} from "../sources/bindings.js";
 import {
 	keptFull,
 	makeSandboxRoom,
@@ -1360,15 +1367,19 @@ async function makeItem(
 			item.placement = child.placement;
 		}
 		// An issue someone else wrote is not the person's own text: every turn that hands the agent the task says where it came from.
-		const outside = sources(child?.untrusted, gitlab?.sources, bindingsOf(meta).flatMap(untrustedOf));
+		const origin = originBinding(meta);
+		const outside = sources(child?.untrusted, bindingsOf(meta).flatMap(untrustedOf));
 		if (outside.length) item.untrusted = outside;
-		const allowed = thirdParty(child?.unsandboxed).filter(source => outside.includes(source));
-		if (allowed.length) item.unsandboxed = allowed;
+		// A feature's choice to run text from someone else covers its parts.
+		if (child?.unsandboxed?.length) item.unsandboxed = child.unsandboxed;
+		// The person's own label, assignment or comment on someone else's issue is their choice to run its text.
+		const chose = origin && !origin.origin.trusted ? askedBy(origin) : null;
 		await createItemActor(c, uid, itemId, {
 			item,
 			meta,
 			placeNote: destination.wait,
 			startedBy: input.start ? `person:${uid}` : null,
+			...(chose && { chose }),
 		});
 		summary = await itemActor(c, uid, itemId).internalSummary();
 	} catch (error) {

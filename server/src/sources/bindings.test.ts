@@ -5,6 +5,7 @@ import type { GitlabBinding, IssueBinding, JiraBinding, LinearBinding, SlackBind
 import { thirdParty } from "../factory/untrusted.js";
 import { submissionOf } from "../submissions.js";
 import {
+	askedBy,
 	bindingTo,
 	bindingsOf,
 	filingNote,
@@ -15,6 +16,7 @@ import {
 	untrustedOf,
 	type StoredBindings,
 } from "./bindings.js";
+import { ownFiling } from "./registry.js";
 import type { SourceBinding } from "./types.js";
 
 // One `meta` per stored shape, as items keep them today.
@@ -81,7 +83,13 @@ const jira: JiraBinding = {
 	senderId: "acct-1",
 	modeReason: "bug",
 };
-const slack: SlackBinding = { teamId: "T1", channelId: "C1", threadTs: "1712345.000100", generation: "gen-4" };
+const slack: SlackBinding = {
+	teamId: "T1",
+	channelId: "C1",
+	threadTs: "1712345.000100",
+	generation: "gen-4",
+	trusted: true,
+};
 const gitlab: GitlabBinding = {
 	project: {
 		provider: "gitlab",
@@ -97,8 +105,10 @@ const gitlab: GitlabBinding = {
 	author: "mallory",
 	sender: "ada",
 	via: "label",
+	triggeredAt: 1_700_000_000_003,
+	senderId: "77",
 	generation: 1,
-	sources: ["GitLab issue #5"],
+	trusted: false,
 };
 
 /** What `summaryOf` sent before the bindings: the first legacy field with an origin. */
@@ -119,7 +129,7 @@ test("each stored shape reads as one origin binding", () => {
 			generation: 2,
 			mappingGeneration: null,
 			origin: { author: "mallory", sender: "ada", trusted: false },
-			trigger: { via: null, at: 1_700_000_000_000, senderId: "501" },
+			trigger: { via: "label", at: 1_700_000_000_000, senderId: "501" },
 			modeReason: "quick",
 			extra: {
 				installationId: 77,
@@ -167,7 +177,7 @@ test("each stored shape reads as one origin binding", () => {
 			role: "origin",
 			generation: "message",
 			mappingGeneration: "gen-4",
-			origin: { author: "", sender: "", trusted: false },
+			origin: { author: "", sender: "", trusted: true },
 			trigger: null,
 		},
 		gitlab: {
@@ -183,7 +193,7 @@ test("each stored shape reads as one origin binding", () => {
 			generation: 1,
 			mappingGeneration: null,
 			origin: { author: "mallory", sender: "ada", trusted: false },
-			trigger: null,
+			trigger: { via: "label", at: 1_700_000_000_003, senderId: "77" },
 			extra: { projectId: "9", via: "label" },
 		},
 	};
@@ -216,8 +226,8 @@ test("the first log line is the same", () => {
 	assert.equal(note({ slack }), "Filed from Slack.");
 });
 
-test("a webhook's item names its webhook, and what it was sent is someone else's text", () => {
-	const webhook = { hookId: "hook_1", hookName: "Sentry prod", alert: "a1b2", generation: 2 };
+test("a webhook's item names its webhook, and an unsigned delivery is someone else's text", () => {
+	const webhook = { hookId: "hook_1", hookName: "Sentry prod", alert: "a1b2", generation: 2, signed: false };
 	const [binding] = bindingsOf({ webhook });
 	assert.deepEqual(binding?.ref, {
 		source: "webhook",
@@ -231,6 +241,49 @@ test("a webhook's item names its webhook, and what it was sent is someone else's
 	assert.deepEqual(untrustedOf(binding!), ["the webhook “Sentry prod”"]);
 	assert.deepEqual(thirdParty(untrustedOf(binding!)), ["the webhook “Sentry prod”"]);
 	assert.equal(originOf({ webhook }), null);
+	// Signed with the owner's secret, it is theirs, like a schedule's run.
+	assert.deepEqual(bindingsOf({ webhook: { ...webhook, signed: true } }).flatMap(untrustedOf), []);
+});
+
+test("a filing is its person's own by one rule for every source", () => {
+	// An issue: they opened it and nobody else edited it, whichever tracker it is in.
+	for (const source of ["github", "gitlab", "linear", "jira"] as const) {
+		assert.equal(ownFiling(source, { author: true, soleAuthor: true }), true);
+		assert.equal(ownFiling(source, { author: true, soleAuthor: false }), false);
+		assert.equal(ownFiling(source, { author: false, soleAuthor: true }), false);
+		assert.equal(ownFiling(source, { verified: true }), false);
+	}
+	// A message: the source proved it came from them (their linked Slack account, their webhook's secret).
+	for (const source of ["slack", "webhook"] as const) {
+		assert.equal(ownFiling(source, { verified: true }), true);
+		assert.equal(ownFiling(source, {}), false);
+		assert.equal(ownFiling(source, { author: true, soleAuthor: true }), false);
+	}
+	assert.equal(ownFiling("schedule", {}), true);
+	// Each stored binding carries the decision: the same record for every source.
+	const own = { ...gitlab, trusted: true };
+	assert.deepEqual(bindingsOf({ gitlab: own }).flatMap(untrustedOf), []);
+	assert.deepEqual(bindingsOf({ gitlab }).flatMap(untrustedOf), ["GitLab issue #5"]);
+	assert.deepEqual(bindingsOf({ slack }).flatMap(untrustedOf), []);
+	assert.deepEqual(bindingsOf({ slack: { ...slack, trusted: false } }).flatMap(untrustedOf), ["a Slack request"]);
+	const trustedJira = { ...jira, origin: { ...jira.origin, jira: { ...jira.origin.jira, trusted: true } } };
+	assert.deepEqual(bindingsOf({ jira: trustedJira }).flatMap(untrustedOf), []);
+	assert.deepEqual(originOf({ jira: trustedJira }), trustedJira.origin);
+	assert.deepEqual(bindingsOf({ jira }).flatMap(untrustedOf), ["Jira issue PROJ-7 by Ada"]);
+});
+
+test("asking for an issue oneself is named by how it was asked; a message has no such act", () => {
+	const asked = (meta: StoredBindings) => askedBy(bindingsOf(meta)[0]!);
+	assert.equal(asked({ github }), "labelled this issue");
+	assert.equal(
+		asked({ github: { ...github, reactionTarget: "issue_comment:9" } }),
+		"asked for this issue in a comment",
+	);
+	assert.equal(asked({ linear }), "labelled this issue");
+	assert.equal(asked({ jira }), "assigned this issue to Windlass");
+	assert.equal(asked({ gitlab }), "labelled this issue");
+	assert.equal(asked({ gitlab: { ...gitlab, via: "note" } }), "asked for this issue in a comment");
+	assert.equal(asked({ slack }), null);
 });
 
 test("the first log line leaves out names the source keeps none of", () => {
@@ -265,7 +318,9 @@ test("someone else's filing is the same untrusted source", () => {
 		[],
 	);
 	assert.deepEqual(outside({ jira }), ["Jira issue PROJ-7 by Ada"]);
-	assert.deepEqual(outside({ slack }), ["a Slack request"]);
+	// The linked person's own Slack request is theirs; one nobody proved is not.
+	assert.deepEqual(outside({ slack }), []);
+	assert.deepEqual(outside({ slack: { ...slack, trusted: false } }), ["a Slack request"]);
 });
 
 test("a filing's submission identity hashes as before", () => {

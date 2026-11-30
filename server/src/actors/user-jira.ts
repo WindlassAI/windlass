@@ -371,9 +371,22 @@ export function fileJiraDelivery(
 		if (plan.kind === "exists") return "taken";
 		const sender = [issue.creator, issue.assignee, issue.reporter, meta.user].find(p => p && p.id === d.actorId);
 		const via = !assigned && d.label ? "label" : "assignment";
+		// Their own issue is their own text only if nobody else wrote any of it, read after the text above (Linear's
+		// rule). A changelog that cannot be read leaves it someone else's.
+		const { createdBy, ...shown } = issue;
+		let soleAuthor = false;
+		if (createdBy?.id === d.actorId && issue.creator?.id === d.actorId)
+			soleAuthor = await app.writtenByCreator(token.accessToken, d.cloudId, issue.id, d.actorId).catch(() => {
+				c.log.warn({ msg: "Could not read a Jira issue's changelog" });
+				return false;
+			});
 		const decision = await file(
 			{
-				issue: { ...issue, url: `${meta.site.url}/browse/${issue.identifier}` },
+				issue: {
+					...shown,
+					...(soleAuthor && { soleAuthor: true as const }),
+					url: `${meta.site.url}/browse/${issue.identifier}`,
+				},
 				plan,
 				project: { id: issue.projectId, siteId: d.cloudId },
 				repository: row.mapping.repository,

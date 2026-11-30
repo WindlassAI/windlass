@@ -34,6 +34,7 @@ import {
 	type HostAllowed,
 	type SessionServers,
 	type SessionSnapshot,
+	type OthersTextChoice,
 	type SetRequestedSecretInput,
 	type SessionSummary,
 	type EarlierUsage,
@@ -99,7 +100,7 @@ import { attachmentStore } from "../sandbox/attach.js";
 import type { FeedbackNotice } from "./github-inbox.js";
 import { batchText, feedbackWords, fits, oversizedFeedback } from "../factory/feedback.js";
 import { recentSubject } from "../factory/intake.js";
-import { untrustedWords } from "../factory/untrusted.js";
+import { leftWords, runAnywayWords, stopReason, untrustedWords } from "../factory/untrusted.js";
 import type { Fact } from "../factory/types.js";
 import { remoteLease, type RemoteLease } from "../sandbox/relay-leases.js";
 import { plansAllowed } from "../credentials/plans.js";
@@ -1212,11 +1213,33 @@ async function takePrompt(
 	return startPrompt(c, meta, input, text, submission);
 }
 
+/** Where a feedback prompt's text from someone else came from: every writer but the session's person. */
+const feedbackSources = (prompt: FeedbackPrompt) =>
+	[...new Set(prompt.entries.filter(e => e.access !== "owner").map(e => e.author))].map(who =>
+		untrustedWords.feedback("@" + who),
+	);
+
+/**
+ * Asks the person whether to run text from someone else in their own session, as an item asks (untrusted.ts): once
+ * for the sources it names, again only when the waiting text has a writer the open question does not name.
+ */
+function askOthersText(c: Ctx, meta: SessionMeta, list: string[]) {
+	if (meta.othersText && list.every(source => meta.othersText!.sources.includes(source))) return;
+	const text = stopReason(meta.harness ?? "windlass", list, "session");
+	const question = { id: `${meta.turns}:${c.vars.nextSeq}`, sources: list, text };
+	meta.othersText = question;
+	append(c, { turn: meta.turns, kind: "platform", level: "warn", text, othersText: question });
+	void persist(c);
+}
+
 /** GitHub feedback needs its own turn so the harness receives the prompt and its trust marker together. */
 function startNextFeedback(c: Ctx, meta: SessionMeta) {
 	const prompt = meta.githubFeedback?.pending;
 	if (!prompt || meta.status !== "idle" || c.vars.turn || c.vars.accepting || c.vars.nextPrompt) return;
 	if (c.vars.publishing || c.vars.savingSecret || c.vars.stopping || c.vars.destroying) return;
+	// Text from someone else waits for the person's choice, which then covers the session.
+	const theirs = feedbackSources(prompt);
+	if (theirs.length && !meta.runsOthersText) return askOthersText(c, meta, theirs);
 	void c.keepAwake(
 		startPrompt(c, meta, prompt, prompt, null).catch(error => {
 			note(c, meta.turns, "warn", `Could not start the GitHub feedback prompt: ${describeError(error)}`);
@@ -1385,8 +1408,7 @@ async function startPrompt(
 		if (meta.run && credential) meta.run.credential = credential;
 		let untrusted: string[] | undefined;
 		if (typeof message !== "string") {
-			const reviewers = message.entries.filter(e => e.access !== "owner").map(e => e.author);
-			untrusted = [...new Set(reviewers)].map(who => untrustedWords.feedback("@" + who));
+			untrusted = feedbackSources(message);
 			delete meta.githubFeedback!.pending;
 		}
 		if (meta.run && untrusted?.length) meta.run.untrusted = untrusted;
@@ -2439,6 +2461,7 @@ export const agentSession = actor({
 						pending: [...c.vars.pending],
 						question: c.vars.turn?.question?.pending ?? null,
 						...(!meta.origin && meta.secretRequest && { secretRequest: meta.secretRequest }),
+						...(!meta.origin && meta.othersText && { othersText: meta.othersText }),
 						...(meta.place.kind === "machine" ? { machine: c.vars.runner?.reach() ?? null } : {}),
 					};
 				});
@@ -2530,6 +2553,33 @@ export const agentSession = actor({
 				delete c.vars.savingSecret;
 				startNextFeedback(c, meta);
 			}
+		},
+
+		/** The person's answer to the session's question about text from someone else: run it, which covers the session, or leave it. */
+		answerOthersText: async (c, input: { id: string; choice: OthersTextChoice }): Promise<void> => {
+			await requireSessionUser(c);
+			const meta = liveMeta(c);
+			const asked = meta.othersText;
+			if (!asked || input?.id !== asked.id || (input.choice !== "run_anyway" && input.choice !== "leave"))
+				throw new UserError("That question is no longer open.", { code: "no_question" });
+			delete meta.othersText;
+			let text: string;
+			if (input.choice === "run_anyway") {
+				meta.runsOthersText = Date.now();
+				text = runAnywayWords(meta.harness ?? "windlass", asked.sources, undefined, "session");
+			} else {
+				delete meta.githubFeedback?.pending;
+				text = leftWords(asked.sources);
+			}
+			append(c, {
+				turn: meta.turns,
+				kind: "platform",
+				level: "info",
+				text,
+				othersText: { ...asked, answer: input.choice },
+			});
+			await writeMeta(c, meta);
+			startNextFeedback(c, meta);
 		},
 
 		internalGithubFeedback: async (c, notice: FeedbackNotice): Promise<boolean> => {

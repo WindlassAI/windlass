@@ -180,11 +180,27 @@ export class JiraApp {
 			description: visible(f.description).trimEnd(),
 			labels: (Array.isArray(f.labels) ? f.labels.filter((s: unknown) => typeof s === "string") : []) as string[],
 			creator: person(f.creator) ?? reporter,
+			/** Who created it, as Jira records it: a reporter can be set to anyone. */
+			createdBy: person(f.creator),
 			reporter,
 			assignee: person(f.assignee),
 			issueType: String(f.issuetype?.name ?? ""),
 			closed: f.status?.statusCategory?.key === "done",
 		};
+	}
+	/**
+	 * Whether nobody but `creatorId` changed the issue's summary or description, by its changelog (Linear's rule,
+	 * linear/app.ts `writtenByCreator`). Call it after reading the text, so an edit made in between shows. Throws when the
+	 * changelog cannot be read in full.
+	 */
+	async writtenByCreator(token: string, site: string, id: string, creatorId: string): Promise<boolean> {
+		type Change = { author?: Person; items?: { field?: unknown }[] };
+		const changes = await this.pages<Change>(token, site, `issue/${id}/changelog`);
+		return changes.every(
+			change =>
+				change.author?.accountId === creatorId ||
+				!change.items?.some(item => item.field === "summary" || item.field === "description"),
+		);
 	}
 	/** The comment `author` wrote on the issue with this mark (its `windlass` property), if any. */
 	private async marked(token: string, site: string, issue: string, author: string, mark: CommentMark) {

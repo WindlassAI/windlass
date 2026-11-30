@@ -406,34 +406,39 @@ async function delivery() {
 			assert.equal((await owner.hooks()).length, 1);
 		});
 
-		await report.check("delivery: a valid delivery is answered at once and files an untrusted item", async () => {
-			const title = "Checkout fails with a 500";
-			const started = performance.now();
-			const answer = await deliver(hook, {
-				title,
-				message: "POST /checkout answers 500 since 14:02",
-				url: "https://x.test/1",
-			});
-			assert.equal(answer.status, 202, answer.text);
-			assert.deepEqual(answer.json, { status: "accepted", message: "Taken. A work item is being filed." });
-			assert.ok(performance.now() - started < 3_000, "the answer waited for the filing");
-			const [item] = await filed(title);
-			assert.equal(item!.source, "webhook");
-			assert.deepEqual(item!.hook, { name: "Ops alerts" });
-			assert.equal(item!.origin, null);
-			assert.equal(item!.mode, "single");
-			assert.equal(item!.repository.id, repo.id);
-			assert.notEqual(item!.state, "draft");
-			const view = await owner.item(item!.id);
-			assert.equal(view.events[0]!.said, "Filed from the webhook “Ops alerts”.");
-			assert.ok(
-				view.task.body.startsWith("From the webhook “Ops alerts”.\n\nWhat it sent, written by another system."),
-			);
-			assert.ok(view.task.body.includes("> Message: POST /checkout answers 500 since 14:02"));
-			// Marked as someone else's text: the agent is told, and such an item never merges without its owner.
-			assert.deepEqual((await probe(item!.id).checkProvenance()).untrusted, ["the webhook “Ops alerts”"]);
-			assert.ok(((await owner.hooks())[0]!.usedAt ?? 0) > 0);
-		});
+		await report.check(
+			"delivery: a signed delivery is answered at once and files an item of its owner's own text",
+			async () => {
+				const title = "Checkout fails with a 500";
+				const started = performance.now();
+				const answer = await deliver(hook, {
+					title,
+					message: "POST /checkout answers 500 since 14:02",
+					url: "https://x.test/1",
+				});
+				assert.equal(answer.status, 202, answer.text);
+				assert.deepEqual(answer.json, { status: "accepted", message: "Taken. A work item is being filed." });
+				assert.ok(performance.now() - started < 3_000, "the answer waited for the filing");
+				const [item] = await filed(title);
+				assert.equal(item!.source, "webhook");
+				assert.deepEqual(item!.hook, { name: "Ops alerts" });
+				assert.equal(item!.origin, null);
+				assert.equal(item!.mode, "single");
+				assert.equal(item!.repository.id, repo.id);
+				assert.notEqual(item!.state, "draft");
+				const view = await owner.item(item!.id);
+				assert.equal(view.events[0]!.said, "Filed from the webhook “Ops alerts”.");
+				assert.ok(
+					view.task.body.startsWith("From the webhook “Ops alerts”.\n\nWhat it sent, written by another system."),
+				);
+				assert.ok(view.task.body.includes("> Message: POST /checkout answers 500 since 14:02"));
+				// Signed with the owner's secret, it is theirs, like a schedule's run: no source of someone else's, so no stop.
+				assert.equal((await probe(item!.id).checkProvenance()).untrusted, null);
+				assert.equal(item!.fromOthers, undefined);
+				assert.notEqual(view.question?.kind, "turn_refused");
+				assert.ok(((await owner.hooks())[0]!.usedAt ?? 0) > 0);
+			},
+		);
 
 		await report.check("delivery: a wrong address, signature or body is refused, and nothing is echoed", async () => {
 			const secret = hook.url.split(".").at(-1)!;
@@ -561,7 +566,9 @@ async function delivery() {
 				});
 				const [draft] = await filed("Unsigned alert");
 				assert.equal(draft!.state, "draft");
+				// Anyone who learns the address can send it: someone else's text, which waits as a draft.
 				assert.deepEqual((await probe(draft!.id).checkProvenance()).untrusted, ["the webhook “Open”"]);
+				assert.deepEqual(draft!.fromOthers, ["the webhook “Open”"]);
 
 				// Given PagerDuty's secret, the same webhook takes only what PagerDuty signed, and each delivery once.
 				await assert.rejects(owner.setHookSigning(open.hook.id, { signing: "pagerduty" }), { code: "bad_input" });

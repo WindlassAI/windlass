@@ -232,15 +232,22 @@ async function intakeChecks(
 	}
 	if (sections.includes("intake") || sections.includes("untrusted")) {
 		const { untrustedTurn } = await import("../server/src/factory/untrusted.js");
-		for (const via of ["label", "note"] as const) {
+		const { runAnywayWords, labelledNote } = await import("../server/src/factory/untrusted.js");
+		// A teammate's issue the person labelled, the person's own issue asked for in a note, and their own issue that
+		// someone else edited since (GitLab records the edit as a system note by its editor).
+		for (const via of ["label", "note", "edited"] as const) {
 			const target = issue(`Canonical ${via} issue`, via === "label" ? outsider : fixture.user);
+			if (via === "edited")
+				target.notes.push({ ...fixture.addIssueNote(target, "changed the description", outsider), system: true });
+			// Whether the issue's text is the person's own: they opened it and nobody else edited it.
+			const own = via === "note";
 			// One trigger rule for both hosts: any case, after leading whitespace.
 			const label = fixture.issueEvent(target),
 				note = fixture.addIssueNote(target, "  /Windlass fix the build");
-			const event = via === "label" ? "Issue Hook" : "Note Hook";
+			const event = via === "note" ? "Note Hook" : "Issue Hook";
 			const noteHook = fixture.noteEvent(target, note);
 			const body =
-				via === "label"
+				via !== "note"
 					? { ...label, object_attributes: { ...label.object_attributes, title: "stale title" } }
 					: { ...noteHook, object_attributes: { ...noteHook.object_attributes, note: "/windlass outdated request" } };
 			const guid = randomUUID();
@@ -251,11 +258,17 @@ async function intakeChecks(
 			assert.equal(row.source, "gitlab");
 			assert.equal(row.repository.provider, "gitlab");
 			assert.equal(String(row.repository.id), String(p.id));
-			if (via === "label") assert.equal(row.state, "draft");
-			else assert.notEqual(row.state, "draft");
+			// Someone else's issue starts too: the person's own label is their choice to run it, said once in its log.
+			assert.notEqual(row.state, "draft");
 			const view = await user.item(row.id);
-			assert.ok(view.task.body.includes("> " + target.description));
-			if (via === "note") assert.ok(view.task.body.includes("fix the build"));
+			assert.equal(view.task.body.includes("> " + target.description), !own);
+			assert.ok(view.task.body.includes(target.description));
+			if (via === "note") assert.ok(view.task.body.includes("The person adds: fix the build"));
+			const source = `GitLab issue #${target.iid}`;
+			const chose = view.events.filter(e => e.said === runAnywayWords("windlass", [source], "labelled this issue"));
+			assert.equal(chose.length, own ? 0 : 1, view.events.map(e => e.said).join(" | "));
+			if (!own) assert.equal(chose[0]!.by, `person:${uid}`);
+			assert.notEqual(view.question?.kind, "turn_refused");
 			const duplicate = await send(event, body, { guid });
 			assert.equal(duplicate.status, 202);
 			assert.deepEqual(await duplicate.json(), { taken: "duplicate" });
@@ -269,10 +282,9 @@ async function intakeChecks(
 			};
 			const kept = await probe.checkProvenance();
 			assert.equal(kept.bindingRows, 0);
-			assert.deepEqual(kept.untrusted, [
-				`GitLab issue #${target.iid}`,
-				...(via === "note" ? [`GitLab note ${note.id}`] : []),
-			]);
+			// Judged by authorship, as on GitHub: the person's own issue and note are no source of someone else's.
+			assert.deepEqual(kept.untrusted, own ? null : [source]);
+			assert.deepEqual(row.fromOthers, own ? undefined : [source]);
 			assert.ok(
 				fixture.reactions.has(
 					`/projects/${p.id}/issues/${target.iid}${via === "note" ? `/notes/${note.id}` : ""}/award_emoji:eyes`,
@@ -280,7 +292,7 @@ async function intakeChecks(
 			);
 			// The item page links back to the issue, naming its author and who filed it.
 			assert.deepEqual(row.origin, {
-				gitlab: { iid: String(target.iid), url: target.web_url, author: target.author.username, trusted: false },
+				gitlab: { iid: String(target.iid), url: target.web_url, author: target.author.username, trusted: own },
 				sender: fixture.user.username,
 				filer: { surface: "gitlab", externalUserId: String(fixture.user.id), verified: true },
 			});
@@ -293,22 +305,21 @@ async function intakeChecks(
 				first.body,
 				/^<!-- windlass-issue:[^>]+ -->\n\*\*Windlass:\*\* working on this for ada · \[Open in Windlass\]\([^)]+\) \(only they can open it\)/,
 			);
-			if (via === "label") assert.match(first.body, /\*\*Status:\*\* Draft\. Waiting to be started in Windlass\./);
+			assert.doesNotMatch(first.body, /\*\*Status:\*\* Draft\./);
 			// The redelivered trigger meets a running item: it is answered once, and files nothing.
 			const running = written(target).filter(n => n.body.includes("already working on this issue"));
 			assert.equal(running.length, 1);
-			if (sections.includes("untrusted") && via === "note") {
+			if (sections.includes("untrusted") && via === "label") {
+				// The teammate's issue runs under the person's choice, labelled as someone else's on the prompt.
 				const session = client.agentSession.get([uid, row.sessionId], { params: { token: ownerAuth.token } });
-				const mark = await pollUntil(30_000)("GitLab issue and note markers on Windlass's prompt", async () => {
+				const said = labelledNote("windlass", [source]);
+				await pollUntil(30_000)("the session's note that the issue's text went labelled", async () => {
 					const { timeline } = await wholeSnapshot(session);
-					return timeline.flatMap(e =>
-						e.kind === "windlass" && e.event.type === "fake.prompt_untrusted" ? [e.event.data?.source] : [],
-					)[0];
+					return timeline.some(e => e.kind === "platform" && e.text === said);
 				});
-				assert.equal(mark, kept.untrusted.join("; "));
+				assert.match(said, /^This turn carries text from someone else \(GitLab issue #\d+\)\./);
 			}
 			if (sections.includes("intake") && via === "label") {
-				await user.actOnItem({ id: row.id, action: { kind: "start" } });
 				const until = pollUntil(60_000);
 				const mr = await until("the builder's pushed branch and MR", async () => {
 					const current = await user.item(row.id);
@@ -390,7 +401,8 @@ async function intakeChecks(
 				const relabelled = await until("a new item for the issue after its item was done", async () =>
 					(await user.listItems()).find(i => i.title === target.title && i.id !== row.id),
 				);
-				assert.equal(relabelled.state, "draft");
+				assert.notEqual(relabelled.state, "draft");
+				await user.actOnItem({ id: relabelled.id, action: { kind: "cancel" } });
 			}
 			if (via === "note") {
 				await user.actOnItem({ id: row.id, action: { kind: "cancel" } });
@@ -409,10 +421,13 @@ async function intakeChecks(
 				);
 				console.log("PASS intake: an issue whose item ended is filed again, once");
 			}
-			const turn = { agent: "windlass" as const, untrusted: kept.untrusted, unsandboxed: false };
-			assert.equal(untrustedTurn({ ...turn, reviewer: false }).kind, "stop");
+			// Without the person's choice someone else's issue would stop the turn; their own never does.
+			const turn = { agent: "windlass" as const, untrusted: kept.untrusted ?? [], unsandboxed: false };
+			assert.equal(untrustedTurn({ ...turn, reviewer: false }).kind, own ? "none" : "stop");
 		}
-		console.log("PASS intake/untrusted: canonical label and note tasks file once with GitLab sources");
+		console.log(
+			"PASS intake/untrusted: a teammate's labelled issue starts under the person's choice, their own issue and note are their own text, and one someone else edited is not",
+		);
 	}
 	if (sections.includes("webhook")) {
 		// A webhook bound to the selected project files on it as an issue does, with no issue to close.
@@ -451,7 +466,8 @@ async function intakeChecks(
 		const probe = client.workItem.get([uid, row.id], { params: serviceParams() }) as unknown as {
 			checkProvenance(): ReturnType<typeof readProvenance>;
 		};
-		assert.deepEqual((await probe.checkProvenance()).untrusted, ["the webhook “Grafana”"]);
+		// Signed with the owner's secret: their own text, like a schedule's run.
+		assert.equal((await probe.checkProvenance()).untrusted, null);
 		// Its merge request is opened as any GitLab item's is, and closes no issue.
 		const mr = await pollUntil(60_000)("the webhook item's merge request", async () => {
 			const current = await user.item(row.id);

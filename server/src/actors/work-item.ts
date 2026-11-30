@@ -267,6 +267,8 @@ export interface ItemCreateInput {
 	meta: ItemMeta;
 	/** The person who filed it, when it is started at once: the `start` fact is decided with the creation. */
 	startedBy: string | null;
+	/** How the person asked for someone else's issue themselves (sources/bindings.ts `askedBy`): their choice to run its text. */
+	chose?: string;
 }
 
 /** What a session answers about a turn of the item, as facts (session-inbox.ts). */
@@ -4661,7 +4663,12 @@ export const workItem = actor({
 			if (input.placeNote && !(input.startedBy && item.awaitingPlace))
 				events.push({ at: input.meta.createdAt, by: "platform", step: null, said: input.placeNote });
 			if (input.startedBy !== null) {
-				const started = advance(item, { kind: "start", at: input.meta.createdAt, by: input.startedBy });
+				const started = advance(item, {
+					kind: "start",
+					at: input.meta.createdAt,
+					by: input.startedBy,
+					...(input.chose && { chose: input.chose }),
+				});
 				({ item } = started);
 				events.push(...started.events);
 				effects = started.effects;

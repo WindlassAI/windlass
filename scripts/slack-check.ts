@@ -202,17 +202,11 @@ async function run() {
 			const text = (lead?.text as { text: string } | undefined)?.text ?? "";
 			return text.startsWith("*") ? text.slice(text.indexOf("\n") + 1) : text;
 		};
-		/**
-		 * A Slack request's text is someone else's to the platform, and every agent runs its commands directly: the
-		 * item's first turn stops and asks. Its owner runs it anyway.
-		 */
-		const runAnyway = async (id: string) => {
-			const stop = await until(`the stop of ${id} for someone else's text`, async () => {
-				const question = (await member.item(id)).question;
-				return question?.kind === "turn_refused" ? question : undefined;
-			});
-			assert.deepEqual(stop.choices.map(choice => choice.id).sort(), ["give_up", "run_anyway"]);
-			await member.actOnItem({ id, action: { kind: "answer", question: stop.id, choice: "run_anyway" } });
+		/** A request from the linked member is their own text: its item's turns start without the stop for someone else's. */
+		const ownText = async (id: string) => {
+			const item = await member.item(id);
+			assert.equal(item.fromOthers, undefined, "the linked member's request is their own text");
+			assert.notEqual(item.state, "draft");
 		};
 		const plan = await until("mention item", async () => (await items())[0]);
 		assert.equal(plan.mode, "orchestrate");
@@ -220,7 +214,7 @@ async function run() {
 		const planStatus = await statusMessage(plan.id);
 		assert.equal(planStatus.thread, request.event.thread_ts);
 		assert.ok(planStatus.text.startsWith("Slow filing: "), "the status message names the item");
-		await runAnyway(plan.id);
+		await ownText(plan.id);
 		const proposal = await receipt(plan.id, "waiting for approval here");
 		assert.equal(proposal.thread, request.event.thread_ts);
 		assert.ok(
@@ -308,7 +302,7 @@ async function run() {
 		);
 		await ack(send(singleAsk));
 		const single = await until("one-implementer item", async () => (await items()).find(i => i.id !== plan.id));
-		await runAnyway(single.id);
+		await ownText(single.id);
 		const plansIn = (thread: string, id: string) =>
 			about(id).filter(m => m.thread === thread && m.text.includes(", plan ready"));
 		const suggestion = await until(
@@ -490,7 +484,7 @@ async function run() {
 		const root = await statusMessage(quick.id);
 		assert.equal(root.thread, null);
 		assert.ok(root.text.startsWith("Fix café: "), "the channel sees what was asked");
-		await runAnyway(quick.id);
+		await ownText(quick.id);
 		const opened = await receipt(quick.id, "is open;");
 		assert.equal(opened.thread, root.ts);
 		// The cancelled plan item may have opened its feature PR first: merge the quick item's own PR.
@@ -522,7 +516,8 @@ async function run() {
 			).mappings[0]!.details,
 			false,
 		);
-		// Each gate is answered once: one by a press in Slack, one on the web, after which its button is stale.
+		// Each gate is answered once: one by a press in Slack, one on the web, after which its button is stale. The
+		// member's own request is not stopped for its text, so the gate is a turn its provider refused to run.
 		const gated = async (text: string) => {
 			const mention = slack.mention(text);
 			await ack(send(mention));
@@ -535,7 +530,7 @@ async function run() {
 			assert.equal(question.kind, "turn_refused");
 			return { mention, item, message, question };
 		};
-		const pressed = await gated("quick Check a change");
+		const pressed = await gated("quick Check a change (auth-fail)");
 		const { question: gate, message: asking } = pressed;
 		assert.ok(!JSON.stringify(asking.blocks).includes(gate.text.slice(0, 30)), "link-only mode posts no question text");
 		assert.deepEqual(
@@ -554,7 +549,7 @@ async function run() {
 		assert.deepEqual(slack.buttons(asking), []);
 		assert.equal((await receipt(pressed.item.id, "Stopped")).thread, pressed.mention.event.thread_ts);
 
-		const answered = await gated("quick Check another change");
+		const answered = await gated("quick Check another change (auth-fail)");
 		const staleButtons = structuredClone(answered.message.blocks);
 		await member.actOnItem({
 			id: answered.item.id,

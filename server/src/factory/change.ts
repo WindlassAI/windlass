@@ -51,7 +51,7 @@ import type {
 } from "./types.js";
 import { ASK_WHEN_BLOCKED, BUILDER_ASSUMPTIONS, PUBLISH_SERVER, REPORT_TOOL } from "../agent-publish.js";
 import type { PersonDecision } from "./reviewer-task.js";
-import { sources, thirdParty, untrustedWords } from "./untrusted.js";
+import { runAnywayWords, sources, thirdParty, untrustedWords } from "./untrusted.js";
 import { failureFingerprint, gateFingerprint, verdictCi, verdictOf, verdictWords } from "./verdict.js";
 
 export const RULES = {
@@ -256,11 +256,16 @@ export const IMPLEMENT: TurnPlan = {
 	fetchBase: null,
 };
 
-/** The owner must have approved every uncontained source before delivery. */
-export const unsandboxedOf = (item: FactoryItem, list: readonly string[] | undefined): { unsandboxed?: true } => {
-	const outside = thirdParty(list);
-	return outside.length && outside.every(source => item.unsandboxed?.includes(source)) ? { unsandboxed: true } : {};
-};
+/** One choice to run text from someone else covers the item: later text from someone else runs without asking again. */
+export const unsandboxedOf = (item: FactoryItem, list: readonly string[] | undefined): { unsandboxed?: true } =>
+	item.unsandboxed?.length && thirdParty(list).length ? { unsandboxed: true } : {};
+
+/** Records the person's choice to run `outside`, text from someone else, and says so once, when it is first made. */
+export function choseToRun(c: Change, outside: readonly string[], how?: string): void {
+	const { item } = c;
+	if (!item.unsandboxed?.length) c.say(runAnywayWords(itemAgent(item).harness, outside, how));
+	item.unsandboxed = sources(item.unsandboxed, outside);
+}
 
 export const marked = (...lists: Array<readonly string[] | undefined | null>): Pick<TurnPlan, "untrusted"> => {
 	const list = sources(...lists);

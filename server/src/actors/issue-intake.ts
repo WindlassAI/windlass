@@ -37,11 +37,10 @@ import {
 	type TrackerFiled,
 	type TrackerRefusal,
 } from "../factory/intake.js";
-import { untrustedWords } from "../factory/untrusted.js";
 import { githubApp } from "../github/app.js";
 import { isGithubId } from "../github/ids.js";
 import { GithubProblem, problemOf, resolveBoundRepository, resolveRepository } from "../github/repos.js";
-import { sourceCaps } from "../sources/registry.js";
+import { ownFiling, sourceCaps } from "../sources/registry.js";
 import { SOURCE_IDS, type SourceId } from "../sources/types.js";
 import { accountLimits } from "../user-limits.js";
 import { gitlabAccess, type HasClient, isActorGone, itemActor } from "./internal.js";
@@ -280,12 +279,14 @@ export async function fileTrackerIssue(
 	if (cap !== null) return refuse(`Not taken: the daily limit of ${cap} is reached.`, { code: "daily", limit: cap });
 
 	const key = keyPrefix + generation;
-	// The person who asked wrote all of the issue themselves: their own text, which starts at once (GitHub's rule). Linear
-	// names the issue's creator and the signed delivery the sender, the linked person this files for; creating an issue is
-	// not writing it, so its history must show nobody else changed the text (user-linear.ts `decide`). The item keeps this
-	// snapshot: later edits to the issue never reach it. Jira's text is always someone else's.
-	const trusted =
-		!jira && issue.soleAuthor === true && issue.creator !== null && issue.creator.id === trigger.sender.id;
+	// The person who asked wrote all of the issue themselves: their own text (GitHub's rule). The tracker names the
+	// issue's creator and the signed delivery the sender, the linked person this files for; creating an issue is not
+	// writing it, so its history must show nobody else changed the text (user-linear.ts and user-jira.ts). The item
+	// keeps this snapshot: later edits to the issue never reach it.
+	const trusted = ownFiling(sourceId, {
+		author: issue.creator !== null && issue.creator.id === trigger.sender.id,
+		soleAuthor: issue.soleAuthor === true,
+	});
 	const author = trackerName(issue.creator?.name),
 		sender = trackerName(trigger.sender.name);
 	const { task } = taskOfTracker({ ...issue, body: issue.description, author, trusted }, tracker);
@@ -297,7 +298,8 @@ export async function fileTrackerIssue(
 		triggeredAt: trigger.at,
 		senderId: trigger.sender.id,
 	};
-	const input = intakeInput(task, mode, { id: repository.id, branch: repository.defaultBranch }, trusted, key);
+	// Someone else's issue starts too: the person's own label or assignment is their choice to run it (user-items.ts).
+	const input = intakeInput(task, mode, { id: repository.id, branch: repository.defaultBranch }, true, key);
 	let intake: Intake;
 	if ("project" in f) {
 		const site = c.client().jiraSite.get([f.project.siteId], { params: serviceParams() });
@@ -307,7 +309,7 @@ export async function fileTrackerIssue(
 				...fields,
 				siteId: f.project.siteId,
 				projectId: f.project.id,
-				origin: { jira: { ...source, trusted: false }, sender, ...(f.filer && { filer: f.filer }) },
+				origin: { jira: { ...source, trusted }, sender, ...(f.filer && { filer: f.filer }) },
 			},
 		};
 	} else
@@ -322,10 +324,6 @@ export async function fileTrackerIssue(
 	const item = await file(profile, input, sourceId, intake);
 	return { kind: "filed", itemId: item.id, state: item.state };
 }
-
-/** The sources of a turn's text that a Linear item carries when its issue is someone else's. */
-export const linearSources = (origin: { linear: { identifier: string; author: string; trusted: boolean } }) =>
-	origin.linear.trusted ? [] : [untrustedWords.source("linear", origin.linear.identifier, origin.linear.author)];
 
 export type GitlabTrigger = Extract<GitlabDelivery, { event: "issue" | "note" }>;
 
@@ -396,9 +394,7 @@ export async function fileGitlabIssue(
 	const issue = await get(path);
 	if (!issue || issue.state !== "opened" || decimalId(issue.iid) !== iid || decimalId(issue.project_id) !== projectId)
 		return null;
-	const sources = [untrustedWords.source("gitlab", `#${iid}`)];
-	let body = text(issue.description),
-		words = "",
+	let words = "",
 		login = delivery.senderLogin,
 		noteId: string | null = null;
 	if (delivery.event === "note") {
@@ -454,10 +450,6 @@ export async function fileGitlabIssue(
 		await postOnce(writer, marker(`issue-running:${iid}:${open}`), signed(relayed, refusals.running(asker, pr)));
 		return open;
 	}
-	if (words && noteId) {
-		body += `\n\nGitLab note:\n${words}`;
-		sources.push(untrustedWords.gitlabNote(noteId));
-	}
 	const limit = await quotaRefusal(c, resuming?.id);
 	if (limit !== null) {
 		await reply("refusal", refusals.daily(asker, limit));
@@ -465,17 +457,29 @@ export async function fileGitlabIssue(
 	}
 	const key = gitlabBase(projectId, iid) + generation;
 	const author = record(issue.author);
+	// Their own issue is their own text only if nobody else changed it, read after the text above (GitHub's rule). A
+	// history that cannot be read leaves it someone else's.
+	const wrote = decimalId(author.id) === viewer;
+	const soleAuthor =
+		wrote &&
+		(await app.writtenByAuthor(token, path, viewer).catch(error => {
+			console.warn(`gitlab.intake.edits_unread status=${error instanceof GitlabError ? error.status : "none"}`);
+			return false;
+		}));
+	const trusted = ownFiling("gitlab", { author: wrote, soleAuthor });
 	const { task } = taskOfText({
 		title: text(issue.title),
-		body,
+		body: text(issue.description),
 		fallbackTitle: `Issue #${iid}`,
 		from: `From GitLab issue #${iid}. ${project.url}/-/issues/${iid}`,
 		by: trackerName(author.username),
 		tracker: "GitLab",
-		trusted: false,
-		note: "",
+		trusted,
+		// The note is the filer's own (checked above), as a GitHub comment that asks is.
+		note: words,
 	});
-	const input = intakeInput(task, "single", project, decimalId(author.id) === viewer, key);
+	// Someone else's issue starts too: the person's own label or note is their choice to run it (user-items.ts).
+	const input = intakeInput(task, "single", project, true, key);
 	// The sender is this account's own GitLab user (checked above), linked by connecting GitLab.
 	const filer = { surface: "gitlab", externalUserId: viewer, verified: true };
 	const item = await file(profile, input, {
@@ -485,8 +489,10 @@ export async function fileGitlabIssue(
 		author: gitlabLogin(author.username),
 		sender: login,
 		via: delivery.event === "note" ? "note" : "label",
+		triggeredAt: Date.now(),
+		senderId: viewer,
 		generation,
-		sources,
+		trusted,
 		filer,
 	});
 	await acknowledge();
@@ -527,7 +533,10 @@ export async function fileSlackRequest(
 	const asker = slackAsker(d.userId, f.repository);
 	if (!profile || !mayUse(profile, config.access)) return { kind: "refused", reason: refusals.access(asker) };
 	if (!config.items) return { kind: "refused", reason: refusals.off(asker) };
-	const parsed = taskOfSlack(d.text);
+	// The request is the text of the person's own message alone: a thread's other messages are never read into it, so
+	// what their linked Slack account wrote is theirs.
+	const trusted = ownFiling("slack", { verified: f.filer?.verified === true });
+	const parsed = taskOfSlack(d.text, trusted);
 	if (!parsed) return { kind: "refused", reason: slackReplies.usage };
 	const app = githubApp();
 	if (!app || !connection) return { kind: "refused", reason: refusals.codeHost(asker, "GitHub") };
@@ -548,13 +557,20 @@ export async function fileSlackRequest(
 	const cap = resumed ? null : await quotaRefusal(c, held?.id);
 	if (cap !== null) return { kind: "refused", reason: refusals.daily(asker, cap), dailyCap: true };
 	const mode = issueMode(parsed.quick ? "quick" : "", [], process.env.WLP_FACTORY_ORCHESTRATE !== "0");
-	const input = intakeInput(parsed.task, mode.mode, { id: repository.id, branch: repository.defaultBranch }, true, key);
+	const input = intakeInput(
+		parsed.task,
+		mode.mode,
+		{ id: repository.id, branch: repository.defaultBranch },
+		trusted,
+		key,
+	);
 	const binding = {
 		teamId: d.teamId,
 		channelId: d.channelId,
 		threadTs: d.threadTs,
 		generation: f.generation,
 		...(f.filer && { filer: f.filer }),
+		trusted,
 		modeReason: mode.reason,
 	};
 	const item = await file(profile, { input, binding });

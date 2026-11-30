@@ -193,7 +193,8 @@ export async function githubIntake(
 			decision = {
 				kind: "file",
 				itemId: itemId(key),
-				filing: { binding, input: intakeInput(task, mode, { id: repo.id, branch: repo.defaultBranch }, trusted, key) },
+				// Someone else's issue starts too: the person's own label or comment is their choice to run it (user-items.ts).
+				filing: { binding, input: intakeInput(task, mode, { id: repo.id, branch: repo.defaultBranch }, true, key) },
 			};
 		}
 	}

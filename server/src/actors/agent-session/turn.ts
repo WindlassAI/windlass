@@ -86,7 +86,7 @@ import {
 	stepRefusal,
 	turnRefusal,
 } from "../../provider-refusal.js";
-import { sources, untrustedTurn } from "../../factory/untrusted.js";
+import { notRunWords, sources, untrustedTurn } from "../../factory/untrusted.js";
 import { earlierContext, fileReport, fileReview, NO_REPO_SHOTS, ReviewCommands } from "../../factory/review.js";
 import { DeploymentFull, ENVIRONMENT_SLOT_WAIT, PLATFORM_RESTART, sandboxConnectionLost } from "../../sandbox/api.js";
 import { StartClock, keepStartTimes, startTimesLog } from "../../start-times.js";
@@ -159,6 +159,10 @@ export type MachineFacts = import("../machine.js").MachineFacts;
 export type OfferedHarness = NonNullable<NonNullable<MachineFacts["report"]>["harnesses"]>[number];
 type Item = NonNullable<ActiveTurn["item"]>;
 type Handling = ReturnType<typeof untrustedTurn>;
+
+/** Whether the person chose to run this turn's text from someone else: on the item for its turns, in the session for a person's own. */
+const chosen = (meta: SessionMeta, active: ActiveTurn) =>
+	active.item ? active.item.row.unsandboxed : meta.runsOthersText !== undefined;
 
 export type ItemTurnEnd = {
 	outcome: TurnOutcome;
@@ -336,7 +340,7 @@ export function newTurnScope(
 		agent: meta.harness ?? "windlass",
 		reviewer: meta.origin?.role === "reviewer",
 		untrusted,
-		unsandboxed: active.item?.row.unsandboxed,
+		unsandboxed: chosen(meta, active),
 	});
 	const signal = active.controller.signal;
 	const run = meta.run?.turn === turn ? meta.run : null;
@@ -407,7 +411,8 @@ export function newTurnScope(
 
 /**
  * Refuses a builder's turn for someone else's text in `retryText`; the item asks, and can run it anyway. A session
- * of the person's own has no such question: the feedback is not run, and the note says what they can do instead.
+ * of the person's own asks before such a prompt starts (agent-session.ts `askOthersText`), so one that reaches here
+ * unasked is not run.
  */
 function refuseUntrusted(
 	c: Ctx,
@@ -417,7 +422,7 @@ function refuseUntrusted(
 	retryText: string,
 ): never {
 	if (!item) {
-		const reason = `The GitHub feedback prompt was not run because commands run directly in the sandbox and the prompt contains ${stop.sources.join(", ")}. You can review the feedback and send your own instructions.`;
+		const reason = notRunWords(stop.sources);
 		note(c, t.turn, "warn", reason);
 		throw new TurnProblem(reason);
 	}
@@ -908,7 +913,7 @@ function handOver(c: Ctx, t: TurnScope, handoff: Handoff): void {
 		reviewer: meta.origin?.role === "reviewer",
 		untrusted,
 		currentSources: own,
-		unsandboxed: undefined,
+		unsandboxed: chosen(meta, t.active),
 	});
 	// What the earlier conversation had seen counts as seen in this one: its copied memory holds it when it resumes, and
 	// the account given to a new conversation, should it not, holds it too.
@@ -949,7 +954,7 @@ export async function choosePrompt(c: Ctx, t: TurnScope): Promise<boolean> {
 			reviewer: meta.origin?.role === "reviewer",
 			untrusted: whole.untrusted,
 			currentSources: active.item ? whole.untrusted : t.untrusted,
-			unsandboxed: whole.unsandboxed,
+			unsandboxed: active.item ? whole.unsandboxed : chosen(meta, active),
 		});
 		if (t.resumed) {
 			t.untrusted = [];
@@ -957,7 +962,7 @@ export async function choosePrompt(c: Ctx, t: TurnScope): Promise<boolean> {
 				agent: meta.harness ?? "windlass",
 				reviewer: meta.origin?.role === "reviewer",
 				untrusted: t.untrusted,
-				unsandboxed: active.item?.row.unsandboxed,
+				unsandboxed: chosen(meta, active),
 			});
 			if (wholeHandling.kind !== "stop") t.fresh = { prompt: whole.text };
 		} else {

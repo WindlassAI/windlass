@@ -75,10 +75,11 @@ import type {
 	TurnPlan,
 	TurnStepKind,
 } from "./types.js";
-import { runAnywayWords, sources, thirdParty, untrustedWords } from "./untrusted.js";
+import { COVERS, thirdParty, untrustedWords } from "./untrusted.js";
 import { harnessName, worksWithoutAsking } from "../sandbox/harnesses.js";
 import { gateFingerprint, gateResult } from "./verdict.js";
 import {
+	choseToRun,
 	CHECK_TITLES,
 	activeJob,
 	ask,
@@ -660,6 +661,7 @@ function apply(c: Change, fact: Fact): boolean {
 		case "start":
 			if (item.state !== "draft") return false;
 			c.say("Started.");
+			if (fact.chose && thirdParty(item.untrusted).length) choseToRun(c, thirdParty(item.untrusted), fact.chose);
 			if (item.awaitingPlace) {
 				askRunPlace(c, item.awaitingPlace);
 				return true;
@@ -1211,12 +1213,17 @@ function branchPushed(c: Change, fact: Extract<Fact, { kind: "branch_push" }>): 
 		text: fromPush(head) + "Continue the task.",
 		...marked(item.untrusted, [push.own ? "your push of " + shortSha(head) : untrustedWords.push(head, push.pusher)]),
 	};
+	// Continuing from someone else's commit runs it: said here, so that the turn does not stop to ask again.
+	const theirs =
+		push.own || item.unsandboxed?.length
+			? ""
+			: ` Continuing runs text from someone else (${untrustedWords.push(head, push.pusher)}) with ${harnessName(itemAgent(item).harness)}, which acts on it with its commands. ${COVERS.item}`;
 	ask(
 		c,
 		"branch_push",
-		`@${push.pusher} pushed to the branch. How should the work continue?`,
+		`@${push.pusher} pushed to the branch. How should the work continue?${theirs}`,
 		[
-			{ id: "send_back", label: "Continue from your push" },
+			{ id: "send_back", label: push.own ? "Continue from your push" : `Continue from @${push.pusher}'s push` },
 			{ id: "hand_over", label: "Take it over" },
 			choice("give_up"),
 		],
@@ -2089,6 +2096,10 @@ function takeChoice(
 			stopPendingChecks(c);
 			if (crossRepo(item)) recordIntegrated(item, question.repo, head);
 			else item.head = head;
+			// Continuing from someone else's push is the choice to run it: the turn does not stop again for the commit.
+			const known = thirdParty(item.untrusted);
+			const pushed = thirdParty(resumeWithNote.untrusted).filter(source => !known.includes(source));
+			if (pushed.length) choseToRun(c, pushed);
 			if (resumeWithNote.untrusted) item.untrusted = resumeWithNote.untrusted;
 			if (item.mode === "orchestrate") {
 				if (branch.featureCi && item.jobs?.some(activeJob)) branch.featureCi = { head, since: c.at, afterParts: true };
@@ -2272,11 +2283,9 @@ function takeChoice(
 			fixAfterReview(c, resumeWithNote);
 			break;
 		case "run_anyway": {
-			// Approval covers only these named sources on subsequent turns.
 			const outside = thirdParty(resume?.untrusted);
 			if (question.kind !== "turn_refused" || !resumeWithNote || !outside.length) return false;
-			item.unsandboxed = sources(item.unsandboxed, outside);
-			c.say(runAnywayWords(itemAgent(item).harness, outside));
+			choseToRun(c, outside);
 			nextTurn(c, resumeWithNote);
 			break;
 		}

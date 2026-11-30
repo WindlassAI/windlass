@@ -6881,8 +6881,38 @@ const pushedRun = (head: string) => [
 		{ ...notice, push: { ...push, pusher: "writer", own: false } },
 		{ kind: "answer", choice: "send_back" },
 	]);
-	const { thirdParty, untrustedWords } = await import("../server/src/factory/untrusted.js");
-	assert.deepEqual(thirdParty(effect(writer.last, "deliver")?.untrusted), [untrustedWords.push(head, "writer")]);
+	const { thirdParty, untrustedWords, untrustedTurn, runAnywayWords, COVERS } = await import(
+		"../server/src/factory/untrusted.js"
+	);
+	const theirPush = untrustedWords.push(head, "writer");
+	const continuedTheirs = effect(writer.last, "deliver");
+	assert.deepEqual(thirdParty(continuedTheirs?.untrusted), [theirPush]);
+	// Continuing from a teammate's push is the choice to run it: the turn is not stopped to ask again.
+	const askedWriter = walk(working, [{ ...notice, push: { ...push, pusher: "writer", own: false } }]).item.question;
+	expect(
+		"a teammate's push: the question names them, says what continuing runs and that it covers the item",
+		askedWriter?.choices[0]?.label === "Continue from @writer's push" &&
+			askedWriter.text.includes(`Continuing runs text from someone else (${theirPush}) with Windlass`) &&
+			askedWriter.text.endsWith(COVERS.item),
+		askedWriter?.text,
+	);
+	expect(
+		"your own push: the question says nothing of someone else's text",
+		!/someone else/.test(asked.item.question?.text ?? "x") && !continued.item.unsandboxed,
+	);
+	expect(
+		"continuing from a teammate's push runs the turn without the stop, and the item records the choice",
+		continuedTheirs?.unsandboxed === true &&
+			untrustedTurn({ agent: "windlass", reviewer: false, untrusted: continuedTheirs.untrusted, unsandboxed: true })
+				.kind === "labelled" &&
+			isDeepStrictEqual(writer.item.unsandboxed, [theirPush]) &&
+			writer.last.events.some(e => e.said === runAnywayWords("windlass", [theirPush]) && e.by === "person:u1"),
+		JSON.stringify([
+			continuedTheirs?.unsandboxed,
+			writer.item.unsandboxed,
+			writer.last.events.map(e => [e.by, e.said]),
+		]),
+	);
 	const part = { ...working, pr: null, parent: { itemId: "i_123", key: "part", title: "Feature" } };
 	const askedPart = walk(part, [notice]).item;
 	assert.equal(askedPart.question?.kind, "branch_push");
@@ -7717,10 +7747,49 @@ print("\n== untrusted text: each turn says where its outside text came from");
 			writers: ["bo"],
 		},
 	]);
+	const fromBo = effect(newWriter.last, "deliver");
 	expect(
-		"feedback from a new writer is stopped again: the choice was for that issue's text",
-		isDeepStrictEqual(stopOf(newWriter.last), ["GitHub feedback from @bo"]),
-		JSON.stringify(effect(newWriter.last, "deliver")?.untrusted),
+		"one choice covers the item: feedback from a new writer runs without asking again, labelled as theirs",
+		stopOf(newWriter.last).length === 0 &&
+			fromBo?.unsandboxed === true &&
+			isDeepStrictEqual(thirdParty(fromBo.untrusted), ["GitHub feedback from @bo"]) &&
+			decide("windlass", fromBo).kind === "labelled" &&
+			// The record stays what the person was shown when they chose.
+			isDeepStrictEqual(newWriter.item.unsandboxed, [ISSUE]),
+		JSON.stringify([fromBo?.untrusted, fromBo?.unsandboxed, newWriter.item.unsandboxed]),
+	);
+	expect(
+		"a stranger's comment before any choice still stops the turn",
+		isDeepStrictEqual(stopOf(others.last), ["GitHub feedback from @owner, @alex"]) && !others.item.unsandboxed,
+	);
+	// The person's own label or assignment on a teammate's issue is the choice: the item starts and its first turn runs.
+	const labelled = walk(fromIssue(), [{ kind: "start", chose: "labelled this issue" }]);
+	const firstTurn = effect(labelled.last, "deliver");
+	expect(
+		"the person's own label on someone else's issue starts it, and its first turn runs without the stop",
+		labelled.item.state === "queued" &&
+			firstTurn?.unsandboxed === true &&
+			stopOf(labelled.last).length === 0 &&
+			isDeepStrictEqual(labelled.item.unsandboxed, [ISSUE]),
+		JSON.stringify([labelled.item.state, firstTurn?.unsandboxed, labelled.item.unsandboxed]),
+	);
+	expect(
+		"it is recorded as their choice, by them, when they made it",
+		labelled.last.events.some(
+			e =>
+				e.by === "person:u1" &&
+				e.said === runAnywayWords("windlass", [ISSUE], "labelled this issue") &&
+				e.said.startsWith("You labelled this issue yourself, which is your choice to run text from someone else"),
+		),
+		JSON.stringify(labelled.last.events.map(e => [e.by, e.at, e.said])),
+	);
+	expect(
+		"an item started without that act (a draft the person starts) still stops at its first turn",
+		isDeepStrictEqual(stopOf(walk(fromIssue(), [{ kind: "start" }]).last), [ISSUE]),
+	);
+	expect(
+		"the act chooses nothing on the person's own text",
+		!walk(newItem(), [{ kind: "start", chose: "labelled this issue" }]).item.unsandboxed,
 	);
 
 	// The same rule for every agent: someone else's text stops the turn, Run it anyway sends it labelled
@@ -7740,7 +7809,9 @@ print("\n== untrusted text: each turn says where its outside text came from");
 				stop.reason.includes(
 					`If you run it, ${name} acts on that text with its commands${agentTakesServers ? " and with your MCP servers" : ""}.`,
 				) &&
-				stop.reason.endsWith("Run it anyway, or give up."),
+				stop.reason.endsWith(
+					"Run it anyway, or give up. Your choice covers the rest of this item: later text from someone else on it runs without asking again.",
+				),
 			JSON.stringify(stop),
 		);
 		const reason = stop.kind === "stop" ? stop.reason : "";

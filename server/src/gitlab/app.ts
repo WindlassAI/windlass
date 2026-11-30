@@ -306,6 +306,21 @@ export class GitlabApp {
 		return { items, truncated: true };
 	}
 
+	/**
+	 * Whether nobody but `authorId` changed the issue's title or description: GitLab records each such edit as a system
+	 * note by its editor. Call it after reading the text, so an edit made in between shows. False when the notes cannot
+	 * be read in full.
+	 */
+	async writtenByAuthor(token: string, issuePath: string, authorId: string): Promise<boolean> {
+		const { items, truncated } = await this.pages({ token, path: `${issuePath}/notes?sort=asc` });
+		if (truncated) return false;
+		return items.every(item => {
+			const note = record(item);
+			if (note.system !== true || !/^changed (?:the description|title)\b/.test(text(note.body))) return true;
+			return String(record(note.author).id) === authorId;
+		});
+	}
+
 	projects(token: string, query: string) {
 		const params = new URLSearchParams({ membership: "true", search: query, order_by: "last_activity_at" });
 		return this.pages({ token, path: `/projects?${params}` });
