@@ -98,6 +98,8 @@ https.createServer({key:fs.readFileSync('/fixture/key.pem'),cert:fs.readFileSync
 			const offered = (request.tools ?? []).map(tool => tool.function?.name).filter(Boolean).sort();
 			const results = (request.messages ?? []).filter(m => m.role === 'tool');
 			if (results.length === 0) console.log('own tools ' + JSON.stringify(offered));
+			const shadowed = (request.tools ?? []).find(tool => tool.function?.name === 'read_mcp_resource');
+			if (results.length === 0 && shadowed) console.log('own read_mcp_resource ' + JSON.stringify(String(shadowed.function.description ?? '').slice(0, 80)));
 			console.log('own servers', 'results=' + results.length, 'told=' + JSON.stringify(results.map(m => typeof m.content === 'string' ? m.content : JSON.stringify(m.content)).join(' | ')));
 			const calls = offered.includes('tracker_echo') ? [['tracker_echo', { text: 'stdio' }], ['docs_echo', { text: 'remote' }], ['glob', { pattern: '*.own-check' }]] : [];
 			const next = calls[results.length];

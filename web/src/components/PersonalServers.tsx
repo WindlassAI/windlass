@@ -180,7 +180,7 @@ function addressProblem(form: AddressForm): { url: string | null; header: string
 	};
 }
 
-/** What the switch does, what it risks, and what it does not do: said before it is saved. */
+/** Names joined for a sentence: "Claude Code and Codex". */
 const and = (names: readonly string[]) =>
 	names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
 
@@ -191,22 +191,33 @@ function unaskedOnlyText(): string {
 		.join(" ");
 }
 
-/** What the switch does, and for which agents, from the records (`userServerAgents`). */
-export function unaskedMeans(): string {
-	const { given } = userServerAgents();
-	const ask = `${and(given)} ${given.length === 1 ? "asks" : "ask"} before a call of one of this server's tools. With this on, the platform answers for you and you are not interrupted.`;
-	const only = unaskedOnlyText();
-	return `${ask}${only ? ` ${only}` : ""} Nothing then stops to ask if something the agent read talks it into misusing a tool of this server, and such a tool runs outside the command sandbox, with network access.`;
+/**
+ * "Claude Code and Codex do not get them: their images allow only the platform's MCP server.": the agents without
+ * them, those with the same reason said once (a clause about one agent, "its …", read for several).
+ */
+function withheldText(): string {
+	const groups = new Map<string, string[]>();
+	for (const { name, why } of userServerAgents().withheld) groups.set(why, [...(groups.get(why) ?? []), name]);
+	return [...groups]
+		.map(([why, names]) =>
+			names.length === 1
+				? `${names[0]} does not get them: ${why}.`
+				: `${and(names)} do not get them: ${why.replace(/^its (\w+) (\w+)s\b/, "their $1s $2")}.`,
+		)
+		.join(" ");
 }
 
-/** What it does not do, per kind of agent: said before it is saved. */
-export function unaskedKeeps(): string {
+/** What the switch does, for each kind of agent, from the records (`userServerAgents`): said before it is saved. */
+export function unaskedMeans(): string {
 	const { given, unaskedOnly } = userServerAgents();
-	const asked = `In ${and(given)}, each call still shows in the timeline, with a line that says it was allowed for you, and what the server returns stays content the agent does not trust: the model is told so, and other things that can send data out are asked about again.`;
-	const free = unaskedOnly.length
-		? ` In ${and(unaskedOnly.map(a => a.name))}, each call shows in the timeline as the agent's tool call, with no such line, and text from someone else that it reads during a turn does not stop the server's tools.`
-		: "";
-	return `${asked}${free} Only this server as it is saved here is covered, never one a repository names, also under this name.`;
+	const only = unaskedOnly.map(a => ` ${a.name} gets this server only with this on, and never asks.`).join("");
+	return `${and(given)} ${given.length === 1 ? "asks" : "ask"} before each call of the server's tools; with this on, the platform answers for you.${only} Nothing then stops to ask if something the agent read talks it into misusing them.`;
+}
+
+/** What the switch does not do. */
+export function unaskedKeeps(): string {
+	const { given } = userServerAgents();
+	return `${and(given)} still ${given.length === 1 ? "shows" : "show"} each call, with a line that it was allowed for you. Only this server as saved here is covered, never one a repository names.`;
 }
 
 /** What a server of the user's own gets where it runs: one sentence where every sandbox says the same, otherwise one for each. */
@@ -361,7 +372,7 @@ function ServerDialog({
 	return (
 		<Dialog
 			title={editing ? `Change ${editing.name}` : "Add an MCP server"}
-			lede="For every agent of yours, whatever the repository"
+			lede="Yours, whatever the repository"
 			onClose={() => busy === null && onClose()}
 			dismissable={busy === null}
 			footer={
@@ -655,8 +666,8 @@ export function serversLede(): string {
 	const { given, unaskedOnly, withheld } = userServerAgents();
 	const own = withheld.length === 0 && unaskedOnly.length === 0 ? "every agent" : and(given);
 	const only = unaskedOnlyText();
-	const without = withheld.map(({ name, why }) => ` ${name} does not get them: ${why}.`).join("");
-	return `Tools for ${own}. These servers start without asking.${only ? ` ${only}` : ""}${without}`;
+	const without = withheldText();
+	return `Tools for ${own}. These servers start without asking.${only ? ` ${only}` : ""}${without ? ` ${without}` : ""}`;
 }
 
 /** The section of the settings page: `onChanged` is handed the settings as a save or a delete left them. */

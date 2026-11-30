@@ -389,10 +389,8 @@ export const CODEX: AcpProfile = {
 		planMode: true,
 		modes: "profile",
 		backups: true,
-		userServers: {
-			withheld:
-				"its image allows only the platform's MCP server, since Codex would start any other outside its command sandbox",
-		},
+		// Codex would start any other outside its command sandbox (docs/codex.md), which is why its image allows none.
+		userServers: { withheld: "its image allows only the platform's MCP server" },
 	}),
 	keyProviders: ["openai"],
 	planProviders: ["openai"],

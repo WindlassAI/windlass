@@ -366,10 +366,7 @@ assert.equal(
 	assert.deepEqual(OPENCODE.capabilities.userServers, { via: "session-new", unaskedOnly: "it cannot be made to ask" });
 	// Their images allow only the platform's MCP server (managed-settings.json, requirements.toml): kept so, and said.
 	assert.deepEqual(CLAUDE.capabilities.userServers, { withheld: "its image allows only the platform's MCP server" });
-	assert.match(
-		(CODEX.capabilities.userServers as { withheld: string }).withheld,
-		/^its image allows only the platform's MCP server, since Codex would start any other outside its command sandbox$/,
-	);
+	assert.deepEqual(CODEX.capabilities.userServers, { withheld: "its image allows only the platform's MCP server" });
 	{
 		const { findProfile } = await import("../server/src/sandbox/profiles.js");
 		const { commandSandbox } = await import("../server/src/repo-secrets.js");

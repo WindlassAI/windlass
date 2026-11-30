@@ -110,28 +110,28 @@ describe("the form for a server that is reached at an address", () => {
 });
 
 describe("the section's lede and the switch", () => {
-	it("names who gets the servers, who only those set to run without asking and why, and why each other gets none", () => {
+	it("names who gets the servers, who only those set to run without asking and why, and why the others get none, once", () => {
 		expect(serversLede()).toBe(
 			"Tools for Windlass. These servers start without asking. " +
 				"OpenCode gets the servers set to run without asking; it cannot be made to ask. " +
-				"Claude Code does not get them: its image allows only the platform's MCP server. " +
-				"Codex does not get them: its image allows only the platform's MCP server, since Codex would start any other outside its command sandbox.",
+				"Claude Code and Codex do not get them: their images allow only the platform's MCP server.",
 		);
 		const { unaskedOnly, withheld } = userServerAgents();
-		for (const { name, why } of withheld) expect(serversLede()).toContain(`${name} does not get them: ${why}.`);
+		for (const { name } of withheld) expect(serversLede()).toContain(name);
 		for (const { name, why } of unaskedOnly)
 			expect(serversLede()).toContain(`${name} gets the servers set to run without asking; ${why}.`);
 		expect(serversLede()).not.toMatch(/every agent/);
 	});
 
-	it("says in the dialog what the switch does for each kind of agent, and promises no line where there is none", () => {
+	it("says in the dialog, briefly, what the switch does for each kind of agent", () => {
 		expect(unaskedMeans()).toBe(
-			"Windlass asks before a call of one of this server's tools. With this on, the platform answers for you and you are not interrupted. " +
-				"OpenCode gets the servers set to run without asking; it cannot be made to ask. " +
-				"Nothing then stops to ask if something the agent read talks it into misusing a tool of this server, and such a tool runs outside the command sandbox, with network access.",
+			"Windlass asks before each call of the server's tools; with this on, the platform answers for you. " +
+				"OpenCode gets this server only with this on, and never asks. " +
+				"Nothing then stops to ask if something the agent read talks it into misusing them.",
 		);
-		expect(unaskedKeeps()).toMatch(
-			/^In Windlass, each call still shows in the timeline, with a line that says it was allowed for you, .* In OpenCode, each call shows in the timeline as the agent's tool call, with no such line, and text from someone else that it reads during a turn does not stop the server's tools\./,
+		expect(unaskedKeeps()).toBe(
+			"Windlass still shows each call, with a line that it was allowed for you. Only this server as saved here is covered, never one a repository names.",
 		);
+		expect(`${unaskedMeans()} ${unaskedKeeps()}`.split(/\s+/).length).toBeLessThanOrEqual(75);
 	});
 });

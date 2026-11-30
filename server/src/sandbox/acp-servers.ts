@@ -15,9 +15,8 @@
  *   commands   A server started by a command runs as the agent's child, outside any command sandbox of the agent's
  *              own. Where the agent's commands are held in one (`AcpProfile.sandboxedOn`), it is left out; where they
  *              are not, it can do no more than the agent's commands can.
- *   secrets    `${NAME}` in `env` and `headers` is read from the secrets that reach MCP servers in this sandbox, as
- *              Windlass's are (`windlassEnvironment`, repo-secrets.ts). A server that reads one that does not is left
- *              out, as Windlass does not start it. `${NAME}` anywhere else (`command`, `args`, `url`) is not read by
+ *   secrets    `${NAME}` in `env` and `headers` is read only from what the agent's commands get (`commandSecrets`),
+ *              so a server holds no value its commands were not given. A server that reads another is left out. `${NAME}` anywhere else (`command`, `args`, `url`) is not read by
  *              the platform either (`definitionReads`): such a server is left out rather than handed the text as written.
  *   network    On a hosted sandbox whose network is limited to named hosts, a server reached at a host the sandbox
  *              cannot reach is left out with where to allow it: the agent would drop it without a word.
@@ -40,9 +39,14 @@ export type AcpMcpServer =
 
 export interface AcpServerPlan {
 	servers: AcpMcpServer[];
-	/** The saved servers not given, each with why in one clause. Disabled ones are not listed. */
-	left: { name: string; why: string }[];
+	/**
+	 * The saved servers not given, each with why in one clause. Disabled ones are not listed. `repeats`: the same
+	 * every turn whatever the turn holds (a server set to be asked about), so said once per session.
+	 */
+	left: LeftServer[];
 }
+
+export type LeftServer = { name: string; why: string; repeats?: true };
 
 /** A hosted sandbox's network where it is limited: the hosts it reaches ("restricted"), or only the model API ("none"). */
 export type ServerNetwork = { mode: "restricted" | "none"; hosts: readonly string[] };
@@ -60,6 +64,20 @@ export interface AcpServerTerms {
 	ownTools: readonly string[];
 	/** A hosted sandbox's limited network; absent where the sandbox's network is not limited by host. */
 	network?: ServerNetwork;
+}
+
+/**
+ * What an ACP agent's commands get of the saved secrets, and so all its servers' `${NAME}` may read: those for the
+ * agent's commands (scope "agent") that this session was granted (`request_secret`). The caller passes the
+ * repository's in a repository's session, the account's otherwise, and none to a reviewer.
+ */
+export function commandSecrets(
+	secrets: readonly { name: string; scope: string; value: string }[],
+	granted: readonly string[] | undefined,
+): Record<string, string> {
+	return Object.fromEntries(
+		secrets.filter(s => s.scope === "agent" && granted?.includes(s.name)).map(s => [s.name, s.value]),
+	);
 }
 
 /** `${NAME}`, as Windlass reads it in a definition (personal-server-definition.ts, `definitionReads`). */
@@ -96,10 +114,12 @@ function pairs(raw: unknown, values: Readonly<Record<string, string>>): Pair[] |
 	return out;
 }
 
-/** The host a server's address names, in lower case without a trailing dot; null for one that cannot be read. */
-function hostOf(url: string): string | null {
+/** A server's address as the network check reads it: host in lower case without a trailing dot, scheme and port. */
+function addressOf(url: string): { host: string; https: boolean; port: string } | null {
 	try {
-		return new URL(url).hostname.toLowerCase().replace(/\.$/, "") || null;
+		const parsed = new URL(url);
+		const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+		return host ? { host, https: parsed.protocol === "https:", port: parsed.port } : null;
 	} catch {
 		return null;
 	}
@@ -107,22 +127,35 @@ function hostOf(url: string): string | null {
 
 /** The sandbox's own loopback: reached inside it whatever its network allows. */
 const LOOPBACK = (host: string) => host === "localhost" || host === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(host);
+/** An IP address rather than a host name: a sandbox's network list takes names only (hosted-network.ts, `isHostName`). */
+const ADDRESS = (host: string) => host.startsWith("[") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
 
-/** Why a server reached at `url` is not reachable on `network`; null where it is. */
+/**
+ * Why a server reached at `url` is not reachable on `network`; null where it is. A hosted sandbox limited to named
+ * hosts reaches each only over HTTPS on port 443, by its name; anything else is refused without a word to the agent.
+ */
 function unreachable(url: string, network: ServerNetwork | undefined): string | null {
 	if (!network) return null;
-	const host = hostOf(url);
-	if (host !== null && LOOPBACK(host)) return null;
+	const address = addressOf(url);
+	if (address === null) return "its address cannot be read";
+	const { host, https, port } = address;
+	if (LOOPBACK(host)) return null;
 	if (network.mode === "none")
-		return `it is reached at ${host ?? "its address"}, and this deployment's hosted sandboxes reach no host but the model API`;
-	if (host !== null && network.hosts.includes(host)) return null;
-	return `it is reached at ${host ?? "its address"}, which this sandbox's network does not allow: allow that host in the repository's network settings, or ask the deployment's operator`;
+		return `it is reached at ${host}, and this deployment's hosted sandboxes reach no host but the model API`;
+	if (ADDRESS(host))
+		return `it is reached at the address ${host}, and a sandbox's network allows host names only, so no setting can allow it`;
+	if (!https) return `it is reached over http, and this sandbox's network lets a host be reached only over https`;
+	if (port !== "" && port !== "443")
+		return `it is reached on port ${port}, and this sandbox's network lets a host be reached only on port 443`;
+	if (network.hosts.includes(host)) return null;
+	return `it is reached at ${host}, which this sandbox's network does not allow: allow that host in the repository's network settings, or ask the deployment's operator`;
 }
 
 /** What the saved servers become in `session/new` for one turn of an agent, by `terms`. */
 export function acpServerPlan(saved: readonly TurnPersonalServer[], terms: AcpServerTerms): AcpServerPlan {
 	const plan: AcpServerPlan = { servers: [], left: [] };
-	const leave = (name: string, why: string) => plan.left.push({ name, why });
+	const leave = (name: string, why: string, repeats?: true) =>
+		plan.left.push({ name, why, ...(repeats && { repeats }) });
 	const agent = terms.agent;
 	for (const { name, definition, unasked } of saved) {
 		if (definition.enabled === false) continue;
@@ -131,7 +164,7 @@ export function acpServerPlan(saved: readonly TurnPersonalServer[], terms: AcpSe
 		if (command === null && url === null) continue;
 		const args = Array.isArray(definition.args) ? definition.args.map(String) : [];
 		if (unasked !== true) {
-			leave(name, `${agent} cannot be made to ask before its tools run, and it is set to be asked about`);
+			leave(name, `${agent} cannot be made to ask before its tools run, and it is set to be asked about`, true);
 			continue;
 		}
 		if (terms.outsideText) {
@@ -167,10 +200,11 @@ export function acpServerPlan(saved: readonly TurnPersonalServer[], terms: AcpSe
 		}
 		const read = pairs(command !== null ? definition.env : definition.headers, terms.values);
 		if ("missing" in read) {
-			leave(name, `it reads ${read.missing}, and no saved secret of that name reaches MCP servers in this sandbox`);
+			leave(name, `it reads ${read.missing}, and this session's commands were not given a secret of that name`);
 			continue;
 		}
-		if (url !== null) {
+		// Started by its command if it names one (a saved definition never names both): only an address is reached.
+		if (command === null && url !== null) {
 			const why = unreachable(url, terms.network);
 			if (why !== null) {
 				leave(name, why);

@@ -786,7 +786,9 @@ export class AcpHarness implements Harness {
 					`${profile.name} here cannot take the platform's tools, so this turn has no ${[...tools.keys()].join(" or ")}. A newer harness image on the machine has them.`,
 				);
 			own = withTransports(own, object(caps.mcpCapabilities));
-			for (const left of own.left) input.onAcpNote?.(leftNote(profile.name, left));
+			for (const left of own.left)
+				if (input.onServerLeft) input.onServerLeft(left);
+				else input.onAcpNote?.(leftNote(profile.name, left));
 			// The platform's server first, under its own name; a person's cannot take it (acp-servers.ts).
 			const settings = {
 				cwd: input.reviewDirectory ?? handle.cwd,

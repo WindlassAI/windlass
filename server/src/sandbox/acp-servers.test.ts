@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isReservedServerName, shadowsPlatformServer } from "../personal-server-definition.js";
-import { acpServerPlan, shadowsOwnTool, withTransports, type AcpServerTerms } from "./acp-servers.js";
+import { acpServerPlan, commandSecrets, shadowsOwnTool, withTransports, type AcpServerTerms } from "./acp-servers.js";
 import { OPENCODE, turnTakesOwnServers } from "./harnesses.js";
 
 const OWN = OPENCODE.ownTools!.names;
@@ -88,7 +88,7 @@ test("a name under which a tool would take the name of one of the agent's own is
 	assert.equal(plan.left[0]!.why, "its tools could take the names of The agent's own: save it under another name");
 });
 
-test("a command or an address, as ACP declares it, with each ${NAME} read from what reaches MCP servers", () => {
+test("a command or an address, as ACP declares it, with each ${NAME} read from the values given", () => {
 	const plan = acpServerPlan(
 		[
 			free("tracker", { command: "npx", args: ["-y", "tracker-mcp"], env: { TOKEN: "${TRACKER}", MODE: "fast" } }),
@@ -135,7 +135,7 @@ test("a server is left out, and said, where it would get less or more than Windl
 		plan.left.map(l => l.name),
 		["dir", "some", "secret", "arg", "addr"],
 	);
-	assert.match(plan.left[2]!.why, /reads MISSING, and no saved secret of that name reaches MCP servers/);
+	assert.match(plan.left[2]!.why, /reads MISSING, and this session's commands were not given a secret of that name/);
 	// `${NAME}` where the platform reads none is never handed over as written, nor read.
 	assert.match(plan.left[3]!.why, /reads a \$\{NAME\} in its command, arguments or address/);
 	assert.ok(!JSON.stringify(plan).includes("token-value"));
@@ -146,26 +146,87 @@ test("a server is left out, and said, where it would get less or more than Windl
 	assert.match(sandboxed.left[0]!.why, /outside The agent's command sandbox/);
 });
 
-test("on a hosted sandbox limited to named hosts, a server it cannot reach is left out with where to allow it", () => {
+test("on a hosted sandbox limited to named hosts, a server it cannot reach is left out, and why", () => {
 	const saved = [
 		free("docs", { url: "https://Docs.Example.com./mcp" }),
 		free("wiki", { url: "https://wiki.example.com/mcp" }),
-		free("ip", { url: "http://10.0.0.5:8080/mcp" }),
+		free("ip", { url: "https://10.0.0.5/mcp" }),
+		free("v6", { url: "https://[2001:db8::1]/mcp" }),
+		free("plain", { url: "http://docs.example.com/mcp" }),
+		free("port", { url: "https://docs.example.com:8443/mcp" }),
+		free("tls", { url: "https://docs.example.com:443/mcp" }),
 		free("local", { command: "x" }),
 		free("loop", { url: "http://127.0.0.1:19281/mcp" }),
 	];
 	const plan = acpServerPlan(saved, { ...OPEN, network: { mode: "restricted", hosts: ["docs.example.com"] } });
-	assert.deepEqual(names(plan), ["docs", "local", "loop"], "the sandbox's own loopback is always reached");
+	assert.deepEqual(names(plan), ["docs", "tls", "local", "loop"], "the sandbox's own loopback is always reached");
+	const why = Object.fromEntries(plan.left.map(l => [l.name, l.why]));
 	assert.equal(
-		plan.left[0]!.why,
+		why.wiki,
 		"it is reached at wiki.example.com, which this sandbox's network does not allow: allow that host in the repository's network settings, or ask the deployment's operator",
 	);
-	assert.equal(plan.left[1]!.name, "ip");
+	assert.equal(
+		why.ip,
+		"it is reached at the address 10.0.0.5, and a sandbox's network allows host names only, so no setting can allow it",
+	);
+	assert.match(why.v6!, /allows host names only/);
+	assert.equal(why.plain, "it is reached over http, and this sandbox's network lets a host be reached only over https");
+	assert.equal(
+		why.port,
+		"it is reached on port 8443, and this sandbox's network lets a host be reached only on port 443",
+	);
 	const none = acpServerPlan(saved, { ...OPEN, network: { mode: "none", hosts: ["docs.example.com"] } });
 	assert.deepEqual(names(none), ["local", "loop"]);
 	assert.match(none.left[0]!.why, /reach no host but the model API/);
 	// Without a limit by host (an open network, a machine), every address is given.
-	assert.deepEqual(names(acpServerPlan(saved, OPEN)), ["docs", "wiki", "ip", "local", "loop"]);
+	assert.equal(acpServerPlan(saved, OPEN).servers.length, saved.length);
+	// A definition that names a command is started by it, whatever else it says: no host check.
+	const both = acpServerPlan([free("both", { command: "x", url: "https://blocked.example/mcp" })], {
+		...OPEN,
+		network: { mode: "restricted", hosts: [] },
+	});
+	assert.deepEqual(names(both), ["both"]);
+});
+
+test("a server's ${NAME} reads only what the session's commands were given", () => {
+	const saved = [
+		{ name: "agent-granted", scope: "agent", value: "granted-value" },
+		{ name: "agent-not-granted", scope: "agent", value: "other-value" },
+		{ name: "setup-granted", scope: "setup", value: "setup-value" },
+	];
+	const values = commandSecrets(saved, ["agent-granted", "setup-granted"]);
+	assert.deepEqual(values, { "agent-granted": "granted-value" });
+	assert.deepEqual(commandSecrets(saved, undefined), {});
+	const env = (name: string) =>
+		free("s-" + name, { command: "x", env: { TOKEN: "${" + name.replace(/-/g, "_") + "}" } });
+	const renamed = Object.fromEntries(Object.entries(values).map(([k, v]) => [k.replace(/-/g, "_"), v]));
+	const plan = acpServerPlan([env("agent-granted"), env("agent-not-granted"), env("setup-granted")], {
+		...OPEN,
+		values: renamed,
+	});
+	assert.deepEqual(names(plan), ["s-agent-granted"]);
+	assert.deepEqual(
+		plan.left.map(l => l.why),
+		[
+			"it reads agent_not_granted, and this session's commands were not given a secret of that name",
+			"it reads setup_granted, and this session's commands were not given a secret of that name",
+		],
+	);
+	assert.ok(!JSON.stringify(plan).includes("other-value") && !JSON.stringify(plan).includes("setup-value"));
+});
+
+test("a reason that is the same every turn is marked to be said once a session", () => {
+	const plan = acpServerPlan(
+		[{ name: "asked", definition: { url: "https://a.example/mcp" } }, free("apply", { url: "https://a.example/mcp" })],
+		OPEN,
+	);
+	assert.deepEqual(
+		plan.left.map(l => [l.name, l.repeats ?? false]),
+		[
+			["asked", true],
+			["apply", false],
+		],
+	);
 });
 
 test("an agent that takes no address: those are left out rather than fail the session", () => {
