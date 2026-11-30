@@ -46,6 +46,7 @@ import {
 	PLAN_ASK,
 	PLAN_LIMITED,
 	type HarnessId,
+	publishRefusal,
 } from "../contract.js";
 import { billing } from "../billing/config.js";
 import type { BlockedNetwork, NetworkBlockedItem, PullRequestInfo } from "../contract.js";
@@ -2709,7 +2710,8 @@ export const agentSession = actor({
 		publish: async (c, input: { message: PublishMessage }): Promise<PublishResult> => {
 			await requireSessionUser(c);
 			const meta = liveMeta(c);
-			if (meta.origin?.role === "reviewer") throw new UserError("The reviewer cannot publish.", { code: "reviewer" });
+			const refused = publishRefusal(meta.origin);
+			if (refused) throw new UserError(refused, { code: "reviewer" });
 			const message = cleanMessage(input);
 			const repo = meta.repo;
 			if (!repo)
@@ -3278,7 +3280,8 @@ export const agentSession = actor({
 		): Promise<ItemPublishAnswer> => {
 			requireService(c);
 			const meta = liveMeta(c);
-			if (meta.origin?.role === "reviewer") throw new UserError("The reviewer cannot publish.", { code: "reviewer" });
+			const refused = publishRefusal(meta.origin);
+			if (refused) throw new UserError(refused, { code: "reviewer" });
 			// A push for this effect that went through and whose answer did not reach the item is answered as it was, and not pushed again.
 			const known = await publishReceipt(c.db, String(input?.key ?? ""));
 			if (known) return known;

@@ -433,6 +433,19 @@ export interface SessionSummary {
 	continuedFrom?: { id: string; title: string };
 }
 
+/**
+ * Why an item's session that only reads or plans takes no push and opens no pull request, or null: the second
+ * reviewer and the plan critic read the item's work, and the planner's session plans it. The server refuses them
+ * every publish, and the session's page offers none.
+ */
+export function publishRefusal(
+	item: Pick<NonNullable<SessionSummary["item"]>, "role" | "planner"> | undefined,
+): string | null {
+	if (item?.role === "reviewer") return "The reviewer cannot publish.";
+	if (item?.planner) return "The planner plans the item's work: it pushes nothing and opens no pull request.";
+	return null;
+}
+
 export function itemSessionRole(item: NonNullable<SessionSummary["item"]>): string {
 	return item.planCritic
 		? "Plan review"
