@@ -118,7 +118,6 @@ import type { Ctx, SessionMeta, ActiveTurn, HeldSecrets } from "./state.js";
 import { runnerLink, layerOf, machineOf } from "./runner.js";
 import { publish } from "./summary.js";
 import { platformNotes, saveBackup, dropWorkspace } from "./workspace.js";
-import { shellQuote } from "../../util.js";
 import {
 	tail,
 	TurnProblem,
@@ -1371,9 +1370,7 @@ fi`,
 			throw new ReviewRefused("could not establish that Windlass has no saved project approvals");
 	}
 	if (critic) {
-		const list =
-			trackedFilesCommand(directory) +
-			(item.crossRepoPlan ? ` && find ${shellQuote(INPUTS_DIRECTORY)} -mindepth 2 -type f -print0` : "");
+		const list = trackedFilesCommand(directory, item.crossRepoPlan ? INPUTS_DIRECTORY : undefined);
 		const tree = await sandbox.run(list, { signal, timeoutMs: 10000 });
 		if (tree.exitCode !== 0 || tree.timedOut || tree.aborted || !tree.stdout.endsWith("\0"))
 			throw new TurnProblem("The critic could not read the tracked repository tree.");

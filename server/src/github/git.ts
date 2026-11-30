@@ -159,14 +159,30 @@ export const WORKSPACE_RESET_COMMAND = [
 	"echo wlp:reset",
 ].join("\n");
 
-/** Whether the workspace in `directory` has the commit `sha`, read with the platform's workspace git. */
-export function workspaceHasCommit(directory: string, sha: string): string {
-	return [`cd ${shellQuote(directory)}`, privateStart(), `git cat-file -e '${commitId(sha)}^{commit}'`].join("\n");
+/**
+ * Git in `directory` (`-C`, so the script's own directory is unchanged) with an empty environment, no configuration
+ * of the home's or the system's, and `SAFE_FLAGS`, for a read of objects, refs or the index only (`cat-file -e`,
+ * `ls-tree`, `ls-files`, `rev-parse`). It reads the workspace's `.git/config`, but such a read starts no program a
+ * configuration can name: those (filters, diff and merge drivers, textconv) run only where file contents are
+ * hashed, compared or written, and hooks, fsmonitor and transports are off. Anything that touches the files (add,
+ * status, diff against them, checkout) uses `privateStart` instead, as `inputsGuard` uses this.
+ */
+export function plainGitRead(directory: string, args: string): string {
+	return `${PLAIN_GIT}\nplain_git -C ${shellQuote(directory)} ${args}`;
 }
 
-/** The files HEAD tracks in `directory`, NUL-separated, read the same way. The last line can be extended with `&&`. */
-export function trackedFilesCommand(directory: string): string {
-	return [`cd ${shellQuote(directory)}`, privateStart(), "git ls-tree -r --name-only -z HEAD"].join("\n");
+/** Whether the repository in `directory` has the commit `sha` (`plainGitRead`). */
+export function workspaceHasCommit(directory: string, sha: string): string {
+	return plainGitRead(directory, `cat-file -e ${shellQuote(`${commitId(sha)}^{commit}`)}`);
+}
+
+/**
+ * The files HEAD tracks in `directory`, NUL-separated (`plainGitRead`), and then every file at least one directory
+ * down in `inputs`, relative to the script's own directory, where that is given.
+ */
+export function trackedFilesCommand(directory: string, inputs?: string): string {
+	const tracked = plainGitRead(directory, "ls-tree -r --name-only -z HEAD");
+	return inputs === undefined ? tracked : `${tracked} && find ${shellQuote(inputs)} -mindepth 2 -type f -print0`;
 }
 
 /**
@@ -182,8 +198,8 @@ export function restorePathsScript(commit: string, paths: string): string {
 }
 
 /**
- * Lines that make `git` in the rest of a script the platform's workspace git (`privateStart`), for a script run
- * in the workspace that reads it without changing it.
+ * Lines that make `git` in the rest of a script the platform's workspace git (`privateStart`), over the files where
+ * they are, for a script run in the workspace that does not change it (base tests, a hardened snapshot).
  */
 export const WORKSPACE_GIT_READ = privateStart();
 

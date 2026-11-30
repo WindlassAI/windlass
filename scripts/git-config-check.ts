@@ -216,6 +216,18 @@ try {
 		expect(`${what} runs nothing the home's or the workspace's configuration names`, ran() === "", ran());
 		clearMarks();
 	}
+	// A critic of a cross-repo plan whose clone is in a directory of its own: the tracked files are read there, and the
+	// plan's inputs where the turn runs, beside it.
+	mkdirSync(join(root, ".windlass-inputs", "other"), { recursive: true });
+	writeFileSync(join(root, ".windlass-inputs", "other", "plan.md"), "plan\n");
+	const critic = await bash(trackedFilesCommand("workspace", ".windlass-inputs"), root);
+	const listed = critic.stdout.split("\0");
+	expect(
+		"a critic's list from a clone in its own directory has its tracked files and the inputs beside it, and runs nothing configured",
+		critic.code === 0 && listed.includes("a.txt") && listed.includes(".windlass-inputs/other/plan.md") && ran() === "",
+		`exit ${critic.code}: ${JSON.stringify(listed)} ${critic.stderr.slice(-300)} ${ran()}`,
+	);
+	clearMarks();
 	// What a check of a prepared environment changed goes back, and a repository setup's dropped draft file is restored.
 	writeFileSync(join(workspace, "a.txt"), "changed by a check\n");
 	for (const [what, script] of [
