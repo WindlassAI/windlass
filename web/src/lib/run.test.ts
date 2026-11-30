@@ -26,7 +26,18 @@ const inputs: ConnectionInputs = {
 const vm = {
 	machineId: "m_vm",
 	name: "oracle-vm",
-	harnesses: [{ id: "codex", adapter: "", image: "", signIn: "none", paysWith: true, platformKeys: ["openai"] }],
+	// As the server lists it for this account (`listedPaying`): no login of its own there, so the ChatGPT plan pays.
+	harnesses: [
+		{
+			id: "codex",
+			adapter: "",
+			image: "",
+			signIn: "token",
+			method: "chatgpt",
+			paysWith: true,
+			platformKeys: ["openai"],
+		},
+	],
 } as MachineSummary;
 
 describe("payerWords", () => {

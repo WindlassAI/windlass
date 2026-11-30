@@ -479,8 +479,13 @@ export function anyAgentConnected(inputs: ConnectionInputs, machines: readonly M
 export function defaultRefusal(connections: Connections, machinesOffered: boolean): string | null {
 	const chosen = connectedDefault(connections);
 	if (chosen.place) return null;
-	if (usesAccountModels(chosen.harness)) return windlassRefusal(windlassCredentials(connections, false, machinesOffered));
+	if (usesAccountModels(chosen.harness))
+		return windlassRefusal(windlassCredentials(connections, false, machinesOffered));
 	// Any other agent was picked because it runs, or because Pay with alone keeps it from running.
 	const credentials = credentialsOf(connections.credentials, connections.payWith);
-	return hostedPayProblem(chosen.harness as Exclude<typeof chosen.harness, "windlass">, credentials, connections.chatgpt.plansAllowed);
+	return hostedPayProblem(
+		chosen.harness as Exclude<typeof chosen.harness, "windlass">,
+		credentials,
+		connections.chatgpt.plansAllowed,
+	);
 }

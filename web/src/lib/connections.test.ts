@@ -570,10 +570,11 @@ describe("what pays, as the turn's start decides it", () => {
 			paying: false,
 		});
 		expect(credentialRowFor("claude", alone)).toBe("plan-anthropic");
-		// Windlass on a ChatGPT plan that stopped working: its keys do not run the plan's models.
+		// Windlass on a ChatGPT plan that stopped working: refused at launch (`plan_stopped`), in this page's form, with
+		// what the keys can do instead (a Gemini key runs OpenCode, not the plan's models).
 		const windlass = inputs({ ...signedIn(true, { health: "invalid" }), keys: [key("google")] });
 		expect(line("windlass", windlass, "hosted", "gpt-6.2-sol")).toBe(
-			"Nothing pays for Windlass on the model yet. Your ChatGPT plan stopped working: the provider refused it twice in a row. Reconnect it on the Connections page.",
+			"Nothing pays for Windlass on the model yet. Your ChatGPT plan stopped working: the provider refused it twice in a row. Reconnect it, or run OpenCode, which takes your keys.",
 		);
 	});
 
@@ -731,8 +732,8 @@ describe("a plan that does not pay, said the same way in its row and the run lin
 		const chatgpt = inputs(signedIn(true, { health: "invalid", models: ["a", "b"] }));
 		expect(rowWords(chatgpt, "plan-openai")).toBeNull();
 		expect(runWords("windlass", chatgpt, "hosted")).toEqual({
-			words:
-				"Your ChatGPT plan stopped working: the provider refused it twice in a row. Reconnect it on the Connections page",
+			// Refused at launch now, said as this page says it: it does not send the person to the page they are on.
+			words: "Your ChatGPT plan stopped working: the provider refused it twice in a row. Reconnect it",
 			paying: false,
 		});
 	});
