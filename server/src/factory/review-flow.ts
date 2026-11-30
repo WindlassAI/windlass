@@ -1,7 +1,7 @@
 // After CI: the second agent's review, its fixes, the handoff verdict and reading the pull request.
 import { MAX_NOTE_CHARS, type ChoiceId, type ItemReview, type Verdict } from "../contract.js";
 import { CI_POLLING, ciState } from "../codehost/ci.js";
-import { choice } from "./answered.js";
+import { choice, REVIEW_ASKS } from "./answered.js";
 import { feedbackWords } from "./feedback.js";
 import { checkConclusion, checkTitle } from "./verified-check.js";
 import type {
@@ -17,7 +17,14 @@ import type {
 } from "./types.js";
 import { REVIEW_TOOL } from "./reviewer-task.js";
 import { untrustedWords } from "./untrusted.js";
-import { REVIEW_OFF_REASON, openFindings, openFingerprint, reviewAlsoText, reviewFixText } from "./review.js";
+import {
+	REVIEW_OFF_REASON,
+	openFindings,
+	openFingerprint,
+	reviewAlsoText,
+	reviewFixText,
+	reviewQuestionsText,
+} from "./review.js";
 import { gateResult } from "./verdict.js";
 import {
 	CHECK_TITLES,
@@ -238,6 +245,8 @@ export function startReview(c: Change, ci: CiProgress): void {
 		previousHead: before?.head ?? null,
 		earlier: before?.open ?? [],
 		lastOpen: before?.lastOpen ?? null,
+		...(before?.questions?.length && { earlierQuestions: before.questions }),
+		...(before?.questioned && { questioned: true as const }),
 		...(last && { before: last }),
 	};
 	const { verdict, words } = verdictAt(c, ci);
@@ -340,10 +349,16 @@ export function reviewEnded(c: Change, fact: Extract<Fact, { kind: "review_ended
 
 	const open = openFindings(filed, pending.earlier);
 	const blocking = open.length;
+	const feature = c.item.mode === "orchestrate";
+	const fingerprint = openFingerprint(open);
+	const repeated = blocking > 0 && fingerprint === pending.lastOpen;
+	const needsPerson = filed.recommendation === "needs_person";
+	// A single item's builder gets the reviewer's questions first, once in a run: the person is asked what is left after it.
+	const builderFirst = needsPerson && !feature && !pending.questioned && !repeated;
 	const words = {
 		approve: "approves",
 		changes_requested: `asks for changes (${blocking} blocking)`,
-		needs_person: "needs you",
+		needs_person: builderFirst ? "has questions; the agent is answering them first" : "needs you",
 	};
 	c.say(`The second review of ${shortSha(pending.head)}: ${words[filed.recommendation]}.`);
 	const assessment = { recommendation: filed.recommendation, blocking };
@@ -354,15 +369,27 @@ export function reviewEnded(c: Change, fact: Extract<Fact, { kind: "review_ended
 		...assessment,
 	};
 	pending.open = open;
-	const feature = c.item.mode === "orchestrate";
+	pending.questions = filed.blocks.flatMap(block => (block.kind === "question" ? [block.text] : []));
 	if (filed.recommendation === "approve" || (feature && (filed.recommendation !== "changes_requested" || !blocking)))
 		return readForHandoff(c, ci, { review: filed.id, reviewNone: null, assessment });
 	// Someone pushed to the pull request during the review: a fix on the reviewed head could not be pushed over theirs. The handover says it moved.
 	if (ci.moved) return readForHandoff(c, ci, { review: filed.id, reviewNone: null, assessment });
-	if (!feature && personFirst(c, ci, filed)) return;
-	if (filed.recommendation === "needs_person") {
+	// The reviewer's own points go to the builder now unless a guard below stops them for the person.
+	const toBuilder = needsPerson ? builderFirst : !repeated;
+	if (!feature && personFirst(c, ci, filed, toBuilder)) return;
+	if (builderFirst) {
+		pending.questioned = true;
+		if (blocking) pending.lastOpen = fingerprint;
+		return fixAfterReview(c, {
+			...reviewFixPlan(filed, false, pending.earlier),
+			text: reviewQuestionsText(filed, pending.earlier),
+		});
+	}
+	if (needsPerson) {
 		pendingCheck(c, pending.head, CHECK_TITLES.question);
-		const text = `The second agent reviewed ${shortSha(pending.head)} and has questions only you can answer. Read them in its review below; then have the agent change the work, with your note, or hand it over as it is.`;
+		const text = pending.questioned
+			? `The second agent reviewed ${shortSha(pending.head)} and ${REVIEW_ASKS.tried}. What is left is in its review below, and what the agent settled or could not is in the agent's report. Have the agent change the work, with your note, or hand it over as it is.`
+			: `The second agent reviewed ${shortSha(pending.head)} and ${REVIEW_ASKS.first}. Read them in its review below; then have the agent change the work, with your note, or hand it over as it is.`;
 		return ask(
 			c,
 			"review_question",
@@ -373,8 +400,7 @@ export function reviewEnded(c: Change, fact: Extract<Fact, { kind: "review_ended
 		);
 	}
 	const plan = reviewFixPlan(filed, false, pending.earlier);
-	const fingerprint = openFingerprint(open);
-	if (fingerprint === pending.lastOpen) return stop(c, "repeated", REVIEW_REPEATED, plan);
+	if (repeated) return stop(c, "repeated", REVIEW_REPEATED, plan);
 	pending.lastOpen = fingerprint;
 	if (feature && (c.run.rounds.review ?? 0) >= RULES.featureReviewFixes)
 		return stop(
@@ -418,8 +444,13 @@ function sendBackForReview(c: Change, round: number): void {
 	if (check) check.reviewRound = round;
 }
 
-/** Held feedback goes first and carries the reviewer's points into the next run. */
-function personFirst(c: Change, ci: CiProgress, filed: ItemReview): boolean {
+/**
+ * Feedback held during the review, when the review asks for more work. The item's person's own feedback goes first and
+ * carries the reviewer's points into the next run. Feedback with another writer is someone else's text, which can stop
+ * its turn until the person runs it anyway: while the reviewer's points go to the builder (`toBuilder`) it stays held, and
+ * is taken in a run of its own once that fix's CI has finished (`afterCi`) or the work is handed over (`handoff`).
+ */
+function personFirst(c: Change, ci: CiProgress, filed: ItemReview, toBuilder: boolean): boolean {
 	const { item, run } = c;
 	const f = item.feedback;
 	if (!f?.held || ci.moved) return false;
@@ -433,6 +464,10 @@ function personFirst(c: Change, ci: CiProgress, filed: ItemReview): boolean {
 	};
 	const refusal = feedbackRefusal(item, peek);
 	if (!refusal && peek.others && f.othersRuns >= RULES.feedbackRuns) return false;
+	if (!refusal && peek.others && toBuilder) {
+		c.say(feedbackWords.afterFix(authors(peek)));
+		return false;
+	}
 	const batch = popHeld(f)!;
 	if (refusal) {
 		decline(c, batch, refusal);

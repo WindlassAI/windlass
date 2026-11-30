@@ -988,6 +988,7 @@ function reviewerInput(c: Change, ci: CiProgress, pr: number): ReviewerInput {
 		records,
 		filings: RULES.reviewFilings,
 		earlier: review?.earlier ?? [],
+		...(review?.earlierQuestions?.length && { questions: review.earlierQuestions }),
 		decisions: c.item.decisions ?? [],
 	};
 }

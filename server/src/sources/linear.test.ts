@@ -115,6 +115,24 @@ test("the notices: the plan, the question in plain words with its choices, ready
 			`The code review has questions only you can answer. Read them in the review on [acme/web#42 Add rate limit to login](${pr.url}), then decide in Windlass.\n\n` +
 			"**In Windlass you can:**\n\n- Have the agent change it \\(recommended\\)\n- Give up",
 	});
+	// Once the agent had the reviewer's questions first, the place says so, in the page's own words.
+	const tried = linearWrite(
+		{ key: "notice", id: "question:q1", notice: "question", question: "q1" },
+		scene({
+			state: "waiting",
+			pr,
+			question: {
+				...question,
+				text: "The second agent reviewed abc1234 and still has questions after the agent tried to answer them. What is left is in its review below.",
+			} as unknown as FactoryItem["question"],
+		}),
+	);
+	assert.ok(
+		tried?.key === "comment" &&
+			tried.body.includes(
+				`The code review still has questions after the agent tried to answer them. Read what is left in the review on [acme/web#42 Add rate limit to login](${pr.url}), then decide in Windlass.`,
+			),
+	);
 	const featurePlan = {
 		subtasks: [{ title: "API" }, { title: "- UI" }, { title: "Tests" }],
 		budget: { tokens: 1, hostedSeconds: 1, usd: 5 },

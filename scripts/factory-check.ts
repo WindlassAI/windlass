@@ -1811,26 +1811,112 @@ print("\n== R4: the second review sends the builder back");
 		},
 	]);
 
-	// 6
+	// 6: the reviewer's questions go to the builder first; the person is asked only when the next review still needs them.
 	const question: Block = { kind: "question", text: "Should the range include its end?" };
-	const asked: Row = {
+	const REVIEW_OWN = "the second reviewer's findings on 1111111";
+	const said = (o: Outcome, text: string) => o.events.some(e => e.said === text);
+	const questioned: Row = {
 		fact: filedAt("needs_person", 1, reviewHead, [], [question]),
+		state: "working",
+		effects: ["deliver", "check_turn", "verified_check"],
+		also: o => {
+			const d = effect(o, "deliver");
+			if (o.item.question !== null) return `asked ${o.item.question.kind}`;
+			if (o.item.run?.step.kind !== "review_fix" || !d || d.to !== undefined)
+				return "the questions did not go to the builder in a fix turn";
+			if (
+				!deliverIs(
+					o,
+					t =>
+						t.includes("has open questions about it") &&
+						t.includes("Should the range include its end?") &&
+						t.includes("which questions you could not settle and why"),
+				)
+			)
+				return `delivered ${d.text}`;
+			if (!isDeepStrictEqual(d.untrusted, [REVIEW_OWN])) return `sources ${JSON.stringify(d.untrusted)}`;
+			if (!said(o, "The second review of 1111111: has questions; the agent is answering them first."))
+				return `the timeline says ${JSON.stringify(o.events.map(e => e.said))}`;
+			return holds(
+				o.item.run.rounds.review === 1 &&
+					o.item.run.review?.questioned === true &&
+					d.asksLeft === 1 &&
+					effect(o, "verified_check")?.title === "Fixing what the review found",
+				"the builder's round was not counted, guarded or shown on the check",
+			);
+		},
+	};
+	const askedAt = (round: number, head: string, more: (o: Outcome) => boolean = () => true): Row => ({
+		fact: filedAt("needs_person", round, head, [], [question]),
 		state: "waiting",
 		wait: "person",
 		effects: ["verified_check", "ask"],
 		also: o =>
 			holds(
 				o.item.question?.kind === "review_question" &&
+					o.item.question.text.includes("still has questions after the agent tried to answer them") &&
+					o.item.question.text.includes("its review below") &&
+					o.item.question.text.includes("the agent's report") &&
 					o.item.question.choices.map(c => `${c.id}:${c.label}`).join() ===
 						"fix:Have the agent change it,hand_over:Hand it over as it is,give_up:Give up" &&
 					effect(o, "verified_check")?.state === "in_progress" &&
-					effect(o, "verified_check")?.title === "Code review needs your input",
+					effect(o, "verified_check")?.title === "Code review needs your input" &&
+					!o.effects.some(e => e.kind === "deliver") &&
+					more(o),
 				`asked ${JSON.stringify(o.item.question)}`,
 			),
-	};
-	drive("R4 6: needs a person, and the person has the agent change it", reviewerOn(), [
+	});
+	// Round 2's reviewer is given its own questions of round 1, to say which the builder settled.
+	const settles = nextReview(H3, 2, reviewHead, []);
+	const answered = [
 		...reviewing,
-		asked,
+		questioned,
+		...fixed(H3),
+		{
+			...settles,
+			also: (o: Outcome) =>
+				settles.also!(o) ??
+				holds(
+					isDeepStrictEqual(effect(o, "deliver")?.reviewerInput?.questions, ["Should the range include its end?"]),
+					`round 2 was given ${JSON.stringify(effect(o, "deliver")?.reviewerInput?.questions)}`,
+				),
+		},
+	];
+	drive("R4 6: needs a person goes to the builder first, and round 2 approves and hands over", reviewerOn(), [
+		...answered,
+		refresh(filedAt("approve", 2, H3)),
+		{
+			fact: ci(H3, ciPassed),
+			state: "review",
+			effects: ["handoff", "verified_check", "verified_check", "poll_pr"],
+			also: o =>
+				holds(
+					o.item.question === null &&
+						effect(o, "handoff")?.review === `${newItem().id}:1:10:1` &&
+						checks(o)[0]?.conclusion === "success",
+					"the answered review was not handed over approved",
+				),
+		},
+	]);
+	// The builder answered in its report alone: the same head is reviewed again, and the reviewer still needs the person.
+	const unsettled: Row[] = [
+		...reviewing,
+		questioned,
+		{ fact: started(), state: "working", effects: ["check_turn"] },
+		{
+			fact: ended("succeeded", PASSED, {
+				changes: false,
+				report: "The task does not say whether the end is included.",
+			}),
+			state: "working",
+			effects: ["verdict", "verified_check", "deliver", "check_turn", "poll_pr"],
+			also: o => holds(effect(o, "deliver")?.reviewerInput?.round === 2, "the same head was not reviewed again"),
+		},
+	];
+	const asked = askedAt(2, reviewHead);
+	drive("R4 6: needs a person twice in a row asks the person, who has the agent change it", reviewerOn(), [
+		...answered,
+		askedAt(2, H3),
 		{
 			fact: answer("fix", { note: "use the v2 API" }),
 			state: "working",
@@ -1838,17 +1924,67 @@ print("\n== R4: the second review sends the builder back");
 			also: o =>
 				holds(
 					o.item.run?.step.kind === "review_fix" &&
-						o.item.run.rounds.review === 1 &&
+						o.item.run.rounds.review === 2 &&
 						deliverIs(
 							o,
-							t => t.includes("Should the range include its end?") && t.endsWith("The person adds: use the v2 API"),
+							t =>
+								t.includes("The person read them and wants the work changed") &&
+								t.includes("Should the range include its end?") &&
+								t.endsWith("The person adds: use the v2 API"),
 						),
 					`delivered ${effect(o, "deliver")?.text}`,
 				),
 		},
+		...fixed(H4),
+		nextReview(H4, 3, H3, []),
+		// Still questions after the person's own answer: the person again, never the builder by itself.
+		askedAt(3, H4),
+	]);
+	drive("R4 6: needs a person after a report-only answer asks the person on the same head", reviewerOn(), [
+		...unsettled,
+		asked,
+	]);
+	drive("R4 6: the builder's one round of questions holds through a round of changes", reviewerOn(), [
+		...answered,
+		{
+			fact: filedAt("changes_requested", 2, H3, ["r2.f1"]),
+			state: "working",
+			effects: ["deliver", "check_turn", "verified_check"],
+		},
+		...fixed(H4),
+		nextReview(H4, 3, H3, ["r2.f1"]),
+		askedAt(3, H4, o => o.item.run?.rounds.review === 2),
+	]);
+	drive("R4 6: questions with the same blocking findings again ask the person, not the builder", reviewerOn(), [
+		...round2,
+		{
+			fact: filedAt("needs_person", 2, H3, ["r1.f1"], [question]),
+			state: "waiting",
+			wait: "person",
+			effects: ["verified_check", "ask"],
+			also: o =>
+				holds(
+					o.item.question?.kind === "review_question" &&
+						o.item.question.text.includes("has questions only you can answer") &&
+						o.item.run?.rounds.review === 1,
+					`asked ${JSON.stringify(o.item.question)}`,
+				),
+		},
+	]);
+	drive("R4 6: the builder's own question about the reviewer's questions reaches the person", reviewerOn(), [
+		...reviewing,
+		questioned,
+		{ fact: started(), state: "working", effects: ["check_turn"] },
+		{
+			fact: askedEnd("succeeded", PASSED),
+			state: "waiting",
+			wait: "person",
+			effects: ["ask"],
+			also: o => holds(o.item.question?.kind === "agent_ask", `asked ${o.item.question?.kind}`),
+		},
 	]);
 	drive("R4 6: needs a person, handed over as it is with the review", reviewerOn(), [
-		...reviewing,
+		...unsettled,
 		asked,
 		refresh(answer("hand_over")),
 		{
@@ -1857,11 +1993,11 @@ print("\n== R4: the second review sends the builder back");
 			effects: ["handoff", "verified_check", "poll_pr"],
 			also: o =>
 				holds(
-					effect(o, "handoff")?.review === publishedVerdict &&
+					effect(o, "handoff")?.review === `${newItem().id}:1:7:1` &&
 						effect(o, "handoff")?.reviewNone === null &&
 						effect(o, "verified_check")?.conclusion === "action_required" &&
 						effect(o, "verified_check")?.title === "Code review needs your input",
-					"the handover dropped the review",
+					`the handover dropped the review (${effect(o, "handoff")?.review})`,
 				),
 		},
 	]);
@@ -1948,6 +2084,178 @@ print("\n== R4: the second review sends the builder back");
 			},
 		},
 	]);
+	// Feedback with another writer is someone else's text: it does not hold up the reviewer's own findings.
+	const FEEDBACK_OTHERS = "GitHub feedback from @owner, @alex";
+	const heldOthers: Row = {
+		fact: () => ({
+			kind: "github_feedback",
+			by: "github:owner",
+			writers: ["owner", "alex"],
+			ids: ["review:9"],
+			text: "Cover the empty result.",
+			fingerprint: "digest9",
+			others: true,
+		}),
+		state: "working",
+		effects: [],
+		also: o => holds(o.feedback?.[0].state === "held", "the feedback was not held"),
+	};
+	const findingsFirst = (fact: Row["fact"]): Row => ({
+		fact,
+		state: "working",
+		effects: ["deliver", "check_turn", "verified_check"],
+		also: o => {
+			const d = effect(o, "deliver"),
+				f = o.item.feedback;
+			if (o.item.run?.n !== 1 || o.item.run.step.kind !== "review_fix") return "the findings did not get a fix turn";
+			if (!isDeepStrictEqual(d?.untrusted, [REVIEW_OWN]) || d?.text.includes("Cover the empty result."))
+				return `the fix turn carries the feedback: ${JSON.stringify(d?.untrusted)}`;
+			if (
+				!said(
+					o,
+					"Feedback from @owner, @alex arrived while the second review ran. The reviewer's points go to the agent first; the feedback follows in a run of its own.",
+				)
+			)
+				return "the timeline does not say the feedback follows";
+			return holds(
+				isDeepStrictEqual(f?.held, ["review:9"]) &&
+					f?.heldFingerprint === "digest9" &&
+					f.othersRuns === 0 &&
+					!Object.keys(f.runs).length &&
+					!o.feedback?.length,
+				`the held feedback changed: ${JSON.stringify(f)}`,
+			);
+		},
+	});
+	const feedbackRun = (effects: Row["effects"]): Row => ({
+		fact: ci(H3, ciPassed),
+		state: "queued",
+		effects,
+		also: o => {
+			const d = effect(o, "deliver"),
+				f = o.item.feedback;
+			if (o.item.run?.n !== 2 || !d?.text.startsWith("People on GitHub asked for changes"))
+				return "the feedback did not start its own run";
+			if (d.text.includes("The second reviewer also asked") || !isDeepStrictEqual(d.untrusted, [FEEDBACK_OTHERS]))
+				return `the feedback run carries ${JSON.stringify(d.untrusted)}`;
+			return holds(
+				f?.held === null && f.othersRuns === 1 && f.runs.digest9 === 2 && o.feedback?.[0].state === "taken",
+				`the feedback was not counted once: ${JSON.stringify(f)}`,
+			);
+		},
+	});
+	drive("R4 10: others' held feedback waits for the findings' fix turn, then stops in its own run", reviewerOn(), [
+		...reviewing,
+		heldOthers,
+		findingsFirst(filedAt("changes_requested", 1, reviewHead, ["r1.f1"])),
+		...fixed(H3),
+		feedbackRun(["verified_check", "deliver", "check_turn"]),
+		{
+			fact: k => ({
+				...(ended("succeeded", null, { changes: false, tokens: 0 })(k) as Extract<Fact, { kind: "turn_ended" }>),
+				outcome: "error",
+				refused: "This turn includes text from someone else.",
+				untrustedRefusal: {
+					sources: [FEEDBACK_OTHERS],
+					retry: { text: "The feedback, as delivered.", fetchBase: null, untrusted: [FEEDBACK_OTHERS] },
+				},
+			}),
+			state: "waiting",
+			wait: "person",
+			effects: ["ask"],
+			also: o =>
+				holds(
+					o.item.question?.kind === "turn_refused" &&
+						o.item.question.choices.map(c => c.id).join() === "give_up,run_anyway",
+					`asked ${JSON.stringify(o.item.question?.choices)}`,
+				),
+		},
+		{
+			fact: answer("run_anyway"),
+			state: "working",
+			effects: ["deliver", "check_turn"],
+			also: o =>
+				holds(
+					effect(o, "deliver")?.unsandboxed === true && isDeepStrictEqual(o.item.unsandboxed, [FEEDBACK_OTHERS]),
+					"the feedback turn did not run anyway",
+				),
+		},
+	]);
+	drive("R4 10: others' held feedback waits for the builder's answer to the reviewer's questions", reviewerOn(), [
+		...reviewing,
+		heldOthers,
+		findingsFirst(filedAt("needs_person", 1, reviewHead, [], [question])),
+		...fixed(H3),
+		feedbackRun(["verified_check", "deliver", "check_turn"]),
+	]);
+	drive("R4 10: a push between the findings' fix and others' held feedback hands over, then takes it", reviewerOn(), [
+		...reviewing,
+		heldOthers,
+		findingsFirst(filedAt("changes_requested", 1, reviewHead, ["r1.f1"])),
+		...fixed(H3),
+		{
+			fact: k => ({ ...(ci(H3, ciPassed)(k) as Extract<Fact, { kind: "ci_read" }>), prHead: H(2) }),
+			state: "queued",
+			effects: ["handoff", "verified_check", "verified_check", "poll_pr", "verified_check", "deliver", "check_turn"],
+			also: o => {
+				const f = o.item.feedback;
+				return holds(
+					effect(o, "handoff")?.verdict.moved === H(2) &&
+						effect(o, "handoff")?.reviewNone === "the pull request moved after the agent pushed" &&
+						o.item.run?.n === 2 &&
+						isDeepStrictEqual(effect(o, "deliver")?.untrusted, [FEEDBACK_OTHERS]) &&
+						f?.held === null &&
+						f.othersRuns === 1 &&
+						f.runs.digest9 === 2,
+					`the moved pull request lost the feedback: ${JSON.stringify(f)}`,
+				);
+			},
+		},
+	]);
+	drive("R4 10: others' held feedback still goes first when the same changes come back", reviewerOn(), [
+		...round2,
+		heldOthers,
+		{
+			fact: filedAt("changes_requested", 2, H3, ["r1.f1"]),
+			state: "queued",
+			effects: ["verified_check", "deliver", "check_turn"],
+			also: o =>
+				holds(
+					o.item.run?.n === 2 &&
+						o.item.question === null &&
+						isDeepStrictEqual(effect(o, "deliver")?.untrusted, [
+							FEEDBACK_OTHERS,
+							"the second reviewer's findings on 3333333",
+						]) &&
+						o.item.feedback?.othersRuns === 1,
+					`delivered ${JSON.stringify(effect(o, "deliver")?.untrusted)}`,
+				),
+		},
+	]);
+	drive(
+		"R4 10: own held feedback goes first with the reviewer's questions, and the person is not asked",
+		reviewerOn(),
+		[
+			...reviewing,
+			held,
+			{
+				fact: filedAt("needs_person", 1, reviewHead, [], [question]),
+				state: "queued",
+				effects: ["verified_check", "deliver", "check_turn"],
+				also: o =>
+					holds(
+						o.item.run?.n === 2 &&
+							o.item.question === null &&
+							isDeepStrictEqual(effect(o, "deliver")?.untrusted, [REVIEW_OWN]) &&
+							deliverIs(
+								o,
+								t => t.includes("Cover the empty result.") && t.includes("Should the range include its end?"),
+							),
+						`delivered ${JSON.stringify(effect(o, "deliver")?.untrusted)}`,
+					),
+			},
+		],
+	);
 	// R4 review fixes, 1: someone pushes to the pull request while the review that asks for changes runs.
 	const movedAway: Row = {
 		fact: duringReview("open", H(2)),
@@ -2001,7 +2309,7 @@ print("\n== R4: the second review sends the builder back");
 		],
 	);
 	drive("R4 11: a pull request moved while the person was asked: Have the agent change it hands over", reviewerOn(), [
-		...reviewing,
+		...unsettled,
 		asked,
 		{ ...movedAway, state: "waiting", wait: "person" },
 		{
@@ -2012,7 +2320,8 @@ print("\n== R4: the second review sends the builder back");
 					"a fix turn started on the old head",
 				),
 		},
-		handedMoved,
+		// The reviewed head's check, left open by the builder's round of questions, is closed as replaced too.
+		{ ...handedMoved, effects: ["handoff", "verified_check", "verified_check", "poll_pr"] },
 	]);
 
 	// 2: the review asked for changes, and the head handed over has no review of its own.

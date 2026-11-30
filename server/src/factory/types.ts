@@ -164,6 +164,12 @@ export interface RunReview {
 	open?: EarlierFinding[];
 	/** The fingerprint of the blocking roots a fix was last started for. */
 	lastOpen?: string | null;
+	/** The round before's questions, which this round says are settled or still open. */
+	earlierQuestions?: string[];
+	/** This round's questions, once filed: the next round's `earlierQuestions`. */
+	questions?: string[];
+	/** The builder was given a review's questions to answer in this run: the next `needs_person` asks the person. */
+	questioned?: true;
 	/** This round's filing, once filed: what "Hand it over as it is" keeps. */
 	filed?: { id: string; trustedApproval?: boolean } & CheckReview;
 	/** The run's last filing before this round, which this round's head has none of until it files. */
@@ -432,7 +438,7 @@ export interface Question extends ItemQuestion {
 export type ReviewCheckout = { head: string; base: string; pr: number };
 export type ReviewerInput = Pick<
 	ReviewerTaskInput,
-	"round" | "task" | "pr" | "head" | "previousHead" | "verdictWords" | "records" | "filings" | "decisions"
+	"round" | "task" | "pr" | "head" | "previousHead" | "verdictWords" | "records" | "filings" | "decisions" | "questions"
 > & { verdictId: string; earlier: EarlierFinding[] };
 export type CheckReview = { recommendation: ReviewRecommendation; blocking: number };
 export type HandoffReview =

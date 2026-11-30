@@ -1941,8 +1941,9 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 	}
 
 	/**
-	 * An item its second review sent back (R4): round 1 asked for changes and its agent fixes them, or round 1 had questions
-	 * and the person is asked (`review_question`). Its reviews are in `SEEDED_REVIEWS`.
+	 * An item its second review sent back (R4): round 1 asked for changes and its agent fixes them, or round 1 had questions,
+	 * its agent answered them in its report, and round 2 still needs the person (`review_question`). Its reviews are in
+	 * `SEEDED_REVIEWS`.
 	 */
 	function reviewed(
 		n: number,
@@ -1962,7 +1963,7 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 			ago: 22,
 		};
 		const fixing = asked === "changes_requested";
-		const text = `The second agent reviewed ${short(head)} and has questions only you can answer. Read them in its review below; then have the agent change the work, with your note, or hand it over as it is.`;
+		const text = `The second agent reviewed ${short(head)} and still has questions after the agent tried to answer them. What is left is in its review below, and what the agent settled or could not is in the agent's report. Have the agent change the work, with your note, or hand it over as it is.`;
 		return {
 			n,
 			title,
@@ -1994,10 +1995,10 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 				n: 1,
 				started: 94,
 				stopReason: null,
-				rounds: { plan: 0, gate: 0, ci: 0, conflict: 0, review: fixing ? 1 : 0 },
+				rounds: { plan: 0, gate: 0, ci: 0, conflict: 0, review: 1 },
 				step: fixing
 					? { n: 6, kind: "review_fix", started: 9, turn: "delivered" }
-					: { n: 5, kind: "review", started: 21 },
+					: { n: 7, kind: "review", started: 14 },
 			},
 			events: [
 				[94, "Started.", undefined, true],
@@ -2012,8 +2013,19 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 							[8, "Waiting for a free slot: 6 of your agents are working.", [1, 6, "review_fix"]],
 						] as Array<[number, string, [number, number, StepKind]]>)
 					: ([
-							[9, `The second review of ${short(head)}: needs you.`, [1, 5, "review"]],
-							[9, `Asked: ${text}`, [1, 5, "review"]],
+							[
+								20,
+								`The second review of ${short(head)}: has questions; the agent is answering them first.`,
+								[1, 5, "review"],
+							],
+							[19, "The turn started.", [1, 6, "review_fix"]],
+							[
+								14,
+								`The agent changed nothing for the review; ${short(head)} is reviewed again, with the agent's report.`,
+								[1, 6, "review_fix"],
+							],
+							[9, `The second review of ${short(head)}: needs you.`, [1, 7, "review"]],
+							[9, `Asked: ${text}`, [1, 7, "review"]],
 						] as Array<[number, string, [number, number, StepKind]]>)),
 			],
 			verdicts: [verdict],
@@ -6586,10 +6598,29 @@ const SEEDED_REVIEWS: Record<
 		reviews: [
 			{
 				recommendation: "needs_person",
+				before: 12,
 				blocks: [
 					{
 						kind: "summary",
-						text: "The offsets are read from the station file as asked. Two stations have offsets in both the file and the old table, and they disagree.",
+						text: "The offsets are read from the station file as asked. Two stations have offsets in both the file and the old table, and they disagree. I also could not tell whether a station missing from the file should fail the import.",
+					},
+					{
+						kind: "question",
+						text: "For Avonmouth and Ilfracombe the file says +5 min and the old table +7 min. Which should win?",
+					},
+					{
+						kind: "question",
+						text: "Should a station missing from the file fail the import, or keep its old offset?",
+					},
+				],
+			},
+			{
+				recommendation: "needs_person",
+				round: 2,
+				blocks: [
+					{
+						kind: "summary",
+						text: "The agent's report settles the missing station: the task's second criterion says the import fails, and a test covers it. The two stations whose offsets disagree are still open: neither the task nor the repository says which source is right.",
 					},
 					{
 						kind: "question",

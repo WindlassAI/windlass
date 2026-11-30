@@ -155,6 +155,8 @@ export const feedbackWords = {
 		`CI has finished on ${head}. The feedback from ${who} goes first, so this commit is not handed over.`,
 	afterReview: (head: string, who: string) =>
 		`The second review of ${head} asks for more work, and feedback from ${who} arrived while it ran. The feedback goes first, with the reviewer's points beside it.`,
+	afterFix: (who: string) =>
+		`Feedback from ${who} arrived while the second review ran. The reviewer's points go to the agent first; the feedback follows in a run of its own.`,
 	approved: (who: string) => `Approved by @${who} on GitHub.`,
 	working: (who: string) => `Working on ${who}'s feedback; a new commit will follow.`,
 };
