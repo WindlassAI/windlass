@@ -256,6 +256,12 @@ export interface UserInternal {
 		source: string,
 	): Promise<void>;
 	internalSetupStarted(session: string, attempt: string): Promise<"renewed" | "ended" | "taken">;
+	/** A running setup's step, for the readiness view (`RepositoryReadiness.phase`). */
+	internalSetupProgress(
+		session: string,
+		attempt: string,
+		step: import("../factory/readiness.js").SetupProgress,
+	): Promise<void>;
 	internalReadinessResult(
 		session: string,
 		attempt: string,

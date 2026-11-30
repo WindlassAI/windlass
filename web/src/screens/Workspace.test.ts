@@ -62,9 +62,9 @@ async function settle(steps = 14): Promise<void> {
 		await act(async () => void (await new Promise(resolve => setTimeout(resolve, 2))));
 }
 
-async function show(path: string, items?: "many"): Promise<void> {
+async function show(path: string, items?: "many", repoSetup = true): Promise<void> {
 	history.replaceState(null, "", path);
-	client = createMockClient({ pace: 0, origin: "http://localhost:5173", items });
+	client = createMockClient({ pace: 0, origin: "http://localhost:5173", items, repoSetup });
 	saveAuth("mock", ada);
 	root = createRoot(host);
 	act(() => root?.render(createElement(AppProvider, { client, children: createElement(App) })));
@@ -322,6 +322,15 @@ describe("a repository's old addresses", () => {
 		await settle();
 		expect(offer()).toBeUndefined();
 		expect((await client.user(ada).repository(7101)).defaults.autoApprovePlans).toBe(true);
+	});
+
+	it("leave Repo setup out where the deployment does not offer it", async () => {
+		await show("/repositories/7101", "many", false);
+		expect(host.querySelector(".ws-head .ws-title")?.textContent).toBe("harbor");
+		expect(host.querySelector("#repo-setup")).toBeNull();
+		expect(host.textContent).not.toContain("Review earned settings");
+		expect(host.textContent).not.toContain("Finish setup");
+		expect(host.querySelector("#repo-agents")).not.toBeNull();
 	});
 
 	it("open its saved settings and its pull requests in the same place, with the way back to the overview", async () => {

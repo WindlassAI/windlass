@@ -495,6 +495,8 @@ export function RepositoryPane({
 }: RepositoryPaneProps) {
 	const github = useGithub();
 	const { platform } = useApp();
+	/** The deployment offers Repo setup (WLP_REPO_SETUP): its section and the earned-settings link show only then. */
+	const repoSetup = !!platform.info?.repoSetup;
 	const { access } = page;
 	const name = page.name ?? `Repository ${page.id}`;
 	const launchable = access.state !== "unusable";
@@ -534,7 +536,7 @@ export function RepositoryPane({
 						(record.note || page.view?.readiness.switchNote || offered(record, page.view!.defaults).length > 0) && (
 							<p className="usage-note">
 								{record.note} {page.view?.readiness.switchNote}{" "}
-								{offered(record, page.view!.defaults).length > 0 && (
+								{repoSetup && offered(record, page.view!.defaults).length > 0 && (
 									<a
 										className="link"
 										{...(tab === "overview" && !aside
@@ -627,7 +629,7 @@ export function RepositoryPane({
 					<TabPanel id="repo-views" selected={tab}>
 						{tab === "overview" ? (
 							<>
-								<RepositorySetupChecks key={page.id} page={page} offersItems={offersItems} />
+								{repoSetup ? <RepositorySetupChecks key={page.id} page={page} offersItems={offersItems} /> : null}
 								<AgentsSection page={page} filters={filters} limit={OVERVIEW_AGENTS} overview />
 								<ItemsOverview page={page} items={items} filters={filters} />
 							</>

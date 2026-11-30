@@ -326,6 +326,7 @@ import {
 	claimAssessment,
 	finishAssessment,
 	renewAssessment,
+	recordSetupProgress,
 	repositoryReadiness,
 	READINESS_TABLE,
 	READINESS_TICK,
@@ -338,7 +339,7 @@ import {
 	setupInputs,
 } from "./user-readiness.js";
 import { applyOffers, offered, type OfferRow } from "../factory/readiness-track.js";
-import type { Judgment } from "../factory/readiness.js";
+import type { Judgment, SetupProgress } from "../factory/readiness.js";
 import { readinessPrompt } from "../factory/readiness-filing.js";
 import { scanCiHistory } from "../github/ci-history.js";
 import { scanRepoSetup } from "../github/setup-checks.js";
@@ -1686,6 +1687,11 @@ async function foreignSetupBranch(c: CreateCtx, id: GithubId, previous: SetupPub
 	}
 }
 
+/** Repo setup's actions are refused where the deployment does not offer it (WLP_REPO_SETUP). */
+function requireRepoSetup() {
+	if (!config.repoSetup) throw new UserError("Repo setup is not offered on this deployment.", { code: "forbidden" });
+}
+
 async function assessRepository(
 	c: CreateCtx,
 	profile: UserProfile,
@@ -1694,6 +1700,7 @@ async function assessRepository(
 	selected?: string[],
 	answers?: Record<string, "keep" | "drop">,
 ) {
+	requireRepoSetup();
 	const project = setupKeyOf(id);
 	if (!(await claimAssessment(c.db, project, session, Date.now()))) return;
 	try {
@@ -1755,7 +1762,14 @@ async function assessRepository(
 				)
 			)
 				throw new UserError("Choose an answer for a current question.", { code: "bad_input" });
-			draft = { areas: scan.areas, later: scan.later, noteIds: selected, previous: publication, answers };
+			draft = {
+				areas: scan.areas,
+				later: scan.later,
+				noteIds: selected,
+				previous: publication,
+				answers,
+				skills: config.repoSetupSkills,
+			};
 			const refused = await foreignSetupBranch(c, id, publication);
 			if (refused) throw new UserError(refused, { code: "bad_input" });
 		}
@@ -2197,6 +2211,7 @@ export const user = actor({
 			);
 			for (const [table, column, definition] of [
 				["readiness", "diagnosis", "TEXT"],
+				["readiness", "phase", "TEXT"],
 				["token_generation", "disconnected", "INTEGER NOT NULL DEFAULT 0"],
 				["token_generation", "disconnect_job", "TEXT"],
 				["sessions", "disconnect_pending", "INTEGER NOT NULL DEFAULT 0"],
@@ -3646,11 +3661,14 @@ export const user = actor({
 		[READINESS_TICK]: async (c, id: GithubId): Promise<void> => {
 			const fire = c.scheduledFire;
 			if (fire?.name !== scheduleName(id)) throw new UserError("This action is internal.", { code: "forbidden" });
+			// A weekly run saved while Repo setup was offered stops quietly once the deployment turns it off.
+			if (!config.repoSetup) return;
 			if (!c.vars.profile || !(await weeklySetupOn(c.cron, c.db, id))) return;
 			const session = "s_" + digest(["readiness", id, fire.scheduledAt]).slice(0, 16);
 			await assessRepository(c, c.vars.profile, id, session);
 		},
 		setGuideCheck: async (c, id: GithubId, enabled: boolean) => {
+			requireRepoSetup();
 			requireUser(c);
 			if (typeof enabled !== "boolean") throw new UserError("Choose whether to check guides.", { code: "bad_input" });
 			await resolveRepository(requireGithub(), requireConnection(c), id, "write");
@@ -3658,6 +3676,7 @@ export const user = actor({
 			return repositoryView(c, id, setupKeyOf(id));
 		},
 		setSetupWeekly: async (c, id: GithubId, enabled: boolean): Promise<void> => {
+			if (enabled) requireRepoSetup();
 			requireUser(c);
 			setupKeyOf(id);
 			if (typeof enabled !== "boolean") throw new UserError("Choose whether to run weekly.", { code: "bad_input" });
@@ -3665,6 +3684,7 @@ export const user = actor({
 			await setWeeklySetup(c.cron, c.db, id, enabled);
 		},
 		addSetupNotes: async (c, id: GithubId, files: NoteInput[]) => {
+			requireRepoSetup();
 			const user = requireUser(c),
 				project = setupKeyOf(id);
 			await resolveRepository(requireGithub(), requireConnection(c), id, "write");
@@ -3789,6 +3809,11 @@ export const user = actor({
 			const profile = requireUser(c);
 			await assessRepository(c, profile, id, undefined, notes, answers);
 			return repositoryView(c, id, setupKeyOf(id));
+		},
+		internalSetupProgress: async (c, session: string, attempt: string, step: SetupProgress): Promise<void> => {
+			requireServiceFor(c, "call");
+			if (!c.vars.sessions.get(session)?.readiness) return;
+			await recordSetupProgress(c.db, attempt, step);
 		},
 		internalReadinessResult: async (
 			c,
