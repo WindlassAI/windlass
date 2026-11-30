@@ -70,6 +70,8 @@ export function usePlanReview(view: ItemView | null, acting: PlanActing) {
 	// Why nothing connected pays for Windlass on Hosted or on a machine; null where something does (availability.ts).
 	const connections = useConnectionInputs().inputs;
 	const windlass = (onMachine: boolean) => windlassProblem(connections, undefined, onMachine);
+	// A plan is offered for a hosted agent only where the user may pay with plans.
+	const plansAllowed = connections?.plans.allowed ?? false;
 	const keyProfile = platform.info?.profiles.some(p => p.available && p.platformKeys) === true;
 	const catalogs = useCatalogs(open || plan?.status === "approved" ? machines : null);
 
@@ -138,6 +140,7 @@ export function usePlanReview(view: ItemView | null, acting: PlanActing) {
 		catalogs,
 		hostedCredentials,
 		keyProfile,
+		plansAllowed,
 		windlass,
 		accountModels,
 		unattended,

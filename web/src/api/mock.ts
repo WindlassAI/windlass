@@ -5920,7 +5920,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 						: machine?.harnesses?.find(entry => entry.id === harness)?.options;
 				if (harness !== "windlass") {
 					if (!machine && !hostedPayer(harness, input.model, hostedCredentialsOf(world())))
-						throw new PlatformError("user", hostedKeyMessage(harness), { reason: "harness_signed_out" });
+						throw new PlatformError("user", hostedKeyMessage(harness, undefined, true), {
+							reason: "harness_signed_out",
+						});
 					// The server's rule for this agent at this place and isolation (availability.ts), in its words.
 					const problem = machine
 						? sessionAgentProblem(machine, harness, input.profile)
@@ -7127,7 +7129,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 						place.kind === "machine" ? machinesView(auth).find(one => one.machineId === place.machineId) : undefined;
 					const offered = machine?.harnesses?.find(one => one.id === harness);
 					if (hosted && !hostedPayer(harness, input.model ?? session.summary.model, hostedCredentialsOf(world)))
-						throw new PlatformError("user", hostedKeyMessage(harness), { reason: "harness_signed_out" });
+						throw new PlatformError("user", hostedKeyMessage(harness, undefined, true), {
+							reason: "harness_signed_out",
+						});
 					if (!hosted && unreachable === null && !offered)
 						throw new PlatformError("user", `This machine does not offer ${name}.`, { reason: "bad_input" });
 					if (unreachable === null && offered?.signIn === "none")
@@ -7194,7 +7198,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				const requested = input.model || session.summary.model;
 				const provider = windlassProvider(requested);
 				if (provider && !world.account.providers.has(provider))
-					throw new PlatformError("user", hostedKeyMessage("windlass", requested), { reason: "harness_signed_out" });
+					throw new PlatformError("user", hostedKeyMessage("windlass", requested, true), {
+						reason: "harness_signed_out",
+					});
 				if (session.windlassSessionId && provider !== windlassProvider(session.summary.model))
 					throw new PlatformError("user", "Start a new Windlass session to change providers.", { reason: "bad_model" });
 				const models = modelsFor(world.profile);

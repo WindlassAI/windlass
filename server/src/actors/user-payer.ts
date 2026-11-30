@@ -22,7 +22,7 @@ import {
 	type TurnOrigin,
 } from "../contract.js";
 import { providerStatuses, savedModelKeys } from "../credentials/keys.js";
-import { plansAllowed, usablePlan } from "../credentials/plans.js";
+import { planAllowed, plansAllowed, usablePlan } from "../credentials/plans.js";
 import {
 	decidePayer,
 	PAY_WITH_HARNESSES,
@@ -200,7 +200,12 @@ export function payerOf(
 		cap: capped ? config.planParallelTurns : Number.POSITIVE_INFINITY,
 		filer: filerOf(c, session),
 		keyOnce: keyOnce || context.keyOnce.has(session.id),
-		keyMessage: hostedKeyMessage(harness, model, plansAllowed(c.key[0]!)),
+		// The agent's plan is offered only where it may pay at this place (a ChatGPT plan on a machine always may).
+		keyMessage: hostedKeyMessage(
+			harness,
+			model,
+			provider ? planAllowed(c.key[0]!, provider, session.place.kind === "machine") : plansAllowed(c.key[0]!),
+		),
 		at: context.at,
 	});
 	let ref: CredentialRef | null = null;

@@ -114,7 +114,7 @@ function useRunInputs() {
 		if (place === "hosted") {
 			if (!keys || !acp) return null;
 			return (
-				hostedAgentProblem(acp.id, keys, keyProfile, undefined, connectionRead.inputs?.plans.allowed ?? true) ??
+				hostedAgentProblem(acp.id, keys, keyProfile, connectionRead.inputs?.plans.allowed ?? false) ??
 				(info ? hostedItemAgentProblem(info.profiles, keys, acp.id, profile ?? undefined) : null)
 			);
 		}

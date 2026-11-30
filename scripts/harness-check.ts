@@ -148,7 +148,8 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 		await assert.rejects(
 			turnCredential(ctx as never, meta, undefined, "gpt-5"),
 			(error: Error & { code?: string }) =>
-				error.message === "Nothing connected can pay for Windlass. Connect a plan or add a key on Connections." &&
+				error.message ===
+					"Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key on Connections." &&
 				error.code === "harness_signed_out",
 		);
 		// With a key, the person hears what pays for that model instead.

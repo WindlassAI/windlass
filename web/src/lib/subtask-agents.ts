@@ -48,6 +48,7 @@ export function agentChoices(
 	machine: MachineSummary | null,
 	keys: readonly import("../../../server/src/sandbox/harnesses.js").HostedCredential[] | null = [],
 	keyProfile = false,
+	plansAllowed = false,
 	windlass: string | null = null,
 ): AgentChoice[] {
 	const choices: AgentChoice[] = ACCOUNT_AGENTS.map(id => ({ id, name: HARNESS_NAMES[id], problem: windlass }));
@@ -58,7 +59,7 @@ export function agentChoices(
 			name: HARNESS_NAMES[id],
 			problem:
 				subtaskHarnessProblem(id) ??
-				(machine ? partAgentProblem(machine, id) : hostedAgentProblem(id, keys, keyProfile)),
+				(machine ? partAgentProblem(machine, id) : hostedAgentProblem(id, keys, keyProfile, plansAllowed)),
 		});
 	return choices;
 }

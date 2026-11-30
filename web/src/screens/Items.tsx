@@ -455,7 +455,7 @@ export function NewItemDialog({
 		id,
 		reason: chosenMachine
 			? itemAgentProblem(chosenMachine, id)
-			: hostedAgentProblem(id, keys, !!hostedProfile, undefined, connection.inputs?.plans.allowed ?? true),
+			: hostedAgentProblem(id, keys, !!hostedProfile, connection.inputs?.plans.allowed ?? false),
 	}));
 	// Windlass too, where nothing connected pays for it here; and the models it would run, as the server judges them
 	// at filing: a Plan-first item's planner is the session made then, and its parts are judged when it is approved.

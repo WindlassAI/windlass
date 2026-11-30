@@ -1284,7 +1284,9 @@ describe("agents in a feature's plan", () => {
 			"OpenCode",
 		]);
 		expect(rows.map(one => one.getAttribute("aria-disabled") === "true")).toEqual([false, true, false, true, true]);
-		expect(rows[1]?.textContent).toContain("Nothing connected can pay for Windlass. Connect a plan or add a key");
+		expect(rows[1]?.textContent).toContain(
+			"Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key",
+		);
 		expect(rows[3]?.textContent).toContain("was not started with Codex");
 		expect(rows[4]?.textContent).toContain("was not started with OpenCode");
 		act(() => menuRow("Claude Code")!.click());

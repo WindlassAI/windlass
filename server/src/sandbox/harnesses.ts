@@ -568,7 +568,7 @@ const keyWords = (provider: ModelProvider) => {
  * its model needs. Windlass's own models run on the ChatGPT plan; a key pays for one of the key's models. A plan is
  * offered only where the user may pay with plans (`plansAllowed`).
  */
-export function hostedKeyMessage(id: HarnessId, model?: string, plansAllowed = true): string {
+export function hostedKeyMessage(id: HarnessId, model: string | undefined, plansAllowed: boolean): string {
 	const provider = selectedKey(id, model, MODEL_PROVIDERS);
 	const plan =
 		!plansAllowed || (provider && usesAccountModels(id))
@@ -662,13 +662,20 @@ export function hostedCatalog(
 	};
 }
 
-/** The reason a hosted agent is disabled in a picker. */
+/**
+ * A turn that reached its sandbox with nothing to pay for its model. The actor refuses such a turn first, with what to
+ * connect (`hostedKeyMessage`, `windlassRefusal`); this is said only if it did not, and asks for nothing.
+ */
+export const unpaidTurn = (id: HarnessId) =>
+	`No plan or key was handed to this ${harnessName(id)} turn, so it cannot call its model. Try again.`;
+
+/** The reason a hosted agent is disabled in a picker. A plan is offered only where the user may pay with plans. */
 export function hostedAgentProblem(
 	id: AcpProfile["id"],
 	credentials: readonly HostedCredential[] | null,
 	keyProfile: boolean,
+	plansAllowed: boolean,
 	model?: string,
-	plansAllowed = true,
 ) {
 	if (!credentials) return "Reading your keys and plans…";
 	if (!hostedPayer(id, model, credentials)) return hostedKeyMessage(id, model, plansAllowed);

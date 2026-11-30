@@ -694,7 +694,7 @@ describe("what the start composer starts on", () => {
 		pick("platform");
 		await settle();
 		expect(value("agent")).toContain("Windlass");
-		const unpaid = "Nothing connected can pay for Windlass. Connect a plan or add a key on Connections.";
+		const unpaid = "Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key on Connections.";
 		expect(pill("agent")?.querySelector('[aria-label="nothing connected pays for this model"]')).toBeTruthy();
 		open("agent");
 		expect(pop().textContent).toContain(unpaid);

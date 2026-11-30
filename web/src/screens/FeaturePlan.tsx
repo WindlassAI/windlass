@@ -641,6 +641,7 @@ function PlanBody({
 			machine,
 			hostedCredentials: review.hostedCredentials,
 			keyProfile: review.keyProfile,
+			plansAllowed: review.plansAllowed,
 			windlass: review.windlass(machine !== null),
 			list: usesAccountModels(harness)
 				? review.accountModels
@@ -1309,6 +1310,7 @@ interface AgentRow {
 	inherited: ResolvedRun | undefined;
 	hostedCredentials: ReturnType<typeof useHostedCredentials>;
 	keyProfile: boolean;
+	plansAllowed: boolean;
 	/** Why nothing connected pays for Windlass (`windlassProblem`). */
 	windlass: string | null;
 	draft: SubtaskAgent | undefined;
@@ -1354,21 +1356,23 @@ function agentMenu(row: AgentRow, title: string): MenuSpec {
 			},
 			{
 				id: "agents",
-				items: agentChoices(row.machine, row.hostedCredentials, row.keyProfile, row.windlass).map(choice => ({
-					id: choice.id,
-					label: choice.name,
-					description:
-						choice.problem ??
-						(worksWithoutAsking(choice.id)
-							? row.machine
-								? `Runs on ${machineLabel(row.machine)} without asking.`
-								: `Uses your ${choice.id === "claude" ? "Anthropic" : "API"} key.`
-							: undefined),
-					disabled: choice.problem !== null,
-					wrap: true,
-					checked: current === choice.id,
-					onSelect: () => row.onAgent({ harness: choice.id }),
-				})),
+				items: agentChoices(row.machine, row.hostedCredentials, row.keyProfile, row.plansAllowed, row.windlass).map(
+					choice => ({
+						id: choice.id,
+						label: choice.name,
+						description:
+							choice.problem ??
+							(worksWithoutAsking(choice.id)
+								? row.machine
+									? `Runs on ${machineLabel(row.machine)} without asking.`
+									: `Uses your ${choice.id === "claude" ? "Anthropic" : "API"} key.`
+								: undefined),
+						disabled: choice.problem !== null,
+						wrap: true,
+						checked: current === choice.id,
+						onSelect: () => row.onAgent({ harness: choice.id }),
+					}),
+				),
 			},
 		],
 	};

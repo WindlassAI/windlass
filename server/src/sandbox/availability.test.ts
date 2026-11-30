@@ -448,7 +448,7 @@ test("it decides as today's rules do", () => {
 					"hostedAgentProblem",
 					name,
 					ask,
-					hostedAgentProblem(acp.id, hostedList(credentials), keyProfiles.length > 0) === null,
+					hostedAgentProblem(acp.id, hostedList(credentials), keyProfiles.length > 0, true) === null,
 					availability(ask).ok,
 				);
 			}
@@ -547,12 +547,15 @@ test("what pays for Windlass is judged against its model, wherever it runs, in o
 		said(availability(ask(chatgptOnly, "google/gemini-3-pro"))),
 		`Nothing connected can pay for google/gemini-3-pro with ${name}. Add a key for its provider on Connections, or choose another model.`,
 	);
-	// Nothing connected: any plan or key would do, whatever the model.
+	// Nothing connected: the ChatGPT plan or any key would do, whatever the model (a Claude plan never pays for Windlass).
 	const nothing: Credentials = { chatgpt: false, keys: [] };
 	for (const model of [undefined, "gpt-5.5", "openai/gpt-5.5"]) {
 		const verdict = availability(ask(nothing, model, on(machines.ready)));
 		assert.equal(!verdict.ok && verdict.code, "windlass_not_connected");
-		assert.equal(said(verdict), `Nothing connected can pay for ${name}. Connect a plan or add a key on Connections.`);
+		assert.equal(
+			said(verdict),
+			`Nothing connected can pay for ${name}. Connect your ChatGPT plan or add a key on Connections.`,
+		);
 		assert.equal(windlassRefusal(nothing, model), said(verdict));
 	}
 	// Not judged where the caller does not say what the account connected (a machine's report, a demo).
@@ -603,8 +606,26 @@ test("the ChatGPT sign-in pays for Windlass where the user may pay with it: laun
 	};
 	assert.equal(
 		said(launch(claudeOnly, "quick")),
-		`Nothing connected can pay for ${name}. Connect a plan or add a key on Connections.`,
+		`Nothing connected can pay for ${name}. Connect your ChatGPT plan or add a key on Connections.`,
 	);
+
+	// Where plans may not pay (on Hosted, a user `WLP_PLAN_USERS` leaves out) and no ChatGPT plan is connected, the
+	// plan is never offered: only what can help there.
+	const plansOff = (credentials: Parameters<typeof windlassCredentials>[0]["credentials"]) => ({
+		credentials,
+		chatgpt: signIn(false, false),
+	});
+	assert.equal(
+		said(launch(plansOff([]), "quick")),
+		`Nothing connected can pay for ${name}. Add a key on Connections, or run ${name} on your own machine.`,
+	);
+	const offWithKey = plansOff([{ provider: "anthropic" as const, checkedAt: 1 }]);
+	assert.equal(
+		said(launch(offWithKey, "quick", "gpt-5.5")),
+		`Nothing connected can pay for gpt-5.5 with ${name}. Choose a model of one of your keys, or run ${name} on your own machine.`,
+	);
+	// On their machine the ChatGPT plan may pay for Windlass, so it is offered there.
+	assert.match(said(launch(plansOff([]), "quick", undefined, on(machines.ready))), /Connect your ChatGPT plan/);
 
 	// A Plan-first item's planner is the session made when it is filed: its model is judged then.
 	const keyOnly = { credentials: [{ provider: "anthropic" as const, checkedAt: 1 }], chatgpt: signIn(false) };
@@ -626,7 +647,7 @@ test("the ChatGPT sign-in pays for Windlass where the user may pay with it: laun
 				machines: plannerMachines([machines.ready]),
 				hostedProfiles: [],
 				hostedCredentials: [],
-				...(chatgpt && { chatgpt }),
+				...(chatgpt && { connections: { credentials: [], chatgpt, machines: [], hosted: [] } }),
 			},
 		);
 	const refused = approve(signIn(true));
@@ -634,7 +655,7 @@ test("the ChatGPT sign-in pays for Windlass where the user may pay with it: laun
 		"refused" in refused && refused.refused,
 		`Nothing connected can pay for google/gemini-3-pro with ${name}. Add a key for its provider on Connections, or choose another model.`,
 	);
-	// Not judged where the inventory does not say what the account connected (the web's plan view).
+	// Not judged where the inventory does not say what the account connected (the web's plan view, the demo).
 	assert.ok("decision" in approve());
 });
 

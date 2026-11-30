@@ -545,9 +545,9 @@ export function StartComposer({
 	const wantedHarness =
 		harnessChoice ?? (item ? (destination?.harness ?? DEFAULT_AGENT) : (sessionDefault?.harness ?? defaultRun.agent));
 	const hostedProfile = placeProfiles.find(p => p.available && p.platformKeys);
-	const plansAllowed = connectionRead.inputs?.plans.allowed ?? true;
+	const plansAllowed = connectionRead.inputs?.plans.allowed ?? false;
 	const hostedProblem = (id: Exclude<HarnessId, "windlass">) =>
-		hostedAgentProblem(id, keys, !!hostedProfile, undefined, plansAllowed);
+		hostedAgentProblem(id, keys, !!hostedProfile, plansAllowed);
 	/** Why an agent cannot do this work on a machine, in the isolation named or in any, as the server would say it. */
 	const machineProblemOf = item ? itemAgentProblem : sessionAgentProblem;
 	/** Why an agent cannot be used at the chosen place; null when it can. */

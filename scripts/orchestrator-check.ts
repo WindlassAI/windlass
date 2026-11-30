@@ -2126,7 +2126,8 @@ test("a Windlass part of an account that connected nothing is refused at child c
 	assert.ok(
 		fact?.kind === "placement_wait" &&
 			fact.refused &&
-			fact.sentence === "Nothing connected can pay for Windlass. Connect a plan or add a key on Connections.",
+			fact.sentence ===
+				"Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key on Connections.",
 		JSON.stringify(fact),
 	);
 });
