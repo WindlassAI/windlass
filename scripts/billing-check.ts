@@ -1342,6 +1342,8 @@ async function memoryDbWithTables() {
 	const awake = {
 		...personal,
 		vars: await reload(),
+		// No weekly setup jobs: the one-time read of them into SQLite finds none.
+		cron: { list: async () => [], get: async () => undefined },
 		schedule: {
 			list: async () => alarms,
 			at: async (runAt: number, action: string) => {

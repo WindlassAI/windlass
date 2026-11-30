@@ -16,6 +16,20 @@ import {
 import type { Registry } from "../registry.js";
 import type { HasClient } from "./internal.js";
 import { replyGitlabUnlinked, resolveFiler } from "./issue-intake.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
+import { gitlabInboxSpec } from "../export/specs/integrations.js";
+import {
+	heldWake,
+	holdActor,
+	holdStatus,
+	IMPORT_HOLD_TABLE,
+	type ImportHold,
+	readHold,
+	releaseActor,
+} from "../import/hold.js";
+import { holdOnCreate, type RestoreInput } from "../import/restore.js";
 
 const refusals = new AddressBudget(config.httpLimits.webhookRefusals);
 const refuse = (request: Request, status: number) => {
@@ -72,10 +86,17 @@ export async function receiveGitlabWebhook(request: Request): Promise<Response> 
 
 const WEEK = 7 * 86400_000,
 	RETRY = 15_000;
+type Vars = {
+	writing: Promise<unknown>;
+	draining: boolean;
+	/** Set while held after an import (import/hold.ts): deliveries are stored and not sent on. */
+	importHold: ImportHold | null;
+	importReleased?: boolean;
+};
 type Ctx = {
 	key: string[];
 	db: RawAccess;
-	vars: { writing: Promise<unknown>; draining: boolean };
+	vars: Vars;
 	schedule: { at(at: number, action: string): Promise<string>; cancel(id: string): Promise<boolean> };
 	keepAwake<T>(work: Promise<T>): Promise<T>;
 	client(): unknown;
@@ -135,6 +156,8 @@ async function dispatch(c: Ctx, binding: string, d: GitlabDelivery) {
 	} else await client.user.get(key, opts).internalGitlabWake(d);
 }
 async function drain(c: Ctx) {
+	// Held after an import: what is stored waits for the release, whose wake drains it.
+	if (c.vars.importHold) return;
 	if (c.vars.draining) return;
 	c.vars.draining = true;
 	try {
@@ -180,6 +203,7 @@ const runDrain = (c: Ctx) => {
 
 export const gitlabInbox = actor({
 	onBeforeConnect: internalConnection,
+	onCreate: (c, input?: RestoreInput) => holdOnCreate(c, "gitlabInbox", input),
 	db: db({
 		onMigrate: async db => {
 			await db.execute(
@@ -189,11 +213,32 @@ export const gitlabInbox = actor({
 			await db.execute(
 				"CREATE TABLE IF NOT EXISTS wake (singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL, at INTEGER NOT NULL)",
 			);
+			await db.execute(IMPORT_HOLD_TABLE);
 		},
 	}),
-	createVars: () => ({ writing: Promise.resolve() as Promise<unknown>, draining: false }),
-	onWake: runDrain,
+	createVars: async (c: { db: RawAccess }): Promise<Vars> => ({
+		writing: Promise.resolve() as Promise<unknown>,
+		draining: false,
+		importHold: await readHold(c.db),
+	}),
+	onWake: c => {
+		// Held after an import: what follows runs once the hold is released (import/hold.ts).
+		if (c.vars.importHold) return heldWake("gitlabInbox", c.key, c.vars.importHold);
+		runDrain(c);
+	},
 	actions: {
+		internalExportSchema: c => exportSchema(c, gitlabInboxSpec),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, gitlabInboxSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, gitlabInboxSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, gitlabInboxSpec, { exportId, table, part }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, gitlabInboxSpec, exportId),
+		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
+		internalImportStatus: c => holdStatus(c),
+		// The release wakes the inbox, and its wake drains what is due and arms the timer for the rest.
+		internalImportRelease: (c, exportId: string) => releaseActor(c, "gitlabInbox", exportId),
 		internalReceive: async (c, binding: string, d: GitlabDelivery): Promise<"stored" | "duplicate" | "busy"> => {
 			requireServiceFor(c, "call");
 			if (c.key.length !== 2 || d.projectId !== c.key[1]) throw new Error("Wrong GitLab inbox.");

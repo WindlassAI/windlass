@@ -49,6 +49,7 @@ import type { StartClock } from "../../start-times.js";
 import type { HarnessId } from "../../sandbox/harness.js";
 import type { PauseReason, TurnRun, TurnCredential } from "../turn-resume.js";
 import type { InboxRow } from "../session-inbox.js";
+import type { TokenGenerations } from "./generation.js";
 
 export type FeedbackPrompt = { text: string; entries: FeedbackEntry[] };
 
@@ -339,6 +340,9 @@ export interface HeldSecrets {
 
 export interface SessionVars {
 	savingSecret?: boolean;
+	/** Set while the session is held after an import (import/hold.ts): it starts no turn and sends nothing. */
+	importHold: import("../../import/hold.js").ImportHold | null;
+	importReleased?: boolean;
 	/** Null for an actor that `user` did not create: it rejects everything and removes itself. */
 	meta: SessionMeta | null;
 	/** A build session's result, once its setup and checks ran (`buildEnvironment`); reported when its turn has closed. */
@@ -346,6 +350,8 @@ export interface SessionVars {
 	nextSeq: number;
 	/** Timeline items not yet in SQLite, in `seq` order. */
 	unwritten: TimelineItem[];
+	/** What the stored items read so far say of usage, for the snapshots' and pages' `earlier` (pages.ts). */
+	earlier?: import("./pages.js").EarlierFacts;
 	flushTimer: ReturnType<typeof setTimeout> | null;
 	/** True while a write of the waiting items is queued and has not started. */
 	flushQueued: boolean;
@@ -422,6 +428,8 @@ export interface SessionVars {
 	networkStopped?: boolean;
 	/** The background read that tries again after a failed one. */
 	networkRetry?: ReturnType<typeof setTimeout> | null;
+	/** The user's token generation as this session knows it (`./generation.ts`), so a read need not ask `user`. */
+	generations: TokenGenerations;
 }
 
 /** What the helpers below need of an actor context; every hook's and action's `c` fits. */

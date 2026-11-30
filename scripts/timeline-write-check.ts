@@ -286,3 +286,58 @@ for (const flag of ["stopping", "destroying"])
 			f.sql.close();
 		}
 	});
+
+test("a snapshot carries the newest page, then the items not stored yet, and the earlier pages on request", async t => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const { PAGE_ITEMS } = await import("../server/src/actors/agent-session/pages.js");
+	const f = fixture();
+	const { snapshot, timelineBefore } = agentSession.config.actions!;
+	try {
+		const empty = await snapshot(f.c as never);
+		assert.deepEqual([empty.timeline, empty.olderBefore, empty.earlier], [[], null, undefined]);
+
+		const stored = PAGE_ITEMS + 20;
+		const insert = f.sql.prepare("INSERT INTO timeline (seq, turn, kind, at, item) VALUES (?, 1, 'platform', ?, ?)");
+		for (let seq = 1; seq <= stored; seq++)
+			insert.run(
+				seq,
+				seq,
+				JSON.stringify({ seq, at: seq, turn: 1, kind: "platform", level: "info", text: `line ${seq}` }),
+			);
+		f.vars.nextSeq = stored + 1;
+
+		// Two items the write queue could not store: the snapshot ends with them, past the page's bounds.
+		f.recorder.update({ sessionUpdate: "tool_call_update", toolCallId: "tool", status: "in_progress" });
+		f.recorder.update({ sessionUpdate: "tool_call_update", toolCallId: "tool", status: "completed" });
+		f.failInsert();
+		const snap = await snapshot(f.c as never);
+		assert.equal(f.stored().length, stored, "the fixture's write should have failed");
+		const seqs = snap.timeline.map(item => item.seq);
+		assert.deepEqual(
+			seqs,
+			Array.from({ length: PAGE_ITEMS + 2 }, (_, i) => 21 + i),
+		);
+		assert.deepEqual(snap.timeline.slice(-2), f.items);
+		assert.equal(snap.olderBefore, 21);
+		assert.deepEqual(snap.earlier, { turns: [], calls: [] });
+
+		const older = await timelineBefore(f.c as never, { before: snap.olderBefore! });
+		assert.deepEqual(
+			older.items.map(item => item.seq),
+			Array.from({ length: 20 }, (_, i) => i + 1),
+		);
+		assert.deepEqual([older.olderBefore, older.earlier], [null, undefined]);
+		const few = await timelineBefore(f.c as never, { before: 21, limit: 5 });
+		assert.deepEqual([few.items.map(item => item.seq), few.olderBefore], [[16, 17, 18, 19, 20], 16]);
+		// A position past what is stored gives no item that is not stored yet.
+		const past = await timelineBefore(f.c as never, { before: 1_000_000, limit: 2 });
+		assert.deepEqual(
+			past.items.map(item => item.seq),
+			[stored - 1, stored],
+		);
+		for (const input of [{ before: 0 }, { before: 1.5 }, { before: 5, limit: 0 }, {}])
+			await assert.rejects(timelineBefore(f.c as never, input as never), /position in the timeline/);
+	} finally {
+		f.sql.close();
+	}
+});

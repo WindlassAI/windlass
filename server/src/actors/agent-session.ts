@@ -12,7 +12,6 @@ import {
 	clientError,
 	describeError,
 	isSandboxUserError,
-	checkGeneration,
 	disconnectRevoked,
 	requireService,
 	requireServiceFor,
@@ -36,7 +35,9 @@ import {
 	type SessionSnapshot,
 	type SetRequestedSecretInput,
 	type SessionSummary,
+	type EarlierUsage,
 	type TimelineItem,
+	type TimelinePage,
 	type TurnUsage,
 	type WindlassEvent,
 	type WorkspaceFile,
@@ -160,6 +161,7 @@ import {
 	withdrawWaiting,
 } from "./session-inbox.js";
 import { persist, note, append, serial, writeItems, writeMeta } from "./agent-session/timeline.js";
+import { PAGE_ITEMS, earlierFacts, earlierUsage, readPage } from "./agent-session/pages.js";
 import {
 	takeQuestion,
 	duration,
@@ -169,7 +171,8 @@ import {
 	serversChanged,
 } from "./agent-session/questions.js";
 import type { Ctx, SessionMeta, ActiveTurn, PromptAnswer, FeedbackPrompt, SessionVars } from "./agent-session/state.js";
-import { runnerLink, layerOf, durableTurns, isRunnerSocket } from "./agent-session/runner.js";
+import { runnerLink, layerOf, durableTurns, isRunnerSocket, snapshotFacts } from "./agent-session/runner.js";
+import { TokenGenerations } from "./agent-session/generation.js";
 import { publish, summaryOf, report } from "./agent-session/summary.js";
 import { removeBackup } from "./agent-session/workspace.js";
 import { continuationMeta, forkSource } from "./agent-session/continuation.js";
@@ -281,12 +284,27 @@ export {
 	readyRecipe,
 	canSeedOnResume,
 } from "./agent-session/sandbox.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
+import { agentSessionSpec } from "../export/specs/agent-session.js";
+import {
+	heldWake,
+	holdActor,
+	holdStatus,
+	IMPORT_HOLD_TABLE,
+	readHold,
+	refuseWhileHeld,
+	releaseActor,
+} from "../import/hold.js";
+import { isRestoreInput, jsonColumn, type RestoreInput, restoreSingleton } from "../import/restore.js";
+import { scrubSessionMeta } from "../import/scrub.js";
 export { recordPushHead } from "./agent-session/publish.js";
 export { noteTurnMemory } from "./agent-session/turn.js";
 
 /** How long shutdown waits for a stopped turn to wind down. */
 const STOP_WAIT_MS = 10_000;
-/** A slow machine actor may delay profile availability, but the session timeline must still open. */
+/** Before the session has heard its machine, a slow machine actor may delay the snapshot this long, and no longer. */
 const PROFILE_WAIT_MS = 2_000;
 
 // Reserve shutdown time for both SQLite saves after the bounded waits.
@@ -298,10 +316,18 @@ if (STOP_WAIT_MS + SUSPEND_WAIT_MS + SETTLE_WAIT_MS + SLEEP_MARGIN_MS > SHUTDOWN
 	throw new Error("The waits of going to sleep add up to more than the shutdown grace period.");
 }
 
-/** Agent-session sockets can outlive a browser login and can be served on a different host. */
-async function sessionCaller(c: { key: string[]; client(): unknown }, params: unknown) {
+/**
+ * Agent-session sockets can outlive a browser login and can be served on a different host.
+ *
+ * The token's generation is checked against the session's in-memory copy (`TokenGenerations`), so neither
+ * `onBeforeConnect` nor each action calls the user's actor while that copy is fresh: a stateless action, whose
+ * `onBeforeConnect` has just refreshed it, asks `user` at most once. A token from before a sign out everywhere is
+ * refused at once when its push (`internalDisconnectRevoked`) has arrived, and otherwise within
+ * `GENERATION_TTL_MS` of the sign-out. The token itself (signature, expiry, owner, access) is checked every time.
+ */
+async function sessionCaller(c: { key: string[]; vars: SessionVars; client(): unknown }, params: unknown) {
 	const caller = authenticate(c.key, params);
-	if (caller.kind === "user") checkGeneration(caller, await userActor(c, c.key[0]).internalTokenGeneration());
+	await c.vars.generations.check(caller, () => userActor(c, c.key[0]).internalTokenGeneration());
 	return caller;
 }
 
@@ -1944,6 +1970,13 @@ async function finishItemTurn(c: Ctx, meta: SessionMeta, row: InboxRow, fallback
 	return result;
 }
 
+/** What the stored items before a page add up to (`EarlierUsage`); undefined for a page that starts at the first item. */
+async function earlierBefore(c: Ctx, olderBefore: number | null): Promise<EarlierUsage | undefined> {
+	if (olderBefore === null) return undefined;
+	c.vars.earlier = await earlierFacts(c.db, c.vars.earlier ?? null, olderBefore);
+	return earlierUsage(c.vars.earlier, olderBefore);
+}
+
 /** Recover a completed filing across the ledger/outbox boundary, or report a cut-off turn. */
 /** The Windlass events the timeline holds of one turn, in order. */
 async function windlassEventsOf(c: Ctx, turn: number): Promise<WindlassEvent[]> {
@@ -2016,12 +2049,23 @@ export const agentSession = actor({
 				await db.execute("ALTER TABLE inbox ADD COLUMN budget TEXT");
 			await db.execute("CREATE TABLE IF NOT EXISTS attachment_filing (key TEXT PRIMARY KEY, data TEXT NOT NULL)");
 			await migrateJournal(db);
+			await db.execute(IMPORT_HOLD_TABLE);
 		},
 	}),
 
 	// Only the user actor signs a create grant for this exact session key.
-	onCreate: async (c, input: SessionCreateInput | undefined) => {
+	onCreate: async (c, input: SessionCreateInput | RestoreInput | undefined) => {
 		try {
+			// An import: the session's own meta, made idle, and the hold (import/restore.ts). Nothing else of a creation.
+			if (isRestoreInput(input)) {
+				if (grantIsValid(input.grant, c.key, "agentSession"))
+					await restoreSingleton(c, "agentSession", "meta", input, row => {
+						const meta = jsonColumn(row, "data");
+						if (row.id !== 1 || meta?.uid !== c.key[0] || meta.sessionId !== c.key[1]) return null;
+						return { id: 1, data: JSON.stringify(scrubSessionMeta(meta)) };
+					});
+				return;
+			}
 			if (!input || !grantIsValid(input.grant, c.key, "agentSession")) return;
 			const meta: SessionMeta = {
 				uid: c.key[0],
@@ -2137,6 +2181,8 @@ export const agentSession = actor({
 			setupReap: null,
 			startClock: null,
 			hostsAllowed: new Map(),
+			generations: new TokenGenerations(),
+			importHold: await readHold(c.db),
 		};
 	},
 
@@ -2146,6 +2192,8 @@ export const agentSession = actor({
 			c.destroy();
 			return;
 		}
+		// Held after an import: what follows runs once the hold is released (import/hold.ts).
+		if (c.vars.importHold) return heldWake("agentSession", c.key, c.vars.importHold);
 		// Before anything is awaited, so before the call that woke the actor can ask for a hold.
 		settleWokenAsk(c, meta);
 		// The signal taken here is the actor's own; the one on an action's context stops firing once
@@ -2407,8 +2455,24 @@ export const agentSession = actor({
 	},
 
 	actions: {
+		// The timeline waiting in memory is written first; then the queue gives each read a state no write is halfway through.
+		internalExportSchema: c =>
+			exportSchema(c, agentSessionSpec, read => persist(c).then(() => serial(c, () => read(c.db)))),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, agentSessionSpec, { table, after, options }, read => serial(c, () => read(c.db))),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, agentSessionSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, agentSessionSpec, { exportId, table, part }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, agentSessionSpec, exportId),
+		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
+		internalImportStatus: c => holdStatus(c),
+		// The release wakes the session, and its wake sends the outbox, asks for slots again and repairs its idle check.
+		internalImportRelease: (c, exportId: string) => releaseActor(c, "agentSession", exportId),
 		internalDisconnectRevoked: async (c, generation: number): Promise<void> => {
 			requireServiceFor(c, "call");
+			// Before the sockets close: from here on a token older than this is refused without asking `user`.
+			c.vars.generations.revoked(generation);
 			await disconnectRevoked(c.conns, generation);
 		},
 		snapshot: async (c): Promise<SessionSnapshot> => {
@@ -2416,7 +2480,7 @@ export const agentSession = actor({
 			const meta = liveMeta(c);
 			try {
 				const { sandboxes } = await layerOf(c, meta);
-				if (c.vars.runner) await within(c.vars.runner.snapshotFacts(), PROFILE_WAIT_MS);
+				await within(snapshotFacts(c), PROFILE_WAIT_MS);
 				const profile = sandboxes.profile(meta.profile);
 				return await serial(c, async () => {
 					await writeItems(c).catch(error =>
@@ -2424,12 +2488,10 @@ export const agentSession = actor({
 					);
 					// A stop checkpoint is provisional until a real item occupies its seq.
 					const end = c.vars.unwritten[0]?.seq ?? c.vars.nextSeq;
-					const rows = await c.db.execute<{ item: string }>(
-						"SELECT item FROM timeline WHERE seq < ? ORDER BY seq",
-						end,
-					);
+					// The newest stored items only: a client asks `timelineBefore` for the rest.
+					const { items: timeline, olderBefore } = await readPage(c.db, end);
+					const earlier = await earlierBefore(c, olderBefore);
 					// Reading pending items under the same serial queue closes the gap after the SQLite snapshot.
-					const timeline = rows.map(row => JSON.parse(row.item) as TimelineItem);
 					const last = timeline.length > 0 ? timeline[timeline.length - 1].seq : 0;
 					for (const item of c.vars.unwritten) if (item.seq > last) timeline.push(item);
 					return {
@@ -2437,11 +2499,33 @@ export const agentSession = actor({
 						profile,
 						windlassSessionId: meta.windlassSessionId,
 						timeline,
+						olderBefore,
+						...(earlier && { earlier }),
 						pending: [...c.vars.pending],
 						question: c.vars.turn?.question?.pending ?? null,
 						...(!meta.origin && meta.secretRequest && { secretRequest: meta.secretRequest }),
 						...(meta.place.kind === "machine" ? { machine: c.vars.runner?.reach() ?? null } : {}),
 					};
+				});
+			} catch (error) {
+				throw clientError(c.log, error, "The agent's timeline could not be read.");
+			}
+		},
+
+		timelineBefore: async (c, input: { before: number; limit?: number }): Promise<TimelinePage> => {
+			await requireSessionUser(c);
+			liveMeta(c);
+			const whole = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
+			if (!whole(input?.before) || (input.limit !== undefined && !whole(input.limit)))
+				throw new UserError("Ask for the items before a position in the timeline.", { code: "bad_input" });
+			try {
+				// The same queue as a snapshot, so a page never reads past what a snapshot would call stored.
+				return await serial(c, async () => {
+					const end = c.vars.unwritten[0]?.seq ?? c.vars.nextSeq;
+					const limit = Math.min(input.limit ?? PAGE_ITEMS, PAGE_ITEMS);
+					const page = await readPage(c.db, Math.min(input.before, end), limit);
+					const earlier = await earlierBefore(c, page.olderBefore);
+					return { ...page, ...(earlier && { earlier }) };
 				});
 			} catch (error) {
 				throw clientError(c.log, error, "The agent's timeline could not be read.");
@@ -2519,6 +2603,7 @@ export const agentSession = actor({
 
 		internalGithubFeedback: async (c, notice: FeedbackNotice): Promise<boolean> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			if (
 				meta.origin ||
@@ -2554,6 +2639,7 @@ export const agentSession = actor({
 
 		prompt: async (c, input: PromptInput): Promise<PromptAnswer> => {
 			await requireSessionUser(c);
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			if (c.vars.savingSecret) throw new UserError("The requested secret is being saved.", { code: "turn_running" });
 			if (meta.origin)
@@ -2617,6 +2703,7 @@ export const agentSession = actor({
 		// Take and settle synchronously so concurrent answers cannot both succeed.
 		answer: async (c, input: { questionId: string; choice: string; note?: string }): Promise<void> => {
 			await requireSessionUser(c);
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			if (
 				typeof input !== "object" ||
@@ -2745,6 +2832,7 @@ export const agentSession = actor({
 
 		publish: async (c, input: { message: PublishMessage }): Promise<PublishResult> => {
 			await requireSessionUser(c);
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			const refused = publishRefusal(meta.origin);
 			if (refused) throw new UserError(refused, { code: "reviewer" });
@@ -3061,6 +3149,7 @@ export const agentSession = actor({
 		// One scheduled wake covers heartbeat recovery and a paused turn waiting for its machine.
 		internalResumeTurn: async (c): Promise<void> => {
 			if (!c.scheduledFire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			const meta = c.vars.meta;
 			if (meta && !c.vars.destroying) await resumePaused(c, meta);
 		},
@@ -3068,6 +3157,7 @@ export const agentSession = actor({
 		/** Scheduled when an item's turn paused for its machine: if it still waits, the item asks its person once (`machine_away`). */
 		internalMachineAsk: async (c): Promise<void> => {
 			if (!c.scheduledFire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			const meta = c.vars.meta;
 			const run = meta?.run;
 			const paused = run?.paused;
@@ -3109,6 +3199,7 @@ export const agentSession = actor({
 		/** The session's machine is back (its runner said hello): a turn paused for it resumes. */
 		internalMachineBack: async (c): Promise<void> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const meta = c.vars.meta;
 			if (meta && !c.vars.destroying) void c.keepAwake(resumePaused(c, meta));
 		},
@@ -3116,12 +3207,14 @@ export const agentSession = actor({
 		/** Scheduled while a machine turn can be taken up after a crash (`armTakeUp`): the wake itself does the work (`takeUpTurn`). */
 		internalTakeUp: async (c): Promise<void> => {
 			if (!c.scheduledFire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 		},
 
 		internalIdle: async (c): Promise<void> => {
 			// RivetKit sets `scheduledFire` on the context of a call its schedule makes; a client cannot.
 			const fire = c.scheduledFire;
 			if (!fire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			const meta = c.vars.meta;
 			// The arming that set this check may not have stored its id yet: one set for a moment already past
 			// (the wake's repair after a crash or a deploy cut a check off) fires before `schedule.at` has
@@ -3145,6 +3238,7 @@ export const agentSession = actor({
 
 		internalDeliver: async (c, input: unknown): Promise<void> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			const delivery = deliveryOf(input);
 			if (
@@ -3204,6 +3298,7 @@ export const agentSession = actor({
 
 		internalGrant: (c, input: { key: string; slot: string }): void => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			if (typeof input?.key !== "string" || typeof input.slot !== "string")
 				throw new UserError("A grant names a delivery and a slot.", { code: "bad_input" });
@@ -3267,6 +3362,7 @@ export const agentSession = actor({
 			input: { head: string; base: string; tests: NamedTests },
 		): Promise<BaseTestResult | "pending"> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			const repo = meta.repo;
 			if (
@@ -3306,6 +3402,7 @@ export const agentSession = actor({
 			input: { key: string; title: string; body: string; head: string; blockedNetwork?: BlockedNetwork },
 		): Promise<PullRequestInfo> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			const { title, body } = reportMessage(meta, input);
 			return openGitlabItemPull(c, meta, {
@@ -3327,6 +3424,7 @@ export const agentSession = actor({
 			},
 		): Promise<ItemPublishAnswer> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			const refused = publishRefusal(meta.origin);
 			if (refused) throw new UserError(refused, { code: "reviewer" });
@@ -3383,6 +3481,7 @@ export const agentSession = actor({
 		[OUTBOX_ACTION]: async (c): Promise<void> => {
 			const fire = c.scheduledFire;
 			if (!fire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			// One line per firing, so that a late or lost schedule shows in the logs.
 			console.log(
 				`[wlp] schedule.fired action=${OUTBOX_ACTION} session=${c.key[1]} late_ms=${fire.firedAt - fire.scheduledAt}`,
@@ -3424,6 +3523,7 @@ export const agentSession = actor({
 			continuation?: NonNullable<SessionCreateInput["readiness"]>,
 		): Promise<void> => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			if (!meta.readiness) throw new UserError("This session cannot run setup checks.", { code: "bad_input" });
 			if (continuation) {
@@ -3438,6 +3538,7 @@ export const agentSession = actor({
 		},
 		internalBuildEnvironment: async (c): Promise<void> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			if (!meta.environmentBuild) throw new UserError("This session builds no environment.", { code: "bad_input" });
 			// Its one turn: a second call (a retried request) finds it taken.
@@ -3468,6 +3569,7 @@ export const agentSession = actor({
 			automatic?: { reason: string; cutoff?: number },
 		): Promise<{ freed: boolean; sizeUnavailable?: HostedSize }> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const meta = liveMeta(c);
 			if (c.vars.idling) await c.vars.idling.catch(() => undefined);
 			if (automatic?.cutoff !== undefined && Math.max(meta.updatedAt, meta.lastUsedAt) >= automatic.cutoff)

@@ -546,7 +546,7 @@ test("once a deadline has passed, a token's revoke and the transport's removal s
 	}
 });
 
-test("a push whose answer was lost counts as not there only when GitHub's branch read says so", async () => {
+test("a push whose answer was lost counts as pushed only when GitHub's branch read finds it at the built commit", async () => {
 	const { createServer } = await import("node:http");
 	const { generateKeyPairSync } = await import("node:crypto");
 	const { GithubApp } = await import("../server/src/github/app.js");
@@ -579,7 +579,7 @@ test("a push whose answer was lost counts as not there only when GitHub's branch
 		{ appId: "1", slug: "app", clientId: "client", apiUrl: api, webUrl: api },
 		{ clientSecret: () => null, privateKey: () => String(key) },
 	);
-	const outcomes: Record<string, string> = {};
+	const outcomes: Record<string, boolean> = {};
 	try {
 		for (const name of Object.keys(answers)) {
 			current = name;
@@ -589,14 +589,14 @@ test("a push whose answer was lost counts as not there only when GitHub's branch
 		server.close();
 	}
 	assert.deepEqual(outcomes, {
-		yes: "yes",
-		other: "no",
-		gone: "no",
-		limited: "unknown",
-		throttled: "unknown",
-		garbled: "unknown",
-		unminted: "unknown",
-		failing: "unknown",
+		yes: true,
+		other: false,
+		gone: false,
+		limited: false,
+		throttled: false,
+		garbled: false,
+		unminted: false,
+		failing: false,
 	});
 });
 

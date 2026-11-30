@@ -47,6 +47,7 @@ import { removeDir, stopEngine } from "./check-cleanup.js";
 // The client's own log lines about refusals are not this check's output.
 process.env.RIVET_LOG_LEVEL ??= "silent";
 const { createClient } = await import("../server/src/client.js");
+const { wholeSnapshot } = await import("./whole-snapshot.js");
 
 const SERVER_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../server");
 const {
@@ -222,7 +223,7 @@ async function main(): Promise<void> {
 		const handle = client.agentSession.get([as.profile.uid, id], { params: { token: as.token } });
 		return {
 			prompt: (input: Prompt): Promise<Answer> => handle.prompt(input as never),
-			snapshot: (): Promise<SessionSnapshot> => handle.snapshot(),
+			snapshot: (): Promise<SessionSnapshot> => wholeSnapshot(handle),
 			stop: (): Promise<void> => handle.stop(),
 		};
 	};

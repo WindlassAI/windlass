@@ -5,6 +5,10 @@
  * Rules it keeps:
  * - A stored item is applied once: an item whose `seq` is not above the last one applied is ignored,
  *   and a jump in `seq` sets `gap`, which tells the caller to take a fresh snapshot.
+ * - A view may hold only the newest part of a long timeline (`SessionSnapshot.olderBefore`). What the part
+ *   before it adds up to comes with it (`EarlierUsage`) and is kept in `SessionView.earlier`, so the session's
+ *   totals stay whole. Earlier items are merged by folding again from the first one held (`Loaded`).
+ * - A block made by a stored item is named after that item's `seq`, so it keeps its id when earlier items are merged.
  * - Streaming text, reasoning and tool input are provisional. The durable event that ends each one
  *   (`text.ended`, `reasoning.ended`, `tool.called`) carries the whole value and replaces what the
  *   deltas built, so nothing is ever shown twice.
@@ -26,10 +30,12 @@ import {
 	SETUP_OUTPUT_CHARS,
 	type AcpContext,
 	type BlockedHost,
+	type EarlierUsage,
 	type NetworkBlockedItem,
 	type LiveDelta,
 	type SessionSnapshot,
 	type TimelineItem,
+	type TimelinePage,
 	type TurnOutcome,
 	type RepositoryNetworkSetting,
 	type ModelKeySpend,
@@ -343,24 +349,43 @@ export interface ModelCall {
 	failed: boolean;
 }
 
+/** What the turns before the part of the timeline a view holds add up to (`EarlierUsage`). All zero when the view holds everything. */
+export interface EarlierTotals {
+	/** The tokens of the turns that lie wholly before that part. */
+	usage: TurnUsage;
+	/** Model calls before that part that `SessionView.calls` does not list. */
+	calls: number;
+	/** One of those turns ended; one of them reported its tokens when it did. */
+	ended: boolean;
+	reported: boolean;
+	/** What paid for the newest of those turns that says so. */
+	modelKey?: ModelKeySpend;
+	/** The turn the part held starts in, when it was open before that part: its model calls there that `calls` does not list. */
+	open?: { turn: number; calls: number };
+}
+
 export interface SessionView {
 	/** The platform `seq` of the last stored item applied. */
 	lastSeq: number;
 	/** A stored item arrived out of sequence: items were lost, take a fresh snapshot. */
 	gap: boolean;
 	turns: TurnView[];
-	/** Every model call that reported usage, oldest first. */
+	/** The model calls that reported usage, oldest first: every one of the part held, after the newest of the part before it. */
 	calls: ModelCall[];
+	earlier: EarlierTotals;
 	windlassSessionId: string | null;
 	cwd: string | null;
 	/** Windlass said once that untrusted content is in the conversation (`taint.noticed`). */
 	tainted: boolean;
 	/** How full an ACP harness's context is, as it last said (`usage_update`); null for Windlass and before it says. */
 	context: AcpContext | null;
+	/** Numbers the blocks that streaming output starts; a stored item's blocks are named after its `seq`. */
 	nextId: number;
 }
 
 export const ZERO_USAGE: TurnUsage = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningTokens: 0 };
+
+const NO_EARLIER: EarlierTotals = { usage: ZERO_USAGE, calls: 0, ended: false, reported: false };
 
 export function emptyView(): SessionView {
 	return {
@@ -368,6 +393,7 @@ export function emptyView(): SessionView {
 		gap: false,
 		turns: [],
 		calls: [],
+		earlier: NO_EARLIER,
 		windlassSessionId: null,
 		cwd: null,
 		tainted: false,
@@ -382,15 +408,94 @@ export function emptyView(): SessionView {
 
 /** The view of a snapshot: the stored timeline, then the streaming state of the turn in progress. */
 export function fromSnapshot(
-	snapshot: Pick<SessionSnapshot, "timeline" | "pending" | "windlassSessionId">,
+	snapshot: Pick<SessionSnapshot, "timeline" | "pending" | "windlassSessionId"> &
+		Pick<Partial<SessionSnapshot>, "earlier">,
 ): SessionView {
-	let view = emptyView();
-	for (const item of snapshot.timeline) view = applyItem(view, item);
-	for (const delta of snapshot.pending) view = applyDelta(view, delta);
-	if (snapshot.windlassSessionId !== null && view.windlassSessionId === null)
-		view = { ...view, windlassSessionId: snapshot.windlassSessionId };
-	// A snapshot is whole by definition, whatever numbering its first item has.
+	return fromLoaded({
+		entries: [...snapshot.timeline, ...snapshot.pending],
+		earlier: snapshot.earlier,
+		windlassSessionId: snapshot.windlassSessionId,
+	});
+}
+
+/**
+ * What a client holds of a session: stored items and streaming output in the order they were applied (a snapshot's
+ * items, then its `pending`, then what arrived), and what the stored items before the first one add up to.
+ */
+export interface Loaded {
+	entries: (TimelineItem | LiveDelta)[];
+	earlier: EarlierUsage | undefined;
+	windlassSessionId: string | null;
+}
+
+export const isItem = (entry: TimelineItem | LiveDelta): entry is TimelineItem => "seq" in entry;
+
+/**
+ * The view of what is held, folded from its first item. `nextId` numbers the first block that streaming output
+ * starts: folding again with the number the first streaming output held was given gives its blocks the ids they had.
+ */
+export function fromLoaded(loaded: Loaded, nextId = 1): SessionView {
+	let view = { ...seeded(loaded.earlier, loaded.entries.find(isItem)), nextId };
+	for (const entry of loaded.entries) view = isItem(entry) ? applyItem(view, entry) : applyDelta(view, entry);
+	if (loaded.windlassSessionId !== null && view.windlassSessionId === null)
+		view = { ...view, windlassSessionId: loaded.windlassSessionId };
+	// What is held is whole by definition, whatever numbering its first item has.
 	return view.gap ? { ...view, gap: false } : view;
+}
+
+/**
+ * Earlier items in front of what is held: `page` is the answer to `timelineBefore` for the first item held.
+ * Items the page repeats are left out, and the page's `earlier` replaces the one held, since it says what lies before the page.
+ */
+export function withOlder(loaded: Loaded, page: Pick<TimelinePage, "items" | "earlier">): Loaded {
+	const first = loaded.entries.find(isItem)?.seq ?? Number.POSITIVE_INFINITY;
+	return {
+		...loaded,
+		entries: [...page.items.filter(item => item.seq < first), ...loaded.entries],
+		earlier: page.earlier,
+	};
+}
+
+/** An empty view that already counts what lies before `first`, the first item held. */
+function seeded(earlier: EarlierUsage | undefined, first: TimelineItem | undefined): SessionView {
+	const view = emptyView();
+	if (!earlier) return view;
+	const totals = { ...NO_EARLIER };
+	const turns: TurnView[] = [];
+	let context: AcpContext | null = null;
+	let calls = 0;
+	for (const turn of earlier.turns) {
+		calls += turn.calls;
+		// The turn the held part starts in, still open before it: its earlier calls count towards it, as they would have.
+		if (!turn.end && turn.turn === first?.turn) {
+			turns.push({ ...newTurn(turn.turn), usage: turn.usage, steps: turn.calls });
+			const listed = earlier.calls.filter(call => call.turn === turn.turn).length;
+			totals.open = { turn: turn.turn, calls: turn.calls - listed };
+			continue;
+		}
+		totals.usage = addUsage(totals.usage, turn.end?.usage ?? turn.usage);
+		if (!turn.end) continue;
+		totals.ended = true;
+		if (turn.end.usage) totals.reported = true;
+		if (turn.end.modelKey) totals.modelKey = turn.end.modelKey;
+		context = contextOf(turn.end.context) ?? context;
+	}
+	totals.calls = calls - earlier.calls.length;
+	return { ...view, turns, calls: earlier.calls, earlier: totals, context };
+}
+
+function newTurn(turn: number): TurnView {
+	return {
+		turn,
+		blocks: [],
+		steps: 0,
+		stepOpen: false,
+		interruptRequested: false,
+		changedFiles: null,
+		usage: ZERO_USAGE,
+		end: null,
+		platformAnswer: null,
+	};
 }
 
 /** Applies one stored timeline entry. */
@@ -398,7 +503,7 @@ export function applyItem(view: SessionView, item: TimelineItem): SessionView {
 	if (item.kind === "network.blocked" && item.seq <= view.lastSeq) return replaceNetwork(view, item);
 	if (item.seq <= view.lastSeq) return view;
 	const gap = view.gap || (view.lastSeq > 0 && item.seq !== view.lastSeq + 1);
-	const draft = new Draft({ ...view, lastSeq: item.seq, gap });
+	const draft = new Draft({ ...view, lastSeq: item.seq, gap }, item.seq);
 	switch (item.kind) {
 		case "user":
 			answerSecret(draft, item.turn, item.text, item.steer === true);
@@ -562,8 +667,20 @@ export function openStep(view: SessionView): { turn: number; step: number } | nu
 	return last && last.end === null && last.stepOpen ? { turn: last.turn, step: last.steps } : null;
 }
 
+/** The session's tokens: its turns', with what the turns before the part held add up to. */
 export function sessionUsage(view: SessionView): TurnUsage {
-	return view.turns.reduce((sum, turn) => addUsage(sum, turnUsage(turn)), ZERO_USAGE);
+	return view.turns.reduce((sum, turn) => addUsage(sum, turnUsage(turn)), view.earlier.usage);
+}
+
+/** How many model calls reported their tokens, counting those before the part held. */
+export function callCount(view: SessionView): number {
+	return view.earlier.calls + view.calls.length;
+}
+
+/** How many of one turn's model calls reported their tokens. */
+export function turnCalls(view: SessionView, turn: number): number {
+	const unlisted = view.earlier.open?.turn === turn ? view.earlier.open.calls : 0;
+	return unlisted + view.calls.filter(call => call.turn === turn).length;
 }
 
 export function lastTurn(view: SessionView): TurnView | null {
@@ -629,8 +746,12 @@ type NewBlock<B extends Block = Block> = B extends Block ? Omit<B, "id"> : never
  */
 class Draft {
 	view: SessionView;
-	constructor(view: SessionView) {
+	/** The stored item being applied, and how many blocks it has made; null while streaming output is applied. */
+	private readonly seq: number | null;
+	private made = 0;
+	constructor(view: SessionView, seq: number | null = null) {
 		this.view = view;
+		this.seq = seq;
 	}
 
 	set(patch: Partial<SessionView>): void {
@@ -640,17 +761,7 @@ class Draft {
 	turn(number: number): TurnView {
 		const found = this.view.turns.find(turn => turn.turn === number);
 		if (found) return found;
-		const created: TurnView = {
-			turn: number,
-			blocks: [],
-			steps: 0,
-			stepOpen: false,
-			interruptRequested: false,
-			changedFiles: null,
-			usage: ZERO_USAGE,
-			end: null,
-			platformAnswer: null,
-		};
+		const created = newTurn(number);
 		const turns = [...this.view.turns, created].sort((a, b) => a.turn - b.turn);
 		this.view = { ...this.view, turns };
 		return created;
@@ -663,8 +774,14 @@ class Draft {
 
 	push(number: number, block: NewBlock): void {
 		const turn = this.turn(number);
-		const id = `b${this.view.nextId}`;
-		this.view = { ...this.view, nextId: this.view.nextId + 1 };
+		let id: string;
+		if (this.seq === null) {
+			id = `b${this.view.nextId}`;
+			this.view = { ...this.view, nextId: this.view.nextId + 1 };
+		} else {
+			id = this.made === 0 ? `s${this.seq}` : `s${this.seq}.${this.made}`;
+			this.made += 1;
+		}
 		this.patchTurn(number, { blocks: [...turn.blocks, { ...block, id } as Block] });
 	}
 

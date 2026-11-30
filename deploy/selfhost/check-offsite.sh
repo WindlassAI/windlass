@@ -108,15 +108,19 @@ fi
 sealed=$(fresh_name '-2 hours').age
 "$age" -R "$tmp/keys/recipients.txt" -o "$store/$sealed" "$tmp/sample.tar.gz"
 printf '%s  %s\n' "$(sha256sum < "$store/$sealed" | cut -c1-64)" "$sealed" > "$store/$sealed.sha256"
+# An application export (export.sh) published beside them, always encrypted.
+exported="export-$(stamp '-90 minutes')-$(cat /proc/sys/kernel/random/uuid).tar.gz.age"
+"$age" -R "$tmp/keys/recipients.txt" -o "$store/$exported" "$tmp/sample.tar.gz"
+printf '%s  %s\n' "$(sha256sum < "$store/$exported" | cut -c1-64)" "$exported" > "$store/$exported.sha256"
 if offsite "$tmp/backup.env" 2>"$tmp/out"; then ok "upload run: $(tail -n 1 "$tmp/out")"; else fail "upload run: $(cat "$tmp/out")"; fi
-for object in "$plain.age" "$sealed"; do
+for object in "$plain.age" "$sealed" "$exported"; do
   f="$remote/$object"
   [[ -f $f && -f $f.sha256 ]] || { fail "$object or its checksum is missing remotely"; continue; }
   cmp --silent --bytes=21 "$f" <(printf %s age-encryption.org/v1) || fail "$object is not age-encrypted remotely"
   [[ $(cut -c1-64 "$f.sha256") == "$(sha256sum < "$f" | cut -c1-64)" ]] || fail "$object checksum file differs"
 done
 [[ -z $(find "$bucket" -name '*.gz') ]] && ok "only encrypted objects were uploaded" || fail "a plaintext object reached the bucket"
-[[ -f $store/$plain.offsite && -f $store/$sealed.offsite ]] && ok "local copies marked as verified off-site" || fail "upload markers missing"
+[[ -f $store/$plain.offsite && -f $store/$sealed.offsite && -f $store/$exported.offsite ]] && ok "local copies, the export too, marked as verified off-site" || fail "upload markers missing"
 [[ $(field result) == ok && -n $(field last_success) && $(field last_error) == *"upload $plain"* ]] && ok "success recorded, last error kept" || fail "status after success: $(cat "$status")"
 if offsite "$tmp/backup.env" 2>"$tmp/out" && [[ $(tail -n 1 "$tmp/out") == "uploaded 0,"* ]]; then ok "a second run uploads nothing"; else fail "second run: $(cat "$tmp/out")"; fi
 
@@ -160,6 +164,7 @@ for n in "$older" "$oldest"; do cp "$remote/$sealed" "$store/$n"; done
 if offsite "$tmp/backup.env" 2>"$tmp/out"; then ok "prune run: $(tail -n 1 "$tmp/out")"; else fail "prune run: $(cat "$tmp/out")"; fi
 [[ $(find "$store" -name 'engine-*' ! -name '*.sha256' ! -name '*.offsite' | wc -l) == 2 && -f $store/$sealed && -f $store/$plain && ! -e $store/$older && ! -e $store/$older.offsite ]] &&
   ok "newest two kept locally, older verified copies pruned" || fail "local pruning: $(ls "$store")"
+[[ -f $store/$exported ]] && ok "an export does not take an engine archive's local slot, nor the reverse" || fail "local pruning removed the export"
 [[ -f $remote/$older && -f $remote/$oldest ]] && ok "pruned copies remain off-site" || fail "pruned copies missing remotely"
 # A failed upload never removes a local copy.
 newest=$(fresh_name '-1 hours').age
@@ -193,6 +198,13 @@ for d in $(seq 0 70); do
   fake "$day 21:21" >/dev/null
   if [[ $day > 2026-03-01 ]] || [[ $day == 2026-03-01 || $day == 2026-02-22 || $day == 2026-02-15 || $day == 2026-02-08 || $day == 2026-02-01 || $day == 2026-01-25 ]]; then expect[$daily]=1; fi
 done
+# Exports, one a night for 30 nights: kept by the same tiers, in slots of their own.
+for d in $(seq 0 29); do
+  n="export-$(date -u -d "2026-03-15 - $d days" +%Y%m%d)T031000.000000000Z-00000000-0000-4000-8000-$(printf '%012d' "$d").tar.gz.age"
+  printf 'age-encryption.org/v1\n' > "$seed/$n"
+  echo "x  $n" > "$seed/$n.sha256"
+done
+export_on() { printf 'export-%sT031000.000000000Z-00000000-0000-4000-8000-%012d.tar.gz.age' "$(date -u -d "2026-03-15 - $1 days" +%Y%m%d)" "$1"; }
 recent_unverified=$(fake '2026-03-15 11:30' unverified)
 old_unverified=$(fake '2026-03-10 21:40' unverified)
 echo x > "$seed/engine-20260301T000000.000000000Z-00000000-0000-4000-8000-999999999999.tar.gz.age.sha256"
@@ -200,7 +212,7 @@ echo keep > "$seed/notes.txt"
 echo keep > "$tmp/seed/other-project/engine-20200101T000000.000000000Z-00000000-0000-4000-8000-000000000001.tar.gz.age"
 s3c copy "$tmp/seed" s:backups/engine
 SELFHOST_BACKUP_RETENTION_NOW=$(date -u -d '2026-03-15 12:00' +%s) offsite "$tmp/backup.env" "$tmp/retention/stack.env" 2>"$tmp/out" && ok "retention run: $(tail -n 1 "$tmp/out")" || fail "retention run: $(cat "$tmp/out")"
-mapfile -t left < <(find "$rdir" -name '*.tar.gz.age' -printf '%f\n' | sort)
+mapfile -t left < <(find "$rdir" -name 'engine-*.tar.gz.age' -printf '%f\n' | sort)
 kept_verified=0 wrong=0
 for n in "${left[@]}"; do
   if [[ $n == "$recent_unverified" ]]; then continue; fi
@@ -210,11 +222,17 @@ done
   fail "retention kept $kept_verified of ${#expect[@]} expected, $wrong unexpected"
 [[ -f $rdir/$recent_unverified && ! -e $rdir/$old_unverified ]] && ok "unverified uploads: recent kept, old removed" || fail "unverified upload handling"
 [[ ! -e $rdir/engine-20260301T000000.000000000Z-00000000-0000-4000-8000-999999999999.tar.gz.age.sha256 ]] && ok "orphan checksum removed" || fail "orphan checksum left"
+# Exports: the 14 newest nights (Mar 15 back to Mar 2), then the newest of each older ISO week up to 8 weeks in all
+# (Sundays Mar 1, Feb 22 and Feb 15: 17 in all); Feb 18, a Wednesday, is in a week whose Sunday export is newer.
+exports_left=$(find "$rdir" -name 'export-*.tar.gz.age' | wc -l)
+[[ -f $rdir/$(export_on 0) && -f $rdir/$(export_on 13) && -f $rdir/$(export_on 21) && -f $rdir/$(export_on 14) && ! -e $rdir/$(export_on 25) && $exports_left == 17 ]] &&
+  ok "exports kept by their own tiers: $exports_left of 30" || fail "export retention kept $exports_left: $(find "$rdir" -name 'export-*.tar.gz.age' -printf '%f\n' | sort | tr '\n' ' ')"
 [[ -f $rdir/notes.txt && -n $(ls "$bucket/engine/other-project") ]] && ok "other objects and projects untouched" || fail "retention touched unrelated objects"
 # The floor: with every window set to zero, the newest copies still stay.
 SELFHOST_BACKUP_REMOTE_KEEP_HOURS=0 SELFHOST_BACKUP_REMOTE_KEEP_DAILY=0 SELFHOST_BACKUP_REMOTE_KEEP_WEEKLY=0 SELFHOST_BACKUP_REMOTE_KEEP_MIN=3 \
   SELFHOST_BACKUP_RETENTION_NOW=$(date -u -d '2026-03-15 12:00' +%s) offsite "$tmp/backup.env" "$tmp/retention/stack.env" 2>"$tmp/out" || fail "floor run: $(cat "$tmp/out")"
-[[ $(find "$rdir" -name '*.tar.gz.age.sha256' | wc -l) == 3 && -f $rdir/$(printf '%s\n' "${!expect[@]}" | sort | tail -n 1) ]] && ok "minimum count keeps the newest 3" || fail "floor: $(find "$rdir" -name '*.sha256' | wc -l) left"
+[[ $(find "$rdir" -name 'engine-*.tar.gz.age.sha256' | wc -l) == 3 && -f $rdir/$(printf '%s\n' "${!expect[@]}" | sort | tail -n 1) ]] && ok "minimum count keeps the newest 3" || fail "floor: $(find "$rdir" -name 'engine-*.sha256' | wc -l) left"
+[[ $(find "$rdir" -name 'export-*.tar.gz.age.sha256' | wc -l) == 3 && -f $rdir/$(export_on 0) ]] && ok "the floor holds for exports on their own" || fail "export floor: $(find "$rdir" -name 'export-*.sha256' | wc -l) left"
 
 (( failures == 0 )) || { echo "$failures check(s) failed" >&2; exit 1; }
 echo "PASS offsite upload, verification, retention and download checks" >&2

@@ -95,6 +95,10 @@ up its index before it reports ready: allow up to 25 minutes on a deployment wit
 
 You can go from any release to any later one unless the notes of a release in between name it as a required stop.
 
+Settings a release turns off by default stay off on upgrade until the server env file sets them. Repo setup is one:
+a stack that used it must set `WLP_REPO_SETUP=1` in its server env file before upgrading to a release that has the
+setting ([configuration.md, "Repo setup"](configuration.md#repo-setup)).
+
 ## Roll back
 
 Run the same three commands from the previous release's bundle. If the release you are leaving changed the engine,
@@ -103,10 +107,13 @@ below, and point `SELFHOST_VOLUME` at it before starting. Writes made since that
 
 ## Backup and restore
 
-All state is in the engine's volume. `backup.sh` stops both containers for a consistent copy, starts them again
-and writes an archive, encrypted with [age](https://age-encryption.org) when a recipient is set; `restore.sh` loads
+All state is in the engine's volume, or its directory on a disk of its own (`data-disk.sh`). `backup.sh` stops both
+containers for a consistent copy and starts them again, or, with the data on such a disk, copies an LVM snapshot while
+the engine keeps running. It writes an archive, encrypted with [age](https://age-encryption.org) when a recipient is set; `restore.sh` loads
 an archive into a new volume and leaves the running stack alone; `offsite.sh` copies archives to an S3-compatible
-bucket; `drill.sh` restores one into a throwaway stack and checks it. Their settings and the restore procedure are in
+bucket; `drill.sh` restores one into a throwaway stack and checks it. `export.sh` writes the platform's own export of
+every actor's state beside the archives, and `import-drill.sh` imports one into a throwaway stack with an empty engine
+and checks it. Their settings and the restore procedure are in
 [Backup and restore](https://github.com/WindlassAI/windlass-platform/blob/main/deploy/selfhost/README.md#backup-and-restore).
 
 Back up before every upgrade, and keep a protected copy of the two env files: an archive is of no use without the
@@ -120,6 +127,7 @@ secrets it was written under.
 | `release.json` | The version, the commit, the two image digests and the identity that signed them |
 | `init-env.sh`, `check-env-files.sh` | Create the env files, and check they are private |
 | `backup.sh`, `restore.sh`, `offsite.sh`, `drill.sh` | Backups, with the helpers they load |
+| `export.sh`, `fetch-export.sh`, `import-drill.sh` | The application export, and its import drill |
 | `tunnel.example.yml` | The ingress rules for a Cloudflare Tunnel |
 
 The images are `ghcr.io/windlassai/windlass-platform-server` and `ghcr.io/windlassai/windlass-platform-engine`,

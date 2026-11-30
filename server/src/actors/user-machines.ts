@@ -492,6 +492,11 @@ export const machineActions = {
 		);
 		return row ?? null;
 	},
+	/** Whether any row names the machine: listed, offline or a pairing still being confirmed. The orphan cleanup asks. */
+	async internalMachineIndexed(c: Ctx, id: string): Promise<boolean> {
+		requireServiceFor(c, "call");
+		return (await c.db.execute("SELECT 1 FROM machines WHERE id = ?", String(id))).length > 0;
+	},
 	async internalMachineChanged(c: Ctx, id: string, facts: MachineUpdate | null): Promise<boolean> {
 		requireServiceFor(c, "call");
 		if (!facts) {

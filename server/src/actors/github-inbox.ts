@@ -22,6 +22,20 @@ import { readIssue } from "../github/issues.js";
 import { githubIdKey, type Delivery } from "../github/events.js";
 import type { ActorClient } from "./internal.js";
 import { resolveFiler } from "./issue-intake.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
+import { githubHooksSpec, githubInboxSpec } from "../export/specs/integrations.js";
+import {
+	heldWake,
+	holdActor,
+	holdStatus,
+	IMPORT_HOLD_TABLE,
+	type ImportHold,
+	readHold,
+	releaseActor,
+} from "../import/hold.js";
+import { holdOnCreate, type RestoreInput } from "../import/restore.js";
 
 // https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks
 // Redeliveries have "the same" delivery GUID. This is the inbox primary key.
@@ -34,7 +48,14 @@ const FIRST_RETRY = 15_000;
 const CLOCK_SKEW = 60_000;
 /** Inbox rows are kept seven days, so no older event can be retried against an installation's state. */
 const STATE_KEPT = 7 * DAY;
-type Vars = { writing: Promise<unknown>; draining: boolean; drainAgain: boolean };
+type Vars = {
+	writing: Promise<unknown>;
+	draining: boolean;
+	drainAgain: boolean;
+	/** Set while held after an import (import/hold.ts): deliveries are stored and not sent on, no sweep runs. */
+	importHold: ImportHold | null;
+	importReleased?: boolean;
+};
 type Ctx = {
 	key: string[];
 	db: RawAccess;
@@ -43,7 +64,12 @@ type Ctx = {
 	keepAwake<T>(work: Promise<T>): Promise<T>;
 	schedule: { at(time: number, action: string): Promise<string>; cancel(id: string): Promise<boolean> };
 };
-const vars = (): Vars => ({ writing: Promise.resolve(), draining: false, drainAgain: false });
+const vars = async (c: { db: RawAccess }): Promise<Vars> => ({
+	writing: Promise.resolve(),
+	draining: false,
+	drainAgain: false,
+	importHold: await readHold(c.db),
+});
 function queued<T>(c: Ctx, work: () => Promise<T>): Promise<T> {
 	const run = c.vars.writing.then(work);
 	c.vars.writing = run.catch(() => undefined);
@@ -563,7 +589,7 @@ export const HANDLERS: Partial<
 				await c
 					.client()
 					.user.get([uid], params)
-					.internalSetupPullClosed(d.installationId, d.repositoryId, d.data.pr, d.data.merged, d.data.setupBranch);
+					.internalSetupPullClosed(d.installationId, d.repositoryId, d.data.pr, d.data.merged);
 		}
 		await checkGuides(d, c);
 		if (d.action === "opened") return;
@@ -675,6 +701,8 @@ async function drainDue(c: Ctx) {
 }
 
 async function drain(c: Ctx) {
+	// Held after an import: what is stored waits for the release, whose wake drains it.
+	if (c.vars.importHold) return;
 	if (c.vars.draining) {
 		c.vars.drainAgain = true;
 		return;
@@ -698,8 +726,9 @@ function runDrain(c: Ctx) {
 
 export const githubInbox = actor({
 	onBeforeConnect: internalConnection,
-	onCreate: c => {
+	onCreate: async (c, input?: RestoreInput) => {
 		if (!githubIdKey(c.key)) c.destroy();
+		else await holdOnCreate(c, "githubInbox", input);
 	},
 	db: db({
 		onMigrate: async db => {
@@ -709,14 +738,31 @@ export const githubInbox = actor({
 			await db.execute("CREATE INDEX IF NOT EXISTS delivery_due ON deliveries(state, next_at)");
 			await db.execute("CREATE INDEX IF NOT EXISTS delivery_age ON deliveries(received_at)");
 			await db.execute(TIMER);
+			await db.execute(IMPORT_HOLD_TABLE);
 			await db.execute(
 				"CREATE TABLE IF NOT EXISTS hook_start (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), started INTEGER NOT NULL, next_at INTEGER NOT NULL)",
 			);
 		},
 	}),
 	createVars: vars,
-	onWake: runDrain,
+	onWake: c => {
+		// Held after an import: what follows runs once the hold is released (import/hold.ts).
+		if (c.vars.importHold) return heldWake("githubInbox", c.key, c.vars.importHold);
+		runDrain(c);
+	},
 	actions: {
+		internalExportSchema: c => exportSchema(c, githubInboxSpec),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, githubInboxSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, githubInboxSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, githubInboxSpec, { exportId, table, part }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, githubInboxSpec, exportId),
+		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
+		internalImportStatus: c => holdStatus(c),
+		// The release wakes the inbox, and its wake drains what is due and arms the timer for the rest.
+		internalImportRelease: (c, exportId: string) => releaseActor(c, "githubInbox", exportId),
 		internalReceive: async (c, d: Delivery): Promise<"stored" | "duplicate" | "busy"> => {
 			requireServiceFor(c, "call");
 			if (String(d.installationId) !== c.key[0] || c.key.length !== 1) throw new Error("Wrong installation inbox.");
@@ -861,6 +907,8 @@ async function sweep(c: Ctx) {
 }
 
 async function runSweep(c: Ctx) {
+	// Held after an import: the release's wake sweeps, asking GitHub again for what failed meanwhile.
+	if (c.vars.importHold) return;
 	// Even a tick that overlaps a slow sweep has consumed its schedule. Replace it first.
 	await queued(c, () => arm(c, Date.now() + SWEEP, "internalSweep"));
 	if (c.vars.draining) return;
@@ -874,8 +922,9 @@ async function runSweep(c: Ctx) {
 
 export const githubHooks = actor({
 	onBeforeConnect: internalConnection,
-	onCreate: c => {
+	onCreate: async (c, input?: RestoreInput) => {
 		if (c.key.length !== 1 || c.key[0] !== "app") c.destroy();
+		else await holdOnCreate(c, "githubHooks", input);
 	},
 	db: db({
 		onMigrate: async db => {
@@ -912,16 +961,31 @@ export const githubHooks = actor({
 				"CREATE TABLE IF NOT EXISTS redelivery_turn (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), installation INTEGER NOT NULL)",
 			);
 			await db.execute("CREATE TABLE IF NOT EXISTS redelivered (guid TEXT PRIMARY KEY, at INTEGER NOT NULL)");
+			await db.execute(IMPORT_HOLD_TABLE);
 		},
 	}),
 	createVars: vars,
 	onWake: async c => {
+		// Held after an import: what follows runs once the hold is released (import/hold.ts).
+		if (c.vars.importHold) return heldWake("githubHooks", c.key, c.vars.importHold);
 		if (!(await c.db.execute("SELECT 1 FROM sweeps")).length) return;
 		const [timer] = await c.db.execute<{ at: number }>("SELECT at FROM timer");
 		if (!timer || timer.at <= Date.now())
 			void c.keepAwake(runSweep(c).catch(() => console.warn("github.webhook.sweep_failed")));
 	},
 	actions: {
+		internalExportSchema: c => exportSchema(c, githubHooksSpec),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, githubHooksSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, githubHooksSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, githubHooksSpec, { exportId, table, part }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, githubHooksSpec, exportId),
+		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
+		internalImportStatus: c => holdStatus(c),
+		// The release wakes the directory, and its wake sweeps when no timer is set.
+		internalImportRelease: (c, exportId: string) => releaseActor(c, "githubHooks", exportId),
 		/** Links the user to the installations, except one removed since the list was read. Returns the ids linked.
 		 * `readAt` is when GitHub listed them all as active. Without it, any recorded removal wins. */
 		internalSetInstallations: async (c, uid: string, ids: GithubId[], readAt?: number): Promise<GithubId[]> => {

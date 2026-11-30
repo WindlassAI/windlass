@@ -80,7 +80,7 @@ import type {
 	SavedRepository,
 	SecretScope,
 } from "./repository.js";
-import type { LiveDelta, NetworkBlockedItem, TimelineItem } from "./timeline.js";
+import type { AcpContext, LiveDelta, ModelKeySpend, NetworkBlockedItem, TimelineItem, TurnUsage } from "./timeline.js";
 import type { BillingPeriod, BillingView, UsageNumbers, UsageView } from "./usage.js";
 
 export interface UserActions extends SlackSettingsActions, LinkedAccountsActions, ScheduleActions {
@@ -416,6 +416,45 @@ export interface UserEvents {
 	items: ItemFeed;
 }
 
+/** A model call that reported its tokens (`step.ended`, `step.failed`, `step.refused`). */
+export interface EarlierCall extends TurnUsage {
+	turn: number;
+	messageId: string;
+	/** The call ended without completing. */
+	failed: boolean;
+}
+
+/** One turn's part of `EarlierUsage`. */
+export interface EarlierTurn {
+	turn: number;
+	/** How many of its model calls reported their tokens there, and those tokens added up. */
+	calls: number;
+	usage: TurnUsage;
+	/** Its ending, when that is there too: the tokens it reported for the whole turn (null: none), what paid, an ACP agent's context. */
+	end?: { usage: TurnUsage | null; modelKey?: ModelKeySpend; context?: AcpContext | null };
+}
+
+/**
+ * What the stored items before a page add up to. A client holds only part of a long timeline; with this, what
+ * it shows of the whole session (its tokens, how many model calls it made, the latest calls' cache use) stays whole.
+ * A subagent's tokens are counted with its turn's ending, so a turn still running does not include those that ended before the page.
+ */
+export interface EarlierUsage {
+	/** The turns with a model call or an ending there, oldest first. */
+	turns: EarlierTurn[];
+	/** The newest model calls there, oldest first: at most EARLIER_CALLS. */
+	calls: EarlierCall[];
+}
+
+/** A part of a session's stored timeline, oldest first. */
+export interface TimelinePage {
+	items: TimelineItem[];
+	/** The `seq` before which older items are stored; null when `items` starts at the first item. */
+	olderBefore: number | null;
+	/** What the items before `olderBefore` add up to; absent when there are none. */
+	earlier?: EarlierUsage;
+}
+
 export interface SessionSnapshot {
 	/** The open request in a person’s session. Item requests live on the item question. */
 	secretRequest?: SecretRequest & { id: string };
@@ -423,8 +462,15 @@ export interface SessionSnapshot {
 	profile: SandboxProfile;
 	/** The harness's conversation id, once the first turn created it. */
 	windlassSessionId: string | null;
-	/** The whole stored timeline, oldest first. */
+	/**
+	 * The newest part of the stored timeline, oldest first: as many of the newest items as fit a page
+	 * (server/src/actors/agent-session/pages.ts), then the items not stored yet. `timelineBefore` gives the rest.
+	 */
 	timeline: TimelineItem[];
+	/** The `seq` before which older items are stored: ask `timelineBefore` with it. Null when `timeline` starts at the first item. */
+	olderBefore: number | null;
+	/** What the items before `olderBefore` add up to; absent when there are none. */
+	earlier?: EarlierUsage;
 	/**
 	 * The streaming state of the turn in progress, so that a client that connects in the middle of a
 	 * turn sees the text written before it connected: the deltas, in order, whose durable event has
@@ -476,7 +522,13 @@ export interface WorkspaceFile {
 export interface AgentSessionActions {
 	/** Select the mode for the next prompt. An unavailable choice or item session returns bad_input. */
 	setMode(input: { mode: string }): Promise<SessionSummary>;
+	/** The session as it is now, with the newest part of its timeline (`SessionSnapshot.timeline`). */
 	snapshot(): Promise<SessionSnapshot>;
+	/**
+	 * The stored items before `before` (a page's `olderBefore`), newest first up to a page's size, returned oldest
+	 * first. `limit` asks for fewer items. Throws a UserError with code `bad_input` for a `before` or `limit` that is no positive whole number.
+	 */
+	timelineBefore(input: { before: number; limit?: number }): Promise<TimelinePage>;
 	/** Create the missing secret at agent scope and continue. A name saved since the request returns secret_exists.
 	 * A failed item save reopens the question with its error and a new id. */
 	setRequestedSecret(input: SetRequestedSecretInput): Promise<void>;
