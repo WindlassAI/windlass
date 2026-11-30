@@ -56,7 +56,7 @@ import {
 	randomId,
 } from "./provider.js";
 import { hostedKeyEnv, redactKeyLease, windlassPlanEnv } from "./hosted-keys.js";
-import { hostedKeyMessage, windlassProvider } from "./harnesses.js";
+import { unpaidTurn, windlassProvider } from "./harnesses.js";
 import { openModelKeyRelay, rotatePlanToken, turnTokenFilePath, writePlanPlaceholder } from "./token-file.js";
 import { config } from "../config.js";
 import { errorText, sleep } from "../util.js";
@@ -205,7 +205,7 @@ export class SandboxWindlass implements Windlass {
 			provider !== (key?.plan ? undefined : key?.provider) ||
 			(key?.plan && key.provider !== "openai")
 		)
-			throw new Error(hostedKeyMessage("windlass", input.model));
+			throw new Error(unpaidTurn("windlass"));
 		if (provider) input = { ...input, model: input.model!.slice(provider.length + 1) };
 		return new Turn(sandbox, input, this.options).run();
 	}

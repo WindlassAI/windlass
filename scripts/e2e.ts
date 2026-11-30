@@ -727,6 +727,9 @@ async function identityChecks(client: Client, server: Server, github: GithubStan
 		const first = await signIn("my-sub");
 		const second = await signIn("my-sub");
 		const other = await signIn("their-sub");
+		// A session of Windlass needs something that pays for it before it is made.
+		const { fakeSignInFiles } = await import("../server/src/sandbox-fake.js");
+		await connectChatgpt(API, userOf(first), { files: fakeSignInFiles("plan") });
 		const session = await userOf(first).createSession({ profile: "docker-windlass-sandbox" });
 		const direct = client.agentSession.get([first.profile.uid, session.id], { params: { token: first.token } });
 		const userSocket = userOf(first).connect();
@@ -3509,17 +3512,12 @@ async function main(server: Server | null): Promise<void> {
 					(await withoutUser.chatgpt()).connected === false,
 					"a user whose sign-in was forgotten is reported as connected",
 				);
-				const blocked = await withoutUser.createSession({ profile: availableProfile as never });
-				const blockedHandle = client.agentSession.get([without.profile.uid, blocked.id], {
-					params: { token: without.token },
-				});
-				const message = await refused(() => blockedHandle.prompt({ text: "hello" }), "chatgpt_required");
-				const snapshot = await blockedHandle.snapshot();
-				assert(
-					snapshot.timeline.length === 0 && snapshot.summary.status === "idle" && snapshot.summary.turns === 0,
-					"the refused prompt changed the session",
+				// Nothing else is connected either: Windlass is refused when the session is asked for, not at its first turn.
+				const message = await refused(
+					() => withoutUser.createSession({ profile: availableProfile as never }),
+					"harness_signed_out",
 				);
-				await withoutUser.deleteSession(blocked.id);
+				assert((await withoutUser.listSessions()).length === 0, "a session was made for a user nothing can pay for");
 
 				const bob = await connectPlan("bob");
 				const bobUser = client.user.getOrCreate([bob.profile.uid], { params: { token: bob.token } });
@@ -3644,21 +3642,20 @@ async function main(server: Server | null): Promise<void> {
 					await user.forgetChatgpt();
 					assert((await user.chatgpt()).connected === false, "a forgotten sign-in is still reported");
 					// Each prompt pins the ChatGPT plan: a session that ran a moment ago is refused before a turn starts too.
-					const unsigned = await refused(() => watches[1]!.conn.prompt({ text: "hello again" }), "chatgpt_required");
+					const unsigned = await refused(() => watches[1]!.conn.prompt({ text: "hello again" }), "harness_signed_out");
 					assert(
 						watches[1]!.items.filter(item => item.kind === "windlass" && item.turn === 2).length === 0,
 						"a turn started after the sign-in was forgotten",
 					);
 					if (server)
 						assert(linesOf("token.handed").length === 4, "a turn was handed a token of a sign-in that was forgotten");
-					// A session that asks is refused before a turn starts.
-					const late = await user.createSession({ profile: availableProfile as never });
-					sessions.push(late);
+					// A new session is refused when it is asked for: nothing else pays for Windlass.
 					const message = await refused(
-						() =>
-							client.agentSession.get([uidOfEve, late.id], { params: { token: eve.token } }).prompt({ text: "hello" }),
-						"chatgpt_required",
+						() => user.createSession({ profile: availableProfile as never }),
+						"harness_signed_out",
 					);
+					// One situation, one sentence: the running session's turn says what the launch check says.
+					assert(unsigned === message, `the turn said "${unsigned}", the launch "${message}"`);
 
 					let stored = "the server's actor data is not at hand";
 					if (server) {

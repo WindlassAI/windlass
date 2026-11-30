@@ -45,6 +45,22 @@ describe("payerWords", () => {
 		expect(payerWords({ agent: "windlass", payer: "windlass", place: "hosted" }, [], inputs)).toBeNull();
 		expect(payerWords({ agent: "windlass", payer: "key", place: "hosted" }, [], inputs)).toBe("your key");
 	});
+
+	it("says nothing pays where nothing connected pays for Windlass's model, as the server refuses it at launch", () => {
+		const keyOnly = { ...inputs, chatgpt: false, plans: { allowed: true, plans: [] } };
+		const run = { agent: "windlass", payer: "windlass", place: "hosted" } as const;
+		expect(payerWords({ ...run, model: "gpt-5.5" }, [], keyOnly)).toBe("nothing connected pays for it");
+		expect(payerWords({ ...run, model: "anthropic/claude-sonnet-5" }, [], keyOnly)).toBe(
+			"nothing connected pays for it",
+		);
+		expect(payerWords({ ...run, model: "openai/gpt-5.5" }, [], keyOnly)).toBeNull();
+		expect(payerWords({ ...run, model: null }, [], keyOnly)).toBeNull();
+		expect(payerWords({ ...run, model: "gpt-5.5" }, [], { ...keyOnly, keys: [] })).toBe(
+			"nothing connected pays for it",
+		);
+		// The demo calls no model.
+		expect(payerWords({ ...run, model: "gpt-5.5" }, [], { ...keyOnly, canConnectChatgpt: false })).toBeNull();
+	});
 });
 
 /** A machine as the Machines page lists it, its runner offering Claude Code and Codex, signed in to those named. */

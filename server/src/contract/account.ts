@@ -71,6 +71,13 @@ export interface AccountSecret {
 export const MODEL_CHECKS_PER_MINUTE = 12;
 export const MODEL_PROVIDERS = ["openai", "anthropic", "google", "openrouter"] as const;
 export type ModelProvider = (typeof MODEL_PROVIDERS)[number];
+/** Each provider's name, as a sentence names its key ("an OpenAI key"). */
+export const PROVIDER_NAMES: Record<ModelProvider, string> = {
+	openai: "OpenAI",
+	anthropic: "Anthropic",
+	google: "Google",
+	openrouter: "OpenRouter",
+};
 
 export function isModelProvider(value: unknown): value is ModelProvider {
 	return (MODEL_PROVIDERS as readonly unknown[]).includes(value);

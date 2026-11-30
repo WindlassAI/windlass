@@ -3,11 +3,15 @@
  * timeline and broadcast transient deltas until the next durable event. This client owns the
  * timers for replay, pending questions and cancellation.
  */
-import { modelRefusal, turnEffort } from "../../../server/src/account-models.js";
+import { modelRefusal, turnEffort, unpaidPlanModels } from "../../../server/src/account-models.js";
+import {
+	windlassCredentials,
+	windlassLaunchRefusal,
+	windlassRefusal,
+} from "../../../server/src/sandbox/availability.js";
 import { cleanDefaults, DefaultsProblem } from "../../../server/src/repository-defaults";
 import { changedPlace, changesPlace, placeProblem, savedPlace } from "../../../server/src/factory/default-place";
 import { PAY_WITH_HARNESSES, payWithPatchOf, PayWithProblem } from "../../../server/src/pay-with.js";
-import { withoutUnofferedModels } from "../../../server/src/factory/resolve-run.js";
 import type { AccountDefaultsPatch, RepositoryDefaultsPatch } from "@contract";
 import { shiftMonths } from "../../../server/src/billing/meter.js";
 import { machineDetails } from "../../../server/src/machines/details.js";
@@ -724,7 +728,14 @@ export function mockStandInModels(source: Exclude<ModelList["source"], "account"
 		name: null,
 		efforts: ["low", "medium", "high", "xhigh", "max"],
 	}));
-	return { source, models, defaultModel: "gpt-6.1-sol", fetchedAt: null };
+	// As the server's: only in place of a plan's list that could not be read does it judge nothing (`ModelList.standIn`).
+	return {
+		source,
+		models,
+		defaultModel: "gpt-6.1-sol",
+		fetchedAt: null,
+		...(source === "unavailable" && { standIn: true }),
+	};
 }
 
 /** The server's refusal of a prompt to a work item's agent (`prompt` in agent-session.ts), word for word. */
@@ -1163,6 +1174,8 @@ interface Step {
 }
 
 export function createMockClient(options: MockOptions = {}): MockClient {
+	/** Whether plans pay on Hosted for this account (`?plans=off`: `WLP_PLAN_USERS` leaves it out). */
+	const plansAllowed = !options.plansOff;
 	const pace = options.pace ?? 1;
 	const questionTimeout = options.questionTimeoutMs ?? MOCK_QUESTION_TIMEOUT_MS;
 	let nextAnswer: "elsewhere" | "error" | null = null;
@@ -1312,7 +1325,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			return userApi(auth).createSession(asked);
 		},
 		models: (auth, harness, machineId) => {
-			if (harness === "windlass") return modelsFor(worldOf(auth).profile);
+			if (harness === "windlass") return placedModelsFor(worldOf(auth), machineId !== null);
 			const options = machineId
 				? machinesOf(auth)
 						.list.find(one => one.machineId === machineId)
@@ -1350,21 +1363,18 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		},
 		defaultPlace: (auth, repositoryId) =>
 			savedPlace(defaultsOf(worldOf(auth), repositoryId), accountDefaultsOf(worldOf(auth))),
-		runContext: (auth, repositoryId) => {
-			// A saved model the account no longer offers is left out, as user-items.ts `savedContext` does.
-			const models = modelsFor(auth.profile);
-			return {
-				deployment: { hostedSize: "standard" },
-				account: withoutUnofferedModels(accountDefaultsOf(worldOf(auth)), models),
-				repository: withoutUnofferedModels(defaultsOf(worldOf(auth), repositoryId), models),
-			};
-		},
+		// The saved layers as saved: filing holds them to the list where the item runs (`runFor`), as the server does.
+		runContext: (auth, repositoryId) => ({
+			deployment: { hostedSize: "standard" },
+			account: accountDefaultsOf(worldOf(auth)),
+			repository: defaultsOf(worldOf(auth), repositoryId),
+		}),
 		connections: auth => {
 			const world = worldOf(auth);
 			if (world.profile.demo) return null;
 			const inputs = {
 				keys: [...world.account.providers.values()],
-				plans: { allowed: true, plans: plansOf(world) },
+				plans: { allowed: !options.plansOff, plans: plansOf(world) },
 				chatgpt: world.planConnected || !!world.chatgptOnly,
 				canConnectChatgpt: true,
 			};
@@ -4979,6 +4989,22 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					};
 		return windlassModels(account, [...(worlds.get(profile.uid)?.account.providers.values() ?? [])]);
 	}
+	/** Windlass's models at a place, as the server lists them there (`modelsOf` with the place, `unpaidPlanModels`). */
+	function placedModelsFor(world: World, onMachine: boolean): ModelList {
+		if (world.profile.demo) return modelsFor(world.profile);
+		const keys = [...world.account.providers.values()];
+		return unpaidPlanModels(plansAllowed, onMachine, keys) ?? modelsFor(world.profile);
+	}
+	/** What pays for Windlass at a place, as the server reads it (`windlassCredentials`); null for the demo. */
+	function windlassPaying(world: World, onMachine: boolean) {
+		if (world.profile.demo) return null;
+		const chatgpt = { connected: world.planConnected || !!world.chatgptOnly, plansAllowed };
+		return windlassCredentials({ credentials: hostedCredentialsOf(world), chatgpt }, onMachine, machineState !== "off");
+	}
+	/** Why Windlass cannot launch on `asked` at a place, as the server judges it first (`windlassLaunchRefusal`). */
+	function windlassLaunchProblem(world: World, onMachine: boolean, models: ModelList, asked: unknown): string | null {
+		return windlassLaunchRefusal(windlassPaying(world, onMachine), models, asked);
+	}
 	/** A model a client named, held against the user's list as the server holds it. */
 	function checkModel(models: ModelList, model: string): void {
 		const reason = modelRefusal(models, model);
@@ -5925,7 +5951,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 						: machine?.harnesses?.find(entry => entry.id === harness)?.options;
 				if (harness !== "windlass") {
 					if (!machine && !hostedPayer(harness, input.model, hostedCredentialsOf(world())))
-						throw new PlatformError("user", hostedKeyMessage(harness), { reason: "harness_signed_out" });
+						throw new PlatformError("user", hostedKeyMessage(harness, undefined, plansAllowed), {
+							reason: "harness_signed_out",
+						});
 					// The server's rule for this agent at this place and isolation (availability.ts), in its words.
 					const problem = machine
 						? sessionAgentProblem(machine, harness, input.profile)
@@ -5934,7 +5962,10 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					if (input.publishUnasked)
 						throw new PlatformError("user", publishAsksEveryTime(HARNESS_NAMES[harness]), { reason: "bad_input" });
 				}
-				const models = harness !== "windlass" ? initialHarnessModels(options) : modelsFor(world().profile);
+				const models = harness !== "windlass" ? initialHarnessModels(options) : placedModelsFor(world(), !!machine);
+				// What pays for Windlass's model is judged before the model, as the server does (user.ts `makeSession`).
+				const unpaid = harness === "windlass" ? windlassLaunchProblem(world(), !!machine, models, input.model) : null;
+				if (unpaid) throw new PlatformError("user", unpaid, { reason: "harness_signed_out" });
 				if (input.model) {
 					if (machine && harness !== "windlass" && options && !models.models.some(m => m.id === input.model))
 						throw new PlatformError("user", "Choose a model offered by this machine.", { reason: "bad_input" });
@@ -7132,7 +7163,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 						place.kind === "machine" ? machinesView(auth).find(one => one.machineId === place.machineId) : undefined;
 					const offered = machine?.harnesses?.find(one => one.id === harness);
 					if (hosted && !hostedPayer(harness, input.model ?? session.summary.model, hostedCredentialsOf(world)))
-						throw new PlatformError("user", hostedKeyMessage(harness), { reason: "harness_signed_out" });
+						throw new PlatformError("user", hostedKeyMessage(harness, undefined, plansAllowed), {
+							reason: "harness_signed_out",
+						});
 					if (!hosted && unreachable === null && !offered)
 						throw new PlatformError("user", `This machine does not offer ${name}.`, { reason: "bad_input" });
 					if (unreachable === null && offered?.signIn === "none")
@@ -7198,8 +7231,10 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				}
 				const requested = input.model || session.summary.model;
 				const provider = windlassProvider(requested);
-				if (provider && !world.account.providers.has(provider))
-					throw new PlatformError("user", hostedKeyMessage("windlass", requested), { reason: "harness_signed_out" });
+				// What pays for the turn's model at the session's place, in the server's words (agent-session.ts `windlassUnpaid`).
+				const paying = windlassPaying(world, session.summary.place.kind === "machine");
+				const unpaid = paying && windlassRefusal(paying, requested);
+				if (unpaid) throw new PlatformError("user", unpaid, { reason: "harness_signed_out" });
 				if (session.windlassSessionId && provider !== windlassProvider(session.summary.model))
 					throw new PlatformError("user", "Start a new Windlass session to change providers.", { reason: "bad_model" });
 				const models = modelsFor(world.profile);

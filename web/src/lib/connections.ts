@@ -53,6 +53,8 @@ export interface ConnectionInputs {
 	chatgpt: boolean;
 	/** Whether this account may connect the ChatGPT sign-in (not the demo user). */
 	canConnectChatgpt: boolean;
+	/** Whether the deployment lets users pair machines (its info's `machines`): a refusal offers one only then. Absent: it does. */
+	machinesOffered?: boolean;
 	/** The saved Pay with choices: a cell shows what they make pay, not the default. */
 	payWith?: readonly PayWithChoice[];
 	/** Who the ChatGPT sign-in is, where its status says. */

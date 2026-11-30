@@ -35,10 +35,10 @@ import { hasReason } from "../api/client";
 import { MACHINE_REFUSALS } from "../api/errors";
 import { Dialog } from "../components/Dialog";
 import { PlaceChoice, machineUnusable } from "../components/PlaceChoice";
-import { itemAgentProblem } from "../lib/availability";
+import { hostedPickerProblem, itemAgentProblem, windlassModelsAt, windlassProblem } from "../lib/availability";
 import { RunLine } from "../components/RunSettings";
 import { planningLine, runModelName, runOf } from "../lib/run";
-import { hostedAgentProblem, subtaskHarnessProblem } from "../../../server/src/sandbox/harnesses.js";
+import { ACCOUNT_AGENTS, subtaskHarnessProblem, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_NAMES, MACHINE_HARNESS_ORDER } from "../lib/acp";
 import { ChevronIcon, WarnIcon } from "../components/Icons";
 import { count, plural } from "../lib/format";
@@ -47,7 +47,7 @@ import { navigate } from "../lib/router";
 import { submissionOf, type Submission } from "../lib/submission";
 import { useApp, useAuth } from "../state/app";
 import { useCatalogs, useModels, useNow } from "../state/hooks";
-import { useConnectionInputs, useConnections, useDefaultReads } from "../state/connections";
+import { defaultNeeds, useConnectionInputs, useConnections, useDefaultReads } from "../state/connections";
 import { hostedCredentialsFrom } from "../lib/connections";
 import { agentModelsOf } from "../lib/subtask-agents";
 import { DefaultsProblem, useFilingDefaults, useCatalog } from "../components/StartComposer";
@@ -62,6 +62,7 @@ import { ItemRow } from "../components/ItemRow";
 import { STATE_WORD } from "../lib/items";
 import { useItems } from "../state/items";
 import { LoadError, Loading, Segmented } from "../components/ui";
+import { runsOnMachine } from "../../../server/src/factory/resolve-run";
 
 // ---- the ended items, a page at a time ----------------------------------------------------------
 
@@ -395,8 +396,6 @@ export function NewItemDialog({
 	// One read of the connections: the default, and what pays for each agent here.
 	const connection = useConnectionInputs();
 	const keys = connection.inputs && hostedCredentialsFrom(connection.inputs);
-	// Until the connections and the machines are known, the default is not, and nothing is filed.
-	const defaultReads = useDefaultReads(connection, machinesInfo !== null ? machines : null);
 	const accountModels = useModels();
 	// What this item changes for itself; everything else comes from the repository, then your defaults.
 	const [changing, setChanging] = useState(false);
@@ -404,6 +403,13 @@ export function NewItemDialog({
 	const [agentChoice, setAgent] = useState<HarnessId | null>(null);
 	const [modelChoice, setModel] = useState("");
 	const [effortChoice, setEffort] = useState("");
+	// Until what the choice depends on is known, the default is not, and nothing is filed.
+	const needs = defaultNeeds({
+		agent: agentChoice,
+		place: placeChoice === undefined ? null : placeChoice === null ? "hosted" : "machine",
+		model: modelChoice !== "",
+	});
+	const defaultReads = useDefaultReads(connection, machinesInfo !== null ? machines : null, needs);
 	const [modeChoice, setMode] = useState<ItemMode>("orchestrate");
 	const orchestrate = !!platform.info?.items?.orchestrate;
 	const partProblem = agentChoice && subtaskHarnessProblem(agentChoice);
@@ -412,7 +418,11 @@ export function NewItemDialog({
 		account: account.settings?.defaults,
 		repository: saved.defaults,
 		sizes: platform.info?.hostedSizes,
-		connections: useConnections(machinesInfo !== null && machines.list === null ? null : mine, connection),
+		offered: accountModels.list,
+		connections: useConnections(
+			machinesInfo !== null && machines.list === null && needs.machines ? null : mine,
+			connection,
+		),
 	};
 	const placeLayer =
 		placeChoice === undefined ? {} : { place: placeChoice === null ? ("hosted" as const) : { machine: placeChoice } };
@@ -430,8 +440,14 @@ export function NewItemDialog({
 			...(effortChoice && (windlassAgent ? { effort: effortChoice } : { machineEffort: effortChoice })),
 		},
 	};
-	const run = runOf(selectedLayers, mode === "orchestrate" ? "part" : "builder");
-	const planning = mode === "orchestrate" ? runOf(selectedLayers, "planner") : null;
+	// The place does not depend on the model: it is worked out first, then the model from Windlass's list there, as
+	// the server lists it (`windlassModelsAt`): a ChatGPT model only where the sign-in pays.
+	const placeRun = runOf(selectedLayers, mode === "orchestrate" ? "part" : "builder");
+	const onMachine = runsOnMachine(placeRun);
+	const windlassList = windlassModelsAt(accountModels.list, connection.inputs, onMachine);
+	const modelLayers = { ...selectedLayers, offered: windlassList };
+	const run = runOf(modelLayers, mode === "orchestrate" ? "part" : "builder");
+	const planning = mode === "orchestrate" ? runOf(modelLayers, "planner") : null;
 	const catalogs = useCatalogs(mine);
 	const destination = checkRunPlace(run, mine, agentModelsOf(mine, catalogs, null));
 	const agent = run.agent;
@@ -447,13 +463,23 @@ export function NewItemDialog({
 	// Every agent is listed. One that cannot run here is disabled, with the rule and what to do about it.
 	const agents = MACHINE_HARNESS_ORDER.map(id => ({
 		id,
-		reason: chosenMachine ? itemAgentProblem(chosenMachine, id) : hostedAgentProblem(id, keys, !!hostedProfile),
+		reason: chosenMachine
+			? itemAgentProblem(chosenMachine, id)
+			: hostedPickerProblem(id, keys, !!hostedProfile, connection.inputs?.plans.allowed ?? false, connection.reading),
 	}));
+	// Windlass too, where nothing connected pays for it here; and the models it would run, as the server judges them
+	// at filing: a Plan-first item's planner is the session made then, and its parts are judged when it is approved.
+	const windlassReason = windlassProblem(connection.inputs, undefined, onMachine);
+	const payProblem =
+		(usesAccountModels(agent) ? windlassProblem(connection.inputs, run.model, onMachine) : null) ??
+		(planning && usesAccountModels(planning.agent)
+			? windlassProblem(connection.inputs, planning.model, onMachine)
+			: null);
 	// On a machine the reasons differ by agent, so they are written out; on Hosted they are one, and stay a tooltip.
 	const unavailable = chosenMachine ? agents.filter(({ reason }) => reason) : [];
 	const catalog = useCatalog(agent === "windlass" ? null : chosenMachine, agent === "windlass" ? "claude" : agent);
 	const modelList =
-		agent === "windlass" ? accountModels.list : harnessOptions(chosenMachine, agent, catalog.options, keys).models;
+		agent === "windlass" ? windlassList : harnessOptions(chosenMachine, agent, catalog.options, keys).models;
 	const model = run.model ?? "";
 	const efforts = effortChoices(effortsOf(modelList, model || (modelList?.defaultModel ?? ""))).filter(
 		level => level !== "" && level !== "default",
@@ -628,6 +654,8 @@ export function NewItemDialog({
 						<p className="field-note" role="status">
 							Reading your connections and machines…
 						</p>
+					) : defaultReads.stale ? (
+						<DefaultsProblem problem={defaultReads.stale} retry={defaultReads.retry} quiet />
 					) : null}
 					{defaultsProblem ? (
 						<DefaultsProblem problem={defaultsProblem} retry={retry} />
@@ -648,13 +676,14 @@ export function NewItemDialog({
 								) : null}
 							</RunLine>
 							{planning ? (
-								<p className="field-note">{planningLine(planning.agent, runModelName(planning, accountModels.list))}</p>
+								<p className="field-note">{planningLine(planning.agent, runModelName(planning, windlassList))}</p>
 							) : null}
 							{destination.wait ? (
 								<p className="field-note tone-warn">
 									{destination.wait} The item waits and asks before it runs anywhere else.
 								</p>
 							) : null}
+							{payProblem ? <p className="field-note tone-warn">{payProblem}</p> : null}
 						</>
 					)}
 				</div>
@@ -683,12 +712,14 @@ export function NewItemDialog({
 									setModel("");
 									setEffort("");
 								}}
-								options={[{ id: "windlass" as const, reason: null }, ...agents].map(({ id, reason }) => ({
-									value: id,
-									label: HARNESS_NAMES[id],
-									title: reason ?? undefined,
-									disabled: !!reason,
-								}))}
+								options={[...ACCOUNT_AGENTS.map(id => ({ id, reason: windlassReason })), ...agents].map(
+									({ id, reason }) => ({
+										value: id,
+										label: HARNESS_NAMES[id],
+										title: reason ?? undefined,
+										disabled: !!reason,
+									}),
+								)}
 							/>
 							{partProblem && orchestrate && modeChoice === "orchestrate" ? (
 								<p className="field-note">{partProblem}</p>

@@ -3,7 +3,8 @@
  * sign-in (`ConnectionInputs`, lib/connections.ts), read again whenever a key or plan changes (`PROVIDERS_CHANGED`),
  * and the Pay-with choices (server/src/pay-with.ts).
  */
-import type { MachineSummary, PayWithChoice, PayWithPatch } from "@contract";
+import type { HarnessId, MachineSummary, PayWithChoice, PayWithPatch } from "@contract";
+import { usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { useCallback, useEffect, useState } from "react";
 import type { Connections } from "../../../server/src/sandbox/connected-default.js";
 import { type ConnectionInputs, connectionsOf } from "../lib/connections";
@@ -24,7 +25,7 @@ export function useConnectionInputs(): {
 	reading: boolean;
 	reload(): void;
 } {
-	const { client, explain } = useApp();
+	const { client, explain, platform } = useApp();
 	const auth = useAuth();
 	const chatgpt = useChatgpt();
 	const [read, setRead] = useState<Pick<ConnectionInputs, "keys" | "plans"> | null>(null);
@@ -52,6 +53,7 @@ export function useConnectionInputs(): {
 					chatgpt: Boolean(chatgpt.status?.connected),
 					canConnectChatgpt: !demo,
 					chatgptAccount: chatgpt.status?.email ?? null,
+					machinesOffered: platform.info?.machines != null,
 				}
 			: null;
 	return {
@@ -83,17 +85,35 @@ export function useConnections(
 export const DEFAULT_READ_MS = 15_000;
 
 /**
+ * Which reads the current choice depends on: none where the agent, the place and the model are all chosen; the
+ * machines not where Hosted is chosen. An agent with models of its own (not `usesAccountModels`) starts on its own
+ * default, so a model left to it depends on nothing read here.
+ */
+export function defaultNeeds(chosen: { agent: HarnessId | null; place: "hosted" | "machine" | null; model: boolean }): {
+	connections: boolean;
+	machines: boolean;
+} {
+	const model = chosen.model || (chosen.agent !== null && !usesAccountModels(chosen.agent));
+	const all = chosen.agent !== null && chosen.place !== null && model;
+	return { connections: !all, machines: !all && chosen.place !== "hosted" };
+}
+
+/**
  * Whether what the default agent and place are worked out from is known: the keys and plans, the ChatGPT sign-in and
- * the machines (`machines` null where the deployment has none). While a read is out, `pending`; once one failed, or
- * one has been out for `DEFAULT_READ_MS`, `problem` says which, and `retry` reads them again. Nothing is sent
- * meanwhile: what is shown when sending is what runs, so a guess is never sent.
+ * the machines (`machines` null where the deployment has none), as far as the current choice depends on them
+ * (`defaultNeeds`). While a first read it needs is out, `pending`; once one failed, or has been out for
+ * `DEFAULT_READ_MS`, `problem` says which, and `retry` reads them again. Nothing is sent meanwhile: what is shown when
+ * sending is what runs, so a guess is never sent. A read again that fails after a good one keeps the last values:
+ * `stale` says so quietly, and nothing is held.
  */
 export function useDefaultReads(
 	read: ReturnType<typeof useConnectionInputs>,
 	machines: { list: readonly MachineSummary[] | null; error: string | null; reload(): void } | null,
-): { pending: boolean; problem: string | null; retry(): void } {
-	const machinesPending = !!machines && machines.list === null && machines.error === null;
-	const pending = read.reading || machinesPending;
+	needs: { connections: boolean; machines: boolean } = { connections: true, machines: true },
+): { pending: boolean; problem: string | null; stale: string | null; retry(): void } {
+	const machinesNeeded = needs.machines && !!machines;
+	const machinesPending = machinesNeeded && machines.list === null && machines.error === null;
+	const pending = (needs.connections && read.reading) || machinesPending;
 	const [late, setLate] = useState(false);
 	useEffect(() => {
 		if (!pending) {
@@ -103,14 +123,26 @@ export function useDefaultReads(
 		const timer = setTimeout(() => setLate(true), DEFAULT_READ_MS);
 		return () => clearTimeout(timer);
 	}, [pending]);
-	const problem = read.error
-		? `Your keys and plans could not be read: ${read.error}`
-		: read.chatgptError
-			? `Your ChatGPT sign-in could not be checked: ${read.chatgptError}`
-			: machines && machines.list === null && machines.error
-				? `Your machines could not be read: ${machines.error}`
-				: late
-					? "Your connections and machines did not answer in time."
+	const connectionsUnknown = needs.connections && read.inputs === null;
+	const problem =
+		connectionsUnknown && read.error
+			? `Your keys and plans could not be read: ${read.error}`
+			: needs.connections && read.chatgptError
+				? `Your ChatGPT sign-in could not be checked: ${read.chatgptError}`
+				: machinesNeeded && machines.list === null && machines.error
+					? `Your machines could not be read: ${machines.error}`
+					: late
+						? "Your connections and machines did not answer in time."
+						: null;
+	const keysStale = read.inputs !== null && !!read.error;
+	const machinesStale = !!machines?.list && !!machines.error;
+	const stale =
+		keysStale && machinesStale
+			? "Your keys, plans and machines could not be refreshed, so the last ones read are shown."
+			: keysStale
+				? "Your keys and plans could not be refreshed, so the last ones read are shown."
+				: machinesStale
+					? "Your machines could not be refreshed, so the last ones read are shown."
 					: null;
 	const reloadConnections = read.reload;
 	const reloadMachines = machines?.reload;
@@ -119,7 +151,7 @@ export function useDefaultReads(
 		reloadConnections();
 		reloadMachines?.();
 	}, [reloadConnections, reloadMachines]);
-	return { pending: pending && problem === null, problem, retry };
+	return { pending: pending && problem === null, problem, stale, retry };
 }
 
 /**

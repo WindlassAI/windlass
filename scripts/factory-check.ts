@@ -5314,6 +5314,35 @@ const pushedRun = (head: string) => [
 	assert.match(overMcp.item.question!.text, /planner whose tools only it can call/);
 	assert.ok(!effect(overMcp.last, "deliver"), "a plan filed over MCP reached the critic");
 	expect("a plan filed over MCP goes to its owner, never to the critic's automatic approval", true);
+	const filed = walk(planning, [{ kind: "file_plan", plan }]).item;
+	const placed = (problem: string, cannotRun: boolean) => {
+		const item = structuredClone(filed);
+		Object.assign(item.featurePlan!.subtasks[0]!, {
+			placementProblem: problem,
+			...(cannotRun && { placementCannotRun: true }),
+		});
+		return walk(item, [ended]);
+	};
+	const unpaid = "Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key on Connections.";
+	const stuck = placed(unpaid, true);
+	const key = filed.featurePlan!.subtasks[0]!.key;
+	assert.equal(stuck.item.question?.kind, "plan_approval");
+	assert.equal(stuck.item.question?.criticReason, `The part “${key}” can't run as placed.`);
+	assert.equal(stuck.item.featurePlan?.status, "proposed");
+	assert.ok(!effect(stuck.last, "deliver"), "a plan with a part that cannot run reached the critic");
+	// Asked once: the owner's question says the part and the reason one time.
+	assert.equal(stuck.item.question!.text.split(unpaid).length - 1, 1);
+	assert.ok(stuck.item.question!.text.includes(`${filed.featurePlan!.subtasks[0]!.title}: ${unpaid}`));
+	// A request the owner decides at approval (here open network) still goes to the critic first.
+	const egress = placed(
+		"Hosted sandboxes here have restricted network access. This part asked for open internet access.",
+		false,
+	);
+	assert.equal(effect(egress.last, "deliver")?.to, "critic");
+	expect(
+		"a part whose agent cannot run goes to the owner before the critic; one the owner can approve is reviewed",
+		true,
+	);
 	for (const subtasks of [
 		[part("a"), { ...part("b"), dependsOn: ["missing"] }],
 		[
