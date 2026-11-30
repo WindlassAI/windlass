@@ -66,7 +66,7 @@ export function ChatgptPlan({ uses, target, plans }: { uses?: ReactNode; target?
 				connected ? (
 					<div className="plan-row-line chatgpt-plan-codex">
 						{uses}
-						{allowed ? (
+						{allowed || plan?.ok === false ? (
 							<button
 								type="button"
 								className="button button-quiet button-small"

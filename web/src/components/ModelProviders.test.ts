@@ -178,7 +178,7 @@ it("connects the ChatGPT plan from a terminal, and says it runs only on the user
 		await settle();
 		expect(row().textContent).toContain("Connected as ada@example.com · Plus");
 		// Plans off for the account: no hosted turn pays with the sign-in, a turn on the user's own machine does.
-		expect(row().textContent).toContain("Runs Windlass, Codex on your own machines only");
+		expect(row().textContent).toContain("Pays only on your own machines");
 		expect(row().textContent).not.toContain("Used by");
 		expect(row().textContent).not.toContain("Check again");
 		act(() => again.unmount());

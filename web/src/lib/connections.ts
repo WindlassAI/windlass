@@ -37,10 +37,12 @@ import {
 	planProviders,
 	selectedKey,
 	usesAccountModels,
+	windlassKeyModel,
+	windlassProvider,
 } from "../../../server/src/sandbox/harnesses.js";
 import type { ReportedHarness } from "./acp";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "./acp";
-import { clockTime } from "./format";
+import { andList, clockTime } from "./format";
 import { SOURCE_NAMES } from "./models";
 
 /** What the page reads once and every cell is decided from. */
@@ -163,6 +165,18 @@ export function usablePlan(provider: PlanProvider, where: PayPlace, inputs: Conn
 	return inputs.plans.plans.find(plan => plan.provider === provider && plan.ok) ?? null;
 }
 
+/** The plan of `provider` as connected, whether or not its check passed (the ChatGPT plan only with the sign-in). */
+function connectedPlan(provider: PlanProvider, inputs: ConnectionInputs): ModelPlanStatus | null {
+	if (provider === "openai" && !inputs.chatgpt) return null;
+	return inputs.plans.plans.find(plan => plan.provider === provider) ?? null;
+}
+
+/**
+ * Whether a turn of `harness` at `where` minds its plan's health. Windlass on a machine does not: its ChatGPT models
+ * run on the plan whose check passed, limited or stopped working (agent-session.ts `machineChatgptPlan`).
+ */
+const mindsHealth = (harness: HarnessId, where: PayPlace) => where === "hosted" || !planWithoutChoice(harness);
+
 /** Whether the account may connect `provider`'s plan: the ChatGPT sign-in (not for the demo user), a Claude plan where plans are on. */
 const mayConnect = (provider: PlanProvider, inputs: ConnectionInputs) =>
 	provider === "openai" ? inputs.canConnectChatgpt : inputs.plans.allowed;
@@ -177,12 +191,17 @@ export interface Payer {
 /** What a turn's start decides for `harness` on `model` at `where`, with the key and plan it chose between. */
 function decide(harness: HarnessId, model: string | undefined, where: PayPlace, inputs: ConnectionInputs, now: number) {
 	const keys = inputs.keys.filter(one => one.ok);
-	// An agent with no ACP profile (Windlass) takes the key its model names.
+	// An agent with no ACP profile (Windlass) takes the key its model names; on a plan's model, the OpenAI key where
+	// it offers that model (user-payer.ts `keyFor`).
 	const profile = machineHarness(harness);
-	const keyed = selectedKey(harness, model, hostedProviders(harness, keys));
+	const keyed =
+		model && planPays(harness, model)
+			? windlassProvider(windlassKeyModel(model, keys) ?? undefined)
+			: selectedKey(harness, model, hostedProviders(harness, keys));
 	const key: Payer | null = profile ? hostedPayer(profile.id, model, keys) : keyed ? { provider: keyed } : null;
 	const [provider] = planProviders(harness);
-	const plan = provider && planPays(harness, model) ? usablePlan(provider, where, inputs) : null;
+	const usable = provider && planPays(harness, model) ? usablePlan(provider, where, inputs) : null;
+	const plan = usable && !mindsHealth(harness, where) ? { ...usable, health: "ok" as const } : usable;
 	const origin: TurnOrigin = "item";
 	const rule = payWithFor(inputs.payWith ?? [], harness, origin, key !== null);
 	const decision: PayerDecision = planPays(harness, model)
@@ -231,16 +250,55 @@ export function payerName(payer: Payer): string {
 
 const keyNames = (providers: readonly ModelProvider[]) => providers.map(provider => SOURCE_NAMES[provider]).join(", ");
 
-/** Why nothing pays for `harness` at `where`, in the words a run line ends on; null where something does. */
-function whyUnpaid(harness: HarnessId, where: PayPlace, inputs: ConnectionInputs, now: number): string | null {
-	const { plan, rule, decision } = decide(harness, undefined, where, inputs, now);
+/**
+ * Why nothing pays: the plan stopped working, its check failed, it pays only on the user's own machines here (the
+ * ChatGPT plan with plans off), or the saved Pay with choice leaves nothing.
+ */
+export type UnpaidCause = "invalid" | "check-failed" | "machines-only" | "choice";
+
+/**
+ * Why nothing pays for `harness` on `model` at `where`, in the words a run line ends on ("Right now …"), with what
+ * would work; null where something pays, or where no plan is why. The agent on the account's models runs any key's
+ * models, but not a plan's: where a key is connected the words say the model needs the plan and offer the key's.
+ */
+export function whyUnpaid(
+	harness: HarnessId,
+	model: string | undefined,
+	where: PayPlace,
+	inputs: ConnectionInputs,
+	now = Date.now(),
+): { cause: UnpaidCause; words: string } | null {
+	const { plan, rule, decision } = decide(harness, model, where, inputs, now);
 	if (!("refuse" in decision)) return null;
 	const [provider] = planProviders(harness);
-	const planName = provider ? PLAN_NAMES[provider] : "plan";
-	if (plan?.health === "invalid") return `your ${planName} stopped working`;
-	if (!provider || !PAY_WITH_HARNESSES.includes(harness)) return null;
-	if (rule.payWith === "plan") return `it is set to plan only, and no ${planName} can pay`;
-	if (rule.payWith === "key") return `it is set to key only, and no ${SOURCE_NAMES[provider]} key is saved`;
+	if (!provider || !planPays(harness, model)) return null;
+	const planName = PLAN_NAMES[provider];
+	const okKeys = inputs.keys.filter(key => key.ok && keyProviders(harness).includes(key.provider));
+	const keyModels = usesAccountModels(harness) && okKeys.length ? okKeys.map(key => key.provider) : [];
+	const instead = keyModels.length
+		? `choose one of your ${andList(keyModels.map(one => SOURCE_NAMES[one]))} ${keyModels.length > 1 ? "keys'" : "key's"} models`
+		: null;
+	/** "your ChatGPT plan stopped working", or with a key's models to choose: "this model needs your ChatGPT plan, which stopped working". */
+	const said = (alone: string, needs: string, todo: string) =>
+		instead
+			? `this model needs your ${planName}, ${needs}: ${todo}, or ${instead}`
+			: `your ${planName} ${alone}: ${todo}`;
+	if (plan?.health === "invalid")
+		return { cause: "invalid", words: said("stopped working", "which stopped working", "reconnect it above") };
+	const connected = connectedPlan(provider, inputs);
+	if (!plan && connected && !connected.ok)
+		return { cause: "check-failed", words: said("failed its check", "whose check failed", "check it again above") };
+	if (!plan && connected && where === "hosted" && usablePlan(provider, "machine", inputs))
+		return {
+			cause: "machines-only",
+			words: instead
+				? `this model needs your ${planName}, which pays only on your own machines here: run it on a machine, or ${instead}`
+				: `your ${planName} pays only on your own machines here: add a key, or connect a machine`,
+		};
+	if (!PAY_WITH_HARNESSES.includes(harness)) return null;
+	if (rule.payWith === "plan") return { cause: "choice", words: `it is set to plan only, and no ${planName} can pay` };
+	if (rule.payWith === "key")
+		return { cause: "choice", words: `it is set to key only, and no ${SOURCE_NAMES[provider]} key is saved` };
 	return null;
 }
 
@@ -278,15 +336,25 @@ export function accountCell(
 		const key = okKeys.find(one => one.provider === payer.provider);
 		return { id, state: "key", label: payerName(payer), detail: key ? `…${key.last4}` : null, action: null };
 	}
-	const why = whyUnpaid(harness, where, inputs, now);
+	const unpaid = whyUnpaid(harness, undefined, where, inputs, now);
+	const why = unpaid?.words;
 	const [provider] = planProviders(harness);
-	const invalid = provider ? usablePlan(provider, where, inputs) : null;
-	if (invalid?.health === "invalid")
+	if (provider && unpaid?.cause === "invalid")
 		return withHealth(
-			{ id, state: "bad", label: PLAN_NAMES[invalid.provider], detail: null, action: null, ...(why && { why }) },
-			invalid,
+			{ id, state: "bad", label: PLAN_NAMES[provider], detail: null, action: null, why: unpaid.words },
+			usablePlan(provider, where, inputs) ?? undefined,
 			now,
 		);
+	if (provider && unpaid?.cause === "check-failed")
+		return {
+			id,
+			state: "bad",
+			label: PLAN_NAMES[provider],
+			detail: null,
+			action: null,
+			badge: { tone: "bad", text: "Check failed" },
+			why: unpaid.words,
+		};
 	if (usesAccountModels(harness) && okKeys.length)
 		return { id, state: "key", label: "Your keys", detail: keyNames(okKeys.map(key => key.provider)), action: null };
 	const failed = inputs.keys.find(key => !key.ok && ownKeys.includes(key.provider));
@@ -438,14 +506,19 @@ export interface CredentialRow {
 	id: CredentialRowId;
 	kind: "plan" | "key";
 	provider: ModelProvider;
-	/** "on": connected and usable; "bad": a saved key whose check failed; "off": not connected. */
+	/** "on": connected and usable; "bad": connected, but its check failed; "off": not connected. */
 	state: "on" | "bad" | "off";
 	/** The agent that runs work on it now: only the connection behind the run line (`runPayer`). */
 	usedBy: HarnessId | null;
-	/** The agents it can pay for on Hosted, Pay with letting it, in display order. Empty while it is off. */
+	/** The agents it can pay for on Hosted, Pay with letting it, in display order. Empty while it is off or stopped working. */
 	runs: HarnessId[];
-	/** The agents it can pay for only on the user's own machines (the ChatGPT sign-in with plans off). */
+	/**
+	 * Where it pays only on the user's own machines (the ChatGPT plan with plans off): the agents on those machines it
+	 * pays for there (`machineOnly`). Empty while it pays on Hosted.
+	 */
 	onMachines: HarnessId[];
+	/** Whether it pays only on the user's own machines, whether or not one of them has an agent it pays for. */
+	machineOnly: boolean;
 	/** How many models it offers, where its check read them. */
 	models: number | null;
 }
@@ -463,37 +536,53 @@ function payWithLets(harness: HarnessId, kind: "plan" | "key", inputs: Connectio
 	return kind === "plan" ? payWith !== "key" : payWith !== "plan";
 }
 
+/** Whether `provider`'s plan pays for `harness` on the user's machines as the account does there (`paidBy`). */
+const planPaysOnMachines = (harness: HarnessId, provider: PlanProvider, inputs: ConnectionInputs) => {
+	const payer = paidBy(harness, undefined, "machine", inputs);
+	return payer?.plan === true && payer.provider === provider;
+};
+
 /**
  * The plans and keys on Connections, connected ones first: the ChatGPT plan (where the account may connect it), the
  * Claude plan (where plans are on), and a key per provider. Each connected row names what it can run, as Pay with
- * lets it; `using`, the row behind the run line, names the agent that runs on it.
+ * lets it: a plan that stopped working runs nothing; one that pays only on the user's machines, the agents it pays for
+ * on `machines`. `using`, the row behind the run line, names the agent that runs on it.
  */
 export function credentialRows(
 	inputs: ConnectionInputs,
 	using: { agent: HarnessId; row: CredentialRowId } | null = null,
+	machines: readonly MachineSummary[] = [],
 ): CredentialRow[] {
 	const rows: CredentialRow[] = [];
 	const usedBy = (id: CredentialRowId, runs: HarnessId[]) =>
 		using?.row === id && runs.includes(using.agent) ? using.agent : null;
 	for (const provider of PLAN_ORDER) {
 		if (!mayConnect(provider, inputs)) continue;
-		const plan = inputs.plans.plans.find(one => one.provider === provider && one.ok);
-		const on = provider === "openai" ? inputs.chatgpt : plan !== undefined;
+		const connected = connectedPlan(provider, inputs);
+		const on = provider === "openai" ? inputs.chatgpt : connected !== null;
+		const checked = on && connected?.ok === true;
 		const serves = HARNESS_DISPLAY_ORDER.filter(
 			harness => planProviders(harness).includes(provider) && payWithLets(harness, "plan", inputs),
 		);
-		const runs = on && usablePlan(provider, "hosted", inputs) ? serves : [];
-		const onMachines = on && !runs.length && usablePlan(provider, "machine", inputs) ? serves : [];
+		const hosted = checked ? usablePlan(provider, "hosted", inputs) : null;
+		const runs = hosted && hosted.health !== "invalid" ? serves : [];
+		const paidThere = checked && !runs.length ? serves.filter(one => planPaysOnMachines(one, provider, inputs)) : [];
+		// Stated as a capability only while the plan works: one that stopped working is said to run nothing.
+		const machineOnly = paidThere.length > 0 && connected?.health !== "invalid";
+		const onMachines = paidThere.filter(harness =>
+			machines.some(machine => machineCell(harness, machine, inputs).account),
+		);
 		const id = `plan-${provider}` as const;
 		rows.push({
 			id,
 			kind: "plan",
 			provider,
-			state: on ? "on" : "off",
-			usedBy: usedBy(id, runs),
+			state: !on ? "off" : connected && !connected.ok ? "bad" : "on",
+			usedBy: usedBy(id, [...runs, ...onMachines]),
 			runs,
 			onMachines,
-			models: on && plan?.models?.length ? plan.models.length : null,
+			machineOnly: machineOnly || onMachines.length > 0,
+			models: checked && connected?.models?.length ? connected.models.length : null,
 		});
 	}
 	for (const provider of KEY_ORDER) {
@@ -512,10 +601,11 @@ export function credentialRows(
 			usedBy: usedBy(id, runs),
 			runs,
 			onMachines: [],
+			machineOnly: false,
 			models: key?.ok && key.models?.length ? key.models.length : null,
 		});
 	}
-	// Connected first, a failed key next, then what could be connected; the order within each stays.
+	// Connected first, a failed check next, then what could be connected; the order within each stays.
 	const rank = { on: 0, bad: 1, off: 2 } as const;
 	return rows
 		.map((row, index) => ({ row, index }))
@@ -523,38 +613,39 @@ export function credentialRows(
 		.map(({ row }) => row);
 }
 
-const agentNames = (agents: readonly HarnessId[]) => agents.map(harness => HARNESS_NAMES[harness]).join(", ");
+const agentNames = (agents: readonly HarnessId[]) => andList(agents.map(harness => HARNESS_NAMES[harness]));
 
 /**
  * What a connected row says it is for: "Used by Windlass · 2 models" and quietly "Also runs Codex" on the row behind
- * the run line; "Runs Claude Code, OpenCode" on any other, which claims no use; "Runs Windlass on your own machines
- * only" where it pays nowhere else.
+ * the run line; "Runs Claude Code and OpenCode" on any other, which claims no use; "Runs Windlass on your own machines
+ * only" where it pays nowhere else, or "Pays only on your own machines" where none of them has an agent it pays for.
  */
 export function usedByWords(row: CredentialRow): { used: string; also: string | null } | null {
 	if (row.state !== "on") return null;
 	const models = row.models === null ? "" : ` · ${row.models === 1 ? "1 model" : `${row.models} models`}`;
-	if (!row.runs.length)
-		return row.onMachines.length
-			? { used: `Runs ${agentNames(row.onMachines)} on your own machines only`, also: null }
-			: null;
-	if (!row.usedBy) return { used: `Runs ${agentNames(row.runs)}${models}`, also: null };
-	const others = row.runs.filter(harness => harness !== row.usedBy);
+	const runs = row.runs.length ? row.runs : row.onMachines;
+	const where = row.runs.length ? "" : " on your own machines only";
+	if (!runs.length) return row.machineOnly ? { used: "Pays only on your own machines", also: null } : null;
+	if (!row.usedBy) return { used: `Runs ${agentNames(runs)}${where}${models}`, also: null };
+	const others = runs.filter(harness => harness !== row.usedBy);
 	return {
-		used: `Used by ${HARNESS_NAMES[row.usedBy]}${models}`,
+		used: `Used by ${HARNESS_NAMES[row.usedBy]}${where}${models}`,
 		also: others.length ? `Also runs ${agentNames(others)}` : null,
 	};
 }
 
 /**
  * The plan or key row an agent's Hosted link (`/connections#codex-hosted`) lands on: the one that pays for it now,
- * else its plan where it stopped working, else a key it would use, else a failed key, else the one to connect for it:
+ * else its plan where that is why nothing does (stopped working, check failed, only on machines), else a key it would use, else a failed key, else the one to connect for it:
  * its plan where the account may connect one, else its first key.
  */
 export function credentialRowFor(harness: HarnessId, inputs: ConnectionInputs): CredentialRowId {
 	const payer = paidBy(harness, undefined, "hosted", inputs);
 	if (payer) return rowOf(payer);
 	const [plan] = planProviders(harness);
-	if (plan && usablePlan(plan, "hosted", inputs)?.health === "invalid") return `plan-${plan}`;
+	// Its plan that stopped working, failed its check, or pays only on a machine here: the row that says so.
+	const unpaid = whyUnpaid(harness, undefined, "hosted", inputs);
+	if (plan && unpaid && unpaid.cause !== "choice") return `plan-${plan}`;
 	const [key] = hostedProviders(
 		harness,
 		inputs.keys.filter(one => one.ok),
@@ -578,7 +669,7 @@ export function connectionsTarget(
 	const harness = HARNESS_DISPLAY_ORDER.find(one => fragment === cellId(one, "hosted"));
 	if (harness) {
 		const card = limits.find(row => row.choosable && row.harness === harness);
-		if (card && !paidBy(harness, undefined, "hosted", inputs)) return `pay-${harness}`;
+		if (card && whyUnpaid(harness, undefined, "hosted", inputs)?.cause === "choice") return `pay-${harness}`;
 		return credentialRowFor(harness, inputs);
 	}
 	const lone = limits.find(row => !row.choosable && fragment === `pay-${row.harness}`);
@@ -606,10 +697,16 @@ export function runPayer(
 	if (place === null) return { paid: null, row: null };
 	const cell = place === "hosted" ? hostedCell(agent, inputs, now) : machineCell(agent, place, inputs, now);
 	if (place !== "hosted" && !cell.account) return { paid: paidByWords(agent, place, inputs, now), row: null };
-	const payer = paidBy(agent, model ?? undefined, place === "hosted" ? "hosted" : "machine", inputs, now);
+	const where = place === "hosted" ? "hosted" : "machine";
+	const payer = paidBy(agent, model ?? undefined, where, inputs, now);
 	if (payer) return { paid: { words: payerName(payer), paying: true }, row: rowOf(payer) };
+	// Why, for this model: a cell judges the agent's default, which can differ (a key's model pays, the plan's does not).
+	const why = whyUnpaid(agent, model ?? undefined, where, inputs, now)?.words;
 	const paying = cell.state === "plan" || cell.state === "key";
-	return { paid: { words: (!paying && cell.why) || "nothing connected pays for it", paying: false }, row: null };
+	return {
+		paid: { words: why ?? ((!paying && cell.why) || "nothing connected pays for it"), paying: false },
+		row: null,
+	};
 }
 
 /**
@@ -634,41 +731,80 @@ export interface LimitRow {
 	harness: HarnessId;
 	/** The agents that run on this plan with no choice of their own (`payWithFor` decides for them). */
 	fixed: HarnessId[];
-	/** The plan, where hosted turns can pay with it (`usablePlan`); null where a choice saved earlier outlived it. */
+	/**
+	 * The plan, where turns can pay with it (`usablePlan`): on Hosted, or else on the user's machines, where the plan
+	 * agent pays through the platform there (`where`); null where a choice saved earlier outlived it.
+	 */
 	plan: ModelPlanStatus | null;
+	/** Where the choice applies: Hosted, or only the user's own machines (the ChatGPT plan with plans off). */
+	where: PayPlace;
 	key: ModelProviderStatus | null;
+	/** Whether the key can stand in for the fixed agents' model at the plan's limit (`windlassKeyModel`). */
+	fixedKey: boolean;
+	/** Whether the account could connect the plan and have it pay on Hosted. */
+	canConnect: boolean;
 	/** Whether there is anything to choose: a plan and a key, or a choice saved earlier that is not the default. */
 	choosable: boolean;
 }
 
 /**
- * A row per plan hosted turns can pay with, in plan order, with the Pay with choice of the agent it pays for; and one
- * per choice saved earlier that is not the default, plan or not, so that it can be seen and undone. The page shows a
- * card only for a choosable one; a lone plan's own row says what its limit does.
+ * A row per plan turns can pay with, in plan order, with the Pay with choice of the agent it pays for: the plan on
+ * Hosted, or, where it pays only on the user's own machines, the plan agent on one of `machines` that pays through the
+ * platform there (agent-session.ts `machinePaysWith`); and one per choice saved earlier that is not the default, plan
+ * or not, so that it can be seen and undone. The page shows a card only for a choosable one; a lone plan's own row
+ * says what its limit does. `model`: the model the fixed agents run with nothing chosen.
  */
-export function limitRows(inputs: ConnectionInputs, choices: readonly PayWithChoice[]): LimitRow[] {
+export function limitRows(
+	inputs: ConnectionInputs,
+	choices: readonly PayWithChoice[],
+	context: { machines?: readonly MachineSummary[]; model?: string | null } = {},
+): LimitRow[] {
+	const keys = inputs.keys.filter(one => one.ok);
 	return PLAN_ORDER.flatMap(provider => {
 		const harness = PAY_WITH_HARNESSES.find(one => planProviders(one).includes(provider));
 		if (!harness) return [];
-		const plan = usablePlan(provider, "hosted", inputs);
+		const hosted = usablePlan(provider, "hosted", inputs);
+		const throughPlatform = (context.machines ?? []).some(
+			machine => machineCell(harness, machine, inputs).account === true,
+		);
+		const plan = hosted ?? (throughPlatform ? usablePlan(provider, "machine", inputs) : null);
 		const choice = choices.find(one => one.harness === harness);
 		const changed = choice !== undefined && (choice.payWith !== "plan-then-key" || choice.whenLimited !== null);
 		if (!plan && !changed) return [];
-		const fixed = plan
+		// Windlass on a machine follows no Pay with there (agent-session.ts `machineChatgptPlan`).
+		const fixed = hosted
 			? HARNESS_DISPLAY_ORDER.filter(one => planWithoutChoice(one) && planProviders(one).includes(provider))
 			: [];
-		const key = inputs.keys.find(one => one.ok && one.provider === provider) ?? null;
-		return [{ provider, harness, fixed, plan, key, choosable: (plan !== null && key !== null) || changed }];
+		const key = keys.find(one => one.provider === provider) ?? null;
+		return [
+			{
+				provider,
+				harness,
+				fixed,
+				plan,
+				where: hosted || !plan ? ("hosted" as const) : ("machine" as const),
+				key,
+				fixedKey: !!context.model && windlassKeyModel(context.model, keys) !== null,
+				canConnect: mayConnect(provider, inputs) && inputs.plans.allowed,
+				choosable: (plan !== null && key !== null) || changed,
+			},
+		];
 	});
 }
 
 /** What a limited plan does to a turn of each origin, as `decidePayer` decides it. */
-function atLimit(rule: ReturnType<typeof payWithFor>, origin: TurnOrigin, row: LimitRow, now: number): PayerDecision {
+function atLimit(
+	rule: ReturnType<typeof payWithFor>,
+	origin: TurnOrigin,
+	row: LimitRow,
+	hasKey: boolean,
+	now: number,
+): PayerDecision {
 	return decidePayer({
 		rule,
 		origin,
 		plan: { provider: row.provider, health: "limited", limitedUntil: now + 1, resetKnown: true, running: 0 },
-		hasKey: row.key !== null,
+		hasKey,
 		cap: Number.POSITIVE_INFINITY,
 		keyMessage: "",
 		at: now,
@@ -678,7 +814,8 @@ function atLimit(rule: ReturnType<typeof payWithFor>, origin: TurnOrigin, row: L
 /**
  * What a plan's limit does for `harness`'s turns, as their start decides it (`payWithFor`, `decidePayer`), in a short
  * sentence: an item waits (its banner offering the key where one can pay) and a session's prompt is turned away until
- * the reset, or the person is asked, or the key pays. `who` names the agent where the card covers more than one.
+ * the reset, or the person is asked, or the key pays. `who` names the agent where the card covers more than one. Where
+ * nothing pays, it says only what the account can do.
  */
 export function limitMeaning(
 	choices: readonly PayWithChoice[],
@@ -689,19 +826,33 @@ export function limitMeaning(
 ): string {
 	const keyName = SOURCE_NAMES[row.provider];
 	const planName = PLAN_NAMES[row.provider];
-	const hasKey = row.key !== null;
+	// An agent with no choice of its own (Windlass) has the key stand in only for a model the key offers.
+	const hasKey = planWithoutChoice(harness) ? row.key !== null && row.fixedKey : row.key !== null;
 	const item = payWithFor(choices, harness, "item", hasKey);
-	const lead = who ? `When ${who} runs, ` : "";
+	const lead = who
+		? `When ${who} runs, `
+		: row.where === "machine"
+			? `When ${HARNESS_NAMES[harness]} runs on your own machines, `
+			: "";
 	const said = (sentence: string) => (lead ? lead + sentence : sentence[0]!.toUpperCase() + sentence.slice(1));
-	if (item.payWith === "key")
-		return hasKey
-			? said(`only your ${keyName} key pays. The plan is not used.`)
-			: said(`it is set to key only, but no ${keyName} key is saved, so nothing pays. Choose the plan again.`);
+	if (item.payWith === "key") {
+		if (hasKey) return said(`only your ${keyName} key pays. The plan is not used.`);
+		const todo = row.plan
+			? "Choose the plan again, or add a key."
+			: row.canConnect
+				? "Add a key, or connect the plan and choose it."
+				: `Add your ${keyName} key.`;
+		return said(`it is set to key only, but no ${keyName} key is saved, so nothing pays. ${todo}`);
+	}
 	if (!row.plan) {
-		if (item.payWith === "plan")
-			return said(
-				`it is set to plan only, but no ${planName} can pay, so nothing does. ${hasKey ? "Choose your key." : "Connect the plan, or add a key and choose it."}`,
-			);
+		if (item.payWith === "plan") {
+			const todo = hasKey
+				? "Choose your key."
+				: row.canConnect
+					? "Connect the plan, or add a key and choose it."
+					: `Add your ${keyName} key and choose it.`;
+			return said(`it is set to plan only, but no ${planName} can pay, so nothing does. ${todo}`);
+		}
 		return hasKey ? said(`no ${planName} can pay, so your ${keyName} key does.`) : said("nothing pays.");
 	}
 	const itemWords = (decision: PayerDecision) =>
@@ -716,8 +867,8 @@ export function limitMeaning(
 			: "ask" in decision
 				? "sessions ask you first"
 				: "a session's prompt is turned away until then";
-	const items = atLimit(item, "item", row, now);
-	const sessions = atLimit(payWithFor(choices, harness, "interactive", hasKey), "interactive", row, now);
+	const items = atLimit(item, "item", row, hasKey, now);
+	const sessions = atLimit(payWithFor(choices, harness, "interactive", hasKey), "interactive", row, hasKey, now);
 	const what =
 		"pay" in items && "pay" in sessions
 			? `items and sessions ${itemWords(items)}`

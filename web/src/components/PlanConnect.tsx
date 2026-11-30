@@ -34,12 +34,23 @@ export function usePlanConnect(provider: PlanProvider, plans?: ModelPlans) {
 
 	/** The page's plans as they were when a poll last read past them: not taken again until the page reads anew. */
 	const passed = useRef<ModelPlans | undefined>(undefined);
+	/**
+	 * The plan a read of this hook's own found: a read of the page's that began earlier and answers later has an older
+	 * plan (or none), and does not replace it until the page's plans have it too.
+	 */
+	const newest = useRef<ModelPlanStatus | null>(null);
 
 	useEffect(() => {
 		let live = true;
-		const take = (found: ModelPlans) => {
+		const take = (found: ModelPlans, own: boolean) => {
+			let next = found.plans.find(p => p.provider === provider) ?? null;
+			if (own) newest.current = next;
+			else if (newest.current) {
+				if (next && next.addedAt >= newest.current.addedAt) newest.current = null;
+				else next = newest.current;
+			}
 			setAllowed(found.allowed);
-			setPlan(found.plans.find(p => p.provider === provider) ?? null);
+			setPlan(next);
 			setLoaded(true);
 			setError(null);
 		};
@@ -51,12 +62,12 @@ export function usePlanConnect(provider: PlanProvider, plans?: ModelPlans) {
 					found => {
 						if (!live) return;
 						passed.current = plans;
-						take(found);
+						take(found, true);
 					},
 					(failure: unknown) => live && setError(explain(failure)),
 				);
 		// A wait that just ended has fresher plans than the page, which reads them again (`PROVIDERS_CHANGED`).
-		if (plans && plans !== passed.current) take(plans);
+		if (plans && plans !== passed.current) take(plans, false);
 		else if (!plans) void read();
 		if (!waiting) return () => void (live = false);
 		const timer = setInterval(read, POLL_MS);
@@ -78,7 +89,11 @@ export function usePlanConnect(provider: PlanProvider, plans?: ModelPlans) {
 		loaded,
 		error,
 		plan,
-		setPlan,
+		/** The plan as an action left it (checked again, disconnected): it is the newest. */
+		setPlan: (next: ModelPlanStatus | null) => {
+			newest.current = null;
+			setPlan(next);
+		},
 		waiting: waiting !== null,
 		wait: () => setWaiting({ since: plan?.addedAt ?? null }),
 		cancel: () => setWaiting(null),
@@ -127,12 +142,18 @@ export function PlanCommand({ provider, children }: { provider: PlanProvider; ch
 }
 
 /**
- * A connected plan's state in a tag: its health where the relays saw a problem, else connected. A plan not connected
- * shows no tag: it is something the account may add, not something missing.
+ * A connected plan's state in a tag: its check failed, its health where the relays saw a problem, else connected. A
+ * plan not connected shows no tag: it is something the account may add, not something missing.
  */
 export function PlanState({ connected, plan }: { connected: boolean; plan: ModelPlanStatus | null }) {
 	const now = useNow(60_000);
 	if (!connected) return <span className="provider-state" />;
+	if (plan && !plan.ok)
+		return (
+			<StatusTag tone="bad" pill className="provider-state">
+				Check failed
+			</StatusTag>
+		);
 	const badge = planBadge(plan ?? undefined, now);
 	if (badge)
 		return (

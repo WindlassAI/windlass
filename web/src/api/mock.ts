@@ -288,6 +288,8 @@ export interface MockOptions {
 	plans?: "ok" | "limited" | "invalid";
 	/** True plays an account plans are off for (`?plans=off`, `WLP_PLAN_USERS` not naming it): its ChatGPT sign-in pays only on its machines. */
 	plansOff?: boolean;
+	/** True plays a ChatGPT sign-in whose plan check failed (`?chatgpt=unchecked`): it is connected but pays for nothing. */
+	chatgptUnchecked?: boolean;
 	/** How the agent on the user's machine finds that machine when its page opens (`MockMachineSession`). Default "answering". */
 	machineSession?: MockMachineSession;
 	/** How the user's work items and API tokens stand when the page loads (mock-items.ts, `MockItemsState`). Default "all". */
@@ -1444,7 +1446,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				account: `${world.profile.email ?? "you@example.com"} · Plus`,
 				addedAt: world.planAddedAt,
 				checkedAt: realNow() - 5 * MINUTE,
-				ok: true,
+				ok: !options.chatgptUnchecked,
 				models: ["gpt-5.5-codex", "gpt-5.5-codex-mini"],
 				...planHealth(),
 			},
@@ -1455,7 +1457,8 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	function hostedCredentialsOf(world: World): HostedCredential[] {
 		return [
 			...world.account.providers.values(),
-			...(options.plansOff ? [] : plansOf(world)).map(p => ({
+			// Plans whose check passed, as the server counts them.
+			...(options.plansOff ? [] : plansOf(world).filter(p => p.ok)).map(p => ({
 				provider: p.provider,
 				plan: true as const,
 				checkedAt: p.checkedAt,

@@ -130,7 +130,7 @@ it("lists what is connected first, says what it is used for, and lands an agent'
 		"key-openrouter",
 	]);
 	expect(tag("key-anthropic")).toBe("Connected");
-	expect(uses("key-anthropic")).toEqual(["Used by Windlass · 1 model", "Also runs Claude Code, OpenCode"]);
+	expect(uses("key-anthropic")).toEqual(["Used by Windlass · 1 model", "Also runs Claude Code and OpenCode"]);
 	// Nothing else reads as missing: the rest are plain actions, with no state of their own.
 	expect(section("yours")?.textContent).not.toMatch(/not connected|no key/i);
 	expect(tag("plan-anthropic")).toBe("");
@@ -166,7 +166,7 @@ it("adds a key from its row, which moves up and says what it is for; a plan's ro
 	expect(listIds()[0]).toBe("key-openai");
 	expect(tag("key-openai")).toBe("Connected");
 	expect(row("key-openai")?.textContent).toContain("…1234");
-	expect(uses("key-openai")).toEqual(["Used by Windlass · 1 model", "Also runs Codex, OpenCode"]);
+	expect(uses("key-openai")).toEqual(["Used by Windlass · 1 model", "Also runs Codex and OpenCode"]);
 	expect(runLine()).toMatch(/^Windlass on .+, paid by your OpenAI key\.$/);
 
 	await act(async () => button(row("plan-anthropic"), "Connect")!.click());
@@ -218,9 +218,10 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	await enterKey("sk-proj-abcdefghijklmnop1234");
 	const card = host.querySelector<HTMLElement>("#pay-codex")!;
 	expect(row("plan-openai")?.querySelector(".conn-limit-note")).toBeNull();
-	// Windlass, which the plan runs first, follows its own rule; the stored choice is Codex's.
+	// Windlass, which the plan runs first, follows its own rule; the stored choice is Codex's. The key stands in for
+	// Windlass only on a model it offers, and this one offers none of the plan's.
 	expect(card.querySelector(".conn-pay-windlass")?.textContent).toBe(
-		"When Windlass runs, at the plan's limit, items wait and offer your key and sessions ask you first.",
+		"When Windlass runs, at its limit, items wait for the reset and a session's prompt is turned away until then.",
 	);
 	expect(card.querySelector("label[for='pay-codex-with']")?.textContent).toBe("When Codex runs: pay with");
 	const meaning = () => card.querySelector(".conn-pay-meaning")?.textContent;
@@ -234,7 +235,8 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	expect(meaning()).toBe("When Codex runs, at the plan's limit, items and sessions switch to your OpenAI key.");
 	await chooseOption(card.querySelector<HTMLButtonElement>("#pay-codex-with")!, "plan");
 	await settle();
-	expect(card.querySelector<HTMLButtonElement>("#pay-codex-limited")!.disabled).toBe(true);
+	// Plan only: the limit choice no longer applies, but the one saved can still go back to the default.
+	expect(card.querySelector<HTMLButtonElement>("#pay-codex-limited")!.disabled).toBe(false);
 	const saved = await client.user(ada).payWith();
 	expect(saved[1]).toMatchObject({ harness: "codex", payWith: "plan", whenLimited: "key" });
 	expect(saved[1]?.updatedAt).toEqual(expect.any(Number));
@@ -262,7 +264,7 @@ it("pays as the saved Pay with choice says: a Claude plan and a key, key only, C
 	expect(runLine()).toBe("Claude Code on its default model, paid by your Anthropic key.");
 	expect(section("runs")?.textContent).toContain("You chose this agent.");
 	// The key pays, so the key is what Claude Code uses; the plan, which key only rules out, claims nothing.
-	expect(uses("key-anthropic")).toEqual(["Used by Claude Code · 1 model", "Also runs Windlass, OpenCode"]);
+	expect(uses("key-anthropic")).toEqual(["Used by Claude Code · 1 model", "Also runs Windlass and OpenCode"]);
 	expect(uses("plan-anthropic")).toEqual([]);
 	// A machine's Claude Code that pays as Hosted says the key, not the plan.
 	const [mac] = await client.user(ada).machines();
@@ -291,7 +293,7 @@ it("keeps a saved Plan only in view once the plan is gone, says nothing pays, an
 		"Claude Code on its default model. Right now it is set to plan only, and no Claude plan can pay.",
 	);
 	// The key does not claim Claude Code, which its saved choice rules out.
-	expect(uses("key-anthropic")).toEqual(["Runs Windlass, OpenCode · 1 model"]);
+	expect(uses("key-anthropic")).toEqual(["Runs Windlass and OpenCode · 1 model"]);
 	const card = host.querySelector<HTMLElement>("#pay-claude")!;
 	expect(card.className).toContain("conn-target");
 	expect(card.querySelector(".conn-pay-what")?.textContent).toContain("Not connected");
@@ -489,12 +491,17 @@ it("a machine's own Claude login: kept and stays there, with the way back; then 
 	const id = `claude-${mac!.machineId}`;
 	expect(tag(id)).toBe("This machine's own login");
 	expect(row(id)?.textContent).toContain("Stays on this machine");
-	// Nothing on Windlass pays for Claude Code: the way back names no plan the account does not have.
+	// Nothing on Windlass pays for Claude Code: the way back names no plan the account does not have, and says what
+	// pressing it leaves, as a plain consequence, not a warning.
 	expect(row(id)?.textContent).not.toContain("plan");
+	const consequence = row(id)?.querySelector(".conn-own .field-note");
+	expect(consequence?.textContent).toBe("Stopping it leaves nothing to pay for Claude Code there.");
+	expect(consequence?.className).not.toMatch(/tone-/);
 	await act(async () => button(row(id), "Stop using this machine's login")!.click());
 	await settle(60);
-	// The machine says it pays as Hosted, quietly, not that it is missing.
-	expect(tag(id)).toBe("Same as Hosted");
+	// Nothing pays for it on Hosted either: the machine says so quietly, not that it is missing.
+	expect(tag(id)).toBe("Nothing pays yet");
+	expect(row(id)?.querySelector(".conn-state")?.className).not.toMatch(/warn|bad/);
 	const options = [...(row(id)?.querySelectorAll<HTMLLabelElement>(".conn-own-option") ?? [])];
 	expect(options.map(option => option.textContent)).toEqual([
 		"What pays on Hosted",
@@ -513,4 +520,68 @@ it("marks a machine agent that is not there when a link names it", async () => {
 	render(`/connections#codex-${nas!.machineId}`);
 	await settle();
 	expect(row(`codex-${nas!.machineId}`)?.className).toContain("conn-target");
+});
+
+it("says the ChatGPT plan pays only on the user's machines where plans are off, and what to do with no machine", async () => {
+	localStorage.setItem("wlp.mock.plan.u_conn", "1");
+	client = createMockClient({ pace: 0, machine: "none", plansOff: true });
+	render("/connections");
+	await settle();
+	expect(tag("plan-openai")).toBe("Connected");
+	expect(uses("plan-openai")).toEqual(["Pays only on your own machines"]);
+	expect(runLine()).toBe(
+		"Windlass on GPT-6.1 Sol. Right now your ChatGPT plan pays only on your own machines here: add a key, or connect a machine.",
+	);
+	expect(section("runs")?.textContent).not.toContain("nothing connected");
+});
+
+it("shows a ChatGPT plan whose check failed as such, with Check again, and the run line names it", async () => {
+	localStorage.setItem("wlp.mock.plan.u_conn", "1");
+	client = createMockClient({ pace: 0, machine: "none", chatgptUnchecked: true });
+	render("/connections");
+	await settle();
+	expect(tag("plan-openai")).toBe("Check failed");
+	expect(row("plan-openai")?.querySelector(".provider-state")?.className).toContain("ui-status-bad");
+	expect(button(row("plan-openai"), "Check again")).toBeDefined();
+	expect(uses("plan-openai")).toEqual([]);
+	expect(runLine()).toBe(
+		"Windlass on GPT-6.1 Sol. Right now your ChatGPT plan failed its check: check it again above.",
+	);
+
+	// With a key connected, the model needs the plan, and the key's own models would run.
+	act(() => root.unmount());
+	await client.user(ada).saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(32)}` });
+	render("/connections");
+	await settle();
+	expect(runLine()).toBe(
+		"Windlass on GPT-6.1 Sol. Right now this model needs your ChatGPT plan, whose check failed: check it again above, or choose one of your Anthropic key's models.",
+	);
+	expect(uses("key-anthropic")).toEqual(["Runs Windlass, Claude Code and OpenCode · 1 model"]);
+});
+
+it("shows a plan's badge on a machine's agent whose answer there differs from Hosted", async () => {
+	localStorage.setItem("wlp.mock.plan.u_conn", "1");
+	client = createMockClient({ pace: 0, machine: "sources", plansOff: true, plans: "invalid" });
+	render("/connections");
+	await settle();
+	const [mac] = await client.user(ada).machines();
+	const windlass = row(`windlass-${mac!.machineId}`);
+	// Windlass on a machine runs on the plan whose check passed, as the server does there; its badge says how it stands.
+	expect(windlass?.querySelector(".conn-state")?.textContent).toBe("ChatGPT plan");
+	expect(windlass?.querySelector(".conn-badge")?.textContent).toBe("Stopped working");
+});
+
+it("lets a saved limit choice go back to the default once the key and plan are gone, and the card with it", async () => {
+	client = createMockClient({ pace: 0, machine: "none" });
+	await client.user(ada).saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(32)}` });
+	await client.user(ada).savePayWith({ harness: "claude", payWith: "plan-then-key", whenLimited: "key" });
+	await client.user(ada).removeModelProvider("anthropic");
+	render("/connections");
+	await settle();
+	const limited = host.querySelector<HTMLButtonElement>("#pay-claude-limited")!;
+	expect(limited.disabled).toBe(false);
+	await chooseOption(limited, "default");
+	await settle();
+	expect(host.querySelector("#pay-claude")).toBeNull();
+	expect((await client.user(ada).payWith())[0]).toMatchObject({ harness: "claude", whenLimited: null });
 });

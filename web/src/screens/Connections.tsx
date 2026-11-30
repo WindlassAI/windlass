@@ -86,17 +86,19 @@ function ConnectionList({
 	inputs,
 	using,
 	limits,
+	machines,
 	target,
 }: {
 	inputs: ConnectionInputs;
 	/** The row behind the run line and the agent that runs on it, once the run is known. */
 	using: { agent: HarnessId; row: CredentialRowId } | null;
 	limits: readonly LimitRow[] | null;
+	machines: readonly MachineSummary[];
 	target: string | null;
 }) {
 	return (
 		<ul className="settings-list conn-list" aria-label="Your plans and keys">
-			{credentialRows(inputs, using).map(row => {
+			{credentialRows(inputs, using, machines).map(row => {
 				const marked = target === row.id;
 				if (row.kind === "plan") {
 					const limit = limits?.find(one => one.provider === row.provider && !one.choosable);
@@ -164,11 +166,11 @@ function useRunNow(
 	inputs: ConnectionInputs | null,
 	machines: readonly MachineSummary[] | null,
 	failed: { error: string; reload(): void } | null,
+	models: ReturnType<typeof useModels>,
 ): RunNow {
 	const { platform } = useApp();
 	const auth = useAuth();
 	const account = useAccount();
-	const models = useModels();
 	if (!platform.info && platform.error) return { state: "error", error: platform.error, reload: platform.reload };
 	if (!inputs && failed) return { state: "error", ...failed };
 	if (!inputs || !machines) return { state: "loading" };
@@ -181,7 +183,7 @@ function useRunNow(
 		account: defaults,
 		sizes: platform.info.hostedSizes,
 		// As everywhere else (`useConnections`): the demo user starts on the deployment's agent.
-		connections: auth.profile.demo ? undefined : connectionsOf(inputs, machines),
+		connections: auth.profile.demo ? undefined : connectionsOf(inputs, machines, platform.info.profiles),
 	});
 	const list = usesAccountModels(run.agent)
 		? models.list
@@ -301,7 +303,9 @@ function OwnLogin({
 								? "Switch back to your key"
 								: "Stop using this machine's login"}
 				</button>
-				{paying ? null : <p className="field-note tone-warn">Nothing else pays for {HARNESS_NAMES[harness]} there.</p>}
+				{paying ? null : (
+					<p className="field-note">Stopping it leaves nothing to pay for {HARNESS_NAMES[harness]} there.</p>
+				)}
 				{error ? (
 					<p className="field-note tone-bad" role="alert">
 						{error}
@@ -351,13 +355,15 @@ function MachineAgent({
 	target: boolean;
 	onMachines(list: MachineSummary[]): void;
 }) {
-	// An agent that pays there as on Hosted says so, with what pays where something does.
+	// An agent that pays there as on Hosted says so, with what pays; where nothing pays for it anywhere, quietly that.
 	const paying = cell.state === "plan" || cell.state === "key";
+	const same = cell.followsHosted && paying;
+	const unpaid = cell.account && cell.state === "none";
 	// An agent not signed in there is only a quiet fact, unless it is the one that runs work.
-	const needed = selected && cell.state === "none" && !cell.followsHosted;
-	const tag = cell.followsHosted ? "Same as Hosted" : needed ? "Sign in needed" : cell.label;
-	const tone = cell.followsHosted ? (paying ? "good" : "quiet") : needed ? "warn" : TONES[cell.state];
-	const detail = cell.followsHosted ? (paying ? cell.label : null) : cell.detail;
+	const needed = selected && cell.state === "none" && !cell.account;
+	const tag = same ? "Same as Hosted" : unpaid ? "Nothing pays yet" : needed ? "Sign in needed" : cell.label;
+	const tone = same ? "good" : unpaid ? "quiet" : needed ? "warn" : TONES[cell.state];
+	const detail = same ? cell.label : unpaid ? null : cell.detail;
 	return (
 		<li
 			id={cell.id}
@@ -373,7 +379,7 @@ function MachineAgent({
 				<StatusTag tone={tone} className="conn-state">
 					{tag}
 				</StatusTag>
-				{cell.badge && cell.followsHosted ? (
+				{cell.badge ? (
 					<StatusTag tone={cell.badge.tone} pill className="conn-badge">
 						{cell.badge.text}
 					</StatusTag>
@@ -477,6 +483,9 @@ function LimitCard({
 		updatedAt: null,
 	};
 	const limitedApplies = choice.payWith === "plan-then-key" && key !== null;
+	// Where it no longer applies, a choice saved earlier can still go back to the default (and the card with it), and
+	// nothing else is offered.
+	const limitedFixed = !limitedApplies && choice.whenLimited === null;
 	const ids = { pay: `pay-${harness}-with`, limited: `pay-${harness}-limited` };
 	// Agents that run on the plan with no choice of their own (Windlass on the ChatGPT plan) follow their own rule:
 	// the choice below is the plan agent's, named where the card covers more than one.
@@ -492,6 +501,7 @@ function LimitCard({
 				<p className="conn-pay-what">
 					<span>{row.plan ? (account ?? "Connected") : "Not connected"}</span>
 					{key ? <span>{`${SOURCE_NAMES[provider]} key …${key.last4}`}</span> : null}
+					{row.where === "machine" ? <span>On your own machines only</span> : null}
 				</p>
 			</div>
 			{fixed.map(agent => (
@@ -520,14 +530,13 @@ function LimitCard({
 					id={ids.limited}
 					menuLabel="At the plan's limit"
 					value={choice.whenLimited ?? DEFAULT_LIMITED}
-					disabled={saving || !limitedApplies}
+					disabled={saving || limitedFixed}
 					onChange={next => onSave({ ...choice, whenLimited: next === DEFAULT_LIMITED ? null : (next as WhenLimited) })}
 					options={[
 						{ value: DEFAULT_LIMITED, label: "Items wait, sessions ask" },
-						...(Object.keys(WHEN_LIMITED_WORDS) as WhenLimited[]).map(id => ({
-							value: id,
-							label: WHEN_LIMITED_WORDS[id],
-						})),
+						...(Object.keys(WHEN_LIMITED_WORDS) as WhenLimited[])
+							.filter(id => limitedApplies || id === choice.whenLimited)
+							.map(id => ({ value: id, label: WHEN_LIMITED_WORDS[id] })),
 					]}
 				/>
 			</div>
@@ -579,9 +588,11 @@ export function Connections() {
 	// The demo user connects no plans: only keys. What pays follows the saved Pay with choices once they are read.
 	const unpriced = read && auth.profile.demo ? { ...read, plans: { allowed: false, plans: [] } } : read;
 	const inputs = unpriced && payWith.choices ? { ...unpriced, payWith: payWith.choices } : unpriced;
-	const now = useRunNow(inputs, machinesKnown ? list : null, error ? { error, reload } : null);
+	const models = useModels();
+	const now = useRunNow(inputs, machinesKnown ? list : null, error ? { error, reload } : null, models);
 	const using = now.state === "ready" && now.row ? { agent: now.run.agent, row: now.row } : null;
-	const limits = inputs && payWith.choices ? limitRows(inputs, payWith.choices) : null;
+	const limitContext = { machines: list, model: models.list?.defaultModel ?? null };
+	const limits = inputs && payWith.choices ? limitRows(inputs, payWith.choices, limitContext) : null;
 	const cards = limits?.filter(row => row.choosable) ?? null;
 	const fragment = decodeURIComponent(useHash().slice(1));
 	const ready = inputs !== null && (payWith.choices !== null || payWith.error !== null) && machinesKnown;
@@ -626,7 +637,7 @@ export function Connections() {
 						<>
 							{/* Read before, and shown as it was: a key just saved may not be in it yet. */}
 							{error ? <LoadError inline stale error={error} reload={reload} /> : null}
-							<ConnectionList inputs={inputs} using={using} limits={limits} target={target} />
+							<ConnectionList inputs={inputs} using={using} limits={limits} machines={list} target={target} />
 							{upgrades.length > 0 ? (
 								<div className="settings-row settings-row-notes">
 									{upgrades.map(({ machine, note }) => (
@@ -679,7 +690,7 @@ export function Connections() {
 					<SettingsGroup id="connections-pay" title="When a plan hits its limit">
 						<LoadError subject="What pays at a plan's limit" error={payWith.error} reload={payWith.reload} />
 					</SettingsGroup>
-				) : cards === null && inputs !== null && limitRows(inputs, []).some(row => row.choosable) ? (
+				) : cards === null && inputs !== null && limitRows(inputs, [], limitContext).some(row => row.choosable) ? (
 					<SettingsGroup id="connections-pay" title="When a plan hits its limit">
 						<LimitsSkeleton />
 					</SettingsGroup>
