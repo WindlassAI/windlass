@@ -280,8 +280,9 @@ it("pays as the saved Pay with choice says: a Claude plan and a key, key only, C
 		"1 model on this key",
 	]);
 	// The plan pays for nothing: it says why plainly, links to the choice, and is not shown as a working connection.
-	expect(uses("plan-anthropic")).toEqual(["Claude Code is set to pay with your key only."]);
-	expect(row("plan-anthropic")?.querySelector(".conn-uses-action a")?.getAttribute("href")).toBe("#pay-claude");
+	// The statement and its control read together: the link goes to the plan's card under Pay with.
+	expect(uses("plan-anthropic")).toEqual(["Claude Code is set to pay with your key only. Change it under Pay with"]);
+	expect(row("plan-anthropic")?.querySelector(".conn-uses a")?.getAttribute("href")).toBe("#pay-claude");
 	expect(tag("plan-anthropic")).toBe("Not in use");
 	// A machine's Claude Code that pays as Hosted says the key, not the plan.
 	const [mac] = await client.user(ada).machines();
@@ -307,13 +308,13 @@ it("keeps a saved Plan only in view once the plan is gone, says nothing pays, an
 	render("/connections#claude-hosted");
 	await settle();
 	expect(runLine()).toBe(
-		"Nothing pays for Claude Code on its default model yet. Its Pay with choice leaves nothing to pay with: see Your connections above.",
+		"Nothing pays for Claude Code on its default model yet. Its Pay with choice leaves nothing to pay with: see its row above.",
 	);
 	// The key does not claim Claude Code, which its saved choice rules out; with no plan connected there is no card,
 	// so the key's row says it in full and lets the key pay again.
 	expect(uses("key-anthropic")).toEqual([
 		"Runs Windlass and OpenCode",
-		"Claude Code is set to pay with your plan only, and no Claude plan can pay. Connect it, or change what pays for it.",
+		"Claude Code is set to pay with your plan only, and no Claude plan can pay. Connect it, or change what pays for it here. Let your key pay for Claude Code too",
 		"1 model on this key",
 	]);
 	expect(host.querySelector("#pay-claude")).toBeNull();
@@ -567,7 +568,8 @@ it("says the ChatGPT plan pays only on the user's machines where plans are off, 
 	client = createMockClient({ pace: 0, machine: "none", plansOff: true });
 	render("/connections");
 	await settle();
-	expect(tag("plan-openai")).toBe("Connected");
+	// It pays for nothing the account can run now (no machine): not shown as a working connection.
+	expect(tag("plan-openai")).toBe("Not in use");
 	expect(uses("plan-openai")).toEqual(["Pays only on your own machines", "2 models on this plan"]);
 	expect(runLine()).toBe(
 		"Nothing pays for Windlass on GPT-6.1 Sol yet. Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or add a key.",
@@ -599,11 +601,11 @@ it("shows a Claude plan whose check Anthropic refused as connected but failed, a
 	expect(uses("plan-anthropic")).toEqual([
 		"Your Claude plan failed its last check, so it pays for nothing until a check passes. Check it again or reconnect it.",
 	]);
-	// Nothing that pays is connected yet: the section says what to connect rather than a line nothing pays for.
-	expect(runLine()).toBe("");
-	expect(section("runs")?.textContent).toContain(
-		"Your Claude plan failed its last check, so it pays for nothing until a check passes. Check it again or reconnect it above.",
+	// A run line like any other, for the plan's agent; the full sentence is on the plan's row only.
+	expect(runLine()).toBe(
+		"Nothing pays for Claude Code on its default model yet. Your Claude plan failed its last check: see its row above.",
 	);
+	expect(section("runs")?.textContent).not.toContain("so it pays for nothing");
 	expect(section("runs")?.textContent).not.toContain("Connect a plan");
 
 	// With an Anthropic key, the key pays: the plan is not usable, so it is not the key's plan to back up.

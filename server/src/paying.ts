@@ -6,6 +6,13 @@
  * (`machinePaysWith`) call the parts here, so the answer cannot drift from what runs; the Connections page and its
  * agreement test ask `whatPays` itself.
  *
+ * What `whatPays` does not model, so that nobody takes it for the whole launch: the profile a launch is asked for (it
+ * judges the place's profiles, the first that can run); Windlass with no model named (the caller names the model the
+ * server lists at the place); hosted OpenCode's "default" model, which the turn swaps for its catalog's default; the
+ * plan's parallel-turn cap (no turn is running) and the person's "use my key" this once (`keyOnce`); an item filed
+ * from another surface (`filer`); a turn pinned to a credential, or paused and resumed; demo accounts and environment
+ * builds, which pay for nothing; and which relayed key the runner picks for OpenCode's default model on a machine.
+ *
  * Browser-safe: it imports only the contract, pay-with.ts and the sandbox's harness and availability rules.
  */
 import type {
@@ -36,9 +43,12 @@ import {
 	chatgptPays,
 	hostedKeyMessage,
 	hostedPayer,
+	harnessName,
 	machineHarness,
+	machinePayerProblem,
 	planAllowedAt,
 	planProviders,
+	selectedKey,
 	windlassKeyModel,
 	windlassProvider,
 } from "./sandbox/harnesses.js";
@@ -310,13 +320,20 @@ export function hostedChatgptStep(
 	generation: string | null,
 	plansAllowed: boolean,
 ): "answer" | "unpaid" | "plan" {
-	if (answer && "pay" in answer.decision && answer.ref && !answer.ref.plan) return "answer";
+	if (answer && payWithChoseKey(answer)) return "answer";
 	if (!generation || !chatgptPays({ connected: true, plansAllowed }, false)) return "unpaid";
 	return answer ? "answer" : "plan";
 }
 
-/** Windlass's ChatGPT models on a machine (agent-session.ts `machineChatgptPlan`): the usable sign-in pays, whatever its health. */
-export const machineChatgptStep = (generation: string | null): "plan" | "unpaid" => (generation ? "plan" : "unpaid");
+/** Whether Pay with's answer is a key it chose to pay ("use my key" this once, or the rule), whatever the plan could do. */
+export const payWithChoseKey = (answer: Pick<TurnPayerAnswer, "decision" | "ref">): boolean =>
+	"pay" in answer.decision && !!answer.ref && !answer.ref.plan;
+
+/**
+ * Whether the ChatGPT sign-in pays for Windlass's ChatGPT models on a machine (agent-session.ts `machineChatgptPlan`):
+ * where it has a usable generation, whatever its health.
+ */
+export const machineChatgptPays = (generation: string | null): generation is string => !!generation;
 
 /**
  * Whether Pay with decides a machine agent's turns, read from the machine as the server lists it (`listedHarness`):
@@ -330,7 +347,7 @@ export const listedPaysWith = (entry: { paysWith?: true } | undefined): boolean 
  * the launch passes (user.ts `createSession`: Windlass's `windlassCredentials`; a hosted agent the plans and keys that
  * pay on Hosted, with no Pay with; a machine agent the machine as the server lists it), then Windlass's model's payer
  * (`windlassRefusal`), then the turn's start: Pay with (`turnPayerDecision`), Windlass's ChatGPT models by
- * `hostedChatgptStep` / `machineChatgptStep`, a machine agent with a login of its own by that login. A place "machine"
+ * `hostedChatgptStep` / `machineChatgptPays`, a machine agent with a login of its own by that login. A place "machine"
  * with no machine judges what pays through the platform there: the turn only.
  */
 export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
@@ -399,8 +416,7 @@ export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
 		if (provider) return account.keys.some(k => k.ok && k.provider === provider) ? { pays: { provider } } : unpaid();
 		// The sign-in's usable generation (credentials/plans.ts `planGeneration` on a machine: the usable row).
 		const generation = signIn.connected ? "usable" : null;
-		if (onMachine)
-			return machineChatgptStep(generation) === "plan" ? { pays: { provider: "openai", plan: true } } : unpaid();
+		if (onMachine) return machineChatgptPays(generation) ? { pays: { provider: "openai", plan: true } } : unpaid();
 		const answer = turn();
 		const step = hostedChatgptStep(answer, generation, account.plansAllowed);
 		if (step === "unpaid") return unpaid();
@@ -409,9 +425,24 @@ export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
 
 	if (place.kind === "hosted") return fromTurn(account, agent, model, false, turn());
 
-	// A machine agent with a login of its own there pays with it; Pay with decides for a plan agent with none.
+	// Pay with decides for a plan agent with no login of its own there (`listedPaysWith`).
 	const entry = machine?.harnesses?.find(h => h.id === agent);
-	if (machine && !listedPaysWith(entry)) return { pays: "machine" };
-	if (!PAY_WITH_HARNESSES.includes(agent)) return refused("Nothing connected can pay for this agent here.", "launch");
+	if (machine && entry && !listedPaysWith(entry)) {
+		// Any other agent, as the turn decides it (agent-session.ts `turnCredential`): its sign-in there must be able to
+		// run the model (`machinePayerProblem`, which a person's session reaches where the launch does not judge the
+		// sign-in); a Settings key relayed there pays for the provider the model names; else its own sign-in.
+		const keys = entry.platformKeys ?? [];
+		const problem = machinePayerProblem(entry, model, keys, origin === "item" ? machine.name : undefined);
+		if (problem) return refused(problem, "turn");
+		const provider =
+			selectedKey(agent, model, keys) ??
+			// OpenCode on its default model with no login of its own there: the runner picks one of the relayed keys'
+			// providers (`openCodeDefault`); which one is the runner's, so the first is said.
+			(agent === "opencode" && model === "default" && !entry.machineSignIns?.length ? keys[0] : undefined);
+		return provider ? { pays: { provider } } : { pays: "machine" };
+	}
+	// No machine named, or the agent not on it: what pays through the platform on a machine, the turn's rule alone.
+	if (!PAY_WITH_HARNESSES.includes(agent))
+		return refused(`${harnessName(agent)} pays with its own sign-in on a machine, which none here has.`, "turn");
 	return fromTurn(account, agent, model, true, turn());
 }

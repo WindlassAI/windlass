@@ -6,8 +6,10 @@
  * (`connections-shared.golden.json`, written from `origin/fix/refuse-at-launch`). The Connections page has its own
  * library (lib/connections-page.ts) and is not in here.
  *
- * To record again (only when a change to those screens is meant): `WLP_WRITE_GOLDEN=1 npx vitest run
- * src/lib/connections-shared.test.ts`.
+ * A temporary guard, for this change only: the follow-up that brings Pay with to the launch and the default changes
+ * these outputs on purpose, and replaces this recording with assertions against the server's own answer
+ * (paying.ts `whatPays`). Until then, record again only when a change to those screens is meant:
+ * `WLP_WRITE_GOLDEN=1 npx vitest run src/lib/connections-shared.test.ts`.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import type {

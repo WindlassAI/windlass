@@ -349,7 +349,7 @@ export function accountCell(
 }
 
 /** An agent on Hosted (`accountCell`). */
-export const hostedCell = (harness: HarnessId, inputs: ConnectionInputs, now = Date.now()) =>
+export const pageHostedCell = (harness: HarnessId, inputs: ConnectionInputs, now = Date.now()) =>
 	accountCell(harness, "hosted", inputs, now);
 
 /** How a machine's agent signs in there, in a few words. */
@@ -438,13 +438,13 @@ export function machineCell(
  * login kept on the machine). `paying`: something does pay; else `words` say why nothing can. Null where the agent
  * is not on that machine.
  */
-export function paidByWords(
+export function pagePaidByWords(
 	harness: HarnessId,
 	place: "hosted" | MachineSummary,
 	inputs: ConnectionInputs,
 	now = Date.now(),
 ): { words: string; paying: boolean } | null {
-	const cell = place === "hosted" ? hostedCell(harness, inputs, now) : machineCell(harness, place, inputs, now);
+	const cell = place === "hosted" ? pageHostedCell(harness, inputs, now) : machineCell(harness, place, inputs, now);
 	switch (cell.state) {
 		case "plan":
 			return { words: cell.detail?.startsWith("Key ") ? `${cell.label} · key as backup` : cell.label, paying: true };
@@ -468,7 +468,7 @@ export function paidByWords(
 }
 
 /** Whether any agent can run anywhere yet: a plan, a checked key, the ChatGPT sign-in, or a machine's signed-in agent. */
-export function anyAgentConnected(inputs: ConnectionInputs, machines: readonly MachineSummary[]): boolean {
+export function pageAnythingConnected(inputs: ConnectionInputs, machines: readonly MachineSummary[]): boolean {
 	return (
 		inputs.chatgpt ||
 		hostedCredentialsFrom(inputs).length > 0 ||
@@ -505,19 +505,21 @@ export function runPayer(
 	now = Date.now(),
 ): RunPayer {
 	if (place === null) return { paid: null, row: null };
-	const cell = place === "hosted" ? hostedCell(agent, inputs, now) : machineCell(agent, place, inputs, now);
-	if (place !== "hosted" && !cell.account) return { paid: paidByWords(agent, place, inputs, now), row: null };
+	const cell = place === "hosted" ? pageHostedCell(agent, inputs, now) : machineCell(agent, place, inputs, now);
+	if (place !== "hosted" && !cell.account) return { paid: pagePaidByWords(agent, place, inputs, now), row: null };
 	const where = place === "hosted" ? "hosted" : "machine";
 	const payer = paidBy(agent, model ?? undefined, where, inputs, now);
 	if (payer) return { paid: { words: payerName(payer), paying: true }, row: rowOf(payer) };
 	// Why, for this model, in the server's words: a cell judges the agent's default, which can differ. A Pay with choice
 	// is said in full on the row it sets aside; the line refers to it.
 	const unpaid = whyUnpaid(agent, model ?? undefined, place, inputs, now);
-	if (unpaid?.cause === "choice")
-		return {
-			paid: { words: "Its Pay with choice leaves nothing to pay with: see Your connections above", paying: false },
-			row: null,
-		};
+	// Its control is the plan's card under Pay with where the plan can pay there; else the row it sets aside.
+	if (unpaid?.cause === "choice") {
+		const [provider] = planProviders(agent);
+		const card = provider && usablePlan(provider, where, inputs);
+		const see = card ? "change it under Pay with below" : "see its row above";
+		return { paid: { words: `Its Pay with choice leaves nothing to pay with: ${see}`, paying: false }, row: null };
+	}
 	const why = unpaid?.words ?? cell.why;
 	return {
 		paid: { words: why ?? clause(hostedKeyMessage(agent, model ?? undefined, inputs.plans.allowed)), paying: false },

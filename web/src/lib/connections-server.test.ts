@@ -23,7 +23,7 @@ import { connectedDefault } from "../../../server/src/sandbox/connected-default.
 import { listedHarness, planAllowedAt, windlassModels } from "../../../server/src/sandbox/harnesses.js";
 import { connectionInputsOf } from "../state/connections";
 import { HARNESS_DISPLAY_ORDER } from "./acp";
-import { type ConnectionInputs, hostedCell, machineCell, pageInputsOf, paidBy, runPayer } from "./connections-page";
+import { type ConnectionInputs, pageHostedCell, machineCell, pageInputsOf, paidBy, runPayer } from "./connections-page";
 import { credentialRows } from "./connection-rows";
 
 const HOUR = 60 * 60 * 1000;
@@ -313,7 +313,7 @@ const machinesOf = (f: Fixture) => f.machines.map(report => listedFor(f.account,
 /** What the page says pays for `harness` at a place, in the same terms. */
 function pageSays(harness: HarnessId, f: Fixture, place: "hosted" | MachineSummary): string {
 	const inputs = inputsOf(f);
-	const cell = place === "hosted" ? hostedCell(harness, inputs, NOW) : machineCell(harness, place, inputs, NOW);
+	const cell = place === "hosted" ? pageHostedCell(harness, inputs, NOW) : machineCell(harness, place, inputs, NOW);
 	if (cell.state === "machine") return "machine";
 	if (cell.state !== "plan" && cell.state !== "key") return "nothing";
 	const payer = paidBy(harness, undefined, place === "hosted" ? "hosted" : "machine", inputs, NOW);
@@ -330,7 +330,8 @@ describe("the page says what the server would do", () => {
 				// A plan the item waits for is badged as limited on the page.
 				if ("waits" in server) {
 					const inputs = inputsOf(f);
-					const cell = place === "hosted" ? hostedCell(harness, inputs, NOW) : machineCell(harness, place, inputs, NOW);
+					const cell =
+						place === "hosted" ? pageHostedCell(harness, inputs, NOW) : machineCell(harness, place, inputs, NOW);
 					expect([harness, where, cell.badge?.tone]).toEqual([harness, where, "warn"]);
 				}
 			}

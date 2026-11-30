@@ -179,7 +179,7 @@ import {
 	PlanWaitError,
 } from "./agent-session/common.js";
 import type { PayerAnswer } from "./user-payer.js";
-import { hostedChatgptStep, machineChatgptStep, machinePaysWith } from "../paying.js";
+import { hostedChatgptStep, machineChatgptPays, machinePaysWith, payWithChoseKey } from "../paying.js";
 import { readSecrets, sessionRedactor } from "./agent-session/secrets.js";
 import { childSetupSeed } from "./agent-session/setup.js";
 import {
@@ -353,8 +353,8 @@ async function chatgptPlanCredential(
 	if (meta.demo || meta.environmentBuild) return { model };
 	const answer = await userActor(c, meta.uid).internalTurnPayer({ sessionId: meta.sessionId, model, keyOnce });
 	// The key Pay with chose ("use my key" this once, or the rule) pays whether or not the plan could (paying.ts
-	// `hostedChatgptStep`, which the Connections page reads too).
-	if (answer && hostedChatgptStep(answer, null, false) === "answer") return payerCredential(meta, answer, model);
+	// `payWithChoseKey`, the first step of `hostedChatgptStep`, which the Connections page reads too).
+	if (answer && payWithChoseKey(answer)) return payerCredential(meta, answer, model);
 	const ref = { provider: "openai", plan: true } as const;
 	// The sign-in, whether or not it may pay on Hosted; `chatgptPays` decides, as for the default and at launch.
 	const generation = await modelKeyActor(c, meta.uid).internalCredentialGeneration(ref, true);
@@ -395,7 +395,7 @@ async function machineChatgptPlan(c: Ctx, meta: SessionMeta, model: string): Pro
 	if (meta.demo || meta.environmentBuild) return { model };
 	const ref = { provider: "openai", plan: true } as const;
 	const generation = await modelKeyActor(c, meta.uid).internalCredentialGeneration(ref, true);
-	if (machineChatgptStep(generation) === "unpaid" || !generation) throw await windlassUnpaid(c, meta, model);
+	if (!machineChatgptPays(generation)) throw await windlassUnpaid(c, meta, model);
 	return { model, key: { ...ref, generation } };
 }
 

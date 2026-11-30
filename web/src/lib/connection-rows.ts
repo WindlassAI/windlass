@@ -134,7 +134,8 @@ export function credentialRows(
 			backupFor: [],
 			models: checked && connected?.models?.length ? connected.models.length : null,
 			setAside: aside.length ? { agents: aside, payWith: "key" } : null,
-			idle: checked && !runs.length && !onMachines.length && !(machineOnly && (inputs.machinesOffered ?? true)),
+			// Green only where it pays for something the account can run now: on Hosted, or on a machine it has.
+			idle: checked && !runs.length && !onMachines.length,
 		});
 	}
 	for (const provider of KEY_ORDER) {

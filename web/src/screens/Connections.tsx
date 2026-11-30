@@ -6,10 +6,10 @@
  * and Settings → Models overrides it. A link names a row as the fragment (`/connections#plan-openai`); an agent's Hosted
  * anchor (`#codex-hosted`) lands on the plan or key that pays or would pay for it.
  */
-import { type HarnessId, type MachineSummary, type PlanProvider } from "@contract";
+import { type HarnessId, type MachineSummary, PLAN_NAMES, type PlanProvider } from "@contract";
 import { useEffect, useRef } from "react";
 import type { ResolvedRun } from "../../../server/src/factory/resolve-run";
-import { payWithLeavesNothing, planCheckFailed, PAY_WITH_HARNESSES } from "../../../server/src/pay-with.js";
+import { PAY_WITH_HARNESSES, payWithLeavesNothing } from "../../../server/src/pay-with.js";
 import { planProviders, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { ChatgptPlan } from "../components/ChatgptPlan";
 import { ClaudePlan } from "../components/ClaudePlan";
@@ -27,7 +27,7 @@ import {
 	type CredentialRowId,
 	connectionsOf,
 	hostedCredentialsFrom,
-	anyAgentConnected,
+	pageAnythingConnected,
 	runLine,
 	pageInputsOf,
 	runPayer,
@@ -71,32 +71,34 @@ function UsedBy({
 	const harness = aside?.agents[0];
 	const card = !!harness && !!limits?.some(one => one.choosable && one.harness === harness);
 	const short = aside ? setAsideWords(aside) : null;
-	const said = (part: string) =>
-		aside && harness && part === short && !card ? payWithLeavesNothing(harness, aside.payWith, "") : part;
+	/** A part as shown: the Pay with statement carries its action, so the two read together. */
+	const shown = (part: string) => {
+		if (!aside || !harness || part !== short) return part;
+		return card ? (
+			<>
+				{part}{" "}
+				<a className="link" href={`#pay-${harness}`}>
+					Change it under Pay with
+				</a>
+			</>
+		) : (
+			<>
+				{payWithLeavesNothing(harness, aside.payWith, " here")}{" "}
+				<button type="button" className="link" onClick={() => onLetPay(harness)}>
+					Let your {aside.payWith === "plan" ? "key" : "plan"} pay for {HARNESS_NAMES[harness]} too
+				</button>
+			</>
+		);
+	};
 	return (
-		<>
-			<p className="conn-uses">
-				<span>{said(words.used)}</span>
-				{words.also.map(part => (
-					<span key={part} className="conn-uses-also">
-						{said(part)}
-					</span>
-				))}
-			</p>
-			{aside && harness ? (
-				<p className="conn-uses-action">
-					{card ? (
-						<a className="link" href={`#pay-${harness}`}>
-							Change what pays for {HARNESS_NAMES[harness]}
-						</a>
-					) : (
-						<button type="button" className="link" onClick={() => onLetPay(harness)}>
-							Let your {aside.payWith === "plan" ? "key" : "plan"} pay for {HARNESS_NAMES[harness]} too
-						</button>
-					)}
-				</p>
-			) : null}
-		</>
+		<p className="conn-uses">
+			<span>{shown(words.used)}</span>
+			{words.also.map(part => (
+				<span key={part} className="conn-uses-also">
+					{shown(part)}
+				</span>
+			))}
+		</p>
 	);
 }
 
@@ -216,7 +218,7 @@ function useRunNow(
 		return { state: "problem", problem: `Your defaults could not be read: ${account.error}`, retry: account.reload };
 	const list = machines ? machines.list : [];
 	if (reads.pending || !inputs || !list || !payWith.choices) return { state: "loading" };
-	if (!anyAgentConnected(inputs, list)) {
+	if (!pageAnythingConnected(inputs, list)) {
 		const failed = inputs.plans.allowed ? inputs.plans.plans.find(plan => !plan.ok) : undefined;
 		return { state: "none", failed: failed?.provider ?? null };
 	}
@@ -266,14 +268,26 @@ function RunsYourWork({ now }: { now: RunNow }) {
 		</a>
 	);
 	// A connected plan whose check failed is why nothing pays: the server's sentence for it says what to do.
-	if (now.state === "none" && now.failed)
-		return (
-			<p className="conn-runs" data-state="none">
-				Nothing pays for{" "}
-				{HARNESS_NAMES[PAY_WITH_HARNESSES.find(one => planProviders(one).includes(now.failed!)) ?? "windlass"]} yet.{" "}
-				{planCheckFailed(now.failed, " above")} To pick an agent yourself, use {settingsLink}.
-			</p>
+	// A connected plan whose check failed is why nothing pays: a run line like any other, for that plan's agent, which
+	// refers to the plan's row, where the full sentence is.
+	if (now.state === "none" && now.failed) {
+		const agent = PAY_WITH_HARNESSES.find(one => planProviders(one).includes(now.failed!)) ?? "windlass";
+		const line = runLine(
+			{ agent, model: "its default model", place: null },
+			{ words: `Your ${PLAN_NAMES[now.failed]} failed its last check: see its row above`, paying: false },
 		);
+		return (
+			<div className="conn-runs" data-agent={agent}>
+				<p className="conn-runs-line">
+					<AgentGlyph harness={agent} size={14} />
+					<span>{line}</span>
+				</p>
+				<p className="conn-runs-note">
+					Picked from what you connected. Change it in {settingsLink}, or for one item when you start it.
+				</p>
+			</div>
+		);
+	}
 	if (now.state === "none")
 		return (
 			<p className="conn-runs" data-state="none">
