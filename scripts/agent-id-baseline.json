@@ -1,0 +1,218 @@
+{
+	"cli/src/main.ts": {
+		"target !== \"claude\"": 1
+	},
+	"runner/src/claude-relay.ts": {
+		"harness === \"opencode\"": 1
+	},
+	"runner/src/docker-executor.ts": {
+		"b.harness === \"claude\"": 1,
+		"b.harness === \"opencode\"": 1,
+		"harness === \"claude\"": 1
+	},
+	"runner/src/main.ts": {
+		"agents.includes(\"claude\")": 1,
+		"agents.includes(\"opencode\")": 1,
+		"id === \"opencode\"": 1,
+		"values.harness?.includes(\"claude\")": 1,
+		"values.harness?.includes(\"codex\")": 1,
+		"values.harness?.includes(\"opencode\")": 1
+	},
+	"runner/src/opencode-providers.ts": {
+		"id === \"opencode\"": 1
+	},
+	"runner/src/session.ts": {
+		"basename(op.args.argv[0] ?? \"\") === \"windlass\"": 1,
+		"box.harness === \"claude\"": 1,
+		"box.harness === \"opencode\"": 1,
+		"harness === \"windlass\"": 1
+	},
+	"runner/src/setup-run.ts": {
+		"agent !== \"opencode\"": 2
+	},
+	"runner/src/setup-wizard.ts": {
+		"mode.section === \"opencode\"": 1
+	},
+	"server/src/actors/agent-session.ts": {
+		"h.id === \"codex\"": 1,
+		"harness === \"opencode\"": 2,
+		"harness === \"windlass\"": 2,
+		"meta.harness !== \"windlass\"": 2,
+		"meta.harness === \"codex\"": 1,
+		"offered.id === \"codex\"": 1
+	},
+	"server/src/actors/agent-session/questions.ts": {
+		"(meta.harness ?? \"windlass\") === \"windlass\"": 1,
+		"meta.harness !== \"windlass\"": 1
+	},
+	"server/src/actors/internal.ts": {
+		"(harness ?? \"windlass\") === \"windlass\"": 1,
+		"session.harness !== \"windlass\"": 1
+	},
+	"server/src/actors/user-environments.ts": {
+		"(s.harness ?? \"windlass\") === \"windlass\"": 1
+	},
+	"server/src/actors/user-items.ts": {
+		"run.agent !== \"windlass\"": 1,
+		"run.agent === \"windlass\"": 2,
+		"session.harness === \"windlass\"": 1
+	},
+	"server/src/actors/user-machines.ts": {
+		"input.id !== \"claude\"": 1,
+		"input.id !== \"codex\"": 1,
+		"input.id !== \"opencode\"": 1
+	},
+	"server/src/actors/user.ts": {
+		"location.harness === \"windlass\"": 1,
+		"session.harness !== \"windlass\"": 3
+	},
+	"server/src/actors/work-item.ts": {
+		"settings.harness === \"windlass\"": 1
+	},
+	"server/src/factory/blueprint.ts": {
+		"resolveRun(item.context, \" \").agent !== \"windlass\"": 1
+	},
+	"server/src/factory/budget.ts": {
+		"harness === \"windlass\"": 1
+	},
+	"server/src/factory/change.ts": {
+		"harness === \"opencode\"": 1,
+		"harness === \"windlass\"": 2,
+		"job.task.resolved?.agent === \"codex\"": 1
+	},
+	"server/src/factory/default-place.ts": {
+		"harness === \"windlass\"": 2
+	},
+	"server/src/factory/placement.ts": {
+		"harness !== \"windlass\"": 1,
+		"harness === \"windlass\"": 3,
+		"limit.harness === \"windlass\"": 1,
+		"subtaskHarness(task) === \"windlass\"": 1
+	},
+	"server/src/factory/resolve-run.ts": {
+		"agent === \"windlass\"": 2
+	},
+	"server/src/model-relay-route.ts": {
+		"token.harness === \"claude\"": 1
+	},
+	"server/src/runner/control.ts": {
+		"v.id !== \"codex\"": 1,
+		"v.id === \"codex\"": 1
+	},
+	"server/src/sandbox/harness.ts": {
+		"id === \"windlass\"": 1
+	},
+	"server/src/sandbox/profiles.ts": {
+		"harness !== \"windlass\"": 1,
+		"harness === \"claude\"": 1,
+		"harness === \"codex\"": 1,
+		"harness === \"opencode\"": 1
+	},
+	"server/src/sandbox/sandboxes.ts": {
+		"harness === \"codex\"": 1
+	},
+	"server/src/sandbox/snapshot-key.ts": {
+		"harness === \"windlass\"": 1
+	},
+	"server/src/sandbox/token-file.ts": {
+		"key.harness === \"windlass\"": 1
+	},
+	"server/src/sandbox/turn.ts": {
+		"checkpoint.harness !== \"windlass\"": 1,
+		"input.reattach?.harness === \"windlass\"": 2
+	},
+	"server/src/usage.ts": {
+		"harness === \"windlass\"": 1
+	},
+	"web/src/components/AgentLogos.tsx": {
+		"case \"opencode\":": 1
+	},
+	"web/src/components/ItemRow.tsx": {
+		"item.agent.harness !== \"windlass\"": 1
+	},
+	"web/src/components/ItemTable.tsx": {
+		"harness === \"windlass\"": 1
+	},
+	"web/src/components/ModelPicker.tsx": {
+		"harness === \"windlass\"": 1
+	},
+	"web/src/components/RunSettings.tsx": {
+		"agent !== \"windlass\"": 1,
+		"builder === \"windlass\"": 1,
+		"run.agent !== \"windlass\"": 1,
+		"run.agent === \"windlass\"": 2
+	},
+	"web/src/components/SidePanel.tsx": {
+		"summary.harness !== \"windlass\"": 1,
+		"summary.harness === \"codex\"": 1,
+		"summary.harness === \"opencode\"": 1
+	},
+	"web/src/components/StartComposer.tsx": {
+		"h.id === \"codex\"": 1,
+		"harness !== \"windlass\"": 1,
+		"harness === \"codex\"": 1,
+		"harness === \"windlass\"": 5,
+		"wantedHarness !== \"windlass\"": 2,
+		"wantedHarness === \"windlass\"": 1
+	},
+	"web/src/components/TrayControls.tsx": {
+		"harness === \"windlass\"": 1
+	},
+	"web/src/components/ui/Pill.tsx": {
+		"case \"claude\":": 1,
+		"case \"codex\":": 1,
+		"case \"opencode\":": 1
+	},
+	"web/src/lib/acp.ts": {
+		"harness.id === \"opencode\"": 1,
+		"id !== \"windlass\"": 1,
+		"summary.harness === \"windlass\"": 1
+	},
+	"web/src/lib/connections.ts": {
+		"entry.id === \"claude\"": 1,
+		"harness === \"windlass\"": 4
+	},
+	"web/src/lib/item-agent.ts": {
+		"agent.harness === \"claude\"": 1
+	},
+	"web/src/lib/models.ts": {
+		"entry.id === \"opencode\"": 1,
+		"harness === \"claude\"": 1,
+		"harness === \"windlass\"": 1
+	},
+	"web/src/lib/run.ts": {
+		"planner === \"windlass\"": 1
+	},
+	"web/src/lib/subtask-agents.ts": {
+		"harness === \"windlass\"": 2
+	},
+	"web/src/lib/timeline.ts": {
+		"case \"windlass\":": 1
+	},
+	"web/src/screens/FeaturePlan.tsx": {
+		"choice.id === \"claude\"": 1,
+		"task.resolved.agent === \"windlass\"": 1
+	},
+	"web/src/screens/Item.tsx": {
+		"view.agent.harness !== \"windlass\"": 1
+	},
+	"web/src/screens/Items.tsx": {
+		"agent === \"windlass\"": 3,
+		"agentRun.agent === \"windlass\"": 1
+	},
+	"web/src/screens/Machines.tsx": {
+		"info.runnerHarnesses?.includes(\"claude\")": 1,
+		"info.runnerHarnesses?.includes(\"codex\")": 1,
+		"info.runnerHarnesses?.includes(\"opencode\")": 1
+	},
+	"web/src/screens/Session.tsx": {
+		"state.summary.harness !== \"windlass\"": 1,
+		"summary.harness !== \"windlass\"": 1
+	},
+	"web/src/site/Landing.tsx": {
+		"agent.id === \"windlass\"": 1,
+		"id === \"claude\"": 1,
+		"id === \"codex\"": 1,
+		"id === \"opencode\"": 1
+	}
+}

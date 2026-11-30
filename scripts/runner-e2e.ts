@@ -2548,10 +2548,17 @@ async function main(): Promise<void> {
 				pausedItemServer = true;
 			}
 			await machineIs("online");
+			// The machine's actor is online before it has told the user's list, which is what filing reads: an item filed
+			// in between waits for its place and has no session yet.
+			await until("the user's list to show the machine online", async () =>
+				(await user.machines()).some(
+					m => m.machineId === place.machineId && m.status === "online" && m.commandSandbox !== null,
+				),
+			);
 		};
-		const startPausedItem = (title: string, body: string) => {
+		const startPausedItem = async (title: string, body: string) => {
 			const repo = [...github.repositories.values()].find(r => r.name === "harbor")!;
-			return user.createItem({
+			const item = await user.createItem({
 				mode: "single",
 				title,
 				body,
@@ -2560,6 +2567,8 @@ async function main(): Promise<void> {
 				place,
 				start: true,
 			});
+			assert(!item.awaitingPlace, "the item was filed waiting for its place, so it has no session yet");
+			return item;
 		};
 		for (const scenario of [
 			"restart offline",
