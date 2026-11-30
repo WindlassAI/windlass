@@ -110,7 +110,8 @@ def write(path, entries):
         f.writelines(f"{k}=\x27{v}\x27\n" for k, v in entries.items() if v != "")
 write(run + "/drill.env", stack)
 write(run + "/drill.server.env", rings)
-print(c["name"], c["volumes"]["engine-data"]["name"], engine["ports"][0]["published"],
+# A source on a host directory (SELFHOST_DATA_DIR) has no engine volume.
+print(c["name"], (c.get("volumes") or {}).get("engine-data", {}).get("name") or "-", engine["ports"][0]["published"],
       server["ports"][0]["published"], engine["image"], server["image"], sep="\n")
 ' "$run" "$drill_project" "$http_port" "$gateway_port")
 [[ ${#src[@]} == 6 ]] || fail "could not read the source stack"
