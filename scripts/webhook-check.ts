@@ -181,14 +181,21 @@ async function testNode() {
 			: githubIntake(c, trigger, makeSession);
 	let cancelDuringPlacement: string | null = null;
 	itemActions.internalDefaultBuilder = (c, input, makeSession) =>
-		placeBuilder(c, input, async (...args) => {
-			const session = await makeSession(...args);
-			if (input.id === cancelDuringPlacement) {
-				cancelDuringPlacement = null;
-				await itemActor(c, c.key[0], input.id).internalAct({ action: { kind: "cancel" }, by: "platform" });
-			}
-			return session;
-		});
+		placeBuilder(
+			c,
+			input,
+			Object.assign(
+				async (...args: Parameters<typeof makeSession>) => {
+					const session = await makeSession(...args);
+					if (input.id === cancelDuringPlacement) {
+						cancelDuringPlacement = null;
+						await itemActor(c, c.key[0], input.id).internalAct({ action: { kind: "cancel" }, by: "platform" });
+					}
+					return session;
+				},
+				{ accountModels: makeSession.accountModels },
+			),
+		);
 	Object.assign(user.config.actions!, {
 		checkCancelDuringPlacement: (c: UserCtx, id: string) => {
 			requireServiceFor(c, "call");

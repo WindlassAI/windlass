@@ -886,17 +886,17 @@ test("a saved model and effort that a place's list does not take give way there;
 	for (const layer of ["account", "repository"] as const) {
 		const context = { [layer]: saved, item: { place: "hosted" as const } };
 		// The run at the place (`runFor`): the saved model goes, and the effort saved with it.
-		const run = runFor(context, "builder", hosted);
+		const run = runFor(context, "builder", hosted, "hosted");
 		assert.deepEqual([run.model, run.effort], [null, null], layer);
 		// The same rule on a run whose layers are gone (`runAtPlace`) agrees.
 		const stored = runAtPlace(resolveRun(context, "builder"), hosted);
 		assert.deepEqual([stored.model, stored.effort], [null, null], layer);
 		// On a machine the sign-in pays: the saved model and effort run as saved.
-		const there = runFor({ [layer]: saved, item: { place: { machine: "m" } } }, "builder", account);
+		const there = runFor({ [layer]: saved, item: { place: { machine: "m" } } }, "builder", account, "machine");
 		assert.deepEqual([there.model, there.effort], ["gpt-6.1-sol", "high"], layer);
 	}
 	// A saved effort alone, which the key's model does not take, is dropped, not refused.
-	const effortOnly = runFor({ account: { effort: "high" } }, "builder", hosted);
+	const effortOnly = runFor({ account: { effort: "high" } }, "builder", hosted, "hosted");
 	assert.equal(effortOnly.effort, null);
 	// An effort the person chose for this item stays, and launch refuses it in words.
 	const chosen = runAtPlace(resolveRun({ account: saved, item: { effort: "high" } }, "builder"), hosted);
@@ -948,7 +948,7 @@ test("every role's run at a place is held to that place's list: reviewer, critic
 	const accounts = { effortOnly: { effort: "high" }, chatgptModel: { model: "gpt-6.1-sol", effort: "high" } };
 	for (const [name, saved] of Object.entries(accounts))
 		for (const role of ["reviewer", "critic", "setup", "builder"] as const) {
-			const run = runFor({ account: saved, item: { place: "hosted" } }, role, hosted);
+			const run = runFor({ account: saved, item: { place: "hosted" } }, role, hosted, "hosted");
 			assert.deepEqual([run.model, run.effort], [null, null], `${name} ${role}`);
 			// Its session runs Hosted's default, the key's model, with no effort to refuse (`makeSession` checks one given).
 			assert.ok(hosted.models.some(m => m.id === (run.model ?? hosted.defaultModel)));
@@ -957,14 +957,24 @@ test("every role's run at a place is held to that place's list: reviewer, critic
 	// (a) An unoffered repository model gives way to the account's offered one, not to the place's default.
 	const account = windlassModels({ ...standInModels("unavailable"), source: "account", fetchedAt: 1 }, [key]);
 	const keyModel = "anthropic/claude-sonnet-5";
-	const a = runFor({ account: { model: keyModel }, repository: { model: "gpt-6.1-sol" } }, "builder", hosted);
+	const a = runFor({ account: { model: keyModel }, repository: { model: "gpt-6.1-sol" } }, "builder", hosted, "hosted");
 	assert.equal(a.model, keyModel);
 	// (b) A saved effort goes with its unoffered saved model, though the model chosen on the item would take it; an
 	// effort set on the item stays.
 	const reasoning = { ...account, models: account.models.map(m => ({ ...m, efforts: ["high"] })) };
-	const b = runFor({ account: { model: "gone", effort: "high" }, item: { model: keyModel } }, "builder", reasoning);
+	const b = runFor(
+		{ account: { model: "gone", effort: "high" }, item: { model: keyModel } },
+		"builder",
+		reasoning,
+		"hosted",
+	);
 	assert.deepEqual([b.model, b.effort], [keyModel, null]);
-	const own = runFor({ account: { model: "gone" }, item: { model: keyModel, effort: "high" } }, "builder", reasoning);
+	const own = runFor(
+		{ account: { model: "gone" }, item: { model: keyModel, effort: "high" } },
+		"builder",
+		reasoning,
+		"hosted",
+	);
 	assert.deepEqual([own.model, own.effort], [keyModel, "high"]);
 
 	// With no list at approval, a part inheriting a saved ChatGPT model sent to Hosted is not refused for good: launch
@@ -987,4 +997,43 @@ test("every role's run at a place is held to that place's list: reviewer, critic
 		{ machines: [], hostedProfiles: ["docker-hardened"], hostedCredentials: [key], connections, defaults: feature },
 	);
 	assert.ok(!("permanent" in unread && unread.permanent), JSON.stringify(unread));
+});
+
+test("a review role's saved effort is held beside its saved review model, and a part keeps its saved model elsewhere", async () => {
+	const { standInModels, unpaidPlanModels } = await import("../account-models.js");
+	const { windlassModels } = await import("./harnesses.js");
+	const { runFor } = await import("../factory/resolve-run.js");
+	const { shownPartRun } = await import("../factory/placement.js");
+	// Two key models that take "high", one for building and one for reviewing, saved in either layer.
+	const list = {
+		source: "account" as const,
+		defaultModel: "k",
+		fetchedAt: 1,
+		models: ["k", "k2"].map(id => ({ id, name: null, efforts: ["low", "high"] })),
+	};
+	for (const layer of ["account", "repository"] as const) {
+		const saved = { model: "k", effort: "low", reviewModel: "k2", reviewEffort: "high" };
+		for (const role of ["planner", "reviewer", "critic"] as const) {
+			const run = runFor({ [layer]: saved }, role, list, "hosted");
+			assert.deepEqual([run.model, run.effort], ["k2", "high"], `${layer} ${role}`);
+		}
+		const build = runFor({ [layer]: saved }, "builder", list, "hosted");
+		assert.deepEqual([build.model, build.effort], ["k", "low"], `${layer} builder`);
+	}
+
+	// A part whose feature saves a ChatGPT model and effort, with plans off on Hosted: shown on Hosted, the saved
+	// model gives way; placed again for a machine alternative, the saved model and effort run there as saved.
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	const account = windlassModels({ ...standInModels("unavailable"), source: "account", fetchedAt: 1 }, [key]);
+	const models = { windlass: account, windlassHosted: unpaidPlanModels(false, false, [key])! };
+	const context = { account: { model: "gpt-6.1-sol", effort: "high" }, item: { place: "hosted" as const } };
+	const task = { key: "t", agent: { harness: "windlass" as const } } as never;
+	const hosted = shownPartRun(context, task, models);
+	assert.deepEqual([hosted.model, hosted.effort], [null, null]);
+	const machine = shownPartRun(
+		context,
+		{ ...(task as object), place: { prefer: "m_mac", reason: "" } } as never,
+		models,
+	);
+	assert.deepEqual([machine.model, machine.effort], ["gpt-6.1-sol", "high"]);
 });

@@ -671,10 +671,10 @@ export function hostedCatalog(
 export const unpaidTurn = (id: HarnessId) =>
 	`Nothing was handed to this ${harnessName(id)} turn to pay for its model: check what is connected on Connections.`;
 
-/** The reason a hosted agent is disabled in a picker. A plan is offered only where the user may pay with plans. */
 /** Hosted has no isolation an agent with its own models can use here, whatever pays for it. */
 export const NO_HOSTED_PROFILE = "This deployment has no supported hosted profile.";
 
+/** The reason a hosted agent is disabled in a picker. A plan is offered only where the user may pay with plans. */
 export function hostedAgentProblem(
 	id: AcpProfile["id"],
 	credentials: readonly HostedCredential[] | null,

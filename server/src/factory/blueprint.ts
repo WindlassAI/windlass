@@ -28,6 +28,8 @@ import {
 	machineSlots,
 	placementRetryAt,
 	type PlacementInventory,
+	shownPartRun,
+	shownRunAt,
 } from "./placement.js";
 import { answeredWords, choice } from "./answered.js";
 import { feedbackWords } from "./feedback.js";
@@ -373,6 +375,8 @@ function recordRun(item: FactoryItem, fact: Extract<Fact, { kind: "turn_started"
 
 function apply(c: Change, fact: Fact): boolean {
 	const { item } = c;
+	const models = "inventory" in fact ? fact.inventory?.models : undefined;
+	if (models) item.windlassModels = { windlass: models.windlass, windlassHosted: models.windlassHosted };
 	if (fact.kind === "turn_started" && item.requestedReview?.key === fact.key && fact.role === "reviewer") {
 		recordRun(item, fact);
 		return true;
@@ -685,7 +689,7 @@ function apply(c: Change, fact: Fact): boolean {
 			if (fact.resolved) item.resolved = structuredClone(fact.resolved);
 			else if (item.context && (item.useHosted || fact.defaults)) {
 				const context = item.useHosted ? contextAtPlace(item.context, "hosted") : item.context;
-				item.resolved = resolveRun(context, item.runRole ?? "builder");
+				item.resolved = shownRunAt(context, item.runRole ?? "builder", item.windlassModels);
 			}
 			if (item.resolved) {
 				item.resolved.model ??= fact.agent.model;
@@ -1681,7 +1685,7 @@ function proposePlan(c: Change, fact: Extract<Fact, { kind: "edit_plan" | "file_
 	for (const task of plan.subtasks) {
 		if (completed.some(job => job.task.key === task.key)) continue;
 		if (fact.inventory) reviewPart(task, item.context, item.place, !!plan.overflow, fact.inventory);
-		else if (item.context) task.resolved = partRun(item.context, task);
+		else if (item.context) task.resolved = shownPartRun(item.context, task, item.windlassModels);
 	}
 	const proposed = {
 		...plan,
@@ -1995,7 +1999,7 @@ function takeChoice(
 		for (const task of plan.subtasks)
 			if (task.requestedLargerSize) {
 				task.needs = { ...task.needs, hostedSize: task.requestedLargerSize };
-				task.resolved = partRun(item.context ?? {}, task);
+				task.resolved = shownPartRun(item.context ?? {}, task, item.windlassModels);
 				delete task.placementProblem;
 				delete task.placementCannotRun;
 				delete task.requestedLargerSize;
@@ -2009,7 +2013,7 @@ function takeChoice(
 		const plan = item.featurePlan!;
 		for (const task of unsupportedParts(plan, completedKeys(item))) {
 			task.agent = { harness };
-			task.resolved = partRun(item.context ?? {}, task);
+			task.resolved = shownPartRun(item.context ?? {}, task, item.windlassModels);
 			delete task.placementProblem;
 			delete task.placementCannotRun;
 		}
@@ -2035,7 +2039,12 @@ function takeChoice(
 	}
 	if (refused && harness) {
 		refused.task.agent = { harness };
-		refused.task.resolved = partRun(item.context ?? {}, refused.task, repair(refused) ? "repair" : "part");
+		refused.task.resolved = shownPartRun(
+			item.context ?? {},
+			refused.task,
+			item.windlassModels,
+			repair(refused) ? "repair" : "part",
+		);
 		delete refused.placementRefusal;
 		delete refused.placement;
 		c.state("waiting", { reason: "children", sentence: "Checking the selected agent.", retryAt: null });
@@ -2048,7 +2057,7 @@ function takeChoice(
 		else {
 			refused.route = { preferred: { kind: "hosted" }, alternatives: [] };
 			refused.task = { ...refused.task, place: { prefer: "hosted", reason: "The owner chose Hosted for this part." } };
-			refused.task.resolved = partRun(item.context ?? {}, refused.task);
+			refused.task.resolved = shownPartRun(item.context ?? {}, refused.task, item.windlassModels);
 			if (refused.hostedProfile) refused.task.resolved.profile = refused.hostedProfile;
 		}
 		delete refused.askMachine;

@@ -18,6 +18,7 @@ import {
 	resolveRun,
 	runFor,
 	runPlace,
+	type PlacedRun,
 	type RunContext,
 } from "../factory/resolve-run.js";
 import { checkRunPlace, changesPlace, changedPlace, hasRoom, placeProblem } from "../factory/default-place.js";
@@ -1229,12 +1230,25 @@ async function makeSession(
 		build,
 		readiness,
 		continued,
-	}: { build?: EnvironmentBuildOrigin; readiness?: SessionCreateInput["readiness"]; continued?: ContinuedSession } = {},
+		run: setupRun,
+	}: {
+		build?: EnvironmentBuildOrigin;
+		readiness?: SessionCreateInput["readiness"];
+		continued?: ContinuedSession;
+		/** Repository setup's run, held to its place as an item's is (`runFor`). */
+		run?: PlacedRun;
+	} = {},
 ): Promise<SessionSummary> {
 	if (input.size !== undefined && ![1, 2, 4].includes(input.size))
 		throw new UserError("Choose a sandbox size of 1, 2 or 4 slots.", { code: "bad_input" });
-	// An item's session runs its run, held to its place (`runFor`): the model asked for is that run's, whatever was sent.
-	if (item) input = { ...input, model: item.run.model ?? undefined };
+	// An item's or setup's session runs its run, held to its place (`runFor`): the model is that run's, and a run held
+	// to another place than the one asked for is a mistake in the caller, not something to launch.
+	const placed = item?.run ?? setupRun;
+	if (placed) {
+		if (placed.placedFor !== input.place?.kind)
+			throw new Error(`a run placed for ${placed.placedFor} was given for ${input.place?.kind ?? "no place"}`);
+		input = { ...input, model: placed.model ?? undefined };
+	}
 	const size = item?.size ?? input.size ?? 1;
 	// With no agent or no place named, what the account's connections pay for, under what was named
 	// (`connectedDefault`): the person's choice is honoured or refused, never replaced.
@@ -1666,8 +1680,8 @@ async function assessRepository(
 		const destination = checkRunPlace(resolveRun(layers, "setup"), itemMachines(c.vars.machines));
 		if (destination.wait) throw new UserError(destination.wait, { code: "place_unavailable" });
 		// Setup's run at the place it goes to (`runFor`): a saved model or effort that place does not take gives way.
-		const onMachine = destination.place.kind === "machine";
-		const run = runFor(layers, "setup", await modelsOf(c, profile.demo, { onMachine }).catch(() => null));
+		const at = destination.place.kind;
+		const run = runFor(layers, "setup", await modelsOf(c, profile.demo, { onMachine: at === "machine" }), at);
 		let profileId = destination.profile;
 		if (destination.place.kind === "hosted") {
 			const profiles = (await getLayer()).sandboxes.profiles().filter(p => p.available);
@@ -1725,12 +1739,11 @@ async function assessRepository(
 				profile: profileId,
 				// Setup's tools are the setup agent's alone: it is named, never the account's default.
 				harness: run.agent,
-				model: launchSettings(run).model,
 				...(run.sources.size !== "deployment" && destination.place.kind === "hosted" && { hostedSize: run.size }),
 			},
 			null,
 			undefined,
-			{ readiness },
+			{ readiness, run },
 		);
 		await sessionActor(c, profile.uid, session).internalAssessRepository(prompt);
 	} catch (error) {
@@ -2945,12 +2958,8 @@ export const user = actor({
 			if (c.vars.sessions.has(sessionId)) return;
 			const { id, branch } = builder.repository;
 			// The critic's run at its place (`runFor`): a saved model or effort that place does not take gives way.
-			const run = runFor(
-				context,
-				"critic",
-				await modelsOf(c, profile.demo, { onMachine: builder.place.kind === "machine" }).catch(() => null),
-			);
-			const { model } = launchSettings(run);
+			const at = builder.place.kind;
+			const run = runFor(context, "critic", await modelsOf(c, profile.demo, { onMachine: at === "machine" }), at);
 			await makeSession(
 				c,
 				profile,
@@ -2959,7 +2968,6 @@ export const user = actor({
 					place: builder.place,
 					profile: builder.profile,
 					harness: run.agent,
-					model,
 					repository: { id, branch },
 				},
 				null,

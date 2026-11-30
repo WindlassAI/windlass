@@ -16,7 +16,17 @@ import type {
 } from "../contract.js";
 import type { plannerMachines } from "../machines/details.js";
 import { SIZE_WEIGHT } from "../billing/meter.js";
-import { partRun, runAgent, runAtPlace, type RunContext } from "./resolve-run.js";
+import {
+	partRun,
+	resolveRun,
+	runAgent,
+	runAtPlace,
+	runsOnMachine,
+	shownRun,
+	type ResolvedRun,
+	type RunContext,
+	type RunRole,
+} from "./resolve-run.js";
 import type { Connections } from "../sandbox/connected-default.js";
 import { PlanError, subtaskHarness } from "./feature-plan.js";
 import { retryAt, slotWait } from "./budget.js";
@@ -59,6 +69,30 @@ export interface AgentModels {
 	/** Windlass's on Hosted (`modelsOf` with the place). Absent: the same as on a machine. */
 	windlassHosted?: ModelList | null;
 	machines?: Record<string, Partial<Record<HarnessId, ModelList>>>;
+}
+
+/**
+ * A part's run as shown or judged where it resolves to run: held to that place's Windlass list (`shownRun`), the
+ * list its launch there holds it to. What the plan view, the item and the prompts say a part runs.
+ */
+export function shownPartRun(
+	context: RunContext,
+	task: Pick<PlanSubtask, "agent" | "needs" | "repo" | "place">,
+	models: AgentModels | undefined,
+	role: "part" | "repair" = "part",
+	machines?: readonly { name: string; machineId: string }[],
+	connections?: Connections | null,
+): ResolvedRun {
+	const at = partRun(context, task, role, machines, connections);
+	return partRun(context, task, role, machines, connections, windlassListAt(models, runsOnMachine(at)));
+}
+
+/**
+ * Any run as shown where it resolves to run, held to that place's Windlass list (`shownRun`): the item's run, and the
+ * runs a planner is told of.
+ */
+export function shownRunAt(context: RunContext, role: RunRole, models: AgentModels | undefined): ResolvedRun {
+	return shownRun(context, role, windlassListAt(models, runsOnMachine(resolveRun(context, role))));
 }
 
 /** Windlass's model list at a place, as a session there is made against it. The one source of Windlass's default. */
@@ -601,7 +635,21 @@ export function choosePlacement(
 		// The run as it is at this place (`runAtPlace`): a saved model or effort its list does not take gives way to
 		// its default; one chosen for the item or the part is judged.
 		const list = windlassListAt(inventory.models, place.kind === "machine");
-		const placed = task.resolved && runAtPlace(task.resolved, list);
+		const prefer = place.kind === "hosted" ? "hosted" : place.machineId;
+		// The part at this place from the feature's settings and its own choices, as its launch there makes it
+		// (`partRunFor`); a row stored before parts were placed so has only its stored run (`runAtPlace`).
+		const placed =
+			task.resolved &&
+			(inventory.defaults
+				? partRun(
+						inventory.defaults,
+						{ ...task, place: { prefer, reason: "" } },
+						"part",
+						undefined,
+						inventory.connections,
+						list,
+					)
+				: runAtPlace(task.resolved, list));
 		// With no list (it could not be read), a saved model or effort is not judged as if chosen: launch decides.
 		const judged = placed && {
 			...runAgent(placed),
@@ -611,7 +659,6 @@ export function choosePlacement(
 		const own = judged ? { ...task, agent: judged } : task;
 		let profile = task.resolved?.profile;
 		if (task.resolved && (task.resolved.place === "hosted") !== (place.kind === "hosted")) {
-			const prefer = place.kind === "hosted" ? "hosted" : place.machineId;
 			profile = partRun(inventory.defaults ?? {}, { ...task, place: { prefer, reason: "" } }).profile;
 		}
 		const needs = { ...task.needs, profile: task.needs?.profile ?? profile ?? undefined };
@@ -700,12 +747,8 @@ export function reviewPart(
 	delete task.placementProblem;
 	delete task.placementCannotRun;
 	delete task.placementWait;
-	if (context) {
-		// Held to the list of the place it resolves to (`runFor`), as its session would be made there.
-		const at = partRun(context, task, "part", inventory.machines, inventory.connections);
-		const list = windlassListAt(inventory.models, at.place !== "hosted");
-		task.resolved = partRun(context, task, "part", inventory.machines, inventory.connections, list);
-	}
+	if (context)
+		task.resolved = shownPartRun(context, task, inventory.models, "part", inventory.machines, inventory.connections);
 	try {
 		const route = bindRoute(task, parent, overflow, inventory.machines);
 		const fit = choosePlacement(task, route, { ...inventory, defaults: context });

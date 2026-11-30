@@ -2023,7 +2023,8 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 			},
 		}),
 	};
-	let sessionOrigin: import("../server/src/actors/user-items.js").ItemSessionInput | undefined;
+	type ItemOrigin = import("../server/src/actors/user-items.js").ItemSessionInput;
+	let sessionOrigin: ItemOrigin | undefined;
 	const delivered: { place: unknown; size?: number; profile?: string }[] = [];
 	const sessions: { harness?: string; model?: string; effort?: string }[] = [];
 	const started: string[] = [];
@@ -2035,19 +2036,33 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 		itemActions.internalFeatureChild(
 			ctx as never,
 			{ parent: feature.id, child: job.id, cancel },
-			async (_owner, input, origin) => {
-				if (options.refuse)
-					throw clientError(
-						{ error() {} },
-						new Error(options.refuse.message),
-						options.refuse.message,
-						options.refuse.code,
-					);
-				sessionOrigin = origin;
-				delivered.push({ place: input.place, size: origin.size, profile: input.profile });
-				sessions.push({ harness: input.harness, model: input.model, effort: origin.run.effort ?? undefined });
-				return { ...input, model: input.model ?? "default", repository, id: origin.sessionId } as never;
-			},
+			Object.assign(
+				async (_owner: unknown, input: import("../server/src/contract.js").CreateSessionInput, origin: ItemOrigin) => {
+					if (options.refuse)
+						throw clientError(
+							{ error() {} },
+							new Error(options.refuse.message),
+							options.refuse.message,
+							options.refuse.code,
+						);
+					sessionOrigin = origin;
+					delivered.push({ place: input.place, size: origin.size, profile: input.profile });
+					// The session runs its run's model, whatever was sent (user.ts `makeSession`).
+					const model = origin.run.model ?? undefined;
+					sessions.push({ harness: input.harness, model, effort: origin.run.effort ?? undefined });
+					return { ...input, model: model ?? "default", repository, id: origin.sessionId } as never;
+				},
+				{
+					// The account's Windlass list at the part's place: the feature's model, with the efforts it takes.
+					accountModels: async () =>
+						options.models?.windlass ?? {
+							source: "account" as const,
+							defaultModel: options.featureModel ?? "default",
+							fetchedAt: 1,
+							models: [{ id: options.featureModel ?? "default", name: null, efforts: ["low", "medium", "high"] }],
+						},
+				},
+			),
 			async () => options.models ?? {},
 		);
 	return {
@@ -2834,10 +2849,11 @@ test("a plan with mixed agents is approved, and every child starts on its own ag
 	await windlass.create();
 	assert.deepEqual(windlass.sessions, [{ harness: "windlass", model: "gpt-5.5", effort: "medium" }]);
 	assert.equal(windlass.child()?.agent?.harness, "windlass");
-	// A Windlass subtask with its own model takes only the effort chosen with it.
+	// A Windlass subtask with its own model takes only the effort chosen with it: the feature's saved effort was saved
+	// with the feature's saved model, which is not the one this part runs (`runFor`).
 	const mini = await childCreation(t, false, { ...feature, agent: { harness: "windlass", model: "gpt-5.5-mini" } });
 	await mini.create();
-	assert.deepEqual(mini.sessions, [{ harness: "windlass", model: "gpt-5.5-mini", effort: "medium" }]);
+	assert.deepEqual(mini.sessions, [{ harness: "windlass", model: "gpt-5.5-mini", effort: undefined }]);
 	// Through the blueprint: both subtasks of one mixed plan are approved and placed on their own agents.
 	const inventory = {
 		machines: plannerMachines([agentMac()]),

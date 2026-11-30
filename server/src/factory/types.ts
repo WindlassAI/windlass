@@ -269,6 +269,11 @@ export interface FeedbackDecision {
 }
 
 export interface FactoryItem {
+	/**
+	 * Windlass's model lists at each place from the last placement inventory a fact brought (`AgentModels`), so that
+	 * the runs this item shows are held to the list of their place (`shownPartRun`, `shownRunAt`) between inventories.
+	 */
+	windlassModels?: Pick<import("./placement.js").AgentModels, "windlass" | "windlassHosted">;
 	/** The code host of the item's repository, for its words there ("merge request", "pipeline"). Absent: GitHub. */
 	host?: import("../contract.js").HostId;
 	context?: import("./resolve-run.js").RunContext;
