@@ -785,14 +785,16 @@ async function takeSessionFact(c: Ctx, stored: Stored, fact: Fact): Promise<void
 				try {
 					if (enabled === null) throw new PlanError("The repository’s automatic approval setting could not be read.");
 					if (!enabled) throw new PlanError("Automatic approval is turned off for this repository.");
-					if (!item.featurePlan?.singleSuggested) {
-						fact.inventory = await placementInventory(c, meta.uid, item.agent?.model);
+					const parts = !item.featurePlan?.singleSuggested;
+					if (parts) fact.inventory = await placementInventory(c, meta.uid, item.agent?.model);
+					fact = { ...fact, by: "critic" };
+					// The order the owner's approval follows too: the plan and its parts' places first, then the CI.
+					checking = "validate the plan for approval";
+					const approved = advance(item, fact).item.featurePlan?.status === "approved";
+					if (parts && approved) {
 						checking = "verify the repository’s CI requirements";
 						await checkFeatureCi(c, stored);
 					}
-					fact = { ...fact, by: "critic" };
-					checking = "validate the plan for approval";
-					advance(item, fact);
 				} catch (error) {
 					fact = {
 						...fact,
