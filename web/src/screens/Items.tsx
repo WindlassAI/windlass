@@ -404,7 +404,7 @@ export function NewItemDialog({
 	const [effortChoice, setEffort] = useState("");
 	// Until what the choice depends on is known, the default is not, and nothing is filed.
 	const needs = defaultNeeds({
-		agent: agentChoice !== null,
+		agent: agentChoice,
 		place: placeChoice === undefined ? null : placeChoice === null ? "hosted" : "machine",
 		model: modelChoice !== "",
 	});
