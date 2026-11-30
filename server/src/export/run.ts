@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import type { ExportCursor, ExportPage, ExportRow, ExportSchema, PageOptions } from "./actor-tables.js";
 import { sealedKeyId } from "./actor-tables.js";
 import { EXPORT_SPECS } from "./specs/index.js";
+import { REMOVED_MACHINE_KEEP_MS } from "../contract.js";
 import { type ExportWriter, PartedFile, type WrittenFile } from "./writer.js";
 
 export const FORMAT = "windlass-export";
@@ -55,6 +56,8 @@ export class ExportRun {
 		workItem: new Set<string>(),
 		machine: new Set<string>(),
 	};
+	/** Removed machines whose actor is kept a while for its runner (`REMOVED_MACHINE_KEEP_MS`): no index row names them. */
+	private readonly removedMachines = new Set<string>();
 	private readonly listed = {
 		agentSession: new Set<string>(),
 		workItem: new Set<string>(),
@@ -101,6 +104,7 @@ export class ExportRun {
 		const seen = { keyIds: new Map<string, number>(), columns: {} as Record<string, number> };
 		const bucket: BucketObject[] = [];
 		const indexed: [keyof typeof this.indexed, string][] = [];
+		let removedMachine = false;
 		for (const table of [...schema.tables].sort((a, b) => (a.name < b.name ? -1 : 1))) {
 			const hash = createHash("sha256");
 			let count = 0;
@@ -118,6 +122,14 @@ export class ExportRun {
 				}
 				bucket.push(...this.objectsOf(type, key, table.name, row));
 				if (type === "user") indexed.push(...indexRows(key[0]!, table.name, row));
+				// A day's slack for the destroy alarm; an older tombstone missed it and is an orphan.
+				if (
+					type === "machine" &&
+					table.name === "machine" &&
+					typeof row.removed_at === "number" &&
+					row.removed_at > Date.now() - REMOVED_MACHINE_KEEP_MS - 86_400_000
+				)
+					removedMachine = true;
 			};
 			const snapshot = schema.snapshot[table.name];
 			if (snapshot) for (const row of snapshot) await emit(row);
@@ -157,6 +169,7 @@ export class ExportRun {
 			this.sealedColumns[name] = (this.sealedColumns[name] ?? 0) + n;
 		this.bucket.push(...bucket);
 		for (const [kind, id] of indexed) this.indexed[kind].add(id);
+		if (removedMachine) this.removedMachines.add(key.join("/"));
 	}
 
 	/** The bucket objects a row points at: a session's backup, an item's screenshot. */
@@ -204,7 +217,7 @@ export class ExportRun {
 				if (!this.listed[kind].has(id))
 					this.problem({ kind: "orphan-index", type: kind, key: id.split("/"), detail: "an index row names no actor" });
 			for (const id of this.listed[kind])
-				if (users.has(id.split("/")[0]!) && !this.indexed[kind].has(id))
+				if (users.has(id.split("/")[0]!) && !this.indexed[kind].has(id) && !this.removedMachines.has(id))
 					this.problem({
 						kind: "orphan-actor",
 						type: kind,

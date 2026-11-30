@@ -71,6 +71,39 @@ FakeWindlass.prototype.runTurn = async function (sandbox, input) {
 				),
 		};
 	}
+	// Repo setup's read-only wiring pass: no platform tool, a fresh session, one note that resolves and one that does not.
+	if (input.repoSetup && !input.onSetup && !input.onSetupReview && !input.onReport) {
+		if (
+			turnPlatformTools(input).size ||
+			input.windlassSessionId ||
+			!input.prompt.includes("Collect notes of these kinds")
+		)
+			throw Error("Invalid wiring turn.");
+		const notes = [
+			{
+				kind: "registration",
+				title: "The readme names the fixture",
+				note: "Keep the readme title in step with the repository name.",
+				evidence: [{ file: "README.md", line: 1 }],
+			},
+			{
+				kind: "trap",
+				title: "Past the end",
+				note: "Cites a line the readme lacks.",
+				evidence: [{ file: "README.md", line: 99 }],
+			},
+		];
+		input.onEvent?.({ type: "text.ended", data: { text: "```json\n" + JSON.stringify(notes) + "\n```" } });
+		return {
+			exitCode: 0,
+			aborted: false,
+			timedOut: false,
+			windlassSessionId: "wiring",
+			summary: { type: "cli.summary", outcome: "succeeded" },
+			stderrTail: "",
+			failure: null,
+		};
+	}
 	if (input.onSetup || input.onSetupReview) {
 		const names = hostToolsMeta(turnPlatformTools(input)).hostTools.map(t => t.name);
 		const tool = input.onSetupReview ? "file_repo_setup_review" : "file_repo_setup";
@@ -211,6 +244,11 @@ FakeWindlass.prototype.runTurn = async function (sandbox, input) {
 		const ref = { file: "README.md", line: 1 };
 		const noteId = notes.find(n => n.verdict === "team")!.noteId;
 		const revise = input.prompt.includes("Name the root guide clearly.");
+		if (
+			input.prompt.includes("Wiring notes") &&
+			(!input.prompt.includes("The readme names the fixture") || input.prompt.includes("Past the end"))
+		)
+			throw Error("The draft got wiring notes whose evidence was not checked.");
 		if (revise && input.windlassSessionId !== "draft-turn")
 			throw Error("The read-only revision lost the original draft.");
 		const skill = (name: string, file: string) => ({

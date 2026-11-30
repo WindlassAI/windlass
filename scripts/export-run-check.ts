@@ -15,7 +15,9 @@ import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { agentSession } from "../server/src/actors/agent-session.js";
+import { machine } from "../server/src/actors/machine.js";
 import { user } from "../server/src/actors/user.js";
+import { REMOVED_MACHINE_KEEP_MS } from "../server/src/contract.js";
 import { readPage, readSchema } from "../server/src/export/actor-tables.js";
 import { actorKey, actorPath, type ExportHandle, ExportRun, pathPart } from "../server/src/export/run.js";
 import { EXPORT_SPECS } from "../server/src/export/specs/index.js";
@@ -136,6 +138,36 @@ test("an actor's file holds its schema, its rows in key order and an end line wh
 		[
 			["orphan-index", "u_a/s_gone"],
 			["orphan-actor", "u_a/s_new"],
+		],
+	);
+});
+
+test("a removed machine is no orphan while its actor is kept for its runner; one kept past that is", async t => {
+	const out = scratch(t);
+	const run = new ExportRun(directoryWriter(out), { page: { rows: 10, bytes: 1 << 20 }, pauseMs: 0, bucketPrefix: "" });
+	const { db: index } = await migrated(t, user);
+	run.listedActor("user", ["u_a"]);
+	await run.exportActor("user", ["u_a"], handle("user", index));
+	for (const [id, removedAt] of [
+		["m_recent", Date.now() - 60_000],
+		["m_stale", Date.now() - REMOVED_MACHINE_KEEP_MS - 3 * 86_400_000],
+		["m_live", null],
+	] as const) {
+		const { sql, db } = await migrated(t, machine);
+		sql
+			.prepare(
+				"INSERT INTO machine (id, name, version, public_key, created, removed_at) VALUES (1, 'Mac', '0.9.0', 'k', 1, ?)",
+			)
+			.run(removedAt);
+		run.listedActor("machine", ["u_a", id]);
+		await run.exportActor("machine", ["u_a", id], handle("machine", db));
+	}
+	run.orphans(new Set(["user", "machine"]), new Set(["u_a"]));
+	assert.deepEqual(
+		run.problems.map(problem => [problem.kind, problem.key?.join("/")]),
+		[
+			["orphan-actor", "u_a/m_stale"],
+			["orphan-actor", "u_a/m_live"],
 		],
 	);
 });

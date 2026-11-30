@@ -625,6 +625,25 @@ the runner answers holds the delete back.
 A machine whose runner has not been heard from for 90 days is removed with its
 key (`MACHINE_EXPIRY_MS`); its agents keep their timelines, and its sandboxes are left where they are.
 
+### What is left of a removed machine
+
+Either removal leaves the machine's actor as a record that the key was removed, so a runner that was offline is
+still told "removed" (and whether to remove its sandboxes) when it connects. The actor is destroyed 30 days after
+the removal (`REMOVED_MACHINE_KEEP_MS`); a runner that connects after that is refused as unknown, and its agents read
+the machine as removed. Pairing again from the same computer makes a new machine, and the old one stays listed
+until it is removed or expires.
+
+Machine actors left without an index row (for example removed before the 30-day destruction existed) are found by an
+operator script, run from `server/` in the server's environment. It only reports unless given `--remove`, and never
+touches a machine the user's index names, offline or not:
+
+```sh
+node --import tsx src/machine-orphans.ts            # report
+node --import tsx src/machine-orphans.ts --remove   # destroy the orphans it reports
+```
+
+`--uid u_example` narrows either to one user.
+
 ### Forgetting the ChatGPT sign-in
 
 Nothing is sent to the machines: none of them holds a ChatGPT token. A plan relay running a turn is closed at the

@@ -61,6 +61,11 @@ export const MAX_ACCEPTANCE_CRITERIA = 20;
 export const MAX_API_TOKENS = 20;
 /** A machine whose runner has not been heard from for this long is removed, its sandboxes left where they are. */
 export const MACHINE_EXPIRY_MS = 90 * 24 * 60 * 60 * 1000;
+/**
+ * How long a removed machine's actor is kept, so that its runner, offline at the removal, still hears "removed" (and
+ * whether to remove its sandboxes) when it next connects. Then the actor is destroyed.
+ */
+export const REMOVED_MACHINE_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 /** How many days of sandbox time the usage page lists, today included. */
 export const USAGE_HISTORY_DAYS = 14;
 /** The share of the day's allowance below which a session says how little is left. */

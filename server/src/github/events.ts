@@ -16,7 +16,6 @@ type Fields = {
 		base?: string;
 		merged: boolean;
 		setupGuides?: true;
-		setupBranch?: string;
 		toDefault?: true;
 	};
 	/** A push to the repository's default branch, for its prepared environments (environments.ts). */
@@ -141,11 +140,7 @@ export function edge(
 						// Ready for review changes no commit: it only wakes the item's pull request poll, not the setup guide check.
 						...(target && action !== "ready_for_review" && { base: target }),
 						merged: pull.merged,
-						...(action === "closed" &&
-							SETUP_BRANCH.test(str(obj(pull.head).ref)) && {
-								setupGuides: true as const,
-								setupBranch: str(obj(pull.head).ref),
-							}),
+						...(action === "closed" && SETUP_BRANCH.test(str(obj(pull.head).ref)) && { setupGuides: true as const }),
 						...(pull.merged === true &&
 							action === "closed" &&
 							str(obj(pull.base).ref) !== "" &&

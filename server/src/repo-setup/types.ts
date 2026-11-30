@@ -12,8 +12,23 @@ export interface SkillFiling {
 	refusedLines?: { path: string; line: number; text: string; reason: string }[];
 }
 
+/** The read-only wiring pass before the draft: what it found, or why it did not run. */
+export interface WiringDiagnosis {
+	outcome: "ran" | "skipped" | "failed" | "timed_out";
+	reason?: string;
+	/**
+	 * `tools`: Windlass ran it with only `ls` and `read`. `instruction`: an ACP agent ran it with its own tools, shell
+	 * included, and was only told to read (wiring.ts `wiringReadOnly`). Absent when the pass was skipped before a turn.
+	 */
+	readOnly?: "tools" | "instruction";
+	/** Notes the agent returned, kept with resolving evidence, and dropped. */
+	notes: { returned: number; kept: number; dropped: number };
+	ms: number;
+}
+
 export interface SetupDiagnosis {
 	skills: { filings: SkillFiling[]; kept: number; droppedByReview: { path: string; reason: string }[] };
+	wiring?: WiringDiagnosis;
 	leftOut?: string[];
 	phase: "draft" | "review" | "revision";
 	model: string;
@@ -61,13 +76,6 @@ export interface SetupPublication {
 	pull: PullRequestInfo;
 	files: string[];
 }
-/** A setup commit that reached its branch when GitHub then opened or updated no pull request: the next run takes it up. */
-export interface SetupUnopened {
-	branch: string;
-	head: string;
-	files: string[];
-	linkedToClaude?: boolean;
-}
 export interface SetupKnowledge {
 	notes: SetupNote[];
 	publication: SetupPublication | null;
@@ -77,7 +85,7 @@ export interface DraftRequest {
 	later: number;
 	noteIds: string[];
 	previous: SetupPublication | null;
-	/** A push of an earlier run that opened no pull request (`SetupUnopened`). */
-	unopened?: SetupUnopened | null;
 	answers?: Record<string, "keep" | "drop">;
+	/** False when this server drafts no skills (WLP_REPO_SETUP_SKILLS); absent means skills are drafted. */
+	skills?: boolean;
 }

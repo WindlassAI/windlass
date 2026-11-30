@@ -39,6 +39,7 @@ What every server needs, the same on all of them:
 | `WLP_SIGNIN_KEY` | optional; when set, the same on every server: what the key that encrypts sign-ins is derived from, in place of `WLP_SECRET` |
 | `WLP_DEMO`, `WLP_TURN_TIMEOUT_MS`, `WLP_QUESTION_TIMEOUT_MS`, `WLP_IDLE_SUSPEND_MS`, `WLP_IDLE_DESTROY_MS` | the same values everywhere: a session's limits are applied by whichever server holds its actor |
 | `WLP_DAILY_SANDBOX_SECONDS`, `WLP_MAX_KEPT_SANDBOXES`, `WLP_USAGE_HOLD_SECONDS` | the same values everywhere: a user's limits are applied by whichever server holds their `user` actor ([Usage and limits](architecture.md#usage-and-limits)) |
+| `WLP_REPO_SETUP`, `WLP_REPO_SETUP_WIRING`, `WLP_REPO_SETUP_SKILLS` | the same values everywhere: a user's setup runs, weekly runs and guide checks are refused or allowed by whichever server holds their actor, and the web app asks any server whether Repo setup is offered ([configuration.md, "Repo setup"](configuration.md#repo-setup)) |
 | `WLP_FACTORY_*` | the same values everywhere: the limits of work items and of a user's running turns are applied by whichever server holds the user's actor ([Work items](work-items.md)) |
 | `WLP_ITEMS` | the same value everywhere, where users may file work items ([Work items](work-items.md)): a server without it answers the API's routes as unknown ones |
 | `WLP_INBOUND_WEBHOOKS` | the same value everywhere, where users may make webhooks that file work items ([Webhooks](work-items.md#webhooks)): a server without it answers `/hooks/…` as an unknown route |
