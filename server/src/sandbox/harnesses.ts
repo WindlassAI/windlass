@@ -672,6 +672,9 @@ export const unpaidTurn = (id: HarnessId) =>
 	`Nothing was handed to this ${harnessName(id)} turn to pay for its model: check what is connected on Connections.`;
 
 /** The reason a hosted agent is disabled in a picker. A plan is offered only where the user may pay with plans. */
+/** Hosted has no isolation an agent with its own models can use here, whatever pays for it. */
+export const NO_HOSTED_PROFILE = "This deployment has no supported hosted profile.";
+
 export function hostedAgentProblem(
 	id: AcpProfile["id"],
 	credentials: readonly HostedCredential[] | null,
@@ -681,7 +684,7 @@ export function hostedAgentProblem(
 ) {
 	if (!credentials) return "Reading your keys and plans…";
 	if (!hostedPayer(id, model, credentials)) return hostedKeyMessage(id, model, plansAllowed);
-	return keyProfile ? null : "This deployment has no supported hosted profile.";
+	return keyProfile ? null : NO_HOSTED_PROFILE;
 }
 
 /** A machine harness by its id, whatever harnesses this build has; null for Windlass and for an id it does not know. */

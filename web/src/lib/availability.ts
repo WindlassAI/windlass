@@ -7,7 +7,7 @@ import {
 	windlassCredentials,
 	windlassRefusal,
 } from "../../../server/src/sandbox/availability.js";
-import { type HostedCredential, hostedAgentProblem } from "../../../server/src/sandbox/harnesses.js";
+import { type HostedCredential, NO_HOSTED_PROFILE, hostedAgentProblem } from "../../../server/src/sandbox/harnesses.js";
 import { unpaidPlanModels } from "../../../server/src/account-models.js";
 import type { ModelList } from "@contract";
 import { type ConnectionInputs, connectionsOf } from "./connections";
@@ -98,8 +98,8 @@ export function windlassModelsAt(
 
 /**
  * Why an agent cannot run on Hosted, as the pickers say it (`hostedAgentProblem`); null where it can. Keys and plans
- * that could not be read (`keysReading` false, `keys` null) hold nothing: the agent can be chosen, and the server judges
- * what pays when the work is sent.
+ * that could not be read (`keysReading` false, `keys` null) hold no judgement of what pays: the agent can be chosen,
+ * and the server judges what pays when the work is sent. That Hosted has no isolation for it still holds.
  */
 export function hostedPickerProblem(
 	id: Exclude<HarnessId, "windlass">,
@@ -108,6 +108,7 @@ export function hostedPickerProblem(
 	plansAllowed: boolean,
 	keysReading: boolean,
 ): string | null {
-	if (keys === null && !keysReading) return null;
+	// Only what pays is left to the server; whether Hosted can run the agent at all does not hang on the keys.
+	if (keys === null && !keysReading) return keyProfile ? null : NO_HOSTED_PROFILE;
 	return hostedAgentProblem(id, keys, keyProfile, plansAllowed);
 }
