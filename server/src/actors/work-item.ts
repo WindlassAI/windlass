@@ -3516,6 +3516,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 					at: Date.now(),
 					sentence: result.wait,
 					reviewer: result.reviewer,
+					...(result.defaults && { defaults: result.defaults }),
 				});
 			else {
 				const session = result.session;
@@ -3528,9 +3529,10 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 					agent: newAgent(
 						session.harness ?? "windlass",
 						session.model,
-						resolveRun(job.context, job.role).effort,
+						resolveRun({ ...job.context, deployment: result.defaults }, job.role).effort,
 						session.item?.signIn,
 					),
+					defaults: result.defaults,
 				});
 			}
 			return true;

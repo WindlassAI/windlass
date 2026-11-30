@@ -6,6 +6,7 @@
 import {
 	promptTitle,
 	type AuthResult,
+	type CreateItemInput,
 	type CreateSessionInput,
 	type GithubId,
 	type MachineSummary,
@@ -13,9 +14,10 @@ import {
 } from "@contract";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { SessionApi, UserApi } from "../api/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PlatformError, type SessionApi, type UserApi } from "../api/client";
 import { createMockClient, type MockClient } from "../api/mock";
+import { withChatgpt } from "../test/connected";
 import { saveAuth } from "../lib/authStore";
 import { PROVIDERS_CHANGED } from "../state/hooks";
 import { StartComposer } from "./StartComposer";
@@ -48,6 +50,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.useRealTimers();
 	if (root) act(() => root?.unmount());
 	host.remove();
 	client?.dispose();
@@ -65,8 +68,9 @@ async function settle(steps = 12): Promise<void> {
  * `machines`, the mock also launches Claude Code on a model those machines report, as the server does
  * once runners report their models: it leaves the model out of what it hands on.
  */
-function mock(machines?: (list: MachineSummary[]) => MachineSummary[]): MockClient {
-	const made = createMockClient({ pace: 0, origin: "http://localhost:5173" });
+function mock(machines?: (list: MachineSummary[]) => MachineSummary[], chatgpt = true): MockClient {
+	const plain = createMockClient({ pace: 0, origin: "http://localhost:5173" });
+	const made = chatgpt ? withChatgpt(plain) : plain;
 	const user = made.user.bind(made);
 	const session = made.session.bind(made);
 	(made as { user: (auth: AuthResult) => UserApi }).user = who => {
@@ -104,10 +108,12 @@ async function show(
 		who?: AuthResult;
 		repositoryId?: number;
 		machines?: (list: MachineSummary[]) => MachineSummary[];
+		/** Signed in to ChatGPT, which pays for Windlass on Hosted (the default); false: nothing connected. */
+		chatgpt?: boolean;
 		before?(client: MockClient): Promise<void>;
 	} = {},
 ): Promise<void> {
-	client = mock(options.machines);
+	client = mock(options.machines, options.chatgpt);
 	saveAuth("mock", options.who ?? ada);
 	await options.before?.(client);
 	root ??= createRoot(host);
@@ -251,8 +257,8 @@ describe("the start composer", () => {
 			model: "gpt-6-luna",
 			mode: "full",
 		});
-		expect(created[0]?.place).toBeUndefined();
-		expect(created[0]?.harness).toBeUndefined();
+		expect(created[0]?.place).toEqual({ kind: "hosted" });
+		expect(created[0]?.harness).toBe("windlass");
 		expect(prompted).toEqual([expect.objectContaining({ text: "Run the tests and fix what fails" })]);
 		expect(prompted[0]?.effort).toBeUndefined();
 		expect(location.pathname).toMatch(/^\/agents\/[0-9a-f]+$/);
@@ -503,7 +509,7 @@ describe("each picker of the start composer", () => {
 		write("Run the hosted task");
 		await enter();
 		expect(created[0]).toMatchObject({ harness: "claude", model: "sonnet", profile: "docker-hardened" });
-		expect(created[0]?.place).toBeUndefined();
+		expect(created[0]?.place).toEqual({ kind: "hosted" });
 		expect(prompted).toHaveLength(1);
 	});
 
@@ -676,6 +682,21 @@ describe("what the start composer starts on", () => {
 		});
 	};
 
+	it("with nothing connected starts on the machine an agent is signed in on, and starts Windlass by name when picked", async () => {
+		await show({ chatgpt: false });
+		// Nothing pays on Hosted; "nas" has Claude Code signed in, so that is where and what a new agent runs.
+		expect(value("on")).toBe("nas");
+		expect(value("agent")).toContain("Claude Code");
+		open("agent");
+		switchAgent("Windlass");
+		pick("windlass:gpt-6.1-sol");
+		await settle();
+		write("Look around");
+		await enter();
+		// Windlass, named: never left for the server to swap for the machine's agent.
+		expect(created[0]).toMatchObject({ harness: "windlass", place: { kind: "hosted" }, model: "gpt-6.1-sol" });
+	});
+
 	it("launches with the repository's machine and profile over the account place and hosted sandbox", async () => {
 		await show({
 			repositoryId: 7101,
@@ -719,7 +740,7 @@ describe("what the start composer starts on", () => {
 		expect(value("repo")).toBe("none");
 		write("Look around");
 		await enter();
-		expect(created[0]?.place).toBeUndefined();
+		expect(created[0]?.place).toEqual({ kind: "hosted" });
 		expect(created[0]).toMatchObject({ model: "gpt-6.1-sol", mode: "auto" });
 	});
 
@@ -733,7 +754,7 @@ describe("what the start composer starts on", () => {
 		created = [];
 		write("Look around");
 		await enter();
-		expect(created[0]?.place).toBeUndefined();
+		expect(created[0]?.place).toEqual({ kind: "hosted" });
 		expect(created[0]).toMatchObject({ profile: "docker-windlass-sandbox", model: "gpt-6.1-sol" });
 		act(() => root?.unmount());
 		root = null;
@@ -959,4 +980,181 @@ it("opens an item's repository placement in the composer and honors an explicit 
 	await settle();
 	const filed = (await user.listItems()).find(i => i.title === "Check  hosted placement");
 	expect(filed?.place).toEqual({ kind: "hosted" });
+});
+
+/** The item composer on 7101 for an account with nothing saved; `filed` collects what it sends. */
+async function showItems(
+	options: { chatgpt?: boolean; change?(api: UserApi): Partial<UserApi> } = {},
+): Promise<CreateItemInput[]> {
+	const filed: CreateItemInput[] = [];
+	client = mock(undefined, options.chatgpt);
+	const user = client.user.bind(client);
+	(client as { user: (auth: AuthResult) => UserApi }).user = who => {
+		const api = user(who);
+		return {
+			...api,
+			createItem: (input: CreateItemInput) => (filed.push(input), api.createItem(input)),
+			...options.change?.(api),
+		};
+	};
+	saveAuth("mock", ada);
+	root = createRoot(host);
+	act(() =>
+		root!.render(
+			createElement(AppProvider, {
+				client,
+				children: createElement(StartComposer, { kind: "item", sessions: [], items: [], repositoryId: 7101 }),
+			}),
+		),
+	);
+	await settle();
+	return filed;
+}
+
+describe("what the item composer shows is what is filed", () => {
+	it("with nothing connected, files on the machine's signed-in agent the line shows, and names it with a model chosen", async () => {
+		const filed = await showItems({ chatgpt: false });
+		const line = host.querySelector(".run-line")!.textContent!;
+		expect(line).toContain("nas · Claude Code");
+		write("Log the build's duration");
+		await launchMenu("File as a draft");
+		await settle();
+		// Nothing chosen: nothing named, and the mock files what the server's default gives, which is what was shown.
+		expect(filed[0]).not.toHaveProperty("harness");
+		const first = (await client.user(ada).listItems()).find(i => i.title === "Log the build's duration");
+		expect([first?.agent?.harness, first?.place]).toEqual(["claude", { kind: "machine", machineId: "m_nas" }]);
+		// A model chosen belongs to the agent shown: the agent is sent with it.
+		open("agent");
+		pick("claude:opus");
+		write("Log the test count");
+		await launchMenu("File as a draft");
+		await settle();
+		expect(filed[1]).toMatchObject({ harness: "claude", model: "opus" });
+		const second = (await client.user(ada).listItems()).find(i => i.title === "Log the test count");
+		expect(second?.agent).toMatchObject({ harness: "claude", model: "opus" });
+	});
+
+	const fileButton = () => host.querySelector(".ui-split-main") as HTMLButtonElement;
+
+	it("files nothing while a read the default needs failed, says which, and files once it is read again", async () => {
+		let failing = true;
+		const filed = await showItems({
+			change: api => ({
+				modelPlans: () =>
+					failing ? Promise.reject(new PlatformError("network", "The server did not answer.")) : api.modelPlans(),
+			}),
+		});
+		write("Log the build's duration");
+		await settle();
+		const problem = host.querySelector('.start [role="alert"]');
+		expect(problem?.textContent).toContain("Your keys and plans could not be read");
+		expect(fileButton().disabled).toBe(true);
+		failing = false;
+		act(() => (problem!.querySelector("button") as HTMLButtonElement).click());
+		await settle();
+		expect(host.querySelector('.start [role="alert"]')).toBeNull();
+		await launchMenu("File as a draft");
+		await settle();
+		expect(filed).toHaveLength(1);
+	});
+
+	it("says when the machines or the ChatGPT sign-in could not be read, and files nothing", async () => {
+		// The machines are read twice, two seconds apart, before the read counts as failed: those seconds are faked.
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		await showItems({
+			change: api => ({
+				machines: () => Promise.reject(new PlatformError("network", "No answer.")),
+				watch: (events: Parameters<UserApi["watch"]>[0]) => api.watch({ ...events, onMachines: undefined }),
+			}),
+		});
+		write("Log the build's duration");
+		await act(async () => void (await vi.advanceTimersByTimeAsync(2_100)));
+		await settle();
+		expect(host.querySelector('.start [role="alert"]')?.textContent).toContain("Your machines could not be read");
+		expect(fileButton().disabled).toBe(true);
+		act(() => root?.unmount());
+		root = null;
+		client.dispose();
+		await showItems({
+			chatgpt: false,
+			change: () => ({ chatgpt: () => Promise.reject(new PlatformError("network", "No answer.")) }),
+		});
+		write("Log the build's duration");
+		await settle();
+		expect(host.querySelector('.start [role="alert"]')?.textContent).toContain(
+			"Your ChatGPT sign-in could not be checked",
+		);
+		expect(fileButton().disabled).toBe(true);
+	});
+
+	it("holds nothing on machines that cannot be read once Hosted is chosen", async () => {
+		// The machines are read twice, two seconds apart, before the read counts as failed: those seconds are faked.
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		// Hosted chosen before a visit to GitHub, and brought back in the draft.
+		sessionStorage.setItem(
+			"wlp.new-agent.draft",
+			JSON.stringify({ prompt: "Log the build's duration", kind: "item", place: "platform" }),
+		);
+		const filed = await showItems({
+			change: api => ({
+				machines: () => Promise.reject(new PlatformError("network", "No answer.")),
+				watch: (events: Parameters<UserApi["watch"]>[0]) => api.watch({ ...events, onMachines: undefined }),
+			}),
+		});
+		await act(async () => void (await vi.advanceTimersByTimeAsync(2_100)));
+		await settle();
+		expect(host.querySelector('.start [role="alert"]')).toBeNull();
+		await launchMenu("File as a draft");
+		await settle();
+		expect(filed).toHaveLength(1);
+		expect(filed[0]).toMatchObject({ place: { kind: "hosted" } });
+	});
+
+	it("holds nothing on keys that cannot be read once a hosted agent with its own models is chosen", async () => {
+		sessionStorage.setItem(
+			"wlp.new-agent.draft",
+			JSON.stringify({ prompt: "Log the build's duration", kind: "item", place: "platform", harness: "claude" }),
+		);
+		const filed = await showItems({
+			change: () => ({ modelPlans: () => Promise.reject(new PlatformError("network", "No answer.")) }),
+		});
+		expect(host.querySelector('.start [role="alert"]')).toBeNull();
+		await launchMenu("File as a draft");
+		await settle();
+		expect(filed).toHaveLength(1);
+		expect(filed[0]).toMatchObject({ harness: "claude", place: { kind: "hosted" } });
+	});
+
+	it("keeps the last connections read when reading them again fails, says so quietly, and files", async () => {
+		let failing = false;
+		const filed = await showItems({
+			change: api => ({
+				modelPlans: () =>
+					failing ? Promise.reject(new PlatformError("network", "The server did not answer.")) : api.modelPlans(),
+			}),
+		});
+		const before = host.querySelector(".run-line")!.textContent;
+		failing = true;
+		await act(async () => void window.dispatchEvent(new Event(PROVIDERS_CHANGED)));
+		await settle();
+		expect(host.querySelector('.start [role="alert"]')).toBeNull();
+		expect(host.querySelector(".start")?.textContent).toContain("Your keys and plans could not be refreshed");
+		expect(host.querySelector(".run-line")!.textContent).toBe(before);
+		write("Log the build's duration");
+		await launchMenu("File as a draft");
+		await settle();
+		expect(filed).toHaveLength(1);
+	});
+
+	it("takes a server that lists no plans for one without plans", async () => {
+		const filed = await showItems({
+			change: () => ({ modelPlans: () => Promise.reject(new PlatformError("not_found", "No such action.")) }),
+		});
+		write("Log the build's duration");
+		await settle();
+		expect(host.querySelector('.start [role="alert"]')).toBeNull();
+		await launchMenu("File as a draft");
+		await settle();
+		expect(filed).toHaveLength(1);
+	});
 });

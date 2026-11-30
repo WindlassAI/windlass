@@ -95,6 +95,7 @@
         "harness": "tsx ../scripts/harness-check.ts",
         "availability": "tsx --test src/sandbox/availability.test.ts",
         "agent-screenshots": "tsx --test src/sandbox/screenshots.test.ts",
+        "connected-default": "tsx --test src/sandbox/connected-default.test.ts",
         "platform-checks": "tsx --test src/sandbox/platform-checks.test.ts",
         "resolve-run": "tsx --test ../scripts/resolve-run-check.ts",
         "models": "tsx ../scripts/models-check.ts",

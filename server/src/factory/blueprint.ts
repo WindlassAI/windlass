@@ -665,6 +665,8 @@ function apply(c: Change, fact: Fact): boolean {
 		case "default_place_wait":
 			if (!item.awaitingPlace || item.question || item.state !== "waiting") return false;
 			if (fact.reviewer) item.awaitingReviewer = true;
+			// Kept, so that a retry that no longer finds the builder session starts on what it started on.
+			if (item.context && fact.defaults) item.context = { ...item.context, deployment: fact.defaults };
 			if (fact.sentence !== item.awaitingPlace) {
 				item.awaitingPlace = fact.sentence;
 				askRunPlace(c, fact.sentence);
@@ -679,8 +681,11 @@ function apply(c: Change, fact: Fact): boolean {
 			item.reviewer = fact.reviewer;
 			item.place = fact.place;
 			item.agent = fact.agent;
-			if (item.context && item.useHosted) {
-				item.resolved = resolveRun(contextAtPlace(item.context, "hosted"), item.runRole ?? "builder");
+			// The default it waited under was the account's then; it starts on today's, kept from here on.
+			if (item.context && fact.defaults) item.context = { ...item.context, deployment: fact.defaults };
+			if (item.context && (item.useHosted || fact.defaults)) {
+				const context = item.useHosted ? contextAtPlace(item.context, "hosted") : item.context;
+				item.resolved = resolveRun(context, item.runRole ?? "builder");
 			}
 			if (item.resolved) {
 				item.resolved.model ??= fact.agent.model;

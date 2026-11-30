@@ -189,6 +189,8 @@ curl -X POST https://usewindlass.com/api/items \
   -d '{"repository":{"id":123456789},"title":"Fix the light","body":"...","start":true}'
 ```
 
+**The agent left out.** An item that names no `"harness"` runs the agent saved for its repository or your account, and where none is saved, the one your connections pay for: Windlass wherever a plan or key of yours pays for it on Hosted, else the agent one of them pays for (a Claude plan pays for Claude Code). Where nothing pays on Hosted and no place is named or saved, it runs on one of your machines with an agent signed in that can do the work (an online machine first), and waits for it if that machine is offline. A Plan-first part that names its own agent runs where that agent can. A model or effort sent belongs to the agent that runs, so send `"harness"` with it. To run Windlass whatever your connections pay for, send `"harness": "windlass"`.
+
 **API default change.** Clients that previously omitted `mode` to launch one implementer must now send `"mode": "single"`. Omitting `mode` selects Plan first and waits for owner approval when orchestration is enabled.
 
 **List your items.** `GET /api/items` answers with `items` (newest first), `next` and `changed`. Narrow it with `repository`, `state` (for example `state=review,waiting`) and `limit`; pass `next` as `cursor` for the following page. To watch for changes, send the `changed` of your last answer as `since`: you get only the items that changed after it.

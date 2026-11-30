@@ -17,6 +17,7 @@ import type {
 import type { plannerMachines } from "../machines/details.js";
 import { SIZE_WEIGHT } from "../billing/meter.js";
 import { partRun, runAgent, type RunContext } from "./resolve-run.js";
+import type { Connections } from "../sandbox/connected-default.js";
 import { PlanError, subtaskHarness } from "./feature-plan.js";
 import { retryAt, slotWait } from "./budget.js";
 import {
@@ -73,6 +74,8 @@ export interface PlacementInventory {
 	keyProfiles?: SandboxProfileId[];
 	/** What hosted turns can pay with: checked Settings keys and connected plans. */
 	hostedCredentials?: readonly HostedCredential[];
+	/** What the account connected now (`connectedDefault`): where a part naming its own agent runs (`partRun`). Absent: the demo. */
+	connections?: Connections;
 	/** The hosted sizes the deployment offers (`Sandboxes.sizes`), smallest first. Absent: one size, which takes no `cpus` or `memoryGiB`. */
 	hostedSizes?: HostedSize[];
 	hostedRates?: Partial<Record<HostedSize, number | null>>;
@@ -678,7 +681,7 @@ export function reviewPart(
 	delete task.requestedLargerSize;
 	delete task.placementProblem;
 	delete task.placementWait;
-	if (context) task.resolved = partRun(context, task, "part", inventory.machines);
+	if (context) task.resolved = partRun(context, task, "part", inventory.machines, inventory.connections);
 	try {
 		const route = bindRoute(task, parent, overflow, inventory.machines);
 		const fit = choosePlacement(task, route, { ...inventory, defaults: context });
