@@ -15,13 +15,14 @@ import {
 	type PayWith,
 	type PayWithChoice,
 	type PayWithPatch,
+	PROVIDER_NAMES,
 	type TurnOrigin,
 	WHEN_LIMITED,
 	WHEN_LIMITED_DEFAULTS,
 	type WhenLimited,
 } from "./contract.js";
 import type { DefaultsDb } from "./repository-defaults.js";
-import { machineHarness, planProviders, windlassProvider } from "./sandbox/harnesses.js";
+import { harnessName, machineHarness, planProviders, windlassProvider } from "./sandbox/harnesses.js";
 
 export const PAY_WITH_TABLE =
 	"CREATE TABLE IF NOT EXISTS pay_with (harness TEXT PRIMARY KEY, pay_with TEXT NOT NULL, when_limited TEXT, updated_at INTEGER NOT NULL)";
@@ -171,6 +172,30 @@ export type PayerDecision =
 	| { wait: { sentence: string; retryAt: number | null; limited: boolean; keyNow: boolean } }
 	| { ask: { sentence: string; retryAt: number | null } }
 	| { refuse: string };
+
+/** Where a sentence sends the person to change what pays: Connections, or a place on that page itself. */
+const ON_CONNECTIONS = " on Connections";
+
+/**
+ * A plan whose last check its provider refused (credentials/plans.ts `claudePlanCheck` writing `check_ok = 0`): it
+ * pays for nothing until a check passes or it is connected again. `where` names where that is done.
+ */
+export function planCheckFailed(provider: PlanProvider, where = ON_CONNECTIONS): string {
+	return `Your ${PLAN_NAMES[provider]} failed its last check, so it pays for nothing until a check passes. Check it again or reconnect it${where}.`;
+}
+
+/**
+ * A saved Pay with choice that leaves nothing to pay with: "Key only" with no key of the agent's plan provider saved,
+ * or "Plan only" with no plan that can pay. The choice is the cause, and the sentence says so and how to undo it.
+ */
+export function payWithLeavesNothing(harness: HarnessId, payWith: "plan" | "key", where = ON_CONNECTIONS): string {
+	const provider = planProviders(harness)[0];
+	const agent = harnessName(harness);
+	if (!provider) return `Nothing connected can pay for ${agent}.`;
+	return payWith === "key"
+		? `${agent} is set to pay with your key only, and no ${PROVIDER_NAMES[provider]} key is saved. Add one, or change what pays for it${where}.`
+		: `${agent} is set to pay with your plan only, and no ${PLAN_NAMES[provider]} can pay. Connect it, or change what pays for it${where}.`;
+}
 
 const clock = (at: number) => new Date(at).toISOString().slice(11, 16) + " UTC";
 

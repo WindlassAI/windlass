@@ -24,6 +24,7 @@ import { connectCodeDigest, connectTransitSubject } from "./connect-code.js";
 import { keyGeneration, MODEL_PROVIDER_TABLES, providerStatuses, savedKey } from "./keys.js";
 import type { ChatgptSignIn, HostedCredential } from "../sandbox/harnesses.js";
 import type { Connections } from "../sandbox/connected-default.js";
+import { hostedCredentialsOf } from "../paying.js";
 import {
 	claudePlanCheck,
 	connectPlan,
@@ -69,14 +70,8 @@ function savedRefOf(raw: unknown): Saved {
 /** What this user's hosted turns can pay with: the checked keys, and the checked plans while plans are on for them. */
 export async function hostedCredentials(db: DefaultsDb, uid: string): Promise<HostedCredential[]> {
 	const [keys, plans] = await Promise.all([providerStatuses(db), planStatuses(db)]);
-	return [
-		...keys.filter(k => k.ok),
-		...(plansAllowed(uid)
-			? plans
-					.filter(p => p.ok)
-					.map(p => ({ provider: p.provider, plan: true as const, checkedAt: p.checkedAt, models: p.models }))
-			: []),
-	];
+	// The one reading of what pays on Hosted, shared with paying.ts `whatPays` and the Connections page.
+	return hostedCredentialsOf(keys, plans, plansAllowed(uid));
 }
 
 /**

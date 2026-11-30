@@ -1,51 +1,33 @@
 /**
- * The Connections page against the server, account by account: what each plan and key runs, what pays for each agent
- * on Hosted and on a machine, and the run line's payer, each compared with the server's own functions: the launch
- * check (`availability`, `windlassRefusal`), the turn's payer (user-payer.ts `payerOf`), the default agent and place
- * (`connectedDefault`) and Windlass's model as the server lists it at the place (`modelsOf`, `windlassModelsAt`,
- * `runOf` holding the run to it).
+ * The Connections page against the server, account by account. Each account is a raw fixture in the server's own
+ * shapes (`PayingAccount`: key and plan statuses as the user actor lists them, Pay with choices, the deployment's
+ * profiles); the server's side is the server's functions alone: what pays (paying.ts `whatPays`, which the launch
+ * check and the turn's payer are built from), the default agent and place (`connectedDefault`, over the server's
+ * `hostedCredentialsOf`), and Windlass's model as the server lists it at the place (`unpaidPlanModels`,
+ * `windlassModels`, in `modelsOf`'s order). The page's side is its cells, rows and run line, from the same fixture as
+ * state/connections.ts hands it over.
  */
-import type { HarnessId, MachineSummary, ModelList, ModelPlanStatus, ModelProviderStatus } from "@contract";
+import type {
+	HarnessId,
+	MachineSummary,
+	ModelList,
+	ModelPlanStatus,
+	ModelProviderStatus,
+	PayWithChoice,
+	SandboxProfile,
+} from "@contract";
 import { describe, expect, it } from "vitest";
-import { standInModels } from "../../../server/src/account-models.js";
-import { planPays } from "../../../server/src/pay-with.js";
-import {
-	availability,
-	credentialsOf,
-	windlassCredentials,
-	windlassRefusal,
-} from "../../../server/src/sandbox/availability.js";
+import { standInModels, unpaidPlanModels } from "../../../server/src/account-models.js";
+import { hostedCredentialsOf, type Paying, type PayingAccount, whatPays } from "../../../server/src/paying.js";
 import { connectedDefault } from "../../../server/src/sandbox/connected-default.js";
-import {
-	planAllowedAt,
-	usesAccountModels,
-	windlassModels,
-	windlassProvider,
-} from "../../../server/src/sandbox/harnesses.js";
+import { windlassModels } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_DISPLAY_ORDER } from "./acp";
-import { windlassModelsAt } from "./availability";
-import {
-	type ConnectionInputs,
-	chatgptPlanUsable,
-	connectionsOf,
-	credentialRows,
-	hostedCell,
-	machineCell,
-	paidBy,
-	runPayer,
-} from "./connections";
-import { runOf } from "./run";
+import { type ConnectionInputs, credentialRows, hostedCell, machineCell, paidBy, runPayer } from "./connections";
 
-/**
- * The turn's payer (user-payer.ts `payerOf`), loaded by path: the user actor's module is the server's, typechecked by
- * the server's settings, not the web's.
- */
-type TurnRef = { provider: string; plan?: true } | null;
-type PayerOf = (c: unknown, context: unknown, session: unknown, model: string) => { ref: TurnRef };
-const USER_PAYER = new URL("../../../server/src/actors/user-payer.ts", import.meta.url).pathname;
-const { payerOf } = (await import(/* @vite-ignore */ USER_PAYER)) as { payerOf: PayerOf };
+const HOUR = 60 * 60 * 1000;
+const NOW = Date.now();
+const hostedProfiles = [{ id: "e2b-open" as const, available: true, platformKeys: true as const }];
 
-const profiles = [{ id: "e2b-open" as const, available: true, platformKeys: true as const }];
 const MODELS = {
 	openai: ["gpt-6.1-sol"],
 	anthropic: ["claude-sonnet-5-5"],
@@ -78,227 +60,283 @@ const plan = (provider: ModelPlanStatus["provider"], over: Partial<ModelPlanStat
 	...(provider === "openai" && { models: ["gpt-5.5-codex"] }),
 	...over,
 });
-const account = (over: Partial<ConnectionInputs> = {}): ConnectionInputs => ({
-	keys: [],
-	plans: { allowed: true, plans: [] },
-	chatgpt: false,
-	canConnectChatgpt: true,
-	machinesOffered: true,
-	hostedProfiles: profiles,
-	...over,
-});
-/** The ChatGPT sign-in, which pays only while its plan is usable (`chatgptPlanUsable`), as the page reads it. */
-const chatgpt = (allowed: boolean, over: Partial<ModelPlanStatus> = {}, keys: ModelProviderStatus[] = []) => {
-	const plans = { allowed, plans: [plan("openai", over)] };
-	return account({ chatgpt: chatgptPlanUsable(true, plans), keys, plans });
-};
-/** A Claude plan whose last check Anthropic refused (`claudePlanCheck` writing `check_ok = 0`). */
-const refusedClaude = (allowed: boolean, keys: ModelProviderStatus[] = []) =>
-	account({ keys, plans: { allowed, plans: [plan("anthropic", { ok: false })] } });
-const laptop = {
-	machineId: "m1",
-	name: "laptop",
-	status: "online",
-	os: "linux",
-	arch: "x64",
-	egress: "open",
-	warnings: [],
-	allowedProfiles: ["docker-hardened", "open"],
-	profiles: [
-		{ id: "docker-hardened", available: true },
-		{ id: "open", available: true },
-	],
-	harnesses: [
-		{ id: "codex", signIn: "token", method: "chatgpt", machineMethod: "chatgpt", modes: ["default"] },
-		{ id: "claude", signIn: "none", method: "subscription", modes: ["default"] },
-	],
-} as unknown as MachineSummary;
-
-const accounts: [string, ConnectionInputs, MachineSummary[]][] = [
-	["the ChatGPT sign-in", chatgpt(true), []],
-	["the ChatGPT sign-in, plans off", chatgpt(false), []],
-	["the ChatGPT sign-in, plans off, an Anthropic key", chatgpt(false, {}, [key("anthropic")]), []],
-	["a Claude plan whose check failed", refusedClaude(true), []],
-	["a Claude plan whose check failed, plans off", refusedClaude(false), []],
-	["a Claude plan whose check failed, and an Anthropic key", refusedClaude(true, [key("anthropic")]), []],
-	["a Claude plan whose check failed, plans off, and an Anthropic key", refusedClaude(false, [key("anthropic")]), []],
-	["a Claude plan whose check failed, on a machine", refusedClaude(true), [laptop]],
-	["an OpenAI key", account({ keys: [key("openai")] }), []],
-	["an Anthropic key", account({ keys: [key("anthropic")] }), []],
-	["a Gemini key Windlass has no model of", account({ keys: [key("google")] }), []],
-	["a Gemini key with a Windlass model", account({ keys: [key("google", { windlassModels: ["gemini-3-pro"] })] }), []],
-	["an OpenRouter key", account({ keys: [key("openrouter")] }), []],
-	["an Anthropic key whose check failed", account({ keys: [key("anthropic", { ok: false })] }), []],
-	[
-		"several keys",
-		account({ keys: [key("openai"), key("anthropic"), key("google", { windlassModels: ["gemini-3-pro"] })] }),
-		[],
-	],
-	["a Claude plan", account({ plans: { allowed: true, plans: [plan("anthropic")] } }), []],
-	[
-		"a Claude plan and an Anthropic key",
-		account({ keys: [key("anthropic")], plans: { allowed: true, plans: [plan("anthropic")] } }),
-		[],
-	],
-	[
-		"a Claude plan that stopped working",
-		account({ plans: { allowed: true, plans: [plan("anthropic", { health: "invalid" })] } }),
-		[],
-	],
-	["nothing", account(), []],
-	["a machine with Codex signed in", account(), [laptop]],
-	["a machine and the ChatGPT sign-in, plans off", chatgpt(false), [laptop]],
+const limited = { health: "limited" as const, limitedUntil: NOW + HOUR, resetKnown: true };
+const stopped = { health: "invalid" as const };
+const choose = (harness: "claude" | "codex", payWith: PayWithChoice["payWith"]): PayWithChoice[] => [
+	{ harness, payWith, whenLimited: null, updatedAt: 1 },
 ];
 
+/** An account as the server reads it; the ChatGPT plan's row is there only while the sign-in is. */
+const account = (over: Partial<PayingAccount> = {}): PayingAccount => ({
+	keys: [],
+	plans: [],
+	plansAllowed: true,
+	payWith: [],
+	machinesOffered: true,
+	hostedProfiles,
+	...over,
+});
+
+const profile = (id: SandboxProfile["id"]): SandboxProfile => ({
+	id,
+	name: id,
+	summary: "",
+	layers: [],
+	approval: "auto",
+	commandNetwork: true,
+	commandsCanReadAccessToken: false,
+	available: true,
+});
+type Agent = NonNullable<MachineSummary["harnesses"]>[number];
+const agent = (id: Agent["id"], signIn: Agent["signIn"], over: Partial<Agent> = {}): Agent => ({
+	id,
+	adapter: "",
+	image: "",
+	signIn,
+	modes: ["default"],
+	...over,
+});
+const machine = (harnesses: Agent[]): MachineSummary => ({
+	machineId: "m1",
+	name: "laptop",
+	os: "linux",
+	arch: "x64",
+	runnerVersion: "1.0.0",
+	status: "online",
+	since: 1,
+	agents: 0,
+	sandboxes: [],
+	commandSandbox: null,
+	freeDiskBytes: null,
+	profiles: [profile("docker-hardened"), profile("open")],
+	allowedProfiles: ["docker-hardened"],
+	sendSecrets: false,
+	warnings: [],
+	egress: "open",
+	harnesses,
+});
+/** Codex signed in with ChatGPT on the machine, Claude Code there with no login of its own (Pay with decides). */
+const laptop = machine([
+	agent("codex", "token", { method: "chatgpt", machineMethod: "chatgpt" }),
+	agent("claude", "none", { method: "subscription" }),
+]);
+/** Each agent signed in on the machine with a login of its own. */
+const everyAgent = machine([
+	agent("claude", "token", { method: "subscription" }),
+	agent("codex", "token", { method: "chatgpt", machineMethod: "chatgpt" }),
+	agent("opencode", "token", { method: "api-key", machineMethod: "api-key" }),
+]);
+/** Codex and Claude Code on the machine with no login of their own: Pay with decides there as hosted. */
+const throughPlatform = machine([
+	agent("codex", "none", { paysWith: true }),
+	agent("claude", "none", { paysWith: true }),
+]);
+
+type Fixture = { account: PayingAccount; machines: MachineSummary[]; catalog?: "unreadable" };
+const fixture = (a: PayingAccount, machines: MachineSummary[] = [], catalog?: "unreadable"): Fixture => ({
+	account: a,
+	machines,
+	...(catalog && { catalog }),
+});
+const chatgpt = (over: Partial<ModelPlanStatus> = {}) => plan("openai", over);
+const claude = (over: Partial<ModelPlanStatus> = {}) => plan("anthropic", over);
+const failed = { ok: false };
+
+const accounts: [string, Fixture][] = [
+	["the ChatGPT sign-in", fixture(account({ plans: [chatgpt()] }))],
+	["the ChatGPT sign-in, plans off", fixture(account({ plans: [chatgpt()], plansAllowed: false }))],
+	[
+		"the ChatGPT sign-in, plans off, an Anthropic key",
+		fixture(account({ plans: [chatgpt()], plansAllowed: false, keys: [key("anthropic")] })),
+	],
+	[
+		"the ChatGPT sign-in, plans off, a deployment without machines",
+		fixture(account({ plans: [chatgpt()], plansAllowed: false, machinesOffered: false })),
+	],
+	["the ChatGPT sign-in, its catalog unreadable", fixture(account({ plans: [chatgpt()] }), [], "unreadable")],
+	["a ChatGPT plan limited until a time", fixture(account({ plans: [chatgpt(limited)] }))],
+	["a ChatGPT plan limited, and an OpenAI key", fixture(account({ plans: [chatgpt(limited)], keys: [key("openai")] }))],
+	[
+		"a ChatGPT plan that stopped working, on a machine",
+		fixture(account({ plans: [chatgpt(stopped)] }), [throughPlatform]),
+	],
+	["a ChatGPT plan limited, on a machine", fixture(account({ plans: [chatgpt(limited)] }), [throughPlatform])],
+	["an OpenAI key", fixture(account({ keys: [key("openai")] }))],
+	["an Anthropic key", fixture(account({ keys: [key("anthropic")] }))],
+	["a Gemini key Windlass has no model of", fixture(account({ keys: [key("google")] }))],
+	[
+		"a Gemini key with a Windlass model",
+		fixture(account({ keys: [key("google", { windlassModels: ["gemini-3-pro"] })] })),
+	],
+	["an OpenRouter key", fixture(account({ keys: [key("openrouter")] }))],
+	["an Anthropic key whose check failed", fixture(account({ keys: [key("anthropic", { ok: false })] }))],
+	[
+		"several keys",
+		fixture(account({ keys: [key("openai"), key("anthropic"), key("google", { windlassModels: ["gemini-3-pro"] })] })),
+	],
+	["a Claude plan", fixture(account({ plans: [claude()] }))],
+	["a Claude plan and an Anthropic key", fixture(account({ plans: [claude()], keys: [key("anthropic")] }))],
+	["a Claude plan limited until a time", fixture(account({ plans: [claude(limited)] }))],
+	[
+		"a Claude plan limited, and an Anthropic key",
+		fixture(account({ plans: [claude(limited)], keys: [key("anthropic")] })),
+	],
+	["a Claude plan that stopped working", fixture(account({ plans: [claude(stopped)] }))],
+	[
+		"a Claude plan that stopped working, on a machine",
+		fixture(account({ plans: [claude(stopped)] }), [throughPlatform]),
+	],
+	["a Claude plan whose check failed", fixture(account({ plans: [claude(failed)] }))],
+	["a Claude plan whose check failed, plans off", fixture(account({ plans: [claude(failed)], plansAllowed: false }))],
+	[
+		"a Claude plan whose check failed, and an Anthropic key",
+		fixture(account({ plans: [claude(failed)], keys: [key("anthropic")] })),
+	],
+	[
+		"a Claude plan whose check failed, plans off, and an Anthropic key",
+		fixture(account({ plans: [claude(failed)], plansAllowed: false, keys: [key("anthropic")] })),
+	],
+	["a Claude plan whose check failed, on a machine", fixture(account({ plans: [claude(failed)] }), [laptop])],
+	["Key only with a Claude plan and no key", fixture(account({ plans: [claude()], payWith: choose("claude", "key") }))],
+	[
+		"Key only with a Claude plan and a key",
+		fixture(account({ plans: [claude()], keys: [key("anthropic")], payWith: choose("claude", "key") })),
+	],
+	[
+		"Plan only with a key and no plan",
+		fixture(account({ keys: [key("anthropic")], payWith: choose("claude", "plan") })),
+	],
+	[
+		"Plan only with a Claude plan and a key",
+		fixture(account({ plans: [claude()], keys: [key("anthropic")], payWith: choose("claude", "plan") })),
+	],
+	[
+		"Codex Key only with the ChatGPT sign-in",
+		fixture(account({ plans: [chatgpt()], payWith: choose("codex", "key") })),
+	],
+	["nothing", fixture(account())],
+	["a machine with Codex signed in", fixture(account(), [laptop])],
+	["a machine with each agent signed in", fixture(account(), [everyAgent])],
+	[
+		"a machine and the ChatGPT sign-in, plans off",
+		fixture(account({ plans: [chatgpt()], plansAllowed: false }), [laptop]),
+	],
+];
+
+// ---- the server's side ---------------------------------------------------------------------------------------------
+
+/** Whether the ChatGPT plan is connected and usable (credentials/plans.ts `chatgptPlanUsable`). */
+const chatgptUsable = (a: PayingAccount) => a.plans.some(p => p.provider === "openai" && p.ok);
+
 /**
- * The account's Windlass list as the server's `modelsOf` makes it with no place: the plan's while signed in, else
- * signed out.
+ * Windlass's model with none chosen at a place, as the server lists it there (signin.ts `modelsOf` with the place):
+ * the keys' list where the sign-in cannot pay there, else the account's list (the plan's, a stand-in where its catalog
+ * cannot be read, or signed out) with the keys' models; its default is what runs.
  */
-const accountList = (given: ConnectionInputs): ModelList =>
-	windlassModels(
-		given.chatgpt
-			? {
+function windlassModelAt(f: Fixture, onMachine: boolean): string {
+	const { plansAllowed, keys, plans } = f.account;
+	const signedIn = plans.some(p => p.provider === "openai");
+	const listed: ModelList = signedIn
+		? f.catalog === "unreadable"
+			? standInModels("unavailable")
+			: {
 					source: "account",
 					models: [{ id: "gpt-5.5-codex", name: null, efforts: [] }],
 					defaultModel: "gpt-5.5-codex",
 					fetchedAt: 1,
 				}
-			: standInModels("signed-out"),
-		given.keys,
-	);
-
-/** Windlass's model with none chosen at a place: the list the server shows there, the run held to it (`runOf`). */
-function windlassModelAt(given: ConnectionInputs, onMachine: boolean): string | undefined {
-	const offered = windlassModelsAt(accountList(given), given, onMachine);
-	const run = runOf({ item: { harness: "windlass", place: onMachine ? "any-machine" : "hosted" }, offered });
-	return run.model ?? offered?.defaultModel;
+		: standInModels("signed-out");
+	return (unpaidPlanModels(plansAllowed, onMachine, keys) ?? windlassModels(listed, keys)).defaultModel;
 }
 
-/** What the turn's start pays with (`payerOf`), with what `payerContext` would read for this account at the place. */
-function turnPayer(harness: HarnessId, model: string | undefined, given: ConnectionInputs, onMachine: boolean) {
-	const okKeys = given.keys.filter(one => one.ok);
-	// Windlass on a key's model is paid by that key, which the turn takes with no Pay with rule.
-	if (usesAccountModels(harness) && !planPays(harness, model)) {
-		const provider = windlassProvider(model);
-		return provider && okKeys.some(one => one.provider === provider) ? { provider } : null;
-	}
-	const usable = (provider: "openai" | "anthropic") => {
-		const found = given.plans.plans.find(one => one.provider === provider && one.ok);
-		if (provider === "openai" && !given.chatgpt) return null;
-		return found && planAllowedAt(provider, given.plans.allowed, onMachine) ? { ...found, generation: "g" } : null;
-	};
-	const session = {
-		id: "s1",
-		harness,
-		place: { kind: onMachine ? "machine" : "hosted" },
-		item: { id: "i1" },
-		status: "idle",
-	};
-	const c = {
-		key: ["u_page"],
-		vars: { sessions: new Map([["s1", session]]), items: { items: new Map([["i1", { origin: null }]]) } },
-	};
-	const answer = payerOf(
-		c,
-		{
-			choices: [...(given.payWith ?? [])] as never,
-			keys: okKeys.map(one => ({ provider: one.provider, generation: "g" })),
-			offers: okKeys,
-			keyOnce: new Set(),
-			plans: new Map([
-				["anthropic", usable("anthropic")],
-				["openai", usable("openai")],
-			]),
-			at: Date.now(),
-		},
-		session as never,
-		model ?? "default",
-	);
-	return answer.ref ? { provider: answer.ref.provider, ...(answer.ref.plan && { plan: true as const }) } : null;
-}
-
-/** What the server pays for `harness` with at a place: nothing where the launch check refuses, else the turn's payer. */
-function serverPayer(harness: HarnessId, given: ConnectionInputs, place: "hosted" | MachineSummary) {
+/** What the server pays with for `harness` at a place, from the fixture alone. */
+function serverPays(harness: HarnessId, f: Fixture, place: "hosted" | MachineSummary): Paying {
 	const onMachine = place !== "hosted";
-	const connections = connectionsOf(given, [], profiles);
-	if (usesAccountModels(harness)) {
-		const model = windlassModelAt(given, onMachine);
-		if (windlassRefusal(windlassCredentials(connections, onMachine, true), model) !== null) return null;
-		return turnPayer(harness, model, given, onMachine);
-	}
-	const launch = availability({
+	return whatPays(f.account, {
 		agent: harness,
-		role: "quick",
-		place: place === "hosted" ? { kind: "hosted", profiles } : { kind: "machine", machine: place },
-		credentials:
-			place === "hosted" ? { ...credentialsOf(connections.credentials), payWith: given.payWith ?? [] } : { keys: [] },
+		place: place === "hosted" ? { kind: "hosted" } : { kind: "machine", machine: place },
+		...(harness === "windlass" && { model: windlassModelAt(f, onMachine) }),
+		at: NOW,
 	});
-	if (!launch.ok) return null;
-	// On a machine an agent signed in there pays with its own sign-in.
-	return place === "hosted" ? turnPayer(harness, undefined, given, false) : { provider: "machine" };
 }
 
-/** The page's payer for an agent at a place, in the same terms. */
-function pagePayer(harness: HarnessId, given: ConnectionInputs, place: "hosted" | MachineSummary) {
-	const onMachine = place !== "hosted";
-	const cell = place === "hosted" ? hostedCell(harness, given) : machineCell(harness, place, given);
-	if (!["plan", "key", "machine"].includes(cell.state)) return null;
-	if (!cell.account && onMachine) return { provider: "machine" };
-	const model = usesAccountModels(harness) ? windlassModelAt(given, onMachine) : undefined;
-	const payer = paidBy(harness, model, onMachine ? "machine" : "hosted", given);
-	return payer && { provider: payer.provider, ...(payer.plan && { plan: true as const }) };
+/** A server answer in terms both sides share: the row that pays (a limited plan the item waits for included), the machine's own sign-in, or nothing. */
+function said(paying: Paying): string {
+	if ("waits" in paying) return `plan-${paying.plan}`;
+	if ("pays" in paying)
+		return paying.pays === "machine" ? "machine" : `${paying.pays.plan ? "plan" : "key"}-${paying.pays.provider}`;
+	return "nothing";
+}
+
+// ---- the page's side -----------------------------------------------------------------------------------------------
+
+/** The fixture as state/connections.ts hands it to the page. */
+const inputsOf = (f: Fixture): ConnectionInputs => ({
+	keys: f.account.keys,
+	plans: { allowed: f.account.plansAllowed, plans: f.account.plans },
+	chatgpt: chatgptUsable(f.account),
+	canConnectChatgpt: true,
+	machinesOffered: f.account.machinesOffered,
+	payWith: f.account.payWith,
+	...(f.account.hostedProfiles && { hostedProfiles: f.account.hostedProfiles }),
+});
+
+/** What the page says pays for `harness` at a place, in the same terms. */
+function pageSays(harness: HarnessId, f: Fixture, place: "hosted" | MachineSummary): string {
+	const inputs = inputsOf(f);
+	const cell = place === "hosted" ? hostedCell(harness, inputs, NOW) : machineCell(harness, place, inputs, NOW);
+	if (cell.state === "machine") return "machine";
+	if (cell.state !== "plan" && cell.state !== "key") return "nothing";
+	const payer = paidBy(harness, undefined, place === "hosted" ? "hosted" : "machine", inputs, NOW);
+	return payer ? `${payer.plan ? "plan" : "key"}-${payer.provider}` : "nothing";
 }
 
 describe("the page says what the server would do", () => {
-	it.each(accounts)("for each agent, hosted and on a machine, with %s", (_, given, machines) => {
+	it.each(accounts)("for each agent, hosted and on a machine, with %s", (_, f) => {
 		for (const harness of HARNESS_DISPLAY_ORDER)
-			for (const place of ["hosted" as const, ...machines])
-				expect([harness, place === "hosted" ? "hosted" : place.name, pagePayer(harness, given, place)]).toEqual([
-					harness,
-					place === "hosted" ? "hosted" : place.name,
-					serverPayer(harness, given, place),
-				]);
+			for (const place of ["hosted" as const, ...f.machines]) {
+				const where = place === "hosted" ? "hosted" : place.name;
+				const server = serverPays(harness, f, place);
+				expect([harness, where, pageSays(harness, f, place)]).toEqual([harness, where, said(server)]);
+				// A plan the item waits for is badged as limited on the page.
+				if ("waits" in server) {
+					const inputs = inputsOf(f);
+					const cell = place === "hosted" ? hostedCell(harness, inputs, NOW) : machineCell(harness, place, inputs, NOW);
+					expect([harness, where, cell.badge?.tone]).toEqual([harness, where, "warn"]);
+				}
+			}
 	});
 
-	it.each(accounts)("for what each plan and key runs on Hosted, both ways, with %s", (_, given, machines) => {
-		for (const row of credentialRows(given, null, machines)) {
+	it.each(accounts)("for what each plan and key runs on Hosted, both ways, with %s", (_, f) => {
+		for (const row of credentialRows(inputsOf(f), null, f.machines)) {
 			if (row.state !== "on") continue;
-			// That credential alone: what the server would pay for with it, Pay with as saved.
-			const alone =
-				row.kind === "key"
-					? {
-							...given,
-							chatgpt: false,
-							plans: { ...given.plans, plans: [] },
-							keys: given.keys.filter(one => one.provider === row.provider),
-						}
-					: {
-							...given,
-							keys: [],
-							plans: { ...given.plans, plans: given.plans.plans.filter(one => one.provider === row.provider) },
-						};
-			const server = HARNESS_DISPLAY_ORDER.filter(harness => {
-				const payer = serverPayer(harness, alone, "hosted");
-				return payer?.provider === row.provider && (payer.plan === true) === (row.kind === "plan");
-			});
-			expect([row.id, [...row.runs, ...row.backupFor].sort()]).toEqual([row.id, server.sort()]);
+			// That credential alone, Pay with as saved: the agents the server pays for with it (or waits on it for).
+			const alone: Fixture = {
+				...f,
+				account: {
+					...f.account,
+					keys: row.kind === "key" ? f.account.keys.filter(k => k.provider === row.provider) : [],
+					plans: row.kind === "plan" ? f.account.plans.filter(p => p.provider === row.provider) : [],
+				},
+			};
+			const server = HARNESS_DISPLAY_ORDER.filter(harness => said(serverPays(harness, alone, "hosted")) === row.id);
+			expect([row.id, [...row.runs, ...row.backupFor].sort()]).toEqual([row.id, [...server].sort()]);
 		}
 	});
 
-	it.each(accounts)("for the run line's agent, place and payer, with %s", (_, given, machines) => {
-		const chosen = connectedDefault(connectionsOf(given, machines, profiles));
-		const run = runOf({ connections: connectionsOf(given, machines, profiles) });
-		expect([run.agent, run.place === "hosted" ? "hosted" : "machine"]).toEqual([
-			chosen.harness,
-			chosen.place ? "machine" : "hosted",
-		]);
-		const machine = chosen.place ? machines.find(one => one.machineId === chosen.place?.machine) : undefined;
-		const place = machine ?? "hosted";
-		const model = usesAccountModels(chosen.harness) ? windlassModelAt(given, machine !== undefined) : undefined;
-		const line = runPayer(chosen.harness, model ?? null, place, given);
-		const server = serverPayer(chosen.harness, given, place);
-		expect(line.paid?.paying).toBe(server !== null);
-		if (server && server.provider !== "machine")
-			expect(line.row).toBe(`${server.plan ? "plan" : "key"}-${server.provider}`);
+	it.each(accounts)("for the run line's agent, place and payer, with %s", (_, f) => {
+		const connections = {
+			credentials: hostedCredentialsOf(f.account.keys, f.account.plans, f.account.plansAllowed),
+			chatgpt: { connected: chatgptUsable(f.account), plansAllowed: f.account.plansAllowed },
+			machines: f.machines,
+			hosted: hostedProfiles,
+		};
+		const chosen = connectedDefault(connections);
+		const place = (chosen.place && f.machines.find(m => m.machineId === chosen.place?.machine)) || "hosted";
+		const model = chosen.harness === "windlass" ? windlassModelAt(f, place !== "hosted") : null;
+		const server = said(serverPays(chosen.harness, f, place));
+		const line = runPayer(chosen.harness, model, place, inputsOf(f), NOW);
+		expect([chosen.harness, line.paid?.paying]).toEqual([chosen.harness, server !== "nothing"]);
+		if (server !== "nothing" && server !== "machine") expect(line.row).toBe(server);
 	});
 });

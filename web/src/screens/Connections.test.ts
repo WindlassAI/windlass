@@ -298,7 +298,7 @@ it("keeps a saved Plan only in view once the plan is gone, says nothing pays, an
 	render("/connections#claude-hosted");
 	await settle();
 	expect(runLine()).toBe(
-		"Claude Code on its default model. Nothing connected can pay for Claude Code on Hosted. Connect a plan or add a key on Connections.",
+		"Claude Code on its default model. Claude Code is set to pay with your plan only, and no Claude plan can pay. Connect it, or change what pays for it under “When a plan hits its limit”.",
 	);
 	// The key does not claim Claude Code, which its saved choice rules out.
 	expect(uses("key-anthropic")).toEqual(["Runs Windlass and OpenCode", "1 model on this key"]);

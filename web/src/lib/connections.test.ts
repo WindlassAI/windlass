@@ -104,7 +104,7 @@ describe("a hosted cell", () => {
 		const planOnlyNoPlan = inputs({ keys: [key("anthropic")], payWith: choose("claude", "plan") });
 		expect(hostedCell("claude", planOnlyNoPlan)).toMatchObject({
 			state: "none",
-			why: "Nothing connected can pay for Claude Code on Hosted. Connect a plan or add a key on Connections",
+			why: "Claude Code is set to pay with your plan only, and no Claude plan can pay. Connect it, or change what pays for it under “When a plan hits its limit”",
 		});
 	});
 
@@ -564,7 +564,7 @@ describe("what pays, as the turn's start decides it", () => {
 	it("keeps a saved Plan only that outlived the plan in view, with the way to change it", () => {
 		const gone = inputs({ keys: [key("anthropic")], payWith: choose("claude", "plan") });
 		expect(line("claude", gone)).toBe(
-			"Claude Code on the model. Nothing connected can pay for Claude Code on Hosted. Connect a plan or add a key on Connections.",
+			"Claude Code on the model. Claude Code is set to pay with your plan only, and no Claude plan can pay. Connect it, or change what pays for it under “When a plan hits its limit”.",
 		);
 		const limits = limitRows(gone, gone.payWith!);
 		expect(limits).toMatchObject([{ provider: "anthropic", harness: "claude", plan: null, choosable: true }]);
@@ -576,7 +576,7 @@ describe("what pays, as the turn's start decides it", () => {
 		// Plans turned off for the account since: the same.
 		const off = { ...gone, plans: { allowed: false, plans: [plan("anthropic")] } };
 		expect(line("claude", off)).toBe(
-			"Claude Code on the model. Nothing connected can pay for Claude Code on Hosted. Connect a plan or add a key on Connections.",
+			"Claude Code on the model. Claude Code is set to pay with your plan only, and no Claude plan can pay. Connect it, or change what pays for it under “When a plan hits its limit”.",
 		);
 	});
 });
@@ -681,8 +681,11 @@ describe("a plan that does not pay, said the same way in its row and the run lin
 				expect(hostedCell("claude", failed)).toMatchObject({ state: "bad", badge: { text: "Check failed" } });
 				expect(credentialRowFor("claude", failed)).toBe("plan-anthropic");
 			}
+			// With plans off the plan cannot pay here whatever its check says: the launch check's sentence.
 			expect(runWords("claude", failed, "hosted")?.words).toBe(
-				"Nothing connected can pay for Claude Code on Hosted. Connect a plan or add a key on Connections",
+				allowed
+					? "Your Claude plan failed its last check, so it pays for nothing until a check passes. Check it again or reconnect it above"
+					: "Nothing connected can pay for Claude Code on Hosted. Connect a plan or add a key on Connections",
 			);
 			const withKey = { ...failed, keys: [key("anthropic")] };
 			expect(paidBy("claude", undefined, "hosted", withKey)).toEqual({ provider: "anthropic" });
