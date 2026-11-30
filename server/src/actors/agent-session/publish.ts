@@ -66,7 +66,7 @@ import { str, takeQuestion, duration } from "./questions.js";
 import type { Ctx, SessionMeta, ActiveTurn, PublishAnswer, Asked } from "./state.js";
 import { layerOf, machineOf } from "./runner.js";
 import { repositoryOf, publish } from "./summary.js";
-import { takeSandbox, connectOptions, sandboxChanged, githubConnection } from "./common.js";
+import { takeSandbox, freshConnectOptions, sandboxChanged, githubConnection } from "./common.js";
 import { savedWorkspace, dropWorkspace } from "./workspace.js";
 import { readSecrets } from "./secrets.js";
 import { carriedOver, holdSandbox, noteSandbox, markUsed } from "./meter.js";
@@ -176,7 +176,7 @@ export async function unpushedWork(
 			(!hostedLimitsApply(meta.place) || meta.meter) &&
 			(await sandboxes.state(meta.sandboxId)) === "running"
 		) {
-			const sandbox = await sandboxes.connect(meta.sandboxId, connectOptions(meta));
+			const sandbox = await sandboxes.connect(meta.sandboxId, await freshConnectOptions(c, meta));
 			sandboxChanged(c);
 			if (sandbox && !c.vars.turn)
 				value = await hasUnpushedWork(sandbox, repo.baseSha ?? null, meta.pushedHead ?? null);
@@ -266,7 +266,7 @@ export async function testSessionBase(
 		if (!meta.sandboxId || c.vars.turn || c.vars.publishing || !/^[0-9a-f]{40}$/.test(input.base)) return "unknown";
 		const { sandboxes } = await layerOf(c, meta);
 		if (!meta.meter || carriedOver(c, meta)) await holdSandbox(c, meta, true);
-		const sandbox = await sandboxes.connect(meta.sandboxId, connectOptions(meta));
+		const sandbox = await sandboxes.connect(meta.sandboxId, await freshConnectOptions(c, meta));
 		sandboxChanged(c);
 		if (!sandbox) return "unknown";
 		noteSandbox(c, meta, "running");
@@ -376,7 +376,9 @@ export async function publishSession(
 	const { sandboxes } = await layerOf(c, meta);
 	// A push starts a paused sandbox, which uses its user's sandbox time; a stretch carried over a wake is settled as for a read (`workspaceView`).
 	if (!meta.meter || carriedOver(c, meta)) await holdSandbox(c, meta, true);
-	const sandbox = meta.sandboxId ? await sandboxes.connect(meta.sandboxId, connectOptions(meta)) : undefined;
+	const sandbox = meta.sandboxId
+		? await sandboxes.connect(meta.sandboxId, await freshConnectOptions(c, meta))
+		: undefined;
 	sandboxChanged(c);
 	if (!sandbox) {
 		noteSandbox(c, meta, "none");

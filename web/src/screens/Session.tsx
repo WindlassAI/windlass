@@ -690,6 +690,7 @@ export function Session({
 			</div>
 			<SidePanel
 				egress={machine?.egress ?? hosted?.egress}
+				network={hosted?.network}
 				hosted={summary.place.kind === "hosted"}
 				domains={machine?.egressDomains}
 				machineName={machine ? machineLabel(machine) : null}

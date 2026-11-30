@@ -17,7 +17,7 @@ import {
 	type SandboxPrice,
 } from "./api.js";
 import type { TurnSandbox } from "./provider.js";
-import { type E2bNetwork, repositoryNetwork } from "./e2b/network.js";
+import { type E2bNetwork, networkChoices, repositoryNetwork } from "./e2b/network.js";
 import { MAX_HOSTS } from "./hosted-network.js";
 
 type SnapshotOperations = Required<
@@ -42,7 +42,12 @@ export interface HostedSandboxProvider {
 	owners(): Promise<string[]>;
 	suspend(id: string): Promise<void>;
 	destroy(id: string): Promise<void>;
-	applyEgress(id: string, hosts: readonly string[], setting?: RepositoryNetworkSetting): Promise<boolean>;
+	applyEgress(
+		id: string,
+		hosts: readonly string[],
+		setting?: RepositoryNetworkSetting | null,
+		options?: { unheld?: boolean },
+	): Promise<boolean>;
 }
 
 const ALLOW_LIST_UNAVAILABLE = "This provider cannot enforce a network allow-list.";
@@ -79,14 +84,22 @@ export class HostedSandboxes implements Sandboxes {
 	allowedHosts() {
 		return this.provider.network.hosts;
 	}
+	repositoryChoices() {
+		return networkChoices(this.provider.network);
+	}
 	repositoryReach(setting: RepositoryNetworkSetting | null, hosts: readonly string[]) {
 		const { mode, maxHosts = MAX_HOSTS, parts } = this.provider.network;
 		const deployment: E2bNetwork = { mode, hosts: [...this.provider.network.hosts], maxHosts, ...(parts && { parts }) };
 		const reach = repositoryNetwork(deployment, setting, hosts).network;
 		return { mode: reach.mode, base: repositoryNetwork(deployment, setting, []).network.hosts, hosts: reach.hosts };
 	}
-	setNetwork(id: string, hosts: readonly string[], setting?: RepositoryNetworkSetting) {
-		return this.provider.applyEgress(id, hosts, setting);
+	setNetwork(
+		id: string,
+		hosts: readonly string[],
+		setting?: RepositoryNetworkSetting | null,
+		options?: { unheld?: boolean },
+	) {
+		return this.provider.applyEgress(id, hosts, setting, options);
 	}
 	owners() {
 		return this.provider.owners();

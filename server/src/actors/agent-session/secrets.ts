@@ -98,9 +98,13 @@ export async function readSecrets(c: Ctx, meta: SessionMeta, turn: number | null
 			network: project && sealed.project === project.key ? sealed.network : [],
 			networkAt,
 		}),
-		...(project &&
-			sealed.project === project.key &&
-			sealed.networkSetting && { networkSetting: sealed.networkSetting }),
+		// A setting that cannot be read for this repository (the answer is for another project, or none) fails
+		// closed to `none` (the platform's own hosts), as its list is left out above: never the deployment's alone.
+		...(sealed.network !== undefined &&
+			project &&
+			(sealed.project === project.key
+				? sealed.networkSetting && { networkSetting: sealed.networkSetting }
+				: { networkSetting: "none" as const })),
 		redactor: new SecretRedactor([...opened, ...account]),
 	};
 }

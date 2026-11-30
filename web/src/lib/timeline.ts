@@ -31,6 +31,7 @@ import {
 	type SessionSnapshot,
 	type TimelineItem,
 	type TurnOutcome,
+	type RepositoryNetworkSetting,
 	type ModelKeySpend,
 	type TurnUsage,
 	type Verified,
@@ -113,7 +114,7 @@ export interface PlatformBlock extends BlockBase {
 	level: "info" | "warn" | "error";
 	text: string;
 	/** A line about a host a command could not reach (`code` "host_blocked"): the host, and whether the session's repository's list can allow it. */
-	blocked?: { host: string; repository: boolean };
+	blocked?: { host: string; repository: boolean; setting?: RepositoryNetworkSetting };
 	/** The turn paused (its server restarted, or its machine went away), or resumed after it (`code` "turn_paused", "turn_resumed"). */
 	resume?: "paused" | "resumed";
 	/**
@@ -423,7 +424,13 @@ export function applyItem(view: SessionView, item: TimelineItem): SessionView {
 					level: item.level,
 					text: item.text,
 					...(item.code === "host_blocked" && item.host
-						? { blocked: { host: item.host, repository: item.repository === true } }
+						? {
+								blocked: {
+									host: item.host,
+									repository: item.repository === true,
+									...(item.networkSetting && { setting: item.networkSetting }),
+								},
+							}
 						: {}),
 					...(item.code === "turn_paused"
 						? { resume: "paused" as const }

@@ -56,6 +56,7 @@ import {
 import { E2bSnapshots } from "../server/src/sandbox/e2b/snapshots.js";
 import { outOfMemoryWords } from "../server/src/contract.js";
 import { FakeE2b, type FakeMachine, ScriptedMachine } from "../server/src/sandbox/e2b/fake.js";
+import { stopCutOffSetup } from "../server/src/sandbox/setup.js";
 import { createE2bSandboxLayer } from "../server/src/sandbox/e2b/index.js";
 import { describeUsage, estimatedCostUsd } from "../server/src/sandbox/e2b/pricing.js";
 import {
@@ -2405,9 +2406,15 @@ await section("network modes", async () => {
 	);
 	w.fake.calls.length = 0;
 	await reopened.connect(id);
+	expect(
+		"after the restart, a connect that states nothing leaves the sandbox as it is: it never loosens one",
+		callsOf(w.fake, "updateNetwork").length === 0 && w.fake.sandboxes.get(id)?.network !== null,
+	);
+	// A session's connect states its network (`connectOptions`): as the deployment, now open.
+	await reopened.connect(id, { networkSetting: null });
 	const roots = (w.machines.get(id)?.commands ?? []).filter(entry => entry.options.root);
 	expect(
-		"a mode change reaches a kept sandbox: open clears E2B's configuration and gives the resolver back",
+		"a mode change reaches a kept sandbox at a session's connect: open clears E2B's configuration and gives the resolver back",
 		callsOf(w.fake, "updateNetwork").join() === `updateNetwork ${id} null` &&
 			w.fake.sandboxes.get(id)?.network === null &&
 			roots.at(-1)?.command.endsWith(" wlp-network open 1.1.1.1") === true,
@@ -2499,8 +2506,8 @@ await section("network modes", async () => {
 	);
 	await r.sandboxes.connect(rid);
 	expect(
-		"a connect that names none leaves the deployment's alone",
-		!(callsOf(r.fake, "updateNetwork").at(-1) ?? "").includes("registry.example.com"),
+		"a connect that states no setting gives the sandbox what this server last gave it, never the deployment's alone",
+		(callsOf(r.fake, "updateNetwork").at(-1) ?? "").includes("registry.example.com"),
 	);
 	expect(
 		"blocked hosts: the names the lookup stub wrote that the sandbox may not reach",
@@ -2598,10 +2605,11 @@ await section("network modes", async () => {
 	);
 
 	// A repository's setting (network.ts `repositoryNetwork`): narrower than the deployment at create, at every
-	// connect (a resume) and while a turn holds the sandbox, as a changed list reaches it.
+	// connect (a resume), and when it changes, in each state of the sandbox.
 	{
 		const t = world({ network: restricted });
 		const allowOf = (id: string) => t.fake.sandboxes.get(id)?.network?.allowOut ?? [];
+		const platform = JSON.stringify(restricted.parts?.platform);
 		const tid = await t.sandboxes.create({
 			uid: "u1",
 			sessionId: "s-tight",
@@ -2610,49 +2618,103 @@ await section("network modes", async () => {
 			networkSetting: "listed",
 		});
 		expect(
-			"create, restricted deployment, setting listed: the platform's hosts and the repository's list, not the deployment's presets",
+			"create, restricted deployment, setting listed: the platform's hosts and the repository's list, not the deployment's presets, and the setting recorded",
 			allowOf(tid).includes("registry.example.com") &&
 				allowOf(tid).includes("github.com") &&
 				allowOf(tid).includes("api.openai.com") &&
 				!allowOf(tid).includes("registry.npmjs.org") &&
 				allowOf(tid).every(host => restricted.hosts.includes(host) || host === "registry.example.com") &&
-				t.fake.sandboxes.get(tid)?.metadata.wlp_network === "restricted",
+				t.fake.sandboxes.get(tid)?.metadata.wlp_network === "restricted" &&
+				t.fake.sandboxes.get(tid)?.metadata.wlp_network_setting === "listed",
 			allowOf(tid).join(","),
+		);
+		await t.sandboxes.connect(tid);
+		expect(
+			"a bare connect on a narrowed sandbox gives it the same again: the list and the setting, not the deployment's presets",
+			allowOf(tid).includes("registry.example.com") && !allowOf(tid).includes("registry.npmjs.org"),
+			allowOf(tid).join(","),
+		);
+
+		// The server restarts: a new provider over the same E2B, which has given the sandbox nothing.
+		const restarted = e2bSandboxes(
+			t.fake,
+			{ ...SETTINGS, network: restricted },
+			{ log: () => {}, now: () => t.clock.now, sleep: async () => {} },
+		);
+		const before = JSON.stringify(t.fake.sandboxes.get(tid)?.network);
+		t.fake.calls.length = 0;
+		await restarted.connect(tid);
+		expect(
+			"after a restart, a bare connect leaves the sandbox's network as it is: nothing is sent to E2B",
+			callsOf(t.fake, "updateNetwork").length === 0 && JSON.stringify(t.fake.sandboxes.get(tid)?.network) === before,
+		);
+		t.fake.calls.length = 0;
+		const swept = await stopCutOffSetup(restarted, tid);
+		expect(
+			"a setup cut off by a restart is stopped on wake without loosening the sandbox, even by a caller that states nothing",
+			swept &&
+				callsOf(t.fake, "updateNetwork").length === 0 &&
+				JSON.stringify(t.fake.sandboxes.get(tid)?.network) === before,
+		);
+		const sweptStated = await stopCutOffSetup(restarted, tid, { networkSetting: "none" });
+		expect(
+			"and stopped with the session's network stated, as the session passes it now, the sandbox gets that",
+			sweptStated && JSON.stringify(allowOf(tid)) === platform,
+			allowOf(tid).join(","),
+		);
+
+		// A change in each state: a turn holds it, it runs between turns, it is paused.
+		let handle = await t.sandboxes.connect(tid, { network: ["registry.example.com"], networkSetting: "listed" });
+		const release = await (handle as E2bSandboxHandle).holdForTurn();
+		const rootsBefore = (t.machines.get(tid)?.commands ?? []).filter(entry => entry.options.root).length;
+		t.fake.calls.length = 0;
+		expect(
+			"a turn holds it: a tighter setting applies at once, E2B's list and the pinned names",
+			(await t.sandboxes.setNetwork(tid, ["registry.example.com"], "none")) &&
+				JSON.stringify(allowOf(tid)) === platform &&
+				(t.machines.get(tid)?.commands ?? []).filter(entry => entry.options.root).length === rootsBefore + 1,
+			allowOf(tid).join(","),
+		);
+		await t.sandboxes.setNetwork(tid, ["registry.example.com"], "listed");
+		await release();
+		t.fake.calls.length = 0;
+		expect(
+			"running between turns, without `unheld`: nothing changes now, nothing is called",
+			!(await t.sandboxes.setNetwork(tid, ["registry.example.com"], "none")) && t.fake.calls.length === 0,
+		);
+		expect(
+			"running between turns, with `unheld` (a saved setting): E2B's list at once, without a connect that would extend it",
+			(await t.sandboxes.setNetwork(tid, ["registry.example.com"], "none", { unheld: true })) &&
+				JSON.stringify(allowOf(tid)) === platform &&
+				callsOf(t.fake, "connect").length === 0 &&
+				callsOf(t.fake, "updateNetwork").length === 1,
+			t.fake.calls.join(" | "),
 		);
 		await t.sandboxes.suspend(tid);
 		t.fake.calls.length = 0;
-		const resumed = await t.sandboxes.connect(tid, { network: ["registry.example.com"], networkSetting: "none" });
 		expect(
-			"resume with the setting changed to none: E2B is given the platform's hosts only, the list left out, the names pinned again",
-			callsOf(t.fake, "updateNetwork").length === 1 &&
-				JSON.stringify(allowOf(tid)) === JSON.stringify(restricted.parts?.platform) &&
-				!allowOf(tid).includes("registry.example.com"),
+			"paused: not started for it; nothing changes now",
+			!(await t.sandboxes.setNetwork(tid, ["registry.example.com"], "listed", { unheld: true })) &&
+				callsOf(t.fake, "updateNetwork").length === 0 &&
+				t.fake.sandboxes.get(tid)?.state === "paused",
+		);
+		handle = await t.sandboxes.connect(tid, { network: ["registry.example.com"], networkSetting: "none" });
+		expect(
+			"paused: its next connect, stating the setting read again, gives it the tighter one",
+			callsOf(t.fake, "updateNetwork").length === 1 && JSON.stringify(allowOf(tid)) === platform,
 			allowOf(tid).join(","),
 		);
-		const release = await (resumed as E2bSandboxHandle).holdForTurn();
-		t.fake.calls.length = 0;
+		await t.sandboxes.connect(tid, { network: ["registry.example.com"], networkSetting: null });
 		expect(
-			"under none a host allowed from a session is not applied, and E2B is not called",
-			!(await t.sandboxes.setNetwork(tid, ["cdn.example.org"], "none")) &&
-				callsOf(t.fake, "updateNetwork").length === 0,
-		);
-		const applied = await t.sandboxes.setNetwork(tid, ["registry.example.com", "cdn.example.org"], "listed");
-		expect(
-			"while a turn holds it, a change under listed applies at once, still without the deployment's presets",
-			applied && allowOf(tid).includes("cdn.example.org") && !allowOf(tid).includes("registry.npmjs.org"),
-			allowOf(tid).join(","),
-		);
-		await release();
-		await t.sandboxes.connect(tid, { network: ["registry.example.com"] });
-		expect(
-			"the setting cleared: the next connect gives the deployment's hosts and the list again",
+			"the setting cleared, stated: the next connect gives the deployment's hosts and the list again",
 			JSON.stringify(allowOf(tid)) === JSON.stringify(withHosts(restricted, ["registry.example.com"]).network.hosts),
 		);
 		expect(
-			"the provider answers what a repository's sandboxes reach, for its settings",
+			"the provider answers what a repository's sandboxes reach, and what may be chosen, for its settings",
 			JSON.stringify(t.sandboxes.repositoryReach("none", ["registry.example.com"])) ===
 				JSON.stringify({ mode: "none", base: restricted.parts?.platform, hosts: restricted.parts?.platform }) &&
-				t.sandboxes.repositoryReach(null, []).hosts.length === restricted.hosts.length,
+				t.sandboxes.repositoryReach(null, []).hosts.length === restricted.hosts.length &&
+				JSON.stringify(t.sandboxes.repositoryChoices().choices) === JSON.stringify(["listed", "none"]),
 		);
 
 		const o = world();
@@ -2672,8 +2734,16 @@ await section("network modes", async () => {
 			oAllow.join(","),
 		);
 		await o.sandboxes.connect(oid);
+		const oRestarted = e2bSandboxes(o.fake, SETTINGS, { log: () => {}, now: () => o.clock.now, sleep: async () => {} });
+		await oRestarted.connect(oid);
+		await stopCutOffSetup(oRestarted, oid);
 		expect(
-			"the setting cleared on an open deployment: the next connect opens the sandbox again",
+			"open deployment: neither a bare connect nor a setup stopped after a restart reopens a narrowed sandbox",
+			o.fake.sandboxes.get(oid)?.network?.denyOut.includes("0.0.0.0/0") === true,
+		);
+		await o.sandboxes.connect(oid, { networkSetting: null });
+		expect(
+			"the setting cleared on an open deployment, stated: the next connect opens the sandbox again",
 			o.fake.sandboxes.get(oid)?.network === null,
 		);
 	}

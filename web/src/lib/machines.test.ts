@@ -65,7 +65,7 @@ it("follows a repository's narrower setting in a hosted session's facts and setu
 	const none = hostedSessionNetwork(profile, "restricted", "none");
 	expect(none.egress).toBe("none");
 	expect(none.profile.commandNetwork).toBe(true);
-	expect(none.profile.commandNetworkText).toContain("only the model API and GitHub");
+	expect(none.profile.commandNetworkText).toContain("only GitHub and the model API");
 	expect(workspaceNetwork(none.egress, true, undefined, "none")).toContain("installs from package registries fail");
 	expect(workspaceNetwork("restricted", true, undefined, "listed")).toBe(
 		"The workspace can reach only the model API, GitHub and the hosts this repository allows.",
@@ -73,7 +73,15 @@ it("follows a repository's narrower setting in a hosted session's facts and setu
 	// Unset, or a setting that would not narrow, leaves the deployment's words and profile as they were.
 	expect(hostedSessionNetwork(profile, "restricted", undefined).profile).toBe(profile);
 	expect(hostedSessionNetwork(profile, "restricted", "restricted").profile).toBe(profile);
-	expect(hostedSessionNetwork(profile, "none", "listed")).toEqual({ egress: "none", profile });
+	expect(hostedSessionNetwork(profile, "none", "listed")).toEqual({
+		egress: "none",
+		profile,
+		network: "The model API only, by the deployment",
+	});
+	// The network on a line of its own: the repository's setting by its name, else the deployment's.
+	expect(listed.network).toBe("Only this list, your setting for this repository");
+	expect(none.network).toBe("GitHub and the model only, your setting for this repository");
+	expect(hostedSessionNetwork(profile, "restricted", undefined).network).toBe("Restricted by the deployment");
 	expect(hostedSessionNetwork(profile, undefined, undefined).egress).toBeUndefined();
 	// An open deployment narrowed by its repository.
 	const open = profilesFor("e2b", { windlassSandbox: false, openProfile: true }).find(one => one.id === "e2b-open")!;

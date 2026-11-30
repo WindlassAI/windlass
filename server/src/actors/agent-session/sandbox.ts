@@ -5,7 +5,13 @@ import { canReuseSnapshot, snapshotGeneration, DEFERRED_INPUTS, digest } from ".
 import { randomBytes } from "node:crypto";
 import { describeError } from "../../auth.js";
 import { snapshotsFor, config } from "../../config.js";
-import { type WorkspaceFile, type NetworkBlockedItem, type BlockedNetwork, repositoryEgress } from "../../contract.js";
+import {
+	type WorkspaceFile,
+	type NetworkBlockedItem,
+	type BlockedNetwork,
+	narrowsNetwork,
+	repositoryEgress,
+} from "../../contract.js";
 import { emptyNetwork, limitNetwork, unionNetwork, watchNetwork } from "../../blocked-network.js";
 import { blockedHostNote, hostsForTurn } from "../../repository-network.js";
 import { githubApp } from "../../github/app.js";
@@ -40,7 +46,7 @@ import {
 	runSetup,
 	putWorkspaceOnWork,
 } from "./setup.js";
-import { githubConnection, connectOptions, sandboxChanged, TurnProblem, tail } from "./common.js";
+import { githubConnection, connectOptions, freshConnectOptions, sandboxChanged, TurnProblem, tail } from "./common.js";
 import { noteSandbox, applySandboxClamp, holdSandbox, carriedOver, markUsed, useOf } from "./meter.js";
 import { sessionRedactor } from "./secrets.js";
 
@@ -251,16 +257,21 @@ async function noteBlockedHosts(
 	observed(named);
 	meta.hostsNoted = [...noted, ...named];
 	const project = setupProjectOf(meta);
-	for (const host of named)
+	// The repository's own setting, where it narrows: the sandbox's first such line names it as the likely cause, with the way to it.
+	const narrowed = narrowsNetwork(deployment, meta.networkSetting) ? meta.networkSetting : undefined;
+	named.forEach((host, index) => {
+		const cause = !!narrowed && noted.size === 0 && index === 0;
 		append(c, {
 			turn,
 			kind: "platform",
 			level: "warn",
-			text: blockedHostNote(host, project?.label ?? null, closed),
+			text: blockedHostNote(host, project?.label ?? null, narrowed, cause),
 			code: "host_blocked",
 			host,
 			...(project && !closed ? { repository: true } : {}),
+			...(project && cause && narrowed && { networkSetting: narrowed }),
 		});
+	});
 	if (meta.hostsNoted.length >= MAX_HOSTS_NOTED)
 		note(
 			c,
@@ -503,7 +514,8 @@ export async function openSandbox(
 	// A setup cut off with the server is being stopped: let it finish first, or it could stop this turn's processes.
 	await c.vars.setupReap;
 	// Preserve hosts allowed after this turn read the repository list.
-	if (secrets?.network !== undefined) {
+	// Unless the session read its network since (a changed setting, a reconnect between turns): that read is newer.
+	if (secrets?.network !== undefined && (secrets.networkAt ?? 0) >= c.vars.networkFreshAt) {
 		const hosts = hostsForTurn(secrets.network, secrets.networkAt ?? 0, c.vars.hostsAllowed);
 		meta.networkHosts = meta.place.kind === "hosted" && hosts.length > 0 ? hosts : undefined;
 		meta.networkSetting = meta.place.kind === "hosted" ? secrets.networkSetting : undefined;
@@ -803,7 +815,7 @@ export async function workspaceView(
 	// Starting a paused sandbox to read it uses its user's sandbox time, as a turn does: refused when none is left.
 	// So does a stretch carried over a wake: it is settled where it can have ended, and the read takes a hold of its own.
 	if (!c.vars.turn && (!meta.meter || carriedOver(c, meta))) await holdSandbox(c, meta, true);
-	const sandbox = await sandboxes.connect(meta.sandboxId, connectOptions(meta));
+	const sandbox = await sandboxes.connect(meta.sandboxId, await freshConnectOptions(c, meta));
 	sandboxChanged(c);
 	if (!sandbox) {
 		noteSandbox(c, meta, "none");

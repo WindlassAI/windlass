@@ -46,11 +46,11 @@ import {
 	type NetworkPreset,
 	type NetworkProposal,
 	type NetworkRequest,
+	NETWORK_SETTING_NAMES,
 	type RepositoryNetworkSetting,
-	repositoryNetworkChoices,
 	tightestNetwork,
 } from "./contract.js";
-import { refuseAtRepositoryCap, type DefaultsDb } from "./repository-defaults.js";
+import { RepositoryLimit, type DefaultsDb } from "./repository-defaults.js";
 import { MAX_HOSTS, PRESETS, isHostName } from "./sandbox/hosted-network.js";
 
 /** How many repositories one user may have a list for; the ones saved longest ago go first. */
@@ -60,6 +60,23 @@ export const MAX_REQUESTS_PER_REPOSITORY = 30;
 export const MAX_REQUESTS_PER_USER = 1_000;
 /** How many entries a list may have, before presets are expanded. */
 const MAX_ENTRIES = 60;
+
+/**
+ * The cap on rows that hold something, counted for the list and the setting apart: a repository with only a
+ * setting takes no room among the lists, and one with only a list none among the settings. A repository that
+ * has one already is never refused.
+ */
+async function refuseAtCap(db: DefaultsDb, project: string, which: "list" | "setting"): Promise<void> {
+	const filled = which === "list" ? "entries != '[]'" : "setting IS NOT NULL";
+	const [row] = await db.execute<{ known: number; total: number }>(
+		`SELECT (SELECT COUNT(*) FROM repository_network WHERE project = ? AND ${filled}) AS known, (SELECT COUNT(*) FROM repository_network WHERE ${filled}) AS total`,
+		project,
+	);
+	if (row && !Number(row.known) && Number(row.total) >= MAX_NETWORK_REPOSITORIES)
+		throw new RepositoryLimit(
+			`You have saved ${which === "list" ? "network lists" : "network settings"} for ${MAX_NETWORK_REPOSITORIES} repositories, the most this account keeps. Clear ${which === "list" ? "the list" : "the setting"} of a repository you no longer use, then save again.`,
+		);
+}
 
 /** Thrown for a list that cannot be saved; `message` is fit to show. */
 export class NetworkProblem extends Error {}
@@ -154,13 +171,16 @@ export function unionHosts(lists: ReadonlyArray<readonly string[]>, max: number)
 }
 
 /** A setting as it is saved, from what a client sent: null clears it. Throws NetworkProblem for one this deployment does not offer. */
-export function cleanSetting(raw: unknown, deployment: EgressMode | null): RepositoryNetworkSetting | null {
+export function cleanSetting(
+	raw: unknown,
+	offered: { choices: readonly RepositoryNetworkSetting[]; reason?: string },
+): RepositoryNetworkSetting | null {
 	if (raw === null) return null;
-	const choices = deployment === null ? [] : repositoryNetworkChoices(deployment);
-	if (typeof raw === "string" && (choices as string[]).includes(raw)) return raw as RepositoryNetworkSetting;
+	const { choices } = offered;
+	if (typeof raw === "string" && (choices as readonly string[]).includes(raw)) return raw as RepositoryNetworkSetting;
 	throw new NetworkProblem(
 		choices.length === 0
-			? "This deployment's hosted sandboxes have no network setting a repository can narrow."
+			? (offered.reason ?? "This deployment's hosted sandboxes have no network setting a repository can narrow.")
 			: `Choose one of ${choices.join(", ")}, or as the deployment.`,
 	);
 }
@@ -232,13 +252,23 @@ export function mayChangeNetwork(callerUid: string | null, ownerUid: string): bo
  * that serves far more reaches (`WIDE_HOSTS`). `closed`: the repository's setting is `none`, under which no
  * host can be allowed.
  */
-export function blockedHostNote(host: string, repository: string | null, closed = false): string {
-	if (closed && repository)
-		return `A command in this sandbox could not reach ${host}: ${repository} is set to no network, so its hosted sandboxes reach only the model API and GitHub, and no host can be allowed for it. Its owner can change that in its settings, under Network.`;
-	const what = `A command in this sandbox could not reach ${host}: this deployment's hosted sandboxes reach only the model API, GitHub and the hosts they are allowed.`;
+export function blockedHostNote(
+	host: string,
+	repository: string | null,
+	narrowed?: RepositoryNetworkSetting,
+	cause = false,
+): string {
+	const name = narrowed && NETWORK_SETTING_NAMES[narrowed];
+	if (narrowed === "none" && repository)
+		return `A command in this sandbox could not reach ${host}: your network setting for ${repository} is "${name}", so its hosted sandboxes reach only GitHub, the model API and the platform's own hosts, and no host can be allowed for it.${cause ? " That is why a package install or a download fails here. Change it in the repository's settings, under Network." : ""}`;
+	const what = `A command in this sandbox could not reach ${host}: ${name && repository ? `your network setting for ${repository} is "${name}", so its hosted sandboxes reach only the model API, GitHub, ${narrowed === "restricted" ? "the default package registries " : ""}and the hosts its list allows.` : "this deployment's hosted sandboxes reach only the model API, GitHub and the hosts they are allowed."}`;
+	const why =
+		cause && name
+			? ` The setting may be why a package install or a download fails here: change it in the repository's settings, under Network, or allow the host.`
+			: "";
 	const wide = WIDE_HOSTS[host];
 	return repository
-		? `${what} Allow it for ${repository} to let its hosted agents reach it, from this sandbox on. The agent and the repository's own scripts choose what a command looks up, so allow only a host you expect.${wide ? ` ${wide}` : ""}`
+		? `${what}${why} Allow it for ${repository} to let its hosted agents reach it, from this sandbox on. The agent and the repository's own scripts choose what a command looks up, so allow only a host you expect.${wide ? ` ${wide}` : ""}`
 		: `${what} This agent has no repository of your GitHub connection, so only the deployment's operator can allow it, in WLP_E2B_NETWORK_ALLOW.${wide ? ` ${wide}` : ""}`;
 }
 
@@ -347,7 +377,7 @@ export async function saveNetwork(
 			project,
 		);
 	} else {
-		await refuseAtRepositoryCap(db, "repository_network", project, MAX_NETWORK_REPOSITORIES, "network lists");
+		await refuseAtCap(db, project, "list");
 		await db.execute(
 			"INSERT INTO repository_network (project, label, entries, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (project) DO UPDATE SET label = CASE WHEN excluded.label = '' THEN label ELSE excluded.label END, entries = excluded.entries, updated_at = MAX(updated_at + 1, excluded.updated_at)",
 			project,
@@ -380,7 +410,7 @@ export async function saveSetting(
 			project,
 		);
 	} else {
-		await refuseAtRepositoryCap(db, "repository_network", project, MAX_NETWORK_REPOSITORIES, "network lists");
+		await refuseAtCap(db, project, "setting");
 		await db.execute(
 			"INSERT INTO repository_network (project, label, entries, updated_at, setting) VALUES (?, ?, '[]', ?, ?) ON CONFLICT (project) DO UPDATE SET label = CASE WHEN excluded.label = '' THEN label ELSE excluded.label END, setting = excluded.setting, updated_at = MAX(updated_at + 1, excluded.updated_at)",
 			project,

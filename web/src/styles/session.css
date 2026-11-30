@@ -3581,6 +3581,20 @@ dd.kv-clip > svg {
 	line-height: 18px;
 	white-space: nowrap;
 }
+/* What the sandbox reaches, apart from how it is isolated: a hosted session's repository may narrow it. */
+.panel-network {
+	margin: -4px 0 10px;
+	font-size: var(--text-12);
+	color: var(--ink-dim);
+}
+.panel-network-label {
+	margin-right: 4px;
+	font-size: var(--text-11);
+	font-weight: var(--weight-medium);
+	letter-spacing: 0.02em;
+	text-transform: uppercase;
+	color: var(--ink-faint);
+}
 .panel-where-size {
 	font-family: var(--font-mono);
 	font-size: var(--text-12);

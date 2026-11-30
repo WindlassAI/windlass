@@ -73,7 +73,7 @@ import type { GithubId, CreateItemInput, ItemListPage, ItemSummary, Schedule } f
 import { randomBytes } from "node:crypto";
 import { actor, event, UserError, type ActorCron } from "rivetkit";
 import { db, type RawAccess } from "rivetkit/db";
-import { serviceParams } from "../auth.js";
+import { describeError, serviceParams } from "../auth.js";
 import { MACHINE_ID } from "../runner/control.js";
 import { machineActor } from "../sandbox/runner-layer.js";
 import {
@@ -118,7 +118,6 @@ import {
 	type RepositoryNetwork,
 	type RepositoryNetworkSetting,
 	repositoryEgress,
-	repositoryNetworkChoices,
 	type NetworkScan,
 	type EgressMode,
 	type RepositoryDefaults,
@@ -363,6 +362,7 @@ import {
 	modelKeyCaller,
 	secretsCaller,
 	sessionActor,
+	type HasClient,
 	userActor,
 } from "./internal.js";
 import { boundedText, type UserVars, type UserCtx } from "./user/state.js";
@@ -956,6 +956,82 @@ async function hostedNetwork(): Promise<{ mode: EgressMode; hosts: string[] } | 
 	return hosts === undefined || mode === undefined ? null : { mode, hosts: [...hosts] };
 }
 
+/**
+ * What a hosted session's sandbox is given of its repositories' settings and lists: the one combination a
+ * turn's start, a host allowed from the session and every reconnect between turns use. A session on one
+ * repository gets that repository's setting and hosts. A cross-repo feature's own session reads every
+ * repository of the feature: as before settings (`unionHosts`) while none is set, else the tightest setting
+ * and only the hosts every repository allows (`combineNetworks`).
+ */
+async function sessionNetwork(
+	c: UserCtx,
+	session: SessionSummary,
+	project: string,
+): Promise<{ setting: RepositoryNetworkSetting | null; hosts: string[] }> {
+	const feature = session.item && !session.item.planCritic ? c.vars.items.items.get(session.item.id) : undefined;
+	const others = (feature?.repositories ?? []).filter(r => String(r.repositoryId) !== String(session.repository?.id));
+	const lists = [
+		await readNetwork(c.db, project),
+		...(await Promise.all(others.map(r => readNetwork(c.db, setupProjectKey(r.repositoryId)!)))),
+	];
+	if (lists.length === 1) return { setting: lists[0]!.setting, hosts: lists[0]!.hosts };
+	return combineNetworks(
+		lists,
+		await hostedNetwork(),
+		networkLimit(await deploymentHostsForLimit(), config.hosted?.network.maxHosts),
+	);
+}
+
+/** Whether a session's sandbox is given this project's setting and list: its own repository, or one of its cross-repo feature's. */
+function sessionUsesProject(c: UserCtx, session: SessionSummary, project: string): boolean {
+	if (sessionSetupKey(session) === project) return true;
+	const feature = session.item && !session.item.planCritic ? c.vars.items.items.get(session.item.id) : undefined;
+	return (feature?.repositories ?? []).some(r => setupProjectKey(r.repositoryId) === project);
+}
+
+/**
+ * Tells each of this person's hosted sessions on the project that its network changed, so a running
+ * sandbox gets a tighter setting at once rather than at its next turn (`internalNetworkChanged` of the
+ * session). Best effort: a session that misses it reads the setting again at every connect.
+ */
+async function pushNetwork(
+	c: UserCtx & HasClient & { key: readonly string[]; log: { warn(entry: unknown): void } },
+	project: string,
+): Promise<void> {
+	const sessions = [...c.vars.sessions.values()].filter(
+		session => session.place.kind === "hosted" && sessionUsesProject(c, session, project),
+	);
+	await Promise.all(
+		sessions.map(session =>
+			sessionActor(c, c.key[0]!, session.id)
+				.internalNetworkChanged()
+				.catch((error: unknown) =>
+					c.log.warn({
+						msg: "could not tell a session its network changed",
+						session: session.id,
+						error: describeError(error),
+					}),
+				),
+		),
+	);
+}
+
+/** The settings a repository may choose on this deployment (`networkChoices`), with why there are none. */
+async function networkChoicesHere(): Promise<{
+	choices: RepositoryNetworkSetting[];
+	choicesNote?: string;
+	reason?: string;
+}> {
+	const { sandboxes } = await getLayer();
+	const offered = sandboxes.repositoryChoices?.() ?? { choices: [] };
+	return { choices: offered.choices, ...(offered.reason && { choicesNote: offered.reason, reason: offered.reason }) };
+}
+
+const choicesView = ({ choices, choicesNote }: { choices: RepositoryNetworkSetting[]; choicesNote?: string }) => ({
+	choices,
+	...(choicesNote && { choicesNote }),
+});
+
 /** What a repository's hosted sandboxes reach with its setting and list (sandbox/e2b/network.ts `repositoryNetwork`): null where hosted sandboxes have no list of hosts. */
 async function repositoryReach(
 	setting: RepositoryNetworkSetting | null,
@@ -972,7 +1048,7 @@ async function networkView(c: UserCtx, project: string): Promise<RepositoryNetwo
 	const reach = await repositoryReach(saved.setting, saved.hosts);
 	return {
 		...saved,
-		choices: hosted ? repositoryNetworkChoices(hosted.mode) : [],
+		...(hosted ? choicesView(await networkChoicesHere()) : { choices: [] }),
 		reach,
 		requests: await readRequests(
 			c.db,
@@ -1432,7 +1508,12 @@ async function makeSession(
 				continuedFrom: { id: continued.continuation.from.id, title: continued.continuation.from.title },
 			}),
 		};
+		// What its repository's setting narrows its hosted sandbox to, from the start: the side panel says it before the first turn.
+		const networkProject = summary.place.kind === "hosted" ? sessionSetupKey(summary) : null;
+		const networkSetting = networkProject ? (await sessionNetwork(c, summary, networkProject)).setting : null;
+		if (networkSetting) summary = { ...summary, networkSetting };
 		await createSessionActor(c, profile.uid, summary.id, {
+			...(networkSetting && { networkSetting }),
 			...(item
 				? {
 						origin: {
@@ -3066,6 +3147,8 @@ export const user = actor({
 				console.log(
 					`[wlp] network.saved uid=${profile.uid} project=${project} entries=${entries.length} hosts=${saved.hosts.length}`,
 				);
+				// A host taken off reaches running sandboxes at once too.
+				await pushNetwork(c, project);
 				return await networkView(c, project);
 			} catch (error) {
 				throw clientError(c.log, error, "The network list could not be saved. Try again.");
@@ -3082,11 +3165,12 @@ export const user = actor({
 				throw new UserError("Only whoever changes this repository's settings can change its network setting.", {
 					code: "forbidden",
 				});
-			const hosted = await hostedNetwork();
-			const setting = networkInput(() => cleanSetting(input?.setting, hosted?.mode ?? null));
+			const offered = await networkChoicesHere();
+			const setting = networkInput(() => cleanSetting(input?.setting, offered));
 			try {
 				await saveSetting(c.db, project, await labelFor(c, input.repositoryId, project), setting, Date.now());
 				console.log(`[wlp] network.setting uid=${profile.uid} project=${project} setting=${setting ?? "deployment"}`);
+				await pushNetwork(c, project);
 				return await networkView(c, project);
 			} catch (error) {
 				throw clientError(c.log, error, "The network setting could not be saved. Try again.");
@@ -3154,7 +3238,12 @@ export const user = actor({
 		internalAllowHost: async (
 			c,
 			input: { sessionId: string; host: string; by: string },
-		): Promise<{ allowed: boolean; hosts: string[]; network: RepositoryNetwork }> => {
+		): Promise<{
+			allowed: boolean;
+			hosts: string[];
+			setting: RepositoryNetworkSetting | null;
+			network: RepositoryNetwork;
+		}> => {
 			requireService(c);
 			const session = c.vars.sessions.get(boundedText(input?.sessionId, 200));
 			const project = sessionSetupKey(session);
@@ -3170,13 +3259,13 @@ export const user = actor({
 			const hosted = await hostedNetwork();
 			if (hosted && repositoryEgress(hosted.mode, (await readNetwork(c.db, project)).setting) === "none")
 				throw new UserError(
-					`${session.repository ? `${session.repository.owner}/${session.repository.name}` : "This repository"} is set to no network, so no host can be allowed for it. Its owner can change that in its settings, under Network.`,
+					`${session.repository ? `${session.repository.owner}/${session.repository.name}` : "This repository"} is set to "GitHub and the model only", so no host can be allowed for it. Its owner can change that in its settings, under Network.`,
 					{ code: "bad_network" },
 				);
 			try {
 				if (allowed) {
 					const label = session.repository ? `${session.repository.owner}/${session.repository.name}` : "";
-					const saved = await addEntry(
+					await addEntry(
 						c.db,
 						project,
 						label,
@@ -3188,15 +3277,30 @@ export const user = actor({
 					console.log(
 						`[wlp] network.allowed uid=${c.key[0]} project=${project} host=${host} session=${input.sessionId}`,
 					);
-					return { allowed, hosts: saved.hosts, network: await networkView(c, project) };
+					// The session's whole network, as a turn's start combines it: a cross-repo session's other repositories may not allow the host.
+					return { allowed, ...(await sessionNetwork(c, session, project)), network: await networkView(c, project) };
 				}
 				await fileRequests(c.db, project, [host], input.sessionId, Date.now());
-				return { allowed, hosts: (await readNetwork(c.db, project)).hosts, network: await networkView(c, project) };
+				return { allowed, ...(await sessionNetwork(c, session, project)), network: await networkView(c, project) };
 			} catch (error) {
 				if (error instanceof UserError) throw error;
 				if (error instanceof NetworkProblem) throw new UserError(error.message, { code: "bad_network" });
 				throw clientError(c.log, error, "The host could not be allowed. Try again.");
 			}
+		},
+
+		/** What the session's sandbox is given now (`sessionNetwork`), for a reconnect between turns. Null for a session this user does not have; no setting and no hosts for one with no repository of the GitHub connection. */
+		internalSessionNetwork: async (
+			c,
+			sessionId: string,
+		): Promise<{ setting: RepositoryNetworkSetting | null; hosts: string[] } | null> => {
+			requireService(c);
+			const session = c.vars.sessions.get(boundedText(sessionId, 200));
+			if (!session) return null;
+			const project = sessionSetupKey(session);
+			if (project === null || session.place.kind !== "hosted") return { setting: null, hosts: [] };
+			const network = await sessionNetwork(c, session, project);
+			return session.readiness ? { setting: network.setting, hosts: [] } : network;
 		},
 
 		internalNetworkRequests: async (
@@ -3498,32 +3602,10 @@ export const user = actor({
 			const project = sessionSetupKey(session);
 			if (project === null)
 				return { project: null, secrets: [], checks: [], account, requestedNames, ...(redactOnly && { redactOnly }) };
-			// The hosts its repository's list allows, for a hosted sandbox. A cross-repo feature's own session reads every
-			// repository of the feature, and is given the hosts of each one's list (`unionHosts`).
-			const feature = session.item && !session.item.planCritic ? c.vars.items.items.get(session.item.id) : undefined;
-			const others = (feature?.repositories ?? []).filter(
-				r => String(r.repositoryId) !== String(session.repository?.id),
-			);
-			const lists =
-				session.place.kind === "hosted"
-					? [
-							await readNetwork(c.db, project),
-							...(await Promise.all(others.map(r => readNetwork(c.db, setupProjectKey(r.repositoryId)!)))),
-						]
-					: [];
-			// The others fill only the room the deployment's own hosts leave: the primary's list comes first. With a
-			// setting on any of them, the tightest setting and only the hosts every one allows (`combineNetworks`).
-			const combined =
-				lists.length > 1
-					? combineNetworks(
-							lists,
-							await hostedNetwork(),
-							networkLimit(await deploymentHostsForLimit(), config.hosted?.network.maxHosts),
-						)
-					: { setting: lists[0]?.setting ?? null, hosts: lists[0]?.hosts ?? [] };
-			// A readiness check gets none of the list, as before, but the setting: it only ever narrows.
-			const network = session.readiness ? [] : combined.hosts;
-			const networkSetting = combined.setting ?? undefined;
+			// What its sandbox may reach (`sessionNetwork`); a readiness check gets none of the list, as before, but the setting: it only ever narrows.
+			const combined = session.place.kind === "hosted" ? await sessionNetwork(c, session, project) : null;
+			const network = session.readiness || !combined ? [] : combined.hosts;
+			const networkSetting = combined?.setting ?? undefined;
 			const rows =
 				send || redactOnly
 					? await c.db.execute<{ name: string; scope: string; sealed: string }>(

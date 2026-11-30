@@ -47,6 +47,7 @@ import {
 	PLAN_LIMITED,
 	type HarnessId,
 	repositoryEgress,
+	isNetworkSetting,
 	publishRefusal,
 } from "../contract.js";
 import { billing } from "../billing/config.js";
@@ -179,6 +180,8 @@ import {
 	sandboxChanged,
 	busy,
 	PlanWaitError,
+	freshConnectOptions,
+	refreshNetwork,
 } from "./agent-session/common.js";
 import { PAY_WITH_HARNESSES } from "../pay-with.js";
 import type { PayerAnswer } from "./user-payer.js";
@@ -2033,6 +2036,8 @@ export const agentSession = actor({
 					? { origin: input.origin, ...(input.origin.childBranch && { publishBranch: input.origin.childBranch.name }) }
 					: {}),
 				...(input.readiness && { readiness: input.readiness }),
+				...(input.place?.kind === "hosted" &&
+					isNetworkSetting(input.networkSetting) && { networkSetting: input.networkSetting }),
 				...(!input.origin &&
 				typeof input.environmentBuild?.project === "string" &&
 				typeof input.environmentBuild.place === "string"
@@ -2104,6 +2109,7 @@ export const agentSession = actor({
 			setupReap: null,
 			startClock: null,
 			hostsAllowed: new Map(),
+			networkFreshAt: 0,
 		};
 	},
 
@@ -2199,7 +2205,7 @@ export const agentSession = actor({
 				if (sandboxId)
 					c.vars.setupReap = c.keepAwake(
 						layerOf(c, meta)
-							.then(({ sandboxes }) => stopCutOffSetup(sandboxes, sandboxId))
+							.then(async ({ sandboxes }) => stopCutOffSetup(sandboxes, sandboxId, await freshConnectOptions(c, meta)))
 							.then(
 								swept => {
 									if (swept) console.log(`[wlp] setup.reaped session=${meta.sessionId} sandbox=${sandboxId}`);
@@ -2974,7 +2980,7 @@ export const agentSession = actor({
 			const egress = repositoryEgress(sandboxes.egress?.() ?? "open", meta.networkSetting);
 			if (egress === "none")
 				throw new UserError(
-					`${project.label} is set to no network, so no host can be allowed for it. Its owner can change that in its settings, under Network.`,
+					`${project.label} is set to "GitHub and the model only", so no host can be allowed for it. Its owner can change that in its settings, under Network.`,
 					{ code: "bad_network" },
 				);
 			if (egress !== "restricted" || !sandboxes.setNetwork)
@@ -2991,8 +2997,12 @@ export const agentSession = actor({
 				);
 				return { network: answer.network, applied: false };
 			}
+			// The session's whole network, combined as a turn's start does it: in a cross-repo session another repository may not allow it.
 			meta.networkHosts = answer.hosts.length > 0 ? answer.hosts : undefined;
-			c.vars.hostsAllowed.set(host, Date.now());
+			meta.networkSetting = answer.setting ?? undefined;
+			c.vars.networkFreshAt = Date.now();
+			const reached = answer.hosts.includes(host);
+			if (reached) c.vars.hostsAllowed.set(host, Date.now());
 			let applied = false;
 			// At once only while a turn holds the sandbox, and so its time is on the meter: between turns a change
 			// would start a paused sandbox, or push a running one's timeout out, with nothing counting it.
@@ -3000,7 +3010,8 @@ export const agentSession = actor({
 			if (meta.sandboxId && turn && !turn.closed) {
 				try {
 					applied =
-						(await sandboxes.setNetwork?.(meta.sandboxId, meta.networkHosts ?? [], meta.networkSetting)) ?? false;
+						(await sandboxes.setNetwork?.(meta.sandboxId, meta.networkHosts ?? [], meta.networkSetting ?? null)) ??
+						false;
 				} catch (error) {
 					c.log.warn({ msg: "could not change the running sandbox's network", error: describeError(error) });
 				}
@@ -3010,7 +3021,9 @@ export const agentSession = actor({
 				c,
 				meta.turns,
 				"info",
-				`${host} is allowed for ${project.label}. ${applied ? "This sandbox reaches it now; for the repository's other hosted agents it applies from the next turn." : "It applies from the next turn, in this agent's sandbox and the repository's other hosted agents'."}${wide ? ` ${wide}` : ""}`,
+				reached
+					? `${host} is allowed for ${project.label}. ${applied ? "This sandbox reaches it now; for the repository's other hosted agents it applies from the next turn." : "It applies from the next turn, in this agent's sandbox and the repository's other hosted agents'."}${wide ? ` ${wide}` : ""}`
+					: `${host} is allowed for ${project.label}, but this agent's sandbox still cannot reach it: another repository it works on does not allow it, or narrows its network.`,
 			);
 			await persist(c);
 			return { network: answer.network, applied };
@@ -3352,6 +3365,36 @@ export const agentSession = actor({
 		internalSummary: (c): SessionSummary => {
 			requireService(c);
 			return summaryOf(liveMeta(c));
+		},
+
+		/**
+		 * Its repository's network setting or list changed (`user` says so on a save): read it again, and give
+		 * the sandbox it at once where it runs (e2b/sandboxes.ts `applyEgress` with `unheld`): under a turn's
+		 * hold with the names pinned again, otherwise E2B's list alone, which neither starts nor extends it. A
+		 * paused sandbox gets it at its next connect, which reads it again.
+		 */
+		internalNetworkChanged: async (c): Promise<void> => {
+			requireService(c);
+			const meta = liveMeta(c);
+			if (meta.place.kind !== "hosted") return;
+			await refreshNetwork(c, meta);
+			publish(c);
+			await persist(c);
+			if (!meta.sandboxId) return;
+			const { sandboxes } = await layerOf(c, meta);
+			try {
+				const applied = await sandboxes.setNetwork?.(
+					meta.sandboxId,
+					meta.networkHosts ?? [],
+					meta.networkSetting ?? null,
+					{
+						unheld: true,
+					},
+				);
+				console.log(`[wlp] network.pushed session=${meta.sessionId} applied=${applied === true}`);
+			} catch (error) {
+				c.log.warn({ msg: "could not give the running sandbox its changed network", error: describeError(error) });
+			}
 		},
 
 		/** Only `user` asks, for a session of its own (`continueSession`): the actor's key holds the user's id. */

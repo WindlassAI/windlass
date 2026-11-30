@@ -441,40 +441,72 @@ changes of one sandbox's network run one at a time on the server (`E2bProvider.s
 holds `/run/wlp-network.lock` and stages the names file under a `mktemp` name in `/run`, so a connect and an
 allow at the same moment cannot leave `/etc/hosts` empty or E2B's list and the names file from different calls.
 
-**A repository's setting.** Beside its list, the repository's owner can make its hosted sandboxes tighter than
-the deployment, for a repository that takes work from public issues or webhooks and holds real secrets. It only
-ever narrows (`open` > `restricted` > `none`); unset, or in a row from before it, it is "as the deployment"
-(`RepositoryNetworkSetting` in `server/src/contract/repository.ts`, kept in the same `repository_network` row,
-column `setting`, under the same rule of who may change it):
+**A repository's setting.** Beside its list, a person can make the hosted sandboxes of the agents they start on a
+repository tighter than the deployment. It only ever narrows (`open` > `restricted` > `none`); unset, or in a row
+from before it, it is "as the deployment" (`RepositoryNetworkSetting` in `server/src/contract/repository.ts`, kept
+in the same `repository_network` row, column `setting`). Like the list it is per person, not per repository: the row
+lives in that person's `user` actor and a session reads its own user's, so it applies to the agents they start on
+the repository, and another person's agents on the same repository are unaffected. GitLab repositories have no
+setting.
 
-| Deployment | Setting | What its sandboxes get |
+| Deployment | Setting (shown as) | What its sandboxes get |
 |---|---|---|
 | `open` | unset | `open`, as before |
-| `open` | `restricted` | `restricted`: the platform's hosts, the default presets (`@npm,@pypi,@github`) and the repository's list |
-| `open` | `listed` | `restricted`: the platform's hosts and the repository's list |
-| `open` | `none` | `none`: the platform's hosts only |
+| `open` | `restricted` (Restricted) | `restricted`: the platform's hosts, the default presets (`@npm,@pypi,@github`) and the list |
+| `open` | `listed` (Only this list) | `restricted`: the platform's hosts and the list |
+| `open` | `none` (GitHub and the model only) | the platform's hosts only |
 | `restricted` | unset | as before: the platform's hosts, `WLP_E2B_NETWORK_ALLOW` and the list |
-| `restricted` | `listed` | `restricted`: the platform's hosts and the list, without `WLP_E2B_NETWORK_ALLOW` |
-| `restricted` | `none` | `none`: the platform's hosts only |
+| `restricted` | `listed` (Only this list) | `restricted`: the platform's hosts and the list, without `WLP_E2B_NETWORK_ALLOW` |
+| `restricted` | `none` (GitHub and the model only) | the platform's hosts only |
 | `none` | any | `none`, as the deployment: nothing to choose, and the settings say so |
 
-"The platform's hosts" are those of the table above: the model API (or the relay's host), the git host and the
-bucket. A repository set to `none` keeps the git host, unlike a deployment in `none`: the platform's clone, fetch
-and push run in the microVM, and without it the repository could not be used at all. A command in its sandbox can
-reach the git host too. Everything else fails there: dependency installs, package registries, the repository's
-list. Its timeline names a blocked host as elsewhere, says that nothing can be allowed, files no request, and
-**Allow for this repository** is refused. One pure function turns the deployment, the setting and the list into
-what E2B is given (`repositoryNetwork` in `network.ts`), for a create, every connect (a resume) and a change while
-a turn runs, so a changed setting reaches kept sandboxes at their next turn as a changed list does. The session
-reads it with the list (`SealedSecrets.networkSetting`). A setting that would not narrow is ignored, and an `open`
-deployment whose platform hosts cannot be named (an `http` git host) gives a narrowed repository no network at all
-rather than more than it chose. A session without a repository gets the deployment's mode. A cross-repository
+"The platform's hosts" are those of the table above: the model API (or the relay's host), the git host, the bucket,
+and an agent's own plan API. **GitHub and the model only** (stored as `none`) keeps the git host because the
+platform's clone, fetch and push run in the microVM. It stops package registries and arbitrary hosts. It does not
+stop a determined leak: commands still reach GitHub and the model API, and although they hold no platform GitHub
+token, an agent talked into it by text it read can push the code, or a secret it can read, to another repository
+with a token that text hands it (`git push https://<token>@github.com/...`), or, with the model relay off, send it
+to the model API under someone else's key. It narrows what installs and scripts can reach; it is not a seal for a
+repository that takes work from untrusted text. Under it a blocked host is named in the timeline as elsewhere, no
+request is filed, **Allow for this repository** is refused, and the sandbox's first such line names the setting as
+the likely cause with a link to it. The settings warn at the control when the repository has a setup command,
+which runs in the same sandbox.
+
+A truly strict option would need git off the microVM: clone, fetch and push through a platform-side relay pinned
+to the session's repositories and holding the credential itself, as the model relay holds the model's
+([model-relay.md](model-relay.md)), so that a sandbox could have no route to GitHub at all. That is a note for later;
+it is not built.
+
+How it is applied. One pure function turns the deployment, the setting and the list into what E2B is given
+(`repositoryNetwork` in `network.ts`), for a create, every connect and a change. Every connect of a session states
+the setting (`connectOptions`): a turn's start reads it with the secrets (`SealedSecrets.networkSetting`), and a
+connect between turns (publishing, reading files, stopping a setup cut off by a restart) reads it again first
+(`internalSessionNetwork`). A connect that states no setting never loosens a sandbox: it gives what this server
+last gave it, and after a restart, when the server has no record, it leaves the sandbox's network as it is. The
+setting a sandbox was made with is recorded in its metadata (`wlp_network_setting`). When a setting or a list is
+saved, each of that person's hosted sessions on the repository reads it again (`internalNetworkChanged`), so it
+takes effect:
+
+| The sandbox | When a tighter setting reaches it |
+|---|---|
+| a turn holds it | at once: E2B's list and the pinned names (`applyEgress`) |
+| running between turns | at once, E2B's list alone (`updateNetwork` neither starts nor extends it); the names are pinned again at its next connect |
+| paused | at its next connect, which reads the setting again |
+| made from a snapshot | it is a new sandbox: made with the setting read at that turn's start |
+
+Loosening takes the same path. A setting that cannot be read for the session's repository (the answer is for
+another project, or the user actor does not answer) fails closed to **GitHub and the model only** without the list,
+never to the deployment's alone. A session without a repository gets the deployment's mode. A cross-repository
 feature's own session gets the tightest of its repositories' settings and, once any of them is set, only the hosts
-every repository allows (a host the deployment gives counts for a repository that does not narrow below it);
-with none set, the lists are joined as before. A readiness check gets the setting, never the list. The sandbox
-chip, the setup command's note and what an MCP server can reach follow the narrowed mode
-(`SessionSummary.networkSetting`). It applies to hosted sandboxes only: on a person's own machine the runner's
-`--egress` is the machine owner's choice. The factory still places items by the deployment's mode.
+every repository allows (a host the deployment gives counts for a repository that does not narrow below it), the
+same combination at a turn's start, on **Allow for this repository** and on every reconnect; with none set, the
+lists are joined as before. A readiness check gets the setting, never the list. An `open` deployment whose git
+host cannot be named (an `http` `WLP_GITHUB_URL`) offers no setting, since each would leave a sandbox no hosts at
+all. The sandbox chip states the session's network on a line of its own, from its creation
+(`SessionSummary.networkSetting`), and the setup note and what an MCP server can reach follow it. It applies to
+hosted sandboxes only: on a person's own machine the runner's `--egress` is the machine owner's choice. Settings
+are capped apart from lists: 500 repositories with a setting and 500 with a list. The factory still places items
+by the deployment's mode.
 
 **Blocked hosts.** Out of `open`, the sandbox's resolver is a lookup stub on `127.0.0.1:53`, written and started by
 the same root script that pins the names (`DNS_STUB` in `network.ts`, run with the template's `python3`, so no

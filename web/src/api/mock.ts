@@ -4863,13 +4863,14 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	}
 
 	/** What the demo's hosted sandboxes reach anyway: a deployment with WLP_E2B_NETWORK=restricted and the default presets. */
-	// Model calls go through the platform's model relay, so the model provider is not among them.
+	// Model calls go through the platform's model relay, so its host is among them and the model provider's is not.
 	const MOCK_HOSTED = {
 		mode: "restricted" as const,
 		hosts: [
 			"codeload.github.com",
 			"files.pythonhosted.org",
 			"github.com",
+			"model-relay.example.com",
 			"objects.githubusercontent.com",
 			"pypi.org",
 			"raw.githubusercontent.com",
@@ -4879,8 +4880,8 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		],
 	};
 
-	/** Of MOCK_HOSTED's hosts, the platform's own (the git host): what a repository narrowed below the deployment's presets keeps. */
-	const MOCK_PLATFORM = ["github.com"];
+	/** Of MOCK_HOSTED's hosts, the platform's own (the git host, the model relay): what a repository narrowed below the deployment's presets keeps. */
+	const MOCK_PLATFORM = ["github.com", "model-relay.example.com"];
 
 	/** What the repository's hosted sandboxes reach, as server/src/sandbox/e2b/network.ts `repositoryNetwork` answers it. */
 	function mockReach(
@@ -6026,9 +6027,12 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					if (input.hostedSize !== undefined && !isHostedSize(input.hostedSize))
 						throw new PlatformError("user", "Choose a hosted size: Small, Medium, Large.", { reason: "bad_input" });
 					const saved = repository ? hostedSizes.get(repository.id) : undefined;
+					// As the server does, its repository's network setting from the start (`SessionSummary.networkSetting`).
+					const networkSetting = repository ? world().network.get(repository.id)?.setting : undefined;
 					session.summary = {
 						...session.summary,
 						hostedSize: input.hostedSize ?? saved ?? (itemStarts.has(asked) ? "standard" : "small"),
+						...(networkSetting && { networkSetting }),
 					};
 				}
 				if (machine) {

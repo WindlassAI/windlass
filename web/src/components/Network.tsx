@@ -15,6 +15,7 @@ import {
 	type NetworkProposal,
 	type NetworkScan,
 	type RepositoryNetwork,
+	NETWORK_SETTING_NAMES,
 	type RepositoryNetworkSetting,
 	WIDE_HOSTS,
 } from "@contract";
@@ -31,8 +32,6 @@ function appliesHere(network: RepositoryNetwork): string {
 	const hosted = network.hosted;
 	if (!hosted) return "Host lists are unavailable here.";
 	if (hosted.mode === "none") return "Hosted agents can only reach the model API.";
-	if (network.reach?.mode === "none")
-		return "Hosted agents on this repository can only reach the model API and GitHub.";
 	if (network.reach?.mode === "open")
 		return "Hosted agents can reach any host. This list applies when access is restricted.";
 	return "What hosted agents can reach.";
@@ -42,21 +41,11 @@ function appliesHere(network: RepositoryNetwork): string {
 const AS_DEPLOYMENT = "deployment";
 type SettingChoice = RepositoryNetworkSetting | typeof AS_DEPLOYMENT;
 
-/** Each choice in words: its name, and what its sandboxes reach. */
-const SETTING_WORDS: Record<SettingChoice, { label: string; about: string }> = {
-	deployment: { label: "As the deployment", about: "" },
-	restricted: {
-		label: "Restricted",
-		about: "The model API, GitHub, the npm, PyPI and GitHub download hosts, and this list.",
-	},
-	listed: {
-		label: "Only this list",
-		about: "The model API, GitHub and this list. Not the deployment's presets.",
-	},
-	none: {
-		label: "No network",
-		about: "Only the model API and GitHub. Package installs fail; no host can be allowed.",
-	},
+/** What each setting gives its sandboxes, in a line under its name in the menu. */
+const SETTING_ABOUT: Record<RepositoryNetworkSetting, string> = {
+	restricted: "The model API, GitHub, the npm, PyPI and GitHub download hosts, and this list.",
+	listed: "The model API, GitHub and this list. Not the deployment's presets.",
+	none: "Stops registries and every other host. Not a seal: GitHub stays reachable.",
 };
 
 /** What the deployment gives hosted sandboxes, for "As the deployment". */
@@ -65,7 +54,7 @@ function deploymentWords(network: RepositoryNetwork): string {
 	return "The model API, GitHub, the deployment's presets and this list.";
 }
 
-/** The effective result in a sentence: "This repository's hosted sandboxes reach: …". */
+/** What its hosted sandboxes reach, in one sentence, from what the server computed (`RepositoryNetwork.reach`). */
 export function reachSentence(network: RepositoryNetwork): string {
 	const reach = network.reach;
 	if (!reach) return "";
@@ -73,31 +62,42 @@ export function reachSentence(network: RepositoryNetwork): string {
 	return `This repository's hosted sandboxes reach: ${reach.hosts.join(", ")}.`;
 }
 
+/** What the chosen setting does, beyond the hosts: said plainly, the limit of the narrowest one first. */
+function settingNote(network: RepositoryNetwork): string {
+	if (network.reach?.mode === "none" && network.setting === "none")
+		return "It stops package registries and every host not listed here, and no host can be allowed. It does not stop a determined leak: commands still reach GitHub and the model API, so an agent talked into it can push the code, or a secret it can read, to someone else's repository with a token it is given.";
+	if (network.setting && network.choices.includes(network.setting))
+		return "It narrows what the deployment allows, never more.";
+	return "A setting here can only narrow what the deployment allows, never widen it.";
+}
+
 /**
- * The repository's network setting: one control that narrows the deployment's network for its hosted
- * sandboxes, never widens it, with the effective result under it. Where the deployment leaves nothing to
- * narrow, it says so instead.
+ * The repository's network setting: one control that narrows the deployment's network for the hosted
+ * sandboxes of the agents this person starts on it, never widens it, with the effective result under it.
+ * Where it would do nothing, it says why instead.
  */
 export function NetworkSetting({
 	network,
 	busy,
+	setup = false,
 	onChange,
 }: {
 	network: RepositoryNetwork;
 	busy: boolean;
+	/** The repository has a setup command (which also builds its prepared environment). */
+	setup?: boolean;
 	onChange(setting: RepositoryNetworkSetting | null): void;
 }) {
 	const ids = { control: useId(), note: useId() };
-	const machines =
-		"On a machine of yours, the runner's --egress decides instead: this setting is for hosted sandboxes only.";
+	const whose =
+		"For the agents you start on this repository, not other people's. On a machine of yours, the runner's --egress decides instead: this is for hosted sandboxes only.";
 	if (!network.hosted || !network.reach) return null;
 	if (network.choices.length === 0)
 		return (
 			<div className="field">
 				<span className="label">Hosted sandboxes</span>
-				<p className="field-note">
-					This deployment gives hosted sandboxes no network but the model API, so there is nothing to narrow. {machines}
-				</p>
+				<p className="field-note">{network.choicesNote ?? "This deployment leaves a repository nothing to narrow."}</p>
+				<p className="field-note">{whose}</p>
 			</div>
 		);
 	const value: SettingChoice =
@@ -105,9 +105,10 @@ export function NetworkSetting({
 	const choices: SettingChoice[] = [AS_DEPLOYMENT, ...network.choices];
 	const options: SelectOption<SettingChoice>[] = choices.map(choice => ({
 		value: choice,
-		label: SETTING_WORDS[choice].label,
-		description: choice === AS_DEPLOYMENT ? deploymentWords(network) : SETTING_WORDS[choice].about,
+		label: choice === AS_DEPLOYMENT ? "As the deployment" : NETWORK_SETTING_NAMES[choice],
+		description: choice === AS_DEPLOYMENT ? deploymentWords(network) : SETTING_ABOUT[choice],
 	}));
+	const cutOff = setup && value !== AS_DEPLOYMENT && value !== "restricted";
 	return (
 		<div className="field">
 			<label className="label" htmlFor={ids.control}>
@@ -126,11 +127,15 @@ export function NetworkSetting({
 				onChange={next => onChange(next === AS_DEPLOYMENT ? null : next)}
 			/>
 			<p className="field-note" id={ids.note}>
-				{network.reach.mode === "none"
-					? "Dependency installs, package registries and every host in the list below fail in its hosted sandboxes; a host they ask for cannot be allowed. The platform still clones and pushes. "
-					: "Narrows what the deployment allows, never more. "}
-				{reachSentence(network)} {machines}
+				{settingNote(network)} {reachSentence(network)}
 			</p>
+			{cutOff ? (
+				<p className="field-note tone-warn" role="note">
+					<WarnIcon size={13} /> This repository has a setup command, which runs in the same sandbox and builds its
+					prepared environment: it reaches only the hosts above too, so an install from anywhere else fails.
+				</p>
+			) : null}
+			<p className="field-note">{whose}</p>
 		</div>
 	);
 }
@@ -195,11 +200,14 @@ export function NetworkSection({
 	repositoryId,
 	name,
 	labelledBy,
+	setup = false,
 	onSaved,
 }: {
 	repositoryId: GithubId;
 	name: string;
 	labelledBy: string;
+	/** The repository has a setup command: the setting warns when it would cut it off. */
+	setup?: boolean;
 	onSaved?(): void;
 }) {
 	const { client, explain } = useApp();
@@ -236,7 +244,10 @@ export function NetworkSection({
 		setSaid(null);
 		try {
 			setNetwork(await client.user(auth).saveRepositoryNetworkSetting(repositoryId, setting));
-			setSaid({ tone: "good", text: "Saved. Hosted sandboxes on this repository get it from their next turn." });
+			setSaid({
+				tone: "good",
+				text: "Saved. Your running hosted sandboxes on this repository get it now, paused ones when they start again.",
+			});
 			onSaved?.();
 		} catch (failure) {
 			setSaid({ tone: "bad", text: explain(failure) });
@@ -301,7 +312,9 @@ export function NetworkSection({
 	const presetIds = new Set(network.presets.map(preset => preset.id));
 	const singles = entries.filter(entry => !presetIds.has(entry));
 	// What its sandboxes reach whatever the list says: the deployment's, or less under the repository's setting.
-	const always = new Set(network.reach?.mode === "restricted" ? network.reach.base : []);
+	const always = new Set(network.reach && network.reach.mode !== "open" ? network.reach.base : []);
+	// Under the narrowest setting the list does nothing: its editors are shown, disabled, with why.
+	const closed = network.reach?.mode === "none" && network.hosted?.mode !== "none";
 	const has = (entry: string) => entries.includes(entry);
 	const toggle = (id: string, on: boolean) =>
 		void save(on ? [...entries, id] : entries.filter(entry => entry !== id), id);
@@ -322,17 +335,29 @@ export function NetworkSection({
 		<>
 			<p className="usage-lede">{appliesHere(network)}</p>
 			<div className="repo-form">
-				<NetworkSetting network={network} busy={busy !== null} onChange={setting => void saveSetting(setting)} />
-				<fieldset className="repo-network-presets" aria-labelledby={labelledBy}>
+				<NetworkSetting
+					network={network}
+					busy={busy !== null}
+					setup={setup}
+					onChange={setting => void saveSetting(setting)}
+				/>
+				{closed ? (
+					<p className="field-note">
+						Under {NETWORK_SETTING_NAMES.none} the presets and hosts below do nothing, so they cannot be changed here.
+						They stay saved for when you choose another setting.
+					</p>
+				) : null}
+				<fieldset className="repo-network-presets" aria-labelledby={labelledBy} disabled={closed}>
 					<legend className="label">Presets</legend>
 					{network.presets.map(preset => {
 						const on = has(preset.id);
 						const everywhere = preset.hosts.every(presetHost => always.has(presetHost));
+						const some = preset.hosts.filter(presetHost => always.has(presetHost));
 						return (
 							<Check
 								key={preset.id}
 								checked={on || everywhere}
-								disabled={busy !== null || everywhere}
+								disabled={busy !== null || everywhere || closed}
 								onChange={on => toggle(preset.id, on)}
 							>
 								<span className="check-name" title={preset.about}>
@@ -349,6 +374,12 @@ export function NetworkSection({
 													<HostName host={presetHost} />
 												</span>
 											))}
+											{some.length > 0 ? (
+												<span className="repo-network-partly">
+													{" "}
+													({some.join(", ")} {some.length === 1 ? "is" : "are"} reachable already)
+												</span>
+											) : null}
 										</>
 									)}
 								</span>
@@ -375,7 +406,7 @@ export function NetworkSection({
 												`remove:${single}`,
 											)
 										}
-										disabled={busy !== null}
+										disabled={busy !== null || closed}
 										aria-label={`Remove ${single}`}
 									>
 										{busy === `remove:${single}` ? "Removing…" : "Remove"}
@@ -400,13 +431,14 @@ export function NetworkSection({
 									void add();
 								}
 							}}
-							readOnly={busy !== null}
+							readOnly={busy !== null || closed}
+							disabled={closed}
 						/>
 						<button
 							type="button"
 							className="button button-outline"
 							onClick={() => void add()}
-							disabled={busy !== null || host.trim() === ""}
+							disabled={busy !== null || host.trim() === "" || closed}
 						>
 							{busy === "add" ? "Adding…" : "Add"}
 						</button>
@@ -429,7 +461,7 @@ export function NetworkSection({
 						A command in one of {name}'s sandboxes looked these up and could not reach them. The agent and the
 						repository's scripts choose what a command looks up: allow only a host you expect.
 						{network.reach?.mode === "none"
-							? " While it is set to No network, a host allowed here is reached by nothing."
+							? ` Under ${NETWORK_SETTING_NAMES.none} no host can be allowed: choose another setting first.`
 							: ""}
 					</p>
 					<ul className="servers repo-network-requests" aria-label={`Hosts the agents on ${name} could not reach`}>
@@ -449,7 +481,7 @@ export function NetworkSection({
 										type="button"
 										className="link"
 										onClick={() => void save([...entries, request.host], `request:${request.host}`)}
-										disabled={busy !== null}
+										disabled={busy !== null || closed}
 										aria-label={`Allow ${request.host}`}
 									>
 										{busy === `request:${request.host}` ? "Allowing…" : "Allow"}

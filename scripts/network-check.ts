@@ -62,6 +62,7 @@ import {
 	DNS_STUB,
 	GUEST_DNS_SCRIPT,
 	readE2bNetwork,
+	networkChoices,
 	repositoryNetwork,
 	withHosts,
 	withPlanHosts,
@@ -306,9 +307,27 @@ const RESTRICTED = readE2bNetwork({ WLP_E2B_NETWORK: "restricted" });
 			),
 	);
 	expect(
-		"the blocked-host line under no network says nothing can be allowed",
-		/no host can be allowed/.test(blockedHostNote("cdn.example.org", "acme/harbor", true)) &&
-			!/no host can be allowed/.test(blockedHostNote("cdn.example.org", "acme/harbor")),
+		"the blocked-host line under GitHub and the model only names the setting, says nothing can be allowed, and on the first line names it as the cause",
+		/"GitHub and the model only"/.test(blockedHostNote("cdn.example.org", "acme/harbor", "none")) &&
+			/no host can be allowed/.test(blockedHostNote("cdn.example.org", "acme/harbor", "none")) &&
+			/That is why a package install/.test(blockedHostNote("cdn.example.org", "acme/harbor", "none", true)) &&
+			!/That is why/.test(blockedHostNote("cdn.example.org", "acme/harbor", "none")) &&
+			!/no host can be allowed|setting/.test(blockedHostNote("cdn.example.org", "acme/harbor")),
+	);
+	expect(
+		"the blocked-host line under Only this list names the setting as the likely cause, and still offers to allow the host",
+		/"Only this list"/.test(blockedHostNote("cdn.example.org", "acme/harbor", "listed", true)) &&
+			/may be why/.test(blockedHostNote("cdn.example.org", "acme/harbor", "listed", true)) &&
+			/Allow it for acme\/harbor/.test(blockedHostNote("cdn.example.org", "acme/harbor", "listed", true)),
+	);
+	expect(
+		"choices: the deployment's own, none in none, and none where the git host cannot be named, each with why",
+		plain(networkChoices(RESTRICTED).choices) === plain(["listed", "none"]) &&
+			networkChoices(readE2bNetwork({})).choices.length === 3 &&
+			networkChoices(readE2bNetwork({ WLP_E2B_NETWORK: "none" })).choices.length === 0 &&
+			/nothing to narrow/.test(networkChoices(readE2bNetwork({ WLP_E2B_NETWORK: "none" })).reason ?? "") &&
+			networkChoices(unnamed).choices.length === 0 &&
+			/WLP_GITHUB_URL/.test(networkChoices(unnamed).reason ?? ""),
 	);
 
 	// A cross-repository item's own session.
@@ -355,7 +374,7 @@ const RESTRICTED = readE2bNetwork({ WLP_E2B_NETWORK: "restricted" });
 	] as const) {
 		let said: string | null = null;
 		try {
-			cleanSetting(raw, deployment);
+			cleanSetting(raw, { choices: repositoryNetworkChoices(deployment) });
 		} catch (error) {
 			said = error instanceof NetworkProblem ? error.message : String(error);
 		}
@@ -902,6 +921,35 @@ else {
 	);
 	await saveNetwork(db, "github:7102", "", ["registry.example.com"], 10);
 	expect("saving a list leaves the setting as it was", (await readNetwork(db, "github:7102")).setting === "listed");
+
+	// The caps count lists and settings apart: at the cap of lists, a setting can still be saved, and the refusal names what it counts.
+	const capped = new DatabaseSync(":memory:");
+	capped.exec(NETWORK_TABLE);
+	capped.exec(REQUESTS_TABLE);
+	const insert = capped.prepare(
+		"INSERT INTO repository_network (project, label, entries, updated_at, setting) VALUES (?, '', ?, 1, ?)",
+	);
+	for (let index = 0; index < 500; index += 1) insert.run(`github:${90000 + index}`, '["a.example.org"]', null);
+	const cdb: DefaultsDb = {
+		async execute<Row extends Record<string, unknown>>(query: string, ...args: unknown[]): Promise<Row[]> {
+			return capped.prepare(query).all(...(args as Array<string | number | null>)) as Row[];
+		},
+	};
+	const alone = await saveSetting(cdb, "github:1", "", "none", 2);
+	let listRefused = "";
+	await saveNetwork(cdb, "github:2", "", ["b.example.org"], 3).catch((error: unknown) => (listRefused = String(error)));
+	for (let index = 0; index < 499; index += 1)
+		capped.prepare("UPDATE repository_network SET setting = 'listed' WHERE project = ?").run(`github:${90000 + index}`);
+	let settingRefused = "";
+	await saveSetting(cdb, "github:3", "", "listed", 4).catch((error: unknown) => (settingRefused = String(error)));
+	expect(
+		"at the cap of lists a setting alone is still saved; a new list is refused in words about lists, a new setting at its own cap in words about settings",
+		alone.setting === "none" &&
+			/network lists/.test(listRefused) &&
+			/network settings/.test(settingRefused) &&
+			(await saveSetting(cdb, "github:90000", "", "none", 5)).setting === "none",
+		`${listRefused} | ${settingRefused}`,
+	);
 }
 
 if (tally.failures > 0) {

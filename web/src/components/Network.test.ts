@@ -47,9 +47,11 @@ const network = (
 		mode: "restricted",
 		hosts: ["api.openai.com", "github.com", "registry.npmjs.org"],
 	},
+	choicesNote?: string,
 ): RepositoryNetwork => ({
 	setting,
-	choices: hosted ? repositoryNetworkChoices(hosted.mode) : [],
+	choices: hosted && !choicesNote ? repositoryNetworkChoices(hosted.mode) : [],
+	...(choicesNote && { choicesNote }),
 	reach,
 	entries: ["registry.example.com"],
 	hosts: ["registry.example.com"],
@@ -59,10 +61,15 @@ const network = (
 	hosted,
 	limit: 40,
 });
-const control = (read: RepositoryNetwork) =>
-	renderToStaticMarkup(createElement(NetworkSetting, { network: read, busy: false, onChange: () => {} }));
+const control = (read: RepositoryNetwork, setup = false) =>
+	renderToStaticMarkup(createElement(NetworkSetting, { network: read, busy: false, setup, onChange: () => {} }));
+const closedReach = {
+	mode: "none" as const,
+	base: ["api.openai.com", "github.com"],
+	hosts: ["api.openai.com", "github.com"],
+};
 
-it("offers the repository's network setting as one control, with what its sandboxes reach under it", () => {
+it("offers the repository's network setting as one control, for the agents you start, with what they reach in one statement", () => {
 	const html = control(
 		network(null, {
 			mode: "restricted",
@@ -74,30 +81,47 @@ it("offers the repository's network setting as one control, with what its sandbo
 	expect(html).toContain(
 		"This repository&#x27;s hosted sandboxes reach: api.openai.com, github.com, registry.example.com, registry.npmjs.org.",
 	);
+	expect(html).toContain("For the agents you start on this repository, not other people&#x27;s.");
 	expect(html).toContain("--egress");
-	expect(html).toContain("never more");
+	expect(html).toContain("never widen");
 });
 
-it("says plainly what stops working when the repository is set to no network", () => {
-	const html = control(
-		network("none", { mode: "none", base: ["api.openai.com", "github.com"], hosts: ["api.openai.com", "github.com"] }),
-	);
-	expect(html).toContain("No network");
-	expect(html).toContain("Dependency installs, package registries and every host in the list below fail");
-	expect(html).toContain("cannot be allowed");
+it("calls the narrowest setting what it is, and says plainly what it does not stop", () => {
+	const html = control(network("none", closedReach));
+	expect(html).toContain("GitHub and the model only");
+	expect(html).not.toContain("No network");
+	expect(html).toContain("It does not stop a determined leak");
+	expect(html).toContain("no host can be allowed");
 	expect(html).toContain("reach: api.openai.com, github.com.");
 });
 
-it("has nothing to choose where the deployment gives no network, and says so", () => {
-	const html = control(
+it("warns at the control when a setup command would be cut off, and not otherwise", () => {
+	expect(control(network("none", closedReach), true)).toContain("This repository has a setup command");
+	expect(control(network("none", closedReach))).not.toContain("setup command");
+	expect(control(network(null, closedReach), true)).not.toContain("setup command");
+});
+
+it("has nothing to choose where the setting would do nothing, and says why", () => {
+	const none = control(
 		network(
 			null,
 			{ mode: "none", base: ["api.openai.com"], hosts: ["api.openai.com"] },
 			{ mode: "none", hosts: ["api.openai.com"] },
+			"This deployment gives hosted sandboxes no network but the model API, so there is nothing to narrow.",
 		),
 	);
-	expect(html).toContain("nothing to narrow");
-	expect(html).not.toContain("As the deployment");
+	expect(none).toContain("nothing to narrow");
+	expect(none).not.toContain("As the deployment");
+	const unnamed = control(
+		network(
+			null,
+			{ mode: "open", base: [], hosts: [] },
+			{ mode: "open", hosts: [] },
+			"This deployment's git host is not an https address with a DNS name (WLP_GITHUB_URL).",
+		),
+	);
+	expect(unnamed).toContain("WLP_GITHUB_URL");
+	expect(unnamed).not.toContain("As the deployment");
 });
 
 it("names the narrowed reach under an open deployment", () => {

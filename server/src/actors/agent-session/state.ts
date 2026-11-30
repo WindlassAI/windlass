@@ -405,6 +405,8 @@ export interface SessionVars {
 	startClock: StartClock | null;
 	// Preserve concurrent allowHost additions newer than the turn's network list.
 	hostsAllowed: Map<string, number>;
+	/** When `meta.networkSetting` and `meta.networkHosts` were last read outside a turn's secrets (`freshConnectOptions`, a changed setting): a turn's older read does not replace them. */
+	networkFreshAt: number;
 }
 
 /** What the helpers below need of an actor context; every hook's and action's `c` fits. */

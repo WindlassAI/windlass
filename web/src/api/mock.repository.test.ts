@@ -218,7 +218,11 @@ describe("the mock's repository page", () => {
 		expect(listed.reach?.hosts).not.toContain("registry.npmjs.org");
 		expect(listed.entries).toEqual(["@prisma", "registry.example.com"]);
 		const closed = await user.saveRepositoryNetworkSetting(7101, "none");
-		expect(closed.reach).toEqual({ mode: "none", base: ["github.com"], hosts: ["github.com"] });
+		expect(closed.reach).toEqual({
+			mode: "none",
+			base: ["github.com", "model-relay.example.com"],
+			hosts: ["github.com", "model-relay.example.com"],
+		});
 		expect((await refusal(user.saveRepositoryNetworkSetting(7101, "restricted"))).reason).toBe("bad_network");
 		expect((await user.saveRepositoryNetworkSetting(7101, null)).setting).toBe(null);
 		const scan = await user.scanRepositoryNetwork(7101);

@@ -1,7 +1,13 @@
 /** E2B enforces the allow-list outside the microVM. With DNS egress closed, the guest pins
  * allowed names in /etc/hosts and logs blocked lookups locally. */
 
-import { type EgressMode, type RepositoryNetworkSetting, isHarnessId, narrowsNetwork } from "../../contract.js";
+import {
+	type EgressMode,
+	type RepositoryNetworkSetting,
+	isHarnessId,
+	narrowsNetwork,
+	repositoryNetworkChoices,
+} from "../../contract.js";
 import { MODEL_RELAY_WINDLASS, parseModelRelayUrl, readsModelRelay } from "../../model-relay-url.js";
 import { MAX_HOSTS, MODEL_HOSTS, PRESETS, isHostName } from "../hosted-network.js";
 import { hostedName, wholeNumber } from "../hosted-settings.js";
@@ -173,6 +179,29 @@ export function readE2bNetwork(env: NodeJS.ProcessEnv = process.env, relay = e2b
 			throw new Error(`${allowName} names ${unique.length} hosts with the platform's own; at most ${maxHosts}`);
 		return unique;
 	}
+}
+
+/**
+ * The settings a repository may choose on this deployment, and why there are none where there are none:
+ * in `none` nothing narrows, and in `open` without the platform's hosts (`parts`) every setting would give
+ * a sandbox no hosts at all, so none is offered.
+ */
+export function networkChoices(deployment: Pick<E2bNetwork, "mode" | "parts">): {
+	choices: RepositoryNetworkSetting[];
+	reason?: string;
+} {
+	if (deployment.mode === "none")
+		return {
+			choices: [],
+			reason: "This deployment gives hosted sandboxes no network but the model API, so there is nothing to narrow.",
+		};
+	if (!deployment.parts)
+		return {
+			choices: [],
+			reason:
+				"This deployment's git host is not an https address with a DNS name (WLP_GITHUB_URL), so a narrower setting could not keep it: every setting would give its sandboxes no hosts at all. Ask its operator.",
+		};
+	return { choices: repositoryNetworkChoices(deployment.mode) };
 }
 
 /**

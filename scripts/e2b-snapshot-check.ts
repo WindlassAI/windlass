@@ -96,6 +96,9 @@ function machineFor(state: { audit: string; roots: string[] }) {
 			if (command.includes("windlass --version"))
 				return { stdout: `${command.includes("git init") ? "" : "from-snapshot "}Windlass 0.6.0 (linux-x64)\n` };
 			if (command.includes("wlp-run list") && command.includes("wc -l")) return { stdout: "0\n" };
+			// The sandbox's name files, out of `open` (a repository's narrower setting): as the image answers.
+			const network = / wlp-network ([a-z]+) /.exec(command);
+			if (network) return { stdout: `network ${network[1]}\n` };
 			return undefined;
 		});
 		return machine;
@@ -228,6 +231,24 @@ async function fakeChecks() {
 			"its record was read as root, and the workspace was not made again",
 			w.state.roots.includes("adopt") &&
 				!(made.machine as ScriptedMachine).commands.some(c => c.command.includes("git init")),
+		);
+		// A repository's tighter setting reaches a sandbox restored from a snapshot as it reaches any new one: at its create.
+		const tight = await w.sandboxes.create({
+			uid: "u1",
+			sessionId: "s-tight",
+			profile: "e2b",
+			fromSnapshot: request({ writer: false }),
+			networkSetting: "none",
+		});
+		const restored = w.fake.sandboxes.get(tight)!;
+		expect(
+			"a sandbox restored from a snapshot for a repository set to GitHub and the model only is made with that network",
+			!!restored.metadata[SNAP_META.from] &&
+				restored.network?.denyOut.includes("0.0.0.0/0") === true &&
+				restored.network.allowOut.includes("github.com") &&
+				!restored.network.allowOut.includes("registry.npmjs.org") &&
+				restored.metadata.wlp_network_setting === "none",
+			JSON.stringify(restored.network),
 		);
 		const handle = await w.sandboxes.connect(second);
 		expect(

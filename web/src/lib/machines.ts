@@ -20,6 +20,7 @@ import {
 	type SandboxProfileId,
 	isMachineIdName,
 	isolationName,
+	NETWORK_SETTING_NAMES,
 	narrowsNetwork,
 	repositoryEgress,
 	repositoryReach,
@@ -106,15 +107,23 @@ export function hostedSessionNetwork(
 	profile: SandboxProfile,
 	deployment: EgressMode | undefined,
 	setting: RepositoryNetworkSetting | undefined,
-): { egress?: EgressMode; profile: SandboxProfile } {
+): { egress?: EgressMode; profile: SandboxProfile; network: string } {
 	const mode = repositoryEgress(deployment ?? "open", setting);
 	const egress = mode === "open" ? undefined : mode;
 	const reach = repositoryReach(deployment ?? "open", setting);
-	if (!narrowsNetwork(deployment ?? "open", setting) || reach === null) return { egress, profile };
+	const network =
+		setting && narrowsNetwork(deployment ?? "open", setting)
+			? `${NETWORK_SETTING_NAMES[setting]}, your setting for this repository`
+			: deployment === "restricted"
+				? "Restricted by the deployment"
+				: deployment === "none"
+					? "The model API only, by the deployment"
+					: "Any host";
+	if (!narrowsNetwork(deployment ?? "open", setting) || reach === null) return { egress, profile, network };
 	// A profile whose commands have no network of their own (Windlass's sandbox) says so still.
-	if (!profile.commandNetwork && !profile.commandNetworkText) return { egress, profile };
+	if (!profile.commandNetwork && !profile.commandNetworkText) return { egress, profile, network };
 	// Under the setting `none` commands still reach GitHub (the platform's clone and push need it): allowed hosts, not "only the model".
-	return { egress, profile: { ...profile, commandNetwork: true, commandNetworkText: reach } };
+	return { egress, profile: { ...profile, commandNetwork: true, commandNetworkText: reach }, network };
 }
 
 export function hardenedItemNote(machine: MachineSummary): string {
