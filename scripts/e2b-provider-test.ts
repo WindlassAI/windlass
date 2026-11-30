@@ -71,7 +71,7 @@ import { GUEST_HARDENING_SCRIPT, HARDENING_MARK } from "../server/src/sandbox/e2
 import { RESTARTED_COMMAND, restartShellResult, resumePrompt } from "../server/src/actors/turn-resume.js";
 import { sessionSandboxInput } from "../server/src/actors/internal.js";
 import { describeTemplate } from "../server/src/sandbox/e2b/template.js";
-import { profilesFor } from "../server/src/sandbox/profiles.js";
+import { profileFor } from "../server/src/sandbox/profiles.js";
 import { HOSTED_OFFLINE_REPOSITORY, hostedNetworkText } from "../server/src/sandbox/hosted-network.js";
 import {
 	type E2bNetworkConfig,
@@ -222,14 +222,10 @@ const rootsBesidesHardening = (commands: Array<{ command: string; options: E2bCo
 // ---------------------------------------------------------------------------------------------
 
 await section("profiles", async () => {
-	const onE2b = profilesFor("e2b");
-	const [open] = onE2b;
-	expect(
-		"a server on E2B offers its one profile, with no switch to set",
-		onE2b.length === 1 && open?.id === "e2b-open" && open.available,
-	);
+	const open = profileFor("e2b");
+	expect("a server on E2B runs its one profile, with no switch to set", open.id === "e2b-open" && open.available);
 	// With the model relay a command reads the turn's token file, which holds only a placeholder.
-	const [relayedOpen] = profilesFor("e2b", "open", true);
+	const relayedOpen = profileFor("e2b", "open", true);
 	expect(
 		"with the model relay, its commands read a placeholder, and without it the access token",
 		relayedOpen?.modelRelay === true &&
@@ -249,12 +245,12 @@ await section("profiles", async () => {
 			!/sandboxes commands/.test(open.details),
 		open?.details,
 	);
-	const [onDocker] = profilesFor("docker");
+	const onDocker = profileFor("docker");
 	expect("a server on Docker offers its container profile and no other", onDocker?.id === "docker-hardened");
 	const { sandboxes } = world();
 	expect(
-		"the provider answers profiles() and profile() from the same list",
-		JSON.stringify(sandboxes.profiles()) === JSON.stringify(onE2b) &&
+		"the provider answers profile() with it",
+		JSON.stringify(sandboxes.profile()) === JSON.stringify(open) &&
 			sandboxes.profile().available &&
 			sandboxes.sessionsLiveInSandbox === true,
 	);
@@ -2154,13 +2150,7 @@ await section("hosted deployment settings", async () => {
 	assert.throws(() => new HostedSandboxes(unfiltered), /cannot enforce/);
 	Object.defineProperty(unfiltered, "network", { value: { mode: "open", hosts: [] } });
 	const boxes = new HostedSandboxes(unfiltered);
-	assert.deepEqual(
-		boxes
-			.profiles()
-			.filter(p => p.available)
-			.map(p => p.id),
-		["e2b-open"],
-	);
+	assert.deepEqual([boxes.profile().id, boxes.profile().available], ["e2b-open", true]);
 	expect("hosted policy, rates, build bounds and account capabilities", true);
 });
 
@@ -2529,8 +2519,8 @@ await section("network modes", async () => {
 	);
 
 	// What the user reads.
-	const facts = (mode: "open" | "restricted" | "none") => profilesFor("e2b", mode);
-	const [microvm] = facts("restricted");
+	const facts = (mode: "open" | "restricted" | "none") => profileFor("e2b", mode);
+	const microvm = facts("restricted");
 	expect(
 		"restricted: the profile's facts and details say what commands reach",
 		microvm!.commandNetwork &&
@@ -2538,21 +2528,21 @@ await section("network modes", async () => {
 			microvm!.commandNetworkText === hostedNetworkText("restricted"),
 		microvm!.details,
 	);
-	const [noneOpen] = facts("none");
+	const noneOpen = facts("none");
 	expect(
 		"none: commands are said to have no network but the model API",
 		!noneOpen!.commandNetwork && noneOpen!.commandNetworkText === "commands can reach only the model API",
 	);
 	expect(
 		"open: the facts are what they were",
-		JSON.stringify(facts("open")) === JSON.stringify(profilesFor("e2b")) &&
-			facts("open").every(profile => profile.commandNetworkText === undefined),
+		JSON.stringify(facts("open")) === JSON.stringify(profileFor("e2b")) &&
+			facts("open").commandNetworkText === undefined,
 	);
 	expect(
 		"the provider lists its profile with its mode",
 		w.sandboxes.profile().commandNetworkText === hostedNetworkText("restricted"),
 	);
-	const reachOf = personalServerReach(facts("restricted"), "restricted").find(entry => entry.profile === "e2b-open")!;
+	const reachOf = personalServerReach(facts("restricted"), "restricted");
 	expect(
 		"Settings says a server by address must be on an allowed host, and what a started one can reach",
 		/must be one of them/.test(reachOf.address) && /only the network this deployment allows/.test(reachOf.command),
@@ -2577,7 +2567,7 @@ await section("network modes", async () => {
 		choosePlacement(
 			hostedTask,
 			{ preferred: { kind: "hosted" }, alternatives: [] },
-			{ machines: [], hostedProfiles: ["e2b-open"], hostedEgress },
+			{ machines: [], hosted: { id: "e2b-open" as const, available: true }, hostedEgress },
 		);
 	const [offline, limited] = [placed("none"), placed("restricted")];
 	expect(
@@ -2590,7 +2580,7 @@ await section("network modes", async () => {
 		choosePlacement(
 			{ ...hostedTask, needs },
 			{ preferred: { kind: "hosted" }, alternatives: [] },
-			{ machines: [], hostedProfiles: ["e2b-open"], hostedSizes },
+			{ machines: [], hosted: { id: "e2b-open" as const, available: true }, hostedSizes },
 		);
 	const all = ["small", "standard", "large"] as ("small" | "standard" | "large")[];
 	const [two, eight, plainTask, unsized, tooBig, notBuilt] = [

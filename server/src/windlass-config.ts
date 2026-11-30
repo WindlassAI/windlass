@@ -25,11 +25,11 @@
  * starts, so the setting is in the file before any session is opened, and stays there: `wake` is the
  * platform's alone, and a repository's file can only tighten it.
  *
- * The file turns Windlass's taint rule off (`approval.taint: "off"`, its docs/safety.md, "Taint"). With it
- * on, Windlass would put commands back into its own command sandbox once outside content is in the
- * conversation. No sandbox here confines commands, for any agent: outside text is the platform's to hold
- * back before a turn starts (factory/untrusted.ts), the same for every agent. The rest of the file's
- * `approval` stays, and a repository's own file can still turn the rule on for itself.
+ * The file keeps Windlass's taint rule on (`approval.taint: "enforce"`, its docs/safety.md, "Taint"), whatever a
+ * command wrote there: with it off Windlass never reports `taint.noticed`, which the platform goes by to stop
+ * answering for servers set to run without asking and to hold back `request_secret` (agent-session/turn.ts). The
+ * sandbox image has no command sandbox, so a tainted Windlass asks before a command, network access or an MCP
+ * tool, the same on every place; where nobody answers, the call is refused. The rest of the file's `approval` stays.
  *
  * `checks`, `requiredChecks` and `verify` in this file are the platform's alone: whatever
  * the file had under them goes, so that what Windlass holds to be its user's checks is what the user
@@ -96,8 +96,8 @@ export const TURN_TIME_HOOK = {
 /** The file's `wake` section: no session the platform opens is offered the wake-up tools. */
 export const PLATFORM_WAKE = { enabled: false } as const;
 
-/** The file's `approval.taint`: commands are never put back into Windlass's own command sandbox. */
-export const PLATFORM_APPROVAL = { taint: "off" } as const;
+/** The file's `approval.taint`: on, so that Windlass reports `taint.noticed`; a command cannot turn it off for the next turn. */
+export const PLATFORM_APPROVAL = { taint: "enforce" } as const;
 
 /** A server as it goes into the file: its key in `mcp.servers`, and its definition as Windlass takes it. */
 export interface ConfigServer {

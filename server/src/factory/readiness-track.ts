@@ -1,6 +1,14 @@
 import type { ItemView, RepositoryAutonomy } from "../contract.js";
 import { isTestPath } from "../verified.js";
 
+/**
+ * Whether an earned offer switches auto-merge on by itself. Off for now: a reviewer's commands run directly in
+ * its sandbox, so no review is a trusted approval (review-flow.ts `trustedApproval`), and a switch that turned
+ * itself on would promise merges that do not happen. A person can still set it. To be decided by the owner with
+ * what authorises a merge.
+ */
+const EARNED_AUTO_MERGE: boolean = false;
+
 export const BARS = { singles: 5, features: 3, kind: 5, failures: 3, fixRate: 0.25 } as const;
 export const kinds = ["docs-only", "tests-only", "dependency bumps", "other"] as const;
 export type TaskKind = (typeof kinds)[number];
@@ -200,7 +208,7 @@ export function applyOffers<T extends RepositoryAutonomy>(
 		} else if (row.offer === "Small plans") defaults.autoApprovePlans = true;
 		else mergeKinds.push(row.offer);
 	}
-	if (!manual.autoMergeSingles && mergeKinds.length) {
+	if (EARNED_AUTO_MERGE && !manual.autoMergeSingles && mergeKinds.length) {
 		defaults.autoMergeSingles = true;
 		defaults.mergeKinds = mergeKinds;
 	}

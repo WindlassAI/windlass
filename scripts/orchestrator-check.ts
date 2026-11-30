@@ -1605,7 +1605,7 @@ function machineReport(
 		agents: 0,
 		warnings: [],
 		sandboxes: [],
-		profiles: [{ id: "docker-hardened", available: true } as never],
+		profile: { id: "docker-hardened", available: true } as never,
 		screenshots: true,
 		egress: "restricted",
 		tags: ["build"],
@@ -1636,7 +1636,10 @@ function placementFeature(
 			...(agent && { agent }),
 		});
 	const item = proposed(plan);
-	const inventory = { machines: plannerMachines(machines), hostedProfiles: ["docker-hardened" as const] };
+	const inventory = {
+		machines: plannerMachines(machines),
+		hosted: { id: "docker-hardened" as const, available: true },
+	};
 	const agents = agent && agent.harness !== "windlass" ? plan.subtasks.map(s => s.key) : undefined;
 	const approved = advance(item, { kind: "approve_plan", at: 4, by: "person", version: 1, inventory, agents }).item;
 	return advance(approved, { kind: "feature_ready", key: currentKey(approved)!, at: 5, head, pr }).item;
@@ -1646,7 +1649,7 @@ function dispatch(item: ReturnType<typeof placementFeature>, machines: MachineSu
 		kind: "place_child",
 		at: 6,
 		key: currentKey(item)!,
-		inventory: { machines: plannerMachines(machines), hostedProfiles: ["docker-hardened"] },
+		inventory: { machines: plannerMachines(machines), hosted: { id: "docker-hardened" as const, available: true } },
 	}).item;
 }
 test("placement preserves the editable proposal and bounds its reason, needs and overflow", () => {
@@ -1680,7 +1683,11 @@ test("a daily token cap waits on hosted and machine routes, including approved o
 			kind: "place_child",
 			at: 6,
 			key: currentKey(item)!,
-			inventory: { machines: plannerMachines(machines), hostedProfiles: ["docker-hardened"], dailyTokenWait: wait },
+			inventory: {
+				machines: plannerMachines(machines),
+				hosted: { id: "docker-hardened" as const, available: true },
+				dailyTokenWait: wait,
+			},
 		}).item;
 		assert.equal(waiting.wait?.reason, "capacity");
 		assert.equal(waiting.wait?.sentence, wait);
@@ -1719,7 +1726,11 @@ test("hosted placement matches the requested network policy and explains each re
 	const task = proposal().subtasks[0]!;
 	const route = { preferred: { kind: "hosted" as const }, alternatives: [] };
 	const fit = (hostedEgress: "restricted" | "open" | "none" | undefined, needs: PlacementNeeds) =>
-		choosePlacement({ ...task, needs }, route, { machines: [], hostedProfiles: ["e2b-open"], hostedEgress });
+		choosePlacement({ ...task, needs }, route, {
+			machines: [],
+			hosted: { id: "e2b-open" as const, available: true },
+			hostedEgress,
+		});
 	for (const egress of ["restricted", "open"] as const) assert.equal(fit(egress, { egress }).decision?.name, "hosted");
 	assert.equal(
 		fit("open", { egress: "restricted" }).refused,
@@ -1779,7 +1790,7 @@ test("approval refuses only a permanent placement problem: busy, offline or shor
 		...mac,
 		status: "offline" as const,
 		turns: { max: null, running: 0, queued: 0 },
-		profiles: [],
+		profile: null,
 		freeDiskBytes: null,
 	};
 	const busy = { ...mac, turns: { running: 4, max: 4, queued: 0 } };
@@ -1879,7 +1890,7 @@ test("placement 5 enforces owner participation and explicit naming", () => {
 				at: 4,
 				by: "owner",
 				version: 1,
-				inventory: { machines: plannerMachines([named]), hostedProfiles: [] },
+				inventory: { machines: plannerMachines([named]), hosted: null },
 			}),
 		/named/i,
 	);
@@ -1909,7 +1920,7 @@ test("placement 6 keeps the running child pinned and waits for an offline machin
 		spent: zero,
 		at: 8,
 	}).item;
-	const waiting = dispatch(second, [{ ...offline, profiles: [], freeDiskBytes: null }]);
+	const waiting = dispatch(second, [{ ...offline, profile: null, freeDiskBytes: null }]);
 	assert.match(waiting.wait!.sentence, /Mac.*online/);
 	assert.deepEqual(waiting.jobs![0].placement?.place, { kind: "machine", machineId: macId });
 });
@@ -1962,7 +1973,7 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 	const { clientError } = await import("../server/src/auth.js");
 	const mac = machineReport("Mac", macId, {
 		harnesses: [...signedIn],
-		profiles: [{ id: "docker-hardened", available: true } as never],
+		profile: { id: "docker-hardened", available: true } as never,
 		slots: { max: 3, busy: 0, queued: 0, unit: { cpus: 4, memoryBytes: 4 * GiB, pids: 1024 } },
 	});
 	const linux = { ...mac, machineId: linuxId, name: "Linux box" };
@@ -2049,7 +2060,7 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 	};
 	type ItemOrigin = import("../server/src/actors/user-items.js").ItemSessionInput;
 	let sessionOrigin: ItemOrigin | undefined;
-	const delivered: { place: unknown; size?: number; profile?: string }[] = [];
+	const delivered: { place: unknown; size?: number }[] = [];
 	const sessions: { harness?: string; model?: string; effort?: string }[] = [];
 	const started: string[] = [];
 	childActor.internalAct = async (input: { action: { kind: string } }) => {
@@ -2070,7 +2081,7 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 							options.refuse.code,
 						);
 					sessionOrigin = origin;
-					delivered.push({ place: input.place, size: origin.size, profile: input.profile });
+					delivered.push({ place: input.place, size: origin.size });
 					// The session runs its run's model, whatever was sent (user.ts `makeSession`).
 					const model = origin.run.model ?? undefined;
 					sessions.push({ harness: input.harness, model, effort: origin.run.effort ?? undefined });
@@ -2139,7 +2150,7 @@ test("session sandbox creation retains a reported multi-slot size for replacemen
 test("child creation sends the chosen machine and size to its session and preserves them on replay", async t => {
 	const { create, delivered, machines, mac, child } = await childCreation(t);
 	await create();
-	assert.deepEqual(delivered, [{ place: { kind: "machine", machineId: macId }, size: 2, profile: "docker-hardened" }]);
+	assert.deepEqual(delivered, [{ place: { kind: "machine", machineId: macId }, size: 2 }]);
 	assert.deepEqual(child()?.place, delivered[0].place);
 	assert.equal(child()?.task.featureBody, task.body);
 	assert.equal(child()?.placement?.reason, "Build on the owner's machine");
@@ -2202,7 +2213,7 @@ test("a limited account waits or uses an approved alternative at the child bound
 			at: 6,
 			inventory: {
 				machines: plannerMachines(machines),
-				hostedProfiles: [],
+				hosted: null,
 				limited: [{ machineId: macId, harness: "windlass" }],
 			},
 		}).item;
@@ -2223,7 +2234,7 @@ test("fresh placement retries the soonest approved wait and caps a long provider
 			key: currentKey(item)!,
 			inventory: {
 				machines: plannerMachines(machines),
-				hostedProfiles: [],
+				hosted: null,
 				limited: [{ machineId: macId, harness: "windlass", limitedUntil: at + reset }],
 			},
 		});
@@ -2248,7 +2259,7 @@ test("provider placement rechecks at UTC rollover when the daily cap also holds"
 	const key = currentKey(item)!;
 	const inventory = {
 		machines: plannerMachines(machines),
-		hostedProfiles: [],
+		hosted: null,
 		dailyTokenWait: "Daily tokens used.",
 		limited: [{ machineId: "plan/openai", harness: "windlass", limitedUntil: providerUntil }],
 	};
@@ -2279,7 +2290,7 @@ test("Windlass's ChatGPT plan cooldown covers hosted and every approved machine,
 			key: currentKey(item)!,
 			inventory: {
 				machines: plannerMachines(machines),
-				hostedProfiles: ["docker-hardened"],
+				hosted: { id: "docker-hardened" as const, available: true },
 				limited: [{ machineId: "plan/openai", harness: "windlass", limitedUntil: 1000 }],
 			},
 		});
@@ -2301,7 +2312,7 @@ test("hosted requires an approved route and a deployment profile", () => {
 				version: 1,
 				by: "person",
 				at: 5,
-				inventory: { machines: plannerMachines([mac]), hostedProfiles: [] },
+				inventory: { machines: plannerMachines([mac]), hosted: null },
 			}),
 		/hosted has no sandbox/,
 	);
@@ -2314,7 +2325,7 @@ const signedIn = [
 const agentMac = (overrides: Partial<MachineSummary> = {}) =>
 	machineReport("Mac", macId, {
 		harnesses: [...signedIn],
-		profiles: [{ id: "docker-hardened", available: true }] as never,
+		profile: { id: "docker-hardened", available: true } as never,
 		...overrides,
 	});
 const claudeModels = {
@@ -2374,7 +2385,7 @@ test("plan proposals preserve an explicit agent for the approval check", () => {
 	// A profile a plan still names for a part is not kept: a place has one.
 	const profile = proposal();
 	Object.assign(profile.subtasks[0], { agent: { harness: "claude" }, needs: { profile: "docker-windlass-sandbox" } });
-	assert.equal(proposed(profile).featurePlan?.subtasks[0]?.needs?.profile, undefined);
+	assert.equal("profile" in (proposed(profile).featurePlan?.subtasks[0]?.needs ?? {}), false);
 });
 
 test("approval names each agent that works without asking, and needs the person's confirmation of every one", () => {
@@ -2387,7 +2398,7 @@ test("approval names each agent that works without asking, and needs the person'
 	);
 	assert.match(item.question!.text, /page .* the resolved default agent/);
 	assert.match(item.question!.text, /“Build the search index” would run an agent that works without asking/);
-	const inventory = { machines: plannerMachines([agentMac()]), hostedProfiles: [] };
+	const inventory = { machines: plannerMachines([agentMac()]), hosted: null };
 	const approve = { kind: "approve_plan" as const, version: 1, at: 4, by: "person:owner", inventory };
 	for (const agents of [undefined, [], ["page"]])
 		assert.throws(
@@ -2420,7 +2431,7 @@ test("the planner's proposal cannot pick an agent the place does not offer, has 
 	const refused = (agent: SubtaskAgent, machine: MachineSummary, pattern: RegExp) => {
 		const fit = choosePlacement(task(agent), route, {
 			machines: plannerMachines([machine]),
-			hostedProfiles: ["docker-hardened"],
+			hosted: { id: "docker-hardened" as const, available: true },
 			models,
 		});
 		assert.equal(fit.decision, undefined, JSON.stringify(agent));
@@ -2458,14 +2469,14 @@ test("the planner's proposal cannot pick an agent the place does not offer, has 
 	const hosted = choosePlacement(
 		task({ harness: "claude" }),
 		{ preferred: { kind: "hosted" }, alternatives: [] },
-		{ machines: [], hostedProfiles: ["docker-hardened"], keyProfiles: ["docker-hardened"] },
+		{ machines: [], hosted: { id: "docker-hardened" as const, available: true, platformKeys: true as const } },
 	);
 	assert.match(String(hosted.refused), /Nothing connected can pay for Claude Code on Hosted/);
 	// Where no hosted isolation can use plans or keys at all, that is the reason: a key would not help.
 	const noRelay = choosePlacement(
 		task({ harness: "claude" }),
 		{ preferred: { kind: "hosted" }, alternatives: [] },
-		{ machines: [], hostedProfiles: ["docker-hardened"] },
+		{ machines: [], hosted: { id: "docker-hardened" as const, available: true } },
 	);
 	assert.match(String(noRelay.refused), /can't use your plans or keys, which Claude Code needs/);
 	const keyed = choosePlacement(
@@ -2473,18 +2484,15 @@ test("the planner's proposal cannot pick an agent the place does not offer, has 
 		{ preferred: { kind: "hosted" }, alternatives: [] },
 		{
 			machines: [],
-			hostedProfiles: ["e2b-open"],
-			keyProfiles: ["e2b-open"],
+			hosted: { id: "e2b-open" as const, available: true, platformKeys: true as const },
 			hostedCredentials: [{ provider: "anthropic", checkedAt: null }],
 		},
 	);
 	assert.equal(keyed.decision?.harness, "claude");
-	assert.equal(keyed.decision?.profile, "e2b-open");
 	const hostedRoute = { preferred: { kind: "hosted" as const }, alternatives: [] };
 	const inventory = {
 		machines: plannerMachines([agentMac()]),
-		hostedProfiles: ["e2b-open" as const],
-		keyProfiles: ["e2b-open" as const],
+		hosted: { id: "e2b-open" as const, available: true, platformKeys: true as const },
 		hostedCredentials: [{ provider: "anthropic" as const, checkedAt: 1, models: ["claude-haiku-5-5"] }],
 		models,
 	};
@@ -2541,11 +2549,10 @@ test("the planner's proposal cannot pick an agent the place does not offer, has 
 	// What the place offers is placed, in the hardened container, naming its agent.
 	const placed = choosePlacement(task({ harness: "claude", model: "sonnet", effort: "high" }), route, {
 		machines: plannerMachines([agentMac()]),
-		hostedProfiles: [],
+		hosted: null,
 		models,
 	}).decision;
 	assert.equal(placed?.harness, "claude");
-	assert.equal(placed?.profile, "docker-hardened");
 	// Approval refuses such a proposal, with the reason, before any subtask runs.
 	const p = proposal();
 	p.subtasks[0].place = { prefer: "Mac", reason: "here" };
@@ -2558,14 +2565,14 @@ test("the planner's proposal cannot pick an agent the place does not offer, has 
 				at: 4,
 				by: "person",
 				agents: ["index"],
-				inventory: { machines: plannerMachines([agentMac({ harnesses: [signedIn[0]] })]), hostedProfiles: [] },
+				inventory: { machines: plannerMachines([agentMac({ harnesses: [signedIn[0]] })]), hosted: null },
 			}),
 		/index: The runner on “Mac” was not started with OpenCode/,
 	);
-	// Windlass children take the machine's profile and name no harness.
+	// Windlass children name no harness, and no placement names a profile: a session's is its place's.
 	const windlass = dispatch(placementFeature([agentMac()]), [agentMac()]).jobs![0].placement;
 	assert.equal(windlass?.harness, undefined);
-	assert.equal(windlass?.profile, "docker-hardened");
+	assert.equal("profile" in (windlass ?? {}), false);
 });
 
 test("usage-limit routing picks among accounts of the subtask's own agent", () => {
@@ -2576,7 +2583,7 @@ test("usage-limit routing picks among accounts of the subtask's own agent", () =
 			kind: "place_child",
 			at: 6,
 			key: currentKey(item)!,
-			inventory: { machines: plannerMachines(machines), hostedProfiles: [], limited },
+			inventory: { machines: plannerMachines(machines), hosted: null, limited },
 		}).item;
 	// Windlass's limit on the Mac (or everywhere) is not Claude Code's: the Mac takes it.
 	for (const machineId of [macId, "plan/openai"])
@@ -2601,7 +2608,7 @@ test("usage-limit routing picks among accounts of the subtask's own agent", () =
 test("a re-plan keeps each remaining subtask's agent unless the person changes it", () => {
 	const p = mixedPlan();
 	const machines = [agentMac()];
-	const inventory = { machines: plannerMachines(machines), hostedProfiles: [] };
+	const inventory = { machines: plannerMachines(machines), hosted: null };
 	let item = advance(proposed(p), {
 		kind: "approve_plan",
 		version: 1,
@@ -2676,10 +2683,10 @@ test("a re-plan keeps each remaining subtask's agent unless the person changes i
 });
 
 test("a plan that still names a sandbox profile for a part is taken without it", () => {
-	const inventory = { machines: plannerMachines([agentMac()]), hostedProfiles: [] };
+	const inventory = { machines: plannerMachines([agentMac()]), hosted: null };
 	const task = { ...mixedPlan().subtasks[0], needs: { profile: "docker-windlass-sandbox" } } as never;
 	const fit = choosePlacement(task, { preferred: { kind: "machine", machineId: macId }, alternatives: [] }, inventory);
-	assert.equal(fit.decision?.profile, "docker-hardened");
+	assert.equal(fit.decision?.place.kind, "machine");
 });
 
 test("a Windlass subtask choosing only an effort is held to the model its place runs at approval", () => {
@@ -2693,7 +2700,7 @@ test("a Windlass subtask choosing only an effort is held to the model its place 
 	const fit = (effort: string, defaultModel?: string) =>
 		choosePlacement(task(effort), route, {
 			machines: plannerMachines([agentMac()]),
-			hostedProfiles: [],
+			hosted: null,
 			...(defaultModel && { models: { windlass: { ...windlassModels, defaultModel } } }),
 		});
 	assert.match(String(fit("max", "gpt-5.5").refused), /Windlass: .*effort for gpt-5\.5 must be one of: medium, high/);
@@ -2714,7 +2721,7 @@ test("a Windlass subtask choosing only an effort is held to the model its place 
 				by: "person",
 				inventory: {
 					machines: plannerMachines([agentMac()]),
-					hostedProfiles: [],
+					hosted: null,
 					models: { windlass: windlassModels },
 				},
 			}),
@@ -2838,7 +2845,6 @@ test("a plan with mixed agents is approved, and every child starts on its own ag
 	});
 	await claude.create();
 	assert.deepEqual(claude.sessions, [{ harness: "claude", model: "sonnet", effort: "high" }]);
-	assert.equal(claude.delivered[0]?.profile, "docker-hardened");
 	assert.deepEqual(
 		[claude.child()?.agent?.harness, claude.child()?.agent?.model, claude.child()?.agent?.effort],
 		["claude", "sonnet", "high"],
@@ -2863,7 +2869,7 @@ test("a plan with mixed agents is approved, and every child starts on its own ag
 	// Through the blueprint: both subtasks of one mixed plan are approved and placed on their own agents.
 	const inventory = {
 		machines: plannerMachines([agentMac()]),
-		hostedProfiles: [],
+		hosted: null,
 		models: { machines: { [macId]: { claude: claudeModels } }, windlass: windlassModels },
 	};
 	let item = advance(proposed(mixedPlan()), {
@@ -4201,7 +4207,7 @@ test("cross-repo: the planner's copy of the sibling holds its files read-only wi
 test("approval resolves the current defaults before confirming or placing each part", () => {
 	const item = proposed(proposal());
 	const approve = { kind: "approve_plan", at: 4, version: 1, by: "owner" } as const;
-	const inventory = { machines: [], hostedProfiles: [], defaults: { repository: { harness: "claude" as const } } };
+	const inventory = { machines: [], hosted: null, defaults: { repository: { harness: "claude" as const } } };
 	const refreshed = advance(item, { ...approve, inventory, agents: ["index", "page"] }).item;
 	assert.equal(refreshed.featurePlan?.status, "proposed");
 	assert.equal(refreshed.featurePlan?.version, 2);
@@ -4226,7 +4232,7 @@ test("a sibling's Hosted route, secrets and explicit size are bound to the revie
 	task.needs = { hostedSize: "large" };
 	const inventory = {
 		machines: plannerMachines([machineReport()]),
-		hostedProfiles: ["docker-hardened" as const],
+		hosted: { id: "docker-hardened" as const, available: true },
 		hostedRates: { large: 0.33 },
 		hostedSizes: ["small", "large"] as import("../server/src/contract.js").HostedSize[],
 		defaults: {
@@ -4309,23 +4315,21 @@ test("a Hosted fallback uses its own isolation while an explicit part profile st
 	const context = {
 		repository: {
 			place: { machine: macId },
-			machineProfile: "docker-hardened",
 			profile: "e2b-open",
 			placeFallback: "hosted",
 		},
 	} as const;
 	const machines = plannerMachines([machineReport("Mac", macId, { status: "offline" })]);
-	const inventory = { machines, defaults: context, hostedProfiles: ["e2b-open" as const] };
+	const inventory = { machines, defaults: context, hosted: { id: "e2b-open" as const, available: true } };
 	const task = { ...proposal().subtasks[0], resolved: partRun(context, {}) };
 	const route = bindRoute(task, { kind: "hosted" }, false, machines);
 	const offered = choosePlacement(task, route, inventory);
 	assert.equal(offered.offerHosted, true);
-	assert.equal(offered.hostedProfile, "e2b-open");
 	const stored = {
 		...context,
-		item: { place: { machine: macId }, profile: "docker-hardened", machineProfile: "docker-hardened" },
+		item: { place: { machine: macId } },
 	} as const;
-	assert.equal(partRun(stored, { place: { prefer: "hosted", reason: "Owner accepted" } }).profile, "e2b-open");
+	assert.equal(partRun(stored, { place: { prefer: "hosted", reason: "Owner accepted" } }).place, "hosted");
 });
 
 test("filing checks the current catalog and can use a second machine when the first read fails", async () => {
@@ -4366,7 +4370,7 @@ test("placement identifies screenshot permission, storage, runner flag and hoste
 	const { resolveRun } = await import("../server/src/factory/resolve-run.js");
 	const inventory = {
 		hostedSizes: ["small", "standard", "large"] as import("../server/src/contract.js").HostedSize[],
-		hostedProfiles: ["docker-hardened" as const],
+		hosted: { id: "docker-hardened" as const, available: true },
 		machines: plannerMachines([machineReport("Mac", macId, { screenshots: false })]),
 	};
 	const task = {
@@ -4400,7 +4404,11 @@ test("an increase above a part’s hosted size needs a separate owner answer", (
 		key,
 		at: 2,
 		plan,
-		inventory: { machines: [], hostedProfiles: ["docker-hardened"], hostedSizes: ["small", "standard", "large"] },
+		inventory: {
+			machines: [],
+			hosted: { id: "docker-hardened" as const, available: true },
+			hostedSizes: ["small", "standard", "large"],
+		},
 	});
 	const done = advance(filed.item, {
 		kind: "turn_ended",

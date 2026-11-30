@@ -2,7 +2,7 @@ import type { SandboxProfile } from "@contract";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { e2bProfile, profilesFor } from "../../../server/src/sandbox/profiles";
+import { e2bProfile, profileFor } from "../../../server/src/sandbox/profiles";
 import { commandNetworkFact, isolationOutcomes, ProfileFacts } from "./Layers";
 import { missingVariable } from "./RepositorySetup";
 import { SetupField } from "./SetupCommand";
@@ -41,7 +41,7 @@ it("says what a hosted sandbox's commands reach under the deployment's network m
 		"commands can reach only the model API, GitHub and the hosts this deployment allows",
 	);
 	expect(commandNetworkFact(e2bProfile("none"), null)).toBe("commands can reach only the model API");
-	expect(profilesFor("e2b", "open")).toEqual(profilesFor("e2b"));
+	expect(profileFor("e2b", "open")).toEqual(profileFor("e2b"));
 	expect(commandNetworkFact(e2bProfile(), null)).toBe("commands can reach the network");
 });
 
@@ -63,39 +63,39 @@ it("says what a hosted workspace's setup command reaches", () => {
 });
 
 it("says a relayed sandbox's commands read only a placeholder", () => {
-	const [hardened] = profilesFor("docker", undefined, true);
-	expect(hardened!.modelRelay).toBe(true);
-	expect(hardened!.details).toContain(
+	const hardened = profileFor("docker", undefined, true);
+	expect(hardened.modelRelay).toBe(true);
+	expect(hardened.details).toContain(
 		"Commands can read only a placeholder for this turn. With it they can make model requests on your ChatGPT plan through the relay while the turn runs (8 at once, 32 waiting). The access token never enters the container.",
 	);
-	expect(hardened!.details).not.toMatch(/can read the session's access token/);
-	expect(renderToStaticMarkup(createElement(ProfileFacts, { profile: hardened! }))).toContain(
+	expect(hardened.details).not.toMatch(/can read the session's access token/);
+	expect(renderToStaticMarkup(createElement(ProfileFacts, { profile: hardened }))).toContain(
 		"Commands can read only a placeholder for this turn",
 	);
-	const [plain] = profilesFor("docker");
-	expect(plain!.modelRelay).toBeUndefined();
-	expect(plain!.details).toContain("can read the session's access token and its replacements");
-	const e2b = profilesFor("e2b", "restricted", true);
-	expect(e2b.map(p => [p.id, p.modelRelay])).toEqual([["e2b-open", true]]);
-	expect(e2b[0]!.details).toContain("The access token never enters the microVM.");
+	const plain = profileFor("docker");
+	expect(plain.modelRelay).toBeUndefined();
+	expect(plain.details).toContain("can read the session's access token and its replacements");
+	const e2b = profileFor("e2b", "restricted", true);
+	expect([e2b.id, e2b.modelRelay]).toEqual(["e2b-open", true]);
+	expect(e2b.details).toContain("The access token never enters the microVM.");
 });
 
 it("says a sandbox in three plain outcome lines, as plain facts", () => {
-	const [hardened] = profilesFor("docker");
-	expect(isolationOutcomes(hardened!, null, "open").map(line => line.text)).toEqual([
+	const hardened = profileFor("docker");
+	expect(isolationOutcomes(hardened, null, "open").map(line => line.text)).toEqual([
 		"Commands run freely, without asking",
 		"Commands can reach the internet and your network",
 		"Commands can use this turn's sign-in",
 	]);
-	expect(isolationOutcomes(hardened!, null).every(line => !/[A-Z][a-z]+ \+|Docker|token|relay/.test(line.text))).toBe(
+	expect(isolationOutcomes(hardened, null).every(line => !/[A-Z][a-z]+ \+|Docker|token|relay/.test(line.text))).toBe(
 		true,
 	);
 });
 
 it("says what keeps a hosted agent's credential on the platform: the plan or the key that paid", () => {
-	const [sandboxed] = profilesFor("docker");
+	const sandboxed = profileFor("docker");
 	const signIn = (paidBy?: "plan" | "key") =>
-		isolationOutcomes(sandboxed!, {
+		isolationOutcomes(sandboxed, {
 			hosted: true,
 			mode: { id: "auto", name: "Auto", description: null },
 			...(paidBy && { paidBy }),

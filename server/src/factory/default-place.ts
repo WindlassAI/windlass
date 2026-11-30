@@ -5,7 +5,6 @@ import {
 	type ItemPlaceDefaults,
 	type MachineSummary,
 	type SandboxPlace,
-	type SandboxProfileId,
 } from "../contract.js";
 import { type Code, availability, refusalText } from "../sandbox/availability.js";
 import { initialHarnessModels, machinePayerProblem, knownHarness } from "../sandbox/harnesses.js";
@@ -21,7 +20,6 @@ export function savedPlace(
 	return {
 		place: run.place,
 		harness: run.agent,
-		machineProfile: run.profile,
 		placeFallback: run.fallback,
 		machineModel: run.model,
 		machineEffort: run.effort,
@@ -97,7 +95,6 @@ export function hasRoom(machine: MachineSummary) {
 export interface DefaultDestination {
 	place: SandboxPlace;
 	harness: HarnessId;
-	profile?: SandboxProfileId;
 	wait?: string;
 	refusal?: { code: "harness_signed_out" | "bad_effort" | "bad_model" | "bad_input"; message: string };
 }
@@ -116,14 +113,13 @@ export function checkRunPlace(
 	models?: AgentModels,
 ): DefaultDestination {
 	const harness = run.agent;
-	if (run.place === "hosted") return { place: { kind: "hosted" }, harness, profile: run.profile ?? undefined };
+	if (run.place === "hosted") return { place: { kind: "hosted" }, harness };
 	const candidates = placeMachines(run.place, machines);
 	const reasons: string[] = [];
 	let refusal: DefaultDestination["refusal"];
 	for (const machine of candidates) {
 		const label = machineLabel(machine);
 		const verdict = itemAvailability(machine, harness);
-		const profile = verdict.ok ? verdict.profile : undefined;
 		const offered = machine.harnesses?.find(h => h.id === harness);
 		const runner = runnerProblem(machine.warnings);
 		const source = "machine";
@@ -157,7 +153,7 @@ export function checkRunPlace(
 			const room = roomProblem(machine);
 			const place = { kind: "machine" as const, machineId: machine.machineId };
 			if (room) reasons.push(`“${label}” ${room}`);
-			else return { place, harness, profile };
+			else return { place, harness };
 		}
 	}
 	const wait = reasons.join(" ") || "No paired machine matches this choice.";
@@ -165,21 +161,15 @@ export function checkRunPlace(
 	return {
 		place: { kind: "machine", machineId: machineId ?? "any-machine" },
 		harness,
-		profile: run.profile ?? undefined,
 		wait,
 		...(typeof run.place === "object" && refusal && { refusal }),
 	};
 }
 
 export const changesPlace = (change: ItemPlaceDefaults) =>
-	[
-		change.place,
-		change.harness,
-		change.machineProfile,
-		change.placeFallback,
-		change.machineModel,
-		change.machineEffort,
-	].some(v => v !== undefined);
+	[change.place, change.harness, change.placeFallback, change.machineModel, change.machineEffort].some(
+		v => v !== undefined,
+	);
 
 export function changedPlace(before: ItemPlaceDefaults, change: ItemPlaceDefaults): ItemPlaceDefaults {
 	const place = change.place === undefined ? before.place : change.place;
@@ -188,7 +178,6 @@ export function changedPlace(before: ItemPlaceDefaults, change: ItemPlaceDefault
 	return {
 		place: typeof place === "object" && place ? { machine: place.machine } : (place ?? null),
 		harness: change.harness === undefined ? (before.harness ?? null) : change.harness,
-		machineProfile: change.machineProfile === undefined ? (before.machineProfile ?? null) : change.machineProfile,
 		placeFallback: change.placeFallback === undefined ? (before.placeFallback ?? null) : change.placeFallback,
 		machineModel: change.machineModel === undefined ? (agent.machineModel ?? null) : change.machineModel,
 		machineEffort: change.machineEffort === undefined ? (agent.machineEffort ?? null) : change.machineEffort,

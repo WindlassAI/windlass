@@ -981,24 +981,16 @@ async function defaultBuilder(
 		child && typeof run.place === "object"
 			? {
 					place: { kind: "machine", machineId: run.place.machine },
-					profile: run.profile ?? undefined,
 					harness: run.agent,
 				}
 			: checkRunPlace(run, machines, models);
 	// Explicit filing choices fail at the call site. A saved default or a retry can wait for availability.
 	const filedChoice =
-		phase === "file" &&
-		[run.sources.place, run.sources.agent, run.sources.profile, run.sources.model, run.sources.effort].includes("item");
+		phase === "file" && [run.sources.place, run.sources.agent, run.sources.model, run.sources.effort].includes("item");
 	if (filedChoice && destination.refusal)
 		throw new UserError(destination.refusal.message, { code: destination.refusal.code });
 	if (destination.wait && !child) return { session: null, destination };
-	let profile = destination.profile;
-	if (!profile) {
-		const available = (await getLayer()).sandboxes.profiles().filter(p => p.available);
-		profile = (run.agent === "windlass" ? available[0] : (available.find(p => p.platformKeys) ?? available[0]))?.id;
-	}
 	try {
-		if (!profile) throw new UserError("Choose an available sandbox profile.", { code: "bad_profile" });
 		// A Plan-first item's own session is its builder's from the start, on the build model held to its place
 		// (`placedRun`): its planner has a session of its own (user.ts `internalPlanner`), made when it first plans.
 		const built =
@@ -1020,7 +1012,6 @@ async function defaultBuilder(
 				title: job.title,
 				repository: job.repository,
 				place: destination.place,
-				profile,
 				harness: run.agent,
 				...(destination.place.kind === "hosted" &&
 					(run.sources.size !== "deployment" || job.context.deployment?.hostedSize) && { hostedSize: run.size }),
@@ -1070,7 +1061,6 @@ async function bindReviewer(
 				{
 					title: session.title,
 					place: session.place,
-					profile: run.profile ?? session.profile,
 					harness: run.agent,
 					repository: { id, branch },
 				},
@@ -1141,7 +1131,7 @@ export async function accountConnections(
 	c: { db: ItemsCtx["db"]; vars: { machines: ItemsCtx["vars"]["machines"] } },
 	uid: string,
 ): Promise<Connections> {
-	const hosted = (await getLayer()).sandboxes.profiles();
+	const hosted = (await getLayer()).sandboxes.profile();
 	return readConnections(c.db, uid, { machines: itemMachines(c.vars.machines), hosted });
 }
 
@@ -1225,8 +1215,6 @@ async function makeItem(
 			reviewModel: input.reviewModel,
 			harness: input.harness,
 			hostedSize: input.hostedSize,
-			profile: input.profile,
-			machineProfile: input.profile,
 		};
 	}
 	// Where nothing is saved or chosen, what the account's connections give now; kept once the item starts on it.
@@ -1304,7 +1292,6 @@ async function makeItem(
 			? {
 					...ran,
 					model: ran.model ?? session.model,
-					profile: ran.profile ?? session.profile,
 					size: session.hostedSize ?? ran.size,
 					place: ran.place === "any-machine" ? runPlace(session.place) : ran.place,
 				}
@@ -2127,7 +2114,7 @@ export async function placementInventory(
 	snapshotRepository?: GithubId,
 ): Promise<PlacementInventory> {
 	const { sandboxes } = await getLayer();
-	const profiles = sandboxes.profiles().filter(p => p.available);
+	const hosted = sandboxes.profile();
 	const machines = plannerMachines([...c.vars.machines.values()]);
 	const personal = [...c.vars.sessions.values()].filter(s => !s.item && s.status !== "idle");
 	for (const m of machines)
@@ -2166,8 +2153,7 @@ export async function placementInventory(
 		),
 		hostedSizes: sizes.map(size => size.id),
 		hostedRates: Object.fromEntries(sizes.map(size => [size.id, size.usdPerHour])),
-		hostedProfiles: profiles.map(p => p.id),
-		keyProfiles: profiles.filter(p => p.platformKeys).map(p => p.id),
+		hosted: hosted.available ? hosted : null,
 		hostedEgress: sandboxes.egress?.(),
 	};
 }
@@ -2194,9 +2180,9 @@ async function childLaunch(
 	);
 	if (!selected.decision) return selected;
 	if (pinned) {
-		if (pinned.units !== selected.decision.units || pinned.profile !== selected.decision.profile)
+		if (pinned.units !== selected.decision.units)
 			return {
-				refused: "The original sandbox size or profile is no longer available on ‘" + pinned.name + "’.",
+				refused: "The original sandbox size is no longer available on ‘" + pinned.name + "’.",
 				permanent: true,
 				larger: undefined,
 				cannotRun: false,
@@ -2355,7 +2341,6 @@ export const itemActions = {
 							sentence: fit.refused ?? fit.wait,
 							askMachine: fit.askMachine,
 							offerHosted: fit.offerHosted,
-							hostedProfile: fit.hostedProfile,
 							dailyCap: fit.dailyCap,
 							providerUntil: fit.providerUntil,
 							accountKey: fit.accountKey,
@@ -2398,7 +2383,6 @@ export const itemActions = {
 					...atPlace,
 					place: runPlace(placement.place),
 					payer: placement.payer ?? atPlace.payer,
-					profile: placement.profile ?? null,
 					size: placement.hostedSize ?? run.size,
 				};
 				try {
@@ -2409,7 +2393,6 @@ export const itemActions = {
 							mode: "single",
 							repository: { id: target.id, branch: featureBranch(input.parent) },
 							place: placement.place,
-							profile: placement.profile,
 							title: job.task.title,
 							body: body.slice(0, MAX_ITEM_BODY_CHARS),
 							acceptance: job.task.acceptance,

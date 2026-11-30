@@ -162,7 +162,6 @@ export async function sessionEgress(
 		for (const harness of ["windlass", "claude"] as const) {
 			const session = await user.createSession({
 				place: { kind: "machine", machineId },
-				profile: "docker-hardened",
 				repoUrl,
 				harness,
 			});

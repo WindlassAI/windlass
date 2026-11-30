@@ -13,9 +13,9 @@ import { join, relative } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import type { SandboxProfile } from "@contract";
-import { e2bProfile, profilesFor } from "../../../server/src/sandbox/profiles";
+import { e2bProfile, profileFor } from "../../../server/src/sandbox/profiles";
 import { WINDLASS_MODES } from "../../../server/src/contract/profiles";
-import { machineProfiles } from "../../../server/src/machines/profiles";
+import { machineProfile } from "../../../server/src/machines/profiles";
 import { createMockClient } from "../api/mock";
 
 /** Provider and technology names, and the old profile names: never in a label, a lede or a menu line. */
@@ -23,12 +23,12 @@ const BANNED =
 	/\b(E2B|Firecracker|microVMs?|KVM|Daytona|agentOS|Rivet|bubblewrap|bwrap|seccomp|AppArmor)\b|Docker \+ Windlass|Docker, hardened|Hardened Docker|hardened container|E2B \+ Windlass/;
 
 const offeredEverywhere = (): SandboxProfile[] => [
-	...profilesFor("docker"),
-	...profilesFor("docker", undefined, true),
-	...profilesFor("e2b"),
-	...profilesFor("e2b", "restricted", true),
+	profileFor("docker"),
+	profileFor("docker", undefined, true),
+	profileFor("e2b"),
+	profileFor("e2b", "restricted", true),
 	e2bProfile("none"),
-	...machineProfiles("nas", null),
+	machineProfile("nas", null),
 ];
 
 describe("sandbox profile labels", () => {
@@ -52,23 +52,22 @@ describe("sandbox profile labels", () => {
 
 describe("profiles sent to clients", () => {
 	it("is the one profile of the place, and one this deployment can run", () => {
-		for (const [list, id] of [
-			[profilesFor("docker"), "docker-hardened"],
-			[profilesFor("e2b"), "e2b-open"],
+		for (const [profile, id] of [
+			[profileFor("docker"), "docker-hardened"],
+			[profileFor("e2b"), "e2b-open"],
 		] as const) {
-			expect(list.map(profile => profile.id)).toEqual([id]);
-			expect(list.every(profile => profile.available && profile.unavailableReason === undefined)).toBe(true);
+			expect(profile.id).toBe(id);
+			expect(profile.available && profile.unavailableReason === undefined).toBe(true);
 		}
 		// A machine that has not reported yet names the same one profile, not available yet.
-		expect(machineProfiles("nas", null).map(profile => profile.id)).toEqual(["docker-hardened"]);
+		expect(machineProfile("nas", null).id).toBe("docker-hardened");
 	});
 
 	it("is what the mock serves too", async () => {
 		for (const sandbox of [undefined, "e2b"] as const) {
 			const client = createMockClient({ pace: 0, origin: "http://localhost:5173", ...(sandbox && { sandbox }) });
 			const info = await client.info();
-			expect(info.profiles.length).toBe(1);
-			expect(info.profiles.every(profile => profile.available)).toBe(true);
+			expect(info.profile.available).toBe(true);
 			client.dispose();
 		}
 	});

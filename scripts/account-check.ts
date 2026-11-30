@@ -770,25 +770,22 @@ const value = () => `v_${randomBytes(18).toString("base64url")}`;
 			},
 			{ ...context, profile: kind },
 		).details[0] ?? "";
-	const said = personalServerReach([DOCKER, MICROVM, profile("daytona", { available: false })]);
-	expect(
-		"it is said for each sandbox the deployment can run, and for none it cannot",
-		plain(said.map(one => one.profile)) === plain(["docker-hardened", "e2b-open"]),
-	);
 	expect(
 		"each sentence is the question's own, said of a session's sandbox instead of this session's",
-		[DOCKER, MICROVM].every(
-			(kind, index) =>
-				said[index]?.command === asked(kind, ["x"]).replace("this session's", "a session's") &&
-				said[index]?.address === asked(kind, null).replace("this session's", "a session's"),
-		),
-		plain(said),
+		[DOCKER, MICROVM].every(kind => {
+			const one = personalServerReach(kind);
+			return (
+				one.command === asked(kind, ["x"]).replace("this session's", "a session's") &&
+				one.address === asked(kind, null).replace("this session's", "a session's")
+			);
+		}),
 	);
+	const said = personalServerReach(DOCKER);
 	expect(
 		"it says what the brief of such a server is: beside the agent's commands, with the network and the session's access token",
-		(said[0]?.command ?? "").includes("as the agent's commands do here") &&
-			(said[0]?.command ?? "").includes("has the network") &&
-			(said[0]?.command ?? "").includes("the session's access token and any replacement during the turn"),
+		said.command.includes("as the agent's commands do here") &&
+			said.command.includes("has the network") &&
+			said.command.includes("the session's access token and any replacement during the turn"),
 	);
 }
 

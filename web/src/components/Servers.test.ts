@@ -468,7 +468,7 @@ describe("the mock's servers", () => {
 		return { api, record, lines, ended, until };
 	}
 	const launch = async (input: { repository?: { id: number }; repoUrl?: string } = {}) =>
-		watch((await after(500, client.user(auth).createSession({ profile: "docker-windlass-sandbox", ...input }))).id);
+		watch((await after(500, client.user(auth).createSession({ ...input }))).id);
 	const named = (servers: SessionServers, name: string) =>
 		servers.servers.find(server => server.name === name) as SessionServer;
 

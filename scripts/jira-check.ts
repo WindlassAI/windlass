@@ -192,7 +192,6 @@ async function run() {
 			assert.match(String((comment.properties[0]?.value as { key: string }).key), /^(status|notice:ready:\d+)$/);
 		}
 
-		await a.saveRepositoryDefaults({ repositoryId: repo.id, profile: "docker-hardened" });
 		assigned.fields.issuetype.name = "Bug";
 		const assignment = {
 			...jira.event(assigned, hook),

@@ -11,7 +11,6 @@ import { SettingsSecrets } from "../components/Secrets";
 import { RepositoryApprovals } from "../components/Servers";
 import { SetupEditor } from "../components/SetupCommand";
 import { ownAgents } from "../lib/repositories";
-import { runOf } from "../lib/run";
 import { sectionOf, useHash } from "../lib/router";
 import { useApp, useAuth } from "../state/app";
 import { useAccount, useNow } from "../state/hooks";
@@ -129,7 +128,6 @@ function AutonomySettings({ page, view }: { page: RepositoryPage; view: Reposito
 const hasOverrides = (view: RepositoryView) =>
 	[
 		view.defaults.place,
-		view.defaults.machineProfile,
 		view.defaults.placeFallback,
 		view.defaults.harness,
 		view.defaults.model,
@@ -138,7 +136,6 @@ const hasOverrides = (view: RepositoryView) =>
 		view.defaults.reviewEffort,
 		view.defaults.machineModel,
 		view.defaults.machineEffort,
-		view.defaults.profile,
 		view.defaults.hostedSize,
 	].some(value => value != null);
 
@@ -243,7 +240,7 @@ function ForgetDialog({
 }
 
 export function RepositorySettings({ page }: { page: RepositoryPage }) {
-	const { client, platform } = useApp();
+	const { client } = useApp();
 	const auth = useAuth();
 	const account = useAccount();
 	const now = useNow(15_000);
@@ -252,13 +249,6 @@ export function RepositorySettings({ page }: { page: RepositoryPage }) {
 	const [generation, setGeneration] = useState(0);
 	const { view, sessions } = page;
 	const name = page.name ?? `Repository ${page.id}`;
-	const info = platform.info;
-	const hostedProfile = runOf({
-		account: account.settings?.defaults,
-		repository: view?.defaults,
-		item: { place: "hosted" },
-	}).profile;
-	const secretsProfile = info?.profiles.some(p => p.id === hostedProfile && p.available) ? hostedProfile : null;
 	const anything =
 		view !== null &&
 		(view.saved.setup ||
@@ -367,7 +357,6 @@ export function RepositorySettings({ page }: { page: RepositoryPage }) {
 					<SettingsSecrets
 						key={generation}
 						repository={{ id: page.id, name, count: view.saved.secrets }}
-						profile={secretsProfile}
 						onChanged={page.reload}
 					/>
 

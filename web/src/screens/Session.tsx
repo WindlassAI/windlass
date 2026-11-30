@@ -211,12 +211,10 @@ function BarPublishButton({ summary }: { summary: SessionSummary }) {
 
 /** The model and the mode, after what runs the session. */
 function CrumbModel({ summary }: { summary: SessionSummary }) {
-	const { platform } = useApp();
-	const profile = platform.info?.profiles.find(one => one.id === summary.profile);
 	return (
 		<>
 			<span>{sessionModelWords(summary)}</span>
-			{profile ? <span>{currentMode(summary).name}</span> : null}
+			<span>{currentMode(summary).name}</span>
 		</>
 	);
 }

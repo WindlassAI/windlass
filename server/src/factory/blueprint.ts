@@ -1852,11 +1852,10 @@ function placementRefused(
 	c: Change,
 	job: FeatureJob,
 	reason: string,
-	options: Pick<FeatureJob, "askMachine" | "offerHosted" | "hostedProfile">,
+	options: Pick<FeatureJob, "askMachine" | "offerHosted">,
 ): true {
 	job.askMachine = options.askMachine;
 	job.offerHosted = options.offerHosted;
-	job.hostedProfile = options.hostedProfile;
 	job.placementRefusal = reason;
 	// Other children keep their places and may finish integration before the feature asks.
 	if (!c.item.jobs!.some(j => j !== job && activeJob(j) && !j.placementRefusal))
@@ -2043,11 +2042,9 @@ function takeChoice(
 			refused.route = { preferred: { kind: "hosted" }, alternatives: [] };
 			refused.task = { ...refused.task, place: { prefer: "hosted", reason: "The owner chose Hosted for this part." } };
 			refused.task.resolved = shownPartRun(item.context ?? {}, refused.task, item.windlassModels);
-			if (refused.hostedProfile) refused.task.resolved.profile = refused.hostedProfile;
 		}
 		delete refused.askMachine;
 		delete refused.offerHosted;
-		delete refused.hostedProfile;
 		delete refused.placement;
 		delete refused.placementRefusal;
 		c.state("waiting", { reason: "children", sentence: "Checking the selected place.", retryAt: null });

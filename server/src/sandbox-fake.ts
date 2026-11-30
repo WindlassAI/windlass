@@ -168,15 +168,13 @@ const FAKE_PLAN: ListedModels = {
 const SLOW_CLONE_MS = 1_500;
 const SLOW_STOP_MS = 800;
 
-const PROFILES: SandboxProfile[] = [
-	{
-		id: "docker-hardened",
-		summary: "Fake layer: stands in for a container under Docker's default profiles.",
-		layers: ["In-memory sandbox (fake layer)"],
-		commandNetwork: true,
-		available: true,
-	},
-];
+const PROFILE: SandboxProfile = {
+	id: "docker-hardened",
+	summary: "Fake layer: stands in for a container under Docker's default profiles.",
+	layers: ["In-memory sandbox (fake layer)"],
+	commandNetwork: true,
+	available: true,
+};
 
 interface FakeSandbox {
 	reviewCloneFailed?: boolean;
@@ -506,18 +504,14 @@ class FakeSandboxes implements Sandboxes {
 		return this.sessionsLiveInSandbox ? (this.all.get(id)?.windlass ?? new Map()) : this.shared;
 	}
 
-	profiles(): SandboxProfile[] {
-		return PROFILES;
-	}
-
 	profile(): SandboxProfile {
-		return PROFILES[0]!;
+		return PROFILE;
 	}
 
 	async create(input: CreateSandboxInput): Promise<string> {
 		if (input.harness)
 			throw new SandboxUserError(`The fake sandbox does not run ${machineHarnesses[input.harness].name}.`);
-		if (input.profile !== PROFILES[0]!.id) throw new Error(`sandbox profile ${input.profile} is not available`);
+		if (input.profile !== PROFILE.id) throw new Error(`sandbox profile ${input.profile} is not available`);
 		await delay(20);
 		const id = `fake-${randomBytes(6).toString("hex")}`;
 		this.all.set(id, {

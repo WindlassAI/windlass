@@ -74,7 +74,7 @@ export function usePlanReview(view: ItemView | null, acting: PlanActing) {
 	const accountModels = (onMachine: boolean) => windlassModelsAt(listed, connections, onMachine);
 	// A plan is offered for a hosted agent only where the user may pay with plans.
 	const plansAllowed = connections?.plans.allowed ?? false;
-	const keyProfile = platform.info?.profiles.some(p => p.available && p.platformKeys) === true;
+	const keyProfile = platform.info?.profile.available === true && platform.info.profile.platformKeys === true;
 	const catalogs = useCatalogs(open || plan?.status === "approved" ? machines : null);
 
 	// Feed updates to the same version keep edits. A new version needs fresh confirmations.

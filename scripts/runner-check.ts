@@ -227,10 +227,7 @@ async function realMachine(runnerImage: string) {
 			60_000,
 		);
 		const connected = (await user.machines()).find(m => m.machineId === machine.machineId)!;
-		assert.deepEqual(
-			connected.profiles.map(profile => profile.id),
-			["docker-hardened"],
-		);
+		assert.equal(connected.profile?.id, "docker-hardened");
 		ok("The packaged runner reported its one profile.");
 		assert.match(output, /Paired with an account without a GitHub login/);
 		const pruneStarted = performance.now();

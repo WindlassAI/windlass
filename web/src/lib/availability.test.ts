@@ -9,7 +9,7 @@ const machine = (own: Partial<MachineSummary> = {}) =>
 		name: "Bench",
 		warnings: [],
 		egress: "open",
-		profiles: [{ id: "docker-hardened", available: true }],
+		profile: { id: "docker-hardened", available: true },
 		harnesses: [
 			{ id: "claude", signIn: "token", method: "subscription" },
 			{ id: "codex", signIn: "token", method: "chatgpt", modes: ["agent-full-access"] },
@@ -42,7 +42,7 @@ describe("itemAgentProblem", () => {
 });
 
 describe("hostedItemAgentProblem", () => {
-	const profiles = [{ id: "e2b-open" as const, available: true, platformKeys: true as const }];
+	const profiles = { id: "e2b-open" as const, available: true, platformKeys: true as const };
 	const keys = [{ provider: "anthropic" as const, checkedAt: 1 }];
 
 	it("is null where a key or plan can pay", () => {

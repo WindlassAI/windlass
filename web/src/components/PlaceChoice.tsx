@@ -17,9 +17,8 @@ export function machineUnusable(
 	if (machine.warnings.some(w => w.kind === "signing-disabled"))
 		return "This runner requires signed connections to be enabled on the platform.";
 	if (machine.warnings.some(warning => warning.kind === "outdated")) return "Its runner needs an update.";
-	if (machine.profiles.length === 0) return machine.status === "waiting" ? "Not connected yet." : "Still connecting.";
-	if (purpose === "item" && !machine.profiles.some(profile => profile.available))
-		return "Can't run sandboxes right now.";
+	if (machine.profile === null) return machine.status === "waiting" ? "Not connected yet." : "Still connecting.";
+	if (purpose === "item" && !machine.profile.available) return "Can't run sandboxes right now.";
 	return null;
 }
 

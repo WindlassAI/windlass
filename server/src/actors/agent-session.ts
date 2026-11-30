@@ -1752,7 +1752,6 @@ async function itemTurnStarted(
 			agent: meta.harness ?? "windlass",
 			model: credential.model,
 			effort,
-			profile: meta.profile,
 			size: meta.place.kind === "machine" ? (meta.origin?.size ?? 1) : (meta.hostedSize ?? null),
 			// Windlass's ChatGPT models are the platform's, whether a machine's sign-in or the hosted plan pays.
 			payer:
@@ -1899,7 +1898,7 @@ async function finishItemTurn(c: Ctx, meta: SessionMeta, row: InboxRow, fallback
 		const previous = await endedFact(c.db, row.key);
 		if (previous) return previous;
 		const [pending] = await c.db.execute<{ data: string }>("SELECT data FROM attachment_filing WHERE key=?", row.key);
-		const fact = pending ? (JSON.parse(pending.data) as EndedFact) : fallback;
+		const fact = pending ? readStored<EndedFact>(pending.data) : fallback;
 		if (pending || (fact.kind === "review_ended" && attachmentStore())) {
 			const ledger = userActor(c, meta.uid);
 			const filing =
@@ -2019,7 +2018,7 @@ export const agentSession = actor({
 				...(input.place.kind === "hosted" && isHostedSize(input.hostedSize) && { hostedSize: input.hostedSize }),
 				harness: input.harness,
 				profile: input.profile,
-				...initialSessionModes(input.harness, !!input.origin, input.codexModes ?? input.harnessOptions?.modes),
+				...initialSessionModes(input.harness, !!input.origin, input.harnessOptions?.modes),
 				...(input.harnessOptions && { harnessModels: initialHarnessModels(input.harnessOptions) }),
 				...(input.mode !== undefined && { mode: input.mode }),
 				model: String(input.model),
@@ -2388,7 +2387,7 @@ export const agentSession = actor({
 			try {
 				const { sandboxes } = await layerOf(c, meta);
 				if (c.vars.runner) await within(c.vars.runner.snapshotFacts(), PROFILE_WAIT_MS);
-				const profile = sandboxes.profile(meta.profile);
+				const profile = sandboxes.profile();
 				return await serial(c, async () => {
 					await writeItems(c).catch(error =>
 						c.log.error({ msg: "could not write the timeline", error: describeError(error) }),

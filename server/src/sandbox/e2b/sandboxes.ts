@@ -19,7 +19,7 @@ import {
 	SandboxUserError,
 } from "../api.js";
 import { HostedSandboxes, type HostedSandboxProvider } from "../hosted.js";
-import { profilesFor } from "../profiles.js";
+import { profileFor } from "../profiles.js";
 import { currentProfile } from "../../contract/profiles.js";
 import {
 	DATA_DIR,
@@ -749,10 +749,9 @@ export class E2bProvider implements HostedSandboxProvider {
 			}));
 	}
 
-	profiles(): SandboxProfile[] {
-		return profilesFor("e2b", this.network.mode, this.settings.modelRelayOrigin !== null).map(p =>
-			this.settings.modelRelayOrigin ? { ...p, platformKeys: true } : p,
-		);
+	profile(): SandboxProfile {
+		const profile = profileFor("e2b", this.network.mode, this.settings.modelRelayOrigin !== null);
+		return this.settings.modelRelayOrigin ? { ...profile, platformKeys: true } : profile;
 	}
 
 	/** WLP_E2B_NETWORK: what every sandbox of the deployment may reach (network.ts). */

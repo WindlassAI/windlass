@@ -805,7 +805,7 @@ if (!only.length || only.some(name => name.startsWith("user-limits"))) {
 						(await other.factoryLimits()).dailyTokens === 9000000 && (await other.usage()).usedModelTokens === 0,
 						"one account changed another",
 					);
-					const ownSession = await other.createSession({ profile: "docker-hardened" });
+					const ownSession = await other.createSession({});
 					const own = client.agentSession.get([second.profile.uid, ownSession.id], { params: { token: second.token } });
 					await own.prompt({ text: "Run two parallel tool calls." });
 					const ownEnd = await waitFor(
@@ -841,7 +841,7 @@ if (!only.length || only.some(name => name.startsWith("user-limits"))) {
 							usage.factoryLimits.dailyTokens === 1,
 						"the Usage total disagrees with the turn report",
 					);
-					const personal = await user.createSession({ profile: "docker-hardened" });
+					const personal = await user.createSession({});
 					const agent = client.agentSession.get([uid, personal.id], { params: { token: auth.token } });
 					assert(
 						(await refused(() => agent.prompt({ text: "Continue." }), "daily_token_cap")).includes("00:00 UTC"),
@@ -2237,7 +2237,6 @@ await check("reviewer: plan questions go to the critic only with recommendations
 			const item = await user.createItem({
 				mode: "orchestrate",
 				repository: { id: repo.id },
-				profile: "docker-hardened",
 				title: "Update the guide",
 				body,
 				start: true,
@@ -2308,7 +2307,6 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 			const feature = await user.createItem({
 				mode: "orchestrate",
 				repository: { id },
-				profile: "docker-hardened",
 				model: "gpt-6-luna",
 				title: "Update the guide",
 				body: "Update one paragraph. (suggest-single) (report)",
@@ -2370,7 +2368,6 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 			const next = await user.createItem({
 				mode: "single",
 				repository: { id },
-				profile: "docker-hardened",
 				title: "Protected change",
 				body: "Update the guide. (report)",
 				start: true,
@@ -2791,7 +2788,6 @@ if (!only.length || only.some(name => name.startsWith("reviewer"))) {
 			const item = await user.createItem({
 				mode: "single",
 				repository: { id: harbor.id },
-				profile: "docker-hardened",
 				title: "Networked profile",
 				body: "Change the homepage.",
 				start: true,
@@ -5190,17 +5186,13 @@ async function machineChecks(): Promise<void> {
 		runner.fake.report.docker = { ok: true };
 		if (!runner.control) await runner.connectControl();
 		runner.report();
-		await waitFor(
-			"available machine profiles",
-			async () => (await user.machines())[0]?.profiles.some(p => p.available),
-			15_000,
-		);
+		await waitFor("available machine profiles", async () => (await user.machines())[0]?.profile?.available, 15_000);
 
 		await check(
 			"machine: a generated title applies to a personal session and leaves an item's title with its builder",
 			async () => {
 				const prompt = "Read the repo (session title)";
-				const personal = await user.createSession({ place, profile: "docker-hardened" });
+				const personal = await user.createSession({ place });
 				const session = (id: string) =>
 					client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } });
 				await session(personal.id).prompt({ text: prompt });
@@ -5419,8 +5411,7 @@ async function machineChecks(): Promise<void> {
 					async () => {
 						const row = (await owner.machines())[0];
 						return (
-							row?.profiles.filter(p => p.available).length === 1 &&
-							row.harnesses?.some(h => h.id === "codex" && h.method === "chatgpt")
+							row?.profile?.available === true && row.harnesses?.some(h => h.id === "codex" && h.method === "chatgpt")
 						);
 					},
 					15_000,
@@ -5644,7 +5635,7 @@ async function machineChecks(): Promise<void> {
 		);
 
 		await check("machine: a plain ACP secret request identifies the sandbox and account reach", async () => {
-			const person = await user.createSession({ place, profile: "docker-hardened", harness: "claude" });
+			const person = await user.createSession({ place, harness: "claude" });
 			const session = client.agentSession.get([auth.profile.uid, person.id], { params: { token: auth.token } });
 			try {
 				await session.prompt({ text: "platformsecret" });
@@ -5722,7 +5713,6 @@ async function machineChecks(): Promise<void> {
 				// A person's session: the publish is put to the person every time, never "for this session", and the setting is refused.
 				const person = await user.createSession({
 					place,
-					profile: "docker-hardened",
 					harness: "claude",
 					repository: { id: harbor.id },
 				});
@@ -5761,7 +5751,7 @@ async function machineChecks(): Promise<void> {
 		await check("machine: offline at launch waits without spend and resumes to review", async () => {
 			await runner.setOffline(true);
 			await waitFor("offline in the index", async () => (await user.machines())[0]?.status === "offline", 15_000);
-			const item = await user.createItem({ ...task, profile: "docker-hardened", start: true });
+			const item = await user.createItem({ ...task, start: true });
 			const waiting = await untilItem(user, item.id, "machine decision", view => view.question?.kind === "run_place");
 			assert(
 				waiting.question?.text.includes("offline") && Object.values(waiting.spent).every(n => n === 0),
@@ -5857,11 +5847,7 @@ async function subtaskAgentChecks(): Promise<void> {
 		await runner.pair(user);
 		await runner.connectControl();
 		runner.report();
-		await waitFor(
-			"available machine profiles",
-			async () => (await user.machines())[0]?.profiles.some(p => p.available),
-			15_000,
-		);
+		await waitFor("available machine profiles", async () => (await user.machines())[0]?.profile?.available, 15_000);
 		const place = { kind: "machine" as const, machineId: runner.id.machineId };
 		await check(
 			"machine: a Plan-first plan with mixed agents is approved only with the owner's confirmation, and its Claude Code child starts on its own model",
@@ -6041,11 +6027,7 @@ async function keptChecks(): Promise<void> {
 		await runner.pair(user);
 		await runner.connectControl();
 		runner.report();
-		await waitFor(
-			"available machine profiles",
-			async () => (await user.machines())[0]?.profiles.some(p => p.available),
-			15_000,
-		);
+		await waitFor("available machine profiles", async () => (await user.machines())[0]?.profile?.available, 15_000);
 		const place = { kind: "machine" as const, machineId: runner.id.machineId };
 		const session = (id: string) => client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } });
 		const turn = async (id: string) => {
@@ -6061,7 +6043,7 @@ async function keptChecks(): Promise<void> {
 			"machine kept: five machine sandboxes leave the hosted cap untouched, five hosted fill it, and a sixth hosted is refused",
 			async () => {
 				for (let n = 0; n < 5; n++) {
-					const own = await user.createSession({ place, profile: "docker-hardened", title: `Machine ${n + 1}` });
+					const own = await user.createSession({ place, title: `Machine ${n + 1}` });
 					made.push(own.id);
 					const ended = await turn(own.id);
 					assert(ended.outcome === "succeeded", `machine turn ${n + 1}: ${ended.outcome} ${ended.message ?? ""}`);
@@ -6073,7 +6055,7 @@ async function keptChecks(): Promise<void> {
 					`machine sandboxes counted among the kept: ${JSON.stringify(usage.sandboxes)}`,
 				);
 				for (let n = 0; n < 5; n++) {
-					const hosted = await user.createSession({ profile: "docker-hardened", title: `Hosted ${n + 1}` });
+					const hosted = await user.createSession({ title: `Hosted ${n + 1}` });
 					made.push(hosted.id);
 					const ended = await turn(hosted.id);
 					assert(
@@ -6083,7 +6065,7 @@ async function keptChecks(): Promise<void> {
 				}
 				usage = await user.usage();
 				assert(usage.sandboxes.kept === 5 && usage.sandboxes.limit === 5, JSON.stringify(usage.sandboxes));
-				const sixth = await user.createSession({ profile: "docker-hardened", title: "Hosted 6" });
+				const sixth = await user.createSession({ title: "Hosted 6" });
 				made.push(sixth.id);
 				const message = await refused(
 					() => session(sixth.id).prompt({ text: "Write the primes" }),
@@ -6102,10 +6084,10 @@ async function keptChecks(): Promise<void> {
 			async () => {
 				runner.maxSandboxes = 6;
 				try {
-					const sixth = await user.createSession({ place, profile: "docker-hardened", title: "Machine 6" });
+					const sixth = await user.createSession({ place, title: "Machine 6" });
 					made.push(sixth.id);
 					assert((await turn(sixth.id)).outcome === "succeeded", "the machine's sixth sandbox was refused");
-					const seventh = await user.createSession({ place, profile: "docker-hardened", title: "Machine 7" });
+					const seventh = await user.createSession({ place, title: "Machine 7" });
 					made.push(seventh.id);
 					const ended = await turn(seventh.id);
 					assert(
@@ -6561,7 +6543,6 @@ try {
 			const item = await user.createItem({
 				mode: "single",
 				repository: { id: harbor.id },
-				profile: "docker-hardened",
 				title: "Tighten the bolts",
 				body: "Make the bolts tight.",
 				start: true,
@@ -6593,7 +6574,6 @@ try {
 			const item = await user.createItem({
 				mode: "single",
 				repository: { id: harbor.id },
-				profile: "docker-hardened",
 				title: "Loosen the bolts",
 				body: "Make the bolts loose.",
 				start: true,
@@ -6803,7 +6783,7 @@ try {
 	});
 
 	await check("ask-secret: a plain session counts refusals and stops at three", async () => {
-		const created = await user.createSession({ profile: "docker-hardened" });
+		const created = await user.createSession({});
 		const session = client.agentSession.get([auth.profile.uid, created.id], { params: { token: auth.token } });
 		for (const [name, refusal] of [
 			["FIRST_TOKEN", null],
@@ -6843,7 +6823,7 @@ try {
 	});
 
 	await check("ask-secret: a plain session sets an account secret and continues", async () => {
-		const created = await user.createSession({ profile: "docker-hardened" });
+		const created = await user.createSession({});
 		const session = client.agentSession.get([auth.profile.uid, created.id], { params: { token: auth.token } });
 		await session.prompt({ text: "Use the service. (secret)" });
 		const request = await waitFor(

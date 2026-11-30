@@ -99,14 +99,15 @@ export type ReportedAgent = Pick<
 	"id" | "signIn" | "method" | "modes" | "platformKeys" | "machineProviders" | "keyRelay" | "paysWith" | "screenshots"
 >;
 export type MachineFacts = Pick<MachineSummary, "name" | "os" | "arch" | "egress" | "warnings" | "screenshots"> & {
-	profiles: readonly ListedProfile[];
+	/** The machine's one profile; null until its runner first reported. */
+	profile: ListedProfile | null;
 	harnesses?: readonly ReportedAgent[];
 };
 export type HostedProfile = ListedProfile;
 export type Place =
 	| {
 			kind: "hosted";
-			profiles: readonly HostedProfile[];
+			profile: HostedProfile | null;
 			egress?: EgressMode;
 			/** The agents other than Windlass whose screenshots image the deployment has (`WLP_HOSTED_AGENT_SCREENSHOTS`). Absent: none. */
 			agentScreenshots?: readonly HarnessId[];
@@ -582,7 +583,7 @@ export const refusalText = (refused: Extract<Availability, { ok: false }>) =>
 type Refusal = { code: Code; detail?: string; allowed?: string; unpaid?: Unpaid };
 
 /** The place's one profile, as it lists it; undefined where it lists none (a machine whose runner never reported). */
-const profileOf = (place: Place) => (place.kind === "hosted" ? place.profiles : place.machine.profiles)[0];
+const profileOf = (place: Place) => (place.kind === "hosted" ? place.profile : place.machine.profile);
 
 /** The first rule that refuses this agent, role and place; null when none does. */
 function refusal(ask: Ask): Refusal | null {

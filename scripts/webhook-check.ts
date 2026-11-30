@@ -1472,7 +1472,6 @@ async function run() {
 					start: false,
 					place,
 					harness: "claude",
-					profile: "docker-hardened",
 				});
 				const view = await g2User.item(item.id);
 				assert.ok(view.reviewerSessionId);
@@ -1564,7 +1563,6 @@ async function run() {
 			"Session PR feedback merges deliveries into one bounded turn and tolerates a failed acknowledgement",
 			async () => {
 				const created = await g2User.createSession({
-					profile: "docker-hardened",
 					repository: { id: projectG2.id },
 				});
 				const agent = client.agentSession.get([uid, created.id], { params: { token: ownerToken } });
@@ -2153,7 +2151,6 @@ async function run() {
 			const policy = {
 				place: { machine: mac },
 				harness: "claude" as const,
-				machineProfile: "docker-hardened" as const,
 			};
 			await account.saveAccountDefaults(policy);
 			const quick = await file();
@@ -2559,7 +2556,6 @@ async function run() {
 			async () => {
 				const timeline = async (sessionId: string) =>
 					(await client.agentSession.get([uid, sessionId], { params: { token: ownerToken } }).snapshot()).timeline;
-				await g2User.saveRepositoryDefaults({ repositoryId: projectG2.id, profile: "docker-hardened" });
 				try {
 					const stranger = make(92, reader);
 					await change(stranger, "labeled");
@@ -2631,7 +2627,7 @@ async function run() {
 					);
 					await g2User.actOnItem({ id: draft.id, action: { kind: "cancel" } });
 				} finally {
-					await g2User.saveRepositoryDefaults({ repositoryId: projectG2.id, profile: null });
+					// Nothing to put back: no default was saved for this.
 				}
 			},
 		);
@@ -3325,7 +3321,6 @@ async function run() {
 				await o.user.saveAccountDefaults({
 					place: { machine: mac },
 					harness: "claude",
-					machineProfile: "docker-hardened",
 				});
 				const first = o.filing({ number: 21, labels: ["windlass", "windlass:quick"] });
 				const filed = await o.file(first);
@@ -3416,7 +3411,6 @@ async function run() {
 				);
 				await o.user.actOnItem({ id: draft.id, action: { kind: "cancel" } });
 				// On Docker, hardened it does not start until the owner runs it anyway, as a GitHub issue of a stranger's does not.
-				await o.user.saveRepositoryDefaults({ repositoryId: projectG2.id, profile: "docker-hardened" });
 				try {
 					const hard = await o.file(o.filing({ number: 31, creator: eve }));
 					assert.ok(hard.kind === "filed");
@@ -3439,7 +3433,7 @@ async function run() {
 					);
 					await o.user.actOnItem({ id: hard.itemId, action: { kind: "cancel" } });
 				} finally {
-					await o.user.saveRepositoryDefaults({ repositoryId: projectG2.id, profile: null });
+					// Nothing to put back: no default was saved for this.
 				}
 				// The owner's own issue is not marked.
 				const own = await o.file(o.filing({ number: 32 }));

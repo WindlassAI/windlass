@@ -17,7 +17,7 @@ import {
 } from "../contract.js";
 import type { Registry } from "../registry.js";
 import { machineDetails } from "../machines/details.js";
-import { machineProfiles } from "../machines/profiles.js";
+import { machineProfile } from "../machines/profiles.js";
 import { BUILT_IN_STORE_LIMITS } from "../sandbox/store-limits.js";
 import { codeDigest } from "../runner-keys.js";
 import { compactReport, type CatalogId } from "../runner/catalog.js";
@@ -175,7 +175,7 @@ export async function listMachines(c: {
 			arch: row.arch,
 			...facts,
 			machineId: row.id,
-			profiles: report ? machineProfiles(machineLabel(row), report) : [],
+			profile: report ? machineProfile(machineLabel(row), report) : null,
 			sendSecrets: !!row.send,
 			agents: sessions.length,
 			sandboxes: (report?.sandboxes ?? [])
@@ -253,7 +253,7 @@ export async function launchMachineProfiles(db: RawAccess, uid: string, id: stri
 		egress: report.egress,
 		allowedProfiles: report.allowedProfiles,
 		harnesses: report.harnesses?.map(h => listedHarness(h, keys, plans)),
-		profiles: machineProfiles(name, report),
+		profile: machineProfile(name, report),
 	};
 }
 

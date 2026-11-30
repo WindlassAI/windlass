@@ -1301,7 +1301,6 @@ type OldBuilder = Omit<DefaultBuilder, "context" | "role"> & {
 	effort: string | null;
 	machineModel?: string;
 	machineEffort?: string;
-	hostedProfile: RunSettings["profile"];
 	hostedSize?: RunSettings["hostedSize"];
 };
 
@@ -1319,15 +1318,14 @@ async function loadOnWake(c: Pick<Ctx, "db" | "client">) {
 	const settings: RunSettings = { ...defaultPlace };
 	if (old) {
 		Object.assign(settings, old.policy, {
-			profile: old.hostedProfile,
 			hostedSize: old.hostedSize,
 			model: old.model,
 			effort: old.effort,
 			machineModel: old.machineModel,
 			machineEffort: old.machineEffort,
 		});
-		// Old Plan-first jobs always selected Windlass and its first machine profile.
-		if (old.mode === "orchestrate") Object.assign(settings, { harness: "windlass", machineProfile: null });
+		// Old Plan-first jobs always selected Windlass.
+		if (old.mode === "orchestrate") settings.harness = "windlass";
 	} else {
 		// A bound session wins over the filing policy, which may have overflowed to Hosted.
 		const session: SessionSummary | null = await sessionActor(c, meta.uid, meta.sessionId)
@@ -1344,13 +1342,7 @@ async function loadOnWake(c: Pick<Ctx, "db" | "client">) {
 		settings.placeFallback = "wait";
 		if (settings.harness === "windlass") Object.assign(settings, { model, effort: agent.effort });
 		else Object.assign(settings, { machineModel: model, machineEffort: agent.effort });
-		if (place.kind === "machine")
-			settings.machineProfile = session?.profile ?? item.placement?.profile ?? settings.machineProfile;
-		else
-			Object.assign(settings, {
-				profile: session?.profile ?? item.placement?.profile,
-				hostedSize: session?.hostedSize ?? item.placement?.hostedSize,
-			});
+		if (place.kind === "hosted") settings.hostedSize = session?.hostedSize ?? item.placement?.hostedSize;
 	}
 	// A proposal already refreshed on a newer server can have repository layers but no filed item layer.
 	const context = (item.context = { ...item.context, item: { ...settings, ...item.context?.item } });
@@ -4108,7 +4100,6 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						prefer,
 						selection: selected === "any-machine" ? "any compatible machine" : undefined,
 						harness: run.agent,
-						profile: run.profile,
 						model: run.model ?? undefined,
 						effort: run.effort ?? undefined,
 					});
@@ -4125,9 +4116,9 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						hostedAgentScreenshots: inventory.hostedAgentScreenshots,
 						hostedCredentials: inventory.hostedCredentials?.map(k => (k.plan ? `${k.provider} plan` : k.provider)),
 						hostedModels,
-						keyProfiles: inventory.keyProfiles,
+						hosted: inventory.hosted !== null,
+						hostedKeys: inventory.hosted?.platformKeys === true,
 						hostedEgress: inventory.hostedEgress,
-						hostedProfiles: inventory.hostedProfiles,
 						...(inventory.hostedSizes && { hostedSizes: inventory.hostedSizes }),
 						// Windlass's at the feature's place, where its parts run unless placed elsewhere (`windlassListAt`).
 						windlassModels: listed(windlassListAt(inventory.models, item.place.kind === "machine")),

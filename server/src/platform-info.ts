@@ -82,7 +82,7 @@ export async function platformInfo(): Promise<PlatformInfo> {
 	const info: PlatformInfo = {
 		demoEnabled: config.demo,
 		windlassVersion,
-		profiles: layer.sandboxes.profiles().filter(profile => profile.available),
+		profile: layer.sandboxes.profile(),
 	};
 	// Left out where hosted sandboxes have no network mode, or it is `open`: the answer is then what it was before modes.
 	const hostedEgress = layer.sandboxes.egress?.();

@@ -23,7 +23,7 @@ import { checkRunPlace, placeProblem } from "../factory/default-place.js";
 import { choosePlacement, reviewPart } from "../factory/placement.js";
 import { resolveRun } from "../factory/resolve-run.js";
 import { plannerMachines } from "../machines/details.js";
-import { machineProfiles } from "../machines/profiles.js";
+import { machineProfile } from "../machines/profiles.js";
 import {
 	type Ask,
 	type Availability,
@@ -61,8 +61,8 @@ const profile = (id: SandboxProfileId, own: Partial<SandboxProfile> = {}): Sandb
 
 type Hosted = Place & { kind: "hosted" };
 /** A hosted deployment whose sandboxes can use the account's plans and keys. */
-const hosted: Hosted = { kind: "hosted", egress: "open", profiles: [profile("e2b-open", { platformKeys: true })] };
-const hostedNoRelay: Hosted = { kind: "hosted", egress: "open", profiles: [profile("e2b-open")] };
+const hosted: Hosted = { kind: "hosted", egress: "open", profile: profile("e2b-open", { platformKeys: true }) };
+const hostedNoRelay: Hosted = { kind: "hosted", egress: "open", profile: profile("e2b-open") };
 
 const everything: Credentials = { chatgpt: true, keys: ["openai", "anthropic"], plans: ["openai", "anthropic"] };
 const chatgptOnly: Credentials = { chatgpt: true, keys: [] };
@@ -79,7 +79,7 @@ interface MachineOptions {
 	plans?: PlanProvider[];
 }
 
-/** A machine as the Machines page lists it: a runner's report through the server's `machineProfiles` and `listedHarness`. */
+/** A machine as the Machines page lists it: a runner's report through the server's `machineProfile` and `listedHarness`. */
 function machineOf(name: string, options: MachineOptions = {}): MachineSummary {
 	const {
 		agents = ["claude", "opencode", "codex"],
@@ -118,7 +118,7 @@ function machineOf(name: string, options: MachineOptions = {}): MachineSummary {
 		sendSecrets: true,
 		egress,
 		warnings,
-		profiles: machineProfiles(name, {
+		profile: machineProfile(name, {
 			docker: { ok: true },
 			egress,
 		} as never),
@@ -146,7 +146,7 @@ const cell = (result: Availability) => (result.ok ? "yes" : result.code);
 function table(role: Role, places: Place[], credentials: Credentials): string[] {
 	const columns = places.map(place => ({
 		place,
-		label: place.kind === "hosted" ? `Hosted (${place.profiles[0]?.id})` : machineLabel(place.machine),
+		label: place.kind === "hosted" ? `Hosted (${place.profile?.id})` : machineLabel(place.machine),
 	}));
 	return [
 		`| ${role} | ${columns.map(c => c.label).join(" | ")} |`,
@@ -293,7 +293,7 @@ test("it decides as today's rules do", () => {
 						choosePlacement(
 							part(agent),
 							{ preferred: { kind: "machine", machineId: machine.machineId }, alternatives: [] },
-							{ machines: plannerMachines([machine]), hostedProfiles: [], hostedCredentials: hostedList(everything) },
+							{ machines: plannerMachines([machine]), hosted: null, hostedCredentials: hostedList(everything) },
 						),
 					),
 					built.ok,
@@ -309,7 +309,7 @@ test("it decides as today's rules do", () => {
 		["hosted without a relay, keys only", hostedNoRelay, keysOnly],
 	];
 	for (const [name, place, credentials] of hostedPlaces) {
-		const keyProfiles = place.profiles.filter(p => p.available && p.platformKeys).map(p => p.id);
+		const relay = place.profile?.available === true && place.profile.platformKeys === true;
 		for (const agent of HARNESS_IDS) {
 			const acp = machineHarness(agent);
 			{
@@ -342,8 +342,7 @@ test("it decides as today's rules do", () => {
 							{ preferred: { kind: "hosted" }, alternatives: [] },
 							{
 								machines: [],
-								hostedProfiles: place.profiles.filter(p => p.available).map(p => p.id),
-								keyProfiles,
+								hosted: place.profile,
 								hostedCredentials: hostedList(credentials),
 								hostedEgress: place.egress,
 							},
@@ -359,7 +358,7 @@ test("it decides as today's rules do", () => {
 					"hostedAgentProblem",
 					name,
 					ask,
-					hostedAgentProblem(acp.id, hostedList(credentials), keyProfiles.length > 0, true) === null,
+					hostedAgentProblem(acp.id, hostedList(credentials), relay, true) === null,
 					availability(ask).ok,
 				);
 			}
@@ -556,9 +555,9 @@ test("the ChatGPT sign-in pays for Windlass where the user may pay with it: laun
 			{ preferred: { kind: "machine", machineId: machines.ready.machineId }, alternatives: [] },
 			{
 				machines: plannerMachines([machines.ready]),
-				hostedProfiles: [],
+				hosted: null,
 				hostedCredentials: [],
-				...(chatgpt && { connections: { credentials: [], chatgpt, machines: [], hosted: [] } }),
+				...(chatgpt && { connections: { credentials: [], chatgpt, machines: [], hosted: null } }),
 			},
 		);
 	const refused = approve(signIn(true));
@@ -584,7 +583,7 @@ test("a work item's place says the rule and what to do, not a list of things to 
 	const claude = harnessName("claude");
 	// A profile saved while it was a choice is not read: the item runs in the machine's own.
 	const saved = resolveRun(
-		{ item: { place: { machine: "ready" }, harness: "claude", machineProfile: "docker-hardened" } },
+		{ item: { place: { machine: "ready" }, harness: "claude", machineProfile: "docker-hardened" } as never },
 		"builder",
 	);
 	assert.equal(checkRunPlace(saved, [machines.ready]).wait, undefined);
@@ -602,17 +601,19 @@ test("a work item's place says the rule and what to do, not a list of things to 
 	assert.equal(placeProblem({ place: "any-machine", harness: "claude" }, [machines.noClaude, machines.ready]), null);
 });
 
-test("a part runs in its machine's profile, whatever profile a stored plan still names", () => {
+test("a part is placed on its machine whatever profile a stored plan still names", () => {
 	const place = (needs: object) =>
 		choosePlacement(
 			{ ...(part("codex") as object), needs } as never,
 			{ preferred: { kind: "machine", machineId: machines.ready.machineId }, alternatives: [] },
-			{ machines: plannerMachines([machines.ready]), hostedProfiles: [], hostedCredentials: [] },
+			{ machines: plannerMachines([machines.ready]), hosted: null, hostedCredentials: [] },
 		);
 	const first = place({});
-	assert.equal("decision" in first && first.decision?.profile, "docker-hardened");
+	assert.equal("decision" in first && first.decision?.place.kind, "machine");
+	// A placement names no profile: the session's is its place's (availability.ts `profileOf`).
+	assert.equal("decision" in first && "profile" in (first.decision ?? {}), false);
 	const former = place({ profile: "docker-windlass-sandbox" });
-	assert.equal("decision" in former && former.decision?.profile, "docker-hardened");
+	assert.deepEqual("decision" in former && former.decision, "decision" in first && first.decision);
 });
 
 test("an agent that can file a review reviews, where it can build", () => {
@@ -703,13 +704,13 @@ test("a Windlass part with no model of its own is judged on the default of the p
 			{ preferred: { kind: "hosted" }, alternatives: [] },
 			{
 				machines: [],
-				hostedProfiles: ["docker-hardened"],
+				hosted: { id: "docker-hardened" as const, available: true },
 				hostedCredentials: [key],
 				connections: {
 					credentials: [key],
 					chatgpt: { connected: true, plansAllowed: false },
 					machines: [],
-					hosted: [],
+					hosted: null,
 				},
 				models,
 			},
@@ -729,10 +730,10 @@ test("a part refused for good at review waits for nothing, whether or not its ag
 		const task = { ...(part("windlass") as object), needs } as never as Parameters<typeof reviewPart>[0];
 		reviewPart(task, undefined, { kind: "hosted" }, false, {
 			machines: [],
-			hostedProfiles: ["docker-hardened"],
+			hosted: { id: "docker-hardened" as const, available: true },
 			hostedCredentials: credentials,
 			hostedEgress: "restricted",
-			connections: { credentials, chatgpt: { connected: false, plansAllowed: true }, machines: [], hosted: [] },
+			connections: { credentials, chatgpt: { connected: false, plansAllowed: true }, machines: [], hosted: null },
 		});
 		return task;
 	};
@@ -788,7 +789,7 @@ test("a saved model and effort that a place's list does not take give way there;
 		credentials: [key],
 		chatgpt: { connected: true, plansAllowed: false },
 		machines: [],
-		hosted: [],
+		hosted: null,
 	};
 	const feature = { account: saved, item: { place: { machine: "m_mac" } } };
 	const place = (agent?: object) => {
@@ -803,7 +804,7 @@ test("a saved model and effort that a place's list does not take give way there;
 			{ preferred: { kind: "hosted" }, alternatives: [] },
 			{
 				machines: [],
-				hostedProfiles: ["docker-hardened"],
+				hosted: { id: "docker-hardened" as const, available: true },
 				hostedCredentials: [key],
 				connections,
 				defaults: feature,
@@ -865,7 +866,7 @@ test("every role's run at a place is held to that place's list: reviewer, critic
 		credentials: [key],
 		chatgpt: { connected: true, plansAllowed: false },
 		machines: [],
-		hosted: [],
+		hosted: null,
 	};
 	const feature = { account: { model: "gpt-6.1-sol" }, item: { place: { machine: "m_mac" } } };
 	const task = {
@@ -876,7 +877,13 @@ test("every role's run at a place is held to that place's list: reviewer, critic
 	const unread = choosePlacement(
 		{ ...(task as object), resolved: partRun(feature, task) } as never,
 		{ preferred: { kind: "hosted" }, alternatives: [] },
-		{ machines: [], hostedProfiles: ["docker-hardened"], hostedCredentials: [key], connections, defaults: feature },
+		{
+			machines: [],
+			hosted: { id: "docker-hardened" as const, available: true },
+			hostedCredentials: [key],
+			connections,
+			defaults: feature,
+		},
 	);
 	assert.ok(!("permanent" in unread && unread.permanent), JSON.stringify(unread));
 });

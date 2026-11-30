@@ -6051,7 +6051,7 @@ const pushedRun = (head: string) => [
 	// After approval, a subtask not started yet takes a new agent; a started one keeps its own.
 	const inventory = {
 		machines: [],
-		hostedProfiles: ["daytona"],
+		hosted: { id: "daytona" as const, available: true },
 		models: {
 			windlass: {
 				source: "account",
@@ -6092,8 +6092,7 @@ const pushedRun = (head: string) => [
 			agent: null,
 			inventory: {
 				machines: [],
-				hostedProfiles: ["e2b-open"],
-				keyProfiles: ["e2b-open"],
+				hosted: { id: "e2b-open" as const, available: true, platformKeys: true as const },
 				hostedCredentials: [{ provider: "anthropic", checkedAt: 1 }],
 			},
 		},
@@ -6217,8 +6216,7 @@ const pushedRun = (head: string) => [
 			key: newFix.dispatchKey,
 			inventory: {
 				machines: [],
-				hostedProfiles: ["e2b-open"],
-				keyProfiles: ["e2b-open"],
+				hosted: { id: "e2b-open" as const, available: true, platformKeys: true as const },
 				hostedCredentials: [{ provider: "anthropic", checkedAt: 1 }],
 			},
 		},

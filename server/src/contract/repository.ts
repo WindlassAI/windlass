@@ -1,6 +1,6 @@
 /** A repository's setup, checks, environments, network, verification, secrets and page. */
 
-import type { EgressMode, HarnessId, SandboxProfileId } from "../contract.js";
+import type { EgressMode, HarnessId } from "../contract.js";
 import type { GithubId } from "./github.js";
 import type { HostedSize } from "./hosted-sizes.js";
 
@@ -392,14 +392,12 @@ export interface ItemPlaceDefaults {
 	place?: DefaultPlace | null;
 	placeFallback?: "wait" | "hosted" | null;
 	harness?: HarnessId | null;
-	machineProfile?: SandboxProfileId | null;
 	/** The machine agent's model and effort, by id; null runs its default. Plan-first subtasks on that agent start with them. */
 	machineModel?: string | null;
 	machineEffort?: string | null;
 }
 
-/** `profile`: the machine's one profile, kept so that records and clients from before it stopped being a choice still read. */
-export type StartPlace = { kind: "hosted" } | { kind: "machine"; machineId: string; profile?: SandboxProfileId };
+export type StartPlace = { kind: "hosted" } | { kind: "machine"; machineId: string };
 
 export interface RepositoryDefaults extends RepositoryAutonomy, ItemPlaceDefaults {
 	/** The default place projected into the interactive launch controls. */
@@ -408,8 +406,6 @@ export interface RepositoryDefaults extends RepositoryAutonomy, ItemPlaceDefault
 	previousStartPlace?: StartPlace;
 	/** Allow item agents to file screenshots for this repository. Defaults to false. */
 	screenshots: boolean;
-	/** Read from records saved while a profile was a choice, and never written: a place has one profile. */
-	profile: SandboxProfileId | null;
 	reviewModel?: string | null;
 	reviewEffort?: string | null;
 	effort?: string | null;

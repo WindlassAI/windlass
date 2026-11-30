@@ -378,7 +378,7 @@ interface WebClient {
 	info(): Promise<PlatformInfo>;
 	login: { demo(): Promise<AuthResult> };
 	user(auth: AuthResult): {
-		createSession(input: { profile: string }): Promise<SessionSummary>;
+		createSession(input: object): Promise<SessionSummary>;
 		listSessions(): Promise<SessionSummary[]>;
 		deleteSession(id: string): Promise<void>;
 		gitlab(): Promise<{ state: string }>;
@@ -472,10 +472,9 @@ async function main(): Promise<void> {
 
 		await check("the web app, built with no token: demo sign-in, a new agent, its feed, and a turn", async () => {
 			const info = await web.info();
-			const profile = info.profiles.find(candidate => candidate.available);
-			assert(profile, "no available profile");
+			assert(info.profile.available, "the hosted profile is not available");
 			auth = await web.login.demo();
-			session = await web.user(auth).createSession({ profile: profile.id });
+			session = await web.user(auth).createSession({});
 			closeList = web
 				.user(auth)
 				.watch({ onSessions: () => (sessions.lists += 1), onConnection: state => sessions.states.push(state) });

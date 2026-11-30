@@ -26,7 +26,7 @@ export interface HostedSandboxProvider {
 	readonly artifacts?: SnapshotOperations;
 	sizes(): HostedSizeOption[];
 	price(): SandboxPrice;
-	profiles(): SandboxProfile[];
+	profile(): SandboxProfile;
 	provision(input: CreateSandboxInput): Promise<string>;
 	acquire(id: string, options?: ConnectOptions): Promise<TurnSandbox | undefined>;
 	inspect(id: string): Promise<SandboxObservation>;
@@ -80,13 +80,9 @@ export class HostedSandboxes implements Sandboxes {
 		return this.provider.owners();
 	}
 
-	profiles(): SandboxProfile[] {
-		return this.provider.profiles();
-	}
-
 	/** The deployment's one profile. */
-	profile() {
-		return this.profiles()[0]!;
+	profile(): SandboxProfile {
+		return this.provider.profile();
 	}
 
 	async create(input: CreateSandboxInput) {

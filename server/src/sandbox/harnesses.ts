@@ -16,7 +16,9 @@ import type {
 	ModelList,
 	PlatformToolName,
 	SessionCapabilities,
+	SessionMode,
 } from "../contract.js";
+import { CODEX_MODE } from "../contract/profiles.js";
 
 /**
  * What an agent can do: one record per agent (Windlass's below, each ACP agent's on its `AcpProfile`). The
@@ -210,6 +212,11 @@ export interface AcpProfile {
 	 * its image pins. A server whose tools it would name over one of them is not handed to it (acp-servers.ts).
 	 */
 	ownTools?: { version: string; names: readonly string[] };
+	/**
+	 * The modes the platform holds the agent to, in the order shown (`capabilities.modes` "fixed"): a session lists
+	 * these whatever the agent reports, and a mode it did not take, or another it switched to, ends the turn.
+	 */
+	fixedModes?: readonly SessionMode[];
 	/** The providers whose Settings keys it can run on (`keyProviders`). */
 	keyProviders: readonly ModelProvider[];
 	/** The providers whose subscription plan it can run on, hosted, through the relay: Claude Code on a Claude plan, Codex on a ChatGPT plan. */
@@ -348,8 +355,9 @@ export const CODEX: AcpProfile = {
 	subtasks: true,
 	// Its image's wlp-acp-mcp serves the platform's MCP server on the one URL its requirements.toml allows; an older
 	// image without it says so, and the turn runs without the tools (acp-harness.ts). Its collaboration plan mode is
-	// chosen per prompt. Its one mode is the platform's (contract/profiles.ts). requirements.toml allows that server
-	// only (docs/codex.md), so a person's are not handed to it.
+	// chosen per prompt. Its one mode is the platform's (`fixedModes`): its own sandbox stays off, and commands run
+	// directly in the sandbox. requirements.toml allows that server only (docs/codex.md), so a person's are not handed to it.
+	fixedModes: [CODEX_MODE],
 	capabilities: acpCapabilities({
 		platformTools: MCP_PLATFORM_TOOLS,
 		planMode: true,

@@ -36,7 +36,7 @@ import type { LocalModelRelay } from "./plan-relay.js";
 import { harnessName, machineScreenshots } from "./harnesses.js";
 import { describeError, serviceParams } from "../auth.js";
 import { type ChannelSocket, type ConversationRecord, ConversationLost, ServerChannel } from "../runner/channel.js";
-import { machineProfiles } from "../machines/profiles.js";
+import { machineProfile } from "../machines/profiles.js";
 import { MACHINE_PROFILE, type Args, type Name, type Value } from "../runner/protocol.js";
 import { AttachTickets } from "../machines/ticket.js";
 import {
@@ -842,15 +842,13 @@ class RunnerSandboxes implements Sandboxes {
 		return null;
 	}
 
-	/** From the machine's last report, with availability unknown while the actor cannot answer. */
-	profiles(): SandboxProfile[] {
-		const facts = this.link.known;
-		return machineProfiles(facts?.name || this.link.who.machineName, facts?.report ?? null);
-	}
-
-	/** The machine's one profile. Never throws: a session must stay readable whatever its machine reports. */
+	/**
+	 * The machine's one profile, from its last report, with availability unknown while the actor cannot answer.
+	 * Never throws: a session must stay readable whatever its machine reports.
+	 */
 	profile(): SandboxProfile {
-		return this.profiles()[0]!;
+		const facts = this.link.known;
+		return machineProfile(facts?.name || this.link.who.machineName, facts?.report ?? null);
 	}
 
 	async list(uid: string): Promise<ListedSandbox[]> {
@@ -939,8 +937,13 @@ class RunnerSandboxes implements Sandboxes {
 		if (found && found.profile !== MACHINE_PROFILE) {
 			// Made with the former profile: a container loosened so that a command sandbox could start inside it
 			// (user namespaces, mounts, no AppArmor profile). Commands now run directly in the container, which is
-			// not what that one was made to hold. It is removed, and the session goes on in a new sandbox as from
-			// one that was lost.
+			// not what that one was made to hold. It is removed, after the caller copied out what it keeps
+			// (`replacing`), and the session goes on in a new sandbox.
+			try {
+				await options?.replacing?.(new RunnerHandle(link, id, found));
+			} catch (error) {
+				console.warn(`[wlp] sandbox.former_profile_not_saved id=${id}: ${describeError(error)}`);
+			}
 			console.log(`[wlp] sandbox.removed_former_profile id=${id}`);
 			await this.destroy(id);
 			return undefined;

@@ -651,7 +651,6 @@ async function run() {
 			await owner.saveAccountDefaults({
 				place: { machine: mac },
 				harness: "claude",
-				machineProfile: "docker-hardened",
 			});
 
 			const quick = created(eng, { labels: ["windlass:quick"] });
@@ -989,7 +988,6 @@ async function run() {
 			"writeback asks the question in plain words with its choices, adds the answer under it, and reports each stop, a second one after a retry too",
 			async () => {
 				await ensureWritebackMapping();
-				await owner.saveRepositoryDefaults({ repositoryId: repo.id, profile: "docker-hardened" });
 				try {
 					const { issue, payload } = created(eng, { labels: ["windlass:quick"] });
 					const { itemId } = await qualifying(payload);
@@ -1022,7 +1020,7 @@ async function run() {
 					}
 					assert.equal(issue.stateType, "started");
 				} finally {
-					await owner.saveRepositoryDefaults({ repositoryId: repo.id, profile: null });
+					// Nothing to put back: no default was saved for this.
 				}
 			},
 		);

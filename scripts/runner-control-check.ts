@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { mock } from "node:test";
 import { DockerSandboxHandle } from "../server/src/sandbox/sandboxes.js";
-import { machineProfiles } from "../server/src/machines/profiles.js";
+import { machineProfile } from "../server/src/machines/profiles.js";
 import { validArgs, validValue, type Args, type Frame, type Body, type Name } from "../server/src/runner/protocol.js";
 import { privateSessionData } from "../server/src/sandbox/session-data.js";
 import type { Limits } from "../runner/src/policy.js";
@@ -232,8 +232,7 @@ expect(
 			freeDiskBytes: 12,
 			sandboxes: [],
 		} as unknown as Report;
-		const hardened = (report: Report) =>
-			machineProfiles("box", report).find(profile => profile.id === "docker-hardened")!;
+		const hardened = (report: Report) => machineProfile("box", report);
 		const old = hardened(plain),
 			current = hardened({ ...plain, sessionVolumes: true });
 		return (

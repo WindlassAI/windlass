@@ -7,7 +7,7 @@ import type { AuthResult, PendingQuestion, SandboxProfile, TimelineItem } from "
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { e2bProfile, profilesFor } from "../../../server/src/sandbox/profiles";
+import { e2bProfile, profileFor } from "../../../server/src/sandbox/profiles";
 import type { TurnServerQuestion } from "../../../server/src/sandbox/api";
 import { projectOf } from "../../../server/src/server-approvals";
 import {
@@ -26,7 +26,7 @@ import type { SessionFeed } from "../api/client";
 import {
 	createMockClient,
 	MOCK_FORGETTING,
-	MOCK_PROFILES,
+	MOCK_PROFILE,
 	mockPanelWords,
 	mockProject,
 	mockServerQuestion,
@@ -40,7 +40,7 @@ import { withChatgpt } from "../test/connected";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** The Docker profile: the one a server on local Docker and a machine have. */
-const profile = (_id?: string): SandboxProfile => profilesFor("docker")[0] as SandboxProfile;
+const profile = (_id?: string): SandboxProfile => profileFor("docker");
 /** What an approval is remembered for: a repository of the GitHub connection, a pasted address, and a session that has neither. */
 const repo = projectOf({
 	sessionId: "s_1",
@@ -407,7 +407,7 @@ describe("the question's words", () => {
 		for (const { mine: project, theirs } of projects) {
 			expect(project).toEqual(theirs);
 			for (const id of ["docker-hardened"]) {
-				const mine = MOCK_PROFILES.find(candidate => candidate.id === id) as SandboxProfile;
+				const mine = MOCK_PROFILE;
 				for (const demo of [true, false]) {
 					// The mock plays a repository no secret of that name is saved for; a session without one can have none.
 					const context = {
@@ -465,7 +465,7 @@ describe("the mock's server question", () => {
 	});
 
 	async function session() {
-		const summary = await after(500, client.user(auth).createSession({ profile: "docker-windlass-sandbox" }));
+		const summary = await after(500, client.user(auth).createSession({}));
 		const api = client.session(auth, summary.id);
 		const record = {
 			items: [] as TimelineItem[],

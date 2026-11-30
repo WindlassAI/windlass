@@ -216,7 +216,6 @@ export interface FeatureCi extends BaseFailureDecision {
 export interface FeatureJob {
 	askMachine?: boolean;
 	offerHosted?: boolean;
-	hostedProfile?: ChildPlacement["profile"];
 	reviewFix?: { reviewedHead?: string };
 	ciFix?: { head: string; fingerprint: string };
 	conflictFix?: { target: string; child?: string; retry?: true };
@@ -677,7 +676,6 @@ export type StepFact =
 			sentence: string;
 			askMachine?: boolean;
 			offerHosted?: boolean;
-			hostedProfile?: ChildPlacement["profile"];
 			refused?: boolean;
 			dailyCap?: boolean;
 			providerUntil?: number;
@@ -709,10 +707,10 @@ export type StepFact =
 			at: number;
 			key: string;
 			role?: import("./resolve-run.js").RunRole;
-			actual?: Pick<
-				import("./resolve-run.js").ResolvedRun,
-				"place" | "agent" | "model" | "effort" | "profile" | "payer"
-			> & { size?: HostedSize | number | null; payerSource?: "account" | "deployment" };
+			actual?: Pick<import("./resolve-run.js").ResolvedRun, "place" | "agent" | "model" | "effort" | "payer"> & {
+				size?: HostedSize | number | null;
+				payerSource?: "account" | "deployment";
+			};
 	  }
 	/** The session's answer to `check_turn`: that turn still runs. `key` is the check's. */
 	| { kind: "turn_running"; at: number; key: string }

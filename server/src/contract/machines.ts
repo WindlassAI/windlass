@@ -143,8 +143,8 @@ export interface MachineSummary extends Partial<MachineDetails> {
 	maxSandboxes?: number;
 	/** Snapshot and mirror limits in bytes. capped reflects deployment overrides; builtIn identifies limits inferred for older runners. */
 	storeLimits?: { machine: number; user: number; free: number; capped?: true; builtIn?: true };
-	/** The sandbox profiles this machine offers, for the launch form: every one, available or not; empty until its runner first reported. */
-	profiles: SandboxProfile[];
+	/** The machine's one sandbox profile, available or not; null until its runner first reported. */
+	profile: SandboxProfile | null;
 	/** Whether the repository's and the account's saved secrets are sent to this machine's agents (on for a new machine). */
 	sendSecrets: boolean;
 	warnings: MachineWarning[];

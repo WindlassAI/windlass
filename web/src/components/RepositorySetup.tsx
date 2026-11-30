@@ -133,7 +133,6 @@ export function RepositorySetupSection({
 			{adding ? (
 				<AddSecretDialog
 					repository={adding.account || !repository ? null : { id: repository.id, name: name ?? "" }}
-					profile={summary.profile}
 					name={adding.name}
 					onClose={() => setAdding(null)}
 				/>

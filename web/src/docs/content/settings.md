@@ -77,7 +77,7 @@ OpenCode gets a server as Windlass would, or not at all, and the timeline says w
 
 - None while the conversation holds text from someone else that the platform put into a prompt, such as an issue, a review or CI logs. Text OpenCode reads itself, such as a web page or a file, never cuts a server off.
 - None in planning or review turns.
-- Not a server that reads a secret the session's commands were not given, reads `${NAME}` anywhere but `env` and `headers`, names a working directory (`cwd`) or limits its tools (`tools`).
+- Not a server that reads a secret that is neither saved for MCP servers nor granted to the session's commands, reads `${NAME}` anywhere but `env` and `headers`, names a working directory (`cwd`) or limits its tools (`tools`).
 - Not a server whose name could pass for the platform's tools or OpenCode's own, such as `windlass`, `apply` or `read`. Save it under another name.
 - On Hosted, where the network is limited to named hosts, not a server the sandbox cannot reach: a host that is not allowed, an IP address, or anything but `https` on port 443. Allow a host in the repository's network settings.
 
@@ -189,7 +189,7 @@ Choose a repository in the rail of **Agents**, then **Saved settings**. Sections
 
 ### Overrides
 
-Each row shows what this repository's work runs with and where it comes from: **Place**, **Agent** and, where there is a choice, **Hosted sandbox** (its size). Choose **Override for this repository** to change one here; **Use your default** removes the override. Without a saved size, work items run on **Medium**. A choice made when you file an item still wins. See [Hosted sizes](/docs/start-an-agent#hosted-sizes).
+Each row shows what this repository's work runs with and where it comes from: **Place**, **Agent** and, where there is a choice, **Hosted size**. Choose **Override for this repository** to change one here; **Use your default** removes the override. Without a saved size, work items run on **Medium**. A choice made when you file an item still wins. See [Hosted sizes](/docs/start-an-agent#hosted-sizes).
 
 ### Work item approvals
 

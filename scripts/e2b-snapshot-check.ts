@@ -524,7 +524,7 @@ function placementChecks() {
 		warnings: [],
 		whenToUse: "",
 		sandboxes: { running: busy, kept: busy, maxRunning: undefined, maxSandboxes: undefined },
-		availableProfiles: ["docker-hardened"],
+		available: true,
 		freeDiskBytes: 50 * 2 ** 30,
 		slots: { max: 4, busy, queued: 0, unit: { cpus: 2, memoryBytes: 2 ** 31, pids: 1024 } },
 		personalRunning: 0,
@@ -536,7 +536,7 @@ function placementChecks() {
 	});
 	const inventory = (snapshotPlaces?: string[], machines = [machine("m1"), machine("m2")]) => ({
 		machines,
-		hostedProfiles: ["e2b-open" as const],
+		hosted: { id: "e2b-open" as const, available: true },
 		...(snapshotPlaces && { snapshotPlaces }),
 	});
 	const route = (preferred: string, ...alternatives: string[]) => ({

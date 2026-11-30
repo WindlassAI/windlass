@@ -243,7 +243,7 @@ async function check() {
 		]);
 		const machineId = first.machineId;
 		const id = { uid, machineId };
-		assert.deepEqual(first.profiles, []);
+		assert.equal(first.profile, null);
 		assert.equal(first.status, "waiting");
 		assert.equal(repeat.machineId, machineId);
 		assert.deepEqual(await runner.poll(origin, pair), { state: "approved", ...id, githubLogin: "machine-check" });
@@ -276,12 +276,9 @@ async function check() {
 		console.log("ok   session creation grant, kind isolation and one redacted refusal");
 		await refused(other.confirmMachine({ ...code, keyConfirmed: true }), "pairing_not_found");
 		await refused(other.setMachineSecrets({ machineId, send: false }), "machine_not_found");
-		await refused(
-			other.createSession({ profile: "docker-hardened", place: { kind: "machine", machineId } }),
-			"machine_not_found",
-		);
+		await refused(other.createSession({ place: { kind: "machine", machineId } }), "machine_not_found");
 		// Paired, but its runner has not reported yet: told so, not that the sandbox does not exist.
-		await assert.rejects(user.createSession({ profile: "docker-hardened", place: { kind: "machine", machineId } }), {
+		await assert.rejects(user.createSession({ place: { kind: "machine", machineId } }), {
 			code: "machine_not_connected",
 			message: /Linux arm64 machine \(012345\)/,
 		});
@@ -316,7 +313,7 @@ async function check() {
 		);
 		await eventually(async () => (await row()).warnings.some(w => w.kind === "outdated"));
 		assert.equal((await row()).runnerVersion, "0.3.12");
-		await assert.rejects(user.createSession({ profile: "docker-hardened", place: { kind: "machine", machineId } }), {
+		await assert.rejects(user.createSession({ place: { kind: "machine", machineId } }), {
 			code: "runner_outdated",
 			message: /^Update your runner on “Linux arm64 machine \(012345\)” to 0\.3\.13 or later/,
 		});
@@ -339,12 +336,9 @@ async function check() {
 		);
 		loginSocket.send({ ...runner.report, name: "F892B469D6C5" });
 		await eventually(async () => (await row()).name === "F892B469D6C5");
-		const renamedProfiles = (await row()).profiles;
-		assert.deepEqual(
-			renamedProfiles.map(p => p.id),
-			["docker-hardened"],
-		);
-		assert(renamedProfiles.every(p => p.details?.includes('your machine "Linux arm64 machine (f892b4)"')));
+		const renamed = (await row()).profile;
+		assert.equal(renamed?.id, "docker-hardened");
+		assert(renamed?.details?.includes('your machine "Linux arm64 machine (f892b4)"'));
 		assert.equal((await service().internalFacts()).name, "Linux arm64 machine (f892b4)");
 		loginSocket.send({ ...runner.report, freeDiskBytes: 123 });
 		await eventually(async () => (await row()).freeDiskBytes === 123);
@@ -396,12 +390,9 @@ async function check() {
 		loginSocket.send({ ...runner.report, claudeLogin: true, harnesses: [harness] });
 		await eventually(async () => (await service().internalFacts()).report?.claudeLogin === true);
 		const listed = await row();
-		assert.deepEqual(
-			listed.profiles.map(p => p.id),
-			["docker-hardened", "docker-hardened"],
-		);
-		assert(listed.profiles.every(p => p.available && p.details?.includes('your machine "Workshop"')));
-		const launched = await user.createSession({ profile: "docker-hardened", place: { kind: "machine", machineId } });
+		assert.equal(listed.profile?.id, "docker-hardened");
+		assert(listed.profile?.available && listed.profile.details?.includes('your machine "Workshop"'));
+		const launched = await user.createSession({ place: { kind: "machine", machineId } });
 		await user.saveAccountSecret({
 			name: "EXAMPLE_SETTING",
 			value: "fixture value",

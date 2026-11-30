@@ -17,7 +17,6 @@ import type {
 	ModelList,
 	PlanSubtask,
 	SandboxPlace,
-	SandboxProfileId,
 } from "../contract.js";
 import { DEFAULT_AGENT, usesAccountModels, windlassProvider } from "../sandbox/harnesses.js";
 import { type Connections, connectedDefault } from "../sandbox/connected-default.js";
@@ -40,7 +39,6 @@ export interface RunSettings extends ItemPlaceDefaults {
 	reviewEffort?: string | null;
 	model?: string | null;
 	effort?: string | null;
-	profile?: SandboxProfileId | null;
 	hostedSize?: HostedSize | null;
 	/**
 	 * Read from older filings and ignored: what pays is Pay with's answer at the turn (pay-with.ts), or a login kept on
@@ -61,7 +59,6 @@ interface RunValues {
 	agent: HarnessId;
 	model: string | null;
 	effort: string | null;
-	profile: SandboxProfileId | null;
 	size: HostedSize;
 	/** Where the turn's credential comes from, by the place alone: hosted (Pay with), the machine (Pay with or a login kept there), or Windlass's own. */
 	payer: CredentialSource | "windlass" | "unconfirmed";
@@ -75,18 +72,12 @@ export function runAgent(run: ResolvedRun) {
 	return { harness: run.agent, model: run.model ?? undefined, effort: run.effort ?? undefined };
 }
 
-/** A filed isolation belongs to the destination kind the owner chose. Older filings wrote it in both columns. */
+/** The context with the item at another place. */
 export function contextAtPlace(context: RunContext, place: DefaultPlace): RunContext {
 	const previous =
 		context.item?.place ?? context.repository?.place ?? context.account?.place ?? context.deployment?.place ?? "hosted";
 	const item = { ...context.item, place };
-	if ((previous === "hosted") !== (place === "hosted")) {
-		if (item.machineProfile === item.profile) {
-			if (place === "hosted") delete item.profile;
-			else delete item.machineProfile;
-		}
-		delete item.payer;
-	}
+	if ((previous === "hosted") !== (place === "hosted")) delete item.payer;
 	return { ...context, item };
 }
 
@@ -428,13 +419,11 @@ export function resolveRun(
 				effort: agent?.effort,
 				machineEffort: agent?.effort,
 				hostedSize: needs?.hostedSize,
-				profile: needs?.profile,
-				machineProfile: needs?.profile,
 			},
 		]);
 	}
 
-	// The final place selects the profile column. A machine model belongs to the agent in scope at its layer.
+	// A machine model belongs to the agent in scope at its layer.
 	const priority = [...layers].reverse();
 	const placeLayer = priority.find(([, settings]) => settings.place != null);
 	const planning = PLANNING_ROLES.has(role);
@@ -455,7 +444,6 @@ export function resolveRun(
 		agent,
 		model: null,
 		effort: null,
-		profile: null,
 		size: ITEM_HOSTED_SIZE,
 		payer: agent === "windlass" ? "windlass" : place === "hosted" ? "key" : "machine",
 	};
@@ -465,7 +453,6 @@ export function resolveRun(
 		agent: agentLayer?.[0] ?? "deployment",
 		model: "deployment",
 		effort: "deployment",
-		profile: "deployment",
 		size: "deployment",
 		payer: "deployment",
 	};
@@ -479,7 +466,6 @@ export function resolveRun(
 		layerAgent = layer.harness ?? layerAgent;
 		set("fallback", layer.placeFallback, source);
 		set("size", layer.hostedSize, source);
-		set("profile", place === "hosted" ? layer.profile : layer.machineProfile, source);
 		if (usesAccountModels(agent)) {
 			set("model", layer.model, source);
 			set("effort", planning ? (layer.reviewEffort ?? layer.effort) : layer.effort, source);

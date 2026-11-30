@@ -7,7 +7,7 @@
  * can read that file. The details are written for both (`withModelRelay`). web/src/api/mock.ts repeats
  * these texts for the web app's mock.
  *
- * `profilesFor` is the list a server on local Docker or on E2B offers: its one profile. Records saved with
+ * `profileFor` is the profile a server on local Docker or on E2B runs. Records saved with
  * a profile that confined commands are read as the place's profile (contract/profiles.ts, `readStored`).
  */
 
@@ -106,13 +106,13 @@ export function withModelRelay(profile: SandboxProfile, network: EgressMode = "o
  * reach E2B, and one on E2B makes no local containers, since a container on one server machine is out of
  * reach of the others.
  */
-export function profilesFor(
+export function profileFor(
 	provider: "docker" | "e2b",
 	network: EgressMode = "open",
 	modelRelay = false,
-): SandboxProfile[] {
+): SandboxProfile {
 	const profile = provider === "e2b" ? e2bProfile(network) : { ...DOCKER, layers: [...DOCKER.layers] };
-	return [modelRelay ? withModelRelay(profile, provider === "e2b" ? network : "open") : profile];
+	return modelRelay ? withModelRelay(profile, provider === "e2b" ? network : "open") : profile;
 }
 
 /**
@@ -126,6 +126,8 @@ export function initialSessionModes(
 	reported?: SessionMode[],
 ): Pick<SessionSummary, "mode" | "availableModes"> {
 	const machine = machineHarness(harness);
+	// An agent held to the platform's modes lists those, whatever was reported.
+	if (machine?.fixedModes) reported = [...machine.fixedModes];
 	const itemMode = fixed ? itemModeOf(harness) : undefined;
 	if (machine && itemMode !== undefined) return { mode: itemMode, availableModes: reported ?? [] };
 	const preferred =

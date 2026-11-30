@@ -11,7 +11,6 @@ import {
 	type RepositoryAutonomy,
 	type RepositoryDefaults,
 	HOSTED_SIZE_NAMES,
-	currentProfile,
 	readStored,
 	isHostedSize,
 } from "./contract.js";
@@ -19,7 +18,6 @@ import { startPlaceProblem } from "./start-place.js";
 
 const ACCOUNT = "account";
 /** What a saved start place on a machine keeps as its profile: the one a machine has. It marks the place as one chosen for personal launches too (`personalPlace`). */
-const MACHINE_START = "docker-hardened";
 const AUTONOMY_FIELDS = ["autoApprovePlans", "autoMergeSingles", "waitForCiOnEachPart"] as const;
 
 /** This module is bundled by the web app too, so it throws a plain error that the server's clientError turns into a `limit` refusal. */
@@ -98,10 +96,7 @@ export function cleanDefaults(
 		const place = input.startPlace;
 		const problem = place === null ? null : startPlaceProblem(place, machines);
 		if (problem) throw new DefaultsProblem("bad_input", problem);
-		change.item_place =
-			place?.kind === "machine"
-				? { place: { machine: place.machineId }, machineProfile: MACHINE_START }
-				: { place: place ? "hosted" : null, machineProfile: null };
+		change.item_place = { place: place?.kind === "machine" ? { machine: place.machineId } : place ? "hosted" : null };
 	}
 	for (const field of AUTONOMY_FIELDS) {
 		const value = input[field];
@@ -213,7 +208,6 @@ function migratedSettings(row: Record<string, unknown>, hadSettings: boolean, ad
 		: Object.fromEntries(
 				Object.entries({
 					...item,
-					profile: typeof row.profile === "string" ? currentProfile(row.profile) : row.profile,
 					model: row.model,
 					hostedSize: row.hosted_size,
 				}).filter(([, value]) => value != null),
@@ -221,32 +215,21 @@ function migratedSettings(row: Record<string, unknown>, hadSettings: boolean, ad
 	const start = readStored<StartPlace | null>(String(row.start_place ?? "null"));
 	if (start) {
 		const place = start.kind === "hosted" ? "hosted" : { machine: start.machineId };
-		const profile = start.kind === "machine" ? start.profile : null;
 		const samePlace = (a: ItemPlaceDefaults["place"], b: ItemPlaceDefaults["place"]) =>
 			a && b && typeof a === "object" && typeof b === "object" ? a.machine === b.machine : (a ?? null) === (b ?? null);
-		const unchanged =
-			!hadSettings ||
-			(samePlace(settings.place, item.place) && (settings.machineProfile ?? null) === (item.machineProfile ?? null));
-		if (samePlace(settings.place, place) && (!profile || settings.machineProfile === profile))
-			return JSON.stringify(settings);
-		if (
-			adoptStart &&
-			unchanged &&
-			(!settings.place || samePlace(settings.place, place)) &&
-			(!profile || !settings.machineProfile || settings.machineProfile === profile)
-		) {
-			settings.place = place;
-			if (profile) settings.machineProfile = profile;
-		} else settings.previousStartPlace = start;
+		if (samePlace(settings.place, place)) return JSON.stringify(settings);
+		const unchanged = !hadSettings || samePlace(settings.place, item.place);
+		if (adoptStart && unchanged && !settings.place) settings.place = place;
+		else settings.previousStartPlace = start;
 	}
 	return JSON.stringify(settings);
 }
 
+/** The saved place as the launch controls take it: there is one default place, for items and for agents a person starts. */
 function personalPlace(settings: ItemPlaceDefaults): StartPlace | undefined {
 	const place = settings.place;
 	if (place === "hosted") return { kind: "hosted" };
-	if (place && typeof place === "object" && settings.machineProfile)
-		return { kind: "machine", machineId: place.machine, profile: settings.machineProfile };
+	if (place && typeof place === "object") return { kind: "machine", machineId: place.machine };
 }
 
 export async function readDefaults(db: DefaultsDb, project: string): Promise<RepositoryDefaults> {
@@ -256,14 +239,17 @@ export async function readDefaults(db: DefaultsDb, project: string): Promise<Rep
 		`SELECT settings, screenshots, updated_at, ${AUTONOMY_FIELDS.join(", ")} FROM repository_defaults WHERE project=?`,
 		project,
 	);
-	const settings = readStored<Partial<RepositoryDefaults>>(row?.settings ?? "{}");
+	// `profile` and `machineProfile` are in rows saved while a profile was a choice: read and left out.
+	const {
+		profile: _profile,
+		machineProfile: _machineProfile,
+		...settings
+	} = readStored<Partial<RepositoryDefaults> & { profile?: unknown; machineProfile?: unknown }>(row?.settings ?? "{}");
 	return {
 		place: null,
 		harness: null,
-		machineProfile: null,
 		placeFallback: null,
 		screenshots: row?.screenshots === 1,
-		profile: null,
 		model: null,
 		hostedSize: null,
 		...settings,
@@ -281,7 +267,7 @@ export async function saveDefaults(
 	now: number,
 ): Promise<RepositoryDefaults> {
 	const { model, effort, reviewModel, reviewEffort, hostedSize } = change;
-	const patch = JSON.stringify({
+	const changed = JSON.stringify({
 		model,
 		effort,
 		reviewModel,
@@ -290,6 +276,9 @@ export async function saveDefaults(
 		previousStartPlace: change.previousStartPlace,
 		...change.item_place,
 	});
+	// A save also takes out the keys a row kept from when a profile was a choice, so that a row left with nothing goes.
+	const patch =
+		changed === "{}" ? changed : JSON.stringify({ ...JSON.parse(changed), profile: null, machineProfile: null });
 	const columns = (["screenshots", ...AUTONOMY_FIELDS] as const).filter(key => change[key] !== undefined);
 	if (patch !== "{}" || columns.length) {
 		if (project !== ACCOUNT)

@@ -104,7 +104,7 @@ import {
 	withSettingsKeys,
 } from "../../sandbox/harnesses.js";
 import { stepLimitNote } from "../../sandbox/platform-steps.js";
-import { commandSecrets, leftNote } from "../../sandbox/acp-servers.js";
+import { commandSecrets, leftNote, serverSecrets } from "../../sandbox/acp-servers.js";
 import { capabilitiesOf, harnessOf } from "../../sandbox/harness.js";
 import { privateSessionData } from "../../sandbox/session-data.js";
 import { sessionRepository } from "../../github/publish.js";
@@ -870,7 +870,7 @@ export async function checkHarness(
 			}));
 	const harness = harnessOf(layer, meta.harness ?? "windlass");
 	const caps = await harness.capabilities(sandbox);
-	const profile = layer.sandboxes.profile(meta.profile);
+	const profile = layer.sandboxes.profile();
 	const platformTool = (tool: (typeof caps.platformTools)[number]) => caps.platformTools.includes(tool);
 	// The plan critic needs the restricted Windlass profile. Every reviewer needs its filing tool.
 	if (
@@ -1575,11 +1575,17 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 	const ownServers =
 		takesServersInSessionNew(capabilitiesOf(meta.harness)) && turnTakesOwnServers({ planner, reviewer });
 	const egress = meta.place.kind === "hosted" ? layer.sandboxes.egress?.() : undefined;
-	// What the agent's commands get: the secrets for commands that this session was granted (`request_secret`), the
-	// repository's in a repository's session. A person's server reads its `${NAME}` from these and nothing more, so it
-	// holds no value the commands were not given (acp-servers.ts leaves out one that reads another).
+	// What a person's server reads as `${NAME}` (acp-servers.ts `serverSecrets`): of the turn's secrets, the
+	// repository's and the account's as Windlass is handed them, those for MCP servers only and those for commands
+	// that this session was granted (`request_secret`). A server that reads another is left out.
+	// What the agent's commands get: the secrets for commands that this session was granted, the repository's in a
+	// repository's session.
 	const forCommands = commandSecrets(
 		reviewer || meta.readiness ? [] : meta.repo ? held.opened : held.account,
+		held.requestedNames,
+	);
+	const forServers = serverSecrets(
+		reviewer || meta.readiness ? [] : [...held.opened, ...accountSecretsFor(held.account, held.opened)],
 		held.requestedNames,
 	);
 	// These agents take no marker: the text is labelled in the prompt, and the timeline says so once.
@@ -1589,7 +1595,7 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 		...(item && { unattended: true }),
 		...(ownServers && {
 			servers: held.servers,
-			serverValues: forCommands,
+			serverValues: forServers,
 			serverOutsideText: sessionHoldsOutsideText(meta),
 			// A reason that is the same every turn (a server set to be asked about) is said once a session.
 			onServerLeft: left => {

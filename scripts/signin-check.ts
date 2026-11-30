@@ -1479,7 +1479,7 @@ async function main(): Promise<void> {
 				"and it wakes with the account's models: they are served from the actor's storage, and Windlass is not asked again",
 				afterWake.source === "account" && afterWake.fetchedAt === lists[0]!.fetchedAt && standin.count("models") === 1,
 			);
-			const unknownModel = await caught(user.createSession({ profile: "docker-hardened", model: "gpt-6-sol" }));
+			const unknownModel = await caught(user.createSession({ model: "gpt-6-sol" }));
 			expect(
 				"a model the account does not offer is refused, though the platform's stand-in list has it",
 				(unknownModel as { code?: string } | null)?.code === "bad_model" && standin.count("models") === 1,

@@ -721,15 +721,8 @@ async function main(): Promise<void> {
 	});
 
 	await section("profiles", async () => {
-		const profiles = layer.sandboxes.profiles();
-		expect(
-			"one profile, available",
-			profiles.length === 1 && profiles[0]?.id === "docker-hardened" && profiles[0].available,
-		);
-		expect(
-			"every unavailable profile says why",
-			profiles.every(p => p.available || (p.unavailableReason ?? "").length > 20),
-		);
+		const profile = layer.sandboxes.profile();
+		expect("one profile, available", profile.id === "docker-hardened" && profile.available);
 		await throwsUserError("create() refuses another place's profile", () =>
 			layer.sandboxes.create({ uid, sessionId: "s", profile: "e2b-open" }),
 		);

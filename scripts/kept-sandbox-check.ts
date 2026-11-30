@@ -75,7 +75,7 @@ test("a hosted Claude Code prompt can use the place freed during a provider swee
 		key: "sk-ant-api03-" + randomBytes(32).toString("hex"),
 	});
 	assert.ok(key.ok);
-	const make = () => user.createSession({ profile: "e2b-open", harness: "claude" });
+	const make = () => user.createSession({ harness: "claude" });
 	const run = async (id: string) => {
 		const session = client.agentSession.get([uid, id], { params });
 		const { turn } = await session.prompt({ text: "plain" });

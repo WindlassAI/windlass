@@ -407,6 +407,10 @@ describe("the start composer's one-line tray", () => {
 		expect([...pop().querySelectorAll(".ui-menu-group-label b")].map(label => label.textContent)).toEqual(["Mode"]);
 		act(() => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 		open("where");
+		// What commands do at the chosen place is said once, as the menu's note: the profile's own line.
+		expect(pop().querySelector('[data-note="sandbox"]')?.textContent).toContain(
+			"Commands run freely and can reach the internet.",
+		);
 		expect(pop().querySelector('[data-value="platform"]')?.textContent).toContain("Small");
 		expect(pop().querySelector('[data-value="platform"]')?.textContent).not.toMatch(/Open|Strict/);
 		act(
@@ -1147,7 +1151,6 @@ it("opens an item's repository placement in the composer and honors an explicit 
 		place: { machine: "m_nas" },
 		harness: "claude",
 		reviewModel: "gpt-6-sol",
-		machineProfile: "docker-hardened",
 	});
 	root = createRoot(host);
 	act(() =>

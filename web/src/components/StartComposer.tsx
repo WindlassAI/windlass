@@ -1,4 +1,9 @@
-import { ACCOUNT_AGENTS, DEFAULT_AGENT, availableCatalog } from "../../../server/src/sandbox/harnesses.js";
+import {
+	ACCOUNT_AGENTS,
+	DEFAULT_AGENT,
+	availableCatalog,
+	machineHarness,
+} from "../../../server/src/sandbox/harnesses.js";
 import { resolveStartPlace } from "../../../server/src/start-place";
 import { connectedDefault } from "../../../server/src/sandbox/connected-default.js";
 import { checkRunPlace } from "../../../server/src/factory/default-place";
@@ -11,7 +16,6 @@ import {
 	MAX_ACCEPTANCE_CRITERIA,
 	MAX_ITEM_BODY_CHARS,
 	MAX_NOTE_CHARS,
-	CODEX_MODE,
 	MAX_PROMPT_CHARS,
 	MAX_TITLE_CHARS,
 	USAGE_LOW_SHARE,
@@ -556,13 +560,14 @@ export function StartComposer({
 	const placeProblem = startPlace
 		? startPlace.notes.join(" ") || null
 		: (destination?.wait ?? (chosenMachine && why(chosenMachine)) ?? null);
-	const placeProfiles = chosenMachine ? chosenMachine.profiles : (info?.profiles ?? []);
+	// The place's one profile: the machine's, or Hosted's.
+	const placeProfile = (chosenMachine ? chosenMachine.profile : info?.profile) ?? null;
 	const wantedHarness =
 		harnessChoice ?? (item ? (destination?.harness ?? DEFAULT_AGENT) : (sessionDefault?.harness ?? defaultRun.agent));
-	const hostedProfile = placeProfiles.find(p => p.available && p.platformKeys);
+	const hostedKeys = info?.profile.available === true && info.profile.platformKeys === true;
 	const plansAllowed = connectionRead.inputs?.plans.allowed ?? false;
 	const hostedProblem = (id: Exclude<HarnessId, "windlass">) =>
-		hostedPickerProblem(id, keys, !!hostedProfile, plansAllowed, connectionRead.reading);
+		hostedPickerProblem(id, keys, hostedKeys, plansAllowed, connectionRead.reading);
 	/** Why an agent cannot do this work on a machine, in the isolation named or in any, as the server would say it. */
 	const machineProblemOf = item ? itemAgentProblem : sessionAgentProblem;
 	/** Why an agent cannot be used at the chosen place; null when it can. */
@@ -579,8 +584,8 @@ export function StartComposer({
 		connectionRead.inputs,
 		placeRun ? runsOnMachine(placeRun) : chosenMachine !== null,
 	);
-	const placedRepository = startingChoices(saved.defaults, info, windlassList);
-	const placedAccount = startingChoices(account.settings?.defaults ?? null, info, windlassList, "account");
+	const placedRepository = startingChoices(saved.defaults, windlassList);
+	const placedAccount = startingChoices(account.settings?.defaults ?? null, windlassList, "account");
 	const placedDefaults = layerChoices(placedRepository, placedAccount);
 	const paidBy = other && payerInputs ? paidByWords(harness, chosenMachine ?? "hosted", payerInputs) : null;
 	const sizes =
@@ -639,11 +644,8 @@ export function StartComposer({
 	const itemRun = item ? runOf(modelLayers, itemRole) : null;
 	const planning = item && itemRole === "part" ? runOf(modelLayers, "planner") : null;
 
-	// A place has one profile: the machine's, or Hosted's (for another agent, the one plans and keys reach).
-	const profile =
-		other && !chosenMachine
-			? (hostedProfile?.id ?? null)
-			: (placeProfiles.find(candidate => candidate.available)?.id ?? null);
+	// Whether a sandbox can be made at the place now (for another agent on Hosted: one plans and keys reach).
+	const chosenProfile = placeProfile?.available && (chosenMachine || !other || hostedKeys) ? placeProfile : null;
 	// Plan first was chosen, and the agent chosen cannot build its parts: the item is filed as Quick, and says so.
 	const quickNote =
 		item && partProblem && info?.items?.orchestrate && itemMode === "orchestrate"
@@ -666,9 +668,9 @@ export function StartComposer({
 		(planning && usesAccountModels(planning.agent) ? windlassProblem(payerInputs, planning.model, onMachine) : null);
 	const wantedEffort = usedEffort || (resolvedAgent.agent === harness ? (resolvedAgent.effort ?? "") : "");
 	const effort = efforts.includes(wantedEffort) ? wantedEffort : "";
-	const chosenProfile = placeProfiles.find(candidate => candidate.id === profile) ?? null;
 	const launch = launchModes(harness, chosenProfile);
-	const reportedModes = harness === "codex" && chosenProfile ? [CODEX_MODE] : options.modes;
+	const fixedModes = machineHarness(harness)?.fixedModes;
+	const reportedModes = fixedModes && chosenProfile ? [...fixedModes] : options.modes;
 	const modes =
 		launch && other && reportedModes?.length
 			? {
@@ -729,7 +731,7 @@ export function StartComposer({
 		return () => clearTimeout(timer);
 	}, [settled]);
 	const canCreate =
-		!item && !reading && defaultReads.problem === null && profile !== null && !repoInvalid && busy === null;
+		!item && !reading && defaultReads.problem === null && chosenProfile !== null && !repoInvalid && busy === null;
 	const task = prompt.trim();
 	const maxChars = item ? MAX_ITEM_BODY_CHARS : MAX_PROMPT_CHARS;
 	const tooLong = prompt.length > maxChars;
@@ -763,7 +765,7 @@ export function StartComposer({
 	const asked = useRef<Submission | null>(null);
 
 	const start = async (send: boolean) => {
-		if (!canCreate || profile === null || tooLong) return;
+		if (!canCreate || chosenProfile === null || tooLong) return;
 		setOpen(null);
 		setError(null);
 		setBusy("creating");
@@ -1087,7 +1089,7 @@ export function StartComposer({
 		</div>
 	);
 	/** Whether the place has a sandbox the agent chosen can use: hosted, for another agent, where plans and keys reach. */
-	const hasAvailableProfile = profile !== null;
+	const hasAvailableProfile = chosenProfile !== null;
 	// Amber only where something needs doing now.
 	const sandboxWarn = defaultsErrors.length > 0 || !hasAvailableProfile;
 	// The hosted sizes, also while a machine is chosen: picking one moves the agent to hosted.
@@ -1246,6 +1248,15 @@ export function StartComposer({
 				</>
 			) : undefined,
 		groups: [...whereChoices, { id: "repository", label: "Repository", items: [repoRow] }],
+		// What commands do at the chosen place, said once: the profile's own line (`SandboxProfile.summary`).
+		footer: placeProfile ? (
+			<p className="ui-menu-note" data-note="sandbox">
+				{placeProfile.summary}{" "}
+				<a className="link" {...linkProps({ name: "docs", slug: "security" })}>
+					How sandboxes are isolated
+				</a>
+			</p>
+		) : undefined,
 	};
 	let placeName = "Hosted";
 	if (chosenMachine) placeName = machineLabel(chosenMachine);
@@ -1661,7 +1672,6 @@ export function StartComposer({
 				<SecretsField
 					repositoryId={chosen.repository.id}
 					repository={repositoryName(chosen.repository)}
-					profile={profile}
 					disabled={busy !== null}
 				/>
 			) : null}
@@ -2072,7 +2082,6 @@ export function StartComposer({
 												: undefined
 									}
 									data-value={placeName}
-									data-sandbox={chosenProfile?.id ?? "none"}
 									data-repo={repoValue}
 								/>
 							)}

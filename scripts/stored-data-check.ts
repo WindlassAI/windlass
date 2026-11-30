@@ -64,7 +64,8 @@ test("C1 upgrades defaults across skipped releases, preserving rows and filling 
 		await userSchema.onMigrate(db as never);
 		const account = await readAccountDefaults(db),
 			repo = await readDefaults(db, "github:1");
-		assert.deepEqual([account.model, account.profile, account.updatedAt], ["filed-model", "docker-hardened", 19]);
+		// The profile a row was saved with is read and left out: a place has one.
+		assert.deepEqual([account.model, "profile" in account, account.updatedAt], ["filed-model", false, 19]);
 		assert.deepEqual(
 			[repo.model, repo.updatedAt, repo.hostedSize, repo.autoMergeSingles, repo.screenshots, repo.waitForCiOnEachPart],
 			["repo-model", 20, "small", true, true, undefined],
@@ -120,8 +121,8 @@ for (const previouslyMigrated of [false, true])
 			const account = await readAccountDefaults(db),
 				repo = await readDefaults(db, "github:1");
 			assert.deepEqual(
-				[account.place, account.startPlace, account.machineProfile],
-				[{ machine: "mac" }, startNow, startNow.profile],
+				[account.place, account.startPlace, "machineProfile" in account],
+				[{ machine: "mac" }, { kind: "machine", machineId: "mac" }, false],
 			);
 			assert.deepEqual([repo.place, repo.previousStartPlace], ["hosted", startNow]);
 		}
@@ -175,7 +176,6 @@ const oldPolicy = {
 	place: { machine: "mac" },
 	placeFallback: "wait",
 	harness: "claude",
-	machineProfile: "docker-hardened",
 };
 const auth = { key: ["owner", "i_filed"], conn: { params: { token: issueServiceToken() } } };
 
@@ -229,8 +229,8 @@ test("C2 wakes an old pending builder with its filed policy, and Pay with decide
 	assert.deepEqual(job!.context, loaded.context);
 	const run = resolveRun(job!.context, job!.role);
 	assert.deepEqual(
-		[job!.role, run.agent, run.model, run.effort, run.profile, run.size, run.place],
-		["builder", "claude", "opus", "high", "docker-hardened", "small", oldPolicy.place],
+		[job!.role, run.agent, run.model, run.effort, run.size, run.place],
+		["builder", "claude", "opus", "high", "small", oldPolicy.place],
 	);
 	// An item filed before Pay with is not asked who pays: the turn's start decides (pay-with.ts).
 	assert.doesNotMatch(checkRunPlace(run, []).wait ?? "", /payer|sign-in/);
@@ -261,15 +261,15 @@ test("C2 resumes a pre-resolver Plan-first job on its available machine", async 
 			machineId: "mac",
 			name: "Mac",
 			status: "online",
-			profiles: [{ id: "docker-hardened", available: true }],
+			profile: { id: "docker-hardened", available: true },
 			warnings: [],
 			sandboxes: [],
 		},
 	];
 	const destination = checkRunPlace(run, inventory as never);
 	assert.deepEqual(
-		[run.agent, run.model, destination.place, destination.profile, destination.wait],
-		["windlass", "filed-planner", machine, "docker-hardened", undefined],
+		[run.agent, run.model, destination.place, destination.wait],
+		["windlass", "filed-planner", machine, undefined],
 	);
 	const ready = advance(loaded, {
 		kind: "default_place_ready",

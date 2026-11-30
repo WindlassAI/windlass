@@ -1,6 +1,6 @@
 /** How the list of agents is grouped and folded, which pull requests a repository's page lists, and what a new agent on a repository starts with. */
 import { describe, expect, it } from "vitest";
-import type { ItemFeed, ItemSummary, ModelList, PlatformInfo, SessionRepository, SessionSummary } from "@contract";
+import type { ItemFeed, ItemSummary, ModelList, SessionRepository, SessionSummary } from "@contract";
 import { itemFeed } from "../../../server/src/item-pages";
 import { MAX_TITLE_CHARS } from "@contract";
 import { sessionCapabilities } from "../../../server/src/sandbox/harnesses.js";
@@ -210,7 +210,6 @@ describe("a repository's page", () => {
 });
 
 describe("what a new agent on a repository starts with", () => {
-	const info: Pick<PlatformInfo, "profiles"> = { profiles: [] };
 	const plan = (source: ModelList["source"] = "account"): ModelList => ({
 		source,
 		models: ["gpt-6.1-sol", "gpt-6-luna"].map(id => ({ id, name: null, efforts: ["low"] })),
@@ -218,22 +217,16 @@ describe("what a new agent on a repository starts with", () => {
 		fetchedAt: source === "account" ? 1 : null,
 	});
 	const models = plan();
-	const saved = (model: string | null) => ({ profile: null, model, updatedAt: 1 });
+	const saved = (model: string | null) => ({ model, updatedAt: 1 });
 
 	it("is the repository's default model where the user's list still has it", () => {
-		const choices = startingChoices(saved("gpt-6-luna"), info, models);
+		const choices = startingChoices(saved("gpt-6-luna"), models);
 		expect(choices).toEqual({ model: "gpt-6-luna", ignored: { model: null } });
 		expect(startingModel("", choices, models)).toBe("gpt-6-luna");
 	});
 
-	it("reads no sandbox from saved defaults: a place has one", () => {
-		const choices = startingChoices({ profile: "docker-hardened", model: "gpt-6-luna", updatedAt: 1 }, info, models);
-		expect(choices).not.toHaveProperty("profile");
-		expect(choices.ignored).not.toHaveProperty("profile");
-	});
-
 	it("leaves out a default model the list no longer has, and says so", () => {
-		const gone = startingChoices(saved("gpt-5.5-terra"), info, models);
+		const gone = startingChoices(saved("gpt-5.5-terra"), models);
 		expect(gone.model).toBeNull();
 		expect(gone.ignored.model).toContain("GPT-5.5 Terra");
 		// The form then starts where it would without a default.
@@ -241,26 +234,26 @@ describe("what a new agent on a repository starts with", () => {
 	});
 
 	it("lets the user's own choice in the form come first, for that agent", () => {
-		const choices = startingChoices(saved("gpt-6-luna"), info, models);
+		const choices = startingChoices(saved("gpt-6-luna"), models);
 		expect(startingModel("gpt-6.1-sol", choices, models)).toBe("gpt-6.1-sol");
 		// A choice that cannot be used is no choice.
 		expect(startingModel("gpt-3", choices, models)).toBe("gpt-6-luna");
 	});
 
 	it("goes by the repository's default, then the account's, then the list's", () => {
-		const account = startingChoices(saved("gpt-6-luna"), info, models, "account");
+		const account = startingChoices(saved("gpt-6-luna"), models, "account");
 		// A repository that says nothing leaves the model to the account.
-		expect(layerChoices(startingChoices(null, info, models), account)).toEqual({
+		expect(layerChoices(startingChoices(null, models), account)).toEqual({
 			model: "gpt-6-luna",
 			from: { model: "account" },
 		});
-		const own = layerChoices(startingChoices(saved("gpt-6.1-sol"), info, models), account);
+		const own = layerChoices(startingChoices(saved("gpt-6.1-sol"), models), account);
 		expect(own).toEqual({ model: "gpt-6.1-sol", from: { model: "repository" } });
 		expect(startingModel("", own, models)).toBe("gpt-6.1-sol");
 		// The user's own choice in the form comes before both.
 		expect(startingModel("gpt-6-luna", own, models)).toBe("gpt-6-luna");
 		// Without either, the list's default.
-		const none = layerChoices(startingChoices(null, info, models), startingChoices(null, info, models, "account"));
+		const none = layerChoices(startingChoices(null, models), startingChoices(null, models, "account"));
 		expect(none.from).toEqual({ model: null });
 		expect(startingModel("", none, models)).toBe("gpt-6.1-sol");
 	});
@@ -269,46 +262,46 @@ describe("what a new agent on a repository starts with", () => {
 		const nova = saved("gpt-7-nova");
 		// The plan's list has another default than its first model: that one is what a launch starts on.
 		const luna = { ...models, defaultModel: "gpt-6-luna" };
-		expect(startingModel("", startingChoices(null, info, luna), luna)).toBe("gpt-6-luna");
+		expect(startingModel("", startingChoices(null, luna), luna)).toBe("gpt-6-luna");
 		// A stand-in may lack a model the plan has: the default is left out for now, and the sentence says why.
-		expect(startingChoices(nova, info, plan("unavailable")).ignored.model).toBe(
+		expect(startingChoices(nova, plan("unavailable")).ignored.model).toBe(
 			"The default model, GPT-7 Nova, is not in the list that stands in for your plan's models, so it is ignored for now.",
 		);
-		expect(startingChoices(nova, info, plan("signed-out"), "account").ignored.model).toMatch(
+		expect(startingChoices(nova, plan("signed-out"), "account").ignored.model).toMatch(
 			/^Your account's default model, GPT-7 Nova, is not in the list that stands in/,
 		);
-		expect(startingChoices(nova, info, plan("demo")).ignored.model).toBe(
+		expect(startingChoices(nova, plan("demo")).ignored.model).toBe(
 			"The default model, GPT-7 Nova, is not offered here any more, so it is ignored.",
 		);
 		// Until the list is read nothing is said of the model.
-		const early = startingChoices(nova, info, null);
+		const early = startingChoices(nova, null);
 		expect(early).toEqual({ model: null, ignored: { model: null } });
 		expect(startingModel("gpt-7-nova", early, null)).toBe("gpt-7-nova");
 		expect(startingModel("", early, null)).toBe("");
 	});
 
 	it("passes over a default that cannot be used, of the repository or of the account, and says whose it was", () => {
-		const account = startingChoices(saved("gpt-5.5-terra"), info, models, "account");
+		const account = startingChoices(saved("gpt-5.5-terra"), models, "account");
 		expect(account.model).toBeNull();
 		expect(account.ignored.model).toBe(
 			"Your account's default model, GPT-5.5 Terra, is not among the models your ChatGPT plan offers now, so it is ignored.",
 		);
 		// A provider's model whose key was removed: its key is the reason, not the ChatGPT plan.
-		const keyGone = startingChoices(saved("openai/gpt-5.5"), info, models);
+		const keyGone = startingChoices(saved("openai/gpt-5.5"), models);
 		expect(keyGone.ignored.model).toBe(
 			"The default model, GPT-5.5, is not in your checked OpenAI models. Add or check your OpenAI key on Connections. It is ignored until then.",
 		);
 		// The repository's usable default stands over the account's unusable one.
-		expect(layerChoices(startingChoices(saved("gpt-6-luna"), info, models), account)).toEqual({
+		expect(layerChoices(startingChoices(saved("gpt-6-luna"), models), account)).toEqual({
 			model: "gpt-6-luna",
 			from: { model: "repository" },
 		});
 	});
 
 	it("is the default of the user's models without defaults, and nothing before the list is known", () => {
-		const none = startingChoices(null, info, models);
+		const none = startingChoices(null, models);
 		expect(startingModel("", none, models)).toBe("gpt-6.1-sol");
-		expect(startingChoices(saved("gpt-6-luna"), null, null)).toEqual(none);
+		expect(startingChoices(saved("gpt-6-luna"), null)).toEqual(none);
 		expect(startingModel("", none, null)).toBe("");
 	});
 });
@@ -440,8 +433,8 @@ describe("a saved model under a stand-in list", () => {
 			defaultModel: "gpt-6.1-sol",
 			models: [{ id: "gpt-6.1-sol", name: null, efforts: ["high"] }],
 		};
-		const saved = { profile: null, model: "gpt-real-7", updatedAt: 1 };
-		const choices = startingChoices(saved, null, standIn);
+		const saved = { model: "gpt-real-7", updatedAt: 1 };
+		const choices = startingChoices(saved, standIn);
 		expect([choices.model, choices.ignored.model]).toEqual(["gpt-real-7", null]);
 		expect(startingModel("", choices, standIn)).toBe("gpt-real-7");
 	});

@@ -74,7 +74,7 @@ import {
 	queueChanged,
 } from "./user-items.js";
 import type { EnvironmentPlace, EnvironmentSchedule, RepositoryEnvironments } from "../contract.js";
-import { CODEX_MODE, ENVIRONMENT_SCHEDULES, NEW_SERVER_UNASKED, readStored } from "../contract.js";
+import { ENVIRONMENT_SCHEDULES, NEW_SERVER_UNASKED, readStored } from "../contract.js";
 import {
 	HOSTED_SIZE_NAMES,
 	HOSTED_SIZES,
@@ -1004,7 +1004,7 @@ async function accountView(db: RawAccess): Promise<AccountSettings> {
 	return {
 		defaults,
 		servers: servers.map(server => listedServer(server, secrets)),
-		serverReach: personalServerReach(sandboxes.profiles(), sandboxes.egress?.()),
+		serverReach: personalServerReach(sandboxes.profile(), sandboxes.egress?.()),
 		limits: {
 			servers: MAX_PERSONAL_SERVERS,
 			definitionBytes: MAX_SERVER_DEFINITION_BYTES,
@@ -1262,8 +1262,6 @@ async function makeSession(
 	// The ACP agent's record; null for Windlass.
 	const acp = machineHarness(harness);
 	const caps = capabilitiesOf(harness);
-	// An ACP agent held to modes of the platform's (Codex's one, contract/profiles.ts).
-	const fixedModes = acp?.capabilities.modes === "fixed";
 	let repoUrl = cleanRepoUrl(input.repoUrl);
 	const givenTitle = input.title === undefined || input.title === null ? null : cleanTitle(input.title);
 	// A setup command is saved for a repository of the GitHub connection, and is checked before GitHub is asked anything.
@@ -1325,7 +1323,6 @@ async function makeSession(
 		if (repoUrl && place.kind === "hosted" && (await getLayer()).sandboxes.egress?.() === "none")
 			throw new UserError(HOSTED_OFFLINE_REPOSITORY, { code: "bad_input" });
 		const offered = machine?.harnesses?.find(entry => entry.id === harness);
-		const profiles = machine ? machine.profiles : (await getLayer()).sandboxes.profiles();
 		// A hosted agent's own model list comes from the checks of the plans and keys that can pay for it (`hostedCatalog`).
 		const credentials =
 			place.kind === "hosted" && caps.models === "harness" ? (await connections()).credentials : undefined;
@@ -1345,7 +1342,11 @@ async function makeSession(
 			role: item ? "quick" : "session",
 			place: machine
 				? { kind: "machine", machine }
-				: { kind: "hosted", profiles, agentScreenshots: config.hostedAgentScreenshots },
+				: {
+						kind: "hosted",
+						profile: (await getLayer()).sandboxes.profile(),
+						agentScreenshots: config.hostedAgentScreenshots,
+					},
 			credentials: windlass ?? credentialsOf(credentials ?? []),
 			repo: false,
 		});
@@ -1364,7 +1365,7 @@ async function makeSession(
 		if (offered?.optionsDigest && !catalog)
 			throw new UserError("The machine’s current model list could not be read. Try again.", { code: "bad_input" });
 		const options = credentials ? hostedCatalog(harness, credentials) : availableCatalog(catalog ?? undefined, offered);
-		const modes = initialSessionModes(harness, !!item, fixedModes ? [CODEX_MODE] : options?.modes);
+		const modes = initialSessionModes(harness, !!item, options?.modes);
 		if (input.mode !== undefined) {
 			if (
 				typeof input.mode !== "string" ||
@@ -1486,8 +1487,7 @@ async function makeSession(
 			...(machine ? { machineName: machine.name } : {}),
 			profile: summary.profile,
 			// An item's session takes its profile's mode for its agent in the actor (`itemModeOf`): none is passed for it.
-			...(!item && { mode: fixedModes ? modes.mode : input.mode }),
-			...(fixedModes && { codexModes: modes.availableModes }),
+			...(!item && { mode: modes.mode }),
 			...(options && { harnessOptions: options }),
 			model,
 			repoUrl,
@@ -1657,19 +1657,16 @@ async function assessRepository(
 		const at = destination.place.kind;
 		const run = runFor(layers, "setup", await modelsOf(c, profile.demo, { onMachine: at === "machine" }), at);
 		const agent = run.agent;
-		let profileId = destination.profile;
 		if (destination.place.kind === "hosted") {
 			// Whether the agent can set up there (availability.ts), in Hosted's one profile.
 			const verdict = availability({
 				agent,
 				role: "setup",
-				place: { kind: "hosted", profiles: (await getLayer()).sandboxes.profiles() },
+				place: { kind: "hosted", profile: (await getLayer()).sandboxes.profile() },
 				credentials: credentialsOf(hosted),
 			});
 			if (!verdict.ok) throw new UserError(refusalText(verdict), { code: REFUSAL_CODES[verdict.code] });
-			profileId = verdict.profile;
 		}
-		if (!profileId) throw new UserError("The usual place for this repository is unavailable.", { code: "bad_profile" });
 		let draft: DraftRequest | undefined;
 		if (selected) {
 			const { notes, publication } = await setupKnowledge(c.db, profile.uid, project);
@@ -1725,7 +1722,6 @@ async function assessRepository(
 			{
 				repository: { id },
 				place: destination.place,
-				profile: profileId,
 				// Named, so the session never takes a default of its own.
 				harness: run.agent,
 				...(run.sources.size !== "deployment" && destination.place.kind === "hosted" && { hostedSize: run.size }),
@@ -1767,7 +1763,6 @@ function environmentHost(c: EnvironmentCtx): EnvironmentHost {
 			const { sandboxes } = await getLayer();
 			const offered = hostedSizesForPlan(sandboxes.sizes?.() ?? [], accountLimits(c.vars.items.limits).plan);
 			const deployment = {
-				profile: sandboxes.profiles().find(p => p.available)?.id,
 				hostedSize: deploymentSize(offered.map(s => s.id)),
 			};
 			return {
@@ -1775,6 +1770,7 @@ function environmentHost(c: EnvironmentCtx): EnvironmentHost {
 				checks: (await readChecks(c.db, project)).checks,
 				secrets: n,
 				deployment,
+				...(sandboxes.profile().available && { hosted: sandboxes.profile().id }),
 				account: await readAccountDefaults(c.db),
 				defaults: await readDefaults(c.db, project),
 				label: label?.label ?? project,
@@ -2937,7 +2933,7 @@ export const user = actor({
 				!builder?.item ||
 				builder.item.role === "reviewer" ||
 				!builder.repository ||
-				!criticAllowed(builder.place, (await getLayer()).sandboxes.profile(builder.profile))
+				!criticAllowed(builder.place)
 			)
 				// The second check of a plan runs hosted, in the critic's restricted reviewer session.
 				throw new UserError(

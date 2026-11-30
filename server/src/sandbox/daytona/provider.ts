@@ -119,21 +119,19 @@ export class DaytonaProvider implements HostedSandboxProvider {
 		this.version = settings.windlassVersion;
 	}
 
-	profiles(): SandboxProfile[] {
-		return [
-			{
-				id: "daytona",
-				summary: openLine("open"),
-				details:
-					"Commands run directly in a private Daytona Linux VM with network access. " +
-					relayPlaceholderSentences("Commands", "VM"),
-				layers: ["Private Daytona Linux VM, commands run as a non-root user"],
-				commandNetwork: true,
-				modelRelay: true,
-				platformKeys: true,
-				available: true,
-			},
-		];
+	profile(): SandboxProfile {
+		return {
+			id: "daytona",
+			summary: openLine("open"),
+			details:
+				"Commands run directly in a private Daytona Linux VM with network access. " +
+				relayPlaceholderSentences("Commands", "VM"),
+			layers: ["Private Daytona Linux VM, commands run as a non-root user"],
+			commandNetwork: true,
+			modelRelay: true,
+			platformKeys: true,
+			available: true,
+		};
 	}
 	private rate(size: HostedSize) {
 		const spec = HOSTED_SIZE_SPECS[size],

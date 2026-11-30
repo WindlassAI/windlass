@@ -14,7 +14,7 @@ import {
 } from "../../../server/src/personal-servers";
 import { personalServerReach } from "../../../server/src/server-question";
 import { PlatformError } from "./client";
-import { MOCK_E2B_PROFILES, MOCK_PROFILES, createMockClient, mockCleanServer, mockPersonalReach } from "./mock";
+import { MOCK_E2B_PROFILE, MOCK_PROFILE, createMockClient, mockCleanServer, mockPersonalReach } from "./mock";
 import { withChatgpt } from "../test/connected";
 
 const ada = {
@@ -121,24 +121,22 @@ describe("the mock's rules for a server of the user's own", () => {
 	});
 
 	it("says what such a server can reach in the words the server says it in, for every sandbox", () => {
-		const profiles: SandboxProfile[] = [...MOCK_PROFILES, ...MOCK_E2B_PROFILES];
-		expect(profiles.filter(profile => profile.available).map(mockPersonalReach)).toEqual(personalServerReach(profiles));
+		const profiles: SandboxProfile[] = [MOCK_PROFILE, MOCK_E2B_PROFILE];
+		for (const profile of profiles) expect(mockPersonalReach(profile)).toEqual(personalServerReach(profile));
 	});
 });
 
 describe("the mock's account settings", () => {
-	it("starts with nothing saved, and says what a server would reach in each sandbox the deployment can run", async () => {
+	it("starts with nothing saved, and says what a server would reach in the deployment's sandbox", async () => {
 		const mock = make();
 		const settings = await mock.user(ada).account();
 		expect(settings).toMatchObject({
-			defaults: { profile: null, model: null, updatedAt: null },
+			defaults: { model: null, updatedAt: null },
 			servers: [],
 			limits: { servers: MAX_PERSONAL_SERVERS, secrets: MAX_ACCOUNT_SECRETS },
 		});
-		expect(settings.serverReach.map(reach => reach.profile)).toEqual(
-			MOCK_PROFILES.filter(profile => profile.available).map(profile => profile.id),
-		);
-		expect(settings.serverReach[0]?.command).toContain("as the agent's commands do here");
+		expect(settings.serverReach).toEqual(personalServerReach({ ...MOCK_PROFILE, platformKeys: true }));
+		expect(settings.serverReach.command).toContain("as the agent's commands do here");
 		expect((await mock.user(ada).accountSecrets()).secrets).toEqual([]);
 		mock.dispose();
 	});
@@ -146,22 +144,17 @@ describe("the mock's account settings", () => {
 	it("saves the defaults field by field, reads no sandbox a client still sends, and refuses a model that is not the user's", async () => {
 		const mock = make();
 		const user = mock.user(ada);
-		// A place has one sandbox, so a `profile` is not read: not saved, and not refused either.
-		expect(await user.saveAccountDefaults({ profile: "docker-hardened" })).toMatchObject({
-			profile: null,
-			model: null,
-		});
-		expect(await user.saveAccountDefaults({ profile: "daytona" })).toMatchObject({ profile: null, model: null });
-		expect(await user.saveAccountDefaults({ model: "gpt-6-luna" })).toMatchObject({
-			profile: null,
-			model: "gpt-6-luna",
-		});
+		// A place has one sandbox, so a `profile` a client still sends is not read: not saved, and not refused either.
+		const named = await user.saveAccountDefaults({ profile: "docker-hardened" } as never);
+		expect(named).not.toHaveProperty("profile");
+		expect(named.model).toBeNull();
+		expect(await user.saveAccountDefaults({ model: "gpt-6-luna" })).toMatchObject({ model: "gpt-6-luna" });
 		expect((await refusal(user.saveAccountDefaults({ model: "gpt-3" }))).reason).toBe("bad_model");
 		// A refused save changed nothing, and a repository's defaults are its own.
-		expect((await user.account()).defaults).toMatchObject({ profile: null, model: "gpt-6-luna" });
+		expect((await user.account()).defaults).toMatchObject({ model: "gpt-6-luna" });
 		expect((await user.repository(7101)).defaults).toMatchObject({ model: "gpt-6-luna" });
-		expect((await user.repository(7110)).defaults).toMatchObject({ profile: null, model: null });
-		expect(await user.saveAccountDefaults({ model: null })).toEqual({ profile: null, model: null, updatedAt: null });
+		expect((await user.repository(7110)).defaults).toMatchObject({ model: null });
+		expect(await user.saveAccountDefaults({ model: null })).toEqual({ model: null, updatedAt: null });
 		mock.dispose();
 	});
 
@@ -416,14 +409,14 @@ describe("the mock's Windlass launch and turn, as the server judges them", () =>
 
 	it("refuses Windlass at launch with nothing connected, and with plans off and no key, naming no model", async () => {
 		const nothing = createMockClient({ pace: 0 });
-		await expect(nothing.user(off).createSession({ profile: "docker-windlass-sandbox" })).rejects.toMatchObject({
+		await expect(nothing.user(off).createSession({})).rejects.toMatchObject({
 			reason: "harness_signed_out",
 			message: "Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key on Connections.",
 		});
 		nothing.dispose();
 		const plansOff = createMockClient({ pace: 0, plansOff: true });
 		plansOff.mockChatgpt(off);
-		await expect(plansOff.user(off).createSession({ profile: "docker-windlass-sandbox" })).rejects.toMatchObject({
+		await expect(plansOff.user(off).createSession({})).rejects.toMatchObject({
 			reason: "harness_signed_out",
 			message: expect.stringMatching(/^Your ChatGPT plan isn't enabled for hosted runs on this account\./),
 		});
@@ -436,12 +429,12 @@ describe("the mock's Windlass launch and turn, as the server judges them", () =>
 		const plansOff = createMockClient({ pace: 0, plansOff: true });
 		plansOff.mockChatgpt(off);
 		await plansOff.user(off).saveModelProvider({ provider: "anthropic", key: anthropicKey });
-		const placed = await plansOff.user(off).createSession({ profile: "docker-windlass-sandbox" });
+		const placed = await plansOff.user(off).createSession({});
 		expect(placed.model).toMatch(/^anthropic\//);
 		plansOff.dispose();
 		const keyOnly = createMockClient({ pace: 0 });
 		await keyOnly.user(off).saveModelProvider({ provider: "anthropic", key: anthropicKey });
-		const made = await keyOnly.user(off).createSession({ profile: "docker-windlass-sandbox" });
+		const made = await keyOnly.user(off).createSession({});
 		expect(made.model).toMatch(/^anthropic\//);
 		// And its turn on that model starts.
 		await expect(keyOnly.session(off, made.id).prompt({ text: "Go on." })).resolves.toBeDefined();
@@ -450,7 +443,7 @@ describe("the mock's Windlass launch and turn, as the server judges them", () =>
 
 	it("refuses a turn whose model nothing pays for in the launch check's words", async () => {
 		const mock = withChatgpt(createMockClient({ pace: 0 }));
-		const made = await mock.user(off).createSession({ profile: "docker-windlass-sandbox" });
+		const made = await mock.user(off).createSession({});
 		// A provider's model without its key: the same sentence the server's turn gives (`windlassRefusal`).
 		await expect(
 			mock.session(off, made.id).prompt({ text: "Go on.", model: "google/gemini-2.5-flash" }),

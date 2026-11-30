@@ -45,17 +45,17 @@ describe("the mock's machines", () => {
 		mock.dispose();
 	});
 
-	it("lists each machine's sandboxes as its runner reported them, none before it reported", async () => {
+	it("lists each machine's one sandbox as its runner reported it, none before it reported", async () => {
 		const profiles = async (state: (typeof MOCK_MACHINE_STATES)[number]) => {
 			const mock = make(state);
 			const list = await mock.user(auth).machines();
 			mock.dispose();
-			return list.map(machine => machine.profiles.map(profile => profile.available));
+			return list.map(machine => machine.profile?.available ?? null);
 		};
-		expect(await profiles("online")).toEqual([[true]]);
-		expect(await profiles("pairing")).toEqual([[]]);
-		expect(await profiles("docker")).toEqual([[false]]);
-		expect(await profiles("full")).toEqual([[true], [true], [true]]);
+		expect(await profiles("online")).toEqual([true]);
+		expect(await profiles("pairing")).toEqual([null]);
+		expect(await profiles("docker")).toEqual([false]);
+		expect(await profiles("full")).toEqual([true, true, true]);
 	});
 
 	it("launches an agent on a machine with one of its sandboxes, outside the day's sandbox time", async () => {
@@ -63,7 +63,6 @@ describe("the mock's machines", () => {
 		const user = mock.user(auth);
 		const made = await user.createSession({
 			place: { kind: "machine", machineId: "m_nas" },
-			profile: "docker-hardened",
 			title: "On nas",
 		});
 		expect(made.place).toEqual({ kind: "machine", machineId: "m_nas" });
@@ -168,9 +167,7 @@ describe("the mock's machines", () => {
 			).rejects.toMatchObject({ reason: "too_many_running" });
 			await vi.advanceTimersByTimeAsync(400);
 			await refused;
-			const onNas = await settle(
-				user.createSession({ place: { kind: "machine", machineId: "m_nas" }, profile: "docker-hardened" }),
-			);
+			const onNas = await settle(user.createSession({ place: { kind: "machine", machineId: "m_nas" } }));
 			expect(await settle(mock.session(auth, onNas.id).prompt({ text: "Run the full build and the tests." }))).toEqual({
 				turn: 1,
 				steered: false,

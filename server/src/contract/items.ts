@@ -671,7 +671,6 @@ export interface PlacementNeeds {
 	tags?: string[];
 	screenshots?: boolean;
 	egress?: "open" | "restricted";
-	profile?: SandboxProfileId;
 	cpus?: number;
 	memoryGiB?: number;
 }
@@ -695,7 +694,6 @@ export interface ChildPlacement {
 	reason: string;
 	units: number;
 	sendSecrets: boolean;
-	profile?: SandboxProfileId;
 	/** A machine harness the subtask asked for (`needs.harness`); absent: Windlass. */
 	harness?: HarnessId;
 	/** Hosted: the size its `cpus` and `memoryGiB` chose (`hostedSizeFor`). Absent: the feature's size. */
@@ -858,8 +856,12 @@ export interface CreateItemInput {
 	body: string;
 	/** At most MAX_ACCEPTANCE_CRITERIA, each at most MAX_NOTE_CHARS. */
 	acceptance?: string[];
+	/**
+	 * Accepted from clients that still send it, and not read: an item runs in its place's one profile.
+	 * Remove once no supported client (the web app before this release, API callers) sends it.
+	 */
+	profile?: SandboxProfileId | string;
 	/** Omitted choices inherit the repository, account and deployment settings in order. */
-	profile?: SandboxProfileId;
 	model?: string;
 	reviewModel?: string;
 	effort?: string;

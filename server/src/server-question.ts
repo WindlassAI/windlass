@@ -156,24 +156,18 @@ function approving(
 }
 
 /**
- * What a server of the user's own can reach where it runs (personal-servers.ts), for each sandbox
- * this deployment can run: the first sentence of the question about a project's server, said of a
+ * What a server of the user's own can reach where it runs (personal-servers.ts), in this deployment's
+ * Hosted sandbox: the first sentence of the question about a project's server, said of a
  * session's sandbox instead of this session's, so that the settings page and the question say the
  * same. Windlass starts such a server without asking, in every session, so there is no question to
  * say it in: the page says it before a server is saved. Said for a session on a ChatGPT sign-in,
  * which is handed an access token; a demo session is handed none.
  */
-export function personalServerReach(
-	profiles: readonly SandboxProfile[],
-	hostedEgress?: EgressMode,
-): PersonalServerReach[] {
-	return profiles
-		.filter(profile => profile.available)
-		.map(profile => ({
-			profile: profile.id,
-			command: reach({ argv: [] }, { profile, demo: false, hostedEgress }, "a session's"),
-			address: reach({ argv: null }, { profile, demo: false, hostedEgress }, "a session's"),
-		}));
+export function personalServerReach(profile: SandboxProfile, hostedEgress?: EgressMode): PersonalServerReach {
+	return {
+		command: reach({ argv: [] }, { profile, demo: false, hostedEgress }, "a session's"),
+		address: reach({ argv: null }, { profile, demo: false, hostedEgress }, "a session's"),
+	};
 }
 
 /** What an approval is of, and so what it does not cover. One sentence. */

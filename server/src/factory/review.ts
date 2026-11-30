@@ -8,7 +8,6 @@ import {
 	MAX_PUBLISH_TITLE_CHARS,
 	REVIEW_LIMITS as limit,
 	type SandboxPlace,
-	type SandboxProfile,
 	type WindlassEvent,
 	type ItemReview,
 	type ItemReport,
@@ -29,7 +28,8 @@ import type { CheckReview, EarlierFinding } from "./types.js";
 import { hostCaps } from "../codehost/capabilities.js";
 import { flagWords, sectionOf } from "../verified.js";
 
-export function criticAllowed(place: SandboxPlace, _profile: SandboxProfile): boolean {
+/** The plan's critic runs hosted, in its restricted reviewer session (no write, edit, shell or subagent tool). */
+export function criticAllowed(place: SandboxPlace): boolean {
 	return place.kind === "hosted";
 }
 

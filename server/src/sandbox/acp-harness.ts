@@ -1,5 +1,5 @@
 import { claudeLimit, type LimitEvent } from "../provider-usage.js";
-import type { AcpContent, AcpUpdate, SessionMode, TurnUsage } from "../contract.js";
+import type { AcpContent, AcpUpdate, TurnUsage } from "../contract.js";
 import { NO_REDACTION, RedactingStream, type Redactor } from "../repo-secrets.js";
 import { configChoices, modeSelection, object, objects, optionsOf, text, type Fields } from "./acp-options.js";
 import { AcpConnection, AcpError, LineSplitter, MethodNotFound } from "./acp.js";
@@ -26,7 +26,6 @@ import { PlatformChecks } from "./platform-checks.js";
 import { acpServerPlan, leftNote, withTransports, type AcpServerPlan } from "./acp-servers.js";
 import { StepCounter } from "./platform-steps.js";
 
-import { CODEX_MODE } from "../contract/profiles.js";
 import { errorText } from "../util.js";
 
 /** What the turn asks for that this agent's record lacks (`HarnessCapabilities`): the person's servers only where it takes them in session/new. */
@@ -284,8 +283,6 @@ interface AcpQuirks {
 	 * fronts the adapter. codex-acp takes an `acp` server itself, on a random port Codex's requirements.toml cannot allow.
 	 */
 	mcpNeedsBridge: boolean;
-	/** The modes the platform holds the agent to, in the order shown (Codex): a mode it did not take, or another it switched to, ends the turn. */
-	fixedModes?: readonly SessionMode[];
 	/** A model error that ended the prompt, read from a `session_info_update`: the agent shows it only as text and answers `end_turn`. */
 	modelError?: (update: Fields) => { status?: number; final: boolean } | null;
 	/** The provider's rate-limit window, read from a `usage_update`'s `_meta`. */
@@ -321,8 +318,6 @@ const QUIRKS: Record<AcpProfile["id"], AcpQuirks> = {
 			params: { providerId: "openai", apiType: "openai", baseUrl: "http://127.0.0.1:17892/codex/v1", headers: {} },
 		},
 		mcpNeedsBridge: true,
-		// Its own sandbox stays off: the container is the boundary, and nothing inside it lets a second one start.
-		fixedModes: [CODEX_MODE],
 		modelError: codexModelError,
 		errorInfo: true,
 		wrapsProviderErrors: false,
@@ -496,14 +491,14 @@ export class AcpHarness implements Harness {
 		});
 		let configs = optionsOf([]);
 		let modes = modeSelection(null, []);
-		// A mode the platform does not hold the agent to (`AcpQuirks.fixedModes`), reported by the agent: the turn ends and the process is stopped.
+		// A mode the platform does not hold the agent to (`AcpProfile.fixedModes`), reported by the agent: the turn ends and the process is stopped.
 		let forbidden: string | null = null;
 		const forbid = (mode: string) => {
 			if (forbidden !== null) return;
 			forbidden = `${profile.name} switched to the mode “${mode}”, which it does not run in here. The turn was stopped.`;
 			rpc.end(forbidden);
 		};
-		const allowedMode = (mode: unknown) => !quirks.fixedModes || quirks.fixedModes.some(m => m.id === mode);
+		const allowedMode = (mode: unknown) => !profile.fixedModes || profile.fixedModes.some(m => m.id === mode);
 		// The mode the agent last reported in a current_mode_update, for the session/set_mode path below.
 		let reportedMode: string | undefined;
 		const readConfigs = (raw: unknown, freshSession = false) => {
@@ -584,7 +579,7 @@ export class AcpHarness implements Harness {
 					if (update.sessionUpdate === "config_option_update") {
 						const reported = objects(update.configOptions).find(option => option.category === "mode")?.currentValue;
 						if (reported !== undefined && !allowedMode(reported)) return forbid(text(reported));
-						const fixedModes = quirks.fixedModes;
+						const fixedModes = profile.fixedModes;
 						if (fixedModes)
 							update.configOptions = objects(update.configOptions).map(option =>
 								option.category !== "mode"
@@ -764,7 +759,7 @@ export class AcpHarness implements Harness {
 			const fresh = prior && result.resumed === false ? input.fresh : undefined;
 			const sessionId = result.windlassSessionId;
 			if (!sessionId) throw new Error(`${profile.name} returned no session id.`);
-			const strict = quirks.fixedModes;
+			const strict = profile.fixedModes;
 			const notTaken = `${profile.name} did not take the mode it runs in here.`;
 			const requested = input.mode ?? (strict ? strict[0]!.id : modes.select ? modes.current : "auto");
 			if (strict) {

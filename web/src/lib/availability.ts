@@ -35,14 +35,14 @@ export const itemAgentProblem = (machine: MachineSummary, agent: HarnessId) => a
  * are the plans and keys that can pay there.
  */
 export function hostedItemAgentProblem(
-	profiles: readonly ListedProfile[],
+	profile: ListedProfile,
 	credentials: readonly HostedCredential[],
 	agent: HarnessId,
 ): string | null {
 	const verdict = availability({
 		agent,
 		role: "quick",
-		place: { kind: "hosted", profiles },
+		place: { kind: "hosted", profile },
 		credentials: credentialsOf(credentials),
 	});
 	return verdict.ok ? null : refusalText(verdict);
@@ -66,7 +66,7 @@ export function windlassProblem(
 ): string | null {
 	if (!inputs?.canConnectChatgpt) return null;
 	return windlassRefusal(
-		windlassCredentials(connectionsOf(inputs, [], []), onMachine, inputs.machinesOffered ?? true),
+		windlassCredentials(connectionsOf(inputs, [], null), onMachine, inputs.machinesOffered ?? true),
 		model || undefined,
 	);
 }

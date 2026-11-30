@@ -392,8 +392,8 @@ function stand(): Stand {
 		dependenciesChanged: async () => false,
 		saved: async () => ({
 			...saved,
-			deployment: { profile: "docker-hardened" },
-			defaults: { screenshots: true, profile: null, model: null, updatedAt: null },
+			hosted: "docker-hardened" as const,
+			defaults: { screenshots: true, model: null, updatedAt: null },
 			label: "acme/harbor",
 		}),
 		snapshots: { hosted: true, machines: true },

@@ -12,7 +12,6 @@ import type {
 	ModelList,
 	PlanSubtask,
 	SandboxPlace,
-	SandboxProfileId,
 } from "../contract.js";
 import type { plannerMachines } from "../machines/details.js";
 import { SIZE_WEIGHT } from "../billing/meter.js";
@@ -49,6 +48,7 @@ import {
 } from "../sandbox/harnesses.js";
 import {
 	type Availability,
+	type ListedProfile,
 	type MachineFacts,
 	availability,
 	credentialsOf,
@@ -143,8 +143,8 @@ export interface PlacementInventory {
 	repositoryScreenshots?: Record<string, boolean>;
 	dailyTokenWait?: string | null;
 	machines: Machine[];
-	hostedProfiles: SandboxProfileId[];
-	keyProfiles?: SandboxProfileId[];
+	/** Hosted's one profile as the deployment lists it; null where it runs no hosted sandboxes. */
+	hosted: ListedProfile | null;
 	/** What hosted turns can pay with: checked Settings keys and connected plans. */
 	hostedCredentials?: readonly HostedCredential[];
 	/**
@@ -326,7 +326,7 @@ const machineFacts = (m: Machine): MachineFacts => ({
 	egress: m.egress,
 	screenshots: m.screenshots,
 	warnings: [],
-	profiles: [{ id: "docker-hardened", available: true }],
+	profile: { id: "docker-hardened", available: true },
 	harnesses: m.harnesses,
 });
 
@@ -505,19 +505,13 @@ function candidate(
 	const notForSubtasks = subtaskHarnessProblem(harness);
 	if (notForSubtasks) return { refused: notForSubtasks, permanent: true };
 	if (place.kind === "hosted") {
-		const profiles = harness === "windlass" ? inventory.hostedProfiles : (inventory.keyProfiles ?? []);
 		if (machineHarness(harness)) {
-			const keyProfiles = inventory.keyProfiles ?? [];
 			const verdict = availability({
 				agent: harness,
 				role: "part",
 				place: {
 					kind: "hosted",
-					profiles: inventory.hostedProfiles.map(id => ({
-						id,
-						available: true,
-						...(keyProfiles.includes(id) && { platformKeys: true as const }),
-					})),
+					profile: inventory.hosted,
 					agentScreenshots: inventory.hostedAgentScreenshots,
 				},
 				credentials: credentialsOf(inventory.hostedCredentials ?? []),
@@ -537,8 +531,7 @@ function candidate(
 			windlass ? windlassModelAt(task, inventory, false) : undefined,
 		);
 		if (modelProblem) return { refused: `hosted: ${modelProblem}.`, permanent: true };
-		const profile = profiles[0];
-		if (!profile) return { refused: "hosted has no sandbox this agent can run in", permanent: true };
+		if (!inventory.hosted) return { refused: "hosted has no sandbox this agent can run in", permanent: true };
 		if (inventory.hostedEgress === "none")
 			return { refused: "hosted sandboxes have no network for repositories", permanent: true };
 		if (needs.egress && needs.egress !== inventory.hostedEgress) {
@@ -594,7 +587,6 @@ function candidate(
 				...destination,
 				units: 1,
 				reason,
-				profile,
 				...(size && inventory.hostedSizes && { hostedSize: size }),
 			},
 			score: bonus,
@@ -638,8 +630,7 @@ function candidate(
 		return { wait: `Waiting for the current ${harnessName(harness)} model list on ‘${m.name}’.` };
 	if (needs.cpus && slots.unit.cpus <= 0) return notNow("per-slot CPU capacity is unknown");
 	if ((m.freeDiskBytes ?? 0) < 5 * GiB) return notNow("at least 5 GiB of reported free disk is required");
-	const profile = m.availableProfiles[0];
-	if (!profile) return notNow("its runner cannot make a sandbox now");
+	if (!m.available) return notNow("its runner cannot make a sandbox now");
 	const free = freeMachineSlots(slots);
 	if (m.sandboxes.running >= (m.sandboxes.maxRunning ?? Infinity))
 		return { wait: `‘${m.name}’ is at its running sandbox limit.` };
@@ -647,7 +638,7 @@ function candidate(
 		return { wait: `‘${m.name}’ is at its kept sandbox limit.` };
 	if (free < units) return { wait: slotWait(m.name, units, free) };
 	return {
-		decision: { ...destination, reason, units, profile },
+		decision: { ...destination, reason, units },
 		score: bonus + Math.min(free, 3) - slots.queued - m.personalRunning,
 	};
 }
@@ -714,8 +705,7 @@ export function choosePlacement(
 	const reason =
 		"wait" in first ? first.wait : "refused" in first ? first.refused : "The selected payer is unavailable.";
 	if (ready?.decision.place.kind === "hosted" && route.preferred.kind === "machine") {
-		if (!route.waitForMachine)
-			return { wait: reason, askMachine: true, offerHosted: true, hostedProfile: ready.decision.profile };
+		if (!route.waitForMachine) return { wait: reason, askMachine: true, offerHosted: true };
 	} else if (ready) return { decision: ready.decision } as const;
 	const waits = candidates.filter(c => "wait" in c);
 	const deadline = (wait: (typeof waits)[number]) => placementRetryAt(at, wait.providerUntil, wait.dailyCap);

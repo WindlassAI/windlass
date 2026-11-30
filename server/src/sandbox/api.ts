@@ -115,6 +115,14 @@ export interface ConnectOptions {
 	network?: readonly string[];
 	/** Whether this Docker sandbox has a private data volume (runner session-volumes capability). */
 	ownData?: boolean;
+	/**
+	 * Called before a sandbox is removed at connect because it was made in the isolation mode that no longer
+	 * exists (a machine's loosened container, or one on the user's shared data volume): the caller's one chance to
+	 * copy something out of it, where it can still be used (`sandbox`), and to say why it was replaced. What it
+	 * throws is logged and the sandbox is removed all the same.
+	 * Remove with `FORMER_MACHINE_PROFILE` (runner/protocol.ts): once no such sandbox can be left.
+	 */
+	replacing?: (sandbox?: SandboxHandle) => Promise<void>;
 }
 
 export const ENVIRONMENT_SLOT_WAIT = "Waiting for a free slot alongside the machine’s warm spare.";
@@ -201,9 +209,8 @@ export interface Sandboxes {
 	allowedHosts?(): readonly string[];
 	/** Apply hosts only to a sandbox this server holds, without starting it or extending its lease. False defers the change to connect. */
 	setNetwork?(id: string, hosts: readonly string[]): Promise<boolean>;
-	/** Every profile, available or not, in the order the picker shows them. */
-	profiles(): SandboxProfile[];
-	profile(id: SandboxProfileId): SandboxProfile;
+	/** The place's one profile, available or not. */
+	profile(): SandboxProfile;
 	/** Start an empty workspace or matching snapshot. An unavailable profile or the E2B running cap raises SandboxUserError. */
 	create(input: CreateSandboxInput): Promise<string>;
 	hasSnapshot?(uid: string, repo: string): Promise<boolean>;

@@ -483,6 +483,36 @@ export function canSeedOnResume(meta: Pick<SessionMeta, "place" | "repoUrl">, en
 }
 
 /** Connects to the session's sandbox for a turn, creating it (and cloning the repository) when needed. */
+/**
+ * Copies the agent's session out of a sandbox that is about to be removed for its former isolation mode, with
+ * the session backup a turn's end uses (workspace.ts `saveBackup`), whose data the new sandbox restores. That
+ * sandbox kept the agent's data on the user's shared volume, where no copy was made at a turn's end.
+ */
+async function saveFormerMemory(
+	meta: SessionMeta,
+	turn: number,
+	former: SandboxHandle,
+	layer: SandboxLayer,
+): Promise<boolean> {
+	const session = meta.windlassSessionId;
+	const backups = layer.backups;
+	if (!session || !backups || !capabilitiesOf(meta.harness).backups) return false;
+	if (backups.available && !(await backups.available())) return false;
+	const saved = await backups.save(
+		former,
+		{ uid: meta.uid, sessionId: meta.sessionId },
+		{ harness: meta.harness, sessionId: session },
+	);
+	if (saved.outcome !== "saved") {
+		console.warn(`[wlp] backup.former_profile_not_saved session=${meta.sessionId} outcome=${saved.outcome}`);
+		return false;
+	}
+	meta.backup = { windlassSessionId: session, ...saved.backup, turn };
+	meta.backupStopped = null;
+	console.log(`[wlp] backup.former_profile_saved session=${meta.sessionId} bytes=${saved.backup.size}`);
+	return true;
+}
+
 export async function openSandbox(
 	c: Ctx,
 	meta: SessionMeta,
@@ -503,9 +533,16 @@ export async function openSandbox(
 		meta.networkHosts = meta.place.kind === "hosted" && hosts.length > 0 ? hosts : undefined;
 	}
 	const connecting = Date.now();
+	// A sandbox made in the isolation mode that was removed is replaced at connect. Its files go with it; the
+	// agent's memory of the conversation is copied out first where copies are kept, and restored below.
+	let replaced: { memory: boolean } | null = null;
 	let handle = meta.sandboxId
 		? await layer.sandboxes.connect(meta.sandboxId, {
 				...connectOptions(meta),
+				replacing: async former => {
+					replaced = { memory: false };
+					if (former) replaced.memory = await saveFormerMemory(meta, turn, former, layer);
+				},
 				...(allowSnapshot &&
 					canSeedOnResume(meta, secrets?.environment) && {
 						spareSeed: () => readyRecipe(c, meta, secrets, null, "resume"),
@@ -523,11 +560,14 @@ export async function openSandbox(
 		noteSandbox(c, meta, "running");
 	} else {
 		if (meta.sandboxId) {
+			const former = replaced as { memory: boolean } | null;
 			note(
 				c,
 				turn,
 				"warn",
-				"The sandbox this agent was working in no longer exists, so the files it had there are gone. Starting again in a new sandbox.",
+				former
+					? `This agent's sandbox was made with an isolation mode that has been removed, so the platform replaced it with a new one. Files there that were not pushed are gone. ${former.memory ? "A copy of the agent's memory of the conversation was saved first." : "The agent's memory of the conversation could not be copied out first."}`
+					: "The sandbox this agent was working in no longer exists, so the files it had there are gone. Starting again in a new sandbox.",
 			);
 			meta.sandbox = "none";
 			meta.cloned = false;

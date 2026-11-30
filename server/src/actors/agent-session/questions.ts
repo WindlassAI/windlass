@@ -273,7 +273,7 @@ export async function sessionServers(c: Ctx, meta: SessionMeta): Promise<Session
 	const approvals = known.some(server => server.origin !== "user") ? await serverApprovals.of(c, meta) : [];
 	const project = projectOf(meta);
 	const context: ServerQuestionContext = {
-		profile: sandboxes.profile(meta.profile),
+		profile: sandboxes.profile(),
 		demo: meta.demo,
 		dataInSandbox: await privateSessionData(meta, sandboxes, meta.sandboxId),
 		project,

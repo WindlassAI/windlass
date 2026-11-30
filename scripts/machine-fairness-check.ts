@@ -89,7 +89,6 @@ export async function machineFairnessChecks(
 				const s = await user.createSession({
 					place: { kind: "machine", machineId },
 					size,
-					profile: "docker-hardened",
 					...(blocking ? { repoUrl: "https://example.com/org/slow-clone.git" } : {}),
 				});
 				sessions.push(s.id);
@@ -169,7 +168,7 @@ export async function machineFairnessChecks(
 	await check(
 		"machine facts and the session profile carry the runner’s name, egress mode and relay capability",
 		async () => {
-			const session = await user.createSession({ place: { kind: "machine", machineId }, profile: "docker-hardened" });
+			const session = await user.createSession({ place: { kind: "machine", machineId } });
 			const handle = client.agentSession.get([uid, session.id], { params: { token } });
 			const repoInput = {
 				place: { kind: "machine", machineId },
@@ -250,7 +249,7 @@ export async function machineFairnessChecks(
 		return "the index recovered from the same runner state";
 	});
 	await check("a session with a cached offline banner recovers on snapshot without a prompt", async () => {
-		const session = await user.createSession({ place: { kind: "machine", machineId }, profile: "docker-hardened" });
+		const session = await user.createSession({ place: { kind: "machine", machineId } });
 		const handle = client.agentSession.get([uid, session.id], { params: { token } }).connect();
 		try {
 			await runner.setOffline(true);

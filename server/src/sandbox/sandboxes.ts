@@ -40,7 +40,7 @@ import {
 	docker,
 	randomId,
 } from "./docker.js";
-import { commonRunFlags, resourceFlags, profilesFor } from "./profiles.js";
+import { commonRunFlags, resourceFlags, profileFor } from "./profiles.js";
 import { CODEX_MODE, currentProfile } from "../contract/profiles.js";
 import {
 	type Answer,
@@ -677,10 +677,9 @@ export class DockerSandboxes implements Sandboxes {
 		return [...uids];
 	}
 
-	profiles(): SandboxProfile[] {
-		return profilesFor("docker", "open", this.relayOn === true).map(p =>
-			this.options.hostedKeys ? { ...p, platformKeys: true } : p,
-		);
+	profile(): SandboxProfile {
+		const profile = profileFor("docker", "open", this.relayOn === true);
+		return this.options.hostedKeys ? { ...profile, platformKeys: true } : profile;
 	}
 
 	/** Whether the image's Windlass reads the relay's address, once known (`modelRelayReady`). */
@@ -709,10 +708,6 @@ export class DockerSandboxes implements Sandboxes {
 		return on
 			? `[wlp] model_relay: key- and plan-paid model requests go through the relay container ${relay.relayName} to the platform relay; sandboxes never hold a credential${left}`
 			: `[wlp] model_relay: off (the image's Windlass is not ${MODEL_RELAY_WINDLASS} or later, or could not be read): hosted Windlass turns on a Settings key or a plan cannot run${left}`;
-	}
-
-	profile(): SandboxProfile {
-		return this.profiles()[0]!;
 	}
 
 	/**
@@ -1056,7 +1051,8 @@ export class DockerSandboxes implements Sandboxes {
 		if (found === null || stateOf(found.status) === "none") return undefined;
 		if (found.sharedData && options.ownData !== false) {
 			// Made before sandboxes of its profile had data of their own: its commands can read the user's other
-			// sessions. It is removed, and the session goes on in a new sandbox as from one that was lost.
+			// sessions. It is removed, and the session goes on in a new sandbox; the caller is told first (`replacing`).
+			await options.replacing?.().catch(() => {});
 			console.log(`[wlp] sandbox.removed_shared_data id=${id}`);
 			await this.destroy(id);
 			return undefined;

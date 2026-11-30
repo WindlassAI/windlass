@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isReservedServerName, shadowsPlatformServer } from "../personal-server-definition.js";
-import { acpServerPlan, commandSecrets, shadowsOwnTool, withTransports, type AcpServerTerms } from "./acp-servers.js";
+import { acpServerPlan, serverSecrets, shadowsOwnTool, withTransports, type AcpServerTerms } from "./acp-servers.js";
 import { OPENCODE, turnTakesOwnServers } from "./harnesses.js";
 
 const OWN = OPENCODE.ownTools!.names;
@@ -135,7 +135,10 @@ test("a server is left out, and said, where it would get less or more than Windl
 		plan.left.map(l => l.name),
 		["dir", "some", "secret", "arg", "addr"],
 	);
-	assert.match(plan.left[2]!.why, /reads MISSING, and this session's commands were not given a secret of that name/);
+	assert.match(
+		plan.left[2]!.why,
+		/reads MISSING, and no secret of that name is saved for MCP servers or was granted to this session/,
+	);
 	// `${NAME}` where the platform reads none is never handed over as written, nor read.
 	assert.match(plan.left[3]!.why, /reads a \$\{NAME\} in its command, arguments or address/);
 	assert.ok(!JSON.stringify(plan).includes("token-value"));
@@ -184,31 +187,29 @@ test("on a hosted sandbox limited to named hosts, a server it cannot reach is le
 	assert.deepEqual(names(both), ["both"]);
 });
 
-test("a server's ${NAME} reads only what the session's commands were given", () => {
+test("a server's ${NAME} reads the secrets saved for MCP servers and those granted to the session's commands", () => {
 	const saved = [
 		{ name: "agent-granted", scope: "agent", value: "granted-value" },
 		{ name: "agent-not-granted", scope: "agent", value: "other-value" },
-		{ name: "setup-granted", scope: "setup", value: "setup-value" },
+		{ name: "servers-only", scope: "setup", value: "setup-value" },
 	];
-	const values = commandSecrets(saved, ["agent-granted", "setup-granted"]);
-	assert.deepEqual(values, { "agent-granted": "granted-value" });
-	assert.deepEqual(commandSecrets(saved, undefined), {});
+	const values = serverSecrets(saved, ["agent-granted"]);
+	assert.deepEqual(values, { "agent-granted": "granted-value", "servers-only": "setup-value" });
+	// A secret for MCP servers only needs no grant: it is not for the agent's commands to ask for.
+	assert.deepEqual(serverSecrets(saved, undefined), { "servers-only": "setup-value" });
 	const env = (name: string) =>
 		free("s-" + name, { command: "x", env: { TOKEN: "${" + name.replace(/-/g, "_") + "}" } });
 	const renamed = Object.fromEntries(Object.entries(values).map(([k, v]) => [k.replace(/-/g, "_"), v]));
-	const plan = acpServerPlan([env("agent-granted"), env("agent-not-granted"), env("setup-granted")], {
+	const plan = acpServerPlan([env("agent-granted"), env("agent-not-granted"), env("servers-only")], {
 		...OPEN,
 		values: renamed,
 	});
-	assert.deepEqual(names(plan), ["s-agent-granted"]);
+	assert.deepEqual(names(plan), ["s-agent-granted", "s-servers-only"]);
 	assert.deepEqual(
 		plan.left.map(l => l.why),
-		[
-			"it reads agent_not_granted, and this session's commands were not given a secret of that name",
-			"it reads setup_granted, and this session's commands were not given a secret of that name",
-		],
+		["it reads agent_not_granted, and no secret of that name is saved for MCP servers or was granted to this session"],
 	);
-	assert.ok(!JSON.stringify(plan).includes("other-value") && !JSON.stringify(plan).includes("setup-value"));
+	assert.ok(!JSON.stringify(plan).includes("other-value"));
 });
 
 test("a reason that is the same every turn is marked to be said once a session", () => {

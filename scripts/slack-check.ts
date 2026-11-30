@@ -498,7 +498,6 @@ async function run() {
 			"status message merged",
 			async () => root.text.includes("Done: ") && JSON.stringify(root.blocks).includes("🟢"),
 		);
-		await member.saveRepositoryDefaults({ repositoryId: repo.id, profile: "docker-hardened" });
 		// Link-only mode: no question text in the channel, but the choice buttons stay.
 		assert.equal(
 			(

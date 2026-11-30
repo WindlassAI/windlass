@@ -15,7 +15,6 @@ import {
 	type ItemFeed,
 	type ItemSummary,
 	type ModelList,
-	type PlatformInfo,
 	type PullRequestInfo,
 	type RepoAddress,
 	type SessionRepository,
@@ -257,7 +256,6 @@ export interface StartingChoices {
  */
 export function startingChoices(
 	defaults: AccountDefaults | null,
-	_info: Pick<PlatformInfo, "profiles"> | null,
 	models: ModelList | null,
 	whose: "repository" | "account" = "repository",
 ): StartingChoices {

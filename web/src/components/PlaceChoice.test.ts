@@ -16,7 +16,7 @@ const machine = (harnesses: { id: string; signIn: string; modes?: string[] }[]) 
 			...(h.signIn === "token" && h.id === "claude" && { method: "subscription" }),
 			...h,
 		})),
-		profiles: [{ id: "docker-hardened", available: true }],
+		profile: { id: "docker-hardened", available: true },
 	}) as unknown as MachineSummary;
 
 describe("itemHarnesses", () => {

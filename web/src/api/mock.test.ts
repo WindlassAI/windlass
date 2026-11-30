@@ -10,8 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyDelta, applyItem, fromSnapshot, toolBlocks, type PlatformBlock, type SessionView } from "../lib/timeline";
 import { PlatformError, type ConnectionState, type SessionFeed } from "./client";
 import { LIVE_TYPES } from "./feed";
-import { profilesFor } from "../../../server/src/sandbox/profiles";
-import { createMockClient, MOCK_E2B_PROFILES, MOCK_PROFILES, type MockClient } from "./mock";
+import { profileFor } from "../../../server/src/sandbox/profiles";
+import { createMockClient, MOCK_E2B_PROFILE, MOCK_PROFILE, type MockClient } from "./mock";
 import { opensFromPushed, situation } from "../components/PullRequest";
 import { summarizeTool } from "../lib/toolSummary";
 import { withChatgpt } from "../test/connected";
@@ -106,7 +106,6 @@ describe("what the mock serves", () => {
 				user.createSession({
 					title,
 					harness: "claude",
-					profile: "docker-hardened",
 					place: { kind: "machine", machineId: "m_nas" },
 				}),
 			);
@@ -151,18 +150,18 @@ describe("what the mock serves", () => {
 		client = createMockClient({ sandbox });
 		const info = await after(500, client.info());
 		expect(info.demoEnabled).toBe(true);
-		expect(info.profiles.map(profile => profile.id)).toEqual([id]);
-		expect(info.profiles.every(profile => profile.available && profile.unavailableReason === undefined)).toBe(true);
+		expect(info.profile.id).toBe(id);
+		expect(info.profile.available && info.profile.unavailableReason === undefined).toBe(true);
 		// The models are each user's own: the deployment names none.
 		expect(info).not.toHaveProperty("models");
 		expect(info).not.toHaveProperty("efforts");
 	});
 
 	it("says of every profile what the server says, word for word", () => {
-		expect(MOCK_PROFILES).toEqual(profilesFor("docker"));
-		expect(MOCK_E2B_PROFILES).toEqual(profilesFor("e2b"));
+		expect(MOCK_PROFILE).toEqual(profileFor("docker"));
+		expect(MOCK_E2B_PROFILE).toEqual(profileFor("e2b"));
 		expect(
-			[...MOCK_PROFILES, ...MOCK_E2B_PROFILES].every(
+			[MOCK_PROFILE, MOCK_E2B_PROFILE].every(
 				profile => !/sign-in volume|does not do yet/.test(`${profile.summary} ${profile.unavailableReason ?? ""}`),
 			),
 		).toBe(true);
@@ -190,7 +189,7 @@ describe("what the mock serves", () => {
 		const close = client.user(auth).watch({ onSessions: sessions => lists.push(sessions) });
 		await vi.advanceTimersByTimeAsync(300);
 		expect(lists).toHaveLength(1);
-		const created = await after(500, client.user(auth).createSession({ profile: "docker-hardened", title: "Mine" }));
+		const created = await after(500, client.user(auth).createSession({ title: "Mine" }));
 		expect(lists.at(-1)?.[0]).toMatchObject({ id: created.id, title: "Mine", status: "idle", sandbox: "none" });
 		await after(500, client.user(auth).renameSession(created.id, "Renamed"));
 		expect(lists.at(-1)?.[0]?.title).toBe("Renamed");
@@ -744,28 +743,17 @@ describe("a submission's key", () => {
 	it("makes one agent for one key, and a new one once that agent is deleted", async () => {
 		const user = client.user(auth);
 		const before = (await after(300, user.listSessions())).length;
-		const first = await after(
-			500,
-			user.createSession({ profile: "docker-windlass-sandbox", title: "Once", idempotencyKey: "launch" }),
-		);
-		const again = await after(
-			500,
-			user.createSession({ profile: "docker-windlass-sandbox", title: "Once", idempotencyKey: "launch" }),
-		);
+		const first = await after(500, user.createSession({ title: "Once", idempotencyKey: "launch" }));
+		const again = await after(500, user.createSession({ title: "Once", idempotencyKey: "launch" }));
 		expect(again.id).toBe(first.id);
 		expect((await after(300, user.listSessions())).length).toBe(before + 1);
 		const other = await after(
 			500,
-			user
-				.createSession({ profile: "docker-hardened", title: "Once", idempotencyKey: "launch" })
-				.catch((error: unknown) => error),
+			user.createSession({ title: "Another", idempotencyKey: "launch" }).catch((error: unknown) => error),
 		);
 		expect(other).toMatchObject({ reason: "idempotency_key_reused" });
 		await after(500, user.deleteSession(first.id));
-		const anew = await after(
-			500,
-			user.createSession({ profile: "docker-windlass-sandbox", title: "Once", idempotencyKey: "launch" }),
-		);
+		const anew = await after(500, user.createSession({ title: "Once", idempotencyKey: "launch" }));
 		expect(anew.id).not.toBe(first.id);
 	});
 });
@@ -919,15 +907,12 @@ describe("the agent's own push", () => {
 	it("pushes when a prompt asks it to, only on a repository of the GitHub connection", async () => {
 		const mock = withChatgpt(createMockClient({ origin: "http://localhost:5173" }));
 		const user = mock.user(ada);
-		const onRepo = await after(
-			500,
-			user.createSession({ profile: "docker-windlass-sandbox", repository: { id: 7106, branch: "main" } }),
-		);
+		const onRepo = await after(500, user.createSession({ repository: { id: 7106, branch: "main" } }));
 		await after(500, mock.session(ada, onRepo.id).prompt({ text: "Fix the add test and push." }));
 		await vi.advanceTimersByTimeAsync(60_000);
 		expect((await after(500, mock.session(ada, onRepo.id).publishState())).pushed).toMatch(/^[0-9a-f]{40}$/);
 
-		const plain = await after(500, user.createSession({ profile: "docker-windlass-sandbox" }));
+		const plain = await after(500, user.createSession({}));
 		const { record, feed } = recorder();
 		mock.session(ada, plain.id).open(feed);
 		await after(500, mock.session(ada, plain.id).prompt({ text: "Fix the add test and push." }));

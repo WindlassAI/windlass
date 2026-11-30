@@ -180,7 +180,6 @@ export function WherePill({
 	changed?: boolean;
 	reading: boolean;
 	"data-value": string;
-	"data-sandbox": string;
 	"data-repo": string;
 }) {
 	return (

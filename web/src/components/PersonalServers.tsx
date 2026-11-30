@@ -223,19 +223,9 @@ export function unaskedKeeps(): string {
 	return `${and(given)} still ${given.length === 1 ? "shows" : "show"} each call, with a line that it was allowed for you. Only this server as saved here is covered, never one a repository names.`;
 }
 
-/** What a server of the user's own gets where it runs: one sentence where every sandbox says the same, otherwise one for each. */
+/** What a server of the user's own gets where it runs, in one sentence. */
 function Reach({ reach, remote }: { reach: AccountSettings["serverReach"]; remote: boolean }) {
-	const said = reach.map(one => ({ name: one.profile, text: remote ? one.address : one.command }));
-	const same = said.every(one => one.text === said[0]?.text);
-	if (said.length === 0) return null;
-	if (same) return <p>{said[0]?.text}</p>;
-	return (
-		<>
-			{said.map(one => (
-				<p key={one.name}>{one.text}</p>
-			))}
-		</>
-	);
+	return <p>{remote ? reach.address : reach.command}</p>;
 }
 
 function ServerDialog({

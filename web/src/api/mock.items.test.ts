@@ -254,7 +254,6 @@ describe("the mock's work items", () => {
 		expect(claude.agent).toMatchObject({ harness: "claude", tokens: "not_reported", reportedTokens: 0 });
 		expect((await user.listSessions()).find(session => session.id === claude.sessionId)).toMatchObject({
 			harness: "claude",
-			profile: "docker-hardened",
 		});
 		const windlass = await user.createItem(task);
 		expect(windlass.agent).toMatchObject({ harness: "windlass", tokens: "counted" });
@@ -540,7 +539,6 @@ describe("the mock's work items", () => {
 		const session = (await user.listSessions()).find(one => one.id === made.sessionId);
 		expect(session).toMatchObject({
 			place: { kind: "machine", machineId: "m_nas" },
-			profile: "docker-hardened",
 		});
 		await tick();
 		expect((await user.item(made.id)).state).toBe("working");

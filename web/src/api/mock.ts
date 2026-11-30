@@ -32,7 +32,7 @@ import { connectionsOf } from "../lib/connections";
 import { applyOffers, offered, type OfferRow } from "../../../server/src/factory/readiness-track";
 import { setupReport } from "../../../server/src/factory/readiness";
 import { mockEnvironments, mockRebuild, mockSchedule } from "./mock-environments";
-import { initialSessionModes, profilesFor } from "../../../server/src/sandbox/profiles.js";
+import { initialSessionModes, profileFor } from "../../../server/src/sandbox/profiles.js";
 import { githubId } from "../../../server/src/github/ids.js";
 import {
 	NetworkProblem,
@@ -266,7 +266,7 @@ export interface MockOptions {
 	/** False plays a deployment with Jira disabled. */
 	jira?: boolean;
 	slack?: boolean;
-	/** "e2b" plays a deployment on E2B (`MOCK_E2B_PROFILES`). */
+	/** "e2b" plays a deployment on E2B (`MOCK_E2B_PROFILE`). */
 	sandbox?: "docker" | "e2b";
 	/** How the user's day stands when the page loads (`MockUsageState`). Default "plenty". */
 	usage?: MockUsageState;
@@ -482,12 +482,12 @@ const MOCK_MIN_RUNNER_VERSION = "0.3.13";
 const MOCK_RUNNER_IMAGE =
 	"registry.example.com/windlass-runner@sha256:6b1f0c2d9e4a8b7c3f5e1d0a9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b";
 
-/** A machine's sandbox profiles as the server words them from its runner's report (server/src/runner/machine-profiles.ts): `docker` and `commandSandbox` are what failed, if anything. */
-function mockMachineProfiles(
+/** A machine's one sandbox profile as the server words it from its runner's report (server/src/machines/profiles.ts): `docker` is what failed, if anything. */
+function mockMachineProfile(
 	name: string,
 	failed: { docker?: string } = {},
 	egress: MachineSummary["egress"] = "open",
-): SandboxProfile[] {
+): SandboxProfile {
 	const machine = `your machine "${name}"`;
 	const layers = [
 		`Your machine "${name}" (yours; the platform does not control it)`,
@@ -495,18 +495,16 @@ function mockMachineProfiles(
 	];
 	const trust =
 		"The platform does not control this machine. It receives the repository, the saved secrets you allow and a ChatGPT token for the turn. Setup finishes before the token arrives. Approved local MCP servers can read it and its replacements. Each token lasts about an hour from issue. The checks and changes shown are what your machine reports.";
-	return [
-		{
-			id: "docker-hardened",
-			summary: openLine(egress ?? "open"),
-			details: `Commands run directly in a container on ${machine} and can read the session's access token and its replacements during the turn. The session has a data directory of its own, so they cannot read your other sessions' conversations. ${workspaceNetwork(egress)} ${trust}`,
-			layers: [layers[0]!, layers[1]!.replace(/\)$/, ", a data directory of the session's own)")],
-			commandNetwork: egress !== "none",
-			commandNetworkText: workspaceNetwork(egress),
-			available: failed.docker === undefined,
-			...(failed.docker !== undefined ? { unavailableReason: failed.docker } : {}),
-		},
-	];
+	return {
+		id: "docker-hardened",
+		summary: openLine(egress ?? "open"),
+		details: `Commands run directly in a container on ${machine} and can read the session's access token and its replacements during the turn. The session has a data directory of its own, so they cannot read your other sessions' conversations. ${workspaceNetwork(egress)} ${trust}`,
+		layers: [layers[0]!, layers[1]!.replace(/\)$/, ", a data directory of the session's own)")],
+		commandNetwork: egress !== "none",
+		commandNetworkText: workspaceNetwork(egress),
+		available: failed.docker === undefined,
+		...(failed.docker !== undefined ? { unavailableReason: failed.docker } : {}),
+	};
 }
 
 /** What the next call about GitHub fails with, for looking at each failure by hand. */
@@ -617,11 +615,11 @@ export const MOCK_QUESTION_TIMEOUT_MS = 3 * 60_000;
 // What the mock serves
 // ---------------------------------------------------------------------------------------------
 
-/** The profiles as server/src/sandbox/profiles.ts has them: the server's own, so the words cannot drift. */
-export const MOCK_PROFILES: SandboxProfile[] = profilesFor("docker");
+/** The profile as server/src/sandbox/profiles.ts has it: the server's own, so the words cannot drift. */
+export const MOCK_PROFILE: SandboxProfile = profileFor("docker");
 
 /** The profile as a server on E2B lists it (`?sandbox=e2b`). */
-export const MOCK_E2B_PROFILES: SandboxProfile[] = profilesFor("e2b");
+export const MOCK_E2B_PROFILE: SandboxProfile = profileFor("e2b");
 
 // ---- GitHub ---------------------------------------------------------------------------------
 
@@ -862,7 +860,6 @@ export function mockPersonalReach(profile: SandboxProfile): PersonalServerReach 
 		"Windlass's own data, including the session's access token and any replacement during the turn. Each token lasts about an hour from issue";
 	const command = `It runs in a session's ${machine}, as the agent's commands do here: like them, it has the network and can read ${data}.`;
 	return {
-		profile: profile.id,
 		command,
 		address: `Nothing is started: Windlass reaches it at that address from a session's ${machine}, and what the agent sends it leaves the ${machine}.`,
 	};
@@ -1194,9 +1191,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			month,
 		};
 	}
-	const profiles = (options.sandbox === "e2b" ? MOCK_E2B_PROFILES : MOCK_PROFILES).map(p =>
-		p.available ? { ...p, platformKeys: true as const } : p,
-	);
+	/** Hosted's one profile, with the relay plans and keys go through. */
+	const hostedProfile: SandboxProfile = {
+		...(options.sandbox === "e2b" ? MOCK_E2B_PROFILE : MOCK_PROFILE),
+		platformKeys: true,
+	};
 	const origin = options.origin ?? (typeof location === "undefined" ? "http://localhost:5173" : location.origin);
 	/** Set while history is being written in the past (the seeded sessions). */
 	let clock: number | null = null;
@@ -1231,8 +1230,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			hostedSizes: options.sizes === "one" ? undefined : MOCK_SIZES.map(s => s.id),
 			hostedRates: Object.fromEntries(MOCK_SIZES.map(s => [s.id, s.usdPerHour])),
 			hostedCredentials: hostedCredentialsOf(worldOf(auth)),
-			hostedProfiles: profiles.filter(p => p.available).map(p => p.id),
-			keyProfiles: profiles.filter(p => p.available && p.platformKeys).map(p => p.id),
+			hosted: hostedProfile,
 		}),
 		state: options.items,
 		long: options.long,
@@ -1243,11 +1241,8 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		latency,
 		later,
 		feeds: auth => worldOf(auth).feeds,
-		session: (auth, { profile, ...input }) => {
-			const asked = {
-				...input,
-				profile: profile ?? (profiles.find(candidate => candidate.available) ?? profiles[0])?.id ?? "docker-hardened",
-			};
+		session: (auth, input) => {
+			const asked = { ...input };
 			// An item's agent is not one the user started: it is not where their next agent starts.
 			itemStarts.add(asked);
 			return userApi(auth).createSession(asked);
@@ -1306,11 +1301,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				chatgpt: world.planConnected || !!world.chatgptOnly,
 				canConnectChatgpt: true,
 			};
-			return connectionsOf(
-				inputs,
-				machineState === "off" ? [] : machinesView(auth),
-				profiles.filter(profile => profile.available),
-			);
+			return connectionsOf(inputs, machineState === "off" ? [] : machinesView(auth), hostedProfile);
 		},
 		checks: (auth, repositoryId) => checksOf(worldOf(auth), repositoryId).checks.length,
 		machines: auth =>
@@ -1816,10 +1807,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 
 	// ---- sessions -------------------------------------------------------------------------------
 
-	const profileOf = (session: MockSession): SandboxProfile =>
-		session.machine?.profile ??
-		profiles.find(profile => profile.id === session.summary.profile) ??
-		(MOCK_PROFILES[0] as SandboxProfile);
+	const profileOf = (session: MockSession): SandboxProfile => session.machine?.profile ?? hostedProfile;
 	/** The platform's note as a sandbox is made, as server/src/actors/agent-session.ts words it. */
 	const startNote = (session: MockSession): string =>
 		session.summary.place.kind === "hosted" ? "Starting a hosted sandbox" : "Starting on your machine";
@@ -1969,7 +1957,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		if (item.place.kind === "machine") {
 			const { machineId } = item.place;
 			const machine = machinesOf(auth).list.find(one => one.machineId === machineId);
-			const profile = machine?.profiles.find(one => one.available) ?? (profiles[0] as SandboxProfile);
+			const profile = machine?.profile ?? hostedProfile;
 			session.summary = { ...session.summary, place: { kind: "machine", machineId } };
 			session.machine = { profile, reach: machine ? null : { state: "removed", since: item.updatedAt } };
 		}
@@ -4266,7 +4254,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				: { state: "answering", since: start - 25 * MINUTE };
 			const machine = {
 				machineId: removed ? "m_old" : "m_nas",
-				profile: mockMachineProfiles(removed ? "old-laptop" : "nas")[0] as SandboxProfile,
+				profile: mockMachineProfile(removed ? "old-laptop" : "nas"),
 				reach,
 			};
 			const onNas = history(
@@ -4342,7 +4330,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			});
 			claude.summary = { ...claude.summary, place: { kind: "machine", machineId: "m_nas" }, harnessModels: null };
 			claude.machine = {
-				profile: mockMachineProfiles("nas")[1] as SandboxProfile,
+				profile: mockMachineProfile("nas"),
 				reach: { state: "answering", since: start - 12 * MINUTE },
 			};
 			playInstantly(
@@ -4376,14 +4364,13 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		);
 
 		if (githubOn) {
-			// New agents on acme/harbor start in the hardened container, on the second model: the launch form shows both once it is picked.
+			// New agents on acme/harbor start on the second model: the launch form shows it once it is picked.
 			world.defaults.set(7101, {
-				profile: "docker-hardened",
 				model: MODELS[1] as string,
 				updatedAt: start - 2 * 24 * HOUR,
 			});
 			// ada/tide-tables has a default model this deployment stopped offering: its page says so, and the launch form leaves it out.
-			world.defaults.set(7102, { profile: null, model: "gpt-5.5-terra", updatedAt: start - 40 * 24 * HOUR });
+			world.defaults.set(7102, { model: "gpt-5.5-terra", updatedAt: start - 40 * 24 * HOUR });
 			// acme/quay has a secret and no agent: the list of agents names it under the groups.
 			world.secrets.set(7105, new Map([["QUAY_TOKEN", { scope: "setup" as const, updatedAt: start - 6 * 24 * HOUR }]]));
 			world.names.set(7105, "acme/quay");
@@ -4692,12 +4679,10 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		return {
 			place: null,
 			harness: null,
-			machineProfile: null,
 			placeFallback: null,
 			...saved,
 			...world.autonomy.get(repositoryId),
 			screenshots: enabled !== undefined,
-			profile: saved?.profile ?? null,
 			model: saved?.model ?? null,
 			hostedSize: size,
 			updatedAt: Math.max(updatedAt ?? 0, world.autonomy.get(repositoryId)?.updatedAt ?? 0) || (size ? now() : null),
@@ -4956,7 +4941,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		models: ModelList,
 		machines: MachineSummary[],
 	): SavedDefaults | null {
-		const saved = before ?? { profile: null, model: null, updatedAt: 0 };
+		const saved: SavedDefaults = before ?? { model: null, updatedAt: 0 };
 		const next = { ...saved };
 		try {
 			const patch = cleanDefaults(
@@ -4983,7 +4968,6 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		if (
 			change.startPlace === undefined &&
 			!changesPlace(change) &&
-			change.profile === undefined &&
 			change.model === undefined &&
 			change.effort === undefined &&
 			change.reviewModel === undefined &&
@@ -4996,8 +4980,8 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		next.startPlace =
 			place === "hosted"
 				? { kind: "hosted" }
-				: place && typeof place === "object" && next.machineProfile
-					? { kind: "machine", machineId: place.machine, profile: next.machineProfile }
+				: place && typeof place === "object"
+					? { kind: "machine", machineId: place.machine }
 					: undefined;
 		const { updatedAt: _, startPlace: __, ...fields } = next;
 		return Object.values(fields).every(value => value == null) ? null : { ...next, updatedAt: now() };
@@ -5007,7 +4991,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 
 	function accountDefaultsOf(world: World): AccountDefaults {
 		const saved = world.account.defaults;
-		return saved ?? { profile: null, model: null, updatedAt: null };
+		return saved ?? { model: null, updatedAt: null };
 	}
 
 	function accountOf(world: World): AccountSettings {
@@ -5036,7 +5020,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					updatedAt: server.updatedAt,
 				};
 			}),
-			serverReach: profiles.filter(profile => profile.available).map(mockPersonalReach),
+			serverReach: mockPersonalReach(hostedProfile),
 			limits: {
 				servers: MAX_PERSONAL_SERVERS,
 				definitionBytes: MAX_SERVER_DEFINITION_BYTES,
@@ -5334,7 +5318,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			freeDiskBytes: 61.4e9,
 			storeLimits: { machine: 10e9, user: 2e9, free: 40e9 },
 			egress: "open",
-			profiles: mockMachineProfiles(patch.name ?? "nas", {}, patch.egress),
+			profile: mockMachineProfile(patch.name ?? "nas", {}, patch.egress),
 			slots: slots(2, 0),
 			sendSecrets: true,
 			orchestrator: "yes",
@@ -5442,7 +5426,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 						sandboxes: [],
 						freeDiskBytes: null,
 						storeLimits: undefined,
-						profiles: [],
+						profile: null,
 						harnesses: undefined,
 					}),
 				];
@@ -5466,7 +5450,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 									"Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
 							},
 						],
-						profiles: mockMachineProfiles("nas", {
+						profile: mockMachineProfile("nas", {
 							docker:
 								"Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
 						}),
@@ -5488,7 +5472,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 						agents: 1,
 						sandboxes: [{ sessionId: "workshop-gone", title: null, state: "paused", usedAt: at - 2 * 24 * HOUR }],
 						egress: "restricted",
-						profiles: mockMachineProfiles("workshop", {}, "restricted"),
+						profile: mockMachineProfile("workshop", {}, "restricted"),
 						freeDiskBytes: 3.2e9,
 						sendSecrets: false,
 						// Its runner was started with --harness claude, and nobody signed Claude Code in there.
@@ -5681,7 +5665,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					agents: 0,
 					sandboxes: [],
 					freeDiskBytes: null,
-					profiles: [],
+					profile: null,
 					sendSecrets: true,
 					warnings: [],
 				});
@@ -5857,7 +5841,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 						reason: "bad_input",
 					});
 				// The place's one profile: a `profile` a client still sends is not read, as on the server.
-				const profile = (machine ? machine.profiles : profiles)[0];
+				const profile = machine ? machine.profile : hostedProfile;
 				if (!profile) throw new PlatformError("user", "There is no sandbox here yet.");
 				if (!profile.available)
 					throw new PlatformError(
@@ -5877,7 +5861,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					// The server's rule for this agent at this place and isolation (availability.ts), in its words.
 					const problem = machine
 						? sessionAgentProblem(machine, harness)
-						: hostedItemAgentProblem(profiles, hostedCredentialsOf(world()), harness);
+						: hostedItemAgentProblem(hostedProfile, hostedCredentialsOf(world()), harness);
 					if (problem) throw new PlatformError("user", problem, { reason: "bad_input" });
 				}
 				const models = harness !== "windlass" ? initialHarnessModels(options) : placedModelsFor(world(), !!machine);
@@ -7545,7 +7529,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				demoEnabled: true,
 				googleLogin: true,
 				windlassVersion: "0.4.0",
-				profiles: profiles.filter(profile => profile.available),
+				profile: hostedProfile,
 				...(options.sizes === "one" ? {} : { hostedSizes: MOCK_SIZES }),
 				...(githubOn ? { github: GITHUB } : {}),
 				...machines,

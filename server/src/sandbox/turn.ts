@@ -108,20 +108,6 @@ const INITIALIZE = {
 	clientCapabilities: { _meta: { [NS]: { events: true, updates: false } } },
 };
 
-/**
- * What a session's sandboxed commands find at the home directory's path: a home of the session's own
- * (Windlass's docs/safety.md, "The session's home"), in which the home's entries are read-only and
- * what a command makes beside them is kept for the session. Tools that write under the home without
- * being told to (a build tool's settings, a package manager's cache) then work in Windlass's
- * sandbox. The home in a sandbox is nobody's to keep, which is what the setting is for.
- *
- * It applies to the commands Windlass itself sandboxes and to no other. In "full", the mode a session
- * starts in, it sandboxes none: commands run directly in the sandbox machine, with its real home. In "ask"
- * it asks first and then runs the command in its own command sandbox where that can start (an E2B microVM;
- * not a Docker container under the default seccomp profile), and such a command gets this home.
- */
-const SANDBOX_HOME = "session";
-
 const SESSION_ID = /^ses_[A-Za-z0-9]{1,64}$/;
 const STDERR_TAIL = 4000;
 const STDERR_KEPT = 64 * 1024;
@@ -1031,7 +1017,6 @@ class Turn {
 			// Whether anyone can answer a question. Without someone, a call that would ask is refused at once and the model is told.
 			attended: input.onQuestion !== undefined,
 			unattended: "deny",
-			sandboxHome: SANDBOX_HOME,
 			// Reviewer commands use the image's read-only ~/.config/pnpm, while the engine uses its private config.
 			withholdEnv: [
 				"WINDLASS_PROVIDER",

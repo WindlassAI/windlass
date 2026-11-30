@@ -98,7 +98,8 @@ export interface PlatformInfo {
 	demoEnabled: boolean;
 	/** The Windlass version inside the sandbox image, e.g. "0.4.0". */
 	windlassVersion: string | null;
-	profiles: SandboxProfile[];
+	/** The sandbox the Hosted place runs: a place has one profile. */
+	profile: SandboxProfile;
 	/** Restricted allows the model API, GitHub and approved hosts. None allows only the model API. Absent when no restriction is reported. */
 	hostedEgress?: "restricted" | "none";
 	/** Smallest first. Omitted when the deployment offers a single fixed size. */

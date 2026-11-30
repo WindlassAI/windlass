@@ -22,7 +22,6 @@ it("shows a repository's inherited place and agent with their source, overrides 
 	const user = client.user(auth);
 	await user.saveAccountDefaults({
 		place: { machine: "m_nas" },
-		machineProfile: "docker-hardened",
 		placeFallback: "wait",
 	});
 	const start = (await user.repository(7103)).defaults;
@@ -76,7 +75,6 @@ it("shows a repository's inherited place and agent with their source, overrides 
 			await settle();
 		};
 		await chooseAgent();
-		expect((await user.repository(7103)).defaults.machineProfile).toBeNull();
 		expect((await user.repository(7103)).defaults.harness).toBe("claude");
 		// The model comes first; the agent is the last field, optional, and "Automatic" clears the one named.
 		expect(row("Agent").querySelector(".select")!.id).toMatch(/-model$/);
@@ -90,15 +88,13 @@ it("shows a repository's inherited place and agent with their source, overrides 
 		await press(row("Agent"), "Use your default");
 		expect(row("Place").textContent).not.toMatch(/Strict|Open/);
 		await press(row("Place"), "Override for this repository");
-		// The machine is saved with its one profile, which marks the place as the repository's own.
-		await chooseOption(row("Place").querySelector<HTMLElement>(".select")!, "hosted");
-		await settle();
+		// The machine it already inherits can be pinned: choosing it saves it for the repository.
 		await chooseOption(row("Place").querySelector<HTMLElement>(".select")!, "m_nas");
 		await settle();
 		await chooseAgent();
 		await press(row("Agent"), "Use your default");
 		expect(row("Place").textContent).toContain("set for this repository");
-		expect((await user.repository(7103)).defaults.machineProfile).toBe("docker-hardened");
+		expect((await user.repository(7103)).defaults.place).toEqual({ machine: "m_nas" });
 		expect(row("Agent").textContent).toContain("Windlass");
 		expect(row("Plans & reviews").textContent).toContain("your default");
 		await press(row("Plans & reviews"), "Override for this repository");

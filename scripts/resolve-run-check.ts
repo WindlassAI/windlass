@@ -17,7 +17,6 @@ const context: RunContext = {
 		harness: "opencode",
 		machineModel: "openai/repo-model",
 		machineEffort: "high",
-		machineProfile: "docker-hardened",
 	},
 	item: { hostedSize: "small" },
 };
@@ -30,7 +29,6 @@ test("each field has its own precedence and source", () => {
 		agent: "opencode",
 		model: "openai/repo-model",
 		effort: "high",
-		profile: "docker-hardened",
 		size: "small",
 		payer: "machine",
 		sources: {
@@ -39,7 +37,6 @@ test("each field has its own precedence and source", () => {
 			agent: "repository",
 			model: "repository",
 			effort: "repository",
-			profile: "repository",
 			size: "item",
 			payer: "deployment",
 		},

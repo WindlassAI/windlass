@@ -4,13 +4,13 @@ FROM ubuntu:24.04 AS base
 
 ARG DEBIAN_FRONTEND=noninteractive
 
-# What Windlass needs (bubblewrap for its command sandbox, GNU env from coreutils, git for undo
-# snapshots) and what an agent needs to build and test a project: a compiler and make for packages
+# What Windlass needs (GNU env from coreutils, git for undo snapshots). No command sandbox is installed:
+# commands run directly in the container, in every mode. And what an agent needs to build and test a project: a compiler and make for packages
 # that build native code, and Python with pip and venv. procps gives the platform `pkill -s` to stop
 # everything a turn started.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      bubblewrap git ripgrep coreutils ca-certificates curl procps \
+      git ripgrep coreutils ca-certificates curl procps \
       build-essential pkg-config jq unzip zip xz-utils \
       python3 python-is-python3 python3-pip python3-venv python3-dev \
  && rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/* \

@@ -197,10 +197,10 @@ try {
 	await runner.connectControl();
 	const place = { kind: "machine" as const, machineId: runner.id.machineId };
 	await until("machine report", async () =>
-		(await user.machines()).find(m => m.machineId === place.machineId && m.profiles.length > 0),
+		(await user.machines()).find(m => m.machineId === place.machineId && m.profile !== null),
 	);
 	async function createSession() {
-		const { id } = await user.createSession({ harness: "claude", profile: "docker-hardened", place });
+		const { id } = await user.createSession({ harness: "claude", place });
 		const handle = client.agentSession.get([uid, id], { params: { token } });
 		const conn = handle.connect();
 		dispose.push(() => conn.dispose());

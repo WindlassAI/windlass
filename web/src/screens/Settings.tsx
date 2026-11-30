@@ -13,7 +13,6 @@ import { LinkNotice, LinksProvider } from "../components/LinkedAccounts";
 import { LoginMethods } from "../components/LoginMethods";
 import { PersonalServers } from "../components/PersonalServers";
 import { PlanSection } from "../components/Plan";
-import { runOf } from "../lib/run";
 import { linkProps } from "../lib/router";
 import { useApp, useAuth } from "../state/app";
 import { useAccount } from "../state/hooks";
@@ -37,11 +36,6 @@ export function Settings() {
 			history.replaceState(history.state, "", location.pathname + location.search);
 		}
 	}, [info]);
-	const hostedProfile = runOf({
-		account: settings?.defaults,
-		item: { place: "hosted" },
-	}).profile;
-	const secretsProfile = info?.profiles.some(p => p.id === hostedProfile && p.available) ? hostedProfile : null;
 
 	return (
 		<main className="home usage repo settings">
@@ -113,7 +107,7 @@ export function Settings() {
 					{settings !== null ? (
 						<>
 							<PersonalServers settings={settings} onChanged={account.replace} />
-							<SettingsSecrets profile={secretsProfile} onChanged={account.reload} />
+							<SettingsSecrets onChanged={account.reload} />
 						</>
 					) : (
 						<section className="usage-section" aria-label="Tools">

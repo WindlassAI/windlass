@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { CLONE_GIT_START, cloneScript } from "../server/src/github/git.js";
 import { parseRunnerFrame } from "../server/src/runner/control.js";
-import { machineProfiles } from "../server/src/machines/profiles.js";
+import { machineProfile } from "../server/src/machines/profiles.js";
 
 const report = {
 	kind: "report",
@@ -29,8 +29,7 @@ test("the wire accepts each egress mode and older reports", () => {
 });
 test("machine profiles describe command networking separately from model networking", () => {
 	for (const mode of ["restricted", "none", "open"] as const) {
-		const [inner, hardened] = machineProfiles("fixture", { ...report, sandboxes: [], egress: mode });
-		assert.equal(inner.commandNetwork, false);
+		const hardened = machineProfile("fixture", { ...report, sandboxes: [], egress: mode });
 		assert.equal(hardened.commandNetwork, mode !== "none");
 		assert.match(
 			hardened.commandNetworkText!,
@@ -485,7 +484,7 @@ test("the report names the list's size only to a server that reads it", async ()
 		assert.equal(parseRunnerFrame(JSON.stringify({ ...listed, egressDomains: bad })), null, String(bad));
 	assert.equal("egressDomains" in reportFor(listed, ["git-mirrors"]), false);
 	assert.equal(reportFor(listed, ["egress-domains"]).egressDomains, 3);
-	const [, hardened] = machineProfiles("fixture", { ...listed, sandboxes: [] });
+	const hardened = machineProfile("fixture", { ...listed, sandboxes: [] });
 	assert.equal(
 		hardened.commandNetworkText,
 		"commands can reach only the 3 public hosts the owner allows, through the web proxy",

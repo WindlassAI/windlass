@@ -65,7 +65,6 @@ async function open(
 		const pending = client.user(auth).createSession({
 			place: { kind: "machine", machineId: "m_workshop" },
 			harness: id.harness,
-			profile: "docker-hardened",
 		});
 		await vi.advanceTimersByTimeAsync(1000);
 		id = (await pending).id;

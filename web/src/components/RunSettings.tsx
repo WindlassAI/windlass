@@ -80,7 +80,7 @@ function useRunInputs() {
 	const catalogs = useCatalogs(machines.list);
 	const list = machines.list ?? (info?.machines ? null : []);
 	const connections = useConnections(list ?? (machines.error === null ? null : []), connectionRead);
-	const keyProfile = !!info?.profiles.some(p => p.available && p.platformKeys);
+	const keyProfile = info?.profile.available === true && info.profile.platformKeys === true;
 	const sizes = info?.hostedSizes ?? [];
 	const modelsOf = (run: Pick<ResolvedRun, "agent" | "place">): ModelList | null => {
 		// Windlass's as the server lists them at the run's place: a ChatGPT model only where the sign-in pays there.
@@ -94,12 +94,7 @@ function useRunInputs() {
 				: (at ?? list?.find(m => harnessOptions(m, run.agent, catalogs[m.machineId]?.[run.agent]).models) ?? null);
 		return harnessOptions(host, run.agent, host ? catalogs[host.machineId]?.[run.agent] : undefined, keys).models;
 	};
-	const agentProblem = (
-		agent: HarnessId,
-		place: ResolvedRun["place"],
-		_profile: ResolvedRun["profile"],
-		model: ResolvedRun["model"],
-	): string | null => {
+	const agentProblem = (agent: HarnessId, place: ResolvedRun["place"], model: ResolvedRun["model"]): string | null => {
 		// What pays for Windlass at the run's place, as the launch check judges it.
 		if (usesAccountModels(agent)) return windlassProblem(connectionRead.inputs, model, place !== "hosted");
 		const acp = machineHarness(agent);
@@ -108,7 +103,7 @@ function useRunInputs() {
 			if (!keys || !acp) return null;
 			return (
 				hostedAgentProblem(acp.id, keys, keyProfile, connectionRead.inputs?.plans.allowed ?? false) ??
-				(info ? hostedItemAgentProblem(info.profiles, keys, acp.id) : null)
+				(info ? hostedItemAgentProblem(info.profile, keys, acp.id) : null)
 			);
 		}
 		const machine = typeof place === "object" ? list?.find(m => m.machineId === place.machine) : null;
@@ -124,11 +119,14 @@ function PlaceFields({
 	run,
 	inputs,
 	disabled,
+	inherited = false,
 	onChange,
 }: {
 	run: ResolvedRun;
 	inputs: RunInputs;
 	disabled: boolean;
+	/** The place shown comes from another layer (your default, on a repository's page). */
+	inherited?: boolean;
 	onChange(patch: AccountDefaultsPatch): void;
 }) {
 	const id = useId();
@@ -137,12 +135,12 @@ function PlaceFields({
 		typeof run.place === "object"
 			? (machines.find(m => m.machineId === (run.place as { machine: string }).machine) ?? null)
 			: null;
-	const value = run.place === "hosted" ? "hosted" : typeof run.place === "object" ? run.place.machine : "any-machine";
-	const choose = (next: string) => {
-		if (next === "hosted") return onChange({ place: "hosted", machineProfile: null, placeFallback: null });
-		// The machine's one profile, saved with the place: it marks the place as chosen for new agents too.
-		onChange({ place: { machine: next }, machineProfile: "docker-hardened" });
-	};
+	const shown = run.place === "hosted" ? "hosted" : typeof run.place === "object" ? run.place.machine : "any-machine";
+	// A place that comes from another layer is not this one's choice yet: the control shows it dimmed with nothing
+	// chosen, so that choosing that same place saves it here (a control ignores its current value chosen again).
+	const value = inherited ? "" : shown;
+	const choose = (next: string) =>
+		onChange(next === "hosted" ? { place: "hosted", placeFallback: null } : { place: { machine: next } });
 	return (
 		<div className="run-fields">
 			<div className="field">
@@ -153,13 +151,15 @@ function PlaceFields({
 					id={id}
 					menuLabel="Runs on"
 					value={value}
+					inherited={inherited}
+					placeholder={placeName(run.place, inputs.list)}
 					disabled={disabled || inputs.list === null}
 					onChange={choose}
 					options={[
 						{ value: "hosted", label: "Hosted" },
 						...machines.map(m => ({ value: m.machineId, label: machineLabel(m) })),
 						...(value === "any-machine" ? [{ value, label: "Any of your machines", disabled: true }] : []),
-						...(typeof run.place === "object" && !machine
+						...(!inherited && typeof run.place === "object" && !machine
 							? [{ value, label: placeName(run.place, inputs.list), disabled: true }]
 							: []),
 					]}
@@ -203,21 +203,19 @@ function HostedFields({
 	const id = useId();
 	return (
 		<div className="run-fields">
-			{inputs.sizes.length > 1 ? (
-				<div className="field">
-					<label className="label" htmlFor={id}>
-						Hosted size
-					</label>
-					<Select<string>
-						id={id}
-						menuLabel="Hosted size"
-						value={hosted.size}
-						disabled={disabled}
-						onChange={next => onChange({ hostedSize: next as ResolvedRun["size"] })}
-						options={inputs.sizes.map(size => ({ value: size.id, label: sizeLabel(size) }))}
-					/>
-				</div>
-			) : null}
+			<div className="field">
+				<label className="label" htmlFor={id}>
+					Hosted size
+				</label>
+				<Select<string>
+					id={id}
+					menuLabel="Hosted size"
+					value={hosted.size}
+					disabled={disabled}
+					onChange={next => onChange({ hostedSize: next as ResolvedRun["size"] })}
+					options={inputs.sizes.map(size => ({ value: size.id, label: sizeLabel(size) }))}
+				/>
+			</div>
 		</div>
 	);
 }
@@ -246,7 +244,7 @@ function AgentFields({
 	const windlass = run.agent === "windlass";
 	const model = run.model ?? "";
 	const efforts = effortsOf(list, model || (list?.defaultModel ?? ""));
-	const problem = inputs.agentProblem(run.agent, run.place, run.profile, review?.reviewModel ?? run.model);
+	const problem = inputs.agentProblem(run.agent, run.place, review?.reviewModel ?? run.model);
 	// An agent named on this page. Otherwise it is the one inherited: your default's on a repository, else the one
 	// the connections pay for.
 	const chosenAgent = !!inherited && run.sources.agent === inherited.layer;
@@ -398,12 +396,7 @@ function PreviousStartPlace({
 	return (
 		<p className="field-note">
 			Your previous default for new agents was {label}.{" "}
-			<button
-				type="button"
-				className="link"
-				disabled={disabled}
-				onClick={() => onChange({ place, machineProfile: start.kind === "machine" ? start.profile : null })}
-			>
+			<button type="button" className="link" disabled={disabled} onClick={() => onChange({ place })}>
 				Use it for all runs
 			</button>
 			{" · "}
@@ -457,7 +450,9 @@ export function DefaultPlace({ account }: { account: AccountState }) {
 		<div className="run-default">
 			<PreviousStartPlace defaults={defaults} inputs={inputs} disabled={saving} onChange={change} />
 			<PlaceFields run={run} inputs={inputs} disabled={saving} onChange={change} />
-			{usesHosted ? <HostedFields hosted={hosted} inputs={inputs} disabled={saving} onChange={change} /> : null}
+			{usesHosted && inputs.sizes.length > 1 ? (
+				<HostedFields hosted={hosted} inputs={inputs} disabled={saving} onChange={change} />
+			) : null}
 			<p className="field-note run-note">
 				{run.place === "hosted"
 					? "Work items and new agents run on Hosted unless a repository or the item says otherwise."
@@ -636,13 +631,19 @@ export function RepositoryOverrides({
 			<OverrideRow
 				title="Place"
 				value={placeValue}
-				source={defaults.machineProfile != null ? "repository" : sourceOf(run, ["place", "fallback"])}
+				source={sourceOf(run, ["place", "fallback"])}
 				open={open === "place"}
 				disabled={saving}
 				onOpen={() => setOpen("place")}
-				onReset={() => reset({ place: null, machineProfile: null, placeFallback: null })}
+				onReset={() => reset({ place: null, placeFallback: null })}
 			>
-				<PlaceFields run={run} inputs={inputs} disabled={saving} onChange={change} />
+				<PlaceFields
+					run={run}
+					inputs={inputs}
+					disabled={saving}
+					inherited={sourceOf(run, ["place"]) !== "repository"}
+					onChange={change}
+				/>
 			</OverrideRow>
 			<OverrideRow
 				title="Agent"
@@ -687,13 +688,13 @@ export function RepositoryOverrides({
 			</OverrideRow>
 			{hostedValue ? (
 				<OverrideRow
-					title="Hosted sandbox"
+					title="Hosted size"
 					value={hostedValue}
-					source={sourceOf(hosted, ["size", "profile"])}
+					source={sourceOf(hosted, ["size"])}
 					open={open === "hosted"}
 					disabled={saving}
 					onOpen={() => setOpen("hosted")}
-					onReset={() => reset({ hostedSize: null, profile: null })}
+					onReset={() => reset({ hostedSize: null })}
 				>
 					<HostedFields hosted={hosted} inputs={inputs} disabled={saving} onChange={change} />
 				</OverrideRow>

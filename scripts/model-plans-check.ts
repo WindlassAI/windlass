@@ -254,18 +254,18 @@ test("without a ChatGPT plan Windlass offers the keys' models alone and starts o
 test("with one connection, repository setup runs on the agent it pays for, where that agent can run", async () => {
 	const { resolveRun, setupContext } = await import("../server/src/factory/resolve-run.js");
 	const { availability, credentialsOf } = await import("../server/src/sandbox/availability.js");
-	const { profilesFor } = await import("../server/src/sandbox/profiles.js");
-	const profiles = profilesFor("e2b").map(profile => ({ ...profile, platformKeys: true as const }));
+	const { profileFor } = await import("../server/src/sandbox/profiles.js");
+	const profile = { ...profileFor("e2b"), platformKeys: true as const };
 	const setup = (credential: import("../server/src/sandbox/harnesses.js").HostedCredential | null, chatgpt = false) => {
 		const hosted = credential ? [credential] : [];
 		const connections = {
 			credentials: hosted,
 			chatgpt: { connected: chatgpt, plansAllowed: true },
 			machines: [],
-			hosted: profiles,
+			hosted: profile,
 		};
 		const { agent } = resolveRun(setupContext({}, connections), "setup");
-		const place = { kind: "hosted" as const, profiles };
+		const place = { kind: "hosted" as const, profile };
 		return { agent, runs: availability({ agent, role: "setup", place, credentials: credentialsOf(hosted) }).ok };
 	};
 	// Windlass wherever it can be paid for.

@@ -70,8 +70,9 @@ export function workspaceNetwork(egress?: EgressMode, hosted = false, domains?: 
 	}
 }
 
-export function hardenedItemNote(machine: MachineSummary): string {
-	if (machine.profiles.find(profile => profile.available)?.id !== "docker-hardened") return "";
+/** What a work item's commands do and reach on this machine; nothing while it cannot make a sandbox. */
+export function machineItemNote(machine: MachineSummary): string {
+	if (!machine.profile?.available) return "";
 	return " Commands run freely. " + workspaceNetwork(machine.egress, false, machine.egressDomains);
 }
 

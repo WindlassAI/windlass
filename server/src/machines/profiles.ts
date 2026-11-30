@@ -5,7 +5,7 @@ import { config } from "../config.js";
 import { openLine } from "../contract/profiles.js";
 
 /** A machine's one profile. The last report is the runner's account of its Docker daemon, including while offline. */
-export function machineProfiles(name: string | null | undefined, report: Report | null): SandboxProfile[] {
+export function machineProfile(name: string | null | undefined, report: Report | null): SandboxProfile {
 	const named = name ? ` "${name}"` : "";
 	const machine = `your machine${named}`;
 	const layers = [
@@ -28,22 +28,20 @@ export function machineProfiles(name: string | null | undefined, report: Report 
 				: mode === "restricted"
 					? "commands can reach public sites and hosts allowed by the owner through the web proxy"
 					: "commands can reach the internet and the local network";
-	return [
-		{
-			id: "docker-hardened",
-			summary: openLine(mode),
-			details: relay
-				? `Commands run directly in a container on ${machine}.${report?.sessionVolumes ? " The session has a data directory of its own, so they cannot read your other sessions' conversations." : ""} ${relayPlaceholderSentences("Commands", "container")} With this network policy, ${commandNetworkText}. ${trust}`
-				: `Commands run directly in a container on ${machine} and can read the session's access token and its replacements during the turn.${report?.sessionVolumes ? " The session has a data directory of its own, so they cannot read your other sessions' conversations." : ""} With this network policy, ${commandNetworkText}. ${trust}`,
-			layers: report?.sessionVolumes
-				? [layers[0]!, layers[1]!.replace(/\)$/, ", a data directory of the session's own)")]
-				: layers,
-			...(report?.claudeRelay && { claudeRelay: true }),
-			commandNetworkText,
-			commandNetwork: mode !== "none",
-			...(relay && { modelRelay: true as const }),
-			available: docker === null,
-			...(docker !== null && { unavailableReason: docker }),
-		},
-	];
+	return {
+		id: "docker-hardened",
+		summary: openLine(mode),
+		details: relay
+			? `Commands run directly in a container on ${machine}.${report?.sessionVolumes ? " The session has a data directory of its own, so they cannot read your other sessions' conversations." : ""} ${relayPlaceholderSentences("Commands", "container")} With this network policy, ${commandNetworkText}. ${trust}`
+			: `Commands run directly in a container on ${machine} and can read the session's access token and its replacements during the turn.${report?.sessionVolumes ? " The session has a data directory of its own, so they cannot read your other sessions' conversations." : ""} With this network policy, ${commandNetworkText}. ${trust}`,
+		layers: report?.sessionVolumes
+			? [layers[0]!, layers[1]!.replace(/\)$/, ", a data directory of the session's own)")]
+			: layers,
+		...(report?.claudeRelay && { claudeRelay: true }),
+		commandNetworkText,
+		commandNetwork: mode !== "none",
+		...(relay && { modelRelay: true as const }),
+		available: docker === null,
+		...(docker !== null && { unavailableReason: docker }),
+	};
 }

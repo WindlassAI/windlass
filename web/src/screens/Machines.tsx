@@ -484,7 +484,7 @@ function MachineRow({
 	const upgrade = settingsKeyUpgrade(machine);
 	const [open, setOpen] = useState(false);
 	const details = useId();
-	const reported = machine.profiles.length > 0;
+	const reported = machine.profile !== null;
 	const paired = relativeTime(machine.since, now);
 
 	const host = machineHostNote(machine);

@@ -138,10 +138,8 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.hostedSize, def
 			plain({
 				place: null,
 				harness: null,
-				machineProfile: null,
 				placeFallback: null,
 				screenshots: false,
-				profile: null,
 				model: null,
 				hostedSize: null,
 				updatedAt: null,
@@ -201,10 +199,8 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.hostedSize, def
 			plain({
 				place: null,
 				harness: null,
-				machineProfile: null,
 				placeFallback: null,
 				screenshots: false,
-				profile: null,
 				model: null,
 				hostedSize: null,
 				updatedAt: null,
@@ -230,13 +226,13 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.hostedSize, def
 		agents: 0,
 		sandboxes: [],
 		freeDiskBytes: null,
-		profiles: [{ id: "docker-hardened", summary: "", layers: [], commandNetwork: true, available: true }],
+		profile: { id: "docker-hardened", summary: "", layers: [], commandNetwork: true, available: true },
 		sendSecrets: false,
 		warnings: [],
 	};
 	const laptop = { ...nas, machineId: "laptop", name: "laptop" };
 	const machines = [nas, laptop];
-	const machine = { kind: "machine", machineId: nas.machineId, profile: "docker-hardened" } as const;
+	const machine = { kind: "machine", machineId: nas.machineId } as const;
 	const hosted = { kind: "hosted" } as const;
 	const clean = (startPlace: unknown) => cleanDefaults({ startPlace }, MODELS, [], machines);
 	for (const bad of [{ ...machine, machineId: "foreign" }, "any-machine"]) {
@@ -259,7 +255,7 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.hostedSize, def
 	const account = (await readAccountDefaults(db)).startPlace;
 	const repo = await readDefaults(db, HARBOR);
 	expect(
-		"each scope retains its machine and profile independently of hosted sandbox and work items",
+		"each scope retains its machine independently of hosted size and work items",
 		plain(account) === plain(machine) &&
 			plain(repo.startPlace) === plain({ ...machine, machineId: "laptop" }) &&
 			typeof repo.place === "object" &&
@@ -268,10 +264,7 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.hostedSize, def
 	const saved = { machines, account, repository: repo.startPlace };
 	expect("a launch choice precedes saved places", resolveStartPlace({ ...saved, launch: hosted }).source === "launch");
 	const chosen = resolveStartPlace(saved);
-	expect(
-		"a repository machine and its own profile win",
-		chosen.machine === laptop && chosen.profile === machine.profile,
-	);
+	expect("a repository machine wins", chosen.machine === laptop);
 	const unpaired = resolveStartPlace({ ...saved, machines: [nas] });
 	expect(
 		"an unpaired repository machine falls through to the account with an explanation",
@@ -279,7 +272,7 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.hostedSize, def
 	);
 	const disallowed = resolveStartPlace({
 		...saved,
-		machines: [nas, { ...laptop, profiles: [] }],
+		machines: [nas, { ...laptop, profile: null }],
 	});
 	expect(
 		"a machine that cannot make a sandbox falls through too",
@@ -342,7 +335,7 @@ const values = (defaults: RepositoryDefaults) => plain([defaults.hostedSize, def
 	const saved = await saveDefaults(db, HARBOR, "acme/harbor", { hostedSize: "standard" }, 10);
 	expect(
 		"a size saved alone is a row of its own",
-		saved.hostedSize === "standard" && saved.profile === null && rows().length === 1,
+		saved.hostedSize === "standard" && !("profile" in saved) && rows().length === 1,
 		plain(saved),
 	);
 	const model = await saveDefaults(db, HARBOR, "", { model: "gpt-6-luna" }, 20);

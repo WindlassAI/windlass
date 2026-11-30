@@ -63,6 +63,8 @@ export interface SavedInputs {
 	defaults: RepositoryDefaults;
 	account?: RunSettings;
 	deployment?: RunSettings;
+	/** Hosted's one profile, where a sandbox can be made in it now. */
+	hosted?: SandboxProfileId;
 	label: string;
 }
 
@@ -229,10 +231,7 @@ async function buildSandbox(host: EnvironmentHost, project: string, place: Envir
 		.sort((a, b) => b.updatedAt - a.updatedAt)[0];
 	const allowed = config.factory.screenshots && saved.defaults.screenshots;
 	const machine = place !== HOSTED && (await host.machines()).find(m => m.machineId === place);
-	const deployment = {
-		...saved.deployment,
-		machineProfile: machine ? machine.profiles?.find(p => p.available)?.id : undefined,
-	};
+	const deployment = saved.deployment ?? {};
 	const run = resolveRun(
 		{
 			deployment,
@@ -242,7 +241,9 @@ async function buildSandbox(host: EnvironmentHost, project: string, place: Envir
 		},
 		"environment",
 	);
-	const profile = run.profile;
+	// The place's one profile, where a sandbox can be made in it now.
+	const profile =
+		place === HOSTED ? saved.hosted : machine && machine.profile?.available ? machine.profile.id : undefined;
 	if (!profile) return null;
 	return {
 		profile,

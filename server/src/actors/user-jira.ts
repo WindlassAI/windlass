@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { readStored } from "../contract/profiles.js";
 import { UserError } from "rivetkit";
 import type { RawAccess } from "rivetkit/db";
 import { requireUser, serviceParams } from "../auth.js";
@@ -480,7 +481,7 @@ export function writeJiraItem(c: Ctx, { siteId, projectId, issueId, itemId, acti
 					itemId,
 				);
 				if (!indexed) throw new Error("item_not_indexed"); // The outbox can wake before filing commits.
-				const item: ItemSummary = JSON.parse(indexed.summary);
+				const item = readStored<ItemSummary>(indexed.summary);
 				if (
 					item.origin?.jira?.id !== issueId ||
 					item.repository.id !== row.mapping.repository.id ||

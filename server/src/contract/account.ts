@@ -1,6 +1,6 @@
 /** The account's settings, secrets, model providers and API tokens. */
 
-import type { HarnessId, SandboxProfileId } from "../contract.js";
+import type { HarnessId } from "../contract.js";
 import type { PlanProvider } from "./connect.js";
 import type { RepositoryAutonomy, RepositoryDefaults, SecretScope } from "./repository.js";
 import type { UsageWindow } from "./timeline.js";
@@ -41,7 +41,6 @@ export interface PersonalServer {
 
 /** Show the server's reach before saving because user-owned MCP servers start without project approval. */
 export interface PersonalServerReach {
-	profile: SandboxProfileId;
 	/** For a server that is started by a command. */
 	command: string;
 	/** For a server that is reached at an address. */
@@ -53,8 +52,8 @@ export interface AccountSettings {
 	defaults: AccountDefaults;
 	/** By name. */
 	servers: PersonalServer[];
-	/** One entry for each sandbox this deployment can run. */
-	serverReach: PersonalServerReach[];
+	/** What such a server can reach in this deployment's Hosted sandbox. */
+	serverReach: PersonalServerReach;
 	/** How many servers and account secrets a user may keep, and how long a server's definition may be as JSON, in bytes. */
 	limits: { servers: number; definitionBytes: number; secrets: number };
 }

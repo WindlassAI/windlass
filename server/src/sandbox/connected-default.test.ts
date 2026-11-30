@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HarnessId, MachineSummary } from "../contract.js";
 import { drafterRefusal, resolveRun, setupContext, withConnectedDefault } from "../factory/resolve-run.js";
-import { machineProfiles } from "../machines/profiles.js";
+import { machineProfile } from "../machines/profiles.js";
 import { type Connections, connectedDefault } from "./connected-default.js";
 import { windlassCredentials, windlassLaunchRefusal } from "./availability.js";
 import { type HostedCredential, listedHarness } from "./harnesses.js";
@@ -45,7 +45,7 @@ function machine(
 		sendSecrets: true,
 		egress: "open",
 		warnings,
-		profiles: machineProfiles(name, {
+		profile: machineProfile(name, {
 			docker: { ok: true },
 			egress: "open",
 		} as never),
@@ -67,7 +67,7 @@ function machine(
 }
 
 /** A deployment's hosted profile, with the model relay. */
-const HOSTED: Connections["hosted"] = [{ id: "e2b-open", available: true, platformKeys: true }];
+const HOSTED: Connections["hosted"] = { id: "e2b-open", available: true, platformKeys: true };
 const connections = (
 	credentials: HostedCredential[],
 	machines: MachineSummary[] = [],
@@ -217,7 +217,7 @@ test("the default can do the work asked of it: a Plan-first item's planning and 
 
 test("on Hosted, the agent something pays for must also have a hosted profile it can run in", () => {
 	// A Claude plan pays for Claude Code, which runs on Hosted only through the model relay.
-	const noRelay: Connections["hosted"] = [{ id: "e2b-open", available: true }];
+	const noRelay: Connections["hosted"] = { id: "e2b-open", available: true };
 	const mac = machine("mac", ["claude"]);
 	assert.deepEqual(connectedDefault(connections([claudePlan], [mac])), { harness: "claude" });
 	assert.deepEqual(connectedDefault(connections([claudePlan], [mac], {}, noRelay)), {
@@ -225,7 +225,7 @@ test("on Hosted, the agent something pays for must also have a hosted profile it
 		place: { machine: "m_mac" },
 	});
 	// No hosted profile available at all: Windlass's sign-in pays on Hosted, and it runs on a machine instead.
-	const none: Connections["hosted"] = [{ id: "e2b-open", available: false }];
+	const none: Connections["hosted"] = { id: "e2b-open", available: false };
 	assert.deepEqual(connectedDefault(connections([], [mac], signedInChatgpt, none)), {
 		harness: "windlass",
 		place: { machine: "m_mac" },
