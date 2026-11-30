@@ -554,11 +554,21 @@ describe("each picker of the start composer", () => {
 		expect(summary()).not.toContain("automatic");
 		press("Back to automatic");
 		expect(summary()).toContain("Runs with Windlass");
+		expect(pop().querySelector<HTMLDetailsElement>("details.picker-agent-change")?.open).toBe(false);
 		expect(summary()).toContain("automatic");
 		// What is shown is what is sent: the automatic agent, by name.
 		write("Look around");
 		await enter();
 		expect(created[0]).toMatchObject({ harness: "windlass", place: { kind: "machine", machineId: "m_nas" } });
+	});
+
+	it("keeps the agent row shut for an automatic agent other than Windlass", async () => {
+		await show({ chatgpt: false });
+		open("agent");
+		const change = pop().querySelector<HTMLDetailsElement>("details.picker-agent-change")!;
+		expect(change.querySelector("summary")?.textContent).toContain("Runs with Claude Code");
+		expect(change.querySelector("summary")?.textContent).toContain("automatic · on nas");
+		expect(change.open).toBe(false);
 	});
 
 	it("sends Claude Code chosen on a machine that offers it, in the hardened container on its own default model", async () => {

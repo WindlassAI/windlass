@@ -1429,7 +1429,7 @@ export function StartComposer({
 	// what the default is worked out from is read, no agent is named for it (`useDefaultReads`).
 	const agentUnknown = harnessChoice === null && (defaultReads.pending || defaultReads.problem !== null);
 	const agentSwitch = (
-		<details className="picker-agent-change" open={other !== null || harnessProblem !== null || undefined}>
+		<details className="picker-agent-change" open={harnessChoice !== null || harnessProblem !== null || undefined}>
 			<summary>
 				<span className="picker-agent-summary">
 					{agentUnknown ? (
