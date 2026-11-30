@@ -64,6 +64,8 @@ export interface AccountSecret {
 	name: string;
 	/** When its value was last changed, ms since the epoch. */
 	updatedAt: number;
+	/** Saved before its name was reserved (`isReservedSecretName`): it is handed to nothing. */
+	reserved?: true;
 	/** A secret of the same name in these repositories is used there in place of this one. */
 	repositories: string[];
 }

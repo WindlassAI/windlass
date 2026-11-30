@@ -23,7 +23,6 @@
 	},
 	"runner/src/session.ts": {
 		"basename(op.args.argv[0] ?? \"\") === \"windlass\"": 1,
-		"box.harness === \"claude\"": 1,
 		"box.harness === \"opencode\"": 1,
 		"harness === \"windlass\"": 1
 	},

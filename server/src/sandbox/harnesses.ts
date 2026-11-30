@@ -67,6 +67,13 @@ export interface HarnessCapabilities {
 	 * commands inherit ("inherited").
 	 */
 	savedSecrets: "pass-list" | "inherited";
+	/**
+	 * The variables the agent reads as its own sign-in. A saved secret of such a name is not put in its environment
+	 * (`withoutOwnSignIn`, repo-secrets.ts): with it the agent would stop paying through the platform's relay. None of
+	 * these agents has a setting that gives a variable to its commands and not to itself without writing the value
+	 * to a file or into its configuration, so its commands do not get it either.
+	 */
+	ownSignIn: readonly string[];
 	/** A home of the session's own for its commands. */
 	sessionHome: boolean;
 	/**
@@ -140,6 +147,8 @@ export const WINDLASS_CAPABILITIES: HarnessCapabilities = Object.freeze({
 	projectServerApproval: true,
 	checks: "required",
 	savedSecrets: "pass-list",
+	// Windlass signs in with the key variable the turn sets, which takes the place of a secret of that name (sandbox/turn.ts).
+	ownSignIn: [],
 	sessionHome: true,
 	usage: "tokens",
 	models: "account",
@@ -170,6 +179,7 @@ const ACP_BASE: HarnessCapabilities = Object.freeze({
 	projectServerApproval: false,
 	checks: "platform",
 	savedSecrets: "inherited",
+	ownSignIn: [],
 	sessionHome: false,
 	usage: "context",
 	models: "harness",
@@ -268,6 +278,8 @@ export const CLAUDE: AcpProfile = {
 		backups: true,
 		reportScreenshots: true,
 		userServers: { withheld: "its image allows only the platform's MCP server" },
+		// Claude Code ranks it above the plan's token.
+		ownSignIn: ["ANTHROPIC_API_KEY"],
 	}),
 	keyProviders: ["anthropic"],
 	planProviders: ["anthropic"],
@@ -335,6 +347,14 @@ export const OPENCODE: AcpProfile = {
 		backups: true,
 		reportScreenshots: true,
 		userServers: { via: "session-new", unaskedOnly: "it cannot be made to ask" },
+		// OpenCode takes a provider's key from the environment for each provider the platform pays it through.
+		ownSignIn: [
+			"ANTHROPIC_API_KEY",
+			"OPENAI_API_KEY",
+			"GEMINI_API_KEY",
+			"GOOGLE_GENERATIVE_AI_API_KEY",
+			"OPENROUTER_API_KEY",
+		],
 	}),
 	ownTools: OPENCODE_OWN_TOOLS,
 	keyProviders: MODEL_PROVIDERS,
@@ -370,6 +390,7 @@ export const CODEX: AcpProfile = {
 		reportScreenshots: true,
 		// Its image allows the platform's server only (requirements.toml, docs/codex.md).
 		userServers: { withheld: "its image allows only the platform's MCP server" },
+		ownSignIn: ["OPENAI_API_KEY"],
 	}),
 	keyProviders: ["openai"],
 	planProviders: ["openai"],

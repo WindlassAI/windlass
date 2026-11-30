@@ -6769,7 +6769,7 @@ try {
 		const session = client.agentSession.get([auth.profile.uid, created.id], { params: { token: auth.token } });
 		for (const [name, refusal] of [
 			["FIRST_TOKEN", null],
-			["GITHUB_TOKEN", "cannot be requested"],
+			["ANTHROPIC_BASE_URL", "cannot be requested"],
 			["SECOND_TOKEN", null],
 			["THIRD_TOKEN", "three questions have already been recorded"],
 			["FOURTH_TOKEN", "three questions have already been recorded"],

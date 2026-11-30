@@ -267,6 +267,17 @@ describe("the mock's account settings", () => {
 		const harbor = await user.repositorySecrets(7101);
 		expect(harbor.secrets.filter(secret => secret.account).map(secret => secret.name)).toEqual(["DEPLOY_KEY"]);
 		expect((await refusal(user.saveAccountSecret({ name: "PATH", value }))).reason).toBe("bad_secret");
+		// The server's one rule and its sentence (`isReservedSecretName`): an agent's own settings are refused, a model key is not.
+		for (const name of ["CODEX_CONFIG", "ANTHROPIC_AUTH_TOKEN", "claude_config_dir", "GIT_SSH_COMMAND"])
+			expect((await refusal(user.saveAccountSecret({ name, value }))).message).toBe(
+				`${name} cannot be a secret's name: a variable of that name changes how the sandbox or the agent runs.`,
+			);
+		const fresh = make();
+		for (const name of ["OPENAI_API_KEY", "GH_TOKEN", "NPM_CONFIG_REGISTRY"])
+			expect((await fresh.user(ada).saveAccountSecret({ name, value })).secrets.some(one => one.name === name)).toBe(
+				true,
+			);
+		fresh.dispose();
 		expect((await refusal(user.saveAccountSecret({ name: "SHORT", value: "abc" }))).reason).toBe("bad_secret");
 		for (let index = 1; index < MAX_ACCOUNT_SECRETS; index += 1)
 			await user.saveAccountSecret({ name: `KEPT_${index}`, value });

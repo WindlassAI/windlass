@@ -57,6 +57,8 @@ import {
 	NEW_SERVER_UNASKED,
 	MAX_SECRET_VALUE_BYTES,
 	MAX_SECRETS_PER_REPOSITORY,
+	isReservedSecretName,
+	reservedSecretName,
 	MAX_SERVER_DEFINITION_BYTES,
 	MAX_SETUP_COMMAND_CHARS,
 	MAX_CHECKS_PER_REPOSITORY,
@@ -784,10 +786,6 @@ function mockUnsetRemedy(unset: readonly string[], project: MockProject): string
 		? `Save a secret named ${names} for ${project.label}, under Secrets in this session's panel: it is handed over from the next turn.`
 		: `Save secrets named ${names} for ${project.label}, under Secrets in this session's panel: they are handed over from the next turn.`;
 }
-
-/** The names the server refuses for a secret (server/src/repo-secrets.ts, `isReservedName`). */
-const MOCK_RESERVED =
-	/^(?:(?:WLP|WINDLASS|LD|XDG|BUN|NODE|DOCKER|E2B|LC|BASH)_.*|PATH|HOME|USER|LOGNAME|SHELL|PWD|OLDPWD|TMPDIR|TMP|TEMP|LANG|LANGUAGE|TZ|TERM|HOSTNAME|IFS|ENV|SHLVL|_|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|PAGER|GIT_PAGER|GIT_TERMINAL_PROMPT)$/i;
 
 /**
  * The question about a project's server as server/src/server-question.ts words it where Windlass's
@@ -4390,7 +4388,14 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			world.names.set(7105, "acme/quay");
 			// acme/old-pier is no longer among the repositories the connection covers. What was saved for it is still there.
 			world.setups.set(7190, { command: "make deps", updatedAt: start - 60 * 24 * HOUR });
-			world.secrets.set(7190, new Map([["PIER_KEY", { updatedAt: start - 60 * 24 * HOUR }]]));
+			// The second was saved before its name was reserved: the list marks it, and it is handed to nothing.
+			world.secrets.set(
+				7190,
+				new Map([
+					["PIER_KEY", { updatedAt: start - 60 * 24 * HOUR }],
+					["CODEX_HOME", { updatedAt: start - 60 * 24 * HOUR }],
+				]),
+			);
 			world.approvals.push({
 				project: "github:7190",
 				name: "tides",
@@ -4605,6 +4610,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			secrets: saved.map(([name, secret]) => ({
 				name,
 				updatedAt: secret.updatedAt,
+				...(isReservedSecretName(name) && { reserved: true as const }),
 				...(world.account.secrets.has(name) ? { account: true } : {}),
 			})),
 		};
@@ -4637,8 +4643,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			throw badSecret(
 				"A secret's name is an environment variable's: letters, digits and underscores, not starting with a digit.",
 			);
-		if (MOCK_RESERVED.test(name))
-			throw badSecret(`${name} cannot be a secret's name: the sandbox or Windlass relies on a variable of that name.`);
+		if (isReservedSecretName(name)) throw badSecret(reservedSecretName(name));
 	}
 
 	/** A secret's value as the server takes it (`cleanSecretValue`). It is looked at and dropped. */
@@ -5027,6 +5032,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			secrets: saved.map(([name, secret]) => ({
 				name,
 				updatedAt: secret.updatedAt,
+				...(isReservedSecretName(name) && { reserved: true as const }),
 				repositories: [...world.secrets.entries()]
 					.filter(([, secrets]) => secrets.has(name))
 					.map(([id]) => repositoryNameOf(world, id) ?? `repository ${id}`)

@@ -1,6 +1,6 @@
 import { claudeLimit, type LimitEvent } from "../provider-usage.js";
 import type { AcpContent, AcpUpdate, TurnUsage } from "../contract.js";
-import { NO_REDACTION, RedactingStream, type Redactor } from "../repo-secrets.js";
+import { NO_REDACTION, RedactingStream, type Redactor, withoutOwnSignIn } from "../repo-secrets.js";
 import { configChoices, modeSelection, object, objects, optionsOf, text, type Fields } from "./acp-options.js";
 import { AcpConnection, AcpError, LineSplitter, MethodNotFound } from "./acp.js";
 import { SandboxUserError, type RunTurnInput, type RunTurnResult, type SandboxHandle, type StartMark } from "./api.js";
@@ -331,7 +331,7 @@ function ownServers(profile: AcpProfile, input: RunTurnInput): AcpServerPlan {
 	if (!takesServersInSessionNew(profile.capabilities) || !input.servers?.length) return { servers: [], left: [] };
 	return acpServerPlan(input.servers, {
 		agent: profile.name,
-		values: input.secrets?.env ?? {},
+		values: withoutOwnSignIn(input.secrets?.env ?? {}, profile.capabilities.ownSignIn).env,
 		ownTools: profile.ownTools?.names ?? [],
 		network: input.serverNetwork,
 	});
@@ -481,9 +481,11 @@ export class AcpHarness implements Harness {
 		// "checking": a prompt was answered with `end_turn` and the platform runs the repository's checks (platform-checks.ts), maybe to prompt again.
 		let phase: "setup" | "running" | "checking" | "titling" | "ended" = "setup";
 		const steps = new StepCounter(input.maxSteps);
+		// The turn's saved secrets but those the agent would sign in with: for it, its commands and the platform's checks.
+		const saved = withoutOwnSignIn(input.secrets?.env ?? {}, profile.capabilities.ownSignIn);
 		const gate = new PlatformChecks(handle, input.checks ?? [], (event, note) => input.onChecks?.(event, note), {
 			agent: profile.name,
-			secretEnv: input.secrets?.env,
+			secretEnv: saved.env,
 			redactor,
 			signal: input.signal,
 			force: input.forceChecks,
@@ -675,7 +677,8 @@ export class AcpHarness implements Harness {
 				rpc.receive(line);
 			});
 			mark("process");
-			const secretEnv = { ...input.secrets?.env, ...relayEnv };
+			if (saved.withheld.length) input.onOwnSignIn?.(saved.withheld);
+			const secretEnv = { ...saved.env, ...relayEnv };
 			let own = ownServers(profile, input);
 			run = handle.start(profile.command, {
 				cwd: input.reviewDirectory ?? handle.cwd,

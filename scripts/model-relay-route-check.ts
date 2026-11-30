@@ -1776,6 +1776,19 @@ async function planWireCheck() {
 	assert.equal(up.seen.length, sent + 1);
 	await claude.close();
 	console.log("ok    claude-plan lease ends when the plan's generation changes");
+
+	// A whole hosted turn on the plan with ANTHROPIC_API_KEY saved for the repository: Claude Code would rank it
+	// above the plan's token and the relay would refuse it (above), so it is not handed over, and the turn runs.
+	const notHanded = await checkHostedTurn(
+		"claude",
+		{ ...ref, generation: current },
+		token,
+		e2b,
+		sessionId,
+		request => modelRelayResponse(request, d),
+		{ ANTHROPIC_API_KEY: "sk-ant-api03-" + randomBytes(24).toString("hex"), OPENAI_API_KEY: "sk-saved-for-the-tests" },
+	);
+	assert.deepEqual(notHanded, ["ANTHROPIC_API_KEY"]);
 }
 
 /**

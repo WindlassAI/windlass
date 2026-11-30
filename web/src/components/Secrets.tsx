@@ -33,6 +33,8 @@ import { LoadError, Loading, SkeletonLines } from "./ui";
 interface ListedSecret {
 	name: string;
 	updatedAt: number;
+	/** Saved before its name was reserved: it is handed to nothing. */
+	reserved?: true;
 	/** A repository's secret: the account has one of this name too, which this one stands in for. */
 	account?: boolean;
 	/** The account's secret: the repositories that have one of their own under this name. */
@@ -89,7 +91,7 @@ function applies(workspace: "none" | "made" | null, owner: SecretsOwner["kind"] 
 }
 
 const REMOVED =
-	"The platform takes every saved value out of what it shows and keeps of an agent's work: the timeline, the output of commands, error messages. A value that a program changes before printing it, into base64 say, is not recognised.";
+	"The platform takes every saved value out of what it shows and keeps of an agent's work: the timeline, the output of commands, error messages. A value that a program changes before printing it may not be recognised.";
 
 interface SecretsState {
 	list: SecretList | null;
@@ -166,6 +168,11 @@ function Secret({ secret, owner, onChange }: { secret: ListedSecret; owner: Secr
 					Change…
 				</button>
 			</p>
+			{secret.reserved ? (
+				<p className="secret-note tone-warn">
+					Not given to agents: this name is no longer allowed. Delete it, or save it under another name.
+				</p>
+			) : null}
 			{shared ? <p className="secret-note">{shared}</p> : null}
 		</li>
 	);

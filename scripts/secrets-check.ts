@@ -22,15 +22,21 @@ import {
 	SecretRedactor,
 	cleanSecretName,
 	cleanSecretValue,
-	isReservedName,
+	handedOver,
 	listedSecrets,
 	openSecret,
+	ownSignInNote,
+	reservedNote,
 	saveRepoSecret,
 	sealSecret,
 	secretMark,
 	secretEnvironment,
+	validRequestedSecretName,
 	windlassEnvironment,
+	withoutOwnSignIn,
 } from "../server/src/repo-secrets.js";
+import { isReservedSecretName, reservedSecretName } from "../server/src/contract.js";
+import { capabilitiesOf } from "../server/src/sandbox/harnesses.js";
 import { SealError, createSealer } from "../server/src/signin/seal.js";
 import { OkReport } from "./check-report.js";
 
@@ -72,6 +78,7 @@ expect(
 	cleanSecretName("A".repeat(MAX_SECRET_NAME_CHARS)).length === MAX_SECRET_NAME_CHARS &&
 		refused(() => cleanSecretName("A".repeat(MAX_SECRET_NAME_CHARS + 1))) !== null,
 );
+// One rule for a name saved under Secrets and for one an agent asks for.
 const reserved = [
 	"PATH",
 	"HOME",
@@ -82,6 +89,7 @@ const reserved = [
 	"windlass_wake",
 	"LD_PRELOAD",
 	"LD_LIBRARY_PATH",
+	"DYLD_INSERT_LIBRARIES",
 	"XDG_DATA_HOME",
 	"BUN_BE_BUN",
 	"NODE_OPTIONS",
@@ -93,29 +101,127 @@ const reserved = [
 	"TMPDIR",
 	"HTTPS_PROXY",
 	"https_proxy",
+	"FTP_PROXY",
 	"LC_ALL",
 	"SHELL",
 	"USER",
+	// What configures or redirects an agent.
+	"ANTHROPIC_AUTH_TOKEN",
+	"ANTHROPIC_BASE_URL",
+	"ANTHROPIC_MODEL",
+	"ANTHROPIC_CUSTOM_HEADERS",
+	"CLAUDE_CODE_USE_BEDROCK",
+	"CLAUDE_CODE_USE_VERTEX",
+	"CLAUDE_CODE_USE_FOUNDRY",
+	"CLAUDE_CODE_OAUTH_TOKEN",
+	"CLAUDE_CONFIG_DIR",
+	"CODEX_CONFIG",
+	"CODEX_HOME",
+	"CODEX_SQLITE_HOME",
+	"CODEX_API_KEY",
+	"OPENCODE_CONFIG",
+	"OPENCODE_PERMISSION",
+	"OPENAI_BASE_URL",
+	"INITIAL_AGENT_MODE",
+	// Git, TLS and what a program loads.
+	"GIT_SSH_COMMAND",
+	"GIT_ASKPASS",
+	"GIT_CONFIG",
+	"GIT_CONFIG_COUNT",
+	"GIT_CONFIG_KEY_0",
+	"GIT_SSL_CAINFO",
+	"SSL_CERT_FILE",
+	"SSL_CERT_DIR",
+	"REQUESTS_CA_BUNDLE",
+	"CURL_CA_BUNDLE",
+	"OPENSSL_CONF",
+	"PYTHONPATH",
+	"RUBYOPT",
+	"JAVA_TOOL_OPTIONS",
+];
+const upper = (name: string) => name === name.toUpperCase();
+expect(
+	"a name that would change how the sandbox or an agent runs is refused, in any case of letters, where it is saved and where an agent asks for it",
+	reserved.every(
+		name =>
+			isReservedSecretName(name) &&
+			refused(() => cleanSecretName(name)) === reservedSecretName(name) &&
+			!validRequestedSecretName(name),
+	),
+	reserved.filter(name => !isReservedSecretName(name) || validRequestedSecretName(name)).join(", "),
+);
+const allowed = [
+	"PATHS",
+	"MY_HOME",
+	"WLPX",
+	"NODE",
+	"DATABASE_URL",
+	"SENTRY_DSN",
+	"PGPASSWORD",
+	"AWS_ACCESS_KEY_ID",
+	// A person's own GitHub identity and registry settings: the platform's git and publish never run with a secret.
+	"GITHUB_TOKEN",
+	"GH_TOKEN",
+	"NPM_CONFIG_REGISTRY",
+	// Model keys an application's tests need; an agent that would sign in with one is not handed it (below).
+	"ANTHROPIC_API_KEY",
+	"OPENAI_API_KEY",
+	"GEMINI_API_KEY",
+	"OPENROUTER_API_KEY",
 ];
 expect(
-	"the names the sandbox, Windlass or the platform rely on are refused, in any case of letters",
-	reserved.every(name => isReservedName(name) && (refused(() => cleanSecretName(name)) ?? "").includes(name)),
-	reserved.filter(name => !isReservedName(name)).join(", "),
+	"names that only look like them, a GitHub token, npm's settings and model keys are taken on both paths",
+	allowed.every(
+		name => cleanSecretName(name) === name && validRequestedSecretName(name) === upper(name) && upper(name),
+	),
+	allowed.filter(name => isReservedSecretName(name)).join(", "),
 );
 expect(
-	"names that only look like them are not",
-	[
-		"PATHS",
-		"MY_HOME",
-		"WLPX",
-		"NODE",
-		"GITHUB_TOKEN",
-		"DATABASE_URL",
-		"SENTRY_DSN",
-		"PGPASSWORD",
-		"AWS_ACCESS_KEY_ID",
-	].every(name => !isReservedName(name)),
+	"an agent asks in capitals only",
+	!validRequestedSecretName("service_token") && validRequestedSecretName("SERVICE_TOKEN"),
 );
+
+// A row saved before its name was reserved, and a name an agent would sign in with.
+{
+	const rows = [
+		{ name: "ANTHROPIC_API_KEY", value: made() },
+		{ name: "CODEX_CONFIG", value: made() },
+		{ name: "OPENAI_API_KEY", value: made() },
+		{ name: "DEPLOY_KEY", value: made() },
+	];
+	const { given, reserved: skipped } = handedOver(rows);
+	expect(
+		"a secret saved under a name that is now refused is handed to nothing, and the others are",
+		given.map(row => row.name).join() === "ANTHROPIC_API_KEY,OPENAI_API_KEY,DEPLOY_KEY" &&
+			skipped.join() === "CODEX_CONFIG",
+	);
+	expect(
+		"the timeline says so in one line, and the list marks it",
+		reservedNote(skipped) ===
+			"CODEX_CONFIG is saved under a name that is no longer allowed, so it was not given to the setup command, MCP servers or the agent. Delete it under Secrets, or save it under another name." &&
+			JSON.stringify(
+				listedSecrets(rows.map(row => ({ name: row.name, updated_at: 1 }))).secrets.map(row => row.reserved),
+			) === "[null,true,null,null]" &&
+			new SecretRedactor(rows).text(rows[1]!.value) === secretMark("CODEX_CONFIG"),
+	);
+	const env = secretEnvironment(given);
+	const kept = (id: "windlass" | "claude" | "codex" | "opencode") =>
+		Object.keys(withoutOwnSignIn(env, capabilitiesOf(id).ownSignIn).env).join();
+	expect(
+		"an agent is not handed the name it would sign in with, and the other agents are",
+		kept("claude") === "OPENAI_API_KEY,DEPLOY_KEY" &&
+			kept("codex") === "ANTHROPIC_API_KEY,DEPLOY_KEY" &&
+			kept("opencode") === "DEPLOY_KEY" &&
+			kept("windlass") === "ANTHROPIC_API_KEY,OPENAI_API_KEY,DEPLOY_KEY",
+		[kept("claude"), kept("codex"), kept("opencode"), kept("windlass")].join(" | "),
+	);
+	expect(
+		"its line says what was withheld, from whom and why",
+		withoutOwnSignIn(env, capabilitiesOf("claude").ownSignIn).withheld.join() === "ANTHROPIC_API_KEY" &&
+			ownSignInNote("ANTHROPIC_API_KEY", "Claude Code") ===
+				"ANTHROPIC_API_KEY was not given to Claude Code: it would sign in with it instead of your plan or key. Its commands do not get it either; save it under another name if your tests need it.",
+	);
+}
 
 // Values.
 const value = made();
@@ -340,6 +446,22 @@ const sorted = (names: Iterable<string>) => [...names].sort().join();
 }
 
 function checkRedaction() {
+	{
+		const value = "p@ss w/rd+" + made(8);
+		const redactor = new SecretRedactor([{ name: "DB_PASSWORD", value }]);
+		const basic = Buffer.from(`deploy:${value}`).toString("base64");
+		const shown = redactor.text(
+			`postgres://app:${encodeURIComponent(value)}@db/x Authorization: Basic ${basic} ${Buffer.from(value).toString("base64url")}`,
+		);
+		const decoded = (text: string) => Buffer.from(text, "base64").toString("utf8");
+		expect(
+			"a value is taken out with % escapes in an address, and in base64, alone or after a user name",
+			!shown.includes(encodeURIComponent(value)) &&
+				shown.split(secretMark("DB_PASSWORD")).length === 4 &&
+				!shown.split(/\s+/).some(piece => decoded(piece).includes(value.slice(4))),
+			shown,
+		);
+	}
 	const token = made();
 	const quoted = `pa"ss\\word ${made(6)}`;
 	const key = `-----BEGIN PRIVATE KEY-----\n${made(30)}\n${made(30)}\n-----END PRIVATE KEY-----\n`;
@@ -454,7 +576,8 @@ function checkRedaction() {
 	expect(
 		"held counts no more than a value's beginning",
 		redactor.held(`abc ${token.slice(0, 5)}`) === 5 &&
-			redactor.held("abc") === 0 &&
+			// Not the first character of a form of the value (its base64 forms begin with b, c and d).
+			redactor.held("xyz") === 0 &&
 			redactor.held(`${token} tail`) === 0,
 	);
 	const big = "x".repeat(200_000) + token;

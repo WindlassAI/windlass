@@ -28,7 +28,7 @@
  */
 
 import { type AccountSecret, type AccountSecrets, MAX_ACCOUNT_SECRETS } from "./contract.js";
-import { type OpenedSecret, SecretProblem } from "./repo-secrets.js";
+import { type OpenedSecret, SecretProblem, listed } from "./repo-secrets.js";
 import type { DefaultsDb } from "./repository-defaults.js";
 import { turnTakesOwnServers } from "./sandbox/harnesses.js";
 
@@ -48,14 +48,11 @@ export const ACCOUNT_SECRETS_TABLE = `
 	)
 `;
 
-/** A secret of the account with its value, as a session holds it in memory for one turn. */
-export type OpenedAccountSecret = OpenedSecret;
-
 /** The account's secrets a session is handed: those no secret of its repository has the name of. */
 export function accountSecretsFor(
-	account: readonly OpenedAccountSecret[],
+	account: readonly OpenedSecret[],
 	repository: readonly Pick<OpenedSecret, "name">[],
-): OpenedAccountSecret[] {
+): OpenedSecret[] {
 	return account.filter(secret => !repository.some(other => other.name === secret.name));
 }
 
@@ -67,7 +64,7 @@ export function accountSecretsFor(
 export function turnSecrets(
 	turn: { planner: boolean; reviewer: boolean },
 	repository: readonly OpenedSecret[],
-	account: readonly OpenedAccountSecret[],
+	account: readonly OpenedSecret[],
 ): OpenedSecret[] {
 	return turnTakesOwnServers(turn) ? [...repository, ...accountSecretsFor(account, repository)] : [];
 }
@@ -139,8 +136,7 @@ export function listedAccountSecrets(
 				.filter(other => other.name === name)
 				.map(other => (other.label !== "" ? other.label : `repository ${other.project.replace(/^github:/, "")}`));
 			return {
-				name,
-				updatedAt: Number(row.updated_at),
+				...listed(name, Number(row.updated_at)),
 				repositories: [...new Set(shared)].sort((a, b) => a.localeCompare(b)),
 			};
 		}),

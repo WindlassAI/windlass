@@ -401,6 +401,8 @@ export interface RunTurnInput {
 	secrets?: TurnSecrets;
 	/** Replace previously managed servers before opening the session and remove them at turn end. Preserve unrelated config; leave an unreadable file alone. */
 	servers?: TurnPersonalServer[];
+	/** The names in `secrets.env` the agent was not handed: it reads them as its own sign-in (`HarnessCapabilities.ownSignIn`). */
+	onOwnSignIn?: (names: string[]) => void;
 	/** For such an agent: each of `servers` left out, with why (acp-servers.ts); without it, each goes to `onAcpNote`. */
 	onServerLeft?: (left: import("./acp-servers.js").LeftServer) => void;
 	/** For such an agent on a hosted sandbox whose network is limited by host: what it reaches (acp-servers.ts). */

@@ -632,7 +632,6 @@ assert.equal(
 		"A".repeat(65),
 		"PATH",
 		"WLP_SESSION_BEARER",
-		"GITHUB_TOKEN",
 		"ANTHROPIC_BASE_URL",
 		"INITIAL_AGENT_MODE",
 		"BAD-NAME",
@@ -651,22 +650,25 @@ assert.equal(
 		"PERL5OPT",
 		"PERL5LIB",
 		"RUBYOPT",
-		"ANTHROPIC_API_KEY",
 		"ANTHROPIC_AUTH_TOKEN",
-		"OPENAI_API_KEY",
 		"OPENAI_BASE_URL",
+		"CLAUDE_CODE_USE_BEDROCK",
+		"CODEX_CONFIG",
+		"OPENCODE_PERMISSION",
 		"LD_PRELOAD",
 		"DYLD_INSERT_LIBRARIES",
 		"NODE_OPTIONS",
 		"FTP_PROXY",
 		"JAVA_TOOL_OPTIONS",
 		"OPENSSL_CONF",
-		"NPM_CONFIG_CAFILE",
 		"GIT_SSL_CAINFO",
 		"SSH_ASKPASS",
 	]) {
 		assert.equal(requestSecret({ ...args, name }, false, redactor).request, undefined);
 	}
+	// What a person may save under Secrets an agent may ask for: one rule (`isReservedSecretName`).
+	for (const name of ["GITHUB_TOKEN", "GH_TOKEN", "NPM_CONFIG_REGISTRY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"])
+		assert.equal(requestSecret({ ...args, name }, false, redactor).request?.name, name);
 	assert.equal(requestSecret(args, true, redactor).request, undefined);
 	assert.equal(requestSecret({ ...args, why: "" }, false, redactor).request, undefined);
 	assert.equal(requestSecret({ ...args, why: "x".repeat(241) }, false, redactor).request, undefined);
@@ -2181,7 +2183,7 @@ async function platformToolsCheck(state: string) {
 }
 
 /**
- * The saved secrets a turn hands an ACP agent (`savedSecrets: "command-env"`): in the agent process's protected
+ * The saved secrets a turn hands an ACP agent (`savedSecrets: "inherited"`): in the agent process's protected
  * environment, which its commands inherit, with nothing asked; taken out of what it says; and none where the turn
  * hands none (a reviewer's, a planner's, a machine with sending turned off).
  */

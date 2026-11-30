@@ -347,12 +347,125 @@ export interface VerifiedFlag {
 	where: string[];
 }
 
+/**
+ * Names no secret may have, saved under Secrets or asked for by an agent: a variable of the name would change how
+ * the sandbox, an agent or the platform's own commands run. A secret goes into the environment of the setup
+ * command, of the agent and of its commands, so these would decide where programs are found and loaded (`PATH`,
+ * `LD_*`, `PYTHONPATH`, `NODE_*`), how a shell starts (`BASH_ENV`, `ENV`), where an agent keeps its settings and
+ * whom it signs in to (`CLAUDE_*`, `CODEX_*`, `OPENCODE_*`, `ANTHROPIC_BASE_URL`), how git and TLS connect
+ * (`GIT_SSH_COMMAND`, `GIT_CONFIG_*`, `SSL_CERT_FILE`, the proxy variables), or are the platform's own (`WLP_*`).
+ * `DOCKER_*` is refused because the local Docker layer hands a value to `docker exec` through the client's own
+ * environment. Allowed on purpose: `GH_TOKEN`, `GITHUB_TOKEN` and `NPM_CONFIG_*` (the platform's git and publish
+ * never run with a secret), and the model keys an application's tests need (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+ * ...), which an agent that would sign in with one is not handed (`HarnessCapabilities.ownSignIn`).
+ */
+const RESERVED_PREFIXES = [
+	"WLP_",
+	"WINDLASS_",
+	"CLAUDE_",
+	"CODEX_",
+	"OPENCODE_",
+	"LD_",
+	"DYLD_",
+	"XDG_",
+	"BUN_",
+	"NODE_",
+	"DOCKER_",
+	"E2B_",
+	"LC_",
+	"BASH_",
+	"GIT_CONFIG_",
+	"GIT_SSL_",
+	"OPENSSL_",
+];
+const RESERVED_NAMES = [
+	"PATH",
+	"HOME",
+	"USER",
+	"LOGNAME",
+	"SHELL",
+	"PWD",
+	"OLDPWD",
+	"TMPDIR",
+	"TMP",
+	"TEMP",
+	"LANG",
+	"LANGUAGE",
+	"TZ",
+	"TERM",
+	"HOSTNAME",
+	"IFS",
+	"ENV",
+	"SHLVL",
+	"_",
+	"PAGER",
+	"GIT_PAGER",
+	"GIT_TERMINAL_PROMPT",
+	"GIT_SSH",
+	"GIT_SSH_COMMAND",
+	"GIT_ASKPASS",
+	"SSH_ASKPASS",
+	"GIT_EXEC_PATH",
+	"GIT_PROXY_COMMAND",
+	"GIT_CONFIG",
+	"SSL_CERT_FILE",
+	"SSL_CERT_DIR",
+	"REQUESTS_CA_BUNDLE",
+	"CURL_CA_BUNDLE",
+	"AWS_CA_BUNDLE",
+	"PIP_CERT",
+	"SSLKEYLOGFILE",
+	"CURL_HOME",
+	"GCONV_PATH",
+	"PYTHONPATH",
+	"PYTHONSTARTUP",
+	"PYTHONHOME",
+	"PYTHONINSPECT",
+	"PYTHONUSERBASE",
+	"PYTHONWARNINGS",
+	"PERL5OPT",
+	"PERL5LIB",
+	"PERLLIB",
+	"RUBYOPT",
+	"RUBYLIB",
+	"RUBYGEMS_GEMDEPS",
+	"GEM_HOME",
+	"GEM_PATH",
+	"JAVA_TOOL_OPTIONS",
+	"JDK_JAVA_OPTIONS",
+	"DOTNET_STARTUP_HOOKS",
+	"ANTHROPIC_AUTH_TOKEN",
+	"ANTHROPIC_BASE_URL",
+	"ANTHROPIC_MODEL",
+	"ANTHROPIC_CUSTOM_HEADERS",
+	"OPENAI_BASE_URL",
+	"INITIAL_AGENT_MODE",
+	"DISABLE_MCP_CONFIG_FILTERING",
+	"MCP_TOOL_TIMEOUT",
+];
+
+/** Whether no secret may have this name, in any case of letters: the one rule for Secrets and for an agent's request. */
+export function isReservedSecretName(name: string): boolean {
+	const upper = name.toUpperCase();
+	return (
+		RESERVED_NAMES.includes(upper) ||
+		upper.endsWith("_PROXY") ||
+		RESERVED_PREFIXES.some(prefix => upper.startsWith(prefix))
+	);
+}
+
+/** Why such a name is refused, in one sentence. */
+export const reservedSecretName = (name: string): string =>
+	`${name} cannot be a secret's name: a variable of that name changes how the sandbox or the agent runs.`;
+
 /** A secret as it is listed: never with its value, which is not sent to a client once it is saved. */
 export interface RepositorySecret {
 	/** The environment variable it is handed over as. */
 	name: string;
 	/** When its value was last changed, ms since the epoch. */
 	updatedAt: number;
+	/** Saved before its name was reserved (`isReservedSecretName`): it is handed to nothing. */
+	reserved?: true;
 	/** True when the user's account has a secret of this name too (`AccountSecret`): in this repository's sessions this one is used in its place. */
 	account?: boolean;
 }

@@ -29,6 +29,8 @@ import {
 	MAX_SECRET_VALUE_BYTES,
 	MIN_SECRET_VALUE_CHARS,
 	type RepositorySecrets,
+	isReservedSecretName,
+	reservedSecretName,
 } from "./contract.js";
 import type { DefaultsDb } from "./repository-defaults.js";
 import type { Sealer } from "./signin/seal.js";
@@ -90,119 +92,9 @@ export async function saveRepoSecret(
 /** Thrown for a name or value that cannot be saved; `message` is fit to show and never holds a value. */
 export class SecretProblem extends Error {}
 
-/**
- * Names the sandbox, Windlass or the platform's own commands depend on. A secret is put into the
- * environment of the setup command and of Windlass, so one of these names would change how they run:
- * where programs are found and loaded, where Windlass keeps its data (`XDG_*`), what the Windlass
- * executable is (`BUN_*`: it is a Bun program), how the shell starts (`BASH_ENV`, `ENV`), where
- * Windlass sends the user's access token (the proxy variables). `DOCKER_*` is refused because the
- * local Docker layer hands a value to `docker exec` through the client's own environment.
- */
-const RESERVED_PREFIXES = ["WLP_", "WINDLASS_", "LD_", "XDG_", "BUN_", "NODE_", "DOCKER_", "E2B_", "LC_", "BASH_"];
-const RESERVED_NAMES = [
-	"PATH",
-	"HOME",
-	"USER",
-	"LOGNAME",
-	"SHELL",
-	"PWD",
-	"OLDPWD",
-	"TMPDIR",
-	"TMP",
-	"TEMP",
-	"LANG",
-	"LANGUAGE",
-	"TZ",
-	"TERM",
-	"HOSTNAME",
-	"IFS",
-	"ENV",
-	"SHLVL",
-	"_",
-	"HTTP_PROXY",
-	"HTTPS_PROXY",
-	"ALL_PROXY",
-	"NO_PROXY",
-	"PAGER",
-	"GIT_PAGER",
-	"GIT_TERMINAL_PROMPT",
-];
-
-/** Whether the platform, Windlass or the sandbox relies on a variable of this name, in any case of letters. */
-export function isReservedName(name: string): boolean {
-	const upper = name.toUpperCase();
-	return RESERVED_NAMES.includes(upper) || RESERVED_PREFIXES.some(prefix => upper.startsWith(prefix));
-}
-
-/** These variables configure the agent adapters, model relays and Git credentials. */
-const REQUEST_RESERVED_NAMES = [
-	"GITHUB_TOKEN",
-	"GH_TOKEN",
-	"INITIAL_AGENT_MODE",
-	"DISABLE_MCP_CONFIG_FILTERING",
-	"MCP_TOOL_TIMEOUT",
-	"GIT_SSH",
-	"GIT_SSH_COMMAND",
-	"GIT_ASKPASS",
-	"SSH_ASKPASS",
-	"GIT_EXEC_PATH",
-	"GIT_PROXY_COMMAND",
-	"GIT_CONFIG",
-	"SSL_CERT_FILE",
-	"SSL_CERT_DIR",
-	"REQUESTS_CA_BUNDLE",
-	"CURL_CA_BUNDLE",
-	"AWS_CA_BUNDLE",
-	"PIP_CERT",
-	"PYTHONPATH",
-	"PYTHONSTARTUP",
-	"PYTHONHOME",
-	"PYTHONINSPECT",
-	"PYTHONUSERBASE",
-	"PYTHONWARNINGS",
-	"PERL5OPT",
-	"PERL5LIB",
-	"PERLLIB",
-	"RUBYOPT",
-	"RUBYLIB",
-	"RUBYGEMS_GEMDEPS",
-	"GEM_HOME",
-	"GEM_PATH",
-	"JAVA_TOOL_OPTIONS",
-	"JDK_JAVA_OPTIONS",
-	"DOTNET_STARTUP_HOOKS",
-	"GCONV_PATH",
-	"SSLKEYLOGFILE",
-	"CURL_HOME",
-	"ANTHROPIC_API_KEY",
-	"ANTHROPIC_AUTH_TOKEN",
-	"ANTHROPIC_BASE_URL",
-	"OPENAI_API_KEY",
-	"OPENAI_BASE_URL",
-	"GEMINI_API_KEY",
-	"OPENROUTER_API_KEY",
-];
-const REQUEST_RESERVED_PREFIXES = [
-	"CODEX_",
-	"CLAUDE_",
-	"OPENCODE_",
-	"GIT_CONFIG_",
-	"GIT_SSL_",
-	"DYLD_",
-	"OPENSSL_",
-	"NPM_CONFIG_",
-];
-
-/** A request may name an ordinary environment variable, never one owned by the platform or its harness. */
+/** A request may name a variable a person could save under Secrets, in capitals. */
 export function validRequestedSecretName(name: unknown): name is string {
-	return (
-		typeof name === "string" &&
-		/^[A-Z][A-Z0-9_]{1,63}$/.test(name) &&
-		!isReservedName(name) &&
-		!name.endsWith("_PROXY") &&
-		!REQUEST_RESERVED_NAMES.includes(name) &&
-		!REQUEST_RESERVED_PREFIXES.some(prefix => name.startsWith(prefix))
-	);
+	return typeof name === "string" && /^[A-Z][A-Z0-9_]{1,63}$/.test(name) && !isReservedSecretName(name);
 }
 
 export const unavailableSecretName = (name: string) =>
@@ -230,10 +122,7 @@ export function cleanSecretName(raw: unknown): string {
 		throw new SecretProblem(
 			"A secret's name is an environment variable's: letters, digits and underscores, not starting with a digit.",
 		);
-	if (isReservedName(raw))
-		throw new SecretProblem(
-			`${raw} cannot be a secret's name: the sandbox or Windlass relies on a variable of that name.`,
-		);
+	if (isReservedSecretName(raw)) throw new SecretProblem(reservedSecretName(raw));
 	return raw;
 }
 
@@ -266,8 +155,43 @@ export function cleanSecretValue(raw: unknown): string {
  * included, is not in the answer.
  */
 export function listedSecrets(rows: ReadonlyArray<{ name: string; updated_at: number }>): RepositorySecrets {
-	return { secrets: rows.map(row => ({ name: String(row.name), updatedAt: Number(row.updated_at) })) };
+	return { secrets: rows.map(row => listed(String(row.name), Number(row.updated_at))) };
 }
+
+/** A listed secret: one saved before its name was reserved says so (`handedOver` leaves it out). */
+export const listed = (name: string, updatedAt: number) => ({
+	name,
+	updatedAt,
+	...(isReservedSecretName(name) && { reserved: true as const }),
+});
+
+/** Opened secrets by whether they are handed to anything: one saved before its name was reserved is not. */
+export function handedOver<T extends OpenedSecret>(opened: readonly T[]): { given: T[]; reserved: string[] } {
+	return {
+		given: opened.filter(secret => !isReservedSecretName(secret.name)),
+		reserved: opened.filter(secret => isReservedSecretName(secret.name)).map(secret => secret.name),
+	};
+}
+
+/** The timeline's line for saved secrets that are handed to nothing, once a session. */
+export const reservedNote = (names: readonly string[]): string =>
+	`${names.join(", ")} ${names.length === 1 ? "is saved under a name that is" : "are saved under names that are"} no longer allowed, so ${names.length === 1 ? "it was" : "they were"} not given to the setup command, MCP servers or the agent. Delete ${names.length === 1 ? "it" : "them"} under Secrets, or save ${names.length === 1 ? "it" : "them"} under another name.`;
+
+/**
+ * Of a turn's secrets, those an agent is not handed because it reads the name as its own sign-in
+ * (`HarnessCapabilities.ownSignIn`): with one it would stop paying through the platform's relay.
+ */
+export function withoutOwnSignIn(
+	env: Readonly<Record<string, string>>,
+	ownSignIn: readonly string[],
+): { env: Record<string, string>; withheld: string[] } {
+	const withheld = Object.keys(env).filter(name => ownSignIn.includes(name));
+	return { env: Object.fromEntries(Object.entries(env).filter(([name]) => !withheld.includes(name))), withheld };
+}
+
+/** The timeline's line for one, once a session. */
+export const ownSignInNote = (name: string, agent: string): string =>
+	`${name} was not given to ${agent}: it would sign in with it instead of your plan or key. Its commands do not get it either; save it under another name if your tests need it.`;
 
 /** A secret with its value, as a session holds it in memory for one turn. */
 export interface OpenedSecret {
@@ -334,9 +258,29 @@ export interface Redactor {
 /**
  * Takes the values of secrets out of text, by value. Besides a value as it is (without white space
  * at its ends, which is left standing), it knows the value as a JSON string holds it (a quote or a
- * line end in it is escaped there), and each line of a value of several lines, since a program prints
- * a key's lines one by one. Longer forms are replaced first.
+ * line end in it is escaped there), each line of a value of several lines, since a program prints
+ * a key's lines one by one, the value with `%` escapes as an address holds it, and the value in base64.
+ * Longer forms are replaced first.
  */
+/** A base64 form shorter than this is not looked for: it would be found in ordinary text. */
+const MIN_BASE64_FORM = 12;
+
+/**
+ * The value as base64 holds it, alone or inside something longer (a Basic `user:value` header): for each of the
+ * three places a value can start in a group of three bytes, the characters that depend on the value only.
+ */
+function base64Forms(value: string): string[] {
+	const forms: string[] = [];
+	for (let before = 0; before < 3; before += 1) {
+		const bytes = Buffer.concat([Buffer.alloc(before), Buffer.from(value, "utf8")]);
+		const text = bytes.toString("base64");
+		// The first group mixes in what stands before the value, the last one what follows it.
+		const form = text.slice(before === 0 ? 0 : 4, bytes.length % 3 === 0 ? undefined : text.length - 4);
+		if (form.length >= MIN_BASE64_FORM) forms.push(form, form.replace(/\+/g, "-").replace(/\//g, "_"));
+	}
+	return forms;
+}
+
 export class SecretRedactor implements Redactor {
 	private readonly forms: Array<{ text: string; mark: string }> = [];
 
@@ -353,6 +297,8 @@ export class SecretRedactor implements Redactor {
 			add(whole, name);
 			add(JSON.stringify(whole).slice(1, -1), name);
 			if (whole.includes("\n")) for (const line of whole.split("\n")) add(line.trim(), name);
+			add(encodeURIComponent(whole), name);
+			for (const form of base64Forms(whole)) add(form, name);
 		}
 		this.forms.sort((a, b) => b.text.length - a.text.length);
 	}

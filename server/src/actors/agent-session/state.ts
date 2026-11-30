@@ -25,7 +25,6 @@ import type { OutOfMemory, TurnAnswer, TurnCheckpoint, TurnControl, TurnPersonal
 import type { MachineUnreachable, RunnerLink } from "../../sandbox/runner-layer.js";
 import type { ConversationRecord } from "../../runner/channel.js";
 import type { OutgoingJournal } from "../../runner/journal.js";
-import type { OpenedAccountSecret } from "../../account-secrets.js";
 import type { OpenedSecret, Redactor } from "../../repo-secrets.js";
 import type { KnownServer, ServerApproval } from "../../server-approvals.js";
 import type { UnfinishedSetup } from "../../setup-command.js";
@@ -67,6 +66,8 @@ export interface SessionMeta {
 	declinedSecrets?: string[];
 	/** The person's servers the timeline said once were left out for this session's agent, with why (acp-servers.ts `repeats`). */
 	ownServersNoted?: string[];
+	/** The saved secrets the timeline said once were not handed over in this session, by name. */
+	secretsNoted?: string[];
 	size?: number;
 	/** A session that only builds the repository's prepared environment (user-environments.ts): one turn, no agent. */
 	environmentBuild?: EnvironmentBuildOrigin;
@@ -300,6 +301,8 @@ export interface ActiveTurn {
 }
 
 export interface HeldSecrets {
+	/** Names saved before they were reserved (`isReservedSecretName`): handed to nothing, their values still taken out of what is shown. */
+	reserved: string[];
 	/** Read before the turn had a number (the prompt's own row is redacted with them): what could not be opened, for the turn to tell once. */
 	unopened: string[];
 	snapshotSetup?: SealedSecrets["snapshotSetup"];
@@ -308,7 +311,7 @@ export interface HeldSecrets {
 	/** The repository's; none for a session that is not on a repository of the GitHub connection. */
 	opened: OpenedSecret[];
 	/** The account's, all of them: one whose name a secret of the repository has is not handed over (account-secrets.ts). */
-	account: OpenedAccountSecret[];
+	account: OpenedSecret[];
 	/** The user's own MCP servers, as Windlass's configuration takes them. */
 	servers: TurnPersonalServer[];
 	/** The checks the user saved for the session's repository (repository-checks.ts); none for a session that is not on one. */

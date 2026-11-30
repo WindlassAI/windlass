@@ -743,10 +743,16 @@ shows them again.
 - **Write-only.** The value goes from the browser to the actor once; nothing sends it back. The list has names
   and dates, and its query does not read the value column. A value can be replaced or deleted.
 - **Rules.** A name is an environment variable's (letters, digits, underscores, not starting with a digit, at
-  most 64 characters), and not one the sandbox, Windlass or platform commands rely on: `WLP_*`, `WINDLASS_*`,
-  `PATH`, `HOME`, `LD_*`, `XDG_*` (Windlass's data), `BUN_*` and `NODE_*` (Windlass is a Bun program), `BASH_*`,
-  `ENV`, `IFS`, `DOCKER_*`, `E2B_*`, the locale and proxy variables, and a few more (`isReservedName`,
-  `server/src/repo-secrets.ts`). A value is 8 characters or more (shorter could not be redacted without ordinary
+  most 64 characters), and not one that would change how the sandbox, an agent or the platform's commands run:
+  `WLP_*`, `WINDLASS_*`, `PATH`, `HOME`, `LD_*`, `XDG_*`, `BUN_*`, `NODE_*`, `BASH_*`, `ENV`, `IFS`, `DOCKER_*`,
+  `E2B_*`, the locale and proxy variables, an agent's own settings (`CLAUDE_*`, `CODEX_*`, `OPENCODE_*`,
+  `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_CUSTOM_HEADERS`, `OPENAI_BASE_URL`),
+  git and TLS plumbing (`GIT_SSH_COMMAND`, `GIT_CONFIG_*`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, ...) and what an
+  interpreter loads (`PYTHONPATH`, `RUBYOPT`, `JAVA_TOOL_OPTIONS`, ...). One list holds for Secrets and for a
+  name an agent asks for (`isReservedSecretName`, `server/src/contract/repository.ts`). `GH_TOKEN`, `GITHUB_TOKEN`
+  and `NPM_CONFIG_*` are allowed: the platform's own git and publish never run with a secret, so they only reach
+  the setup command and the agent's commands, as the person chose. A row saved before its name was reserved is
+  handed to nothing: the timeline says so once a session, and the list marks it. A value is 8 characters or more (shorter could not be redacted without ordinary
   words) and at most 16,384 bytes, multi-line allowed. 50 per repository, 2,000 per user.
 - **Whom a secret is given to.** The setup command, MCP servers (read as `${NAME}`) and the agent's commands, on
   every agent. Its value is hidden in the timeline, while what a command prints goes to the model; the screens
@@ -758,6 +764,13 @@ shows them again.
   the repository's and the account's (`turnSecrets`, `server/src/account-secrets.ts`). Never a planning, plan
   critic, summary, readiness or review turn. A reviewer's sandbox still runs the setup command with the
   repository's secrets. On a machine, only while its switch sends them.
+- **A name an agent would sign in with.** A model key may be saved (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...):
+  an application's tests need one. The agent that reads the name as its own sign-in is not handed it
+  (`ownSignIn` in the agent's record: Claude Code `ANTHROPIC_API_KEY`; Codex `OPENAI_API_KEY`; OpenCode those two,
+  `GEMINI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY` and `OPENROUTER_API_KEY`), hosted and on a machine alike, so it
+  keeps paying through the relay; its commands and the platform's checks do not get it either, and the timeline
+  says so once a session. The other agents get it. Windlass signs in with the key variable its turn sets, which
+  takes the place of a saved secret of that name.
 - **Windlass** gets them in its own environment. It keeps credential-looking names from the commands it
   sandboxes (its `packages/core/src/sandbox/policy.ts`) unless the session opener passes them, so the platform
   names every secret in `passEnv` with each `session/new` and `session/resume` (`windlassEnvironment`; names only,
@@ -781,12 +794,14 @@ shows them again.
   project server's description), the end of standard error, failure sentences, the failed-setup note, and log
   lines quoting them. A value split across two streamed pieces is held back until whole. The session's actor
   repeats it for every timeline item and the workspace diff. Windlass's own `[REDACTED:env]` for its
-  credential-named variables comes first. Not caught: transformed values (base64, a part) and values of secrets
-  deleted or replaced since.
+  credential-named variables comes first. A value is also found with `%` escapes, as an address holds it, and in base64, alone or after other text (a
+  Basic `user:value` header). Not caught: other transformations (a part, a hash) and values of secrets deleted or
+  replaced since.
 - **Not protected from** a process that got the value: setup can write it into a workspace file (a `.npmrc`)
   that commands read and a push publishes; a server can send it anywhere; a secret a command prints is
   in Windlass's conversation record (sandbox and bucket copy) and goes to the model unless Windlass redacts its
-  name.
+  name. The same holds for the other agents' session backups (Claude Code's transcripts, Codex's rollouts,
+  OpenCode's exports): they are the agent's own files, and a value a command printed is in them.
 - **Readers.** Only a session of the same user, for its own repository: `internalSessionSecrets` takes a service
   token for exactly that user and session and looks the repository up in the user actor's own index, not the
   call. It returns sealed values, opened by the server running the turn. Another user on the same repository has

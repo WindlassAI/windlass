@@ -58,6 +58,8 @@ import {
 	type Redactor,
 	MAX_SECRET_REQUESTS,
 	secretRequestLimit,
+	ownSignInNote,
+	reservedNote,
 	secretEnvironment,
 	windlassEnvironment,
 } from "../../repo-secrets.js";
@@ -801,12 +803,21 @@ export async function takeCredential(
 	return { layer, credential, takeRequest };
 }
 
+/** Of saved secrets that are not handed over, those the timeline has not named in this session; they count as said. */
+function notYetSaid(meta: SessionMeta, names: readonly string[]): string[] {
+	const fresh = names.filter(name => !meta.secretsNoted?.includes(name));
+	if (fresh.length) meta.secretsNoted = [...(meta.secretsNoted ?? []), ...fresh].slice(-200);
+	return fresh;
+}
+
 /** Opens the turn's secrets and its sandbox. An environment build's turn ends here (it throws). */
 export async function openTurnSandbox(c: Ctx, t: TurnScope, layer: SandboxLayer): Promise<SandboxHandle> {
 	const { meta, active, turn, signal, run, requested } = t;
 	// Before anything is started: the setup command and Windlass are handed them, and what either says is shown without them.
 	active.secrets ??= await readSecrets(c, meta, turn);
 	for (const text of active.secrets.unopened.splice(0)) note(c, turn, "warn", text);
+	const reserved = notYetSaid(meta, active.secrets.reserved);
+	if (reserved.length) note(c, turn, "warn", reservedNote(reserved));
 	t.opening = true;
 	const sandbox = await openSandbox(c, meta, turn, signal, layer, active.secrets, !requested && !meta.readiness);
 	t.opening = false;
@@ -1574,6 +1585,10 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 	const result = await runOrSetUp(t, l, {
 		...launchInput(t, l),
 		...(item && { unattended: true }),
+		onOwnSignIn: names => {
+			if (!t.open) return;
+			for (const name of notYetSaid(meta, names)) note(c, turn, "warn", ownSignInNote(name, harnessName(meta.harness)));
+		},
 		...(ownServers && {
 			servers: held.servers,
 			// A reason that is the same every turn (a server set to be asked about) is said once a session.

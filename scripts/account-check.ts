@@ -32,7 +32,6 @@ import { DEFAULTS_TABLE, readAccountDefaults, saveAccountDefaults } from "../ser
 import {
 	ACCOUNT_SECRETS_TABLE,
 	ACCOUNT_SECRET_PROJECT,
-	type OpenedAccountSecret,
 	TooManySecrets,
 	accountSecretNames,
 	accountSecretsFor,
@@ -602,7 +601,7 @@ const value = () => `v_${randomBytes(18).toString("base64url")}`;
 {
 	const tracker = value();
 	const repositorys = value();
-	const account: OpenedAccountSecret[] = [
+	const account: OpenedSecret[] = [
 		{ name: "TRACKER_TOKEN", value: tracker },
 		{ name: "SHARED_KEY", value: value() },
 		{ name: "SENTRY_DSN", value: value() },
