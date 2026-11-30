@@ -87,7 +87,7 @@ import type { GithubId, CreateItemInput, ItemListPage, ItemSummary, Schedule } f
 import { randomBytes } from "node:crypto";
 import { actor, event, UserError, type ActorCron } from "rivetkit";
 import { db, type RawAccess } from "rivetkit/db";
-import { serviceParams } from "../auth.js";
+import { IMPORT_SUBJECT, serviceParams } from "../auth.js";
 import { MACHINE_ID } from "../runner/control.js";
 import { machineActor } from "../sandbox/runner-layer.js";
 import {
@@ -397,8 +397,10 @@ import { readUsage, sizesOf, queueOverageReport, usageActions } from "./user/usa
 import { exportPage, exportSchema } from "../export/actions.js";
 import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
 import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
+import { insertRows } from "../import/rows.js";
 import { userSpec } from "../export/specs/user.js";
 import {
+	EXPORT_ID,
 	hasAlarm,
 	heldWake,
 	holdActor,
@@ -4429,6 +4431,41 @@ export const user = actor({
 					`[wlp] backup.remove_failed uid=${owner.uid} session=${sessionId} object=${object}: gave up after ${tries} tries; the copy of this deleted session's agent data may still be ${row.machine ? "on its machine" : "in the bucket"} (${String(error)})`,
 				);
 			}
+		},
+
+		/**
+		 * A partial restore of one session (src/import.ts --session): its index row and its per-session rows, into an
+		 * account that may be live. Refused when the account knows the session already: a restore never overwrites.
+		 */
+		internalImportSession: async (
+			c,
+			exportId: string,
+			row: ExportRow,
+			perSession: { receipts: ExportRow[]; grants: ExportRow[] },
+		): Promise<{ imported: true }> => {
+			requireServiceFor(c, IMPORT_SUBJECT);
+			if (typeof exportId !== "string" || !EXPORT_ID.test(exportId))
+				throw new UserError("That is not an export id.", { code: "bad_request" });
+			const id = row?.id;
+			if (typeof id !== "string" || typeof row.summary !== "string")
+				throw new UserError("A session's index row is needed.", { code: "bad_request" });
+			if (c.vars.sessions.has(id))
+				throw new UserError("The account has this session already.", { code: "import_conflict" });
+			const summary = { ...(JSON.parse(row.summary) as SessionSummary) };
+			if (summary.id !== id) throw new UserError("The index row is for another session.", { code: "bad_request" });
+			const ofSession = (rows: ExportRow[] | undefined) => (rows ?? []).filter(r => r.session_id === id);
+			await c.db.transaction(async tx => {
+				await insertRows(tx, "sessions", [row]);
+				await insertRows(tx, "requested_secret_receipt", ofSession(perSession?.receipts));
+				await insertRows(tx, "session_secret_grant", ofSession(perSession?.grants));
+			});
+			summary.capabilities = sessionCapabilities(summary.harness);
+			c.vars.sessions.set(id, summary);
+			if (typeof row.key === "string" && typeof row.sent === "string")
+				c.vars.created.set(row.key, { key: row.key, sent: row.sent, id });
+			broadcastSessions(c);
+			console.log(`[wlp] import.session uid=${c.key[0]} session=${id} export=${exportId}`);
+			return { imported: true };
 		},
 
 		internalSessionChanged: async (c, summary: SessionSummary): Promise<void> => {
