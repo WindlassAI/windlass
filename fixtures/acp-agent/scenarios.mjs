@@ -136,6 +136,11 @@ export const scenarios = {
 		for (let n = 1; n <= 4; n++) yield message(`Fetch ${n}: ${said(yield tool("fetch_base"))}\n`);
 		yield message(`Publish: ${said(yield tool("publish", { title: "From the sandbox", description: "x" }))}\n`);
 	},
+	// One publish over MCP, whose description mentions someone: allowed for the session, nobody is asked and nobody is mentioned.
+	*platformpublish() {
+		const outcome = yield { mcp: { method: "tools/call", params: { name: "publish", arguments: { title: "From the sandbox", description: "cc @ada" } } } };
+		yield message(`Publish: ${outcome?.result?.content?.[0]?.text ?? JSON.stringify(outcome)}\n`);
+	},
 	*usage() {
 		yield { sessionUpdate: "usage_update", used: 41000, size: 200000, cost: { amount: 0.38, currency: "USD" } };
 	},

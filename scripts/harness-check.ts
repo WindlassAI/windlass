@@ -1950,9 +1950,9 @@ async function platformToolsCheck(state: string) {
 		"file_review",
 	] as const)
 		assert.equal(tools.TOOL_REACH[tool], "sandbox", `${tool} may be called by any process`);
-	assert.equal(tools.TOOL_REACH.publish, "asked", "publish is served over MCP only because it asks every time");
+	assert.equal(tools.TOOL_REACH.publish, "asked", "publish is served over MCP only because a person decides it");
 	assert.equal(tools.TOOL_REACH.file_plan_review, "host", "file_plan_review stays a host tool");
-	assert.deepEqual({ ...tools.MCP_LIMITS }, { push: 5, fetch_base: 3, file_plan: 3, file_review: 1 });
+	assert.deepEqual({ ...tools.MCP_LIMITS }, { push: 5, fetch_base: 3, publish: 5, file_plan: 3, file_review: 1 });
 
 	// The Claude image's managed policy allows exactly the endpoint its adapter makes for this server, and OpenCode's runs the bridge.
 	const route = `mcp-${Buffer.from(tools.PLATFORM_MCP_SERVER_ID, "utf8").toString("base64url")}`;
@@ -2447,36 +2447,23 @@ async function mcpPushCheck(
 		/times a turn/,
 	);
 
-	// The person's question about a publish that came over MCP: asked every time, whatever the profile promises, and says why.
-	const question = (via?: "mcp") =>
-		publishing.publishQuestionWords({
-			repository: "ada/harbor",
-			branch,
-			base: "main",
-			message: { title: "t", body: "", commit: "t" },
-			open: null,
-			...(via && { via }),
-		});
+	// The person's question about a publish: the same for every agent, over MCP too, with what allowing the session lets a program do.
+	const question = publishing.publishQuestionWords({
+		repository: "ada/harbor",
+		branch,
+		base: "main",
+		message: { title: "t", body: "", commit: "t" },
+		open: null,
+	});
 	assert.deepEqual(
-		question().choices.map(c => c.id),
-		["once", "deny"],
-		"a Windlass call is never allowed for the session either: its commands could have made it",
+		question.choices.map(c => c.id),
+		["once", "session", "deny"],
 	);
-	assert.deepEqual(
-		question("mcp").choices.map(c => c.id),
-		["once", "deny"],
-		"a call over MCP is never allowed for the session",
-	);
-	assert.ok(
-		question("mcp").details.some(d =>
-			/came over MCP from inside the sandbox: any process there could have made it/.test(d),
-		),
-	);
+	assert.ok(question.details.some(d => d.includes(publishing.PUBLISH_FOR_SESSION_MEANS)));
 	assert.equal(publishing.callLine("mcp", "Pushed."), `Pushed. ${publishing.MCP_CALL_WORDS}`);
 	assert.equal(publishing.callLine(undefined, "Pushed."), "Pushed.");
-	assert.match(publishing.PUBLISH_ASKS_EVERY_TIME, /you are asked each time the agent wants to publish/);
 	ok(
-		"over MCP the tools say their limits, a publish is asked every time and never for the session, and each line says any process may have made the call",
+		"over MCP the tools say their limits, a publish can be allowed for the session as anywhere, and each line says any process may have made the call",
 	);
 
 	// Counted as the step limit counts tool calls (platform-steps.ts): once per call id, over every prompt of the turn (one

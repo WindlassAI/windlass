@@ -1646,7 +1646,7 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 				},
 			}),
 		}),
-		// Over MCP a publish is always put to the person, never "for this session": any process in the container may have asked.
+		// Not in an item's turn: nobody is there to answer, and the item's own step publishes.
 		onPublish:
 			repoTools && !item && platformTool("publish")
 				? (request, withdrawn) => tracked(t, agentPublish(c, meta, active, sandbox, request, withdrawn))

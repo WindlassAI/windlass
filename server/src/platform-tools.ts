@@ -43,10 +43,10 @@
  *               most `MCP_LIMITS.push` a turn.
  *   fetch_base  fetches the base, and the session's branch, into `origin/*` with a read-only token, and
  *               changes neither the working tree nor a local branch; at most `MCP_LIMITS.fetch_base` a turn.
- *   publish     opens or updates a pull request under the person's name, so over MCP every call is put to
- *               the person (`reach` "asked"): never unasked, never "for this session" (agent-session.ts,
- *               `agentPublish`). A rogue call reaches a question the person answers, which says the call
- *               may not be the agent's.
+ *   publish     opens or updates a pull request under the person's name, so each call is put to the person
+ *               (`reach` "asked") until they allow the rest of the session, as for Windlass (agent-session.ts,
+ *               `agentPublish`); at most `MCP_LIMITS.publish` a turn, by either transport. Then a rogue call can open or update a pull request from the session's own
+ *               branch in their name: the risk the question states (agent-publish.ts, `PUBLISH_FOR_SESSION_MEANS`).
  *   file_plan   a plan for the item's feature, taken only while its planning turn runs (blueprint.ts, `proposePlan`)
  *               and at most `MCP_LIMITS.file_plan` times a turn, checked as any plan is (`validatePlan`). A rogue
  *               call files a plan that its owner, or with automatic approval the plan critic in its own session,
@@ -95,6 +95,7 @@ import {
 	SECRET_TOOL,
 	ASK_TOOL,
 	FETCH_BASE_TOOL,
+	PUBLISH_LIMIT,
 	PUBLISH_SERVER,
 	PUBLISH_TOOL,
 	PUSH_TOOL,
@@ -129,8 +130,8 @@ export type PlatformToolHandler = (call: TurnPublishRequest, signal: AbortSignal
 
 /**
  * Where a tool may be served from. "sandbox": its worst call by any process in the container is bounded
- * (above), so it may be served over MCP. "asked": served over MCP only because its handler puts every call
- * that came that way to the person (`TurnPublishRequest.via`). "host": only where the model alone can call
+ * (above), so it may be served over MCP. "asked": served over MCP only because its handler puts the call
+ * to a person, who decides (for `publish`, also for the rest of the session). "host": only where the model alone can call
  * it (Windlass's host tools):
  *
  *   file_plan_review    the plan critic can approve a plan for automatic execution.
@@ -162,24 +163,30 @@ export const MCP_TOOLS = Object.freeze(
 export const MCP_LIMITS: Readonly<Partial<Record<PlatformTool, number>>> = Object.freeze({
 	[PUSH_TOOL]: 5,
 	[FETCH_BASE_TOOL]: 3,
+	// Counted by the handler as well, for Windlass's host calls: with the session allowed, each one publishes (agent-session/publish.ts).
+	[PUBLISH_TOOL]: PUBLISH_LIMIT,
 	// A plan the platform refuses is answered with why, so the planner files again: a few tries a turn. Setup's
 	// filings are bounded by their phase, which says when its limit was reached (repo-setup/phase.ts, `SETUP_FILINGS`).
 	[PLAN_TOOL]: 3,
 	[REVIEW_TOOL]: 1,
 });
 
-/** What the agent is told of a call over its turn's limit (`MCP_LIMITS`), and the timeline's line. */
-export function overLimit(tool: PlatformTool, limit: number): { told: string; said: string } {
+/** What the agent is told of a call over its turn's limit (`MCP_LIMITS`), and the timeline's line. `host`: a Windlass host call. */
+export function overLimit(tool: PlatformTool, limit: number, host = false): { told: string; said: string } {
 	const times = `${limit} time${limit === 1 ? "" : "s"}`;
 	const [verb, done] =
 		tool === PUSH_TOOL
 			? ["push", "Not pushed"]
 			: tool === FETCH_BASE_TOOL
 				? ["fetch the base", "Not fetched"]
-				: [`call ${tool}`, "Not done"];
+				: tool === PUBLISH_TOOL
+					? ["publish", "Not published"]
+					: [`call ${tool}`, "Not done"];
 	return {
 		told: `${done}. One turn may ${verb} at most ${times}, and this turn has. The work stays in the workspace as it is; do not try another way to ${verb}.`,
-		said: `A call over MCP asked to ${verb} after this turn had done so ${times}, the most one turn may, so the platform refused it. Any process in the sandbox may have made the call, not only the agent.`,
+		said: host
+			? `The agent asked to ${verb} after this turn had done so ${times}, the most one turn may, so the platform refused it.`
+			: `A call over MCP asked to ${verb} after this turn had done so ${times}, the most one turn may, so the platform refused it. Any process in the sandbox may have made the call, not only the agent.`,
 	};
 }
 

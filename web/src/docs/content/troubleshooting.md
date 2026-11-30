@@ -144,9 +144,6 @@ The machine's runner is older than this platform serves, so it cannot connect. R
 
 Open **Settings → Model providers** and add an Anthropic key. Codex uses OpenAI. OpenCode can use any connected provider.
 
-**"… asks you every time it wants to publish …"**\
-No agent can publish without asking: its commands run in the same sandbox as the publish tool's caller, where another program could call it in the agent's name. Answer each request, or publish from the session panel.
-
 **"OpenCode does not offer “…” here. Using its current mode “…”."**\
 Not an error. The mode you chose is not one OpenCode reported, so it kept its own.
 

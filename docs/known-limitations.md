@@ -85,13 +85,14 @@ details.
   agent; agentOS cannot run the Windlass executable at all.
 - **A command can ask to publish in the agent's name.** It runs as
   Windlass's user and can write on the engine's connection to the platform. The platform therefore asks the
-  user about every request and never publishes unasked ([The agent's own tools](github-and-repositories.md#the-agents-own-tools); a
+  user about every request until the user allows the rest of the session; with that on, a program in the
+  sandbox can open or update a pull request from the session's own branch in the user's name, and cannot
+  merge it or touch another branch ([The agent's own tools](github-and-repositories.md#the-agents-own-tools); a
   push is never asked about anywhere: a forged one pushes the workspace to the session's own branch, which the
-  agent may do itself), so no session publishes while its user is away; a work item publishes through the
-  platform. What would close it: an engine that runs as another user than its commands, or one whose
+  agent may do itself). A work item publishes through the platform. What would close it: an engine that runs as another user than its commands, or one whose
   connection a command cannot write to. Claude Code, OpenCode and Codex have the same exposure on every
   profile: they reach the platform's tools over an MCP endpoint in the container, which any process there
-  may call. So their publish is asked about every time and never unasked, their pushes and fetches are
+  may call. So their pushes and fetches are
   limited per turn, and the timeline says of each such call that any process may have made it
   ([The platform's tools for every agent](work-items.md#the-platforms-tools-for-every-agent)).
 - **A work item's text is its agent's prompt.** Items from the web app and the API are their own user's

@@ -362,6 +362,7 @@ import type {
 	ActorClient,
 } from "./internal.js";
 import { continuedInput, copyAgentSession } from "./continue-session.js";
+import { publishUnaskedProblem } from "../agent-publish.js";
 import { errorText } from "../util.js";
 import { AccountCheckout, billingTables, readBilling } from "../billing/account.js";
 import { billing } from "../billing/config.js";
@@ -1281,6 +1282,8 @@ async function makeSession(
 			{ code: "bad_input" },
 		);
 	}
+	if (input.publishUnasked !== undefined && input.publishUnasked !== null && typeof input.publishUnasked !== "boolean")
+		throw new UserError("Say yes or no to letting the agent publish without asking.", { code: "bad_input" });
 	// A repository of the user's GitHub connection: GitHub is asked now whether this user may read it.
 	let repo: StoredRepository | null = null;
 	if (item?.gitlab) {
@@ -1360,6 +1363,11 @@ async function makeSession(
 		});
 		if (!verdict.ok) throw new UserError(refusalText(verdict), { code: REFUSAL_CODES[verdict.code] });
 		const itemSignIn = item && acp?.itemTokens === "sign-in" ? (machine ? offered?.method : "api-key") : undefined;
+		const unasked = input.publishUnasked === true;
+		const unaskedProblem = unasked
+			? publishUnaskedProblem({ repo, item: !!item, publishTool: caps.platformTools.includes("publish") })
+			: null;
+		if (unaskedProblem !== null) throw new UserError(unaskedProblem, { code: "bad_input" });
 		const hostedSize =
 			place.kind === "hosted"
 				? await sessionHostedSize(c, input.hostedSize, repo?.provider === "github" ? setupKeyOf(repo.id) : null, item)
@@ -1440,6 +1448,7 @@ async function makeSession(
 							url: repo.url,
 						},
 						pullRequest: null,
+						publishUnasked: unasked,
 					}
 				: {}),
 			createdAt: now,
@@ -1500,6 +1509,7 @@ async function makeSession(
 			model,
 			repoUrl,
 			repo,
+			publishUnasked: unasked,
 			demo: caps.demo && profile.demo,
 			createdAt: now,
 		}).catch(async (error: unknown) => {

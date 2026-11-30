@@ -272,21 +272,21 @@ no repository; every other kind of work has one.
 | windlass | quick | machine | none |
 | windlass | part | Hosted | none |
 | windlass | part | machine | none |
-| claude | session | Hosted | publish_asks_every_time, own_mcp_servers_not_passed |
-| claude | session | machine | publish_asks_every_time, own_mcp_servers_not_passed |
-| claude | quick | Hosted | no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| claude | quick | machine | no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| claude | part | Hosted | no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| claude | part | machine | no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| opencode | session | Hosted | publish_asks_every_time, own_mcp_servers_unasked_only |
-| opencode | session | machine | publish_asks_every_time, own_mcp_servers_unasked_only |
-| opencode | quick | Hosted | no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
-| opencode | quick | machine | no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
-| opencode | part | Hosted | no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
-| opencode | part | machine | no_screenshots, publish_asks_every_time, own_mcp_servers_unasked_only |
-| codex | session | Hosted | publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | session | machine | publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | quick | Hosted | no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | quick | machine | no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | part | Hosted | no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | part | machine | no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| claude | session | Hosted | own_mcp_servers_not_passed |
+| claude | session | machine | own_mcp_servers_not_passed |
+| claude | quick | Hosted | no_screenshots, own_mcp_servers_not_passed |
+| claude | quick | machine | no_screenshots, own_mcp_servers_not_passed |
+| claude | part | Hosted | no_screenshots, own_mcp_servers_not_passed |
+| claude | part | machine | no_screenshots, own_mcp_servers_not_passed |
+| opencode | session | Hosted | own_mcp_servers_unasked_only |
+| opencode | session | machine | own_mcp_servers_unasked_only |
+| opencode | quick | Hosted | no_screenshots, own_mcp_servers_unasked_only |
+| opencode | quick | machine | no_screenshots, own_mcp_servers_unasked_only |
+| opencode | part | Hosted | no_screenshots, own_mcp_servers_unasked_only |
+| opencode | part | machine | no_screenshots, own_mcp_servers_unasked_only |
+| codex | session | Hosted | own_mcp_servers_not_passed |
+| codex | session | machine | own_mcp_servers_not_passed |
+| codex | quick | Hosted | no_screenshots, own_mcp_servers_not_passed |
+| codex | quick | machine | no_screenshots, own_mcp_servers_not_passed |
+| codex | part | Hosted | no_screenshots, own_mcp_servers_not_passed |
+| codex | part | machine | no_screenshots, own_mcp_servers_not_passed |

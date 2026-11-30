@@ -216,6 +216,13 @@ import {
 } from "../../../server/src/personal-server-definition.js";
 import { sandboxTime } from "../lib/format";
 import { dayOf, reportedModelUsage, usesPlatformModel } from "../../../server/src/usage";
+import {
+	NOWHERE_TO_PUBLISH,
+	PUBLISH_DENY,
+	PUBLISH_SESSION,
+	publishQuestionWords,
+	publishUnaskedNote,
+} from "../../../server/src/agent-publish.js";
 import { createMockItems, MOCK_FACTORY_LIMITS, MOCK_MODEL_PRICES, type MockItemsState } from "./mock-items";
 import { HOUR, MINUTE } from "./mock-time";
 import { addTurn, noUsage, turnMeter } from "../../../server/src/factory/cost.js";
@@ -2392,11 +2399,14 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 
 		// Windlass writes `session.created` and freezes its prompt once per session, not once per run.
 		// The platform's own tools are offered only on a repository of the GitHub connection.
-		const events = script.events.filter(
-			event =>
-				(first || (event.type !== "session.created" && event.type !== "baseline.set")) &&
-				(session.summary.repository || !isHostEvent(event)),
-		);
+		const kept = (event: WindlassEvent) =>
+			(first || (event.type !== "session.created" && event.type !== "baseline.set")) &&
+			(session.summary.repository || !isHostEvent(event));
+		// Without a repository there is no request to publish to wait at: the turn plays on past it.
+		const events = [
+			...script.events,
+			...(script.question?.publish && !session.summary.repository ? script.question.approved : []),
+		].filter(kept);
 		const server = script.server;
 		if (server && !server.late) {
 			// What waits is asked about before Windlass gets the prompt: the turn's events follow the answer.
@@ -2488,6 +2498,63 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		emit(session, turn, restamp(session, turn, settled, prompt));
 	}
 
+	/**
+	 * The agent asks to publish: the server's own question, unless the session allows it unasked. Enough to
+	 * show the question and the setting; what publishing does is the panel's `publish` and scripts/e2e.ts.
+	 */
+	function agentPublish(
+		world: World,
+		session: MockSession,
+		turn: number,
+		event: WindlassEvent,
+		input: PromptInput,
+		script: Script,
+		rest: QuestionScript,
+	): void {
+		const data = event.data ?? {};
+		const repository = session.summary.repository!;
+		const carryOn = (output: string) => {
+			const settled: WindlassEvent = {
+				type: "tool.settled",
+				v: 1,
+				seq: 0,
+				data: { messageId: data.messageId, callId: data.callId, outcome: "success", output, truncation: null },
+			};
+			emit(session, turn, restamp(session, turn, settled, input.text));
+			play(session, eventSteps(world, session, turn, rest.approved, input, script));
+		};
+		if (session.summary.publishUnasked) return carryOn("Published.");
+		const title = String(data.title ?? "");
+		const words = publishQuestionWords({
+			repository: `${repository.owner}/${repository.name}`,
+			branch: session.summary.pullRequest?.branch ?? branchFor(session),
+			base: repository.branch,
+			message: { title, body: String(data.description ?? ""), commit: title },
+			open: null,
+		});
+		const askedAt = now();
+		session.question = {
+			id: `q_${hex(16)}`,
+			turn,
+			messageId: String(data.messageId),
+			callId: String(data.callId),
+			title: words.title,
+			subject: words.subject,
+			details: words.details,
+			choices: words.choices,
+			subagent: null,
+			askedAt,
+			expiresAt: askedAt + questionTimeout,
+			publish: words.publish,
+		};
+		broadcastQuestion(session);
+		setSummary(world, session, { status: "waiting", updatedAt: now() });
+		session.resume = choice => {
+			if (choice === PUBLISH_SESSION) setSummary(world, session, { publishUnasked: true });
+			carryOn(choice === PUBLISH_DENY ? "Not published." : "Published.");
+		};
+	}
+
 	/** Recorded events as timed steps: emitted as they are, with the turn's end and its question. */
 	function eventSteps(
 		world: World,
@@ -2521,6 +2588,10 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 						});
 					},
 				};
+			}
+			if (event.type === MOCK_HOST_CALL && script.question?.publish) {
+				const rest = script.question;
+				return { wait, run: () => agentPublish(world, session, turn, event, input, script, rest) };
 			}
 			if (event.type === MOCK_HOST_CALL)
 				return { wait, settles: key, run: () => hostCall(world, session, turn, event, input.text) };
@@ -7613,6 +7684,24 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				if (!fromPushed) session.pushedHead = hex(40);
 				setSummary(world, session, { pullRequest: pull, updatedAt: now() });
 				return { state: publishStateOf(session), opened: !open };
+			},
+			async setPublishUnasked(unasked: boolean): Promise<SessionSummary> {
+				await latency();
+				const { world, session } = find();
+				if (!session.summary.repository)
+					throw new PlatformError("user", NOWHERE_TO_PUBLISH, { reason: "publish_blocked" });
+				// As the server does: turning it on allows a request that is being asked about.
+				if (unasked && session.question?.publish) settle(world, session, PUBLISH_SESSION, null);
+				else if ((session.summary.publishUnasked === true) !== unasked) {
+					store(session, {
+						turn: session.summary.turns,
+						kind: "platform",
+						level: "info",
+						text: publishUnaskedNote(unasked),
+					});
+					setSummary(world, session, { publishUnasked: unasked });
+				}
+				return session.summary;
 			},
 			async setMode(mode: string): Promise<SessionSummary> {
 				await latency();

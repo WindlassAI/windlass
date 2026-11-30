@@ -8,7 +8,7 @@
  * platform performs and nobody is asked about); the panel then says the branch is pushed, and opens a
  * pull request from it. The agent can also ask the platform to open or update the pull request (the
  * question about that is Question.tsx's). Whether that is asked about each time is the session's own
- * setting, which stands here under the button: one check box in one line, with what it means and what the agent's own push does
+ * setting (`SessionSummary.publishUnasked`), which stands here under the button: one check box in one line, with what it means and what the agent's own push does
  * on GitHub (`AGENT_PUSH_MEANS`: it runs the repository's CI, with its secrets) behind an ⓘ.
  *
  * A work item's agent files a `report` and never asks to publish: the item's own step pushes and
@@ -39,7 +39,8 @@ import { ContinueButton, stackChoice } from "./ContinueSession";
 import { Dialog } from "./Dialog";
 import { CrossIcon, ExternalIcon, InfoIcon, MergedIcon, PullRequestIcon, RefreshIcon, WarnIcon } from "./Icons";
 import { Tooltip } from "./ui/Tooltip";
-import { PUBLISH_ASKS_EVERY_TIME } from "../../../server/src/agent-publish.js";
+import { Check } from "./ui/Check";
+import { PUBLISH_FOR_SESSION_MEANS, PUBLISH_UNASKED_LABEL } from "../../../server/src/agent-publish.js";
 import { Loading, SkeletonLines } from "./ui";
 
 /** In the place of the way out, on an item's second reviewer: the server takes no push or pull request from it. */
@@ -52,9 +53,6 @@ export const REVIEWER_PUBLISHES_NOTHING =
  */
 export const AGENT_PUSH_MEANS = "It can push its own branch at any time, which runs your CI with its secrets.";
 
-/** Why every publish is asked about, whatever the agent: the server's own sentence (`PUBLISH_ASKS_EVERY_TIME`). */
-export const PUBLISH_ASKED = PUBLISH_ASKS_EVERY_TIME;
-
 /** "ⓘ": the longer sentences behind a short label, on hover and on focus. */
 function More({ children }: { children: string }) {
 	return (
@@ -66,22 +64,60 @@ function More({ children }: { children: string }) {
 	);
 }
 
-/** What holds for an agent's requests to publish, in one line, with why behind an ⓘ. */
-export function PublishAsked() {
+/** Names the question's answer that turns the setting on, so the two are known for one. */
+export const PUBLISH_UNASKED_ALSO = '"Allow for this session", when the agent asks to publish, turns this on too.';
+
+/**
+ * The setting itself, in the launch form and the panel: on or off, in one line, with what it lets a
+ * program in the sandbox do, and what the agent's own push does, behind an ⓘ.
+ */
+export function PublishUnaskedCheck({
+	checked,
+	disabled,
+	onChange,
+}: {
+	checked: boolean;
+	disabled: boolean;
+	onChange(checked: boolean): void;
+}) {
 	return (
-		<p className="check-text gh-asked">
+		<Check checked={checked} disabled={disabled} onChange={on => onChange(on)}>
 			<span className="check-name">
-				You're asked each time it publishes <More>{`${PUBLISH_ASKED} ${AGENT_PUSH_MEANS}`}</More>
+				{PUBLISH_UNASKED_LABEL}{" "}
+				<More>{`${PUBLISH_UNASKED_ALSO} ${PUBLISH_FOR_SESSION_MEANS} ${AGENT_PUSH_MEANS}`}</More>
 			</span>
-		</p>
+		</Check>
 	);
 }
 
-/** In a session that exists: the same line. */
-function AgentPublishing() {
+/** The setting of a session that exists: changed at once, and the session's summary says what it is. */
+function AgentPublishing({ sessionId, summary }: { sessionId: string; summary: SessionSummary }) {
+	const { client, explain } = useApp();
+	const auth = useAuth();
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const set = (unasked: boolean) => {
+		setBusy(true);
+		setError(null);
+		client
+			.session(auth, sessionId)
+			.setPublishUnasked(unasked)
+			.then(
+				() => setBusy(false),
+				(failure: unknown) => {
+					setError(explain(failure));
+					setBusy(false);
+				},
+			);
+	};
 	return (
 		<div className="gh-agent">
-			<PublishAsked />
+			<PublishUnaskedCheck checked={summary.publishUnasked === true} disabled={busy} onChange={set} />
+			{error ? (
+				<p className="panel-empty tone-bad" role="alert">
+					<WarnIcon size={13} /> {error}
+				</p>
+			) : null}
 		</div>
 	);
 }
@@ -505,7 +541,7 @@ export function PullRequestSection({
 					The work item's steps push the work and open or update the pull request.
 				</p>
 			) : (
-				<AgentPublishing />
+				<AgentPublishing sessionId={sessionId} summary={summary} />
 			)}
 			{/* At the page's end, not in the panel: a hidden panel (display: none) would hide the dialog with it. */}
 			{dialog && state && !readOnly

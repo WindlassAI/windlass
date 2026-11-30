@@ -14,6 +14,8 @@ export interface QuestionScript {
 	declined: WindlassEvent[];
 	/** Set when a subagent asks: the first line of its task. */
 	subagent?: string;
+	/** The question is the platform's, about the agent's request to publish (`publishScript`): asked by the call itself. */
+	publish?: true;
 }
 
 /** A server the project's configuration names, as a prompt's words choose it. */
@@ -48,9 +50,9 @@ const run = (name: string, index = 0): WindlassEvent[] => splitRuns(fixture(name
 /** Internal replay marker consumed before events reach a client. */
 export const MOCK_HOST_CALL = "mock.host_call";
 
-/** A call of the platform's `push` or `fetch_base` in a scripted turn. `changed`: the files the turn changed by then, which the platform commits. */
+/** A call of the platform's `push`, `fetch_base` or `publish` in a scripted turn. `changed`: the files the turn changed by then, which the platform commits. */
 interface MockHostCall {
-	tool: "push" | "fetch_base";
+	tool: "push" | "fetch_base" | "publish";
 	input: Record<string, unknown>;
 	changed?: string[];
 }
@@ -74,7 +76,13 @@ function withHostCalls(events: WindlassEvent[], calls: MockHostCall[]): Windlass
 			{ type: "tool.started", v: 1, seq: 0, data: { ...host, effect: "read" } },
 			{
 				type: MOCK_HOST_CALL,
-				data: { ...host, tool: call.tool, branch: call.input.branch ?? null, changed: call.changed ?? [] },
+				data: {
+					...host,
+					tool: call.tool,
+					branch: call.input.branch ?? null,
+					changed: call.changed ?? [],
+					...(call.tool === "publish" && { title: call.input.title, description: call.input.description }),
+				},
 			},
 			{ type: "step.ended", v: 1, seq: 0, data: { ...host, finish: "tool_calls", usage } },
 		];
@@ -398,6 +406,20 @@ function questionScript(subagent?: string): Script {
 	return { events: approved.start, question: { approved: approved.rest, declined: denied, subagent }, stretch: 1.4 };
 }
 
+/** The fix, then a request to publish: the turn waits at it for the person's answer, unless the session allows it unasked. */
+function publishScript(): Script {
+	const events = withHostCalls(run("demo-find-and-fix-a-failing-test"), [
+		{
+			tool: "publish",
+			input: { title: "Make add() add", description: "add() subtracted; it adds now, and its test passes." },
+			changed: ["src/add.ts"],
+		},
+	]);
+	const at = events.findIndex(event => event.type === MOCK_HOST_CALL) + 1;
+	const rest = events.slice(at);
+	return { events: events.slice(0, at), question: { approved: rest, declined: rest, publish: true } };
+}
+
 export const SCRIPTS = {
 	fix: {
 		events: run("demo-find-and-fix-a-failing-test"),
@@ -442,6 +464,7 @@ export const SCRIPTS = {
 			{ tool: "push", input: { message: "Make add() add" }, changed: ["src/add.ts"] },
 		]),
 	},
+	agentPublish: publishScript(),
 	// The fix, then a push to the repository's default branch, which is refused: the change stays in the workspace.
 	agentPushRefused: {
 		events: withHostCalls(run("demo-find-and-fix-a-failing-test"), [
@@ -461,6 +484,7 @@ export function chooseScript(text: string, rotation: number): ScriptName {
 	if (/usage|limit|quota/.test(words)) return "usageLimit";
 	if (/sign.?in|signed out|auth/.test(words)) return "signedOut";
 	if (/crash/.test(words)) return "crash";
+	if (/\bpublish\b/.test(words)) return "agentPublish";
 	if (/\bpush\b/.test(words)) return /\b(main|default branch)\b/.test(words) ? "agentPushRefused" : "agentPush";
 	if (/\b(network|fetch|download|curl|https?|headers?|website|url)\b/.test(words))
 		return /subagent/.test(words) ? "subagentNetwork" : "network";

@@ -160,7 +160,6 @@ export type Code =
 /** What is allowed but differs from Windlass, and would otherwise go unsaid. */
 export type NoteCode =
 	| "no_screenshots"
-	| "publish_asks_every_time"
 	| "own_mcp_servers_not_passed"
 	| "own_mcp_servers_unasked_only"
 	| "first_prompt_refused";
@@ -488,14 +487,10 @@ function screenshotsHere({ agent, place }: Ask): boolean {
 
 function notesFor(ask: Ask): Note[] {
 	const { agent, role, place } = ask;
-	const acp = machineHarness(agent);
-	const caps = capabilitiesOf(agent);
 	const name = harnessName(agent);
 	const notes: Note[] = [];
 	if (unattended(role) && !screenshotsHere(ask))
 		notes.push({ code: "no_screenshots", message: `${name} files no screenshots with its report.` });
-	if (acp && caps.platformTools.includes("publish"))
-		notes.push({ code: "publish_asks_every_time", message: `${name} asks you every time it wants to publish.` });
 	const withheld = userServersWithheld(agent);
 	if (withheld !== null)
 		notes.push({

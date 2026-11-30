@@ -654,6 +654,7 @@ export function createRivetClient(
 			publishState: () => act("publishState"),
 			publish: message => act("publish", { message }),
 			setMode: mode => act("setMode", { mode }),
+			setPublishUnasked: unasked => act("setPublishUnasked", { unasked }),
 			servers: () => act("servers"),
 			approveServer: (name, fingerprint) => act("approveServer", { name, fingerprint }),
 			forgetServer: name => act("forgetServer", { name }),

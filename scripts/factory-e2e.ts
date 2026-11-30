@@ -5678,9 +5678,9 @@ async function machineChecks(): Promise<void> {
 		});
 
 		await check(
-			"machine: Claude Code's push, fetch_base and publish over MCP say any process may have made them, stop at a turn's limits, and a publish is asked every time",
+			"machine: Claude Code's push, fetch_base and publish over MCP say any process may have made them, stop at a turn's limits, and a publish is asked with the same choices as anywhere",
 			async () => {
-				const { MCP_CALL_WORDS, PUBLISH_ASKS_EVERY_TIME } = await import("../server/src/agent-publish.js");
+				const { MCP_CALL_WORDS, PUBLISH_FOR_SESSION_MEANS } = await import("../server/src/agent-publish.js");
 				const { overLimit } = await import("../server/src/platform-tools.js");
 				const lines = async (id: string) =>
 					waitFor(
@@ -5724,7 +5724,7 @@ async function machineChecks(): Promise<void> {
 					"the limits were not said: " + JSON.stringify(said),
 				);
 
-				// A person's session: the publish is put to the person every time, never "for this session", and the setting is refused.
+				// A person's session: the publish is put to the person, who may allow the session as for any agent; "Don't allow" declines.
 				const person = await user.createSession({
 					place,
 					harness: "claude",
@@ -5732,8 +5732,6 @@ async function machineChecks(): Promise<void> {
 				});
 				const session = client.agentSession.get([auth.profile.uid, person.id], { params: { token: auth.token } });
 				try {
-					const unasked = await refused(() => session.setPublishUnasked({ unasked: true }), "publish_blocked");
-					assert(unasked === PUBLISH_ASKS_EVERY_TIME, unasked);
 					await session.prompt({ text: "Push and publish (platformpush)." });
 					const question = await waitFor(
 						"the publish question",
@@ -5741,8 +5739,8 @@ async function machineChecks(): Promise<void> {
 						60_000,
 					);
 					assert(
-						question.choices.map(c => c.id).join() === "once,deny" &&
-							question.details.some(d => d.includes("came over MCP")),
+						question.choices.map(c => c.id).join() === "once,session,deny" &&
+							question.details.some(d => d.includes(PUBLISH_FOR_SESSION_MEANS)),
 						JSON.stringify(question),
 					);
 					await session.answer({ questionId: question.id, choice: "deny" });
@@ -5755,7 +5753,51 @@ async function machineChecks(): Promise<void> {
 						),
 						JSON.stringify(personSaid),
 					);
-					return `item: ${over.length} lines over MCP, both limits held; person: asked once or deny, ${unasked}`;
+
+					// "Allow for this session" over MCP: the next publish, over MCP too, is not asked about, still says any
+					// process may have made it, and its @mention notifies nobody.
+					const turnLines = (turn: number) =>
+						waitFor(
+							`turn ${turn}'s platform lines`,
+							async () => {
+								const timeline = (await wholeSnapshot(session)).timeline;
+								return (
+									timeline.some(e => e.kind === "turn.ended" && e.turn === turn) &&
+									timeline.flatMap(e => (e.kind === "platform" && e.turn === turn ? [e.text] : []))
+								);
+							},
+							60_000,
+						);
+					const asked = await session.prompt({ text: "Publish it (platformpublish)." });
+					const again = await waitFor(
+						"the second publish question",
+						async () => {
+							const q = (await wholeSnapshot(session)).question;
+							return q?.turn === asked.turn ? q : undefined;
+						},
+						60_000,
+					);
+					await session.answer({ questionId: again.id, choice: "session" });
+					const allowedSaid = await turnLines(asked.turn);
+					assert(
+						allowedSaid.some(line => line.includes("you allowed it for the rest of this session")),
+						JSON.stringify(allowedSaid),
+					);
+					const unasked = await session.prompt({ text: "Publish it again (platformpublish)." });
+					const unaskedSaid = await turnLines(unasked.turn);
+					const snapshot = await wholeSnapshot(session);
+					assert(
+						snapshot.question === null &&
+							unaskedSaid.some(
+								line =>
+									line.startsWith("The agent asked to publish, which this session allows without asking.") &&
+									line.endsWith(MCP_CALL_WORDS),
+							),
+						JSON.stringify(unaskedSaid),
+					);
+					const pull = standin.pulls.find(p => p.repository === harbor.id && p.title === "From the sandbox");
+					assert(pull?.body.includes("cc @\u200bada") === true, JSON.stringify(pull?.body));
+					return `item: ${over.length} lines over MCP, both limits held; person: asked, declined, allowed for the session, then unasked over MCP`;
 				} finally {
 					await user.deleteSession(person.id);
 				}

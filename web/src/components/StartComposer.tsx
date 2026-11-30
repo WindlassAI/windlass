@@ -88,6 +88,7 @@ import {
 } from "../../../server/src/sandbox/harnesses.js";
 import { machineUnusable, onPullRequest } from "./PlaceChoice";
 import { repositoryMenu, useBranches, useRepositorySearch, type PickedRepository } from "./RepositoryMenu";
+import { PublishUnaskedCheck } from "./PullRequest";
 import { SecretsField } from "./Secrets";
 import { SetupField, useSetupDraft } from "./SetupCommand";
 import { HarnessStatus } from "./HarnessStatus";
@@ -354,6 +355,7 @@ export function StartComposer({
 	const [agentFocus, setAgentFocus] = useState<number | null>(null);
 	const [modeChoice, setMode] = useState<string | null>(draft?.mode ?? null);
 	const [sizeChoice, setSizeChoice] = useState<HostedSize | null>(null);
+	const [publishUnasked, setPublishUnasked] = useState(false);
 	const [open, setOpen] = useState<Picker | null>(null);
 	// The agent ←→ reached is forgotten when the menu shuts: it opens again on the row, not on an agent.
 	useEffect(() => {
@@ -784,6 +786,7 @@ export function StartComposer({
 				repoUrl: repo.kind === "address" && repo.url !== "" ? repo.url : undefined,
 				repository,
 				setupCommand: repository ? setup.toSave : undefined,
+				...(publishUnasked && chosen?.repository.canPush ? { publishUnasked: true } : {}),
 				...(hostedSize ? { hostedSize } : {}),
 			};
 			asked.current = submissionOf(JSON.stringify(input), asked.current);
@@ -1673,6 +1676,9 @@ export function StartComposer({
 					repository={repositoryName(chosen.repository)}
 					disabled={busy !== null}
 				/>
+			) : null}
+			{chosen.repository.canPush ? (
+				<PublishUnaskedCheck checked={publishUnasked} disabled={busy !== null} onChange={setPublishUnasked} />
 			) : null}
 		</div>
 	) : null;

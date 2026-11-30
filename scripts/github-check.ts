@@ -1246,10 +1246,16 @@ await section("the agent asks: what a request may hold, and what becomes of an o
 		open: null,
 	});
 	expect(
-		"the question about a publish cannot be answered for the session, and says why",
-		asked.choices.map(choice => choice.id).join() === "once,deny" &&
-			asked.details.some(detail => detail.includes("could have asked this in the agent's name")) &&
-			/asked each time/.test(asks.PUBLISH_ASKS_EVERY_TIME),
+		"the question about a publish can be answered for the session, and says what that lets a program in the sandbox do",
+		asked.choices.map(choice => choice.id).join() === "once,session,deny" &&
+			asked.details.some(detail => detail.includes(asks.PUBLISH_FOR_SESSION_MEANS)) &&
+			/cannot|not merge/.test(asks.PUBLISH_FOR_SESSION_MEANS),
+	);
+
+	expect(
+		"text nobody was asked about mentions nobody: a user or team after @ is broken by a zero-width space; an address or code is left as it is",
+		asks.unmention("cc @ada, (@acme/core) and ada@example.com, `x`@y") ===
+			"cc @\u200bada, (@\u200bacme/core) and ada@example.com, `x`@y",
 	);
 
 	// The same `publishWork`, with the agent's commit message and with an open pull request given its title and description.
