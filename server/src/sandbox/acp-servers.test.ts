@@ -155,6 +155,7 @@ test("a session's policy file names each server exactly, and nothing of its env 
 			[codex.path, true],
 		],
 	);
+	// A path the type does not take either: what a frame from elsewhere could carry.
 	for (const file of [
 		{ path: "/etc/passwd", content: "" },
 		{ path: "/etc/codex/config.toml", content: "" },
@@ -163,7 +164,6 @@ test("a session's policy file names each server exactly, and nothing of its env 
 		{ path: codex.path, content: "" },
 		{ path: claude.path, content: "", afterImage: true as const },
 	])
-		// A path the type does not take either: what a frame from elsewhere could carry.
 		assert.throws(() => policyFileArgs(file as never), /not a policy file the platform writes/, file.path);
 	assert.deepEqual(policyFileArgs({ path: claude.path, content: "" }).slice(3), ["sh", claude.path]);
 	assert.deepEqual(policyFileArgs({ path: codex.path, content: "", afterImage: true }).slice(3), [
