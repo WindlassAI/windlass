@@ -116,6 +116,8 @@ import {
 	isSha,
 	marked,
 	nextTurn,
+	planSession,
+	turnSession,
 	NO_GATE,
 	noteHostedTime,
 	OUTCOME_WORDS,
@@ -632,7 +634,7 @@ function apply(c: Change, fact: Fact): boolean {
 			item.machineRemoved = true;
 			cancelActive(c);
 			if (item.state === "failed") return true;
-			if (item.run?.step.turn) c.effects.push({ kind: "withdraw", key: c.key });
+			if (item.run?.step.turn) c.effects.push({ kind: "withdraw", key: c.key, ...turnSession(item.run.step) });
 			askRemoved(c);
 			return true;
 		case "branch_push":
@@ -1198,7 +1200,7 @@ function branchPushed(c: Change, fact: Extract<Fact, { kind: "branch_push" }>): 
 		return false;
 	if (c.run.step.turn) {
 		if (c.run.step.turn === "started") (item.pushWithdrawals ??= []).push(c.key);
-		c.effects.push({ kind: "withdraw", key: c.key, ...(c.run.step.kind === "review" && { to: "review" as const }) });
+		c.effects.push({ kind: "withdraw", key: c.key, ...turnSession(c.run.step) });
 	}
 	item.foreignPush = true;
 	if (item.run.ci && item.run.ci.head === branch.head) item.run.ci.moved = head;
@@ -1597,7 +1599,7 @@ function cancel(c: Change): void {
 		c.effects.push({
 			kind: "withdraw",
 			key: c.key,
-			...(run.step.kind === "plan_review" ? { to: "critic" as const } : run.step.kind === "review" && { to: "review" }),
+			...turnSession(run.step),
 		});
 	if (run !== null && run.endedAt === null) {
 		run.endedAt = c.at;
@@ -2055,9 +2057,7 @@ function takeChoice(
 			c.effects.push({
 				kind: "withdraw",
 				key: c.key,
-				...(item.run.step.kind === "plan_review"
-					? { to: "critic" as const }
-					: item.run.step.kind === "review" && { to: "review" }),
+				...turnSession(item.run.step),
 			});
 		cancelActive(c);
 		c.state("failed");
@@ -2292,7 +2292,7 @@ function takeChoice(
 				key: c.key,
 				plan: resumeWithNote,
 				hostedSize: larger,
-				...(resumeWithNote.to === "review" && { to: "review" as const }),
+				...planSession(resumeWithNote),
 			});
 			break;
 		}
@@ -2305,7 +2305,7 @@ function takeChoice(
 				kind: "fresh_sandbox",
 				key: c.key,
 				plan: resumeWithNote,
-				...(resumeWithNote.to === "review" && { to: "review" as const }),
+				...planSession(resumeWithNote),
 			});
 			break;
 		case "add_secret":

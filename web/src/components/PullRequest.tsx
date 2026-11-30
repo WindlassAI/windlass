@@ -14,12 +14,13 @@
  * A work item's agent files a `report` and never asks to publish: the item's own step pushes and
  * opens or updates the pull request. The setting means nothing there, so its place has one line that
  * says whose the pull request is. "Open pull request" stays, as the server takes it for any session
- * but an item's second reviewer, which only reads: on it the panel shows the pull request it reviews,
- * with no action and no setting.
+ * but an item's second reviewer, which only reads, and its planner, which only plans: on them the panel
+ * shows the pull request, if any, with no action and no setting.
  */
 import {
 	MAX_PUBLISH_BODY_CHARS,
 	MAX_PUBLISH_TITLE_CHARS,
+	publishRefusal,
 	type PublishState,
 	type PullRequestInfo,
 	type SandboxProfile,
@@ -404,8 +405,10 @@ export function PullRequestSection({
 	const panelHidden = usePanelHidden();
 	const repository = summary.repository ?? null;
 	const idle = summary.status === "idle";
-	// The second reviewer of an item only reads: the server refuses it a push and a pull request.
-	const reviewer = summary.item?.role === "reviewer";
+	// An item's second reviewer only reads, and its planner only plans: the server refuses them a push and a pull request.
+	const refused = publishRefusal(summary.item);
+	const readOnly = refused !== null;
+	const readOnlyNote = summary.item?.role === "reviewer" ? REVIEWER_PUBLISHES_NOTHING : refused;
 
 	const load = useCallback(() => {
 		let current = true;
@@ -472,15 +475,15 @@ export function PullRequestSection({
 	const [asked, setAsked] = useState(false);
 	/** The bar's press, answered: the dialog where it can open; otherwise why not, at the button (it does not rely on the panel being shown). */
 	const answer = () => {
-		const can = repository !== null && !reviewer && state !== null && error === null && blocked === null && idle;
+		const can = repository !== null && !readOnly && state !== null && error === null && blocked === null && idle;
 		const pending = files !== null && files > 0 ? true : state?.changes;
 		if (can && state && (pending !== false || opensFromPushed(pull, state.pushed, pending === false))) {
 			setPublishFeedback(sessionId, null);
 			setDialog(true);
 			return;
 		}
-		const reason = reviewer
-			? REVIEWER_PUBLISHES_NOTHING
+		const reason = readOnlyNote
+			? readOnlyNote
 			: !idle
 				? "Available when this turn ends."
 				: (error ??
@@ -566,7 +569,7 @@ export function PullRequestSection({
 				<Loading label="Loading the pull request">
 					<SkeletonLines title={false} lines={[72]} />
 				</Loading>
-			) : reviewer ? null : (
+			) : readOnly ? null : (
 				<>
 					<p className="panel-empty gh-pull-note">
 						{blocked ?? situation({ pull, branch: state.branch, pushed: state.pushed, nothing, unknown })}
@@ -581,9 +584,9 @@ export function PullRequestSection({
 					</button>
 				</>
 			)}
-			{reviewer || summary.item ? null : <ContinueButton summary={summary} stack={stackChoice(pull, state)} />}
-			{reviewer ? (
-				<p className="panel-empty gh-item-note">{REVIEWER_PUBLISHES_NOTHING}</p>
+			{readOnly || summary.item ? null : <ContinueButton summary={summary} stack={stackChoice(pull, state)} />}
+			{readOnlyNote ? (
+				<p className="panel-empty gh-item-note">{readOnlyNote}</p>
 			) : summary.item ? (
 				<p className="panel-empty gh-item-note">
 					The work item's steps push the work and open or update the pull request.
@@ -592,7 +595,7 @@ export function PullRequestSection({
 				<AgentPublishing sessionId={sessionId} summary={summary} profile={profile} />
 			)}
 			{/* At the page's end, not in the panel: a hidden panel (display: none) would hide the dialog with it. */}
-			{dialog && state && !reviewer
+			{dialog && state && !readOnly
 				? createPortal(
 						<PublishDialog
 							sessionId={sessionId}
