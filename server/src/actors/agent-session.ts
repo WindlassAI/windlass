@@ -46,7 +46,6 @@ import {
 	SESSION_HOSTED_SIZE,
 	PLAN_ASK,
 	PLAN_LIMITED,
-	type HarnessId,
 } from "../contract.js";
 import { billing } from "../billing/config.js";
 import type { BlockedNetwork, NetworkBlockedItem, PullRequestInfo } from "../contract.js";
@@ -180,7 +179,7 @@ import {
 	busy,
 	PlanWaitError,
 } from "./agent-session/common.js";
-import { PAY_WITH_HARNESSES } from "../pay-with.js";
+import { machinePaysWith } from "../pay-with.js";
 import type { PayerAnswer } from "./user-payer.js";
 import { readSecrets, sessionRedactor } from "./agent-session/secrets.js";
 import { childSetupSeed } from "./agent-session/setup.js";
@@ -399,13 +398,8 @@ async function machineChatgptPlan(c: Ctx, meta: SessionMeta, model: string): Pro
 	return { model, key: { ...ref, generation } };
 }
 
-/**
- * Whether Pay with decides a plan agent's turn on a machine, as it does hosted: a plan's token goes to the plan relay
- * there. Only a login of the agent's own kept on the machine wins (Claude Code's `windlass-runner login claude`).
- */
-export function machinePaysWith(harness: HarnessId, offered: Pick<OfferedHarness, "signIn"> | undefined): boolean {
-	return PAY_WITH_HARNESSES.includes(harness) && offered?.signIn !== "token";
-}
+/** Whether Pay with decides a plan agent's turn on a machine (pay-with.ts, where launch's machine listing asks it too). */
+export { machinePaysWith };
 
 /**
  * What pays for a turn. Hosted, Pay with decides for every agent (user-payer.ts), and Windlass's ChatGPT models pay

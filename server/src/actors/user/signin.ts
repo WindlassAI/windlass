@@ -13,6 +13,7 @@ import { providerStatuses } from "../../credentials/keys.js";
 import {
 	chatgptPlanModels,
 	loadChatgptSignIn,
+	planStatuses,
 	plansAllowed,
 	saveChatgptCheck,
 	writeChatgptSignIn,
@@ -85,7 +86,11 @@ export interface ModelsCtx extends SignInCtx {
 export async function modelsOf(c: ModelsCtx, demo: boolean, place?: { onMachine: boolean }): Promise<ModelList> {
 	if (demo) return standInModels("demo");
 	const keys = await providerStatuses(c.db);
-	const keysOnly = place && unpaidPlanModels(plansAllowed(c.key[0]!), place.onMachine, keys);
+	// A ChatGPT plan that stopped working pays for no hosted turn (`chatgptPays`): its list gives way to the keys'.
+	const stopped =
+		!!place &&
+		(await planStatuses(c.db)).some(plan => plan.provider === "openai" && plan.ok && plan.health === "invalid");
+	const keysOnly = place && unpaidPlanModels(plansAllowed(c.key[0]!), place.onMachine, keys, stopped);
 	if (keysOnly) return keysOnly;
 	const account = await c.vars.models.current({
 		db: c.db,

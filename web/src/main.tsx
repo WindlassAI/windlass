@@ -86,7 +86,11 @@ async function createPlatformClient(): Promise<PlatformClient> {
 			models: params.get("models") === "unavailable" ? "unavailable" : "account",
 			machine: fresh ? "none" : MOCK_MACHINE_STATES.find(state => state === machine),
 			// `?keys=1` a checked Settings key for each model provider.
-			keys: params.get("keys") === "1",
+			keys: params.get("keys") === "google" ? "google" : params.get("keys") === "1",
+			// `?paywith=key|plan` each plan agent's Pay with set so; `?claudePlan=1` a Claude plan; `?chatgpt=1` signed in to ChatGPT.
+			payWith: params.get("paywith") === "key" ? "key" : params.get("paywith") === "plan" ? "plan" : undefined,
+			claudePlan: params.get("claudePlan") === "1",
+			chatgpt: params.get("chatgpt") === "1",
 			// `?plans=limited|invalid` the connected plans at their limit, or refused twice.
 			plans: params.get("plans") === "limited" ? "limited" : params.get("plans") === "invalid" ? "invalid" : "ok",
 			// `?plans=off` plans off for the account.

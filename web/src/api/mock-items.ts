@@ -5598,7 +5598,7 @@ export function createMockItems(deps: MockItemsDeps) {
 						const offered = machine.harnesses?.find(one => one.id === harness);
 						throw new PlatformError(
 							"user",
-							itemAgentProblem(machine, harness) ??
+							itemAgentProblem(machine, harness, undefined, deps.connections(auth)?.payWith) ??
 								`Your machine "${machine.name}" offers no available sandbox profile for this item.`,
 							{
 								reason:

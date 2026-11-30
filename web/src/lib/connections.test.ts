@@ -103,12 +103,22 @@ describe("a hosted cell", () => {
 		});
 	});
 
-	it("runs Windlass on the ChatGPT sign-in, or on any key", () => {
+	it("runs Windlass on the ChatGPT sign-in, or on a key that gives it a model", () => {
 		expect(hostedCell("windlass", inputs({ chatgpt: true }))).toMatchObject({ state: "plan", label: "ChatGPT plan" });
-		expect(hostedCell("windlass", inputs({ keys: [key("google")] }))).toMatchObject({
+		expect(hostedCell("windlass", inputs({ keys: [{ ...key("openai"), models: ["gpt-5.5"] }] }))).toMatchObject({
 			state: "key",
-			detail: "Gemini",
+			detail: "OpenAI",
 		});
+		// A Gemini key that lists Windlass no model pays for none of its turns (`windlassKeyModels`), as launch says.
+		expect(hostedCell("windlass", inputs({ keys: [key("google")] }))).toMatchObject({
+			state: "none",
+			label: "No model on your keys",
+			unpaid: { words: "your keys give it no model" },
+		});
+		// A ChatGPT sign-in plans are off for on Hosted pays for nothing there (`chatgptPays`).
+		expect(
+			hostedCell("windlass", inputs({ chatgpt: true, plans: { allowed: false, plans: [plan("openai")] } })),
+		).toMatchObject({ state: "none", unpaid: { words: "your ChatGPT plan is not enabled here" } });
 		expect(hostedCell("windlass", inputs()).action).toEqual({ kind: "plan", provider: "openai" });
 		expect(connectAction("windlass", inputs({ canConnectChatgpt: false }))).toEqual({
 			kind: "key",
@@ -243,11 +253,12 @@ describe("a plan's health in its cell", () => {
 		expect(cell).toMatchObject({ state: "plan", badge: { tone: "warn", text: "Limited until 14:00" }, action: null });
 	});
 
-	it("asks to reconnect a plan its provider refused twice", () => {
+	it("asks to reconnect a plan its provider refused twice, which pays for nothing until then", () => {
 		const invalid = plan("anthropic", { health: "invalid" });
 		const cell = hostedCell("claude", inputs({ plans: { allowed: true, plans: [invalid] } }), now);
 		expect(cell).toMatchObject({
-			state: "plan",
+			state: "bad",
+			unpaid: { words: "its plan stopped working" },
 			badge: { tone: "bad", text: "Stopped working" },
 			action: { kind: "plan", provider: "anthropic", reconnect: true },
 		});

@@ -464,8 +464,15 @@ export function NewItemDialog({
 	const agents = MACHINE_HARNESS_ORDER.map(id => ({
 		id,
 		reason: chosenMachine
-			? itemAgentProblem(chosenMachine, id)
-			: hostedPickerProblem(id, keys, !!hostedProfile, connection.inputs?.plans.allowed ?? false, connection.reading),
+			? itemAgentProblem(chosenMachine, id, undefined, connection.inputs?.payWith)
+			: hostedPickerProblem(
+					id,
+					keys,
+					!!hostedProfile,
+					connection.inputs?.plans.allowed ?? false,
+					connection.reading,
+					connection.inputs?.payWith,
+				),
 	}));
 	// Windlass too, where nothing connected pays for it here; and the models it would run, as the server judges them
 	// at filing: a Plan-first item's planner is the session made then, and its parts are judged when it is approved.

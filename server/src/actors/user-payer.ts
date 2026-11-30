@@ -13,33 +13,18 @@
  */
 
 import { config } from "../config.js";
-import {
-	type CredentialRef,
-	type HarnessId,
-	type ItemFiler,
-	type PlanProvider,
-	type SessionSummary,
-	type TurnOrigin,
-} from "../contract.js";
+import { type ItemFiler, type PlanProvider, type SessionSummary } from "../contract.js";
 import { providerStatuses, savedModelKeys } from "../credentials/keys.js";
 import { planAllowed, plansAllowed, usablePlan } from "../credentials/plans.js";
 import {
-	decidePayer,
 	PAY_WITH_HARNESSES,
-	type PayerDecision,
-	type PayRule,
-	payWithFor,
+	type TurnPayerAnswer,
+	type TurnPayerContext,
 	planPays,
 	readPayWith,
+	turnPayerDecision,
 } from "../pay-with.js";
-import {
-	type CheckedProvider,
-	hostedKeyMessage,
-	hostedPayer,
-	machineHarness,
-	planProviders,
-	windlassKeyModel,
-} from "../sandbox/harnesses.js";
+import { machineHarness, planProviders } from "../sandbox/harnesses.js";
 import type { ItemsCtx } from "./user-items.js";
 
 /** How long a session's place stays held after it was taken, while its summary has not yet said it started. */
@@ -77,15 +62,9 @@ export const PAY_ONCE_TABLE =
 	"CREATE TABLE IF NOT EXISTS pay_once (session TEXT PRIMARY KEY, harness TEXT NOT NULL, at INTEGER NOT NULL)";
 
 /** What a turn's start reads once, so that the queue can decide for every request in one synchronous step. */
-export interface PayerContext {
-	choices: Awaited<ReturnType<typeof readPayWith>>;
-	plans: Map<PlanProvider, Awaited<ReturnType<typeof usablePlan>>>;
-	keys: CredentialRef[];
-	/** The checked keys' models: whether a key offers Windlass's model in its `openai/` version. */
-	offers: CheckedProvider[];
+export interface PayerContext extends TurnPayerContext {
 	/** Sessions whose next turn the person chose to pay with the key (`useKeyNow`). */
 	keyOnce: Set<string>;
-	at: number;
 }
 
 /** `onMachine`: for a turn on the user's machine, where the ChatGPT plan pays whatever `WLP_PLAN_USERS` says (`planAllowed`). */
@@ -112,22 +91,7 @@ export async function payerContext(c: ItemsCtx, onMachine = false): Promise<Paye
 	};
 }
 
-export interface PayerAnswer {
-	decision: PayerDecision;
-	/** What pays, pinned: the plan or the key, for `pay`; null otherwise. */
-	ref: CredentialRef | null;
-	/** The plan this agent's turns could pay with, also when it does not pay. */
-	plan: PlanProvider | null;
-	/** The rule as applied. */
-	rule: PayRule;
-	/** When the key pays in place of Windlass's ChatGPT plan: the model it runs, the key's version of the same model. */
-	keyModel?: string;
-	/**
-	 * Whether the turn holds a place under the plan's parallel-turn cap: a plan agent's does. Windlass's ChatGPT turns
-	 * never did, and neither count nor wait for it.
-	 */
-	capped: boolean;
-}
+export type PayerAnswer = TurnPayerAnswer;
 
 /** The item filer of a session's item, when the item came from another surface (`ItemFiler`). */
 function filerOf(c: ItemsCtx, session: SessionSummary): ItemFiler | undefined {
@@ -149,28 +113,7 @@ export function paysWithRule(
 	return onMachine && !!machineHarness(session.harness) && PAY_WITH_HARNESSES.includes(session.harness!);
 }
 
-/** The key that could pay for a turn of `model` instead of the plan, and the model it would run then. */
-function keyFor(
-	harness: HarnessId,
-	model: string,
-	context: PayerContext,
-): { key: CredentialRef; model?: string } | null {
-	if (!machineHarness(harness)) {
-		// Windlass: the OpenAI key runs the same model in its `openai/` version, where the key offers it.
-		const keyModel = windlassKeyModel(model, context.offers);
-		const key = keyModel ? context.keys.find(ref => ref.provider === "openai") : undefined;
-		return key && keyModel ? { key, model: keyModel } : null;
-	}
-	const keyPayer = hostedPayer(
-		harness as Exclude<HarnessId, "windlass">,
-		model,
-		context.keys.map(ref => ({ provider: ref.provider, checkedAt: null })),
-	);
-	const key = keyPayer ? context.keys.find(ref => ref.provider === keyPayer.provider) : undefined;
-	return key ? { key } : null;
-}
-
-/** Pay with for one turn of `session`, synchronously from `context`. */
+/** Pay with for one turn of `session`, synchronously from `context` (pay-with.ts `turnPayerDecision`). */
 export function payerOf(
 	c: ItemsCtx,
 	context: PayerContext,
@@ -179,47 +122,20 @@ export function payerOf(
 	keyOnce = false,
 ): PayerAnswer {
 	const harness = session.harness ?? "windlass";
-	const origin: TurnOrigin = session.item ? "item" : "interactive";
-	const keyed = keyFor(harness, model, context);
-	const key = keyed?.key ?? null;
-	const capped = !!machineHarness(harness);
 	const provider = planProviders(harness)[0] ?? null;
-	const plan = provider ? (context.plans.get(provider) ?? null) : null;
-	const rule = payWithFor(context.choices, harness, origin, key !== null);
-	const decision = decidePayer({
-		rule,
-		origin,
-		plan: plan && {
-			provider: plan.provider,
-			health: plan.health,
-			limitedUntil: plan.limitedUntil,
-			resetKnown: plan.resetKnown,
-			running: capped ? planRunning(c, plan.provider, session.id, context.at) : 0,
-		},
-		hasKey: key !== null,
-		cap: capped ? config.planParallelTurns : Number.POSITIVE_INFINITY,
+	const capped = !!machineHarness(harness);
+	return turnPayerDecision(context, {
+		harness,
+		model,
+		origin: session.item ? "item" : "interactive",
+		planAllowed: provider
+			? planAllowed(c.key[0]!, provider, session.place.kind === "machine")
+			: plansAllowed(c.key[0]!),
+		running: capped && provider ? planRunning(c, provider, session.id, context.at) : 0,
+		cap: config.planParallelTurns,
 		filer: filerOf(c, session),
 		keyOnce: keyOnce || context.keyOnce.has(session.id),
-		// The agent's plan is offered only where it may pay at this place (a ChatGPT plan on a machine always may).
-		keyMessage: hostedKeyMessage(
-			harness,
-			model,
-			provider ? planAllowed(c.key[0]!, provider, session.place.kind === "machine") : plansAllowed(c.key[0]!),
-		),
-		at: context.at,
 	});
-	let ref: CredentialRef | null = null;
-	if ("pay" in decision && decision.pay === "plan" && plan)
-		ref = { provider: plan.provider, generation: plan.generation, plan: true };
-	if ("pay" in decision && decision.pay === "key") ref = key;
-	return {
-		decision,
-		ref,
-		plan: provider,
-		rule,
-		...(ref && !ref.plan && keyed?.model && { keyModel: keyed.model }),
-		capped,
-	};
 }
 
 /** The session's model as its turns run it: "default" is its agent's default. */

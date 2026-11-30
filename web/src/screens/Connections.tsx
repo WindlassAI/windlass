@@ -188,6 +188,8 @@ function Cell({
 				</StatusTag>
 			) : null}
 			{cell.detail ? <span className="conn-detail">{cell.detail}</span> : null}
+			{/* Something is connected but cannot pay: the sentence launch and the turn refuse with. */}
+			{cell.unpaid && !cell.detail ? <span className="conn-detail">{cell.unpaid.why}</span> : null}
 			{action?.kind === "machines" ? (
 				<a className="link conn-link" {...linkProps({ name: "machines" })}>
 					{actionWords(action, cell.state)}
@@ -261,7 +263,7 @@ function Grid({
 									/>
 								</td>
 								{machines.map(machine => {
-									const cell = machineCell(harness, machine, hosted);
+									const cell = machineCell(harness, machine, hosted, inputs);
 									return (
 										<td key={machine.machineId} data-place={machineLabel(machine)}>
 											<Cell

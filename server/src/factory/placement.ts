@@ -350,14 +350,14 @@ function windlassPartProblem(task: PlanSubtask, inventory: PlacementInventory, o
 }
 
 /** Whether the machine can run the subtask's agent as a part, in the profile it needs or the agent's own (availability.ts). */
-function agentOnMachine(m: Machine, task: PlanSubtask): Availability {
+function agentOnMachine(m: Machine, task: PlanSubtask, payWith?: Connections["payWith"]): Availability {
 	const needs = task.needs?.profile;
 	return availability({
 		agent: subtaskHarness(task),
 		role: "part",
 		place: { kind: "machine", machine: machineFacts(m) },
 		...(needs && MACHINE_PROFILES.some(id => id === needs) && { profile: needs }),
-		credentials: { keys: [] },
+		credentials: { keys: [], payWith },
 		model: task.agent?.model,
 		repo: false,
 	});
@@ -518,7 +518,7 @@ function candidate(
 					})),
 				},
 				...(needs.profile && { profile: needs.profile }),
-				credentials: credentialsOf(inventory.hostedCredentials ?? []),
+				credentials: credentialsOf(inventory.hostedCredentials ?? [], inventory.connections?.payWith),
 				model,
 				repo: false,
 			});
@@ -602,7 +602,7 @@ function candidate(
 	if (m.orchestrator === "never" || (m.orchestrator === "named" && !task.place))
 		return never("owner placement policy is " + m.orchestrator);
 	// Another agent than Windlass has rules of its own about where it runs.
-	const verdict = machineHarness(harness) ? agentOnMachine(m, task) : null;
+	const verdict = machineHarness(harness) ? agentOnMachine(m, task, inventory.connections?.payWith) : null;
 	const slots = machineSlots(m);
 	const needed = Math.max(
 		1,

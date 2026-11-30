@@ -16,24 +16,37 @@ import {
 	type ModelList,
 	type ModelProvider,
 	type PayWithChoice,
+	PLAN_NAMES,
 	type PlanProvider,
 	type SandboxProfile,
 	type SandboxProfileId,
 } from "../contract.js";
 import { isPlanProvider } from "../contract/connect.js";
 import { isolationName } from "../contract/isolation.js";
-import { payWithFor } from "../pay-with.js";
 import {
-	PAY_WITH_HINT,
+	narrowingChoice,
+	payerUnder,
+	payWithCause,
+	payWithChange,
+	payWithFor,
+	planStopped,
+	reconnect,
+} from "../pay-with.js";
+import {
+	ON_CONNECTIONS,
+	type OnPage,
+	payWithHint,
 	DEFAULT_AGENT,
 	type AcpProfile,
 	type ChatgptSignIn,
 	type HostedCredential,
 	anyOf,
 	capabilitiesOf,
+	planProviders,
 	chatgptPays,
 	harnessName,
 	hostedHarness,
+	hostedKeyMessage,
 	hostedPayer,
 	itemModeOf,
 	itemProfiles,
@@ -123,6 +136,10 @@ export interface Credentials {
 	keyAgents?: readonly string[];
 	/** Connections → Pay with. Absent: the defaults. */
 	payWith?: readonly PayWithChoice[];
+	/** Connected plans that stopped working (health "invalid"): they pay for nothing, and a refusal says why. */
+	stopped?: readonly PlanProvider[];
+	/** The ChatGPT plan is connected and may pay here, but stopped working: a hosted turn refuses it. */
+	chatgptStopped?: boolean;
 }
 
 export interface Ask {
@@ -135,6 +152,8 @@ export interface Ask {
 	model?: string;
 	/** Whether the work clones a repository. Absent: a session has none, every other role has one. */
 	repo?: boolean;
+	/** The sentence is shown on the Connections page itself: it does not send the person there. */
+	onConnections?: boolean;
 }
 
 export type Code =
@@ -149,6 +168,7 @@ export type Code =
 	| "nothing_pays"
 	| "windlass_not_connected"
 	| "chatgpt_plan_off"
+	| "plan_stopped"
 	| "runner_outdated"
 	| "runner_signing_disabled"
 	| "machine_not_connected"
@@ -199,7 +219,16 @@ interface Words {
 	allowed?: string;
 	/** What could pay for Windlass, for `windlass_not_connected`'s fix. */
 	unpaid?: Unpaid;
+	/** Why nothing pays where the account did connect something (`Cause`). */
+	cause?: Cause;
+	on: OnPage;
 }
+
+/**
+ * Why nothing pays for a plan agent though something is connected: its saved Pay with choice ("key" only, "plan" only)
+ * leaves nothing, or its plan stopped working (`stopped`, naming the plan).
+ */
+type Cause = { payWith: "plan" | "key" } | { stopped: string };
 
 /**
  * What could pay for Windlass that does not now: whether a ChatGPT plan may pay here, whether there are keys, whether
@@ -225,7 +254,15 @@ const STEPS: Partial<Record<Role, string>> = {
 };
 
 const here = (text: string): Fix => ({ text, where: "here" });
-const connect: Fix = { text: PAY_WITH_HINT, where: "connections" };
+const connect = (on: OnPage): Fix => ({ text: payWithHint(on), where: "connections" });
+
+/** The cause in words, the same the turn says (pay-with.ts `payWithLeavesNothing`, `decidePayer`). */
+const causeSays = (w: Words, cause: Cause) =>
+	"payWith" in cause ? payWithCause(w.id, cause.payWith) : planStopped(cause.stopped);
+const causeFix = (w: Words, cause: Cause): Fix => ({
+	text: "payWith" in cause ? payWithChange(cause.payWith, w.on) : reconnect(w.on),
+	where: "connections",
+});
 
 /** One sentence and one fix per rule. */
 const RULES: Record<Code, { says: (w: Words) => string; fix?: (w: Words) => Fix }> = {
@@ -263,16 +300,20 @@ const RULES: Record<Code, { says: (w: Words) => string; fix?: (w: Words) => Fix 
 		fix: () => ({ text: "Ask whoever runs this deployment, or run it on one of your machines.", where: "deployment" }),
 	},
 	nothing_pays: {
-		says: w => `Nothing connected can pay for ${w.agent} ${w.place}.`,
-		fix: () => connect,
+		says: w => (w.cause ? causeSays(w, w.cause) : `Nothing connected can pay for ${w.agent} ${w.place}.`),
+		fix: w => (w.cause ? causeFix(w, w.cause) : connect(w.on)),
 	},
 	windlass_not_connected: {
-		says: w => windlassUnpaid(w.agent, w.detail, w.unpaid ?? UNPAID).says,
-		fix: w => windlassUnpaid(w.agent, w.detail, w.unpaid ?? UNPAID).fix,
+		says: w => windlassUnpaid(w.agent, w.detail, w.unpaid ?? UNPAID, w.on).says,
+		fix: w => windlassUnpaid(w.agent, w.detail, w.unpaid ?? UNPAID, w.on).fix,
 	},
 	chatgpt_plan_off: {
 		says: () => PLAN_OFF,
-		fix: w => planOffFix(w.agent, w.unpaid ?? UNPAID),
+		fix: w => planOffFix(w.agent, w.unpaid ?? UNPAID, w.on),
+	},
+	plan_stopped: {
+		says: () => planStopped(PLAN_NAMES.openai),
+		fix: w => planStoppedFix(w.unpaid ?? UNPAID, w.on),
 	},
 	runner_outdated: {
 		says: w => `The runner ${w.place} is too old for this platform.`,
@@ -309,11 +350,11 @@ const RULES: Record<Code, { says: (w: Words) => string; fix?: (w: Words) => Fix 
 	},
 	sign_in_method: {
 		says: w => `${w.agent} ${w.place} pays with ${w.detail}, and its work items run only on ${w.allowed} for now.`,
-		fix: () => connect,
+		fix: w => connect(w.on),
 	},
 	model_not_payable: {
 		says: w => `Nothing connected ${w.place} can pay for ${w.detail} with ${w.agent}.`,
-		fix: () => ({ text: "Add a key for its provider on Connections, or choose another model.", where: "connections" }),
+		fix: w => ({ text: `Add a key for its provider${w.on}, or choose another model.`, where: "connections" }),
 	},
 	no_network_for_repo: {
 		says: w => `Sandboxes ${w.place} have no network, so they can't clone a repository.`,
@@ -331,13 +372,59 @@ const placeWords = (place: Place) => (place.kind === "hosted" ? "on Hosted" : `o
 
 const isolationsOf = (profiles: readonly SandboxProfileId[]) => anyOf([...new Set(profiles.map(isolationName))]);
 
-/** What can pay on Hosted, as a turn counts it (`hostedPayer`), less what Pay with rules out. */
-function hostedCredentials(agent: AcpProfile["id"], credentials: Credentials): HostedCredential[] {
-	const keys = credentials.keys.map(provider => ({ provider, checkedAt: 0 }));
-	const plans = (credentials.plans ?? []).map(provider => ({ provider, checkedAt: 0, plan: true as const }));
-	const hasKey = keys.some(key => keyProviders(agent).includes(key.provider));
-	const rule = payWithFor(credentials.payWith ?? [], agent, "item", hasKey).payWith;
-	return [...(rule === "plan" ? [] : keys), ...(rule === "key" ? [] : plans)];
+/**
+ * What pays for a hosted turn of a plan or key agent with `model`, as its turn's start decides it (pay-with.ts
+ * `turnPayerDecision`): whether a working plan and a key the agent can use are there (`hostedPayer` over each), then
+ * Pay with (`payerUnder`). "plan" pays though the plan may make the turn wait. Null: nothing does.
+ */
+export function hostedPays(
+	agent: AcpProfile["id"],
+	model: string | undefined,
+	credentials: Credentials,
+): "plan" | "key" | null {
+	const key = !!hostedPayer(
+		agent,
+		model,
+		credentials.keys.map(provider => ({ provider, checkedAt: 0 })),
+	);
+	const plan = !!hostedPayer(
+		agent,
+		model,
+		(credentials.plans ?? []).map(provider => ({ provider, checkedAt: 0, plan: true as const })),
+	);
+	return payerUnder(payWithFor(credentials.payWith ?? [], agent, "item", key), plan, key);
+}
+
+/**
+ * Why nothing pays for a hosted turn of this agent and model, in the turn's own words (pay-with.ts
+ * `turnPayerDecision`): a saved "Key only" or "Plan only" that leaves nothing, a plan that stopped working, else what
+ * to connect (`hostedKeyMessage`). Null where something pays. The pickers say this of an agent they hold back.
+ */
+export function hostedPayProblem(
+	agent: AcpProfile["id"],
+	credentials: Credentials,
+	plansAllowed: boolean,
+	model?: string,
+	{ onConnections = false }: { onConnections?: boolean } = {},
+): string | null {
+	if (hostedPays(agent, model, credentials)) return null;
+	const on = onConnections ? "" : ON_CONNECTIONS;
+	const cause = causeOf(agent, credentials);
+	if (!cause) return hostedKeyMessage(agent, model, plansAllowed, on);
+	const w = { id: agent, on } as Words;
+	return `${causeSays(w, cause)} ${causeFix(w, cause).text}`;
+}
+
+/**
+ * Why nothing pays for a plan agent though the account connected something (`Cause`): a saved "Key only" or "Plan
+ * only" that leaves nothing, else a plan of its that stopped working. Undefined where neither is the cause.
+ */
+function causeOf(agent: HarnessId, credentials: Credentials): Cause | undefined {
+	const narrowed = narrowingChoice(credentials.payWith, agent);
+	if (narrowed === "key") return { payWith: narrowed };
+	const stopped = planProviders(agent).find(provider => credentials.stopped?.includes(provider as PlanProvider));
+	if (stopped) return { stopped: PLAN_NAMES[stopped as PlanProvider] };
+	return narrowed ? { payWith: narrowed } : undefined;
 }
 
 /**
@@ -365,9 +452,10 @@ function windlassPayer(credentials: Credentials, model: string | undefined): Ref
 		planMay: credentials.chatgptMay ?? true,
 		keys: keys.length === 0 ? "none" : keyModels ? "windlass" : "others",
 		keyAgents: credentials.keyAgents ?? [],
-		signedIn: chatgpt || !!chatgptOff,
+		signedIn: chatgpt || !!chatgptOff || !!credentials.chatgptStopped,
 		machines: credentials.machines ?? true,
 	};
+	if (!provider && credentials.chatgptStopped) return { code: "plan_stopped", unpaid };
 	if (!provider && chatgptOff) return { code: "chatgpt_plan_off", unpaid };
 	if (!chatgpt && !chatgptOff && keys.length === 0) return { code: "windlass_not_connected", unpaid };
 	return { code: "windlass_not_connected", detail: model, unpaid };
@@ -375,10 +463,6 @@ function windlassPayer(credentials: Credentials, model: string | undefined): Ref
 
 /** `WLP_PLAN_USERS` leaves this user out: the ChatGPT plan pays for no hosted turn of theirs. */
 export const PLAN_OFF = "Your ChatGPT plan isn't enabled for hosted runs on this account.";
-
-/** Where the person connects plans and keys, as a fix names it: " on Connections", or nothing on that page itself. */
-type OnPage = " on Connections" | "";
-const ON_CONNECTIONS: OnPage = " on Connections";
 
 /**
  * What the account's keys can do instead, as a fix says it: a model of one of them where they give Windlass one;
@@ -392,6 +476,12 @@ function keyChoice({ keys, keyAgents }: Unpaid, on: OnPage): string | null {
 }
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** The ChatGPT plan stopped working: connect it again, or what the keys can do instead. */
+const planStoppedFix = (unpaid: Unpaid, on: OnPage): Fix => {
+	const choice = keyChoice(unpaid, on);
+	return { text: choice ? `Reconnect it${on}, or ${choice}.` : reconnect(on), where: "connections" };
+};
 
 const planOffFix = (agent: string, unpaid: Unpaid, on: OnPage = ON_CONNECTIONS): Fix => {
 	const choice = keyChoice(unpaid, on) ?? `add a key${on}`;
@@ -454,7 +544,9 @@ export function windlassRefusal(
 	const { says, fix } =
 		found.code === "chatgpt_plan_off"
 			? { says: PLAN_OFF, fix: planOffFix(agent, unpaid, on) }
-			: windlassUnpaid(agent, found.detail, unpaid, on);
+			: found.code === "plan_stopped"
+				? { says: planStopped(PLAN_NAMES.openai), fix: planStoppedFix(unpaid, on) }
+				: windlassUnpaid(agent, found.detail, unpaid, on);
 	return `${says} ${fix.text}`;
 }
 
@@ -496,18 +588,30 @@ function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {
 	if (caps.userServers === "none")
 		notes.push({ code: "own_mcp_servers_not_passed", message: `Your own MCP servers are not passed to ${name}.` });
 	const entry = place.kind === "machine" ? place.machine.harnesses?.find(h => h.id === agent) : undefined;
-	if (entry?.signIn === "none")
+	if (entry?.signIn === "none") {
+		// A saved "Key only" or "Plan only" that leaves nothing is named as the cause, as the turn will name it.
+		const narrowed = acp?.planProviders.length ? narrowingChoice(ask.credentials.payWith, agent) : null;
 		notes.push({
 			code: "first_prompt_refused",
-			message: `Nothing can pay for ${name} ${placeWords(place)} yet, so its first prompt will be refused.`,
+			message: narrowed
+				? `${payWithCause(agent, narrowed)} Its first prompt will be refused. ${payWithChange(narrowed, ask.onConnections ? "" : ON_CONNECTIONS)}`
+				: `Nothing can pay for ${name} ${placeWords(place)} yet, so its first prompt will be refused.`,
 		});
+	}
 	return notes;
 }
 
 /** The plans and keys that can pay on Hosted (`hostedCredentials`), as `Credentials`. */
-export const credentialsOf = (hosted: readonly HostedCredential[]): Credentials => ({
+export const credentialsOf = (
+	hosted: readonly HostedCredential[],
+	payWith?: readonly PayWithChoice[],
+): Credentials => ({
 	keys: hosted.filter(c => !c.plan).map(c => c.provider),
-	plans: hosted.flatMap(c => (c.plan && isPlanProvider(c.provider) ? [c.provider] : [])),
+	plans: hosted.flatMap(c => (c.plan && !c.stopped && isPlanProvider(c.provider) ? [c.provider] : [])),
+	...(hosted.some(c => c.plan && c.stopped) && {
+		stopped: hosted.flatMap(c => (c.plan && c.stopped && isPlanProvider(c.provider) ? [c.provider] : [])),
+	}),
+	...(payWith && { payWith }),
 });
 
 /**
@@ -515,7 +619,7 @@ export const credentialsOf = (hosted: readonly HostedCredential[]): Credentials 
  * (`chatgptPays`: on Hosted only where plans are allowed). The launch check, the plan check and the web judge this.
  */
 export function windlassCredentials(
-	given: { credentials: readonly HostedCredential[]; chatgpt: ChatgptSignIn },
+	given: { credentials: readonly HostedCredential[]; chatgpt: ChatgptSignIn; payWith?: readonly PayWithChoice[] },
 	onMachine: boolean,
 	machinesOffered: boolean,
 ): Credentials {
@@ -530,7 +634,9 @@ export function windlassCredentials(
 		keyModels: windlassKeyModels(given.credentials).length > 0,
 		keyAgents,
 		chatgpt,
-		chatgptOff: given.chatgpt.connected && !chatgpt,
+		// A stopped plan says so; one `WLP_PLAN_USERS` leaves out says that.
+		chatgptOff: given.chatgpt.connected && !chatgpt && !(given.chatgpt.plansAllowed && given.chatgpt.stopped),
+		chatgptStopped: given.chatgpt.connected && !chatgpt && given.chatgpt.plansAllowed && !!given.chatgpt.stopped,
 		chatgptMay: chatgptPays({ connected: true, plansAllowed: given.chatgpt.plansAllowed }, onMachine),
 		machines: machinesOffered,
 	};
@@ -540,7 +646,7 @@ export function windlassCredentials(
 export const refusalText = (refused: Extract<Availability, { ok: false }>) =>
 	refused.fix ? `${refused.message} ${refused.fix.text}` : refused.message;
 
-type Refusal = { code: Code; detail?: string; allowed?: string; unpaid?: Unpaid };
+type Refusal = { code: Code; detail?: string; allowed?: string; unpaid?: Unpaid; cause?: Cause };
 
 /** The first rule that refuses this agent, role, place and profile; null when none does. */
 function refusal(ask: Ask, profile: SandboxProfileId): Refusal | null {
@@ -562,7 +668,8 @@ function refusal(ask: Ask, profile: SandboxProfileId): Refusal | null {
 		if (!offered.available) return { code: "profile_unavailable", detail: offered.unavailableReason };
 		// A hosted ACP agent is paid for through the deployment's model relay only (`hostedHarness`).
 		if (acp && !offered.platformKeys) return { code: "no_relay" };
-		if (acp && !hostedPayer(acp.id, model, hostedCredentials(acp.id, credentials))) return { code: "nothing_pays" };
+		if (acp && !hostedPays(acp.id, model, credentials))
+			return { code: "nothing_pays", cause: causeOf(acp.id, credentials) };
 		const payer = acp ? null : windlassPayer(credentials, model);
 		if (payer) return payer;
 		return repo && place.egress === "none" ? { code: "no_network_for_repo" } : null;
@@ -590,7 +697,10 @@ function refusal(ask: Ask, profile: SandboxProfileId): Refusal | null {
 			return { code: "sandbox_check_missing" };
 		if (unattended(role)) {
 			// An agent a plan pays for is connected on Connections; the others sign in on the machine.
-			if (entry.signIn === "none") return { code: acp.planProviders.length ? "nothing_pays" : "not_signed_in" };
+			if (entry.signIn === "none")
+				return acp.planProviders.length
+					? { code: "nothing_pays", cause: causeOf(acp.id, credentials) }
+					: { code: "not_signed_in" };
 			if (entry.signIn === "unknown") return { code: "sign_in_unknown" };
 			if (itemSignInMethodProblem(acp, machine.name, entry.method))
 				return {
@@ -622,6 +732,8 @@ function judge(ask: Ask, profile: SandboxProfileId): Availability {
 		detail: found.detail,
 		allowed: found.allowed,
 		unpaid: found.unpaid,
+		cause: found.cause,
+		on: ask.onConnections ? "" : ON_CONNECTIONS,
 	};
 	const rule = RULES[found.code];
 	const fix = rule.fix?.(words);
