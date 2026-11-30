@@ -66,6 +66,25 @@ export async function commitsBehindBase(
 	return (await compareBranches(app, token, owner, repo, base, sha(head))).behind;
 }
 
+/** Whether the base branch already holds this exact commit (it was merged, or pushed there by hand). */
+export async function baseContains(
+	app: GithubApp,
+	token: string,
+	owner: string,
+	repo: string,
+	base: string,
+	head: string,
+): Promise<boolean> {
+	const path = `/repos/${owner}/${repo}/compare/${encodeURIComponent(base)}...${sha(head)}`;
+	const { body } = await app.call({
+		path,
+		query: { per_page: 1 },
+		auth: { bearer: token },
+		what: "compare a setup push with its base branch",
+	});
+	return sha(obj(obj(body).merge_base_commit).sha) === head;
+}
+
 /** Read both live refs in one comparison. The base SHA identifies which tip a part was offered. */
 export async function compareBranches(
 	app: GithubApp,

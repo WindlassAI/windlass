@@ -19,6 +19,12 @@ export interface SetupDiagnosis {
 	model: string;
 	toolOffered: boolean;
 	attempts: number;
+	/** Set when a phase reached its call limit (`SETUP_FILINGS`), saying so and who may have made the calls. */
+	callLimit?: string;
+	/** A draft or revision was filed over MCP, where any process in the sandbox may have filed it, not only the drafting agent. */
+	draftOverMcp?: true;
+	/** The review was filed over MCP, where any process in the sandbox may have filed it: it is not an independent check. */
+	reviewOverMcp?: true;
 	rejections: string[];
 	lastMessage: string | null;
 	outcome: string;
@@ -55,6 +61,13 @@ export interface SetupPublication {
 	pull: PullRequestInfo;
 	files: string[];
 }
+/** A setup commit that reached its branch when GitHub then opened or updated no pull request: the next run takes it up. */
+export interface SetupUnopened {
+	branch: string;
+	head: string;
+	files: string[];
+	linkedToClaude?: boolean;
+}
 export interface SetupKnowledge {
 	notes: SetupNote[];
 	publication: SetupPublication | null;
@@ -64,5 +77,7 @@ export interface DraftRequest {
 	later: number;
 	noteIds: string[];
 	previous: SetupPublication | null;
+	/** A push of an earlier run that opened no pull request (`SetupUnopened`). */
+	unopened?: SetupUnopened | null;
 	answers?: Record<string, "keep" | "drop">;
 }

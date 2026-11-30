@@ -142,7 +142,7 @@ FakeWindlass.prototype.runTurn = async function (sandbox, input) {
 		if (
 			input.windlassSessionId ||
 			host.size !== 1 ||
-			turnPlatformTools(input, "sandbox").size ||
+			turnPlatformTools(input, "sandbox").size !== 1 ||
 			readdirSync(join(repo, "notes")).length !== 1 ||
 			!readFileSync(join(repo, "notes", readdirSync(join(repo, "notes"))[0]), "utf8").includes("README")
 		)
@@ -174,10 +174,12 @@ FakeWindlass.prototype.runTurn = async function (sandbox, input) {
 	if (input.onSetup) {
 		const host = turnPlatformTools(input),
 			mcp = turnPlatformTools(input, "sandbox");
+		// The setup tool is the turn's only one, and it is one an agent may be served over MCP (platform-tools.ts).
 		if (
 			host.size !== 1 ||
 			!host.has("file_repo_setup") ||
-			mcp.size ||
+			mcp.size !== 1 ||
+			!mcp.has("file_repo_setup") ||
 			!input.untrusted?.length ||
 			input.onQuestion ||
 			!input.reviewDirectory
@@ -309,10 +311,8 @@ FakeHandle.prototype.run = async function (command, options = {}) {
 		command.includes("/tmp/wlp-transport") ||
 		command.includes(".windlass-inputs");
 	const setup = options.env?.WLP_SETUP === "1" && command === "exec 2>&1; sh index/setup.sh";
-	const guideWrite = command.startsWith("test ! -L") || command.startsWith("if test -d .claude");
-	const restore = command.startsWith("git -c core.hooksPath=/dev/null restore");
 	const guideRead = command.startsWith("test -f ") && options.cwd?.startsWith("/tmp/wlp-");
-	if (!platformGit && !setup && !guideWrite && !guideRead && !restore) return fakeRun.call(this, command, options);
+	if (!platformGit && !setup && !guideRead) return fakeRun.call(this, command, options);
 	const dir = join(root, this.id),
 		work = join(dir, "workspace"),
 		scratch = join(dir, "tmp");
@@ -330,11 +330,7 @@ FakeHandle.prototype.run = async function (command, options = {}) {
 			"bash",
 			["-c", command.replaceAll("/tmp/wlp-", scratch + "/wlp-")],
 			{
-				cwd: guideRead
-					? join(dir, options.cwd!.replace("/tmp/", "tmp/"))
-					: (guideWrite || restore) && options.cwd
-						? options.cwd.replace(this.cwd, work)
-						: work,
+				cwd: guideRead ? join(dir, options.cwd!.replace("/tmp/", "tmp/")) : work,
 				env: {
 					PATH: "/usr/bin:/bin",
 					HOME: dir,
