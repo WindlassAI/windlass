@@ -5358,13 +5358,38 @@ const pushedRun = (head: string) => [
 	expect("a plan filed over MCP goes to its owner, never to the critic's automatic approval", true);
 	// The planner's own session refused at launch (nothing pays for its model): the planning turn ends with the
 	// launch's sentence, for its owner to answer (work-item.ts takes it as the turn's refusal).
+	// Its fact as work-item.ts builds it from the launch's refusal: for good only where `isLaunchRefusal` says so.
+	const { isLaunchRefusal } = await import("../server/src/sandbox/availability.js");
+	const launchRefused = (message: string, code: string) => {
+		const error = Object.assign(new Error(message), { group: "user", code }); // A `UserError` as it crosses actors.
+		return walk(planning, [
+			{
+				...turnEnded("succeeded", null),
+				outcome: "error",
+				changes: false,
+				refused: message,
+				...(isLaunchRefusal(error) && { policyRefusal: true }),
+			},
+		]).item;
+	};
 	const sentence = "Your ChatGPT plan isn't enabled for hosted runs on this account. Add a key on Connections.";
-	const refusedPlanner = walk(planning, [
-		{ ...turnEnded("succeeded", null), outcome: "error", changes: false, refused: sentence, policyRefusal: true },
-	]).item;
+	const refusedPlanner = launchRefused(sentence, "harness_signed_out");
 	assert.equal(refusedPlanner.question?.kind, "turn_refused");
 	assert.ok(refusedPlanner.question!.text.includes(sentence), refusedPlanner.question!.text);
-	expect("a planner session refused at launch ends the planning turn with that sentence, for the owner", true);
+	assert.ok(!refusedPlanner.run?.autoSteps && !refusedPlanner.wait?.retryAt, JSON.stringify(refusedPlanner.wait));
+	for (const code of ["bad_model", "bad_effort"])
+		assert.equal(launchRefused("Not offered here.", code).question?.kind, "turn_refused", code);
+	expect(
+		"a planner session refused at launch ends the planning turn with that sentence, for the owner, with no retry",
+		true,
+	);
+	const unreachable = launchRefused("GitHub could not be reached. Try again in a minute.", "github_unreachable");
+	assert.equal(unreachable.question ?? null, null, unreachable.question?.text);
+	assert.equal(unreachable.run?.autoSteps, 1);
+	expect(
+		"a planner session that could not start for a passing reason (GitHub unreachable) is tried again on its own",
+		true,
+	);
 	const filed = walk(planning, [{ kind: "file_plan", plan }]).item;
 	const placed = (problem: string, cannotRun: boolean) => {
 		const item = structuredClone(filed);

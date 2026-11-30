@@ -23,6 +23,7 @@ import {
 import { isPlanProvider } from "../contract/connect.js";
 import { isolationName } from "../contract/isolation.js";
 import { ModelProblem, checkItemEffort, chosenModel } from "../account-models.js";
+import { isRefusal } from "../actor-errors.js";
 import { payWithFor } from "../pay-with.js";
 import {
 	PAY_WITH_HINT,
@@ -485,17 +486,42 @@ export function windlassLaunchProblem(
 	credentials: Credentials | null,
 	models: ModelList,
 	run: { model: string | null; effort: string | null },
-): { message: string; code: "harness_signed_out" | ModelProblem["code"] } | null {
+	setting?: string,
+): { message: string; code: LaunchRefusalCode } | null {
 	const unpaid = windlassLaunchRefusal(credentials, models, run.model);
 	if (unpaid) return { message: unpaid, code: "harness_signed_out" };
+	let model: string | undefined;
 	try {
-		const model = chosenModel(models, run.model ?? undefined);
+		model = chosenModel(models, run.model ?? undefined);
 		if (run.effort !== null) checkItemEffort(models, model, run.effort, false);
 		return null;
 	} catch (error) {
-		if (error instanceof ModelProblem) return { message: error.message, code: error.code };
-		throw error;
+		if (!(error instanceof ModelProblem)) throw error;
+		// The effort may be another setting's (a planner's falls back to the build effort): say whose model refuses it.
+		const effortless = models.models.find(candidate => candidate.id === model)?.efforts.length === 0;
+		if (setting && error.code === "bad_effort" && effortless)
+			return {
+				message: `Your ${setting} model, ${model}, takes no reasoning effort. Leave the effort at its default.`,
+				code: "bad_effort",
+			};
+		return { message: error.message, code: error.code };
 	}
+}
+
+/** The codes `windlassLaunchProblem` refuses with: nothing pays for the run, or its place does not take its model or effort. */
+const LAUNCH_REFUSALS = ["harness_signed_out", "bad_model", "bad_effort"] as const satisfies readonly (
+	| "harness_signed_out"
+	| ModelProblem["code"]
+)[];
+type LaunchRefusalCode = (typeof LAUNCH_REFUSALS)[number];
+
+/**
+ * Whether a launch was refused for a reason trying again cannot cure (one of `windlassLaunchProblem`'s codes, which the
+ * session launch also refuses with): its owner must change something. Any other refusal in words (GitHub unreachable,
+ * a machine away or outdated, a sandbox limit) may pass on its own.
+ */
+export function isLaunchRefusal(error: unknown): boolean {
+	return isRefusal(error) && (LAUNCH_REFUSALS as readonly unknown[]).includes((error as { code?: unknown }).code);
 }
 
 function notesFor(ask: Ask, profile: SandboxProfileId): Note[] {

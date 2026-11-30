@@ -1011,7 +1011,7 @@ async function defaultBuilder(
 			const onMachine = run.placedFor === "machine";
 			const paying = windlassCredentials(await accountConnections(c, owner.uid), onMachine, config.machines !== null);
 			const list = await makeSession.accountModels(owner.demo, { onMachine });
-			const problem = windlassLaunchProblem(paying, list, run);
+			const problem = windlassLaunchProblem(paying, list, run, "planning");
 			if (problem) throw new UserError(problem.message, { code: problem.code });
 		}
 		const session = await makeSession(
@@ -1276,6 +1276,8 @@ async function makeItem(
 				await Promise.all(repos.map(async r => [r.alias, await readDefaults(c.db, "github:" + r.repositoryId)])),
 			);
 		begun = true;
+		// Its refusal in words (a filed choice its place cannot run, a planning model nothing pays for) made no session:
+		// the key is unused again.
 		const { session, destination } = await defaultBuilder(
 			c,
 			profile,
@@ -1292,7 +1294,10 @@ async function makeItem(
 					childBranch: { name: subtaskBranch(child.parent.itemId, child.parent.key, itemId), start: child.start },
 				}),
 			},
-		);
+		).catch(error => {
+			if (isRefusal(error)) begun = false;
+			throw error;
+		});
 		// What the item records it runs: its run, completed by what its session was made with.
 		const ran = plainRun(run);
 		const resolved: ResolvedRun = session
