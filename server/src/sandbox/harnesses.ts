@@ -888,6 +888,8 @@ export function itemTurnSignIn(
 /** How an item counts its agent's tokens, by the sign-in method it was filed with where that decides. */
 export function itemTokensOf(profile: AcpProfile, signIn: SignInMethod | undefined): "budget" | "subscription" {
 	if (profile.itemTokens !== "sign-in") return profile.itemTokens;
+	// Claude Code on a machine with no recorded sign-in is taken as its subscription. If a machine's Claude login can
+	// ever be an API key, this must change: that key's turns would be counted as a plan's and escape the budget.
 	return signIn === "subscription" || signIn === "chatgpt" || (profile.id === "claude" && !signIn)
 		? "subscription"
 		: "budget";

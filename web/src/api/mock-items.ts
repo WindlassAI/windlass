@@ -33,6 +33,7 @@ import {
 	itemCost,
 	mergeUsage,
 	noUsage,
+	onPlan,
 	tokensUsd,
 	turnMeter,
 } from "../../../server/src/factory/cost.js";
@@ -906,21 +907,16 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 			title: "Migrate the docs search to the new index",
 			body: "Move the docs search to the new search index and remove the old index's build step.",
 			on: DOCS,
-			state: "waiting",
+			// On the ChatGPT plan, well past $5 of what it would cost on a key: no budget question, it goes on.
+			state: "working",
 			filed: 420,
 			pr: 12,
-			question: {
-				kind: "budget",
-				text: "Used $5.10 of work of its $5 budget. Give it more to continue.",
-				choices: budgetChoices("$2 more"),
-				asked: 130,
-			},
 			run: {
 				n: 1,
 				started: 419,
 				stopReason: null,
 				rounds: { plan: 0, gate: 1, ci: 2, conflict: 0 },
-				step: { n: 9, kind: "ci", started: 130 },
+				step: { n: 9, kind: "ci_fix", started: 130 },
 			},
 			events: [
 				[419, "Started.", undefined, true],
@@ -932,13 +928,31 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 				[220, "The checks passed.", [1, 6, "gate"]],
 				[219, `Pushed ${short(hex(23))} to pull request #12.`, [1, 7, "publish"]],
 				[180, "CI failed: docs.", [1, 8, "ci", 6]],
-				[130, "Asked: Used $5.10 of work of its $5 budget. Give it more to continue.", [1, 9, "ci_fix"]],
+				[130, "The turn started.", [1, 9, "ci_fix"]],
 			],
 			spent: {
-				tokens: 2_100_000,
-				rawTokens: 19_300_000,
-				usd: 5.1,
+				// A plan's turns count no token toward the budget.
+				tokens: 0,
+				rawTokens: 0,
 				turns: 3,
+				usage: {
+					models: [
+						{
+							harness: "windlass",
+							model: "gpt-5",
+							provider: "openai",
+							payer: "plan",
+							turns: 3,
+							unreported: 0,
+							agentUsd: 0,
+							inputTokens: 18_335_000,
+							cachedInputTokens: 15_585_000,
+							outputTokens: 965_000,
+							priced: { inputTokens: 18_335_000, cachedInputTokens: 15_585_000, outputTokens: 965_000 },
+						},
+					],
+					sandbox: [{ size: "standard", seconds: 1.5 * 3600 }],
+				},
 				activeSeconds: 3 * 3600 + 10 * 60,
 				hostedSeconds: 1.5 * 3600,
 			},
@@ -1415,7 +1429,46 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 				],
 			],
 			verdicts: [fed.fourth],
-			spent: { tokens: 3_800_000, turns: 4, activeSeconds: 150 * 60, hostedSeconds: 140 * 60 },
+			// Its ChatGPT plan carried three turns, then was limited and the Anthropic key paid for the fourth: only that counts.
+			spent: {
+				tokens: 320_000,
+				rawTokens: 1_040_000,
+				usd: 1.44,
+				turns: 4,
+				activeSeconds: 150 * 60,
+				hostedSeconds: 140 * 60,
+				usage: {
+					models: [
+						{
+							harness: "windlass",
+							model: "gpt-5",
+							provider: "openai",
+							payer: "plan",
+							turns: 3,
+							unreported: 0,
+							agentUsd: 0,
+							inputTokens: 2_600_000,
+							cachedInputTokens: 2_200_000,
+							outputTokens: 120_000,
+							priced: { inputTokens: 2_600_000, cachedInputTokens: 2_200_000, outputTokens: 120_000 },
+						},
+						{
+							harness: "windlass",
+							model: "anthropic/claude-sonnet-4-5",
+							provider: "anthropic",
+							payer: "key",
+							turns: 1,
+							unreported: 0,
+							agentUsd: 0,
+							inputTokens: 1_000_000,
+							cachedInputTokens: 800_000,
+							outputTokens: 40_000,
+							priced: { inputTokens: 1_000_000, cachedInputTokens: 800_000, outputTokens: 40_000 },
+						},
+					],
+					sandbox: [{ size: "standard", seconds: 140 * 60 }],
+				},
+			},
 		},
 		// At the second review: a second agent reads the change, waits for a sandbox, and was cut off once and is tried again.
 		reviewing(44, "Paginate the artefact list", HARBOR, 71, "running", { turn: "started", interruptions: 0 }),
@@ -2453,6 +2506,7 @@ function viewOf(seed: Seed, at: number, uid: string): ItemView {
 		turns: 0,
 		activeSeconds: 0,
 		hostedSeconds: 0,
+		keysOnly: true,
 		...seed.spent,
 		rawTokens: reported,
 		tokens: seed.spent?.rawTokens === undefined ? Math.round(reported / 5) : (seed.spent.tokens ?? 0),
@@ -4235,10 +4289,10 @@ function withSeededUsage(items: readonly ItemView[]): void {
 	items.forEach((item, index) => {
 		const parts = (item.children ?? []).flatMap(child => byId.get(child.id) ?? []);
 		item.spent.usage ??= seededUsage(item, index, parts);
-		// Its budget's dollars are its turns' work at API prices, whoever paid, as a turn's end prices them (budget.ts `turnUsd`).
+		// Its budget's dollars are what keys paid for its turns, a plan's counting none, as a turn's end prices them (budget.ts `turnUsd`).
 		const cost = itemCost(item.spent.usage, { models: MOCK_MODEL_PRICES.models, source: null, sandbox: null });
-		if (item.budget.usd !== undefined && cost.lines.length > 0)
-			item.spent.usd ??= Math.round(cost.workUsd * 10_000) / 10_000;
+		const keyUsd = cost.payers.reduce((sum, payer) => (onPlan(payer) ? sum : sum + payer.usd), 0);
+		if (item.budget.usd !== undefined && keyUsd > 0) item.spent.usd ??= Math.round(keyUsd * 10_000) / 10_000;
 		if (item.mode !== "orchestrate") item.workType ??= seededWorkType(item.title);
 	});
 	for (const item of items) {

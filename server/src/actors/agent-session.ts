@@ -1891,7 +1891,7 @@ async function itemTurnEnded(
 			cost: "cost" in ended ? ended.cost : ended.acp?.usage?.cost,
 			size: meta.place.kind === "hosted" ? (meta.hostedSize ?? SESSION_HOSTED_SIZE) : null,
 		});
-	// The item's budget (factory/budget.ts): the turn's dollars of work at today's prices, whoever paid.
+	// The item's budget (factory/budget.ts): what a key paid for the turn at today's prices; a plan's turn counts none.
 	if (fact.spend.meter) {
 		const models = await modelPrices()
 			.then(rates => rates.models)

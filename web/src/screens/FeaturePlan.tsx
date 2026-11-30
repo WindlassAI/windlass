@@ -58,7 +58,7 @@ import {
 } from "../lib/placement";
 import { compact, plural } from "../lib/format";
 import { subscriptionSpend } from "../lib/item-agent";
-import type { useHostedCredentials } from "../state/hooks";
+import { type useHostedCredentials, useCostRates } from "../state/hooks";
 import { effortsOf, harnessOptions } from "../lib/models";
 import { modelMenu as sharedModelMenu } from "../components/ModelPicker";
 import { effortGroup } from "../components/TrayControls";
@@ -72,7 +72,8 @@ import {
 	type Catalogs,
 } from "../lib/subtask-agents";
 import { subtaskFloor, sumBudgets } from "../lib/feature";
-import { figureWords, moneyFields, partBudget, spendWords } from "../lib/budget";
+import { figureWords, moneyFields, partBudget, planOnly, spendWords } from "../lib/budget";
+import { planValue, summaryCost } from "../lib/cost";
 import type { PlanActing, PlanReview } from "./usePlanReview";
 import { linkProps } from "../lib/router";
 import { ItemGlyph, ItemTrack, itemTrack } from "../components/ItemRow";
@@ -867,6 +868,9 @@ function SubtaskRow({
 }) {
 	const input = `${useId()}-tokens`;
 	const reason = placeReason(task, child, place);
+	const rates = useCostRates();
+	// A part a plan carried has spent nothing of its budget: what its work was worth is said instead.
+	const value = child && rates && planOnly(child.spent) ? planValue(summaryCost(child, rates)) : null;
 	return (
 		<li
 			data-key={task.key}
@@ -925,7 +929,9 @@ function SubtaskRow({
 					</div>
 				) : (
 					<p className="plan-budget-read" title={`Planned as ${compact(task.budget.tokens)} tokens`}>
-						{child?.agent?.tokens === "subscription" && child.spent.usd === undefined ? (
+						{value ? (
+							<span>{value}</span>
+						) : child?.agent?.tokens === "subscription" && child.spent.usd === undefined ? (
 							<span>
 								{subscriptionSpend(child.spent)} <span className="tone-faint">included in your subscription</span>
 							</span>

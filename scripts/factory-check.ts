@@ -4240,11 +4240,11 @@ expect(
 	const { chargeTurn } = await import("../server/src/factory/change.js");
 	const spent = { tokens: 3_000_000, rawTokens: 9_000_000, turns: 2, activeSeconds: 60, hostedSeconds: 10 };
 	expect(
-		"budget units: dollars of work hold an item with a dollar budget, and tokens no longer",
+		"budget units: dollars hold an item with a dollar budget, and tokens no longer",
 		budgetStop(FACTORY_DEFAULTS.item, { ...spent, usd: 2 }, { kind: "hosted" }) === null &&
 			budgetStop(FACTORY_DEFAULTS.item, spent, { kind: "hosted" }) === null &&
 			budgetStop(FACTORY_DEFAULTS.item, { ...spent, usd: 5 }, { kind: "hosted" })?.sentence ===
-				"Used $5 of work of its $5 budget.",
+				"Used $5 of its $5 budget on API keys.",
 	);
 	expect(
 		"budget units: a turn that could not be priced leaves tokens holding too",
@@ -4275,10 +4275,12 @@ expect(
 	};
 	const models = { "anthropic/claude-sonnet-4-5": { input: 3, output: 15 } };
 	expect(
-		"a turn is priced in dollars whoever paid: a key's at its cost, a plan's at the same prices; an unknown price is null",
+		"a key's turn counts its cost in dollars, a plan's none, priced or not; an unknown price is null",
 		Math.abs((turnUsd(meter, models) ?? 0) - 4.5) < 1e-9 &&
-			Math.abs((turnUsd({ ...meter, payer: "plan" }, models) ?? 0) - 4.5) < 1e-9 &&
-			Math.abs((turnUsd({ ...meter, payer: "machine-plan", agentUsd: 0.7 }, models) ?? 0) - 0.7) < 1e-9 &&
+			Math.abs((turnUsd({ ...meter, payer: "machine-key", agentUsd: 0.7 }, models) ?? 0) - 0.7) < 1e-9 &&
+			turnUsd({ ...meter, payer: "plan" }, models) === 0 &&
+			turnUsd({ ...meter, payer: "machine-plan", agentUsd: 0.7 }, models) === 0 &&
+			turnUsd({ ...meter, payer: "plan" }, null) === 0 &&
 			turnUsd(meter, {}) === null &&
 			turnUsd(meter, null) === null &&
 			turnUsd(undefined, models) === undefined,
@@ -4292,15 +4294,26 @@ expect(
 			return item.spent;
 		};
 		const mixed = charge({ payer: "plan", usd: 3 }, { payer: "key", usd: 1.5 });
-		const unpriced = charge({ payer: "plan", usd: 3 }, { payer: "plan", usd: null });
+		const planUnpriced = charge({ payer: "plan", usd: 3 }, { payer: "plan", usd: null });
+		const unpriced = charge({ payer: "key", usd: 3 }, { payer: "key", usd: null });
 		expect(
-			"the dollar budget counts a plan's turns at their value and a key's at their cost; an unpriced one sets tokens holding",
-			mixed.usd === 4.5 &&
+			"a mixed item counts only the key's part: the plan's turn adds no dollar or token, but stays in its usage",
+			mixed.usd === 1.5 &&
 				mixed.usdUnknown === undefined &&
-				unpriced.usd === 3 &&
+				mixed.tokens === 10 &&
+				mixed.turns === 2 &&
+				mixed.usage?.models.map(line => `${line.payer}:${line.turns}`).join() === "plan:1,key:1",
+			JSON.stringify(mixed),
+		);
+		expect(
+			"an unpriced key turn sets tokens holding; an unpriced plan turn sets nothing",
+			unpriced.usd === 3 &&
 				unpriced.usdUnknown === true &&
-				budgetStop(FACTORY_DEFAULTS.item, { ...unpriced, tokens: 2_000_000 }, { kind: "hosted" })?.cause === "tokens",
-			JSON.stringify({ mixed, unpriced }),
+				budgetStop(FACTORY_DEFAULTS.item, { ...unpriced, tokens: 2_000_000 }, { kind: "hosted" })?.cause === "tokens" &&
+				planUnpriced.usd === undefined &&
+				planUnpriced.usdUnknown === undefined &&
+				planUnpriced.tokens === 0,
+			JSON.stringify({ unpriced, planUnpriced }),
 		);
 	}
 	const atUsd = turnBudget(FACTORY_DEFAULTS.item, { ...spent, usd: 3.5 });
@@ -4341,7 +4354,7 @@ drive("an item on a key asks in dollars when its budget is used", newItem({ budg
 		also: o =>
 			holds(
 				o.item.wait?.sentence ===
-					"Its checks failed, and it used $4.20 of work of its $4 budget. Give it more to continue." &&
+					"Its checks failed, and it used $4.20 of its $4 budget on API keys. Give it more to continue." &&
 					o.item.question?.choices[0]?.label === "Give it $1 more",
 				`asked in dollars: ${o.item.wait?.sentence} ${o.item.question?.choices[0]?.label}`,
 			),
@@ -4362,35 +4375,6 @@ const planMeter = {
 	agentUsd: null,
 	size: null,
 };
-drive("an item on a plan asks in dollars of work when its budget is used", newItem(), [
-	{ fact: () => ({ kind: "start", by: "person:u1" }), state: "queued", effects: ["deliver", "check_turn"] },
-	{ fact: started(), state: "working", effects: ["check_turn"] },
-	{
-		fact: ended("unresolved", FAILING, { tokens: 10, spend: { meter: planMeter, usd: 5.1 } }),
-		state: "waiting",
-		wait: "budget",
-		effects: ["ask"],
-		also: o =>
-			holds(
-				o.item.wait?.sentence ===
-					"Its checks failed, and it used $5.10 of work of its $5 budget. Give it more to continue." &&
-					o.item.question?.choices[0]?.label === "Give it $2 more" &&
-					o.item.question?.cause === "usd",
-				`asked in dollars of work: ${o.item.wait?.sentence} ${o.item.question?.choices[0]?.label}`,
-			),
-	},
-	{
-		fact: answer("raise"),
-		state: "working",
-		effects: ["deliver", "check_turn"],
-		also: o =>
-			holds(
-				o.item.budget.usd === 7.1 && o.events.some(e => e.said === "The budget is now $7.10 of work."),
-				`$2 more on what was used: ${o.item.budget.usd}`,
-			),
-	},
-]);
-
 const delivered = (o: Outcome) => o.effects.find(e => e.kind === "deliver") as Extract<Effect, { kind: "deliver" }>;
 drive(
 	"an item's turn stopped at its budget while it ran asks for more, and goes on where it stopped",
@@ -4426,7 +4410,7 @@ drive(
 			effects: ["ask"],
 			also: o =>
 				holds(
-					o.item.wait?.sentence === "Used $4.25 of work of its $4 budget. Give it more to continue." &&
+					o.item.wait?.sentence === "Used $4.25 of its $4 budget on API keys. Give it more to continue." &&
 						o.item.question?.choices[0]?.label === "Give it $1 more" &&
 						o.item.run?.step.interruptions === 0,
 					`asked in dollars, not counted as a cut-off: ${o.item.wait?.sentence} ${o.item.question?.choices[0]?.label}`,
@@ -4445,6 +4429,136 @@ drive(
 		},
 	],
 );
+const keyMeter = { ...planMeter, model: "openai/gpt-5", payer: "key" as const };
+// A failure of a check by another name each time: never the same fingerprint, so the repeated-failure guard lets it on.
+const failingAnew = (n: number) =>
+	verified("unresolved", [check(`test-${n}`, "failed", "Error: expected 3, got -1")], {
+		unresolved: { reason: "max_rounds", said: null },
+	});
+drive("a plan-paid item goes past $5 of equivalent work and is not asked", newItem(), [
+	{ fact: () => ({ kind: "start", by: "person:u1" }), state: "queued", effects: ["deliver", "check_turn"] },
+	{ fact: started(), state: "working", effects: ["check_turn"] },
+	{
+		fact: ended("unresolved", FAILING, { tokens: 3_000_000, spend: { meter: planMeter, usd: 5.1 } }),
+		state: "working",
+		effects: ["deliver", "check_turn"],
+		also: o =>
+			holds(
+				o.item.question === null &&
+					o.item.spent.usd === undefined &&
+					o.item.spent.tokens === 0 &&
+					JSON.stringify(delivered(o).budget) === JSON.stringify({ figure: "usd", stopAt: 5.25 }),
+				`not asked, nothing counted: ${JSON.stringify(o.item.spent)} ${JSON.stringify(delivered(o).budget)}`,
+			),
+	},
+]);
+drive("a mixed item: the key's turn after a plan's is asked about on the key's dollars alone", newItem(), [
+	{ fact: () => ({ kind: "start", by: "person:u1" }), state: "queued", effects: ["deliver", "check_turn"] },
+	{ fact: started(), state: "working", effects: ["check_turn"] },
+	{
+		fact: ended("unresolved", FAILING, { tokens: 10, spend: { meter: planMeter, usd: 4.9 } }),
+		state: "working",
+		effects: ["deliver", "check_turn"],
+	},
+	{ fact: started(), state: "working", effects: ["check_turn"] },
+	{
+		fact: ended("unresolved", failingAnew(2), { tokens: 10, spend: { meter: keyMeter, usd: 4.8 } }),
+		state: "working",
+		effects: ["deliver", "check_turn"],
+		also: o => holds(o.item.question === null && o.item.spent.usd === 4.8, `only $4.80 counted: ${o.item.spent.usd}`),
+	},
+	{ fact: started(), state: "working", effects: ["check_turn"] },
+	{
+		fact: ended("unresolved", failingAnew(3), { tokens: 10, spend: { meter: keyMeter, usd: 0.3 } }),
+		state: "waiting",
+		wait: "budget",
+		effects: ["ask"],
+		also: o =>
+			holds(
+				o.item.wait?.sentence ===
+					"Its checks failed, and it used $5.10 of its $5 budget on API keys. Give it more to continue." &&
+					o.item.question?.choices[0]?.label === "Give it $2 more",
+				`asked on the key's part: ${o.item.wait?.sentence}`,
+			),
+	},
+	{
+		fact: answer("raise"),
+		state: "working",
+		effects: ["deliver", "check_turn"],
+		also: o =>
+			holds(
+				o.item.budget.usd === 7.1 && o.events.some(e => e.said === "The budget is now $7.10."),
+				`$2 more on what was used: ${o.item.budget.usd}`,
+			),
+	},
+]);
+{
+	// An item from before plan turns stopped counting kept their value in `usd`: where a plan carried every turn it is
+	// no key's, so the item is not held, and the budget question it sat on goes on when answered.
+	const old = newItem();
+	const { addTurn, noUsage } = await import("../server/src/factory/cost.js");
+	const usage = noUsage();
+	addTurn(usage, {
+		...planMeter,
+		usage: { inputTokens: 9, cachedInputTokens: 0, outputTokens: 1, reasoningTokens: 0 },
+	});
+	old.spent = { ...old.spent, turns: 1, usd: 5.1, usdUnknown: true, usage };
+	const started = advance(old, { kind: "start", by: "person:u1", at: T0 } as Fact);
+	expect(
+		"an old plan-paid item that counted its plan's value is not held by it",
+		started.item.question === null && started.effects.some(e => e.kind === "deliver"),
+		`asked ${started.item.question?.cause}`,
+	);
+}
+{
+	// An older mixed item's dollars hold its plan turns' value too: its question does not call them the keys'.
+	const { addTurn, noUsage } = await import("../server/src/factory/cost.js");
+	const usage = noUsage();
+	addTurn(usage, planMeter);
+	addTurn(usage, keyMeter);
+	const spent = { tokens: 0, turns: 2, activeSeconds: 0, hostedSeconds: 0, usd: 5.1, usage };
+	expect(
+		"an older mixed item is asked about its figure as it is; a new one about its keys",
+		budgetStop(FACTORY_DEFAULTS.item, spent, { kind: "hosted" })?.sentence === "Used $5.10 of its $5 budget." &&
+			budgetStop(FACTORY_DEFAULTS.item, { ...spent, keysOnly: true }, { kind: "hosted" })?.sentence ===
+				"Used $5.10 of its $5 budget on API keys.",
+	);
+}
+{
+	// Hosted sandbox time holds whoever pays for the model: the platform pays for the sandbox. A machine has no such stop.
+	const hostedPlan = newItem();
+	const { chargeTurn } = await import("../server/src/factory/change.js");
+	chargeTurn(hostedPlan, { tokens: 10, hostedSeconds: 7200, meter: planMeter, usd: 0 });
+	const machinePlan = { ...newItem(), place: { kind: "machine" as const, machineId: "m1" } };
+	chargeTurn(machinePlan, { tokens: 10, hostedSeconds: 7200, meter: { ...planMeter, payer: "machine-plan" }, usd: 0 });
+	expect(
+		"a plan-paid hosted item still stops at its sandbox time; a machine item has no sandbox-time stop",
+		budgetStop(hostedPlan.budget, hostedPlan.spent, hostedPlan.place)?.cause === "hostedSeconds" &&
+			machinePlan.spent.hostedSeconds === 0 &&
+			budgetStop(machinePlan.budget, { ...machinePlan.spent, hostedSeconds: 99_999 }, machinePlan.place) === null,
+		JSON.stringify({ hosted: hostedPlan.spent, machine: machinePlan.spent }),
+	);
+}
+{
+	// A plan-paid item that loops, its checks failing anew each turn (no repeated fingerprint), is held by turns alone.
+	let o: Outcome = advance(newItem(), { kind: "start", by: "person:u1", at: T0 } as Fact);
+	let n = 0;
+	while (o.item.question === null && n < 200) {
+		n += 1;
+		const key = currentKey(o.item)!;
+		o = advance(o.item, { kind: "turn_started", key, at: T0 + n * MINUTE } as Fact);
+		const fact = ended("unresolved", failingAnew(n), { tokens: 500_000, spend: { meter: planMeter, usd: 2 } })({
+			key,
+		} as never) as Fact;
+		o = advance(o.item, { ...fact, at: T0 + n * MINUTE + 1 } as Fact);
+	}
+	expect(
+		"a plan-paid item whose checks fail anew forever is stopped by the turn backstop, not the budget",
+		o.item.question?.cause === "turns" && n === RULES.turnBackstop && o.item.spent.usd === undefined,
+		`${n} turns, asked ${o.item.question?.cause}: ${o.item.question?.text}`,
+	);
+}
+
 const machineItem = { ...newItem(), place: { kind: "machine" as const, machineId: "m1" } };
 drive("a machine out of memory asks how to continue in its slot", machineItem, [
 	{ fact: () => ({ kind: "start", by: "person:u1" }), state: "queued", effects: ["deliver", "check_turn"] },
@@ -4490,7 +4604,7 @@ drive("a machine wait spends nothing, even when repeated hours later", machineIt
 		effects: ["check_turn"],
 		also: o =>
 			holds(
-				Object.values(o.item.spent).every(n => n === 0),
+				Object.entries(o.item.spent).every(([key, n]) => key === "keysOnly" || n === 0),
 				"no budget charged before start",
 			),
 	},
@@ -5640,6 +5754,22 @@ const pushedRun = (head: string) => [
 	const ended = { ...turnEnded("succeeded", null), autoApprovePlans: true };
 	const anyPlanner = walk(planning, [{ kind: "file_plan", plan }, ended]);
 	assert.equal(effect(anyPlanner.last, "deliver")?.to, "critic");
+	{
+		// A feature from before plan turns stopped counting, its plan's value in `usd`: the critic gate does not hold it.
+		const { addTurn, noUsage } = await import("../server/src/factory/cost.js");
+		const older = (payer: "plan" | "key") => {
+			const item = structuredClone(planning);
+			const usage = noUsage();
+			addTurn(usage, { ...planMeter, payer });
+			delete item.spent.keysOnly;
+			item.budget = { ...item.budget, usd: 5 };
+			item.spent = { ...item.spent, usd: 99, usage };
+			return walk(item, [{ kind: "file_plan", plan }, ended]);
+		};
+		assert.equal(effect(older("plan").last, "deliver")?.to, "critic");
+		assert.equal(older("key").item.question?.kind, "plan_approval");
+		expect("an older plan-paid feature's stored plan value does not stop it at the critic gate", true);
+	}
 	const late = { ...plan, subtasks: [part("a"), part("late")] };
 	assert.equal(walk(anyPlanner.item, [{ kind: "file_plan", plan: late }]).item, anyPlanner.item);
 	const byCritic = walk(anyPlanner.item, [finish("approve", [])]).item;

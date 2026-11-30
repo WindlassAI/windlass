@@ -208,6 +208,12 @@
 	width: 1%;
 	padding-left: 20px;
 }
+.factory-plan-value {
+	display: block;
+	color: var(--ink-faint);
+	font-size: 0.85em;
+}
+
 .usage-agent {
 	font-weight: var(--weight-medium);
 	text-decoration: none;

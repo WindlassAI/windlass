@@ -17,7 +17,17 @@ import { subtaskMinimum, approvalText, planRecovery } from "./feature-plan.js";
 import { crossRepo, plannerText } from "./cross-repo.js";
 import { MAX_PROVIDER_WAIT, MINUTE, providerWait, usageRefusal } from "../provider-usage.js";
 import { PLATFORM_TOOLS, refusalMessage } from "../provider-refusal.js";
-import { budgetStop, itemAgent, noteAgentTurn, spellTokens, spellUsd, turnBudget, type TurnBudget } from "./budget.js";
+import {
+	budgetStop,
+	countedSpend,
+	countsToBudget,
+	itemAgent,
+	noteAgentTurn,
+	spellTokens,
+	spellUsd,
+	turnBudget,
+	type TurnBudget,
+} from "./budget.js";
 import { addSandbox, addTurn, noUsage, sandboxSeconds } from "./cost.js";
 import { ITEM_HOSTED_SIZE } from "../contract/hosted-sizes.js";
 import type { HostedSplit } from "../contract.js";
@@ -545,7 +555,7 @@ export const failuresOf = (run: Run): string[] => run.failures ?? (run.lastFailu
 function heldBudget(c: Change): { budget: ItemBudget; spent: ItemSpend } {
 	const { item } = c;
 	const working = item.workingSince === null ? 0 : Math.max(0, c.at - item.workingSince) / 1000;
-	const spent = { ...item.spent, activeSeconds: item.spent.activeSeconds + working };
+	const spent = countedSpend({ ...item.spent, activeSeconds: item.spent.activeSeconds + working });
 	// A feature's own turns (planning, summary, review) are held to its own allowance; its subtasks hold to theirs.
 	const feature = item.mode === "orchestrate";
 	return {
@@ -794,9 +804,16 @@ export function spendTurn(c: Change, spend: TurnSpend, providerRefusal?: ItemPro
 }
 
 export function chargeTurn(item: FactoryItem, spend: TurnSpend): void {
-	// An item stored before raw tokens were kept counted them raw: they start from what it counted.
-	item.spent.rawTokens = (item.spent.rawTokens ?? item.spent.tokens) + (spend.rawTokens ?? spend.tokens);
-	item.spent.tokens += spend.tokens;
+	// Only what a key pays per token counts toward the budget. A plan's turn counts no token or dollar: it stays in the
+	// usage below, by payer, and the turn and time rules hold it.
+	if (countsToBudget(spend.meter)) {
+		// An item stored before raw tokens were kept counted them raw: they start from what it counted.
+		item.spent.rawTokens = (item.spent.rawTokens ?? item.spent.tokens) + (spend.rawTokens ?? spend.tokens);
+		item.spent.tokens += spend.tokens;
+		// A key turn that could not be priced leaves tokens holding too.
+		if (spend.usd === null) item.spent.usdUnknown = true;
+		else if (spend.usd !== undefined) item.spent.usd = roundCents((item.spent.usd ?? 0) + spend.usd);
+	}
 	if (spend.agent) noteAgentTurn(item, spend.agent);
 	if (spend.meter) {
 		addTurn((item.spent.usage ??= noUsage()), spend.meter);
@@ -804,9 +821,6 @@ export function chargeTurn(item: FactoryItem, spend: TurnSpend): void {
 		if (item.run?.retry || item.run?.step.kind === "ci_fix")
 			addTurn((item.spent.retryUsage ??= noUsage()), spend.meter);
 	}
-	// The turn's dollars of work, whoever paid; a turn that could not be priced leaves tokens holding too.
-	if (spend.usd === null) item.spent.usdUnknown = true;
-	else if (spend.usd !== undefined) item.spent.usd = roundCents((item.spent.usd ?? 0) + spend.usd);
 	item.spent.turns += 1;
 	if (item.place.kind === "hosted") item.spent.hostedSeconds = Math.max(item.spent.hostedSeconds, spend.hostedSeconds);
 	noteHostedTime(item, spend.hosted);

@@ -193,6 +193,11 @@ export interface ItemSpend extends ItemBudget {
 	activeSeconds: number;
 	/** A turn could not be priced: its dollars are not in `usd`, so the token budget holds too. */
 	usdUnknown?: boolean;
+	/**
+	 * Its `usd` is what API keys paid: set on items made since a plan's turns stopped counting. An older item's `usd` may
+	 * hold its plan turns' value too (budget.ts `keyDollars`).
+	 */
+	keysOnly?: true;
 	/** What the item's own turns used, by model, payer and sandbox size: what its cost is priced from (factory/cost.ts). */
 	usage?: import("./cost.js").SpendUsage;
 	/** The part of `usage` spent retrying: turns of a run the person started again, and turns fixing a failed CI. */

@@ -125,7 +125,11 @@ test("plan post labels its sections, lists one item per line, cuts long lists an
 	assert.doesNotMatch(texts(full), /tokens|Budget|version/);
 	assert.doesNotMatch(texts(full), /Full plan/, "one way to open the item: its button");
 	const priced = planPost("i_1", ask, plan({ budget: { tokens: 900_000, hostedSeconds: 3600, usd: 4.1 } }), url, words);
-	assert.ok(richTexts(priced.full!.blocks).includes("*Budget*\nUp to about $4.10"));
+	assert.ok(
+		richTexts(priced.full!.blocks).includes(
+			"*Budget*\nUp to about $4.10 on API keys. Work your plan pays for doesn't count.",
+		),
+	);
 	// The short card first: the lead, the goal, the questions and the buttons; the details below.
 	const order = full.map(b => (b.type === "rich_text" ? shown(b).split("\n")[0] : b.type));
 	const main = full.indexOf(actionBlocks(full).at(-1)!);

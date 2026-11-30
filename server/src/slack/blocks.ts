@@ -323,7 +323,10 @@ export function planPost(
 		);
 	if (plan.spec.acceptance.length) blocks.push(listed("Checks", plan.spec.acceptance, CHECKS));
 	// Dollars only: a plan priced in tokens alone shows no budget.
-	if (plan.budget.usd !== undefined) blocks.push(labelled("Budget", `Up to about ${spellUsd(plan.budget.usd)}`));
+	if (plan.budget.usd !== undefined) {
+		const upTo = planHeadings.upTo(spellUsd(plan.budget.usd));
+		blocks.push(labelled("Budget", upTo.charAt(0).toUpperCase() + upTo.slice(1)));
+	}
 	if (question.criticReason) blocks.push(note(question.criticReason));
 	if (!open.length && question.approvalBlock) blocks.push(note(question.approvalBlock));
 	return { brief, full: { text, blocks } };

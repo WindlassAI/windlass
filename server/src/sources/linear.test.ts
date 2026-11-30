@@ -145,7 +145,7 @@ test("the notices: the plan, the question in plain words with its choices, ready
 			"**Goal:** Rate-limit \\`login\\`\n\n" +
 			"**3 parts:**\n\n- API\n- UI\n- Tests\n\n" +
 			"**Checks:**\n\n- one\n- two\n- three\n- four\n- and 1 more\n\n" +
-			"**Budget:** up to about $5.\n\n" +
+			"**Budget:** up to about $5 on API keys. Work your plan pays for doesn't count.\n\n" +
 			"**Question to answer in Windlass:**\n\n" +
 			"- Per IP? Options: IP \\(recommended\\); account",
 	);

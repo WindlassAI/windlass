@@ -56,7 +56,17 @@ import {
 	repoOf,
 } from "./cross-repo.js";
 import { refusalMessage } from "../provider-refusal.js";
-import { budgetStop, itemAgent, newAgent, noSpend, retryAt, spellTokens, spellUsd, unmeasuredTurn } from "./budget.js";
+import {
+	budgetStop,
+	countedSpend,
+	itemAgent,
+	newAgent,
+	noSpend,
+	retryAt,
+	spellTokens,
+	spellUsd,
+	unmeasuredTurn,
+} from "./budget.js";
 import { environmentFailure, outputExcerpt, type EnvironmentFailure } from "./check-environment.js";
 import type {
 	ChoiceId,
@@ -1711,7 +1721,11 @@ function considerCritic(c: Change) {
 	if (problem) return askPlan(c, problem);
 	if (backstopTurns(item) >= RULES.turnBackstop)
 		return askPlan(c, "The item reached its turn limit before the reviewer could start.");
-	const stop = budgetStop({ ...item.budget, tokens: ownTokens(item) }, ownSpent(item, item.spent), item.place);
+	const stop = budgetStop(
+		{ ...item.budget, tokens: ownTokens(item) },
+		ownSpent(item, countedSpend(item.spent)),
+		item.place,
+	);
 	if (stop) return askPlan(c, stop.sentence);
 	c.enter("plan_review");
 	item.filedTurn = c.key;
@@ -2293,7 +2307,7 @@ function takeChoice(
 const RAISED: Record<keyof ItemBudget, (n: number) => string> = {
 	tokens: n => `The budget is now ${spellTokens(n)} tokens.`,
 	hostedSeconds: n => `The hosted time budget is now ${spellSeconds(n)}.`,
-	usd: n => `The budget is now ${spellUsd(n)} of work.`,
+	usd: n => `The budget is now ${spellUsd(n)}.`,
 };
 
 /** Stored round-cap causes resume like a repeated failure. */

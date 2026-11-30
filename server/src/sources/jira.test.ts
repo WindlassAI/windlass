@@ -220,7 +220,7 @@ test("a plan notice shows the goal, the parts, a few checks, the budget and the 
 		{ kind: "paragraph", label: "Goal:", text: "Rate-limit login" },
 		{ kind: "list", label: "2 parts:", items: ["API", "UI"] },
 		{ kind: "list", label: "Checks:", items: ["one", "two", "three", "four", "and 2 more"] },
-		{ kind: "paragraph", label: "Budget:", text: "up to about $6." },
+		{ kind: "paragraph", label: "Budget:", text: "up to about $6 on API keys. Work your plan pays for doesn't count." },
 		{
 			kind: "list",
 			label: "Question to answer in Windlass:",

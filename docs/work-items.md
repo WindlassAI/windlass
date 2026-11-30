@@ -190,14 +190,15 @@ or hand over the commit the run already pushed.
   agents at work and the items' hosted turns together ("Usage and limits"). A machine item's turn never
   counts and never waits for it: the machine's runner bounds it with its own slots, and queues turns past
   them. Kept-sandbox and time caps apply only to hosted items.
-- **The budget of an item** is dollars of work: every turn at API prices, whoever pays (a key's turns at their
-  cost, a plan's at what the same tokens would cost on a key; a plan's "% used" is the whole account's, so it is
-  never an item's measure), and its hosted sandbox time. A turn that cannot be priced leaves cost-weighted tokens
+- **The budget of an item** is the dollars API keys paid for its turns (a Settings key or the machine's own key),
+  and, hosted, its sandbox time, which the platform pays for whatever pays for the model. A turn a plan carries
+  counts nothing toward it (`countsToBudget` in factory/budget.ts, by the turn's `TurnMeter.payer`): the plan's own
+  limits and the item's turn and time rules hold it. A key turn that cannot be priced leaves cost-weighted tokens
   holding too (cached input at a tenth, `CACHED_INPUT_WEIGHT` in factory/budget.ts). A running turn is stopped at
   what is left plus 5% of the budget. Its **cost** is shown split by who carried it: turns included in a plan (with
   their value at API prices), dollars a key paid, and hosted time included in the Windlass plan or extra (billing
   off: an estimate at the rate card). A machine item has zero hosted seconds. A budget used up is a question: "Used
-  $5.10 of work of its $5 budget", "Give it $2 more" goes on in the same session and sandbox (a
+  $5.10 of its $5 budget on API keys", "Give it $2 more" goes on in the same session and sandbox (a
   subtask's extra adds to its feature's budget), "Hand it over as it is" pushes the workspace first when
   nothing is pushed, "Give up". No choice throws work away.
 - **One stuck detector.** Rounds of fixing are not capped. A fix turn for a failure the run already had a
@@ -579,7 +580,7 @@ setting that is not a whole number in its range stops the server when it starts.
 | Limit | Setting | Default |
 |---|---|---|
 | A user's hosted sandboxes at work at once, their own agents and their items' together | `WLP_FACTORY_HOSTED_RUNNING` | 3 (at most 100) |
-| A new item's budget: dollars of work at API prices, whoever pays; cost-weighted tokens while a turn can't be priced; hosted sandbox seconds | `WLP_FACTORY_ITEM_USD`, `WLP_FACTORY_ITEM_TOKENS`, `WLP_FACTORY_ITEM_HOSTED_SECONDS` | $5, 2,000,000 tokens, 7200 (2 hours) |
+| A new item's budget: dollars API keys pay for its turns (a plan's turns don't count); cost-weighted tokens while a key turn can't be priced; hosted sandbox seconds | `WLP_FACTORY_ITEM_USD`, `WLP_FACTORY_ITEM_TOKENS`, `WLP_FACTORY_ITEM_HOSTED_SECONDS` | $5, 2,000,000 tokens, 7200 (2 hours) |
 | Items a user files from GitHub, GitLab, Linear, Jira, Slack, schedules and webhooks together in a UTC day, drafts among them | `WLP_FACTORY_GITHUB_ITEMS_PER_DAY` | 20 |
 | Schedules an account keeps, and how often one runs | not a setting | 20, at most once an hour |
 
