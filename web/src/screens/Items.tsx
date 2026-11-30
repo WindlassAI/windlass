@@ -47,7 +47,7 @@ import { navigate } from "../lib/router";
 import { submissionOf, type Submission } from "../lib/submission";
 import { useApp, useAuth } from "../state/app";
 import { useCatalogs, useModels, useNow } from "../state/hooks";
-import { useConnectionInputs, useConnections, useDefaultReads } from "../state/connections";
+import { defaultNeeds, useConnectionInputs, useConnections, useDefaultReads } from "../state/connections";
 import { hostedCredentialsFrom } from "../lib/connections";
 import { agentModelsOf } from "../lib/subtask-agents";
 import { DefaultsProblem, useFilingDefaults, useCatalog } from "../components/StartComposer";
@@ -395,8 +395,6 @@ export function NewItemDialog({
 	// One read of the connections: the default, and what pays for each agent here.
 	const connection = useConnectionInputs();
 	const keys = connection.inputs && hostedCredentialsFrom(connection.inputs);
-	// Until the connections and the machines are known, the default is not, and nothing is filed.
-	const defaultReads = useDefaultReads(connection, machinesInfo !== null ? machines : null);
 	const accountModels = useModels();
 	// What this item changes for itself; everything else comes from the repository, then your defaults.
 	const [changing, setChanging] = useState(false);
@@ -404,6 +402,13 @@ export function NewItemDialog({
 	const [agentChoice, setAgent] = useState<HarnessId | null>(null);
 	const [modelChoice, setModel] = useState("");
 	const [effortChoice, setEffort] = useState("");
+	// Until what the choice depends on is known, the default is not, and nothing is filed.
+	const needs = defaultNeeds({
+		agent: agentChoice !== null,
+		place: placeChoice === undefined ? null : placeChoice === null ? "hosted" : "machine",
+		model: modelChoice !== "",
+	});
+	const defaultReads = useDefaultReads(connection, machinesInfo !== null ? machines : null, needs);
 	const [modeChoice, setMode] = useState<ItemMode>("orchestrate");
 	const orchestrate = !!platform.info?.items?.orchestrate;
 	const partProblem = agentChoice && subtaskHarnessProblem(agentChoice);
@@ -412,7 +417,10 @@ export function NewItemDialog({
 		account: account.settings?.defaults,
 		repository: saved.defaults,
 		sizes: platform.info?.hostedSizes,
-		connections: useConnections(machinesInfo !== null && machines.list === null ? null : mine, connection),
+		connections: useConnections(
+			machinesInfo !== null && machines.list === null && needs.machines ? null : mine,
+			connection,
+		),
 	};
 	const placeLayer =
 		placeChoice === undefined ? {} : { place: placeChoice === null ? ("hosted" as const) : { machine: placeChoice } };
@@ -628,6 +636,8 @@ export function NewItemDialog({
 						<p className="field-note" role="status">
 							Reading your connections and machines…
 						</p>
+					) : defaultReads.stale ? (
+						<DefaultsProblem problem={defaultReads.stale} retry={defaultReads.retry} quiet />
 					) : null}
 					{defaultsProblem ? (
 						<DefaultsProblem problem={defaultsProblem} retry={retry} />

@@ -64,7 +64,13 @@ import { cellId, hostedCredentialsFrom, paidByWords } from "../lib/connections";
 import { submissionOf, type Submission } from "../lib/submission";
 import { perHour, sizeName, sizeSpec, startingSize } from "../lib/sizes";
 import { useMachines } from "../state/machines";
-import { useConnectionInputs, useConnections, useDefaultReads, usePayerInputs } from "../state/connections";
+import {
+	defaultNeeds,
+	useConnectionInputs,
+	useConnections,
+	useDefaultReads,
+	usePayerInputs,
+} from "../state/connections";
 import { useApp, useAuth } from "../state/app";
 import { takeLaunchDraft, useGithub } from "../state/github";
 import { handOver } from "../state/handover";
@@ -180,9 +186,10 @@ export function useFilingDefaults(repositoryId: GithubId | null) {
 	return { saved, account, problem, retry };
 }
 
-export function DefaultsProblem({ problem, retry }: { problem: string; retry(): void }) {
+/** A read that failed, with Retry; `quiet` where nothing waits on it (the last values read are shown). */
+export function DefaultsProblem({ problem, retry, quiet }: { problem: string; retry(): void; quiet?: boolean }) {
 	return (
-		<p className="field-note tone-warn" role="alert">
+		<p className={quiet ? "field-note" : "field-note tone-warn"} role={quiet ? "status" : "alert"}>
 			{problem}{" "}
 			<button type="button" className="link" onClick={retry}>
 				Retry
@@ -459,8 +466,16 @@ export function StartComposer({
 	// One read of the connections for the default, what pays for each agent, the payer words and the notes.
 	const connectionRead = useConnectionInputs();
 	const keys = connectionRead.inputs && hostedCredentialsFrom(connectionRead.inputs);
-	// Until the connections and the machines are known, the default is not, and nothing is sent.
-	const defaultReads = useDefaultReads(connectionRead, machinesInfo !== null ? machines : null);
+	// Until what the choice depends on is known, the default is not, and nothing is sent.
+	const defaultReads = useDefaultReads(
+		connectionRead,
+		machinesInfo !== null ? machines : null,
+		defaultNeeds({
+			agent: harnessChoice !== null,
+			place: placeChoice === undefined ? null : placeChoice === null ? "hosted" : "machine",
+			model: modelChoice !== "",
+		}),
+	);
 	const connections = useConnections(machinesReading ? null : mine, connectionRead);
 	const launchPlace: SandboxPlace | undefined =
 		placeChoice === undefined
@@ -2141,7 +2156,11 @@ export function StartComposer({
 					/>
 				</label>
 			) : null}
-			{defaultReads.problem ? <DefaultsProblem problem={defaultReads.problem} retry={defaultReads.retry} /> : null}
+			{defaultReads.problem ? (
+				<DefaultsProblem problem={defaultReads.problem} retry={defaultReads.retry} />
+			) : defaultReads.stale ? (
+				<DefaultsProblem problem={defaultReads.stale} retry={defaultReads.retry} quiet />
+			) : null}
 			{orchestrateWarn ? (
 				<p className="field-note tone-warn start-line-note" role="status">
 					{orchestrateWarn}
