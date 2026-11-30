@@ -314,7 +314,11 @@ export interface UserInternal {
 	/** `key`: the repository's `repoKey` (GitHub's bare id still reads as its key). */
 	internalRepositoryAutonomy(key: string | GithubId): Promise<RepositoryAutonomy>;
 	internalPlanCritic(builderId: string, context: import("../factory/resolve-run.js").RunContext): Promise<void>;
-	internalPlanner(builderId: string, context: import("../factory/resolve-run.js").RunContext): Promise<void>;
+	internalPlanner(
+		builderId: string,
+		context: import("../factory/resolve-run.js").RunContext,
+		binding: import("../factory/intake.js").SessionBinding,
+	): Promise<void>;
 	internalPlacementInventory(
 		repositories: Record<string, GithubId>,
 		snapshot?: GithubId,
@@ -724,4 +728,4 @@ export function secretsActor(c: HasClient, uid: string, sessionId: string): User
 		.user.get([uid], { params: { token: issueServiceToken(secretsCaller(uid, sessionId)) } }) as UserSecretsInternal;
 }
 
-export { isActorGone, isSessionGone } from "../actor-errors.js";
+export { isActorGone, isRefusal, isSessionGone } from "../actor-errors.js";

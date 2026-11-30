@@ -724,6 +724,21 @@ export function turnSession(step: Pick<Run["step"], "kind">): { to?: TurnSession
 				: {};
 }
 
+const ended = (item: FactoryItem) => ["done", "failed", "cancelled"].includes(item.state);
+
+/** Whether an item is planning: its planner or plan critic runs, or the plan they made waits for its approval. */
+const planning = (item: FactoryItem) =>
+	!ended(item) && (item.run?.step.kind === "refine" || item.run?.step.kind === "plan_review");
+
+/**
+ * Whether a decision ends the planner's use of its sandbox: the plan went on to be built, as parts or by one
+ * implementer, or the item ended. A later replan makes the planner a new one.
+ */
+export const plannerFinished = (before: FactoryItem, after: FactoryItem): boolean =>
+	(planning(before) && !planning(after)) ||
+	(before.mode === "orchestrate" && after.mode === "single") ||
+	(!ended(before) && ended(after));
+
 /** The same for a turn that is about to start again from its plan. */
 export const planSession = (plan: TurnPlan): { to?: TurnSession } =>
 	plan.to === "review" ? { to: "review" } : plan.kind === "refine" ? { to: "planner" } : {};

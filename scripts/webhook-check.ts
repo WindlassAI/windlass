@@ -17,6 +17,7 @@ import { pollUntil, readProvenance } from "./issue-intake-fixture.js";
 import { GithubStandin } from "./github-standin.js";
 import { localListeners } from "./check-listeners.js";
 import { isAddressed } from "../server/src/codehost/address.js";
+import { publishRefusal } from "../server/src/contract.js";
 import { edge } from "../server/src/github/events.js";
 
 const DAY = 86_400_000;
@@ -357,6 +358,19 @@ async function testNode() {
 }
 
 const until = pollUntil(12_000);
+
+/**
+ * A Plan-first item's planner session, once it is made (its first planning delivery): its planning turns run there,
+ * never in the item's own session. Undefined until then.
+ */
+async function plannerOf(
+	user: { item(id: string): Promise<{ mode?: string; plannerSessionId?: string }> },
+	id: string,
+): Promise<string | undefined> {
+	const view = await user.item(id);
+	assert.equal(view.mode, "orchestrate", "a Plan-first item");
+	return view.plannerSessionId;
+}
 
 async function run() {
 	const {
@@ -2245,6 +2259,10 @@ async function run() {
 				harness: "windlass",
 				profile: "docker-hardened",
 			});
+			// Its owner takes no work out of it: the planner's session pushes nothing and opens no pull request.
+			await assert.rejects(planner.publish({ message: { title: "From the planner", body: "" } }), {
+				message: publishRefusal({ role: "builder", planner: true })!,
+			});
 			await account.actOnItem({ id: plan.id, action: { kind: "cancel" } });
 		});
 		await check("G3 feature filing binds the fetched command and label, and explains bug overrides", async () => {
@@ -2490,7 +2508,8 @@ async function run() {
 				const started = await until(
 					"the stranger's issue's first turn",
 					async () => {
-						const m = await marks((await g2User.item(draft.id)).plannerSessionId ?? draft.sessionId);
+						const planner = await plannerOf(g2User, draft.id);
+						const m = planner ? await marks(planner) : [];
 						return m.some(x => x.type === "fake.prompt_untrusted") ? m : null;
 					},
 					60_000,
@@ -2511,19 +2530,19 @@ async function run() {
 				const [mine] = await items(own);
 				assert.ok(mine);
 				assert.notEqual(mine.state, "draft");
-				await until(
+				const minePlanner = await until(
 					"the owner's issue's first turn",
-					async () =>
-						(
-							await client.agentSession
-								.get([uid, (await g2User.item(mine.id)).plannerSessionId ?? mine.sessionId], {
-									params: { token: ownerToken },
-								})
-								.snapshot()
-						).timeline.some(e => e.kind === "user"),
+					async () => {
+						const planner = await plannerOf(g2User, mine.id);
+						if (!planner) return null;
+						const { timeline } = await client.agentSession
+							.get([uid, planner], { params: { token: ownerToken } })
+							.snapshot();
+						return timeline.some(e => e.kind === "user") ? planner : null;
+					},
 					60_000,
 				);
-				assert.deepEqual(await marks((await g2User.item(mine.id)).plannerSessionId ?? mine.sessionId), []);
+				assert.deepEqual(await marks(minePlanner), []);
 				await g2User.actOnItem({ id: draft.id, action: { kind: "cancel" } });
 				await g2User.actOnItem({ id: mine.id, action: { kind: "cancel" } });
 			},
@@ -2560,7 +2579,9 @@ async function run() {
 						["give_up", "run_anyway"],
 					);
 					// Refused before the sandbox opened: the timeline has the turn's prompt, and nothing of Windlass.
-					const before = await timeline((await g2User.item(draft.id)).plannerSessionId ?? draft.sessionId);
+					const draftPlanner = await plannerOf(g2User, draft.id);
+					assert.ok(draftPlanner, "the refused planning turn has no planner session");
+					const before = await timeline(draftPlanner);
 					assert.ok(
 						before.some(e => e.kind === "user") && !before.some(e => e.kind === "windlass"),
 						"the refused turn reached Windlass",
@@ -2582,7 +2603,7 @@ async function run() {
 					const ran = await until(
 						"the turn run anyway",
 						async () => {
-							const t = await timeline((await g2User.item(draft.id)).plannerSessionId ?? draft.sessionId);
+							const t = await timeline(draftPlanner);
 							return t.some(e => e.kind === "windlass" && e.event.type === "step.started") ? t : null;
 						},
 						60_000,
@@ -3377,7 +3398,8 @@ async function run() {
 				const started = await until(
 					"the outside issue's first turn",
 					async () => {
-						const m = await marks((await o.user.item(draft.id)).plannerSessionId ?? draft.sessionId);
+						const planner = await plannerOf(o.user, draft.id);
+						const m = planner ? await marks(planner) : [];
 						return m.some(x => x.type === "fake.prompt_untrusted") ? m : null;
 					},
 					60_000,

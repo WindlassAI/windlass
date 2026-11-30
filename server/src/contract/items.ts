@@ -611,6 +611,8 @@ export interface ItemView extends ItemSummary {
 	canUpdateFeature?: boolean;
 	/** Union by host and port across all turns of the builder and reviewer. Absent on older servers. */
 	blockedNetwork?: BlockedNetwork;
+	/** By host, the item's session that last reported it blocked: "Allow" applies the host to that session's sandbox. */
+	blockedHostSessions?: Record<string, string>;
 	feedback: { batches: FeedbackBatch[]; notTaken: number };
 	verifiedCheck: {
 		sha: string;

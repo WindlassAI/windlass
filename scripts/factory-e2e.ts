@@ -1445,14 +1445,25 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 					done.children.every(c => c.state === "done" && c.verdict?.ci === "unread"),
 				"Expected one locally verified CI fix before handover.",
 			);
-			const { timeline } = await client.agentSession
-				.get([auth.profile.uid, feature.sessionId], { params: { token: auth.token } })
-				.snapshot();
+			const timelineOf = async (id: string) =>
+				(await client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } }).snapshot()).timeline;
+			// The plan was made in the planner's own session; the feature's own session never planned.
+			assert(done.plannerSessionId, "The planner has no session of its own.");
+			const planning = await timelineOf(done.plannerSessionId);
+			assert(
+				planning.some(e => e.kind === "user" && e.text.includes("file_plan")),
+				"The planner's session holds no planning turn.",
+			);
+			const timeline = await timelineOf(feature.sessionId);
+			assert(
+				!timeline.some(e => e.kind === "user" && e.text.includes("file_plan")),
+				"The feature's own session planned.",
+			);
 			const called = timeline.find(
 				e => e.kind === "windlass" && e.event.type === "tool.called" && e.event.data?.name === "report",
 			);
-			// The feature's own session did not plan: its summary may be its first turn.
-			assert(called, "The feature summary did not call report.");
+			// The summary is the first turn of the feature's own session.
+			assert(called?.turn === 1, "The feature summary was not the first turn of the feature's session.");
 			const prompt = timeline.find(e => e.turn === called.turn && e.kind === "user");
 			assert(
 				prompt?.kind === "user" && prompt.text.includes("`report`"),
@@ -2244,8 +2255,9 @@ await check("reviewer: plan questions go to the critic only with recommendations
 				scenario + " plan decision",
 				v => !!v.question || !!v.children?.length,
 			);
+			assert(view.plannerSessionId, "The planner has no session of its own.");
 			const planner = await client.agentSession
-				.get([auth.profile.uid, view.plannerSessionId ?? item.sessionId], { params: { token: auth.token } })
+				.get([auth.profile.uid, view.plannerSessionId], { params: { token: auth.token } })
 				.snapshot();
 			const prompt = planner.timeline.find(e => e.kind === "user");
 			assert(

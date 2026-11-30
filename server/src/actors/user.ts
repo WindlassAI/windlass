@@ -2911,7 +2911,12 @@ export const user = actor({
 		 * isolation, repository and agent, on the planning model. The item's own session only ever builds, so a
 		 * builder never goes on from a planner's conversation.
 		 */
-		internalPlanner: async (c, builderId: string, context: RunContext): Promise<void> => {
+		internalPlanner: async (
+			c,
+			builderId: string,
+			context: RunContext,
+			binding: import("../factory/intake.js").SessionBinding,
+		): Promise<void> => {
 			requireServiceFor(c, "call");
 			const builder = c.vars.sessions.get(builderId),
 				profile = c.vars.profile;
@@ -2942,6 +2947,9 @@ export const user = actor({
 					role: "builder",
 					planner: true,
 					payer: run.payer,
+					// The repository is reached as the item's builder reached it: the issue's installation, or the GitLab project.
+					...(binding.issue && { issue: binding.issue }),
+					...(binding.gitlab && { gitlab: binding.gitlab }),
 					effort: run.effort ?? undefined,
 					hostedSize: builder.hostedSize,
 				},

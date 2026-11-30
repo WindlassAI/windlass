@@ -1430,17 +1430,19 @@ function useAllowHost(view: ItemView | null): AllowHostContext | null {
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const sessionId = view?.sessionId ?? "";
+	const hostSessions = view?.blockedHostSessions;
 	const several = (view?.repositories?.length ?? 1) > 1;
 	const repositoryId = view?.repository.id ?? null;
 	const allow = useCallback(
 		async (host: string) => {
 			try {
-				return await client.session(auth, sessionId).allowHost(host);
+				// Allowed where it was blocked: a planner's or reviewer's sandbox takes it, not the idle builder's.
+				return await client.session(auth, hostSessions?.[host] ?? sessionId).allowHost(host);
 			} catch (failure) {
 				throw new Error(explain(failure));
 			}
 		},
-		[client, auth, sessionId, explain],
+		[client, auth, sessionId, hostSessions, explain],
 	);
 	return useMemo(
 		() => (several || !sessionId || repositoryId === null ? null : { allow, repositoryId }),

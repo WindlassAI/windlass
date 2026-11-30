@@ -77,6 +77,7 @@ import {
 	type SiteJiraFiling,
 } from "./issue-intake.js";
 import type { Intake, IntakeTrigger, TrackerFiled, LinearFiling, SlackFiling } from "../factory/intake.js";
+import { sessionBinding } from "../factory/intake.js";
 import { GithubProblem, resolveBoundRepository, resolveRepository, type StoredConnection } from "../github/repos.js";
 import { githubApp } from "../github/app.js";
 import { refHead } from "../github/feature.js";
@@ -191,7 +192,7 @@ import {
 	hostedLimitsApply,
 	keptHolder,
 } from "../usage.js";
-import { createItemActor, isSessionGone, itemActor, sessionActor, type ActorClient } from "./internal.js";
+import { createItemActor, isRefusal, isSessionGone, itemActor, sessionActor, type ActorClient } from "./internal.js";
 import type { TurnAnswer, TurnRelease, TurnRequest } from "./session-inbox.js";
 import { itemMachines, launchPlace, machineModelLists } from "./user-machines.js";
 import type { ItemMeta } from "./work-item.js";
@@ -573,12 +574,6 @@ async function mergeItem(c: ItemsCtx, uid: string, id: string, reviewedHead: str
 	return view;
 }
 
-/** Whether a call was refused in words for the person (a `UserError`, of this actor or another), so nothing was done. */
-function refused(error: unknown): boolean {
-	const { group, code } = (typeof error === "object" && error !== null ? error : {}) as Record<string, unknown>;
-	return group === "user" && code !== "internal_error";
-}
-
 /**
  * An API action, once per key. The key is kept before the item is asked, since the item is another
  * actor: an attempt whose outcome never came back may have acted, so its key answers with the item as
@@ -609,7 +604,7 @@ async function apiAct(c: ItemsCtx, uid: string, id: string, asked: ApiAction, ke
 			try {
 				return await run();
 			} catch (error) {
-				if (refused(error))
+				if (isRefusal(error))
 					await c.db.execute("DELETE FROM api_action_keys WHERE key = ?", submission.key).catch(() => undefined);
 				throw error;
 			}
@@ -1147,10 +1142,7 @@ async function makeItem(
 ): Promise<ItemSummary> {
 	const input = cleanItemInput(raw);
 	const { github, linear, gitlab, jira, slack, schedule, webhook } = intake ?? {};
-	// The GitLab project an item is filed on: its issue's, or the one a webhook is bound to (which has no issue).
-	const onGitlab = gitlab
-		? { project: gitlab.project, iid: gitlab.iid }
-		: webhook?.project && { project: webhook.project, iid: "" };
+	const { issue, gitlab: onGitlab } = sessionBinding({ github, gitlab, webhook });
 	// An issue proposes a feature in its own repository only: a sibling needs the owner's own filing.
 	if (intake && input.repositories)
 		throw new UserError("An issue files a feature in its own repository only.", { code: "bad_input" });
@@ -1167,7 +1159,6 @@ async function makeItem(
 			? githubItemId(uid, submission.key)
 			: `i_${submission ? hex16(`${uid}\n${submission.key}`) : randomBytes(8).toString("hex")}`);
 	const sessionId = itemSessionId(itemId);
-	const issue = github && { number: github.origin.issue.number, installationId: github.installationId };
 	const context: RunContext =
 		child?.context ??
 		(await savedContext(c, profile, `${onGitlab ? "gitlab" : "github"}:${input.repository.id}`, makeSession));
@@ -1194,7 +1185,7 @@ async function makeItem(
 		role,
 		repository: input.repository,
 		title: input.title,
-		issue,
+		...(issue && { issue }),
 		...(onGitlab && { gitlab: onGitlab }),
 	};
 	let summary: ItemSummary;
