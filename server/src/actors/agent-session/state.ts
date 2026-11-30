@@ -275,6 +275,8 @@ export interface ActiveTurn {
 	published?: boolean;
 	/** The agent's requests to publish or push that are being handled: the turn does not close under a push. */
 	publishes: Set<Promise<string>>;
+	/** The agent's Windlass host calls of `publish` in this turn, counted against `PUBLISH_LIMIT` (over MCP the server counts). */
+	publishCalls?: number;
 	/** True once the turn was stopped because its user's sandbox time for the day is used up: its sandbox is suspended when it has closed. */
 	outOfTime?: boolean;
 	// A push after pushedAtStart counts as work even when the agent left a clean tree.

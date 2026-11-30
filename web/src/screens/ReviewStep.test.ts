@@ -13,7 +13,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockClient, type MockClient } from "../api/mock";
 import { PlatformPrompts, platformPromptLabel, Turn } from "../components/Blocks";
-import { AGENT_PUSH_MEANS, PublishUnaskedCheck, REVIEWER_PUBLISHES_NOTHING } from "../components/PullRequest";
+import {
+	AGENT_PUSH_MEANS,
+	PUBLISH_UNASKED_ALSO,
+	PublishUnaskedCheck,
+	REVIEWER_PUBLISHES_NOTHING,
+} from "../components/PullRequest";
 import { PUBLISH_FOR_SESSION_MEANS, PUBLISH_UNASKED_LABEL } from "../../../server/src/agent-publish.js";
 import { saveAuth } from "../lib/authStore";
 import { ZERO_USAGE, type TurnView } from "../lib/timeline";
@@ -295,7 +300,7 @@ describe("what the agent's own push does on GitHub", () => {
 			expect((host.querySelector("input") as HTMLInputElement | null)?.checked).toBe(checked);
 			expect(host.querySelector(".check-name")?.textContent).toBe(`${PUBLISH_UNASKED_LABEL} `);
 			expect(host.querySelector(".info-dot")?.getAttribute("aria-label")).toBe(
-				`${PUBLISH_FOR_SESSION_MEANS} ${AGENT_PUSH_MEANS}`,
+				`${PUBLISH_UNASKED_ALSO} ${PUBLISH_FOR_SESSION_MEANS} ${AGENT_PUSH_MEANS}`,
 			);
 		}
 	});

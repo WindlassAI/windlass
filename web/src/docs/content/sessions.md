@@ -157,7 +157,7 @@ The agent can also ask to publish. It then asks **Allow the agent to open a pull
 
 **Allow for this session** turns on **Let the agent publish without asking**, under **Pull request** in the session panel, where you can turn it off again. You can also turn it on when you start the agent, under **Before the agent starts**. It holds for this session only: a new session asks again.
 
-> **Note** With it on, a program in the sandbox could also open a pull request from this session's branch in your name. It cannot merge it or touch another branch.
+> **Note** With it on, a program in the sandbox could open or update a pull request from this session's branch in your name, with its own title and description, which starts the repository's CI. It cannot merge it or touch another branch. An @mention in a pull request you were not asked about notifies nobody. The agent can publish at most 5 times a turn.
 
 > **Note** Before it pushes, the platform looks for the values of your saved secrets in the changes. If it finds one, nothing is pushed, and it names the files.
 

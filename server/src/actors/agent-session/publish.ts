@@ -19,7 +19,11 @@ import {
 	agentPushedLine,
 	pushedForAgent,
 	fetchedForAgent,
+	PUBLISH_LIMIT,
+	PUBLISH_TOOL,
+	unmention,
 } from "../../agent-publish.js";
+import { overLimit } from "../../platform-tools.js";
 import { describeError } from "../../auth.js";
 import { config } from "../../config.js";
 import {
@@ -618,6 +622,15 @@ export async function agentPublish(
 ): Promise<string> {
 	const turn = active.number;
 	const said = (line: string) => callLine(request.via, line);
+	// Over MCP the server counted the call already (platform-tools.ts, `MCP_LIMITS`); a Windlass host call is counted here.
+	if (request.via !== "mcp") {
+		active.publishCalls = (active.publishCalls ?? 0) + 1;
+		if (active.publishCalls > PUBLISH_LIMIT) {
+			const refused = overLimit(PUBLISH_TOOL, PUBLISH_LIMIT, true);
+			note(c, turn, "warn", refused.said);
+			return refused.told;
+		}
+	}
 	const repo = meta.repo;
 	const app = githubApp();
 	if (repo?.provider === "gitlab") return "Use push for this repository. The work item opens its GitLab merge request.";
@@ -648,7 +661,13 @@ export async function agentPublish(
 	c.vars.publishing = true;
 	try {
 		let allowed: PublishAllowed = "unasked";
-		if (meta.publishUnasked !== true) {
+		let message = checked.message;
+		if (meta.publishUnasked === true) {
+			// Pressed Stop: nothing goes out after it, as a question would have been withdrawn.
+			if (active.stopping || active.closed || withdrawn.aborted) return PUBLISH_WITHDRAWN;
+			// Nobody read this text: it mentions nobody.
+			message = { ...message, title: unmention(message.title), body: unmention(message.body) };
+		} else {
 			const open = meta.pull && (meta.pull.state === "open" || meta.pull.state === "draft") ? meta.pull : null;
 			const words = publishQuestionWords({
 				repository: `${repo.owner}/${repo.name}`,
@@ -687,7 +706,7 @@ export async function agentPublish(
 				branch,
 				pull: meta.pull ?? null,
 				pushed: meta.pushedHead ?? null,
-				message: checked.message,
+				message,
 				retitle: true,
 				evidence: await evidenceOf(c, meta, turn),
 			});

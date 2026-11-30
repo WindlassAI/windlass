@@ -6764,10 +6764,18 @@ async function githubChecks(
 						),
 					`the launched turn says ${plain(lines(third.watch, four.turn))}`,
 				);
+				// A turn may publish at most five times, unasked too: the sixth is refused.
+				const { overLimit } = await import("../server/src/platform-tools.js");
+				const many = await third.watch.conn.prompt({ text: "Publish again and again (publish) (publish-many)" });
+				await third.watch.untilEnded(many.turn);
+				assert(
+					lines(third.watch, many.turn).includes(overLimit("publish", 5, true).said),
+					`the sixth publish was not refused: ${plain(lines(third.watch, many.turn))}`,
+				);
 				// The panel can turn it off again.
 				const off = await sessionOf(alice, third.session.id).setPublishUnasked({ unasked: false });
 				assert(off.publishUnasked === false, "the panel did not turn it off");
-				return "allowed for the session, then unasked; a new session asked and declined; launched on, unasked";
+				return "allowed for the session, then unasked; a new session asked and declined; launched on, unasked, the sixth refused";
 			} finally {
 				for (const watch of watches) await watch.conn.dispose().catch(() => undefined);
 				for (const id of created)

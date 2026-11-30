@@ -4,7 +4,7 @@
 import { errorText } from "../util.js";
 import { digest } from "../sandbox/snapshot-key.js";
 import { actor, event, UserError } from "rivetkit";
-import { PUBLISH_SESSION } from "../agent-publish.js";
+import { PUBLISH_SESSION, publishUnaskedNote, publishUnaskedProblem } from "../agent-publish.js";
 import { CODEX_MODE, readStored } from "../contract/profiles.js";
 import { db } from "rivetkit/db";
 import {
@@ -2852,13 +2852,12 @@ export const agentSession = actor({
 			const meta = liveMeta(c);
 			if (typeof input !== "object" || input === null || typeof input.unasked !== "boolean")
 				throw new UserError("Say whether the agent may publish without asking.", { code: "bad_input" });
-			if (!meta.repo)
-				throw new UserError(
-					"This agent does not work on a repository of your GitHub connection, so it has nowhere to publish to.",
-					{ code: "publish_blocked" },
-				);
-			if (input.unasked && !capabilitiesOf(meta.harness).platformTools.includes("publish"))
-				throw new UserError("This agent has no publish tool. Publish from the panel.", { code: "publish_blocked" });
+			const problem = publishUnaskedProblem({
+				repo: meta.repo ?? null,
+				item: !!meta.origin,
+				publishTool: capabilitiesOf(meta.harness).platformTools.includes("publish"),
+			});
+			if (problem !== null) throw new UserError(problem, { code: "publish_blocked" });
 			const active = c.vars.turn;
 			// A request that is being asked about is allowed by turning this on, as by its own "Allow for this session".
 			const asked =
@@ -2871,14 +2870,7 @@ export const agentSession = actor({
 				asked.answer({ choice: PUBLISH_SESSION });
 			} else if ((meta.publishUnasked === true) !== input.unasked) {
 				meta.publishUnasked = input.unasked;
-				note(
-					c,
-					meta.turns,
-					"info",
-					input.unasked
-						? "You let the agent publish this session's work without asking, in the session's panel."
-						: "You turned off publishing without asking in the session's panel: the agent's next request to publish is put to you.",
-				);
+				note(c, meta.turns, "info", publishUnaskedNote(input.unasked));
 			}
 			publish(c);
 			await persist(c);

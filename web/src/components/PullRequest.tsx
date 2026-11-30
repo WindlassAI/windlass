@@ -64,6 +64,9 @@ function More({ children }: { children: string }) {
 	);
 }
 
+/** Names the question's answer that turns the setting on, so the two are known for one. */
+export const PUBLISH_UNASKED_ALSO = '"Allow for this session", when the agent asks to publish, turns this on too.';
+
 /**
  * The setting itself, in the launch form and the panel: on or off, in one line, with what it lets a
  * program in the sandbox do, and what the agent's own push does, behind an ⓘ.
@@ -80,7 +83,8 @@ export function PublishUnaskedCheck({
 	return (
 		<Check checked={checked} disabled={disabled} onChange={on => onChange(on)}>
 			<span className="check-name">
-				{PUBLISH_UNASKED_LABEL} <More>{`${PUBLISH_FOR_SESSION_MEANS} ${AGENT_PUSH_MEANS}`}</More>
+				{PUBLISH_UNASKED_LABEL}{" "}
+				<More>{`${PUBLISH_UNASKED_ALSO} ${PUBLISH_FOR_SESSION_MEANS} ${AGENT_PUSH_MEANS}`}</More>
 			</span>
 		</Check>
 	);

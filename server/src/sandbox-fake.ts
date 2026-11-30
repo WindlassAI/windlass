@@ -1717,6 +1717,12 @@ export class FakeWindlass implements Windlass {
 						const output = await Promise.resolve(run(call, signal ?? new AbortController().signal)).catch(
 							() => "The platform could not handle this call.",
 						);
+						// "(publish-many)": five more publishes, one more than a turn may ask for (agent-publish.ts, `PUBLISH_LIMIT`).
+						if (name === "publish" && text.includes("(publish-many)"))
+							for (let n = 1; n <= 5; n++)
+								await Promise.resolve(
+									run({ ...call, callId: `${call.callId}_${n}` }, signal ?? new AbortController().signal),
+								);
 						emit({
 							type: "tool.settled",
 							v: 1,

@@ -383,8 +383,14 @@ panel's own code and per-step tokens (`server/src/github/publish.ts`). The tools
   It is per session, not saved with the repository: it is a permission given to an agent, and saved per
   repository it would hold for later sessions nobody decided it for. The accepted risk, said where it is chosen
   (`PUBLISH_FOR_SESSION_MEANS`, `server/src/agent-publish.ts`): an agent's commands run directly in the sandbox and
-  can make the call in its name, so with it on a program there could open or update a pull request from the
-  session's branch in the user's name. It cannot merge, and cannot touch another branch. `push` and `fetch_base`
+  can make the call in its name, so with it on a program there could commit and push the workspace to the
+  session's branch, open a pull request into the session's base (not a draft) or retitle and rewrite the open
+  one, in the user's name, and so start the repository's pull-request CI. It cannot pick another branch, base,
+  fork or repository, mark a draft ready, request reviewers or merge. On that path a zero-width space follows
+  each "@" that starts a mention in the title and description (`unmention`), so text nobody read notifies
+  nobody; a request the user allowed goes as written. A turn may publish at most `PUBLISH_LIMIT` (5) times, by
+  either transport, and refused calls count. Launch and the panel refuse the switch for a work item's session
+  and an agent without `publish` (`publishUnaskedProblem`). `push` and `fetch_base`
   are never asked about, since a forged one only pushes the workspace (which the command could change anyway) to
   the session's branch. That is from reading the connection's design; a forged host call has not been tried.
   Work items never ask: their agent has no `publish` tool, and the item's own step publishes.

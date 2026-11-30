@@ -89,12 +89,16 @@ const HOST_CALL_LIMIT_SECONDS = 3600;
  * What the model reads about the tool. Windlass's list shows the first sentence, at most 160
  * characters; the rest is there when the model looks the tool up.
  */
+/** How many publishes one turn may ask for, by either transport (agent-session/publish.ts, platform-tools.ts `MCP_LIMITS`). */
+export const PUBLISH_LIMIT = 5;
+
 const DESCRIPTION = [
 	"Publish this session's work to GitHub: commit and push it to the session's own branch and open or update the session's pull request.",
 	"You have no GitHub credential and `git push` does not work here: this tool and `push` are the only ways to get the work out, and the platform that runs this session does the work.",
 	"It commits whatever is uncommitted in the workspace with your commit message, pushes the session's branch (the platform names it; you cannot choose another, and never the repository's default branch), and opens a pull request into the branch the session started from, with your title and description.",
 	"When the session's pull request is open already, it pushes to that one and gives it the title and description of this call.",
 	"The user may be asked to allow it first, which can take minutes: wait for the result.",
+	`At most ${PUBLISH_LIMIT} times a turn.`,
 	"The result says what was published and gives the pull request's address, or says why nothing was published. Tell the user what it says, and do not try another way to publish.",
 ].join(" ");
 
@@ -819,14 +823,44 @@ export const PUBLISH_DENY = "deny";
 
 /**
  * What allowing the rest of the session lets happen, said where that is chosen: a command in the sandbox
- * can make the call in the agent's name, so with nobody asked it can publish too. The branch is the
- * session's own and merging is the person's, so that is the most it can do.
+ * can make the call in the agent's name, so with nobody asked it can publish too. The branch and base are
+ * the session's, merging is the person's, and mentions in what nobody read are neutralised (`unmention`).
  */
 export const PUBLISH_FOR_SESSION_MEANS =
-	"Allowed for this session, a program in the sandbox could also open a pull request from this session's branch in your name, but not merge it or touch another branch.";
+	"With it on, a program in the sandbox could open or update a pull request from this session's branch in your name, with its own title and description, which starts the repository's CI. It cannot merge it or touch another branch, and its @mentions notify nobody.";
 
 /** The switch's name, in the launch form and the session's panel. */
 export const PUBLISH_UNASKED_LABEL = "Let the agent publish without asking";
+
+/** Why a session cannot have the switch on, or null where it can. Launch and the panel ask the same. */
+export function publishUnaskedProblem(session: {
+	repo: { provider?: string } | null;
+	item: boolean;
+	publishTool: boolean;
+}): string | null {
+	if (session.item || session.repo?.provider === "gitlab")
+		return "A work item's own steps publish its work: its agent never asks to publish.";
+	if (!session.repo) return NOWHERE_TO_PUBLISH;
+	if (!session.publishTool) return "This agent has no publish tool. Publish from the panel.";
+	return null;
+}
+
+export const NOWHERE_TO_PUBLISH =
+	"This agent does not work on a repository of your GitHub connection, so it has nowhere to publish to.";
+
+/** The timeline's line when the panel turns the switch on or off. */
+export const publishUnaskedNote = (unasked: boolean) =>
+	unasked
+		? "You let the agent publish this session's work without asking, in the session's panel."
+		: "You turned off publishing without asking in the session's panel: the agent's next request to publish is put to you.";
+
+/**
+ * Text nobody was asked about, made to mention nobody on GitHub: a zero-width space after each "@" that
+ * starts a user or team mention, so GitHub links and notifies no one. It reads the same.
+ */
+export function unmention(text: string): string {
+	return text.replace(/(^|[^\w`])@(?=[A-Za-z0-9])/g, "$1@\u200b");
+}
 
 /** Said in the timeline of each push, fetch and publish that came over MCP (`TurnPublishRequest.via`). */
 export const MCP_CALL_WORDS =
@@ -864,7 +898,7 @@ export function publishQuestionWords(input: PublishQuestionInput): {
 				: "The platform commits what is uncommitted in the workspace with this message, pushes it to the session's branch, and opens the pull request under this title and description.",
 			"What is in the workspace and not yet at GitHub goes there as it is: Changes, in the session's panel, lists it.",
 			"The agent is given no GitHub access: the platform pushes, and tells the agent the pull request's address.",
-			PUBLISH_FOR_SESSION_MEANS,
+			`"Allow for this session" turns on "${PUBLISH_UNASKED_LABEL}" in the session's panel. ${PUBLISH_FOR_SESSION_MEANS}`,
 		],
 		choices: [
 			{ id: PUBLISH_ONCE, label: "Allow once", approve: true, remembers: null },
