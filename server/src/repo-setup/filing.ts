@@ -28,11 +28,30 @@ export interface AcceptedDraft {
 	score: Judgment;
 	files: Map<string, string>;
 	decisions: NoteDecision[];
-	skills: Map<string, "ran" | "static only">;
+	/** Skills that passed the static checks ("pending") and, after `checkSetupFiling`, their smoke check ("ran"). */
+	skills: Map<string, "pending" | "ran">;
 	/** A draft or revision was filed over MCP, so any process in the sandbox may have filed it (review.ts). */
 	draftOverMcp?: true;
 	/** The review was filed over MCP, so any process in the sandbox may have filed it (review.ts). */
 	reviewOverMcp?: true;
+}
+export const UNRUNNABLE_CHECK =
+	"Its Check is not a read-only path check the platform can run (test -f, test -d, test -e or ls -- with a repository path), so it could not be verified.";
+
+/** Records why a proposed skill was dropped, on its preview as well. */
+export function dropSkill(
+	stats: SkillFiling | undefined,
+	list: "staticallyRejected" | "droppedBySmoke",
+	path: string,
+	reason: string,
+) {
+	if (!stats) return;
+	stats[list].push({ path, reason });
+	for (const proposal of stats.proposals)
+		if (proposal.path === path) {
+			proposal.outcome = "dropped";
+			proposal.reason = reason;
+		}
 }
 /**
  * A filing refused with a reason that quotes what was filed (the agent is answered with it) and, while notes are
@@ -274,7 +293,11 @@ export function validateDraft(args: unknown, ctx: DraftContext, stats?: SkillFil
 			throw Error("File each guide once.");
 		seen.add(f.path);
 		const skill = skillPath.exec(f.path)?.[1];
-		const rejectSkill = (reason: string) => stats?.staticallyRejected.push({ path: String(f.path), reason });
+		const rejectSkill = (reason: string) => dropSkill(stats, "staticallyRejected", String(f.path), reason);
+		if ((skill || f.kind === "skill") && ctx.request.skills === false) {
+			rejectSkill("Skills are turned off on this server.");
+			continue;
+		}
 		if (skill || f.kind === "skill") {
 			if (++skillCount > 5) throw Error("Use at most five skill files.");
 			if (!skill || f.kind !== "skill") {
@@ -323,11 +346,13 @@ export function validateDraft(args: unknown, ctx: DraftContext, stats?: SkillFil
 			return cited.some(c => c.ref.line === line && citedInvocation(command, c.proof));
 		});
 		const headerEnd = skill ? skillHeaderEnd(proposed, skill) : -1;
-		if (skill && (headerEnd < 0 || issues.length)) {
+		if (skill && (headerEnd < 0 || issues.length || !command)) {
 			rejectSkill(
 				headerEnd < 0
 					? "Supply matching YAML name and description and nonempty When to use, Steps and Check sections."
-					: `Line ${issues[0].line}: ${withheld ? issues[0].kind : issues[0].message}`,
+					: issues.length
+						? `Line ${issues[0].line}: ${withheld ? issues[0].kind : issues[0].message}`
+						: UNRUNNABLE_CHECK,
 			);
 			continue;
 		}
@@ -403,7 +428,7 @@ export function validateDraft(args: unknown, ctx: DraftContext, stats?: SkillFil
 				rejectSkill(skillIssue);
 				continue;
 			}
-			skills.set(path, "static only");
+			skills.set(path, "pending");
 		} else {
 			if (refused.length) {
 				const listed = (lines: string[]) =>

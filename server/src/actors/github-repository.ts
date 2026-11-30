@@ -1,4 +1,5 @@
 /** githubRepository[repositoryId]. Every action requires the platform service credential. */
+import { config } from "../config.js";
 import type { GithubId } from "../contract.js";
 import type { IssueFiling } from "../factory/intake.js";
 import type { GithubUser } from "../github/app.js";
@@ -113,6 +114,8 @@ export const githubRepository = actor({
 		},
 		internalGuideCheck: async (c, installation: GithubId, base: string, head: string, pull: boolean) => {
 			requireServiceFor(c, "call");
+			// Without Repo setup on this deployment there is no guide check to post.
+			if (!config.repoSetup) return;
 			const enabled = async () =>
 				!!(await c.db.execute("SELECT 1 FROM guide_settings WHERE enabled=1 AND installation=?", String(installation)))
 					.length;

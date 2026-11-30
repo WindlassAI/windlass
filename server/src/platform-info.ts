@@ -104,6 +104,7 @@ export async function platformInfo(): Promise<PlatformInfo> {
 			platformUrl: config.machines.publicUrl,
 		};
 	if (billing()) info.billing = { plans: PLAN_LIST };
+	if (config.repoSetup) info.repoSetup = true;
 	if (config.items)
 		info.items = {
 			reviewer: config.factory.reviewer,

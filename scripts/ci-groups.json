@@ -437,6 +437,9 @@
         "server/src/import/**",
         "scripts/export-*.ts",
         "scripts/import-*.ts",
+        "scripts/machine-orphans-check.ts",
+        "server/src/{engine-actors,machine-orphans}.ts",
+        "server/src/machines/orphans.ts",
         "scripts/{check-listeners,check-cleanup,check-wait,login-http}.ts",
         "scripts/check-secret.ts",
         "server/src/{registry,auth,tokens}.ts",
@@ -454,6 +457,7 @@
         "export-coverage": "tsx --test ../scripts/export-coverage-check.ts",
         "export-tables": "tsx --test ../scripts/export-tables-check.ts",
         "export-run": "tsx --test ../scripts/export-run-check.ts",
+        "machine-orphans": "tsx --test ../scripts/machine-orphans-check.ts",
         "export-e2e": "tsx ../scripts/export-e2e.ts",
         "import-hold": "tsx --test ../scripts/import-hold-check.ts",
         "import-hold-e2e": "tsx ../scripts/import-hold-e2e.ts"

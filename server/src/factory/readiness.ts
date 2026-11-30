@@ -72,14 +72,30 @@ export interface SetupReport {
 	passed: number;
 	findings: Finding[];
 }
+/**
+ * The step a running setup is on: opening the sandbox and checkout (install), judging the saved
+ * setup and checks without drafting (checks), the read-only wiring pass (learn), and drafting,
+ * reviewing and publishing the guides (guide).
+ */
+export const SETUP_PROGRESS = ["install", "checks", "learn", "guide"] as const;
+export type SetupProgress = (typeof SETUP_PROGRESS)[number];
 export interface RepositoryReadiness {
 	builds?: { passed: number; total: number; setupPassed: number };
 	switchNote?: string;
 	ciReadFailed?: boolean;
 	latest: SetupReport | null;
 	run: "new" | "running" | "finished";
+	/** While `run` is "running": the step it is on, once the session has said. */
+	phase: SetupProgress | null;
 	weekly: boolean;
+	/** What to show: a failed read of the default branch for this page, else `runError`. */
 	error: string | null;
+	/**
+	 * The latest setup run's own error once it has ended: refused (nothing pays, isolation refused), interrupted, or a
+	 * push that may not have completed. Null while it runs, when it finished without one, or when none has run. A page
+	 * that could not read the default branch still has the run's outcome here.
+	 */
+	runError: string | null;
 	diagnosis?: import("../repo-setup/types.js").SetupDiagnosis;
 }
 
