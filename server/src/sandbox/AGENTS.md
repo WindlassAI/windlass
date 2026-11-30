@@ -34,7 +34,7 @@ Turns and harnesses
 - `./acp.ts` is one end of a JSON-RPC 2.0 ACP connection, independent of Docker and sessions.
 - `./acp-options.ts` reads model, effort and mode choices out of ACP config options.
 - `./codex-modes.ts` lists Codex session modes per profile and refuses sandbox escapes on `docker-windlass-sandbox`.
-- `./platform-checks.ts` runs a repository's saved checks between prompts for harnesses whose `checks` is `"platform"`.
+- `./platform-checks.ts` runs a repository's saved checks between prompts for harnesses whose `checks` is `"platform"`, in its own command sandbox where the agent's commands are in one (`isolatedCommand`); `./platform-checks.test.ts` holds the sandbox's binds and the snapshot. `scripts/codex-check-sandbox-check.mjs` drives it against the Codex image.
 - `./platform-steps.ts` counts tool calls as steps for harnesses whose `steps` is `"platform"`.
 - `./hosted-keys.ts` maps a Settings-key or plan placeholder into each harness's environment variables (`windlassPlanEnv` for Windlass on the ChatGPT plan).
 - `./demo.ts` holds scripted demo scenarios (`WINDLASS_ACP_SCRIPT`); no model is called.

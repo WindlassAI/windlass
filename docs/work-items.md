@@ -284,8 +284,13 @@ as well as an item's:
   turn ends `unresolved` (`not_started`). Steering is refused while checks run (the message waits for the
   next prompt), and stopping the turn stops the running check.
 - **Codex on `docker-windlass-sandbox`** runs each check in the platform's command sandbox (`isolated`,
-  `isolatedCommand`): the workspace and the image's toolchain, no network, no inherited environment, as Codex's
-  own commands there. Where that sandbox cannot start, each check that applies is recorded as not started.
+  `isolatedCommand`), which allows it no more than Codex's sandbox allows its own commands: no network, no
+  inherited environment, no other process, `/etc` and the agent's home read-only (its credential files hidden),
+  and writes only to the workspace (not `.git`, `.agents`, `.codex`, `.aws`) and a fresh `/tmp`. Where that sandbox
+  cannot start, each check that applies is recorded as not started.
+- **What changed** is read with the platform's own workspace git (`snapshotScript`): a private copy of the
+  repository, its index and its files, under the platform's own configuration. A workspace `.git/config` that
+  defines a filter, a driver or another program is refused rather than run, and then every check runs.
 - **The record.** What happened is handed to the session as the events Windlass records of its gate
   (`snapshot.taken`, `checks.finished` with `evidence`, `synthetic.appended` of origin `check_report`,
   `step.started`, `execution.succeeded` with `verification`; `RunTurnInput.onChecks`), which the turn's
