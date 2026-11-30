@@ -97,5 +97,6 @@ export const userSpec = defineSpec({
 		billing_checkout: { class: "transient" },
 		billing_event: { class: "keep" },
 		billing_usage: { class: "queue", note: "Rows with sent = 0 are reported to the payment provider." },
+		import_hold: { class: "transient", note: "Set by an import until it is released (import/hold.ts)." },
 	},
 });
