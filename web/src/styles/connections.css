@@ -955,8 +955,12 @@ h3.conn-agent {
 }
 
 /* Plan and key rows on Connections: the state column wide enough for a plan's limit, and no hover on rows that are not links. */
+/* Every plan and key row has the same columns, so their states and actions line up whatever actions a row has. */
 .connections .provider-row {
-	grid-template-columns: minmax(0, 1fr) 160px auto;
+	grid-template-columns: minmax(0, 1fr) 132px 264px;
+}
+.connections .provider-row .provider-actions {
+	justify-content: flex-end;
 }
 .connections .provider-row:hover {
 	background: none;
