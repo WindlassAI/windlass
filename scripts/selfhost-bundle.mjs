@@ -24,6 +24,7 @@ export const kitFiles = [
 	"init-env.sh",
 	"backup.sh",
 	"data-disk.sh",
+	"export.sh",
 	"restore.sh",
 	"offsite.sh",
 	"drill.sh",

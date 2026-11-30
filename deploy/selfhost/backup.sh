@@ -245,7 +245,7 @@ publish "$work/sum" "$name.sha256"
 
 if [[ -z ${SELFHOST_BACKUP_BUCKET:-} ]]; then
   step=retention
-  find "$store" -maxdepth 1 -type f -printf '%f\n' | retention_plan "$keep_hours" "$keep_daily" "$keep_weekly" "$keep_min" > "$work/drop"
+  find "$store" -maxdepth 1 -type f -name 'engine-*' -printf '%f\n' | retention_plan "$keep_hours" "$keep_daily" "$keep_weekly" "$keep_min" > "$work/drop"
   while IFS= read -r old; do
     rm -f -- "$store/$old" "$store/$old.sha256" "$store/$old.offsite"
   done < "$work/drop"

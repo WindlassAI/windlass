@@ -14,7 +14,7 @@ export const userSpec = defineSpec({
 		sessions: {
 			class: "keep",
 			clear: ["launch_until", "launch_claim", "disconnect_pending"],
-			note: "The session index; summary is kept so the list renders before sessions wake.",
+			note: "The session index; summary is kept so the list renders before sessions wake. changed is when the session last reported, for an export that skips untouched sessions.",
 		},
 		github: { class: "keep", note: "Installation metadata only, no token." },
 		github_nonce: { class: "transient" },
@@ -32,7 +32,7 @@ export const userSpec = defineSpec({
 		setup_weekly_read: { class: "keep" },
 		launch_counter: { class: "keep", note: "Must only grow." },
 		backup_removal: { class: "queue", handles: ["schedule_id"] },
-		usage_entry: { class: "keep" },
+		usage_entry: { class: "keep", appendOnly: "id" },
 		usage_start: { class: "live" },
 		usage_hold: { class: "live" },
 		kept_sandbox: { class: "live" },

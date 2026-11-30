@@ -16,6 +16,9 @@ import {
 import type { Registry } from "../registry.js";
 import type { HasClient } from "./internal.js";
 import { replyGitlabUnlinked, resolveFiler } from "./issue-intake.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import { gitlabInboxSpec } from "../export/specs/integrations.js";
 
 const refusals = new AddressBudget(config.httpLimits.webhookRefusals);
 const refuse = (request: Request, status: number) => {
@@ -194,6 +197,9 @@ export const gitlabInbox = actor({
 	createVars: () => ({ writing: Promise.resolve() as Promise<unknown>, draining: false }),
 	onWake: runDrain,
 	actions: {
+		internalExportSchema: c => exportSchema(c, gitlabInboxSpec),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, gitlabInboxSpec, { table, after, options }),
 		internalReceive: async (c, binding: string, d: GitlabDelivery): Promise<"stored" | "duplicate" | "busy"> => {
 			requireServiceFor(c, "call");
 			if (c.key.length !== 2 || d.projectId !== c.key[1]) throw new Error("Wrong GitLab inbox.");

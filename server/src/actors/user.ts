@@ -393,6 +393,9 @@ import {
 import { boundedText, type UserVars, type UserCtx } from "./user/state.js";
 import { chatgptPlan, modelInput, modelsOf, signinActions, writeActorProfile, type ModelsCtx } from "./user/signin.js";
 import { readUsage, sizesOf, queueOverageReport, usageActions } from "./user/usage.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import { userSpec } from "../export/specs/user.js";
 export { itemSharing, readUsage } from "./user/usage.js";
 
 export const DEFAULT_TITLE = "New agent";
@@ -436,12 +439,13 @@ function broadcastSessions(c: UserCtx): void {
 
 async function storeSession(c: UserCtx, summary: SessionSummary, submission: Submission | null = null): Promise<void> {
 	await c.db.execute(
-		"INSERT INTO sessions (id, created_at, summary, key, sent) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET summary = excluded.summary",
+		"INSERT INTO sessions (id, created_at, summary, key, sent, changed) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET summary = excluded.summary, changed = excluded.changed",
 		summary.id,
 		summary.createdAt,
 		JSON.stringify(summary),
 		submission?.key ?? null,
 		submission?.sent ?? null,
+		Date.now(),
 	);
 }
 
@@ -458,9 +462,10 @@ async function storeReport(c: UserCtx, summary: SessionSummary, checkedAt = 0): 
 	}
 	c.vars.sessions.set(summary.id, summary);
 	await c.db.execute(
-		"UPDATE sessions SET summary = ?, launch_until = ? WHERE id = ?",
+		"UPDATE sessions SET summary = ?, launch_until = ?, changed = ? WHERE id = ?",
 		JSON.stringify(summary),
 		c.vars.launchUntil.get(summary.id) ?? null,
+		Date.now(),
 		summary.id,
 	);
 	broadcastSessions(c);
@@ -2178,6 +2183,8 @@ export const user = actor({
 				["api_token", "window_count", "INTEGER NOT NULL DEFAULT 0"],
 				["items", "changed", "INTEGER NOT NULL DEFAULT 0"],
 				["sessions", "launch_claim", "INTEGER"],
+				// When the session last reported to this index: an export can skip a session that has not since its last run.
+				["sessions", "changed", "INTEGER"],
 				["setup_command", "snapshot_connection", "INTEGER"],
 				["model_provider", "windlass_models", "TEXT"],
 				...MODEL_PLAN_COLUMNS,
@@ -2340,6 +2347,9 @@ export const user = actor({
 	},
 
 	actions: {
+		internalExportSchema: c => exportSchema(c, userSpec),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, userSpec, { table, after, options }),
 		[RETRY_DISCONNECT]: async (c, attempt = 1): Promise<void> => {
 			if (!c.scheduledFire) throw new UserError("This action is internal.", { code: "forbidden" });
 			const [pending] = await c.db.execute<{ gen: number; disconnect_job: string | null }>(

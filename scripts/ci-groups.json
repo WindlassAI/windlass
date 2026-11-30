@@ -430,12 +430,15 @@
       }
     },
     "export": {
-      "timeout": 10,
+      "timeout": 15,
       "paths": [
+        "server/src/export.ts",
         "server/src/export/**",
-        "scripts/export-*-check.ts",
+        "scripts/export-*.ts",
+        "scripts/{check-listeners,check-cleanup,check-wait,login-http}.ts",
         "scripts/check-secret.ts",
-        "server/src/registry.ts",
+        "server/src/{registry,auth,tokens}.ts",
+        "server/src/signin/seal.ts",
         "server/src/actors/**",
         "server/src/billing/**",
         "server/src/credentials/**",
@@ -446,7 +449,10 @@
         "server/src/slack/thread.ts"
       ],
       "checks": {
-        "export-coverage": "tsx --test ../scripts/export-coverage-check.ts"
+        "export-coverage": "tsx --test ../scripts/export-coverage-check.ts",
+        "export-tables": "tsx --test ../scripts/export-tables-check.ts",
+        "export-run": "tsx --test ../scripts/export-run-check.ts",
+        "export-e2e": "tsx ../scripts/export-e2e.ts"
       }
     },
     "sandbox-docker": {

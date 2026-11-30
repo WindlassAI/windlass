@@ -4,12 +4,15 @@ import type { Registry } from "../registry.js";
 import { issueServiceToken } from "../tokens.js";
 import { actor } from "rivetkit";
 import { db } from "rivetkit/db";
-import { assertOrigin, requireServiceFor } from "../auth.js";
+import { assertOrigin, requireServiceConnection, requireServiceFor } from "../auth.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import { billingCustomersSpec } from "../export/specs/directories.js";
 
 export const billingCustomers = actor({
 	onBeforeConnect: (c, params) => {
 		assertOrigin(c);
-		requireServiceFor({ key: c.key, conn: { params } }, "billing");
+		requireServiceConnection({ key: c.key, conn: { params } }, "billing");
 	},
 	db: db({
 		onMigrate: async db => {
@@ -17,6 +20,9 @@ export const billingCustomers = actor({
 		},
 	}),
 	actions: {
+		internalExportSchema: c => exportSchema(c, billingCustomersSpec),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, billingCustomersSpec, { table, after, options }),
 		lookup: async (c, customer: string): Promise<string | null> => {
 			requireServiceFor(c, "billing");
 			const [row] = await c.db.execute<{ uid: string }>("SELECT uid FROM customers WHERE customer = ?", customer);

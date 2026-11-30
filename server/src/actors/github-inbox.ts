@@ -22,6 +22,9 @@ import { readIssue } from "../github/issues.js";
 import { githubIdKey, type Delivery } from "../github/events.js";
 import type { ActorClient } from "./internal.js";
 import { resolveFiler } from "./issue-intake.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import { githubHooksSpec, githubInboxSpec } from "../export/specs/integrations.js";
 
 // https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks
 // Redeliveries have "the same" delivery GUID. This is the inbox primary key.
@@ -717,6 +720,9 @@ export const githubInbox = actor({
 	createVars: vars,
 	onWake: runDrain,
 	actions: {
+		internalExportSchema: c => exportSchema(c, githubInboxSpec),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, githubInboxSpec, { table, after, options }),
 		internalReceive: async (c, d: Delivery): Promise<"stored" | "duplicate" | "busy"> => {
 			requireServiceFor(c, "call");
 			if (String(d.installationId) !== c.key[0] || c.key.length !== 1) throw new Error("Wrong installation inbox.");
@@ -922,6 +928,9 @@ export const githubHooks = actor({
 			void c.keepAwake(runSweep(c).catch(() => console.warn("github.webhook.sweep_failed")));
 	},
 	actions: {
+		internalExportSchema: c => exportSchema(c, githubHooksSpec),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, githubHooksSpec, { table, after, options }),
 		/** Links the user to the installations, except one removed since the list was read. Returns the ids linked.
 		 * `readAt` is when GitHub listed them all as active. Without it, any recorded removal wins. */
 		internalSetInstallations: async (c, uid: string, ids: GithubId[], readAt?: number): Promise<GithubId[]> => {

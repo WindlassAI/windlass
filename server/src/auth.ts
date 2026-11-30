@@ -97,10 +97,17 @@ export async function disconnectRevoked(
 	await Promise.all(closing);
 }
 
+/**
+ * The subject of the export's service tokens (`issueServiceToken(EXPORT_SUBJECT)`). Such a token may connect to an
+ * actor that takes internal calls, but only the export actions accept it: every other internal action refuses it.
+ */
+export const EXPORT_SUBJECT = "export";
+
 /** For the actions actors call on each other: the caller holds a service token. */
 export function requireService(c: HasCaller): void {
 	const caller = callerOf(c);
-	if (caller.kind !== "service") throw new UserError("This action is internal.", { code: "forbidden" });
+	if (caller.kind !== "service" || caller.subject === EXPORT_SUBJECT)
+		throw new UserError("This action is internal.", { code: "forbidden" });
 }
 
 /**
@@ -113,9 +120,19 @@ export function requireServiceFor(c: HasCaller, subject: string): void {
 		throw new UserError("This action is internal.", { code: "forbidden" });
 }
 
+/**
+ * For `onBeforeConnect` of an actor that only services call: a service token for `subject`, or the export's. The
+ * actions check their own subject again, so an export token reaches nothing but the export actions.
+ */
+export function requireServiceConnection(c: HasCaller, subject: string): void {
+	const caller = callerOf(c);
+	if (caller.kind !== "service" || (caller.subject !== subject && caller.subject !== EXPORT_SUBJECT))
+		throw new UserError("This action is internal.", { code: "forbidden" });
+}
+
 export function internalConnection(c: HasRequest & { key: string[] }, params: unknown) {
 	assertOrigin(c);
-	requireServiceFor({ key: c.key, conn: { params } }, "call");
+	requireServiceConnection({ key: c.key, conn: { params } }, "call");
 }
 
 /** For `canSubscribe`: true only for the actor's own user. */

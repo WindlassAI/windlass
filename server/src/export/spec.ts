@@ -25,6 +25,13 @@ export type TableRule = {
 	handles?: readonly string[];
 	/** Columns of in-flight state: cleared on import. */
 	clear?: readonly string[];
+	/**
+	 * The column by which rows are only ever added. The export reads its largest value first and pages up to it, so the
+	 * table comes out as a consistent prefix while the actor keeps writing.
+	 */
+	appendOnly?: string;
+	/** Read whole, with the append-only bounds, in one consistent read: rows that must agree with those prefixes. */
+	snapshot?: true;
 	note?: string;
 };
 

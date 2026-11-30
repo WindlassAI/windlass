@@ -270,6 +270,9 @@ export {
 	readyRecipe,
 	canSeedOnResume,
 } from "./agent-session/sandbox.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, PageOptions } from "../export/actor-tables.js";
+import { agentSessionSpec } from "../export/specs/agent-session.js";
 export { recordPushHead } from "./agent-session/publish.js";
 export { noteTurnMemory } from "./agent-session/turn.js";
 
@@ -2405,6 +2408,11 @@ export const agentSession = actor({
 	},
 
 	actions: {
+		// The timeline waiting in memory is written first; then the queue gives each read a state no write is halfway through.
+		internalExportSchema: c =>
+			exportSchema(c, agentSessionSpec, read => persist(c).then(() => serial(c, () => read(c.db)))),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, agentSessionSpec, { table, after, options }, read => serial(c, () => read(c.db))),
 		internalDisconnectRevoked: async (c, generation: number): Promise<void> => {
 			requireServiceFor(c, "call");
 			// Before the sockets close: from here on a token older than this is refused without asking `user`.
