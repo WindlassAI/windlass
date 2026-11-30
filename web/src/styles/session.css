@@ -1471,6 +1471,20 @@ button.output-more:hover {
 	}
 }
 
+/* At the start of a long conversation's newest part: the way to the part before it. */
+.earlier {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	padding-bottom: 20px;
+	font-size: var(--size-small);
+	color: var(--ink-dim);
+}
+.earlier p {
+	margin: 0;
+}
+
 .jump {
 	position: absolute;
 	left: 50%;

@@ -36,7 +36,9 @@ import {
 	type SessionSnapshot,
 	type SetRequestedSecretInput,
 	type SessionSummary,
+	type EarlierUsage,
 	type TimelineItem,
+	type TimelinePage,
 	type TurnUsage,
 	type WindlassEvent,
 	type WorkspaceFile,
@@ -158,6 +160,7 @@ import {
 	withdrawWaiting,
 } from "./session-inbox.js";
 import { persist, note, append, serial, writeItems, writeMeta } from "./agent-session/timeline.js";
+import { PAGE_ITEMS, earlierFacts, earlierUsage, readPage } from "./agent-session/pages.js";
 import {
 	takeQuestion,
 	duration,
@@ -1930,6 +1933,13 @@ async function finishItemTurn(c: Ctx, meta: SessionMeta, row: InboxRow, fallback
 	return result;
 }
 
+/** What the stored items before a page add up to (`EarlierUsage`); undefined for a page that starts at the first item. */
+async function earlierBefore(c: Ctx, olderBefore: number | null): Promise<EarlierUsage | undefined> {
+	if (olderBefore === null) return undefined;
+	c.vars.earlier = await earlierFacts(c.db, c.vars.earlier ?? null, olderBefore);
+	return earlierUsage(c.vars.earlier, olderBefore);
+}
+
 /** Recover a completed filing across the ledger/outbox boundary, or report a cut-off turn. */
 /** The Windlass events the timeline holds of one turn, in order. */
 async function windlassEventsOf(c: Ctx, turn: number): Promise<WindlassEvent[]> {
@@ -2403,12 +2413,10 @@ export const agentSession = actor({
 					);
 					// A stop checkpoint is provisional until a real item occupies its seq.
 					const end = c.vars.unwritten[0]?.seq ?? c.vars.nextSeq;
-					const rows = await c.db.execute<{ item: string }>(
-						"SELECT item FROM timeline WHERE seq < ? ORDER BY seq",
-						end,
-					);
+					// The newest stored items only: a client asks `timelineBefore` for the rest.
+					const { items: timeline, olderBefore } = await readPage(c.db, end);
+					const earlier = await earlierBefore(c, olderBefore);
 					// Reading pending items under the same serial queue closes the gap after the SQLite snapshot.
-					const timeline = rows.map(row => JSON.parse(row.item) as TimelineItem);
 					const last = timeline.length > 0 ? timeline[timeline.length - 1].seq : 0;
 					for (const item of c.vars.unwritten) if (item.seq > last) timeline.push(item);
 					return {
@@ -2416,11 +2424,33 @@ export const agentSession = actor({
 						profile,
 						windlassSessionId: meta.windlassSessionId,
 						timeline,
+						olderBefore,
+						...(earlier && { earlier }),
 						pending: [...c.vars.pending],
 						question: c.vars.turn?.question?.pending ?? null,
 						...(!meta.origin && meta.secretRequest && { secretRequest: meta.secretRequest }),
 						...(meta.place.kind === "machine" ? { machine: c.vars.runner?.reach() ?? null } : {}),
 					};
+				});
+			} catch (error) {
+				throw clientError(c.log, error, "The agent's timeline could not be read.");
+			}
+		},
+
+		timelineBefore: async (c, input: { before: number; limit?: number }): Promise<TimelinePage> => {
+			await requireSessionUser(c);
+			liveMeta(c);
+			const whole = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
+			if (!whole(input?.before) || (input.limit !== undefined && !whole(input.limit)))
+				throw new UserError("Ask for the items before a position in the timeline.", { code: "bad_input" });
+			try {
+				// The same queue as a snapshot, so a page never reads past what a snapshot would call stored.
+				return await serial(c, async () => {
+					const end = c.vars.unwritten[0]?.seq ?? c.vars.nextSeq;
+					const limit = Math.min(input.limit ?? PAGE_ITEMS, PAGE_ITEMS);
+					const page = await readPage(c.db, Math.min(input.before, end), limit);
+					const earlier = await earlierBefore(c, page.olderBefore);
+					return { ...page, ...(earlier && { earlier }) };
 				});
 			} catch (error) {
 				throw clientError(c.log, error, "The agent's timeline could not be read.");

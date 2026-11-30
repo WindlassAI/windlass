@@ -301,7 +301,8 @@ export function useCostRates(): CostRates | null {
 	return rates;
 }
 
-export function useSession(sessionId: string): SessionState {
+/** One session's live state, and the way to fetch the part of its timeline before the part held (`SessionStore.loadOlder`). */
+export function useSession(sessionId: string): SessionState & { loadOlder(): void } {
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const store = useMemo(() => createSessionStore(client.session(auth, sessionId)), [client, auth, sessionId]);
@@ -310,7 +311,7 @@ export function useSession(sessionId: string): SessionState {
 	useEffect(() => {
 		if (state.error) explain(state.error);
 	}, [state.error, explain]);
-	return state;
+	return useMemo(() => ({ ...state, loadOlder: store.loadOlder }), [state, store]);
 }
 
 const ALLOWANCE_EVERY_MS = 60_000;
