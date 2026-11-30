@@ -32,7 +32,7 @@ import type {
 	UsageNumbers,
 } from "../contract.js";
 import type { Fact } from "../factory/types.js";
-import type { SignInMethod } from "../sandbox/harnesses.js";
+import { reportsScreenshots, type SignInMethod } from "../sandbox/harnesses.js";
 import type { Delivery, TurnAnswer, TurnRelease, TurnRequest } from "./session-inbox.js";
 import type { ItemCreateInput, ItemPublishAnswer } from "./work-item.js";
 import type { ItemFacts } from "./user-items.js";
@@ -83,7 +83,8 @@ export interface SessionCreateInput {
 		itemId: string;
 		role?: "builder" | "reviewer";
 		planCritic?: true;
-		afterPlanning?: { model: string; effort: string | null };
+		/** The planner's own session: it takes planning turns only. */
+		planner?: true;
 		subtaskScreenshots?: boolean;
 		owns?: string[];
 		childBranch?: { name: string; start: string };
@@ -182,9 +183,10 @@ export interface EnvironmentBuildOrigin {
 export function itemScreenshots(
 	item: { subtaskScreenshots?: boolean } | undefined,
 	harness: SessionSummary["harness"],
+	profile: SandboxProfileId,
 	allowed: boolean,
 ): boolean {
-	return allowed && !!item && item.subtaskScreenshots !== false && (harness ?? "windlass") === "windlass";
+	return allowed && !!item && item.subtaskScreenshots !== false && reportsScreenshots(harness, profile);
 }
 
 /** The image requested when creating or replacing a session's sandbox. */
@@ -206,7 +208,7 @@ export function sessionSandboxInput(
 		privateData: !!session.readiness || origin?.role === "reviewer",
 		screenshots: session.environmentBuild
 			? screenshots && session.environmentBuild.screenshots
-			: itemScreenshots(origin, session.harness, screenshots),
+			: itemScreenshots(origin, session.harness, profile, screenshots),
 	};
 }
 
@@ -313,6 +315,11 @@ export interface UserInternal {
 	/** `key`: the repository's `repoKey` (GitHub's bare id still reads as its key). */
 	internalRepositoryAutonomy(key: string | GithubId): Promise<RepositoryAutonomy>;
 	internalPlanCritic(builderId: string, context: import("../factory/resolve-run.js").RunContext): Promise<void>;
+	internalPlanner(
+		builderId: string,
+		context: import("../factory/resolve-run.js").RunContext,
+		binding: import("../factory/intake.js").SessionBinding,
+	): Promise<void>;
 	internalPlacementInventory(
 		repositories: Record<string, GithubId>,
 		snapshot?: GithubId,
@@ -722,4 +729,4 @@ export function secretsActor(c: HasClient, uid: string, sessionId: string): User
 		.user.get([uid], { params: { token: issueServiceToken(secretsCaller(uid, sessionId)) } }) as UserSecretsInternal;
 }
 
-export { isActorGone, isSessionGone } from "../actor-errors.js";
+export { isActorGone, isRefusal, isSessionGone } from "../actor-errors.js";

@@ -69,14 +69,12 @@ describe("hostedItemAgentProblem", () => {
 });
 
 describe("partAgentProblem", () => {
-	it("lets every agent build a part, Codex in Open isolation only", () => {
+	it("lets every agent build a part, Codex in its own sandbox too", () => {
 		expect(partAgentProblem(machine(), "claude")).toBeNull();
 		expect(partAgentProblem(machine(), "codex")).toBeNull();
 		expect(partAgentProblem(machine(), "codex", "docker-hardened")).toBeNull();
-		// In Strict Codex's commands run in its own sandbox, where the platform checks nothing of a part's work.
-		expect(partAgentProblem(machine(), "codex", "docker-windlass-sandbox")).toBe(
-			"Codex runs only in Open isolation on “Bench”. Choose Open isolation.",
-		);
+		// In Strict the platform runs the part's checks in its own command sandbox.
+		expect(partAgentProblem(machine(), "codex", "docker-windlass-sandbox")).toBeNull();
 	});
 });
 

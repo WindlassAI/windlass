@@ -104,7 +104,8 @@ describe("the board's columns", () => {
 										column,
 									]);
 								}
-	});
+		// Thousands of combinations: slow enough on a busy machine to pass the default five seconds.
+	}, 30_000);
 
 	it("reads the real progress: a question first, then state, then the run's step", () => {
 		expect(boardColumn(summary({ state: "working", question, step: { kind: "ci" } as ItemSummary["step"] }))).toBe(

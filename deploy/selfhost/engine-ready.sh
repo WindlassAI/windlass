@@ -48,8 +48,9 @@ if [[ -e $state.ready ]]; then echo "ready"; exit 0; fi
 
 # The counts below are read by the metric names of the engine releases listed here. Another release may name them
 # differently, and absent series read as zero, which would pass for an idle engine: refuse it until its names are
-# checked and it is added here.
-validated=' 3.1.1 '
+# checked and it is added here. 3.1.2-rc.9 renamed list-active-envoys to list-active-envoy-states and made the clean-up
+# budgeted and resumable; the other names are unchanged.
+validated=' 3.1.1 3.1.2-rc.9 '
 version=$(rivet-engine --version 2>/dev/null | awk 'NR == 1 { print $NF }')
 if [[ $validated != *" $version "* ]]; then
   echo "engine ${version:-of an unknown version}: readiness is checked for$validated only (engine-ready.sh)"
@@ -61,7 +62,7 @@ metrics=$(get 6430 /metrics) || { echo "metrics: no answer"; exit 1; }
 read -r stalled listed active inflight < <(awk '
   /^rivet_ups_operations_total\{/ && /class="depot_kv_command"/ && /result="(cancelled|timeout)"/ { n += $NF }
   /^rivet_depot_client_command_duration_seconds_count\{/ && /result="deadline"/ { n += $NF }
-  /^rivet_depot_client_command_duration_seconds_count\{/ && /command="pegboard\.index\.list-active-envoys"/ && /result="ok"/ { l += $NF }
+  /^rivet_depot_client_command_duration_seconds_count\{/ && /command="pegboard\.index\.list-active-envoy(s|-states)"/ && /result="ok"/ { l += $NF }
   /^rivet_depot_client_command_duration_seconds_count\{/ && /command="pegboard\.(actor|index)\./ { a += $NF }
   /^rivet_ups_class_in_use\{/ && /class="depot_kv_command"/ { f += $NF }
   END { printf "%d %d %d %d\n", n, l, a, f }' <<<"$metrics")

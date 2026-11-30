@@ -299,8 +299,8 @@ export interface SessionCapabilities {
 	cancelCall: boolean;
 	/** What its turns report of their use: token counts per model call ("tokens"), or how full the context is and each turn's tokens where it reports them ("context"). */
 	usage: "tokens" | "context" | "none";
-	/** Whether the user's saved checks run before a turn is called done: by the agent's engine ("required"), by the platform between the agent's prompts ("platform"), or not ("none": CI decides). */
-	checks: "required" | "platform" | "none";
+	/** Who runs the user's saved checks before a turn is called done: the agent's engine ("required"), or the platform between the agent's prompts ("platform"). */
+	checks: "required" | "platform";
 	/** Whether saved secrets are handed to the agent, with named variables withheld from commands or passed to them. */
 	envLists: boolean;
 	/** The platform's tools it can be given. Without "publish", the person publishes from the side panel. */
@@ -427,6 +427,8 @@ export interface SessionSummary {
 		role?: "builder" | "reviewer";
 		subtaskScreenshots?: boolean;
 		planCritic?: true;
+		/** The planner's own session of a Plan-first item: it plans, and the item's own session builds. */
+		planner?: true;
 		reviewer?: { id: string; status: SessionStatus };
 		signIn?: "api-key" | "chatgpt" | "subscription";
 	};
@@ -439,8 +441,27 @@ export interface SessionSummary {
 	continuedFrom?: { id: string; title: string };
 }
 
+/**
+ * Why an item's session that only reads or plans takes no push and opens no pull request, or null: the second
+ * reviewer and the plan critic read the item's work, and the planner's session plans it. The server refuses them
+ * every publish, and the session's page offers none.
+ */
+export function publishRefusal(
+	item: Pick<NonNullable<SessionSummary["item"]>, "role" | "planner"> | undefined,
+): string | null {
+	if (item?.role === "reviewer") return "The reviewer cannot publish.";
+	if (item?.planner) return "The planner plans the item's work: it pushes nothing and opens no pull request.";
+	return null;
+}
+
 export function itemSessionRole(item: NonNullable<SessionSummary["item"]>): string {
-	return item.planCritic ? "Plan review" : item.role === "reviewer" ? "Code review" : "Builder";
+	return item.planCritic
+		? "Plan review"
+		: item.planner
+			? "Planner"
+			: item.role === "reviewer"
+				? "Code review"
+				: "Builder";
 }
 
 export function sessionTitle(session: Pick<SessionSummary, "title" | "item">): string {
@@ -455,7 +476,7 @@ export function listedSessions(sessions: SessionSummary[]): SessionSummary[] {
 		),
 	);
 	return sessions
-		.filter(s => s.item?.role !== "reviewer" && !s.environmentBuild && !s.readiness)
+		.filter(s => s.item?.role !== "reviewer" && !s.item?.planner && !s.environmentBuild && !s.readiness)
 		.map(session => {
 			const reviewer = session.item && reviewers.get(session.item.id);
 			return session.item && reviewer ? { ...session, item: { ...session.item, reviewer } } : session;

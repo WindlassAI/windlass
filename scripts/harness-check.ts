@@ -66,6 +66,52 @@ import { FakeAcpAgent } from "./acp-agent-fake.js";
 	);
 }
 {
+	// A part that needs screenshots and got a sandbox without them is told which cause it is: a machine's runner
+	// says what the sandbox was made from, and its last report what a new sandbox would be made from.
+	const { missingScreenshots } = await import("../server/src/actors/agent-session/turn.js");
+	const machine = { kind: "machine", machineId: "desk" };
+	const say = (
+		harness: string,
+		runnerScreenshots: boolean,
+		report?: object,
+		place: object = machine,
+		profile = "docker-hardened",
+	) => missingScreenshots({ harness, place, profile } as never, { runnerScreenshots } as never, report as never);
+	const now = { screenshots: true, harnesses: [{ id: "claude", screenshots: true }] };
+	// Made without them (screenshots turned on later, or the runner updated since): a new sandbox would have them.
+	assert.match(
+		say("claude", false, now),
+		/^This sandbox was made without screenshots.*Run this part in a new sandbox\.$/,
+	);
+	// Codex takes none in Strict, where its commands run in its own sandbox: no new sandbox there would help.
+	const codexNow = { screenshots: true, harnesses: [{ id: "codex", screenshots: true }] };
+	assert.equal(
+		say("codex", false, codexNow, machine, "docker-windlass-sandbox"),
+		"Codex takes no screenshots in Strict isolation. Choose Open isolation for this part, or another agent.",
+	);
+	assert.match(
+		say("claude", false, { screenshots: true, harnesses: [{ id: "claude" }] }),
+		/Start it with --screenshots, and update it if it has no Claude Code screenshots image/,
+	);
+	assert.match(
+		say("windlass", false, undefined),
+		/makes Windlass sandboxes without screenshots\. Start it with --screenshots\.$/,
+	);
+	assert.match(say("claude", true, now), /made from the screenshots image, but its screenshot tool does not run/);
+	const hosted = { kind: "hosted" };
+	assert.match(
+		say("claude", false, undefined, hosted),
+		/Hosted sandboxes on this deployment have no Claude Code screenshots image/,
+	);
+	assert.match(
+		say("windlass", false, undefined, hosted),
+		/made before screenshots were allowed here, run this part in a new sandbox; otherwise check the deployment’s screenshots image/,
+	);
+	console.log(
+		"ok  a part refused for missing screenshots names the cause: the isolation, an old sandbox, the runner, or the image",
+	);
+}
+{
 	const { turnCredential } = await import("../server/src/actors/agent-session.js");
 	const { windlassRefusal } = await import("../server/src/sandbox/availability.js");
 	const machine = { kind: "machine", machineId: "desk" },
@@ -359,7 +405,17 @@ assert.equal(
 		machineHarnesses,
 		sessionCapabilities,
 		takesUntrustedMarker,
+		userServerAgents,
 	} = await import("../server/src/sandbox/harnesses.js");
+	// The settings that save the person's servers name who gets them, by the records.
+	const reach = userServerAgents();
+	for (const profile of [...Object.values(machineHarnesses), { id: undefined, name: harnessName(undefined) }])
+		assert.equal(
+			reach.given.includes(profile.name),
+			capabilitiesOf(profile.id).userServers !== "none",
+			`${profile.name}: listed by whether it takes the person's servers`,
+		);
+	assert.equal(reach.given.length + reach.withheld.length, Object.keys(machineHarnesses).length + 1);
 	const { AcpHarness } = await import("../server/src/sandbox/acp-harness.js");
 	assert.equal(capabilitiesOf("windlass"), WINDLASS_CAPABILITIES);
 	assert.equal(capabilitiesOf(undefined), WINDLASS_CAPABILITIES, "a session that names no agent is Windlass's");
@@ -431,7 +487,7 @@ assert.equal(
 			"file_plan",
 			"file_review",
 		],
-		reportScreenshots: false,
+		reportScreenshots: true,
 		models: "harness",
 		planMode: false,
 		projectServerApproval: false,
@@ -1157,7 +1213,6 @@ async function clientCheck(state: string) {
 		{ secrets: { ...secrets, withholdEnv: ["FIXTURE"] } },
 		{ secrets: { ...secrets, passEnv: ["FIXTURE"] } },
 		{ script: { responses: [] } },
-		{ reportScreenshots: true },
 		{ onEvent() {} },
 		{ onUnasked() {} },
 		{ onServerApproved() {} },
@@ -2360,8 +2415,14 @@ async function platformChecksCheck(state: string) {
 				timedOut: false,
 				aborted: false,
 			});
-			if (command.includes("git write-tree")) return answer(0, `${tree.toString(16).padStart(40, "0")}\n`);
-			if (command.startsWith("git diff")) return answer(0, "src/add.ts\0");
+			// What the platform reads and puts back around a check in its command sandbox (platform-checks.ts): nothing to do here.
+			if (!command.includes("/usr/bin/bwrap") && (command.includes("wlp:link") || command.includes("rmdir --")))
+				return answer(0, command.includes("wlp:started") ? "wlp:started\n" : "");
+			// The snapshot: the tree, its base commit, and src/add.ts as it differs from that commit in this tree.
+			if (command.includes("git write-tree")) {
+				const id = tree.toString(16).padStart(40, "0");
+				return answer(0, `${id}\n${"b".repeat(40)}\n:100644 100644 ${"0".repeat(40)} ${id} M\0src/add.ts\0wlp:end\0`);
+			}
 			ran.push({ command, cwd: opts.cwd, timeoutMs: opts.timeoutMs, env: opts.env, secretEnv: opts.secretEnv });
 			const code = exits.shift() ?? 0;
 			opts.onStdout?.(`ran ${command}\n`);
@@ -2543,38 +2604,52 @@ async function platformChecksCheck(state: string) {
 		ok("a turn that changed nothing, or nothing a check covers, or has no checks: no check runs");
 	}
 
-	// Where the agent's commands are sandboxed (Codex on "Docker + Windlass sandbox"), no check runs outside that sandbox: each is recorded as not started.
+	// Where the agent's commands are sandboxed (Codex on "Docker + Windlass sandbox"), its checks run in the platform's command sandbox, and fail as anywhere else.
+	{
+		const { PlatformChecks, isolatedCommand } = await import("../server/src/sandbox/platform-checks.js");
+		const log = new VerificationLog();
+		const gate = new PlatformChecks(handle, saved, event => log.note(event), { agent: "Codex", isolated: true });
+		ran.length = 0;
+		exits = [0, 1];
+		await gate.begin();
+		tree++;
+		const again = await gate.settle();
+		assert.deepEqual(
+			// The check's own run also writes its start marker, a path of its own each time (platform-checks.ts `started`).
+			ran.map(r => r.command.replace(/^: > \/tmp\/wlp-check-started-[0-9a-f]+ \|\| exit 125\n/m, "")),
+			[isolatedCommand("/workspace", "true"), isolatedCommand("/workspace", "npm test")],
+			"a probe of the command sandbox, then the check inside it",
+		);
+		assert.match(ran[1]!.command, /--unshare-all[\s\S]*--clearenv/);
+		assert.match(again ?? "", /did not pass: test/, "the agent is sent back with the failing check");
+		const verified = log.verified(1, saved, undefined, null);
+		assert.deepEqual(
+			verified.run?.checks.map(c => [c.name, c.status]),
+			[["test", "failed"]],
+		);
+		ok(
+			"in a sandbox of the agent's own, each check runs in the platform's command sandbox, and a failing one sends the agent back",
+		);
+	}
+
+	// The platform's command sandbox does not start: each check is recorded as not started, and the agent is not sent back.
 	{
 		const { PlatformChecks } = await import("../server/src/sandbox/platform-checks.js");
 		const log = new VerificationLog();
-		const notes: string[] = [];
-		const gate = new PlatformChecks(
-			handle,
-			saved,
-			(event, note) => {
-				log.note(event);
-				if (note) notes.push(note.text);
-			},
-			{ agent: "Codex", unavailable: "Codex runs its commands in its own sandbox here." },
-		);
+		const gate = new PlatformChecks(handle, saved, event => log.note(event), { agent: "Codex", isolated: true });
 		ran.length = 0;
+		exits = [1];
 		await gate.begin();
 		tree++;
-		assert.equal(await gate.settle(), null, "the agent is not sent back for checks that could not start");
-		assert.equal(ran.length, 0, "no check command ran");
+		assert.equal(await gate.settle(), null);
+		assert.equal(ran.length, 1, "only the probe ran");
 		const verified = log.verified(1, saved, undefined, null);
 		assert.deepEqual([verified.state, verified.unresolved?.reason], ["unresolved", "not_started"]);
 		assert.deepEqual(
-			verified.run?.checks.map(c => [c.name, c.status, c.startError, c.sentBack]),
-			[["test", "could_not_start", "Codex runs its commands in its own sandbox here.", 0]],
+			verified.run?.checks.map(c => [c.name, c.status, c.startError]),
+			[["test", "could_not_start", "The workspace command sandbox could not start."]],
 		);
-		assert.match(
-			notes[0]!,
-			/test could not start\. A check that could not start says nothing about the code, so Codex was not sent back\./,
-		);
-		ok(
-			"in a sandbox of the agent's own, no check runs outside it: each is recorded as not started, and the agent is not sent back",
-		);
+		ok("where the platform's command sandbox cannot start, each check is recorded as not started");
 	}
 
 	// The step limit: the third tool call goes past a limit of 2, the turn is cancelled, no check runs, and the count is kept.

@@ -4,6 +4,7 @@ import {
 	PLAN_NAMES,
 	PROVIDER_NAMES,
 	isModelProvider,
+	isolationName,
 	type CredentialRef,
 	type ModelProvider,
 	type ModelProviderStatus,
@@ -41,7 +42,11 @@ export interface HarnessCapabilities {
 	 * Without `publish`, the person publishes from the side panel.
 	 */
 	platformTools: readonly PlatformToolName[];
-	/** Screenshots with a builder's report (`RunTurnInput.reportScreenshots`, `wlp-shot`). */
+	/**
+	 * Screenshots with a builder's report (`RunTurnInput.reportScreenshots`, `wlp-shot`): the agent has an image
+	 * built on the screenshots sandbox image. Never on a profile where its commands run in its own sandbox
+	 * (`AcpProfile.sandboxedOn`), which has no network, so no loopback server for `wlp-shot`.
+	 */
 	reportScreenshots: boolean;
 	/** The reviewer's restricted session: no subagents, an agent profile of the platform's, required checks, host tools. */
 	restrictedReview: boolean;
@@ -49,8 +54,8 @@ export interface HarnessCapabilities {
 	userServers: "config-file" | "session-new" | "none";
 	/** Whether a project's own MCP servers wait for the person's approval before they start. */
 	projectServerApproval: boolean;
-	/** The user's saved checks, run before the turn is called done: by Windlass as required checks, by the platform between the agent's prompts (platform-checks.ts), or not at all. */
-	checks: "required" | "platform" | "none";
+	/** The user's saved checks, run before the turn is called done: by Windlass as required checks, or by the platform between the agent's prompts (platform-checks.ts). */
+	checks: "required" | "platform";
 	/** Named variables withheld from commands, and credential-looking ones passed to them (`withholdEnv`, `passEnv`). */
 	envLists: boolean;
 	/** A home of the session's own for its commands. */
@@ -192,9 +197,17 @@ export interface AcpProfile {
 	/**
 	 * The profiles where the agent's commands run in its own sandbox and every request to leave it is refused
 	 * (Codex on the Windlass sandbox profile). An item there does not "work without asking": a request ends
-	 * the step (acp-harness.ts).
+	 * the step (acp-harness.ts). The platform runs its checks there in its own command sandbox (platform-checks.ts).
 	 */
 	sandboxedOn: SandboxProfileId[];
+	/**
+	 * What the agent's own command sandbox keeps read-only in the workspace on `sandboxedOn` (names at the
+	 * workspace's top). The platform's command sandbox for its checks keeps them read-only too, so that a check
+	 * can change no more than the agent's own commands can (platform-checks.ts, `isolatedCommand`).
+	 */
+	readOnlyInWorkspace: readonly string[];
+	/** Where, under the agent user's home, the agent keeps its sign-in and session data: hidden from the platform's checks (platform-checks.ts `HOME_MASKS`). */
+	homeData: readonly string[];
 	/**
 	 * How a work item counts the tokens this agent reports. "budget": against the item's token budget (an
 	 * API key, billed by token). "subscription": shown, never counted, since a subscription is not billed by
@@ -250,12 +263,19 @@ export const CLAUDE: AcpProfile = {
 	// Offered where the adapter is not root (the container's agent user is uid 1000) and the managed settings do not disable it.
 	itemModes: { "docker-hardened": "bypassPermissions" },
 	sandboxedOn: [],
+	readOnlyInWorkspace: [],
+	homeData: [".claude", ".claude.json"],
 	itemTokens: "sign-in",
 	itemSignIns: ["subscription", "api-key"],
 	items: true,
 	subtasks: true,
 	// Its adapter takes the platform's MCP server itself (platform-tools.ts).
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, modes: "launch", backups: true }),
+	capabilities: acpCapabilities({
+		platformTools: MCP_PLATFORM_TOOLS,
+		modes: "launch",
+		backups: true,
+		reportScreenshots: true,
+	}),
 	keyProviders: ["anthropic"],
 	planProviders: ["anthropic"],
 	ownMachineLogin: true,
@@ -273,11 +293,13 @@ export const OPENCODE: AcpProfile = {
 	// Its permission config asks before edits and commands; an item's turn answers those itself (acp-harness.ts, `unattended`).
 	itemModes: { "docker-hardened": "build" },
 	sandboxedOn: [],
+	readOnlyInWorkspace: [],
+	homeData: [".local/share/opencode", ".config/opencode"],
 	itemTokens: "budget",
 	items: true,
 	subtasks: true,
 	// Its image's wlp-acp-mcp serves it the platform's MCP server.
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, backups: true }),
+	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, backups: true, reportScreenshots: true }),
 	keyProviders: MODEL_PROVIDERS,
 	planProviders: [],
 	// OpenCode 1.19.6 retries a 429 three times, logs this, and never answers the prompt (wlp-opencode-acp prints its errors).
@@ -297,6 +319,10 @@ export const CODEX: AcpProfile = {
 	// refused (codex-modes.ts); Container access asks nothing, the container being the boundary.
 	itemModes: { "docker-windlass-sandbox": "workspace-write", "docker-hardened": "agent-full-access" },
 	sandboxedOn: ["docker-windlass-sandbox"],
+	// Workspace access: Codex's commands can change the workspace but these (docs/codex.md).
+	readOnlyInWorkspace: [".git", ".agents", ".codex", ".aws"],
+	// CODEX_HOME is root's, outside the home (/opt/wlp-codex/home); a ~/.codex would be its default.
+	homeData: [".codex"],
 	itemTokens: "sign-in",
 	itemSignIns: ["chatgpt", "api-key"],
 	items: true,
@@ -304,7 +330,13 @@ export const CODEX: AcpProfile = {
 	// Its image's wlp-acp-mcp serves the platform's MCP server on the one URL its requirements.toml allows; an older
 	// image without it says so, and the turn runs without the tools (acp-harness.ts). Its collaboration plan mode is
 	// chosen per prompt. Its modes are the profile's (codex-modes.ts).
-	capabilities: acpCapabilities({ platformTools: MCP_PLATFORM_TOOLS, planMode: true, modes: "profile", backups: true }),
+	capabilities: acpCapabilities({
+		platformTools: MCP_PLATFORM_TOOLS,
+		planMode: true,
+		modes: "profile",
+		backups: true,
+		reportScreenshots: true,
+	}),
 	keyProviders: ["openai"],
 	planProviders: ["openai"],
 };
@@ -827,6 +859,56 @@ export function capabilitiesOf(id: HarnessId | undefined = "windlass"): HarnessC
 	return machineHarness(id)?.capabilities ?? WINDLASS_CAPABILITIES;
 }
 
+/** Whether the agent files screenshots with its report on this profile (`HarnessCapabilities.reportScreenshots`). */
+export function reportsScreenshots(id: HarnessId | undefined, profile: SandboxProfileId): boolean {
+	return capabilitiesOf(id).reportScreenshots && !machineHarness(id)?.sandboxedOn.includes(profile);
+}
+
+/** The first of `profiles` (its preferred first) where the agent files screenshots: a part that needs them runs there. */
+export function screenshotsProfile(
+	id: HarnessId | undefined,
+	profiles: readonly SandboxProfileId[],
+): SandboxProfileId | undefined {
+	return profiles.find(p => reportsScreenshots(id, p));
+}
+
+/**
+ * Why the agent files no screenshots on this profile, with what to do, as a sentence without its full stop; null
+ * when it files them. The isolations it does file them in come from its record.
+ */
+export function profileScreenshotsProblem(id: HarnessId | undefined, profile: SandboxProfileId): string | null {
+	if (reportsScreenshots(id, profile)) return null;
+	const name = harnessName(id);
+	if (!capabilitiesOf(id).reportScreenshots) return `${name} cannot file screenshots. Choose another agent`;
+	const isolations = [
+		...new Set((machineHarness(id)?.profiles ?? []).filter(p => reportsScreenshots(id, p)).map(isolationName)),
+	];
+	return `${name} takes no screenshots in ${isolationName(profile)} isolation. Choose ${isolations.length ? `${anyOf(isolations)} isolation for this part, or ` : ""}another agent`;
+}
+
+/**
+ * Whether a machine makes this agent's sandboxes with screenshots: its runner started with --screenshots, and for
+ * an agent other than Windlass, says it has that agent's screenshots image (runner `harness-screenshots`). A
+ * runner that does not say so, as one released before it, has none.
+ */
+export function machineScreenshots(
+	machine: { screenshots?: boolean; harnesses?: readonly { id: string; screenshots?: true }[] } | undefined,
+	harness: HarnessId | undefined,
+): boolean {
+	if (machine?.screenshots !== true) return false;
+	return !machineHarness(harness) || !!machine.harnesses?.some(h => h.id === harness && h.screenshots);
+}
+
+/**
+ * Which agents are handed the person's own MCP servers and which are not, by name (`userServers`), for the
+ * settings that save them: "every agent" would promise what an agent without them never gets.
+ */
+export function userServerAgents(): { given: string[]; withheld: string[] } {
+	const ids: HarnessId[] = ["windlass", ...Object.values(machineHarnesses).map(h => h.id)];
+	const given = ids.filter(id => capabilitiesOf(id).userServers !== "none");
+	return { given: given.map(harnessName), withheld: ids.filter(id => !given.includes(id)).map(harnessName) };
+}
+
 /** The part of an agent's record the screens read (`SessionSummary.capabilities`). */
 export function sessionCapabilities(id: HarnessId | undefined): SessionCapabilities {
 	const caps = capabilitiesOf(id);
@@ -899,14 +981,10 @@ export function worksWithoutAsking(id: HarnessId | undefined, profile: SandboxPr
 
 /**
  * What the platform does with the repository's saved checks for this agent, in one sentence after a line about
- * it (`HarnessCapabilities.checks`); "" where its engine runs them. `sandboxed`: its commands run in its own
- * sandbox on this profile (`sandboxedOn`), where the platform does not run them either (platform-checks.ts).
+ * it (`HarnessCapabilities.checks`); "" where its engine runs them.
  */
-export function checksSentence(id: HarnessId, sandboxed = false): string {
-	const checks = capabilitiesOf(id).checks;
-	if (checks === "none" || (checks === "platform" && sandboxed))
-		return "It does not run your repository's checks: CI decides.";
-	return checks === "platform"
+export function checksSentence(id: HarnessId): string {
+	return capabilitiesOf(id).checks === "platform"
 		? "The platform runs your repository's saved checks when it ends a turn, and sends it back with what fails."
 		: "";
 }

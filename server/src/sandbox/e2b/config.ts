@@ -64,10 +64,11 @@ export function readE2bSettings(env: NodeJS.ProcessEnv = process.env) {
 	};
 }
 
-/** A size's template: for screenshots, its shots variant. */
+/** A size's template: for screenshots, its shots variant; for a hosted agent, that template's name and `-<harness>`. */
 export function templateFor(settings: E2bSettings, size: HostedSize, screenshots: boolean, harness?: string): string {
 	const names = settings.templates[size];
-	return harness ? names.template + "-" + harness : screenshots ? names.shotsTemplate : names.template;
+	const template = screenshots ? names.shotsTemplate : names.template;
+	return harness ? template + "-" + harness : template;
 }
 
 /** The settings of a server or a script that talks to E2B. Throws, with what to set, when there is no API key. */

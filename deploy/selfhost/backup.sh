@@ -22,6 +22,7 @@ if (( ${#age_recipients[@]} )); then
   "$age" "${age_recipients[@]}" </dev/null >/dev/null || die "age refused the configured recipients" 2
 fi
 mkdir -p -- "$store"
+count_setting engine_wait SELFHOST_BACKUP_ENGINE_WAIT 300 0
 
 step=inspect
 engine=$("${compose[@]}" ps -q --status running engine)
@@ -32,11 +33,20 @@ mounted=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/riv
 image=$(docker inspect --format '{{.Image}}' "$engine")
 name="engine-$(date -u +%Y%m%dT%H%M%S.%NZ)-$(cat /proc/sys/kernel/random/uuid).tar.gz"
 
-# The engine starts alone and the server only once the engine is ready (stack-wait.sh); a server whose
-# engine never becomes ready stays stopped. The same containers restart directly with `docker start`.
+# The engine starts alone and the server once the engine is ready (stack-wait.sh). The same containers restart
+# directly with `docker start`. Waiting with the server stopped can deadlock: some of the engine's start-up work
+# completes only once a server registers, so its readiness counts may never settle (the 2026-11-29 outage kept the
+# site down 20 minutes this way). After SELFHOST_BACKUP_ENGINE_WAIT seconds (300) of a running engine that has not
+# reported ready, the server starts anyway; the run still fails if the server does not become healthy.
+early_server=0
 start_stack() {
   docker start "$engine" >/dev/null || return 1
-  engine_ready "$engine" || { echo "The engine is not ready; the server stays stopped" >&2; return 1; }
+  if ! SELFHOST_ENGINE_SETTLE_TIMEOUT=$engine_wait engine_ready "$engine"; then
+    [[ $(docker inspect -f '{{.State.Status}}' "$engine") == running ]] ||
+      { echo "The engine is not running; the server stays stopped" >&2; return 1; }
+    echo "The engine has not reported ready after $engine_wait s; starting the server anyway" >&2
+    early_server=1
+  fi
   docker start "$server" >/dev/null || return 1
   server_healthy "$server" || { echo "The server did not become healthy" >&2; return 1; }
 }
@@ -102,4 +112,5 @@ if [[ -z ${SELFHOST_BACKUP_BUCKET:-} ]]; then
 fi
 (( ! unhealthy )) || { step=restart; die "the stack did not come back healthy after the copy; $name was published"; }
 status_detail=$name
+(( ! early_server )) || status_detail="$name (server started before the engine reported ready)"
 echo "$name"

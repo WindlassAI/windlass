@@ -735,7 +735,7 @@ test("a work item's place says the rule and what to do, not a list of things to 
 	assert.equal(placeProblem({ place: "any-machine", harness: "claude" }, [machines.noClaude, machines.ready]), null);
 });
 
-test("a part of an agent with a sandbox of its own is placed in Open, and refused in Strict, where its Quick item may run", () => {
+test("a part of an agent with a sandbox of its own runs wherever its Quick item may: in Open unless its sandbox is chosen", () => {
 	const place = (id?: SandboxProfileId) =>
 		choosePlacement(
 			{
@@ -745,16 +745,26 @@ test("a part of an agent with a sandbox of its own is placed in Open, and refuse
 			{ preferred: { kind: "machine", machineId: machines.ready.machineId }, alternatives: [] },
 			{ machines: plannerMachines([machines.ready]), hostedProfiles: [], hostedCredentials: [] },
 		);
-	const open = place();
+	// Open first, where its work and its checks have the network, as before. The platform runs its checks in its own
+	// command sandbox in Strict (platform-checks.ts), so Strict, chosen, is no reason to refuse.
+	const first = place();
+	assert.equal("decision" in first && first.decision?.profile, "docker-hardened");
+	const open = place("docker-hardened");
 	assert.equal("decision" in open && open.decision?.profile, "docker-hardened");
 	const strict = place("docker-windlass-sandbox");
-	assert.equal(
-		"refused" in strict && strict.refused,
-		`${harnessName("codex")} runs only in Open isolation on “ready”. Choose Open isolation.`,
-	);
-	// A Quick item of Codex's still takes its sandbox, in Strict, first.
+	assert.equal("decision" in strict && strict.decision?.profile, "docker-windlass-sandbox");
 	const quick = availability({ agent: "codex", role: "quick", place: on(machines.ready), credentials: everything });
 	assert.equal(quick.ok && quick.profile, "docker-windlass-sandbox");
+	const repair = availability({ agent: "codex", role: "repair", place: on(machines.ready), credentials: everything });
+	assert.equal(repair.ok && repair.profile, "docker-hardened");
+	const chosen = availability({
+		agent: "codex",
+		role: "repair",
+		place: on(machines.ready),
+		credentials: everything,
+		profile: "docker-windlass-sandbox",
+	});
+	assert.ok(chosen.ok && chosen.notes.some(note => note.code === "checks_sandboxed"));
 });
 
 test("an agent that can file a review reviews, where it can build", () => {
@@ -1158,4 +1168,105 @@ test("a stand-in list refuses no model and no effort at launch; a real list refu
 	// With a real list, the refusal is unchanged.
 	const real = { ...standIn, standIn: undefined, source: "account" as const };
 	assert.throws(() => chosenModel(real, "gpt-real-7"), /not among the ones your ChatGPT plan offers/);
+});
+
+test("a Plan-first item's planner session launches on the key's model with no effort for the plans-off account", async () => {
+	const { standInModels, unpaidPlanModels, chosenModel } = await import("../account-models.js");
+	const { windlassModels } = await import("./harnesses.js");
+	const { runFor, startedOn } = await import("../factory/resolve-run.js");
+	const { windlassLaunchRefusal } = await import("./availability.js");
+	// A ChatGPT sign-in, plans off on Hosted, one Anthropic key, and a saved ChatGPT model and effort.
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	const hosted = unpaidPlanModels(false, false, [key])!;
+	assert.equal(
+		windlassModels({ ...standInModels("unavailable"), source: "account", fetchedAt: 1, standIn: undefined }, [key])
+			.defaultModel,
+		"gpt-6.1-sol",
+	);
+	const context = {
+		account: { model: "gpt-6.1-sol", effort: "high", reviewModel: "gpt-6.1-sol", reviewEffort: "high" },
+	};
+	// The planner's run as user.ts `internalPlanner` makes it: at the item session's place and on its agent.
+	const builder = { place: { kind: "hosted" as const }, harness: "windlass" as const };
+	const run = runFor(startedOn(context, builder), "planner", hosted, "hosted");
+	assert.deepEqual([run.model, run.effort, run.placedFor], [null, null, "hosted"]);
+	// Launch runs Hosted's default, the key's model, and nothing refuses it.
+	assert.equal(chosenModel(hosted, run.model), "anthropic/claude-sonnet-5");
+	const paying = windlassCredentials(
+		{ credentials: [key], chatgpt: { connected: true, plansAllowed: false } },
+		false,
+		true,
+	);
+	assert.equal(windlassLaunchRefusal(paying, hosted, run.model), null);
+});
+
+test("filing a Plan-first item judges its planner's run as the planner session's launch will: a chosen model, not a saved one", async () => {
+	const { unpaidPlanModels } = await import("../account-models.js");
+	const { runFor } = await import("../factory/resolve-run.js");
+	const { windlassLaunchProblem } = await import("./availability.js");
+	// Plans off on Hosted, an Anthropic key (user-items.ts `defaultBuilder`, for a planner's run).
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	const hosted = unpaidPlanModels(false, false, [key])!;
+	const paying = windlassCredentials(
+		{ credentials: [key], chatgpt: { connected: true, plansAllowed: false } },
+		false,
+		true,
+	);
+	// A planning model chosen on this item, which nothing here pays for: refused in words, as the launch would.
+	const chosen = runFor({ item: { place: "hosted", reviewModel: "gpt-6.1-sol" } }, "planner", hosted, "hosted");
+	assert.deepEqual(windlassLaunchProblem(paying, hosted, chosen), {
+		message:
+			"Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or choose a model of one of your keys.",
+		code: "harness_signed_out",
+	});
+	// The same model saved as the account's planning default gives way to Hosted's default: nothing to refuse.
+	const saved = runFor(
+		{ account: { reviewModel: "gpt-6.1-sol", reviewEffort: "high" }, item: { place: "hosted" } },
+		"planner",
+		hosted,
+		"hosted",
+	);
+	assert.deepEqual([saved.model, saved.effort], [null, null]);
+	assert.equal(windlassLaunchProblem(paying, hosted, saved), null);
+	// A build effort chosen on the item falls to the planner, whose saved model takes none: the sentence says whose
+	// model refuses it, not only its name the person never picked here.
+	const list = {
+		source: "account" as const,
+		models: [
+			{ id: "deep", name: null, efforts: ["high"] },
+			{ id: "plain", name: null, efforts: [] },
+		],
+		defaultModel: "deep",
+		fetchedAt: 1,
+	};
+	assert.deepEqual(windlassLaunchProblem(null, list, { model: "plain", effort: "high" }, "planning"), {
+		message: "Your planning model, plain, takes no reasoning effort. Leave the effort at its default.",
+		code: "bad_effort",
+	});
+	assert.equal(windlassLaunchProblem(null, list, { model: "deep", effort: "high" }, "planning"), null);
+});
+
+test("an agent's report says it files no screenshots unless the place has its screenshots image", () => {
+	const screenshotNote = (agent: HarnessId, place: Place, profile?: SandboxProfileId) => {
+		const result = availability({ agent, role: "quick", place, credentials: everything, ...(profile && { profile }) });
+		assert.ok(result.ok, `${agent} runs a Quick item here`);
+		return result.notes.some(n => n.code === "no_screenshots");
+	};
+	// Hosted, by the deployment's list (WLP_HOSTED_AGENT_SCREENSHOTS): unset, as on a deployment without the images, none.
+	assert.equal(screenshotNote("claude", hosted, "e2b-open"), true);
+	assert.equal(screenshotNote("claude", { ...hosted, agentScreenshots: ["claude"] }, "e2b-open"), false);
+	assert.equal(screenshotNote("codex", { ...hosted, agentScreenshots: ["claude"] }, "e2b-open"), true);
+	assert.equal(screenshotNote("windlass", hosted, "e2b"), false);
+	// On a machine, by its runner's report: started with --screenshots, and holding that agent's screenshots image.
+	const shots = (machine: MachineSummary, agents: boolean): MachineSummary => ({
+		...machine,
+		screenshots: true,
+		harnesses: machine.harnesses?.map(h => ({ ...h, ...(agents && { screenshots: true as const }) })),
+	});
+	assert.equal(screenshotNote("claude", on(machines.ready)), true);
+	assert.equal(screenshotNote("claude", on(shots(machines.ready, false))), true);
+	assert.equal(screenshotNote("claude", on(shots(machines.ready, true))), false);
+	// Never where the agent's commands run in its own sandbox: Codex in Strict.
+	assert.equal(screenshotNote("codex", on(shots(machines.ready, true)), "docker-windlass-sandbox"), true);
+	assert.equal(screenshotNote("codex", on(shots(machines.ready, true)), "docker-hardened"), false);
 });

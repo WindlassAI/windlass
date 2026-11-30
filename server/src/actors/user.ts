@@ -223,8 +223,10 @@ import {
 	machineHarness,
 	machineHarnesses,
 	initialHarnessModels,
+	machineScreenshots,
 	sessionCapabilities,
 } from "../sandbox/harnesses.js";
+import { hostedAgentScreenshots } from "../sandbox/hosted-settings.js";
 import { AccountModels, MODELS_TABLE, checkItemEffort, chosenModel, standInModels } from "../account-models.js";
 import { modelProviderActions } from "../credentials/keys.js";
 import { CREDENTIAL_TABLES, credentialActions, readPaying } from "../credentials/index.js";
@@ -1358,7 +1360,9 @@ async function makeSession(
 		const verdict = availability({
 			agent: harness,
 			role: item ? "quick" : "session",
-			place: machine ? { kind: "machine", machine } : { kind: "hosted", profiles },
+			place: machine
+				? { kind: "machine", machine }
+				: { kind: "hosted", profiles, agentScreenshots: config.hostedAgentScreenshots },
 			profile: input.profile,
 			credentials: windlass ?? credentialsOf(credentials ?? []),
 			repo: false,
@@ -1426,6 +1430,7 @@ async function makeSession(
 			role: item.role,
 			subtaskScreenshots: item.subtaskScreenshots,
 			...(item.planCritic && { planCritic: true as const }),
+			...(item.planner && { planner: true as const }),
 		};
 		summary = {
 			id: readiness?.attempt ?? item?.sessionId ?? continued?.sessionId ?? `s_${randomBytes(8).toString("hex")}`,
@@ -1475,12 +1480,6 @@ async function makeSession(
 							kind: "item" as const,
 							itemId: item.itemId,
 							...itemRole,
-							...(item.afterPlanning && {
-								afterPlanning: {
-									model: item.afterPlanning.model ?? models.defaultModel,
-									effort: item.afterPlanning.effort,
-								},
-							}),
 							...(item.owns && { owns: item.owns }),
 							...(item.childBranch && { childBranch: item.childBranch }),
 							...(size > 1 && { size }),
@@ -2981,6 +2980,18 @@ export const user = actor({
 			);
 		},
 
+		/**
+		 * The planner's own session of a Plan-first item, made the first time it plans: at the item session's place,
+		 * isolation, repository and agent, on the planning model. The item's own session only ever builds, so a
+		 * builder never goes on from a planner's conversation.
+		 */
+		internalPlanner: (
+			c,
+			builderId: string,
+			context: RunContext,
+			binding: import("../factory/intake.js").SessionBinding,
+		) => itemActions.internalPlanner(c, { builderId, context, binding }, itemSession(c)),
+
 		internalRepositoryAutonomy: async (c, key: string | GithubId) => {
 			requireService(c);
 			const project = setupKeyOf(key);
@@ -3530,8 +3541,10 @@ export const user = actor({
 					: undefined;
 			const screenshots = (await readDefaults(c.db, project)).screenshots && config.factory.screenshots;
 			const browserImage =
-				itemScreenshots(session.item, session.harness, screenshots) &&
-				(session.place.kind === "hosted" || c.vars.machines.get(session.place.machineId)?.screenshots === true);
+				itemScreenshots(session.item, session.harness, session.profile, screenshots) &&
+				(session.place.kind === "hosted"
+					? hostedAgentScreenshots(session.harness, config.hostedAgentScreenshots)
+					: machineScreenshots(c.vars.machines.get(session.place.machineId), session.harness));
 			const environment = snapshotSetup?.command
 				? await sessionEnvironment(
 						c,

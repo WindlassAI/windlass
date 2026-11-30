@@ -8,6 +8,7 @@ import {
 	type StoredRepository,
 } from "../github/publish.js";
 import type { StoredConnection } from "../github/repos.js";
+import { restorePathsScript } from "../github/git.js";
 import type { SandboxHandle } from "../sandbox/api.js";
 import {
 	evidencePaths,
@@ -216,10 +217,11 @@ export async function publishSetup(turn: SetupTurn, draft: AcceptedDraft, signal
 			)
 				throw Error("The earlier draft changed. Review the pull request before changing this repository again.");
 			const paths = dropped.map(path => `"${path}"`).join(" ");
-			const restored = await sandbox.run(
-				`git -c core.hooksPath=/dev/null restore --source=${commit} --staged --worktree -- ${paths}`,
-				{ cwd: directory, signal, timeoutMs: 5000 },
-			);
+			const restored = await sandbox.run(restorePathsScript(commit, paths), {
+				cwd: directory,
+				signal,
+				timeoutMs: 5000,
+			});
 			if (restored.exitCode !== 0) throw Error("Could not remove earlier setup changes.");
 		}
 	}

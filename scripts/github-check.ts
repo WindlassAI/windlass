@@ -1882,7 +1882,8 @@ await section("nested repositories are refused before turn-end diff, panel probe
 });
 
 await section("husky configuration works for the session and the platform push", async () => {
-	const { STATUS_COMMAND, DIFF_COMMAND } = await import("../server/src/actors/agent-session.js");
+	const { DIFF_COMMAND } = await import("../server/src/actors/agent-session.js");
+	const { WORKSPACE_STATUS_COMMAND: STATUS_COMMAND } = await import("../server/src/github/git.js");
 	const sandbox = localSandbox("husky");
 	const repository = stored(harbor, adaInstallation);
 	await publish.cloneRepository(app, adaConnection, repository, sandbox);
@@ -1918,7 +1919,8 @@ await section("husky configuration works for the session and the platform push",
 });
 
 await section("private git captures file content and modes", async () => {
-	const { STATUS_COMMAND, DIFF_COMMAND } = await import("../server/src/actors/agent-session.js");
+	const { DIFF_COMMAND } = await import("../server/src/actors/agent-session.js");
+	const { WORKSPACE_STATUS_COMMAND: STATUS_COMMAND } = await import("../server/src/github/git.js");
 	const repository = stored(harbor, adaInstallation);
 	const sandbox = localSandbox("private-content");
 	await publish.cloneRepository(app, adaConnection, repository, sandbox);

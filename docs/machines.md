@@ -291,7 +291,7 @@ with the machine's key too.
 
 What the server's Docker layer does, on the machine's Docker, and only what its
 protocol names: it makes a session's container, runs the platform's commands in it, starts and stops
-it, and removes it when asked. It runs the base sandbox image and can optionally run the screenshots image. The base, screenshots and optional Claude Code, OpenCode and Codex image pins come from the runner build. It touches only containers it labelled for its own machine
+it, and removes it when asked. It runs the base sandbox image and can optionally run the screenshots image. The base, screenshots and optional Claude Code, OpenCode and Codex image pins (each agent also on the screenshots image) come from the runner build. It touches only containers it labelled for its own machine
 (`dev.windlass-platform.machine=<machine id>`) and keeps Windlass data in
 `wlp-machine-<machine id>`, which is Windlass's data directory for the machine's sessions, as the user's
 volume is on Docker. A Windlass session in a new `docker-hardened` sandbox gets a volume of its own

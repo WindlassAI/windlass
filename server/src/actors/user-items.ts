@@ -72,8 +72,9 @@ import { plannerMachines } from "../machines/details.js";
 import type { ChildPlacement, HostedSize, HostedSplit, ItemFeed, PlanSubtask, SpendUsage } from "../contract.js";
 import { mergeUsage, modelUsageSince } from "../factory/cost.js";
 import { hostedCredentials, readConnections } from "../credentials/index.js";
-import { itemHarnessProblem, knownHarness, subtaskHarnessProblem } from "../sandbox/harnesses.js";
-import { itemSessionId } from "../factory/feature-ids.js";
+import { itemHarnessProblem, knownHarness, subtaskHarnessProblem, usesAccountModels } from "../sandbox/harnesses.js";
+import { windlassCredentials, windlassLaunchProblem } from "../sandbox/availability.js";
+import { itemSessionId, plannerSessionId } from "../factory/feature-ids.js";
 import { featureBranch, subtaskBranch } from "../github/feature.js";
 import { githubIntake } from "./github-intake.js";
 import {
@@ -87,6 +88,7 @@ import {
 	type SiteJiraFiling,
 } from "./issue-intake.js";
 import type { Intake, IntakeTrigger, TrackerFiled, LinearFiling, SlackFiling } from "../factory/intake.js";
+import { sessionBinding } from "../factory/intake.js";
 import { GithubProblem, resolveBoundRepository, resolveRepository, type StoredConnection } from "../github/repos.js";
 import { githubApp } from "../github/app.js";
 import { refHead } from "../github/feature.js";
@@ -201,7 +203,7 @@ import {
 	hostedLimitsApply,
 	keptHolder,
 } from "../usage.js";
-import { createItemActor, isSessionGone, itemActor, sessionActor, type ActorClient } from "./internal.js";
+import { createItemActor, isRefusal, isSessionGone, itemActor, sessionActor, type ActorClient } from "./internal.js";
 import type { TurnAnswer, TurnRelease, TurnRequest } from "./session-inbox.js";
 import { itemMachines, launchPlace, machineModelLists } from "./user-machines.js";
 import type { ItemMeta } from "./work-item.js";
@@ -429,13 +431,13 @@ export interface ItemSessionInput {
 	payer?: ResolvedRun["payer"];
 	/** The run its session is made with, held to its place (`runFor`): its model and effort come from here only. */
 	run: PlacedRun;
-	/** A one-implementer plan's build, held to the same place. */
-	afterPlanning?: PlacedRun;
 	sessionId: string;
 	itemId: string;
 	role: "builder" | "reviewer";
 	subtaskScreenshots?: boolean;
 	planCritic?: true;
+	/** The planner's own session of a Plan-first item. */
+	planner?: true;
 	size?: number;
 	hostedSize?: HostedSize;
 	owns?: string[];
@@ -499,6 +501,8 @@ function summaryFields(item: ItemSummary): ItemSummary {
 		parent: item.parent ?? null,
 		origin: item.origin ?? null,
 		...(item.schedule && { schedule: item.schedule }),
+		...(item.hook && { hook: item.hook }),
+		...(item.fromOthers && { fromOthers: item.fromOthers }),
 		state,
 		wait,
 		question,
@@ -583,12 +587,6 @@ async function mergeItem(c: ItemsCtx, uid: string, id: string, reviewedHead: str
 	return view;
 }
 
-/** Whether a call was refused in words for the person (a `UserError`, of this actor or another), so nothing was done. */
-function refused(error: unknown): boolean {
-	const { group, code } = (typeof error === "object" && error !== null ? error : {}) as Record<string, unknown>;
-	return group === "user" && code !== "internal_error";
-}
-
 /**
  * An API action, once per key. The key is kept before the item is asked, since the item is another
  * actor: an attempt whose outcome never came back may have acted, so its key answers with the item as
@@ -619,7 +617,7 @@ async function apiAct(c: ItemsCtx, uid: string, id: string, asked: ApiAction, ke
 			try {
 				return await run();
 			} catch (error) {
-				if (refused(error))
+				if (isRefusal(error))
 					await c.db.execute("DELETE FROM api_action_keys WHERE key = ?", submission.key).catch(() => undefined);
 				throw error;
 			}
@@ -1001,13 +999,21 @@ async function defaultBuilder(
 	}
 	try {
 		if (!profile) throw new UserError("Choose an available sandbox profile.", { code: "bad_profile" });
-		// A one-implementer plan reuses the planner's workspace, its agent switching to the build model: the planner
-		// runs the item's agent, which is the one that builds.
-		const builder =
+		// A Plan-first item's own session is its builder's from the start, on the build model held to its place
+		// (`placedRun`): its planner has a session of its own (user.ts `internalPlanner`), made when it first plans.
+		const built =
 			job.role === "planner"
 				? await placedRun(owner, job.context, "builder", makeSession, destination.place.kind)
-				: null;
-		const build = builder && builder.agent === run.agent ? builder : null;
+				: run;
+		// Its planner's session is made later, at the first planning turn: its run is judged now, as that launch will
+		// judge it (`windlassLaunchProblem`), so a planning model nothing here pays for is refused when the item is filed.
+		if (job.role === "planner" && usesAccountModels(run.agent) && paymentJudged(owner)) {
+			const onMachine = run.placedFor === "machine";
+			const paying = windlassCredentials(await accountConnections(c, owner.uid), onMachine, config.machines !== null);
+			const list = await makeSession.accountModels(owner.demo, { onMachine });
+			const problem = windlassLaunchProblem(paying, list, run, "planning");
+			if (problem) throw new UserError(problem.message, { code: problem.code });
+		}
 		const session = await makeSession(
 			owner,
 			{
@@ -1023,11 +1029,10 @@ async function defaultBuilder(
 				sessionId,
 				itemId,
 				role: "builder",
-				payer: run.payer,
+				payer: built.payer,
 				issue: job.issue,
 				gitlab: job.gitlab,
-				run,
-				...(build && { afterPlanning: build }),
+				run: built,
 				...child,
 			},
 		);
@@ -1186,10 +1191,7 @@ async function makeItem(
 ): Promise<ItemSummary> {
 	const input = cleanItemInput(raw);
 	const { github, linear, gitlab, jira, slack, schedule, webhook } = intake ?? {};
-	// The GitLab project an item is filed on: its issue's, or the one a webhook is bound to (which has no issue).
-	const onGitlab = gitlab
-		? { project: gitlab.project, iid: gitlab.iid }
-		: webhook?.project && { project: webhook.project, iid: "" };
+	const { issue, gitlab: onGitlab } = sessionBinding({ github, gitlab, webhook });
 	// An issue proposes a feature in its own repository only: a sibling needs the owner's own filing.
 	if (intake && input.repositories)
 		throw new UserError("An issue files a feature in its own repository only.", { code: "bad_input" });
@@ -1206,7 +1208,6 @@ async function makeItem(
 			? githubItemId(uid, submission.key)
 			: `i_${submission ? hex16(`${uid}\n${submission.key}`) : randomBytes(8).toString("hex")}`);
 	const sessionId = itemSessionId(itemId);
-	const issue = github && { number: github.origin.issue.number, installationId: github.installationId };
 	const project = `${onGitlab ? "gitlab" : "github"}:${input.repository.id}`;
 	const context: RunContext = child?.context ?? {
 		account: await readAccountDefaults(c.db),
@@ -1239,7 +1240,7 @@ async function makeItem(
 		role,
 		repository: input.repository,
 		title: input.title,
-		issue,
+		...(issue && { issue }),
 		...(onGitlab && { gitlab: onGitlab }),
 	};
 	let summary: ItemSummary;
@@ -1275,6 +1276,8 @@ async function makeItem(
 				await Promise.all(repos.map(async r => [r.alias, await readDefaults(c.db, "github:" + r.repositoryId)])),
 			);
 		begun = true;
+		// Its refusal in words (a filed choice its place cannot run, a planning model nothing pays for) made no session:
+		// the key is unused again.
 		const { session, destination } = await defaultBuilder(
 			c,
 			profile,
@@ -1291,7 +1294,10 @@ async function makeItem(
 					childBranch: { name: subtaskBranch(child.parent.itemId, child.parent.key, itemId), start: child.start },
 				}),
 			},
-		);
+		).catch(error => {
+			if (isRefusal(error)) begun = false;
+			throw error;
+		});
 		// What the item records it runs: its run, completed by what its session was made with.
 		const ran = plainRun(run);
 		const resolved: ResolvedRun = session
@@ -1315,6 +1321,7 @@ async function makeItem(
 			...((!session || review?.wait) && { pendingBuilder: job }),
 			uid,
 			sessionId,
+			...(role === "planner" && { plannerSessionId: plannerSessionId(itemId) }),
 			reviewerSessionId: review?.reviewerSessionId ?? null,
 			reviewBase: null,
 			handoffReview: null,
@@ -2153,6 +2160,7 @@ export async function placementInventory(
 		snapshotPlaces: fresh,
 		screenshotsEnabled: config.factory.screenshots,
 		screenshotStorage: !!attachmentStore(),
+		hostedAgentScreenshots: config.hostedAgentScreenshots,
 		repositoryScreenshots: Object.fromEntries(
 			Object.entries(defaults.repositories).map(([alias, r]) => [alias, r.screenshots]),
 		),
@@ -2215,6 +2223,50 @@ const CHILD_REFUSALS = new Set([
 ]);
 
 export const itemActions = {
+	/**
+	 * The planner's own session of a Plan-first item, made the first time it plans: at the item session's place,
+	 * isolation, repository and agent, on the planning model. The item's own session only ever builds, so a builder
+	 * never goes on from a planner's conversation. Its run is the planner's at the builder's place and on its agent
+	 * (`startedOn`), held to that place's list (`placedRun`), as every session's is: what pays is judged at launch
+	 * (`windlassLaunchRefusal`), and its refusal is the planning turn's sentence (work-item.ts).
+	 */
+	async internalPlanner(
+		c: ItemsCtx,
+		input: { builderId: string; context: RunContext; binding: import("../factory/intake.js").SessionBinding },
+		makeSession: MakeSession,
+	): Promise<void> {
+		requireServiceFor(c, "call");
+		const builder = c.vars.sessions.get(input.builderId),
+			profile = c.vars.profile;
+		if (!profile || !builder?.item || builder.item.role === "reviewer" || !builder.repository)
+			throw new UserError("This item's session is gone, so its planner cannot start.", { code: "session_not_found" });
+		const sessionId = plannerSessionId(builder.item.id);
+		if (c.vars.sessions.has(sessionId)) return;
+		const { id, branch } = builder.repository;
+		const { binding } = input;
+		const run = await placedRun(profile, startedOn(input.context, builder), "planner", makeSession, builder.place.kind);
+		await makeSession(
+			profile,
+			{
+				title: builder.title,
+				place: builder.place,
+				profile: builder.profile,
+				harness: run.agent,
+				repository: { id, branch },
+			},
+			{
+				sessionId,
+				itemId: builder.item.id,
+				role: "builder",
+				planner: true,
+				// The repository is reached as the item's builder reached it: the issue's installation, or the GitLab project.
+				...(binding.issue && { issue: binding.issue }),
+				...(binding.gitlab && { gitlab: binding.gitlab }),
+				run,
+				hostedSize: builder.hostedSize,
+			},
+		);
+	},
 	async internalDefaultBuilder(
 		c: ItemsCtx,
 		input: { id: string; job: DefaultBuilder },

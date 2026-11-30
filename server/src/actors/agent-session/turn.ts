@@ -34,7 +34,7 @@ import {
 import { billing } from "../../billing/config.js";
 import { GithubError, githubApp, type InstallationToken } from "../../github/app.js";
 import { gitlabApp } from "../../gitlab/connect.js";
-import { changedReviewPaths, checkoutReview, readOnlyReview } from "../../github/git.js";
+import { changedReviewPaths, checkoutReview, readOnlyReview, trackedFilesCommand } from "../../github/git.js";
 import { INPUTS_DIRECTORY } from "../../factory/cross-repo.js";
 import { GithubProblem, problemOf, resolveBoundRepository } from "../../github/repos.js";
 import type {
@@ -69,7 +69,7 @@ import { REPORT_TAKEN, askPerson, requestSecret, secretRequestNotice } from "../
 import { RULES } from "../../factory/blueprint.js";
 import { DATA_DIR } from "../../sandbox/provider.js";
 import { planReviewOf } from "../../factory/autonomy.js";
-import { reviewerTask } from "../../factory/reviewer-task.js";
+import { WLP_SHOT_USAGE, reviewerTask } from "../../factory/reviewer-task.js";
 import { accountKey, accountLocation, type AccountLocation } from "../provider-accounts.js";
 import { resetTime, type LimitEvent, type UsageObservation } from "../../provider-usage.js";
 import {
@@ -92,6 +92,8 @@ import {
 	itemSignInMessage,
 	machineHarness,
 	machineHarnesses,
+	machineScreenshots,
+	profileScreenshotsProblem,
 	withSettingsKeys,
 } from "../../sandbox/harnesses.js";
 import { stepLimitNote } from "../../sandbox/platform-steps.js";
@@ -118,7 +120,6 @@ import type { Ctx, SessionMeta, ActiveTurn, HeldSecrets } from "./state.js";
 import { runnerLink, layerOf, machineOf } from "./runner.js";
 import { publish } from "./summary.js";
 import { platformNotes, saveBackup, dropWorkspace } from "./workspace.js";
-import { shellQuote } from "../../util.js";
 import {
 	tail,
 	TurnProblem,
@@ -132,6 +133,7 @@ import {
 import { BudgetWatch, budgetStopNote } from "./budget-watch.js";
 import { readSecrets } from "./secrets.js";
 import { usesScreenshotImage } from "./setup.js";
+import { hostedAgentScreenshots } from "../../sandbox/hosted-settings.js";
 import { metered, takeHold, removeSandbox, noteSandbox, closeMeter, useOf, meterAfterTurn, armIdle } from "./meter.js";
 import { openSandbox, destroySessionSandboxes, copyWorkspace, refreshSandbox } from "./sandbox.js";
 import { agentPush, agentFetchBase, agentPublish, unpushedWork } from "./publish.js";
@@ -1094,8 +1096,11 @@ export async function turnTools(c: Ctx, t: TurnScope, opened: OpenedTurn): Promi
 				? "Enable screenshots for this repository and deployment, then retry."
 				: !store
 					? "Configure screenshot storage, then retry."
-					: "The sandbox lacks a working screenshot tool. Check the pinned image and the runner’s --screenshots flag.",
+					: missingScreenshots(meta, sandbox, c.vars.runner?.known?.report),
 		);
+	// Windlass's own prompt says how to use wlp-shot; another agent is told here, as the reviewer is.
+	if (browser && !reviewer && !planning && machineHarness(meta.harness))
+		t.text += `\n\nYou can file screenshots with your report. ${WLP_SHOT_USAGE} File the ones that show your change with the report's \`screenshots\`.`;
 	const unavailable = held.screenshots
 		? "Screenshots are unavailable in this sandbox. File without screenshots."
 		: NO_REPO_SHOTS;
@@ -1370,9 +1375,7 @@ fi`,
 			throw new ReviewRefused("could not establish that Windlass has no saved project approvals");
 	}
 	if (critic) {
-		const list =
-			`git -C ${shellQuote(directory)} ls-tree -r --name-only -z HEAD` +
-			(item.crossRepoPlan ? ` && find ${shellQuote(INPUTS_DIRECTORY)} -mindepth 2 -type f -print0` : "");
+		const list = trackedFilesCommand(directory, item.crossRepoPlan ? INPUTS_DIRECTORY : undefined);
 		const tree = await sandbox.run(list, { signal, timeoutMs: 10000 });
 		if (tree.exitCode !== 0 || tree.timedOut || tree.aborted || !tree.stdout.endsWith("\0"))
 			throw new TurnProblem("The critic could not read the tracked repository tree.");
@@ -2274,8 +2277,7 @@ export async function closeTurn(
 
 		// What the session's work rests on now, from what Windlass recorded of this turn's checks; a turn the platform could not run failed before any.
 		const saved = reviewer ? [] : (active.secrets?.checks ?? []);
-		let verified =
-			caps.checks === "none" ? null : active.checks.verified(turn, saved, result?.checks, meta.verified ?? null);
+		let verified: Verified | null = active.checks.verified(turn, saved, result?.checks, meta.verified ?? null);
 		if (outcome === "error" && verified?.state === "stopped") verified = { ...verified, state: "failed" };
 		meta.verified = verified;
 
@@ -2397,4 +2399,30 @@ export async function settleAfterTurn(c: Ctx, t: TurnScope, release: () => void)
 		const next = (await waitingRows(c.db)).find(row => row.key !== active.item?.row.key);
 		if (next) void c.keepAwake(t.hooks.askForSlot(c, meta, next));
 	}
+}
+
+/**
+ * Why a part that needs screenshots got a sandbox without a working `wlp-shot`, naming what is missing. Its agent
+ * may take none in its isolation. A kept sandbox may have been made before the agent's screenshots image was listed,
+ * the runner updated or screenshots turned on: on a machine its runner says what the sandbox was made from, and its
+ * last report what a new one would be.
+ */
+export function missingScreenshots(
+	meta: SessionMeta,
+	sandbox: SandboxHandle,
+	report: Parameters<typeof machineScreenshots>[0] | null | undefined,
+): string {
+	const name = harnessName(meta.harness);
+	const agent = !!machineHarness(meta.harness);
+	const profile = profileScreenshotsProblem(meta.harness, meta.profile);
+	if (profile) return `${profile}.`;
+	if (meta.place.kind === "hosted")
+		return hostedAgentScreenshots(meta.harness, config.hostedAgentScreenshots)
+			? `This sandbox has no working screenshot tool. If it was made before screenshots were allowed here${agent ? ` or ${name}’s screenshots image was listed` : ""}, run this part in a new sandbox; otherwise check the deployment’s ${agent ? `${name} ` : ""}screenshots image.`
+			: `Hosted sandboxes on this deployment have no ${name} screenshots image. Run this part on a machine that has one, or choose Windlass.`;
+	if (sandbox.runnerScreenshots === true)
+		return "The sandbox was made from the screenshots image, but its screenshot tool does not run. Check the runner’s pinned screenshots image.";
+	if (machineScreenshots(report ?? undefined, meta.harness))
+		return "This sandbox was made without screenshots, and a new one on this machine would have them. Run this part in a new sandbox.";
+	return `This machine’s runner makes ${name} sandboxes without screenshots. Start it with --screenshots${agent ? `, and update it if it has no ${name} screenshots image` : ""}.`;
 }

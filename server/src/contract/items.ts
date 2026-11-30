@@ -611,6 +611,8 @@ export interface ItemView extends ItemSummary {
 	canUpdateFeature?: boolean;
 	/** Union by host and port across all turns of the builder and reviewer. Absent on older servers. */
 	blockedNetwork?: BlockedNetwork;
+	/** By host, the item's session that last reported it blocked: "Allow" applies the host to that session's sandbox. */
+	blockedHostSessions?: Record<string, string>;
 	feedback: { batches: FeedbackBatch[]; notTaken: number };
 	verifiedCheck: {
 		sha: string;
@@ -645,6 +647,8 @@ export interface ItemView extends ItemSummary {
 	/** Last ten, oldest first. */
 	reviews: ItemReview[];
 	reviewerSessionId: string | null;
+	/** The planner's own session of a Plan-first item; absent where it planned in the item's session, or has no plan. */
+	plannerSessionId?: string;
 	reviewNone: string | null;
 	task: ItemTask;
 	/** The run it is in, or ended last, with the rounds a run allows; null before it was started. */

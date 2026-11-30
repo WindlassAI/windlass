@@ -33,7 +33,6 @@ function unsupported(input: RunTurnInput): string | undefined {
 	if (input.servers?.length) return "servers";
 	if (input.secrets && (input.secrets.withholdEnv.length || input.secrets.passEnv.length))
 		return "saved environment variables";
-	if (input.reportScreenshots) return "report screenshots";
 	// A tool that must not be served from inside the sandbox is refused, not left out: the turn would run without what its caller counts on.
 	return (
 		["script", "onEvent", "onUnasked", "onServerQuestion", "onServerApproved", "onServers", "onPlanReview"] as const
@@ -455,7 +454,7 @@ export class AcpHarness implements Harness {
 		const mcp = tools.size
 			? new PlatformMcpServer(
 					tools,
-					platformToolDeclarations(tools, { screenshots: false, mcp: true }),
+					platformToolDeclarations(tools, { screenshots: input.reportScreenshots === true, mcp: true }),
 					() => phase === "running",
 					said => input.onAcpNote?.(said),
 				)
@@ -510,9 +509,9 @@ export class AcpHarness implements Harness {
 			redactor,
 			signal: input.signal,
 			force: input.forceChecks,
-			unavailable: profile.sandboxedOn.includes(handle.profile)
-				? `${profile.name} runs its commands in its own sandbox without network here, and the platform does not run what the agent changed outside it. CI decides.`
-				: undefined,
+			// Where the agent's own commands are confined (`sandboxedOn`), its checks are too, and change no more than they can.
+			isolated: profile.sandboxedOn.includes(handle.profile),
+			readOnly: profile.readOnlyInWorkspace,
 		});
 		let configs = optionsOf([]);
 		let modes = modeSelection(null, []);

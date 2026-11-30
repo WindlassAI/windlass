@@ -1,5 +1,5 @@
 {
-  "about": "Which heavy checks a change runs (.github/workflows/ci-heavy.yml, scripts/ci-heavy.mjs, docs/testing.md). A changed file runs every group whose paths match it. A change to a core path runs every group, a docs path runs nothing, and a path no group lists runs nothing heavy. Commands run in server/ with its tsx on PATH. images: the local sandbox images a group needs (base, shots, or a claude, opencode or codex harness built on base). A group with shards runs as one job per shard; a shard can narrow the checks (only), add environment (env) or arguments (args), name its own images, and ask for the full git history (history), which runner-check needs to build an older runner from its commit.",
+  "about": "Which heavy checks a change runs (.github/workflows/ci-heavy.yml, scripts/ci-heavy.mjs, docs/testing.md). A changed file runs every group whose paths match it. A change to a core path runs every group, a docs path runs nothing, and a path no group lists runs nothing heavy. Commands run in server/ with its tsx on PATH. images: the local sandbox images a group needs (base, shots, a claude, opencode or codex harness built on base, or one built on shots: claude-shots, opencode-shots, codex-shots). A group with shards runs as one job per shard; a shard can narrow the checks (only), add environment (env) or arguments (args), name its own images, and ask for the full git history (history), which runner-check needs to build an older runner from its commit.",
   "core": [
     "package.json",
     "pnpm-lock.yaml",
@@ -97,8 +97,10 @@
         "continue-session": "tsx ../scripts/continue-session-check.ts",
         "harness": "tsx ../scripts/harness-check.ts",
         "availability": "tsx --test src/sandbox/availability.test.ts",
+        "agent-screenshots": "tsx --test src/sandbox/screenshots.test.ts",
         "connected-default": "tsx --test src/sandbox/connected-default.test.ts",
         "paying": "tsx --test src/paying.test.ts",
+        "platform-checks": "tsx --test src/sandbox/platform-checks.test.ts",
         "resolve-run": "tsx --test ../scripts/resolve-run-check.ts",
         "models": "tsx ../scripts/models-check.ts",
         "model-providers": "tsx ../scripts/model-providers-check.ts",
@@ -491,6 +493,24 @@
         "attachments-docker": "tsx ../scripts/attachments-check.ts --docker"
       }
     },
+    "agent-shots-docker": {
+      "timeout": 30,
+      "images": ["shots", "claude-shots", "opencode-shots", "codex-shots"],
+      "paths": [
+        "sandbox/Dockerfile",
+        "sandbox/wlp-shot",
+        "sandbox/build.sh",
+        "sandbox/fetch-windlass.sh",
+        "sandbox/harness/**",
+        "server/src/sandbox/sandboxes.ts",
+        "server/src/sandbox/harnesses.ts",
+        "scripts/agent-shot-check.ts",
+        "scripts/ci-heavy.mjs"
+      ],
+      "checks": {
+        "agent-shot-docker": "tsx ../scripts/agent-shot-check.ts --docker"
+      }
+    },
     "e2e-docker": {
       "timeout": 30,
       "images": ["base"],
@@ -606,16 +626,22 @@
         "runner/src/egress-proxy.mjs",
         "server/src/sandbox/codex-modes.ts",
         "server/src/sandbox/acp-harness.ts",
+        "server/src/sandbox/platform-checks.ts",
+        "server/src/sandbox/harnesses.ts",
+        "server/src/github/git.ts",
+        "server/src/github/private-git.py",
         "server/src/platform-tools.ts",
         "runner/src/docker-executor.ts",
         "fixtures/codex/**",
         "fixtures/opencode/channel.mjs",
         "scripts/codex-docker-check.mjs",
-        "scripts/codex-sandbox-escape-check.mjs"
+        "scripts/codex-sandbox-escape-check.mjs",
+        "scripts/codex-check-sandbox-check.mjs"
       ],
       "checks": {
         "codex-docker": "tsx ../scripts/codex-docker-check.mjs \"$WLP_CI_CODEX_IMAGE\"",
-        "codex-escape-docker": "tsx ../scripts/codex-sandbox-escape-check.mjs \"$WLP_CI_CODEX_IMAGE\""
+        "codex-escape-docker": "tsx ../scripts/codex-sandbox-escape-check.mjs \"$WLP_CI_CODEX_IMAGE\"",
+        "codex-check-sandbox-docker": "tsx ../scripts/codex-check-sandbox-check.mjs \"$WLP_CI_CODEX_IMAGE\""
       }
     }
   }
