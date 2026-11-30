@@ -544,7 +544,7 @@ You can ask for changes on the item's pull request at GitHub instead of on its p
 
 **On a single item**, a batch starts a new run on the same branch, as **Send back…** does. Feedback that arrives while the item works is held. Once CI has finished, it goes before the second review, and that commit is not handed over. Feedback that arrives while the second agent reviews goes first too, when the review asks for changes or has questions: the new run gets the feedback, and the reviewer's points after it. Its questions that only you could answer go to the agent as points too: you are not asked them. The new run's second review starts afresh, without the earlier findings. When the review approves, the commit is handed over first. After three runs started by other writers' feedback, the item asks you before each further batch: **Send it to the agent** or **Leave it**. Your own feedback is never capped. The item's budget still applies.
 
-**On a feature**, feedback that arrives while it works is held in the same way. Your feedback starts a re-plan. Another writer's feedback asks you first: **Plan a fix** or **Leave it**. The planner keeps completed subtasks as they are and adds fix subtasks. You approve the revised plan before anything runs, and its budgets with it. If the feature already has six subtasks, file the fix as a new item.
+**On a feature**, feedback that arrives while it works is held in the same way. Your feedback starts a re-plan. Another writer's feedback asks you first: **Plan a fix** or **Leave it**. After **Plan a fix**, the planner's turn stops once more for **Run it anyway**, because it carries their text. The planner keeps completed subtasks as they are and adds fix subtasks. The revised plan and its budgets are approved before anything runs: by you, or by the critic where [automatic plan approval](#automatic-plan-approval) is on. If the feature already has six subtasks, file the fix as a new item.
 
 **Not taken.** Feedback is not taken on a failed, done or cancelled item, on a subtask's own work, or after its machine was removed.
 
@@ -581,7 +581,7 @@ Every agent runs its commands directly in its sandbox, with the sandbox's networ
 | From someone else (an issue, feedback), on a turn that builds | The turn does not start. The item asks you, naming the text and the agent. **Run it anyway** sends that turn labelled, as for text from the run. Or give up. |
 | From someone else, on a reviewer's turn | It goes to the reviewer labelled, and the review runs. A reviewer gets no secrets and none of your MCP servers, and its verdict only advises you. |
 
-After **Run it anyway**, later turns of the item, and its subtasks, that carry no other text from someone else go the same way. Text from someone new asks again. Where the choice is offered, **Hand it over as it is** is there too, once the item has a pull request this run pushed. Read an issue someone else wrote before you choose **Run it anyway**.
+Where a planner's turn is stopped and automatic plan approval is on, the question adds that the plan it files may then be approved and its parts started without asking you again. After **Run it anyway**, later turns of the item, and its subtasks, that carry no other text from someone else go the same way. Text from someone new asks again. Where the choice is offered, **Hand it over as it is** is there too, once the item has a pull request this run pushed. Read an issue someone else wrote before you choose **Run it anyway**.
 
 ## Orchestrate a feature
 

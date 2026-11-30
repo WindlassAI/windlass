@@ -137,9 +137,21 @@ export function untrustedTurn(turn: UntrustedTurn): UntrustedHandling {
 	return { kind: "labelled", sources: list, note: labelledNote(turn.agent, list) };
 }
 
+const RUN_OR_GIVE_UP = "Run it anyway, or give up.";
+
 /** Why a turn with someone else's text does not start (`untrustedTurn`). */
 export const stopReason = (agent: HarnessId, list: readonly string[]) =>
-	`This turn carries text from someone else (${sources(list).join("; ")}). If you run it, ${harnessName(agent)} acts on that text with its commands${userServersWithheld(agent) === null ? " and with your MCP servers" : ""}. Run it anyway, or give up.`;
+	`This turn carries text from someone else (${sources(list).join("; ")}). If you run it, ${harnessName(agent)} acts on that text with its commands${userServersWithheld(agent) === null ? " and with your MCP servers" : ""}. ${RUN_OR_GIVE_UP}`;
+
+/**
+ * A planner's stop where the repository approves small plans automatically: running it can start work without
+ * another question, so the stop says so. No other stop says it.
+ */
+export const plannerStopReason = (reason: string) =>
+	reason.replace(
+		RUN_OR_GIVE_UP,
+		`The plan it files may then be approved and its parts started without asking you again. ${RUN_OR_GIVE_UP}`,
+	);
 
 /** What the item says once the person chose to run someone else's text anyway. */
 export const runAnywayWords = (agent: HarnessId, list: readonly string[]) =>

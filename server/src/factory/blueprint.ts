@@ -73,7 +73,7 @@ import type {
 	TurnPlan,
 	TurnStepKind,
 } from "./types.js";
-import { runAnywayWords, sources, thirdParty, untrustedWords } from "./untrusted.js";
+import { plannerStopReason, runAnywayWords, sources, thirdParty, untrustedWords } from "./untrusted.js";
 import { harnessName } from "../sandbox/harnesses.js";
 import { gateFingerprint, gateResult } from "./verdict.js";
 import {
@@ -1324,10 +1324,11 @@ function turnEnded(c: Change, fact: Extract<Fact, { kind: "turn_ended" }>): void
 	// Refused for someone else's text: the person may run that very turn anyway, labelled only.
 	if (fact.refused && fact.untrustedRefusal?.sources.length) {
 		const resume: TurnPlan = { ...IMPLEMENT, kind, ...fact.untrustedRefusal.retry, newStep: false };
+		const reason = kind === "refine" && fact.autoApprovePlans ? plannerStopReason(fact.refused) : fact.refused;
 		return ask(
 			c,
 			"turn_refused",
-			`The agent's turn could not start. ${fact.refused}`,
+			`The agent's turn could not start. ${reason}`,
 			[...handOver(item), choice("give_up"), choice("run_anyway")],
 			null,
 			resume,
@@ -1960,6 +1961,13 @@ function takeChoice(
 				item.jobs?.find(j => j.placementRefusal && activeJob(j)) ??
 				item.jobs?.at(-1))
 			: undefined;
+	// A repair's question from before repairs stopped asking is still open on some items: its Approve starts the repair.
+	if (refused && fact.choice === "approve") {
+		delete refused.placementRefusal;
+		c.state("waiting", { reason: "children", sentence: "Running the repair.", retryAt: null });
+		dispatchJob(c, refused);
+		return true;
+	}
 	if (refused && harness) {
 		refused.task.agent = { harness };
 		refused.task.resolved = shownPartRun(

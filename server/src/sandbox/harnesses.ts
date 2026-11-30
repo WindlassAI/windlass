@@ -840,6 +840,24 @@ export function itemSignInChanged(
 	return `${profile.name} on “${machine}” now pays with ${signInWords(now)}, not ${signInWords(filed)} as when this item was filed. File the work again.`;
 }
 
+/**
+ * An item's turn on the machine's own sign-in: the method its tokens count by, and why it cannot run. An item filed
+ * while the runner could not check the sign-in has no method yet: it takes the one reported at a turn, and is never
+ * refused for that change. While the runner still cannot check, nothing is compared.
+ */
+export function itemTurnSignIn(
+	profile: AcpProfile,
+	machine: string,
+	filed: SignInMethod | undefined,
+	entry: { signIn: "token" | "none" | "unknown"; method?: SignInMethod },
+): { method: SignInMethod | undefined; refusal: string | null } {
+	if (entry.signIn === "unknown") return { method: filed, refusal: null };
+	const method = filed ?? entry.method;
+	const refusal =
+		itemSignInMessage(profile, machine, entry.signIn) ?? itemSignInChanged(profile, machine, method, entry.method);
+	return { method, refusal };
+}
+
 /** How an item counts its agent's tokens, by the sign-in method it was filed with where that decides. */
 export function itemTokensOf(profile: AcpProfile, signIn: SignInMethod | undefined): "budget" | "subscription" {
 	if (profile.itemTokens !== "sign-in") return profile.itemTokens;
@@ -982,16 +1000,6 @@ export function itemSignInMessage(
 	signIn: "token" | "none" | "unknown",
 ): string | null {
 	return signIn === "none" ? machineLoginMessage(profile, machine) : null;
-}
-
-/**
- * What the platform does with the repository's saved checks for this agent, in one sentence after a line about
- * it (`HarnessCapabilities.checks`); "" where its engine runs them.
- */
-export function checksSentence(id: HarnessId): string {
-	return capabilitiesOf(id).checks === "platform"
-		? "The platform runs your repository's saved checks when it ends a turn, and sends it back with what fails."
-		: "";
 }
 
 /** The agents the account's own plans and keys pay for, wherever they run (`usesAccountModels`): Windlass. */

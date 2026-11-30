@@ -5237,6 +5237,7 @@ const pushedRun = (head: string) => [
 	expect("after Run it anyway, a plan from someone else's issue is approved automatically like any other", true);
 
 	const reviewed = walk(newItem(), [...pushedRun(H(1)), ciFact(passedCi)]).item;
+	const { thirdParty, untrustedTurn } = await import("../server/src/factory/untrusted.js");
 	for (const others of [true, false]) {
 		const reopened = walk(
 			{
@@ -5259,7 +5260,41 @@ const pushedRun = (head: string) => [
 				...(others ? [{ kind: "answer", choice: "send" }] : []),
 			],
 		);
-		assert.equal(effect(reopened.last, "deliver")?.agent, "planner");
+		const replanTurn = effect(reopened.last, "deliver")!;
+		assert.equal(replanTurn.agent, "planner");
+		if (others) {
+			// The re-plan's turn carries the other writer's feedback with no allowance: the session stops it for
+			// "Run it anyway" before the planner runs (what lets automatic approval judge its plan like any other).
+			assert.deepEqual(thirdParty(replanTurn.untrusted), ["GitHub feedback from @alex"]);
+			assert.equal(replanTurn.unsandboxed, undefined);
+			const handling = untrustedTurn({
+				agent: "claude",
+				reviewer: false,
+				untrusted: replanTurn.untrusted,
+				unsandboxed: replanTurn.unsandboxed,
+			});
+			assert.equal(handling.kind, "stop");
+			const refusal = {
+				...turnEnded("succeeded", null),
+				outcome: "error",
+				refused: handling.kind === "stop" ? handling.reason : "",
+				untrustedRefusal: {
+					sources: thirdParty(replanTurn.untrusted),
+					retry: { text: replanTurn.text, fetchBase: null, untrusted: replanTurn.untrusted },
+				},
+			};
+			const informed = "The plan it files may then be approved and its parts started without asking you again.";
+			const stoppedReplan = walk(reopened.item, [{ ...refusal, autoApprovePlans: true }]).item;
+			assert.deepEqual(
+				stoppedReplan.question?.choices.map(o => o.id),
+				["give_up", "run_anyway"],
+			);
+			assert.ok(stoppedReplan.question!.text.endsWith(`with its commands. ${informed} Run it anyway, or give up.`));
+			// Without automatic approval the plan still comes to the person, so the sentence stays as it is.
+			const plainStop = walk(reopened.item, [{ ...refusal, autoApprovePlans: false }]).item;
+			assert.ok(!plainStop.question!.text.includes(informed));
+			assert.ok(plainStop.question!.text.endsWith("with its commands. Run it anyway, or give up."));
+		}
 		const replan = walk(reopened.item, [
 			{ kind: "file_plan", plan },
 			{ ...turnEnded("succeeded", null), autoApprovePlans: true },
@@ -6124,6 +6159,33 @@ const pushedRun = (head: string) => [
 	assert.equal(placedRepair.item.jobs!.at(-1)!.task.resolved?.agent, "claude");
 	assert.equal(placedRepair.item.jobs!.at(-1)!.placement?.place.kind, "hosted");
 	assert.equal(effect(placedRepair.last, "dispatch")?.child, newFix.id);
+	// A repair question left open from before repairs stopped asking: its Approve starts the repair, so nobody is stuck.
+	const oldOffer = structuredClone(
+		walk(generated, [
+			{
+				kind: "placement_wait",
+				child: newFix.id,
+				key: newFix.dispatchKey,
+				refused: true,
+				sentence: "Run this repair on hosted? It gets repository secrets.",
+			},
+		]).item,
+	);
+	assert.equal(oldOffer.jobs!.at(-1)!.placementRefusal, "Run this repair on hosted? It gets repository secrets.");
+	oldOffer.question = {
+		id: "q-old-repair",
+		kind: "placement_refused",
+		text: "Fix: Run this repair on hosted? It gets repository secrets.",
+		askedAt: 1,
+		choices: [
+			{ id: "approve", label: "Run this repair without asking" },
+			{ id: "give_up", label: "Give up" },
+		],
+		child: newFix.id,
+	} as never;
+	const resumedRepair = walk(oldOffer, [{ kind: "answer", choice: "approve" }]);
+	assert.equal(resumedRepair.item.question, null);
+	assert.equal(effect(resumedRepair.last, "dispatch")?.child, newFix.id);
 	const fixing = walk(updating, [failedMerge]).item;
 	const repair = fixing.jobs!.at(-1)!;
 	assert.ok(repair.dispatchKey);

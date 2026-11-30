@@ -370,7 +370,7 @@ test("presses and dialogs that answer a plan question are read back as the item'
 	assert.equal(submit(revise, "Split it")?.value.c, "revise");
 });
 
-test("plan post offers Approve for a plan with a Claude Code part, as for any other", () => {
+test("plan post offers Approve for a plan with a part on another agent, as for any other", () => {
 	const ask = question({
 		kind: "plan_approval",
 		choices: [

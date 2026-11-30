@@ -93,8 +93,7 @@ import { StartClock, keepStartTimes, startTimesLog } from "../../start-times.js"
 import {
 	harnessName,
 	itemModeOf,
-	itemSignInChanged,
-	itemSignInMessage,
+	itemTurnSignIn,
 	machineHarness,
 	machineHarnesses,
 	machineScreenshots,
@@ -477,11 +476,8 @@ function itemSignInRefusal(
 	// A plan or a key pays: the machine's own sign-in is not asked for.
 	if (!machine || !facts.report || credential.key) return null;
 	if (!offered) return `This machine does not offer ${machine.name}.`;
-	const effective = withSettingsKeys(offered, []);
-	return (
-		itemSignInMessage(machine, facts.name, effective.signIn) ??
-		itemSignInChanged(machine, facts.name, credential.itemSignIn ?? meta.origin?.signIn, effective.method)
-	);
+	const filed = credential.itemSignIn ?? meta.origin?.signIn;
+	return itemTurnSignIn(machine, facts.name, filed, withSettingsKeys(offered, [])).refusal;
 }
 
 function usageOf(value: unknown): TurnUsage | null {
@@ -765,6 +761,15 @@ export async function takeCredential(
 			return refuseItemPolicy(active.item, error.message);
 		}));
 	const { key } = credential;
+	// Filed while the runner could not check the sign-in: the method it reports at a turn is the item's from then on.
+	const machine = machineHarness(meta.harness);
+	if (active.item && meta.origin && !meta.origin.signIn && !credential.itemSignIn && !key && machine && offered) {
+		const { method } = itemTurnSignIn(machine, facts?.name ?? "", undefined, withSettingsKeys(offered, []));
+		if (method) {
+			meta.origin.signIn = method;
+			await writeMeta(c, meta);
+		}
+	}
 	t.itemSignIn = credential.itemSignIn ?? meta.origin?.signIn;
 	t.credential = credential;
 	// The blueprint's budget for this turn: its spend is watched from here, to stop it there (#100a).

@@ -47,6 +47,10 @@
  *               the person (`reach` "asked"): never unasked, never "for this session" (agent-session.ts,
  *               `agentPublish`). A rogue call reaches a question the person answers, which says the call
  *               may not be the agent's.
+ *   file_plan   a plan for the item's feature, taken only while its planning turn runs (blueprint.ts, `proposePlan`)
+ *               and at most `MCP_LIMITS.file_plan` times a turn, checked as any plan is (`validatePlan`). A rogue
+ *               call files a plan that its owner, or with automatic approval the plan critic in its own session,
+ *               still has to approve: the same gate as for a plan the model filed from the same inputs.
  *   file_repo_setup, file_repo_setup_review
  *               a repository setup's draft guides and skills, and its reviewer's verdicts on them. Any process in
  *               the sandbox may file either. A filing is checked against the repository tree at the commit setup
@@ -130,10 +134,6 @@ export type PlatformToolHandler = (call: TurnPublishRequest, signal: AbortSignal
  * it (Windlass's host tools):
  *
  *   file_plan_review    the plan critic can approve a plan for automatic execution.
- *
- * `file_plan` is "asked": a plan filed over MCP may come from any process in the planner's container, so it is
- * marked as filed that way and always goes to the owner, never to automatic approval (blueprint.ts,
- * `considerCritic`). A plan only becomes work once the owner approves it.
  */
 export const TOOL_REACH: Readonly<Record<PlatformTool, "sandbox" | "asked" | "host">> = Object.freeze({
 	file_repo_setup: "sandbox",
@@ -144,7 +144,7 @@ export const TOOL_REACH: Readonly<Record<PlatformTool, "sandbox" | "asked" | "ho
 	[PUBLISH_TOOL]: "asked",
 	[PUSH_TOOL]: "sandbox",
 	[FETCH_BASE_TOOL]: "sandbox",
-	[PLAN_TOOL]: "asked",
+	[PLAN_TOOL]: "sandbox",
 	[PLAN_REVIEW_TOOL]: "host",
 	[REVIEW_TOOL]: "sandbox",
 });

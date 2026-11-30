@@ -1,10 +1,10 @@
 import type { HarnessId, MachineSummary } from "@contract";
 import { useId, useState, type ReactNode } from "react";
-import { HARNESS_NAMES, type ReportedHarness } from "../lib/acp";
+import type { ReportedHarness } from "../lib/acp";
 import { linkProps } from "../lib/router";
 import { MachineState } from "./MachineState";
 import { machineLabel } from "../lib/machines";
-import { capabilitiesOf, checksSentence, machineHarness } from "../../../server/src/sandbox/harnesses.js";
+import { capabilitiesOf } from "../../../server/src/sandbox/harnesses.js";
 
 export type PlacePurpose = "agent" | "item";
 
@@ -202,16 +202,6 @@ export function PlaceCards({
 export const HARNESS_PROFILE = "docker-hardened";
 
 export const offeredHarnesses = (machine: MachineSummary | null): ReportedHarness[] => machine?.harnesses ?? [];
-// Unattended items require a machine agent that is already signed in.
-export const itemHarnesses = (machine: MachineSummary | null): ReportedHarness[] =>
-	offeredHarnesses(machine).filter(harness => machineHarness(harness.id)?.items === true && harness.signIn === "token");
-
-export function itemAgentLine(harness: Exclude<HarnessId, "windlass">): string {
-	const how = `${HARNESS_NAMES[harness]} works without asking, and runs Quick.`;
-	const sentence = checksSentence(harness);
-	return sentence ? `${how} ${sentence}` : how;
-}
-
 export function onPullRequest(harness: HarnessId): string {
 	return capabilitiesOf(harness).checks === "platform"
 		? " The platform runs this repository's saved checks when it ends a turn, and CI's result is on the pull request."

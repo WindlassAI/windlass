@@ -42,6 +42,8 @@ import {
 	hostedAgentProblem,
 	itemHarnessProblem,
 	itemSignInMessage,
+	itemTokensOf,
+	itemTurnSignIn,
 	listedHarness,
 	machineHarness,
 	machinePayerProblem,
@@ -578,8 +580,25 @@ test("a runner that could not check the sign-in holds no work back; one that say
 	assert.equal(itemSignInMessage(machineHarness("opencode")!, "nas", "unknown"), null);
 	assert.equal(
 		itemSignInMessage(machineHarness("opencode")!, "nas", "none"),
-		"OpenCode on “nas” is not signed in. Run windlass-runner login opencode there.",
+		`${harnessName("opencode")} on “nas” is not signed in. Run windlass-runner login opencode there.`,
 	);
+});
+
+test("an item filed while the runner could not check takes the sign-in method reported at its turn, and is not refused for it", () => {
+	const codex = machineHarness("codex")!;
+	const turn = (
+		filed: "api-key" | "chatgpt" | undefined,
+		signIn: "token" | "unknown",
+		method?: "api-key" | "chatgpt",
+	) => itemTurnSignIn(codex, "nas", filed, { signIn, ...(method && { method }) });
+	// Still unchecked at the turn: nothing is known, nothing is compared.
+	assert.deepEqual(turn(undefined, "unknown"), { method: undefined, refusal: null });
+	// The runner's check recovered: its method is the item's, so an API key's tokens are counted, with no refusal.
+	assert.deepEqual(turn(undefined, "token", "api-key"), { method: "api-key", refusal: null });
+	assert.equal(itemTokensOf(codex, "api-key"), "budget");
+	// A recorded method that later differs is still refused, and one the runner cannot check again is not.
+	assert.match(String(turn("api-key", "token", "chatgpt").refusal), /File the work again\./);
+	assert.deepEqual(turn("api-key", "unknown"), { method: "api-key", refusal: null });
 });
 
 test("a work item's place says the rule and what to do, not a list of things to check", () => {

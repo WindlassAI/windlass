@@ -115,7 +115,7 @@ passed while no server ran runs once, not once for each time it missed. Each fir
 
 ## Where an item runs
 
-For issue intake and the Factory composer, **Where work items run** takes the repository's setting, then the account's, then Hosted. A machine choice can save its agent, model, effort, profile and whether to wait or fall back to hosted Windlass. Any machine takes the first compatible online machine with room. Plan first plans with the item's agent (`resolve-run.ts`: the planner, like the reviewer, resolves the builder's agent and model; Windlass keeps the planning model for itself, the plan's critic and the summary) and can pass the saved machine agent and its model and effort to parts. A plan another agent files over MCP always goes to its owner. A caller can also choose the place explicitly. With `WLP_MACHINES=1`, send `"place": {"kind": "machine", "machineId": "…"}` with the item. Its session
+For issue intake and the Factory composer, **Where work items run** takes the repository's setting, then the account's, then Hosted. A machine choice can save its agent, model, effort, profile and whether to wait or fall back to hosted Windlass. Any machine takes the first compatible online machine with room. Plan first plans with the item's agent (`resolve-run.ts`: the planner, like the reviewer, resolves the builder's agent and model; Windlass keeps the planning model for itself, the plan's critic and the summary) and can pass the saved machine agent and its model and effort to parts. A caller can also choose the place explicitly. With `WLP_MACHINES=1`, send `"place": {"kind": "machine", "machineId": "…"}` with the item. Its session
 uses the requested `profile` if the machine offers it, otherwise the first available profile in its
 last report. The runner must have reported an available profile at least once. When a turn is due
 and the machine is offline or does not answer, the item waits without spending its budget and resumes
@@ -217,10 +217,12 @@ It is kept on the session's `origin.effort` and on `ItemAgent.effort`; a Plan-fi
 take their subtask's agent choice, or the feature's (see [Subtask agents](#subtask-agents)). Left out, a builder runs at its agent's default and a planner at `plannerEffort`.
 
 `CreateItemInput.harness` picks the builder: `windlass` (the default), or a machine harness by id
-(`machineHarnesses` in `server/src/sandbox/harnesses.ts`) that the item's machine reports signed in (`signIn: "token"`; `makeSession` refuses
-"none" and "unknown"). Each item turn checks the machine's report again before its sandbox opens
-(`itemSignInRefusal` in `agent-session.ts`): a signed-out agent refuses the turn, and the item asks
-with the login hint.
+(`machineHarnesses` in `server/src/sandbox/harnesses.ts`) that the item's machine does not report signed out (`makeSession` refuses `signIn: "none"`). Each item
+turn checks the machine's report again before its sandbox opens (`itemSignInRefusal` in
+`agent-session/turn.ts`): a signed-out agent refuses the turn, and the item asks with the login hint.
+Where the runner could not check (`"unknown"`), the item is filed and its turn starts; an agent that is
+in fact signed out fails that one turn as `harness_signed_out`, by its own error or by ending with no
+tokens and no step (`acp-harness.ts`), and the item asks with the same hint.
 A machine harness runs Quick items and Plan-first subtasks ([Subtask agents](#subtask-agents)),
 never a planner, only on a machine. It starts every turn in its item mode (`itemMode`), which never
 asks (Claude Code `bypassPermissions`, OpenCode `build`, Codex `agent-full-access`), and the ACP
@@ -234,7 +236,8 @@ holds the turn to its step limit ([Checks and steps for Claude Code, OpenCode an
 and the verdict reads them as it reads Windlass's gate.
 Where the sign-in method decides how tokens count (Codex, `itemTokens: "sign-in"`), the filing keeps
 the machine's method (`ItemAgent.signIn`), takes only `itemSignIns` (ChatGPT for now), and refuses a turn
-when the machine reports another (`itemSignInChanged`).
+when the machine reports another (`itemSignInChanged`). An item filed while the runner could not check
+has no method yet: its session takes the one reported at a turn (`itemTurnSignIn`), with no refusal.
 `ItemSummary.agent` holds the harness, the model and what the agent reported: tokens counted against
 the budget (`itemTokens: "budget"`), shown but not counted for a subscription, or "not reported";
 the conversation's cost; Claude Code's 5h window at the first and latest turn, which it reports only
@@ -442,8 +445,8 @@ An older plan's `needs.harness` is read as the agent. A machine harness with `ne
 `docker-hardened` is refused.
 
 Placement (`agentFit` in `server/src/factory/placement.ts`) refuses permanently, at approval and at
-dispatch: a machine harness on hosted; a machine that does not report it, reports it not signed in
-(`signIn` other than `"token"`) or does not allow `docker-hardened`; and a model or effort outside the
+dispatch: a machine harness on hosted; a machine that does not report it, reports it signed out
+(`signIn: "none"`) or does not allow `docker-hardened`; and a model or effort outside the
 lists in `PlacementInventory.models` (`agentModelProblem`, the same `chosenModel` and `checkItemEffort` a
 session is held to). `work-item.ts` fills those lists from the user actor's `internalAgentModels`: the
 account's models for Windlass, each machine harness's catalog, or only its default where it reported none.
