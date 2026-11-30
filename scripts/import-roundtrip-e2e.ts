@@ -177,7 +177,7 @@ async function main() {
 	);
 	const { uid } = auth.profile;
 	const user = client.user.getOrCreate([uid], { params: { token: auth.token } });
-	await user.saveAccountSecret({ name: "ROUNDTRIP", value: PLAINTEXT, scope: "agent" });
+	await user.saveAccountSecret({ name: "ROUNDTRIP", value: PLAINTEXT });
 	const apiToken = await user.createApiToken({ name: "roundtrip", scopes: ["items:read"] });
 	const sessions: Record<string, number> = {};
 	for (const text of ["Say hello", "Say hello twice"]) {
