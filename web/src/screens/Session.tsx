@@ -584,6 +584,8 @@ export function Session({
 						view={view}
 						summary={summary}
 						profile={profile}
+						older={state.older}
+						onLoadOlder={state.loadOlder}
 						onSuggest={text => setSuggestion(current => ({ key: (current?.key ?? 0) + 1, text }))}
 					/>
 				</InteractiveProvider>

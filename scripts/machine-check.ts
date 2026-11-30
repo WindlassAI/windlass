@@ -54,7 +54,7 @@ async function server() {
 	const create = machine.config.onCreate!;
 	machine.config.onCreate = async (c, input) => {
 		await create(c, input);
-		if (input?.details.name === "Old machine fixture") {
+		if (input && "details" in input && input.details.name === "Old machine fixture") {
 			// Age a private test database. Fire the production schedule with no clock argument.
 			await c.db.execute("UPDATE machine SET created = ?", Date.now() - 91 * 86_400_000);
 			await c.schedule.after(15_000, "expire");

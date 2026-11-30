@@ -8,14 +8,11 @@ import {
 	NOTES_TABLE,
 	PUBLICATION_TABLE,
 	readNotes,
-	readUnopened,
 	savePublication,
-	saveUnopened,
-	dropUnopened,
 	setupKnowledge,
-	UNOPENED_TABLE,
 } from "../repo-setup/notes.js";
-import type { DraftRequest, NoteInput, NoteDecision, SetupPublication, SetupUnopened } from "../repo-setup/types.js";
+import type { DraftRequest, NoteInput, NoteDecision, SetupPublication } from "../repo-setup/types.js";
+import { setupBranchRefusal } from "../repo-setup/own-head.js";
 import {
 	deploymentSize,
 	drafterRefusal,
@@ -87,7 +84,7 @@ import type { GithubId, CreateItemInput, ItemListPage, ItemSummary, Schedule } f
 import { randomBytes } from "node:crypto";
 import { actor, event, UserError, type ActorCron } from "rivetkit";
 import { db, type RawAccess } from "rivetkit/db";
-import { serviceParams } from "../auth.js";
+import { IMPORT_SUBJECT, serviceParams } from "../auth.js";
 import { MACHINE_ID } from "../runner/control.js";
 import { machineActor } from "../sandbox/runner-layer.js";
 import {
@@ -187,7 +184,7 @@ import {
 } from "./user-github.js";
 import { githubApp, type GithubApp } from "../github/app.js";
 import { isBranchName } from "../github/git.js";
-import type { StoredRepository } from "../github/publish.js";
+import { authorOf, type StoredRepository } from "../github/publish.js";
 import {
 	GithubProblem,
 	type StoredConnection,
@@ -329,16 +326,21 @@ import {
 	claimAssessment,
 	finishAssessment,
 	renewAssessment,
+	recordSetupProgress,
 	repositoryReadiness,
 	READINESS_TABLE,
 	READINESS_TICK,
 	SETUP_LEASE_MS,
+	readWeeklyCrons,
 	scheduleName,
 	scheduleSetup,
+	setWeeklySetup,
+	SETUP_WEEKLY_TABLES,
+	weeklySetupOn,
 	setupInputs,
 } from "./user-readiness.js";
 import { applyOffers, offered, type OfferRow } from "../factory/readiness-track.js";
-import type { Judgment } from "../factory/readiness.js";
+import type { Judgment, SetupProgress } from "../factory/readiness.js";
 import { readinessPrompt } from "../factory/readiness-filing.js";
 import { scanCiHistory } from "../github/ci-history.js";
 import { scanRepoSetup } from "../github/setup-checks.js";
@@ -390,6 +392,24 @@ import {
 import { boundedText, type UserVars, type UserCtx } from "./user/state.js";
 import { chatgptPlan, modelInput, modelsOf, signinActions, writeActorProfile, type ModelsCtx } from "./user/signin.js";
 import { readUsage, sizesOf, queueOverageReport, usageActions } from "./user/usage.js";
+import { exportPage, exportSchema } from "../export/actions.js";
+import type { ExportCursor, ExportRow, PageOptions } from "../export/actor-tables.js";
+import { type ImportPart, importFinish, importPart, importRows } from "../import/actor-rows.js";
+import { insertRows } from "../import/rows.js";
+import { userSpec } from "../export/specs/user.js";
+import {
+	EXPORT_ID,
+	hasAlarm,
+	heldWake,
+	holdActor,
+	holdStatus,
+	IMPORT_HOLD_TABLE,
+	readHold,
+	refuseWhileHeld,
+	releaseActor,
+	startsWork,
+} from "../import/hold.js";
+import { holdOnCreate, type RestoreInput } from "../import/restore.js";
 export { itemSharing, readUsage } from "./user/usage.js";
 
 export const DEFAULT_TITLE = "New agent";
@@ -433,12 +453,13 @@ function broadcastSessions(c: UserCtx): void {
 
 async function storeSession(c: UserCtx, summary: SessionSummary, submission: Submission | null = null): Promise<void> {
 	await c.db.execute(
-		"INSERT INTO sessions (id, created_at, summary, key, sent) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET summary = excluded.summary",
+		"INSERT INTO sessions (id, created_at, summary, key, sent, changed) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET summary = excluded.summary, changed = excluded.changed",
 		summary.id,
 		summary.createdAt,
 		JSON.stringify(summary),
 		submission?.key ?? null,
 		submission?.sent ?? null,
+		Date.now(),
 	);
 }
 
@@ -455,9 +476,10 @@ async function storeReport(c: UserCtx, summary: SessionSummary, checkedAt = 0): 
 	}
 	c.vars.sessions.set(summary.id, summary);
 	await c.db.execute(
-		"UPDATE sessions SET summary = ?, launch_until = ? WHERE id = ?",
+		"UPDATE sessions SET summary = ?, launch_until = ?, changed = ? WHERE id = ?",
 		JSON.stringify(summary),
 		c.vars.launchUntil.get(summary.id) ?? null,
+		Date.now(),
 		summary.id,
 	);
 	broadcastSessions(c);
@@ -651,6 +673,17 @@ function setupCommandOf(raw: unknown): string {
 
 function sessionSetupKey(session: SessionSummary | undefined) {
 	return session?.repository?.provider === "gitlab" ? null : setupProjectKey(session?.repository?.id);
+}
+
+/** The hourly check of a published setup's pull request, while notes wait on it (`internalCheckSetupPulls`). */
+function scheduleNoteCleanup(cron: Pick<ActorCron, "set">, id: GithubId) {
+	return cron.set({
+		name: "setup-note-cleanup-" + id,
+		expression: `${Number(BigInt(id) % 60n)} * * * *`,
+		action: "internalCheckSetupPulls",
+		args: [id],
+		maxHistory: 0,
+	});
 }
 
 function setupKeyOf(repositoryId: unknown): string {
@@ -948,7 +981,7 @@ async function repositoryView(
 		}
 	}
 	const knowledge = await setupKnowledge(c.db, c.vars.profile!.uid, project);
-	const policy = await repoPolicy(c, project, !!(await c.cron.get(scheduleName(repositoryId))), scanError);
+	const policy = await repoPolicy(c, project, await weeklySetupOn(c.cron, c.db, repositoryId), scanError);
 	return {
 		id: repositoryId,
 		name: name === "" ? null : name,
@@ -1659,6 +1692,33 @@ async function retireDrafters(c: CreateCtx, uid: string, project: string) {
 	}
 }
 
+/**
+ * Why a setup run that would publish must not start: its open setup pull request has commits setup did not make
+ * (repo-setup/own-head.ts), so the publication would be refused after the whole draft and review. Null when there is
+ * none, or when GitHub could not be asked: the publication checks again before it pushes.
+ */
+async function foreignSetupBranch(c: CreateCtx, id: GithubId, previous: SetupPublication | null) {
+	const app = requireGithub(),
+		connection = requireConnection(c);
+	try {
+		const { installation, repository } = await resolveRepository(app, connection, id, "read");
+		return await app.withToken(
+			installation.id,
+			{ repositoryId: id, permissions: { metadata: "read", contents: "read", pull_requests: "read" } },
+			token => setupBranchRefusal(app, token, repository, repository.defaultBranch, previous, authorOf(connection)),
+			{ revokeAfter: true },
+		);
+	} catch (error) {
+		console.warn(`[wlp] setup.branch_unchecked: ${errorText(error)}`);
+		return null;
+	}
+}
+
+/** Repo setup's actions are refused where the deployment does not offer it (WLP_REPO_SETUP). */
+function requireRepoSetup() {
+	if (!config.repoSetup) throw new UserError("Repo setup is not offered on this deployment.", { code: "forbidden" });
+}
+
 async function assessRepository(
 	c: CreateCtx,
 	profile: UserProfile,
@@ -1667,6 +1727,7 @@ async function assessRepository(
 	selected?: string[],
 	answers?: Record<string, "keep" | "drop">,
 ) {
+	requireRepoSetup();
 	const project = setupKeyOf(id);
 	if (!(await claimAssessment(c.db, project, session, Date.now()))) return;
 	try {
@@ -1728,8 +1789,16 @@ async function assessRepository(
 				)
 			)
 				throw new UserError("Choose an answer for a current question.", { code: "bad_input" });
-			const unopened = await readUnopened(c.db, project);
-			draft = { areas: scan.areas, later: scan.later, noteIds: selected, previous: publication, unopened, answers };
+			draft = {
+				areas: scan.areas,
+				later: scan.later,
+				noteIds: selected,
+				previous: publication,
+				answers,
+				skills: config.repoSetupSkills,
+			};
+			const refused = await foreignSetupBranch(c, id, publication);
+			if (refused) throw new UserError(refused, { code: "bad_input" });
 		}
 		await c.db.execute("UPDATE readiness SET inputs=? WHERE session=?", inputs.key, session);
 		const prompt = readinessPrompt(inputs.evidence, draft);
@@ -2053,6 +2122,7 @@ async function loadUserState(c: { key: string[]; db: RawAccess }): Promise<UserV
 		listed: null,
 		machines: new Map((await listMachines({ db: c.db, key: c.key, vars: { sessions } })).map(m => [m.machineId, m])),
 		items,
+		importHold: await readHold(c.db),
 	};
 }
 
@@ -2163,17 +2233,21 @@ export const user = actor({
 			for (const table of SCHEDULE_TABLES) await db.execute(table);
 			await prepareHookTables(db);
 			await db.execute(READINESS_TABLE);
+			for (const table of SETUP_WEEKLY_TABLES) await db.execute(table);
 			await db.execute(
 				"CREATE TABLE IF NOT EXISTS setup_offer(project TEXT, offer TEXT, earned INTEGER, off INTEGER, PRIMARY KEY(project,offer))",
 			);
 			for (const [table, column, definition] of [
 				["readiness", "diagnosis", "TEXT"],
+				["readiness", "phase", "TEXT"],
 				["token_generation", "disconnected", "INTEGER NOT NULL DEFAULT 0"],
 				["token_generation", "disconnect_job", "TEXT"],
 				["sessions", "disconnect_pending", "INTEGER NOT NULL DEFAULT 0"],
 				["api_token", "window_count", "INTEGER NOT NULL DEFAULT 0"],
 				["items", "changed", "INTEGER NOT NULL DEFAULT 0"],
 				["sessions", "launch_claim", "INTEGER"],
+				// When the session last reported to this index: an export can skip a session that has not since its last run.
+				["sessions", "changed", "INTEGER"],
 				["setup_command", "snapshot_connection", "INTEGER"],
 				["model_provider", "windlass_models", "TEXT"],
 				...MODEL_PLAN_COLUMNS,
@@ -2201,7 +2275,8 @@ export const user = actor({
 			);
 			await db.execute(NOTES_TABLE);
 			await db.execute(PUBLICATION_TABLE);
-			await db.execute(UNOPENED_TABLE);
+			// Setup's record of a push that opened no pull request, no longer kept. One-time: remove after the first deploy that runs it.
+			await db.execute("DROP TABLE IF EXISTS setup_unopened");
 			await db.execute("CREATE INDEX IF NOT EXISTS readiness_project ON readiness(project,at DESC)");
 			await db.execute(ENVIRONMENT_SCHEDULE_TABLE);
 			await db.execute(
@@ -2259,9 +2334,12 @@ export const user = actor({
 			// Windlass's ChatGPT limits are the ChatGPT plan's now (provider-accounts.ts `accountLocation`). One-time: remove after the first deploy that runs it.
 			await moveWindlassLimits(db);
 			await billingTables(db);
+			await db.execute(IMPORT_HOLD_TABLE);
 		},
 	}),
 
+	// Only an import gives an input: it holds the account from its first start (import/restore.ts).
+	onCreate: (c, input?: RestoreInput) => holdOnCreate(c, "user", input),
 	createVars: loadUserState,
 	// Actions do not receive the handshake request. Retain its origin for OAuth ticket redemption.
 	createConnState: c => ({ origin: c.request?.headers.get("origin") ?? null }),
@@ -2296,6 +2374,8 @@ export const user = actor({
 		await dropHostedSnapshots(c.key[0]);
 	},
 	onWake: async c => {
+		// Held after an import: what follows runs once the hold is released (import/hold.ts).
+		if (c.vars.importHold) return heldWake("user", c.key, c.vars.importHold);
 		queueOverageReport(c);
 		if (c.vars.profile)
 			void c.keepAwake(
@@ -2317,6 +2397,9 @@ export const user = actor({
 		queueChanged(c);
 		await notifyRemovedMachines(c);
 		await notifyProviderWaits(c, c.vars.items.items.values());
+		await readWeeklyCrons(c.cron, c.db).catch(error =>
+			c.log.warn({ msg: "could not read the weekly setup jobs", error: String(error) }),
+		);
 		await wakeSchedules(c, itemSession(c)).catch(error =>
 			c.log.warn({ msg: "could not set the schedules' timer again", error: String(error) }),
 		);
@@ -2333,8 +2416,41 @@ export const user = actor({
 	},
 
 	actions: {
+		internalExportSchema: c => exportSchema(c, userSpec),
+		internalExportPage: (c, table: string, after: ExportCursor | null, options?: PageOptions) =>
+			exportPage(c, userSpec, { table, after, options }),
+		internalImportRows: (c, exportId: string, table: string, rows: ExportRow[]) =>
+			importRows(c, userSpec, { exportId, table, rows }),
+		internalImportPart: (c, exportId: string, table: string, part: ImportPart) =>
+			importPart(c, userSpec, { exportId, table, part }),
+		internalImportFinish: (c, exportId: string) => importFinish(c, userSpec, exportId),
+		internalImportHold: (c, exportId: string) => holdActor(c, exportId),
+		internalImportStatus: c => holdStatus(c),
+		// The release wakes the account, and its wake re-syncs GitHub, sets the schedules' timer, the turn queue and the
+		// environment builds again and reports overage. What no wake sets again is set here first (import/hold.ts).
+		internalImportRelease: (c, exportId: string) =>
+			releaseActor(c, "user", exportId, async () => {
+				for (const { repository } of await c.db.execute<{ repository: string }>("SELECT repository FROM setup_weekly"))
+					await scheduleSetup(c.cron, repository, true);
+				const published = await c.db.execute<{ project: string }>(
+					"SELECT DISTINCT project FROM setup_notes WHERE pr IS NOT NULL AND expires > ?",
+					Date.now(),
+				);
+				for (const { project } of published) {
+					const id = /^github:(\d+)$/.exec(project)?.[1];
+					if (id) await scheduleNoteCleanup(c.cron, id);
+				}
+				const [notes] = await c.db.execute<{ at: number | null }>("SELECT MIN(expires) AS at FROM setup_notes");
+				if (notes?.at != null && !(await hasAlarm(c.schedule, "internalExpireSetupNotes")))
+					await c.schedule.at(Math.max(Date.now(), notes.at), "internalExpireSetupNotes");
+				const [hooks] = await c.db.execute<{ at: number | null }>("SELECT MIN(due_at) AS at FROM hook_delivery");
+				if (hooks?.at != null && !(await hasAlarm(c.schedule, HOOK_DRAIN_ACTION)))
+					await c.schedule.at(Math.max(Date.now(), hooks.at), HOOK_DRAIN_ACTION);
+				if (!(await hasAlarm(c.schedule, "internalJiraRenew"))) await jira.armJiraRenewal(c);
+			}),
 		[RETRY_DISCONNECT]: async (c, attempt = 1): Promise<void> => {
 			if (!c.scheduledFire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			const [pending] = await c.db.execute<{ gen: number; disconnect_job: string | null }>(
 				"SELECT gen, disconnect_job FROM token_generation WHERE gen > disconnected AND (disconnect_job = ? OR disconnect_job IS NULL)",
 				c.scheduledFire.id,
@@ -2448,6 +2564,7 @@ export const user = actor({
 			return row ?? null;
 		},
 		internalMachineApproval: machineActions.internalMachineApproval,
+		internalMachineIndexed: machineActions.internalMachineIndexed,
 		internalMachineChanged: async (c, id: string, facts: MachineUpdate | null): Promise<void> => {
 			const before = c.vars.machines.get(id);
 			const inventoryChanged = await machineActions.internalMachineChanged(c, id, facts);
@@ -2473,7 +2590,10 @@ export const user = actor({
 		internalReleaseAttachment: itemActions.internalReleaseAttachment,
 		internalSettleAttachments: itemActions.internalSettleAttachments,
 		internalDeleteItemAttachments: itemActions.internalDeleteItemAttachments,
-		[ATTACHMENT_SWEEP_ACTION]: c => itemActions.internalAttachmentSweep(c),
+		[ATTACHMENT_SWEEP_ACTION]: c => {
+			refuseWhileHeld(c);
+			return itemActions.internalAttachmentSweep(c);
+		},
 		itemAttachmentLinks: itemActions.itemAttachmentLinks,
 		internalApiItemAttachment: itemActions.internalApiItemAttachment,
 		listItems: (c, page?: ItemListPage): ItemSummary[] => itemActions.listItems(c, page),
@@ -2512,13 +2632,16 @@ export const user = actor({
 			}
 			return null;
 		},
-		internalGitlabIntake: (c, delivery: import("./issue-intake.js").GitlabTrigger) =>
-			itemActions.internalGitlabIntake(c, delivery, itemSession(c)),
+		internalGitlabIntake: (c, delivery: import("./issue-intake.js").GitlabTrigger) => {
+			refuseWhileHeld(c);
+			return itemActions.internalGitlabIntake(c, delivery, itemSession(c));
+		},
 		internalGitlabWake: async (
 			c,
 			delivery: Extract<import("../gitlab/webhook.js").GitlabDelivery, { event: "pipeline" | "merge_request" }>,
 		) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			const nudges = [...c.vars.items.items.values()].flatMap(item => {
 				const repo = item.repository;
 				if (
@@ -2553,8 +2676,10 @@ export const user = actor({
 					console.warn(`[wlp] gitlab.nudge_failed item=${nudges[i]!.id}`);
 			});
 		},
-		internalGithubIntake: (c, input: import("../factory/intake.js").IntakeTrigger) =>
-			itemActions.internalGithubIntake(c, input, itemSession(c)),
+		internalGithubIntake: (c, input: import("../factory/intake.js").IntakeTrigger) => {
+			refuseWhileHeld(c);
+			return itemActions.internalGithubIntake(c, input, itemSession(c));
+		},
 
 		...jira.jiraSettingsActions,
 		internalJiraCallback: (c, nonce: string, origin: string, code: string | null, hash: string) => {
@@ -2567,14 +2692,17 @@ export const user = actor({
 		},
 		internalJiraRenew: c => {
 			if (!c.scheduledFire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			return jira.renewJiraWebhooks(c);
 		},
 		internalJiraWrite: (c, input: JiraItemWrite) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			return jira.writeJiraItem(c, input);
 		},
 		internalJiraDelivery: (c, delivery: JiraDelivery, digest: string) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			return jira.fileJiraDelivery(c, delivery, digest, (filing, uid) =>
 				uid === c.key[0]
 					? itemActions.internalTrackerIntake(c, filing, itemSession(c))
@@ -2585,13 +2713,18 @@ export const user = actor({
 		internalTrackerIntake: (
 			c,
 			filing: import("../factory/intake.js").LinearFiling | import("./issue-intake.js").SiteJiraFiling,
-		) => itemActions.internalTrackerIntake(c, filing, itemSession(c)),
+		) => {
+			refuseWhileHeld(c);
+			return itemActions.internalTrackerIntake(c, filing, itemSession(c));
+		},
 		...slackSettingsActions,
 		...linkedAccountActions,
-		internalSlackIntake: (c, filing: import("../factory/intake.js").SlackFiling) =>
-			itemActions.internalSlackIntake(c, filing, itemSession(c)),
-		internalSlackAct: itemActions.internalSlackAct,
-		internalSlackReply: itemActions.internalSlackReply,
+		internalSlackIntake: (c, filing: import("../factory/intake.js").SlackFiling) => {
+			refuseWhileHeld(c);
+			return itemActions.internalSlackIntake(c, filing, itemSession(c));
+		},
+		internalSlackAct: startsWork(itemActions.internalSlackAct),
+		internalSlackReply: startsWork(itemActions.internalSlackReply),
 
 		linear: async (c): Promise<LinearStatus> => {
 			requireUser(c);
@@ -2627,6 +2760,7 @@ export const user = actor({
 		},
 		internalLinearWrite: async (c, input: LinearItemWrite) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			return writeLinearItem(c, input);
 		},
 		internalLinearClaim: async (c, nonce: string) => {
@@ -2635,15 +2769,19 @@ export const user = actor({
 		},
 		internalLinearDelivery: (c, delivery: import("../linear/webhook.js").LinearDelivery) => {
 			requireServiceFor(c, "call");
+			refuseWhileHeld(c);
 			return fileLinearDelivery(c, delivery, (filing, uid) =>
 				uid === c.key[0]
 					? itemActions.internalTrackerIntake(c, filing, itemSession(c))
 					: userActor(c, uid).internalTrackerIntake(filing),
 			);
 		},
-		createItem: (c, input: CreateItemInput): Promise<ItemSummary> => itemActions.createItem(c, input, itemSession(c)),
-		actOnItem: itemActions.actOnItem,
-		mergeGitlabItem: itemActions.mergeGitlabItem,
+		createItem: (c, input: CreateItemInput): Promise<ItemSummary> => {
+			refuseWhileHeld(c);
+			return itemActions.createItem(c, input, itemSession(c));
+		},
+		actOnItem: startsWork(itemActions.actOnItem),
+		mergeGitlabItem: startsWork(itemActions.mergeGitlabItem),
 		factoryLimits: itemActions.factoryLimits,
 		apiTokens: itemActions.apiTokens,
 		createApiToken: itemActions.createApiToken,
@@ -2652,30 +2790,49 @@ export const user = actor({
 		createHook: hookSettingsActions.createHook,
 		revokeHook: hookSettingsActions.revokeHook,
 		setHookSigning: hookSettingsActions.setHookSigning,
-		internalHookDeliver: (c, input: HookDelivery) => receiveHook(c, input),
-		[HOOK_DRAIN_ACTION]: (c): Promise<void> => itemActions.internalHookDrain(c, itemSession(c)),
-		internalApiCreateItem: (c, input: { token: string; item: CreateItemInput }): Promise<ItemSummary> =>
-			itemActions.internalApiCreateItem(c, input, itemSession(c)),
+		internalHookDeliver: (c, input: HookDelivery) => {
+			refuseWhileHeld(c);
+			return receiveHook(c, input);
+		},
+		[HOOK_DRAIN_ACTION]: (c): Promise<void> => {
+			refuseWhileHeld(c);
+			return itemActions.internalHookDrain(c, itemSession(c));
+		},
+		internalApiCreateItem: (c, input: { token: string; item: CreateItemInput }): Promise<ItemSummary> => {
+			refuseWhileHeld(c);
+			return itemActions.internalApiCreateItem(c, input, itemSession(c));
+		},
 		internalApiItem: itemActions.internalApiItem,
 		internalApiItems: itemActions.internalApiItems,
-		internalApiAct: itemActions.internalApiAct,
-		internalFeatureChild: (c, input: { parent: string; child: string; cancel?: boolean }) =>
-			itemActions.internalFeatureChild(c, input, itemSession(c), () => agentModels(c)),
+		internalApiAct: startsWork(itemActions.internalApiAct),
+		internalFeatureChild: (c, input: { parent: string; child: string; cancel?: boolean }) => {
+			refuseWhileHeld(c);
+			return itemActions.internalFeatureChild(c, input, itemSession(c), () => agentModels(c));
+		},
 		internalItemChanged: itemActions.internalItemChanged,
 		internalItemFacts: (c, ids: string[] | string): ItemFacts =>
 			itemActions.internalItemFacts(c, typeof ids === "string" ? [ids] : ids),
-		internalRequestTurn: itemActions.internalRequestTurn,
+		internalRequestTurn: startsWork(itemActions.internalRequestTurn),
 		internalTurnDone: itemActions.internalTurnDone,
 		internalWithdrawTurn: itemActions.internalWithdrawTurn,
-		[QUEUE_ACTION]: (c): Promise<void> => itemActions.internalTurnQueue(c),
+		[QUEUE_ACTION]: (c): Promise<void> => {
+			refuseWhileHeld(c);
+			return itemActions.internalTurnQueue(c);
+		},
 		schedules: scheduleActions.schedules,
-		createSchedule: scheduleActions.createSchedule,
+		createSchedule: startsWork(scheduleActions.createSchedule),
 		updateSchedule: scheduleActions.updateSchedule,
 		pauseSchedule: scheduleActions.pauseSchedule,
-		resumeSchedule: scheduleActions.resumeSchedule,
-		runScheduleNow: (c, id: string): Promise<Schedule> => scheduleActions.runScheduleNow(c, id, itemSession(c)),
+		resumeSchedule: startsWork(scheduleActions.resumeSchedule),
+		runScheduleNow: (c, id: string): Promise<Schedule> => {
+			refuseWhileHeld(c);
+			return scheduleActions.runScheduleNow(c, id, itemSession(c));
+		},
 		deleteSchedule: scheduleActions.deleteSchedule,
-		[SCHEDULE_ACTION]: (c): Promise<void> => scheduleActions.internalScheduleTick(c, itemSession(c)),
+		[SCHEDULE_ACTION]: (c): Promise<void> => {
+			refuseWhileHeld(c);
+			return scheduleActions.internalScheduleTick(c, itemSession(c));
+		},
 		me: (c): UserProfile => requireUser(c),
 		openGitlab: (c): Promise<boolean> => {
 			requireUser(c);
@@ -2692,6 +2849,7 @@ export const user = actor({
 
 		createSession: async (c, input: CreateSessionInput): Promise<SessionSummary> => {
 			const profile = requireUser(c);
+			refuseWhileHeld(c);
 			if (typeof input !== "object" || input === null)
 				throw new UserError("Choose a sandbox for the agent.", { code: "bad_input" });
 			let attempt: Promise<SessionSummary>;
@@ -2714,6 +2872,7 @@ export const user = actor({
 
 		continueSession: async (c, input: ContinueSessionInput): Promise<SessionSummary> => {
 			const profile = requireUser(c);
+			refuseWhileHeld(c);
 			if (typeof input !== "object" || input === null || typeof input.id !== "string")
 				throw new UserError("Choose the agent to continue.", { code: "bad_input" });
 			if (input.stack !== undefined && input.stack !== null && typeof input.stack !== "boolean")
@@ -2754,6 +2913,7 @@ export const user = actor({
 
 		deleteSession: async (c, id: string): Promise<void> => {
 			const profile = requireUser(c);
+			refuseWhileHeld(c);
 			const existing = typeof id === "string" ? c.vars.sessions.get(id) : undefined;
 			if (!existing) throw new UserError("That agent does not exist.", { code: "session_not_found" });
 			const owned = itemSessionRefusal(c, existing);
@@ -2792,11 +2952,11 @@ export const user = actor({
 		billingCheckout: usageActions.billingCheckout,
 		billingPortal: usageActions.billingPortal,
 		setOverageCap: usageActions.setOverageCap,
-		internalRetryOverage: usageActions.internalRetryOverage,
-		internalBillingEvent: usageActions.internalBillingEvent,
+		internalRetryOverage: startsWork(usageActions.internalRetryOverage),
+		internalBillingEvent: startsWork(usageActions.internalBillingEvent),
 		usage: usageActions.usage,
 		costRates: usageActions.costRates,
-		freeSandbox: usageActions.freeSandbox,
+		freeSandbox: startsWork(usageActions.freeSandbox),
 
 		github: (c): GithubStatus => {
 			requireUser(c);
@@ -3293,6 +3453,7 @@ export const user = actor({
 			input: { repositoryId: GithubId; place?: EnvironmentPlace },
 		): Promise<RepositoryEnvironments> => {
 			requireUser(c);
+			refuseWhileHeld(c);
 			const project = setupKeyOf(input?.repositoryId);
 			if (input.place !== undefined && (typeof input.place !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(input.place)))
 				throw new UserError("Choose one of the places listed.", { code: "bad_input" });
@@ -3319,6 +3480,7 @@ export const user = actor({
 			return environmentsView(host, project);
 		},
 		internalEnvironmentTick: async (c): Promise<void> => {
+			refuseWhileHeld(c);
 			if (!c.vars.profile) return;
 			await changeEnvironments(c, environmentTick).catch((error: unknown) =>
 				c.log.warn({ msg: "environment builds could not be started", error: String(error) }),
@@ -3339,6 +3501,7 @@ export const user = actor({
 			screenshots: boolean,
 		): Promise<void> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const session = c.vars.sessions.get(boundedText(sessionId, 200));
 			const project = sessionSetupKey(session);
 			if (!session || !project || session.environmentBuild || (kind !== "missed" && kind !== "cold")) return;
@@ -3607,11 +3770,15 @@ export const user = actor({
 		[READINESS_TICK]: async (c, id: GithubId): Promise<void> => {
 			const fire = c.scheduledFire;
 			if (fire?.name !== scheduleName(id)) throw new UserError("This action is internal.", { code: "forbidden" });
-			if (!c.vars.profile || !(await c.cron.get(fire.name))) return;
+			refuseWhileHeld(c);
+			// A weekly run saved while Repo setup was offered stops quietly once the deployment turns it off.
+			if (!config.repoSetup) return;
+			if (!c.vars.profile || !(await weeklySetupOn(c.cron, c.db, id))) return;
 			const session = "s_" + digest(["readiness", id, fire.scheduledAt]).slice(0, 16);
 			await assessRepository(c, c.vars.profile, id, session);
 		},
 		setGuideCheck: async (c, id: GithubId, enabled: boolean) => {
+			requireRepoSetup();
 			requireUser(c);
 			if (typeof enabled !== "boolean") throw new UserError("Choose whether to check guides.", { code: "bad_input" });
 			await resolveRepository(requireGithub(), requireConnection(c), id, "write");
@@ -3619,13 +3786,15 @@ export const user = actor({
 			return repositoryView(c, id, setupKeyOf(id));
 		},
 		setSetupWeekly: async (c, id: GithubId, enabled: boolean): Promise<void> => {
+			if (enabled) requireRepoSetup();
 			requireUser(c);
 			setupKeyOf(id);
 			if (typeof enabled !== "boolean") throw new UserError("Choose whether to run weekly.", { code: "bad_input" });
 			if (enabled) await resolveRepository(requireGithub(), requireConnection(c), id, "read");
-			await scheduleSetup(c.cron, id, enabled);
+			await setWeeklySetup(c.cron, c.db, id, enabled);
 		},
 		addSetupNotes: async (c, id: GithubId, files: NoteInput[]) => {
+			requireRepoSetup();
 			const user = requireUser(c),
 				project = setupKeyOf(id);
 			await resolveRepository(requireGithub(), requireConnection(c), id, "write");
@@ -3643,6 +3812,7 @@ export const user = actor({
 		},
 		internalExpireSetupNotes: async c => {
 			if (!c.scheduledFire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			const removed = await c.db.execute<{ project: string }>(
 				"DELETE FROM setup_notes WHERE expires<=? RETURNING project",
 				Date.now(),
@@ -3670,14 +3840,7 @@ export const user = actor({
 			const s = c.vars.sessions.get(session);
 			if (!s?.readiness || !s.repository) throw new UserError("Setup session unavailable.", { code: "forbidden" });
 			const id = s.repository.id;
-			if (decisions.length)
-				await c.cron.set({
-					name: "setup-note-cleanup-" + id,
-					expression: `${Number(BigInt(id) % 60n)} * * * *`,
-					action: "internalCheckSetupPulls",
-					args: [id],
-					maxHistory: 0,
-				});
+			if (decisions.length) await scheduleNoteCleanup(c.cron, id);
 			await c.db.transaction(tx => savePublication(tx, c.key[0], setupKeyOf(id), publication, decisions, session));
 			const head = publication.head;
 			await guideFilesFor(c, id).internalSetGuideCheck({ installation });
@@ -3696,13 +3859,6 @@ export const user = actor({
 						data: { pr: publication.pull.number, head, base: source, merged: false },
 					});
 		},
-		// A setup push that opened no pull request: the next run publishes on its branch and opens one.
-		internalSetupPushed: async (c, session: string, unopened: SetupUnopened) => {
-			requireServiceFor(c, "call");
-			const s = c.vars.sessions.get(session);
-			if (!s?.readiness || !s.repository) throw new UserError("Setup session unavailable.", { code: "forbidden" });
-			await saveUnopened(c.db, setupKeyOf(s.repository.id), unopened);
-		},
 		// A setup turn, or a resumed segment of it, starts: the lease of its attempt runs from now (`renewAssessment`).
 		// An answer runs in the drafter's session under an attempt of its own.
 		internalSetupStarted: async (c, session: string, attempt: string): Promise<"renewed" | "ended" | "taken"> => {
@@ -3711,17 +3867,11 @@ export const user = actor({
 			if (!s?.readiness || !s.repository) throw new UserError("Setup session unavailable.", { code: "forbidden" });
 			return renewAssessment(c.db, setupKeyOf(s.repository.id), attempt, Date.now());
 		},
-		// A recorded setup push the next run could not take up (its branch is gone or moved on): the record goes.
-		internalSetupUnopenedGone: async (c, session: string, unopened: SetupUnopened) => {
-			requireServiceFor(c, "call");
-			const s = c.vars.sessions.get(session);
-			if (!s?.readiness || !s.repository) throw new UserError("Setup session unavailable.", { code: "forbidden" });
-			await dropUnopened(c.db, setupKeyOf(s.repository.id), unopened);
-		},
 		// Reconcile missed close deliveries and installations without webhooks.
 		internalCheckSetupPulls: async (c, id: GithubId) => {
 			const job = "setup-note-cleanup-" + id;
 			if (c.scheduledFire?.name !== job) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			const project = setupKeyOf(id);
 			const rows = await c.db.execute<{ pr: number }>(
 				"SELECT DISTINCT pr FROM setup_notes WHERE project=? AND pr IS NOT NULL AND expires>?",
@@ -3741,25 +3891,18 @@ export const user = actor({
 					for (const { pr } of rows) {
 						const pull = await app.pull(token, repository.owner, repository.name, pr);
 						if (pull.state === "closed" || pull.state === "merged") {
-							await c.db.transaction(tx => closeSetupPull(tx, project, pr, pull.state === "merged", pull.head));
+							await c.db.transaction(tx => closeSetupPull(tx, project, pr, pull.state === "merged"));
 							await retireDrafters(c, c.key[0], project);
 						}
 					}
 				},
 			);
 		},
-		internalSetupPullClosed: async (
-			c,
-			installation: GithubId,
-			id: GithubId,
-			pr: number,
-			merged: boolean,
-			branch?: string,
-		) => {
+		internalSetupPullClosed: async (c, installation: GithubId, id: GithubId, pr: number, merged: boolean) => {
 			requireServiceFor(c, "call");
 			if (!c.vars.github?.installations.some(i => i.id === installation)) return;
 			const project = setupKeyOf(id);
-			await c.db.transaction(tx => closeSetupPull(tx, project, pr, merged, branch));
+			await c.db.transaction(tx => closeSetupPull(tx, project, pr, merged));
 			await retireDrafters(c, c.key[0], project);
 		},
 		runReadiness: async (
@@ -3769,8 +3912,14 @@ export const user = actor({
 			answers?: Record<string, "keep" | "drop">,
 		): Promise<RepositoryView> => {
 			const profile = requireUser(c);
+			refuseWhileHeld(c);
 			await assessRepository(c, profile, id, undefined, notes, answers);
 			return repositoryView(c, id, setupKeyOf(id));
+		},
+		internalSetupProgress: async (c, session: string, attempt: string, step: SetupProgress): Promise<void> => {
+			requireServiceFor(c, "call");
+			if (!c.vars.sessions.get(session)?.readiness) return;
+			await recordSetupProgress(c.db, attempt, step);
 		},
 		internalReadinessResult: async (
 			c,
@@ -3899,7 +4048,7 @@ export const user = actor({
 				await c.db.execute("DELETE FROM repository_defaults WHERE project = ?", project);
 				await c.db.execute("DELETE FROM repository_network WHERE project = ?", project);
 				await c.db.execute("DELETE FROM network_request WHERE project = ?", project);
-				await scheduleSetup(c.cron, repositoryId, false);
+				await setWeeklySetup(c.cron, c.db, repositoryId, false);
 				await c.cron.delete("setup-note-cleanup-" + repositoryId);
 				await c.db.execute("DELETE FROM setup_scan WHERE project=?", project);
 				await c.db.execute("DELETE FROM setup_offer WHERE project=?", project);
@@ -3907,7 +4056,6 @@ export const user = actor({
 				await c.db.execute("DELETE FROM setup_notes WHERE project=?", project);
 				await retireDrafters(c, profile.uid, project);
 				await c.db.execute("DELETE FROM setup_publication WHERE project=?", project);
-				await c.db.execute("DELETE FROM setup_unopened WHERE project=?", project);
 				await changeEnvironments(c, host => forgetEnvironments(host, project));
 				const done = await changeApprovals(c, book => book.forgetProject(project));
 				await dropHostedSnapshots(profile.uid, String(repositoryId));
@@ -4273,6 +4421,7 @@ export const user = actor({
 		internalRemoveBackup: async (c, sessionId: string): Promise<void> => {
 			// RivetKit sets `scheduledFire` on the context of a call its schedule makes; a client cannot.
 			if (!c.scheduledFire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			const [row] = await c.db.execute<{ tries: number; schedule_id: string; machine: string | null }>(
 				"SELECT tries, schedule_id, machine FROM backup_removal WHERE session = ?",
 				sessionId,
@@ -4309,6 +4458,41 @@ export const user = actor({
 			}
 		},
 
+		/**
+		 * A partial restore of one session (src/import.ts --session): its index row and its per-session rows, into an
+		 * account that may be live. Refused when the account knows the session already: a restore never overwrites.
+		 */
+		internalImportSession: async (
+			c,
+			exportId: string,
+			row: ExportRow,
+			perSession: { receipts: ExportRow[]; grants: ExportRow[] },
+		): Promise<{ imported: true }> => {
+			requireServiceFor(c, IMPORT_SUBJECT);
+			if (typeof exportId !== "string" || !EXPORT_ID.test(exportId))
+				throw new UserError("That is not an export id.", { code: "bad_request" });
+			const id = row?.id;
+			if (typeof id !== "string" || typeof row.summary !== "string")
+				throw new UserError("A session's index row is needed.", { code: "bad_request" });
+			if (c.vars.sessions.has(id))
+				throw new UserError("The account has this session already.", { code: "import_conflict" });
+			const summary = { ...(JSON.parse(row.summary) as SessionSummary) };
+			if (summary.id !== id) throw new UserError("The index row is for another session.", { code: "bad_request" });
+			const ofSession = (rows: ExportRow[] | undefined) => (rows ?? []).filter(r => r.session_id === id);
+			await c.db.transaction(async tx => {
+				await insertRows(tx, "sessions", [row]);
+				await insertRows(tx, "requested_secret_receipt", ofSession(perSession?.receipts));
+				await insertRows(tx, "session_secret_grant", ofSession(perSession?.grants));
+			});
+			summary.capabilities = sessionCapabilities(summary.harness);
+			c.vars.sessions.set(id, summary);
+			if (typeof row.key === "string" && typeof row.sent === "string")
+				c.vars.created.set(row.key, { key: row.key, sent: row.sent, id });
+			broadcastSessions(c);
+			console.log(`[wlp] import.session uid=${c.key[0]} session=${id} export=${exportId}`);
+			return { imported: true };
+		},
+
 		internalSessionChanged: async (c, summary: SessionSummary): Promise<void> => {
 			requireService(c);
 			if (typeof summary?.id !== "string" || !c.vars.sessions.has(summary.id)) return;
@@ -4318,6 +4502,7 @@ export const user = actor({
 
 		internalRemoveBackupLater: async (c, sessionId: string, machineId?: string): Promise<void> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			if (typeof sessionId !== "string" || sessionId === "")
 				throw new UserError("A session id is needed.", { code: "bad_request" });
 			if (machineId !== undefined && (typeof machineId !== "string" || !MACHINE_ID.test(machineId)))
@@ -4335,6 +4520,7 @@ export const user = actor({
 
 		internalCheckLaunch: async (c, id: string, until: number): Promise<void> => {
 			if (!c.scheduledFire) throw new UserError("This action is internal.", { code: "forbidden" });
+			refuseWhileHeld(c);
 			if (c.vars.launchUntil.get(id) !== until) return;
 			const entry = c.vars.sessions.get(id);
 			if (!entry) return;
@@ -4363,6 +4549,7 @@ export const user = actor({
 			claim: number | null;
 		}> => {
 			requireService(c);
+			refuseWhileHeld(c);
 			const uid = c.key[0];
 			// An item session's turn holds a slot of the turn queue (user-items.ts), counted here instead of by its summary.
 			// A session on one of the user's machines is neither counted nor refused (`hostedLimitsApply`).
@@ -4460,10 +4647,10 @@ export const user = actor({
 			console.log(`[wlp] run.released uid=${c.key[0]} session=${sessionId}`);
 			return { released: true };
 		},
-		internalReserve: usageActions.internalReserve,
-		internalClaimPlace: usageActions.internalClaimPlace,
+		internalReserve: startsWork(usageActions.internalReserve),
+		internalClaimPlace: startsWork(usageActions.internalClaimPlace),
 		internalSettle: usageActions.internalSettle,
-		internalSweepSandboxes: usageActions.internalSweepSandboxes,
+		internalSweepSandboxes: startsWork(usageActions.internalSweepSandboxes),
 		internalRelease: usageActions.internalRelease,
 	},
 });

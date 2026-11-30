@@ -1,5 +1,6 @@
-# Shared by backup.sh, offsite.sh and restore.sh. Archives are named by time, so names sort chronologically.
-# The caller sets `job` before sourcing; backup and offsite runs leave a status file for alerting.
+# Shared by backup.sh, export.sh, offsite.sh and restore.sh. Archives are named by time, so names sort chronologically.
+# The caller sets `job` before sourcing; backup, export and offsite runs leave a status file for alerting. export.sh
+# also sets `archive_lock=export`: an export reads the running stack for up to an hour and must not hold up a backup.
 set -euo pipefail
 umask 077
 kit=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -31,18 +32,28 @@ load_backup_env() {
 if [[ -n ${SELFHOST_BACKUP_ENV:-} ]]; then load_backup_env "$SELFHOST_BACKUP_ENV"; fi
 
 compose=(docker compose --env-file "${1:?stack env file required}" -f "$kit/compose.yaml")
-# Project names, image tags, the volume and the gateway port all come from Compose's resolution of the env file.
+# Project names, image tags, the engine's data and the gateway port all come from Compose's resolution of the env
+# file. The data is either a Docker volume (SELFHOST_VOLUME: `volume` is set) or a host directory (SELFHOST_DATA_DIR:
+# `data_dir` is set).
 mapfile -t stack < <("${compose[@]}" config --format json | python3 -c '
 import sys,json
 c=json.load(sys.stdin)
 engine=c["services"]["engine"]
-print(c["name"], engine["image"], c["volumes"]["engine-data"]["name"], engine["ports"][0]["published"], sep="\n")')
-[[ ${#stack[@]} == 4 ]] || exit 1
-project=${stack[0]} image=${stack[1]} volume=${stack[2]} gateway_port=${stack[3]}
+data=[v for v in engine.get("volumes", []) if v.get("target") == "/var/lib/rivet"]
+volume=data_dir=""
+if len(data) == 1 and data[0]["type"] == "volume":
+    volume=c["volumes"][data[0]["source"]]["name"]
+elif len(data) == 1 and data[0]["type"] == "bind":
+    data_dir=data[0]["source"]
+else:
+    sys.exit("the engine has no single data mount at /var/lib/rivet")
+print(c["name"], engine["image"], volume, data_dir, engine["ports"][0]["published"], sep="\n")')
+[[ ${#stack[@]} == 5 ]] || exit 1
+project=${stack[0]} image=${stack[1]} volume=${stack[2]} data_dir=${stack[3]} gateway_port=${stack[4]}
 # Locks, the tool cache and temporary files live beside the stack env file, as private as it is.
 root=$(cd -- "$(dirname -- "$1")" && pwd)
 status_file=
-if [[ $job == backup || $job == offsite ]]; then
+if [[ $job == backup || $job == offsite || $job == export ]]; then
   status_dir=${SELFHOST_BACKUP_STATUS_DIR:-$root}
   mkdir -p -- "$status_dir"
   status_file="$status_dir/$project.$job.status"
@@ -85,18 +96,31 @@ trap finish EXIT
 trap 'reason=interrupted; exit 130' INT
 trap 'reason=terminated; exit 143' TERM
 
+# Compose mounts SELFHOST_DATA_DIR when both are set; refuse that, so a restore that edits SELFHOST_VOLUME cannot be
+# silently ignored. Compose reads the shell's value before the env file's.
+if [[ -n $data_dir ]]; then
+  configured_volume=${SELFHOST_VOLUME-$(sed -n 's/^[[:space:]]*SELFHOST_VOLUME=//p' "$1" | tail -n 1)}
+  [[ -z $configured_volume || $configured_volume == "''" || $configured_volume == '""' ]] ||
+    die "set either SELFHOST_VOLUME or SELFHOST_DATA_DIR in the stack env file, not both" 2
+fi
+
 mkdir -p "$root"
-exec 9>"$root/$project.archive.lock"
+exec 9>"$root/$project.${archive_lock:-archive}.lock"
 flock -n 9 || die "another archive operation is active for $project"
 work=$(mktemp -d "$root/archive.XXXXXXXX")
 
 store=
 if [[ -n ${SELFHOST_BACKUP_DIR:-} ]]; then store="$SELFHOST_BACKUP_DIR/$project"; fi
 
-# Accept only archive basenames generated here. The timestamp sorts chronologically.
+# Accept only archive basenames generated here. The timestamp sorts chronologically. Engine archives (backup.sh) are
+# what restore.sh takes; application exports (export.sh) are published beside them and uploaded with them.
 archive_name() {
   [[ $1 =~ ^engine-[0-9]{8}T[0-9]{6}\.[0-9]{9}Z-[0-9a-f-]{36}\.tar\.gz(\.age)?$ ]]
 }
+export_name() {
+  [[ $1 =~ ^export-[0-9]{8}T[0-9]{6}\.[0-9]{9}Z-[0-9a-f-]{36}\.tar\.gz\.age$ ]]
+}
+published_name() { archive_name "$1" || export_name "$1"; }
 
 is_age_file() { cmp --silent --bytes=21 "$1" <(printf %s age-encryption.org/v1); }
 
@@ -105,35 +129,38 @@ sha256_of() { sha256sum < "$1" | cut -c1-64; }
 # Reads archive names on stdin and prints those the policy drops: everything newer than `hours` stays,
 # plus the newest archive of each of the latest `daily` UTC days and `weekly` ISO weeks that have one,
 # and never fewer than the `minimum` newest. Extra archives on one day (pre-deploy copies) share its slot.
+# Engine archives and exports are each kept by the policy on their own: one kind never takes the other's slots.
 retention_plan() {
   python3 -c '
 import datetime as dt, os, re, sys, time
 hours, daily, weekly, minimum = map(int, sys.argv[1:5])
-pattern = re.compile(r"^engine-(\d{8}T\d{6})\.\d{9}Z-[0-9a-f-]{36}\.tar\.gz(\.age)?$")
-found = []
+pattern = re.compile(r"^(engine|export)-(\d{8}T\d{6})\.\d{9}Z-[0-9a-f-]{36}\.tar\.gz(\.age)?$")
+kinds = {}
 for line in sys.stdin:
     name = line.rstrip("\n")
     match = pattern.match(name)
     if match:
-        at = dt.datetime.strptime(match[1], "%Y%m%dT%H%M%S").replace(tzinfo=dt.timezone.utc)
-        found.append((at, name))
-found.sort(reverse=True)
-keep = {name for _, name in found[:minimum]}
+        at = dt.datetime.strptime(match[2], "%Y%m%dT%H%M%S").replace(tzinfo=dt.timezone.utc)
+        kinds.setdefault(match[1], []).append((at, name))
 # A fixed clock for the offline check only.
-days, weeks, now = set(), set(), float(os.environ.get("SELFHOST_BACKUP_RETENTION_NOW") or time.time())
-for at, name in found:
-    if now - at.timestamp() <= hours * 3600:
-        keep.add(name)
-    if at.date() not in days and len(days) < daily:
-        days.add(at.date())
-        keep.add(name)
-    week = at.isocalendar()[:2]
-    if week not in weeks and len(weeks) < weekly:
-        weeks.add(week)
-        keep.add(name)
-for _, name in found:
-    if name not in keep:
-        print(name)
+now = float(os.environ.get("SELFHOST_BACKUP_RETENTION_NOW") or time.time())
+for found in kinds.values():
+    found.sort(reverse=True)
+    keep = {name for _, name in found[:minimum]}
+    days, weeks = set(), set()
+    for at, name in found:
+        if now - at.timestamp() <= hours * 3600:
+            keep.add(name)
+        if at.date() not in days and len(days) < daily:
+            days.add(at.date())
+            keep.add(name)
+        week = at.isocalendar()[:2]
+        if week not in weeks and len(weeks) < weekly:
+            weeks.add(week)
+            keep.add(name)
+    for _, name in found:
+        if name not in keep:
+            print(name)
 ' "$@"
 }
 

@@ -189,6 +189,18 @@ export interface Pull {
 	requestedReviewers: string[];
 }
 
+/** A commit as `GithubApp.commitOf` reads it. */
+export interface CommitOf {
+	sha: string;
+	parents: string[];
+	author: { name: string; email: string };
+	committer: { name: string; email: string };
+	message: string;
+	signed: boolean;
+	files: { path: string; status: string; previous?: string }[];
+	filesComplete: boolean;
+}
+
 type Auth = { bearer: string } | { basic: string } | null;
 
 interface Call {
@@ -1728,8 +1740,8 @@ export class GithubApp {
 	}
 
 	/**
-	 * An open setup pull request into `base`. Setup's own comes first (the number of its last publication, or the head
-	 * of its recorded push), so a person's pull request from a similarly named branch does not hide it.
+	 * An open setup pull request into `base`. Setup's own comes first (the number of its last publication), so a
+	 * person's pull request from a similarly named branch does not hide it.
 	 */
 	async openSetupPull(
 		token: string,
@@ -1737,7 +1749,7 @@ export class GithubApp {
 		name: string,
 		id: GithubId,
 		base: string,
-		own: { number?: number; headSha?: string } = {},
+		own: { number?: number } = {},
 	): Promise<Pull | null> {
 		let first: Pull | null = null;
 		for (let page = 1; ; page++) {
@@ -1753,7 +1765,7 @@ export class GithubApp {
 				if (String(record(head.repo).id) !== String(id) || !SETUP_BRANCH.test(text(head.ref))) continue;
 				const pull = this.pullOf(raw);
 				if (!pull || pull.base !== base) continue;
-				if (pull.number === own.number || (own.headSha && pull.headSha === own.headSha)) return pull;
+				if (pull.number === own.number) return pull;
 				first ??= pull;
 			}
 			if (!answer.next) return first;
@@ -1761,21 +1773,52 @@ export class GithubApp {
 	}
 
 	/**
-	 * Whether a pull request from `head` that ended at `sha` was closed or merged: that push is then not built on again.
-	 * One closed earlier from the same name, at another commit (its branch deleted, the name used again), does not count.
+	 * One commit as GitHub's API shows it: its parents, author and committer, message, whether it carries a signature
+	 * (any, verified or not), and the paths it changes against its first parent. `filesComplete` is false when GitHub
+	 * listed a full page of files, which may not be all of them.
 	 */
-	async closedPullFrom(token: string, owner: string, name: string, head: string, sha: string): Promise<boolean> {
+	async commitOf(token: string, owner: string, name: string, sha: string): Promise<CommitOf> {
 		const answer = await this.call({
-			path: `/repos/${owner}/${name}/pulls`,
-			query: { state: "closed", head: `${owner}:${head}`, per_page: 100 },
+			path: `/repos/${owner}/${name}/commits/${encodeURIComponent(sha)}`,
+			query: { per_page: 300 },
 			auth: { bearer: token },
-			what: `look for a closed pull request in ${owner}/${name}`,
+			what: `read commit ${sha.slice(0, 12)} of ${owner}/${name}`,
 		});
-		if (!Array.isArray(answer.body)) throw new Error("GitHub returned no pull request list.");
-		return answer.body.some(raw => {
-			const at = record(record(raw).head);
-			return text(at.ref) === head && text(at.sha) === sha;
+		const body = record(answer.body),
+			data = record(body.commit),
+			verification = record(data.verification);
+		const person = (value: unknown) => ({ name: text(record(value).name), email: text(record(value).email) });
+		const files = Array.isArray(body.files) ? body.files.map(record) : null;
+		if (text(body.sha) !== sha || !Array.isArray(body.parents) || typeof data.message !== "string" || !files)
+			throw new GithubError(answer.status, "the answer describes no commit", `could not read commit ${sha}`);
+		return {
+			sha,
+			parents: body.parents.map(p => text(record(p).sha)),
+			author: person(data.author),
+			committer: person(data.committer),
+			message: data.message,
+			signed: verification.verified === true || (verification.signature ?? null) !== null,
+			files: files.map(f => ({
+				path: text(f.filename),
+				status: text(f.status),
+				...(typeof f.previous_filename === "string" && { previous: f.previous_filename }),
+			})),
+			filesComplete: files.length < 300,
+		};
+	}
+
+	/** The commit `head` and `base` share last (GitHub's compare of `base...head`). */
+	async mergeBase(token: string, owner: string, name: string, base: string, head: string): Promise<string> {
+		const answer = await this.call({
+			path: `/repos/${owner}/${name}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`,
+			query: { per_page: 1 },
+			auth: { bearer: token },
+			what: `compare ${head.slice(0, 12)} with ${base} in ${owner}/${name}`,
 		});
+		const sha = text(record(record(answer.body).merge_base_commit).sha);
+		if (!/^[0-9a-f]{40}$/.test(sha))
+			throw new GithubError(answer.status, "the answer names no merge base", `could not compare with ${base}`);
+		return sha;
 	}
 
 	/** The open pull request from `head` into `base`, if there is one: GitHub allows one per pair of branches. */

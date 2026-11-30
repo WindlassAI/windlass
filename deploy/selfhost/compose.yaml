@@ -15,7 +15,11 @@ services:
       RIVET__AUTH__ADMIN_TOKEN: ${RIVET_ADMIN_TOKEN:?required}
       RIVET__TOPOLOGY__DATACENTERS__DEFAULT__PUBLIC_URL: ${SELFHOST_ENGINE_ORIGIN:-${WLP_PUBLIC_ENDPOINT:?required}}
     volumes:
-      - engine-data:/var/lib/rivet
+      # The engine's data: the Docker volume SELFHOST_VOLUME, or the host directory SELFHOST_DATA_DIR (an absolute
+      # path, for example on the LVM disk data-disk.sh prepares). Set exactly one; the kit's scripts refuse both, and
+      # with neither set Compose stops at this line ("empty section between colons"). With SELFHOST_VOLUME this
+      # resolves exactly as before, so the engine's config hash, and release.sh's engine_changed, are unchanged.
+      - ${SELFHOST_DATA_DIR:-${SELFHOST_VOLUME:+engine-data}}:/var/lib/rivet
       - ./engine-ready.sh:/usr/local/lib/windlass/engine-ready.sh:ro
     ports:
       - "127.0.0.1:${SELFHOST_GATEWAY_PORT:?required}:6420"
@@ -39,6 +43,8 @@ services:
       context: ../..
       dockerfile: server/Dockerfile
       target: ${SELFHOST_SERVER_TARGET:-demo}
+      args:
+        WLP_COMMIT: ${WLP_COMMIT:-}
     depends_on:
       engine:
         condition: service_healthy
@@ -84,5 +90,6 @@ services:
     logging: *logging
 
 volumes:
+  # Compose drops this volume when the engine uses SELFHOST_DATA_DIR; it never creates the fallback name.
   engine-data:
-    name: ${SELFHOST_VOLUME:?required}
+    name: ${SELFHOST_VOLUME:-${COMPOSE_PROJECT_NAME}_engine-data-unused}

@@ -64,6 +64,7 @@ async function createPlatformClient(): Promise<PlatformClient> {
 		// `?machine=none|claude-signed-out|claude-unchecked|offline|pairing|outdated|docker|clock|key|full|unpublished|stale|failed|loading|off` the user's machines in that state (`MockMachineState`),
 		// `?machineSession=answering|not_answering|offline|removed|paused` how the agent on the machine "nas" finds it (`MockMachineSession`; `paused`: its turn paused while the machine is away),
 		// `?resume=1` a turn paused by a server restart and one that resumed after it,
+		// `?timeline=long` an agent with a long timeline (/agents/long): its page opens on the newest part and loads the rest in pages,
 		// `?items=few|features|none|full|many|loading|failed|off` the user's work items and API tokens in that state (`MockItemsState`), `off` a deployment without them,
 		// `&long=1` with `items=features`, the features' texts as long as planners and agents write them,
 		// `?reviewer=off` a deployment without the second review,
@@ -77,6 +78,10 @@ async function createPlatformClient(): Promise<PlatformClient> {
 		const client = createMockClient({
 			questionTimeoutMs: mockQuestionTimeout(),
 			github: params.get("github") !== "off",
+			// `?repoSetup=off` a deployment without Repo setup (WLP_REPO_SETUP unset).
+			repoSetup: params.get("repoSetup") !== "off",
+			// `?setupError=1` every setup run ends with an error and no guide pull request.
+			setupError: params.get("setupError") === "1",
 			sandbox: params.get("sandbox") === "e2b" ? "e2b" : "docker",
 			usage: usage === "low" || usage === "used" || usage === "full" ? usage : undefined,
 			// `?billing=exempt|free|free-low|free-used|pro|pro-capped|pro-past-due` a deployment with plans, the account in that state (`MockBillingState`).
@@ -96,6 +101,7 @@ async function createPlatformClient(): Promise<PlatformClient> {
 			long: params.get("long") === "1",
 			blocked: params.get("blocked") === "1",
 			resume: params.get("resume") === "1",
+			longTimeline: params.get("timeline") === "long",
 			reviewer: params.get("reviewer") !== "off",
 			fresh,
 		});

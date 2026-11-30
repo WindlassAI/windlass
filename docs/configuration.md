@@ -164,6 +164,20 @@ missing when it starts.
 | `WLP_GITHUB_WEBHOOK_SECRET`, `WLP_GITHUB_WEBHOOK_SECRET_PREVIOUS` | the webhook's secret (at least 32 characters) and the previous one while it is rotated. Unset: no webhook route |
 | `WLP_GITHUB_POLL_FALLBACK` | `1`: keep polling GitHub, more slowly, beside the webhook; requires `WLP_GITHUB_WEBHOOK_SECRET` |
 
+## Repo setup
+
+Repo setup drafts a repository's contributor guides (`AGENTS.md`) and opens a pull request with them; it also posts
+the `windlass/guides` check on pull requests and can run weekly. **It is off by default.** A deployment that used it
+before these settings existed must set `WLP_REPO_SETUP=1` on every server to keep it; without it the repository page
+leaves the setup section out, setup, notes and the guide check switch are refused, weekly runs already scheduled stop
+quietly and no guide check is posted. Turning weekly runs off stays allowed.
+
+| Variable | Effect |
+|---|---|
+| `WLP_REPO_SETUP` | `1`: offer Repo setup (platform info carries `repoSetup`, and the web app shows it). Unset or anything else: off |
+| `WLP_REPO_SETUP_WIRING` | `0`: setup skips its read-only pass over the code and its recent Git history (change recipes, places a new item must be registered, traps) and drafts the guides straight away. Default on. The pass gets five minutes and runs only when at least twelve of the draft's minutes would be left; a skip or a failure falls back to the plain draft. On Windlass the pass is read-only by its tools (`ls` and `read` only); on Claude Code, OpenCode and Codex it runs with the agent's own tools and is read-only by instruction only, which the run's diagnosis records |
+| `WLP_REPO_SETUP_SKILLS` | `1`: setup also drafts skills (`.agents/skills/<name>/SKILL.md`) beside the guides, each kept only when its read-only check ran and passed. Default off |
+
 ## GitLab
 
 GitLab work items need one GitLab instance's OAuth application and work items turned on. With none of the three required variables, nothing of GitLab is offered; with some, GitLab is off and the server says which are missing.

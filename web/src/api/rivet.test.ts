@@ -122,6 +122,7 @@ describe("the RivetKit client", () => {
 				disableMetadataLookup: true,
 				getToken: token,
 				devtools: false,
+				encoding: "json",
 			},
 		]);
 		expect(client.endpoint).toBe("https://engine.test");
@@ -131,7 +132,7 @@ describe("the RivetKit client", () => {
 		const { source: from } = source({ endpoint: null, namespace: "default", tokens: false });
 		const client = createRivetClient("http://localhost:6420", "http://localhost:6440", from);
 		await settle();
-		expect(rivet.made).toEqual([{ endpoint: "http://localhost:6420", devtools: false }]);
+		expect(rivet.made).toEqual([{ endpoint: "http://localhost:6420", devtools: false, encoding: "json" }]);
 		expect(client.endpoint).toBe("http://localhost:6420");
 	});
 

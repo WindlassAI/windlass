@@ -155,6 +155,7 @@ export function Workspace({ selection, items }: { selection: Selection; items: I
 						machinesRead={machinesOffered ? machines : null}
 						firstRun={bare}
 						onFirstRun={setFirstRun}
+						saved={saved}
 					/>
 				)}
 			</RailFrame>
