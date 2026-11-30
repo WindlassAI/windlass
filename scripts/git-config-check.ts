@@ -231,8 +231,12 @@ try {
 		`exit ${critic.code}: ${JSON.stringify(listed)} ${critic.stderr.slice(-300)} ${ran()}`,
 	);
 	clearMarks();
-	// A workspace made a partial clone with a promisor remote on loopback and an askpass program: a read of a missing
-	// object would fetch it lazily, and a 401 would start the askpass program. The platform's reads do neither.
+	// A workspace made a partial clone with a promisor remote: a read of a missing object would fetch it lazily, and
+	// the fetch would start what the configuration names (askpass after a 401, `uploadpack`, `core.gitProxy`, an
+	// `ext::` URL), with `protocol.<name>.allow` of its own re-allowing the transport, in `.git/config` or in
+	// `.git/config.worktree`. Each layer is tried alone: the guard of the platform's reads, which refuses such a
+	// configuration (`wlp_local_guard`), and below it the flags and environment (`GIT_ALLOW_PROTOCOL=`), with and
+	// without `GIT_NO_LAZY_FETCH`.
 	{
 		const hits: string[] = [];
 		const listener = createServer((request, response) => {
@@ -244,48 +248,143 @@ try {
 		const askpass = join(root, "askpass");
 		writeFileSync(askpass, `#!/bin/sh\necho askpass >> ${join(marks, "ran")}\necho secret\n`);
 		chmodSync(askpass, 0o755);
-		const promisor = join(root, "promisor");
-		execFileSync("git", ["init", "-q", promisor]);
-		execFileSync("git", [
-			"-C",
-			promisor,
-			"-c",
-			"user.name=t",
-			"-c",
-			"user.email=t@example.invalid",
-			"commit",
-			"-q",
-			"--allow-empty",
-			"-m",
-			"x",
-		]);
-		for (const [key, value] of [
-			["core.repositoryformatversion", "1"],
-			["extensions.partialClone", "origin"],
-			["remote.origin.promisor", "true"],
-			["remote.origin.url", `http://127.0.0.1:${port}/x.git`],
-			["core.askPass", askpass],
-		])
-			execFileSync("git", ["-C", promisor, "config", key, value]);
+		const bare = join(root, "promisor-bare.git");
+		execFileSync("git", ["init", "-q", "--bare", bare]);
 		const missing = "0123456789abcdef0123456789abcdef01234567";
-		clearMarks();
-		const has = await bash(workspaceHasCommit("promisor", missing), root, "", 20_000);
-		const tree = await bash(trackedFilesCommand("promisor"), root, "", 20_000);
+		const attacks: Array<[string, Array<[string, string]>, boolean?]> = [
+			[
+				"HTTP and askpass",
+				[
+					["remote.origin.url", `http://127.0.0.1:${port}/x.git`],
+					["core.askPass", askpass],
+				],
+			],
+			[
+				"file and uploadpack",
+				[
+					["protocol.file.allow", "always"],
+					["remote.origin.url", bare],
+					["remote.origin.uploadpack", evil],
+				],
+			],
+			[
+				"git:// and core.gitProxy",
+				[
+					["protocol.git.allow", "always"],
+					["remote.origin.url", `git://127.0.0.1:${port}/x.git`],
+					["core.gitProxy", evil],
+				],
+			],
+			[
+				"ext::",
+				[
+					["protocol.ext.allow", "always"],
+					["remote.origin.url", `ext::${evil} %S`],
+				],
+			],
+			[
+				"file and uploadpack in config.worktree",
+				[
+					["protocol.file.allow", "always"],
+					["remote.origin.url", bare],
+					["remote.origin.uploadpack", evil],
+				],
+				true,
+			],
+		];
+		let n = 0;
+		for (const [what, keys, worktree] of attacks) {
+			const repo = `promisor-${++n}`;
+			const dir = join(root, repo);
+			execFileSync("git", ["init", "-q", dir]);
+			execFileSync("git", [
+				"-C",
+				dir,
+				"-c",
+				"user.name=t",
+				"-c",
+				"user.email=t@example.invalid",
+				"commit",
+				"-q",
+				"--allow-empty",
+				"-m",
+				"x",
+			]);
+			const set = (key: string, value: string, file?: boolean) =>
+				execFileSync("git", ["-C", dir, "config", ...(file ? ["--worktree"] : []), key, value]);
+			set("core.repositoryformatversion", "1");
+			if (worktree) set("extensions.worktreeConfig", "true");
+			for (const [key, value] of [
+				["extensions.partialClone", "origin"],
+				["remote.origin.promisor", "true"],
+				...keys,
+			] as const)
+				set(key, value, worktree && key !== "extensions.partialClone");
+			const quiet = () => hits.length === 0 && ran() === "";
+			const result = (layer: string, script: string) =>
+				bash(script, root, "", 20_000).then(
+					r => `${layer}: exit ${r.code}, requests ${hits.length}, ran ${JSON.stringify(ran())}`,
+				);
+			hits.length = 0;
+			clearMarks();
+			const guarded = await bash(workspaceHasCommit(repo, missing), root, "", 20_000);
+			expect(
+				`${what}: the platform's read refuses the configuration and fetches nothing`,
+				guarded.code === 3 && guarded.stdout.includes("wlp:unsafe") && quiet(),
+				await result("guarded", workspaceHasCommit(repo, missing)),
+			);
+			for (const lazy of [true, false]) {
+				hits.length = 0;
+				clearMarks();
+				// Without the guard: the flags and environment alone.
+				let script = workspaceHasCommit(repo, missing).replace(/^wlp_local_guard .*$/m, "");
+				if (!lazy) script = script.replaceAll("GIT_NO_LAZY_FETCH=1", "");
+				const got = await bash(script, root, "", 20_000);
+				expect(
+					`${what}: without the guard${lazy ? "" : " and without GIT_NO_LAZY_FETCH"}, the read fetches nothing and starts nothing`,
+					got.code !== 0 && quiet(),
+					`exit ${got.code}, requests ${JSON.stringify(hits)}, ran ${ran()} ${got.stderr.slice(-200)}`,
+				);
+			}
+			// And the layer that holds for a transport the configuration allows again (HTTP(S) the flags pin to never as
+			// well): with neither it nor GIT_NO_LAZY_FETCH, the flags alone do not stop it.
+			hits.length = 0;
+			clearMarks();
+			if (n > 1)
+				await bash(
+					workspaceHasCommit(repo, missing)
+						.replace(/^wlp_local_guard .*$/m, "")
+						.replaceAll("GIT_NO_LAZY_FETCH=1", "")
+						.replaceAll("GIT_ALLOW_PROTOCOL= ", ""),
+					root,
+					"",
+					20_000,
+				);
+			if (n > 1)
+				expect(
+					`${what}: GIT_ALLOW_PROTOCOL= is what stops it (without it, a program runs)`,
+					!quiet(),
+					"nothing happened",
+				);
+			// The check itself: a plain git with that configuration fetches, or starts the program.
+			hits.length = 0;
+			clearMarks();
+			await bash(`git -C ${repo} cat-file -e ${missing}`, root, "", 20_000);
+			expect(
+				`the fixture is hostile (${what}): a plain cat-file fetches or starts a program`,
+				!quiet(),
+				"nothing happened",
+			);
+			hits.length = 0;
+			clearMarks();
+		}
 		expect(
-			"a promisor remote and an askpass program in .git/config: the platform's reads fetch nothing and start nothing",
-			has.code !== 0 && tree.code === 0 && hits.length === 0 && ran() === "",
-			`cat-file ${has.code} ls-tree ${tree.code} requests ${JSON.stringify(hits)} ran ${ran()}`,
+			"the critic's list of a repository with such a configuration is refused",
+			(await bash(trackedFilesCommand("promisor-1"), root, "", 20_000)).code === 3,
 		);
-		// The check itself: a plain git with that configuration fetches, and asks.
-		await bash(`git -C promisor cat-file -e ${missing}`, root, "", 20_000);
-		expect(
-			"the fixture is hostile: a plain cat-file fetches from the promisor remote",
-			hits.length > 0,
-			JSON.stringify(hits),
-		);
-		clearMarks();
 		listener.close();
 	}
+
 	// What a check of a prepared environment changed goes back, and a repository setup's dropped draft file is restored.
 	writeFileSync(join(workspace, "a.txt"), "changed by a check\n");
 	for (const [what, script] of [

@@ -83,10 +83,27 @@ function tokenGit(host: string, username: GitUsername = "x-access-token"): strin
 const GIT_ENV = `env -i PATH=${SYSTEM_PATH} HOME=/nonexistent LANG=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= SSH_ASKPASS= GIT_NO_LAZY_FETCH=1`;
 /**
  * Git that needs no network, with no transport, no askpass, no prompt and no lazy fetch whatever a configuration
- * says (`LOCAL_FLAGS`): every git of the platform's in a workspace but a clone or a fetch, which take their own.
+ * says (`LOCAL_FLAGS`; `GIT_ALLOW_PROTOCOL=` empty allows no protocol, over every `protocol.*.allow` of a
+ * configuration): every git of the platform's in a workspace but a clone or a fetch, which take their own.
  */
-const LOCAL_GIT = `${GIT_ENV} git ${LOCAL_FLAGS}`;
-const PLAIN_GIT = `plain_git() { ${LOCAL_GIT} "$@" </dev/null; }`;
+const LOCAL_GIT = `${GIT_ENV} GIT_ALLOW_PROTOCOL= git ${LOCAL_FLAGS}`;
+/**
+ * `plain_git`, and `wlp_local_guard <directory>`: before a read with it in a workspace that was not imported
+ * (`plainGitRead`, `inputsGuard`), the second layer. It reads the repository's configuration as data and refuses
+ * one that makes a partial clone, names a promisor remote or includes other files (`wlp:unsafe <key>`, status 3),
+ * and a `.git` that is not a directory of its own.
+ */
+const PLAIN_GIT = [
+	`plain_git() { ${LOCAL_GIT} "$@" </dev/null; }`,
+	"wlp_local_guard() {",
+	`  if [ -L "$1/.git" ] || { [ -e "$1/.git" ] && [ ! -d "$1/.git" ]; }; then echo "wlp:unsafe .git"; return 3; fi`,
+	'  for f in "$1/.git/config" "$1/.git/config.worktree"; do',
+	'    [ -f "$f" ] || continue',
+	`    bad=$(plain_git config --no-includes --file "$f" --name-only --list 2>/dev/null | grep -iE ${shellQuote(String.raw`^(extensions\.partialclone|remote\..+\.promisor|include\..*|includeif\..*)$`)} | head -1) || true`,
+	'    if [ -n "$bad" ]; then echo "wlp:unsafe $bad"; return 3; fi',
+	"  done",
+	"}",
+].join("\n");
 
 /** Defense in depth: refuse repository-defined programs, redirects and included configuration
  * even though Git only uses the platform's private config. The guard reads keys as inert data. */
@@ -175,7 +192,8 @@ export const WORKSPACE_RESET_COMMAND = [
  * uses `privateStart` instead.
  */
 export function plainGitRead(directory: string, args: string): string {
-	return `${PLAIN_GIT}\nplain_git -C ${shellQuote(directory)} ${args}`;
+	const d = shellQuote(directory);
+	return `${PLAIN_GIT}\nwlp_local_guard ${d} || exit 3\nplain_git -C ${d} ${args}`;
 }
 
 /** Whether the repository in `directory` has the commit `sha` (`plainGitRead`). */
@@ -1066,6 +1084,7 @@ function inputsGuard(directory: string): string {
 		`refuse() { echo "wlp:refuse $1"; exit 3; }`,
 		`if [ -L ${d} ]; then refuse symlink; fi`,
 		"if [ -e .git ]; then",
+		"	wlp_local_guard . >/dev/null || refuse unsafe",
 		`	if [ -n "$(plain_git ls-files -- ${d} | head -1)" ]; then refuse tracked; fi`,
 		`	if plain_git rev-parse -q --verify ${shellQuote(`HEAD:${directory}`)} >/dev/null 2>&1; then refuse committed; fi`,
 		"	exclude=$(plain_git rev-parse --git-path info/exclude) || refuse exclude",
@@ -1238,7 +1257,8 @@ export async function cloneReadyBase(
 			`mirror=${mirrorPath(owner)}`,
 			'if mountpoint -q -- "$mirror" && exec 9<"$mirror" && flock -s -w 3 9 && [ -d "$mirror/repo.git/objects" ]; then',
 			`  printf '%s\\n' ${shellQuote(MIRROR_CONFIG)} | cmp -s - "$mirror/repo.git/config"`,
-			`  plain_git -c protocol.file.allow=always clone --quiet --no-local --branch ${shellQuote(branch)} -- "$mirror/repo.git" repo`,
+			// The platform's own mirror, by the file protocol, which plain_git allows none of.
+			`  ${GIT_ENV} GIT_ALLOW_PROTOCOL=file git ${LOCAL_FLAGS} -c protocol.file.allow=always clone --quiet --no-local --branch ${shellQuote(branch)} -- "$mirror/repo.git" repo`,
 			`  plain_git -C repo remote set-url origin ${shellQuote(url)}`,
 			"else",
 			`  ${GIT_ENV} ${PROXY_ENV} git ${SAFE_FLAGS} clone --quiet --branch ${shellQuote(branch)} -- ${shellQuote(url)} repo`,
@@ -1260,16 +1280,18 @@ export function refreshReadyClone(url: string, branch?: string, commit?: string)
 	return [
 		"set -eu",
 		CLONE_GIT_START,
+		// Only the fetch and ls-remote need the network; the rest is local git.
+		PLAIN_GIT,
 		"tree=$(pwd -P)",
-		'branch=$(git -C "$tree" symbolic-ref --short HEAD)',
+		'branch=$(plain_git -C "$tree" symbolic-ref --short HEAD)',
 		branch
 			? `test "$branch" = ${shellQuote(branch)}`
 			: `test "$(git ls-remote --symref -- ${shellQuote(url)} HEAD | head -1 | cut -f1)" = "ref: refs/heads/$branch"`,
-		'status=$(git -C "$tree" status --porcelain)',
+		'status=$(plain_git -C "$tree" status --porcelain)',
 		'test -z "$status"',
 		`git -C "$tree" fetch --quiet -- ${shellQuote(url)} "+refs/heads/$branch:refs/remotes/origin/$branch"`,
-		'git -C "$tree" merge --quiet --ff-only "refs/remotes/origin/$branch"',
-		`test "$(git -C "$tree" rev-parse HEAD)" = "${commit || '$(git -C "$tree" rev-parse "refs/remotes/origin/$branch")'}"`,
+		'plain_git -C "$tree" merge --quiet --ff-only "refs/remotes/origin/$branch"',
+		`test "$(plain_git -C "$tree" rev-parse HEAD)" = "${commit || '$(plain_git -C "$tree" rev-parse "refs/remotes/origin/$branch")'}"`,
 	].join("\n");
 }
 
