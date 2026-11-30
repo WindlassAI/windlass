@@ -189,6 +189,18 @@ export interface Pull {
 	requestedReviewers: string[];
 }
 
+/** A commit as `GithubApp.commitOf` reads it. */
+export interface CommitOf {
+	sha: string;
+	parents: string[];
+	author: { name: string; email: string };
+	committer: { name: string; email: string };
+	message: string;
+	signed: boolean;
+	files: { path: string; status: string; previous?: string }[];
+	filesComplete: boolean;
+}
+
 type Auth = { bearer: string } | { basic: string } | null;
 
 interface Call {
@@ -1758,6 +1770,55 @@ export class GithubApp {
 			}
 			if (!answer.next) return first;
 		}
+	}
+
+	/**
+	 * One commit as GitHub's API shows it: its parents, author and committer, message, whether it carries a signature
+	 * (any, verified or not), and the paths it changes against its first parent. `filesComplete` is false when GitHub
+	 * listed a full page of files, which may not be all of them.
+	 */
+	async commitOf(token: string, owner: string, name: string, sha: string): Promise<CommitOf> {
+		const answer = await this.call({
+			path: `/repos/${owner}/${name}/commits/${encodeURIComponent(sha)}`,
+			query: { per_page: 300 },
+			auth: { bearer: token },
+			what: `read commit ${sha.slice(0, 12)} of ${owner}/${name}`,
+		});
+		const body = record(answer.body),
+			data = record(body.commit),
+			verification = record(data.verification);
+		const person = (value: unknown) => ({ name: text(record(value).name), email: text(record(value).email) });
+		const files = Array.isArray(body.files) ? body.files.map(record) : null;
+		if (text(body.sha) !== sha || !Array.isArray(body.parents) || typeof data.message !== "string" || !files)
+			throw new GithubError(answer.status, "the answer describes no commit", `could not read commit ${sha}`);
+		return {
+			sha,
+			parents: body.parents.map(p => text(record(p).sha)),
+			author: person(data.author),
+			committer: person(data.committer),
+			message: data.message,
+			signed: verification.verified === true || (verification.signature ?? null) !== null,
+			files: files.map(f => ({
+				path: text(f.filename),
+				status: text(f.status),
+				...(typeof f.previous_filename === "string" && { previous: f.previous_filename }),
+			})),
+			filesComplete: files.length < 300,
+		};
+	}
+
+	/** The commit `head` and `base` share last (GitHub's compare of `base...head`). */
+	async mergeBase(token: string, owner: string, name: string, base: string, head: string): Promise<string> {
+		const answer = await this.call({
+			path: `/repos/${owner}/${name}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`,
+			query: { per_page: 1 },
+			auth: { bearer: token },
+			what: `compare ${head.slice(0, 12)} with ${base} in ${owner}/${name}`,
+		});
+		const sha = text(record(record(answer.body).merge_base_commit).sha);
+		if (!/^[0-9a-f]{40}$/.test(sha))
+			throw new GithubError(answer.status, "the answer names no merge base", `could not compare with ${base}`);
+		return sha;
 	}
 
 	/** The open pull request from `head` into `base`, if there is one: GitHub allows one per pair of branches. */

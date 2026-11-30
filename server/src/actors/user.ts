@@ -12,6 +12,7 @@ import {
 	setupKnowledge,
 } from "../repo-setup/notes.js";
 import type { DraftRequest, NoteInput, NoteDecision, SetupPublication } from "../repo-setup/types.js";
+import { setupBranchRefusal } from "../repo-setup/own-head.js";
 import {
 	deploymentSize,
 	drafterRefusal,
@@ -183,7 +184,7 @@ import {
 } from "./user-github.js";
 import { githubApp, type GithubApp } from "../github/app.js";
 import { isBranchName } from "../github/git.js";
-import type { StoredRepository } from "../github/publish.js";
+import { authorOf, type StoredRepository } from "../github/publish.js";
 import {
 	GithubProblem,
 	type StoredConnection,
@@ -1655,6 +1656,28 @@ async function retireDrafters(c: CreateCtx, uid: string, project: string) {
 	}
 }
 
+/**
+ * Why a setup run that would publish must not start: its open setup pull request has commits setup did not make
+ * (repo-setup/own-head.ts), so the publication would be refused after the whole draft and review. Null when there is
+ * none, or when GitHub could not be asked: the publication checks again before it pushes.
+ */
+async function foreignSetupBranch(c: CreateCtx, id: GithubId, previous: SetupPublication | null) {
+	const app = requireGithub(),
+		connection = requireConnection(c);
+	try {
+		const { installation, repository } = await resolveRepository(app, connection, id, "read");
+		return await app.withToken(
+			installation.id,
+			{ repositoryId: id, permissions: { metadata: "read", contents: "read", pull_requests: "read" } },
+			token => setupBranchRefusal(app, token, repository, repository.defaultBranch, previous, authorOf(connection)),
+			{ revokeAfter: true },
+		);
+	} catch (error) {
+		console.warn(`[wlp] setup.branch_unchecked: ${errorText(error)}`);
+		return null;
+	}
+}
+
 async function assessRepository(
 	c: CreateCtx,
 	profile: UserProfile,
@@ -1725,6 +1748,8 @@ async function assessRepository(
 			)
 				throw new UserError("Choose an answer for a current question.", { code: "bad_input" });
 			draft = { areas: scan.areas, later: scan.later, noteIds: selected, previous: publication, answers };
+			const refused = await foreignSetupBranch(c, id, publication);
+			if (refused) throw new UserError(refused, { code: "bad_input" });
 		}
 		await c.db.execute("UPDATE readiness SET inputs=? WHERE session=?", inputs.key, session);
 		const prompt = readinessPrompt(inputs.evidence, draft);

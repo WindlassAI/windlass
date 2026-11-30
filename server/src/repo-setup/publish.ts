@@ -2,6 +2,7 @@ import { REQUEST_TIMEOUT_MS, type GithubApp } from "../github/app.js";
 import { CLEANUP_MS, now, withDeadline } from "../deadline.js";
 import { SETUP_BRANCH } from "../github/ids.js";
 import {
+	authorOf,
 	cutShort,
 	infoOf,
 	NothingChanged,
@@ -29,6 +30,7 @@ import {
 	type AcceptedDraft,
 } from "./filing.js";
 import { isGuide } from "./guide-check.js";
+import { CLAUDE_SKILLS, ownSetupHead, SETUP_COMMIT_MESSAGE } from "./own-head.js";
 import type { DraftRequest, SetupNote, SkillFiling } from "./types.js";
 
 /**
@@ -78,8 +80,7 @@ export function publishLimit(endsAt: number, at: number): number {
 	return limit;
 }
 
-/** The link a publish with skills adds for Claude Code, and its target. */
-const CLAUDE_SKILLS = ".claude/skills";
+/** The target of the link a publish with skills adds for Claude Code (`CLAUDE_SKILLS`). */
 const SKILLS_LINK = "../.agents/skills";
 
 /** What the pull request says of a draft filed over MCP (`AcceptedDraft.draftOverMcp`). */
@@ -335,15 +336,36 @@ async function publishWithin(turn: SetupTurn, draft: AcceptedDraft, stop: AbortS
 	const resolved = await sessionRepository(app, connection, repository, "write");
 	// The commit goes on the open setup pull request's branch, or, with none open, on a branch name that is not there
 	// yet: a branch of an earlier publication that was closed or merged, or of a push that opened no pull request, may
-	// still be there, and is never pushed over.
+	// still be there, and is never pushed over. The open pull request's branch is built on only when it holds setup's
+	// own commits (`ownSetupHead`): commits anyone else pushed there would ride along under a pull request that describes
+	// only guides. The setup launch refuses such a branch before the agent runs (actors/user.ts `assessRepository`); this
+	// is the check at the time of the push.
 	const previous = request.previous;
-	const available = await app.withToken(
+	const { available, prior } = await app.withToken(
 		resolved.installation.id,
 		{ repositoryId: repository.id, permissions: { metadata: "read", contents: "read", pull_requests: "read" } },
-		token =>
-			app.openSetupPull(token, repository.owner, repository.name, repository.id, repository.branch, {
-				number: previous?.pull.number,
-			}),
+		async token => {
+			const available = await app.openSetupPull(
+				token,
+				repository.owner,
+				repository.name,
+				repository.id,
+				repository.branch,
+				{ number: previous?.pull.number },
+			);
+			if (!available) return { available, prior: null };
+			const own = await ownSetupHead(
+				app,
+				token,
+				repository,
+				repository.branch,
+				available,
+				previous,
+				authorOf(connection),
+			);
+			if ("refused" in own) throw new GithubProblem("github_failed", own.refused);
+			return { available, prior: own };
+		},
 	);
 	const day = turn.day ?? new Date().toISOString().slice(0, 10).replaceAll("-", "");
 	const branch =
@@ -365,14 +387,7 @@ async function publishWithin(turn: SetupTurn, draft: AcceptedDraft, stop: AbortS
 	if (branch === repository.branch || branch === resolved.repository.defaultBranch || !SETUP_BRANCH.test(branch))
 		throw Error("The guide branch must be separate from the default branch.");
 	for (const path of draft.files.keys()) if (!safePath(path)) throw Error("Invalid guide path.");
-	// The platform's commit goes only on a setup branch whose head is the platform's own last publication: commits
-	// anyone else pushed there would ride along under a pull request that describes only guides.
-	if (available && (previous?.pull.number !== available.number || previous.head !== available.headSha))
-		throw Error(
-			`The setup branch ${branch} has commits setup did not make. Merge or close its pull request, then run setup again.`,
-		);
 	// A collection of draft files replaces the previous publication, including files dropped by the reviewer.
-	const prior = available ? previous : null;
 	const restored: string[] = [];
 	if (prior) {
 		restored.push(...prior.files.filter(path => !draft.files.has(path)));
@@ -403,7 +418,8 @@ async function publishWithin(turn: SetupTurn, draft: AcceptedDraft, stop: AbortS
 		return refused && `${refused} Run setup again.`;
 	};
 	const { body, privateBody } = setupBodies(draft, turn);
-	const pull = available ? infoOf(available, request.previous?.pull.pushedAt ?? Date.now(), "") : null;
+	const pushedAt = previous?.pull.number === available?.number ? previous?.pull.pushedAt : undefined;
+	const pull = available ? infoOf(available, pushedAt ?? Date.now(), "") : null;
 	if (signal.aborted)
 		throw new GithubProblem(
 			"github_failed",
@@ -425,7 +441,7 @@ async function publishWithin(turn: SetupTurn, draft: AcceptedDraft, stop: AbortS
 		pushed: pushedBefore,
 		retitle: true,
 		shownIsEnough: true,
-		message: { title: "Add repository guides", commit: "docs: add repository guides", body },
+		message: { title: "Add repository guides", commit: SETUP_COMMIT_MESSAGE, body },
 		privateBody,
 		evidence: null,
 		redact: turn.redact,
@@ -451,10 +467,11 @@ async function publishWithin(turn: SetupTurn, draft: AcceptedDraft, stop: AbortS
 			warning = `${refused} The guides are on pull request #${pull.number}; its title and description may describe the earlier publication.`;
 			return { pull: { ...pull, pushedAt: Date.now() }, head: error.head };
 		}
-		// Nothing records the branch: the next run takes a name of its own.
+		// Nothing records the branch: the next run takes a name of its own, or, once a pull request is opened from it by
+		// hand, builds on it (`ownSetupHead` knows setup's commit from the commit itself).
 		throw new GithubProblem(
 			error.code,
-			`${refused} The guides are on ${branch} at GitHub, and no pull request shows them: open one from ${branch}, or run setup again.`,
+			`${refused} The guides are on ${branch} at GitHub, and no pull request shows them: open one from ${branch}, and the next setup run builds on it, or run setup again.`,
 		);
 	});
 	// Every accepted file already has its bytes at the commit setup started from: there is nothing to propose.

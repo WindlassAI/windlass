@@ -4409,6 +4409,7 @@ await section(
 	"publish: repository setup builds its commit on the server, then publishes again on its branch",
 	async () => {
 		const { publishSetup } = await import("../server/src/repo-setup/publish.js");
+		const { setupBranchRefusal } = await import("../server/src/repo-setup/own-head.js");
 		// An account of its own: earlier sections change ada's installations.
 		const owner = standin.addUser("sol");
 		const installation = standin.addInstallation("sol", "User");
@@ -4453,6 +4454,37 @@ await section(
 			skills: new Map(skills ? [[".agents/skills/test/SKILL.md", "ran" as const]] : []),
 		});
 		const signal = () => AbortSignal.timeout(60_000);
+		// What the setup launch checks before the agent runs (actors/user.ts `assessRepository`).
+		const preRun = () =>
+			app.withToken(
+				installation.id,
+				{ repositoryId: guides.id, permissions: { metadata: "read", contents: "read", pull_requests: "read" } },
+				token =>
+					setupBranchRefusal(
+						app,
+						token,
+						{ owner: "sol", name: "guides", id: guides.id },
+						"main",
+						turn.request.previous,
+						publish.authorOf(connection),
+					),
+			);
+		// The platform's commit identity, as setup's commits carry it.
+		const platform = publish.authorOf(connection);
+		const refuse = async () => {
+			throw new Error("GitHub did not answer.");
+		};
+		// GitHub takes the push and its answer is lost (a time limit, a dropped sandbox), or it never ran.
+		const answerLost = (run: boolean) => ({
+			...sandbox,
+			async run(command: string, options?: ExecOptions) {
+				if (!command.includes("push --porcelain")) return sandbox.run(command, options);
+				const result = run
+					? await sandbox.run(command, options)
+					: { exitCode: null, timedOut: false, aborted: false, stdout: "", stderr: "" };
+				return { ...result, exitCode: null, timedOut: true, stdout: "", stderr: "" };
+			},
+		});
 		const first = await publishSetup(
 			turn,
 			draft(
@@ -4498,7 +4530,23 @@ await section(
 			same?.head === second.head && standin.branchHead(guides, branch) === second.head,
 			JSON.stringify(same),
 		);
-		standin.commit(guides, branch, { "package.json": "{}\n" }, "A commit setup did not make");
+		expect("a setup branch at the last publication is not refused before the run", (await preRun()) === null);
+		// A commit that looks like setup's, with its identity and message, but changes a file setup never writes.
+		standin.commit(guides, branch, { "package.json": "{}\n" }, "docs: add repository guides", undefined, platform);
+		const lookalike = await preRun();
+		expect(
+			"a commit on the setup branch that changes another file is refused before the agent runs, though it looks like setup's",
+			lookalike ===
+				`The setup branch ${branch} has commits setup did not make. Merge or close pull request #${first.pull.number} (or delete the branch), then run setup again.`,
+			String(lookalike),
+		);
+		standin.commit(guides, branch, { "package.json": "{ }\n" }, "A commit setup did not make");
+		const foreignBefore = await preRun();
+		expect(
+			"a commit setup did not make on the setup branch is refused before the agent runs",
+			!!foreignBefore?.includes(`has commits setup did not make. Merge or close pull request #${first.pull.number}`),
+			String(foreignBefore),
+		);
 		const foreign = await publishSetup(turn, draft({ "AGENTS.md": "# Guide\n" }), signal()).catch(
 			(error: Error) => error.message,
 		);
@@ -4579,9 +4627,6 @@ await section(
 		// The push lands on the open pull request's branch and GitHub then updates nothing: the pull request shows the
 		// commit, so the publication is kept, with a warning, and the next run builds on it.
 		turn.request.previous = { pull: again.pull, files: again.files, head: again.head };
-		const refuse = async () => {
-			throw new Error("GitHub did not answer.");
-		};
 		turn.app = Object.assign(Object.create(app), { pull: refuse, updatePull: refuse, createPull: refuse });
 		const stale = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, stale description\n" }), signal());
 		expect(
@@ -4604,6 +4649,50 @@ await section(
 				standin.fileOn(guides, fresh, "AGENTS.md") === "# Guide, described again\n",
 			JSON.stringify(after),
 		);
+		if (!after) return;
+		// The push lands on the open pull request's branch, its answer is lost and the branch read fails: nothing is
+		// recorded, and the next run takes the commit as setup's own from the commit itself.
+		turn.request.previous = { pull: after.pull, files: after.files, head: after.head };
+		turn.sandbox = answerLost(true);
+		turn.app = Object.assign(Object.create(app), {
+			call: (call: Parameters<typeof app.call>[0], redirect?: RequestRedirect) =>
+				call.what === "read the branch commit" ? refuse() : app.call(call, redirect),
+		});
+		const lostOnPull = await publishSetup(
+			turn,
+			draft(
+				{
+					"AGENTS.md": "# Guide, lost on the pull request\n",
+					".agents/skills/test/SKILL.md": "---\nname: test\n---\n",
+				},
+				true,
+			),
+			signal(),
+		).catch((error: Error) => error.message);
+		const lostHead = standin.branchHead(guides, fresh);
+		turn.sandbox = sandbox;
+		turn.app = app;
+		expect(
+			"a push on the open pull request's branch whose answer is lost and whose branch read fails records nothing",
+			lostOnPull === "The push may not have completed. Run setup again." &&
+				lostHead !== after.head &&
+				standin.fileOn(guides, fresh, ".claude/skills") === "../.agents/skills",
+			String(lostOnPull),
+		);
+		const lostChecked = await preRun();
+		const builtOn = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, after the lost answer\n" }), signal());
+		expect(
+			"the next run is not refused before the agent runs, and builds on that commit on the same pull request, putting back its skill and link",
+			lostChecked === null &&
+				builtOn?.pull.number === again.pull.number &&
+				builtOn.head === standin.branchHead(guides, fresh) &&
+				builtOn.head !== lostHead &&
+				builtOn.linkedToClaude === undefined &&
+				standin.fileOn(guides, fresh, "AGENTS.md") === "# Guide, after the lost answer\n" &&
+				standin.fileOn(guides, fresh, ".agents/skills/test/SKILL.md") === null &&
+				standin.fileOn(guides, fresh, ".claude/skills") === null,
+			`${String(lostChecked)} ${JSON.stringify(builtOn)}`,
+		);
 		const close = (number: number | undefined) => {
 			const found = standin.pulls.find(p => p.number === number && p.repository === guides.id);
 			if (found) found.state = "closed";
@@ -4619,7 +4708,9 @@ await section(
 		expect(
 			"a push whose pull request GitHub did not open says where the guides are",
 			typeof unopened === "string" &&
-				unopened.includes(`The guides are on ${third} at GitHub, and no pull request shows them`) &&
+				unopened.includes(
+					`The guides are on ${third} at GitHub, and no pull request shows them: open one from ${third}, and the next setup run builds on it, or run setup again.`,
+				) &&
 				standin.fileOn(guides, third, "AGENTS.md") === "# Guide, once more\n",
 			String(unopened),
 		);
@@ -4635,17 +4726,26 @@ await section(
 			JSON.stringify(next),
 		);
 		close(next?.pull.number);
-		// GitHub takes the push and its answer is lost (a time limit, a dropped sandbox): the branch read finds it.
-		const answerLost = (run: boolean) => ({
-			...sandbox,
-			async run(command: string, options?: ExecOptions) {
-				if (!command.includes("push --porcelain")) return sandbox.run(command, options);
-				const result = run
-					? await sandbox.run(command, options)
-					: { exitCode: null, timedOut: false, aborted: false, stdout: "", stderr: "" };
-				return { ...result, exitCode: null, timedOut: true, stdout: "", stderr: "" };
-			},
-		});
+		// The owner opens a pull request by hand from the branch GitHub opened none for, as they were told to: the next
+		// run takes it up, though nothing recorded it.
+		const byHand = await app.withToken(
+			installation.id,
+			{ repositoryId: guides.id, permissions: { metadata: "read", contents: "read", pull_requests: "write" } },
+			token => app.createPull(token, "sol", "guides", { title: "Guides", body: "", head: third, base: "main" }),
+		);
+		const handChecked = await preRun();
+		const takenUp = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, opened by hand\n" }), signal());
+		expect(
+			"a pull request opened by hand from setup's branch is not refused before the run, and the next run publishes on it",
+			handChecked === null &&
+				takenUp?.pull.number === byHand.number &&
+				takenUp.pull.branch === third &&
+				takenUp.head === standin.branchHead(guides, third) &&
+				standin.fileOn(guides, third, "AGENTS.md") === "# Guide, opened by hand\n",
+			`${String(handChecked)} ${JSON.stringify(takenUp)}`,
+		);
+		close(byHand.number);
+		// GitHub takes the push and its answer is lost: the branch read finds it.
 		turn.sandbox = answerLost(true);
 		const fifth = "windlass/repo-setup-20261130-5";
 		const lost = await publishSetup(turn, draft({ "AGENTS.md": "# Guide, answer lost\n" }), signal());

@@ -3,6 +3,7 @@ import { FilingRefusal, privateLine, validateDraft } from "../server/src/repo-se
 import { checkGuide, guideTree } from "../server/src/repo-setup/guide-check.js";
 import { DRAFT_OVER_MCP, scanSetupRepository, setupBodies, type SetupScan } from "../server/src/repo-setup/publish.js";
 import { commitObjectRefusal, setupCommitRefusal } from "../server/src/repo-setup/commit-check.js";
+import { setupCommitShape } from "../server/src/repo-setup/own-head.js";
 import { blobOid } from "../server/src/github/git.js";
 import { FILED_TEXT_WITHHELD, SETUP_FILINGS, SetupPhase, setupAccounting } from "../server/src/repo-setup/phase.js";
 import type { RunTurnInput, RunTurnResult } from "../server/src/sandbox/api.js";
@@ -1250,6 +1251,49 @@ test("a setup commit object is only the platform's: one parent, its author and c
 		/started from/,
 	);
 	assert.match(commitObjectRefusal("tree x", expect) ?? "", /could not be read/);
+});
+
+test("a setup branch's head is taken as setup's own only when GitHub shows exactly what setup's build makes", () => {
+	const author = { name: "ada", email: "1+ada@users.noreply.github.com" };
+	const good = {
+		sha: "4".repeat(40),
+		parents: ["1".repeat(40)],
+		author,
+		committer: author,
+		message: "docs: add repository guides",
+		signed: false,
+		files: [
+			{ path: "AGENTS.md", status: "modified" },
+			{ path: "web/AGENTS.md", status: "added" },
+			{ path: ".agents/skills/test/SKILL.md", status: "added" },
+			{ path: ".claude/skills", status: "added" },
+		],
+		filesComplete: true,
+	};
+	assert.equal(setupCommitShape(good, author), null);
+	// GitHub may show the message with or without its last newline; nothing else in it passes.
+	assert.equal(setupCommitShape({ ...good, message: good.message + "\n" }, author), null);
+	assert.match(setupCommitShape({ ...good, message: good.message + "\n\n[skip ci]" }, author) ?? "", /message/);
+	assert.match(setupCommitShape({ ...good, parents: [...good.parents, "3".repeat(40)] }, author) ?? "", /one parent/);
+	assert.match(setupCommitShape({ ...good, parents: [] }, author) ?? "", /one parent/);
+	assert.match(setupCommitShape({ ...good, author: { ...author, name: "eve" } }, author) ?? "", /authored/);
+	assert.match(
+		setupCommitShape({ ...good, committer: { ...author, email: "x@example.test" } }, author) ?? "",
+		/authored/,
+	);
+	assert.match(setupCommitShape({ ...good, signed: true }, author) ?? "", /signed/);
+	assert.match(setupCommitShape({ ...good, filesComplete: false }, author) ?? "", /could not all be read/);
+	assert.match(setupCommitShape({ ...good, files: [] }, author) ?? "", /could not all be read/);
+	// A path setup never writes, or a guide renamed from one.
+	const other = (file: { path: string; status: string; previous?: string }) =>
+		setupCommitShape({ ...good, files: [...good.files, file] }, author);
+	assert.match(other({ path: "package.json", status: "modified" }) ?? "", /changes package\.json/);
+	assert.match(other({ path: ".agents/skills/test/run.sh", status: "added" }) ?? "", /changes/);
+	assert.match(other({ path: ".claude/settings.json", status: "added" }) ?? "", /changes/);
+	assert.match(
+		other({ path: "docs/AGENTS.md", status: "renamed", previous: "src/index.ts" }) ?? "",
+		/changes src\/index\.ts/,
+	);
 });
 
 test("with notes selected, diagnostics never echo a filed line and redact partial quotes of a note", () => {

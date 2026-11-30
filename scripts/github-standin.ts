@@ -216,7 +216,7 @@ const readBody = (request: IncomingMessage): Promise<Buffer> =>
 		request.on("error", reject);
 	});
 
-function git(args: string[], cwd?: string, input?: string): string {
+function git(args: string[], cwd?: string, input?: string, who?: { name: string; email: string }): string {
 	return execFileSync("git", args, {
 		cwd,
 		input,
@@ -226,10 +226,10 @@ function git(args: string[], cwd?: string, input?: string): string {
 			...process.env,
 			GIT_CONFIG_GLOBAL: "/dev/null",
 			GIT_CONFIG_NOSYSTEM: "1",
-			GIT_AUTHOR_NAME: "Stand-in",
-			GIT_AUTHOR_EMAIL: "standin@example.invalid",
-			GIT_COMMITTER_NAME: "Stand-in",
-			GIT_COMMITTER_EMAIL: "standin@example.invalid",
+			GIT_AUTHOR_NAME: who?.name ?? "Stand-in",
+			GIT_AUTHOR_EMAIL: who?.email ?? "standin@example.invalid",
+			GIT_COMMITTER_NAME: who?.name ?? "Stand-in",
+			GIT_COMMITTER_EMAIL: who?.email ?? "standin@example.invalid",
 		},
 	}).trim();
 }
@@ -581,6 +581,8 @@ export class GithubStandin {
 		files: Record<string, string | null>,
 		message: string,
 		from?: string,
+		/** The author and committer; the stand-in's own when absent. */
+		who?: { name: string; email: string },
 	): string {
 		const work = mkdtempSync(join(this.root, "work-"));
 		try {
@@ -600,7 +602,7 @@ export class GithubStandin {
 				writeFileSync(join(work, name), content);
 			}
 			git(["add", "-A"], work);
-			git(["commit", "--quiet", "--allow-empty", "-m", message], work);
+			git(["commit", "--quiet", "--allow-empty", "-m", message], work, undefined, who);
 			// Straight into the bare repository: the hooks are for what comes over HTTP.
 			git(["push", "--quiet", "--no-verify", repository.path, `HEAD:refs/heads/${branch}`], work);
 			return git(["rev-parse", "HEAD"], work);
@@ -1337,9 +1339,39 @@ export class GithubStandin {
 				const ref = decodeURIComponent(revision![1]);
 				const sha = this.branchHead(repository, ref) ?? (/^[a-f0-9]{40}$/.test(ref) ? ref : null);
 				if (!sha) return answer(404, { message: "Not Found" });
+				// As GitHub shows a commit: its parents, people, message (without its last newline), signature and files.
+				const [treeSha, parents, authorName, authorEmail, committerName, committerEmail] = git(
+					["show", "-s", "--format=%T%x00%P%x00%an%x00%ae%x00%cn%x00%ce", sha],
+					repository.path,
+				)
+					.replace(/\n$/, "")
+					.split("\0");
+				const raw = git(["cat-file", "commit", sha], repository.path);
+				const signed = /^gpgsig /m.test(raw.slice(0, raw.indexOf("\n\n")));
+				const status: Record<string, string> = { A: "added", M: "modified", D: "removed", T: "changed" };
+				const files = git(
+					["diff-tree", "--root", "--no-commit-id", "-r", "-z", "--no-renames", "--name-status", sha],
+					repository.path,
+				)
+					.split("\0")
+					.filter(Boolean)
+					.flatMap((part, i, all) => (i % 2 ? [] : [{ filename: all[i + 1], status: status[part] ?? "modified" }]));
 				return answer(200, {
 					sha,
-					commit: { tree: { sha: git(["show", "-s", "--format=%T", sha], repository.path) } },
+					parents: (parents ?? "")
+						.split(" ")
+						.filter(Boolean)
+						.map(parent => ({ sha: parent })),
+					commit: {
+						tree: { sha: treeSha },
+						author: { name: authorName, email: authorEmail },
+						committer: { name: committerName, email: committerEmail },
+						message: raw.slice(raw.indexOf("\n\n") + 2).replace(/\n$/, ""),
+						verification: signed
+							? { verified: false, reason: "unknown_key", signature: "-----BEGIN PGP SIGNATURE-----" }
+							: { verified: false, reason: "unsigned", signature: null },
+					},
+					files,
 				});
 			}
 			const blob = /^\/git\/blobs\/([a-f0-9]{40})$/.exec(rest);
