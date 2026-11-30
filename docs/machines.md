@@ -416,12 +416,24 @@ On Strict:
   (`sessionMeta`), and the image's CLI wrapper (`sandbox/harness/claude/wlp-claude-cli`) forces the first for every
   program that starts the CLI, the adapter's own `auth status` included. So no user, project or local settings are
   loaded, whoever wrote them (the repository, its setup command, the agent's tools, an earlier turn), and with them no
-  `CLAUDE.md`, no project slash commands, agents or skills, no `.mcp.json` server, no plugin and none of the keys that
+  project agents, no `.mcp.json` server, no plugin and none of the keys that
   start programs outside the sandbox (`apiKeyHelper`, `otelHeadersHelper`, `awsAuthRefresh`, `env`) or widen it
   (`sandbox.excludedCommands`, `sandbox.filesystem.allowWrite`, proxies). The policy also sets
   `strictKnownMarketplaces: []`. The wrapper drops variables that would point the CLI elsewhere and puts the agent's
   shell startup files back as the image made them, since the CLI sources them outside the sandbox for its shell
   snapshot.
+- The repository's instructions still reach the session, read by the platform instead
+  (`server/src/sandbox/repo-instructions.ts`, `repoInstructionsOn` on the record). At each turn's start it reads, in the
+  container and as the agent's user, the files Claude Code loads as project memory for the working directory:
+  `CLAUDE.md`, `.claude/CLAUDE.md` and `CLAUDE.local.md` from the workspace down to the working directory (or
+  `AGENTS.md` where none exists), their `@` imports inside the workspace, and `.claude/rules/` files without `paths`.
+  It names rules with `paths`, the commands in `.claude/commands/` and the skills in `.claude/skills/`, with their files,
+  for the agent to read when used. The text is appended to the session's system prompt (the adapter's
+  `_meta.systemPrompt`), and the CLI rebuilds its system prompt at each request (`--system-prompt-snapshot off`), so
+  an edited `CLAUDE.md` takes effect at the next turn. Each file is cut at 32 KiB and the whole at 64 KiB, with a note.
+  A link or import that leads out of the workspace is skipped, as is a file that is not text. A command's `!` lines
+  are never run by the CLI this way (it never loads the command), and its `allowed-tools` grant nothing. Settings
+  files, hooks and MCP configuration are never read.
 - A repository secret whose name starts with `CLAUDE_` or `ANTHROPIC_` is not handed to Claude Code, on either profile
   (`reservedEnvPrefixes`; Codex's are `CODEX_` and `OPENAI_`, OpenCode's `OPENCODE_`), and no agent may request one.
 - Writes: commands can write the workspace, `/tmp`, `/var/tmp` and `/dev/shm`, and not the agent's home or `/etc`.

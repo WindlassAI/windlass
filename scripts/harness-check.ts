@@ -1914,9 +1914,21 @@ async function platformToolsCheck(state: string) {
 	const handed: Array<Record<string, string> | undefined> = [];
 	const lateReplies: unknown[] = [];
 	let variant: { acp: boolean; late: boolean } = { acp: true, late: false };
+	// The repository in the workspace, for the platform's reading of its instructions on Strict (repo-instructions.ts).
+	const repo = mkdtempSync(join(tmpdir(), "wlp-strict-repo-"));
+	writeFileSync(join(repo, "CLAUDE.md"), "Strict instructions sentinel.");
 	const sandbox = {
 		profile: "docker-hardened" as "docker-hardened" | "docker-windlass-sandbox",
 		cwd: "/workspace",
+		/** Runs the reader as the container would, with node, on the repository above in place of /workspace. */
+		async run(command: string, opts: { stdin?: string } = {}) {
+			if (command !== "exec node -" || !opts.stdin) return { exitCode: 1, stdout: "", stderr: "unexpected command" };
+			const ran = spawnSync("node", ["-"], {
+				input: opts.stdin.replaceAll('"/workspace"', JSON.stringify(repo)),
+				encoding: "utf8",
+			});
+			return { exitCode: ran.status, stdout: ran.stdout, stderr: ran.stderr };
+		},
 		async stopLeftovers() {
 			return 0;
 		},
@@ -2125,7 +2137,21 @@ async function platformToolsCheck(state: string) {
 		const strict = await harness.runTurn(handle, { prompt: "plain", secrets, onAcpNote: n => strictNotes.push(n) });
 		sandbox.profile = "docker-hardened";
 		assert.equal(strict.failure, null, JSON.stringify(strict.failure));
-		assert.deepEqual(openedMeta.at(-1), { claudeCode: { options: { settingSources: [], strictMcpConfig: true } } });
+		const strictMeta = openedMeta.at(-1) as { systemPrompt?: { append?: string } };
+		assert.deepEqual(
+			{ ...strictMeta, systemPrompt: undefined },
+			{
+				claudeCode: {
+					options: { settingSources: [], strictMcpConfig: true, extraArgs: { "system-prompt-snapshot": "off" } },
+				},
+				systemPrompt: undefined,
+			},
+		);
+		// The repository's own instructions, as the platform read them in the container, appended to the system prompt.
+		assert.match(
+			strictMeta.systemPrompt?.append ?? "",
+			/CLAUDE\.md \(project instructions[^)]*\):\n\nStrict instructions sentinel\./,
+		);
 		assert.deepEqual(Object.keys(handed.at(-1) ?? {}), ["STORE_TOKEN"]);
 		assert.ok(
 			strictNotes.some(n => n.startsWith("CLAUDE_CODE_SHELL_PREFIX, anthropic_base_url were not given to Claude Code")),

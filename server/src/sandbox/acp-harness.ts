@@ -17,6 +17,7 @@ import {
 } from "../platform-tools.js";
 import { PlatformChecks } from "./platform-checks.js";
 import { StepCounter } from "./platform-steps.js";
+import { repoInstructions, withInstructions } from "./repo-instructions.js";
 
 import {
 	allCodexModes,
@@ -779,10 +780,15 @@ export class AcpHarness implements Harness {
 				input.onAcpNote?.(
 					`${profile.name} here cannot take the platform's tools, so this turn has no ${[...tools.keys()].join(" or ")}. A newer harness image on the machine has them.`,
 				);
-			// The record's session options for this profile (harnesses.ts `sessionMeta`), on a new, resumed or loaded session alike.
-			const meta = profile.sessionMeta?.[handle.profile];
+			// The record's session options for this profile (harnesses.ts `sessionMeta`), on a new, resumed or loaded session
+			// alike. Where it loads no project settings, the repository's instructions as the platform reads them, read
+			// again at each turn's start (`repoInstructionsOn`, repo-instructions.ts).
+			const cwd = input.reviewDirectory ?? handle.cwd;
+			const meta = profile.repoInstructionsOn?.includes(handle.profile)
+				? withInstructions(profile.sessionMeta?.[handle.profile], await repoInstructions(handle, cwd, profile.name))
+				: profile.sessionMeta?.[handle.profile];
 			const settings = {
-				cwd: input.reviewDirectory ?? handle.cwd,
+				cwd,
 				mcpServers: served ? [PLATFORM_MCP_SERVER] : [],
 				...(meta && { _meta: meta }),
 			};

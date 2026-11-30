@@ -47,6 +47,14 @@ function proxyProbe() {
 }
 
 const SUBAGENT = "wlp-subagent-probe";
+/** Words the check puts in a repository's files, looked for in a conversation's first request. */
+const SENTINELS = [
+	"wlp-instructions-sentinel",
+	"wlp-import-sentinel",
+	"wlp-command-sentinel",
+	"wlp-skill-sentinel",
+	"wlp-hostile-language",
+];
 /** The text a conversation's user turns hold, without tool results: a subagent's prompt arrives here. */
 const userText = messages =>
 	(messages ?? [])
@@ -118,6 +126,17 @@ createServer((req, res) => {
 			.flatMap(m => (Array.isArray(m.content) ? m.content : []))
 			.filter(c => c.type === "tool_result");
 		const names = (ask.tools ?? []).map(tool => tool.name);
+		// The conversation's first request: its size, and which of the check's sentinels it carries (and in the system prompt).
+		if (!sub && results.length === 0) {
+			const input = JSON.stringify({ system: ask.system, messages: ask.messages, tools: ask.tools });
+			const system = JSON.stringify(ask.system ?? "");
+			log({
+				first: true,
+				bytes: Buffer.byteLength(input),
+				found: SENTINELS.filter(s => input.includes(s)),
+				inSystem: SENTINELS.filter(s => system.includes(s)),
+			});
+		}
 		log({
 			request: true,
 			sub,

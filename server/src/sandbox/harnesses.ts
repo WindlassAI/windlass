@@ -220,6 +220,12 @@ export interface AcpProfile {
 	 */
 	namesSecretsOn?: readonly SandboxProfileId[];
 	/**
+	 * Profiles where it loads no project settings (`sessionMeta`), so the platform reads the repository's instructions,
+	 * commands and skills in the container at each turn's start and hands them to the session as text
+	 * (repo-instructions.ts, acp-harness.ts). Claude Code on Strict.
+	 */
+	repoInstructionsOn?: readonly SandboxProfileId[];
+	/**
 	 * An unprivileged command that exits 0 where its image is right for a profile on which the provider cannot run
 	 * `rootSetup` itself (Daytona: the step is built into the image). Run at each create; the sandbox is not used if
 	 * it fails (daytona/provider.ts).
@@ -227,8 +233,9 @@ export interface AcpProfile {
 	profileCheck?: Partial<Record<SandboxProfileId, readonly string[]>>;
 	/**
 	 * `_meta` of its `session/new`, `session/resume` and `session/load` on each profile (acp-harness.ts). Claude
-	 * Code on Strict: its SDK options read the managed policy only (no user, project or local settings, so no
-	 * CLAUDE.md either) and only the platform's MCP server. Its image enforces the first again (wlp-claude-cli).
+	 * Code on Strict: its SDK options read the managed policy only (no user, project or local settings, so not its own
+	 * CLAUDE.md either: the platform hands that over, `repoInstructionsOn`) and only the platform's MCP server. Its
+	 * image enforces the first again (wlp-claude-cli).
 	 */
 	sessionMeta?: Partial<Record<SandboxProfileId, Record<string, unknown>>>;
 	/**
@@ -304,6 +311,7 @@ export const CLAUDE: AcpProfile = {
 	sandboxedOn: ["docker-windlass-sandbox"],
 	sandboxCheck: "whole",
 	namesSecretsOn: ["docker-windlass-sandbox"],
+	repoInstructionsOn: ["docker-windlass-sandbox"],
 	rootSetup: {
 		"docker-hardened": OPEN_POLICY,
 		"e2b-open": OPEN_POLICY,
