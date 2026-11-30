@@ -60,7 +60,9 @@ function taken(sizes: number[], limit: number): number {
 
 /** The same page of a timeline held in memory, in `seq` order, with what the items before it add up to. */
 export function pageOf(timeline: readonly TimelineItem[], before: number, limit = PAGE_ITEMS): TimelinePage {
-	const end = timeline.findLastIndex(item => item.seq < before) + 1;
+	// Past the last item before `before` (a loop: the runner's TypeScript library has no `findLastIndex`).
+	let end = timeline.length;
+	while (end > 0 && timeline[end - 1].seq >= before) end -= 1;
 	const newest = timeline.slice(Math.max(0, end - limit - 1), end).reverse();
 	const encoder = new TextEncoder();
 	const kept = taken(
