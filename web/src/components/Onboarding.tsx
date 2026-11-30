@@ -18,7 +18,7 @@ import { PAY_WITH_HARNESSES } from "../../../server/src/pay-with.js";
 import { keyProviders, machineHarness } from "../../../server/src/sandbox/harnesses.js";
 import { connectedDefault } from "../../../server/src/sandbox/connected-default.js";
 import { HARNESS_NAMES } from "../lib/acp";
-import { type ConnectionInputs, anyAgentConnected, connectionsOf, hostedCell } from "../lib/connections";
+import { type ConnectionInputs, anyAgentConnected, hostedCell } from "../lib/connections";
 import { relativeTime } from "../lib/format";
 import { machineLabel } from "../lib/machines";
 import { SOURCE_NAMES } from "../lib/models";
@@ -38,7 +38,9 @@ import { itemOf } from "../lib/repositories";
 import { linkProps, navigate } from "../lib/router";
 import { submissionOf, type Submission } from "../lib/submission";
 import { useApp, useAuth } from "../state/app";
-import { useConnectionInputs } from "../state/connections";
+import { useConnectionInputs, useConnections, useDefaultReads } from "../state/connections";
+import { useMachines } from "../state/machines";
+import { DefaultsProblem } from "./StartComposer";
 import { useGithub } from "../state/github";
 import { PROVIDERS_CHANGED, useNow } from "../state/hooks";
 import {
@@ -317,12 +319,7 @@ function Onboarding({
 						) : open === 3 ? (
 							<AgentsStep inputs={inputs} machines={machines} onNext={() => go(4)} />
 						) : repository ? (
-							<FirstItemStep
-								repository={repository}
-								inputs={inputs}
-								machines={machines}
-								onFiled={() => onSave({ step: 4, repository, dismissed: true })}
-							/>
+							<FirstItemStep repository={repository} onFiled={() => onSave({ step: 4, repository, dismissed: true })} />
 						) : null}
 					</li>
 				</ol>
@@ -730,17 +727,7 @@ function AgentsStep({
 
 const OWN = -1;
 
-function FirstItemStep({
-	repository,
-	inputs,
-	machines,
-	onFiled,
-}: {
-	repository: PickedRepository;
-	inputs: ConnectionInputs;
-	machines: readonly MachineSummary[];
-	onFiled(): void;
-}) {
+function FirstItemStep({ repository, onFiled }: { repository: PickedRepository; onFiled(): void }) {
 	const { client, explain, platform } = useApp();
 	const auth = useAuth();
 	const [issues, setIssues] = useState<StarterIssue[] | null>(null);
@@ -764,11 +751,19 @@ function FirstItemStep({
 		};
 	}, [client, auth, repository.id]);
 	const tasks = starterTasks(issues ?? []);
-	// The agent the account's connections pay for, as the server decides it for anything filed with none chosen.
-	const hosted = platform.info?.profiles ?? [];
-	const agent = anyAgentConnected(inputs, machines)
-		? connectedDefault(connectionsOf(inputs, machines, hosted)).harness
-		: null;
+	// The agent the account's connections pay for, as the server decides it for anything filed with none chosen: read
+	// and held as the composer holds it (`useDefaultReads`), so a guess is never sent.
+	const machinesInfo = platform.info?.machines ?? null;
+	const machinesRead = useMachines(machinesInfo !== null);
+	const connectionRead = useConnectionInputs();
+	const defaultReads = useDefaultReads(connectionRead, machinesInfo !== null ? machinesRead : null);
+	const machines = machinesInfo === null ? [] : machinesRead.list;
+	const connections = useConnections(machines, connectionRead);
+	const agent =
+		connections && connectionRead.inputs && anyAgentConnected(connectionRead.inputs, connections.machines)
+			? connectedDefault(connections).harness
+			: null;
+	const known = connections !== undefined && !defaultReads.pending && defaultReads.problem === null;
 	const own = chosen === OWN ? itemOf(text) : null;
 	const task = own
 		? { title: own.title, body: own.body || text.trim() }
@@ -776,7 +771,7 @@ function FirstItemStep({
 			? null
 			: (tasks[chosen] ?? null);
 	const start = async () => {
-		if (!task || busy) return;
+		if (!task || busy || !known) return;
 		const input = {
 			repository: { id: repository.id },
 			title: task.title,
@@ -844,11 +839,23 @@ function FirstItemStep({
 						setChosen(event.target.value.trim() ? OWN : 0);
 					}}
 				/>
+				{defaultReads.problem ? (
+					<DefaultsProblem problem={defaultReads.problem} retry={defaultReads.retry} />
+				) : !known ? (
+					<p className="field-note" role="status">
+						Reading your connections and machines…
+					</p>
+				) : null}
 				<Failure error={error} />
 			</div>
 			<div className="onboard-foot">
 				<div className="onboard-foot-end">
-					<button type="button" className="button button-primary" disabled={!task || busy} onClick={() => void start()}>
+					<button
+						type="button"
+						className="button button-primary"
+						disabled={!task || busy || !known}
+						onClick={() => void start()}
+					>
 						{busy ? "Starting…" : "Start item"}
 					</button>
 				</div>
