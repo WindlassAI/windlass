@@ -63,6 +63,10 @@
 	gap: 0;
 	margin-top: 14px;
 }
+/* Each agent's name on one line: the choices fit the dialog's width without wrapping. */
+.harness-pick .segment {
+	white-space: nowrap;
+}
 .harness-pick > .label {
 	margin-bottom: 6px;
 }

@@ -37,12 +37,12 @@ import { Dialog } from "../components/Dialog";
 import { PlaceChoice, machineUnusable } from "../components/PlaceChoice";
 import { hostedPickerProblem, itemAgentProblem, windlassModelsAt, windlassProblem } from "../lib/availability";
 import { RunLine } from "../components/RunSettings";
-import { AGENT_DEFAULT_NOTES, agentDefaultWords, defaultAgentOf, planningLine, runModelName, runOf } from "../lib/run";
+import { AGENT_DEFAULT_NOTES, agentDefaultWho, defaultAgentOf, planningLine, runModelName, runOf } from "../lib/run";
 import { ACCOUNT_AGENTS, subtaskHarnessProblem, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_NAMES, MACHINE_HARNESS_ORDER } from "../lib/acp";
 import { ChevronIcon, WarnIcon } from "../components/Icons";
 import { count, plural } from "../lib/format";
-import { feedCounts, type FeedFilters } from "../lib/repositories";
+import { feedCounts, keptModel, type FeedFilters } from "../lib/repositories";
 import { navigate } from "../lib/router";
 import { submissionOf, type Submission } from "../lib/submission";
 import { useApp, useAuth } from "../state/app";
@@ -401,7 +401,16 @@ export function NewItemDialog({
 	const [changing, setChanging] = useState(false);
 	const [placeChoice, setPlace] = useState<string | null>();
 	const [agentChoice, setAgent] = useState<HarnessId | null>(null);
-	const [modelChoice, setModel] = useState("");
+	const [modelChoice, setModelChoice] = useState("");
+	// The agent the model was picked under, and its name there: the model is kept whatever agent runs (`keptModel`).
+	const [modelFor, setModelFor] = useState<{ agent: HarnessId | null; name: string | null }>({
+		agent: null,
+		name: null,
+	});
+	const setModel = (id: string, agent: HarnessId | null = null, name: string | null = null) => {
+		setModelChoice(id);
+		setModelFor({ agent: id ? agent : null, name: id ? name : null });
+	};
 	const [effortChoice, setEffort] = useState("");
 	// Until what the choice depends on is known, the default is not, and nothing is filed.
 	const needs = defaultNeeds({
@@ -426,11 +435,6 @@ export function NewItemDialog({
 	};
 	const placeLayer =
 		placeChoice === undefined ? {} : { place: placeChoice === null ? ("hosted" as const) : { machine: placeChoice } };
-	const agentRun = runOf(
-		{ ...layers, item: { ...placeLayer, harness: agentChoice } },
-		mode === "orchestrate" ? "part" : "builder",
-	);
-	const windlassAgent = agentRun.agent === "windlass";
 	// What Automatic files: the agent the server resolves with none named here, and whose default it is. Where it hangs
 	// on the connections, it is not named until they are read.
 	const automatic = defaultAgentOf(
@@ -442,8 +446,6 @@ export function NewItemDialog({
 		item: {
 			...placeLayer,
 			harness: agentChoice,
-			...(modelChoice && (windlassAgent ? { model: modelChoice } : { machineModel: modelChoice })),
-			...(effortChoice && (windlassAgent ? { effort: effortChoice } : { machineEffort: effortChoice })),
 		},
 	};
 	// The place does not depend on the model: it is worked out first, then the model from Windlass's list there, as
@@ -451,20 +453,36 @@ export function NewItemDialog({
 	const placeRun = runOf(selectedLayers, mode === "orchestrate" ? "part" : "builder");
 	const onMachine = runsOnMachine(placeRun);
 	const windlassList = windlassModelsAt(accountModels.list, connection.inputs, onMachine);
-	const modelLayers = { ...selectedLayers, offered: windlassList };
-	const run = runOf(modelLayers, mode === "orchestrate" ? "part" : "builder");
-	const planning = mode === "orchestrate" ? runOf(modelLayers, "planner") : null;
 	const catalogs = useCatalogs(mine);
-	const destination = checkRunPlace(run, mine, agentModelsOf(mine, catalogs, null));
-	const agent = run.agent;
+	// The agent and the place do not depend on the model either: the model picked is judged against the list of the
+	// agent that runs there (`keptModel`), used where offered, otherwise kept, said, and not filed.
+	const agent = placeRun.agent;
 	const chosenMachine =
-		typeof run.place === "object"
+		typeof placeRun.place === "object"
 			? (mine.find(
 					machine =>
-						machine.machineId === (run.place as { machine: string }).machine &&
+						machine.machineId === (placeRun.place as { machine: string }).machine &&
 						machineUnusable(machine, machinesInfo?.minRunnerVersion ?? "", "item") === null,
 				) ?? null)
 			: null;
+	const catalog = useCatalog(agent === "windlass" ? null : chosenMachine, agent === "windlass" ? "claude" : agent);
+	const modelList =
+		agent === "windlass" ? windlassList : harnessOptions(chosenMachine, agent, catalog.options, keys).models;
+	const kept = keptModel(modelChoice, agent, modelList, modelFor.agent, modelFor.name);
+	const usedModel = kept.model;
+	const usedEffort = modelChoice !== "" && usedModel === "" ? "" : effortChoice;
+	const modelLayers = {
+		...selectedLayers,
+		item: {
+			...selectedLayers.item,
+			...(usedModel && (usesAccountModels(agent) ? { model: usedModel } : { machineModel: usedModel })),
+			...(usedEffort && (usesAccountModels(agent) ? { effort: usedEffort } : { machineEffort: usedEffort })),
+		},
+		offered: windlassList,
+	};
+	const run = runOf(modelLayers, mode === "orchestrate" ? "part" : "builder");
+	const planning = mode === "orchestrate" ? runOf(modelLayers, "planner") : null;
+	const destination = checkRunPlace(run, mine, agentModelsOf(mine, catalogs, null));
 	const hostedProfile = platform.info?.profiles.find(p => p.available && p.platformKeys);
 	// Every agent is listed. One that cannot run here is disabled, with the rule and what to do about it.
 	const agents = MACHINE_HARNESS_ORDER.map(id => ({
@@ -484,9 +502,6 @@ export function NewItemDialog({
 	// On a machine the reasons differ by agent, so they are written out; on Hosted they are one, and stay a tooltip.
 	// The agent is optional: a rule against one is said only for the one chosen (the others say it as their tooltip).
 	const unavailable = chosenMachine ? agents.filter(({ id, reason }) => reason && id === agentChoice) : [];
-	const catalog = useCatalog(agent === "windlass" ? null : chosenMachine, agent === "windlass" ? "claude" : agent);
-	const modelList =
-		agent === "windlass" ? windlassList : harnessOptions(chosenMachine, agent, catalog.options, keys).models;
 	const model = run.model ?? "";
 	const efforts = effortChoices(effortsOf(modelList, model || (modelList?.defaultModel ?? ""))).filter(
 		level => level !== "" && level !== "default",
@@ -548,9 +563,9 @@ export function NewItemDialog({
 					placeChoice === null ? { kind: "hosted" as const } : { kind: "machine" as const, machineId: placeChoice },
 			}),
 			// The agent chosen; or the agent shown, with a model or an effort chosen, which belong to it.
-			...(agentChoice ? { harness: agentChoice } : (modelChoice || effortChoice) && { harness: run.agent }),
-			...(modelChoice ? { model: modelChoice } : {}),
-			...(effortChoice ? { effort: effortChoice } : {}),
+			...(agentChoice ? { harness: agentChoice } : (usedModel || usedEffort) && { harness: run.agent }),
+			...(usedModel ? { model: usedModel } : {}),
+			...(usedEffort ? { effort: usedEffort } : {}),
 		};
 		// Every attempt of the same form is one submission: a call that was answered late is not taken twice.
 		const submission = submissionOf(JSON.stringify(input), last.current);
@@ -723,11 +738,16 @@ export function NewItemDialog({
 										entry={chosenMachine?.harnesses?.find(one => one.id === agent) ?? null}
 										machine={chosenMachine ? machineLabel(chosenMachine) : null}
 										onChange={next => {
-											setModel(next);
+											setModel(next, agent, modelList.models.find(one => one.id === next)?.name ?? null);
 											setEffort("");
 										}}
 										disabled={busy}
 									/>
+									{kept.note ? (
+										<p className="field-note tone-warn" role="status">
+											{kept.note}
+										</p>
+									) : null}
 								</div>
 								{efforts.length > 0 ? (
 									<div>
@@ -764,7 +784,8 @@ export function NewItemDialog({
 									// Nothing named: the agent your defaults or your connections give, said by name.
 									{
 										value: "" as const,
-										label: agentDefaultWords(automatic),
+										// The run line above names the agent; the choice says whose default it is.
+										label: agentDefaultWho(automatic.from),
 										title: AGENT_DEFAULT_NOTES[automatic.from],
 									},
 									...[...ACCOUNT_AGENTS.map(id => ({ id, reason: windlassReason })), ...agents].map(

@@ -96,11 +96,15 @@ export function defaultAgentOf(run: Pick<ResolvedRun, "agent" | "sources">, know
  * parts "This item's agent (…)": one wording everywhere.
  */
 export function agentDefaultWords({ agent, from }: DefaultAgent): string {
-	const name = agent ? HARNESS_NAMES[agent] : "checking…";
-	if (from === "account") return `Your default (${name})`;
-	if (from === "repository") return `This repository's default (${name})`;
-	if (from === "item") return `This item's agent (${name})`;
-	return `Automatic (${name})`;
+	return `${agentDefaultWho(from)} (${agent ? HARNESS_NAMES[agent] : "checking…"})`;
+}
+
+/** Whose default it is, without the agent, where the agent is named beside it: "Automatic", "Your default". */
+export function agentDefaultWho(from: AgentDefaultFrom): string {
+	if (from === "account") return "Your default";
+	if (from === "repository") return "This repository's default";
+	if (from === "item") return "This item's agent";
+	return "Automatic";
 }
 
 /** What the words say about where the agent comes from, for a field's note. */

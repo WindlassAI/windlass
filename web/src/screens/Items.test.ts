@@ -159,8 +159,8 @@ describe("filing a work item", () => {
 		expect(choices.indexOf("Model")).toBeGreaterThan(-1);
 		expect(choices.indexOf("Model")).toBeLessThan(choices.indexOf("Agentoptional"));
 		expect(choices.at(-1)).toBe("Agentoptional");
-		// Nothing named files the agent the server resolves, said by name on the choice itself, not in a tooltip.
-		expect(radio("")?.closest("label")?.textContent).toBe("Automatic (Windlass)");
+		// The run line names the agent; the choice says whose default it is, on one line.
+		expect(radio("")?.closest("label")?.textContent).toBe("Automatic");
 		expect(radio("")?.checked).toBe(true);
 		// The usable machines can be chosen, an offline one too.
 		expect(radio("m_nas")?.disabled).toBe(false);
@@ -252,6 +252,35 @@ describe("filing a work item", () => {
 		typeTitle("Cache the station list");
 		await file();
 		expect(sent[0]).toMatchObject({ harness: "claude", model: "opus", effort: "high", mode: "orchestrate" });
+	});
+
+	it("keeps a model picked for an agent another place replaces, says so, and files it back where it is offered", async () => {
+		const control = (label: string) =>
+			[...host.querySelectorAll("label")].find(one => one.textContent === label)?.control as HTMLButtonElement | null;
+		const choose = (label: string, value: string) => {
+			act(() => control(label)!.click());
+			act(() =>
+				[...document.querySelectorAll<HTMLElement>('.ui-pop [role="menuitemradio"]')]
+					.find(one => one.dataset.value === value)!
+					.click(),
+			);
+		};
+		// Nothing pays for Windlass: on "nas" the automatic agent is Claude Code, on Hosted Windlass.
+		await start("online", false, {}, account => account.removeModelPlan("openai"));
+		change();
+		act(() => radio("m_nas")?.click());
+		await wait();
+		choose("Model", "opus");
+		const note = "Opus is Claude Code's model; Windlass here runs its default. Pick a model or switch back.";
+		act(() => radio("platform")?.click());
+		await wait();
+		expect(text()).toContain(note);
+		act(() => radio("m_nas")?.click());
+		await wait();
+		expect(text()).not.toContain(note);
+		typeTitle("Cache the station list");
+		await file();
+		expect(sent[0]).toMatchObject({ harness: "claude", model: "opus" });
 	});
 
 	it("says an offline machine makes the item wait", async () => {

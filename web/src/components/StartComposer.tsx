@@ -3,7 +3,7 @@ import { resolveStartPlace } from "../../../server/src/start-place";
 import { connectedDefault } from "../../../server/src/sandbox/connected-default.js";
 import { checkRunPlace } from "../../../server/src/factory/default-place";
 import { isolationName } from "../../../server/src/contract/isolation";
-import { agentDefaultWords, defaultAgentOf, planningLine, runModelName, runOf } from "../lib/run";
+import { agentDefaultWho, defaultAgentOf, planningLine, runModelName, runOf } from "../lib/run";
 import { RunLine } from "./RunSettings";
 import { monthReset, monthState } from "../lib/hosted";
 import {
@@ -56,6 +56,7 @@ import {
 	layerChoices,
 	repositoryName,
 	startingChoices,
+	keptModel,
 	startingModel,
 	startingProfile,
 } from "../lib/repositories";
@@ -311,6 +312,7 @@ export function StartComposer({
 		repoNote: useId(),
 		criteria: useId(),
 		criteriaNote: useId(),
+		agents: useId(),
 	};
 	const [draft] = useState(takeLaunchDraft);
 
@@ -333,7 +335,16 @@ export function StartComposer({
 	const [profileChoice, setProfile] = useState<SandboxProfileId | null>(
 		(draft?.profile as SandboxProfileId | null | undefined) ?? null,
 	);
-	const [modelChoice, setModel] = useState(draft?.model ?? "");
+	const [modelChoice, setModelChoice] = useState(draft?.model ?? "");
+	// The agent the model was picked under, and its name there: the model is kept whatever agent runs (`keptModel`).
+	const [modelFor, setModelFor] = useState<{ agent: HarnessId | null; name: string | null }>({
+		agent: isHarnessId(draft?.modelFor) ? draft.modelFor : null,
+		name: draft?.modelName ?? null,
+	});
+	const setModel = (id: string, agent: HarnessId | null = null, name: string | null = null) => {
+		setModelChoice(id);
+		setModelFor({ agent: id ? agent : null, name: id ? name : null });
+	};
 	const [effortChoice, setEffort] = useState(draft?.effort ?? "");
 	// Where it runs: undefined until chosen; null is this platform.
 	const [placeChoice, setPlace] = useState<string | null | undefined>(
@@ -347,6 +358,10 @@ export function StartComposer({
 	const [modeChoice, setMode] = useState<string | null>(draft?.mode ?? null);
 	const [sizeChoice, setSizeChoice] = useState<HostedSize | null>(null);
 	const [open, setOpen] = useState<Picker | null>(null);
+	// The agent ←→ reached is forgotten when the menu shuts: it opens again on the row, not on an agent.
+	useEffect(() => {
+		if (open !== "agent") setAgentFocus(null);
+	}, [open]);
 	const [providerTab, setProviderTab] = useState<ModelSource | null>(null);
 	const [busy, setBusy] = useState<"creating" | "prompting" | "filing" | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -529,9 +544,6 @@ export function StartComposer({
 	const partProblem = harnessChoice && subtaskHarnessProblem(harnessChoice);
 	const itemRole = info?.items?.orchestrate && !partProblem && itemMode === "orchestrate" ? "part" : "builder";
 	const defaultRun = runOf(itemLayers);
-	const itemAgent = item
-		? runOf({ ...itemLayers, item: { ...itemPlace, harness: harnessChoice } }, itemRole).agent
-		: "windlass";
 	const selectedLayers = {
 		...itemLayers,
 		item: {
@@ -540,10 +552,6 @@ export function StartComposer({
 			hostedSize: sizeChoice,
 			profile: profileChoice,
 			machineProfile: profileChoice,
-			...(modelChoice && (usesAccountModels(itemAgent) ? { model: modelChoice } : { machineModel: modelChoice })),
-			...(effortChoice &&
-				effortChoice !== "default" &&
-				(usesAccountModels(itemAgent) ? { effort: effortChoice } : { machineEffort: effortChoice })),
 		},
 	};
 	// Where the item runs does not depend on its model: the place is worked out first, then the model from the list
@@ -575,15 +583,6 @@ export function StartComposer({
 	const harness: HarnessId =
 		wantedHarness !== "windlass" && agentProblemHere(wantedHarness) === null ? wantedHarness : "windlass";
 	const other = harness === "windlass" ? null : HARNESS_NAMES[harness];
-	// The agent a model was picked under. The automatic agent can change after (another place, a read that answered):
-	// the model belongs to the one it was picked for, so it is dropped rather than sent with another.
-	const modelAgent = useRef<HarnessId | null>(null);
-	useEffect(() => {
-		if (harnessChoice !== null || modelAgent.current === null || modelAgent.current === harness) return;
-		modelAgent.current = null;
-		setModel("");
-		setEffort("");
-	}, [harness, harnessChoice]);
 	// What pays for the agent here, as Connections says it: Pay with's answer, or a login kept on the machine.
 	const payerInputs = usePayerInputs(connectionRead);
 	// Windlass's models as the server lists them where this runs: a ChatGPT model only where the sign-in pays there.
@@ -595,9 +594,6 @@ export function StartComposer({
 	const placedRepository = startingChoices(saved.defaults, info, windlassList);
 	const placedAccount = startingChoices(account.settings?.defaults ?? null, info, windlassList, "account");
 	const placedDefaults = layerChoices(placedRepository, placedAccount);
-	const modelLayers = { ...selectedLayers, offered: windlassList };
-	const itemRun = item ? runOf(modelLayers, itemRole) : null;
-	const planning = item && itemRole === "part" ? runOf(modelLayers, "planner") : null;
 	const paidBy = other && payerInputs ? paidByWords(harness, chosenMachine ?? "hosted", payerInputs) : null;
 	const sizes =
 		chosenMachine === null
@@ -630,6 +626,31 @@ export function StartComposer({
 		harness === "windlass" ? undefined : catalogs[harness].options,
 		keys,
 	);
+
+	// The model picked, judged against the list of the agent that runs here (`keptModel`): used where offered; otherwise
+	// kept, said, and not sent. An effort belongs to the model it was picked with.
+	const kept = keptModel(
+		modelChoice,
+		harness,
+		usesAccountModels(harness) ? windlassList : options.models,
+		modelFor.agent,
+		modelFor.name,
+	);
+	const usedModel = kept.model;
+	const usedEffort = modelChoice !== "" && usedModel === "" ? "" : effortChoice;
+	const modelLayers = {
+		...selectedLayers,
+		item: {
+			...selectedLayers.item,
+			...(usedModel && (usesAccountModels(harness) ? { model: usedModel } : { machineModel: usedModel })),
+			...(usedEffort &&
+				usedEffort !== "default" &&
+				(usesAccountModels(harness) ? { effort: usedEffort } : { machineEffort: usedEffort })),
+		},
+		offered: windlassList,
+	};
+	const itemRun = item ? runOf(modelLayers, itemRole) : null;
+	const planning = item && itemRole === "part" ? runOf(modelLayers, "planner") : null;
 
 	const launchProfile =
 		startPlace && placeChoice !== undefined && startPlace.source !== "launch" ? null : profileChoice;
@@ -671,7 +692,7 @@ export function StartComposer({
 	const reportedDefault = other && modelList !== null && modelList.models.length > 0 ? modelList.defaultModel : null;
 	const harnessModel = (id: string) => (offers(id) ? (id === reportedDefault ? "" : id) : null);
 	const resolvedAgent = itemRun ?? runOf({ ...itemLayers, offered: windlassList });
-	const wantedModel = modelChoice || (resolvedAgent.agent === harness ? (resolvedAgent.model ?? "") : "");
+	const wantedModel = usedModel || (resolvedAgent.agent === harness ? (resolvedAgent.model ?? "") : "");
 	const model = other ? (harnessModel(wantedModel) ?? "") : startingModel(wantedModel, placedDefaults, windlassList);
 	const efforts = effortsOf(modelList, model === "" && reportedDefault !== null ? reportedDefault : model);
 	// Nothing connected pays for Windlass's model here: the session is refused when started, the item when filed. A
@@ -680,7 +701,7 @@ export function StartComposer({
 	const windlassNote =
 		(other ? null : windlassProblem(payerInputs, item ? wantedModel : model, onMachine)) ??
 		(planning && usesAccountModels(planning.agent) ? windlassProblem(payerInputs, planning.model, onMachine) : null);
-	const wantedEffort = effortChoice || (resolvedAgent.agent === harness ? (resolvedAgent.effort ?? "") : "");
+	const wantedEffort = usedEffort || (resolvedAgent.agent === harness ? (resolvedAgent.effort ?? "") : "");
 	const effort = efforts.includes(wantedEffort) ? wantedEffort : "";
 	const chosenProfile = placeProfiles.find(candidate => candidate.id === profile) ?? null;
 	const launch = launchModes(harness, chosenProfile);
@@ -856,10 +877,10 @@ export function StartComposer({
 			// placed, and refuses a saved one that cannot run rather than replace it.
 			...(harnessChoice
 				? { harness: harnessChoice }
-				: (modelChoice || effortChoice) && itemRun && { harness: itemRun.agent }),
+				: (usedModel || usedEffort) && itemRun && { harness: itemRun.agent }),
 			...(profileChoice && { profile: profileChoice }),
-			...(modelChoice && { model: modelChoice }),
-			...(effortChoice && effortChoice !== "default" && { effort: effortChoice }),
+			...(usedModel && { model: usedModel }),
+			...(usedEffort && usedEffort !== "default" && { effort: usedEffort }),
 			...(sizeChoice && { hostedSize: sizeChoice }),
 		};
 		asked.current = submissionOf(JSON.stringify(input), asked.current);
@@ -986,6 +1007,8 @@ export function StartComposer({
 				repoUrl,
 				profile: profileChoice,
 				model: modelChoice,
+				modelFor: modelFor.agent,
+				modelName: modelFor.name,
 				effort: effortChoice,
 				place: placeChoice === undefined ? null : (placeChoice ?? "platform"),
 				harness: harnessChoice,
@@ -1376,10 +1399,7 @@ export function StartComposer({
 	// A model picks only the model: the menu lists the models of the agent in use, so it is that agent's, and an
 	// automatic agent stays automatic. Should the automatic agent change (another place), a model its list does not
 	// offer is not used: that agent's own default runs, as for any model a list leaves out.
-	const pickModel = (id: string) => {
-		modelAgent.current = harness;
-		setModel(id);
-	};
+	const pickModel = (id: string) => setModel(id, harness, modelList?.models.find(one => one.id === id)?.name ?? null);
 	const checkedModel = other && !model ? (modelList?.defaultModel ?? "") : model;
 	const defaultRows: MenuItem[] = [];
 	if (!bySource.size) {
@@ -1463,15 +1483,14 @@ export function StartComposer({
 	};
 	const takeAgent = (index: number) => {
 		const button = agentButtons[index];
+		setAgentFocus(null);
 		if (!button) return;
 		if (!button.reason) chooseAgent(button.id);
 		else if (unconnected.includes(button.id)) navigate(connectRoute(button.id));
 	};
-	const placeWords = chosenMachine
-		? `on ${machineName}`
-		: usesAccountModels(harness)
-			? "hosted or any machine"
-			: "hosted";
+	// Whose default it is, then the place this runs: the agent is named once, in the heading.
+	const agentWhere = `${harnessChoice === null ? agentDefaultWho(automatic.from) : "Chosen for this run"} · ${chosenMachine ? `on ${machineName}` : "hosted"}`;
+	const agentButtonId = (id: HarnessId) => `${ids.agents}-${id}`;
 	const agentRows: MenuItem[] = [
 		{
 			id: "agent-row",
@@ -1483,14 +1502,23 @@ export function StartComposer({
 				</>
 			),
 			textValue: `Runs with ${HARNESS_NAMES[harness]}`,
-			description: agentUnknown
-				? "checking…"
-				: `${harnessChoice === null ? agentDefaultWords(automatic) : "Chosen for this run"} · ${placeWords}`,
+			description: agentUnknown ? "checking…" : agentWhere,
+			wrap: true,
 			trailing: <span className="picker-agent-action">{agentOpen ? "Close" : "Change"}</span>,
 			keepOpen: true,
-			onSelect: () => (agentOpen && agentFocus !== null ? takeAgent(agentFocus) : toggleAgents()),
+			// A click, or ↵ with no agent reached, opens or closes the row; ↵ on an agent reached takes it (`onKey`).
+			onSelect: toggleAgents,
+			expanded: agentOpen,
+			activeDescendant:
+				agentOpen && agentFocus !== null && agentButtons[agentFocus]
+					? agentButtonId(agentButtons[agentFocus].id)
+					: null,
 			keyHint: agentOpen ? "agent" : undefined,
 			onKey: event => {
+				if (agentOpen && agentFocus !== null && (event.key === "Enter" || event.key === " ")) {
+					takeAgent(agentFocus);
+					return true;
+				}
 				if (!agentOpen || (event.key !== "ArrowRight" && event.key !== "ArrowLeft")) return false;
 				const count = agentButtons.length;
 				const at = agentFocus ?? agentButtons.findIndex(button => button.id === harness);
@@ -1517,7 +1545,7 @@ export function StartComposer({
 	];
 	const agentSwitch = (
 		<div className="picker-agents" hidden={!agentOpen}>
-			<div className="agent-switch" role="group" aria-label="Switch agent">
+			<div className="agent-switch" role="group" aria-label="Switch agent" id={ids.agents}>
 				{agentButtons.map(({ id, reason }, index) => {
 					const chosen = harness === id;
 					return (
@@ -1532,6 +1560,7 @@ export function StartComposer({
 							<button
 								type="button"
 								tabIndex={-1}
+								id={agentButtonId(id)}
 								className={`agent-switch-button${chosen ? " agent-switch-chosen" : ""}${agentFocus === index ? " agent-switch-focus" : ""}`}
 								aria-pressed={chosen}
 								aria-label={HARNESS_NAMES[id]}
@@ -1593,7 +1622,7 @@ export function StartComposer({
 		</p>
 	) : null;
 	const headerNotes =
-		[harnessProblem, windlassNote, isolationNote, quickNote].some(Boolean) ||
+		[harnessProblem, windlassNote, isolationNote, quickNote, kept.note].some(Boolean) ||
 		connectInUse !== null ||
 		(!other && !!ignored.model);
 	// Nothing to say above the models: no header, so no empty band.
@@ -1612,7 +1641,7 @@ export function StartComposer({
 							</p>
 						),
 				)}
-				{[harnessProblem, windlassNote, isolationNote, quickNote].map(
+				{[harnessProblem, kept.note, windlassNote, isolationNote, quickNote].map(
 					note =>
 						note && (
 							<p key={note} className="tone-warn" role="status">
@@ -1630,6 +1659,7 @@ export function StartComposer({
 		maxHeight: 540,
 		filter: bySource.size && (modelList?.models.length ?? 0) > 7 ? { placeholder: "Filter models…" } : undefined,
 		header: agentHeader,
+		owns: agentOpen ? ids.agents : undefined,
 		groups: [...modelGroups, { id: "agent", items: agentRows }],
 		footer: (
 			<>
@@ -2292,6 +2322,11 @@ export function StartComposer({
 				<DefaultsProblem problem={defaultReads.problem} retry={defaultReads.retry} />
 			) : defaultReads.stale ? (
 				<DefaultsProblem problem={defaultReads.stale} retry={defaultReads.retry} quiet />
+			) : null}
+			{kept.note ? (
+				<p className="field-note tone-warn start-line-note" role="status">
+					{kept.note}
+				</p>
 			) : null}
 			{orchestrateWarn ? (
 				<p className="field-note tone-warn start-line-note" role="status">

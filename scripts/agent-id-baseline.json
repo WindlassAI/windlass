@@ -196,8 +196,7 @@
 		"view.agent.harness !== \"windlass\"": 1
 	},
 	"web/src/screens/Items.tsx": {
-		"agent === \"windlass\"": 3,
-		"agentRun.agent === \"windlass\"": 1
+		"agent === \"windlass\"": 3
 	},
 	"web/src/screens/Machines.tsx": {
 		"info.runnerHarnesses?.includes(\"claude\")": 1,

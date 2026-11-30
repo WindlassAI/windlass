@@ -1343,6 +1343,7 @@ function UnattendedTag() {
 function agentMenu(row: AgentRow, title: string): MenuSpec {
 	const current = row.draft?.harness ?? null;
 	const inherited = row.inherited;
+	const choices = agentChoices(row.machine, row.hostedCredentials, row.keyProfile, row.plansAllowed, row.windlass);
 	return {
 		label: `Agent for ${title}`,
 		width: 300,
@@ -1353,9 +1354,12 @@ function agentMenu(row: AgentRow, title: string): MenuSpec {
 					{
 						id: "default",
 						label: inherited ? agentDefaultWords(defaultAgentOf(inherited)) : "Automatic",
-						description: inherited
-							? `${runModelName(inherited, usesAccountModels(inherited.agent) ? row.list : null)}, ${SOURCE_WORDS[sourceOf(inherited, ["agent", "model"])]}.`
-							: "What the feature runs with.",
+						// The automatic agent says what is against it here, as its own row below does.
+						description:
+							(inherited && choices.find(choice => choice.id === inherited.agent)?.problem) ||
+							(inherited
+								? `${runModelName(inherited, usesAccountModels(inherited.agent) ? row.list : null)}, ${SOURCE_WORDS[sourceOf(inherited, ["agent", "model"])]}.`
+								: "What the feature runs with."),
 						wrap: true,
 						checked: current === null,
 						onSelect: () => row.onAgent(null),
@@ -1364,23 +1368,21 @@ function agentMenu(row: AgentRow, title: string): MenuSpec {
 			},
 			{
 				id: "agents",
-				items: agentChoices(row.machine, row.hostedCredentials, row.keyProfile, row.plansAllowed, row.windlass).map(
-					choice => ({
-						id: choice.id,
-						label: choice.name,
-						description:
-							choice.problem ??
-							(worksWithoutAsking(choice.id)
-								? row.machine
-									? `Runs on ${machineLabel(row.machine)} without asking.`
-									: "Runs on your connected plan or key."
-								: undefined),
-						disabled: choice.problem !== null,
-						wrap: true,
-						checked: current === choice.id,
-						onSelect: () => row.onAgent({ harness: choice.id }),
-					}),
-				),
+				items: choices.map(choice => ({
+					id: choice.id,
+					label: choice.name,
+					description:
+						choice.problem ??
+						(worksWithoutAsking(choice.id)
+							? row.machine
+								? `Runs on ${machineLabel(row.machine)} without asking.`
+								: "Runs on your connected plan or key."
+							: undefined),
+					disabled: choice.problem !== null,
+					wrap: true,
+					checked: current === choice.id,
+					onSelect: () => row.onAgent({ harness: choice.id }),
+				})),
 			},
 		],
 	};

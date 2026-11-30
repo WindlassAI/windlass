@@ -1290,6 +1290,8 @@ describe("agents in a feature's plan", () => {
 		expect(rows[1]?.textContent).toContain(
 			"Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key",
 		);
+		// Automatic is Windlass here, and says the same as Windlass's own row.
+		expect(rows[0]?.textContent).toContain("Nothing connected can pay for Windlass.");
 		expect(rows[3]?.textContent).toContain("was not started with Codex");
 		expect(rows[4]?.textContent).toContain("was not started with OpenCode");
 		act(() => menuRow("Claude Code")!.click());

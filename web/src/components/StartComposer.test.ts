@@ -220,6 +220,7 @@ const switchAgent = (name: string) =>
 /** The agent menu's agent row ("Runs with …"), the row after it, and whether the agents under it show. */
 const agentRow = () => pop().querySelector<HTMLElement>('[data-value="agent-row"]');
 const agentBack = () => pop().querySelector<HTMLElement>('[data-value="agent-back"]');
+const agentWhere = () => agentRow()?.querySelector(".ui-item-description")?.textContent ?? "";
 const agentsShown = () => pop().querySelector(".picker-agents")?.hasAttribute("hidden") === false;
 /** A key pressed where the focus is: the open menu's list. */
 const key = (name: string) =>
@@ -556,13 +557,13 @@ describe("each picker of the start composer", () => {
 		await settle();
 		open("agent");
 		expect(agentRow()?.textContent).toContain("Runs with Windlass");
-		expect(agentRow()?.textContent).toContain("Automatic (Windlass)");
+		expect(agentWhere()).toMatch(/^Automatic · /);
 		expect(agentBack()).toBeNull();
 		switchAgent("Claude Code");
 		expect(agentRow()?.textContent).toContain("Runs with Claude Code");
 		expect(agentRow()?.textContent).toContain("Chosen for this run");
 		act(() => agentBack()!.click());
-		expect(agentRow()?.textContent).toContain("Automatic (Windlass)");
+		expect(agentWhere()).toMatch(/^Automatic · /);
 		expect(agentsShown()).toBe(false);
 		// What is shown is what is sent: the automatic agent, by name.
 		write("Look around");
@@ -574,7 +575,7 @@ describe("each picker of the start composer", () => {
 		await show({ chatgpt: false });
 		open("agent");
 		expect(agentRow()?.textContent).toContain("Runs with Claude Code");
-		expect(agentRow()?.textContent).toContain("Automatic (Claude Code) · on nas");
+		expect(agentWhere()).toBe("Automatic · on nas");
 		expect(agentsShown()).toBe(false);
 		act(() => agentRow()!.click());
 		expect(agentsShown()).toBe(true);
@@ -589,7 +590,7 @@ describe("each picker of the start composer", () => {
 		open("agent");
 		pick("windlass:gpt-6-sol");
 		open("agent");
-		expect(agentRow()?.textContent).toContain("Automatic (Windlass)");
+		expect(agentWhere()).toMatch(/^Automatic · /);
 		expect(agentsShown()).toBe(false);
 		expect(agentBack()).toBeNull();
 		open("agent");
@@ -603,7 +604,7 @@ describe("each picker of the start composer", () => {
 		open("agent");
 		pick("claude:opus");
 		open("agent");
-		expect(agentRow()?.textContent).toContain("Automatic (Claude Code)");
+		expect(agentWhere()).toMatch(/^Automatic · /);
 		expect(agentsShown()).toBe(false);
 		open("agent");
 		write("Look around");
@@ -613,6 +614,82 @@ describe("each picker of the start composer", () => {
 			model: "opus",
 			place: { kind: "machine", machineId: "m_nas" },
 		});
+	});
+
+	it("keeps a model picked for an agent another place replaces, says so, sends none there, and uses it back where offered", async () => {
+		await show({ chatgpt: false });
+		open("agent");
+		pick("claude:opus");
+		expect(value("agent")).toBe("Claude Code · Opus");
+		// Hosted: nothing pays there, so Windlass is the agent, which does not offer Opus.
+		open("on");
+		pick("platform");
+		await settle();
+		const note = "Opus is Claude Code's model; Windlass here runs its default. Pick a model or switch back.";
+		expect(value("agent")).toContain("Windlass");
+		expect(value("agent")).not.toContain("Opus");
+		expect(host.textContent).toContain(note);
+		open("agent");
+		expect(pop().textContent).toContain(note);
+		open("agent");
+		// Back on "nas", where Claude Code runs and offers Opus: it applies again, and is sent.
+		open("on");
+		pick("m_nas");
+		await settle();
+		expect(value("agent")).toBe("Claude Code · Opus");
+		expect(host.textContent).not.toContain(note);
+		write("Look around");
+		await enter();
+		expect(created[0]).toMatchObject({ harness: "claude", model: "opus" });
+	});
+
+	it("keeps a picked model across a change of repository", async () => {
+		await show({ chatgpt: false });
+		open("agent");
+		pick("claude:opus");
+		await openRepo();
+		press("No repository");
+		await settle();
+		expect(value("agent")).toBe("Claude Code · Opus");
+		write("Look around");
+		await enter();
+		expect(created[0]).toMatchObject({ harness: "claude", model: "opus" });
+	});
+
+	it("brings a picked model back from the visit to GitHub with the agent it was picked for", async () => {
+		sessionStorage.setItem(
+			"wlp.new-agent.draft",
+			JSON.stringify({
+				prompt: "Look around",
+				model: "opus",
+				modelFor: "claude",
+				modelName: "Opus",
+				place: "platform",
+			}),
+		);
+		await show({ chatgpt: false });
+		expect(host.textContent).toContain(
+			"Opus is Claude Code's model; Windlass here runs its default. Pick a model or switch back.",
+		);
+		open("on");
+		pick("m_nas");
+		await settle();
+		expect(value("agent")).toBe("Claude Code · Opus");
+	});
+
+	it("closes the agent row on a click with an agent reached, rather than taking that agent", async () => {
+		await show();
+		open("agent");
+		key("End");
+		key("Enter");
+		key("ArrowRight");
+		expect(pop().querySelector(".agent-switch-focus")).not.toBeNull();
+		act(() => agentRow()!.click());
+		expect(agentsShown()).toBe(false);
+		expect(agentRow()?.textContent).toContain("Runs with Windlass");
+		// Shut and opened again: no agent is reached any more.
+		act(() => agentRow()!.click());
+		expect(pop().querySelector(".agent-switch-focus")).toBeNull();
 	});
 
 	it("reaches the agent row and the agents with the keys, the focus staying on the list", async () => {
@@ -632,14 +709,24 @@ describe("each picker of the start composer", () => {
 		// From Windlass, → reaches Claude Code; ↵ takes it, and the menu stays open on its models.
 		key("ArrowRight");
 		expect(pop().querySelector(".agent-switch-focus")?.getAttribute("aria-label")).toBe("Claude Code");
+		expect(list?.getAttribute("aria-activedescendant")).toBe(
+			pop().querySelector('[aria-label="Switch agent"] [aria-label="Claude Code"]')?.id,
+		);
 		key("Enter");
 		expect(agentRow()?.textContent).toContain("Runs with Claude Code");
+		expect(agentWhere()).toBe("Chosen for this run · on nas");
 		expect(document.activeElement).toBe(list);
+		// The agent reached is forgotten once taken: ↵ now closes the row rather than taking it again.
+		expect(pop().querySelector(".agent-switch-focus")).toBeNull();
+		expect(agentRow()?.getAttribute("aria-expanded")).toBe("true");
+		key("Enter");
+		expect(agentsShown()).toBe(false);
+		expect(agentRow()?.getAttribute("aria-expanded")).toBe("false");
 		// ↓ from the agent row reaches "Back to automatic"; ↵ takes it.
 		key("ArrowDown");
 		expect(agentBack()?.hasAttribute("data-highlighted")).toBe(true);
 		key("Enter");
-		expect(agentRow()?.textContent).toContain("Automatic (Windlass)");
+		expect(agentWhere()).toMatch(/^Automatic · /);
 		expect(document.activeElement).toBe(list);
 	});
 
