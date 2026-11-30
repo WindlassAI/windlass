@@ -49,12 +49,21 @@ const MACHINE_PROFILES: readonly SandboxProfileId[] = ["docker-hardened", "docke
 
 /**
  * The models each agent offers, as a session would be checked against them (user.ts, `makeSession`):
- * Windlass's are the account's wherever it runs; a machine harness's are its runner's catalog, or only its
- * default where it reported none. An explicit choice waits for an advertised list that could not be read.
+ * Windlass's as `modelsOf` lists them at each place (`windlassListAt`); a machine harness's are its runner's
+ * catalog, or only its default where it reported none. An explicit choice waits for an advertised list that could
+ * not be read.
  */
 export interface AgentModels {
+	/** Windlass's on a machine, where the ChatGPT sign-in always pays: the account's list. */
 	windlass?: ModelList | null;
+	/** Windlass's on Hosted (`modelsOf` with the place). Absent: the same as on a machine. */
+	windlassHosted?: ModelList | null;
 	machines?: Record<string, Partial<Record<HarnessId, ModelList>>>;
+}
+
+/** Windlass's model list at a place, as a session there is made against it. The one source of Windlass's default. */
+export function windlassListAt(models: AgentModels | undefined, onMachine: boolean): ModelList | null | undefined {
+	return onMachine || models?.windlassHosted === undefined ? models?.windlass : models.windlassHosted;
 }
 
 type Machine = ReturnType<typeof plannerMachines>[number];
@@ -85,7 +94,10 @@ export interface PlacementInventory {
 	/** Account state from provider routing, when available. */
 	limited?: { machineId: string; harness: string; limitedUntil?: number; accountKey?: string }[];
 	models?: AgentModels;
-	/** The feature's Windlass model, which a Windlass subtask choosing only an effort runs. */
+	/**
+	 * The feature's Windlass model, which a Windlass subtask with no resolved run and only an effort runs. A part with
+	 * a resolved run and no model runs the default of the place it lands on (`windlassModelAt`).
+	 */
 	featureModel?: string;
 	/**
 	 * The places (`placeKey`: "hosted", machine ids) that hold a fresh post-setup snapshot of the subtask's
@@ -259,6 +271,16 @@ const machineFacts = (m: Machine): MachineFacts => ({
 });
 
 /**
+ * The model a Windlass part runs at a place: its own; else, without a resolved run, the feature's (`featureModel`),
+ * which may not be known yet; with a resolved run naming none, the default of that place's list (`windlassListAt`),
+ * as its session is made there.
+ */
+function windlassModelAt(task: PlanSubtask, inventory: PlacementInventory, onMachine: boolean): string | undefined {
+	if (task.agent?.model) return task.agent.model;
+	return task.resolved ? windlassListAt(inventory.models, onMachine)?.defaultModel : inventory.featureModel;
+}
+
+/**
  * Why nothing the account connected pays for a Windlass part's model at a place, as its session would be refused
  * (`windlassRefusal`); null where something does, for another agent, and where the inventory does not say.
  */
@@ -266,7 +288,7 @@ function windlassPartProblem(task: PlanSubtask, inventory: PlacementInventory, o
 	if (!usesAccountModels(subtaskHarness(task)) || !inventory.connections) return null;
 	return windlassRefusal(
 		windlassCredentials(inventory.connections, onMachine, inventory.machinesOffered ?? true),
-		task.agent?.model ?? inventory.featureModel,
+		windlassModelAt(task, inventory, onMachine),
 	);
 }
 
@@ -299,10 +321,11 @@ function agentFit(
 	if (verdict && !verdict.ok) return { text: refusalText(verdict), whole: true };
 	const unpaid = windlassPartProblem(task, inventory, true);
 	if (unpaid) return { text: unpaid, whole: true };
-	const list = usesAccountModels(harness)
-		? inventory.models?.windlass
+	const windlass = usesAccountModels(harness);
+	const list = windlass
+		? windlassListAt(inventory.models, true)
 		: inventory.models?.machines?.[machine.machineId]?.[harness];
-	const model = agentModelProblem(task.agent, list, inventory.featureModel);
+	const model = agentModelProblem(task.agent, list, windlass ? windlassModelAt(task, inventory, true) : undefined);
 	return model ? { text: model } : null;
 }
 
@@ -396,11 +419,9 @@ function candidate(
 			refused: `The repository secrets policy for ‘${m.name}’ changed after approval. Review the placement again.`,
 			permanent: true,
 		};
-	const model =
-		task.agent?.model ??
-		(usesAccountModels(harness)
-			? inventory.featureModel
-			: inventory.models?.machines?.[placeKey(place)]?.[harness]?.defaultModel);
+	const model = usesAccountModels(harness)
+		? windlassModelAt(task, inventory, place.kind === "machine")
+		: (task.agent?.model ?? inventory.models?.machines?.[placeKey(place)]?.[harness]?.defaultModel);
 	const tokenWait = usesPlatformModel(harness, model) ? inventory.dailyTokenWait : null;
 	const provider =
 		harness === "windlass"
@@ -448,12 +469,13 @@ function candidate(
 		}
 		const unpaid = windlassPartProblem(task, inventory, false);
 		if (unpaid) return { refused: unpaid, permanent: true, cannotRun: true };
+		const windlass = usesAccountModels(harness);
 		const modelProblem = agentModelProblem(
 			task.agent,
-			usesAccountModels(harness)
-				? inventory.models?.windlass
+			windlass
+				? windlassListAt(inventory.models, false)
 				: initialHarnessModels(hostedCatalog(harness, inventory.hostedCredentials ?? [])),
-			inventory.featureModel,
+			windlass ? windlassModelAt(task, inventory, false) : undefined,
 		);
 		if (modelProblem) return { refused: `hosted: ${modelProblem}.`, permanent: true };
 		if (!profiles.length || (needs.profile && !profiles.includes(needs.profile)))
@@ -585,11 +607,9 @@ export function choosePlacement(
 	warm: string[] = [],
 	at = Date.now(),
 ) {
-	if (task.resolved) {
-		if (task.resolved.agent === "windlass")
-			inventory = { ...inventory, featureModel: inventory.models?.windlass?.defaultModel };
-		task = { ...task, agent: runAgent(task.resolved) };
-	}
+	// A resolved run names its model or none: none runs the default of the place it lands on, as its session is made
+	// there (`windlassModelAt`), never a default read elsewhere.
+	if (task.resolved) task = { ...task, agent: runAgent(task.resolved) };
 	const candidates = [route.preferred, ...route.alternatives].map((place, i) => {
 		let profile = task.resolved?.profile;
 		if (task.resolved && (task.resolved.place === "hosted") !== (place.kind === "hosted")) {

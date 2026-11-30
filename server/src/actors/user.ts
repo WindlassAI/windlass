@@ -1522,11 +1522,13 @@ async function makeSession(
  */
 export async function agentModels(c: CreateCtx & { key: string[] }): Promise<AgentModels> {
 	const profile = c.vars.profile;
-	const [windlass, machines] = await Promise.all([
-		profile ? modelsOf(c, profile.demo).catch(() => null) : null,
+	// Windlass's at each place, as `makeSession` lists them there: on a machine the account's, on Hosted placed.
+	const [windlass, windlassHosted, machines] = await Promise.all([
+		profile ? modelsOf(c, profile.demo, { onMachine: true }).catch(() => null) : null,
+		profile ? modelsOf(c, profile.demo, { onMachine: false }).catch(() => null) : null,
 		machineModelLists(c, [...c.vars.machines.values()], id => machineHarnesses[id].subtasks),
 	]);
-	return { windlass, machines };
+	return { windlass, windlassHosted, machines };
 }
 
 /** An alarm, a trigger and a quick session result can all arrive while a build is being started. */
@@ -2929,7 +2931,8 @@ export const user = actor({
 			if (c.vars.sessions.has(sessionId)) return;
 			const { id, branch } = builder.repository;
 			const run = resolveRun(context, "critic");
-			const model = run.model ?? (await modelsOf(c, profile.demo)).defaultModel;
+			// None resolved: the session's own default at its place (`makeSession`), never one read elsewhere.
+			const model = run.model ?? undefined;
 			await makeSession(
 				c,
 				profile,

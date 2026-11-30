@@ -46,7 +46,7 @@ import {
 } from "../factory/feature-plan.js";
 import { criticSessionId } from "../factory/feature-ids.js";
 import { contextAtPlace, partRun, resolveRun, runPlace, type RunSettings } from "../factory/resolve-run.js";
-import { limitApplies, type PlacementInventory } from "../factory/placement.js";
+import { limitApplies, windlassListAt, type PlacementInventory } from "../factory/placement.js";
 import { hasPushCiAt, repositoryAdmission } from "../github/feature-ci.js";
 import { branchFor } from "../codehost/branch.js";
 import {
@@ -4049,10 +4049,11 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 						hostedEgress: inventory.hostedEgress,
 						hostedProfiles: inventory.hostedProfiles,
 						...(inventory.hostedSizes && { hostedSizes: inventory.hostedSizes }),
-						windlassModels: listed(inventory.models?.windlass),
+						// Windlass's at the feature's place, where its parts run unless placed elsewhere (`windlassListAt`).
+						windlassModels: listed(windlassListAt(inventory.models, item.place.kind === "machine")),
 						featureModel:
 							resolveRun({ ...item.context, item: { ...item.context?.item, harness: "windlass" } }, "part").model ??
-							inventory.models?.windlass?.defaultModel,
+							windlassListAt(inventory.models, item.place.kind === "machine")?.defaultModel,
 						machines: places,
 					});
 				// The budget figures are the planning turn's own text (blueprint.ts `plannerBudgetText`).

@@ -806,3 +806,42 @@ test("a session judges what pays for Windlass's model before the model: a ChatGP
 	// Where payment is not judged (the demo, a build), nothing is refused here.
 	assert.equal(windlassLaunchRefusal(null, listed, "gpt-6.1-sol"), null);
 });
+
+test("a Windlass part with no model of its own is judged on the default of the place it lands on", async () => {
+	const { standInModels, unpaidPlanModels } = await import("../account-models.js");
+	const { windlassModels } = await import("./harnesses.js");
+	// The ordinary account: a ChatGPT sign-in, plans off on Hosted, one Anthropic key; a Plan-first part naming no model.
+	const key = { provider: "anthropic" as const, checkedAt: 1, models: ["claude-sonnet-5"] };
+	const account = windlassModels({ ...standInModels("unavailable"), source: "account", fetchedAt: 1 }, [key]);
+	assert.equal(account.defaultModel, "gpt-6.1-sol");
+	const task = {
+		...(part("windlass", "docker-hardened") as object),
+		needs: {},
+		resolved: resolveRun({ item: { harness: "windlass", place: "hosted" } }, "part"),
+	} as never;
+	const place = (models: Parameters<typeof choosePlacement>[2]["models"]) =>
+		choosePlacement(
+			task,
+			{ preferred: { kind: "hosted" }, alternatives: [] },
+			{
+				machines: [],
+				hostedProfiles: ["docker-hardened"],
+				hostedCredentials: [key],
+				connections: {
+					credentials: [key],
+					chatgpt: { connected: true, plansAllowed: false },
+					machines: [],
+					hosted: [],
+				},
+				models,
+			},
+		);
+	// On Hosted the part runs the key's model, the default `makeSession` gives there, and is placed.
+	const hosted = unpaidPlanModels(false, false, [key])!;
+	assert.equal(hosted.defaultModel, "anthropic/claude-sonnet-5");
+	const placed = place({ windlass: account, windlassHosted: hosted });
+	assert.ok("decision" in placed && placed.decision, JSON.stringify(placed));
+	// Judged on the account's default instead (the ChatGPT model, which nothing pays for here), it would be refused.
+	const unplaced = place({ windlass: account });
+	assert.ok("refused" in unplaced && /isn't enabled for hosted runs/.test(String(unplaced.refused)));
+});
