@@ -351,7 +351,7 @@ describe("what a new agent on a repository starts with", () => {
 		// A provider's model whose key was removed: its key is the reason, not the ChatGPT plan.
 		const keyGone = startingChoices({ profile: null, model: "openai/gpt-5.5", updatedAt: 1 }, info, models);
 		expect(keyGone.ignored.model).toBe(
-			"The default model, GPT-5.5, needs your OpenAI key, which isn't on Connections, so it is ignored.",
+			"The default model, GPT-5.5, is not in your checked OpenAI models. Add or check your OpenAI key on Connections. It is ignored until then.",
 		);
 		// The repository's unusable default gives way to the account's usable one, and the other way round.
 		const usable = startingChoices({ profile: "docker-hardened", model: null, updatedAt: 1 }, info, models, "account");

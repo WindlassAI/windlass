@@ -13,7 +13,6 @@ import {
 	type GithubId,
 	type ItemFeed,
 	type ItemSummary,
-	PROVIDER_NAMES,
 	type ModelList,
 	type PlatformInfo,
 	type PullRequestInfo,
@@ -24,6 +23,7 @@ import {
 } from "@contract";
 import { keyOf } from "../../../server/src/codehost/ref.js";
 import { windlassProvider } from "../../../server/src/sandbox/harnesses.js";
+import { uncheckedProviderModel } from "../../../server/src/account-models.js";
 import { cleanModelName } from "./models";
 
 // ---- the user's own agents, and the sessions of their work items -------------------------------------
@@ -284,7 +284,7 @@ export function startingChoices(
 		if (models.models.some(model => model.id === defaults.model)) choices.model = defaults.model;
 		// A provider's model is left out for its key, whatever the list's source says of the ChatGPT plan's models.
 		else if (provider)
-			choices.ignored.model = `${the} model, ${name}, needs your ${PROVIDER_NAMES[provider]} key, which isn't on Connections, so it is ignored.`;
+			choices.ignored.model = `${the} model, ${name}, ${uncheckedProviderModel(provider)} It is ignored until then.`;
 		else if (models.source === "account")
 			choices.ignored.model = `${the} model, ${name}, is not among the models your ChatGPT plan offers now, so it is ignored.`;
 		// Why the plan's models are not offered here is the list's note (`modelsNote`), said once under it.

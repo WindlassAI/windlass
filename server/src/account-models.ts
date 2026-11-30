@@ -27,7 +27,7 @@
  */
 
 import { chatgptPays, windlassModels, windlassProvider, type CheckedProvider } from "./sandbox/harnesses.js";
-import { PROVIDER_NAMES, type ModelChoice, type ModelList } from "./contract.js";
+import { PROVIDER_NAMES, type ModelChoice, type ModelList, type ModelProvider } from "./contract.js";
 import { errorText } from "./util.js";
 
 /** What Windlass listed for an account: its models, and the one a session starts on when none is named. */
@@ -267,12 +267,18 @@ export class ModelProblem extends Error {
 	}
 }
 
+/**
+ * Why a provider's model is not offered: its key's checked models do not list it (the key is missing, its check failed,
+ * or it no longer lists the model), with what to do. Said by the server (`modelRefusal`) and the web alike.
+ */
+export const uncheckedProviderModel = (provider: ModelProvider): string =>
+	`is not in your checked ${PROVIDER_NAMES[provider]} models. Add or check your ${PROVIDER_NAMES[provider]} key on Connections.`;
+
 /** Why a model that was named cannot be used, in a sentence that says whose list it is not in; null when the list has it. */
 export function modelRefusal(list: ModelList, named: unknown): string | null {
 	if (typeof named === "string" && list.models.some(model => model.id === named)) return null;
 	const provider = typeof named === "string" && windlassProvider(named);
-	if (provider && list.source !== "harness")
-		return `That model is not in your checked ${PROVIDER_NAMES[provider]} models. Add or check your ${PROVIDER_NAMES[provider]} key on Connections.`;
+	if (provider && list.source !== "harness") return `That model ${uncheckedProviderModel(provider)}`;
 	const names = list.models.map(model => model.id).join(", ");
 	return list.source === "account"
 		? `That model is not among the ones your ChatGPT plan offers. Choose one of: ${names}`
