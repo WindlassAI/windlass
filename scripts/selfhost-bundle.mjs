@@ -23,6 +23,7 @@ export const images = {
 export const kitFiles = [
 	"init-env.sh",
 	"backup.sh",
+	"data-disk.sh",
 	"restore.sh",
 	"offsite.sh",
 	"drill.sh",
@@ -87,8 +88,9 @@ export function releaseCompose(source, version, server, engine) {
 	);
 	// The image carries engine-ready.sh.
 	edit(
-		"      - engine-data:/var/lib/rivet\n      - ./engine-ready.sh:/usr/local/lib/windlass/engine-ready.sh:ro\n",
-		"      - engine-data:/var/lib/rivet\n",
+		"      - ${SELFHOST_DATA_DIR:-${SELFHOST_VOLUME:+engine-data}}:/var/lib/rivet\n" +
+			"      - ./engine-ready.sh:/usr/local/lib/windlass/engine-ready.sh:ro\n",
+		"      - ${SELFHOST_DATA_DIR:-${SELFHOST_VOLUME:+engine-data}}:/var/lib/rivet\n",
 	);
 	edit(
 		"    image: ${COMPOSE_PROJECT_NAME}-server:${SELFHOST_RELEASE:-local}\n" +
