@@ -283,9 +283,18 @@ as well as an item's:
   (`max_rounds`). A check that could not start is not sent back; when only such checks did not pass the
   turn ends `unresolved` (`not_started`). Steering is refused while checks run (the message waits for the
   next prompt), and stopping the turn stops the running check.
-- **Codex on `docker-windlass-sandbox`** runs no check: a check would run what Codex changed outside its
-  sandbox, with the container's network. Each check that applies is recorded as not started, with that
-  reason (`unavailable`), as Windlass records a required check where no sandbox can run it.
+- **Codex on `docker-windlass-sandbox`** runs each check in the platform's command sandbox (`isolated`,
+  `isolatedCommand`), which allows it no more than Codex's sandbox allows its own commands: no network, no
+  inherited environment, no other process, `/etc` and the agent's home read-only (its credential files hidden,
+  as defence in depth), and writes only to the workspace and a fresh `/tmp`. It cannot change or make
+  `.git`, `.agents`, `.codex` or `.aws`. Where one of them is a link, or `.git` is no directory, or the sandbox
+  cannot start, each check that applies is recorded as not started, with the reason.
+- **What changed** is read, where checks run in that sandbox, with the platform's own workspace git
+  (`snapshotScript`): a private repository and index under the platform's own configuration. A workspace
+  `.git/config` that defines a filter, a driver or another program, or a nested repository, is refused rather than
+  run; then every check runs, with a note naming the cause.
+  Elsewhere, where the agent's commands run in the container as the platform's git does, git reads the workspace's
+  repository with a private index. A snapshot that fails or takes over 60 s is noted too.
 - **The record.** What happened is handed to the session as the events Windlass records of its gate
   (`snapshot.taken`, `checks.finished` with `evidence`, `synthetic.appended` of origin `check_report`,
   `step.started`, `execution.succeeded` with `verification`; `RunTurnInput.onChecks`), which the turn's
@@ -398,7 +407,7 @@ command with `quick`. An issue labelled `bug` always runs Quick.
 The planner reads the repository and proposes two to six subtasks with owned paths, dependencies,
 acceptance checks and token budgets. Planning, summary and review share one item's own allowance.
 Approval adds each part's budget to the feature's. A part gets between a tenth of one item's tokens
-(at least 1,000) and one full item allowance. Switching to one implementer keeps the planning spend. The implementer works in the planner's session and workspace but in a conversation of its own: an agent keeps the instructions and tools of its conversation's first prompt, so one that went on from the planner's would still be told it plans and may not write.
+(at least 1,000) and one full item allowance. Switching to one implementer keeps the planning spend. A planner has a session of its own (`plannerSessionId`, made the first time it plans, at the item session's place, isolation, repository and agent): the item's own session only ever builds, so a builder never goes on from a planner's conversation, whose first prompt fixes its instructions and tools. Its sandbox is given back once the plan goes on to be built, as parts or by one implementer, and when the item ends; a later replan makes it a new one. The planner's session pushes nothing and opens no pull request, and the item page links it once it is made. An item filed before planners had their own session keeps planning in the item's session.
 The approval question shows
 the proposed split. A client can answer plan questions or edit the split using `edit_plan` with the
 displayed version. `approve_plan` requires that same version and answered questions. On

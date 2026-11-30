@@ -973,7 +973,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 	const singleServer = new Server();
 	try {
 		await check(
-			"orchestrator single: Run as single item builds in a conversation of its own, with the builder's tools, and passes its saved check",
+			"orchestrator single: Run as single item builds in the item's own session, the planner in its own, and passes its saved check",
 			async () => {
 				const repo = standin.addRepository({
 					owner: "ada",
@@ -1016,13 +1016,21 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 					"the implementation result",
 					v => !!v.pullRequest || !!v.question,
 				);
-				const session = client.agentSession.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } });
-				const { timeline } = await session.snapshot();
-				const opens = timeline.flatMap(e =>
-					e.kind === "windlass" && e.event.type === "fake.session_open" ? [e.event] : [],
+				// The planner plans in a session of its own; the item's session is the builder's from its first turn.
+				assert(
+					result.plannerSessionId && result.plannerSessionId !== item.sessionId,
+					"The planner has no session of its own.",
 				);
-				const prompt = timeline.find(e => e.kind === "user" && e.turn === 2);
+				const timelineOf = async (id: string) =>
+					(await client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } }).snapshot())
+						.timeline;
+				const opened = (timeline: Awaited<ReturnType<typeof timelineOf>>) =>
+					timeline.flatMap(e => (e.kind === "windlass" && e.event.type === "fake.session_open" ? [e.event] : []));
+				const timeline = await timelineOf(item.sessionId);
+				const opens = [...opened(await timelineOf(result.plannerSessionId)), ...opened(timeline)];
+				const prompt = timeline.find(e => e.kind === "user" && e.turn === 1);
 				assert(prompt?.kind === "user", "The implementing turn has no prompt.");
+				assert(!prompt.text.includes("File a proposal"), "The item's own session planned.");
 				for (const line of [...spec.requirements, ...spec.acceptance, ...spec.outOfScope])
 					assert(prompt.text.includes(line), "The builder prompt omitted " + line);
 				// The builder does not go on from the planner's conversation: an agent keeps the instructions and the
@@ -1052,7 +1060,7 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 					standin.fileOn(repo, branch, "notes/turn-2.md") === null,
 					"The builder went on from the planner's turn.",
 				);
-				return "a conversation of the builder's own wrote a file on its second turn and passed build";
+				return "the planner filed in its own session; the item's session wrote a file on its first turn and passed build";
 			},
 		);
 	} finally {
@@ -1080,7 +1088,11 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 				start: true,
 			});
 			const view = await untilItem(user, item.id, "the planner's question", v => !!v.question);
-			const session = client.agentSession.get([auth.profile.uid, view.sessionId], { params: { token: auth.token } });
+			// The planner's turns are in its own session, not the item's.
+			assert(view.plannerSessionId, "The planner has no session of its own.");
+			const session = client.agentSession.get([auth.profile.uid, view.plannerSessionId], {
+				params: { token: auth.token },
+			});
 			const snapshot = await session.snapshot();
 			const end = snapshot.timeline.find(e => e.kind === "turn.ended");
 			const reason =
@@ -1434,13 +1446,25 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 					done.children.every(c => c.state === "done" && c.verdict?.ci === "unread"),
 				"Expected one locally verified CI fix before handover.",
 			);
-			const { timeline } = await client.agentSession
-				.get([auth.profile.uid, feature.sessionId], { params: { token: auth.token } })
-				.snapshot();
+			const timelineOf = async (id: string) =>
+				(await client.agentSession.get([auth.profile.uid, id], { params: { token: auth.token } }).snapshot()).timeline;
+			// The plan was made in the planner's own session; the feature's own session never planned.
+			assert(done.plannerSessionId, "The planner has no session of its own.");
+			const planning = await timelineOf(done.plannerSessionId);
+			assert(
+				planning.some(e => e.kind === "user" && e.text.includes("file_plan")),
+				"The planner's session holds no planning turn.",
+			);
+			const timeline = await timelineOf(feature.sessionId);
+			assert(
+				!timeline.some(e => e.kind === "user" && e.text.includes("file_plan")),
+				"The feature's own session planned.",
+			);
 			const called = timeline.find(
 				e => e.kind === "windlass" && e.event.type === "tool.called" && e.event.data?.name === "report",
 			);
-			assert(called && called.turn > 1, "The feature summary did not call report.");
+			// The summary is the first turn of the feature's own session.
+			assert(called?.turn === 1, "The feature summary was not the first turn of the feature's session.");
 			const prompt = timeline.find(e => e.turn === called.turn && e.kind === "user");
 			assert(
 				prompt?.kind === "user" && prompt.text.includes("`report`"),
@@ -2232,8 +2256,9 @@ await check("reviewer: plan questions go to the critic only with recommendations
 				scenario + " plan decision",
 				v => !!v.question || !!v.children?.length,
 			);
+			assert(view.plannerSessionId, "The planner has no session of its own.");
 			const planner = await client.agentSession
-				.get([auth.profile.uid, item.sessionId], { params: { token: auth.token } })
+				.get([auth.profile.uid, view.plannerSessionId], { params: { token: auth.token } })
 				.snapshot();
 			const prompt = planner.timeline.find(e => e.kind === "user");
 			assert(

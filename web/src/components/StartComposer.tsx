@@ -87,6 +87,7 @@ import {
 	capabilitiesOf,
 	subtaskHarnessProblem,
 	usesAccountModels,
+	worksWithoutAsking,
 } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_PROFILE, itemProfilesHere, machineUnusable, onPullRequest } from "./PlaceChoice";
 import { repositoryMenu, useBranches, useRepositorySearch, type PickedRepository } from "./RepositoryMenu";
@@ -1469,12 +1470,13 @@ export function StartComposer({
 				{item && other ? (
 					<p className="ui-menu-note">
 						{subtaskHarnessProblem(harness) ??
-							`Windlass plans the work. ${other} can build approved parts without asking.`}
+							// A part takes Open unless an isolation is chosen; where the agent sandboxes its own commands (Strict for Codex), a request to leave that sandbox ends the part.
+							(worksWithoutAsking(harness, askedProfile ?? undefined)
+								? `Windlass plans the work. ${other} can build approved parts without asking.`
+								: `Windlass plans the work. ${other} builds approved parts in its own sandbox, and a part stops if it asks to leave it.`)}
 						{capabilitiesOf(harness).checks === "platform"
 							? " The platform runs this repository's saved checks when it ends a turn."
-							: capabilitiesOf(harness).checks === "none"
-								? " It does not run this repository's checks, so CI decides."
-								: ""}
+							: ""}
 					</p>
 				) : null}
 				{other && !chosenMachine ? (

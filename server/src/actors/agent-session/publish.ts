@@ -33,6 +33,7 @@ import {
 	type BlockedNetwork,
 	type PublishResult,
 	MAX_PUBLISH_BODY_CHARS,
+	publishRefusal,
 } from "../../contract.js";
 import { githubApp } from "../../github/app.js";
 import { gitlabApp } from "../../gitlab/connect.js";
@@ -40,7 +41,7 @@ import { fetchGitlab, pushGitlab } from "../../gitlab/workspace.js";
 import { gitlabOf } from "../gitlab-item.js";
 import { hostFor } from "../../codehost/item.js";
 import { branchFor, freeBranchAt, wantedBranch } from "../../codehost/branch.js";
-import { actuallyPushed } from "../../github/git.js";
+import { actuallyPushed, workspaceHasCommit } from "../../github/git.js";
 import {
 	type StoredRepository,
 	hasUnpushedWork,
@@ -140,7 +141,8 @@ async function draftMessage(c: Ctx, meta: SessionMeta, files: WorkspaceFile[] | 
 
 /** Why nothing can be pushed right now, or null. */
 export function publishBlocked(c: Ctx, meta: SessionMeta): string | null {
-	if (meta.origin?.role === "reviewer") return "The reviewer cannot publish.";
+	const refused = publishRefusal(meta.origin);
+	if (refused) return refused;
 	if (meta.repo?.provider === "gitlab" && !gitlabApp()) return "This deployment no longer has GitLab configured.";
 	if (meta.repo?.provider !== "gitlab" && !githubApp())
 		return "This deployment has no GitHub App any more, so the platform cannot push.";
@@ -261,7 +263,7 @@ export async function testSessionBase(
 	const release = takeSandbox(c);
 	try {
 		if (c.vars.idling) await c.vars.idling.catch(() => undefined);
-		if (!meta.sandboxId || c.vars.turn || c.vars.publishing) return "unknown";
+		if (!meta.sandboxId || c.vars.turn || c.vars.publishing || !/^[0-9a-f]{40}$/.test(input.base)) return "unknown";
 		const { sandboxes } = await layerOf(c, meta);
 		if (!meta.meter || carriedOver(c, meta)) await holdSandbox(c, meta, true);
 		const sandbox = await sandboxes.connect(meta.sandboxId, connectOptions(meta));
@@ -271,10 +273,7 @@ export async function testSessionBase(
 		markUsed(c, meta);
 		const cwd =
 			meta.cloneDirectory && meta.cloneDirectory !== "." ? sandbox.cwd + "/" + meta.cloneDirectory : sandbox.cwd;
-		if (
-			(await sandbox.run(`GIT_NO_REPLACE_OBJECTS=1 git cat-file -e ${input.base}^{commit}`, { cwd, timeoutMs: 10_000 }))
-				.exitCode !== 0
-		) {
+		if ((await sandbox.run(workspaceHasCommit(cwd, input.base), { cwd, timeoutMs: 10_000 })).exitCode !== 0) {
 			await fetchSessionBase(c, meta, { ...repo }, sandbox);
 		}
 		const isolated =
@@ -367,6 +366,8 @@ export async function publishSession(
 	blockedNetwork?: BlockedNetwork,
 	updateFromBase?: { head: string; at: number; baseTip?: string },
 ): Promise<PublishResult> {
+	const refused = publishRefusal(meta.origin);
+	if (refused) throw new UserError(refused, { code: "reviewer" });
 	const app = githubApp();
 	if ((!app && repo.provider !== "gitlab") || !meta.sandboxId)
 		throw new UserError(publishBlocked(c, meta) ?? "There is nothing to push yet.", { code: "publish_blocked" });

@@ -135,7 +135,7 @@ no repository; every other kind of work has one.
 | windlass | yes | yes | profile_not_allowed | yes |
 | claude | agent_needs_isolation | yes | agent_needs_isolation | yes |
 | opencode | agent_needs_isolation | yes | agent_needs_isolation | yes |
-| codex | agent_needs_isolation | yes | agent_needs_isolation | yes |
+| codex | yes | yes | profile_not_allowed | yes |
 
 | planner | ready Strict | ready Open | strict-denied Strict | strict-denied Open |
 | --- | --- | --- | --- | --- |
@@ -172,7 +172,7 @@ no repository; every other kind of work has one.
 | windlass | yes | yes | profile_unavailable | yes | yes | yes |
 | claude | agent_needs_isolation | yes | agent_needs_isolation | yes | machine_lacks_agent | machine_lacks_agent |
 | opencode | agent_needs_isolation | yes | agent_needs_isolation | yes | agent_needs_isolation | yes |
-| codex | agent_needs_isolation | yes | agent_needs_isolation | yes | agent_needs_isolation | yes |
+| codex | sandbox_check_missing | yes | profile_unavailable | yes | yes | yes |
 
 | planner | codex-unchecked Strict | codex-unchecked Open | no-command-sandbox Strict | no-command-sandbox Open | no-claude Strict | no-claude Open |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -209,7 +209,7 @@ no repository; every other kind of work has one.
 | windlass | yes | yes | yes | yes | yes | yes |
 | claude | agent_needs_isolation | nothing_pays | agent_needs_isolation | yes | agent_needs_isolation | yes |
 | opencode | agent_needs_isolation | not_signed_in | agent_needs_isolation | yes | agent_needs_isolation | not_signed_in |
-| codex | agent_needs_isolation | nothing_pays | agent_needs_isolation | yes | agent_needs_isolation | yes |
+| codex | nothing_pays | nothing_pays | yes | yes | yes | yes |
 
 | planner | signed-out Strict | signed-out Open | signed-out-keys Strict | signed-out-keys Open | signed-out-plans Strict | signed-out-plans Open |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -246,7 +246,7 @@ no repository; every other kind of work has one.
 | windlass | yes | yes | yes | yes |
 | claude | agent_needs_isolation | sign_in_unknown | agent_needs_isolation | yes |
 | opencode | agent_needs_isolation | sign_in_unknown | agent_needs_isolation | yes |
-| codex | agent_needs_isolation | sign_in_unknown | agent_needs_isolation | sign_in_method |
+| codex | sign_in_unknown | sign_in_unknown | sign_in_method | sign_in_method |
 
 | planner | sign-in-unknown Strict | sign-in-unknown Open | codex-method-unknown Strict | codex-method-unknown Open |
 | --- | --- | --- | --- | --- |
@@ -283,7 +283,7 @@ no repository; every other kind of work has one.
 | windlass | no_network_for_repo | no_network_for_repo | runner_outdated | runner_outdated |
 | claude | agent_needs_isolation | no_network_for_repo | runner_outdated | runner_outdated |
 | opencode | agent_needs_isolation | no_network_for_repo | runner_outdated | runner_outdated |
-| codex | agent_needs_isolation | no_network_for_repo | runner_outdated | runner_outdated |
+| codex | no_network_for_repo | no_network_for_repo | runner_outdated | runner_outdated |
 
 | planner | no-network Strict | no-network Open | outdated Strict | outdated Open |
 | --- | --- | --- | --- | --- |
@@ -326,12 +326,13 @@ no repository; every other kind of work has one.
 | opencode | part | machine Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | session | Hosted Open | publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | session | machine Open | publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | session | machine Strict | publish_asks_every_time, checks_left_to_ci, own_mcp_servers_not_passed |
+| codex | session | machine Strict | checks_sandboxed, publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | quick | Hosted Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | quick | machine Open | works_without_asking, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
-| codex | quick | machine Strict | leaving_sandbox_ends_step, no_screenshots, publish_asks_every_time, checks_left_to_ci, own_mcp_servers_not_passed |
+| codex | quick | machine Strict | leaving_sandbox_ends_step, checks_sandboxed, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | part | Hosted Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
 | codex | part | machine Open | works_without_asking (confirm), no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
+| codex | part | machine Strict | leaving_sandbox_ends_step, checks_sandboxed, no_screenshots, publish_asks_every_time, own_mcp_servers_not_passed |
 
 ## Profiles when none is named, the one taken first
 

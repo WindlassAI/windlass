@@ -74,54 +74,36 @@ export function ItemCost({ view, rates }: { view: ItemView; rates: CostRates | n
 	);
 }
 
-/** By model: who paid, the tokens behind each figure and where the prices come from, for "How this is counted". */
+/** By model: who paid, the tokens behind each figure and what it came to, for "How this is counted". */
 export function CostByModel({ view, rates }: { view: ItemView; rates: CostRates | null }) {
 	if (!rates) return null;
 	const total = summaryCost(view, rates);
+	if (total.lines.length === 0) return null;
 	return (
-		<>
-			{total.lines.length > 0 ? (
-				<div className="item-dollars-models">
-					<table className="usage-table item-dollars-table">
-						<thead>
-							<tr>
-								<th scope="col">Model</th>
-								<th scope="col">Paid by</th>
-								<th scope="col" className="usage-number">
-									Tokens
-								</th>
-								<th scope="col" className="usage-number">
-									Cost
-								</th>
-							</tr>
-						</thead>
-						<tbody>
-							{total.lines.map(line => (
-								<tr key={`${line.harness}:${line.model}:${line.provider}:${line.payer}`}>
-									<th scope="row">
-										{HARNESS_NAMES[line.harness] ?? line.harness} · {modelName(line.model)}
-									</th>
-									<td>{payerName(line)}</td>
-									<td className="usage-number tone-dim">
-										{compact(line.tokens.inputTokens)} in ({compact(line.tokens.cachedInputTokens)} cached),{" "}
-										{compact(line.tokens.outputTokens)} out · {plural(line.turns, "turn")}
-									</td>
-									<td className="usage-number">{lineWords(line)}</td>
-								</tr>
-							))}
-						</tbody>
-					</table>
-					{rates.source ? (
-						<p>
-							Token prices from {rates.source.name}, read {new Date(rates.source.fetchedAt).toISOString().slice(0, 10)}.
-							Claude Code's own reported cost is used where it gives one. Turns a plan carried are valued the same way,
-							at API prices: the plan charges nothing more for them.
-						</p>
-					) : (
-						<p>Token prices could not be read, so only what an agent reported of its own cost is counted.</p>
-					)}
-				</div>
-			) : null}
-		</>
+		<ul className="item-models">
+			{total.lines.map(line => (
+				<li key={`${line.harness}:${line.model}:${line.provider}:${line.payer}`} className="item-model">
+					<div className="item-model-name">
+						{HARNESS_NAMES[line.harness] ?? line.harness} · {modelName(line.model)}
+					</div>
+					<div className="item-model-cost">{lineWords(line)}</div>
+					<div className="item-model-meta">
+						<span className="item-model-payer">{payerName(line)}</span>
+						<span>{plural(line.turns, "turn")}</span>
+					</div>
+					<div className="item-model-tokens">
+						{compact(line.tokens.inputTokens)} in ({compact(line.tokens.cachedInputTokens)} cached) ·{" "}
+						{compact(line.tokens.outputTokens)} out
+					</div>
+				</li>
+			))}
+		</ul>
 	);
+}
+
+/** Where the token prices came from, for "How this is counted". */
+export function priceSource(rates: CostRates | null): string {
+	if (!rates?.source) return "Prices could not be read, so only the cost an agent reported itself is counted.";
+	const read = new Date(rates.source.fetchedAt).toISOString().slice(0, 10);
+	return `From ${rates.source.name}, read ${read}. Where Claude Code reports its own cost, that is used instead.`;
 }

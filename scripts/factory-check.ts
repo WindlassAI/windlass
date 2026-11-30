@@ -4691,6 +4691,48 @@ expect(
 				!escaped.effects.some(e => e.kind === "publish" || e.kind === "deliver"),
 			JSON.stringify({ question, effects: escaped.effects.map(e => e.kind) }),
 		);
+		// A part of a Plan-first item on Strict: the person is asked (the part waits for the answer, not stuck). Its only choice is to give up, which
+		// ends the part (its feature decides what follows); the question says how to run it on Open, as no choice can.
+		const part = { ...codexItem("chatgpt"), parent: { itemId: "i_feature", key: "first", title: "Feature" } };
+		let p = advance(part, { kind: "start", at: T0, by: "person:u1" });
+		p = advance(p.item, { kind: "turn_started", at: T0, key: currentKey(p.item)! });
+		const stopped = advance(p.item, {
+			kind: "turn_ended",
+			at: T0 + MINUTE,
+			key: currentKey(p.item)!,
+			outcome: "error",
+			verified: null,
+			flags: [],
+			changes: true,
+			report: null,
+			escaped: note,
+			spend: turnSpend(usage, agentTurn("codex", usage, null, undefined, "chatgpt")),
+		});
+		const asked = stopped.item.question;
+		const gaveUp =
+			asked &&
+			advance(stopped.item, {
+				kind: "answer",
+				at: T0 + 2 * MINUTE,
+				by: "person:u1",
+				question: asked.id,
+				choice: "give_up",
+			});
+		expect(
+			"a Codex part on Strict that asked to leave its sandbox asks the person, who can give it up, and says to file the feature again on Open",
+			stopped.item.state === "waiting" &&
+				asked?.kind === "turn_refused" &&
+				asked.text.includes(note) &&
+				/this part was stopped/.test(asked.text) &&
+				/file the feature again on “Open”/.test(asked.text) &&
+				isDeepStrictEqual(
+					asked.choices.map(choice => choice.id),
+					["give_up"],
+				) &&
+				gaveUp?.item.state === "failed" &&
+				gaveUp.item.question === null,
+			JSON.stringify({ asked, after: gaveUp?.item.state }),
+		);
 	}
 }
 drive("removal while a machine item is still a draft", machineItem, [
@@ -5544,6 +5586,20 @@ const pushedRun = (head: string) => [
 		"repeated requests for a head admit one turn and one receipt; ended and over-budget items skip the review",
 		true,
 	);
+}
+
+{
+	const { live } = await import("../server/src/actors/work-item.js");
+	const base = walk(newItem({ mode: "orchestrate" }), pushedRun(H(1))).item;
+	const at = (n: number, kind: string, state: FactoryItem["state"] = "working") =>
+		({ ...base, state, run: { ...base.run!, n, step: { ...base.run!.step, kind } } }) as FactoryItem;
+	const release = { kind: "release_review", key: "planner/1", run: 1, to: "planner" } as Effect;
+	assert.ok(live(at(1, "refine"), release));
+	assert.ok(!live(at(2, "refine"), release), "a later run plans in the planner's sandbox");
+	assert.ok(!live(at(2, "plan_review"), release));
+	assert.ok(live(at(2, "subtasks"), release));
+	assert.ok(live(at(2, "refine", "failed"), release));
+	expect("a planner's sandbox release left from an earlier run does not free the sandbox a later run plans in", true);
 }
 
 {
@@ -6822,8 +6878,8 @@ const pushedRun = (head: string) => [
 		isolated: true,
 	});
 	await protectedGate.finishNativeTurn(skipped);
-	assert.equal(deniedCommands.length, 1);
-	assert.ok(deniedCommands[0]!.includes("/usr/bin/bwrap") && !deniedCommands[0]!.includes("npm test"));
+	// Nothing answers there, not even the read of the protected names: no command runs in the sandbox (fail closed).
+	assert.ok(!deniedCommands.some(command => command.includes("/usr/bin/bwrap") || command.includes("npm test")));
 	assert.ok(
 		deniedLog.verified(3, saved, undefined, skipped).run?.checks.every(check => check.status === "could_not_start"),
 	);

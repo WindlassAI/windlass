@@ -3459,12 +3459,85 @@ a.subtask-chip:hover {
 	margin: 0;
 	padding: 14px 20px;
 }
-/* By model, inside "How this is counted": who paid and the tokens behind each figure. */
-.item-cost-how .item-dollars-models {
-	margin: 10px 0 12px;
+/* "How this is counted": a row per model (what it came to, who paid, the tokens), then the rules in a short list. */
+.item-cost-how > summary {
+	cursor: pointer;
+	width: fit-content;
 }
-.item-cost-how .item-dollars-models > p {
-	margin-top: 8px;
+.item-models {
+	margin: 12px 0 0;
+	padding: 0;
+	list-style: none;
+	border: 1px solid var(--line);
+	border-radius: var(--r-box);
+	background: var(--bg-raised);
+}
+.item-model {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 4px 16px;
+	padding: 12px 16px;
+}
+.item-model + .item-model {
+	border-top: 1px solid var(--line);
+}
+.item-model-name {
+	color: var(--ink);
+	font-weight: var(--weight-medium);
+}
+.item-model-cost {
+	color: var(--ink);
+	font-family: var(--font-mono);
+	font-size: var(--size-mono);
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+	white-space: nowrap;
+}
+.item-model-meta {
+	grid-column: 1 / -1;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px 0;
+	font-size: var(--text-12);
+	color: var(--ink-faint);
+}
+.item-model-meta > span + span::before {
+	content: "·";
+	margin: 0 8px;
+}
+.item-model-tokens {
+	grid-column: 1 / -1;
+	margin-top: -2px;
+	font-size: var(--text-12);
+	color: var(--ink-faint);
+	font-family: var(--font-mono);
+	font-variant-numeric: tabular-nums;
+}
+.item-cost-rules {
+	display: grid;
+	gap: 10px;
+	margin: 16px 0 0;
+}
+.item-cost-rules > div {
+	display: grid;
+	grid-template-columns: 7.5rem minmax(0, 1fr);
+	gap: 16px;
+}
+.item-cost-rules dt {
+	color: var(--ink-faint);
+}
+.item-cost-rules dd {
+	margin: 0;
+	max-width: 68ch;
+}
+@media (max-width: 760px) {
+	.item-model-cost {
+		white-space: normal;
+	}
+	.item-cost-rules > div {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 2px;
+	}
 }
 /* A plan question's way to the plan below it, and what a re-plan changed. */
 .plan-jump {
