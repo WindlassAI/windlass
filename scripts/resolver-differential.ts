@@ -259,12 +259,19 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 		const made = outcomesOf(under, some).map((o, i) => (must === null || o.state === "launched" ? o : was[i]!));
 		const found = compare(some, was, made, encode);
 		const names = new Set(found.map(d => d.class));
-		assert.ok(names.has(must), `${name}: nothing landed in ${must ?? "no class"}`);
-		const strays = found.filter(d => d.class !== null && (!allowed.includes(d.class) || d.breaks.length));
+		// A look-alike is caught where any of its differences is in no class or breaks an invariant.
+		if (must === null) {
+			assert.ok(names.has(null) || found.some(d => d.breaks.length > 0), `${name}: passed the comparison`);
+			return;
+		}
+		assert.ok(names.has(must), `${name}: nothing landed in ${must}`);
+		const strays = found.filter(d => d.class === null || !allowed.includes(d.class) || d.breaks.length > 0);
 		if (strays.length) report(strays, line => console.log(line));
-		assert.deepEqual(strays, [], `${name}: a difference in a class it should not reach, or breaking an invariant`);
-		if (must !== null && names.has(null)) report(found, line => console.log(line));
-		if (must !== null) assert.ok(!names.has(null), `${name}: a difference in no class`);
+		assert.deepEqual(
+			strays,
+			[],
+			`${name}: a difference in a class it should not reach, in none, or breaking an invariant`,
+		);
 	};
 	const [gaveWay, reached, chose, spelling, another, planning, effort, same] = CLASSES.map(c => c.name) as [
 		string,

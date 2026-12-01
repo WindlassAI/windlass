@@ -28,20 +28,21 @@ export function sameModel(a: string | null, b: string | null): boolean {
 }
 
 /** Every model the case saved or chose, as one id each, with the field it was kept in. */
-export function savedModels(one: Case): { id: string; field: "model" | "machineModel" | "reviewModel" | "chosen" }[] {
+export function savedModels(one: Case): { id: string; field: string }[] {
 	const found: ReturnType<typeof savedModels> = [];
 	let scope: HarnessId = HARNESS_IDS.find(usesAccountModels)!;
 	for (const layer of [one.layers.account, one.layers.repository]) {
 		if (!layer) continue;
 		scope = layer.harness ?? scope;
-		const add = (id: string | null, field: (typeof found)[number]["field"]) => id && found.push({ id, field });
+		const add = (id: string | null, field: string) => id && found.push({ id, field });
 		add(canonical(HARNESS_IDS.find(usesAccountModels)!, layer.model ?? null), "model");
 		add(canonical(HARNESS_IDS.find(usesAccountModels)!, layer.reviewModel ?? null), "reviewModel");
 		add(canonical(scope, layer.machineModel ?? null), "machineModel");
 	}
 	for (const agent of HARNESS_IDS) {
 		const id = canonical(agent, one.chosen.model(agent));
-		if (id && (one.chosen.agent === agent || !one.chosen.agent)) found.push({ id, field: "chosen" });
+		// A model the person chose is the agent's it was chosen for.
+		if (id && (one.chosen.agent === agent || !one.chosen.agent)) found.push({ id, field: `chosen for ${agent}` });
 	}
 	return found;
 }
@@ -67,7 +68,9 @@ const savedNotTaken = (o: Outcome) =>
 const plans = (one: Case) => one.role === "planner" || one.role === "reviewer" || one.role === "critic";
 /** The fields this agent's kind already read a model from. */
 const ownField = (one: Case, agent: HarnessId): string[] =>
-	usesAccountModels(agent) ? ["model", "chosen", ...(plans(one) ? ["reviewModel"] : [])] : ["machineModel", "chosen"];
+	usesAccountModels(agent)
+		? ["model", `chosen for ${agent}`, ...(plans(one) ? ["reviewModel"] : [])]
+		: ["machineModel", `chosen for ${agent}`];
 /** Refusals that are about the model the run had: it was not listed, did not take the effort, or nothing paid for it. */
 const ABOUT_THE_MODEL = ["bad_model", "bad_effort", "harness_signed_out", "critic_unpaid"];
 /**
@@ -150,13 +153,19 @@ export const CLASSES: readonly Class[] = [
 		lifts: ["payer"],
 	},
 	{
-		// A planner or a reviewer of an agent other than Windlass: "after" runs the planning model.
+		// The planner or the reviewer of an agent other than Windlass (the planner's run is also the one a Plan-first
+		// item is placed by): "after" has the planning model where "before" had the build model, the same agent at the
+		// same step. It launches, or the next rule stops it; a launch that worked is still held by the invariants.
 		name: "another agent's planner or reviewer runs the planning model",
 		fits: (one, b, a) =>
-			(one.role === "planner" || one.role === "reviewer") &&
-			!usesAccountModels(a.agent!) &&
-			runsSaved(one, b, a) &&
-			savedModels(one).some(s => s.field === "reviewModel" && sameModel(s.id, runsId(a))),
+			!!a.agent &&
+			!usesAccountModels(a.agent) &&
+			(one.role === "planner" || one.role === "reviewer" || b.stage === "builder") &&
+			a.agent === b.agent &&
+			a.stage === b.stage &&
+			a.model !== b.model &&
+			(launched(b) || ABOUT_THE_MODEL.includes(b.code ?? "")) &&
+			savedModels(one).some(s => s.field === "reviewModel" && sameModel(s.id, canonical(a.agent!, a.model))),
 		lifts: ["payer"],
 	},
 	{
