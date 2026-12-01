@@ -341,7 +341,8 @@ ChatGPT tokens of OpenCode's own ChatGPT login and checks each session's signed 
 configured providers. Adding a provider or changing a key keeps existing sessions working, because the
 relay looks up the current key on each request. A full `logout opencode` or a new pairing invalidates the
 placeholders, and affected sessions must be recreated. Open and restricted sessions both send inference
-through the loopback relay. Commands reach provider hosts as they reach any public host, as in every agent's session.
+through the loopback relay. Commands reach provider hosts as they reach any public host, as in every agent's session,
+from the next runner release after 0.3.14; older runners refuse them to commands.
 See [the relay's provider routes](../sandbox/relay/README.md#opencode-1196).
 
 Both relays answer a refusal or a provider error with a fixed message per status and never pass the

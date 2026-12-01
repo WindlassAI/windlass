@@ -237,6 +237,7 @@ export type QuestionKind =
 	| "rounds"
 	| "budget"
 	| "no_change"
+	| "no_change_claim"
 	| "publish_refused"
 	| "ci_timeout"
 	| "turn_refused"
@@ -279,7 +280,8 @@ export type ChoiceId =
 	| "run_checks"
 	| "ci_alone"
 	| "update_from_base"
-	| "update_feature";
+	| "update_feature"
+	| "accept_no_change";
 
 /** Render the reason as quoted plain text, separately from the platform's own notice. */
 export interface SecretRequest {
@@ -313,8 +315,6 @@ export interface ItemQuestion {
 	/** Unique within the item: what `ItemAction` "answer" names. */
 	id: string;
 	kind: QuestionKind;
-	/** Current repository requirement blocking approval of this plan. */
-	approvalBlock?: string;
 	/** Display-only commit metadata from GitHub. */
 	push?: { head: string; author: string; message: string };
 	/** Why automatic plan approval needs the owner. Also included in the full question text. */

@@ -123,7 +123,7 @@ export function upgradeSubtaskQuestion(item: FactoryItem): void {
 		q.choices[0].id === "give_up"
 	) {
 		q.text = SUBTASK_CHECK_QUESTION;
-		q.choices = subtaskChoices();
+		q.choices = subtaskChoices(item);
 		q.recommended = "run_checks";
 		if (item.wait?.sentence === OLD_SUBTASK_QUESTION) item.wait.sentence = q.text;
 	}
@@ -179,7 +179,7 @@ export function afterCi(c: Change, ci: CiProgress): void {
 			checked &&
 			automatic(c, "subtask_checks", `Local checks did not run on ${ci.head}.`, ["ci_alone"]);
 		if (gate === "unverified" && !ci.ciAlone && !alone)
-			return ask(c, "rounds", SUBTASK_CHECK_QUESTION, subtaskChoices(), null, subtaskCheckPlan(ci), undefined, {
+			return ask(c, "rounds", SUBTASK_CHECK_QUESTION, subtaskChoices(item), null, subtaskCheckPlan(ci), undefined, {
 				policy: failuresOf(run).includes(NO_GATE) || run.autoCheck ? undefined : "subtask_checks",
 				evidence: ci.head,
 			});
@@ -218,19 +218,16 @@ export function afterCi(c: Change, ci: CiProgress): void {
 		}
 	}
 	if (ci.moved !== null) return handoff(c, skippedReview(MOVED));
-	if (item.mode === "orchestrate" && (ci.last?.state === "none" || ci.last?.state === "skipped")) {
-		// No push CI was found when the feature opened: no CI is what was expected, and the handover says what verified it.
-		if (!item.noPushCi)
-			return ask(
-				c,
-				"ci_timeout",
-				"No passing CI reported on the complete feature. Wait for a check or hand over the PR.",
-				[choice("wait"), ...handOver(item), choice("give_up")],
-				null,
-				null,
-			);
-		c.say(noCiVerified(item.noPushCi));
-	}
+	// With no push CI found when the feature opened, no CI is what was expected: the handover says what verified it.
+	if (item.mode === "orchestrate" && !item.noPushCi && (ci.last?.state === "none" || ci.last?.state === "skipped"))
+		return ask(
+			c,
+			"ci_timeout",
+			"No passing CI reported on the complete feature. Wait for a check or hand over the PR.",
+			[choice("wait"), ...handOver(item), choice("give_up")],
+			null,
+			null,
+		);
 	if (!item.reviewer) return handoff(c, skippedReview("this item was created before second reviews were available"));
 	if ("off" in item.reviewer) return handoff(c, skippedReview(REVIEW_OFF_REASON[item.reviewer.off]));
 	// Older publishers could report a branch instead of a SHA. It cannot pin an independent review.
@@ -329,7 +326,7 @@ export function reviewEnded(c: Change, fact: Extract<Fact, { kind: "review_ended
 	// With no pull request there is nothing to hand over unchecked: the person decides.
 	const unchecked = (reason: string) =>
 		c.run.noChange
-			? askNoChange(c, `No second agent could check the claim: ${reason}`)
+			? askClaim(c, `The agent found the task needed no change. No second agent could check it: ${reason}`)
 			: readForHandoff(c, ci, skippedReview(reason));
 	if (fact.refused) return unchecked(fact.refused);
 	if (fact.providerRefusal) return askProviderRefusal(c, fact.providerRefusal, reviewPlan(c));
@@ -749,12 +746,13 @@ export function noChangeReviewable(item: FactoryItem): boolean {
 
 /**
  * The builder changed nothing and its report says why (`no_change_needed`): a second agent checks that claim at the base
- * branch's commit `head`, with no pull request (`Run.noChange`). With second reviews off nobody can: the person is asked.
+ * branch's commit `head`, with no pull request (`Run.noChange`). With second reviews off nobody can: the person decides.
  */
 export function reviewNoChange(c: Change, reason: string, head: string): void {
 	const { item, run } = c;
 	run.noChange = { reason, head };
-	if (!item.reviewer || "off" in item.reviewer) return askNoChange(c, NO_CHANGE_UNCHECKED);
+	if (!item.reviewer || "off" in item.reviewer)
+		return askClaim(c, "The agent found the task needed no change. Second reviews are off, so nobody checked it.");
 	c.say(
 		`The agent changed nothing and says the task needs no change. A second agent checks that at ${shortSha(head)}.`,
 	);
@@ -777,10 +775,11 @@ export function reviewNoChange(c: Change, reason: string, head: string): void {
 	nextTurn(c, reviewPlan(c));
 }
 
-const NO_CHANGE_UNCHECKED =
-	"The agent changed nothing and says the task needs no change; second reviews are off, so nobody checked it.";
-
-/** The second agent's answer to a claim of no change: it ends the item, sends its findings to the builder, or asks. */
+/**
+ * The second agent's answer to a claim of no change. Only an approval agrees, and then the person decides (`askClaim`):
+ * agents do not end an item on their own say-so. Requested changes go to the builder once; after that, and when the
+ * review needs the person, the person decides too.
+ */
 function claimReviewed(c: Change, filed: ItemReview, recommendation: ReviewRecommendation): void {
 	const pending = c.run.review!;
 	const open = openFindings(filed, pending.earlier);
@@ -789,44 +788,50 @@ function claimReviewed(c: Change, filed: ItemReview, recommendation: ReviewRecom
 	pending.filed = { id: filed.id, recommendation, blocking };
 	pending.open = open;
 	pending.questions = filed.blocks.flatMap(block => (block.kind === "question" ? [block.text] : []));
-	const agrees = recommendation === "approve" || (recommendation === "changes_requested" && !blocking);
-	if (agrees) return endWithoutChange(c);
+	if (recommendation === "approve") {
+		c.say("The second agent agrees that the task needs no change. It goes to you to accept.");
+		return askClaim(c, "The agent found the task needed no change, and a second agent agreed.");
+	}
 	if (recommendation === "changes_requested" && (pending.round ?? 1) === 1) {
 		c.say(`The second agent finds work still to do (${blocking} blocking): its findings go to the agent.`);
 		pending.lastOpen = openFingerprint(open);
 		return nextTurn(c, reviewFixPlan(filed, false, pending.earlier));
 	}
-	askNoChange(
+	askClaim(
 		c,
 		recommendation === "needs_person"
-			? "The agent changed nothing and says the task needs no change; the second agent needs you to decide. Its review is below."
-			: "The agent changed nothing again after the second agent's findings; the second agent still finds work to do. Its review is below.",
+			? "The agent found the task needed no change; the second agent needs you to decide. Its review is below."
+			: "The agent changed nothing again after the second agent's findings, and the second agent still finds work to do. Its review is below.",
 		reviewFixPlan(filed, true, pending.earlier),
 	);
 }
 
-/** The item ends without a change, as the second agent agreed: done, with the builder's reason on its page. */
-function endWithoutChange(c: Change): void {
-	c.say("The second agent agrees that the task needs no change. The item ends without a change.");
+/** Accepted by the person: the item ends without a change, and its trackers follow as for any finished item. */
+export function acceptNoChange(c: Change): void {
+	c.say("You accepted that the task needed no change. The item ends without a change.");
 	c.run.endedAt = c.at;
 	c.enter("merged");
 	c.state("done");
 }
 
 /**
- * The person decides a claim of no change: what the builder said is in its report, shown with the question. Asked as
- * a review question, which nothing answers by itself: a retry would only make the same claim again.
+ * The person decides a claim of no change, with the builder's reason: accept it, or have the agent work on the task with
+ * their note. Nothing answers it by itself.
  */
-function askNoChange(c: Change, text: string, resume: TurnPlan | null = null): void {
+function askClaim(c: Change, text: string, resume: TurnPlan | null = null): void {
+	const reason = c.run.noChange!.reason;
+	const accept = choice("accept_no_change"),
+		work = { id: "again" as const, label: "Have the agent work on it, with your note" };
+	// Recommended first: accepting, unless the second agent found work to do or needs the person.
 	ask(
 		c,
-		"review_question",
-		text,
-		[{ id: "again", label: "Have the agent do the task, with your note" }, choice("give_up")],
+		"no_change_claim",
+		`${text}\nWhy: ${reason}`,
+		[...(resume ? [work, accept] : [accept, work]), choice("give_up")],
 		null,
 		resume ?? {
 			...IMPLEMENT,
-			text: "You changed nothing. Finish the task, or say again in report's no_change_needed why it needs no change.",
+			text: "The person did not accept that the task needs no change. Do the task, with their note if they gave one.",
 		},
 	);
 }

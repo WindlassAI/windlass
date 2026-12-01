@@ -153,6 +153,8 @@ export function askWords(
 			return detail("The agent could not run.");
 		case "no_change":
 			return words("The agent finished without changing anything.");
+		case "no_change_claim":
+			return words("The agent found the task needed no change. Accept it, or have the agent work on it.");
 		case "check_environment":
 			return words(
 				`${safe && question.check ? `The check "${safe(question.check.name)}"` : "A check"} could not run in the agent's sandbox: the sandbox is at fault, not the change.`,

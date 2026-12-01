@@ -142,6 +142,7 @@ describe("the mock's work items", () => {
 		expect(new Set(list.flatMap(item => (item.question ? [item.question.kind] : [])))).toEqual(
 			new Set([
 				"no_change",
+				"no_change_claim",
 				"publish_refused",
 				"ci_timeout",
 				"rounds",

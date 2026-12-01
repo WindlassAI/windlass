@@ -248,6 +248,8 @@ export function decideCi(c: Change, fact: Extract<Fact, { kind: "ci_read" }>): v
 	const ci = run.ci;
 	if (ci === null) return;
 	const { reading, state, since, rerun, awaitingFlakyJob } = recordCiRead(c, ci, fact);
+	// What verified a feature with no push CI is said as the repository is now: its saved checks may have gone.
+	if (c.item.noPushCi && fact.savedChecks !== undefined) c.item.noPushCi.savedChecks = fact.savedChecks;
 	if (run.takingPush) {
 		if (c.item.head === null) ci.moved = fact.prHead ?? ci.head;
 		delete run.takingPush;

@@ -72,7 +72,7 @@ export type Status =
 	| { kind: "question_waiting" }
 	| { kind: "pull_request"; pr: number }
 	| { kind: "ready"; pr: number; cost: number | null }
-	/** `unchanged`: it ended with no change, as a second agent agreed with the builder (`Run.noChange`). */
+	/** `unchanged`: it ended with no change, as its person accepted the builder's claim (`Run.noChange`). */
 	| { kind: "done"; pr: number | null; cost: number | null; unchanged?: true }
 	| { kind: "failed"; stop: string | null; by: string | null }
 	| { kind: "cancelled"; by: string | null; why: string | null }
@@ -98,7 +98,7 @@ export const planQuestionsOpen = (item: FactoryItem) =>
 export const questionsFirst = (n: number) =>
 	`${n === 1 ? "1 question" : `${n} questions`} to answer before it can be approved`;
 
-/** The item ended with no change and no pull request, as a second agent agreed (`Run.noChange`). */
+/** The item ended with no change and no pull request, as its person accepted (`Run.noChange`, `accept_no_change`). */
 export const endedUnchanged = (item: FactoryItem) => item.state === "done" && item.pr === null && !!item.run?.noChange;
 
 /** Where `item` stands. `note`: what its last ending or reopening said, taken while the item is still in that state. */
@@ -165,6 +165,7 @@ export function stopWords(stop: string | null, host: Place["host"]): string | nu
 		case "integration":
 			return "the changes could not be pushed";
 		case "no_change":
+		case "no_change_claim":
 			return "the agent made no changes";
 		case "turn_refused":
 			return "the model provider refused to run the agent";
@@ -207,7 +208,7 @@ export function statusLine(status: Status, place: Place, _owner: string): string
 		case "done":
 			return (
 				(status.unchanged
-					? "Done without a change: the agent found the task needed none, and a second agent agreed."
+					? "Done without a change: the agent found the task needed none, and it was accepted."
 					: status.pr === null
 						? "Done."
 						: `Done: ${changeName(place, status.pr)} was merged.`) + cost(status.cost)

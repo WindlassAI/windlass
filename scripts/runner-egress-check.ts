@@ -314,6 +314,21 @@ test("with a list, the proxy matches the name before DNS, keeps every range bloc
 		true,
 		asked.join(),
 	);
+	// With no list, an address given as a literal is judged as an address, however it is spelled: the machine and the
+	// cloud metadata addresses (AWS and Azure IMDS, Azure's wire server, GCP) stay refused for every agent.
+	for (const target of [
+		"[::1]:443",
+		"2130706433:443",
+		"0x7f.1:443",
+		"169.254.169.254:443",
+		"[fd00:ec2::254]:443",
+		"[fd20:ce::254]:443",
+		"168.63.129.16:443",
+	])
+		await assert.rejects(check(target, true, [], null), /blocked/, target);
+	for (const target of ["http://2130706433/", "http://0x7f.1/", "http://[::1]/", "http://168.63.129.16/"])
+		await assert.rejects(check(target, false, [], null), /blocked/, target);
+	assert.equal(await check("93.184.216.34:443", true, [], null), "93.184.216.34");
 	// A private name the owner allows passes the list too, as with --egress-allow alone, but only to the private
 	// network: an allowed name that answers with a public address is no way past the list.
 	assert.equal(await check("git.internal:443", true, ["10.0.0.5"], domains, ["git.internal"]), "10.0.0.5");

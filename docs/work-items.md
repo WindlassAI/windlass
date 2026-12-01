@@ -402,13 +402,17 @@ the proposed split. A client can answer plan questions or edit the split using `
 displayed version. `approve_plan` requires that same version and answered questions. On
 `item_conflict`, fetch the item again. A single-item suggestion needs an explicit choice.
 
-Approval requires saved checks and evidence of push CI on the feature branch. The platform opens
-a draft PR on `windlass/feature-<item-id>` (an ordinary PR marked in progress if this single
-repository refuses drafts). It snapshots the repository's `waitForCiOnEachPart` setting when the
-branch opens. With the default off, parts join after local checks pass. CI on each new feature head
-supersedes the previous result. A failure queues a fix part with the logs and diff; a repeated failure
-asks the owner. Handover waits for passing CI on the assembled head. With the setting on,
-approval also requires push CI on the planned part branches and each part waits for that evidence.
+Approval of a one-repository feature needs neither saved checks nor push CI (a cross-repo feature
+needs both in each repository). The platform opens a draft PR on `windlass/feature-<item-id>` (an
+ordinary PR marked in progress if this single repository refuses drafts). When the branch opens it
+reads, once, whether CI runs on pushes to the feature branch and, with `waitForCiOnEachPart` on, to
+the part branches, and snapshots that setting. With push CI and the setting off, parts join after local
+checks pass, and CI on each new feature head supersedes the previous result. A failure queues a fix
+part with the logs and diff; a repeated failure asks the owner. Handover waits for passing CI on the
+assembled head. With the setting on and push CI on the part branches, each part also waits for that
+evidence. Without push CI (or when GitHub would not show the CI setup) parts join on saved checks,
+or as they are when there are none, the setting is set aside, and the feature is handed over on
+whatever CI its pull request shows, its handover saying what verified it.
 
 Up to three parts with integrated dependencies and disjoint owned paths can run at once. A part
 without owned paths runs alone. Each has its own branch, placement and reserved budget. The

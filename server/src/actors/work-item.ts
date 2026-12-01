@@ -42,7 +42,7 @@ import { criticSessionId, plannerSessionId } from "../factory/feature-ids.js";
 import { plannerFinished } from "../factory/change.js";
 import { contextAtPlace, partRun, plainRun, resolveRun, runPlace, type RunSettings } from "../factory/resolve-run.js";
 import { limitApplies, shownRunAt, windlassListAt, type PlacementInventory } from "../factory/placement.js";
-import { hasPushCiAt, repositoryAdmission } from "../github/feature-ci.js";
+import { branchesWithoutPushCi, repositoryAdmission } from "../github/feature-ci.js";
 import { branchFor } from "../codehost/branch.js";
 import {
 	featureBranch,
@@ -537,7 +537,7 @@ export async function storeReport(
 		head,
 		at: fact.at,
 		title: fact.report.title,
-		blocks: reportBlocks(fact.report),
+		blocks: reportBlocks(fact.report, fact.changes),
 		records: [],
 		screenshots: fact.report.screenshots.map(shot => ({ ...shot, head })),
 	};
@@ -2044,10 +2044,16 @@ async function featurePushCi(c: Ctx, item: FactoryItem, meta: ItemMeta, seed: st
 		hub.installationId,
 		{ repositoryId: meta.repository.id, permissions },
 		async token => {
-			const has = (branches: string[]) => hasPushCiAt(hub.app, token, hub.owner, hub.name, seed, branches);
-			const feature = await has([featureBranch(item.id)]);
-			const parts = feature && partCi && (await has(requiredCiBranches(item, true)));
-			return { feature, parts };
+			try {
+				const branches = requiredCiBranches(item, partCi);
+				const missing = await branchesWithoutPushCi(hub.app, token, hub.owner, hub.name, seed, branches);
+				const feature = !missing.has(featureBranch(item.id));
+				return { feature, parts: feature && partCi && missing.size === 0, unread: false };
+			} catch (error) {
+				// GitHub would not show the workflows or their runs: push CI is unknown, and the feature goes on without it.
+				if (refusedByGithub(error)) return { feature: false, parts: false, unread: true };
+				throw error;
+			}
 		},
 		{ reuse: true },
 	);
@@ -2519,6 +2525,7 @@ export function live(item: FactoryItem, effect: Effect): boolean {
 	)
 		return true;
 	if (effect.kind === "check_issue" || effect.kind === "register_issue") return !ENDED.has(item.state);
+	if (effect.kind === "issue_close") return item.state === "done";
 	// A notice is for its occurrence only: the question still open, the item still ready or still failed.
 	if (
 		effect.kind === "issue_notice" ||
@@ -3069,6 +3076,7 @@ async function dispatchFeature(
 						...opened,
 						waitForCiOnEachPart: partCi && pushCi.parts,
 						pushCi: pushCi.feature,
+						...(pushCi.unread && { pushCiUnread: true as const }),
 						...(partCi && pushCi.feature && !pushCi.parts && { noPartCi: true as const }),
 						...(savedChecks !== undefined && { savedChecks }),
 						at: Date.now(),
@@ -3361,6 +3369,11 @@ async function pollCi(
 			: null;
 	const featureTarget = target?.available && target.value > 0 ? target.branch : undefined;
 	const openItems = item.run?.step.kind === "handoff" ? 0 : (await factsOf(c, meta)).openItems;
+	const savedChecks = item.noPushCi
+		? await userActor(c, meta.uid)
+				.internalHasChecks(meta.repository.id)
+				.catch(() => undefined)
+		: undefined;
 	await take(
 		c,
 		{
@@ -3368,6 +3381,7 @@ async function pollCi(
 			at: Date.now(),
 			key: effect.key,
 			head: effect.head,
+			...(savedChecks !== undefined && { savedChecks }),
 			repo: effect.repo,
 			featureHead,
 			paths,
@@ -3904,6 +3918,15 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 			const body = statusText(latest, binding, meta.repository.provider, itemUrl(item.id), effect.note);
 			const id = await onIssue(c, meta, writer => upsertMarked(writer, statusMarker(item.id), body, old?.id));
 			await c.db.execute("INSERT OR REPLACE INTO issue_comment VALUES(1,?)", id);
+			return true;
+		}
+		case "issue_close": {
+			// Accepted with no change: nothing merged closes the issue, so the platform does, as completed.
+			const hub = await hostOf(c, meta);
+			const close = hub.host.closeIssue;
+			if (!close) return true;
+			const issue = issueNumber(codeHostIssue(meta)!);
+			await hub.withToken({ issues: "write" }, token => close(token, hub.owner, hub.name, issue));
 			return true;
 		}
 		case "issue_notice": {

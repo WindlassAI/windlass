@@ -651,35 +651,6 @@ test("with its questions answered, a one-implementer plan offers both of the web
 	assert.ok(!elements(post.full!.blocks).some(b => b.action_id === "revise"));
 });
 
-test("an approval block holds back approving the feature, as on the web, and says why", () => {
-	const block = "This repository runs no CI on pushes to feature branches.";
-	const ask = question({
-		kind: "plan_approval",
-		approvalBlock: block,
-		choices: [
-			{ id: "run_single", label: "Use the current session as one implementer" },
-			choice("revise"),
-			choice("give_up"),
-		],
-	});
-	const answered = plan({ questions: [] });
-	const post = planPost("i_1", ask, answered, url, words);
-	// One implementer needs no feature CI: the web offers it in the block's place.
-	assert.deepEqual(labelled(post.full!.blocks), [
-		["choice:run_single", "Approve: one agent", "primary"],
-		["revise", "Request changes", null],
-		["open", "Open in Windlass", null],
-	]);
-	assert.match(texts(post.full!.blocks), /no CI on pushes/);
-	const withApprove = { ...ask, choices: [choice("approve"), ...ask.choices] };
-	assert.ok(!slackChoices(withApprove, answered).some(c => c.id === "approve"));
-	// Where one implementer is what the question approves, the block holds it back too.
-	assert.deepEqual(
-		slackChoices(singleAsk({ approvalBlock: block }), answered).map(c => c.id),
-		["orchestrate_anyway"],
-	);
-});
-
 test("every choice Slack can show has a short label that Slack does not cut", () => {
 	const ids = Object.keys(CHOICES) as ChoiceId[];
 	// One question per choice: a message holds at most 25 buttons.
