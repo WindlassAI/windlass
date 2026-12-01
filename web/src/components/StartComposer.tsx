@@ -109,7 +109,9 @@ import {
 import { machineLabel } from "../lib/machines";
 
 import { ITEM_MODE_WORDS, orchestrateProblem } from "../lib/feature";
-import { runsOnMachine } from "../../../server/src/factory/resolve-run";
+import { gaveWayWords, runsOnMachine } from "../../../server/src/factory/resolve-run";
+import { payingAccount } from "../lib/connections-page";
+import { GaveWayLine } from "./GaveWayLine";
 
 function launchLimit(numbers: UsageNumbers | null, hostedNotice = false): { text: string; warn: boolean } | null {
 	if (numbers === null) return null;
@@ -640,8 +642,12 @@ export function StartComposer({
 				(usesAccountModels(harness) ? { effort: usedEffort } : { machineEffort: usedEffort })),
 		},
 		offered: windlassList,
+		// What pays, as the server's launch reads it: a saved model in another spelling runs only where it is paid.
+		paying: payerInputs && payingAccount(payerInputs),
 	};
 	const itemRun = item ? runOf(modelLayers, itemRole) : null;
+	// A saved model that does not run here, said in one line beside the model.
+	const gaveWayNote = itemRun ? gaveWayWords(itemRun) : null;
 	const planning = item && itemRole === "part" ? runOf(modelLayers, "planner") : null;
 
 	// Whether a sandbox can be made at the place now (for another agent on Hosted: one plans and keys reach).
@@ -1529,7 +1535,7 @@ export function StartComposer({
 		</p>
 	) : null;
 	const headerNotes =
-		[harnessProblem, windlassNote, quickNote, kept.note].some(Boolean) ||
+		[harnessProblem, windlassNote, quickNote, kept.note, gaveWayNote].some(Boolean) ||
 		connectInUse !== null ||
 		(!other && !!ignored.model);
 	// Nothing to say above the models: no header, so no empty band.
@@ -1548,7 +1554,7 @@ export function StartComposer({
 							</p>
 						),
 				)}
-				{[harnessProblem, kept.note, windlassNote, quickNote].map(
+				{[harnessProblem, kept.note, gaveWayNote, windlassNote, quickNote].map(
 					note =>
 						note && (
 							<p key={note} className="tone-warn" role="status">
@@ -2204,6 +2210,7 @@ export function StartComposer({
 					{kept.note}
 				</p>
 			) : null}
+			{itemRun ? <GaveWayLine run={itemRun} className="field-note tone-warn start-line-note" /> : null}
 			{orchestrateWarn ? (
 				<p className="field-note tone-warn start-line-note" role="status">
 					{orchestrateWarn}

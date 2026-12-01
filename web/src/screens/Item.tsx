@@ -1,3 +1,4 @@
+import { GaveWayLine } from "../components/GaveWayLine";
 import { filingSource, originIssue } from "../lib/origin";
 import {
 	MAX_NOTE_CHARS,
@@ -1179,6 +1180,7 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 					{partAgents.length > 0 ? `; parts built by ${partAgents.join(" and ")}` : ""}.
 				</p>
 			)}
+			{view.resolved ? <GaveWayLine run={view.resolved} /> : null}
 			{view.state === "working" && view.spent.turns === 0 && step?.turn === "started" && (
 				<p className="usage-note">
 					Spend is counted when the running turn ends. This step started {sandboxTime((now - step.startedAt) / 1000)}{" "}
