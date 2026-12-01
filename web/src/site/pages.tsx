@@ -11,7 +11,7 @@
  * to the rules.
  */
 import type { ReactElement } from "react";
-import { absolute, SITE_NAME, SITE_URL } from "./config";
+import { absolute, SHOW_PRICING, SITE_NAME, SITE_URL } from "./config";
 import {
 	AGENTS,
 	FACTORY_STEPS,
@@ -103,14 +103,19 @@ function landingMarkdown(): string {
 		"",
 		"A setup score of eight checks, instant and free; Finish setup drafts the contributor guides and skills as one reviewed pull request; the windlass/guides check flags guides that go out of date.",
 		"",
-		"## Pricing",
-		"",
-		...PLANS.map(
-			plan => `- **${plan.name}** (${plan.price}${plan.per ? `, ${plan.per}` : ""}): ${plan.points.join("; ")}.`,
-		),
-		"",
-		"Model usage is billed by your provider, on your own key.",
-		"",
+		// The plans are written only when the landing shows them, so llms.txt never quotes a price the page does not.
+		...(SHOW_PRICING
+			? [
+					"## Pricing",
+					"",
+					...PLANS.map(
+						plan => `- **${plan.name}** (${plan.price}${plan.per ? `, ${plan.per}` : ""}): ${plan.points.join("; ")}.`,
+					),
+					"",
+					"Model usage is billed by your provider, on your own key.",
+					"",
+				]
+			: []),
 		"## Questions",
 		"",
 		...FAQ.flatMap(item => [`### ${item.question}`, "", item.answer, ""]),

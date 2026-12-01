@@ -1,6 +1,6 @@
 /** The rules every public page is held to, and what the build writes for them (documents.ts). */
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SITE_URL } from "./config";
 import { FAQ } from "./content";
 import {
@@ -100,9 +100,32 @@ describe("the landing page", () => {
 		expect(body).toContain('href="/signin"');
 		// The words people read: an agent's logo is drawn with numbers of its own, which are no promise.
 		expect(body.replace(/<svg\b[\s\S]*?<\/svg>/g, "")).not.toMatch(
-			// Prices are the billing plans' own (content.ts PLANS, from server/src/billing/plans.ts).
-			/coming (soon|in)|20\d\d|customers|trusted by/i,
+			/coming (soon|in)|20\d\d|customers|trusted by|\$\d|per month|a month, or/i,
 		);
+	});
+
+	it("leaves pricing off the page, its bar and llms-full.txt unless the build turns it on", () => {
+		expect(body).not.toContain('id="pricing"');
+		expect(body).not.toContain('href="#pricing"');
+		expect(landing.markdown()).not.toMatch(/## Pricing|\$\d/);
+	});
+
+	it("shows the plans, linked from the bar and written for llms-full.txt, when VITE_WLP_SHOW_PRICING is 1", async () => {
+		vi.stubEnv("VITE_WLP_SHOW_PRICING", "1");
+		vi.resetModules();
+		try {
+			const pages = await import("./pages");
+			const priced = pages.PUBLIC_PAGES.find(page => page.path === "/");
+			if (!priced) throw new Error("no landing page");
+			const html = renderToStaticMarkup(priced.render());
+			expect(html).toContain('id="pricing"');
+			expect(html).toContain('href="#pricing"');
+			expect(html).toContain("$15");
+			expect(priced.markdown()).toContain("## Pricing");
+		} finally {
+			vi.unstubAllEnvs();
+			vi.resetModules();
+		}
 	});
 
 	it("names the app's entry for a signed-in visitor, and only there", () => {
