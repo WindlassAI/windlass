@@ -14,7 +14,7 @@ terminal coding agent, and is built on [Rivet Actors](https://www.rivet.dev/acto
 <details>
 <summary>More screenshots</summary>
 
-![Home: the composer and the agents that need you](docs/screenshots/home.png)
+![The Factory: the composer and what needs you](docs/screenshots/home.png)
 
 ![The agent asks before a command gets network access](docs/screenshots/question.png)
 
@@ -22,7 +22,7 @@ terminal coding agent, and is built on [Rivet Actors](https://www.rivet.dev/acto
 
 ![The changes an agent made, before they are published](docs/screenshots/diff.png)
 
-<img src="docs/screenshots/phone.png" alt="Home on a phone" width="320">
+<img src="docs/screenshots/phone.png" alt="The Factory on a phone" width="320">
 
 </details>
 

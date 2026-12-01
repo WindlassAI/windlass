@@ -1,33 +1,26 @@
 /**
- * The Agents home's rail and filters (lib/workspace.ts): repositories grouped by owner with their live
- * state, what each filter leaves, the rail's search, and the filters and the folded rail as a browser
- * remembers them, or does not.
+ * The Factory's rail (lib/workspace.ts): repositories grouped by owner with their live state, the rail's
+ * search, and what a browser remembers for the viewer, or does not.
  */
 import type { GithubId, ItemFeed, ItemSummary, SessionSummary } from "@contract";
 import { describe, expect, it } from "vitest";
 import {
-	NO_FILTERS,
 	activeRepositories,
-	filterCount,
 	itemStatus,
-	loadFilters,
 	loadOpenQuiet,
 	loadPinned,
 	loadRailFolded,
-	matchesItem,
-	matchesSession,
+	loadStartKind,
 	railBadge,
 	railOf,
 	railSections,
-	saveFilters,
 	saveOpenQuiet,
 	savePinned,
 	saveRailFolded,
+	saveStartKind,
 	togglePin,
 	searchRail,
 	sessionStatus,
-	toggleFilter,
-	type Filters,
 } from "./workspace";
 
 const repo = (id: number, owner: string, name: string) => ({
@@ -180,12 +173,14 @@ describe("the rail", () => {
 		});
 	});
 
-	it("with a filter on, lists only the repositories something matches, and the one shown whatever it has", () => {
-		const filters: Filters = { ...NO_FILTERS, status: ["needs"] };
-		const rail = railOf({ sessions, items, saved: [{ id: 7 as GithubId, name: "acme/old-pier" }], filters });
-		expect(rail.groups.flatMap(group => group.repositories.map(one => one.name))).toEqual(["harbor"]);
-		const kept = railOf({ sessions, items, saved: [], filters, keep: 3 as GithubId });
-		expect(kept.groups.flatMap(group => group.repositories.map(one => one.name))).toEqual(["harbor", "tide-tables"]);
+	it("lists the one shown whatever it has", () => {
+		const kept = railOf({
+			sessions: [],
+			items: [],
+			saved: [{ id: 3 as GithubId, name: "ada/tide-tables" }],
+			keep: 3 as GithubId,
+		});
+		expect(kept.groups.flatMap(group => group.repositories.map(one => one.name))).toEqual(["tide-tables"]);
 	});
 
 	it("puts the repositories with something running or asking in Active now, what asks first", () => {
@@ -209,8 +204,8 @@ describe("the rail", () => {
 	});
 });
 
-describe("the filters", () => {
-	it("say where a session and a work item stand", () => {
+describe("what is kept", () => {
+	it("says where a session and a work item stand", () => {
 		expect([
 			sessionStatus({ status: "running", lastOutcome: null }),
 			sessionStatus({ status: "waiting", lastOutcome: null }),
@@ -228,55 +223,13 @@ describe("the filters", () => {
 		]).toEqual(["running", "needs", "done", "failed", null, null]);
 	});
 
-	it("leave what matches every filter that is on, each any of its values", () => {
-		const claude = session("c", { harness: "claude", place: { kind: "machine", machineId: "nas" }, status: "running" });
-		expect(matchesSession(claude, NO_FILTERS)).toBe(true);
-		expect(matchesSession(claude, { ...NO_FILTERS, agent: ["claude", "codex"] })).toBe(true);
-		expect(matchesSession(claude, { ...NO_FILTERS, agent: ["windlass"] })).toBe(false);
-		expect(matchesSession(claude, { ...NO_FILTERS, place: ["machine:nas"], status: ["running"] })).toBe(true);
-		expect(matchesSession(claude, { ...NO_FILTERS, place: ["hosted"] })).toBe(false);
-		expect(matchesSession(claude, { ...NO_FILTERS, kind: ["item"] })).toBe(false);
-		const work = item("w", { agent: { harness: "codex" } as ItemSummary["agent"] });
-		expect(matchesItem(work, { ...NO_FILTERS, kind: ["item"], agent: ["codex"], status: ["running"] })).toBe(true);
-		expect(matchesItem(work, { ...NO_FILTERS, kind: ["agent"] })).toBe(false);
-		expect(matchesItem(item("x"), { ...NO_FILTERS, agent: ["windlass"] })).toBe(true);
-	});
-
-	it("turn one value on and off, and count what is on", () => {
-		const on = toggleFilter(toggleFilter(NO_FILTERS, "status", "needs"), "place", "hosted");
-		expect(on).toEqual({ ...NO_FILTERS, status: ["needs"], place: ["hosted"] });
-		expect(filterCount(on)).toBe(2);
-		expect(toggleFilter(on, "status", "needs").status).toEqual([]);
-	});
-
-	it("are remembered by the browser, and forgotten once none is on", () => {
+	it("keeps whether the composer starts an agent or files a work item, a work item where nothing is kept", () => {
 		const kept = storage();
-		const filters: Filters = { status: ["needs", "failed"], agent: ["claude"], place: ["machine:nas"], kind: ["item"] };
-		saveFilters(filters, kept);
-		expect(loadFilters(kept)).toEqual(filters);
-		saveFilters(NO_FILTERS, kept);
-		expect(kept.map.size).toBe(0);
-		expect(loadFilters(kept)).toEqual(NO_FILTERS);
-	});
-
-	it("drop what the browser kept that is not a filter, and start with none from a browser that keeps nothing", () => {
-		const kept = storage();
-		kept.map.set(
-			"wlp.workspace.filters",
-			JSON.stringify({
-				status: ["needs", "sleeping", 3],
-				agent: "claude",
-				place: ["hosted", "machine:", "elsewhere"],
-				kind: ["item", "item"],
-			}),
-		);
-		expect(loadFilters(kept)).toEqual({ status: ["needs"], agent: [], place: ["hosted"], kind: ["item"] });
-		kept.map.set("wlp.workspace.filters", "{not json");
-		expect(loadFilters(kept)).toEqual(NO_FILTERS);
-		const refusing = storage(true);
-		expect(loadFilters(refusing)).toEqual(NO_FILTERS);
-		expect(() => saveFilters({ ...NO_FILTERS, kind: ["agent"] }, refusing)).not.toThrow();
-		expect(loadFilters(null)).toEqual(NO_FILTERS);
+		expect(loadStartKind(kept)).toBe("item");
+		saveStartKind("agent", kept);
+		expect(loadStartKind(kept)).toBe("agent");
+		expect(loadStartKind(storage(true))).toBe("item");
+		expect(() => saveStartKind("agent", storage(true))).not.toThrow();
 	});
 
 	it("keep the rail folded or not", () => {

@@ -24,17 +24,23 @@ import {
 	type SetupProgress,
 } from "../../../server/src/factory/readiness";
 import { absoluteTime, percent, plural } from "../lib/format";
-import { ONBOARDING_STEPS, onboardingStage } from "../lib/repo-onboarding";
+import { ONBOARDING_STEPS, onboardingStage, TRUST_LEVELS, trustBlocker } from "../lib/repo-onboarding";
 import { linkProps } from "../lib/router";
-import type { RepositoryPage } from "../screens/Repository";
+import type { RepositoryPage } from "../state/repository";
 import { useApp, useAuth } from "../state/app";
 import { CheckIcon, CrossIcon, ExternalIcon, RingIcon } from "./Icons";
 import { Select } from "./ui";
 
-/** The trust levels a repository climbs once setup passes, lowest first. */
-const LEVELS = ["Ask first", "Small plans", "Full plans", "Proven"] as const;
-
-export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryPage; offersItems: boolean }) {
+/** `onRun`: a setup was started or run again, so the Factory's setup rows ask for its stage. */
+export function RepositorySetupChecks({
+	page,
+	offersItems,
+	onRun,
+}: {
+	page: RepositoryPage;
+	offersItems: boolean;
+	onRun(): void;
+}) {
 	const { client, explain } = useApp();
 	const auth = useAuth();
 	const [busy, setBusy] = useState<"offer" | "run" | "notes" | "weekly" | "guides" | CriterionId | number | null>(null);
@@ -88,6 +94,7 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 	const start = () =>
 		submit("run", async () => {
 			const next = await client.user(auth).runReadiness(page.id, selected);
+			onRun();
 			if (mounted.current) page.replace(next);
 		});
 	function fileButton(criterion: CriterionId | number, label: string) {
@@ -171,15 +178,6 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 			Run setup weekly
 		</label>
 	);
-	// Why agents still ask first once the guide is in: what is missing or not passing, one case each.
-	const trustBlocker = !view.saved.setup
-		? !view.saved.checks
-			? "Save a setup command and a check, then run setup again so agents can earn more trust here."
-			: "Save a setup command, then run setup again so agents can earn more trust here."
-		: !view.saved.checks
-			? "Save a check, such as the test command your CI runs, then run setup again so agents can earn more trust here."
-			: "Your saved setup command and checks have not both passed yet. Fix what fails, then run setup again so agents can earn more trust here.";
-
 	// While running, the steps before the reported one are done and the reported one spins; without a report, all wait.
 	const current = running && data.phase ? ONBOARDING_STEPS.findIndex(step => step.id === data.phase) : -1;
 	const steps = (state: "todo" | "running") => (
@@ -380,6 +378,7 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 				onClick={() =>
 					submit("run", async () => {
 						page.replace(await client.user(auth).runReadiness(page.id, selected, selectedAnswers));
+						onRun();
 						setAnswers({});
 					})
 				}
@@ -389,7 +388,7 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 		</div>
 	);
 
-	const levelIndex = report ? LEVELS.indexOf(report.level as (typeof LEVELS)[number]) : -1;
+	const levelIndex = report ? TRUST_LEVELS.indexOf(report.level as (typeof TRUST_LEVELS)[number]) : -1;
 	const finding = (id: CriterionId) => report?.findings.find(f => f.id === id);
 	const toFix = (report?.findings ?? []).filter(f => f.pass === false && f.id !== "setup" && f.id !== "checks");
 	const missing = (report?.findings ?? []).filter(f => f.pass === false && (f.id === "setup" || f.id === "checks"));
@@ -590,7 +589,7 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 										? "Guide merged; agents still ask first"
 										: "Guides up to date; agents still ask first"}
 							</h2>
-							<p>{levelIndex >= 0 ? report?.record.progress : trustBlocker}</p>
+							<p>{levelIndex >= 0 ? report?.record.progress : trustBlocker(view)}</p>
 						</div>
 						{levelIndex >= 0 ? (
 							<div className="rob-level" aria-label={`Trust level: ${report!.level}`}>
@@ -599,7 +598,7 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 									<strong>{report!.level}</strong>
 								</p>
 								<div className="rob-level-bar" aria-hidden="true">
-									{LEVELS.map((level, i) => (
+									{TRUST_LEVELS.map((level, i) => (
 										<span key={level} className={i <= levelIndex ? "on" : ""} />
 									))}
 								</div>

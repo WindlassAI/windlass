@@ -88,7 +88,7 @@ function DocsLink({
 
 /** The app's home, keeping `?mock=1` when there is one; plain "/" where there is no browser. */
 function appHref(): string {
-	return typeof location === "undefined" ? "/" : href({ name: "home" });
+	return typeof location === "undefined" ? "/" : href({ name: "factory" });
 }
 
 // ---- search --------------------------------------------------------------------------------------

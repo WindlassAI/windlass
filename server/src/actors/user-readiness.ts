@@ -1,7 +1,7 @@
 import type { ActorCron } from "rivetkit";
 import type { RawAccess } from "rivetkit/db";
 import { config } from "../config.js";
-import type { EnvironmentBuild, GithubId, RepositoryCheck } from "../contract.js";
+import type { EnvironmentBuild, GithubId, RepositoryCheck, RepositoryStage } from "../contract.js";
 import { environmentInputs, readEnvironments, sameInputs } from "../environments.js";
 import {
 	SETUP_PROGRESS,
@@ -12,7 +12,7 @@ import {
 	type RepositoryReadiness,
 	type SetupProgress,
 } from "../factory/readiness.js";
-import type { SetupDiagnosis } from "../repo-setup/types.js";
+import type { SetupDiagnosis, SetupPublication } from "../repo-setup/types.js";
 import { REVIEW_MS } from "../repo-setup/review.js";
 import { PUBLISH_RESERVE_MS } from "../repo-setup/publish.js";
 import type { SetupScan } from "../github/setup-checks.js";
@@ -208,9 +208,7 @@ export async function repositoryReadiness(
 		"SELECT judgment,error,diagnosis,phase,at FROM readiness WHERE project=? ORDER BY at DESC, rowid DESC LIMIT 1",
 		project,
 	);
-	const pending = !!attempt && !attempt.judgment && !attempt.error;
-	const running = pending && Date.now() - attempt.at < SETUP_LEASE_MS;
-	const runError = pending && !running ? "The setup check was interrupted." : (attempt?.error ?? null);
+	const { running, runError } = runOutcome(attempt, Date.now());
 	let latest = null;
 	if (inputs) {
 		const [last] = await db.execute<{ judgment: string; at: number }>(
@@ -245,10 +243,64 @@ export async function repositoryReadiness(
 		ciReadFailed: inputs?.ciReadFailed,
 		...(attempt?.diagnosis && { diagnosis: JSON.parse(attempt.diagnosis) as SetupDiagnosis }),
 		run: running ? "running" : attempt ? "finished" : "new",
-		phase: running ? (attempt.phase ?? null) : null,
+		phase: running ? (attempt?.phase ?? null) : null,
 		error: scanError ?? runError,
 		runError,
 	};
+}
+
+/**
+ * How a project's latest setup attempt stands: running while it holds the lease, and its error once it ended.
+ * An attempt that never wrote a result and lost its lease was interrupted.
+ */
+export function runOutcome(
+	attempt: { judgment: string | null; error: string | null; at: number } | undefined,
+	now: number,
+) {
+	const pending = !!attempt && !attempt.judgment && !attempt.error;
+	const running = pending && now - attempt.at < SETUP_LEASE_MS;
+	const runError = pending && !running ? "The setup check was interrupted." : (attempt?.error ?? null);
+	return { running, runError };
+}
+
+/**
+ * Every project's onboarding stage from its latest attempt and guide pull request alone, by the same rules and in the
+ * same order as `onboardingStage` (web/src/lib/repo-onboarding.ts) reads a repository view; a project at "new" is left out.
+ * No end time is stored, so a finished run counts from its start or from the guide pull request's last push.
+ */
+export async function onboardingStages(db: Db, now: number) {
+	const attempts = await db.execute<{
+		project: string;
+		at: number;
+		phase: SetupProgress | null;
+		judgment: string | null;
+		error: string | null;
+	}>(
+		"SELECT project,at,phase,judgment,error FROM (SELECT project,at,phase,judgment,error,row_number() OVER (PARTITION BY project ORDER BY at DESC, rowid DESC) AS n FROM readiness) WHERE n=1",
+	);
+	const published = await db.execute<{ project: string; result: string }>(
+		"SELECT project,result FROM setup_publication",
+	);
+	const pulls = new Map(published.map(row => [row.project, (JSON.parse(row.result) as SetupPublication).pull]));
+	const latest = new Map(attempts.map(attempt => [attempt.project, attempt]));
+	const projects = new Set([...latest.keys(), ...pulls.keys()]);
+	const stages = [...projects].flatMap((project): (Omit<RepositoryStage, "id" | "name"> & { project: string })[] => {
+		const attempt = latest.get(project);
+		const { running, runError } = runOutcome(attempt, now);
+		if (running && attempt)
+			return [{ project, stage: "running", step: attempt.phase, since: attempt.at, pull: null, error: null }];
+		const pull = pulls.get(project);
+		const link = pull ? { number: pull.number, url: pull.url } : null;
+		if (pull?.state === "open" || pull?.state === "draft")
+			return [{ project, stage: "review", step: null, since: pull.pushedAt, pull: link, error: null }];
+		if (!attempt) return [];
+		const since = Math.max(attempt.at, pull?.pushedAt ?? 0);
+		if (runError) return [{ project, stage: "failed", step: null, since, pull: null, error: runError }];
+		if (pull?.state === "closed") return [{ project, stage: "closed", step: null, since, pull: link, error: null }];
+		return [{ project, stage: "ready", step: null, since, pull: null, error: null }];
+	});
+	// The newest first, so the rows keep their places from one ask to the next.
+	return stages.sort((a, b) => b.since - a.since || a.project.localeCompare(b.project, "en", { numeric: true }));
 }
 
 export async function claimAssessment(db: Db, project: string, session: string, now: number): Promise<boolean> {

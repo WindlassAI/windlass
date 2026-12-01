@@ -44,7 +44,7 @@ import { hostedItemAgentProblem, sessionAgentProblem } from "../lib/availability
 import { workspaceNetwork } from "../lib/machines";
 import { chatgptPlanUsable, connectionsOf } from "../lib/connections";
 import { applyOffers, offered, type OfferRow } from "../../../server/src/factory/readiness-track";
-import { SETUP_PROGRESS, setupReport } from "../../../server/src/factory/readiness";
+import { SETUP_PROGRESS, setupReport, type SetupProgress } from "../../../server/src/factory/readiness";
 import type { SetupDiagnosis } from "../../../server/src/repo-setup/types";
 import { mockEnvironments, mockRebuild, mockSchedule } from "./mock-environments";
 import { initialSessionModes, profileFor } from "../../../server/src/sandbox/profiles.js";
@@ -147,6 +147,7 @@ import {
 	type RepositoryView,
 	type SandboxProfile,
 	type SavedRepository,
+	type RepositoryStage,
 	type SessionRepository,
 	type SessionServer,
 	type SessionServers,
@@ -1125,6 +1126,20 @@ function mockConnectCode(userCode: string): void {
 
 type SavedDefaults = AccountDefaults & { updatedAt: number };
 
+/** `running` while a setup run plays (a few seconds at the mock's pace); `finished` once one has. */
+interface MockAssessment {
+	at: number;
+	finished: boolean;
+	weekly: boolean;
+	running?: boolean;
+	runningSince?: number;
+	/** A run held on one step instead of walking through them. */
+	phase?: SetupProgress;
+	/** The run ended with this error (RepositoryReadiness.runError). */
+	error?: string;
+	diagnosis?: SetupDiagnosis;
+}
+
 interface World {
 	offers: Map<GithubId, OfferRow[]>;
 	planConnected: boolean;
@@ -1134,20 +1149,7 @@ interface World {
 	planAddedAt: number;
 	guideChecks: Map<GithubId, RepositoryView["guideCheck"]>;
 	knowledge: Map<GithubId, RepositoryView["knowledge"]>;
-	/** `running` while a setup run plays (a few seconds at the mock's pace); `finished` once one has. */
-	readiness: Map<
-		GithubId,
-		{
-			at: number;
-			finished: boolean;
-			weekly: boolean;
-			running?: boolean;
-			runningSince?: number;
-			/** The run ended with this error (RepositoryReadiness.runError). */
-			error?: string;
-			diagnosis?: SetupDiagnosis;
-		}
-	>;
+	readiness: Map<GithubId, MockAssessment>;
 	profile: UserProfile;
 	sessions: Map<string, MockSession>;
 	feeds: Set<UserFeed>;
@@ -4693,6 +4695,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				files: ["AGENTS.md", "src/flags/AGENTS.md", ".agents/skills/add-flag/SKILL.md"],
 			},
 		});
+		// The setup runs below read the repositories' names from GitHub, as the server's runs do.
+		world.names.set(7108, "acme/charts");
+		world.names.set(7109, "acme/harbor-infrastructure");
 		// acme/charts's setup was refused: nothing on the account pays for its agent on Hosted, so no guide was written.
 		world.readiness.set(7108, {
 			at: start - 2 * HOUR,
@@ -4718,6 +4723,33 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				},
 				files: ["AGENTS.md"],
 			},
+		});
+		// ada/tide-tables finished setup three hours ago and its guide pull request waits for review.
+		world.readiness.set(7102, { at: start - 3 * HOUR, finished: true, weekly: false });
+		world.knowledge.set(7102, {
+			notes: [],
+			publication: {
+				pull: {
+					number: 42,
+					url: "https://github.com/ada/tide-tables/pull/42",
+					state: "open",
+					title: "Add repository guides",
+					branch: "windlass/repo-setup-20261201",
+					base: "main",
+					pushedAt: start - 3 * HOUR,
+					verified: "",
+				},
+				files: ["AGENTS.md", "src/tides/AGENTS.md"],
+			},
+		});
+		// acme/lighthouse-docs is setting up, held on its third step: nothing finishes it.
+		world.readiness.set(7103, {
+			at: start - 6 * MINUTE,
+			finished: false,
+			weekly: false,
+			running: true,
+			runningSince: start - 6 * MINUTE,
+			phase: "learn",
 		});
 		// And four secrets, under names that look like credentials and names that do not.
 		world.secrets.set(
@@ -5049,6 +5081,26 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		};
 	}
 
+	function runOf(assessment: MockAssessment | undefined) {
+		const run: RepositoryView["readiness"]["run"] = assessment?.running
+			? "running"
+			: assessment?.finished
+				? "finished"
+				: "new";
+		// A playing run walks through the steps evenly over its few seconds, unless it is held on one.
+		const phase = assessment?.running
+			? (assessment.phase ??
+				SETUP_PROGRESS[
+					Math.min(
+						SETUP_PROGRESS.length - 1,
+						Math.floor((now() - (assessment.runningSince ?? now())) / (2000 * Math.max(pace, 0.001))),
+					)
+				]!)
+			: null;
+		const runError = assessment?.running ? null : (assessment?.error ?? null);
+		return { run, phase, error: runError, runError };
+	}
+
 	function repositoryViewOf(world: World, repositoryId: GithubId): RepositoryView {
 		const approvals = new Map<string, RepositoryApproval>();
 		const mine = world.approvals
@@ -5134,18 +5186,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				latest,
 				switchNote: policy.switchNote,
 				weekly: assessment?.weekly ?? false,
-				run: assessment?.running ? "running" : assessment?.finished ? "finished" : "new",
-				// A playing run walks through the four steps evenly over its few seconds.
-				phase: assessment?.running
-					? SETUP_PROGRESS[
-							Math.min(
-								SETUP_PROGRESS.length - 1,
-								Math.floor((now() - (assessment.runningSince ?? now())) / (2000 * Math.max(pace, 0.001))),
-							)
-						]!
-					: null,
-				error: assessment?.running ? null : (assessment?.error ?? null),
-				runError: assessment?.running ? null : (assessment?.error ?? null),
+				...runOf(assessment),
 				...(assessment?.diagnosis && { diagnosis: assessment.diagnosis }),
 			},
 			defaults: policy.defaults,
@@ -7182,6 +7223,34 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 							(a.name ?? "").localeCompare(b.name ?? "") ||
 							String(a.id).localeCompare(String(b.id), "en", { numeric: true }),
 					);
+			},
+			async repositoryStages(): Promise<RepositoryStage[]> {
+				await latency(200);
+				if (options.repoSetup === false) return [];
+				const current = world();
+				const ids = new Set([...current.readiness.keys(), ...current.knowledge.keys()]);
+				// The same rules, in the same order, as onboardingStage reads a view (web/src/lib/repo-onboarding.ts).
+				const stages = [...ids].flatMap((id): RepositoryStage[] => {
+					const assessment = current.readiness.get(id);
+					const { run, phase, runError } = runOf(assessment);
+					const pull = current.knowledge.get(id)?.publication?.pull;
+					const link = pull ? { number: pull.number, url: pull.url } : null;
+					const row = { id, name: repositoryNameOf(current, id), step: null, pull: null, error: null };
+					if (assessment && run === "running")
+						return [{ ...row, stage: "running", step: phase, since: assessment.runningSince ?? assessment.at }];
+					if (pull?.state === "open" || pull?.state === "draft")
+						return [{ ...row, stage: "review", since: pull.pushedAt, pull: link }];
+					if (!assessment || run === "new") return [];
+					// A finished run's `at` is when it finished; a later push to its guide moves it on, as on the server.
+					const since = Math.max(assessment.at, pull?.pushedAt ?? 0);
+					if (runError) return [{ ...row, stage: "failed", since, error: runError }];
+					if (pull?.state === "closed") return [{ ...row, stage: "closed", since, pull: link }];
+					return [{ ...row, stage: "ready", since }];
+				});
+				// The newest first, as the server orders them.
+				return stages.sort(
+					(a, b) => b.since - a.since || String(a.id).localeCompare(String(b.id), "en", { numeric: true }),
+				);
 			},
 			async githubConnect(page: string): Promise<{ url: string }> {
 				await latency(420);

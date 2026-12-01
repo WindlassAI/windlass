@@ -321,25 +321,7 @@
 	font-size: var(--text-13);
 	text-decoration: none;
 }
-.item-run {
-	display: grid;
-	gap: 6px;
-}
-.item-run .field-note {
-	margin: 0;
-}
-.item-run-change {
-	display: grid;
-	gap: 14px;
-	padding: 14px;
-	border: 1px solid var(--line);
-	border-radius: var(--r-control);
-	background: var(--bg-sunk);
-}
-/* The grid's gap already separates the agent choice from the model above it. */
-.item-run-change > .harness-pick {
-	margin-top: 0;
-}
+
 .start-run {
 	display: grid;
 	gap: 4px;

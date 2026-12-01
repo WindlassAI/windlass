@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
- * The Factory page against the mock: its address and the bar's "Agents · Factory" with the count of
- * what asks, its groups and filters, filing a work item from it without leaving, the first visit, and
- * a deployment without the second review.
+ * The Factory against the mock: its address and the bar's "Factory" with the count of what asks, its
+ * groups and filters with the user's own agents among the work items, filing a work item from it without
+ * leaving, the first visit, and deployments without work items or the second review.
  */
 import {
 	ITEM_FEED_ENDED,
@@ -20,7 +20,7 @@ import { createMockClient, type MockClient, type MockOptions } from "../api/mock
 import { withChatgpt } from "../test/connected";
 import { App } from "../App";
 import { saveAuth } from "../lib/authStore";
-import { parseRoute } from "../lib/router";
+import { navigate, parseRoute } from "../lib/router";
 import { filterItems } from "./Factory";
 import { AppProvider } from "../state/app";
 
@@ -40,6 +40,13 @@ window.matchMedia ??= ((query: string) => ({
 	removeListener() {},
 	dispatchEvent: () => false,
 })) as typeof window.matchMedia;
+// jsdom has no modal dialogs: the question before an agent is deleted opens one.
+HTMLDialogElement.prototype.showModal ??= function () {
+	this.open = true;
+};
+HTMLDialogElement.prototype.close ??= function () {
+	this.open = false;
+};
 
 const ada: AuthResult = {
 	token: "mock:user:u_ada:ada@example.com",
@@ -75,10 +82,11 @@ async function settle(steps = 14): Promise<void> {
 		await act(async () => void (await new Promise(resolve => setTimeout(resolve, 2))));
 }
 
-/** Signs in to a mock set up by `options` and shows the app at `path`. */
-async function show(path: string, options: MockOptions = {}): Promise<void> {
+/** Signs in to a mock set up by `options` and shows the app at `path`; `chatgpt` false connects nothing that pays. */
+async function show(path: string, options: MockOptions = {}, chatgpt = true): Promise<void> {
 	history.replaceState(null, "", path);
-	client = withChatgpt(createMockClient({ pace: 0, origin: "http://localhost:5173", ...options }));
+	const made = createMockClient({ pace: 0, origin: "http://localhost:5173", ...options });
+	client = chatgpt ? withChatgpt(made) : made;
 	const user = client.user.bind(client);
 	(client as { user: (auth: AuthResult) => UserApi }).user = who => {
 		const api = user(who);
@@ -108,10 +116,14 @@ const groups = () =>
 		.filter(group => !group.closest("[hidden]"))
 		.map(group => ({
 			name: group.querySelector(".agent-group-name")?.textContent ?? "",
-			titles: [...group.querySelectorAll(".agent-title")].map(title => title.firstChild?.textContent ?? ""),
+			titles: [...group.querySelectorAll(".item-row:not(.setup-row) .agent-title")].map(
+				title => title.firstChild?.textContent ?? "",
+			),
 		}));
 const rows = () =>
-	[...host.querySelectorAll(".factory-group .item-row")].filter(row => !row.closest("[hidden]")) as HTMLElement[];
+	[...host.querySelectorAll(".factory-group .item-row:not(.setup-row)")].filter(
+		row => !row.closest("[hidden]"),
+	) as HTMLElement[];
 const field = () => host.querySelector(".start textarea") as HTMLTextAreaElement;
 /** The start composer's pill of a picker, by its name ("repo", "where", "agent", "mode", "criteria"). */
 const pill = (name: string) => host.querySelector(`.start [data-picker="${name}"]`) as HTMLButtonElement | null;
@@ -125,6 +137,11 @@ async function openRepo(): Promise<void> {
 }
 const button = (words: string) =>
 	[...host.querySelectorAll("button")].find(candidate => candidate.textContent === words) as HTMLButtonElement;
+/** The fold of the ended ones: "Show 5 ended items", and after them how many agents ended, where any did. */
+const endedFold = (items: number) =>
+	[...host.querySelectorAll("button")].find(candidate =>
+		candidate.textContent?.startsWith(`Show ${items} ended item`),
+	) as HTMLButtonElement;
 
 function write(text: string, into: HTMLTextAreaElement = field()): void {
 	act(() => {
@@ -158,53 +175,75 @@ async function filter(label: string, choice: string): Promise<void> {
 	await settle(4);
 }
 
+/** The user's own agents that wait for an answer and the setups whose guide waits for review, as the mock has them. */
+async function waiting(): Promise<number> {
+	const agents = (await client.user(ada).listSessions()).filter(
+		session => !session.item && session.status === "waiting",
+	).length;
+	const setups = (await client.user(ada).repositoryStages()).filter(stage => stage.stage === "review").length;
+	return agents + setups;
+}
+
 describe("the Factory page's address and the bar's tabs", () => {
-	it("is at /factory, with Agents · Factory in the bar and the count of the items that ask", async () => {
-		await show("/factory");
-		const asking = (await listed()).filter(item => item.question !== null).length;
-		expect(asking).toBeGreaterThan(0);
+	it("is at /, with no Agents tab in the bar and the count of what asks beside Factory, as its header says it", async () => {
+		await show("/");
+		const items = (await listed()).filter(item => item.question !== null).length;
+		expect(items).toBeGreaterThan(0);
+		const asking = items + (await waiting());
+		expect(host.querySelector(".factory-fact-needs")?.textContent).toBe(`${asking} need you`);
 		expect(host.querySelector("h1")?.textContent).toBe("Factory");
-		expect(tab("Agents")?.getAttribute("href")).toBe("/");
+		expect(tab("Agents")).toBeUndefined();
+		expect(tab("Factory")?.getAttribute("href")).toBe("/");
 		expect(tab("Factory")?.getAttribute("aria-current")).toBe("page");
 		expect(tab("Factory")?.textContent).toBe(`Factory · ${asking} need you`);
 		expect(document.title).toBe(`(${asking}) Factory · Windlass`);
-		// To Home by its tab, where the count stays.
-		await act(async () => tab("Agents")?.click());
-		await settle();
-		expect(location.pathname).toBe("/");
-		expect(tab("Agents")?.getAttribute("aria-current")).toBe("page");
-		expect(tab("Factory")?.textContent).toBe(`Factory · ${asking} need you`);
+	});
+
+	it("counts what else waits for the user, not only the items, as the header does (lib/agent-lanes.test.ts has the agents)", async () => {
+		await show("/", { items: "none" });
+		const asking = await waiting();
+		expect(asking).toBeGreaterThan(0);
+		const words = `${asking} ${asking === 1 ? "needs" : "need"} you`;
+		expect(tab("Factory")?.textContent).toBe(`Factory · ${words}`);
+		expect(host.querySelector(".factory-fact-needs")?.textContent).toBe(words);
+		expect(document.title).toBe(`(${asking}) Factory · Windlass`);
 	});
 
 	it("says no count when nothing asks", async () => {
-		await show("/factory", { items: "none" });
+		await show("/", { items: "none", fresh: true });
 		expect(tab("Factory")?.textContent).toBe("Factory");
 	});
 
-	it("is not found, and has no tab, where the deployment offers no work items", async () => {
-		await show("/factory", { items: "off" });
-		expect(host.textContent).toContain("Nothing at this address");
-		expect(tab("Factory")).toBeUndefined();
+	it("lists the agents alone, with no switch to a work item, where the deployment offers no work items", async () => {
+		await show("/", { items: "off" });
+		expect(host.querySelector("h1")?.textContent).toBe("Factory");
+		expect(tab("Factory")?.getAttribute("aria-current")).toBe("page");
+		expect(host.querySelector(".factory-start-kind")).toBeNull();
+		expect(field().placeholder).toBe("What should an agent do?");
+		expect(host.querySelector(".factory-facts")?.textContent).not.toContain("work item");
+		expect(host.querySelectorAll("li.agent-row-session").length).toBeGreaterThan(0);
+		expect(rows()).toEqual([]);
+		// A work item's page is still not found.
 		act(() => root?.unmount());
 		root = null;
 		client.dispose();
-		await show("/", { items: "off" });
-		expect(host.querySelector("h1")?.textContent).toBe("Agents");
-		expect(tab("Factory")).toBeUndefined();
+		await show("/items/i1", { items: "off" });
+		expect(host.textContent).toContain("Nothing at this address");
 	});
 
 	it("reads its filters from the address, and writes them back", () => {
-		expect(parseRoute("/factory", "?repository=7101&from=github")).toEqual({
+		expect(parseRoute("/", "?repository=7101&from=github")).toEqual({
 			name: "factory",
 			repository: 7101,
 			from: "github",
 		});
-		expect(parseRoute("/factory", "?repository=x&from=email")).toEqual({ name: "factory" });
-		expect(parseRoute("/factory/")).toEqual({ name: "factory" });
+		expect(parseRoute("/", "?repository=x&from=email")).toEqual({ name: "factory" });
+		expect(parseRoute("/", "?repository=none")).toEqual({ name: "factory", none: true });
+		expect(parseRoute("/")).toEqual({ name: "factory" });
 	});
 
 	it("names a GitLab project by its key, so it never shares a GitHub repository's id", () => {
-		expect(parseRoute("/factory", "?repository=gitlab%3A7101")).toEqual({ name: "factory", repository: "gitlab:7101" });
+		expect(parseRoute("/", "?repository=gitlab%3A7101")).toEqual({ name: "factory", repository: "gitlab:7101" });
 		const on = (provider: "github" | "gitlab", id: string) =>
 			({ id, source: "web", repository: { provider, id: 7101, owner: "acme", name: "harbor" } }) as ItemSummary;
 		const list = [on("github", "i1"), on("gitlab", "i2")];
@@ -215,11 +254,17 @@ describe("the Factory page's address and the bar's tabs", () => {
 
 describe("the Factory page's groups and filters", () => {
 	it("groups every item across repositories by what its person must do, the ended ones folded", async () => {
-		await show("/factory");
+		await show("/");
 		const all = await listed();
 		const names = (items: ItemSummary[]) => items.map(item => item.title).sort();
 		const shown = groups();
-		expect(shown.map(group => group.name)).toEqual(["Needs you", "Ready for you", "In progress", "Drafts"]);
+		expect(shown.map(group => group.name)).toEqual([
+			"Needs you",
+			"Ready for you",
+			"In progress",
+			"Recent agents",
+			"Drafts",
+		]);
 		const of = (name: string) => (shown.find(group => group.name === name)?.titles ?? []).slice().sort();
 		const asking = all.filter(item => item.question !== null);
 		expect(of("Needs you")).toEqual(names(asking));
@@ -238,20 +283,20 @@ describe("the Factory page's groups and filters", () => {
 		// The ended ones, folded until asked for.
 		const ended = rest.filter(item => ["done", "failed", "cancelled"].includes(item.state));
 		expect(ended.length).toBeGreaterThan(0);
-		act(() => button(`Show ${ended.length} ended items`).click());
+		act(() => endedFold(ended.length).click());
 		await settle();
 		expect(groups().at(-1)).toMatchObject({ name: "Ended" });
 		expect((groups().at(-1)?.titles ?? []).slice().sort()).toEqual(names(ended));
 	});
 
 	it("reads the ended ones from the server a page at a time, and starts again under a filter", async () => {
-		await show("/factory", { items: "many" });
+		await show("/", { items: "many" });
 		const all = await listed();
 		const ended = all.filter(item => item.question === null && ["done", "failed", "cancelled"].includes(item.state));
 		expect(ended.length).toBeGreaterThan(2 * ITEM_PAGE_DEFAULT);
 		// Nothing is asked of the server until they are unfolded.
 		expect(paged).toEqual([]);
-		act(() => button(`Show ${ended.length} ended items`).click());
+		act(() => endedFold(ended.length).click());
 		await settle();
 		const endedRows = () => groups().find(group => group.name === "Ended")?.titles ?? [];
 		const byFiling = ended.slice().sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1));
@@ -279,7 +324,7 @@ describe("the Factory page's groups and filters", () => {
 	});
 
 	it("shows a row's verdict, CI, second review, pull request and issue", async () => {
-		await show("/factory");
+		await show("/");
 		const ready = (await listed()).find(
 			item =>
 				item.state === "review" && item.review?.state === "filed" && item.verdict?.ci === "passed" && item.pullRequest,
@@ -302,10 +347,10 @@ describe("the Factory page's groups and filters", () => {
 	});
 
 	it("filters by repository and by where an item came from, in the address", async () => {
-		await show("/factory");
+		await show("/");
 		const all = await listed();
 		await filter("repo", "acme/harbor");
-		expect(location.pathname).toBe("/factory");
+		expect(location.pathname).toBe("/");
 		expect(new URLSearchParams(location.search).get("repository")).toBe("7101");
 		const harbor =
 			all.filter(
@@ -335,7 +380,7 @@ describe("the Factory page's groups and filters", () => {
 	});
 
 	it("opens filtered from a link, and says when nothing matches", async () => {
-		await show("/factory?repository=7101&from=web");
+		await show("/?repository=7101&from=web");
 		expect(rows().length).toBeGreaterThan(0);
 		expect(
 			rows().every(
@@ -348,9 +393,9 @@ describe("the Factory page's groups and filters", () => {
 		act(() => root?.unmount());
 		root = null;
 		client.dispose();
-		await show("/factory?repository=999");
-		expect(host.textContent).toContain("No work item matches.");
-		await act(async () => button("Show them all").click());
+		await show("/?repository=999");
+		expect(host.textContent).toContain("Nothing here matches.");
+		await act(async () => button("Show everything").click());
 		await settle(4);
 		expect(location.search).toBe("");
 		expect(rows().length).toBeGreaterThan(0);
@@ -363,14 +408,14 @@ describe("the live feed's ended items beyond its first page", () => {
 		list.slice().sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1));
 
 	it("dates the Factory's ended rows by when each was filed, the order they stand in", async () => {
-		await show("/factory", { items: "many" });
+		await show("/", { items: "many" });
 		const ended = byFiling((await listed()).filter(item => item.question === null && isEnded(item)));
-		act(() => button(`Show ${ended.length} ended items`).click());
+		act(() => endedFold(ended.length).click());
 		await settle();
 		const dates = [
 			...([...host.querySelectorAll(".factory-group")]
 				.find(group => group.querySelector(".agent-group-name")?.textContent === "Ended")
-				?.querySelectorAll(".agent-time") ?? []),
+				?.querySelectorAll(".item-row .agent-time") ?? []),
 		];
 		expect(dates.length).toBe(ITEM_PAGE_DEFAULT);
 		const first = ended[0] as ItemSummary;
@@ -385,7 +430,7 @@ describe("the live feed's ended items beyond its first page", () => {
 	});
 
 	it("an ended item's page says when it was filed and when it ended", async () => {
-		await show("/factory", { items: "many" });
+		await show("/", { items: "many" });
 		const one = (await listed()).find(item => isEnded(item) && item.endedAt !== undefined) as ItemSummary;
 		const open = (await listed()).find(item => !isEnded(item)) as ItemSummary;
 		const headerTimes = async (id: string) => {
@@ -410,8 +455,8 @@ describe("the live feed's ended items beyond its first page", () => {
 		expect(active[0]?.textContent).toMatch(/^filed .+/);
 	});
 
-	it("on a repository's Work items tab: the fold is said from the counts, and unfolded reads a page at a time", async () => {
-		await show("/repositories/7101/items", { items: "many" });
+	it("filtered to a repository: the fold is said from the counts, and unfolded reads a page at a time", async () => {
+		await show("/?repository=7101", { items: "many" });
 		const ended = byFiling(
 			(await listed()).filter(item => !item.parent && item.repository.id === 7101 && isEnded(item)),
 		);
@@ -424,19 +469,14 @@ describe("the live feed's ended items beyond its first page", () => {
 			.filter(state => of(state) > 0)
 			.map(state => `${of(state)} ${state}`)
 			.join(", ");
-		const section = () => host.querySelector('section[aria-labelledby="repo-items"]') as HTMLElement;
-		expect(section().querySelector(".items-fold")?.textContent).toContain(words);
+		expect(host.querySelector(".factory-fold")?.textContent).toContain(words);
 		expect(paged).toEqual([]);
-		act(() => button(`Show ${ended.length} ended items`).click());
+		act(() => endedFold(ended.length).click());
 		await settle();
-		const endedRows = () =>
-			[...section().querySelectorAll(".items-group")]
-				.find(group => group.querySelector(".items-group-head")?.firstChild?.textContent === "Ended")
-				?.querySelectorAll(".agent-title") ?? [];
-		const titles = () => [...endedRows()].map(title => title.firstChild?.textContent ?? "");
+		const titles = () => groups().find(group => group.name === "Ended")?.titles ?? [];
 		expect(paged).toEqual([{ ended: true, before: null, limit: ITEM_PAGE_DEFAULT, repository: 7101, source: null }]);
 		expect(titles()).toEqual(ended.slice(0, ITEM_PAGE_DEFAULT).map(item => item.title));
-		expect(section().textContent).toContain(`${ITEM_PAGE_DEFAULT} of ${ended.length}`);
+		expect(host.textContent).toContain(`${ITEM_PAGE_DEFAULT} of ${ended.length}`);
 		act(() => button(`Show ${ITEM_PAGE_DEFAULT} more`).click());
 		await settle();
 		const last = ended[ITEM_PAGE_DEFAULT - 1] as ItemSummary;
@@ -460,7 +500,7 @@ describe("the live feed's ended items beyond its first page", () => {
 		const older = feed.counts.ended - feed.ended.length;
 		const note = host.querySelector(".factory-cost-older") as HTMLElement;
 		expect(note.textContent).toBe(`And ${older} older ended items, listed under Ended on the Factory page.`);
-		expect(note.querySelector("a")?.getAttribute("href")).toBe("/factory");
+		expect(note.querySelector("a")?.getAttribute("href")).toBe("/");
 	});
 
 	it("on the usage page: what each item added to your bills, or that your plans carried it, and the listed items' total", async () => {
@@ -482,7 +522,7 @@ describe("the live feed's ended items beyond its first page", () => {
 
 describe("filing a work item from the Factory page", () => {
 	it("files it with the composer on Work item, started, and stays: the row comes in through the live list", async () => {
-		await show("/factory");
+		await show("/");
 		const before = (await listed()).length;
 		write("Add the tests command to the README\nSay how to run the unit tests, with its command.");
 		expect(host.querySelector<HTMLInputElement>(".start-title input")?.value).toBe(
@@ -516,7 +556,7 @@ describe("filing a work item from the Factory page", () => {
 			repository: { branch: "main" },
 		});
 		expect(filed[0]?.idempotencyKey).toBeTruthy();
-		expect(location.pathname).toBe("/factory");
+		expect(location.pathname).toBe("/");
 		expect(field().value).toBe("");
 		expect(host.querySelector(".start-criteria-list")).toBeNull();
 		expect(host.querySelector(".start-filed")?.textContent).toBe(
@@ -527,7 +567,7 @@ describe("filing a work item from the Factory page", () => {
 	});
 
 	it("files the effort chosen with the item's agent and model", async () => {
-		await show("/factory");
+		await show("/");
 		act(() => (pill("agent") as HTMLButtonElement).click());
 		act(() => (pop()?.querySelector('[data-value="windlass:gpt-6.1-sol"]') as HTMLElement).click());
 		act(() => (pill("effort") as HTMLButtonElement).click());
@@ -549,7 +589,7 @@ describe("filing a work item from the Factory page", () => {
 	});
 
 	it("files a draft from the line under it, into Drafts", async () => {
-		await show("/factory");
+		await show("/");
 		write("Rename the tide table columns again");
 		act(() => (host.querySelector(".ui-split-more") as HTMLButtonElement).click());
 		await act(async () =>
@@ -572,7 +612,7 @@ describe("filing a work item from the Factory page", () => {
 	});
 
 	it("files nothing without a repository, and says so", async () => {
-		await show("/factory", { items: "none", github: false });
+		await show("/", { items: "none", github: false });
 		write("Add a health check");
 		await act(
 			async () =>
@@ -586,7 +626,7 @@ describe("filing a work item from the Factory page", () => {
 	});
 
 	it("has the same tray as the Agents page: agent, effort, where (the place and the repository), options and File, on one line", async () => {
-		await show("/factory");
+		await show("/");
 		const tray = host.querySelector(".start-tools") as HTMLElement;
 		expect([...tray.querySelectorAll("[data-picker]")].map(control => (control as HTMLElement).dataset.picker)).toEqual(
 			["agent", "effort", "where", "options"],
@@ -600,14 +640,14 @@ describe("filing a work item from the Factory page", () => {
 
 describe("the screenshots of a work item's repository", () => {
 	it("are said in the repository's picker once one is chosen, with the way to its setting", async () => {
-		await show("/factory", { items: "none", github: false });
+		await show("/", { items: "none", github: false });
 		await openRepo();
 		expect(pop()).not.toBeNull();
 		expect(document.querySelector(".start-shots")).toBeNull();
 		act(() => root?.unmount());
 		root = null;
 		client.dispose();
-		await show("/factory");
+		await show("/");
 		await openRepo();
 		await settle();
 		const note = document.querySelector(".start-shots") as HTMLElement;
@@ -617,22 +657,25 @@ describe("the screenshots of a work item's repository", () => {
 });
 
 describe("the Factory page's first visit", () => {
-	it("says what the factory does in three sentences under the composer, the GitHub label among them", async () => {
-		await show("/factory", { items: "none" });
+	it("says what the Factory does under the composer, the GitHub label among them, once the setup is put off", async () => {
+		localStorage.setItem("wlp.onboarding.u_ada", JSON.stringify({ step: 1, repository: null, dismissed: true }));
+		await show("/", { fresh: true, items: "none" });
 		const empty = host.querySelector(".factory-empty") as HTMLElement;
-		expect(empty.querySelector("h2")?.textContent).toBe("No work items yet");
+		expect(empty.querySelector("h2")?.textContent).toBe("Nothing here yet");
 		const text = empty.querySelector("p")?.textContent ?? "";
-		expect(text.split(/(?<=\.)\s+/)).toHaveLength(3);
+		expect(text.split(/(?<=\.)\s+/)).toHaveLength(4);
+		expect(text).toContain("Choose Agent above");
 		expect(text).toContain("labelling a GitHub issue windlass");
 		expect(empty.querySelector("code")?.textContent).toBe("windlass");
 		expect(host.querySelector(".start textarea")).not.toBeNull();
 		expect(host.querySelector(".factory-filters")).toBeNull();
+		localStorage.clear();
 	});
 });
 
 describe("a deployment without the second review", () => {
 	it("says so once under the heading, and no row has a word of it", async () => {
-		await show("/factory", { reviewer: false });
+		await show("/", { reviewer: false });
 		expect(host.querySelector(".factory-reviewer-off")?.textContent).toBe(
 			"No second review on this deployment: the verdict rests on CI and your checks.",
 		);
@@ -645,12 +688,12 @@ describe("a deployment without the second review", () => {
 	});
 
 	it("says it before any item exists", async () => {
-		await show("/factory", { reviewer: false, items: "none" });
+		await show("/", { reviewer: false, items: "none" });
 		expect(host.querySelector(".factory-reviewer-off")).not.toBeNull();
 	});
 
 	it("says nothing of it where the reviewer is on, and the rows keep its word", async () => {
-		await show("/factory");
+		await show("/");
 		expect(host.querySelector(".factory-reviewer-off")).toBeNull();
 		expect(host.querySelectorAll(".item-row-review").length).toBeGreaterThan(0);
 	});
@@ -668,7 +711,7 @@ describe("the Factory page's board", () => {
 		// The tray measures its columns when it mounts: three columns, so two rows hold six.
 		const style = document.head.appendChild(document.createElement("style"));
 		style.textContent = ".board-tray .board-cards { grid-template-columns: 320px 320px 320px; }";
-		await show("/factory", { items: "many" });
+		await show("/", { items: "many" });
 		await settle(2);
 		for (const [selector, limit] of [
 			[".board-tray", 6],
@@ -678,7 +721,7 @@ describe("the Factory page's board", () => {
 			const lane = host.querySelector(selector)!;
 			const total = Number(lane.querySelector(".board-column-count")?.textContent);
 			const count = () => lane.querySelectorAll(":scope > ul > li").length;
-			const toggle = lane.querySelector("button")!;
+			const toggle = lane.querySelector<HTMLButtonElement>(".board-toggle")!;
 			expect(count()).toBe(limit);
 			expect(toggle.textContent).toBe(selector === ".board-tray" ? `Show all ${total}` : `Show ${total - limit} more`);
 			act(() => toggle.click());
@@ -693,13 +736,16 @@ describe("the Factory page's board", () => {
 	});
 
 	it("shows the board on a wide screen with no switch, and a feature as one card with its parts", async () => {
-		await show("/factory", { items: "features" });
+		await show("/", { items: "features" });
 		await settle(2);
 		expect(host.querySelector(".factory-board")).not.toBeNull();
 		expect(host.querySelector(".factory-group")).toBeNull();
 		expect(host.querySelector(".factory-view")).toBeNull();
 		act(() => host.querySelector<HTMLButtonElement>(".board-tray .board-toggle")!.click());
-		const titles = [...host.querySelectorAll(".board-card-title")].map(title => title.firstChild?.textContent ?? "");
+		// The user's agents and their repositories' setups have cards of their own beside the items'.
+		const titles = [
+			...host.querySelectorAll(".board-card:not(.board-card-agent, .board-card-setup) .board-card-title"),
+		].map(title => title.firstChild?.textContent ?? "");
 		const top = (await listed()).filter(item => !item.parent);
 		expect(titles.slice().sort()).toEqual(top.map(item => item.title).sort());
 		const feature = [...host.querySelectorAll(".board-card")].find(card => card.querySelector(".board-part-asks"));
@@ -718,7 +764,7 @@ describe("the Factory page's board", () => {
 	});
 
 	it("draws an empty column as a slim strip and gives the width to the columns with cards", async () => {
-		await show("/factory?repository=7101", { items: "many" });
+		await show("/?repository=7101", { items: "many" });
 		await settle(2);
 		const slim = [...host.querySelectorAll(".board-column-slim")];
 		const full = [...host.querySelectorAll(".board-pipeline > .board-column:not(.board-column-slim)")];
@@ -735,14 +781,17 @@ describe("the Factory page's board", () => {
 });
 
 describe("the Factory's rail and the way back", () => {
-	it("lists each repository with what needs you and what is in progress", async () => {
-		await show("/factory");
+	it("lists each repository with what needs you and what is in progress, its agents counted too", async () => {
+		await show("/");
 		const all = await listed();
+		const sessions = await client.user(ada).listSessions();
 		const row = [...host.querySelectorAll("nav.ws-rail a.ws-rail-row")].find(
 			link => link.querySelector(".ws-rail-name")?.textContent === "harbor",
 		) as HTMLAnchorElement;
-		const needs = all.filter(item => item.repository.id === 7101 && item.question !== null).length;
-		expect(row.getAttribute("href")).toBe("/factory?repository=7101");
+		const needs =
+			all.filter(item => item.repository.id === 7101 && item.question !== null).length +
+			sessions.filter(one => !one.item && one.repository?.id === 7101 && one.status === "waiting").length;
+		expect(row.getAttribute("href")).toBe("/?repository=7101");
 		expect(Number(row.querySelector(".ws-badge-needs")?.textContent ?? 0)).toBe(needs);
 		expect(host.querySelector('nav.ws-rail a.ws-rail-row[aria-current="page"] .ws-rail-name')?.textContent).toBe(
 			"Everything",
@@ -750,16 +799,19 @@ describe("the Factory's rail and the way back", () => {
 		// The rail stands for the repository filter; "from" stays a chip.
 		expect(host.querySelector('.factory-filters [data-picker="repository"]')).toBeNull();
 		expect(host.querySelector('.factory-filters [data-picker="from"]')).not.toBeNull();
-		// The Agents home's rail: its search, its owners and its foot; a work item is always on a repository, so no "No repository".
+		// Its search, its owners and its foot; "No repository" leads to the agents on none.
 		const rail = host.querySelector("nav.ws-rail") as HTMLElement;
 		expect(rail.querySelector(".ws-search input")).not.toBeNull();
 		expect(rail.querySelector(".ws-rail-owner-name")).not.toBeNull();
 		expect(rail.querySelector(".ws-rail-foot")?.getAttribute("href")).toMatch(/^\/usage/);
-		expect([...rail.querySelectorAll(".ws-rail-name")].map(name => name.textContent)).not.toContain("No repository");
+		const none = [...rail.querySelectorAll<HTMLAnchorElement>("a.ws-rail-row")].find(
+			link => link.querySelector(".ws-rail-name")?.textContent === "No repository",
+		);
+		expect(none?.getAttribute("href")).toBe("/?repository=none");
 	});
 
 	it("opens an item from a filtered Factory with the Factory lit and a way back to that filter, and Back brings the ended ones back", async () => {
-		await show("/factory?repository=7101");
+		await show("/?repository=7101");
 		const fold = [...host.querySelectorAll("button")].find(one =>
 			/^Show \d+ ended/.test(one.textContent ?? ""),
 		) as HTMLButtonElement;
@@ -776,16 +828,248 @@ describe("the Factory's rail and the way back", () => {
 		expect(tab("Factory")?.textContent).toMatch(/need you$/);
 		const back = host.querySelector(".nav-back") as HTMLAnchorElement;
 		expect(back.textContent).toBe("Factory · harbor");
-		expect(back.getAttribute("href")).toBe("/factory?repository=7101");
+		expect(back.getAttribute("href")).toBe("/?repository=7101");
 		expect([...host.querySelectorAll(".trail .trail-link")].map(crumb => crumb.textContent)).toEqual([
 			"Factory",
 			"harbor",
 		]);
-		expect(host.querySelector(".trail a[href='/factory?repository=7101']")).not.toBeNull();
+		expect(host.querySelector(".trail a[href='/?repository=7101']")).not.toBeNull();
 		await act(async () => back.click());
 		await new Promise(resolve => window.addEventListener("popstate", resolve, { once: true }));
 		await settle();
 		expect(location.search).toBe("?repository=7101");
 		expect(host.textContent).toContain("Hide the ended ones");
+	});
+});
+
+describe("the Factory's own agents and setups", () => {
+	it("unfolds Ended under No repository to the agents on none, and asks for no ended work items", async () => {
+		await show("/?repository=none");
+		const sessions = await client.user(ada).listSessions();
+		const ended = sessions.filter(
+			one =>
+				!one.item &&
+				!one.repository &&
+				one.status === "idle" &&
+				["failed", "error", "stopped"].includes(one.lastOutcome ?? ""),
+		);
+		expect(ended.length).toBeGreaterThan(0);
+		const fold = [...host.querySelectorAll("button")].find(one => /^Show \d+ agents?$/.test(one.textContent ?? ""));
+		act(() => (fold as HTMLButtonElement).click());
+		await settle(4);
+		expect(paged).toEqual([]);
+		const group = groups().find(one => one.name === "Ended");
+		expect(group?.titles).toEqual([]);
+		const titles = [...host.querySelectorAll(".factory-group li.agent-row-session .agent-title")]
+			.filter(title => title.closest(".factory-group")?.querySelector(".agent-group-name")?.textContent === "Ended")
+			.map(title => title.firstChild?.textContent);
+		expect(titles.sort()).toEqual(ended.map(one => one.title).sort());
+	});
+
+	it("gives the board's agent cards and ended agents rename and delete", async () => {
+		wide = true;
+		try {
+			await show("/");
+			await settle(2);
+			const cards = [...host.querySelectorAll<HTMLElement>(".board-card-agent, .board-ended-agent")];
+			expect(cards.length).toBeGreaterThan(0);
+			for (const card of cards) {
+				const title = card.querySelector(".board-card-title, .board-ended-title")?.textContent ?? "";
+				expect(card.querySelector(`button[aria-label="Rename ${title}"]`)).not.toBeNull();
+				expect(card.querySelector(`button[aria-label="Delete ${title}"]`)).not.toBeNull();
+			}
+			// Delete asks first, as a row's does.
+			const card = cards[0]!;
+			act(() => card.querySelector<HTMLButtonElement>('button[aria-label^="Delete "]')!.click());
+			expect(document.body.textContent).toContain("Delete this agent?");
+			// Rename turns the title into a field.
+			act(() => card.querySelector<HTMLButtonElement>('button[aria-label^="Rename "]')!.click());
+			expect(card.querySelector("form.agent-rename input")).not.toBeNull();
+		} finally {
+			wide = false;
+		}
+	});
+
+	it("asks for the setups' stages again after a setup starts, and on coming back to everything", async () => {
+		let asked = 0;
+		await show("/");
+		const user = client.user.bind(client);
+		(client as { user: (auth: AuthResult) => UserApi }).user = who => {
+			const api = user(who);
+			return { ...api, repositoryStages: () => (asked++, api.repositoryStages()) };
+		};
+		// Filtered to a repository never set up, setup is started from its card: the setup rows are asked for again.
+		await act(async () => navigate({ name: "factory", repository: 7101 }, { replace: true }));
+		await settle(4);
+		expect(asked).toBe(0);
+		await act(async () => button("Start setup").click());
+		await settle(4);
+		expect(asked).toBe(1);
+		// Back on everything, they are asked for once more.
+		await act(async () => navigate({ name: "factory" }, { replace: true }));
+		await settle(4);
+		expect(asked).toBe(2);
+	});
+});
+
+describe("a repository's setup on the Factory filtered to it", () => {
+	const chip = () => host.querySelector(".repo-head .stage-chip");
+	const setupCard = () => host.querySelector("#repo-setup")!;
+	const setupButton = (words: string) =>
+		[...setupCard().querySelectorAll("button")].find(one => one.textContent === words) as HTMLButtonElement;
+	/** A second address in the same test: the first app is taken down first. */
+	async function showAgain(path: string, options: MockOptions = {}, chatgpt = true): Promise<void> {
+		if (root) act(() => root?.unmount());
+		client.dispose();
+		await show(path, options, chatgpt);
+	}
+
+	it("lists the four steps of one never set up, and asks for the guide's review once setup has run", async () => {
+		await show("/?repository=7101");
+		// Not onboarded yet: the card lists the four steps with what is saved, and the head says so beside the name.
+		expect(chip()?.textContent).toBe("Needs onboarding");
+		expect(chip()?.getAttribute("href")).toBe("#repo-setup");
+		for (const words of [
+			"Onboard this repository",
+			"Install on a fresh checkout",
+			"Learn how the code fits together",
+			"Your saved setup command runs on a fresh checkout.",
+			"Your 2 saved checks must pass in five minutes or less.",
+			"Write the guide and open a pull request",
+		])
+			expect(setupCard().textContent).toContain(words);
+		await act(async () => setupButton("Start setup").click());
+		await settle();
+		// The run opened the guide pull request: the card asks for its review and offers what the record earned.
+		expect(setupCard().textContent).toContain("Your guide is ready to review");
+		expect(setupCard().querySelector(".rob-kicker")?.textContent).toBe("Setup finished");
+		expect(setupCard().textContent).not.toMatch(/Step \d of \d|MCP/);
+		expect(setupCard().querySelector(".rob-foot a")?.textContent).toMatch(/^Review pull request #42/);
+		expect(chip()?.textContent).toBe("Guide to review");
+		// The wiring pass ran on an ACP agent: the review says it was read-only by instruction only.
+		expect(setupCard().querySelector(".rob-readonly")?.textContent).toBe(
+			"Code reading was read-only by instruction only: the agent could run commands.",
+		);
+	});
+
+	it("offers small-plan approval once clean items and a working setup earn it", async () => {
+		await show("/?repository=7101", { items: "many" });
+		const offer = () =>
+			[...setupCard().querySelectorAll("label")].find(l => l.textContent?.includes("This repo earned Small plans"));
+		expect(offer()).toBeUndefined();
+		await act(async () => setupButton("Start setup").click());
+		await settle();
+		const toggle = offer()!.querySelector("input")!;
+		expect(toggle.checked).toBe(false);
+		await act(async () => toggle.click());
+		await settle();
+		expect(offer()).toBeUndefined();
+		expect((await client.user(ada).repository(7101)).defaults.autoApprovePlans).toBe(true);
+	});
+
+	it("leaves Repo setup out where the deployment does not offer it", async () => {
+		await show("/?repository=7101", { items: "many", repoSetup: false });
+		expect(host.querySelector(".repo-head .repo-head-title")?.textContent).toContain("harbor");
+		expect(host.querySelector("#repo-setup")).toBeNull();
+		expect(host.querySelector(".factory-ready")).toBeNull();
+		expect(host.textContent).not.toContain("Review earned settings");
+		expect(host.querySelector(".stage-chip")).toBeNull();
+	});
+
+	it("says one ready line for one that finished onboarding, which unfolds to its health and what is worth fixing", async () => {
+		await show("/?repository=7106");
+		expect(chip()?.textContent).toBe("Ready");
+		expect(host.querySelector(".factory-ready")?.textContent).toContain("Setup details");
+		expect(host.querySelector("#repo-setup")).toBeNull();
+		await act(async () => button("Setup details").click());
+		await settle(4);
+		for (const words of [
+			"Agents can work here",
+			"Trust level",
+			"Merged",
+			"Pull request #18",
+			"94% green",
+			"Worth fixing",
+		])
+			expect(setupCard().textContent).toContain(words);
+		const flaky = [...setupCard().querySelectorAll(".rob-fix li")].find(li => li.textContent?.includes("e2e (macos)"))!;
+		act(() => (flaky.querySelector("button") as HTMLButtonElement).click());
+		await settle();
+		expect(flaky.querySelector("a")?.textContent).toBe("Open work item");
+		// The history the old section led with is still there, folded, with how the code was read.
+		const fold = setupCard().querySelector(".rob-more")!;
+		expect(fold.textContent).toContain("CI history (30 days): 94% green on main");
+		expect(fold.querySelector(".rob-readonly")?.textContent).toBe(
+			"Code reading was read-only by its tools: the agent could only list and read files.",
+		);
+	});
+
+	it("turns weekly setup runs off from the ready card's fold", async () => {
+		await show("/?repository=7106#repo-setup");
+		await settle(4);
+		const weekly = () =>
+			[...host.querySelectorAll("#repo-setup .rob-more label")]
+				.find(l => l.textContent?.includes("Run setup weekly"))!
+				.querySelector("input") as HTMLInputElement;
+		expect(weekly().checked).toBe(true);
+		await act(async () => weekly().click());
+		await settle();
+		expect((await client.user(ada).repository(7106)).readiness.weekly).toBe(false);
+		expect(weekly().checked).toBe(false);
+	});
+
+	it("says a setup failed with the server's words and offers to run it again", async () => {
+		await show("/?repository=7108");
+		expect(chip()?.textContent).toBe("Setup failed");
+		expect(setupCard().querySelector("h2")?.textContent).toBe("Setup did not finish");
+		expect(setupCard().querySelector(".rob-failure")?.textContent).toContain(
+			"Nothing on this account pays for Claude Code",
+		);
+		expect(setupCard().textContent).not.toContain("Agents can work here");
+		expect(setupCard().textContent).not.toContain("Guide merged");
+		expect(setupButton("Run setup again")).toBeDefined();
+		// The weekly switch saved before the refusal is still there to turn off.
+		expect(setupCard().querySelector(".rob-more")?.textContent).toContain("Run setup weekly");
+	});
+
+	it("shows the failed card, not Ready, where a setup run loses its push answer", async () => {
+		await show("/?repository=7101", { setupError: true });
+		await act(async () => setupButton("Start setup").click());
+		await settle();
+		expect(chip()?.textContent).toBe("Setup failed");
+		expect(setupCard().querySelector(".rob-failure")?.textContent).toContain(
+			"The push may not have completed. Run setup again.",
+		);
+		expect(setupCard().querySelector(".rob-tiles")).toBeNull();
+	});
+
+	it("asks for setup again where the guide pull request was closed unmerged, and the new run opens a new one", async () => {
+		await show("/?repository=7109");
+		expect(chip()?.textContent).toBe("Guide not merged");
+		expect(setupCard().querySelector("h2")?.textContent).toBe("The last guide pull request was closed without merging");
+		expect(setupCard().textContent).toContain("Closed pull request #31");
+		expect(setupCard().textContent).not.toContain("Guide merged");
+		await act(async () => setupButton("Run setup again").click());
+		await settle();
+		expect(chip()?.textContent).toBe("Guide to review");
+		expect(setupCard().querySelector(".rob-foot a")?.textContent).toMatch(/^Review pull request #32/);
+	});
+
+	it("leads from the chip on a repository's own page to the Factory's setup card", async () => {
+		await show("/repositories/7101/settings");
+		expect(chip()?.getAttribute("href")).toBe("/?repository=7101#repo-setup");
+	});
+
+	it("is offered on the Factory's onboarding card, by way of Connections while nothing can run an agent", async () => {
+		await show("/", { machine: "none" }, false);
+		const action = () => host.querySelector(".home-onboard .home-onboard-actions a") as HTMLAnchorElement;
+		expect(action().textContent).toBe("Connect an agent first");
+		expect(action().getAttribute("href")).toBe("/connections");
+		expect(host.querySelector(".home-onboard-actions span")?.textContent).toContain(
+			"no plan, key or signed-in machine",
+		);
+		await showAgain("/", { claudePlan: true }, false);
+		expect(action().textContent).toMatch(/^Set up /);
+		expect(action().getAttribute("href")).toMatch(/^\/\?repository=\d+$/);
 	});
 });

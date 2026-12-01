@@ -330,4 +330,30 @@ describe("the mock's repository page", () => {
 		expect(await make({ github: false }).user(ada).savedRepositories()).toEqual([]);
 		mock.dispose();
 	});
+
+	it("lists each repository's onboarding stage as its view reads, leaving out the new ones", async () => {
+		const mock = make();
+		const user = mock.user(ada);
+		const stages = await user.repositoryStages();
+		expect(
+			stages.map(row => `${row.id} ${row.name} ${row.stage} ${row.step} ${row.pull?.number ?? "-"}`).sort(),
+		).toEqual([
+			"7102 ada/tide-tables review null 42",
+			"7103 acme/lighthouse-docs running learn -",
+			"7106 acme/signal-flags ready null -",
+			"7108 acme/charts failed null -",
+			"7109 acme/harbor-infrastructure closed null 31",
+		]);
+		expect(stages.find(row => row.id === 7108)?.error).toMatch(/^Nothing on this account pays/);
+		// Newest first, as the server orders them.
+		const since = stages.map(row => row.since);
+		expect(since).toEqual([...since].sort((a, b) => b - a));
+		expect((await user.repository(7103)).readiness).toMatchObject({ run: "running", phase: "learn" });
+		expect((await user.repository(7102)).knowledge.publication?.files).toEqual(["AGENTS.md", "src/tides/AGENTS.md"]);
+		// Opening a new repository's page records nothing that would list it.
+		await user.repository(7101);
+		expect((await user.repositoryStages()).some(row => row.id === 7101)).toBe(false);
+		expect(await make({ repoSetup: false }).user(ada).repositoryStages()).toEqual([]);
+		mock.dispose();
+	});
 });

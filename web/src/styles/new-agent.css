@@ -57,20 +57,6 @@
 	display: none;
 }
 
-.harness-pick {
-	display: grid;
-	justify-items: start;
-	gap: 0;
-	margin-top: 14px;
-}
-/* Each agent's name on one line: the choices fit the dialog's width without wrapping. */
-.harness-pick .segment {
-	white-space: nowrap;
-}
-.harness-pick > .label {
-	margin-bottom: 6px;
-}
-.harness-pick > .field-note,
 .machine-harness {
 	justify-self: stretch;
 	max-width: 68ch;
@@ -848,33 +834,6 @@
 /* On Home, under the heading; on its own page, in the reading column. */
 .home-start {
 	margin: 22px 0 10px;
-}
-.home-empty .composer.start {
-	max-width: var(--measure);
-	margin-top: 10px;
-	text-align: left;
-}
-.home-empty .composer.start p {
-	max-width: none;
-}
-.home-empty .composer.start .button {
-	margin-top: 0;
-}
-.start-page {
-	width: min(var(--measure), 100%);
-	margin: 0 auto;
-	padding: clamp(28px, 8vh, 72px) var(--gutter) 96px;
-}
-.start-page-head {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: 8px 24px;
-	margin-bottom: 18px;
-}
-.start-page-head .link {
-	font-size: var(--size-small);
 }
 
 .start-title {

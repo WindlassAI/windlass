@@ -14,14 +14,14 @@ You can connect a ChatGPT or Claude plan, or API keys, on [Connections](/docs/se
 
 ### First-run setup
 
-The first time you sign in, Home walks you through four steps:
+The first time you sign in, the Factory walks you through four steps:
 
 1. **GitHub**: install the Windlass GitHub App on the repositories you choose.
 2. **Repository**: pick one to start with.
 3. **Agents**: for Claude Code and Codex, choose **Use my plan** (chosen for you where the platform offers plans), **API key**, or **Run on my computer**, which pairs a machine of yours. More agents and keys are on Connections.
 4. **First item**: pick a starter task (the repository's oldest open issues labelled "bug", or a small safe change such as adding a test) or write your own, and choose **Start item**. It runs as a Quick work item and ends in a pull request.
 
-The setup opens while your account has no agents and no work items and GitHub or an agent is not connected yet. **Set up later** closes it; Home then offers **Resume setup**, which opens it where you left it. This browser remembers the step you reached. It does not open again once you have run anything.
+The setup opens while your account has no agents and no work items and GitHub or an agent is not connected yet. **Set up later** closes it; the Factory then offers **Resume setup**, which opens it where you left it. This browser remembers the step you reached. It does not open again once you have run anything.
 
 ### The demo
 
@@ -81,7 +81,7 @@ The App does not ask for the Workflows permission. So GitHub refuses a push that
 
 ## Start your first agent
 
-1. Go to **Agents**, the home page.
+1. Go to **Factory**, the home page, and choose **Agent** above the field.
 2. Type what the agent should do in **What should an agent do?**
 3. Under the field, open **where** (it shows **Hosted** and the repository) and choose the repository. Leave the other choices as they are for now.
 4. Press <kbd>Enter</kbd>, or choose **Launch**.

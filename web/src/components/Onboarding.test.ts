@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * The first-run setup on Home for a new account (the mock's `fresh`): it opens at the first step not done,
+ * The first-run setup on the Factory for a new account (the mock's `fresh`): it opens at the first step not done,
  * moves through the repository, the agents and the first item, is dismissed and resumed where it was left, and
  * files the first item through the existing path.
  */
@@ -206,7 +206,7 @@ it("is dismissed, stays shut on the next visit, and resumes where it was left", 
 	expect(heading()).toBe("Connect a plan, key or machine");
 	await click("Set up later");
 	expect(setup()).toBeNull();
-	expect(host.textContent).toContain("No agents yet");
+	expect(host.textContent).toContain("Nothing here yet");
 	expect(host.textContent).toContain("Your setup is not finished.");
 
 	act(() => root!.unmount());
@@ -286,7 +286,7 @@ it("leaves out what an empty account has nothing in while the setup shows, and b
 	await render();
 	const rail = () => host.querySelector('nav[aria-label="Repositories"]');
 	expect(setup()).not.toBeNull();
-	expect(host.querySelector(".home-facts")).toBeNull();
+	expect(host.querySelector(".factory-facts")).toBeNull();
 	expect(host.textContent).not.toContain("No plan or key connected");
 	expect(rail()).toBeNull();
 	expect(host.textContent).not.toContain("Hosted time");
@@ -295,7 +295,7 @@ it("leaves out what an empty account has nothing in while the setup shows, and b
 
 	await click("Set up later");
 	expect(setup()).toBeNull();
-	expect(host.querySelector(".home-facts")).not.toBeNull();
+	expect(host.querySelector(".factory-facts")).not.toBeNull();
 	expect(host.textContent).toContain("No plan or key connected");
 	expect(rail()).not.toBeNull();
 	expect(host.textContent).toContain("Hosted time");

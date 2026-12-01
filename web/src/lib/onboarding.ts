@@ -1,5 +1,5 @@
 /**
- * The first-run setup on Home (components/Onboarding.tsx): ① connect GitHub, ② pick a repository, ③ connect the
+ * The first-run setup on the Factory (components/Onboarding.tsx): ① connect GitHub, ② pick a repository, ③ connect the
  * agents, ④ file a first work item.
  *
  * When it opens (`shouldOnboard`): for a signed-in, non-demo user on a deployment with a GitHub App and work items,
@@ -9,7 +9,7 @@
  * filed ends it for good.
  *
  * Dismissing and resuming: what the setup has reached (its step and the repository picked) is kept per user in this
- * browser (`localStorage`, `wlp.onboarding.<uid>`); a dismissed setup can be resumed from Home's empty page.
+ * browser (`localStorage`, `wlp.onboarding.<uid>`); a dismissed setup can be resumed from the Factory's empty page.
  */
 import { type GithubId, type ItemSummary, MAX_TITLE_CHARS } from "@contract";
 

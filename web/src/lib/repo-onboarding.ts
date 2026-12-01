@@ -1,6 +1,7 @@
 /**
- * Where a repository stands in onboarding, from its page's view: one word the setup card, the Home card
- * and the repository rows switch on, so they never disagree.
+ * Where a repository stands in onboarding, from its page's view: one word the setup card, the repository head
+ * and the onboarding card switch on, so they never disagree. The server answers the same for every repository at
+ * once (`repositoryStages`), for the Factory's rows.
  *
  * - "new": nothing has run yet.
  * - "running": setup is running now.
@@ -11,10 +12,10 @@
  * - "ready": the latest run finished without an error, and its guide pull request was merged or none was needed
  *   (the guides on the default branch were already up to date).
  */
-import type { GithubId, RepositoryView } from "@contract";
+import type { GithubId, OnboardingStage, RepositoryStage, RepositoryView } from "@contract";
 import { SETUP_PROGRESS, type SetupProgress } from "../../../server/src/factory/readiness";
 
-export type OnboardingStage = "new" | "running" | "review" | "failed" | "closed" | "ready";
+export type { OnboardingStage };
 
 export function onboardingStage(view: Pick<RepositoryView, "readiness" | "knowledge">): OnboardingStage {
 	const { run, runError } = view.readiness;
@@ -28,7 +29,7 @@ export function onboardingStage(view: Pick<RepositoryView, "readiness" | "knowle
 	return "ready";
 }
 
-/** Stages Home offers to set up: nothing has run, or setup ran and left no guide on the default branch. */
+/** Stages the onboarding card offers to set up: nothing has run, or setup ran and left no guide on the default branch. */
 export const NEEDS_SETUP: readonly OnboardingStage[] = ["new", "failed", "closed"];
 
 /** The chip a repository's head and rows show for each stage. */
@@ -51,9 +52,64 @@ const STEP_TITLES: Record<SetupProgress, string> = {
 /** The steps the card lists: the ones a running setup reports (`SETUP_PROGRESS`), in its order, each with its title. */
 export const ONBOARDING_STEPS = SETUP_PROGRESS.map(id => ({ id, title: STEP_TITLES[id] }));
 
+/** The trust levels a repository climbs once setup passes, lowest first. */
+export const TRUST_LEVELS = ["Ask first", "Small plans", "Full plans", "Proven"] as const;
+
+/** The level a repository's agents have earned, in the setup card's words; null below the first ("Not ready"). */
+export function trustLevel(view: Pick<RepositoryView, "readiness">): (typeof TRUST_LEVELS)[number] | null {
+	const level = view.readiness.latest?.level;
+	return TRUST_LEVELS.find(one => one === level) ?? null;
+}
+
+/** Why agents still ask first once the guide is in: what is missing or not passing, one case each. */
+export function trustBlocker(view: Pick<RepositoryView, "saved">): string {
+	if (!view.saved.setup)
+		return view.saved.checks
+			? "Save a setup command, then run setup again so agents can earn more trust here."
+			: "Save a setup command and a check, then run setup again so agents can earn more trust here.";
+	if (!view.saved.checks)
+		return "Save a check, such as the test command your CI runs, then run setup again so agents can earn more trust here.";
+	return "Your saved setup command and checks have not both passed yet. Fix what fails, then run setup again so agents can earn more trust here.";
+}
+
+/** A setup the Factory shows as a row: one that runs, or one whose guide waits for review. */
+export type ShownSetup = RepositoryStage & { stage: "running" | "review" };
+
+/** The setups `stage` puts among the Factory's rows: in progress while running, under Needs you in review. */
+export function setupsAt(stages: readonly RepositoryStage[], stage: ShownSetup["stage"]): ShownSetup[] {
+	return stages.filter((setup): setup is ShownSetup => setup.stage === stage);
+}
+
+/** A setup's title, its one line, and while it runs the step it is on (0-based; -1 before the session says). */
+export function setupWords(setup: Pick<ShownSetup, "id" | "name" | "stage" | "step" | "pull">): {
+	title: string;
+	line: string;
+	step: number;
+} {
+	const name = setup.name ?? `Repository ${setup.id}`;
+	if (setup.stage === "running") {
+		const step = ONBOARDING_STEPS.findIndex(one => one.id === setup.step);
+		return {
+			title: `Setting up ${name}`,
+			line:
+				step < 0
+					? "Starting on a fresh checkout"
+					: `Step ${step + 1} of ${ONBOARDING_STEPS.length} · ${ONBOARDING_STEPS[step]!.title}`,
+			step,
+		};
+	}
+	return {
+		title: `Guide to review · ${name}`,
+		line: setup.pull
+			? `Its guide pull request #${setup.pull.number} waits for you: agents use the guide once it is merged.`
+			: "Its guide waits for your review.",
+		step: -1,
+	};
+}
+
 const DISMISSED = "wlp.onboarding.dismissed";
 
-/** Repositories whose Home card the user put off, kept in this browser only. */
+/** Repositories whose onboarding card the user put off, kept in this browser only. */
 export function dismissedRepositories(): string[] {
 	try {
 		const parsed: unknown = JSON.parse(localStorage.getItem(DISMISSED) ?? "[]");

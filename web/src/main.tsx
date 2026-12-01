@@ -69,7 +69,7 @@ async function createPlatformClient(): Promise<PlatformClient> {
 		// `?items=few|features|none|full|many|loading|failed|off` the user's work items and API tokens in that state (`MockItemsState`), `off` a deployment without them,
 		// `&long=1` with `items=features`, the features' texts as long as planners and agents write them,
 		// `?reviewer=off` a deployment without the second review,
-		// and `?fresh=1` a new account (no GitHub, agents, sessions, items or machines): the first-run setup opens on Home.
+		// and `?fresh=1` a new account (no GitHub, agents, sessions, items or machines): the first-run setup opens on the Factory.
 		const params = new URLSearchParams(location.search);
 		const fresh = params.get("fresh") === "1";
 		const usage = params.get("usage");

@@ -62,7 +62,7 @@ function SignInPanel() {
 		setError(null);
 		try {
 			signIn(await client.login.demo());
-			navigate({ name: "home" }, { replace: true });
+			navigate({ name: "factory" }, { replace: true });
 		} catch (failure) {
 			setError(explain(failure));
 		} finally {
@@ -162,7 +162,7 @@ export function LinkCallback() {
 		handled.current = true;
 		const callback = new URL(location.href);
 		if (!callback.searchParams.has("code") && !callback.searchParams.has("error")) {
-			navigate(takeReturnAfterSignIn() ?? { name: "home" }, { replace: true });
+			navigate(takeReturnAfterSignIn() ?? { name: "factory" }, { replace: true });
 			return;
 		}
 		history.replaceState(history.state, "", callback.pathname);

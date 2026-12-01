@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * A work item's agent session is part of its item: the lists of agents on the home page and on a
- * repository's page leave it out, and it is reached from the item's row and page. The mock gives each
+ * A work item's agent session is part of its item: the Factory's agents leave it out, everywhere and on one
+ * repository, and it is reached from the item's row and page. The mock gives each
  * item its own session, marked as the item's, as the server does (mock.items.test.ts).
  */
 import type { AuthResult, ItemSummary, SessionSummary } from "@contract";
@@ -12,13 +12,14 @@ import { ITEM_SESSION_PROMPT, createMockClient, type MockClient } from "../api/m
 import { loadAuth, saveAuth } from "../lib/authStore";
 import { AppProvider } from "../state/app";
 import { Item, useItem } from "./Item";
-import { RepositoryPane, useRepository } from "./Repository";
+import { Factory } from "./Factory";
 import { useItems } from "../state/items";
-import { NO_FILTERS } from "../lib/workspace";
-import type { RepositoryPaneView } from "../lib/router";
-import { Workspace } from "./Workspace";
+import { useRepositoryStages } from "../state/repo-stages";
 import { Session, useSessionMachine } from "./Session";
-import { useSession } from "../state/hooks";
+import { useSession, useSessions } from "../state/hooks";
+
+/** What the app reads once for every page and hands the Factory (App.tsx): the agents, and no setups. */
+const useAppFeeds = () => ({ sessions: useSessions(), stages: useRepositoryStages(false, null) });
 import { Usage } from "./Usage";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -78,58 +79,39 @@ afterEach(() => {
 });
 
 describe("a work item's agent session", () => {
-	it("is not among the home page's agents, nor in its count of agents: its item stands in the feed instead", async () => {
-		await render(() => createElement(Workspace, { selection: { kind: "everything" }, items: useItems(true) }));
+	it("is not among the Factory's agents, nor in its count of agents: its item stands there instead", async () => {
+		await render(() => createElement(Factory, { filters: {}, items: useItems(true), ...useAppFeeds() }));
 		expect(itemSessions().length).toBeGreaterThan(0);
-		const feed = host.querySelector(".home-feed") as HTMLElement;
-		expect(feed).not.toBeNull();
-		for (const session of itemSessions()) expect(linksTo(feed, `/agents/${session.id}`)).toEqual([]);
+		const agents = [...host.querySelectorAll<HTMLElement>("li.agent-row-session")];
+		expect(agents.length).toBeGreaterThan(0);
+		for (const session of itemSessions())
+			for (const row of agents) expect(linksTo(row, `/agents/${session.id}`)).toEqual([]);
 		const own = sessions.filter(session => session.item === undefined);
-		expect(feed.querySelectorAll('.feed-row[data-kind="agent"]').length).toBeLessThanOrEqual(own.length);
-		expect(feed.querySelectorAll('.feed-row[data-kind="item"]').length).toBeGreaterThan(0);
-		expect(host.querySelector(".home-head .home-facts")?.textContent).toMatch(
-			new RegExp(`^${own.length} agents, \\d+ of 6 working, \\d+ of them work items`),
-		);
-		// The repository is a label on each row, leading to its page: acme/lighthouse-docs is 7103.
-		const docs = [...feed.querySelectorAll<HTMLAnchorElement>(".feed-repo")].find(label =>
-			label.textContent?.includes("lighthouse-docs"),
-		);
-		expect(docs?.getAttribute("href")).toBe("/repositories/7103");
+		expect(host.querySelector(".factory-facts")?.textContent).toMatch(new RegExp(`^${own.length} agents`));
+		// An agent stands among the work items tagged as one, with its repository.
+		expect(agents.every(row => row.querySelector(".agent-tag")?.textContent === "Agent")).toBe(true);
 	});
 
 	it("is not among a repository's agents, and is reached from its item's row", async () => {
-		const pane = (view: RepositoryPaneView) => () =>
-			createElement(RepositoryPane, {
-				page: useRepository(7101),
-				view,
-				items: useItems(true),
-				filters: NO_FILTERS,
-				onFilters: () => undefined,
-				machines: [],
-			});
-		await render(pane("agents"));
+		await render(() =>
+			createElement(Factory, { filters: { repository: 7101 }, items: useItems(true), ...useAppFeeds() }),
+		);
 		const onHarbor = itemSessions().filter(session => session.repository?.id === 7101);
 		expect(onHarbor.length).toBeGreaterThan(0);
-		const agents = host.querySelector("ul.agents[aria-label^='Your agents on']") as HTMLElement;
-		expect(agents).not.toBeNull();
-		for (const session of onHarbor) expect(linksTo(agents, `/agents/${session.id}`)).toEqual([]);
+		const agents = [...host.querySelectorAll<HTMLElement>("li.agent-row-session")];
+		for (const session of onHarbor) for (const row of agents) expect(linksTo(row, `/agents/${session.id}`)).toEqual([]);
 		const own = sessions.filter(session => session.repository?.id === 7101 && session.item === undefined);
-		expect(agents.querySelectorAll("li.agent-row")).toHaveLength(own.length);
-		expect(host.querySelector("#repo-agents .ws-section-count")?.textContent).toBe(String(own.length));
-		expect(host.querySelector(".ws-head .ws-status")?.textContent).toContain(`${own.length} agents`);
-		act(() => root.unmount());
-		client.dispose();
-		root = createRoot(host);
-		await render(pane("items"));
-		// Every started item's row leads to its session; a draft's has nothing to show yet, and its page leads there.
-		const section = host.querySelector("section[aria-labelledby='repo-items']") as HTMLElement;
+		expect(agents).toHaveLength(own.length);
+		expect(host.querySelector(".repo-head .ws-status")?.textContent).toContain(`${own.length} agents`);
+		// Every open item's row leads to its session; a draft's has nothing to show yet, and its page leads there.
 		for (const item of items.filter(
-			one => one.repository.id === 7101 && one.state !== "draft" && one.state !== "done" && one.state !== "cancelled",
+			one =>
+				one.repository.id === 7101 && !one.parent && ["working", "queued", "waiting", "review"].includes(one.state),
 		)) {
-			expect(linksTo(section, `/agents/${item.sessionId}`)).toHaveLength(1);
+			expect(linksTo(host, `/agents/${item.sessionId}`).length).toBeGreaterThan(0);
 		}
 		const draft = items.find(one => one.repository.id === 7101 && one.state === "draft") as ItemSummary;
-		expect(linksTo(section, `/agents/${draft.sessionId}`)).toEqual([]);
+		expect(linksTo(host, `/agents/${draft.sessionId}`)).toEqual([]);
 	});
 
 	it("explains where a feature subtask gets its second review", async () => {

@@ -72,8 +72,7 @@ export function PageTrail({
 export function SectionMenu({ current, asking = 0 }: { current: Section | null; asking?: number }) {
 	const { platform } = useApp();
 	const sections: Section[] = [
-		"agents",
-		...(platform.info?.items ? ["factory" as const] : []),
+		"factory",
 		...(platform.info?.machines ? ["machines" as const] : []),
 		"connections",
 		"account",

@@ -114,70 +114,6 @@
 	line-height: 1;
 }
 
-.ws-filter-button {
-	position: relative;
-	display: inline-flex;
-	flex: none;
-	align-items: center;
-	gap: 6px;
-	height: 30px;
-	padding: 0 10px;
-	border: 1px solid var(--line-field);
-	border-radius: var(--r-control);
-	background: var(--bg);
-	color: var(--ink-dim);
-	font: inherit;
-	font-size: var(--text-13);
-	cursor: pointer;
-	transition:
-		border-color var(--dur-hover) var(--ease),
-		color var(--dur-hover) var(--ease);
-}
-.ws-filter-button:hover,
-.ws-filter-button[data-state="open"] {
-	border-color: var(--line-strong);
-	color: var(--ink);
-}
-.ws-filter-button:focus-visible {
-	outline: var(--focus-width) solid var(--accent);
-	outline-offset: 1px;
-}
-.ws-filter-button-compact {
-	justify-content: center;
-	width: 32px;
-	height: 32px;
-	padding: 0;
-}
-.ws-filter-button-on {
-	border-color: var(--accent-edge);
-	color: var(--accent-text);
-}
-.ws-filter-count {
-	display: inline-grid;
-	place-items: center;
-	min-width: 16px;
-	height: 16px;
-	padding: 0 4px;
-	border-radius: 8px;
-	background: var(--accent-fill);
-	color: var(--accent-ink);
-	font-size: 10.5px;
-	font-weight: var(--weight-strong);
-	font-variant-numeric: tabular-nums;
-}
-.ws-filter-button-compact .ws-filter-count {
-	position: absolute;
-	top: -6px;
-	right: -6px;
-}
-.ws-filter-clear {
-	display: block;
-	width: 100%;
-	padding: 8px 12px;
-	font-size: var(--text-13);
-	text-align: left;
-}
-
 .ws-fold {
 	display: inline-grid;
 	flex: none;
@@ -605,8 +541,7 @@
 	min-width: 0;
 }
 /* Folded, the page's top makes room for the button that brings the rail back, as the rail slides. */
-.ws-main > .factory,
-.ws-pane {
+.ws-main > .factory {
 	transition: padding-top var(--ws-fold) var(--ease-out);
 }
 .ws-folded .factory {
@@ -642,15 +577,6 @@
 	color: var(--ink);
 }
 
-.ws-pane,
-.home.ws-pane {
-	width: min(calc(1000px + 2 * var(--gutter)), 100%);
-	margin: 0 auto;
-	padding: 30px var(--gutter) 96px;
-}
-.ws-folded .ws-pane {
-	padding-top: 56px;
-}
 @media (prefers-reduced-motion: reduce) {
 	.ws,
 	.ws-rail,
@@ -658,7 +584,6 @@
 	.ws-rail-inner,
 	.ws-folded .ws-rail-inner,
 	.ws-main > .factory,
-	.ws-pane,
 	.ws-rail-fold,
 	.ws-rail-group-shut .ws-rail-fold {
 		transition: none;
@@ -666,10 +591,6 @@
 	.ws-unfold {
 		animation: none;
 	}
-}
-/* The day's meter stands in the rail; it comes back to the head where the rail is away. */
-.ws:not(.ws-folded) .ws-head-usage {
-	display: none;
 }
 
 .ws-head {
@@ -682,22 +603,7 @@
 .ws-head-main {
 	min-width: 0;
 }
-.ws-owner {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	margin: 0;
-	color: var(--ink-faint);
-	font-size: var(--text-13);
-}
-.ws-title {
-	margin: 4px 0 0;
-	font-size: var(--text-24);
-	font-weight: var(--weight-strong);
-	line-height: 1.15;
-	letter-spacing: -0.025em;
-	overflow-wrap: anywhere;
-}
+
 .ws-status {
 	display: flex;
 	flex-wrap: wrap;
@@ -756,9 +662,7 @@
 	background: var(--bg-active);
 	border-color: var(--line-strong);
 }
-.ws-pane > .callout {
-	margin-top: 16px;
-}
+
 .ws-back {
 	margin: 22px 0 0;
 	font-size: var(--text-13);
@@ -769,40 +673,6 @@
 	gap: 6px;
 }
 
-.ws-pane .ws-start {
-	margin-top: 22px;
-}
-.ws-tab-count {
-	color: var(--ink-faint);
-	font-size: 11.5px;
-	font-weight: var(--weight-medium);
-	font-variant-numeric: tabular-nums;
-}
-
-/* The tabs with the filters at their end, over one rule. */
-.ws-tabs-row {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px 16px;
-	margin-top: 28px;
-	border-bottom: 1px solid var(--line);
-}
-.ws-tabs-row > .tabs {
-	border-bottom: 0;
-}
-.ws-filter-bar {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: flex-end;
-	gap: 6px 8px;
-	margin-left: auto;
-}
-.ws-tabs-row > .ws-filter-bar {
-	padding: 4px 0;
-}
 /* Everything's: what the list under it is, and the filters, over no rule of its own. */
 .ws-list-bar {
 	display: flex;
@@ -816,64 +686,7 @@
 .ws-section {
 	margin-top: 26px;
 }
-.ws-pane .usage-section.ws-section {
-	padding-top: 0;
-	border-top: 0;
-}
-.ws-list-head {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 8px 10px;
-	padding-bottom: 10px;
-}
-.ws-section-title {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	margin: 0 auto 0 0;
-	color: var(--ink-faint);
-	font-size: 11.5px;
-	font-weight: var(--weight-strong);
-	letter-spacing: 0.06em;
-	text-transform: uppercase;
-}
-.ws-section-count {
-	color: var(--ink-faint);
-	font-family: var(--font-mono);
-	font-weight: var(--weight-regular);
-	letter-spacing: 0;
-}
-.ws-chips {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 6px;
-	margin: 0;
-	padding: 0;
-	list-style: none;
-}
-.ws-chip {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	height: 26px;
-	padding: 0 8px 0 10px;
-	border: 1px solid var(--line-field);
-	border-radius: var(--radius-pill);
-	background: transparent;
-	color: var(--ink-dim);
-	font: inherit;
-	font-size: var(--text-12);
-	cursor: pointer;
-}
-.ws-chip:hover {
-	border-color: var(--line-strong);
-	color: var(--ink);
-}
-.ws-chip:focus-visible {
-	outline: var(--focus-width) solid var(--accent);
-	outline-offset: 1px;
-}
+
 .ws-section .agents-fold {
 	margin-top: 10px;
 	padding-left: 8px;
@@ -882,39 +695,6 @@
 	margin-top: 22px;
 }
 
-/* ---- the work items' table ---------------------------------------------------------------------- */
-
-.ws-items {
-	margin: 0;
-	padding: 0;
-	border-top: 1px solid var(--line);
-	list-style: none;
-}
-.ws-item {
-	display: grid;
-	grid-template-columns: 118px minmax(0, 1fr) auto auto 58px;
-	align-items: center;
-	gap: 14px;
-	min-height: 44px;
-	padding: 5px 8px;
-	border-bottom: 1px solid var(--line);
-	transition: background-color var(--dur-hover) var(--ease);
-}
-.ws-item:hover {
-	background: var(--bg-hover);
-}
-.ws-tag {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-	height: 22px;
-	padding: 0 8px;
-	border: 1px solid var(--line-field);
-	border-radius: 6px;
-	color: var(--ink-dim);
-	font-size: var(--text-12);
-	white-space: nowrap;
-}
 .ws-tag-needs {
 	border-color: var(--needs-edge);
 	color: var(--needs);
@@ -934,142 +714,6 @@
 	border-style: dashed;
 	color: var(--ink-faint);
 }
-.ws-item-main {
-	display: flex;
-	align-items: baseline;
-	gap: 10px;
-	min-width: 0;
-}
-.ws-item-title {
-	min-width: 0;
-	overflow: hidden;
-	color: var(--ink);
-	font-size: var(--text-13);
-	font-weight: var(--weight-medium);
-	text-decoration: none;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.ws-item-title:hover {
-	text-decoration: underline;
-	text-underline-offset: 3px;
-}
-.ws-item-title:focus-visible {
-	outline: var(--focus-width) solid var(--accent);
-	outline-offset: 2px;
-	border-radius: 3px;
-}
-.ws-item-repo {
-	flex: none;
-	color: var(--ink-faint);
-	font-family: var(--font-mono);
-	font-size: 11.5px;
-}
-.ws-item-agent {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	color: var(--ink-dim);
-	font-size: var(--text-12);
-	white-space: nowrap;
-}
-.ws-agent-mark {
-	display: inline-flex;
-}
-.ws-item-act:empty {
-	display: none;
-}
-.ws-needs-button,
-.ws-needs-button:hover {
-	border-color: transparent;
-	background: var(--needs-fill);
-	color: var(--needs-ink);
-	font-weight: var(--weight-medium);
-}
-.ws-needs-button:hover {
-	filter: brightness(1.06);
-}
-.ws-item-time {
-	color: var(--ink-faint);
-	font-size: var(--text-12);
-	font-variant-numeric: tabular-nums;
-	text-align: right;
-	white-space: nowrap;
-}
-
-/* ---- a phone: the rail is a sheet, opened from the switcher; a strip of repositories under it ---- */
-
-.ws-switch {
-	padding: 14px var(--gutter) 0;
-}
-.ws-switch-button {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	width: 100%;
-	height: 44px;
-	padding: 0 12px;
-	border: 1px solid var(--line-field);
-	border-radius: var(--r-box);
-	background: var(--bg-raised);
-	color: var(--ink);
-	font: inherit;
-	font-size: var(--text-14);
-	cursor: pointer;
-}
-.ws-switch-button > svg {
-	flex: none;
-	color: var(--ink-faint);
-}
-.ws-switch-name {
-	flex: 1;
-	min-width: 0;
-	overflow: hidden;
-	text-align: left;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.ws-switch-name strong {
-	font-weight: var(--weight-medium);
-}
-.ws-switch-owner,
-.ws-switch-count {
-	color: var(--ink-faint);
-}
-.ws-switch-count {
-	flex: none;
-	font-size: var(--text-12);
-}
-.ws-strip {
-	display: flex;
-	gap: 6px;
-	margin: 10px calc(-1 * var(--gutter)) 0;
-	padding: 0 var(--gutter) 2px;
-	overflow-x: auto;
-	list-style: none;
-	scrollbar-width: none;
-}
-.ws-strip::-webkit-scrollbar {
-	display: none;
-}
-.ws-strip-chip {
-	display: inline-flex;
-	align-items: center;
-	gap: 7px;
-	height: 32px;
-	padding: 0 12px;
-	border: 1px solid var(--line-field);
-	border-radius: var(--radius-pill);
-	color: var(--ink-dim);
-	font-size: var(--text-13);
-	text-decoration: none;
-	white-space: nowrap;
-}
-.ws-strip-chip[aria-current="page"] {
-	border-color: var(--line-strong);
-	background: var(--bg-active);
-	color: var(--ink);
-}
 
 /* In the sheet: no ground of its own, and rows tall enough for a thumb. */
 .ui-sheet .ws-rail-top {
@@ -1086,10 +730,7 @@
 .ui-sheet .ws-search {
 	height: var(--h-touch);
 }
-.ui-sheet .ws-filter-button-compact {
-	width: var(--h-touch);
-	height: var(--h-touch);
-}
+
 .ui-sheet .ws-rail-foot {
 	margin: 0;
 }
@@ -1098,23 +739,14 @@
 	.ws {
 		--ws-rail: 232px;
 	}
-	.ws-item {
-		grid-template-columns: 108px minmax(0, 1fr) auto 58px;
-	}
-	.ws-item-agent {
-		display: none;
-	}
+
 }
 
 @media (max-width: 640px) {
 	.ws {
 		display: block;
 	}
-	.ws-pane,
-	.home.ws-pane,
-	.ws-folded .ws-pane {
-		padding-top: 18px;
-	}
+
 	.ws-head-actions {
 		padding-top: 0;
 	}
@@ -1122,27 +754,7 @@
 		flex: 1;
 		justify-content: center;
 	}
-	.ws:not(.ws-folded) .ws-head-usage {
-		display: block;
-	}
-	.ws-item {
-		grid-template-columns: 92px minmax(0, 1fr) auto;
-		gap: 12px;
-		padding: 8px 0;
-	}
-	.ws-item:hover {
-		background: transparent;
-	}
-	.ws-item-main {
-		flex-direction: column;
-		gap: 2px;
-	}
-	.ws-item-title {
-		white-space: normal;
-	}
-	.ws-item-time {
-		display: none;
-	}
+
 }
 
 @media (prefers-reduced-motion: reduce) {

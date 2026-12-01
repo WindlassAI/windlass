@@ -23,6 +23,7 @@ import type {
 	WorkspaceFile,
 } from "@contract";
 import { Fragment, useCallback, useEffect, useState } from "react";
+import { repoAddress } from "../../../server/src/codehost/ref.js";
 import { acpHarnessName, contextWords, costWords, HARNESS_NAMES, sessionModelWords } from "../lib/acp";
 import { currentMode } from "../lib/modes";
 import { absoluteTime, compact, count, percent, plural, shortId } from "../lib/format";
@@ -83,7 +84,7 @@ function Facts({ summary, view }: { summary: SessionSummary; profile: SandboxPro
 					<>
 						<dt>repo</dt>
 						<dd className="kv-clip" title={`${repository.owner}/${repository.name}, from ${repository.branch}`}>
-							<a className="kv-link" {...linkProps({ name: "repository", id: repository.id })}>
+							<a className="kv-link" {...linkProps({ name: "factory", repository: repoAddress(repository) })}>
 								{repository.owner}/{repository.name}
 							</a>
 							<span className="kv-quiet"> · {repository.branch}</span>

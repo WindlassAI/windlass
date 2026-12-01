@@ -1,8 +1,7 @@
 /**
- * Routing by URL with the History API: sign-in, the Agents home (everything, the agents on no repository, or one
- * repository chosen in it, with its views), the new agent's page, the usage page, the account's settings and machines,
- * a session by its ID, a work item by its ID, the Factory page with its filters, and the public docs. A reload stays on
- * the same screen; `?mock=1` is carried from one address to the next.
+ * Routing by URL with the History API: sign-in, the Factory at `/` with its filters, a repository's open pull
+ * requests and saved settings, the usage page, the account's settings and machines, a session by its ID, a work item
+ * by its ID, and the public docs. A reload stays on the same screen; `?mock=1` is carried from one address to the next.
  */
 import { readRepoAddress } from "../../../server/src/codehost/ref.js";
 import { githubId } from "../../../server/src/github/ids.js";
@@ -12,19 +11,11 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { routeLabel } from "./nav";
 
 export type Route =
-	/** The Agents home, with everything in it; with `scope: "none"`, the agents on no repository (`/repositories/none`). */
-	| { name: "home"; scope?: "none" }
 	/**
-	 * The new agent's page. With `repository`, GitHub's id for one, it is that repository in the Agents home, with its
-	 * composer focused: the address the repository's own page once had for it (`over` is from then, and kept for old links).
+	 * One repository of the user's GitHub connection: its open pull requests, or what is kept for it ("settings").
+	 * `section` opens the settings at one of theirs, as the address's fragment. The repository's work is the Factory's.
 	 */
-	| { name: "new"; repository?: GithubId; over?: "settings" }
-	/**
-	 * One repository of the user's GitHub connection, chosen in the Agents home: its overview, or with `view` its agents,
-	 * its work items, its open pull requests, or what is kept for it ("settings"). `section` opens the settings at one
-	 * of theirs, as the address's fragment.
-	 */
-	| { name: "repository"; id: GithubId; view?: RepositoryPaneView; section?: RepositorySection }
+	| { name: "repository"; id: GithubId; view: RepositoryPaneView; section?: RepositorySection }
 	/** The user's sandbox time and kept sandboxes. */
 	| { name: "usage" }
 	/** What the user keeps for their account, whatever the repository: defaults, their own MCP servers, and those servers' secrets. */
@@ -42,8 +33,12 @@ export type Route =
 	| { name: "session"; id: string }
 	/** A work item: where it is, what it waits for, what it asks, its verdicts and its cost. */
 	| { name: "item"; id: string }
-	/** Every work item across repositories, by what its person must do: `repository` and `from` filter it (`?repository=`, `?from=`). */
-	| { name: "factory"; repository?: RepoAddress; from?: ItemSource }
+	/**
+	 * The Factory, at `/`: the user's agents and work items across repositories, by what their person must do.
+	 * `repository` and `from` filter it (`?repository=`, `?from=`); `none`, the agents on no repository (`?repository=none`).
+	 * `section: "repo-setup"` opens the filtered repository's setup card, as the fragment.
+	 */
+	| { name: "factory"; repository?: RepoAddress; none?: true; from?: ItemSource; section?: "repo-setup" }
 	/**
 	 * Approves the connect command's request in a terminal: `code` is the one the terminal shows (`?code=`), `plan`
 	 * the plan it connects (`?plan=`), or `kind: "machine"` a machine it pairs (`?kind=machine`).
@@ -57,8 +52,8 @@ export type Route =
 export type ItemSource = ItemSummary["source"];
 export const ITEM_SOURCES: readonly ItemSource[] = ["web", "api", ...SOURCE_IDS];
 
-/** The views of a chosen repository beside its overview, each at its own address. */
-export const REPOSITORY_VIEWS = ["agents", "items", "pulls", "settings"] as const;
+/** A repository's own pages, each at its own address. */
+export const REPOSITORY_VIEWS = ["pulls", "settings"] as const;
 export type RepositoryPaneView = (typeof REPOSITORY_VIEWS)[number];
 
 /** The sections of a repository's settings a link can open at, in the order the page has them. */
@@ -83,14 +78,18 @@ export function sectionOf(hash: string): RepositorySection | null {
 /** The address's query (`location.search`) is read for the Factory page's filters only. */
 export function parseRoute(pathname: string, search = ""): Route {
 	const path = pathname.replace(/\/+$/, "") || "/";
-	if (path === "/") return { name: "home" };
-	if (path === "/factory") {
+	if (path === "/") {
 		const query = new URLSearchParams(search);
-		const repository = readRepoAddress(query.get("repository") ?? "");
+		const none = query.get("repository") === "none";
+		const repository = none ? null : readRepoAddress(query.get("repository") ?? "");
 		const from = ITEM_SOURCES.find(source => source === query.get("from"));
-		return { name: "factory", ...(repository !== null ? { repository } : {}), ...(from ? { from } : {}) };
+		return {
+			name: "factory",
+			...(repository !== null ? { repository } : {}),
+			...(none ? { none: true as const } : {}),
+			...(from ? { from } : {}),
+		};
 	}
-	if (path === "/new") return { name: "new" };
 	if (path === "/usage") return { name: "usage" };
 	if (path === "/settings") return { name: "settings" };
 	if (path === "/plans") return { name: "plans" };
@@ -112,16 +111,11 @@ export function parseRoute(pathname: string, search = ""): Route {
 	if (path === "/docs") return { name: "docs", slug: "" };
 	const docs = /^\/docs\/([^/]+)$/.exec(path);
 	if (docs?.[1]) return { name: "docs", slug: docs[1] };
-	if (path === "/repositories/none") return { name: "home", scope: "none" };
-	const repository =
-		/^\/repositories\/([1-9][0-9]{0,18})(\/new|\/agents|\/items|\/pulls|\/settings|\/settings\/new)?$/.exec(path);
+	const repository = /^\/repositories\/([1-9][0-9]{0,18})\/(pulls|settings)$/.exec(path);
 	if (repository?.[1]) {
 		const id = githubId(repository[1]);
-		if (id === null) return { name: "notfound" };
-		if (repository[2] === "/new") return { name: "new", repository: id };
-		if (repository[2] === "/settings/new") return { name: "new", repository: id, over: "settings" };
-		const view = REPOSITORY_VIEWS.find(one => `/${one}` === repository[2]);
-		return view ? { name: "repository", id, view } : { name: "repository", id };
+		const view = REPOSITORY_VIEWS.find(one => one === repository[2]);
+		return id === null || !view ? { name: "notfound" } : { name: "repository", id, view };
 	}
 	const session = /^\/agents\/([^/]+)$/.exec(path);
 	if (session?.[1]) return { name: "session", id: decodeURIComponent(session[1]) };
@@ -132,14 +126,8 @@ export function parseRoute(pathname: string, search = ""): Route {
 
 function pathOf(route: Route): string {
 	switch (route.name) {
-		case "home":
-			return route.scope === "none" ? "/repositories/none" : "/";
-		case "new":
-			return route.repository === undefined
-				? "/new"
-				: `/repositories/${route.repository}${route.over === "settings" ? "/settings" : ""}/new`;
 		case "repository":
-			return `/repositories/${route.id}${route.section ? "/settings" : route.view ? `/${route.view}` : ""}`;
+			return `/repositories/${route.id}/${route.section ? "settings" : route.view}`;
 		case "usage":
 			return "/usage";
 		case "settings":
@@ -157,7 +145,7 @@ function pathOf(route: Route): string {
 		case "item":
 			return `/items/${encodeURIComponent(route.id)}`;
 		case "factory":
-			return "/factory";
+			return "/";
 		case "connect":
 			return "/connect";
 		case "docs":
@@ -170,7 +158,8 @@ function pathOf(route: Route): string {
 export function href(route: Route): string {
 	const mock = new URLSearchParams(location.search).get("mock");
 	const query = new URLSearchParams();
-	if (route.name === "factory" && route.repository !== undefined) query.set("repository", String(route.repository));
+	if (route.name === "factory" && (route.repository !== undefined || route.none))
+		query.set("repository", route.none ? "none" : String(route.repository));
 	if (route.name === "factory" && route.from) query.set("from", route.from);
 	if (route.name === "connect" && route.code) query.set("code", route.code);
 	if (route.name === "connect" && route.plan) query.set("plan", route.plan);
@@ -178,6 +167,7 @@ export function href(route: Route): string {
 	if (mock !== null) query.set("mock", mock);
 	const fragment =
 		(route.name === "repository" ||
+			route.name === "factory" ||
 			route.name === "docs" ||
 			route.name === "settings" ||
 			route.name === "connections") &&
@@ -212,7 +202,7 @@ export function lastAppHref(): string {
 	} catch {
 		// A fresh tab or unavailable storage falls back to the app's home.
 	}
-	return href({ name: "home" });
+	return href({ name: "factory" });
 }
 
 const AFTER_SIGNIN = "wlp.afterSignIn";
@@ -386,7 +376,7 @@ export function keepScroll(): void {
 }
 
 let cachedPath = "";
-let cachedRoute: Route = { name: "home" };
+let cachedRoute: Route = { name: "factory" };
 
 export function useRoute(): Route {
 	return useSyncExternalStore(subscribe, () => {

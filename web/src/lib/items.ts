@@ -76,3 +76,14 @@ export function asking(list: readonly ItemSummary[]): ItemSummary[] {
 		.filter(item => item.question !== null)
 		.sort((a, b) => (a.question?.askedAt ?? 0) - (b.question?.askedAt ?? 0));
 }
+
+/** The open states that are in progress: at work, queued, or waiting for something that ends by itself. */
+export const IN_PROGRESS: readonly ItemState[] = ["working", "queued", "waiting"];
+
+/** Work items by what they ask of their person: what needs you and what is in progress. */
+export function railCounts(list: readonly ItemSummary[]): { needs: number; progress: number } {
+	return {
+		needs: list.filter(item => item.question !== null).length,
+		progress: list.filter(item => item.question === null && IN_PROGRESS.includes(item.state)).length,
+	};
+}

@@ -250,3 +250,185 @@
 	font-size: var(--text-11);
 	color: var(--ink-faint);
 }
+
+/* ---- The user's agents and their repositories' setups, beside the work items ------------------------ */
+/* The kind of a card that is not a work item: an agent, a repository's setup. */
+.agent-tag {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 0 6px;
+	border-radius: 4px;
+	box-shadow: inset 0 0 0 1px var(--line-strong);
+	font-family: var(--font-mono);
+	font-size: 10.5px;
+	line-height: 1.6;
+	color: var(--ink-dim);
+	white-space: nowrap;
+}
+.agent-tag-setup {
+	color: var(--accent-text);
+	box-shadow: inset 0 0 0 1px var(--accent-edge);
+}
+.board-card-kind {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 0;
+}
+.board-card-kind .status-glyph { margin-left: auto; }
+.board-card-agent, .board-card-setup { border-left: 2px solid var(--line-strong); }
+.board-card-setup { border-left-color: var(--accent-edge); }
+.board-ended .board-ended-title { display: inline-flex; align-items: center; gap: 5px; }
+/* A running setup's four steps: the ones done filled, the one it is on lit. */
+.setup-steps {
+	display: flex;
+	gap: 4px;
+	min-width: 96px;
+}
+.setup-steps > span {
+	flex: 1;
+	height: 4px;
+	border-radius: 2px;
+	background: var(--line);
+}
+.setup-steps > .done { background: var(--accent); }
+.setup-steps > .now { background: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.setup-row .agent-meta { align-items: center; }
+.setup-row .item-row-why { margin: 2px 0 0; color: var(--ink-dim); }
+.factory-lane-head { flex-wrap: wrap; row-gap: 2px; }
+
+/* The recent agents: one row of small cards between the tray and the pipeline. */
+.recent-agents { display: grid; gap: 8px; min-width: 0; }
+.recent-agents-heading { margin: 0 2px; }
+.recent-agents-note {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	font-weight: var(--weight-regular);
+	color: var(--ink-faint);
+}
+.factory-board .recent-agents-cards {
+	grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+	gap: 8px;
+}
+.recent-agent {
+	display: grid;
+	gap: 3px;
+	min-width: 0;
+	padding: 9px 11px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-pop);
+	background: var(--bg-raised);
+	transition: border-color var(--dur-hover) var(--ease);
+}
+.recent-agent:hover, .recent-agent:focus-within { border-color: var(--line-strong); }
+.recent-agent-title {
+	display: flex;
+	align-items: flex-start;
+	gap: 6px;
+	min-width: 0;
+	color: var(--ink);
+	font-size: var(--text-13);
+	font-weight: var(--weight-medium);
+	line-height: 1.35;
+	text-decoration: none;
+}
+.recent-agent-title > .ui-glyph { margin-top: 2px; flex: none; }
+.recent-agent-text {
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	min-height: 2.7em;
+}
+.recent-agent-title:hover > .recent-agent-text { text-decoration: underline; text-underline-offset: 3px; }
+.recent-agent-repo, .recent-agent-when {
+	overflow: hidden;
+	font-family: var(--font-mono);
+	font-size: 11px;
+	color: var(--ink-faint);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.recent-agent-repo { color: var(--ink-dim); }
+.recent-agents .board-toggle { justify-self: start; margin: 0 2px; }
+.recent-agents-all { font-size: var(--text-13); }
+/* Nothing in any column of the pipeline: one quiet line instead of five empty ones. */
+.board-nothing {
+	margin: 0;
+	padding: 18px 16px;
+	border: 1px dashed var(--line);
+	border-radius: var(--r-box);
+	color: var(--ink-faint);
+	font-size: var(--text-13);
+	text-align: center;
+}
+
+/* ---- The composer's kind, and a work item's run in one folded line ------------------------------- */
+.factory-start-kind { margin-bottom: 8px; }
+.start-run-fold { font-size: var(--text-12); color: var(--ink-faint); }
+.start-run-summary {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 2px 6px;
+	cursor: pointer;
+	list-style: none;
+}
+.start-run-summary::-webkit-details-marker { display: none; }
+.start-run-summary > span + span::before { content: "· "; color: var(--ink-faint); }
+.start-run-summary > .start-run-more::before { content: none; }
+.start-run-more { margin-left: 4px; color: var(--accent-text); }
+.start-run-more::after { content: " ›"; }
+.start-run-fold[open] .start-run-more::after { content: " ⌄"; }
+.start-run-fold[open] > .start-run-summary { margin-bottom: 6px; }
+
+/* ---- One repository chosen: its head, and its setup ------------------------------------------------ */
+.factory-repository {
+	display: grid;
+	gap: 14px;
+	margin: 0 0 18px;
+}
+.factory-repository .rob { margin: 0; }
+.repo-head {
+	padding: 14px 16px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-box);
+	background: var(--bg-raised);
+}
+.repo-head .ws-status { margin-top: 6px; }
+.repo-head .ws-head-actions { padding-top: 2px; }
+.repo-head-title {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	margin: 0;
+	font-size: 18px;
+	font-weight: var(--weight-strong);
+	letter-spacing: -0.015em;
+	overflow-wrap: anywhere;
+}
+.repo-head-owner { margin-right: -6px; color: var(--ink-faint); font-weight: var(--weight-regular); }
+.repo-head-link { color: inherit; text-decoration: none; }
+.repo-head-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.factory-ready {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 7px;
+	margin: 0;
+	padding: 0 4px;
+	color: var(--ink-dim);
+	font-size: var(--text-13);
+}
+.factory-ready > svg { color: var(--ok); }
+.factory-ready strong { color: var(--ink); font-weight: var(--weight-medium); }
+.factory-ready .machine-toggle { display: inline-flex; align-items: center; gap: 5px; margin-left: 6px; }
+/* An agent's rename and delete on its card or ended line: quiet until the card is hovered or focused. */
+.board-card-kind .agent-actions { margin-left: auto; opacity: 0; }
+.board-card-kind .status-glyph + .agent-actions { margin-left: 0; }
+.board-card:hover .agent-actions, .board-card:focus-within .agent-actions,
+.board-ended-agent:hover .agent-actions, .board-ended-agent:focus-within .agent-actions { opacity: 1; }
+.board-ended li.board-ended-agent { grid-template-columns: minmax(0, 1fr) auto; }
+.board-ended-agent > :not(.agent-actions) { grid-column: 1; }
+.board-ended-agent > .agent-actions { grid-column: 2; grid-row: 1 / span 2; align-self: center; opacity: 0; }

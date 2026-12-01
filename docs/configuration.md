@@ -167,8 +167,8 @@ missing when it starts.
 
 Repo setup drafts a repository's contributor guides (`AGENTS.md`) and opens a pull request with them; it also posts
 the `windlass/guides` check on pull requests and can run weekly. **It is off by default.** A deployment that used it
-before these settings existed must set `WLP_REPO_SETUP=1` on every server to keep it; without it the repository page
-leaves the setup section out, setup, notes and the guide check switch are refused, weekly runs already scheduled stop
+before these settings existed must set `WLP_REPO_SETUP=1` on every server to keep it; without it the Factory's
+repository view leaves the setup card out, setup, notes and the guide check switch are refused, weekly runs already scheduled stop
 quietly and the guides are not checked. A repository that had the guide check on still gets a `windlass/guides` run
 on each head, neutral and saying that nothing was checked, so a branch rule that requires the check is met instead of
 waiting. Turning weekly runs off stays allowed.

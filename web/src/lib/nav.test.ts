@@ -14,16 +14,12 @@ const harbor = { id: 7101, name: "harbor" } as never;
 
 describe("the section of a page", () => {
 	it("is decided by what the page shows", () => {
-		const at = (path: string, itemSession = false) =>
-			sectionOfPage(parseRoute(...(path.split("?") as [string, string?])), itemSession);
-		expect(at("/")).toBe("agents");
-		expect(at("/repositories/7101/items")).toBe("agents");
-		expect(at("/repositories/7101/settings")).toBe("agents");
-		expect(at("/new")).toBe("agents");
-		expect(at("/factory", false)).toBe("factory");
+		const at = (path: string) => sectionOfPage(parseRoute(...(path.split("?") as [string, string?])));
+		expect(at("/")).toBe("factory");
+		expect(at("/?repository=none")).toBe("factory");
+		expect(at("/repositories/7101/settings")).toBe("factory");
 		expect(at("/items/i1")).toBe("factory");
-		expect(at("/agents/s1")).toBe("agents");
-		expect(at("/agents/item-s1", true)).toBe("factory");
+		expect(at("/agents/s1")).toBe("factory");
 		expect(at("/machines")).toBe("machines");
 		expect(at("/usage")).toBe("account");
 		expect(at("/settings")).toBe("account");
@@ -47,7 +43,7 @@ describe("a page's trail", () => {
 		expect(trailParent(trail)).toEqual({ route: { name: "item", id: "f1" }, label: "Feature" });
 	});
 
-	it("gives a work item's agent the item's trail, and the user's own agent Agents'", () => {
+	it("gives a work item's agent the item's trail, and the user's own agent the Factory's", () => {
 		const part = sessionTrail(
 			{ title: "s", repository: harbor, item: { id: "p1" } },
 			{ title: "Part", repository: harbor, parent: { itemId: "f1", title: "Feature" } },
@@ -59,9 +55,12 @@ describe("a page's trail", () => {
 			sessionTrail({ title: "Part", item: { id: "i1", role: "reviewer", planCritic: true } }, null).at(-1)?.label,
 		).toBe("Plan review");
 		const own = sessionTrail({ title: "Fix it", repository: harbor }, null);
-		expect(own.map(crumb => crumb.label)).toEqual(["Agents", "harbor", "Fix it"]);
-		expect(trailParent(own)).toEqual({ route: { name: "repository", id: 7101 }, label: "harbor" });
-		expect(trailParent(sessionTrail({ title: "Loose" }, null))).toEqual({ route: { name: "home" }, label: "Agents" });
+		expect(own.map(crumb => crumb.label)).toEqual(["Factory", "harbor", "Fix it"]);
+		expect(trailParent(own)).toEqual({ route: { name: "factory", repository: 7101 }, label: "Factory · harbor" });
+		expect(trailParent(sessionTrail({ title: "Loose" }, null))).toEqual({
+			route: { name: "factory" },
+			label: "Factory",
+		});
 	});
 
 	it("puts the account's pages under Settings", () => {
@@ -91,19 +90,19 @@ describe("the back control", () => {
 		history.replaceState(null, "", "/items/i1");
 		const root = render({ fallback: { route: { name: "factory" }, label: "Factory" } });
 		expect(back?.label).toBe("Factory");
-		expect(back?.href).toBe("/factory");
+		expect(back?.href).toBe("/");
 		act(() => root.unmount());
 		render({ fallback: null });
 		expect(back).toBeNull();
 	});
 
 	it("names the page you came from, by what it called itself", () => {
-		history.replaceState(null, "", "/factory?repository=7101");
+		history.replaceState(null, "", "/?repository=7101");
 		const root = render({ fallback: null, label: "Factory · harbor" });
 		act(() => navigate({ name: "item", id: "i1" }));
-		expect(pageFrom()).toEqual({ href: "/factory?repository=7101", label: "Factory · harbor" });
+		expect(pageFrom()).toEqual({ href: "/?repository=7101", label: "Factory · harbor" });
 		expect(back?.label).toBe("Factory · harbor");
-		expect(back?.href).toBe("/factory?repository=7101");
+		expect(back?.href).toBe("/?repository=7101");
 		act(() => root.unmount());
 	});
 
@@ -113,13 +112,14 @@ describe("the back control", () => {
 		expect(pageFrom()?.label).toBe("Usage");
 		act(() => navigate({ name: "factory", from: "web" }, { replace: true }));
 		expect(pageFrom()).toEqual({ href: "/usage", label: "Usage" });
-		expect(routeLabel({ name: "repository", id: 1 as never, view: "items" })).toBe("Work items");
+		expect(routeLabel({ name: "repository", id: 1 as never, view: "pulls" })).toBe("Pull requests");
+		expect(routeLabel({ name: "factory", none: true })).toBe("Factory · No repository");
 	});
 });
 
 describe("the state Back brings back", () => {
 	it("is kept in the history entry and read again when the page opens", () => {
-		history.replaceState(null, "", "/factory");
+		history.replaceState(null, "", "/");
 		let state: [boolean, (next: boolean) => void] = [false, () => {}];
 		function Probe() {
 			state = useHistoryState("ended", false);
@@ -138,7 +138,7 @@ describe("the state Back brings back", () => {
 	});
 
 	it("saves the scroll of the page left", () => {
-		history.replaceState(null, "", "/factory");
+		history.replaceState(null, "", "/");
 		Object.defineProperty(window, "scrollY", { value: 900, configurable: true });
 		act(() => navigate({ name: "item", id: "i2" }));
 		history.back();

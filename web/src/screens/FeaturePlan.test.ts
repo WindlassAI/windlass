@@ -165,7 +165,7 @@ describe("the Factory composer's mode choice", () => {
 				},
 			};
 		};
-		await show("/factory");
+		await show("/");
 		await file("Search the docs");
 		expect(filed).toHaveLength(0);
 		expect(host.querySelector(".start-run")?.textContent).toContain("Account defaults could not be read");
@@ -179,7 +179,7 @@ describe("the Factory composer's mode choice", () => {
 	it("files Plan first by default, says it on File, and switches to Quick from File's menu, which this browser remembers", async () => {
 		make({});
 		await api().saveRepositoryDefaults(7102, { model: null });
-		await show("/factory");
+		await show("/");
 		expect(main().textContent).toBe("File · Plan first");
 		// No budget note under the composer: File's menu says what each does.
 		expect(host.querySelector(".start")?.textContent).not.toContain("budget");
@@ -213,7 +213,7 @@ describe("the Factory composer's mode choice", () => {
 		make({});
 		const info = client.info.bind(client);
 		client.info = async () => ({ ...(await info()), items: { reviewer: true, orchestrate: false } });
-		await show("/factory");
+		await show("/");
 		expect(main().textContent).toBe("File");
 		openMenu();
 		expect(howRows()).toHaveLength(0);
@@ -222,12 +222,19 @@ describe("the Factory composer's mode choice", () => {
 		expect(filed[0]?.mode).toBe("single");
 	});
 
-	it("has no switch to an agent: everything filed on Factory is a work item", async () => {
+	it("switches between an agent and a work item above the composer, a work item first, which this browser remembers", async () => {
 		make({});
-		await show("/factory");
-		expect(host.querySelector('[role="radiogroup"][aria-label="What to start"]')).toBeNull();
-		expect(host.querySelector(".start-kind")).toBeNull();
-		expect(host.querySelector(".start textarea")?.getAttribute("placeholder")).toMatch(/^What should be done\?/);
+		await show("/");
+		const kind = host.querySelector('[role="radiogroup"][aria-label="What to start"]') as HTMLElement;
+		expect(kind).not.toBeNull();
+		const placeholder = () => host.querySelector(".start textarea")?.getAttribute("placeholder");
+		expect(placeholder()).toMatch(/^What should be done\?/);
+		const agent = [...kind.querySelectorAll("label")].find(one => one.textContent === "Agent") as HTMLElement;
+		await act(async () => agent.click());
+		await settle();
+		expect(placeholder()).toBe("What should an agent do?");
+		expect(localStorage.getItem("wlp.factory.start")).toBe("agent");
+		localStorage.removeItem("wlp.factory.start");
 	});
 });
 
@@ -696,7 +703,7 @@ describe("a feature's plan on its page", () => {
 		expect(host.querySelector(".plan-budget")).toBeNull();
 		act(() => root?.unmount());
 		root = null;
-		await show("/factory");
+		await show("/");
 		const asking = [...host.querySelectorAll(".item-row")].find(
 			row => row.querySelector(".item-row-feature")?.textContent === "Dark theme for the release dashboard",
 		);

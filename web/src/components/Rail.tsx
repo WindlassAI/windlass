@@ -1,12 +1,12 @@
 /**
- * The rail beside a page's main side, one for the Agents home and the Factory: a search at its top (`/`
- * reaches it from anywhere on the page), "Everything", "No repository" where it means something, then
+ * The Factory's rail beside its main side: a search at its top (`/` reaches it from anywhere on the
+ * page), "Everything", "No repository" where it means something (the agents on none), then
  * the repositories by activity (lib/workspace.ts `railSections`): Pinned, Active now, Recent, and the
  * rest by owner with the quiet ones folded into one row (which this browser remembers). A row shows its
  * state, not a tile: the turning drum while something runs, an amber dot when something asks. The
- * hosted time is at its foot. Only what a row counts and where it leads are each page's own: the
- * page hands over its `Rail` and its routes. Its frame slides and fades as it folds (Ctrl+B, ⌘B on a
- * Mac, which this browser remembers for both pages); the arrow keys move between its rows.
+ * hosted time is at its foot. What a row counts and where it leads are the page's: it hands over its
+ * `Rail` and its routes. Its frame slides and fades as it folds (Ctrl+B, ⌘B on a Mac, which this
+ * browser remembers); the arrow keys move between its rows.
  */
 import type { GithubId } from "@contract";
 import {
@@ -301,10 +301,6 @@ export interface RepoRailProps {
 	runningWord?: string;
 	/** A repository row's actions, shown on hover. */
 	actions?: (repository: RailRepository, name: string) => ReactNode;
-	/** Beside the search: the page's own controls (the Agents home's filters). */
-	tools?: ReactNode;
-	/** Said where no repository is left without a search (filters on), if anything. */
-	empty?: string | null;
 	search?: RefObject<HTMLInputElement | null>;
 	onFold?: () => void;
 }
@@ -343,8 +339,6 @@ export function RepoRail({
 	noRepository,
 	runningWord,
 	actions,
-	tools,
-	empty = null,
 	search,
 	onFold,
 }: RepoRailProps) {
@@ -483,7 +477,6 @@ export function RepoRail({
 						</kbd>
 					) : null}
 				</label>
-				{tools}
 				{onFold ? <RailFoldButton label="Repositories" onFold={onFold} /> : null}
 			</div>
 			<div className="ws-rail-list" ref={list} onKeyDown={event => moveFocus(event, list.current)}>
@@ -550,7 +543,6 @@ export function RepoRail({
 				{groups.length === 0 && searching ? (
 					<p className="ws-rail-empty">No repository matches “{query.trim()}”.</p>
 				) : null}
-				{groups.length === 0 && !searching && empty ? <p className="ws-rail-empty">{empty}</p> : null}
 			</div>
 		</div>
 	);

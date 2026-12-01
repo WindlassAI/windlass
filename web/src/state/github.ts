@@ -75,6 +75,8 @@ const DRAFT_KEY = "wlp.new-agent.draft";
 
 interface Return {
 	path: string;
+	/** The query too: the Factory keeps its filters there. */
+	search: string;
 	where: GithubNotice["where"];
 }
 
@@ -346,11 +348,8 @@ function completeGithubReturn(client: PlatformClient, auth: AuthResult, explain:
 	history.replaceState(null, "", location.pathname + location.search);
 	const from = take<Return>(RETURN_KEY);
 	const where = from?.where === "launch" ? "launch" : "account";
-	const route: Route | null = from && typeof from.path === "string" ? parseRoute(from.path) : null;
-	if (
-		route &&
-		(route.name === "new" || route.name === "session" || route.name === "home" || route.name === "repository")
-	)
+	const route: Route | null = from && typeof from.path === "string" ? parseRoute(from.path, from.search) : null;
+	if (route && (route.name === "session" || route.name === "factory" || route.name === "repository"))
 		navigate(route, { replace: true });
 	finishReturn(client, auth, explain, hash, where);
 }
@@ -462,7 +461,7 @@ export function useGithub(): Github {
 						if (mine !== key) return opened?.close();
 						if (opened === null) {
 							// Blocked: the page goes, and what the user was doing is kept for the way back.
-							stash(RETURN_KEY, { path: location.pathname, where } satisfies Return);
+							stash(RETURN_KEY, { path: location.pathname, search: location.search, where } satisfies Return);
 							if (draft) stash(DRAFT_KEY, draft);
 							location.assign(url);
 							return;

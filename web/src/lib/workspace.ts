@@ -1,70 +1,19 @@
 /**
- * The Agents home as a workspace: a rail of the user's repositories on the left, grouped by owner,
- * each with its live state, and the chosen repository's work on the right. Everything here is worked
- * out from what the web app already holds: the summaries of the user's sessions, the live feed of
- * their work items (with its counts), and the repositories something is saved for.
- *
- * The lists are partitioned by repository, and can be filtered: by status, by agent, by where it runs
- * and by kind (an agent session or a work item). The filters are the viewer's own, kept in this
- * browser (`loadFilters`, `saveFilters`); a browser that keeps nothing starts with none.
+ * The Factory's rail: the user's repositories on the left, grouped by owner, each with its live state.
+ * Everything here is worked out from what the web app already holds: the summaries of the user's sessions,
+ * the live feed of their work items (with its counts), and the repositories something is saved for. With
+ * it, what this browser keeps for the viewer: the rail folded or not, the repositories pinned to its top,
+ * the owners unfolded, and whether the composer starts an agent or files a work item.
  */
-import type {
-	GithubId,
-	RepoAddress,
-	HarnessId,
-	ItemFeed,
-	ItemSummary,
-	SandboxPlace,
-	SavedRepository,
-	SessionSummary,
-} from "@contract";
+import type { GithubId, RepoAddress, ItemFeed, ItemSummary, SavedRepository, SessionSummary } from "@contract";
 import { repoAddress } from "../../../server/src/codehost/ref.js";
 import { ownAgents } from "./repositories";
-import { HARNESS_DISPLAY_ORDER } from "./acp";
 
-// ---- the filters -----------------------------------------------------------------------------------
+/** Where an agent or a work item stands: at work, waiting on its person, or ended one way or the other. */
+export type Standing = "running" | "needs" | "done" | "failed";
 
-export type StatusFilter = "running" | "needs" | "done" | "failed";
-export type KindFilter = "agent" | "item";
-/** "hosted", or "machine:<its id>". */
-export type PlaceFilter = string;
-
-export const STATUS_FILTERS: readonly StatusFilter[] = ["running", "needs", "done", "failed"];
-export const STATUS_FILTER_WORD: Record<StatusFilter, string> = {
-	running: "Running",
-	needs: "Needs you",
-	done: "Done",
-	failed: "Failed",
-};
-export const KIND_FILTERS: readonly KindFilter[] = ["agent", "item"];
-export const KIND_FILTER_WORD: Record<KindFilter, string> = { agent: "Agent sessions", item: "Work items" };
-
-/** What is shown: each list empty means "any". */
-export interface Filters {
-	status: StatusFilter[];
-	agent: HarnessId[];
-	place: PlaceFilter[];
-	kind: KindFilter[];
-}
-
-export const NO_FILTERS: Filters = { status: [], agent: [], place: [], kind: [] };
-
-/** How many filters are on. */
-export const filterCount = (filters: Filters): number =>
-	filters.status.length + filters.agent.length + filters.place.length + filters.kind.length;
-
-/** One value of one filter turned on or off. */
-export function toggleFilter<K extends keyof Filters>(filters: Filters, key: K, value: Filters[K][number]): Filters {
-	const now = filters[key] as string[];
-	const next = now.includes(value) ? now.filter(one => one !== value) : [...now, value];
-	return { ...filters, [key]: next };
-}
-
-export const placeKey = (place: SandboxPlace): PlaceFilter =>
-	place.kind === "machine" ? `machine:${place.machineId}` : "hosted";
-
-/** Where a session stands, in the filters' words; null for an agent that never ran a turn. */
-export function sessionStatus(session: Pick<SessionSummary, "status" | "lastOutcome">): StatusFilter | null {
+/** Where a session stands; null for an agent that never ran a turn. */
+export function sessionStatus(session: Pick<SessionSummary, "status" | "lastOutcome">): Standing | null {
 	if (session.status === "waiting") return "needs";
 	if (session.status !== "idle") return "running";
 	if (session.lastOutcome === null) return null;
@@ -72,11 +21,11 @@ export function sessionStatus(session: Pick<SessionSummary, "status" | "lastOutc
 }
 
 /**
- * Where a work item stands, in the filters' words: it needs its person when it asks them something
- * (as the bar's count has it), and runs while its agent works on it. One that is queued, waits on
- * something else (CI, a free turn), is in review, a draft or cancelled is none of the four.
+ * Where a work item stands: it needs its person when it asks them something (as the bar's count has
+ * it), and runs while its agent works on it. One that is queued, waits on something else (CI, a free
+ * turn), is in review, a draft or cancelled is none of the four.
  */
-export function itemStatus(item: Pick<ItemSummary, "state" | "question">): StatusFilter | null {
+export function itemStatus(item: Pick<ItemSummary, "state" | "question">): Standing | null {
 	if (item.question !== null) return "needs";
 	if (item.state === "working") return "running";
 	if (item.state === "done") return "done";
@@ -84,61 +33,25 @@ export function itemStatus(item: Pick<ItemSummary, "state" | "question">): Statu
 	return null;
 }
 
-const itemHarness = (item: Pick<ItemSummary, "agent">): HarnessId => item.agent?.harness ?? "windlass";
+/** What the composer at the top of the Factory starts: an agent to talk with, or a work item to hand off. */
+export type StartKind = "agent" | "item";
 
-export function matchesSession(session: SessionSummary, filters: Filters): boolean {
-	if (filters.kind.length > 0 && !filters.kind.includes("agent")) return false;
-	if (filters.status.length > 0) {
-		const status = sessionStatus(session);
-		if (status === null || !filters.status.includes(status)) return false;
-	}
-	if (filters.agent.length > 0 && !filters.agent.includes(session.harness ?? "windlass")) return false;
-	if (filters.place.length > 0 && !filters.place.includes(placeKey(session.place))) return false;
-	return true;
-}
+const START_KEY = "wlp.factory.start";
 
-export function matchesItem(item: ItemSummary, filters: Filters): boolean {
-	if (filters.kind.length > 0 && !filters.kind.includes("item")) return false;
-	if (filters.status.length > 0) {
-		const status = itemStatus(item);
-		if (status === null || !filters.status.includes(status)) return false;
-	}
-	if (filters.agent.length > 0 && !filters.agent.includes(itemHarness(item))) return false;
-	if (filters.place.length > 0 && !filters.place.includes(placeKey(item.place))) return false;
-	return true;
-}
-
-const FILTERS_KEY = "wlp.workspace.filters";
-
-const only = <T extends string>(value: unknown, allowed: (one: string) => one is T): T[] =>
-	Array.isArray(value) ? [...new Set(value.filter((one): one is T => typeof one === "string" && allowed(one)))] : [];
-
-/** The viewer's filters as this browser kept them; none where it kept nothing, or cannot keep anything. */
-export function loadFilters(storage: Pick<Storage, "getItem"> | null = safeStorage()): Filters {
+/** The composer's kind as this browser kept it: a work item where it kept nothing. */
+export function loadStartKind(storage: Pick<Storage, "getItem"> | null = safeStorage()): StartKind {
 	try {
-		const text = storage?.getItem(FILTERS_KEY);
-		if (!text) return NO_FILTERS;
-		const value = JSON.parse(text) as Partial<Record<keyof Filters, unknown>>;
-		return {
-			status: only(value.status, (one): one is StatusFilter => (STATUS_FILTERS as readonly string[]).includes(one)),
-			agent: only(value.agent, (one): one is HarnessId => (HARNESS_DISPLAY_ORDER as readonly string[]).includes(one)),
-			place: only(value.place, (one): one is PlaceFilter => one === "hosted" || /^machine:.+/.test(one)),
-			kind: only(value.kind, (one): one is KindFilter => (KIND_FILTERS as readonly string[]).includes(one)),
-		};
+		return storage?.getItem(START_KEY) === "agent" ? "agent" : "item";
 	} catch {
-		return NO_FILTERS;
+		return "item";
 	}
 }
 
-export function saveFilters(
-	filters: Filters,
-	storage: Pick<Storage, "setItem" | "removeItem"> | null = safeStorage(),
-): void {
+export function saveStartKind(kind: StartKind, storage: Pick<Storage, "setItem"> | null = safeStorage()): void {
 	try {
-		if (filterCount(filters) === 0) storage?.removeItem(FILTERS_KEY);
-		else storage?.setItem(FILTERS_KEY, JSON.stringify(filters));
+		storage?.setItem(START_KEY, kind);
 	} catch {
-		// A browser that keeps nothing forgets them at the next visit.
+		// Kept for this visit only.
 	}
 }
 
@@ -218,22 +131,19 @@ export interface RailInput {
 	items: readonly ItemSummary[] | null;
 	feed?: ItemFeed | null;
 	saved: readonly SavedRepository[];
-	filters?: Filters;
-	/** A repository kept in the rail whatever the filters say: the one shown. */
+	/** A repository kept in the rail whatever is on it: the one shown. */
 	keep?: RepoAddress | null;
 }
 
-const isRunning = (status: StatusFilter | null) => status === "running";
+const isRunning = (status: Standing | null) => status === "running";
 
 /**
  * The rail: the repositories grouped by owner, the owner used last first and within it the repository
  * used last first; a repository that only has saved settings comes after those with work. Each counts
- * its agents and work items under the filters; with no filter on, the work items are counted as the
- * feed counts them, ended ones included. A repository with nothing the filters leave is not listed,
- * but `keep`.
+ * its agents and work items, the work items as the feed counts them, ended ones included. `keep` is
+ * listed even with nothing on it.
  */
-export function railOf({ sessions, items, feed = null, saved, filters = NO_FILTERS, keep = null }: RailInput): Rail {
-	const filtering = filterCount(filters) > 0;
+export function railOf({ sessions, items, feed = null, saved, keep = null }: RailInput): Rail {
 	const found = new Map<string, RailRepository>();
 	const everything: RailTotals = { count: 0, running: 0, needs: 0 };
 	const none: RailTotals = { count: 0, running: 0, needs: 0 };
@@ -247,7 +157,6 @@ export function railOf({ sessions, items, feed = null, saved, filters = NO_FILTE
 		return repository;
 	};
 	for (const session of ownAgents(sessions ?? [])) {
-		if (!matchesSession(session, filters)) continue;
 		const status = sessionStatus(session);
 		const totals = session.repository ? null : none;
 		for (const sum of [everything, totals]) {
@@ -264,7 +173,7 @@ export function railOf({ sessions, items, feed = null, saved, filters = NO_FILTE
 		repository.usedAt = Math.max(repository.usedAt, session.updatedAt);
 	}
 	for (const item of items ?? []) {
-		if (item.parent || !matchesItem(item, filters)) continue;
+		if (item.parent) continue;
 		const status = itemStatus(item);
 		everything.count += 1;
 		if (isRunning(status)) everything.running += 1;
@@ -275,27 +184,25 @@ export function railOf({ sessions, items, feed = null, saved, filters = NO_FILTE
 		if (status === "needs") repository.needs += 1;
 		repository.usedAt = Math.max(repository.usedAt, item.updatedAt);
 	}
-	if (!filtering) {
-		// The feed carries only the newest ended items: its counts are the whole of each repository's.
-		const counted = new Map<string, number>();
-		for (const row of feed?.counts.byRepository ?? []) {
-			const key = String(row.repository);
-			counted.set(key, (counted.get(key) ?? 0) + row.open + row.done + row.failed + row.cancelled);
-			entry(row.repository, row.owner, row.name);
+	// The feed carries only the newest ended items: its counts are the whole of each repository's.
+	const counted = new Map<string, number>();
+	for (const row of feed?.counts.byRepository ?? []) {
+		const key = String(row.repository);
+		counted.set(key, (counted.get(key) ?? 0) + row.open + row.done + row.failed + row.cancelled);
+		entry(row.repository, row.owner, row.name);
+	}
+	for (const [key, total] of counted) {
+		const repository = found.get(key);
+		if (repository && total > repository.items) {
+			everything.count += total - repository.items;
+			repository.items = total;
 		}
-		for (const [key, total] of counted) {
-			const repository = found.get(key);
-			if (repository && total > repository.items) {
-				everything.count += total - repository.items;
-				repository.items = total;
-			}
-		}
-		for (const one of saved) {
-			if (found.has(String(one.id))) continue;
-			const [owner, name] = splitName(one.name, one.id);
-			const repository = entry(one.id, owner, name);
-			repository.saved = true;
-		}
+	}
+	for (const one of saved) {
+		if (found.has(String(one.id))) continue;
+		const [owner, name] = splitName(one.name, one.id);
+		const repository = entry(one.id, owner, name);
+		repository.saved = true;
 	}
 	if (keep !== null && !found.has(String(keep))) {
 		const known = saved.find(one => String(one.id) === String(keep));

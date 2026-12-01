@@ -2,7 +2,7 @@ import { ACCOUNT_AGENTS, DEFAULT_AGENT, machineHarness } from "../../../server/s
 import { resolveStartPlace } from "../../../server/src/start-place";
 import { connectedDefault } from "../../../server/src/sandbox/connected-default.js";
 import { checkRunPlace } from "../../../server/src/factory/default-place";
-import { agentDefaultWho, defaultAgentOf, planningLine, runModelName, runOf } from "../lib/run";
+import { agentDefaultWho, defaultAgentOf, payerWords, planningLine, runModelName, runOf, runWords } from "../lib/run";
 import { RunLine } from "./RunSettings";
 import { monthReset, monthState } from "../lib/hosted";
 import {
@@ -44,7 +44,7 @@ import {
 	modelsBySource,
 	type ModelSource,
 } from "../lib/models";
-import { safeStorage } from "../lib/workspace";
+import { safeStorage, type StartKind } from "../lib/workspace";
 import { OPEN_MODES, launchModes } from "../lib/modes";
 import {
 	itemOf,
@@ -278,9 +278,9 @@ export interface StartComposerProps {
 	items?: readonly ItemSummary[] | null;
 	/** The page already shows its own hosted-minutes notice. */
 	hostedNotice?: boolean;
+	/** A work item's run lines fold into one quiet line under the field, with the full lines a "Details" away. */
+	compact?: boolean;
 }
-
-export type StartKind = "agent" | "item";
 
 export function StartComposer({
 	sessions,
@@ -289,6 +289,7 @@ export function StartComposer({
 	kind: kindChoice = "agent",
 	items,
 	hostedNotice = false,
+	compact = false,
 }: StartComposerProps) {
 	const { client, platform, explain } = useApp();
 	const auth = useAuth();
@@ -1662,6 +1663,8 @@ export function StartComposer({
 	const quickOnly = !!partProblem;
 	const orchestrating = orchestrateOffered && itemMode === "orchestrate" && !quickOnly;
 	const orchestrateWarn = orchestrating ? orchestrateProblem(saved.checks) : null;
+	// Who pays, for the compact fold's one line: the full run line says it as RunLine does.
+	const foldPayer = itemRun ? payerWords(itemRun, machinesReading ? null : mine, payerInputs) : null;
 	const shownItemMode: ItemMode = quickOnly ? "single" : itemMode;
 
 	const hasSetup = chosen !== null && !item;
@@ -2162,7 +2165,36 @@ export function StartComposer({
 					</PickerPanel>
 				</div>
 			</div>
-			{itemRun ? (
+			{itemRun && compact && !defaultsProblem ? (
+				<details className="start-run start-run-fold">
+					<summary className="start-run-summary">
+						<span>
+							{itemRole === "part" ? "Parts on " : "On "}
+							{runWords(itemRun, machinesReading ? null : mine, modelList)}
+						</span>
+						{foldPayer ? <span>{foldPayer}</span> : null}
+						{planning ? <span>plans with {HARNESS_NAMES[planning.agent]}</span> : null}
+						{destination?.wait ? <span className="tone-warn">waits for a place</span> : null}
+						<span className="start-run-more">Details</span>
+					</summary>
+					<RunLine
+						run={itemRun}
+						machines={machinesReading ? null : mine}
+						list={modelList}
+						lead={itemRole === "part" ? "Parts run on" : "Runs on"}
+						onChange={() => setOpen("agent")}
+						changeLabel="Change for this item"
+					/>
+					{planning && (
+						<p className="field-note">{planningLine(planning.agent, runModelName(planning, windlassList))}</p>
+					)}
+					{destination?.wait ? (
+						<p className="field-note tone-warn">
+							{destination.wait} The item waits and asks before it runs anywhere else.
+						</p>
+					) : null}
+				</details>
+			) : itemRun ? (
 				<div className="start-run">
 					{defaultsProblem ? (
 						<DefaultsProblem problem={defaultsProblem} retry={retry} />
@@ -2211,6 +2243,7 @@ export function StartComposer({
 				</p>
 			) : null}
 			{itemRun ? <GaveWayLine run={itemRun} className="field-note tone-warn start-line-note" /> : null}
+			{/* Outside the compact fold too: a warning is announced and seen without opening anything. */}
 			{orchestrateWarn ? (
 				<p className="field-note tone-warn start-line-note" role="status">
 					{orchestrateWarn}

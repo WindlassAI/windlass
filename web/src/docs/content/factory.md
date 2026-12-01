@@ -2,9 +2,9 @@
 
 A work item is a task on a connected repository that an agent carries through on its own. You write what you want done. An agent works on it in a sandbox, runs your checks, pushes a branch, waits for CI and hands it to you as a pull request on GitHub or a merge request on GitLab. When it needs a decision from you, it waits under **Needs you**. Reviews do not merge by themselves: you merge.
 
-GitHub is the default. For a connected GitLab project, file a single item [from a GitLab issue](#from-a-gitlab-issue). They run with Windlass unless you choose another agent on one of your machines: see [Choose the agent](#choose-the-agent). The Factory is offered where the platform turns work items on. Then **Agents · Factory** appears in the bar.
+GitHub is the default. For a connected GitLab project, file a single item [from a GitLab issue](#from-a-gitlab-issue). They run with Windlass unless you choose another agent on one of your machines: see [Choose the agent](#choose-the-agent). The Factory is the home page, with your own agents beside your work items ([The Factory](/docs/sessions#the-factory)). Where the platform turns work items on, **Work item** above the field files one.
 
-The Factory has the same repository rail as **Agents**, with its search, owners and foot. There, a repository's ring counts its work items in progress and the amber count what needs you; choosing one shows only its work items. A repository with no work item is dimmer; choose it to file one on it.
+A repository's ring in the rail counts what is in progress on it and the amber count what needs you; choosing one shows only its agents and work items. A repository with nothing on it is dimmer; choose it to file one on it.
 
 Every item resolves its place and agent the same way, whether filed from the composer, the API, GitHub, GitLab, Linear, Jira or Slack: the item's own choice, then the repository's override, then your defaults ([Where each choice lives](/docs/settings#where-each-choice-lives)), then the deployment's. The composer shows the result in one line, with where it comes from, and **Change for this item**. If the result can't run (the machine is offline, the payer can't be used), the item waits and asks you instead of running elsewhere. Plan first plans with the item's agent, the one that builds, and its parts start from the same resolved place and agent unless the planner chose another. A plan from Claude Code, OpenCode or Codex always comes to you for approval; Windlass checks plans and writes the summary.
 
@@ -17,7 +17,7 @@ A work item runs in one of two ways:
 
 Some tools, such as Factory.ai's Agent Readiness, score a repository with a checklist of what it contains. Repo setup checks your setup too, but a repository's level comes from what happened when agents actually worked in it: green CI, verified work and no reverts.
 
-Open a connected repository to see **Setup N of 8**. The count includes the saved setup command and checks. Windlass also reads the default branch for contributor guides, issue and pull request templates, oversized files, workflows that check proposed changes, and protection for secrets. Reading these files uses no agent time.
+Choose a connected repository in the Factory's rail: until it is set up, its setup card stands under its head, and **Needs onboarding** beside its name. A setup that ended with an error says **Setup failed**, and a guide pull request closed without merging **Guide not merged**; both cards offer **Run setup again**. Once set up, the head says **Ready** with one line, and **Setup details** unfolds the card. A card at the top of the Factory offers the first repository of yours that is not set up yet, or whose setup failed or whose guide was not merged. A setup that runs, and a guide that waits for your review, also stand in the Factory's **In progress** and **Needs you**, tagged **Repo setup**. The setup card counts **Setup N of 8**. The count includes the saved setup command and checks. Windlass also reads the default branch for contributor guides, issue and pull request templates, oversized files, workflows that check proposed changes, and protection for secrets. Reading these files uses no agent time.
 
 Repo setup appears where the deployment turns it on. Choose **Finish setup** to draft a root contributor guide with a Terms section and guides for up to eight large folders. The drafter reads the default branch and the latest matching build. Where the deployment turns skills on, it can also write up to five reusable instructions in `.agents/skills/<name>/SKILL.md`; they are off by default. The platform passes the drafted files and the selected, verified team notes to a separate reviewer. The reviewer can ask for files to be dropped or for one round of changes before the draft goes to the pull request. Running it again updates the open pull request. It runs where the repository's agents usually run; on your machine it uses no hosted minutes.
 
@@ -63,7 +63,7 @@ A revert of an agent pull request or three failed verifications in a row drops o
 
 ### From the Factory page
 
-1. Open **Factory** in the bar. Everything its composer files is a work item; agents start from **Agents**.
+1. Open **Factory** in the bar and choose **Work item** above the field. With **Agent** chosen, the field launches an agent instead.
 2. Type the task in **What should be done?** The first line suggests a title. Edit **Title** before filing if you prefer another name.
 3. Choose the repository and branch in the **where** menu, and the machine there too if you like.
 4. Optionally, choose the agent, its model and its effort in the **agent** menu. See [Choose the agent](#choose-the-agent).
@@ -75,7 +75,7 @@ To file it without starting it, choose **File as a draft** in the **File** menu,
 
 ### From a repository
 
-Choose the repository in the rail of **Agents**, open **Work items** and choose **New work item…**. Fill in **Title**, **What to do** and, if you like, **Acceptance criteria**. Choose **Plan first** or **Quick** under **How it runs**, where it is offered. For a Quick item on a machine, choose an agent that can run there under **Agent**: Claude Code and Codex need a connected plan or key, OpenCode a login on the machine or a key. Leave **Start now** ticked and choose **File and start**, or choose **File as a draft**.
+Choose the repository in the Factory's rail: the field above its head then files on it.
 
 ### From a GitHub issue
 
@@ -333,7 +333,7 @@ The item's title comes from the alert: Sentry's issue title, PagerDuty's inciden
 
 An item's builder runs **Windlass** by default. For a hosted **Quick** item, you can choose Claude Code, Codex or OpenCode where a connected plan or Settings key can pay for it. Hosted subtasks can use Claude Code or OpenCode. On one of your machines, it can run **Claude Code**, **OpenCode** or **Codex** instead, where the machine's runner offers that agent and something can pay for it there: a connected plan or a key, or OpenCode's own login on the machine. The composer lists only those, and an item is refused where nothing can pay. If nothing can by the time a turn would start, the turn does not run and the item asks you. The agent's default model is used unless you choose another. Windlass items can choose any model of your account.
 
-An item can also have an **effort**: the reasoning effort every turn of it runs at, for Windlass, Claude Code, OpenCode and Codex alike. The composer offers it in the **agent** menu, under the models, and the **New work item** dialog under **Model** and **Effort**, with the efforts the agent reported for that model. Left at **Default**, the agent's own default is used. An effort the agent does not offer is refused.
+An item can also have an **effort**: the reasoning effort every turn of it runs at, for Windlass, Claude Code, OpenCode and Codex alike. The composer offers it in the **agent** menu, under the models, with the efforts the agent reported for that model. Left at **Default**, the agent's own default is used. An effort the agent does not offer is refused.
 
 **Codex** can run Quick items too, on a machine that offers it, paid with your ChatGPT plan or OpenAI key. It is not offered for **Plan first** or as a subtask's agent. See [Codex items](#codex-items).
 
@@ -577,7 +577,7 @@ When the platform runs the checks itself (Claude Code, OpenCode, Codex), it does
 
 A builder can stop and ask you a question when it can't go on without your decision, for example which of two approaches the task means. It is told to ask only about what it can't settle from the repository, the task and its acceptance criteria. Otherwise it decides and says what it decided in its report.
 
-- **Where.** The item waits under **Needs you**, on the Factory page and the Agents home, with the first line of the agent's question. The item's page shows the agent's own question, marked as the agent's and quoted as plain text, with up to 4 answers it suggests.
+- **Where.** The item waits under **Needs you** on the Factory, with the first line of the agent's question. The item's page shows the agent's own question, marked as the agent's and quoted as plain text, with up to 4 answers it suggests.
 - **Answering.** Write your answer under **Your answer** and choose **Answer the agent**. A suggested answer only fills the box, so you can change it before you send it. The agent gets your answer as its next message, in the same conversation and the same step, and goes on from where it stopped. Its work stays as it was while it waits. You can also **Hand it over as it is**, when the run has pushed something, or **Give up**. Once answered, **What happened** keeps the agent's question, quoted as its words, and your answer.
 - **How often.** At most 1 question per turn. A run has no cap of its own: each question ends a turn and waits for you, and the item's budget and turns bound the run.
 - **How long.** The question waits until you answer, for days if need be. If the item's budget has run out by the time you answer, the item asks you for more first, and keeps your answer for the turn it resumes. A subtask does the same.
@@ -815,7 +815,7 @@ The GitHub App needs Actions write on the installation of the repository the run
 
 ## The Factory page
 
-The Factory page lists your items by what you must do:
+The Factory lists your items, and your own agents beside them, by what you must do:
 
 - **Needs you**: items that ask you something, the longest waiting first.
 - **Ready for you**: items in review.
@@ -823,7 +823,7 @@ The Factory page lists your items by what you must do:
 - **Drafts**.
 - **Ended**: done, failed or cancelled, folded away. Unfolded, they show 25 at a time, the newest filed first, each with the day it was filed and the day it ended (an item's page says both too). Items that ended before the platform kept that day show only when they were filed. Choose **Show 25 more** for the next ones.
 
-A repository's **Work items** tab in **Agents** shows that repository's open items the same way, with its ended ones folded under **Show N ended items**. The **Work items** table on **Usage** shows the cost of your open items and your 25 newest ended ones in dollars (see [What an item cost](#what-an-item-cost)), and says how many older ended items the Factory page lists.
+Filtered to a repository, it shows that repository's items the same way, with its ended ones folded under **Show N ended items**. The **Work items** table on **Usage** shows the cost of your open items and your 25 newest ended ones in dollars (see [What an item cost](#what-an-item-cost)), and says how many older ended items the Factory page lists.
 
 Filter it with **repo** and **from**: filed from the web, the API, a GitHub, GitLab, Linear or Jira issue, or Slack. The filters are kept in the address, as `?repository=` and `?from=`.
 

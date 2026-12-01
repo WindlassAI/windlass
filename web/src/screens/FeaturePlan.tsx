@@ -521,7 +521,7 @@ export function PlanSection({ view, review, acting }: { view: ItemView; review: 
 					<a
 						className="link"
 						aria-label="Change work item approvals"
-						{...linkProps({ name: "repository", id: view.repository.id, section: "autonomy" })}
+						{...linkProps({ name: "repository", id: view.repository.id, view: "settings", section: "autonomy" })}
 					>
 						Change
 					</a>

@@ -931,17 +931,17 @@ A connected repository is the project; there is no separate object. Its saved th
 `user` actor (setup command, checks, network list, secrets, MCP approvals, defaults), created on first save and gone once
 deleted.
 
-- **Agents** (`web/src/screens/Home.tsx`): the rail groups connected repositories by owner and
-  includes repositories with saved settings. **Everything** shows **Needs you**, **Working now** and
-  **Recent** across repositories. Choosing a repository opens its workspace.
-- **Overview** (`/repositories/<id>`, `web/src/screens/Repository.tsx`): the repository's composer,
-  sessions and work items. The Agents, Work items and Pull requests views have their own routes.
+- **Factory** (`/`, `web/src/screens/Factory.tsx`): the rail groups connected repositories by owner and
+  includes repositories with saved settings. The page shows the user's own agents beside their work items,
+  across repositories or filtered to one (`?repository=<id>`, or `none` for the agents on no repository).
+  Filtered to a GitHub repository, it shows the repository's head (`web/src/components/RepositoryHead.tsx`)
+  and its setup card. The head leads to **Pull requests** (`/repositories/<id>/pulls`,
+  `web/src/screens/Repository.tsx`) and **Saved settings**.
 - **Settings** (`/repositories/<id>/settings`, `web/src/screens/RepositorySettings.tsx`): defaults for new
   sessions; work-item placement, approvals, CI mode and environment builds; whether its work items' agents take screenshots ([Work items](work-items.md)); setup command and
   secrets (the panel's `SetupEditor` and `SecretsBlock`); checks (`ChecksEditor`); remembered MCP approvals with
   when given, until when, and "Forget"; and one control deleting everything saved for it. Fragments open a
-  section: `#defaults`, `#screenshots`, `#setup`, `#checks`, `#network`, `#secrets`, `#servers`, `#forget`. "New agent" opens
-  the launch form with it chosen (`/repositories/<id>/new`, or `/repositories/<id>/settings/new`).
+  section: `#defaults`, `#screenshots`, `#setup`, `#checks`, `#network`, `#secrets`, `#servers`, `#forget`.
 - **Saved versus usable.** What is saved (`repository`) answers from the actor at once. Whether it can be
   launched on (`githubRepository`) is GitHub's answer. A repository the user lost access to, or whose connection
   is gone, still opens, shows and edits what is saved, and says it cannot be used for new agents ("New agent"

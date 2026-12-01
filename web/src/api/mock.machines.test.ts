@@ -10,7 +10,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { saveAuth } from "../lib/authStore";
-import { NewAgent } from "../screens/NewAgent";
+import { StartComposer } from "../components/StartComposer";
+import { useSessions } from "../state/hooks";
 import { AppProvider } from "../state/app";
 import { withChatgpt } from "../test/connected";
 import type { UserFeed, UserApi } from "./client";
@@ -300,14 +301,14 @@ describe("the start composer's agent picker", () => {
 
 	/**
 	 * Signs in to a mock whose machines stand as "full" says (nas offers Claude Code signed in, workshop
-	 * signed out, build-box not at all) and opens the new agent's page, on no repository: the agent
+	 * signed out, build-box not at all) and opens the start composer, on no repository: the agent
 	 * then starts as the user's newest did, on this platform in Windlass's sandbox.
 	 */
 	async function open(machine: "full" | "fresh" = "full"): Promise<void> {
 		created = [];
 		catalogsRead = [];
 		feeds = new Set();
-		history.replaceState(null, "", "/new");
+		history.replaceState(null, "", "/");
 		host = document.createElement("div");
 		document.body.append(host);
 		root = createRoot(host);
@@ -334,7 +335,7 @@ describe("the start composer's agent picker", () => {
 				},
 			};
 		};
-		act(() => root.render(createElement(AppProvider, { client, children: createElement(NewAgent) })));
+		act(() => root.render(createElement(AppProvider, { client, children: createElement(Composer) })));
 		await settle();
 		// The repository is the where menu's last row: it opens the repository's picker.
 		chip("where");
@@ -724,3 +725,9 @@ it.each([true, false])(
 		}
 	},
 );
+
+/** The composer as the Factory has it on "Agent", over the user's live sessions. */
+function Composer() {
+	const { sessions } = useSessions();
+	return createElement(StartComposer, { sessions, autoFocus: true });
+}

@@ -1,5 +1,5 @@
 import type { CostRates, ItemSummary } from "@contract";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
 import { boardCards, boardTracks, columnName, PIPELINE_COLUMNS, type BoardCard, type BoardColumn } from "../lib/board";
 import { HARNESS_NAMES } from "../lib/acp";
 import { costWords, summaryCost } from "../lib/cost";
@@ -147,6 +147,8 @@ export function FactoryBoard({
 	endedCount,
 	now,
 	reviewer,
+	extras = {},
+	between,
 }: {
 	list: readonly ItemSummary[];
 	children?: readonly ItemSummary[];
@@ -154,6 +156,10 @@ export function FactoryBoard({
 	endedCount: number;
 	now: number;
 	reviewer: boolean;
+	/** Cards that are not work items, by column, first in theirs: the user's agents and their repositories' setups. */
+	extras?: Partial<Record<BoardColumn, ReactNode[]>>;
+	/** What stands between the tray and the pipeline: the recent agents. */
+	between?: ReactNode;
 }) {
 	const columns = boardCards(list, children, reviewer);
 	const id = useId();
@@ -187,9 +193,14 @@ export function FactoryBoard({
 	function columnView(column: BoardColumn) {
 		const tray = column === "needs";
 		const ended = column === "ended";
-		const cards = columns[column];
-		if (tray && !cards.length) return null;
-		const total = ended ? endedCount : cards.length;
+		const entries = [
+			...(extras[column] ?? []),
+			...columns[column].map(card => (
+				<Card key={card.item.id} card={card} now={now} reviewer={reviewer} machines={machines} rates={rates} />
+			)),
+		];
+		if (tray && !entries.length) return null;
+		const total = (ended ? endedCount : columns[column].length) + (extras[column]?.length ?? 0);
 		const limit = tray ? trayLimit : COLUMN_LIMIT;
 		const open = !!expanded[column];
 		const listId = `${id}-${column}`;
@@ -218,9 +229,7 @@ export function FactoryBoard({
 					{columnName(column, reviewer)} <span className="board-column-count">{total}</span>
 				</Heading>
 				<ul id={listId} className={ended ? "board-ended" : "board-cards"} ref={tray ? measureTray : undefined}>
-					{(open ? cards : cards.slice(0, limit)).map(card => (
-						<Card key={card.item.id} card={card} now={now} reviewer={reviewer} machines={machines} rates={rates} />
-					))}
+					{open ? entries : entries.slice(0, limit)}
 				</ul>
 				{total > limit && (
 					<button
@@ -238,27 +247,36 @@ export function FactoryBoard({
 		);
 	}
 
+	const count = (column: BoardColumn) =>
+		(column === "ended" ? endedCount : columns[column].length) + (extras[column]?.length ?? 0);
+	// With nothing in any column, the empty columns would only say so five times.
+	const empty = PIPELINE_COLUMNS.every(column => count(column) === 0);
 	return (
 		<div className="factory-board">
 			{columnView("needs")}
-			<div
-				className="board-pipeline"
-				role="group"
-				aria-label="Where each work item is"
-				tabIndex={0}
-				style={{
-					gridTemplateColumns: boardTracks({
-						planning: columns.planning.length,
-						building: columns.building.length,
-						ci: columns.ci.length,
-						review: columns.review.length,
-						ready: columns.ready.length,
-						ended: endedCount,
-					}),
-				}}
-			>
-				{PIPELINE_COLUMNS.map(columnView)}
-			</div>
+			{between}
+			{empty ? (
+				<p className="board-nothing">Nothing in progress.</p>
+			) : (
+				<div
+					className="board-pipeline"
+					role="group"
+					aria-label="Where each work item and agent is"
+					tabIndex={0}
+					style={{
+						gridTemplateColumns: boardTracks({
+							planning: count("planning"),
+							building: count("building"),
+							ci: count("ci"),
+							review: count("review"),
+							ready: count("ready"),
+							ended: count("ended"),
+						}),
+					}}
+				>
+					{PIPELINE_COLUMNS.map(columnView)}
+				</div>
+			)}
 		</div>
 	);
 }
