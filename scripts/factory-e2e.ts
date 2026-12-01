@@ -4662,6 +4662,9 @@ async function memoryChecks(): Promise<void> {
 				},
 			});
 			const { unpaidPlanModels } = await import("../server/src/account-models.js");
+			const keyModels = unpaidPlanModels(false, false, [
+				{ provider: "anthropic", checkedAt: 1, models: ["claude-sonnet-5"] },
+			])!;
 			const makeSession = Object.assign(
 				async (_profile: unknown, _input: unknown, ids: { sessionId: string }) => {
 					const summary = {
@@ -4672,10 +4675,11 @@ async function memoryChecks(): Promise<void> {
 					q.c.vars.sessions.set(ids.sessionId, summary as never);
 					return summary;
 				},
-				// Every real context lists the account's models at the place (user.ts `modelsOf`): here, the key's.
+				// Every real context lists the account's models at the place (user.ts `modelsOf`): here, the key's, which
+				// are also what a run is held to there (user.ts `placeRules`).
 				{
-					accountModels: async () =>
-						unpaidPlanModels(false, false, [{ provider: "anthropic", checkedAt: 1, models: ["claude-sonnet-5"] }])!,
+					accountModels: async () => keyModels,
+					placeRules: async () => async () => keyModels,
 				},
 			);
 			const file = (title: string, reviewModel?: string) =>
@@ -4738,6 +4742,59 @@ async function memoryChecks(): Promise<void> {
 				);
 				return "the second waited: the first's slot counts as a running sandbox before its session says so";
 			} finally {
+				q.close();
+			}
+		},
+	);
+
+	await check(
+		"memory: a default builder tried again on any machine records the run held to the machine it went to",
+		async () => {
+			const q = await queue({ reviewer: false });
+			const machines = config.machines;
+			config.machines ??= {} as never;
+			try {
+				// The differential's machine: Codex signed in there, listing only its default.
+				const { caseAt } = await import("./resolver-differential/space.js");
+				const box = caseAt(Array(16).fill(0)).machines[0]!;
+				q.c.vars.machines.set(box.machineId, box as never);
+				(q.c.vars as { profile: unknown }).profile = { uid: "u", email: null, demo: true };
+				(q.c as { client: unknown }).client = () => ({
+					workItem: { get: () => ({ internalSummary: async () => ({ awaitingPlace: true, state: "waiting" }) }) },
+				});
+				// On "any machine" no machine's lists are known; on the machine, Codex's list there, which the machine pays.
+				const codex = { defaultModel: "gpt-5.5-codex", models: [{ id: "gpt-5.5-codex", efforts: [] }] };
+				const rules = async (place: unknown) =>
+					typeof place === "object" ? { lists: { codex }, paidBy: () => "machine" } : { lists: {} };
+				const made: { model?: string | null; gaveWay?: unknown }[] = [];
+				const makeSession = Object.assign(
+					async (_owner: unknown, input: { place: unknown }, ids: { sessionId: string; run: (typeof made)[0] }) => {
+						made.push(ids.run);
+						return { id: ids.sessionId, place: input.place, repository: { id: 1, branch: "main" } };
+					},
+					{ accountModels: async () => codex, placeRules: async () => rules },
+				);
+				const job = {
+					context: { account: { harness: "codex", place: "any-machine", machineModel: "gpt-gone" } },
+					role: "builder",
+					repository: { id: 1 },
+					title: "Retried",
+				};
+				const result = await itemActions.internalDefaultBuilder(
+					q.c as never,
+					{ id: "i_retried", job } as never,
+					makeSession as never,
+				);
+				const run = result && "run" in result ? result.run : null;
+				assert(
+					made[0]?.model === null &&
+						run?.model === null &&
+						JSON.stringify(run?.gaveWay) === JSON.stringify({ model: "gpt-gone" }),
+					`session made from ${JSON.stringify(made[0])}; recorded ${JSON.stringify(run && { model: run.model, gaveWay: run.gaveWay })}`,
+				);
+				return "the session and the recorded run both gave way from gpt-gone on the machine";
+			} finally {
+				config.machines = machines;
 				q.close();
 			}
 		},

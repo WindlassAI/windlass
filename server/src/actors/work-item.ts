@@ -4115,7 +4115,9 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 				const parent = item.place;
 				const parentName =
 					parent.kind === "hosted" ? "hosted" : inventory.machines.find(m => m.machineId === parent.machineId)?.name;
-				const run = shownRunAt(item.context!, "part", inventory.models);
+				const held = { ...inventory.models, paying: inventory.paying };
+				const machinesNow = inventory.connections?.machines;
+				const run = shownRunAt(item.context!, "part", held, machinesNow);
 				const selected = run.place;
 				const defaultPlace: SandboxPlace =
 					typeof selected === "object"
@@ -4169,7 +4171,8 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 							shownRunAt(
 								{ ...item.context, item: { ...item.context?.item, harness: "windlass" } },
 								"part",
-								inventory.models,
+								held,
+								machinesNow,
 							).model ?? windlassListAt(inventory.models, item.place.kind === "machine")?.defaultModel,
 						machines: places,
 					});

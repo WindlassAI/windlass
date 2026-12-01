@@ -71,6 +71,35 @@ export interface PayingAccount {
 	hostedProfile?: HostedProfile | null;
 }
 
+/**
+ * The account as an item keeps it between inventories: only what `whatPays` reads. No key's last digits, no plan's
+ * account name, usage windows or sighting times, and a check's time only as whether there was one, so a check or a
+ * relay's sighting does not rewrite every item.
+ */
+export function payerView(account: PayingAccount): PayingAccount {
+	const checked = (at: number | null) => (at === null ? null : 0);
+	return {
+		...account,
+		keys: account.keys.map(({ provider, ok, checkedAt, models, windlassModels }) => ({
+			provider,
+			ok,
+			last4: "",
+			addedAt: 0,
+			checkedAt: checked(checkedAt),
+			...(models && { models }),
+			...(windlassModels && { windlassModels }),
+		})),
+		plans: account.plans.map(plan => ({
+			...plan,
+			account: null,
+			addedAt: 0,
+			checkedAt: checked(plan.checkedAt),
+			windows: [],
+			healthAt: null,
+		})),
+	};
+}
+
 /** What pays on Hosted (credentials/index.ts `hostedCredentials`): checked keys, and usable plans where plans are on. */
 export function hostedCredentialsOf(
 	keys: readonly ModelProviderStatus[],
@@ -130,7 +159,8 @@ export type Paying =
 	| { pays: { provider: ModelProvider; plan?: true } | "machine"; backup?: ModelProvider }
 	/** A limited plan (or one at its cap) the item waits for: its sentence. */
 	| { waits: string; plan: PlanProvider; backup?: ModelProvider }
-	| { asks: string }
+	/** `plan`: the plan the question is about, whose limit or stop makes it ask. */
+	| { asks: string; plan?: PlanProvider }
 	/** The sentence the person is shown, from the step that refuses (the launch check, or the turn's start). */
 	| { refused: string; at: "launch" | "turn"; cause: UnpaidCause };
 
@@ -190,7 +220,7 @@ function fromTurn(
 	}
 	if ("wait" in decision)
 		return { waits: decision.wait.sentence, plan: plan ?? "openai", ...(backs && { backup: key.provider }) };
-	if ("ask" in decision) return { asks: decision.ask.sentence };
+	if ("ask" in decision) return { asks: decision.ask.sentence, ...(plan && { plan }) };
 	const refused = "refuse" in decision ? decision.refuse : "Nothing can pay for this turn.";
 	return { refused, at: "turn", cause: causeOf(account, agent, model, onMachine, rule) };
 }

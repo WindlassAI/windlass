@@ -7,8 +7,9 @@ import { ModelProblem, checkItemEffort, chosenModel } from "../../server/src/acc
 import type { DefaultPlace, HarnessId, MachineSummary, PlanSubtask, TurnOrigin } from "../../server/src/contract.js";
 import { modelsAt, runnable } from "../../server/src/factory/agent-models.js";
 import { checkRunPlace } from "../../server/src/factory/default-place.js";
-import type { AgentModels } from "../../server/src/factory/placement.js";
-import { type PlacedAt, type RunContext, startedOn } from "../../server/src/factory/resolve-run.js";
+import { type AgentModels, choosePlacement } from "../../server/src/factory/placement.js";
+import { type PlacedAt, type RunContext, partRun, startedOn } from "../../server/src/factory/resolve-run.js";
+import { plannerMachines } from "../../server/src/machines/details.js";
 import { criticAllowed } from "../../server/src/factory/review.js";
 import { whatPays } from "../../server/src/paying.js";
 import {
@@ -20,7 +21,7 @@ import {
 	windlassCredentials,
 	windlassLaunchProblem,
 } from "../../server/src/sandbox/availability.js";
-import { machineHarness, usesAccountModels } from "../../server/src/sandbox/harnesses.js";
+import { DEFAULT_AGENT, machineHarness, usesAccountModels } from "../../server/src/sandbox/harnesses.js";
 import type { Lists, Resolver, Run } from "./after.js";
 import { type Case, MACHINE_ID, NOW } from "./space.js";
 
@@ -113,6 +114,21 @@ function payerOf(
 	if ("waits" in paying) return `waits plan ${paying.plan}`;
 	if ("asks" in paying) return "asks";
 	return `nothing (${paying.at}: ${paying.cause})`;
+}
+
+/** The agent's list at a place, as `launch` reads it; the machine is the case's own. */
+const listAt = (one: Case, agent: HarnessId, place: PlacedAt) =>
+	runnable(modelsAt(one.sources, place === "machine" ? { machine: MACHINE_ID } : "hosted")[agent]);
+
+/** Whether the agent's list at a place has `model` as it is spelled. */
+export const listedAt = (one: Case, agent: HarnessId, place: PlacedAt, model: string): boolean =>
+	!!listAt(one, agent, place)?.models.some(m => m.id === model);
+
+/** What pays for an agent on `model` at a place (null: its default), as `launch` says it. */
+export function payerAt(one: Case, agent: HarnessId, place: PlacedAt, role: Role, model: string | null): string {
+	const machine = place === "machine" ? one.machines.find(m => m.machineId === MACHINE_ID) : undefined;
+	const asked = model ?? (usesAccountModels(agent) ? listAt(one, agent, place)?.defaultModel : undefined);
+	return payerOf(one, agent, machine, asked ?? undefined, role, role === "session" ? "interactive" : "item");
 }
 
 /**
@@ -220,8 +236,8 @@ function destinationOf(one: Case, run: Run): { where: Where } | Outcome {
 	};
 }
 
-/** The case's outcome under `resolver`, by the path the server takes for its role. */
-export function outcomeOf(one: Case, resolver: Resolver): Outcome {
+/** The case's outcome under `resolver`, by the path the server takes for its role; `upTo` its item's builder's. */
+export function outcomeOf(one: Case, resolver: Resolver, upTo?: "builder"): Outcome {
 	const lists: Lists = (place: DefaultPlace) =>
 		Object.fromEntries(Object.entries(modelsAt(one.sources, place)).map(([agent, list]) => [agent, runnable(list)]));
 	const { role, chosen } = one;
@@ -251,7 +267,7 @@ export function outcomeOf(one: Case, resolver: Resolver): Outcome {
 		const destination = checkRunPlace(unplaced, one.machines);
 		if (destination.wait) return none("refused", "place_unavailable", unplaced, destination.place.kind);
 		const at = destination.place.kind;
-		const run = resolver.placed(context, "setup", lists, at, one.connections);
+		const run = resolver.placed(context, "setup", lists, at, one);
 		if (destination.place.kind === "hosted") {
 			const verdict = availability({
 				agent: run.agent,
@@ -277,7 +293,22 @@ export function outcomeOf(one: Case, resolver: Resolver): Outcome {
 		item: ownPart || !chosen.agent ? {} : { harness: chosen.agent },
 	};
 	const choice = ownPart ? { model: () => null, effort: null } : { model: chosen.model, effort: chosen.effort };
-	const filed = resolver.filed(layers, one.connections, planFirst ? "planner" : "builder", choice, lists);
+	const first = resolver.filed(layers, one, planFirst ? "planner" : "builder", choice, lists);
+	// Where the server holds the builder to its machine (`heldPerMachine`), on "any machine" the run is placed for each
+	// machine in turn, held to that machine's own lists, and the first
+	// machine that takes it is the one it is for (user-items.ts `defaultBuilder`).
+	let placed = first.run;
+	if (resolver.heldPerMachine && placed.place === "any-machine")
+		for (const { machineId: machine } of one.machines) {
+			const there = resolver.placed(first.context, planFirst ? "planner" : "builder", lists, "machine", one, {
+				machine,
+			});
+			const at = { ...there, place: { machine } } as Parameters<typeof checkRunPlace>[0];
+			if (checkRunPlace(at, one.machines).wait) continue;
+			placed = there;
+			break;
+		}
+	const filed = { ...first, run: placed };
 	const destination = destinationOf(one, filed.run);
 	// A step of an item that has no builder ends there, at the builder.
 	if ("state" in destination) return role === "quick" ? destination : { ...destination, stage: "builder" };
@@ -285,14 +316,16 @@ export function outcomeOf(one: Case, resolver: Resolver): Outcome {
 	if (role === "quick") return launch(one, filed.run, where, "quick", "item");
 	// Every other step needs the item's own session first, which is its builder's, on the build model (user-items.ts
 	// `defaultBuilder`): a builder the launch refuses leaves no item for the step.
-	const builder = planFirst ? resolver.placed(filed.context, "builder", lists, where.kind, one.connections) : filed.run;
+	// A run made once the item has its place is held to that place: the machine it is on, where it is on one.
+	const machine = where.kind === "machine" ? { machine: where.machineId } : undefined;
+	const builder = planFirst ? resolver.placed(filed.context, "builder", lists, where.kind, one, machine) : filed.run;
 	// Where its planner runs another model than it builds with, the place is asked about the build model too.
-	if (planFirst && where.kind === "machine") {
+	if (resolver.heldPerMachine && planFirst && where.kind === "machine") {
 		const builds = destinationOf(one, { ...builder, place: { machine: where.machineId } });
 		if ("state" in builds) return { ...builds, stage: "builder" };
 	}
 	const built = launch(one, builder, where, "quick", "item");
-	if (built.state !== "launched") return { ...built, stage: "builder" };
+	if (built.state !== "launched" || upTo) return { ...built, stage: "builder" };
 	if (role === "planner") return launch(one, filed.run, where, "planner", "item");
 
 	// The steps made once the builder's session exists: its agent and place are the item's from then on (`startedOn`).
@@ -300,7 +333,7 @@ export function outcomeOf(one: Case, resolver: Resolver): Outcome {
 	if (role === "reviewer")
 		return launch(
 			one,
-			resolver.placed(started, "reviewer", lists, where.kind, one.connections),
+			resolver.placed(started, "reviewer", lists, where.kind, one, machine),
 			where,
 			"reviewer",
 			"item",
@@ -308,7 +341,7 @@ export function outcomeOf(one: Case, resolver: Resolver): Outcome {
 	if (role === "critic") {
 		// The plan's second check runs hosted, and only where Windlass is paid for there (user.ts `internalCriticProblem`).
 		if (!criticAllowed(where)) return none("refused", "critic_on_machine", undefined, where.kind);
-		const run = resolver.placed(started, "critic", lists, "hosted", one.connections);
+		const run = resolver.placed(started, "critic", lists, "hosted", one);
 		const list = lists("hosted")[run.agent];
 		const paying = windlassCredentials(one.connections, false, true);
 		if (list && criticUnpaid(paying, list, run.model)) return none("refused", "critic_unpaid", run, "hosted");
@@ -324,5 +357,45 @@ export function outcomeOf(one: Case, resolver: Resolver): Outcome {
 		: undefined;
 	const prefer = where.kind === "hosted" ? "hosted" : where.machineId;
 	const task = { ...(agent && { agent }), place: { prefer, reason: "" } };
-	return launch(one, resolver.part(started, task, role, lists, where.kind, one.connections), where, role, "item");
+	const run = resolver.part(started, task, role, lists, where.kind, one);
+	// The queue places it before its session is made (placement.ts `choosePlacement`), from the feature's settings and
+	// what the account has at the place: a part it does not place waits, or is refused there.
+	const hosted = modelsAt(one.sources, "hosted");
+	const there = modelsAt(one.sources, { machine: MACHINE_ID });
+	// A machine agent's list where it has one to run (`runnable`), as user-machines.ts `machineModelLists` gives it.
+	const others = Object.fromEntries(
+		Object.entries(there).flatMap(([id, list]) => (machineHarness(id) && runnable(list) ? [[id, runnable(list)]] : [])),
+	);
+	const placing = choosePlacement(
+		{
+			key: "part",
+			title: "",
+			brief: "",
+			acceptance: [],
+			dependsOn: [],
+			owns: [],
+			budget: {} as PlanSubtask["budget"],
+			...(agent && { agent }),
+			resolved: partRun(started, { ...(agent && { agent }) }, role),
+		},
+		{ preferred: where, alternatives: [] },
+		{
+			defaults: started,
+			machines: plannerMachines(one.machines),
+			hosted: one.connections.hosted,
+			hostedCredentials: one.connections.credentials,
+			connections: one.connections,
+			paying: one.account,
+			machinesOffered: true,
+			models: {
+				windlass: runnable(there[DEFAULT_AGENT]),
+				windlassHosted: runnable(hosted[DEFAULT_AGENT]),
+				machines: { [MACHINE_ID]: others as NonNullable<AgentModels["machines"]>[string] },
+			},
+		},
+		[],
+		NOW,
+	);
+	if (!("decision" in placing)) return none("wait" in placing ? "waits" : "refused", "not_placed", run, where.kind);
+	return launch(one, run, where, role, "item");
 }

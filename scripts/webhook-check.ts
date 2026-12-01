@@ -196,7 +196,7 @@ async function testNode() {
 					}
 					return session;
 				},
-				{ accountModels: makeSession.accountModels },
+				{ accountModels: makeSession.accountModels, placeRules: makeSession.placeRules },
 			),
 		);
 	Object.assign(user.config.actions!, {

@@ -2258,6 +2258,12 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 		started.push(input.action.kind);
 		return child;
 	};
+	const featureList = {
+		source: "account" as const,
+		defaultModel: options.featureModel ?? "default",
+		fetchedAt: 1,
+		models: [{ id: options.featureModel ?? "default", name: null, efforts: ["low", "medium", "high"] }],
+	};
 	const create = (cancel = false) =>
 		itemActions.internalFeatureChild(
 			ctx as never,
@@ -2280,13 +2286,10 @@ async function childCreation(t: import("node:test").TestContext, overflow = fals
 				},
 				{
 					// The account's Windlass list at the part's place: the feature's model, with the efforts it takes.
-					accountModels: async () =>
-						options.models?.windlass ?? {
-							source: "account" as const,
-							defaultModel: options.featureModel ?? "default",
-							fetchedAt: 1,
-							models: [{ id: options.featureModel ?? "default", name: null, efforts: ["low", "medium", "high"] }],
-						},
+					accountModels: async () => options.models?.windlass ?? featureList,
+					// The same list as the place's rules: on Hosted the one listed there, where the test gives one.
+					placeRules: async () => async (place: unknown) =>
+						(place === "hosted" ? options.models?.windlassHosted : null) ?? options.models?.windlass ?? featureList,
 				},
 			),
 			async () => options.models ?? {},
@@ -4666,7 +4669,7 @@ test("a Plan-first item's planner session is made from a run placed for the buil
 				sessions.set(item.sessionId, { id: item.sessionId });
 				return { id: item.sessionId } as never;
 			},
-			{ accountModels: async () => list },
+			{ accountModels: async () => list, placeRules: async () => async () => list },
 		);
 		const ctx = {
 			key: [owner],

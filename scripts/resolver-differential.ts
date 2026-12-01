@@ -29,20 +29,27 @@
 // 2. "a saved model runs in the spelling the place offers, not the default". Today a saved id is compared as it was
 //    typed, so Windlass's `openai/x` falls to the default once its key no longer lists it though the plan lists `x`,
 //    and a plan's `x` where only the key pays. Read as one id, the model runs wherever the agent can name it.
-// 3. "an agent runs the model saved for another agent". Today each agent reads only its own field: Windlass `model`,
-//    the others `machineModel` under their own agent. With one saved model, the agent that runs reads it whichever
-//    field an old row kept it in, where its list at the place has it: the plan's critic on an account that saved only
-//    another agent's model, or another agent chosen over a saved Windlass model.
-// 4. "another agent's planner or reviewer runs the planning model". Today the planning model applies to Windlass
-//    alone; it becomes any agent's that can run it, and stays the build model's where it cannot.
+// 3. Not a class: an agent running the model saved for ANOTHER agent. It can move a run to a key or to a dearer model
+//    with nobody having chosen that, so it waits for the steps where the person sees the model they picked.
+// 4. Not a class either: another agent's planner or reviewer running the planning model saved for Windlass.
 // 5. "the effort follows the model it was saved beside". An effort saved with a model goes where that model gives
 //    way, and comes with it where another agent runs it and takes it.
 // 6. "a saved model that does not take the effort the person chose gives way". An effort chosen for the item is kept
 //    and judged; a saved model that does not list it does not run, so the choice meets a model that may take it.
 // 7. "a step whose builder now starts is reached". A reviewer, a critic, a part or a repair of an item whose builder was
 //    refused under class 1 now exists, and ends by its own rules: it launches, or is refused for its own reason.
-// 8. "not launched both times, for the same reason". Where a run launches neither before nor after, at the same
-//    step with the same code, the model it would have run may differ: nobody sees one.
+// 8. "a wait with no end is a refusal said at once, for the same reason", and "not launched both times, for the same
+//    reason". Where a run launches neither before nor after, at the same step with the same code, the model it would
+//    have run may differ: nobody sees one.
+// 9. "a part is placed by the rules its launch holds it to". Placement judged a part's or a repair's model against
+//    Windlass's list whatever agent ran it, and without Pay with; it now holds it to the rules its launch does.
+// Money, held on every difference whatever its class: what pays moves from a plan to a key only by the person's word
+// (a Pay with choice they saved, or a model they saved in a key's own spelling); a key's pick does not leave its key;
+// and no run moves to a dearer model than it ran unless the person saved that model for that agent. A run that did not
+// launch and now does (or waits on another model) is paid as the model it runs would be: a model saved for its agent
+// by that model's provider; where a saved model gave way, by what would have paid that model (the account's own agent's
+// model its list lacks gives way as it always did, to what pays for its default). For a step reached because its
+// builder now starts, the builder's own change must be in a class too.
 // Not expected from that step, so in no class: a change of agent (choosing the agent from the model is the step after),
 // a change of place, and any launch that worked becoming a refusal. Since the earlier run of this comparison two of
 // its classes went with main: the summary has no run of its own now, and setup runs the connected agent, so neither
@@ -62,7 +69,7 @@ import type { RunContext, RunRole } from "../server/src/factory/resolve-run.js";
 import { machineHarness } from "../server/src/sandbox/harnesses.js";
 import { AFTER, type Lists, type Resolver, type Run, main, resolver } from "./resolver-differential/after.js";
 import { CLASSES, compare, report } from "./resolver-differential/classes.js";
-import { type Outcome, decode, encode, outcomeOf } from "./resolver-differential/launch.js";
+import { type Outcome, decode, encode, listedAt, outcomeOf, payerAt } from "./resolver-differential/launch.js";
 import { type Case, SAMPLE, SPACE_HASH, TOTAL, caseOf, uncoveredPairs } from "./resolver-differential/space.js";
 
 const DATA = fileURLToPath(new URL("./resolver-differential/before.json.gz", import.meta.url));
@@ -171,17 +178,16 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 			const found = main.filed(layers, connections, role, choice, lists);
 			return { ...found, run: yields(found.run, lists) };
 		},
-		placed: (context, role, lists, at, connections) =>
-			yields(main.placed(context, role, lists, at, connections), lists),
-		part: (context, task, role, lists, at, connections) =>
-			yields(main.part(context, task, role, lists, at, connections), lists),
+		placed: (context, role, lists, at, known, machine) =>
+			yields(main.placed(context, role, lists, at, known, machine), lists),
+		part: (context, task, role, lists, at, known) => yields(main.part(context, task, role, lists, at, known), lists),
 	};
 	if (stands) {
 		const gave = compare(some, was, outcomesOf(givesWay, some), encode);
 		assert.ok(gave.length > 0, "the stand-in that gives way changed nothing");
 		if (gave.some(d => d.class === null || d.breaks.length)) report(gave, line => console.log(line));
 		const names = new Set(gave.map(d => d.class));
-		const allowed = [CLASSES[0]!.name, CLASSES[1]!.name, CLASSES[2]!.name, CLASSES.at(-1)!.name];
+		const allowed = [CLASSES[0]!.name, CLASSES[1]!.name, CLASSES[2]!.name, CLASSES[6]!.name];
 		assert.ok(names.has(CLASSES[0]!.name), "nothing gave way");
 		assert.deepEqual(
 			[...names].filter(name => name === null || !allowed.includes(name)),
@@ -204,11 +210,8 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 			return run;
 		for (const layer of [context.repository, context.account]) {
 			const saved = layer?.model;
-			const other = saved?.startsWith("openai/")
-				? saved.slice(7)
-				: saved && !saved.includes("/")
-					? `openai/${saved}`
-					: null;
+			// From the key's spelling to the plan's only: the other way is a plan's pick paid by a key, which no class allows.
+			const other = saved?.startsWith("openai/") ? saved.slice(7) : null;
 			if (other && list.models.some(m => m.id === other)) return { ...run, model: other, effort: null };
 		}
 		return run;
@@ -242,10 +245,10 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 			const found = main.filed(layers, connections, role, choice, lists);
 			return { ...found, run: change(found.run, found.context, role, lists) };
 		},
-		placed: (context, role, lists, at, connections) =>
-			change(main.placed(context, role, lists, at, connections), context, role, lists),
-		part: (context, task, role, lists, at, connections) =>
-			change(main.part(context, task, role, lists, at, connections), context, role, lists),
+		placed: (context, role, lists, at, known, machine) =>
+			change(main.placed(context, role, lists, at, known, machine), context, role, lists),
+		part: (context, task, role, lists, at, known) =>
+			change(main.part(context, task, role, lists, at, known), context, role, lists),
 	});
 	const listOf = (run: Run, lists: Lists) => lists(run.place === "hosted" ? "hosted" : "any-machine")[run.agent];
 	/** A saved id as the list spells it: as saved, without its provider, or with OpenAI's. */
@@ -273,8 +276,7 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 			`${name}: a difference in a class it should not reach, in none, or breaking an invariant`,
 		);
 	};
-	const [gaveWay, reached, chose, spelling, another, planning, effort, same] = CLASSES.map(c => c.name) as [
-		string,
+	const [gaveWay, reached, , , effort, , same] = CLASSES.map(c => c.name) as [
 		string,
 		string,
 		string,
@@ -283,7 +285,8 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 		string,
 		string,
 	];
-	// Windlass, on its default, runs the model saved for another agent (`machineModel`), where its list has it.
+	// A look-alike: Windlass, on its default, runs the model saved for another agent (`machineModel`). No class takes
+	// that: a model nobody saved for this agent must not arrive unseen.
 	const others: Change = (run, context, _role, lists) => {
 		const list = listOf(run, lists);
 		if (machineHarness(run.agent) || untouched(run) || !list || list.standIn) return run;
@@ -293,15 +296,15 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 		// launch that worked would be refused. The step itself has to hold a saved model to what pays, not to the list alone.
 		return model && !model.includes("/") ? { ...run, model, effort: null } : run;
 	};
-	judged("another agent's model", changed(others), [another, chose, spelling, same], another);
+	judged("another agent's model", changed(others), [], null);
 	// The twin runs a listed model nobody saved.
 	const unsaved: Change = (run, _context, _role, lists) => {
 		const list = listOf(run, lists);
 		const model = list?.models.map(m => m.id).find(id => id !== list.defaultModel && id !== "default");
 		return machineHarness(run.agent) || untouched(run) || !list || list.standIn || !model ? run : { ...run, model };
 	};
-	judged("a model nobody saved", changed(unsaved), [gaveWay, reached, chose, spelling, another, effort, same], null);
-	// Another agent's planner or reviewer runs the saved planning model, where its own list has it.
+	judged("a model nobody saved", changed(unsaved), [], null);
+	// The planning model, as another agent's own list spells it.
 	const plans =
 		(roles: readonly RunRole[]): Change =>
 		(run, context, role, lists) => {
@@ -312,17 +315,11 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 			const model = [context.repository, context.account].map(layer => spelt(layer?.reviewModel, ids)).find(Boolean);
 			return model && model !== run.model ? { ...run, model, effort: null } : run;
 		};
+	// A look-alike: another agent's planner or reviewer, or its builder, runs the planning model saved for Windlass.
 	judged(
-		"the planning model",
-		changed(plans(["planner", "reviewer"])),
-		[planning, gaveWay, reached, chose, spelling, another, same],
-		planning,
-	);
-	// The twin gives the planning model to the builder and the parts, which it was never saved for.
-	judged(
-		"the planning model for a builder",
-		changed(plans(["builder", "part", "repair"])),
-		[planning, gaveWay, reached, chose, spelling, another, same],
+		"the planning model for another agent",
+		changed(plans(["planner", "reviewer", "builder", "part", "repair"])),
+		[],
 		null,
 	);
 	// A saved effort goes, where the person chose none.
@@ -349,7 +346,19 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 }
 
 const after = outcomesOf(resolver);
-const differences = compare(cases, before, after, encode);
+const differences = compare(cases, before, after, encode, {
+	// As each step is launched: an item's builder as a Quick one, setup as an interactive session.
+	payer: (one, outcome, model) =>
+		payerAt(
+			one,
+			outcome.agent!,
+			outcome.place!,
+			outcome.stage === "builder" ? "quick" : one.role === "setup" ? "session" : one.role,
+			model,
+		),
+	listed: (one, outcome, model) => listedAt(one, outcome.agent!, outcome.place!, model),
+	builder: one => outcomeOf(one, resolver, "builder"),
+});
 console.log(
 	`${SAMPLE} of ${TOTAL} cases, frozen from ${manifest.frozenFrom.slice(0, 8)}, against ${AFTER}: ${differences.length} differ (${((Date.now() - started) / 1000).toFixed(0)} s)`,
 );

@@ -50,7 +50,6 @@
 	},
 	"server/src/actors/user-items.ts": {
 		"run.agent !== \"windlass\"": 1,
-		"run.agent === \"windlass\"": 1,
 		"session.harness === \"windlass\"": 1
 	},
 	"server/src/actors/user-machines.ts": {
@@ -79,9 +78,6 @@
 	"server/src/factory/placement.ts": {
 		"harness === \"windlass\"": 2,
 		"limit.harness === \"windlass\"": 1
-	},
-	"server/src/factory/resolve-run.ts": {
-		"agent === \"windlass\"": 1
 	},
 	"server/src/model-relay-route.ts": {
 		"token.harness === \"claude\"": 1

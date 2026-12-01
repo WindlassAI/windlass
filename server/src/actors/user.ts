@@ -18,6 +18,7 @@ import {
 	drafterRefusal,
 	resolveRun,
 	checkPlacedFor,
+	rulesAt,
 	runFor,
 	runPlace,
 	setupContext,
@@ -32,7 +33,13 @@ import type {
 	RepositoryDefaultsPatch,
 } from "../contract.js";
 import { digest, snapshotGeneration } from "../sandbox/snapshot-key.js";
-import { accountConnections, paymentJudged, placementInventory } from "./user-items.js";
+import {
+	type PlaceRules,
+	accountConnections,
+	payingAccountOf,
+	paymentJudged,
+	placementInventory,
+} from "./user-items.js";
 import type { AgentModels } from "../factory/placement.js";
 import { mayUse } from "../access.js";
 import { githubId, isGithubId } from "../github/ids.js";
@@ -71,6 +78,7 @@ import {
 	queueChanged,
 } from "./user-items.js";
 import type { EnvironmentPlace, EnvironmentSchedule, RepositoryEnvironments } from "../contract.js";
+import { modelsAt } from "../factory/agent-models.js";
 import { ENVIRONMENT_SCHEDULES, NEW_SERVER_UNASKED, readStored } from "../contract.js";
 import {
 	HOSTED_SIZE_NAMES,
@@ -1868,7 +1876,8 @@ async function assessRepository(
 		// Setup's run at the place it goes to (`runFor`): a saved model or effort that place does not take gives way.
 		// Its launch (`makeSession`) refuses an agent nothing pays for there: nobody watches setup to connect one later.
 		const at = destination.place.kind;
-		const run = runFor(layers, "setup", await modelsOf(c, profile.demo, { onMachine: at === "machine" }), at);
+		const where = destination.place.kind === "hosted" ? "hosted" : { machine: destination.place.machineId };
+		const run = runFor(layers, "setup", await (await placeRules(c, profile.demo))(where), at);
 		const agent = run.agent;
 		if (destination.place.kind === "hosted") {
 			// Whether the agent can set up there (availability.ts), in Hosted's one profile.
@@ -2073,6 +2082,25 @@ function environmentHost(c: EnvironmentCtx): EnvironmentHost {
 	};
 }
 
+/**
+ * What a run is held to at each place (`runFor`): every agent's models there (`modelsAt`: the account's own, a hosted
+ * agent's from what pays for it, a machine agent's from its runner), the account's Pay with choices, and what pays as
+ * the launch judges it (`rulesAt`). The account is read once; each place reads only its own lists. The demo, which
+ * pays for nothing, has its own list alone.
+ */
+async function placeRules(c: CreateCtx, demo: boolean): Promise<PlaceRules> {
+	if (demo) return place => modelsOf(c, demo, { onMachine: place !== "hosted" });
+	const [connections, paying] = await Promise.all([accountConnections(c, c.key[0]!), payingAccountOf(c)]);
+	return async place => {
+		const account = await modelsOf(c, demo, { onMachine: place !== "hosted" });
+		const machine =
+			typeof place === "object" ? connections.machines.find(m => m.machineId === place.machine) : undefined;
+		const there = machine && (await machineModelLists(c, [machine], () => true))[machine.machineId];
+		const lists = { ...modelsAt({ account, credentials: connections.credentials }, place), ...there };
+		return rulesAt(paying, lists, place, machine);
+	};
+}
+
 /** `makeSession` for an item's session, as user-items.ts asks for it, with the action's own context. */
 function itemSession(c: CreateCtx): MakeSession {
 	return Object.assign(
@@ -2080,6 +2108,7 @@ function itemSession(c: CreateCtx): MakeSession {
 			makeSession(c, profile, input, null, item),
 		{
 			accountModels: (demo: boolean, place: { onMachine: boolean }) => modelsOf(c, demo, place),
+			placeRules: (demo: boolean) => placeRules(c, demo),
 		},
 	);
 }
@@ -3249,7 +3278,7 @@ export const user = actor({
 			if (!criticAllowed(builder.place)) return CRITIC_ON_MACHINE;
 			if (!paymentJudged(profile)) return null;
 			const models = await modelsOf(c, profile.demo, { onMachine: false });
-			const run = runFor(context, "critic", models, "hosted");
+			const run = runFor(context, "critic", await (await placeRules(c, profile.demo))("hosted"), "hosted");
 			// As the launch reads it: the keys, the ChatGPT sign-in and the saved Pay with choice.
 			const connected = { ...(await readPaying(c.db, c.key[0]!)), payWith: await readPayWith(c.db) };
 			const paying = windlassCredentials(connected, false, config.machines !== null);
@@ -3278,7 +3307,8 @@ export const user = actor({
 			const { id, branch } = builder.repository;
 			// The critic's run at its place (`runFor`): a saved model or effort that place does not take gives way.
 			const at = builder.place.kind;
-			const run = runFor(context, "critic", await modelsOf(c, profile.demo, { onMachine: at === "machine" }), at);
+			const where = builder.place.kind === "hosted" ? "hosted" : { machine: builder.place.machineId };
+			const run = runFor(context, "critic", await (await placeRules(c, profile.demo))(where), at);
 			await makeSession(
 				c,
 				profile,
