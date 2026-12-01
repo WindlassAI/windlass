@@ -28,7 +28,7 @@ import {
 	type RunRole,
 } from "./resolve-run.js";
 import type { Connections } from "../sandbox/connected-default.js";
-import { modelsAt, placeListOf } from "./agent-models.js";
+import { runnable, modelsAt, placeListOf } from "./agent-models.js";
 import { PlanError, subtaskHarness } from "./feature-plan.js";
 import { retryAt, slotWait } from "./budget.js";
 import {
@@ -524,7 +524,7 @@ function candidate(
 			task.agent,
 			windlass
 				? windlassListAt(inventory.models, false)
-				: modelsAt({ credentials: inventory.hostedCredentials ?? [] }, "hosted")[harness],
+				: runnable(modelsAt({ credentials: inventory.hostedCredentials ?? [] }, "hosted")[harness]),
 			windlass ? windlassModelAt(task, inventory, false) : undefined,
 		);
 		if (modelProblem) return { refused: `hosted: ${modelProblem}.`, permanent: true };

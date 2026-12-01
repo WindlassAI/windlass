@@ -15,6 +15,7 @@ import { finishedItem, type TaskKind } from "../factory/readiness-track.js";
 import { environmentFailure } from "../factory/check-environment.js";
 import { plannerReadiness } from "../factory/readiness.js";
 import { newAgent } from "../factory/budget.js";
+import { runnable, modelsAt } from "../factory/agent-models.js";
 import { networkBody, unionNetwork } from "../blocked-network.js";
 import { descriptionBlock, withDescription } from "../codehost/description.js";
 import { withVerifiedSection } from "../verified.js";
@@ -94,7 +95,7 @@ import {
 import { CHECK_DENIED, checkConclusion, checkSummary, checkTitle, evidenceLine } from "../factory/verified-check.js";
 import type { CheckRunUpdate } from "../github/checks.js";
 import type { GithubUser } from "../github/app.js";
-import { SUBTASK_HARNESSES, hostedCatalog } from "../sandbox/harnesses.js";
+import { SUBTASK_HARNESSES } from "../sandbox/harnesses.js";
 import {
 	hostedSizeFor,
 	type ItemReview,
@@ -4069,12 +4070,9 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 				// Each agent's models in short: "sonnet (low/high)". The planner may propose one; the person approves it.
 				const listed = (list?: ModelList | null) =>
 					list?.models.map(m => (m.efforts.length ? `${m.id} (${m.efforts.join("/")})` : m.id));
-				const hostedModels = Object.fromEntries(
-					SUBTASK_HARNESSES.map(({ id }) => [
-						id,
-						hostedCatalog(id, inventory.hostedCredentials ?? [])?.models.map(m => m.id),
-					]),
-				);
+				// Hosted's as placement holds a part to them: an agent nothing pays for there is left out.
+				const hosted = modelsAt({ credentials: inventory.hostedCredentials ?? [] }, "hosted");
+				const hostedModels = Object.fromEntries(SUBTASK_HARNESSES.map(({ id }) => [id, listed(runnable(hosted[id]))]));
 				const places = inventory.machines.map(({ machineId, repositorySecrets, ...description }) => ({
 					...description,
 					agentModels: Object.fromEntries(

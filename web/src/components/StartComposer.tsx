@@ -1,9 +1,4 @@
-import {
-	ACCOUNT_AGENTS,
-	DEFAULT_AGENT,
-	availableCatalog,
-	machineHarness,
-} from "../../../server/src/sandbox/harnesses.js";
+import { ACCOUNT_AGENTS, DEFAULT_AGENT, machineHarness } from "../../../server/src/sandbox/harnesses.js";
 import { resolveStartPlace } from "../../../server/src/start-place";
 import { connectedDefault } from "../../../server/src/sandbox/connected-default.js";
 import { checkRunPlace } from "../../../server/src/factory/default-place";
@@ -33,7 +28,7 @@ import {
 	type SessionSummary,
 	type UsageNumbers,
 } from "@contract";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { hasReason } from "../api/client";
 import { isLimitRefusal, MACHINE_REFUSALS } from "../api/errors";
 import { HARNESS_NAMES, MACHINE_HARNESS_ORDER } from "../lib/acp";
@@ -43,7 +38,6 @@ import {
 	SOURCE_NAMES,
 	cleanModelName,
 	effortsOf,
-	harnessOptions,
 	modelLabel,
 	modelName,
 	modelsNote,
@@ -105,6 +99,7 @@ import { SplitButton } from "./ui/Button";
 import { Tooltip } from "./ui/Tooltip";
 import { useSurface } from "./ui/useMediaQuery";
 import {
+	agentModelsAt,
 	hostedPickerProblem,
 	itemAgentProblem,
 	sessionAgentProblem,
@@ -235,9 +230,8 @@ export function useCatalog(machine: MachineSummary | null, id: "claude" | "openc
 		};
 	}, [client, auth, machineId, id, digest, explain, retry]);
 	const match = result?.machineId === machineId && result?.digest === digest ? result : undefined;
-	const options = useMemo(() => availableCatalog(match?.options, entry), [match?.options, entry]);
 	return {
-		options,
+		options: match?.options,
 		reading: !!digest && !match,
 		error: match?.error,
 		retry: () => {
@@ -621,22 +615,19 @@ export function StartComposer({
 		claude: useCatalog(chosenMachine, "claude"),
 		opencode: useCatalog(chosenMachine, "opencode"),
 	};
-	const options = harnessOptions(
-		chosenMachine,
-		harness,
-		harness === "windlass" ? undefined : catalogs[harness].options,
-		keys,
-	);
+	const catalog = harness === "windlass" ? undefined : catalogs[harness].options;
+	// The agent's models here, as the server lists them (`modelsAt`).
+	const modelList = other
+		? agentModelsAt({ list: models.list, inputs: connectionRead.inputs, credentials: keys }, harness, {
+				onMachine: chosenMachine !== null,
+				machine: chosenMachine,
+				catalog,
+			})
+		: windlassList;
 
 	// The model picked, judged against the list of the agent that runs here (`keptModel`): used where offered; otherwise
 	// kept, said, and not sent. An effort belongs to the model it was picked with.
-	const kept = keptModel(
-		modelChoice,
-		harness,
-		usesAccountModels(harness) ? windlassList : options.models,
-		modelFor.agent,
-		modelFor.name,
-	);
+	const kept = keptModel(modelChoice, harness, modelList, modelFor.agent, modelFor.name);
 	const usedModel = kept.model;
 	const usedEffort = modelChoice !== "" && usedModel === "" ? "" : effortChoice;
 	const modelLayers = {
@@ -660,7 +651,6 @@ export function StartComposer({
 		item && partProblem && info?.items?.orchestrate && itemMode === "orchestrate"
 			? `${partProblem} This one is filed as Quick.`
 			: null;
-	const modelList = other ? options.models : windlassList;
 	const offers = (id: string) => modelList?.models.some(candidate => candidate.id === id) === true;
 	// An empty model lets the harness select its reported default.
 	const reportedDefault = other && modelList !== null && modelList.models.length > 0 ? modelList.defaultModel : null;
@@ -679,7 +669,8 @@ export function StartComposer({
 	const effort = efforts.includes(wantedEffort) ? wantedEffort : "";
 	const launch = launchModes(harness, chosenProfile);
 	const fixedModes = machineHarness(harness)?.fixedModes;
-	const reportedModes = fixedModes && chosenProfile ? [...fixedModes] : options.modes;
+	const catalogModes = chosenMachine && catalog?.modes.length ? catalog.modes : null;
+	const reportedModes = fixedModes && chosenProfile ? [...fixedModes] : catalogModes;
 	const modes =
 		launch && other && reportedModes?.length
 			? {
@@ -2173,7 +2164,7 @@ export function StartComposer({
 							<RunLine
 								run={itemRun}
 								machines={machinesReading ? null : mine}
-								list={other ? options.models : windlassList}
+								list={modelList}
 								lead={itemRole === "part" ? "Parts run on" : "Runs on"}
 								onChange={() => setOpen("agent")}
 								changeLabel="Change for this item"

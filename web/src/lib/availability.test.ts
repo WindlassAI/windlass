@@ -1,7 +1,8 @@
 /** What the pickers say of an agent a work item cannot run on a machine: the server's rule, with what to do. */
-import type { MachineSummary } from "@contract";
+import type { HarnessOptions, MachineSummary } from "@contract";
 import { describe, expect, it } from "vitest";
-import { hostedItemAgentProblem, itemAgentProblem, partAgentProblem } from "./availability";
+import type { HostedCredential } from "../../../server/src/sandbox/harnesses.js";
+import { agentModelsAt, hostedItemAgentProblem, itemAgentProblem, partAgentProblem } from "./availability";
 
 const machine = (own: Partial<MachineSummary> = {}) =>
 	({
@@ -71,5 +72,53 @@ describe("a hosted agent in the pickers with keys and plans that cannot be read"
 		expect(hostedPickerProblem("claude", null, false, true, false)).toBe(NO_HOSTED_PROFILE);
 		// While the read is still out, it says so.
 		expect(hostedPickerProblem("claude", null, true, true, true)).toMatch(/Reading your keys and plans/);
+	});
+});
+
+describe("an agent's models in the pickers (`agentModelsAt`, the server's `modelsAt`)", () => {
+	const read = (credentials: HostedCredential[] | null) => ({ list: null, inputs: null, credentials });
+	const hosted = { onMachine: false, machine: null };
+	const catalog = (ids: string[]): HarnessOptions => ({
+		models: ids.map(id => ({ id, name: null, efforts: [] })),
+		defaultModel: ids[0]!,
+		modes: [],
+		checkedAt: 7,
+	});
+
+	it("lists none where nothing pays on Hosted, and the agent's default where what pays lists no model", () => {
+		expect(agentModelsAt(read([]), "claude", hosted)).toBeNull();
+		// Before, no list: the launch runs the agent's default here, and the picker now shows it as the one model.
+		const unlisted = agentModelsAt(read([{ provider: "anthropic", checkedAt: 1, models: [] }]), "claude", hosted);
+		expect(unlisted?.models.map(model => model.id)).toEqual(["default"]);
+		const listed = agentModelsAt(
+			read([{ provider: "anthropic", checkedAt: 1, models: ["claude-opus-5-5"] }]),
+			"claude",
+			hosted,
+		);
+		expect(listed?.models.map(model => model.id)).toEqual(["default", "opus"]);
+	});
+
+	it("lists no Hosted models for a run on any machine: they belong to the machine the run is placed on", () => {
+		const keys = [{ provider: "anthropic" as const, checkedAt: 1, models: ["claude-opus-5-5"] }];
+		expect(agentModelsAt(read(keys), "claude", { onMachine: true, machine: null })).toBeNull();
+	});
+
+	it("reads a machine's catalog as the launch does: held to its providers there, none until it is read", () => {
+		const opencode = {
+			id: "opencode",
+			signIn: "token",
+			keyRelay: true,
+			machineProviders: ["groq"],
+			optionsDigest: "d",
+		};
+		const bench = machine({ harnesses: [opencode] } as unknown as Partial<MachineSummary>);
+		const at = (options?: HarnessOptions) => ({ onMachine: true, machine: bench, catalog: options });
+		expect(agentModelsAt(read([]), "opencode", at())).toBeNull();
+		// Before, no list ("reports its models once it has checked"): none of the catalog's models are its providers',
+		// so the launch takes the agent's default alone, and the picker shows that.
+		expect(agentModelsAt(read([]), "opencode", at(catalog(["openai/gpt-6.1-sol"])))?.models.map(m => m.id)).toEqual([
+			"default",
+		]);
+		expect(agentModelsAt(read([]), "claude", at(catalog(["opus"])))).toBeNull();
 	});
 });

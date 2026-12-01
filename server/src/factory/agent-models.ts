@@ -11,14 +11,18 @@ import {
 	type CheckedProvider,
 	hostedCatalog,
 	type HostedCredential,
+	hostedProviders,
 	initialHarnessModels,
 	machineHarnesses,
 } from "../sandbox/harnesses.js";
 
-/** An agent as a machine's runner listed it, with the catalog its digest names once that is read (null: unreadable). */
+/**
+ * An agent as a machine's runner listed it, with the catalog its digest names once that is read (null: unreadable).
+ * The catalog is the only list a machine has: a summary carries none inline (runner/catalog.ts `compactReport`).
+ */
 export type MachineAgent = Pick<
 	NonNullable<MachineSummary["harnesses"]>[number],
-	"id" | "keyRelay" | "machineProviders" | "platformKeys" | "options" | "optionsDigest"
+	"id" | "keyRelay" | "machineProviders" | "platformKeys" | "optionsDigest"
 > & { catalog?: HarnessOptions | null };
 
 /** What the lists are made from. Each part is read by whoever has it; a part left out lists nothing. */
@@ -38,17 +42,34 @@ export interface ModelSources {
 	machines?: Readonly<Record<string, readonly MachineAgent[]>>;
 }
 
-/** One place's lists by agent. An agent left out has no list known there; null is a list that could not be read. */
-export type PlaceModels = Partial<Record<HarnessId, ModelList | null>>;
+/**
+ * No model of the agent runs at the place, and why: nothing the account connected pays for it there (`unpaid`, which
+ * the launch refuses), or the machine's runner does not offer the agent (`not-offered`).
+ */
+export interface NoModels {
+	readonly none: "unpaid" | "not-offered";
+}
+
+/**
+ * One place's lists by agent. Left out: no list is known yet (its source is not read, a machine's catalog is not read
+ * or could not be, or the place is "any-machine" for an agent whose list belongs to a machine). `NoModels`: known, and
+ * none runs. A `ModelList`: known; null for the account's list that could not be read.
+ */
+export type PlaceModels = Partial<Record<HarnessId, ModelList | NoModels | null>>;
+
+/** The list an agent runs at a place; null where none runs or none is known yet. */
+export const runnable = (models: ModelList | NoModels | null | undefined): ModelList | null =>
+	!models || "none" in models ? null : models;
 
 /**
  * The models each agent can run at `place`:
  * - an agent on the account's models (`ACCOUNT_AGENTS`): the account's list, or its keys' models alone where the
  *   ChatGPT plan does not pay there (`unpaidPlanModels`). It is the same on every machine;
  * - any other agent on Hosted: what the keys and plans that can pay for it offer (`hostedCatalog`), its default alone
- *   where none does;
- * - any other agent on a machine: what its runner reported, held to the providers the owner has there
- *   (`availableCatalog`); left out while a catalog named by digest is not read.
+ *   where they list no model; none where nothing pays for it;
+ * - any other agent on a machine: the catalog its digest names, held to the providers the owner has there
+ *   (`availableCatalog`), its default alone where it names none; left out while that catalog is not read. These are
+ *   the lists the launch holds a model to (user.ts `makeSession`).
  * On "any-machine" only the first kind is listed: the others' lists belong to a machine, so they are asked for each
  * candidate machine once placement names them.
  */
@@ -61,13 +82,20 @@ export function modelsAt(sources: ModelSources, place: DefaultPlace): PlaceModel
 		for (const agent of ACCOUNT_AGENTS) lists[agent] = keysOnly || sources.account;
 	}
 	if (place === "hosted") {
-		if (!sources.credentials) return lists;
+		const credentials = sources.credentials;
+		if (!credentials) return lists;
 		for (const { id } of Object.values(machineHarnesses))
-			lists[id] = initialHarnessModels(hostedCatalog(id, sources.credentials));
+			lists[id] = hostedProviders(id, credentials).length
+				? initialHarnessModels(hostedCatalog(id, credentials))
+				: { none: "unpaid" };
 	} else if (place !== "any-machine") {
-		for (const agent of sources.machines?.[place.machine] ?? []) {
-			const options = agent.optionsDigest ? (agent.catalog ?? null) : agent.options;
-			if (options !== null) lists[agent.id] = initialHarnessModels(availableCatalog(options, agent));
+		const agents = sources.machines?.[place.machine];
+		if (!agents) return lists;
+		for (const { id } of Object.values(machineHarnesses)) {
+			const agent = agents.find(one => one.id === id);
+			if (!agent) lists[id] = { none: "not-offered" };
+			else if (!agent.optionsDigest || agent.catalog)
+				lists[id] = initialHarnessModels(availableCatalog(agent.catalog ?? undefined, agent));
 		}
 	}
 	return lists;

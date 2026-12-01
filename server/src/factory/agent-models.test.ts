@@ -1,13 +1,15 @@
 /**
- * `modelsAt` lists, for every agent at every place, exactly what each reader listed before it: the expressions below
- * are those readers' own (signin.ts `modelsOf`, placement.ts's hosted list, user-machines.ts `machineModelLists`),
- * over the account shapes paying.test.ts enumerates.
+ * `modelsAt` lists, for every agent at every place, what the launch holds a model to there: the account's list for
+ * Windlass (signin.ts `modelsOf`), and for another agent the list user.ts `makeSession` makes (its expressions below),
+ * none where the launch refuses the agent, and none known while a machine's catalog is not read. The web's reader
+ * (`agentModelsAt`, which the pickers read) gives the same list, over the account shapes paying.test.ts enumerates.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 import type {
 	HarnessId,
 	HarnessOptions,
+	MachineSummary,
 	ModelList,
 	ModelPlanStatus,
 	ModelProvider,
@@ -16,6 +18,7 @@ import type {
 } from "../contract.js";
 import { standInModels, unpaidPlanModels } from "../account-models.js";
 import { hostedCredentialsOf } from "../paying.js";
+import { credentialsOf, hostedPays } from "../sandbox/availability.js";
 import {
 	ACCOUNT_AGENTS,
 	availableCatalog,
@@ -24,9 +27,11 @@ import {
 	machineHarnesses,
 	windlassModels,
 } from "../sandbox/harnesses.js";
-import { type MachineAgent, modelsAt, placeListOf } from "./agent-models.js";
+import { agentModelsAt } from "../../../web/src/lib/availability";
+import { hostedCredentialsFrom } from "../../../web/src/lib/connections";
+import { type MachineAgent, modelsAt, placeListOf, runnable } from "./agent-models.js";
 
-type KeySpec = { provider: ModelProvider; ok?: boolean; windlass?: string[] };
+type KeySpec = { provider: ModelProvider; ok?: boolean; windlass?: string[]; models?: string[] };
 type PlanSpec = { provider: PlanProvider; ok?: boolean; health?: "limited" | "invalid" };
 
 const MODELS: Record<ModelProvider, string[]> = {
@@ -43,6 +48,8 @@ const KEYS: KeySpec[][] = [
 	[{ provider: "google", windlass: ["gemini-3-pro"] }],
 	[{ provider: "anthropic", ok: false }],
 	[{ provider: "openai" }, { provider: "anthropic" }],
+	// A key that pays but lists no model: its agent's default alone runs.
+	[{ provider: "anthropic", models: [] }],
 ];
 const PLANS: PlanSpec[][] = [
 	[],
@@ -61,7 +68,7 @@ const keyStatus = (key: KeySpec): ModelProviderStatus => ({
 	addedAt: 1,
 	checkedAt: 1,
 	ok: key.ok !== false,
-	models: MODELS[key.provider],
+	models: key.models ?? MODELS[key.provider],
 	...(key.windlass && { windlassModels: key.windlass }),
 });
 const planStatus = (plan: PlanSpec) =>
@@ -80,32 +87,54 @@ const options = (ids: string[], defaultModel = ids[0]!): HarnessOptions => ({
 	modes: [],
 	checkedAt: 7,
 });
-/** A machine's agents as runners report them: a list in the report, one behind a digest (read, unreadable, not read), none, and OpenCode held to its providers. */
+/**
+ * A machine's agents as summaries list them, each catalog behind its digest: read, unreadable, not read, none named,
+ * OpenCode held to its providers (some, and none of its catalog's), and no agent at all.
+ */
 const MACHINE: MachineAgent[] = [
-	{ id: "claude", options: options(["default", "opus"]) },
+	{ id: "claude", optionsDigest: "d0", catalog: options(["default", "opus"]) },
 	{ id: "codex", optionsDigest: "d1", catalog: options(["gpt-6.1-sol"]) },
 	{
 		id: "opencode",
 		keyRelay: true,
 		machineProviders: ["chatgpt", "free"],
 		platformKeys: ["anthropic"],
-		options: options(["google/gemini-3-pro", "openai/gpt-6.1-sol", "opencode/zen", "anthropic/claude-sonnet-5-5"]),
+		optionsDigest: "d2",
+		catalog: options(["google/gemini-3-pro", "openai/gpt-6.1-sol", "opencode/zen", "anthropic/claude-sonnet-5-5"]),
 	},
 ];
 const VARIANTS: MachineAgent[][] = [
 	MACHINE,
-	[{ id: "claude" }, { id: "codex", optionsDigest: "d2", catalog: null }, { id: "opencode", optionsDigest: "d3" }],
-	[{ id: "opencode", keyRelay: true, machineProviders: ["groq"], options: options(["openai/gpt-6.1-sol"]) }],
+	[{ id: "claude" }, { id: "codex", optionsDigest: "d3", catalog: null }, { id: "opencode", optionsDigest: "d4" }],
+	[
+		{
+			id: "opencode",
+			keyRelay: true,
+			machineProviders: ["groq"],
+			optionsDigest: "d5",
+			catalog: options(["openai/gpt-6.1-sol"]),
+		},
+	],
 	[],
 ];
 
-/** user-machines.ts `machineModelLists`, as it listed one agent before `modelsAt`: absent where its catalog is not read. */
-function machineListBefore(agent: MachineAgent): ModelList | undefined {
-	const reported = agent.optionsDigest ? (agent.catalog ?? null) : agent.options;
-	return reported === null ? undefined : initialHarnessModels(availableCatalog(reported, agent));
+/**
+ * What user.ts `makeSession` makes the agent's list of at a machine, and that it refuses: a catalog named by digest
+ * and not read is refused ("could not be read"), so no list is known; an agent the machine does not offer is refused.
+ */
+function launchOnMachine(agents: readonly MachineAgent[], id: HarnessId) {
+	const offered = agents.find(agent => agent.id === id);
+	if (!offered) return { none: "not-offered" };
+	const catalog = offered.optionsDigest ? offered.catalog : undefined;
+	if (offered.optionsDigest && !catalog) return undefined;
+	return initialHarnessModels(availableCatalog(catalog ?? undefined, offered));
 }
 
-test("modelsAt lists for every agent, on Hosted and on machines, what each reader listed before it", () => {
+/** A summary carrying the agents, as the web lists it; the page has a catalog where it read one. */
+const summaryOf = (agents: readonly MachineAgent[]) =>
+	({ machineId: "m1", harnesses: agents.map(({ catalog: _catalog, ...entry }) => entry) }) as unknown as MachineSummary;
+
+test("modelsAt lists for every agent, on Hosted and on machines, what the launch runs there, as the web reads it", () => {
 	let cases = 0;
 	for (const keySpecs of KEYS)
 		for (const planSpecs of PLANS)
@@ -162,20 +191,73 @@ test("modelsAt lists for every agent, on Hosted and on machines, what each reade
 							`unread account at ${place}: ${said}`,
 						);
 					for (const { id } of Object.values(machineHarnesses)) {
-						// placement.ts, and user.ts `makeSession`: a hosted agent's list is its credentials' catalog.
+						// user.ts `makeSession` refuses an agent nothing pays for on Hosted (`hostedPays`), and gives the
+						// one it runs its credentials' catalog, its default alone where they list none. Before, `modelsAt`
+						// gave the refused agent that default too, and the pickers no list: it is now none, and why.
+						const pays = hostedPays(id, undefined, credentialsOf(credentials)) !== null;
 						assert.deepEqual(
 							hosted[id],
-							initialHarnessModels(hostedCatalog(id, credentials)),
+							pays ? initialHarnessModels(hostedCatalog(id, credentials)) : { none: "unpaid" },
 							`${id} on Hosted: ${said}`,
 						);
-						const reported = agents.find(agent => agent.id === id);
-						assert.deepEqual(machine[id], reported && machineListBefore(reported), `${id} on the machine: ${said}`);
+						// A machine's list is the catalog its digest names, as the launch reads it; a summary's inline
+						// options, which no summary carries, are no longer read.
+						assert.deepEqual(machine[id], launchOnMachine(agents, id), `${id} on the machine: ${said}`);
 						assert.equal(id in anyMachine, false, `${id} has no list until a machine is named`);
 					}
 					assert.deepEqual(modelsAt(sources, { machine: "unknown" }), anyMachine);
+
+					// The web's reader, from what the pages read: the account's list, its connections, the machine's
+					// summary and the catalogs it read. Before, it gave no list where `modelsAt` gave the default alone,
+					// and read a summary's inline options without holding them to the machine's providers.
+					const inputs = { keys, plans: { allowed: plansAllowed, plans }, chatgpt: signedIn, canConnectChatgpt: true };
+					const read = { list: account, inputs, credentials: hostedCredentialsFrom(inputs) };
+					const summary = summaryOf(agents);
+					for (const agent of [...ACCOUNT_AGENTS, ...Object.values(machineHarnesses).map(({ id }) => id)]) {
+						const catalog = agents.find(one => one.id === agent)?.catalog ?? undefined;
+						const at = {
+							hosted: { onMachine: false, machine: null },
+							machine: { onMachine: true, machine: summary, catalog },
+							anyMachine: { onMachine: true, machine: null },
+						};
+						assert.deepEqual(
+							agentModelsAt(read, agent, at.hosted),
+							runnable(hosted[agent]),
+							`web ${agent} hosted ${said}`,
+						);
+						assert.deepEqual(
+							agentModelsAt(read, agent, at.machine),
+							runnable(machine[agent]),
+							`web ${agent} m1 ${said}`,
+						);
+						assert.deepEqual(
+							agentModelsAt(read, agent, at.anyMachine),
+							runnable(anyMachine[agent]),
+							`web ${agent} any machine ${said}`,
+						);
+					}
 					cases++;
 				}
 	assert.equal(cases, KEYS.length * PLANS.length * 2 * VARIANTS.length);
+});
+
+test("each agent's list on a machine is unknown, none or known, as the launch finds it", () => {
+	const at = { machine: "m1" };
+	const lists = (agents: MachineAgent[]) => modelsAt({ machines: { m1: agents } }, at);
+	// Not read yet, and unreadable: no list is known, and the launch says to try again.
+	assert.equal("claude" in lists([{ id: "claude", optionsDigest: "d" }]), false);
+	assert.equal("claude" in lists([{ id: "claude", optionsDigest: "d", catalog: null }]), false);
+	// The runner does not offer the agent: none runs there.
+	assert.deepEqual(lists([]).claude, { none: "not-offered" });
+	// A catalog none of whose models the owner's providers there serve: the agent's default alone, as the launch takes.
+	const groq: MachineAgent = { id: "opencode", keyRelay: true, machineProviders: ["groq"], optionsDigest: "d" };
+	assert.deepEqual(
+		lists([{ ...groq, catalog: options(["openai/gpt-6.1-sol"]) }]).opencode,
+		initialHarnessModels(undefined),
+	);
+	// Its runner names no catalog: the default alone.
+	assert.deepEqual(lists([{ id: "codex" }]).codex, initialHarnessModels(undefined));
+	assert.equal(runnable({ none: "unpaid" }), null);
 });
 
 test("the demo's list, and one with no ChatGPT plan to judge, is the account's at every place", () => {

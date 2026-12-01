@@ -9,6 +9,7 @@ import {
 	type CreateItemInput,
 	type CreateSessionInput,
 	type GithubId,
+	type HarnessOptions,
 	type MachineSummary,
 	type PromptInput,
 } from "@contract";
@@ -40,8 +41,12 @@ let client: MockClient;
 /** What was sent: each agent created, and each prompt, in order. */
 let created: CreateSessionInput[];
 let prompted: PromptInput[];
+/** The catalog the machines' runners report (`reporting`), served for its digest; null: the mock's own. */
+let reported: HarnessOptions | null;
+const REPORTED_DIGEST = "a".repeat(64);
 
 beforeEach(() => {
+	reported = null;
 	host = document.createElement("div");
 	document.body.append(host);
 	root = null;
@@ -89,6 +94,8 @@ function mock(
 			),
 			...(machines
 				? {
+						machineCatalog: async (input: Parameters<UserApi["machineCatalog"]>[0]) =>
+							reported && input.digest === REPORTED_DIGEST ? reported : api.machineCatalog(input),
 						machines: async () => machines(await api.machines()),
 						watch: (events: Parameters<UserApi["watch"]>[0]) =>
 							api.watch({
@@ -788,17 +795,17 @@ describe("each picker of the start composer", () => {
 	});
 
 	/** The machines, each of whose Claude Code reports these options. */
-	const reporting =
-		(options: { models: Array<{ id: string; name: string | null; efforts: string[] }>; defaultModel: string }) =>
-		(list: MachineSummary[]) =>
+	const reporting = (options: {
+		models: Array<{ id: string; name: string | null; efforts: string[] }>;
+		defaultModel: string;
+	}) => {
+		reported = { ...options, modes: [], checkedAt: 1 };
+		return (list: MachineSummary[]) =>
 			list.map(machine => ({
 				...machine,
-				harnesses: machine.harnesses?.map(harness => ({
-					...harness,
-					optionsDigest: undefined,
-					options: { ...options, modes: [], checkedAt: 1 },
-				})),
+				harnesses: machine.harnesses?.map(harness => ({ ...harness, optionsDigest: REPORTED_DIGEST })),
 			}));
+	};
 	/** The agent picker's rows of Claude Code's models: each as shown (its "default" tag after it), and whether it is chosen. */
 	const modelRows = () =>
 		[...pop().querySelectorAll('[data-value^="claude:"]')].map(row => [
@@ -815,6 +822,8 @@ describe("each picker of the start composer", () => {
 		await show({ machines: reporting({ models, defaultModel: "opus" }) });
 		open("on");
 		pick("m_nas");
+		// The catalog its digest names is read once the machine is chosen.
+		await settle();
 		open("agent");
 		switchAgent("Claude Code");
 		pick("claude:opus");
@@ -842,6 +851,8 @@ describe("each picker of the start composer", () => {
 		await show({ machines: reporting({ models, defaultModel: "opus" }) });
 		open("on");
 		pick("m_nas");
+		// The catalog its digest names is read once the machine is chosen.
+		await settle();
 		open("agent");
 		switchAgent("Claude Code");
 		pick("claude:opus");

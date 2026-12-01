@@ -2,20 +2,16 @@ import {
 	MODEL_PROVIDERS,
 	isModelProvider,
 	type HarnessId,
-	type MachineSummary,
 	type ModelChoice,
 	type ModelList,
 	type ModelProvider,
 	PLAN_NAMES,
-	type SessionMode,
 } from "@contract";
 import {
-	hostedCatalog,
 	keyProviders,
 	planProviders,
 	usesAccountModels,
 	windlassProvider,
-	type CheckedProvider,
 } from "../../../server/src/sandbox/harnesses.js";
 import { PLAN_OFF } from "../../../server/src/sandbox/availability.js";
 import { planStopped } from "../../../server/src/pay-with.js";
@@ -58,45 +54,6 @@ export function modelsNote(list: ModelList): string | null {
 		case "unavailable":
 			return "Your plan’s models could not be loaded. Some may be missing.";
 	}
-}
-
-/** What a machine's runner may report of a harness's options beside it: read as optional, so that a runner that reports none, and a summary without the field, read as nothing. */
-export interface ReportedOptions {
-	models?: ModelChoice[];
-	defaultModel?: string;
-	modes?: SessionMode[];
-	checkedAt?: number;
-}
-
-/**
- * Launch options come from the runner on a machine and the owner's checked provider keys when hosted.
- * Without a catalog the agent starts on its own default.
- */
-export function harnessOptions(
-	machine: MachineSummary | null,
-	harness: HarnessId,
-	catalog?: ReportedOptions,
-	providers?: readonly CheckedProvider[] | null,
-): { models: ModelList | null; modes: SessionMode[] | null } {
-	if (usesAccountModels(harness)) return { models: null, modes: null };
-	const entry = machine?.harnesses?.find(entry => entry.id === harness);
-	const reported = machine ? (catalog ?? entry?.options) : hostedCatalog(harness, providers ?? []);
-	const modes = reported?.modes && reported.modes.length > 0 ? reported.modes : null;
-	const first = reported?.models?.[0];
-	if (!reported?.models || first === undefined) return { models: null, modes };
-	// The runner reports the adapter's own default; the first listed model stands in only when it names none it lists.
-	const defaultModel = reported.models.some(model => model.id === reported.defaultModel)
-		? (reported.defaultModel as string)
-		: first.id;
-	return {
-		models: {
-			source: "harness",
-			models: reported.models,
-			defaultModel,
-			fetchedAt: entry?.optionsCheckedAt ?? reported.checkedAt ?? null,
-		},
-		modes,
-	};
 }
 
 /** What a model is called on screen: the harness's name for it where it gave one, its id otherwise. */

@@ -20,7 +20,7 @@ import {
 	planCheckFailed,
 	planWithoutChoice,
 } from "../../../server/src/pay-with.js";
-import { standInModels, unpaidPlanModels } from "../../../server/src/account-models.js";
+import { standInModels } from "../../../server/src/account-models.js";
 import {
 	type Paying,
 	type PayingAccount,
@@ -37,8 +37,11 @@ import {
 	planProviders,
 	usesAccountModels,
 	windlassModels,
+	DEFAULT_AGENT,
 } from "../../../server/src/sandbox/harnesses.js";
+import { runnable, modelsAt } from "../../../server/src/factory/agent-models.js";
 import type { ReportedHarness } from "./acp";
+import { accountSources } from "./availability";
 import {
 	type ConnectionInputs as SharedInputs,
 	cellId,
@@ -165,16 +168,14 @@ export interface Payer {
 
 /**
  * The model the agent on the account's models (Windlass) runs at `where` with none chosen, as the server lists them
- * there (`modelsOf`): the ChatGPT plan's (undefined) where the sign-in pays; else a key's, as for an account signed
- * out (`unpaidPlanModels`). The demo's list is the deployment's.
+ * there (`modelsAt`): a key's where the ChatGPT plan does not pay there (none connected, plans off, or it stopped);
+ * the plan's own (undefined: the server's) where it does. The demo's list is the deployment's.
  */
 function accountDefault(where: PayPlace, inputs: ConnectionInputs): string | undefined {
 	if (!inputs.canConnectChatgpt) return undefined;
-	const keys = inputs.keys.filter(one => one.ok);
-	const list =
-		unpaidPlanModels(inputs.plans.allowed, where === "machine", keys) ??
-		(inputs.chatgpt ? null : windlassModels(standInModels("signed-out"), keys));
-	return list?.defaultModel;
+	const account = inputs.chatgpt ? null : windlassModels(standInModels("signed-out"), inputs.keys);
+	const place = where === "machine" ? "any-machine" : "hosted";
+	return runnable(modelsAt(accountSources(account, inputs), place)[DEFAULT_AGENT])?.defaultModel;
 }
 
 /**

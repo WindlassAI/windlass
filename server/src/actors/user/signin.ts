@@ -9,7 +9,7 @@ import { clientError, requireService, requireServiceFor, requireUser, servicePar
 import type { ChatgptStatus, LinkedLogin, LoginProvider, ModelList, UserProfile } from "../../contract.js";
 import { DEFAULT_AGENT, windlassModels } from "../../sandbox/harnesses.js";
 import { ModelProblem, standInModels } from "../../account-models.js";
-import { modelsAt } from "../../factory/agent-models.js";
+import { runnable, modelsAt } from "../../factory/agent-models.js";
 import { providerStatuses } from "../../credentials/keys.js";
 import {
 	chatgptPlanModels,
@@ -92,7 +92,7 @@ export async function modelsOf(c: ModelsCtx, demo: boolean, place?: { onMachine:
 	// With no account list given, `modelsAt` answers only where the plan does not pay: the plan is not listed for that.
 	const plan = { plansAllowed: plansAllowed(c.key[0]!), signedIn: !!chatgpt, stopped: chatgpt?.health === "invalid" };
 	const at = place?.onMachine ? "any-machine" : "hosted";
-	const keysOnly = place && modelsAt({ account: null, chatgpt: plan, keys }, at)[DEFAULT_AGENT];
+	const keysOnly = place && runnable(modelsAt({ account: null, chatgpt: plan, keys }, at)[DEFAULT_AGENT]);
 	if (keysOnly) return keysOnly;
 	const account = await c.vars.models.current({
 		db: c.db,

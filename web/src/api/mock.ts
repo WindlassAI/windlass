@@ -4,7 +4,7 @@
  * timers for replay, pending questions and cancellation.
  */
 import { modelRefusal, turnEffort } from "../../../server/src/account-models.js";
-import { modelsAt } from "../../../server/src/factory/agent-models.js";
+import { modelsAt, runnable } from "../../../server/src/factory/agent-models.js";
 import {
 	credentialsOf,
 	hostedPayProblem,
@@ -1333,12 +1333,8 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		},
 		models: (auth, harness, machineId) => {
 			if (harness === "windlass") return placedModelsFor(worldOf(auth), machineId !== null);
-			const options = machineId
-				? machinesOf(auth)
-						.list.find(one => one.machineId === machineId)
-						?.harnesses?.find(entry => entry.id === harness)?.options
-				: hostedCatalog(harness, hostedCredentialsOf(worldOf(auth)));
-			return initialHarnessModels(options);
+			// Where none runs, the launch refuses the agent before its list is read; its default stands in.
+			return harnessModelsAt(auth, harness, machineId) ?? initialHarnessModels();
 		},
 		discardSession: (auth, id) => userApi(auth).deleteSession(id),
 		seededSession: (auth, item) => seedItemSession(auth, item),
@@ -5243,7 +5239,18 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		const stopped = plansOf(world).some(p => p.provider === "openai" && p.ok && p.health === "invalid");
 		const signedIn = world.planConnected || !!world.chatgptOnly;
 		const sources = { account: modelsFor(world.profile), chatgpt: { plansAllowed, signedIn, stopped }, keys };
-		return modelsAt(sources, onMachine ? "any-machine" : "hosted")[DEFAULT_AGENT] ?? sources.account;
+		return runnable(modelsAt(sources, onMachine ? "any-machine" : "hosted")[DEFAULT_AGENT]) ?? sources.account;
+	}
+	/** Another agent's models at a place, as the server lists them (`modelsAt`): Hosted's, or the machine's catalog. */
+	function harnessModelsAt(auth: AuthResult, harness: HarnessId, machineId: string | null): ModelList | null {
+		if (!machineId) return runnable(modelsAt({ credentials: hostedCredentialsOf(worldOf(auth)) }, "hosted")[harness]);
+		// The view names each catalog by a digest, which `machineCatalog` serves from the agent's options.
+		const options = machinesOf(auth).list.find(one => one.machineId === machineId)?.harnesses;
+		const agents = (machinesView(auth).find(one => one.machineId === machineId)?.harnesses ?? []).map(entry => ({
+			...entry,
+			catalog: options?.find(one => one.id === entry.id)?.options,
+		}));
+		return runnable(modelsAt({ machines: { [machineId]: agents } }, { machine: machineId })[harness]);
 	}
 	/** What pays for Windlass at a place, as the server reads it (`windlassCredentials`); null for the demo. */
 	function windlassPaying(world: World, onMachine: boolean) {
@@ -6197,7 +6204,10 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 						: hostedItemAgentProblem(hostedProfile, hostedCredentialsOf(world()), harness, payWithOf(world()));
 					if (problem) throw new PlatformError("user", problem, { reason: "bad_input" });
 				}
-				const models = harness !== "windlass" ? initialHarnessModels(options) : placedModelsFor(world(), !!machine);
+				const models =
+					harness !== "windlass"
+						? (harnessModelsAt(auth, harness, machine?.machineId ?? null) ?? initialHarnessModels())
+						: placedModelsFor(world(), !!machine);
 				// What pays for Windlass's model is judged before the model, as the server does (user.ts `makeSession`).
 				const unpaid = harness === "windlass" ? windlassLaunchProblem(world(), !!machine, models, input.model) : null;
 				if (unpaid) throw new PlatformError("user", unpaid, { reason: "harness_signed_out" });
