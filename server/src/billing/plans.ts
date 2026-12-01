@@ -18,6 +18,11 @@ import type { BillingPeriod, HostedSizeOption, PlanId, PlanInfo } from "../contr
 /** The weights a sandbox size counts with (billing/meter.ts). */
 export type SandboxSize = "small" | "standard" | "large";
 
+/**
+ * Pro's `monthlyCents` and `yearlyCents` here are only the fallback: with billing on, the plans shown carry the prices
+ * of the provider's Pro products instead (billing/prices.ts), and these are shown only until the first read of them
+ * works. Keep them close to the products' prices so that the fallback is not far off.
+ */
 export const PLANS: Record<PlanId, PlanInfo> = {
 	free: {
 		id: "free",

@@ -24,7 +24,10 @@ If an account already has a paid subscription, manage its recurring charge separ
 | Items filed from GitHub and Linear together per UTC day | 20 | 100 |
 | Past the included minutes | hard stop | Monthly Pro bills $0.006 a minute up to the spend cap (default and maximum $20 per period). Yearly Pro stops at 1,800 minutes a month. |
 
-The plans live in `server/src/billing/plans.ts`. Team and Enterprise are not built. They would be more `PlanId`s, with their
+The plans live in `server/src/billing/plans.ts`, except Pro's price: the server shows what the two Pro products in Dodo
+charge (the monthly product's fixed price, and the yearly product's price), read at start and every hour. If Dodo cannot
+be read, the last prices read stay; before any read has worked, the prices in `plans.ts` are shown and the server logs a
+warning. A yearly product that is gone or not billed yearly leaves Pro without a yearly price. Team and Enterprise are not built. They would be more `PlanId`s, with their
 limits pooled over an org's seats.
 
 **Precedence.** An operator's override of one user's limit (`set-user-limit.ts`) wins. Otherwise the plan's figure

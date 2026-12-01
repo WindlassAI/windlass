@@ -245,6 +245,8 @@ try {
 			? `[wlp] billing: ${settings.provider.name}; webhooks to ${BILLING_WEBHOOK_PATH}`
 			: "[wlp] billing: off (WLP_BILLING_PROVIDER is not set); the deployment's limits apply",
 	);
+	// Pro's prices are read from the provider in the background: start is not held up, and a failure only warns.
+	if (settings) void settings.prices.refresh();
 } catch (error) {
 	console.error(
 		`[wlp] billing's configuration is not usable: ${error instanceof Error ? error.message : "unknown error"}`,

@@ -29,7 +29,6 @@ import {
 } from "./contract.js";
 import { getLayer } from "./layer.js";
 import { billing } from "./billing/config.js";
-import { PLAN_LIST } from "./billing/plans.js";
 import { MIN_RUNNER_VERSION } from "./runner/control.js";
 
 const FRESH_MS = 5 * 60 * 1000;
@@ -102,7 +101,8 @@ export async function platformInfo(): Promise<PlatformInfo> {
 			runnerHarnesses: config.machines.runnerHarnesses,
 			platformUrl: config.machines.publicUrl,
 		};
-	if (billing()) info.billing = { plans: PLAN_LIST };
+	const settings = billing();
+	if (settings) info.billing = { plans: settings.prices.plans() };
 	if (config.repoSetup) info.repoSetup = true;
 	if (config.items)
 		info.items = {

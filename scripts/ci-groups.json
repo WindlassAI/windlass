@@ -136,6 +136,7 @@
         "session-title": "tsx ../scripts/session-title-check.ts",
         "usage": "tsx ../scripts/usage-check.ts",
         "billing": "tsx ../scripts/billing-check.ts",
+        "billing-prices": "tsx --test src/billing/prices.test.ts",
         "cost": "tsx --test ../scripts/cost-check.ts",
         "usage-summary": "tsx --test ../scripts/usage-summary-check.ts",
         "verified": "tsx ../scripts/verified-check.ts",
