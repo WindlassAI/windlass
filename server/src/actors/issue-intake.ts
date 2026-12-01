@@ -48,7 +48,7 @@ import { type Surface, surfaceAccountsOf } from "./surface-accounts.js";
 import type { ItemsCtx, ItemsState } from "./user-items.js";
 
 /** A person who filed from another surface, resolved to the Windlass user they linked. */
-export type Filer = { uid: string; verified: true; filer: ItemFiler };
+export type Filer = { uid: string; filer: ItemFiler };
 
 /**
  * The one way every intake learns whose item a delivery is: the person on the surface who triggered it (added the label,
@@ -72,7 +72,7 @@ export async function resolveFiler(
 	} catch (error) {
 		if (!isActorGone(error)) throw error;
 	}
-	return uid ? { uid, verified: true, filer: { surface, externalUserId, verified: true } } : null;
+	return uid ? { uid, filer: { surface, externalUserId } } : null;
 }
 const serviceOptions = () => ({ params: serviceParams() });
 
@@ -483,7 +483,7 @@ export async function fileGitlabIssue(
 	// Someone else's issue starts too: the person's own label or note is their choice to run it (user-items.ts).
 	const input = intakeInput(task, "single", project, true, key);
 	// The sender is this account's own GitLab user (checked above), linked by connecting GitLab.
-	const filer = { surface: "gitlab", externalUserId: viewer, verified: true };
+	const filer = { surface: "gitlab", externalUserId: viewer };
 	const item = await file(profile, input, {
 		project,
 		iid,
@@ -536,8 +536,8 @@ export async function fileSlackRequest(
 	if (!profile || !mayUse(profile, config.access)) return { kind: "refused", reason: refusals.access(asker) };
 	if (!config.items) return { kind: "refused", reason: refusals.off(asker) };
 	// The request is the text of the person's own message alone: a thread's other messages are never read into it, so
-	// what their linked Slack account wrote is theirs.
-	const trusted = ownFiling("slack", { verified: f.filer?.verified === true });
+	// what their linked Slack account wrote is theirs (slack-workspace.ts files nothing for an unlinked member).
+	const trusted = ownFiling("slack", { verified: true });
 	const parsed = taskOfSlack(d.text, trusted);
 	if (!parsed) return { kind: "refused", reason: slackReplies.usage };
 	const app = githubApp();

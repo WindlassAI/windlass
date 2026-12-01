@@ -625,7 +625,7 @@ async function run() {
 				assert.equal(prompts(asked.issue), 1, "asked once per issue");
 				assert.equal((await linearItems()).length, count);
 
-				// Revoked, the owner is unlinked too; linked again, what they label is theirs, with them as its verified filer.
+				// Revoked, the owner is unlinked too; linked again, what they label is theirs, with them as its filer.
 				assert.deepEqual((await owner.unlinkAccount({ surface: "linear", tenant: linear.workspace.id })).accounts, []);
 				const unlinked = created(eng, { labels: ["windlass"] });
 				assert.equal((await qualifying(unlinked.payload)).kind, "ignored");
@@ -635,7 +635,7 @@ async function run() {
 				const own = created(eng, { labels: ["windlass:quick"], creator: linear.human });
 				assert.equal((await qualifying(own.payload)).kind, "filed");
 				const [item] = await itemsOf(own.issue);
-				assert.deepEqual(item?.origin?.filer, { surface: "linear", externalUserId: linear.human.id, verified: true });
+				assert.deepEqual(item?.origin?.filer, { surface: "linear", externalUserId: linear.human.id });
 				assert.equal(item?.origin?.linear?.trusted, true);
 				assert.notEqual(item?.state, "draft");
 				await owner.actOnItem({ id: item!.id, action: { kind: "cancel" } });

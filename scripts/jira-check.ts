@@ -289,7 +289,7 @@ async function run() {
 		const adas = jira.issue("harbor", "105", ["windlass"]);
 		assert.equal(await jira.post(url, jira.event(adas, hook, jira.ada)), true);
 		const filed = (await a.listItems()).find(i => i.origin?.jira?.id === "105")!;
-		assert.deepEqual(filed.origin?.filer, { surface: "jira", externalUserId: "acct:ada", verified: true });
+		assert.deepEqual(filed.origin?.filer, { surface: "jira", externalUserId: "acct:ada" });
 		assert.equal((await b.listItems()).filter(i => i.origin?.jira?.id === "105").length, 0);
 		// Its comments are written by the project's owner, with b's connection.
 		assert.equal((await status(filed.id, /Status: /)).author.accountId, jira.bob.accountId);

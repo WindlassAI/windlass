@@ -262,8 +262,8 @@ Connections page know whether the plan is usable, at its limit, or no longer acc
   a limited plan waits, pays with the key, or asks, by the rule; an invalid one falls back to the key where the rule
   allows, or asks the user to reconnect. Hosted Windlass's ChatGPT models follow the defaults by origin (an item waits,
   a person is asked), and "use my key" runs one turn on the OpenAI key's `openai/<model>` where the key offers it. At most `WLP_PLAN_PARALLEL_TURNS` (3) turns of a plan agent run on one plan at once
-  (Windlass's are not counted); past it a turn waits as at a limit. An item filed by an unlinked account from another surface (`ItemFiler.verified`) never
-  pays with the owner's plan. A Claude Code refusal names no reset, so an item's wait takes the plan's reset as the
+  (Windlass's are not counted); past it a turn waits as at a limit. Unlinked senders never file an item: each
+  surface stops them before filing. A Claude Code refusal names no reset, so an item's wait takes the plan's reset as the
   relay read it.
 
 ## The placeholder
@@ -440,8 +440,8 @@ To roll out 0.7.1, rebuild the Docker image with `sandbox/build.sh` and publish 
   the relay's refusals.
 - `scripts/model-plans-check.ts` ("plan health"): Anthropic's and Codex's headers, ChatGPT's 429 codes with their
   backoff, two 401s making a plan invalid, health kept per generation and a plan's account apart from its key's.
-  `scripts/pay-with-check.ts`: Pay with applied for each rule, health, origin and key, the parallel-turn cap, the
-  unverified filer, and the user actor's count of a plan's turns. `scripts/plan-relay-check.ts` and the route check's
+  `scripts/pay-with-check.ts`: Pay with applied for each rule, health, origin and key, the parallel-turn cap
+  and the user actor's count of a plan's turns. `scripts/plan-relay-check.ts` and the route check's
   `--plan-wire` cover what each relay tells.
 - `scripts/model-plans-check.ts`: hosted Windlass pins the ChatGPT plan, `WLP_PLAN_USERS` refuses it with its
   sentence, a prefixed `openai/…` model still takes the key, and a turn paused before pins the plan on resume.

@@ -6,11 +6,11 @@
  * an account the way they do and calls it, so the answer cannot drift from what runs. The Connections page and its
  * agreement test ask `whatPays`.
  *
- * What `whatPays` does not model, so that nobody takes it for the whole launch: Windlass with no model named (the caller names the model the
- * server lists at the place); hosted OpenCode's "default" model, which the turn swaps for its catalog's default; the
- * plan's parallel-turn cap (no turn is running) and the person's "use my key" this once (`keyOnce`); an item filed
- * from another surface (`filer`); a turn pinned to a credential, or paused and resumed; demo accounts and environment
- * builds, which pay for nothing; and which relayed key the runner picks for OpenCode's default model on a machine.
+ * What `whatPays` does not model, so that nobody takes it for the whole launch: Windlass with no model named (the
+ * caller names the model the server lists at the place); hosted OpenCode's "default" model, which the turn swaps for
+ * its catalog's default; the plan's parallel-turn cap (no turn is running) and the person's "use my key" this once
+ * (`keyOnce`); a turn pinned to a credential, or paused and resumed; demo accounts and environment builds, which pay
+ * for nothing; and which relayed key the runner picks for OpenCode's default model on a machine.
  *
  * Browser-safe: it imports only the contract, pay-with.ts and the sandbox's harness and availability rules.
  */

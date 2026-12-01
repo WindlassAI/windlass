@@ -40,7 +40,7 @@ Run one command from the repository root.
 - `./transit.ts` seals a secret for one relay request, bound to user, credential and request nonce, for a minute; `openSavedCredential` opens it at a pinned generation.
 
 Which of a plan and a key pays (Connections → Pay with) is kept outside this folder, in `server/src/pay-with.ts`
-(`decidePayer`, the rule with the plan's health, the parallel-turn cap and the filer guardrail) and applied at a turn's
+(`decidePayer`, the rule with the plan's health, and the parallel-turn cap) and applied at a turn's
 start by `server/src/actors/user-payer.ts`.
 
 ## Invariants and pitfalls

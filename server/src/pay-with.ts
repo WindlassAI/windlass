@@ -8,7 +8,6 @@ import {
 	type CredentialRef,
 	HARNESS_IDS,
 	type HarnessId,
-	type ItemFiler,
 	type ModelPlanStatus,
 	type ModelProvider,
 	type PlanHealth,
@@ -253,8 +252,6 @@ export interface PayerInput {
 	hasKey: boolean;
 	/** The most turns a plan pays for at once. */
 	cap: number;
-	/** Who filed the item from another surface; absent for the owner's own (web, API, GitHub). */
-	filer?: ItemFiler;
 	/** The person chose the key for this turn (`useKeyNow`, or `payWith: "key"` on a prompt). */
 	keyOnce?: boolean;
 	/** The sentence when no key can pay (`hostedKeyMessage`). */
@@ -290,18 +287,12 @@ export function planCheckFailed(provider: PlanProvider, where: string = ON_CONNE
 
 const clock = (at: number) => new Date(at).toISOString().slice(11, 16) + " UTC";
 
-/** The rule applied: guardrails first (an unverified filer never pays with the owner's plan), then health and the cap. */
+/** The rule applied: the key chosen once first, then health and the cap. */
 export function decidePayer(input: PayerInput): PayerDecision {
-	const { rule, origin, plan, hasKey, filer, at } = input;
+	const { rule, origin, plan, hasKey, at } = input;
 	const on = input.on ?? ON_CONNECTIONS;
 	if (input.keyOnce && hasKey) return { pay: "key" };
 	const name = plan ? PLAN_NAMES[plan.provider] : "plan";
-	if (rule.payWith !== "key" && filer && filer.verified !== true)
-		return hasKey
-			? { pay: "key" }
-			: {
-					refuse: `This item was filed from ${filer.surface} by an account not linked to yours, so it can't run on your ${name}. Link the account, or add a key${page(on)}.`,
-				};
 	// What pays under Pay with: the same answer launch gave (`payerUnder`). A stopped plan is a plan that cannot pay.
 	const stopped = plan?.health === "invalid";
 	const pays = payerUnder(rule, !!plan && !stopped, hasKey);
@@ -366,7 +357,6 @@ export interface TurnPayerAsk {
 	/** The turns the agent's plan pays for now, this one not among them, and the most it runs together. */
 	running: number;
 	cap: number;
-	filer?: ItemFiler;
 	/** The person chose the key for this one turn. */
 	keyOnce: boolean;
 	/**
@@ -446,7 +436,6 @@ export function turnPayerDecision(context: TurnPayerContext, ask: TurnPayerAsk):
 		},
 		hasKey: key !== null,
 		cap: capped ? ask.cap : Number.POSITIVE_INFINITY,
-		filer: ask.filer,
 		keyOnce: ask.keyOnce,
 		// The agent's plan is offered only where it may pay at this place (a ChatGPT plan on a machine always may).
 		...(ask.unpaid && { stoppedMessage: ask.unpaid }),

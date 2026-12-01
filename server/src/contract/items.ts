@@ -451,14 +451,12 @@ export interface ItemAgent {
 export type ItemSource = "web" | "api" | SourceId;
 
 /**
- * Who filed an item from another surface (Slack, Linear, Jira), when that is not the owner at the web, the API or
- * GitHub. `verified`: the surface's user is linked to this Windlass user. An item without one is the owner's. Only a
- * verified filer's item may pay with the owner's plan (pay-with.ts `decidePayer`).
+ * Who filed an item from another surface (Slack, Linear, Jira, GitLab): the surface's user, linked to the item's
+ * owner. Intake files nothing for an unlinked sender (issue-intake.ts `resolveFiler`).
  */
 export interface ItemFiler {
 	surface: string;
 	externalUserId: string;
-	verified: boolean;
 }
 
 /** The PR closes this issue in the item's repository. The sender added the label or wrote the command. */
