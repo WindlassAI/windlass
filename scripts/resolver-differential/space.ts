@@ -275,8 +275,8 @@ export function caseAt(digits: number[], n = -1): Case {
 	const harnesses = [...new Set([...PAY_WITH_HARNESSES, ...(choice ? [choice.harness] : [])])];
 	const payWith: PayWithChoice[] = harnesses.map(harness =>
 		choice?.harness === harness
-			? { harness, payWith: choice.payWith, whenLimited: null, updatedAt: 1 }
-			: { harness, payWith: "plan-then-key", whenLimited: null, updatedAt: null },
+			? { harness, payWith: choice.payWith, whenLimited: null, keyIfStopped: false, updatedAt: 1 }
+			: { harness, payWith: "plan-then-key", whenLimited: null, keyIfStopped: false, updatedAt: null },
 	);
 	const credentials = hostedCredentialsOf(keys, plans, plansAllowed);
 	const chatgpt = plans.find(plan => plan.provider === "openai" && plan.ok);

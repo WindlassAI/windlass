@@ -70,8 +70,8 @@ function paying(
 }
 const accountOf = (pays: PayingAccount | null): RunAccount => ({ paying: pays, machines: [], models: () => LISTS });
 const ALL = accountOf(paying(["openai", "anthropic"], ["openai"]));
-const choice = (payWith: PayWithChoice["payWith"]): PayWithChoice[] => [
-	{ harness: "windlass", payWith, whenLimited: null, updatedAt: 1 },
+const choice = (payWith: PayWithChoice["payWith"], keyIfStopped = false): PayWithChoice[] => [
+	{ harness: "windlass", payWith, whenLimited: null, keyIfStopped, updatedAt: 1 },
 ];
 
 const decide = (context: RunContext, role: RunRole = "builder", ask: RunAsk = {}, account = ALL) =>
@@ -179,7 +179,15 @@ test("what pays follows Pay with, and spelling follows what pays: a plan's model
 	const stopped = accountOf(paying(["openai"], ["openai"], { health: "invalid" }));
 	for (const context of [{}, sol, { account: { ...sol.account, harness: "codex" as const } }])
 		refused(decide(context, "builder", {}, stopped), "nothing_pays", /ChatGPT plan stopped working.*Reconnect/);
-	const thenKey = accountOf(paying(["openai"], ["openai"], { health: "invalid", payWith: choice("plan-then-key") }));
+	// The default saved is the same as nothing saved (decision A): refused.
+	const savedDefault = accountOf(
+		paying(["openai"], ["openai"], { health: "invalid", payWith: choice("plan-then-key") }),
+	);
+	refused(decide(sol, "builder", {}, savedDefault), "nothing_pays", /ChatGPT plan stopped working.*Reconnect/);
+	// "If the plan stops, let my key pay" ticked: the key stands in.
+	const thenKey = accountOf(
+		paying(["openai"], ["openai"], { health: "invalid", payWith: choice("plan-then-key", true) }),
+	);
 	assert.deepEqual(runs(decide(sol, "builder", {}, thenKey)), ["windlass", "openai/gpt-6-sol", null, "key openai"]);
 	// Nothing the account linked pays for the agent: refused, naming what to link.
 	const google = accountOf(paying(["google"], []));

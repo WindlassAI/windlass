@@ -68,7 +68,7 @@ type Spec = {
 	keys: KeySpec[];
 	plans: PlanSpec[];
 	plansOn: boolean;
-	payWith?: { harness: "windlass" | "claude" | "codex"; payWith: PayWith };
+	payWith?: { harness: "windlass" | "claude" | "codex"; payWith: PayWith; keyIfStopped?: true };
 };
 
 const MODELS: Record<ModelProvider, string[]> = {
@@ -346,8 +346,9 @@ async function turn(
 }
 
 /**
- * The key that backs a plan up: what "use my key" would pay with, where the person saved "Plan first, then key". With
- * no choice saved the key pays only at the plan's limit, never by itself, for every agent (owner's decision A).
+ * The key that backs a plan up: what "use my key" would pay with, where the person ticked "If the plan stops, let my
+ * key pay". Under the default, saved or not, unticked, the key pays only at the plan's limit, never by itself, for every agent
+ * (owner's decision A).
  */
 async function backupOf(
 	db: Awaited<ReturnType<typeof database>>,
@@ -358,7 +359,7 @@ async function backupOf(
 	role: "quick" | "session",
 	model = "default",
 ): Promise<string | null> {
-	if (spec.payWith?.harness !== agent || spec.payWith.payWith !== "plan-then-key") return null;
+	if (spec.payWith?.harness !== agent || !spec.payWith.keyIfStopped) return null;
 	const once = await turn(db, uid, agent, model, onMachine, role, true);
 	return once.ref && !once.ref.plan ? once.ref.provider : null;
 }
@@ -396,8 +397,10 @@ const CHOICES: Spec["payWith"][] = [
 	undefined,
 	{ harness: "claude", payWith: "key" },
 	{ harness: "claude", payWith: "plan" },
-	// Saved, so the key stands in where the plan cannot pay; unsaved it does not (owner's decision A).
+	// The default saved is as nothing saved; only "If the plan stops, let my key pay" ticked lets the key stand in where
+	// the plan cannot pay (owner's decision A).
 	{ harness: "claude", payWith: "plan-then-key" },
+	{ harness: "claude", payWith: "plan-then-key", keyIfStopped: true },
 	{ harness: "codex", payWith: "key" },
 	{ harness: "windlass", payWith: "key" },
 	{ harness: "windlass", payWith: "plan" },
@@ -611,12 +614,28 @@ test("a stopped plan with no Pay with saved refuses for every agent; the key pay
 		};
 		const refused = whatPays(account, { agent, place: { kind: "hosted" }, at: NOW });
 		assert.ok("refused" in refused && refused.cause === "invalid", `${agent}: ${JSON.stringify(refused)}`);
-		// Plan first, then key, saved: the key stands in for the stopped plan.
-		const saved = await database({
+		// The default saved: the same as nothing saved, refused.
+		const savedDefault = await database({
 			keys: [{ provider }],
 			plans,
 			plansOn: true,
 			payWith: { harness: agent, payWith: "plan-then-key" },
+		});
+		const still = whatPays(
+			{ ...account, payWith: await readPayWith(savedDefault) },
+			{
+				agent,
+				place: { kind: "hosted" },
+				at: NOW,
+			},
+		);
+		assert.ok("refused" in still && still.cause === "invalid", `${agent}: ${JSON.stringify(still)}`);
+		// "If the plan stops, let my key pay" ticked: the key stands in for the stopped plan.
+		const saved = await database({
+			keys: [{ provider }],
+			plans,
+			plansOn: true,
+			payWith: { harness: agent, payWith: "plan-then-key", keyIfStopped: true },
 		});
 		// Windlass's model is named, as its caller names it (a model both the plan and the key offer).
 		const paid = whatPays(

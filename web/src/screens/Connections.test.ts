@@ -252,11 +252,17 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	expect(limited.disabled).toBe(false);
 	await chooseOption(limited, "key");
 	await settle();
+	// The default saved with "Use my key": the key pays at the limit, never in place of a plan that stopped.
 	expect(meaning()).toBe(
-		"At the plan's limit, items and sessions switch to your OpenAI key. If the plan stops working, your OpenAI key pays.",
+		"At the plan's limit, items and sessions switch to your OpenAI key. If the plan stops working, Codex stops and tells you.",
 	);
-	// Saved now: no longer marked as the default.
-	expect(card.querySelector("#pay-codex-with")?.textContent).toBe("Plan first, then key");
+	// Saved now, and still the default: marked as one, listed once.
+	expect(card.querySelector<HTMLElement>("#pay-codex-with")?.dataset.value).toBe("default");
+	expect(card.querySelector("#pay-codex-with")?.textContent).toBe("Plan first, then key (default)");
+	expect((await client.user(ada).payWith()).find(one => one.harness === "codex")).toMatchObject({
+		payWith: "plan-then-key",
+		whenLimited: "key",
+	});
 	await chooseOption(card.querySelector<HTMLButtonElement>("#pay-codex-with")!, "plan");
 	await settle();
 	// Plan only: the limit choice no longer applies, but the one saved can still go back to the default.
@@ -295,23 +301,43 @@ it("gives Windlass the Pay with row the other agents have, each row led by its a
 	);
 	// The default is listed once: no second "Plan first, then key" beside it (decided by the owner, 2026-12-01).
 	expect((await optionsOf(payWith())).map(one => one.dataset.value)).toEqual(["default", "plan", "key"]);
+	// Under "Plan first", one tickbox, off by default: whether the key pays if the plan stops.
+	const box = () => card().querySelector<HTMLInputElement>(".conn-pay-stops input[type='checkbox']");
+	expect(card().querySelector(".conn-pay-stops")?.textContent).toBe("If the plan stops, let my key pay");
+	expect(box()?.checked).toBe(false);
 	// Codex, on the same plan, keeps a card and a choice of its own.
 	expect(host.querySelector<HTMLElement>("#pay-codex-with")?.dataset.value).toBe("default");
 	await chooseOption(payWith(), "key");
 	await settle();
+	expect(box()).toBeNull();
 	expect(meaning()).toBe("Only your OpenAI key pays. The plan is never used, so its limit changes nothing.");
 	expect(runLine()).toMatch(/^Windlass on .+, paid by your OpenAI key\.$/);
 	expect(host.querySelector<HTMLElement>("#pay-codex-with")?.dataset.value).toBe("default");
 	await chooseOption(payWith(), "plan");
 	await settle();
+	expect(box()).toBeNull();
 	expect(meaning()).toBe(
 		"Only the plan pays. At its limit, items wait for the reset and a session's prompt is turned away until then. If the plan stops working, Windlass stops and tells you.",
 	);
 	expect(runLine()).toMatch(/^Windlass on .+, paid by your ChatGPT plan\.$/);
-	// Once a choice is saved, "Plan first, then key" is one to choose: saved, the key pays once the plan stops working.
-	await chooseOption(payWith(), "plan-then-key");
+	// The default chosen again saves "Plan first, then key": the same as nothing saved, still listed once.
+	await chooseOption(payWith(), "default");
 	await settle();
-	expect(payWith().textContent).toBe("Plan first, then key");
+	expect(payWith().dataset.value).toBe("default");
+	expect(payWith().textContent).toBe("Plan first, then key (default)");
+	expect((await client.user(ada).payWith()).find(one => one.harness === "windlass")?.payWith).toBe("plan-then-key");
+	expect(meaning()).toBe(
+		"At the plan's limit, items wait and offer your key and sessions ask you first. If the plan stops working, Windlass stops and tells you.",
+	);
+	expect(box()?.checked).toBe(false);
+	// Ticked: saved with the choice, and the only way the key pays once the plan stops working. The limit rule stays.
+	await act(async () => box()!.click());
+	await settle();
+	expect(box()?.checked).toBe(true);
+	expect(await client.user(ada).payWith()).toContainEqual(
+		expect.objectContaining({ harness: "windlass", payWith: "plan-then-key", keyIfStopped: true, whenLimited: null }),
+	);
+	expect(payWith().textContent).toBe("Plan first, then key (default)");
 	expect(meaning()).toBe(
 		"At the plan's limit, items wait and offer your key and sessions ask you first. If the plan stops working, your OpenAI key pays.",
 	);

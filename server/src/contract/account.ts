@@ -167,7 +167,8 @@ export interface CredentialRef {
 
 /**
  * What pays for an agent's hosted turns where a connected plan and a saved key both could (Connections → Pay with):
- * the plan, then the key once the plan cannot; only the plan; or only the key.
+ * the plan, then the key at the plan's limit (per `WhenLimited`; the default, saved or not), and where the plan cannot
+ * pay at all only if `PayWithChoice.keyIfStopped` is ticked (decision A, 2026-12-01); only the plan; or only the key.
  */
 export const PAY_WITH = ["plan-then-key", "plan", "key"] as const;
 export type PayWith = (typeof PAY_WITH)[number];
@@ -188,11 +189,18 @@ export interface PayWithChoice {
 	payWith: PayWith;
 	/** Null keeps the defaults by origin (`WHEN_LIMITED_DEFAULTS`). */
 	whenLimited: WhenLimited | null;
+	/**
+	 * Under "plan-then-key" only: the key pays where the plan cannot pay at all (it stopped working, failed its check,
+	 * or plans are off), "If the plan stops, let my key pay". Off by default: the turn is refused and
+	 * says why (decision A). Always false under "plan" and "key".
+	 */
+	keyIfStopped: boolean;
 	/** When it was saved, ms since the epoch; null for an agent still on the defaults. */
 	updatedAt: number | null;
 }
 
-export type PayWithPatch = Pick<PayWithChoice, "harness" | "payWith" | "whenLimited">;
+/** What a save sends; `keyIfStopped` absent is off. */
+export type PayWithPatch = Pick<PayWithChoice, "harness" | "payWith" | "whenLimited"> & { keyIfStopped?: boolean };
 
 /**
  * UserError codes of a hosted turn Pay with held back (pay-with.ts `decidePayer`): `plan_ask`, the plan is limited or

@@ -37,8 +37,9 @@ export function ClaudePlan({
 	const [checking, setChecking] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
-	// Hidden only once the plans say this account may not connect one; until then the row keeps its place.
-	if (loaded && !allowed) return null;
+	// Hidden only once the plans say this account may not connect one and none is connected: one connected before plans
+	// were switched off still shows, with what it does now (it holds a key of Anthropic's back: decision A).
+	if (loaded && !allowed && !plan) return null;
 
 	function connect() {
 		setError(null);
@@ -83,10 +84,12 @@ export function ClaudePlan({
 			line={
 				!plan
 					? "Use your Claude Pro or Max plan"
-					: plan.ok
-						? `Connected as ${plan.account ?? "your Claude account"}`
-						: // Not working: its row says why; the line says only when it was added.
-							`Added ${day(plan.addedAt)}`
+					: !allowed
+						? "Plans are off for your account, so it pays for nothing on Hosted"
+						: plan.ok
+							? `Connected as ${plan.account ?? "your Claude account"}`
+							: // Not working: its row says why; the line says only when it was added.
+								`Added ${day(plan.addedAt)}`
 			}
 			uses={uses}
 			target={target}

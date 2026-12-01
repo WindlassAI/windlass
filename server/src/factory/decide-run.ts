@@ -205,18 +205,19 @@ const byPreference = (room?: (m: MachineSummary) => boolean) => (a: MachineSumma
 
 /**
  * The payers Pay with lets pay for `agent` on `model` (canonical), in its order. A plan of the agent's that runs the
- * model's vendor comes first wherever the person connected it, unless Pay with says otherwise; with no saved choice the
- * key pays only where no such plan is connected or it does not offer the model: a stopped or switched-off plan refuses
- * (decided by the owner, 2026-12-01). `paying` null: payment is not judged.
+ * model's vendor comes first wherever the person connected it, unless Pay with says otherwise; under the default ("Plan
+ * first, then key", saved or not) the key pays only where no such plan is connected or it does not offer the model: a
+ * stopped or switched-off plan refuses; only "If the plan stops, let my key pay" ticked lets the key stand in (decided
+ * by the owner, 2026-12-01). `paying` null: payment is not judged.
  */
 export function payKindsOf(paying: PayingAccount | null, agent: HarnessId, model: string | null): ("plan" | "key")[] {
 	const provider = model ? providerOf(model) : planProviders(agent)[0];
 	const plan = planProviders(agent).find(p => p === provider);
 	if (!plan) return ["key"];
-	const choice = paying?.payWith.find(one => one.harness === agent && one.updatedAt !== null)?.payWith;
-	if (choice === "key") return ["key"];
-	if (choice === "plan") return ["plan"];
-	if (choice === "plan-then-key") return ["plan", "key"];
+	const saved = paying?.payWith.find(one => one.harness === agent && one.updatedAt !== null);
+	if (saved?.payWith === "key") return ["key"];
+	if (saved?.payWith === "plan") return ["plan"];
+	if (saved?.payWith === "plan-then-key" && saved.keyIfStopped) return ["plan", "key"];
 	const connected = paying?.plans.find(p => p.provider === plan);
 	if (!connected) return paying ? ["key"] : ["plan", "key"];
 	// The plan's own list, families included (Claude Code's `sonnet` runs `claude-sonnet-5-5`); an unread one offers all.
@@ -324,7 +325,9 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 	/** Whether, with no Pay with saved, the agent's connected plan is the only payer for `model` (`payKinds`). */
 	const heldToPlan = (agent: HarnessId, model: string | null) =>
 		!!paying &&
-		!paying.payWith.some(one => one.harness === agent && one.updatedAt !== null) &&
+		!paying.payWith.some(
+			one => one.harness === agent && one.updatedAt !== null && (one.payWith !== "plan-then-key" || one.keyIfStopped),
+		) &&
 		paying.plans.some(p => planProviders(agent).includes(p.provider)) &&
 		payKinds(agent, model).join() === "plan";
 	/** The model as `agent` runs it at `place`, and what pays: in Pay with's order, the first spelling the place lists that something pays for. */

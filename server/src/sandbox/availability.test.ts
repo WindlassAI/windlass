@@ -742,7 +742,7 @@ test("Windlass follows its Pay with choice: Key only is paid by a key that offer
 	const { windlassModels } = await import("./harnesses.js");
 	const openai = { provider: "openai" as const, checkedAt: 1, models: ["gpt-5.5"] };
 	const choice = (payWith: "key" | "plan") => [
-		{ harness: "windlass" as const, payWith, whenLimited: null, updatedAt: 1 },
+		{ harness: "windlass" as const, payWith, whenLimited: null, keyIfStopped: false, updatedAt: 1 },
 	];
 	const plan: import("../contract.js").ModelList = {
 		source: "account",

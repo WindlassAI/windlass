@@ -83,9 +83,9 @@ const PLANS: ModelPlanStatus[][] = [
 ];
 const CHOICES: PayWithChoice[][] = [
 	[],
-	[{ harness: "claude", payWith: "key", whenLimited: null, updatedAt: 1 }],
-	[{ harness: "claude", payWith: "plan", whenLimited: null, updatedAt: 1 }],
-	[{ harness: "codex", payWith: "key", whenLimited: null, updatedAt: 1 }],
+	[{ harness: "claude", payWith: "key", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
+	[{ harness: "claude", payWith: "plan", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
+	[{ harness: "codex", payWith: "key", whenLimited: null, keyIfStopped: false, updatedAt: 1 }],
 ];
 
 const profile = (id: SandboxProfile["id"]): SandboxProfile => ({

@@ -107,8 +107,8 @@ export function limitRows(
 
 /**
  * What happens to `harness`'s turns once its plan stops working (or cannot pay where they run), as their start
- * decides it (`payerUnder`): the key pays, or the agent stops and says why. Null where the plan never pays ("Key
- * only") or there is none.
+ * decides it (`payerUnder`): the key pays (only with "If the plan stops, let my key pay" ticked), or the agent stops
+ * and says why. Null where the plan never pays ("Key only") or there is none.
  */
 export function stoppedMeaning(choices: readonly PayWithChoice[], harness: HarnessId, row: LimitRow): string | null {
 	const rule = payWithFor(choices, harness, "item", row.key !== null);
@@ -180,7 +180,7 @@ export function limitMeaning(
 	}
 	if (!row.plan) {
 		if (item.payWith === "plan") return `${payWithCause(harness, "plan")} ${payWithChange("plan", " here")}`;
-		return hasKey
+		return payerUnder(item, false, hasKey)
 			? said(`no ${planName} can pay, so your ${keyName} key does.`)
 			: said(`no ${planName} can pay. ${refusal()}`);
 	}

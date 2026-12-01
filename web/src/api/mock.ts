@@ -1511,6 +1511,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					harness,
 					payWith: "plan-then-key",
 					whenLimited: null,
+					keyIfStopped: false,
 					updatedAt: null,
 				},
 		);
@@ -1667,7 +1668,13 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				});
 			if (options.payWith && kind === "user")
 				for (const harness of PAY_WITH_HARNESSES)
-					world.payWith.set(harness, { harness, payWith: options.payWith, whenLimited: null, updatedAt: realNow() });
+					world.payWith.set(harness, {
+						harness,
+						payWith: options.payWith,
+						whenLimited: null,
+						keyIfStopped: false,
+						updatedAt: realNow(),
+					});
 			if (!options.fresh) seed(world);
 			// The items, each with its agent session, are there with the agents (`seedItemSession`).
 			items.prepare(auth);
@@ -7196,7 +7203,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			},
 			async savePayWith(input) {
 				await latency(240);
-				let patch: PayWithPatch;
+				let patch: Required<PayWithPatch>;
 				try {
 					patch = payWithPatchOf(input);
 				} catch (problem) {

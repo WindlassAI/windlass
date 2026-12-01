@@ -33,6 +33,7 @@ import {
 	payWithFor,
 	planStopped,
 	reconnect,
+	letKeyPay,
 	type Via,
 } from "../pay-with.js";
 import {
@@ -231,7 +232,8 @@ interface Words {
  * Why nothing pays for a plan agent though something is connected: its saved Pay with choice ("key" only, "plan" only)
  * leaves nothing, or its plan stopped working (`stopped`, naming the plan).
  */
-type Cause = { payWith: "plan" | "key" } | { stopped: string };
+/** `keyed`: a key of the plan's provider is saved, so the fix is letting it pay (`letKeyPay`), not adding one. */
+type Cause = { payWith: "plan" | "key" } | { stopped: string; keyed?: true } | { held: string; keyed?: true };
 
 /**
  * What could pay for Windlass that does not now: whether a ChatGPT plan may pay here, whether there are keys, whether
@@ -262,9 +264,22 @@ const connect = (on: OnPage): Fix => ({ text: payWithHint(on), where: "connectio
 
 /** The cause in words, the same the turn says (pay-with.ts `payWithCause`, `payWithChange`, `decidePayer`). */
 const causeSays = (w: Words, cause: Cause) =>
-	"payWith" in cause ? payWithCause(w.id, cause.payWith) : planStopped(cause.stopped);
+	"payWith" in cause
+		? payWithCause(w.id, cause.payWith)
+		: "stopped" in cause
+			? planStopped(cause.stopped)
+			: `Your ${cause.held} can't pay here now: its last check failed, or plans are off for your account.`;
 const causeFix = (w: Words, cause: Cause): Fix => ({
-	text: "payWith" in cause ? payWithChange(cause.payWith, w.on) : reconnect(w.on),
+	text:
+		"payWith" in cause
+			? payWithChange(cause.payWith, w.on)
+			: cause.keyed
+				? "stopped" in cause
+					? `${reconnect(w.on)} Or: ${letKeyPay(w.id, w.on)}`
+					: letKeyPay(w.id, w.on)
+				: "stopped" in cause
+					? reconnect(w.on)
+					: `Check it again${w.on}, or add a key.`,
 	where: "connections",
 });
 
@@ -406,9 +421,19 @@ export function hostedPayProblem(
 function causeOf(agent: HarnessId, credentials: Credentials): Cause | undefined {
 	const narrowed = narrowingChoice(credentials.payWith, agent);
 	if (narrowed === "key") return { payWith: narrowed };
+	const keyed = (provider: string) =>
+		credentials.keys.includes(provider as ModelProvider) ? { keyed: true as const } : {};
 	const stopped = planProviders(agent).find(provider => credentials.stopped?.includes(provider as PlanProvider));
-	if (stopped) return { stopped: PLAN_NAMES[stopped as PlanProvider] };
-	return narrowed ? { payWith: narrowed } : undefined;
+	// Under a saved "Plan only" the key is not offered in its place: the person chose the plan alone.
+	if (stopped) return { stopped: PLAN_NAMES[stopped as PlanProvider], ...(narrowed !== "plan" && keyed(stopped)) };
+	if (narrowed) return { payWith: narrowed };
+	// Connected, but its check failed or plans are off here: it holds the key back (decision A), which can be let pay.
+	const held = planProviders(agent).find(
+		provider =>
+			credentials.connected?.includes(provider as PlanProvider) &&
+			!credentials.plans?.includes(provider as PlanProvider),
+	);
+	return held ? { held: PLAN_NAMES[held as PlanProvider], ...keyed(held) } : undefined;
 }
 
 /**

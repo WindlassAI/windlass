@@ -252,7 +252,7 @@ export function whyUnpaid(
 	if (cause === "check-failed" && provider) return { cause, words: clause(planCheckFailed(provider, ON_THE_PLAN_ROW)) };
 	if (cause === "choice") {
 		const { payWith } = payWithFor(inputs.payWith ?? [], harness, "item", true);
-		if (payWith !== "plan-then-key")
+		if (payWith === "plan" || payWith === "key")
 			return { cause, words: clause(`${payWithCause(harness, payWith)} ${payWithChange(payWith, CHANGE_PAY_WITH)}`) };
 	}
 	return { cause, words: clause(paying.refused) };

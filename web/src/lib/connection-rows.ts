@@ -104,8 +104,9 @@ export function credentialRows(
 	const usedBy = (id: CredentialRowId, runs: HarnessId[]) =>
 		using?.row === id && runs.includes(using.agent) ? using.agent : null;
 	for (const provider of PLAN_ORDER) {
-		if (!mayConnect(provider, inputs)) continue;
 		const connected = connectedPlan(provider, inputs);
+		// A plan connected before plans were switched off keeps its row: it holds its provider's key back.
+		if (!mayConnect(provider, inputs) && !connected) continue;
 		const on = provider === "openai" ? inputs.chatgpt : connected !== null;
 		const checked = on && connected?.ok === true;
 		const could = HARNESS_DISPLAY_ORDER.filter(harness => planProviders(harness).includes(provider));

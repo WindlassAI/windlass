@@ -1,10 +1,11 @@
 /**
  * Connections' "Pay with" (screens/Connections.tsx): each plan with a key of the same provider
  * (lib/connection-limits.ts `limitRows`) as a heading, and under it a row per agent that runs on it, one form for
- * every agent: Pay with and what happens at the limit, and what that means (`limitMeaning`).
+ * every agent: Pay with and what happens at the limit, under "Plan first, then key" whether the key pays if the plan
+ * stops (`keyIfStopped`, off by default), and what that means (`limitMeaning`, `stoppedMeaning`).
  */
-import { PLAN_NAMES, type PayWith, type PayWithChoice, type WhenLimited } from "@contract";
-import { Loading, Select, Skeleton, SkeletonField } from "./ui";
+import { PLAN_NAMES, type PayWith, type PayWithChoice, type PayWithPatch, type WhenLimited } from "@contract";
+import { Check, Loading, Select, Skeleton, SkeletonField } from "./ui";
 import { HARNESS_NAMES } from "../lib/acp";
 import { type LimitRow, limitMeaning, stoppedMeaning } from "../lib/connection-limits";
 import { SOURCE_NAMES } from "../lib/models";
@@ -21,7 +22,7 @@ const WHEN_LIMITED_WORDS: Record<WhenLimited, string> = {
 };
 /** The select's value for "no choice saved": the defaults by origin. */
 const DEFAULT_LIMITED = "default";
-/** Pay with's value while nothing is saved: the default, marked as one. */
+/** Pay with's value for the default, saved ("plan-then-key") or not: marked as one, and listed once. */
 const DEFAULT_PAY = "default";
 
 /**
@@ -39,7 +40,7 @@ export function LimitCards({
 	choices: readonly PayWithChoice[];
 	target: string | null;
 	saving: string | null;
-	onSave(patch: Pick<PayWithChoice, "harness" | "payWith" | "whenLimited">): void;
+	onSave(patch: PayWithPatch): void;
 }) {
 	const plans = [...new Set(rows.map(row => row.provider))];
 	return plans.map(provider => {
@@ -82,13 +83,14 @@ function LimitCard({
 	choices: readonly PayWithChoice[];
 	target: boolean;
 	saving: boolean;
-	onSave(patch: Pick<PayWithChoice, "harness" | "payWith" | "whenLimited">): void;
+	onSave(patch: PayWithPatch): void;
 }) {
 	const { harness, key } = row;
 	const choice = choices.find(one => one.harness === harness) ?? {
 		harness,
 		payWith: "plan-then-key" as const,
 		whenLimited: null,
+		keyIfStopped: false,
 		updatedAt: null,
 	};
 	const limitedApplies = choice.payWith === "plan-then-key" && key !== null;
@@ -97,9 +99,8 @@ function LimitCard({
 	const limitedFixed = !limitedApplies && choice.whenLimited === null;
 	const ids = { pay: `pay-${harness}-with`, limited: `pay-${harness}-limited` };
 	const name = HARNESS_NAMES[harness];
-	// Nothing saved: the default is marked as one, and listed once.
-	const unsaved = choice.updatedAt === null;
-	const offered = (Object.keys(PAY_WITH_WORDS) as PayWith[]).filter(id => !unsaved || id !== choice.payWith);
+	// The default, saved or not, is marked as one and listed once; choosing it saves "plan-then-key".
+	const offered = (Object.keys(PAY_WITH_WORDS) as PayWith[]).filter(id => id !== "plan-then-key");
 	const stopped = stoppedMeaning(choices, harness, row);
 	return (
 		// biome-ignore lint/a11y/useSemanticElements: a fieldset's legend cannot sit in the row's grid.
@@ -121,11 +122,13 @@ function LimitCard({
 				<Select<string>
 					id={ids.pay}
 					menuLabel={`${name}: pay with`}
-					value={unsaved ? DEFAULT_PAY : choice.payWith}
+					value={choice.payWith === "plan-then-key" ? DEFAULT_PAY : choice.payWith}
 					disabled={saving}
-					onChange={payWith => onSave({ ...choice, payWith: payWith as PayWith })}
+					onChange={payWith =>
+						onSave({ ...choice, payWith: payWith === DEFAULT_PAY ? "plan-then-key" : (payWith as PayWith) })
+					}
 					options={[
-						...(unsaved ? [{ value: DEFAULT_PAY, label: `${PAY_WITH_WORDS[choice.payWith]} (default)` }] : []),
+						{ value: DEFAULT_PAY, label: `${PAY_WITH_WORDS["plan-then-key"]} (default)` },
 						...offered.map(id => ({ value: id as string, label: PAY_WITH_WORDS[id] })),
 					]}
 				/>
@@ -148,6 +151,16 @@ function LimitCard({
 					]}
 				/>
 			</div>
+			{choice.payWith === "plan-then-key" ? (
+				// Under "Plan first" only: whether the key pays where the plan cannot pay at all (decision A: off).
+				<Check
+					className="conn-pay-stops"
+					checked={choice.keyIfStopped}
+					disabled={saving}
+					onChange={keyIfStopped => onSave({ ...choice, keyIfStopped })}
+					label="If the plan stops, let my key pay"
+				/>
+			) : null}
 			<p className="conn-pay-meaning" role="status">
 				{limitMeaning(choices, harness, row)}
 				{stopped ? ` ${stopped}` : null}

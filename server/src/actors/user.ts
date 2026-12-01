@@ -240,7 +240,15 @@ import { AccountModels, MODELS_TABLE, checkItemEffort, chosenModel, standInModel
 import { modelProviderActions } from "../credentials/keys.js";
 import { CREDENTIAL_TABLES, credentialActions } from "../credentials/index.js";
 import type { Connections } from "../paying.js";
-import { PAY_WITH_TABLE, PayWithProblem, payWithPatchOf, readPayWith, savePayWith, viaOf } from "../pay-with.js";
+import {
+	PAY_WITH_COLUMNS,
+	PAY_WITH_TABLE,
+	PayWithProblem,
+	payWithPatchOf,
+	readPayWith,
+	savePayWith,
+	viaOf,
+} from "../pay-with.js";
 import { PAY_ONCE_TABLE, type PayerAnswer, turnPayer, useKeyOnce } from "./user-payer.js";
 import { planReading, relaySeenOf } from "../credentials/plan-health.js";
 import { MODEL_PLAN_COLUMNS, moveSignInToPlan, observePlan, planStatuses } from "../credentials/plans.js";
@@ -2442,6 +2450,7 @@ export const user = actor({
 				["model_provider", "windlass_models", "TEXT"],
 				["repository_network", "setting", "TEXT"],
 				...MODEL_PLAN_COLUMNS,
+				...PAY_WITH_COLUMNS,
 			] as const) {
 				const columns = await db.execute<{ name: string }>(`PRAGMA table_info(${table})`);
 				if (columns.some(found => found.name === column)) continue;

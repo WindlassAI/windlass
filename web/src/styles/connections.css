@@ -234,10 +234,11 @@ h3.conn-agent {
 }
 .conn-pay {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) minmax(0, 220px) minmax(0, 220px);
-	/* One form for every agent on a plan: the two choices, what they mean. */
+	grid-template-columns: minmax(0, 1fr) minmax(0, 260px) minmax(0, 220px);
+	/* One form for every agent on a plan: the two choices, the box under "Plan first", what they mean. */
 	grid-template-areas:
 		"who pay limited"
+		"who stops stops"
 		"who meaning meaning";
 	align-items: start;
 	gap: 6px 16px;
@@ -299,6 +300,10 @@ h3.conn-agent {
 	content: "·";
 	margin: 0 0.5em;
 }
+.conn-pay-stops {
+	grid-area: stops;
+	font-size: var(--text-12);
+}
 .conn-pay-meaning {
 	grid-area: meaning;
 	font-size: var(--text-12);
@@ -312,7 +317,7 @@ h3.conn-agent {
 }
 /* Nothing to choose: the plan and the one sentence saying what happens at its limit. */
 .conn-pay.conn-pay-plain {
-	grid-template-columns: minmax(0, 1fr) minmax(0, 456px);
+	grid-template-columns: minmax(0, 1fr) minmax(0, 496px);
 	grid-template-areas: "who meaning";
 	align-items: center;
 }
@@ -325,6 +330,7 @@ h3.conn-agent {
 		grid-template-areas:
 			"who who"
 			"pay limited"
+			"stops stops"
 			"meaning meaning";
 	}
 	.conn-pay.conn-pay-plain {

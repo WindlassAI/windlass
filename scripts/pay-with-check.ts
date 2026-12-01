@@ -31,24 +31,52 @@ test("the plan agents come from the harness records", () => {
 test("an account that saved nothing has the defaults", async () => {
 	const { db } = account();
 	assert.deepEqual(await readPayWith(db), [
-		{ harness: "windlass", payWith: "plan-then-key", whenLimited: null, updatedAt: null },
-		{ harness: "claude", payWith: "plan-then-key", whenLimited: null, updatedAt: null },
-		{ harness: "codex", payWith: "plan-then-key", whenLimited: null, updatedAt: null },
+		{ harness: "windlass", payWith: "plan-then-key", whenLimited: null, keyIfStopped: false, updatedAt: null },
+		{ harness: "claude", payWith: "plan-then-key", whenLimited: null, keyIfStopped: false, updatedAt: null },
+		{ harness: "codex", payWith: "plan-then-key", whenLimited: null, keyIfStopped: false, updatedAt: null },
 	]);
 });
 
 test("a saved choice is read back, and saving again replaces it", async () => {
 	const { db } = account();
 	const saved = await savePayWith(db, { harness: "codex", payWith: "plan", whenLimited: "ask" }, 1000);
-	assert.deepEqual(saved[2], { harness: "codex", payWith: "plan", whenLimited: "ask", updatedAt: 1000 });
+	assert.deepEqual(saved[2], {
+		harness: "codex",
+		payWith: "plan",
+		whenLimited: "ask",
+		keyIfStopped: false,
+		updatedAt: 1000,
+	});
 	assert.equal(saved[1]?.updatedAt, null, "the other agent keeps its defaults");
 	await savePayWith(db, { harness: "codex", payWith: "key", whenLimited: null }, 2000);
 	assert.deepEqual((await readPayWith(db))[2], {
 		harness: "codex",
 		payWith: "key",
 		whenLimited: null,
+		keyIfStopped: false,
 		updatedAt: 2000,
 	});
+	// "If the plan stops, let my key pay": kept under "Plan first, then key" only, off by default.
+	await savePayWith(db, { harness: "codex", payWith: "plan-then-key", whenLimited: null, keyIfStopped: true }, 3000);
+	assert.equal((await readPayWith(db))[2]?.keyIfStopped, true);
+	await savePayWith(db, { harness: "codex", payWith: "plan", whenLimited: null, keyIfStopped: true }, 4000);
+	assert.equal((await readPayWith(db))[2]?.keyIfStopped, false, "the box is not kept under Plan only");
+	await savePayWith(db, { harness: "codex", payWith: "plan-then-key", whenLimited: null }, 5000);
+	assert.equal((await readPayWith(db))[2]?.keyIfStopped, false, "absent is off");
+});
+
+test("a table made before the box reads every row as unticked once its column is added", async () => {
+	const { PAY_WITH_COLUMNS } = await import("../server/src/pay-with.js");
+	const sql = new DatabaseSync(":memory:");
+	sql.exec(
+		"CREATE TABLE pay_with (harness TEXT PRIMARY KEY, pay_with TEXT NOT NULL, when_limited TEXT, updated_at INTEGER NOT NULL)",
+	);
+	sql.exec("INSERT INTO pay_with VALUES ('claude', 'plan-then-key', NULL, 5)");
+	for (const [table, column, definition] of PAY_WITH_COLUMNS)
+		sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+	const db = { execute: async <Row>(query: string) => sql.prepare(query).all() as Row[] };
+	const claude = (await readPayWith(db as never))[1];
+	assert.deepEqual([claude?.payWith, claude?.keyIfStopped, claude?.updatedAt], ["plan-then-key", false, 5]);
 });
 
 test("input that names no plan agent or choice is refused", () => {
@@ -56,12 +84,17 @@ test("input that names no plan agent or choice is refused", () => {
 		harness: "claude",
 		payWith: "plan-then-key",
 		whenLimited: null,
+		keyIfStopped: false,
 	});
+	assert.equal(payWithPatchOf({ harness: "claude", payWith: "plan-then-key", keyIfStopped: true }).keyIfStopped, true);
+	assert.equal(payWithPatchOf({ harness: "claude", payWith: "key", keyIfStopped: true }).keyIfStopped, false);
 	for (const raw of [
 		null,
 		{ harness: "opencode", payWith: "key", whenLimited: null },
 		{ harness: "claude", payWith: "both", whenLimited: null },
 		{ harness: "claude", payWith: "plan", whenLimited: "never" },
+		{ harness: "claude", payWith: "plan-then-key", whenLimited: null, keyIfStopped: "yes" },
+		{ harness: "claude", payWith: "plan-then-key-stopped", whenLimited: null },
 	])
 		assert.throws(() => payWithPatchOf(raw), PayWithProblem, JSON.stringify(raw));
 	// Windlass runs on the ChatGPT plan, so it has the choice every plan agent has.
@@ -70,7 +103,9 @@ test("input that names no plan agent or choice is refused", () => {
 
 test("a stored row that is no longer valid reads as the defaults", async () => {
 	const { db, sql } = account();
-	sql.exec("INSERT INTO pay_with VALUES ('claude', 'both', NULL, 5), ('codex', 'plan', 'never', 6)");
+	sql.exec(
+		"INSERT INTO pay_with (harness, pay_with, when_limited, updated_at) VALUES ('claude', 'both', NULL, 5), ('codex', 'plan', 'never', 6)",
+	);
 	for (const choice of await readPayWith(db)) assert.equal(choice.updatedAt, null);
 });
 
@@ -79,10 +114,12 @@ test("payWithFor: what pays, and what a limited plan does", () => {
 		harness: "windlass" | "claude" | "codex",
 		payWith: PayWithChoice["payWith"],
 		whenLimited: PayWithChoice["whenLimited"],
+		keyIfStopped = false,
 	) => ({
 		harness,
 		payWith,
 		whenLimited,
+		keyIfStopped,
 		updatedAt: 1,
 	});
 	const cases: Array<
@@ -107,8 +144,16 @@ test("payWithFor: what pays, and what a limited plan does", () => {
 		],
 		["no key: always waits", [], "codex", "interactive", false, { payWith: "plan-then-key", whenLimited: "wait" }],
 		[
-			"a chosen rule beats the defaults",
+			"a chosen rule beats the defaults; the default saved still keeps the key to the limit",
 			[choice("claude", "plan-then-key", "key")],
+			"claude",
+			"item",
+			true,
+			{ payWith: "plan-then-key", whenLimited: "key", keyAtLimitOnly: true },
+		],
+		[
+			'plan first with "If the plan stops, let my key pay" ticked: the key stands in, and the rule at the limit holds',
+			[choice("claude", "plan-then-key", "key", true)],
 			"claude",
 			"item",
 			true,
@@ -158,8 +203,16 @@ test("payWithFor: what pays, and what a limited plan does", () => {
 			{ payWith: "plan-then-key", whenLimited: "wait", keyAtLimitOnly: true },
 		],
 		[
-			"Windlass, plan first then key saved by the person: the key stands in",
+			"Windlass, plan first then key saved by the person: the same as nothing saved",
 			[choice("windlass", "plan-then-key", null)],
+			"windlass",
+			"item",
+			true,
+			{ payWith: "plan-then-key", whenLimited: "wait", keyAtLimitOnly: true },
+		],
+		[
+			"Windlass, plan first with the box ticked: the key stands in",
+			[choice("windlass", "plan-then-key", null, true)],
 			"windlass",
 			"item",
 			true,
@@ -482,12 +535,24 @@ test("Windlass on a limited ChatGPT plan: an item waits (the key offered), a ses
 	// "Use my key": this turn only; never without a key that offers the model.
 	const rule = payWithFor([], "windlass", "interactive", true);
 	assert.equal(kind(decidePayer(input({ rule, origin: "interactive", plan: chatgpt, keyOnce: true }))), "key");
-	// With no choice saved, the plan alone pays otherwise: a missing or stopped plan never falls back to the key by
-	// itself. Once the person saves "Plan first, then key", it does, as for every plan agent.
+	// Under the default, saved or not, the plan alone pays otherwise: a missing or stopped plan never falls back to the
+	// key by itself. Once the person ticks "If the plan stops, let my key pay", it does, as for every plan agent.
 	assert.equal(kind(decidePayer(input({ rule, plan: { ...chatgpt, health: "invalid" } }))), "refuse");
 	assert.equal(kind(decidePayer(input({ rule, plan: null }))), "refuse");
-	const saved = [{ harness: "windlass" as const, payWith: "plan-then-key" as const, whenLimited: null, updatedAt: 1 }];
-	const chosen = payWithFor(saved, "windlass", "interactive", true);
+	const saved = [
+		{
+			harness: "windlass" as const,
+			payWith: "plan-then-key" as const,
+			whenLimited: null,
+			keyIfStopped: false,
+			updatedAt: 1,
+		},
+	];
+	const savedDefault = payWithFor(saved, "windlass", "interactive", true);
+	assert.equal(kind(decidePayer(input({ rule: savedDefault, plan: { ...chatgpt, health: "invalid" } }))), "refuse");
+	assert.equal(kind(decidePayer(input({ rule: savedDefault, plan: null }))), "refuse");
+	const standsIn = [{ ...saved[0]!, keyIfStopped: true }];
+	const chosen = payWithFor(standsIn, "windlass", "interactive", true);
 	assert.equal(kind(decidePayer(input({ rule: chosen, plan: { ...chatgpt, health: "invalid" } }))), "key");
 	assert.equal(kind(decidePayer(input({ rule: chosen, plan: null }))), "key");
 });
@@ -618,7 +683,7 @@ test("Windlass under each Pay with choice, on Hosted and on a machine: the launc
 	};
 	/** An account with a ChatGPT plan and an OpenAI key that offers the plan's model; what it does at a place. */
 	async function does(
-		choice: Pick<PayWithChoice, "payWith" | "whenLimited"> | null,
+		choice: (Pick<PayWithChoice, "payWith" | "whenLimited"> & { keyIfStopped?: boolean }) | null,
 		health: "ok" | "limited" | "invalid",
 		onMachine: boolean,
 		origin: "item" | "interactive" = "item",
@@ -744,11 +809,14 @@ test("Windlass under each Pay with choice, on Hosted and on a machine: the launc
 			assert.deepEqual([stopped.launch, stopped.turn], [STOPPED, STOPPED], where);
 			// Decided by the owner (A, 2026-12-01): with no choice saved, a model on a plan that stopped working is
 			// refused, at launch and at the turn in one sentence, and the key is not charged by itself. It pays there
-			// once the person saved "Plan first, then key".
+			// once the person ticked "If the plan stops, let my key pay"; the default saved unticked is as nothing saved.
 			const unsaved = await does(null, "invalid", onMachine, "item", "gpt-5");
 			assert.deepEqual([unsaved.launch, unsaved.turn], [STOPPED_OR_KEY, STOPPED_OR_KEY], where);
 			const savedFirst = { payWith: "plan-then-key" as const, whenLimited: null };
-			const explicit = await does(savedFirst, "invalid", onMachine, "item", "gpt-5");
+			const savedDefault = await does(savedFirst, "invalid", onMachine, "item", "gpt-5");
+			assert.deepEqual([savedDefault.launch, savedDefault.turn], [STOPPED_OR_KEY, STOPPED_OR_KEY], where);
+			const standsIn = { payWith: "plan-then-key" as const, whenLimited: null, keyIfStopped: true };
+			const explicit = await does(standsIn, "invalid", onMachine, "item", "gpt-5");
 			// decideRun spells the model for the key that pays it: the turn runs the key's model as decided.
 			assert.deepEqual([explicit.model, explicit.launch, explicit.turn], ["openai/gpt-5", "ok", "key"], where);
 		}
@@ -756,8 +824,17 @@ test("Windlass under each Pay with choice, on Hosted and on a machine: the launc
 		(config as { plans: unknown }).plans = new Set(["u_other"]);
 		const off = await does(null, "ok", false, "item", "gpt-5", "u_off");
 		assert.deepEqual([off.launch, off.turn], [PLAN_OFF_OR_KEY, PLAN_OFF_OR_KEY]);
-		const offChosen = await does(
+		const offDefault = await does(
 			{ payWith: "plan-then-key", whenLimited: null },
+			"ok",
+			false,
+			"item",
+			"gpt-5",
+			"u_off",
+		);
+		assert.deepEqual([offDefault.launch, offDefault.turn], [PLAN_OFF_OR_KEY, PLAN_OFF_OR_KEY]);
+		const offChosen = await does(
+			{ payWith: "plan-then-key", whenLimited: null, keyIfStopped: true },
 			"ok",
 			false,
 			"item",
@@ -844,6 +921,7 @@ test("an account with a plan, a key and a saved `openai/` model has no saved cho
 				harness: choice.harness,
 				payWith: "plan-then-key",
 				whenLimited: null,
+				keyIfStopped: false,
 				updatedAt: null,
 			});
 		assert.deepEqual(sql.prepare("SELECT * FROM pay_with").all(), []);
