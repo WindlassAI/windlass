@@ -4,7 +4,7 @@
 // lift. The classes are the ones the step that reads one saved model is expected to produce (the script's header says
 // why each is intended).
 import { HARNESS_IDS, type HarnessId } from "../../server/src/contract.js";
-import { harnessName, planProviders, usesAccountModels } from "../../server/src/sandbox/harnesses.js";
+import { harnessName, modelIdParts, planProviders, usesAccountModels } from "../../server/src/sandbox/harnesses.js";
 import type { Outcome } from "./launch.js";
 import { type Case, caseSize, caseWords, tierOf } from "./space.js";
 
@@ -27,8 +27,8 @@ export function sameModel(a: string | null, b: string | null): boolean {
 	return pa === pb && (ma.split("-").includes(mb) || mb.split("-").includes(ma));
 }
 
-/** Every model the case saved or chose, as one id each, with the field it was kept in. */
-export function savedModels(one: Case): { id: string; field: string; raw: string }[] {
+/** Every model the case saved or chose, as one id each, with the field it was kept in and the agent it is for. */
+export function savedModels(one: Case): { id: string; field: string; raw: string; of: HarnessId }[] {
 	const found: ReturnType<typeof savedModels> = [];
 	let scope: HarnessId = HARNESS_IDS.find(usesAccountModels)!;
 	for (const layer of [one.layers.account, one.layers.repository]) {
@@ -37,7 +37,7 @@ export function savedModels(one: Case): { id: string; field: string; raw: string
 		const own = HARNESS_IDS.find(usesAccountModels)!;
 		const add = (agent: HarnessId, raw: string | null | undefined, field: string) => {
 			const id = canonical(agent, raw ?? null);
-			if (id && raw) found.push({ id, field, raw });
+			if (id && raw) found.push({ id, field, raw, of: agent });
 		};
 		add(own, layer.model, "model");
 		add(own, layer.reviewModel, "reviewModel");
@@ -48,7 +48,7 @@ export function savedModels(one: Case): { id: string; field: string; raw: string
 		const id = canonical(agent, raw);
 		// A model the person chose is the agent's it was chosen for.
 		if (id && raw && (one.chosen.agent === agent || !one.chosen.agent))
-			found.push({ id, field: `chosen for ${agent}`, raw });
+			found.push({ id, field: `chosen for ${agent}`, raw, of: agent });
 	}
 	return found;
 }
@@ -77,6 +77,9 @@ const ownField = (one: Case, agent: HarnessId): string[] =>
 	usesAccountModels(agent)
 		? ["model", `chosen for ${agent}`, ...(plans(one) ? ["reviewModel"] : [])]
 		: ["machineModel", `chosen for ${agent}`];
+/** The models saved or chosen for `agent`, in the fields its kind reads. */
+const ownSaved = (one: Case, agent: HarnessId) =>
+	savedModels(one).filter(s => s.of === agent && ownField(one, agent).includes(s.field));
 /** Refusals that are about the model the run had: it was not listed, did not take the effort, or nothing paid for it. */
 const ABOUT_THE_MODEL = ["bad_model", "bad_effort", "harness_signed_out", "critic_unpaid"];
 /**
@@ -101,6 +104,8 @@ export interface Class {
 	toPlan?: true;
 }
 
+const REACHED = "a step whose builder now starts is reached";
+
 /** Tried in this order; the first whose invariant holds takes the difference. */
 export const CLASSES: readonly Class[] = [
 	{
@@ -120,7 +125,7 @@ export const CLASSES: readonly Class[] = [
 		// A later step of an item whose builder did not start, for something about the model the builder had (not
 		// listed and not chosen, an effort it does not take, nothing paying for it): the builder now runs another
 		// under one of the classes below, so the step is reached and ends by its own rules, launched or not.
-		name: "a step whose builder now starts is reached",
+		name: REACHED,
 		fits: (_one, b, a) =>
 			!launched(b) &&
 			b.stage === "builder" &&
@@ -143,9 +148,7 @@ export const CLASSES: readonly Class[] = [
 		// agent, with the planning model for its planning steps; `machineModel` for another), which "before" left out
 		// because its spelling was not in the list. What pays may change with the spelling.
 		name: "a saved model runs in the spelling the place offers, not the default",
-		fits: (one, b, a) =>
-			runsSaved(one, b, a) &&
-			savedModels(one).some(s => ownField(one, a.agent!).includes(s.field) && sameModel(s.id, runsId(a))),
+		fits: (one, b, a) => runsSaved(one, b, a) && ownSaved(one, a.agent!).some(s => sameModel(s.id, runsId(a))),
 		toPlan: true,
 	},
 	{
@@ -225,7 +228,7 @@ function broken(one: Case, before: Outcome, after: Outcome, toPlan: boolean): st
 	if (launched(before) && !launched(after)) breaks.push("it launched before and does not launch after");
 	const [was, is] = [payerKind(before), payerKind(after)];
 	// What the person saved or chose for the agent that runs: its own models, and the planning model for a step that plans.
-	const mine = after.agent ? savedModels(one).filter(s => ownField(one, after.agent!).includes(s.field)) : [];
+	const mine = after.agent ? ownSaved(one, after.agent) : [];
 	const saved = mine.filter(s => sameModel(s.id, runsId(after)));
 	const choice = one.account.payWith.some(c => c.harness === after.agent && c.updatedAt !== null);
 	if (was === "key" && is === "plan" && !toPlan) breaks.push("what pays changed from a key to a plan");
@@ -255,25 +258,74 @@ function broken(one: Case, before: Outcome, after: Outcome, toPlan: boolean): st
 	return breaks;
 }
 
+/**
+ * What the comparison asks of the resolver judged, beyond a case's outcome: the same case with every saved model left
+ * out (what runs where nothing saved is in the way), and the outcome of the case's item's builder.
+ */
+export interface Probes {
+	/** What pays for the outcome's agent at its place on `model`, null its default (`payerAt`). */
+	payer(one: Case, outcome: Outcome, model: string | null): string;
+	/** Whether the agent's list at the outcome's place has `model` as it is spelled (`listedAt`). */
+	listed(one: Case, outcome: Outcome, model: string): boolean;
+	builder(one: Case): Outcome;
+}
+
+/**
+ * A run that did not launch before and launches after, or waits on another model than it did. Where it runs a model
+ * saved for its agent, that model's provider (or the machine) pays. Where a model saved for its agent gave way, what
+ * pays is what would have paid that model: nobody chose to pay another way. The account's own agent's model its list
+ * lacks as saved gives way as it always did, to what pays for its default; so does a run with nothing saved for it.
+ * A wait is held to the model: the default, or a saved one.
+ */
+function moneyOfNew(one: Case, before: Outcome, after: Outcome, probes: Probes): string[] {
+	const waitsOnAnother = !launched(before) && after.state === "waits" && before.model !== after.model;
+	if (launched(before) || !(launched(after) || waitsOnAnother) || !after.agent) return [];
+	const agent = after.agent;
+	const own = ownSaved(one, agent);
+	const runsSaved = own.find(s => sameModel(s.id, runsId(after) ?? canonical(agent, after.model)));
+	if (after.state === "waits")
+		return runsSaved || after.model === null ? [] : ["it waits on a model neither saved nor the default"];
+	if (runsSaved) {
+		const vendor = modelIdParts(runsSaved.id).provider;
+		if (after.payer === "machine" || after.payer.endsWith(` ${vendor}`)) return [];
+		return [`it runs a saved model paid by ${after.payer}, not by its provider`];
+	}
+	// The saved model that gave way: the planning model first for a step that plans, the strongest layer's.
+	const saved = own.filter(s => !s.field.startsWith("chosen"));
+	const gave = (plans(one) && saved.filter(s => s.field === "reviewModel").at(-1)) || saved.at(-1);
+	const asMain = !gave || (usesAccountModels(agent) && !probes.listed(one, after, gave.raw));
+	const expected = probes.payer(one, after, asMain ? null : gave.raw);
+	if (expected === after.payer) return [];
+	return [
+		`it launches where it did not, paid by ${after.payer}, where ${asMain ? "its default" : gave!.raw} is paid by ${expected}`,
+	];
+}
+
 export function compare(
 	cases: readonly Case[],
 	before: readonly Outcome[],
 	after: readonly Outcome[],
 	encode: (o: Outcome) => string,
+	probes?: Probes,
 ) {
 	const differences: Difference[] = [];
+	const classify = (one: Case, b: Outcome, a: Outcome, outer = true): Omit<Difference, "one" | "before" | "after"> => {
+		const found = CLASSES.find(c => c.fits(one, b, a));
+		const breaks = broken(one, b, a, !!found?.toPlan);
+		if (probes) breaks.push(...moneyOfNew(one, b, a, probes));
+		// A step reached because its builder now starts: the builder's own change must be in a class of its own.
+		if (probes && outer && found?.name === REACHED) {
+			const inner = classify(one, b, probes.builder(one), false);
+			if (inner.class === null || inner.class === REACHED) breaks.push("its builder's own change is in no class");
+			breaks.push(...inner.breaks.map(line => `its builder: ${line}`));
+		}
+		return { class: found?.name ?? null, breaks };
+	};
 	cases.forEach((one, i) => {
 		const [b, a] = [before[i]!, after[i]!];
 		// What the person chose is read by the classes, not compared: it is not something that happens.
 		if (encode({ ...b, chosen: "" }) === encode({ ...a, chosen: "" })) return;
-		const found = CLASSES.find(c => c.fits(one, b, a));
-		differences.push({
-			one,
-			before: b,
-			after: a,
-			class: found?.name ?? null,
-			breaks: broken(one, b, a, !!found?.toPlan),
-		});
+		differences.push({ one, before: b, after: a, ...classify(one, b, a) });
 	});
 	return differences;
 }

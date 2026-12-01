@@ -80,6 +80,7 @@ const placeOf = (context: RunContext, role: RunRole, at: PlacedAt, machine?: { m
 };
 
 export const main: Resolver = {
+	heldPerMachine: true,
 	session: (connections, named) =>
 		named.harness && named.place ? { harness: named.harness } : connectedDefault(connections, named, "session"),
 	filed(layers, known, role, choice, lists) {

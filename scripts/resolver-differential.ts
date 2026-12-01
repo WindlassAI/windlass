@@ -45,7 +45,11 @@
 //    whatever agent ran it, so another agent's own model was not placed; it now reads that agent's list at the place.
 // Money, held on every difference whatever its class: what pays moves from a plan to a key only by the person's word
 // (a Pay with choice they saved, or a model they saved in a key's own spelling); a key's pick does not leave its key;
-// and no run moves to a dearer model than it ran unless the person saved that model for that agent.
+// and no run moves to a dearer model than it ran unless the person saved that model for that agent. A run that did not
+// launch and now does (or waits on another model) is paid as the model it runs would be: a model saved for its agent
+// by that model's provider; where a saved model gave way, by what would have paid that model (the account's own agent's
+// model its list lacks gives way as it always did, to what pays for its default). For a step reached because its
+// builder now starts, the builder's own change must be in a class too.
 // Not expected from that step, so in no class: a change of agent (choosing the agent from the model is the step after),
 // a change of place, and any launch that worked becoming a refusal. Since the earlier run of this comparison two of
 // its classes went with main: the summary has no run of its own now, and setup runs the connected agent, so neither
@@ -65,7 +69,7 @@ import type { RunContext, RunRole } from "../server/src/factory/resolve-run.js";
 import { machineHarness } from "../server/src/sandbox/harnesses.js";
 import { AFTER, type Lists, type Resolver, type Run, main, resolver } from "./resolver-differential/after.js";
 import { CLASSES, compare, report } from "./resolver-differential/classes.js";
-import { type Outcome, decode, encode, outcomeOf } from "./resolver-differential/launch.js";
+import { type Outcome, decode, encode, listedAt, outcomeOf, payerAt } from "./resolver-differential/launch.js";
 import { type Case, SAMPLE, SPACE_HASH, TOTAL, caseOf, uncoveredPairs } from "./resolver-differential/space.js";
 
 const DATA = fileURLToPath(new URL("./resolver-differential/before.json.gz", import.meta.url));
@@ -342,7 +346,19 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 }
 
 const after = outcomesOf(resolver);
-const differences = compare(cases, before, after, encode);
+const differences = compare(cases, before, after, encode, {
+	// As each step is launched: an item's builder as a Quick one, setup as an interactive session.
+	payer: (one, outcome, model) =>
+		payerAt(
+			one,
+			outcome.agent!,
+			outcome.place!,
+			outcome.stage === "builder" ? "quick" : one.role === "setup" ? "session" : one.role,
+			model,
+		),
+	listed: (one, outcome, model) => listedAt(one, outcome.agent!, outcome.place!, model),
+	builder: one => outcomeOf(one, resolver, "builder"),
+});
 console.log(
 	`${SAMPLE} of ${TOTAL} cases, frozen from ${manifest.frozenFrom.slice(0, 8)}, against ${AFTER}: ${differences.length} differ (${((Date.now() - started) / 1000).toFixed(0)} s)`,
 );

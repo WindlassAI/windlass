@@ -516,36 +516,58 @@ export function shownRun(
 			: scopes[i] === agent && layer.machineEffort;
 		return chosen || found;
 	}, null);
+	// What pays for a model of the agent here; null where nothing does, undefined where it is not judged (no `paidBy`).
+	const paidBy = at?.paidBy && ((model: string | null) => at.paidBy!(agent, model));
+	const byDefault = paidBy?.(null);
 	/**
-	 * A model saved for the agent as it runs here, or why it gives way. A choice is judged at launch, and with no list
-	 * nothing saved is: both go as saved. Listed as saved, it runs as saved. In another spelling (the list lacks it as
-	 * saved, or a Pay with choice orders the spellings) it runs where something pays for that spelling and it is paid
-	 * as the person asked: by a plan, by what pays for the agent's default there, by their saved choice, or by a key
-	 * where the model was saved in a key's own spelling.
+	 * Whether a saved model that does not run here gives way to `instead` (another layer's model, null for the default).
+	 * The account's own agent's gives way where its list lacks it as saved, as it always has. Any other (another
+	 * agent's, or one that does not take the effort the person chose) only where `instead` takes that effort and is paid the same
+	 * way the saved model would have been: the same plan, or the same provider's key. Else it goes as saved and the
+	 * launch refuses it, saying why: nobody chose to pay another way.
 	 */
-	const named = (
-		saved: Pick<SavedModel, "raw" | "id">,
-		chosen: boolean,
-	): string | NonNullable<ResolvedRun["gaveWay"]> => {
-		if (chosen || !list) return saved.raw;
+	const givesWay = (saved: string, instead: string | null) => {
+		if (!list) return false;
+		if (account && !listed(saved)) return true;
+		if ((wanted && !takes(list, instead, wanted, !account)) || !paidBy) return false;
+		const was = paidBy(saved);
+		return was !== null && was === paidBy(instead);
+	};
+	/**
+	 * A model saved for the agent as it runs here (`model`), or the saved model that gives way (`gaveWay`), or both
+	 * where another model of its family runs. A choice is judged at launch, and with no list nothing saved is: both go
+	 * as saved. Listed as saved, it runs as saved. In another spelling (the list lacks it as saved, or a Pay with choice
+	 * orders the spellings) it runs where something pays for that spelling and it is paid as the person asked: by a
+	 * plan, by what pays for the agent's default there, by their saved choice, or by a key where the model was saved
+	 * in a key's own spelling. `instead` is what runs if it gives way.
+	 */
+	type Named = { model?: string; gaveWay?: NonNullable<ResolvedRun["gaveWay"]> };
+	const named = (saved: Pick<SavedModel, "raw" | "id">, chosen: boolean, instead: string | null): Named => {
+		if (chosen || !list) return { model: saved.raw };
 		const fits = (id: string) => !wanted || takes(list, id, wanted, !account);
-		if (!choice && listed(saved.raw) && fits(saved.raw)) return saved.raw;
+		if (!choice && listed(saved.raw) && fits(saved.raw)) return { model: saved.raw };
 		const keyed = modelIdParts(saved.raw).provider !== undefined;
 		const paid = (id: string) => {
-			const by = at?.paidBy?.(agent, id) ?? null;
-			return by !== null && (by.startsWith("plan") || by === at?.paidBy?.(agent, null) || !!choice || keyed);
+			if (!paidBy) return false;
+			const by = paidBy(id);
+			return by !== null && (by.startsWith("plan") || by === byDefault || !!choice || keyed);
 		};
-		const ids = list.models.map(model => model.id);
 		// A model saved in a key's own spelling keeps the key first (`OpenAI/x` finds `openai/x`), the plan after it.
-		const runs = runnableModelId(agent, saved.id, {
-			offered: ids.filter(id => (id === saved.raw || paid(id)) && fits(id)),
-			...((order || keyed) && { order: order ?? ["key", "plan"] }),
-		});
-		if (runs !== "default") return runs;
+		const ordered = (order || keyed) && { order: order ?? (["key", "plan"] as const) };
+		const offered = list.models.map(model => model.id).filter(id => id === saved.raw || paid(id));
+		const runs = runnableModelId(agent, saved.id, { offered: offered.filter(fits), ...ordered });
+		if (runs !== "default") {
+			// A family's current model (Claude Code's `opus` for a full id its list lacks) is another model: say so.
+			const family = !agentModelIds(agent, saved.id).includes(runs);
+			return family ? { model: runs, gaveWay: { model: saved.raw } } : { model: runs };
+		}
 		// No spelling the choice pays for runs here: as saved, where the list has it, for the launch to judge.
-		if (listed(saved.raw) && fits(saved.raw)) return saved.raw;
-		// It gave way for the effort where, but for the effort, it would have run as saved.
-		return { model: saved.raw, ...(wanted && listed(saved.raw) && { effort: wanted }) };
+		if (listed(saved.raw) && fits(saved.raw)) return { model: saved.raw };
+		// The effort is why where, but for it, a spelling of the model runs here.
+		const forEffort =
+			!!wanted && (listed(saved.raw) || runnableModelId(agent, saved.id, { offered, ...ordered }) !== "default");
+		if (!givesWay(saved.raw, instead)) return { model: saved.raw };
+		return { gaveWay: { model: saved.raw, ...(forEffort && { effort: wanted }) } };
 	};
 	// The build model and the planning model, each with the saved model that gave way to it.
 	let gaveWay: ResolvedRun["gaveWay"];
@@ -558,31 +580,25 @@ export function shownRun(
 		set("size", layer.hostedSize, source);
 		const chosen = source === "item";
 		const saved = own(layer, i);
-		const build = saved && named(saved, chosen);
+		const build = saved ? named(saved, chosen, values.model) : {};
 		// A layer that sets the model has the last word: what gave way below it is no longer said.
-		if (typeof build === "string") {
-			set("model", build, source);
-			gaveWay = undefined;
-		} else if (build) gaveWay = build;
+		if (build.model) set("model", build.model, source);
+		if (saved) gaveWay = build.gaveWay;
 		// The planning model is the account's own agent's. Another agent's planner or reviewer takes one chosen for the
 		// item, where it can name it, to be judged at launch like a build model; a saved one is not its own.
-		let planned: ReturnType<typeof named> | undefined;
+		let planned: Named = {};
 		if (planning && layer.reviewModel != null) {
 			const id = canonicalModelId(layer.reviewModel);
-			if (account) planned = named({ raw: layer.reviewModel, id }, chosen);
-			else if (chosen) planned = agentModelIds(agent, id)[0];
+			if (account) planned = named({ raw: layer.reviewModel, id }, chosen, review?.model ?? values.model);
+			else if (chosen) planned = { model: agentModelIds(agent, id)[0] };
+			if (planned.model) review = { model: planned.model, source };
+			reviewGaveWay = planned.gaveWay;
 		}
-		if (typeof planned === "string") {
-			review = { model: planned, source };
-			reviewGaveWay = undefined;
-		} else if (planned) reviewGaveWay = planned;
 		// The effort saved for this agent, the planning one first for a step that plans, unless the model beside it gave way.
+		const builds = account ? layer.effort : scopes[i] === agent ? layer.machineEffort : null;
 		const efforts: [string | null | undefined, string | undefined][] = [
-			[account && planning && typeof planned !== "object" ? layer.reviewEffort : null, planned as string | undefined],
-			[
-				typeof build === "object" ? null : account ? layer.effort : scopes[i] === agent ? layer.machineEffort : null,
-				build as string | undefined,
-			],
+			[account && planning && !(planned.gaveWay && !planned.model) ? layer.reviewEffort : null, planned.model],
+			[build.gaveWay && !build.model ? null : builds, build.model],
 		];
 		const found = efforts.find(([value]) => value != null);
 		if (found) {

@@ -116,6 +116,21 @@ function payerOf(
 	return `nothing (${paying.at}: ${paying.cause})`;
 }
 
+/** The agent's list at a place, as `launch` reads it; the machine is the case's own. */
+const listAt = (one: Case, agent: HarnessId, place: PlacedAt) =>
+	runnable(modelsAt(one.sources, place === "machine" ? { machine: MACHINE_ID } : "hosted")[agent]);
+
+/** Whether the agent's list at a place has `model` as it is spelled. */
+export const listedAt = (one: Case, agent: HarnessId, place: PlacedAt, model: string): boolean =>
+	!!listAt(one, agent, place)?.models.some(m => m.id === model);
+
+/** What pays for an agent on `model` at a place (null: its default), as `launch` says it. */
+export function payerAt(one: Case, agent: HarnessId, place: PlacedAt, role: Role, model: string | null): string {
+	const machine = place === "machine" ? one.machines.find(m => m.machineId === MACHINE_ID) : undefined;
+	const asked = model ?? (usesAccountModels(agent) ? listAt(one, agent, place)?.defaultModel : undefined);
+	return payerOf(one, agent, machine, asked ?? undefined, role, role === "session" ? "interactive" : "item");
+}
+
 /**
  * The session's launch for a run at a place (user.ts `makeSession`): whether the agent can do the work there
  * (`availability`), then Windlass's payer, model and effort (`windlassLaunchProblem`) or another agent's model against
@@ -221,8 +236,8 @@ function destinationOf(one: Case, run: Run): { where: Where } | Outcome {
 	};
 }
 
-/** The case's outcome under `resolver`, by the path the server takes for its role. */
-export function outcomeOf(one: Case, resolver: Resolver): Outcome {
+/** The case's outcome under `resolver`, by the path the server takes for its role; `upTo` its item's builder's. */
+export function outcomeOf(one: Case, resolver: Resolver, upTo?: "builder"): Outcome {
 	const lists: Lists = (place: DefaultPlace) =>
 		Object.fromEntries(Object.entries(modelsAt(one.sources, place)).map(([agent, list]) => [agent, runnable(list)]));
 	const { role, chosen } = one;
@@ -310,7 +325,7 @@ export function outcomeOf(one: Case, resolver: Resolver): Outcome {
 		if ("state" in builds) return { ...builds, stage: "builder" };
 	}
 	const built = launch(one, builder, where, "quick", "item");
-	if (built.state !== "launched") return { ...built, stage: "builder" };
+	if (built.state !== "launched" || upTo) return { ...built, stage: "builder" };
 	if (role === "planner") return launch(one, filed.run, where, "planner", "item");
 
 	// The steps made once the builder's session exists: its agent and place are the item's from then on (`startedOn`).
