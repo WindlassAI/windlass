@@ -133,6 +133,18 @@ export const AGENT_ORDER: readonly HarnessId[] = [
 	...Object.values(machineHarnesses).map(agent => agent.id),
 ];
 
+/**
+ * The launch check's refusals that are about what pays (`availability`): any other is the place itself unable to run
+ * the agent (no relay, no profile, an outdated runner), which holds no other agent back (decision A holds an agent to
+ * its plan only where paying is why).
+ */
+const PAYMENT_CODES: ReadonlySet<string> = new Set([
+	"nothing_pays",
+	"windlass_not_connected",
+	"chatgpt_plan_off",
+	"plan_stopped",
+]);
+
 const PLANNING: ReadonlySet<RunRole> = new Set(["planner", "reviewer", "critic"]);
 
 /** The work `availability` judges for a role. */
@@ -290,7 +302,9 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 		.reduce<string | null>((found, [, s]) => effortOf(s) ?? found, null);
 	const savedEffort = modelLayer ? effortOf(modelLayer[1]) : (nearest("effort")?.[1].effort ?? null);
 	const effort = chosenEffort ?? savedEffort ?? null;
-	const effortSource: Source = chosenEffort ? "item" : modelLayer && savedEffort ? modelLayer[0] : "deployment";
+	// With no model saved, the effort saved alone is the nearest layer's, named as that layer's.
+	const effortLayer = modelLayer ?? nearest("effort");
+	const effortSource: Source = chosenEffort ? "item" : effortLayer && savedEffort ? effortLayer[0] : "deployment";
 
 	const placeLayer = nearest("place");
 	const fallbackLayer = nearest("placeFallback");
@@ -356,6 +370,7 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 		// being read (left out off Hosted; reading it ends, rule 7), a plan's list that could not be read, or its stand-in.
 		const unread = listed === undefined ? place !== "hosted" : listed === null || !!list?.standIn;
 		let why: string | null = null;
+		let whyCode: string | undefined;
 		for (const kind of payKinds(agent, model, place)) {
 			let id: string | null = null;
 			let family = false;
@@ -375,11 +390,15 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 			const payer = payerOfPaying(paid);
 			if (payer && (payer === "machine" || payer.startsWith(kind)))
 				return { model: id, payer, ...(family && { family }) };
-			why ??= "refused" in paid ? paid.refused : null;
+			if (!why && "refused" in paid) [why, whyCode] = [paid.refused, paid.code];
 		}
 		// Why, in Pay with's own words for the agent: the launch's sentence.
 		const said = pays(agent, place, model && agentModelIds(agent, model)[0] ? agentModelIds(agent, model)[0]! : null);
-		const held = heldToPlan(agent, model, place) ? ({ held: true } as const) : {};
+		// Held to its plan only where paying is why: a place that can't run the agent at all holds no other agent back.
+		const heldBy = (code: string | undefined) =>
+			(code === undefined || PAYMENT_CODES.has(code)) && heldToPlan(agent, model, place)
+				? ({ held: true } as const)
+				: {};
 		// Where the model's own vendor pays for the agent here and only the model is not offered, that is the reason.
 		const listLacks =
 			!!model &&
@@ -388,7 +407,8 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 				const payer = paid && payerOfPaying(paid);
 				return payer === "machine" || payer === `${kind} ${providerOf(model)}`;
 			});
-		if (said && "refused" in said && !listLacks) return { why: said.refused, code: "nothing_pays", ...held };
+		if (said && "refused" in said && !listLacks)
+			return { why: said.refused, code: "nothing_pays", ...heldBy(said.code) };
 		if (listed && "none" in listed)
 			return { why: `${harnessName(agent)} has no model to run ${placeWords(place)}.`, code: "nothing_pays" };
 		if (model && !agentModelIds(agent, model).length)
@@ -396,9 +416,10 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 				why: `${harnessName(agent)} can't run ${model}. Pick a model ${harnessName(agent)} runs, or another agent.`,
 				code: "bad_model",
 			};
-		if (why && !listLacks) return { why, code: "nothing_pays", ...held };
+		if (why && !listLacks) return { why, code: "nothing_pays", ...heldBy(whyCode) };
 		return {
-			why: `${model ?? "Its default model"} isn't offered to ${harnessName(agent)} ${placeWords(place)}. Pick a model it lists there.`,
+			// Named as the agent names it where it has one name for it (Claude Code's `opus`), as its list there would.
+			why: `${spelledOnce(agent, model) ?? "Its default model"} isn't offered to ${harnessName(agent)} ${placeWords(place)}. Pick a model it lists there.`,
 			code: "bad_model",
 		};
 	};
@@ -543,6 +564,12 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 	if (agents.length > 1 && target && first)
 		return { ...first, refused: `No agent you linked runs ${saved} ${placeWords(first.place)}. ${first.refused}` };
 	return first!;
+}
+
+/** The agent's one name for a canonical model; the canonical id where it has two (Windlass's plan and key) or none. */
+function spelledOnce(agent: HarnessId, model: string | null): string | null {
+	const ids = agentModelIds(agent, model);
+	return ids.length === 1 ? ids[0]! : model;
 }
 
 function placeWords(place: DefaultPlace): string {

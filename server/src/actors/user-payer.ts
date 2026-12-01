@@ -168,6 +168,7 @@ export function payerOf(
 		keyOnce: keyOnce || context.keyOnce.has(session.id),
 		...(viaOf(session.payer) && { via: viaOf(session.payer) }),
 		...(unpaid && { unpaid }),
+		planConnected: context.paying.credentials.some(one => one.plan && one.provider === provider),
 	});
 	return answer;
 }

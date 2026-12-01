@@ -420,6 +420,11 @@ export interface TurnPayerAsk {
 	 * (availability.ts `windlassRefusal`), where the launch has one: the turn then says what the launch says.
 	 */
 	unpaid?: string;
+	/**
+	 * Whether a plan of the agent is connected at all, usable or not. With none, the key pays where it runs the same
+	 * model (decision A: only a connected plan that can't pay holds its key back). Absent: as connected.
+	 */
+	planConnected?: boolean;
 	on?: OnPage;
 }
 
@@ -475,10 +480,11 @@ export function turnPayerDecision(context: TurnPayerContext, ask: TurnPayerAsk):
 	const provider = planProviders(harness)[0] ?? null;
 	const plan = provider && planPays(harness, ask.via) ? (context.plans.get(provider) ?? null) : null;
 	const chosen = payWithFor(context.choices, harness, origin, key !== null);
-	// A run decided for its key is the key's: nothing stands in for a plan there (`keyStandsIn`).
-	const rule: PayRule = planPays(harness, ask.via)
-		? chosen
-		: { payWith: chosen.payWith, whenLimited: chosen.whenLimited };
+	// A run decided for its key is the key's, and so is one with no plan of the agent connected that the key runs as
+	// it is: nothing stands in for a plan there (`keyStandsIn`).
+	const noPlan = ask.planConnected === false && !!keyed && !keyed.model;
+	const rule: PayRule =
+		planPays(harness, ask.via) && !noPlan ? chosen : { payWith: chosen.payWith, whenLimited: chosen.whenLimited };
 	// A saved "Key only" or "Plan only" that leaves nothing is the cause, and the sentence names it.
 	const narrowed = narrowingChoice(context.choices, harness);
 	// A key of the plan's provider is saved (and Plan only is not the choice): where the plan cannot pay, the fix is

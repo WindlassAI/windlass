@@ -906,7 +906,8 @@ test("Windlass's turn pays as Pay with decides, hosted behind WLP_PLAN_USERS and
 	assert.deepEqual(await turn("gpt-5.5", desk), byKey);
 	await savePayWith(a.context.db, { harness: "windlass", payWith: "plan-then-key", whenLimited: null });
 	// A plan that stopped working pays for nothing, on a machine as on Hosted. With no choice saved the turn is
-	// refused with the reconnect sentence; with "Plan first, then key" saved by the person, the key pays.
+	// refused with the reconnect sentence, and so with "Plan first, then key" saved alone (SPEC decision A: the key pays
+	// for a stopped plan only when "If the plan stops, let my key pay" is ticked); with the box ticked, the key pays.
 	a.sql.prepare("UPDATE model_plan SET health = ?").run(JSON.stringify({ health: "invalid" }));
 	a.sql.exec("DELETE FROM pay_with");
 	const stopped = refused(
@@ -915,6 +916,13 @@ test("Windlass's turn pays as Pay with decides, hosted behind WLP_PLAN_USERS and
 	await assert.rejects(turn("gpt-5.5", desk), stopped);
 	await assert.rejects(turn("gpt-5.5"), stopped);
 	await savePayWith(a.context.db, { harness: "windlass", payWith: "plan-then-key", whenLimited: null });
+	await assert.rejects(turn("gpt-5.5"), stopped);
+	await savePayWith(a.context.db, {
+		harness: "windlass",
+		payWith: "plan-then-key",
+		whenLimited: null,
+		keyIfStopped: true,
+	});
 	assert.deepEqual(await turn("gpt-5.5", desk), byKey);
 	assert.deepEqual(await turn("gpt-5.5"), byKey);
 	a.sql.exec("DELETE FROM pay_with");

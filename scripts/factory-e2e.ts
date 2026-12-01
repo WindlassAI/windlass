@@ -200,10 +200,10 @@ class Server {
 
 type Client = ReturnType<typeof createClient<Registry>>;
 
-async function fixtureLogin(client: Client, standin: GithubStandin, code: string) {
+async function fixtureLogin(client: Client, standin: GithubStandin, code: string, person = "ada") {
 	const login = loginHttp(API, ORIGIN);
 	const { url } = await login.start("github");
-	const auth = await login.finish(standin.authorize("ada", url));
+	const auth = await login.finish(standin.authorize(person, url));
 	const user = client.user.getOrCreate([auth.profile.uid], { params: { token: auth.token } });
 	const { fakeSignInFiles } = await import("../server/src/sandbox-fake.js");
 	await connectChatgpt(API, user, { files: fakeSignInFiles(code) });
@@ -786,14 +786,19 @@ if (!only.length || only.some(name => name.startsWith("user-limits"))) {
 				const { config } = await import("../server/src/config.js");
 				const { issueServiceToken } = await import("../server/src/tokens.js");
 				const { limitsSubject } = await import("../server/src/user-limits.js");
-				const { user, client, auth } = await world(server, standin, {
-					WLP_SECRET: config.signingKeys[0].secret.toString(),
-					WLP_DAILY_TOKENS: "9000000",
-				});
+				// The daily allowance counts the turns a plan pays for (`paidByPlan`): both accounts are signed in with the
+				// ChatGPT plan connected, so their Windlass turns are the plan's. A demo's turns are judged by nothing.
+				const { user, client, auth } = await world(
+					server,
+					standin,
+					{ WLP_SECRET: config.signingKeys[0].secret.toString(), WLP_DAILY_TOKENS: "9000000" },
+					"limits",
+				);
 				try {
 					const uid = auth.profile.uid,
 						operator = "test-operator";
-					const second = await loginHttp(API).demo();
+					if (!standin.users.has("bea")) standin.addUser("bea");
+					const second = await fixtureLogin(client, standin, "limits-other", "bea");
 					const other = client.user.getOrCreate([second.profile.uid], { params: { token: second.token } });
 					const params = { token: issueServiceToken(limitsSubject(uid, operator)) };
 					const admin = client.user.get([uid], { params });
@@ -820,6 +825,7 @@ if (!only.length || only.some(name => name.startsWith("user-limits"))) {
 						"one account changed another",
 					);
 					const ownSession = await other.createSession({});
+					assert(ownSession.payer === "plan openai", `the session is paid by ${ownSession.payer}`);
 					const own = client.agentSession.get([second.profile.uid, ownSession.id], { params: { token: second.token } });
 					await own.prompt({ text: "Run two parallel tool calls." });
 					const ownEnd = await waitFor(
@@ -6038,7 +6044,12 @@ async function subtaskAgentChecks(): Promise<void> {
 							}),
 						"bad_input",
 					);
-					assert(/Claude Code: That model is not offered/.test(notOffered), notOffered);
+					// decideRun's refusal, the model named as Claude Code names it.
+					assert(
+						/\bopus isn't offered to Claude Code on this machine/.test(notOffered) &&
+							!notOffered.includes("anthropic/"),
+						notOffered,
+					);
 					const edited = await user.actOnItem({
 						id: filed.id,
 						action: { kind: "edit_plan", version: off.plan!.version, plan },

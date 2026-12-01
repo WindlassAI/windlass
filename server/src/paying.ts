@@ -176,7 +176,13 @@ export type Paying =
 	/** `plan`: the plan the question is about, whose limit or stop makes it ask. */
 	| { asks: string; plan?: PlanProvider }
 	/** The sentence the person is shown, from the step that refuses (the launch check, or the turn's start). */
-	| { refused: string; at: "launch" | "turn"; cause: UnpaidCause };
+	| {
+			refused: string;
+			at: "launch" | "turn";
+			cause: UnpaidCause;
+			/** The launch check's rule where it refused (`availability`): what the place itself cannot do, or what pays. */
+			code?: string;
+	  };
 
 export interface PayingAsk {
 	agent: HarnessId;
@@ -284,10 +290,11 @@ export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
 	/** Windlass's refusal, in the Connections page's form where asked (it does not send the person to that page). */
 	const windlassSays = (asked?: string) =>
 		windlassRefusal(windlassPaying, asked, { onConnections: !!ask.onConnections });
-	const refused = (sentence: string, step: "launch" | "turn", rule?: PayRule): Paying => ({
+	const refused = (sentence: string, step: "launch" | "turn", rule?: PayRule, code?: string): Paying => ({
 		refused: sentence,
 		at: step,
 		cause: causeOf(account, agent, via, onMachine, rule),
+		...(code && { code }),
 	});
 	const turn = () =>
 		turnPayerDecision(turnContextOf(account, onMachine, at), {
@@ -300,6 +307,7 @@ export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
 			cap: Number.POSITIVE_INFINITY,
 			keyOnce: false,
 			...(via && { via }),
+			planConnected: account.plans.some(p => planProviders(agent).includes(p.provider)),
 		});
 
 	// The launch check, as the launch passes it.
@@ -321,7 +329,7 @@ export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
 			const rule = verdict.code === "nothing_pays" ? payWithFor(account.payWith, agent, origin, true) : undefined;
 			// Windlass's payment rules, said in the form asked for; every other rule as the launch says it.
 			const own = windlass && (rule || WINDLASS_UNPAID.includes(verdict.code));
-			return refused((own && windlassSays()) || refusalText(verdict), "launch", rule);
+			return refused((own && windlassSays()) || refusalText(verdict), "launch", rule, verdict.code);
 		}
 	}
 

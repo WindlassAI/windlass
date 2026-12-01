@@ -508,7 +508,7 @@ test("what pays on a machine: Pay with, unless Claude Code's own login is kept t
 		sql.exec("DELETE FROM machines");
 		sql
 			.prepare("INSERT INTO machines(id,name,os,arch,facts) VALUES ('desk','Desk','linux','x64',?)")
-			.run(JSON.stringify({ report, status: "online" }));
+			.run(JSON.stringify({ report, status: "online", warnings: [] }));
 	};
 	machineWith("none");
 	sql.exec(
@@ -532,6 +532,9 @@ test("what pays on a machine: Pay with, unless Claude Code's own login is kept t
 	const ctx = { ...context, vars: { ...context.vars, sessions: new Map() } };
 	const { plannerMachines } = await import("../server/src/machines/details.js");
 	const { choosePlacement } = await import("../server/src/factory/placement.js");
+	const { payingAccountOf } = await import("../server/src/actors/user-items.js");
+	const { readConnections } = await import("../server/src/credentials/index.js");
+	// As user-items.ts `placementInventory` passes them for a judged account: decideRun's payer picks the limit.
 	const place = async (machine: MachineSummary) =>
 		choosePlacement(
 			{
@@ -549,6 +552,8 @@ test("what pays on a machine: Pay with, unless Claude Code's own login is kept t
 				machines: plannerMachines([machine]),
 				hosted: null,
 				limited: limitedAccounts(await providerAccounts(context.db as never, Date.now())),
+				paying: await payingAccountOf(context as never),
+				connections: await readConnections(context.db, "owner", { machines: [machine], hosted: null }),
 			},
 		);
 	await t.test(

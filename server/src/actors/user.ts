@@ -1438,12 +1438,20 @@ async function makeSession(
 	} else if (!build) {
 		const choice = canonicalLayer({ harness: asked, model: input.model ?? null });
 		const account = await runAccount(c, profile.demo);
-		decided = decidedOrThrow(
-			decideRun(account, { item: choice }, "session", {
-				...(asked && { agent: asked }),
-				...(named && { place: runPlace(named) }),
-			}),
-		);
+		const decision = decideRun(account, { item: choice }, "session", {
+			...(asked && { agent: asked }),
+			...(named && { place: runPlace(named) }),
+		});
+		// A model a machine agent's reported list lacks is bad input, as the list check below refuses it; bad_model is
+		// for the account's own models (docs/architecture.md).
+		if (
+			isRefused(decision) &&
+			decision.code === "bad_model" &&
+			machineHarness(decision.agent) &&
+			typeof decision.place === "object"
+		)
+			throw new UserError(decision.refused, { code: "bad_input" });
+		decided = decidedOrThrow(decision);
 	}
 	if (decided) input = { ...input, model: decided.model ?? undefined };
 	const place =
@@ -2123,6 +2131,8 @@ async function runAccount(c: CreateCtx, demo: boolean): Promise<RunAccount> {
 		modelsOf(c, demo, { onMachine: true }),
 		machineModelLists(c, machines, () => true),
 	]);
+	// What each machine reported it runs: an agent it does not report is not offered there, not a catalog still being read.
+	const reported = Object.fromEntries(machines.flatMap(m => (m.harnesses ? [[m.machineId, m.harnesses]] : [])));
 	return {
 		paying,
 		machines,
@@ -2132,6 +2142,7 @@ async function runAccount(c: CreateCtx, demo: boolean): Promise<RunAccount> {
 				{
 					account: place === "hosted" ? hosted : onMachine,
 					...(connections && { credentials: connections.credentials }),
+					machines: reported,
 				},
 				place,
 			),
