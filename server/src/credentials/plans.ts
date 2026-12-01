@@ -105,12 +105,13 @@ const MODELS_FROM: Record<PlanProvider, "provider" | "agent"> = { anthropic: "ag
 
 /**
  * Asks Anthropic whether it takes the token, with the cheapest call a setup token may make: listing models. A
- * setup token has only the `user:inference` scope, so the profile (whose account it is) is closed to it. False
- * when Anthropic refused it; throws when Anthropic could not be asked.
+ * setup token has only the `user:inference` scope, so the profile (whose account it is) is closed to it. The models
+ * it lists are the plan's until Claude Code reports its own (`recordAgentModels`), so a plan connected and never run
+ * still has a list to pick from. False when Anthropic refused it; throws when Anthropic could not be asked.
  */
-async function claudeAccepts(token: string): Promise<boolean> {
+async function claudeAccepts(token: string): Promise<string[] | false> {
 	const origin = (process.env.WLP_ANTHROPIC_BASE_URL ?? "https://api.anthropic.com").replace(/\/+$/, "");
-	const res = await fetch(origin + "/v1/models?limit=1", {
+	const res = await fetch(origin + `/v1/models?limit=${MAX_PLAN_MODELS}`, {
 		headers: {
 			authorization: `Bearer ${token}`,
 			"anthropic-beta": "oauth-2025-04-20",
@@ -119,10 +120,16 @@ async function claudeAccepts(token: string): Promise<boolean> {
 		redirect: "error",
 		signal: AbortSignal.timeout(8_000),
 	});
-	await res.body?.cancel();
-	if (res.status === 401 || res.status === 403) return false;
-	if (!res.ok) throw new Error("Plan check unavailable");
-	return true;
+	if (res.status === 401 || res.status === 403) {
+		await res.body?.cancel();
+		return false;
+	}
+	if (!res.ok) {
+		await res.body?.cancel();
+		throw new Error("Plan check unavailable");
+	}
+	const body = (await res.json().catch(() => null)) as { data?: { id?: unknown }[] } | null;
+	return planModelIds((body?.data ?? []).map(model => model.id));
 }
 
 export class PlanProblem extends Error {
@@ -144,26 +151,27 @@ export async function connectPlan(
 	if (!plansAllowed(uid)) throw new PlanProblem("Connecting a plan is not available on this account.", "plans_off");
 	if (provider !== "anthropic" || !validPlanToken(provider, token))
 		throw new PlanProblem("That's not a setup token. It starts with sk-ant-oat01-.", "bad_plan_token");
-	let accepted: boolean;
+	let accepted: string[] | false;
 	try {
 		accepted = await claudeAccepts(token);
 	} catch {
 		throw new PlanProblem("Anthropic could not be reached to check the plan. Try again.", "plan_check_unavailable");
 	}
-	if (!accepted)
+	if (accepted === false)
 		throw new PlanProblem("Anthropic did not accept that token. Run claude setup-token again.", "plan_refused");
 	const now = Date.now();
 	const [row] = await db.execute<PlanRow>(
 		`INSERT INTO model_plan (provider, sealed, generation, account, added_at, checked_at, check_ok, models)
-		VALUES (?, ?, ?, ?, ?, ?, 1, NULL)
+		VALUES (?, ?, ?, ?, ?, ?, 1, ?)
 		ON CONFLICT(provider) DO UPDATE SET sealed=excluded.sealed, generation=excluded.generation, account=excluded.account,
-		added_at=excluded.added_at, checked_at=excluded.checked_at, check_ok=1, models=NULL, health=NULL RETURNING ${STATUS_COLUMNS}`,
+		added_at=excluded.added_at, checked_at=excluded.checked_at, check_ok=1, models=excluded.models, health=NULL RETURNING ${STATUS_COLUMNS}`,
 		provider,
 		serverSealer().seal("model-plan", subject(uid, provider), token),
 		randomUUID(),
 		null,
 		now,
 		now,
+		accepted.length ? JSON.stringify(accepted) : null,
 	);
 	return status(row!);
 }
@@ -173,15 +181,17 @@ export async function claudePlanCheck(db: DefaultsDb, uid: string): Promise<void
 	// Whatever the last check said: a token Anthropic refused once may be accepted again.
 	const saved = await savedPlan(db, uid, "anthropic", false);
 	if (!saved) return;
-	let accepted: boolean;
+	let accepted: string[] | false;
 	try {
 		accepted = await claudeAccepts(saved.secret);
 	} catch {
 		throw new PlanProblem("Anthropic could not be reached to check the plan. Try again.", "plan_check_unavailable");
 	}
+	// A list Claude Code reported is kept; the check fills one only where none is known yet.
 	await db.execute(
-		"UPDATE model_plan SET check_ok = ? WHERE provider = 'anthropic' AND generation = ?",
+		"UPDATE model_plan SET check_ok = ?, models = COALESCE(models, ?) WHERE provider = 'anthropic' AND generation = ?",
 		accepted ? 1 : 0,
+		accepted && accepted.length ? JSON.stringify(accepted) : null,
 		saved.generation,
 	);
 }
