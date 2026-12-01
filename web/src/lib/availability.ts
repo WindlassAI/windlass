@@ -128,6 +128,8 @@ export interface ModelsRead {
 	list: ModelList | null;
 	inputs: ConnectionInputs | null;
 	credentials?: readonly HostedCredential[] | null;
+	/** The saved Pay with choices, where `inputs` is not read (absent: those `inputs` has). */
+	payWith?: readonly PayWithChoice[];
 }
 
 /** A machine's agents as `modelsAt` reads them, each with the catalog its digest names where the page read it. */
@@ -157,7 +159,8 @@ export function agentModelsAt(
 			],
 		);
 	const credentials = read.credentials ?? undefined;
-	return runnable(modelsAt({ credentials }, at.onMachine ? "any-machine" : "hosted")[agent]);
+	const payWith = read.payWith ?? read.inputs?.payWith;
+	return runnable(modelsAt({ credentials, payWith }, at.onMachine ? "any-machine" : "hosted")[agent]);
 }
 
 /**

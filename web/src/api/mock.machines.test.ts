@@ -467,7 +467,7 @@ describe("the start composer's agent picker", () => {
 		await open("fresh");
 		const [machine] = await client.user(auth).machines();
 		expect(machine).toMatchObject({ agents: 0, sandboxes: [] });
-		expect(machine!.harnesses!.every(h => h.optionsDigest && !h.options)).toBe(true);
+		expect(machine!.harnesses!.every(h => h.optionsDigest && !("options" in h))).toBe(true);
 		expect(catalogsRead).toEqual([]);
 		place("m_workshop");
 		agents();

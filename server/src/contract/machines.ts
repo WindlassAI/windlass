@@ -1,6 +1,6 @@
 /** Paired machines. */
 
-import type { EgressMode, HarnessId, HarnessOptions, SandboxProfile } from "../contract.js";
+import type { EgressMode, HarnessId, SandboxProfile } from "../contract.js";
 import type { ModelProvider } from "./account.js";
 import type { ProviderAccount } from "./timeline.js";
 
@@ -119,7 +119,6 @@ export interface MachineSummary extends Partial<MachineDetails> {
 		screenshots?: true;
 		optionsDigest?: string;
 		optionsCheckedAt?: number;
-		options?: HarnessOptions;
 	}>;
 	machineId: string;
 	/** Its latest reported name and the OS and architecture supplied at pairing. Nobody checked them. */

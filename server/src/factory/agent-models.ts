@@ -3,15 +3,25 @@
  * agent's list is a `ModelList` in that agent's own spelling of its models, each with the efforts it takes. What pays
  * is `whatPays`'s answer (paying.ts), not this file's: a list only says whose it is (`ModelList.source`).
  */
-import type { DefaultPlace, HarnessId, HarnessOptions, MachineSummary, ModelChoice, ModelList } from "../contract.js";
+import type {
+	DefaultPlace,
+	HarnessId,
+	HarnessOptions,
+	MachineSummary,
+	ModelChoice,
+	ModelList,
+	PayWithChoice,
+} from "../contract.js";
 import { unpaidPlanModels } from "../account-models.js";
+import { narrowingChoice } from "../pay-with.js";
+import { credentialsOf, hostedPays } from "../sandbox/availability.js";
 import {
 	ACCOUNT_AGENTS,
+	type AcpProfile,
 	availableCatalog,
 	type CheckedProvider,
 	hostedCatalog,
 	type HostedCredential,
-	hostedProviders,
 	initialHarnessModels,
 	machineHarnesses,
 } from "../sandbox/harnesses.js";
@@ -44,17 +54,20 @@ export interface ModelSources {
 	keys?: readonly CheckedProvider[];
 	/** What a hosted turn can pay with (`hostedCredentialsOf`): the keys whose check passed and the connected plans. */
 	credentials?: readonly HostedCredential[];
+	/** The saved Pay with choices, which hold what pays on Hosted as the launch holds it. Absent: the defaults. */
+	payWith?: readonly PayWithChoice[];
 	/** Each machine's agents, by machine id. */
 	machines?: Readonly<Record<string, readonly MachineAgent[]>>;
 }
 
 /**
  * No model of the agent runs at the place, and why: nothing the account connected pays for it there (`unpaid`, which
- * the launch refuses), or the machine's runner does not offer the agent (`not-offered`).
+ * the launch refuses; `payWith`: the saved "Key only" or "Plan only" is why), or the machine's runner does not offer
+ * the agent (`not-offered`).
  */
-export interface NoModels {
-	readonly none: "unpaid" | "not-offered";
-}
+export type NoModels =
+	| { readonly none: "unpaid"; readonly payWith?: "plan" | "key" }
+	| { readonly none: "not-offered" };
 
 /**
  * One place's lists by agent. Left out: no list is known yet (its source is not read, a machine's catalog is not read
@@ -72,7 +85,7 @@ export const runnable = (models: ModelList | NoModels | null | undefined): Model
  * - an agent on the account's models (`ACCOUNT_AGENTS`): the account's list, or its keys' models alone where the
  *   ChatGPT plan does not pay there (`unpaidPlanModels`). It is the same on every machine;
  * - any other agent on Hosted: what the keys and plans that can pay for it offer (`hostedCatalog`), its default alone
- *   where they list no model; none where nothing pays for it;
+ *   where they list no model, held to what pays under Pay with (`hostedModels`); none where nothing pays for it;
  * - any other agent on a machine: the catalog its digest names, held to the providers the owner has there
  *   (`availableCatalog`), its default alone where it names none; left out while that catalog is not read. These are
  *   the lists the launch holds a model to (user.ts `makeSession`).
@@ -98,10 +111,7 @@ export function modelsAt(sources: ModelSources, place: DefaultPlace): PlaceModel
 	if (place === "hosted") {
 		const credentials = sources.credentials;
 		if (!credentials) return lists;
-		for (const { id } of Object.values(machineHarnesses))
-			lists[id] = hostedProviders(id, credentials).length
-				? initialHarnessModels(hostedCatalog(id, credentials))
-				: { none: "unpaid" };
+		for (const { id } of Object.values(machineHarnesses)) lists[id] = hostedModels(id, credentials, sources.payWith);
 	} else if (place !== "any-machine") {
 		const agents = sources.machines?.[place.machine];
 		if (!agents) return lists;
@@ -113,6 +123,26 @@ export function modelsAt(sources: ModelSources, place: DefaultPlace): PlaceModel
 		}
 	}
 	return lists;
+}
+
+/**
+ * An agent's models on Hosted as the launch takes them (user.ts `makeSession`): its credentials' catalog, each model
+ * held to what pays for it under Pay with (`hostedPays`, the launch's own check). None where nothing pays for the
+ * agent's default; the saved choice is named where it is why.
+ */
+function hostedModels(
+	id: AcpProfile["id"],
+	credentials: readonly HostedCredential[],
+	payWith: readonly PayWithChoice[] | undefined,
+): ModelList | NoModels {
+	const paying = credentialsOf(credentials, payWith);
+	if (!hostedPays(id, undefined, paying)) {
+		const narrowed = narrowingChoice(payWith, id);
+		const without = hostedPays(id, undefined, credentialsOf(credentials));
+		return narrowed && without ? { none: "unpaid", payWith: narrowed } : { none: "unpaid" };
+	}
+	const list = initialHarnessModels(hostedCatalog(id, credentials));
+	return { ...list, models: list.models.filter(model => hostedPays(id, model.id, paying)) };
 }
 
 /**

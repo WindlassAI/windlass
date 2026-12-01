@@ -210,6 +210,8 @@ describe("the picker's model names and credentials", () => {
 		).toBe("your plan or key");
 		expect(credentialWords("claude", "anthropic", null, null)).toBe("your plan or key");
 		expect(credentialWords("codex", "openai", null, null)).toBe("your plan or key");
+		// Where the picker knows what Pay with makes pay on Hosted, it names that instead.
+		expect(credentialWords("claude", "anthropic", null, null, "Anthropic key")).toBe("Anthropic key");
 		expect(credentialWords("opencode", "openai", null, null)).toBe("OpenAI key");
 		const opencode = {
 			id: "opencode" as const,

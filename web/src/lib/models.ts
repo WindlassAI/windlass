@@ -139,6 +139,8 @@ export function credentialWords(
 	source: ModelSource,
 	entry: ReportedHarness | null,
 	machine: string | null,
+	/** On Hosted, what Pay with makes pay for the agent (`paidByWords`), named in place of "your plan or key". */
+	paidBy?: string,
 ): string {
 	if (source === "chatgpt") return "ChatGPT plan";
 	if (source === "opencode")
@@ -149,7 +151,7 @@ export function credentialWords(
 	// An agent a plan can pay for: Pay with decides between the plan and the key (Connections), hosted and on a
 	// machine with no login of its own there, whatever key is also relayed there.
 	const payWith = planProviders(harness).some(provider => provider === source);
-	if (!entry || !machine) return payWith ? "your plan or key" : key;
+	if (!entry || !machine) return payWith ? (paidBy ?? "your plan or key") : key;
 	if (entry.paysWith && payWith) return entry.signIn === "none" ? "not connected" : "your plan or key";
 	if (entry.platformKeys?.includes(source)) return key;
 	if (entry.id === "opencode" && !entry.machineProviders && !entry.keyRelay && entry.signIn === "token")

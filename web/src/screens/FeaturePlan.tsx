@@ -646,11 +646,15 @@ function PlanBody({
 			windlass: review.windlass(machine !== null),
 			list: usesAccountModels(harness)
 				? review.accountModels(machine !== null)
-				: agentModelsAt({ list: null, inputs: null, credentials: review.hostedCredentials }, harness, {
-						onMachine: machine !== null,
-						machine,
-						catalog: machine ? review.catalogs[machine.machineId]?.[harness] : undefined,
-					}),
+				: agentModelsAt(
+						{ list: null, inputs: null, credentials: review.hostedCredentials, payWith: review.payWith },
+						harness,
+						{
+							onMachine: machine !== null,
+							machine,
+							catalog: machine ? review.catalogs[machine.machineId]?.[harness] : undefined,
+						},
+					),
 			onAgent: agent =>
 				later ? void acting.act({ kind: "set_subtask_agent", key: task.key, agent }) : review.setAgent(task.key, agent),
 		};

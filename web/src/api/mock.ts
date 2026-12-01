@@ -123,6 +123,7 @@ import {
 	type LoginProvider,
 	type LoginStart,
 	type ItemView,
+	type HarnessOptions,
 	type MachineSummary,
 	type ModelChoice,
 	type ModelList,
@@ -468,6 +469,10 @@ export type MockMachineState = (typeof MOCK_MACHINE_STATES)[number];
  */
 export const MOCK_MACHINE_SESSIONS = ["answering", "not_answering", "offline", "removed", "paused"] as const;
 export type MockMachineSession = (typeof MOCK_MACHINE_SESSIONS)[number];
+
+/** An agent as the mock keeps it: with the catalog its runner reported, which the list names by digest (`machinesView`). */
+type MockHarness = NonNullable<MachineSummary["harnesses"]>[number] & { options?: HarnessOptions };
+type MockMachine = Omit<MachineSummary, "harnesses"> & { harnesses?: MockHarness[] };
 
 /** Claude Code as a runner started with `--harness claude` reports it (server/src/runner/control.ts, `report.harnesses`). */
 const MOCK_CLAUDE = {
@@ -5254,7 +5259,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	}
 	/** Another agent's models at a place, as the server lists them (`modelsAt`): Hosted's, or the machine's catalog. */
 	function harnessModelsAt(auth: AuthResult, harness: HarnessId, machineId: string | null): ModelList | null {
-		if (!machineId) return runnable(modelsAt({ credentials: hostedCredentialsOf(worldOf(auth)) }, "hosted")[harness]);
+		if (!machineId) {
+			const world = worldOf(auth);
+			const sources = { credentials: hostedCredentialsOf(world), payWith: payWithOf(world) };
+			return runnable(modelsAt(sources, "hosted")[harness]);
+		}
 		// The view names each catalog by a digest, which `machineCatalog` serves from the agent's options.
 		const options = machinesOf(auth).list.find(one => one.machineId === machineId)?.harnesses;
 		const agents = (machinesView(auth).find(one => one.machineId === machineId)?.harnesses ?? []).map(entry => ({
@@ -5456,7 +5465,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 
 	/** One user's machines and the codes they looked up, made the first time either is asked about. */
 	interface MockMachines {
-		list: MachineSummary[];
+		list: MockMachine[];
 		/** The codes this user looked up, normalised, with the machine confirming one made. */
 		claims: Map<string, string | null>;
 		/** The codes this user denied: their pairings ended, so no one can look them up again. */
@@ -5515,7 +5524,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		items.machinesChanged(auth);
 	}
 
-	function machineOf(auth: AuthResult, machineId: string): MachineSummary {
+	function machineOf(auth: AuthResult, machineId: string): MockMachine {
 		const machine = machinesOf(auth).list.find(one => one.machineId === machineId);
 		if (!machine)
 			throw new PlatformError("user", "That machine is not one of yours. It may have been removed in another tab.", {
@@ -5598,7 +5607,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	}
 
 	/** The machines a state starts with. Their sandboxes name the seeded agents; titles are looked up when the list is read. */
-	function seedMachines(state: MockMachineState): MachineSummary[] {
+	function seedMachines(state: MockMachineState): MockMachine[] {
 		const at = realNow();
 		const claude = {
 			...MOCK_CLAUDE,
@@ -5609,7 +5618,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				checkedAt: at,
 			},
 		};
-		const externalHarnesses: MachineSummary["harnesses"] = [
+		const externalHarnesses: MockHarness[] = [
 			{ ...claude, signIn: "none" },
 			{
 				...MOCK_CLAUDE,

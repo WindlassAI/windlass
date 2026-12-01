@@ -126,6 +126,10 @@ export function windlassListAt<L extends PlaceList>(
 	return onMachine || models?.windlassHosted === undefined ? models?.windlass : models.windlassHosted;
 }
 
+/** Every agent's models on Hosted, as the launch takes them there: what pays, under the saved Pay with choices. */
+export const hostedModelsOf = (inventory: Pick<PlacementInventory, "hostedCredentials" | "connections">) =>
+	modelsAt({ credentials: inventory.hostedCredentials ?? [], payWith: inventory.connections?.payWith }, "hosted");
+
 type Machine = ReturnType<typeof plannerMachines>[number];
 export interface PlacementInventory {
 	defaults?: RunContext;
@@ -522,9 +526,7 @@ function candidate(
 		const windlass = usesAccountModels(harness);
 		const modelProblem = agentModelProblem(
 			task.agent,
-			windlass
-				? windlassListAt(inventory.models, false)
-				: runnable(modelsAt({ credentials: inventory.hostedCredentials ?? [] }, "hosted")[harness]),
+			windlass ? windlassListAt(inventory.models, false) : runnable(hostedModelsOf(inventory)[harness]),
 			windlass ? windlassModelAt(task, inventory, false) : undefined,
 		);
 		if (modelProblem) return { refused: `hosted: ${modelProblem}.`, permanent: true };

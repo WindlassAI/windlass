@@ -1356,6 +1356,7 @@ export function StartComposer({
 			onChoose: pickModel,
 			entry: machineEntry,
 			machine: machineName,
+			...(paidBy?.paying && { paidBy: paidBy.words }),
 			rowValue: id => `${harness}:${id}`,
 			only: shownTab === null ? undefined : source => tabOf(source) === shownTab,
 		}),

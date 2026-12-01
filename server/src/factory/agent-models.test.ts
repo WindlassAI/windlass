@@ -14,13 +14,17 @@ import type {
 	ModelPlanStatus,
 	ModelProvider,
 	ModelProviderStatus,
+	PayWithChoice,
 	PlanProvider,
 } from "../contract.js";
+import { PAY_WITH_HARNESSES, narrowingChoice } from "../pay-with.js";
 import { standInModels, unpaidPlanModels } from "../account-models.js";
 import { hostedCredentialsOf } from "../paying.js";
 import { credentialsOf, hostedPays } from "../sandbox/availability.js";
 import {
 	ACCOUNT_AGENTS,
+	type AcpProfile,
+	type HostedCredential,
 	availableCatalog,
 	hostedCatalog,
 	initialHarnessModels,
@@ -130,6 +134,35 @@ function launchOnMachine(agents: readonly MachineAgent[], id: HarnessId) {
 	return initialHarnessModels(availableCatalog(catalog ?? undefined, offered));
 }
 
+/** Pay with as saved: the defaults, then every plan agent on "Key only", then on "Plan only". */
+const PAY_WITH: (PayWithChoice[] | undefined)[] = [
+	undefined,
+	...(["key", "plan"] as const).map(payWith =>
+		PAY_WITH_HARNESSES.map(harness => ({ harness, payWith, whenLimited: null, updatedAt: 1 })),
+	),
+];
+
+/**
+ * What user.ts `makeSession` takes on Hosted: it refuses an agent nothing pays for under Pay with (`availability`, then
+ * `hostedPays` with the model chosen), and holds a model to its credentials' catalog. Before, `modelsAt` gave a refused
+ * agent its default, and listed models Pay with leaves unpaid: it now lists none, and says when the choice is why.
+ */
+function launchOnHosted(
+	id: AcpProfile["id"],
+	credentials: readonly HostedCredential[],
+	payWith: PayWithChoice[] | undefined,
+) {
+	const paying = credentialsOf(credentials, payWith);
+	if (!hostedPays(id, undefined, paying)) {
+		const narrowed = narrowingChoice(payWith, id);
+		return narrowed && hostedPays(id, undefined, credentialsOf(credentials))
+			? { none: "unpaid", payWith: narrowed }
+			: { none: "unpaid" };
+	}
+	const catalog = initialHarnessModels(hostedCatalog(id, credentials));
+	return { ...catalog, models: catalog.models.filter(model => hostedPays(id, model.id, paying)) };
+}
+
 /** A summary carrying the agents, as the web lists it; the page has a catalog where it read one. */
 const summaryOf = (agents: readonly MachineAgent[]) =>
 	({ machineId: "m1", harnesses: agents.map(({ catalog: _catalog, ...entry }) => entry) }) as unknown as MachineSummary;
@@ -203,16 +236,30 @@ test("modelsAt lists for every agent, on Hosted and on machines, what the launch
 								`unread account at ${place}: ${said}, pay with ${narrowed}`,
 							);
 					}
+					for (const payWith of PAY_WITH)
+						for (const { id } of Object.values(machineHarnesses)) {
+							const where = `${id} on Hosted: ${said}, pay with ${JSON.stringify(payWith)}`;
+							const list = modelsAt({ credentials, ...(payWith && { payWith }) }, "hosted")[id];
+							assert.deepEqual(list, launchOnHosted(id, credentials, payWith), where);
+							if (list && "models" in list)
+								assert.ok(
+									list.models.some(m => m.id === list.defaultModel),
+									where,
+								);
+							// The pickers read it with the choices the page has.
+							const web = { keys, plans: { allowed: plansAllowed, plans }, chatgpt: signedIn, canConnectChatgpt: true };
+							const read = {
+								list: null,
+								inputs: { ...web, ...(payWith && { payWith }) },
+								credentials: hostedCredentialsFrom(web),
+							};
+							assert.deepEqual(
+								agentModelsAt(read, id, { onMachine: false, machine: null }),
+								runnable(list),
+								`web ${where}`,
+							);
+						}
 					for (const { id } of Object.values(machineHarnesses)) {
-						// user.ts `makeSession` refuses an agent nothing pays for on Hosted (`hostedPays`), and gives the
-						// one it runs its credentials' catalog, its default alone where they list none. Before, `modelsAt`
-						// gave the refused agent that default too, and the pickers no list: it is now none, and why.
-						const pays = hostedPays(id, undefined, credentialsOf(credentials)) !== null;
-						assert.deepEqual(
-							hosted[id],
-							pays ? initialHarnessModels(hostedCatalog(id, credentials)) : { none: "unpaid" },
-							`${id} on Hosted: ${said}`,
-						);
 						// A machine's list is the catalog its digest names, as the launch reads it; a summary's inline
 						// options, which no summary carries, are no longer read.
 						assert.deepEqual(machine[id], launchOnMachine(agents, id), `${id} on the machine: ${said}`);

@@ -15,7 +15,7 @@ import { finishedItem, type TaskKind } from "../factory/readiness-track.js";
 import { environmentFailure } from "../factory/check-environment.js";
 import { plannerReadiness } from "../factory/readiness.js";
 import { newAgent } from "../factory/budget.js";
-import { runnable, modelsAt } from "../factory/agent-models.js";
+import { runnable } from "../factory/agent-models.js";
 import { networkBody, unionNetwork } from "../blocked-network.js";
 import { descriptionBlock, withDescription } from "../codehost/description.js";
 import { withVerifiedSection } from "../verified.js";
@@ -42,7 +42,13 @@ import { APPROVALS, editablePartAgents, openPlanQuestions, PlanError } from "../
 import { criticSessionId, plannerSessionId } from "../factory/feature-ids.js";
 import { plannerFinished } from "../factory/change.js";
 import { contextAtPlace, partRun, plainRun, resolveRun, runPlace, type RunSettings } from "../factory/resolve-run.js";
-import { limitApplies, shownRunAt, windlassListAt, type PlacementInventory } from "../factory/placement.js";
+import {
+	hostedModelsOf,
+	limitApplies,
+	shownRunAt,
+	windlassListAt,
+	type PlacementInventory,
+} from "../factory/placement.js";
 import { hasPushCiAt, repositoryAdmission } from "../github/feature-ci.js";
 import { branchFor } from "../codehost/branch.js";
 import {
@@ -4071,7 +4077,7 @@ async function perform(c: Ctx, row: EffectRow): Promise<boolean | "deferred"> {
 				const listed = (list?: ModelList | null) =>
 					list?.models.map(m => (m.efforts.length ? `${m.id} (${m.efforts.join("/")})` : m.id));
 				// Hosted's as placement holds a part to them: an agent nothing pays for there is left out.
-				const hosted = modelsAt({ credentials: inventory.hostedCredentials ?? [] }, "hosted");
+				const hosted = hostedModelsOf(inventory);
 				const hostedModels = Object.fromEntries(SUBTASK_HARNESSES.map(({ id }) => [id, listed(runnable(hosted[id]))]));
 				const places = inventory.machines.map(({ machineId, repositorySecrets, ...description }) => ({
 					...description,

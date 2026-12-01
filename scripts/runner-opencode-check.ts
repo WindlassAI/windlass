@@ -299,7 +299,7 @@ test("one host sample per minute with a 493-model catalog sends only the host de
 		const [machine] = await listMachines(ctx);
 		assert.deepEqual(machine!.host, report.host);
 		assert.equal(machine!.harnesses![0]!.optionsDigest, digest);
-		assert.equal(machine!.harnesses![0]!.options, undefined);
+		assert.equal("options" in machine!.harnesses![0]!, false);
 		assert.doesNotMatch(
 			String(sql.prepare("SELECT facts FROM machines").get()?.facts),
 			/Provider Model|memoryFreeBytes/,
