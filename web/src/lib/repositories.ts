@@ -275,8 +275,13 @@ export function startingChoices(
 			choices.ignored.model = `${the} model, ${name}, is not among the models your ChatGPT plan offers now, so it is ignored.`;
 		// Why the plan's models are not offered here is the list's note (`modelsNote`), said once under it.
 		else if (models.source === "plans-off") choices.ignored.model = `${the} model, ${name}, is ignored here.`;
+		else if (models.source === "signed-out")
+			choices.ignored.model = `${the} model, ${name}, is a ChatGPT plan model, and no ChatGPT plan is connected, so it is ignored.`;
+		else if (models.source === "plan-stopped")
+			choices.ignored.model = `${the} model, ${name}, is a ChatGPT plan model, and your ChatGPT plan stopped working, so it is ignored.`;
 		else if (models.source === "demo")
 			choices.ignored.model = `${the} model, ${name}, is not offered here any more, so it is ignored.`;
+		// Only a plan's list that could not be read is stood in for (`standIn`), and it ignores none of the plan's models.
 		else
 			choices.ignored.model = `${the} model, ${name}, is not in the list that stands in for your plan's models, so it is ignored for now.`;
 	}

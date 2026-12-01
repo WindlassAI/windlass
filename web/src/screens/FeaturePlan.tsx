@@ -13,6 +13,7 @@ import {
 	type ItemView,
 	type MachineSummary,
 	type ModelList,
+	type PayWithChoice,
 	type PlanSubtask,
 	type SubtaskAgent,
 	type Waiting,
@@ -640,6 +641,7 @@ function PlanBody({
 			hostedCredentials: review.hostedCredentials,
 			keyProfile: review.keyProfile,
 			plansAllowed: review.plansAllowed,
+			payWith: review.payWith,
 			windlass: review.windlass(machine !== null),
 			list: usesAccountModels(harness)
 				? review.accountModels(machine !== null)
@@ -1314,6 +1316,7 @@ interface AgentRow {
 	hostedCredentials: ReturnType<typeof useHostedCredentials>;
 	keyProfile: boolean;
 	plansAllowed: boolean;
+	payWith?: readonly PayWithChoice[];
 	/** Why nothing connected pays for Windlass (`windlassProblem`). */
 	windlass: string | null;
 	draft: SubtaskAgent | undefined;
@@ -1327,7 +1330,14 @@ interface AgentRow {
 function agentMenu(row: AgentRow, title: string): MenuSpec {
 	const current = row.draft?.harness ?? null;
 	const inherited = row.inherited;
-	const choices = agentChoices(row.machine, row.hostedCredentials, row.keyProfile, row.plansAllowed, row.windlass);
+	const choices = agentChoices(
+		row.machine,
+		row.hostedCredentials,
+		row.keyProfile,
+		row.plansAllowed,
+		row.windlass,
+		row.payWith,
+	);
 	return {
 		label: `Agent for ${title}`,
 		width: 300,

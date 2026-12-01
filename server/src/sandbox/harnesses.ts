@@ -581,7 +581,8 @@ function keyDefault(models: readonly ModelChoice[]): string | undefined {
  */
 export function windlassModels(account: ModelList, keys: readonly CheckedProvider[]): ModelList {
 	const checked = windlassKeyModels(keys);
-	const withoutPlan = account.source === "signed-out" || account.source === "plans-off";
+	const withoutPlan =
+		account.source === "signed-out" || account.source === "plans-off" || account.source === "plan-stopped";
 	const fallback = withoutPlan ? keyDefault(checked) : undefined;
 	// The keys' models alone: no stand-in is left in the list.
 	if (fallback) {
@@ -610,6 +611,11 @@ export const DEFAULT_AGENT = "windlass" satisfies HarnessId;
 export interface ChatgptSignIn {
 	connected: boolean;
 	plansAllowed: boolean;
+	/**
+	 * The plan stopped working (its health "invalid": the provider refused it twice in a row). A hosted turn refuses
+	 * it (pay-with.ts `decidePayer`); on a machine its token is still handed over. Absent: it works.
+	 */
+	stopped?: boolean;
 }
 
 /**
@@ -626,7 +632,8 @@ export function planAllowedAt(provider: PlanProvider, plansAllowed: boolean, onM
  * user's own machine always (`planAllowedAt`). The default, the launch check and the turn ask this.
  */
 export function chatgptPays(signIn: ChatgptSignIn, onMachine: boolean): boolean {
-	return signIn.connected && planAllowedAt("openai", signIn.plansAllowed, onMachine);
+	// A stopped plan pays for no hosted turn (pay-with.ts `decidePayer`); on a machine its token is still handed over.
+	return signIn.connected && (onMachine || (planAllowedAt("openai", signIn.plansAllowed, false) && !signIn.stopped));
 }
 
 type KeyHarness = { id: AcpProfile["id"]; keyRelay?: true };
@@ -692,8 +699,17 @@ export function machinePayerProblem(
 	return null;
 }
 
+/**
+ * Where a sentence sends the person to connect a plan or a key: " on Connections", or nothing where the sentence is
+ * shown on that page itself (`onConnections`). Every refusal of what pays builds its words with one of these.
+ */
+export type OnPage = " on Connections" | "";
+export const ON_CONNECTIONS: OnPage = " on Connections";
+export const onPage = (onConnections = false): OnPage => (onConnections ? "" : ON_CONNECTIONS);
+
 /** Where a person makes a plan or a key pay for an agent that has no login of its own on the machine. */
-export const PAY_WITH_HINT = "Connect a plan or add a key on Connections.";
+export const payWithHint = (on: OnPage = ON_CONNECTIONS) => `Connect a plan or add a key${on}.`;
+export const PAY_WITH_HINT = payWithHint();
 
 /** Combine a runner report with the owner's Settings keys its turns may use. */
 export function withSettingsKeys<
@@ -778,24 +794,34 @@ const keyWords = (provider: ModelProvider) => {
  * its model needs. Windlass's own models run on the ChatGPT plan; a key pays for one of the key's models. A plan is
  * offered only where the user may pay with plans (`plansAllowed`).
  */
-export function hostedKeyMessage(id: HarnessId, model: string | undefined, plansAllowed: boolean): string {
+export function hostedKeyMessage(
+	id: HarnessId,
+	model: string | undefined,
+	plansAllowed: boolean,
+	on: OnPage = ON_CONNECTIONS,
+): string {
 	const provider = selectedKey(id, model, MODEL_PROVIDERS);
 	const plan =
 		!plansAllowed || (provider && usesAccountModels(id))
 			? undefined
 			: planProviders(id).find(p => !provider || p === provider);
 	const key = provider ? keyWords(provider) : "a key";
-	return `${plan ? `Connect your ${PLAN_NAMES[plan]} or add ${key}` : `Add ${key}`} on Connections to run ${harnessName(id)} here.`;
+	return `${plan ? `Connect your ${PLAN_NAMES[plan]} or add ${key}` : `Add ${key}`}${on} to run ${harnessName(id)} here.`;
 }
 
 export type CheckedProvider = Pick<ModelProviderStatus, "provider" | "checkedAt" | "models" | "windlassModels">;
 
-/** What a hosted turn can pay with, as pickers and the resolver see it: checked Settings keys and, with `plan`, connected plans. */
-export type HostedCredential = CheckedProvider & { plan?: true };
+/**
+ * What a hosted turn can pay with, as pickers and the resolver see it: checked Settings keys and, with `plan`, connected
+ * plans. `stopped`: a plan the provider refused twice in a row (its health "invalid"): a turn refuses it, so it pays
+ * for nothing, but a refusal can say why.
+ */
+export type HostedCredential = CheckedProvider & { plan?: true; stopped?: true };
 
-/** Any agent runs on a key of its providers; only a plan agent runs on a plan. */
+/** Any agent runs on a key of its providers; only a plan agent runs on a plan, and not on one that stopped working. */
 function canPayWith(harness: HarnessId, credential: HostedCredential): boolean {
 	if (!credential.plan) return keyProviders(harness).includes(credential.provider);
+	if (credential.stopped) return false;
 	return (
 		(machineHarness(harness)?.planProviders as readonly ModelProvider[] | undefined)?.includes(credential.provider) ??
 		false

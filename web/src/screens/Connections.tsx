@@ -9,7 +9,7 @@
 import { type HarnessId, type MachineSummary, PLAN_NAMES, type PlanProvider } from "@contract";
 import { useEffect, useRef } from "react";
 import type { ResolvedRun } from "../../../server/src/factory/resolve-run";
-import { PAY_WITH_HARNESSES, payWithLeavesNothing } from "../../../server/src/pay-with.js";
+import { PAY_WITH_HARNESSES, payWithCause, payWithChange } from "../../../server/src/pay-with.js";
 import { planProviders, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { ChatgptPlan } from "../components/ChatgptPlan";
 import { ClaudePlan } from "../components/ClaudePlan";
@@ -22,12 +22,12 @@ import { LoadError, Loading, Skeleton, SkeletonButton } from "../components/ui";
 import { AgentGlyph } from "../components/ui/Pill";
 import { HARNESS_NAMES } from "../lib/acp";
 import { windlassModelsAt } from "../lib/availability";
+import { anyAgentConnected } from "../lib/connections";
 import {
 	type ConnectionInputs,
 	type CredentialRowId,
 	connectionsOf,
 	hostedCredentialsFrom,
-	pageAnythingConnected,
 	runLine,
 	pageInputsOf,
 	runPayer,
@@ -83,7 +83,7 @@ function UsedBy({
 			</>
 		) : (
 			<>
-				{payWithLeavesNothing(harness, aside.payWith, " here")}{" "}
+				{`${payWithCause(harness, aside.payWith)} ${payWithChange(aside.payWith, " here")}`}{" "}
 				<button type="button" className="link" onClick={() => onLetPay(harness)}>
 					Let your {aside.payWith === "plan" ? "key" : "plan"} pay for {HARNESS_NAMES[harness]} too
 				</button>
@@ -218,7 +218,7 @@ function useRunNow(
 		return { state: "problem", problem: `Your defaults could not be read: ${account.error}`, retry: account.reload };
 	const list = machines ? machines.list : [];
 	if (reads.pending || !inputs || !list || !payWith.choices) return { state: "loading" };
-	if (!pageAnythingConnected(inputs, list)) {
+	if (!anyAgentConnected(inputs, list)) {
 		const failed = inputs.plans.allowed ? inputs.plans.plans.find(plan => !plan.ok) : undefined;
 		return { state: "none", failed: failed?.provider ?? null };
 	}

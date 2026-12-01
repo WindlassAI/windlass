@@ -13,11 +13,17 @@
  */
 
 import { config } from "../config.js";
-import { turnPayerDecision } from "../paying.js";
 import { type CredentialRef, type ItemFiler, type PlanProvider, type SessionSummary } from "../contract.js";
 import { providerStatuses, savedModelKeys } from "../credentials/keys.js";
 import { plansAllowed, usablePlan } from "../credentials/plans.js";
-import { PAY_WITH_HARNESSES, type PayerDecision, type PayRule, planPays, readPayWith } from "../pay-with.js";
+import {
+	PAY_WITH_HARNESSES,
+	type PayerDecision,
+	type PayRule,
+	planPays,
+	readPayWith,
+	turnPayerDecision,
+} from "../pay-with.js";
 import { type CheckedProvider, machineHarness, planProviders } from "../sandbox/harnesses.js";
 import type { ItemsCtx } from "./user-items.js";
 
@@ -128,7 +134,7 @@ export function paysWithRule(
 	return onMachine && !!machineHarness(session.harness) && PAY_WITH_HARNESSES.includes(session.harness!);
 }
 
-/** Pay with for one turn of `session`, synchronously from `context` (paying.ts `turnPayerDecision` is the rule). */
+/** Pay with for one turn of `session`, synchronously from `context` (pay-with.ts `turnPayerDecision` is the rule). */
 export function payerOf(
 	c: ItemsCtx,
 	context: PayerContext,

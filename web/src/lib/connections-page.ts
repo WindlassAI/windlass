@@ -13,7 +13,13 @@ import {
 	type PlanProvider,
 	type PayWithChoice,
 } from "@contract";
-import { payWithFor, payWithLeavesNothing, planCheckFailed, planWithoutChoice } from "../../../server/src/pay-with.js";
+import {
+	payWithFor,
+	payWithCause,
+	payWithChange,
+	planCheckFailed,
+	planWithoutChoice,
+} from "../../../server/src/pay-with.js";
 import { standInModels, unpaidPlanModels } from "../../../server/src/account-models.js";
 import {
 	type Paying,
@@ -34,7 +40,6 @@ import {
 } from "../../../server/src/sandbox/harnesses.js";
 import type { ReportedHarness } from "./acp";
 import {
-	anyAgentConnected,
 	type ConnectionInputs as SharedInputs,
 	cellId,
 	chatgptPlanUsable,
@@ -241,7 +246,7 @@ const ON_THE_PLAN_ROW = " above";
 /**
  * Why nothing pays for `harness` on `model` at `place`, in the server's words (without the closing period): what the
  * launch check or the turn's start refuses with (`whatPays`). Where a plan's failed check or a saved Pay with choice is
- * the cause, the server's sentence for that cause (`planCheckFailed`, `payWithLeavesNothing`), which says what to do.
+ * the cause, the server's sentence for that cause (`planCheckFailed`, `payWithCause` and `payWithChange`), which says what to do.
  * `cause` also picks the row a link lands on. Null where something pays.
  */
 export function whyUnpaid(
@@ -259,7 +264,7 @@ export function whyUnpaid(
 	if (cause === "choice") {
 		const { payWith } = payWithFor(inputs.payWith ?? [], harness, "item", true);
 		if (payWith !== "plan-then-key")
-			return { cause, words: clause(payWithLeavesNothing(harness, payWith, CHANGE_PAY_WITH)) };
+			return { cause, words: clause(`${payWithCause(harness, payWith)} ${payWithChange(payWith, CHANGE_PAY_WITH)}`) };
 	}
 	return { cause, words: clause(paying.refused) };
 }
@@ -467,12 +472,6 @@ export function pagePaidByWords(
 			return null;
 	}
 }
-
-/**
- * Whether anything connected can run an agent anywhere: the shared helper the home screen and the account menu read
- * (lib/connections.ts `anyAgentConnected`), under the name this page has used.
- */
-export const pageAnythingConnected = anyAgentConnected;
 
 // ---- the run line: what runs work with nothing chosen, and what pays for it ----------------------------------------
 

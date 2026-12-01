@@ -2,8 +2,8 @@
  * `whatPays` against the server's own launch and turn, account by account. Each account is a real user database (the
  * credential and Pay with tables, rows as the server writes them); the expected answer is composed from the functions
  * the call sites call, with the inputs they pass: the launch (user.ts `createSession`: `availability` with Windlass's
- * `windlassCredentials` from `readConnections`, a hosted agent's `hostedCredentials` with no Pay with, a machine as the
- * server lists it with `listedHarness`; then `windlassLaunchRefusal` for Windlass's model) and the turn
+ * `windlassCredentials` from `readConnections`, a hosted agent's `hostedCredentials` with the saved Pay with, a machine
+ * as the server lists it with `listedPaying`; then `windlassLaunchRefusal` for Windlass's model) and the turn
  * (agent-session.ts `turnCredential`: `payerContext` and `payerOf` from the user actor; Windlass's ChatGPT models by
  * `hostedChatgptStep` over `planGeneration`, or `machineChatgptPays` on a machine; a key's model by `keyGeneration`; a
  * machine agent by `machinePaysWith` on the runner's own report, then `machinePayerProblem` and the relayed keys).
@@ -26,6 +26,7 @@ import type {
 	ModelList,
 	ModelProvider,
 	PayWith,
+	PayWithChoice,
 	PlanHealth,
 	PlanProvider,
 } from "./contract.js";
@@ -38,7 +39,9 @@ const { CODEX_MODE } = await import("./contract/profiles.js");
 const { CREDENTIAL_TABLES, hostedCredentials, readConnections } = await import("./credentials/index.js");
 const { keyGeneration, providerStatuses } = await import("./credentials/keys.js");
 const { planGeneration, planStatuses, plansAllowed, usablePlan } = await import("./credentials/plans.js");
-const { PAY_WITH_TABLE, planPays, readPayWith, savePayWith } = await import("./pay-with.js");
+const { PAY_WITH_TABLE, listedPaying, machinePaysWith, planPays, readPayWith, savePayWith } = await import(
+	"./pay-with.js"
+);
 const { PAY_ONCE_TABLE, payerContext, payerOf } = await import("./actors/user-payer.js");
 const { availability, credentialsOf, refusalText, windlassCredentials, windlassLaunchRefusal } = await import(
 	"./sandbox/availability.js"
@@ -54,7 +57,7 @@ const {
 	windlassProvider,
 } = await import("./sandbox/harnesses.js");
 const { standInModels, unpaidPlanModels } = await import("./account-models.js");
-const { hostedChatgptStep, machineChatgptPays, machinePaysWith, whatPays } = await import("./paying.js");
+const { hostedChatgptStep, machineChatgptPays, whatPays } = await import("./paying.js");
 
 const HOUR = 60 * 60 * 1000;
 const NOW = Date.now();
@@ -131,7 +134,7 @@ const raw = (id: "claude" | "codex" | "opencode", signIn: Raw["signIn"], extra: 
 	...extra,
 });
 
-/** Machines as the runner reports them; each is listed for the account by the server (`listedHarness`). */
+/** Machines as the runner reports them; each is listed for the account by the server (`listedPaying`). */
 const MACHINES: Record<string, { report: Raw[]; warnings?: MachineSummary["warnings"] }> = {
 	"one agent signed in there, the other not": {
 		report: [raw("codex", "token", { method: "chatgpt" }), raw("claude", "none")],
@@ -148,7 +151,12 @@ const MACHINES: Record<string, { report: Raw[]; warnings?: MachineSummary["warni
 	},
 };
 
-function listedMachine(name: string, saved: ModelProvider[], plans: PlanProvider[]): MachineSummary {
+function listedMachine(
+	name: string,
+	saved: ModelProvider[],
+	plans: PlanProvider[],
+	choices: readonly PayWithChoice[] = [],
+): MachineSummary {
 	const { report, warnings = [] } = MACHINES[name]!;
 	return {
 		machineId: "m_box",
@@ -165,7 +173,7 @@ function listedMachine(name: string, saved: ModelProvider[], plans: PlanProvider
 		egress: "open",
 		warnings,
 		profile: machineProfile("box", { docker: { ok: true }, egress: "open" } as never),
-		harnesses: report.map(entry => listedHarness(entry, saved, plans)),
+		harnesses: report.map(entry => listedPaying(entry, saved, plans, choices)),
 	};
 }
 
@@ -187,7 +195,15 @@ function said(
 }
 
 /** Why nothing pays, read from the account's rows: a plan that failed its check, stopped working or pays only on machines here, or a Pay with choice. */
-function causeOf(spec: Spec, agent: HarnessId, model: string, onMachine: boolean, step: "launch" | "turn"): string {
+function causeOf(
+	spec: Spec,
+	agent: HarnessId,
+	model: string,
+	onMachine: boolean,
+	step: "launch" | "turn",
+	unpaidAtLaunch = false,
+): string {
+	const choiceCounts = (at: "launch" | "turn") => at === "turn" || unpaidAtLaunch;
 	const [provider] = planProviders(agent);
 	if (!provider || !planPays(agent, model)) return "other";
 	const row = spec.plans.find(p => p.provider === provider);
@@ -196,7 +212,9 @@ function causeOf(spec: Spec, agent: HarnessId, model: string, onMachine: boolean
 	if (row && here && row.health === "invalid") return "invalid";
 	if (row && row.ok !== false && !onMachine && !here && planAllowedAt(provider, spec.plansOn, true))
 		return "machines-only";
-	if (step === "turn" && spec.payWith?.harness === agent && spec.payWith.payWith !== "plan-then-key") return "choice";
+	// A saved "Key only" or "Plan only" is the cause at the turn, and at launch where nothing pays (`nothing_pays`).
+	if (choiceCounts(step) && spec.payWith?.harness === agent && spec.payWith.payWith !== "plan-then-key")
+		return "choice";
 	return "other";
 }
 
@@ -206,6 +224,8 @@ function windlassModel(
 	signedIn: boolean,
 	plansOn: boolean,
 	onMachine: boolean,
+	/** The ChatGPT plan stopped working: no hosted turn pays with it, and its list gives way to the keys'. */
+	stopped = false,
 ) {
 	const account: ModelList = signedIn
 		? {
@@ -215,7 +235,8 @@ function windlassModel(
 				fetchedAt: 1,
 			}
 		: standInModels("signed-out");
-	return (unpaidPlanModels(plansOn, onMachine, statuses) ?? windlassModels(account, statuses)).defaultModel;
+	return (unpaidPlanModels(plansOn, onMachine, statuses, stopped, signedIn) ?? windlassModels(account, statuses))
+		.defaultModel;
 }
 
 /** What the server does for `agent` at a place, composed from its call sites' own functions. */
@@ -230,13 +251,16 @@ async function serverDoes(
 	role: "quick" | "session",
 ): Promise<Said> {
 	const onMachine = machine !== null;
-	const refused = (step: "launch" | "turn") =>
-		said({ refused: step, cause: causeOf(spec, agent, model, onMachine, step) });
+	const refused = (step: "launch" | "turn", unpaid = false) =>
+		said({ refused: step, cause: causeOf(spec, agent, model, onMachine, step, unpaid) });
 	const connections = await readConnections(db, uid, { machines: [], hosted: HOSTED });
 	const windlass = !machineHarness(agent);
 	const credentials = windlass
 		? windlassCredentials(connections, onMachine, true)
-		: credentialsOf(onMachine ? [] : await hostedCredentials(db, uid));
+		: credentialsOf(
+				(await hostedCredentials(db, uid)).filter(one => !onMachine || (one.plan && one.stopped)),
+				connections.payWith,
+			);
 	const verdict = availability({
 		agent,
 		role,
@@ -244,7 +268,7 @@ async function serverDoes(
 		credentials,
 		repo: false,
 	});
-	if (!verdict.ok) return refused("launch");
+	if (!verdict.ok) return refused("launch", verdict.code === "nothing_pays");
 	if (windlass) {
 		const list: ModelList = { source: "account", models: [], defaultModel: model, fetchedAt: 1 };
 		if (windlassLaunchRefusal(credentials, list, model)) return refused("launch");
@@ -396,14 +420,18 @@ test("whatPays says what the launch and the turn decide, for every agent, hosted
 					const saved = keyStatuses.filter(k => k.ok).map(k => k.provider);
 					const usableOnMachine = (
 						await Promise.all(
-							(["anthropic", "openai"] as const).map(async p => ((await usablePlan(db, uid, p, true)) ? p : null)),
+							// As user-machines.ts `machinePlans`: usable on a machine, and not one that stopped working.
+							(["anthropic", "openai"] as const).map(async p => {
+								const plan = await usablePlan(db, uid, p, true);
+								return plan && plan.health !== "invalid" ? p : null;
+							}),
 						)
 					).filter((p): p is PlanProvider => p !== null);
 					const places: [string, MachineSummary | null, Raw[] | null][] = [
 						["hosted", null, null],
 						...Object.keys(MACHINES).map(
 							name =>
-								[name, listedMachine(name, saved, usableOnMachine), MACHINES[name]!.report] as [
+								[name, listedMachine(name, saved, usableOnMachine, choices), MACHINES[name]!.report] as [
 									string,
 									MachineSummary,
 									Raw[],
@@ -413,7 +441,8 @@ test("whatPays says what the launch and the turn decide, for every agent, hosted
 					for (const role of ["quick", "session"] as const)
 						for (const agent of AGENTS)
 							for (const [where, machine, report] of places) {
-								const model = windlassModel(keyStatuses, signedIn, plansOn, machine !== null);
+								const stoppedPlan = planRows.some(p => p.provider === "openai" && p.ok && p.health === "invalid");
+								const model = windlassModel(keyStatuses, signedIn, plansOn, machine !== null, stoppedPlan);
 								const expected = await serverDoes(db, spec, uid, agent, machine, report, model, role);
 								const answer = whatPays(account, {
 									agent,
@@ -506,7 +535,7 @@ test("an outdated runner, or an agent missing from the machine, is refused at th
 	assert.ok("refused" in absent && absent.at === "launch", JSON.stringify(absent));
 });
 
-test("Key only with a plan and no key, and Plan only with a key and no plan, launch and are refused at the turn", async () => {
+test("Key only with a plan and no key, and Plan only with a key and no plan, are refused at launch, saying the choice is why", async () => {
 	for (const spec of [
 		{
 			keys: [],
@@ -531,6 +560,13 @@ test("Key only with a plan and no key, and Plan only with a key and no plan, lau
 			hostedProfile: HOSTED,
 		};
 		const answer = whatPays(account, { agent: "claude", place: { kind: "hosted" }, at: NOW });
-		assert.ok("refused" in answer && answer.at === "turn" && answer.cause === "choice", JSON.stringify(answer));
+		assert.ok("refused" in answer && answer.at === "launch" && answer.cause === "choice", JSON.stringify(answer));
+		assert.match(answer.refused, /^Claude Code is set to pay with your (key|plan) only/);
+		// The turn would say the same, were it reached: one rule, one sentence.
+		const atTurn = whatPays(
+			{ ...account, hostedProfile: undefined },
+			{ agent: "claude", place: { kind: "hosted" }, at: NOW },
+		);
+		assert.ok("refused" in atTurn && atTurn.at === "turn" && atTurn.refused === answer.refused, JSON.stringify(atTurn));
 	}
 });

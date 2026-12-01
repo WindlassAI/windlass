@@ -25,6 +25,7 @@ import { keyGeneration, MODEL_PROVIDER_TABLES, providerStatuses, savedKey } from
 import type { ChatgptSignIn, HostedCredential } from "../sandbox/harnesses.js";
 import type { Connections } from "../sandbox/connected-default.js";
 import { hostedCredentialsOf } from "../paying.js";
+import { PAY_WITH_TABLE, readPayWith } from "../pay-with.js";
 import {
 	claudePlanCheck,
 	connectPlan,
@@ -42,7 +43,8 @@ import {
 } from "./plans.js";
 import { type OpenedCredential, sealCredentialTransit } from "./transit.js";
 
-export const CREDENTIAL_TABLES = [...MODEL_PROVIDER_TABLES, ...MODEL_PLAN_TABLES];
+/** The keys, the plans and the Pay with choices: what pays for the account's turns (`readConnections` reads all three). */
+export const CREDENTIAL_TABLES = [...MODEL_PROVIDER_TABLES, ...MODEL_PLAN_TABLES, PAY_WITH_TABLE];
 
 type Context = Parameters<typeof requireUser>[0] & { db: DefaultsDb };
 
@@ -79,7 +81,9 @@ export async function hostedCredentials(db: DefaultsDb, uid: string): Promise<Ho
  * the same predicate the turn's payer reads (`chatgptPlanUsable`, `usablePlan`), so launch never accepts what the turn refuses.
  */
 export async function chatgptSignIn(db: DefaultsDb, uid: string): Promise<ChatgptSignIn> {
-	return { connected: await chatgptPlanUsable(db), plansAllowed: plansAllowed(uid) };
+	const [connected, plans] = await Promise.all([chatgptPlanUsable(db), planStatuses(db)]);
+	const stopped = plans.some(p => p.provider === "openai" && p.ok && p.health === "invalid");
+	return { connected, plansAllowed: plansAllowed(uid), ...(stopped && { stopped: true }) };
 }
 
 /** What the account connected, as the default agent and place read it (`connectedDefault`). */
@@ -88,7 +92,8 @@ export async function readConnections(
 	uid: string,
 	places: Pick<Connections, "machines" | "hosted">,
 ): Promise<Connections> {
-	return { ...(await readPaying(db, uid)), ...places };
+	const [paying, payWith] = await Promise.all([readPaying(db, uid), readPayWith(db)]);
+	return { ...paying, payWith, ...places };
 }
 
 /** What pays for the account's model requests: the hosted credentials and the ChatGPT sign-in (`windlassCredentials`). */

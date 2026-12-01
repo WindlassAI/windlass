@@ -9,7 +9,7 @@ import { AppProvider, useApp, useAuth } from "../state/app";
 import { useAccount } from "../state/hooks";
 import { withChatgpt } from "../test/connected";
 import { chooseOption } from "../test/select";
-import { RepositoryOverrides } from "./RunSettings";
+import { DefaultAgent, RepositoryOverrides } from "./RunSettings";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -112,5 +112,30 @@ it("shows a repository's inherited place and agent with their source, overrides 
 		host.remove();
 		client.dispose();
 		localStorage.clear();
+	}
+});
+
+it("warns of what pays for the agent that plans and reviews, not of Windlass where another agent plans", async () => {
+	// Nothing connected: the default builds with Claude Code, signed in on the machine; nothing pays for Windlass.
+	const client = createMockClient({ pace: 0 });
+	const auth = {
+		token: "mock:user:u_plans:ada@example.com",
+		profile: { uid: "u_plans", email: "ada@example.com", demo: false },
+	};
+	saveAuth("mock", auth);
+	function Page() {
+		return createElement(DefaultAgent, { account: useAccount() });
+	}
+	const host = document.body.appendChild(document.createElement("div"));
+	const root = createRoot(host);
+	try {
+		await act(async () => root.render(createElement(AppProvider, { client, children: createElement(Page) })));
+		for (let i = 0; i < 20; i++) await act(async () => void (await new Promise(r => setTimeout(r, 2))));
+		expect(host.textContent).toContain("Claude Code plans, reviews and summarizes its own work.");
+		expect(host.textContent).not.toContain("Nothing connected can pay for Windlass");
+	} finally {
+		act(() => root.unmount());
+		host.remove();
+		client.dispose();
 	}
 });

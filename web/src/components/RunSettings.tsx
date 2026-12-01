@@ -5,10 +5,16 @@
  */
 import type { AccountDefaultsPatch, HarnessId, MachineSummary, ModelList, RepositoryDefaults } from "@contract";
 import { useId, useState, type ReactNode } from "react";
-import { hostedAgentProblem, machineHarness, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
+import { machineHarness, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import type { ResolvedRun, RunSettings } from "../../../server/src/factory/resolve-run";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "../lib/acp";
-import { hostedItemAgentProblem, itemAgentProblem, windlassModelsAt, windlassProblem } from "../lib/availability";
+import {
+	hostedAgentPayProblem,
+	hostedItemAgentProblem,
+	itemAgentProblem,
+	windlassModelsAt,
+	windlassProblem,
+} from "../lib/availability";
 import { machineLabel } from "../lib/machines";
 import { effortsOf, harnessOptions } from "../lib/models";
 import {
@@ -100,13 +106,14 @@ function useRunInputs() {
 		// The rule the server applies when an item is filed with these defaults, and what to do about it.
 		if (place === "hosted") {
 			if (!keys || !acp) return null;
+			const payWith = connectionRead.inputs?.payWith;
 			return (
-				hostedAgentProblem(acp.id, keys, keyProfile, connectionRead.inputs?.plans.allowed ?? false) ??
-				(info ? hostedItemAgentProblem(info.profile, keys, acp.id) : null)
+				hostedAgentPayProblem(acp.id, keys, keyProfile, connectionRead.inputs?.plans.allowed ?? false, payWith) ??
+				(info ? hostedItemAgentProblem(info.profile, keys, acp.id, payWith) : null)
 			);
 		}
 		const machine = typeof place === "object" ? list?.find(m => m.machineId === place.machine) : null;
-		return machine ? itemAgentProblem(machine, agent) : null;
+		return machine ? itemAgentProblem(machine, agent, connectionRead.inputs?.payWith) : null;
 	};
 	return { info, machines, list, models, sizes, connections, modelsOf, agentProblem };
 }

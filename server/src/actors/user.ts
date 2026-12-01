@@ -207,6 +207,7 @@ import {
 	type Code,
 	availability,
 	credentialsOf,
+	hostedPays,
 	refusalText,
 	windlassCredentials,
 	windlassLaunchRefusal,
@@ -217,7 +218,6 @@ import {
 	capabilitiesOf,
 	hostedCatalog,
 	hostedKeyMessage,
-	hostedPayer,
 	availableCatalog,
 	knownHarness,
 	machineHarness,
@@ -1214,6 +1214,7 @@ const REFUSAL_CODES: Record<Code, string> = {
 	nothing_pays: "harness_signed_out",
 	windlass_not_connected: "harness_signed_out",
 	chatgpt_plan_off: "harness_signed_out",
+	plan_stopped: "harness_signed_out",
 	runner_outdated: "runner_outdated",
 	runner_signing_disabled: "runner_signing_disabled",
 	machine_not_connected: "machine_not_connected",
@@ -1337,6 +1338,13 @@ async function makeSession(
 		// A hosted agent's own model list comes from the checks of the plans and keys that can pay for it (`hostedCatalog`).
 		const credentials =
 			place.kind === "hosted" && caps.models === "harness" ? (await connections()).credentials : undefined;
+		// Connections → Pay with: launch applies the choice the turn will (`payerUnder`), on Hosted and on a machine.
+		const payWith = acp && !profile.demo ? (await connections()).payWith : undefined;
+		// On a machine the listing says what pays (`listedPaying`); a plan that stopped working is named as the cause.
+		const stoppedPlans =
+			place.kind === "machine" && acp && !profile.demo
+				? (await connections()).credentials.filter(one => one.plan && one.stopped)
+				: [];
 		// What pays for Windlass, wherever it runs: the ChatGPT sign-in for its own models where it may pay there
 		// (`chatgptPays`), a checked key for a `provider/…` model. A demo calls no model and an environment build runs
 		// no agent: neither is judged.
@@ -1358,7 +1366,7 @@ async function makeSession(
 						profile: (await getLayer()).sandboxes.profile(),
 						agentScreenshots: config.hostedAgentScreenshots,
 					},
-			credentials: windlass ?? credentialsOf(credentials ?? []),
+			credentials: windlass ?? credentialsOf(credentials ?? stoppedPlans, payWith),
 			repo: false,
 		});
 		if (!verdict.ok) throw new UserError(refusalText(verdict), { code: REFUSAL_CODES[verdict.code] });
@@ -1402,10 +1410,21 @@ async function makeSession(
 		const unpaid = windlassLaunchRefusal(windlass, models, input.model);
 		if (unpaid) throw new UserError(unpaid, { code: "harness_signed_out" });
 		const model = modelInput(() => chosenModel(models, input.model), options && machine ? "bad_input" : undefined);
-		if (credentials && acp && !hostedPayer(acp.id, model, credentials))
-			throw new UserError(hostedKeyMessage(harness, model, (await connections()).chatgpt.plansAllowed), {
-				code: "harness_signed_out",
+		if (credentials && acp && !hostedPays(acp.id, model, credentialsOf(credentials, payWith))) {
+			// The model chosen changes what pays (OpenCode's key per provider): judged again, in launch's words.
+			const again = availability({
+				agent: harness,
+				role: item ? "quick" : "session",
+				place: { kind: "hosted", profile: (await getLayer()).sandboxes.profile() },
+				credentials: credentialsOf(credentials, payWith),
+				model,
+				repo: false,
 			});
+			throw new UserError(
+				again.ok ? hostedKeyMessage(harness, model, (await connections()).chatgpt.plansAllowed) : refusalText(again),
+				{ code: "harness_signed_out" },
+			);
+		}
 		// An item's effort runs every turn, unwatched: only one its agent reported is taken.
 		if (item?.run.effort != null)
 			modelInput(() => checkItemEffort(models, model, item.run.effort, caps.models === "harness"));
@@ -4139,7 +4158,9 @@ export const user = actor({
 				console.log(
 					`[wlp] paywith.saved uid=${profile.uid} harness=${patch.harness} pay=${patch.payWith} limited=${patch.whenLimited ?? "default"}`,
 				);
-				// Items waiting for a plan may run on the key now, or the other way round.
+				// Items waiting for a plan may run on the key now, or the other way round; a machine's agent may be paid
+				// for there now, or no longer (`listedPaying`).
+				await machinesChanged(c);
 				queueChanged(c);
 				return saved;
 			} catch (error) {
