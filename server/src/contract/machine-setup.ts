@@ -31,7 +31,7 @@ export const OWN_LOGIN_COMMANDS: Readonly<Partial<Record<string, { command: stri
 	},
 	codex: {
 		command: THIS_MACHINE_CODEX_COMMAND,
-		note: "The machine's runner signs Codex in there with ChatGPT's device sign-in and keeps the login, not Windlass.",
+		note: "The machine's runner signs it in there with ChatGPT's device sign-in and keeps the login, not Windlass.",
 	},
 };
 
