@@ -522,13 +522,15 @@ describe("each picker of the start composer", () => {
 		await user.saveModelProvider({ provider: "anthropic", key: "sk-ant-api03-" + "x".repeat(32) });
 		await act(async () => void window.dispatchEvent(new Event(PROVIDERS_CHANGED)));
 		await settle();
-		// One model once, run by the agent decideRun picks for it (Windlass first); another agent is an override.
+		// One model once, run by the agent decideRun picks for it (Windlass first).
 		expect(pop().querySelector(sonnet)?.textContent).toContain("Windlass · your Anthropic key");
-		pick("anthropic/claude-sonnet-4");
+		// Claude Code's own id is its own row: picked, decideRun gives Claude Code (Windlass can't run it).
+		expect(pop().querySelector('[data-value="anthropic/sonnet"]')?.textContent).toContain(
+			"Claude Code · your Anthropic key",
+		);
+		pick("anthropic/sonnet");
 		open("agent");
-		act(() => agentRow()!.click());
-		switchAgent("Claude Code");
-		open("agent");
+		expect(agentRow()?.textContent).toContain("Agent: Automatic (Claude Code)");
 		write("Run the hosted task");
 		await enter();
 		expect(created[0]).toMatchObject({ harness: "claude" });

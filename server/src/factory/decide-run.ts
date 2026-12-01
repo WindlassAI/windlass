@@ -247,8 +247,7 @@ export function payKindsOf(
 	const connected = paying?.plans.find(p => p.provider === plan);
 	if (!connected) return paying ? ["key"] : ["plan", "key"];
 	// What the plan offers the agent: an agent on the account's models by its own list of them (Windlass's, not the
-	// provider's catalog), any other by the plan's checked list; families included (Claude Code's `sonnet` runs
-	// `claude-sonnet-5-5`). A list not read offers all.
+	// provider's catalog), any other by the plan's checked list, by exact id. A list not read offers all.
 	const offered = capabilitiesOf(agent).models === "account" ? ownList : connected.models;
 	const offers =
 		!model || !offered?.length || runnableModelId(agent, model, { offered, order: ["plan"] }) !== "default";
@@ -409,7 +408,6 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 				if (known) {
 					const runs = runnableModelId(agent, model, { offered: known.models.map(m => m.id), order: [kind] });
 					if (runs === "default") continue;
-					// Claude Code's family name for a full id its list lacks is a spelling of it, not another model.
 					id = runs;
 				} else if (unread) id = ids[0]!;
 				else continue;

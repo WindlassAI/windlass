@@ -293,8 +293,8 @@ export interface ModelSpelling {
 	bare?: ModelProvider;
 	/** The providers whose models it names `provider/model`: Windlass its keys'; OpenCode any (its keys', Zen's, a login's). */
 	qualified?: readonly ModelProvider[] | "any";
-	/** The family names it runs in place of a full id (Claude Code's `sonnet`), each with the full id it runs now, and the full ids' prefix. */
-	families?: { prefix: string; runs: Readonly<Record<string, string>> };
+	/** The family names it runs in place of a full id (Claude Code's `sonnet`, the family's current model), and the full ids' prefix. */
+	families?: { prefix: string; names: readonly string[] };
 }
 
 /** A server as a policy file names it: by its command and arguments, or by its address. */
@@ -409,19 +409,7 @@ export const CLAUDE: AcpProfile = {
 	planProviders: ["anthropic"],
 	ownMachineLogin: true,
 	reportedCost: "turn",
-	modelSpelling: {
-		bare: "anthropic",
-		// What each family name runs in the Claude Code sandbox/harness/claude pins (2.1.328); update with it.
-		families: {
-			prefix: "claude-",
-			runs: {
-				sonnet: "claude-sonnet-5-5",
-				opus: "claude-opus-5-5",
-				haiku: "claude-haiku-5-5",
-				fable: "claude-fable-5-2",
-			},
-		},
-	},
+	modelSpelling: { bare: "anthropic", families: { prefix: "claude-", names: ["sonnet", "opus", "haiku", "fable"] } },
 };
 
 /**
@@ -568,7 +556,7 @@ export function planProviders(harness: HarnessId | undefined): readonly PlanProv
 export const WINDLASS_MODEL_SPELLING: ModelSpelling = { bare: "openai", qualified: WINDLASS_KEY_PROVIDERS };
 
 /** How an agent spells a model; Windlass's for none, as a row that records no agent is Windlass's. */
-export const spellingOf = (agent: HarnessId | undefined): ModelSpelling =>
+const spellingOf = (agent: HarnessId | undefined): ModelSpelling =>
 	machineHarness(agent)?.modelSpelling ?? WINDLASS_MODEL_SPELLING;
 
 /** A model id split at its first `/`: `openrouter/vendor/id` is OpenRouter's `vendor/id`. A bare id has no provider. */
@@ -628,23 +616,15 @@ const inFamily = (id: string, family: string, families: NonNullable<ModelSpellin
 
 /**
  * The spelling an agent runs for a canonical model: the first of `agentModelIds` that `offered` lists (the agent's
- * list for the account or the machine), else `default`. An agent that runs families (Claude Code) runs the family of
- * a full id its list lacks only where that family name runs that very id now (`anthropic/claude-sonnet-5-5` runs
- * `sonnet`; `anthropic/claude-sonnet-4-5` runs nothing): a family name never swaps in another version.
+ * list for the account or the machine), else `default`. Only that exact id: Claude Code's family name never stands in
+ * for a full id its list lacks.
  */
 export function runnableModelId(
 	agent: HarnessId | undefined,
 	canonical: string | null | undefined,
 	{ offered, order }: { offered: readonly string[]; order?: PayOrder },
 ): string {
-	const ids = agentModelIds(agent, canonical, order);
-	const { families } = spellingOf(agent);
-	const family = (id: string) => Object.keys(families?.runs ?? {}).find(name => families?.runs[name] === id);
-	return (
-		ids.find(id => offered.includes(id)) ??
-		ids.flatMap(id => family(id) ?? []).find(name => offered.includes(name)) ??
-		"default"
-	);
+	return agentModelIds(agent, canonical, order).find(id => offered.includes(id)) ?? "default";
 }
 
 /** The saved key a model runs on: its one provider's, or the provider the id names for an agent that names its keys' models `provider/model`. */
@@ -1020,9 +1000,8 @@ export function hostedCatalog(
 		checkedAt = Math.max(checkedAt ?? at, at);
 		const { families } = spellingOf(harness);
 		if (families) {
-			// A key's full id offers its family, which is what the agent runs (`runnableModelId`).
-			for (const family of Object.keys(families.runs))
-				if (offered.some(id => inFamily(id, family, families))) ids.add(family);
+			// A key's full id offers its family name, the agent's own id for the family's current model.
+			for (const family of families.names) if (offered.some(id => inFamily(id, family, families))) ids.add(family);
 			continue;
 		}
 		let models = offered;

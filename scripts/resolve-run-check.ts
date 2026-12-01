@@ -194,15 +194,15 @@ test("what pays follows Pay with, and spelling follows what pays: a plan's model
 });
 
 test("no substitution: a saved or chosen model the agent can't run is refused, saying to pick another", () => {
-	// Claude Code runs a family name for a full id its list lacks only where the name runs that very version now.
-	const family = ran(decide({ account: { harness: "claude", model: "anthropic/claude-opus-5-5" } }));
-	assert.deepEqual([family.model, family.payer], ["opus", "key anthropic"]);
-	// An older Opus is never run as `opus`, the current one: refused like any model the agent can't run.
-	refused(
-		decide({ account: { harness: "claude", model: "anthropic/claude-opus-4-1" } }),
-		"bad_model",
-		/^Claude Opus 4\.1 isn't offered to Claude Code on Hosted.*Pick another model\.$/,
-	);
+	// Claude Code runs a full id only where its list names it: `opus` never stands in for a saved Opus, whatever version.
+	for (const model of ["anthropic/claude-opus-5-5", "anthropic/claude-opus-4-1"])
+		refused(
+			decide({ account: { harness: "claude", model } }),
+			"bad_model",
+			/^Claude Opus (4\.1|5\.5) isn't offered to Claude Code on Hosted.*Pick another model\.$/,
+		);
+	// Its own id runs.
+	assert.equal(ran(decide({ account: { harness: "claude", model: "anthropic/opus" } })).model, "opus");
 	// OpenCode doesn't list the saved Opus: refused, though the Anthropic key would pay for its default.
 	const anthropic = accountOf(paying(["anthropic"], []));
 	const opus: RunContext = { account: { harness: "opencode", model: "anthropic/claude-opus-4-1" } };
