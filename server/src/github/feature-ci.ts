@@ -53,6 +53,18 @@ export async function hasPushCiAt(
 	sha: string,
 	branches: string[],
 ): Promise<boolean> {
+	return (await branchesWithoutPushCi(app, token, owner, repo, sha, branches)).size === 0;
+}
+
+/** Which of `branches` no CI reports pushes to, as the workflows at `sha` (or an outside CI seen before) say. */
+export async function branchesWithoutPushCi(
+	app: GithubApp,
+	token: string,
+	owner: string,
+	repo: string,
+	sha: string,
+	branches: string[],
+): Promise<Set<string>> {
 	const root = "/repos/" + owner + "/" + repo;
 	const auth = { bearer: token };
 	const missing = new Set(branches);
@@ -73,7 +85,7 @@ export async function hasPushCiAt(
 				throw error;
 			}
 			for (const branch of missing) if (workflowReportsPush(source, branch)) missing.delete(branch);
-			if (!missing.size) return true;
+			if (!missing.size) return missing;
 		}
 		if (!list.next) break;
 	}
@@ -98,11 +110,11 @@ export async function hasPushCiAt(
 					r.app?.slug && r.app.slug !== "github-actions" && !ownApp(r.app, app.settings) && r.conclusion === "success",
 			)
 		)
-			return true;
+			return new Set();
 		const status = await app.call({ path: path + "/status", auth, what: "look for external push statuses" });
-		if ((record(status.body).statuses as { state: string }[]).some(s => s.state === "success")) return true;
+		if ((record(status.body).statuses as { state: string }[]).some(s => s.state === "success")) return new Set();
 	}
-	return false;
+	return missing;
 }
 
 /**

@@ -926,7 +926,10 @@ if (!only.length || only.some(name => name.startsWith("orchestrator"))) {
 						v => v.question?.kind === "plan_approval",
 					);
 					const q = page.question!;
-					assert(!q.approvalBlock && q.choices.some(c => c.id === "approve"), "A plan with no push CI was blocked.");
+					assert(
+						q.choices.some(c => c.id === "approve"),
+						"A plan with no push CI was blocked.",
+					);
 					await user.actOnItem({ id: feature.id, action: { kind: "approve_plan", version: page.plan!.version } });
 					const opened = await untilItem(user, feature.id, "the feature branch to open", v =>
 						said(v).some(line => line.startsWith("This repository's CI does not run on pushes to windlass/**")),

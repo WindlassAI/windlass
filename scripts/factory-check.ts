@@ -22,6 +22,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import type { AgentReport } from "../server/src/agent-publish.js";
 import type {
+	ChoiceId,
 	ItemReview,
 	ReviewRecommendation,
 	UsageNumbers,
@@ -29,6 +30,7 @@ import type {
 	VerifiedCheck,
 } from "../server/src/contract.js";
 import type { CiReading } from "../server/src/github/ci.js";
+import type { SourceBinding } from "../server/src/sources/types.js";
 import type {
 	Effect,
 	Fact,
@@ -3685,6 +3687,42 @@ drive("manually retrying does not reset the automatic allowance", newItem(), [
 	}
 }
 
+// A review of a claim of no change has no pull request: its delivery is taken with its claim, and only with one.
+{
+	const { deliveryOf } = await import("../server/src/actors/session-inbox.js");
+	const checkout = {
+		round: 1,
+		task: { title: "t", body: "b", acceptance: [], base: "main" },
+		pr: null,
+		head: H(9),
+		baseSha: H(9),
+		previousHead: null,
+		verdictId: "k",
+		verdictWords: "w",
+		records: [],
+		filings: 3,
+		earlier: [],
+		report: null,
+	};
+	const delivery = (given: object) =>
+		deliveryOf({
+			key: "k",
+			itemId: "i_1",
+			title: "t",
+			text: "",
+			agent: null,
+			maxSteps: 5,
+			fetchBase: null,
+			checkout: given,
+		});
+	expect(
+		"a claim review with no pull request is delivered with its claim",
+		delivery({ ...checkout, claim: "Already done." })?.checkout?.pr === null,
+	);
+	expect("a review with no pull request and no claim is refused", delivery(checkout) === null);
+	expect("a pull request review still needs a positive number", delivery({ ...checkout, pr: 0, claim: "x" }) === null);
+}
+
 const usage = (left: number): UsageNumbers => ({
 	at: T0,
 	day: "2026-11-19",
@@ -3994,20 +4032,182 @@ const claimed: Row[] = [
 		},
 	},
 ];
-drive("no change needed, and the second agent agrees: the item ends done without a change", reviewerOn(), [
+const { itemUpdates } = await import("../server/src/sources/updates.js");
+const { sourceEffects } = await import("../server/src/sources/effects.js");
+/** What the item's trackers are sent for a step: a GitHub issue, Linear, Jira and Slack, each bound. */
+const trackerWrites = (before: FactoryItem, next: FactoryItem, fact: { kind: string }) =>
+	sourceEffects(
+		{
+			bindings: (["github", "linear", "jira", "slack"] as const).map(
+				source => ({ ref: { source }, extra: {} }) as unknown as SourceBinding,
+			),
+		},
+		itemUpdates(before, next, fact as never),
+		next,
+		{ url: "u" },
+	).map(e => [e.kind, "key" in e ? e.key : "", "to" in e ? e.to : ""].join(":"));
+const finishes = (writes: string[]) =>
+	writes.filter(
+		w => w === "linear_write:complete:" || w.startsWith("jira_comment:move:done") || w.startsWith("issue_close"),
+	);
+const claimQuestion = (o: Outcome, first: ChoiceId, text: RegExp) =>
+	holds(
+		o.item.question?.kind === "no_change_claim" &&
+			o.item.question.choices[0]?.id === first &&
+			o.item.question.choices.some(c => c.id === "accept_no_change") &&
+			o.item.question.choices.some(c => c.id === "again") &&
+			text.test(o.item.question.text) &&
+			o.item.question.text.endsWith(`Why: ${noChangeReason}`),
+		`the person decides, with the reason: ${o.item.question?.choices.map(c => c.id)} ${o.item.question?.text}`,
+	);
+let agreedAt: FactoryItem | null = null;
+const agreed: Row = {
+	fact: claimFiling("approve"),
+	state: "waiting",
+	wait: "person",
+	effects: ["ask"],
+	also: o => {
+		agreedAt = o.item;
+		return claimQuestion(
+			o,
+			"accept_no_change",
+			/^The agent found the task needed no change, and a second agent agreed\./,
+		);
+	},
+};
+drive(
+	"no change needed, and the second agent agrees: the person accepts and it ends done without a change",
+	reviewerOn(),
+	[
+		...claimed,
+		{
+			...agreed,
+			also: o => {
+				const asked = agreed.also!(o);
+				if (asked) return asked;
+				// Two agents alone move no tracker.
+				const before = { ...o.item, state: "working", question: null } as FactoryItem;
+				return holds(
+					!finishes(trackerWrites(before, o.item, { kind: "review_ended" })).length,
+					"a tracker moved on agents' say-so",
+				);
+			},
+		},
+		{
+			fact: answer("accept_no_change"),
+			state: "done",
+			effects: [],
+			also: o => {
+				const writes = trackerWrites(agreedAt!, o.item, { kind: "answer" });
+				return holds(
+					o.item.pr === null &&
+						statusLine(statusOf(o.item), githubPlace, "") ===
+							"Done without a change: the agent found the task needed none, and it was accepted." &&
+						o.events.some(e => /You accepted that the task needed no change/.test(e.said)) &&
+						finishes(writes).join() === "issue_close:close:,linear_write:complete:,jira_comment:move:done:done" &&
+						writes.includes("slack_write:" + `${o.item.id}:done:${o.item.revision}` + ":"),
+					`accepted: ${statusLine(statusOf(o.item), githubPlace, "")}; ${writes.join(" ")}`,
+				);
+			},
+		},
+	],
+);
+drive("no change needed, the second agent agrees, and the person has the agent work on it", reviewerOn(), [
 	...claimed,
+	agreed,
 	{
-		fact: claimFiling("approve"),
-		state: "done",
-		effects: [],
+		fact: answer("again", { note: "Negative zero is still wrong." }),
+		state: "working",
+		effects: ["deliver", "check_turn"],
 		also: o =>
 			holds(
-				o.item.pr === null &&
-					statusLine(statusOf(o.item), githubPlace, "") ===
-						"Done without a change: the agent found the task needed none, and a second agent agreed." &&
-					o.events.some(e => /agrees that the task needs no change/.test(e.said)),
-				`ended without a change: ${statusLine(statusOf(o.item), githubPlace, "")}`,
+				o.item.run?.step.kind === "implement" &&
+					/Negative zero is still wrong/.test(effect(o, "deliver")?.text ?? "") &&
+					effect(o, "deliver")?.to !== "review",
+				"the builder works on the task with the person's note",
 			),
+	},
+]);
+drive(
+	"no change needed, and the second agent requests changes without a blocking one: they go to the builder",
+	reviewerOn(),
+	[
+		...claimed,
+		{
+			fact: k =>
+				({
+					...(claimFiling("changes_requested")(k) as object),
+					review: {
+						...filing("changes_requested", k.key),
+						verdictId: k.key,
+						head: BASE_TIP,
+						base: BASE_TIP,
+						blocks: [
+							{ kind: "summary", text: "Reviewed." },
+							{
+								kind: "finding",
+								id: "r1.f1",
+								root: "r1.f1",
+								severity: "minor",
+								title: "Rename",
+								text: "x",
+								at: [],
+								refs: [],
+							},
+						],
+					},
+				}) as never,
+			state: "working",
+			effects: ["deliver", "check_turn"],
+			also: o =>
+				holds(o.item.run?.step.kind === "review_fix" && o.item.state !== "done", "a rejection is not agreement"),
+		},
+	],
+);
+drive("no change needed, and the second agent needs the person: they decide, with the reason", reviewerOn(), [
+	...claimed,
+	{
+		fact: claimFiling("needs_person"),
+		state: "waiting",
+		wait: "person",
+		effects: ["ask"],
+		also: o => claimQuestion(o, "again", /the second agent needs you to decide/),
+	},
+]);
+drive("no change needed, with second reviews off: the person decides, with the reason", newItem(), [
+	{ fact: () => ({ kind: "start", by: "person:u1" }), state: "queued", effects: ["deliver", "check_turn"] },
+	{ fact: started(), state: "working", effects: ["check_turn"] },
+	{
+		fact: claimTurn(),
+		state: "waiting",
+		wait: "person",
+		effects: ["ask"],
+		also: o => claimQuestion(o, "accept_no_change", /Second reviews are off, so nobody checked it\./),
+	},
+]);
+drive("no change needed, and the reviewer is refused: the person decides, with the reason", reviewerOn(), [
+	...claimed,
+	{
+		fact: endReview({
+			outcome: "error",
+			refused: "the branch main no longer contains the commit the claim was made at",
+		}),
+		state: "waiting",
+		wait: "person",
+		effects: ["ask"],
+		also: o =>
+			claimQuestion(o, "accept_no_change", /No second agent could check it: the branch main no longer contains/),
+	},
+]);
+drive("no change needed, and the reviewer files nothing readable: the person decides, with the reason", reviewerOn(), [
+	...claimed,
+	{ fact: endReview(), state: "working", effects: ["deliver", "check_turn"] },
+	{
+		fact: endReview(),
+		state: "waiting",
+		wait: "person",
+		effects: ["ask"],
+		also: o => claimQuestion(o, "accept_no_change", /The reviewer did not file a review the platform could read/),
 	},
 ]);
 drive("no change needed, and the second agent disagrees: its findings go to the builder", reviewerOn(), [
@@ -4042,8 +4242,8 @@ drive("no change needed, and the second agent disagrees: its findings go to the 
 		effects: ["ask"],
 		also: o =>
 			holds(
-				o.item.question?.kind === "review_question" && o.item.question.choices.some(c => c.id === "again"),
-				"the person decides",
+				o.item.question?.kind === "no_change_claim" && o.item.question.choices[0]?.id === "again",
+				"the person decides, and having the agent work on it comes first",
 			),
 	},
 ]);

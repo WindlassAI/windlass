@@ -690,6 +690,8 @@ export type StepFact =
 			noPartCi?: true;
 			/** With `pushCi` false: whether the repository has saved checks. */
 			savedChecks?: boolean;
+			/** With `pushCi` false: GitHub would not show the repository's CI setup, so push CI is unknown. */
+			pushCiUnread?: true;
 			at: number;
 			key: string;
 			head: string;
@@ -839,6 +841,8 @@ export type StepFact =
 	/** `prHead`: the commit the pull request's branch is at, as GitHub said it with the reading; null when it did not. */
 	| {
 			kind: "ci_read";
+			/** A feature with no push CI: whether the repository has saved checks now, for its handover's words. */
+			savedChecks?: boolean;
 			basePassed?: boolean;
 			featureHead?: string;
 			repo?: string;

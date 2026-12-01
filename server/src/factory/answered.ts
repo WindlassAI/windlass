@@ -33,6 +33,7 @@ export const CHOICES: Record<ChoiceId, string> = {
 	update_feature: "Update the feature",
 	update_from_base: "Update from the base branch and run CI again",
 	give_up: "Give up",
+	accept_no_change: "Accept: no change needed",
 	add_secret: "Add it and continue",
 	without_secret: "Continue without it",
 	fix: "Have the agent change it",

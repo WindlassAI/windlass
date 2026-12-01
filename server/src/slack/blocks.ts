@@ -97,12 +97,12 @@ const PLAN_KINDS: ReadonlySet<string> = new Set(["plan_approval", "replan_approv
 export const slackMayAnswerPlan = (question: ItemQuestion): boolean =>
 	PLAN_KINDS.has(question.kind) && !question.secret && !question.asked;
 /**
- * What Slack offers of the choices the web shows. An approval the web holds back (open plan questions, an
- * approval block) is not offered at all.
+ * What Slack offers of the choices the web shows. An approval the web holds back (open plan questions) is not
+ * offered at all.
  */
 export function slackChoices(question: ItemQuestion, plan?: FeaturePlan | null): ItemQuestion["choices"] {
 	return question.choices.filter(
-		choice => slackMayAnswer(question, choice.id) && !(plan && approvalHeld(plan, question, choice.id)),
+		choice => slackMayAnswer(question, choice.id) && !(plan && approvalHeld(plan, choice.id)),
 	);
 }
 
@@ -328,7 +328,6 @@ export function planPost(
 		blocks.push(labelled("Budget", upTo.charAt(0).toUpperCase() + upTo.slice(1)));
 	}
 	if (question.criticReason) blocks.push(note(question.criticReason));
-	if (!open.length && question.approvalBlock) blocks.push(note(question.approvalBlock));
 	return { brief, full: { text, blocks } };
 }
 

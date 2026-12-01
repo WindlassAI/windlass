@@ -6,7 +6,6 @@ import type {
 	FeaturePlanEdit,
 	FinalIntegration,
 	ItemBudget,
-	ItemQuestion,
 	MergeStep,
 	PlanSubtask,
 	SubtaskAgent,
@@ -120,19 +119,15 @@ export function openPlanQuestions(
 }
 
 /**
- * Whether `choice` may not approve `plan` from `question` yet: the item page disables it and Slack leaves it out.
- * Every approval waits for the plan's questions. The approval block (the feature's CI) holds the feature's own
- * approval, for which one implementer is offered instead, unless one implementer is what the question approves.
+ * Whether `choice` may not approve `plan` yet: the item page disables it and Slack leaves it out. Every approval waits
+ * for the plan's questions.
  */
 export function approvalHeld(
 	plan: Pick<FeaturePlan, "questions">,
-	question: Pick<ItemQuestion, "kind" | "approvalBlock">,
 	choice: string,
 	drafts?: Readonly<Record<string, string>>,
 ): boolean {
-	if (!APPROVALS.has(choice)) return false;
-	if (openPlanQuestions(plan, drafts).length) return true;
-	return !!question.approvalBlock && (choice === "approve" || question.kind === "single_suggested");
+	return APPROVALS.has(choice) && openPlanQuestions(plan, drafts).length > 0;
 }
 
 export function approvalText(plan: FeaturePlan): string {

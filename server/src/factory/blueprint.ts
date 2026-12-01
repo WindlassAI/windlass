@@ -153,7 +153,7 @@ import {
 	turnBudgetStop,
 	withNote,
 } from "./change.js";
-import { NO_PART_CI, NO_PUSH_CI, ciProgress, conflictPlan, featureCiBranch, rerunKey } from "./ci-reading.js";
+import { NO_PART_CI, ciProgress, conflictPlan, featureCiBranch, noPushCiWords, rerunKey } from "./ci-reading.js";
 import {
 	approveFeature,
 	cancelActive,
@@ -177,6 +177,7 @@ import {
 } from "./feature-flow.js";
 import {
 	AUTO_MERGE_REMOVED,
+	acceptNoChange,
 	autoMergeHandedOver,
 	fixAfterReview,
 	keptReview,
@@ -1005,7 +1006,7 @@ function stepFact(c: Change, fact: StepFact): boolean {
 				c.item.head = fact.head;
 				if (fact.pushCi === false) {
 					c.item.noPushCi = { savedChecks: fact.savedChecks === true };
-					c.say(NO_PUSH_CI);
+					c.say(noPushCiWords({ savedChecks: fact.savedChecks === true, unread: fact.pushCiUnread }));
 				} else {
 					if (fact.noPartCi) c.say(NO_PART_CI);
 					if (!fact.waitForCiOnEachPart) c.item.featureCi = { head: fact.head, since: c.at };
@@ -2156,7 +2157,7 @@ function takeChoice(
 		case "update_from_base":
 			return updateFromBase(c);
 		case "ci_alone":
-			if (!item.parent || !run.ci || run.ci.head !== item.head || !isSha(run.ci.head)) return false;
+			if (!item.parent || item.joinOnGate || !run.ci || run.ci.head !== item.head || !isSha(run.ci.head)) return false;
 			run.ci.ciAlone = true;
 			run.ci.last = null;
 			run.ci.since = c.at;
@@ -2276,6 +2277,10 @@ function takeChoice(
 				c.say("The work is pushed as it is, to be handed over.");
 				publish(c);
 			} else return false;
+			break;
+		case "accept_no_change":
+			if (question.kind !== "no_change_claim") return false;
+			acceptNoChange(c);
 			break;
 		case "fix":
 			if (question.kind !== "review_question" || !resumeWithNote) return false;

@@ -129,12 +129,11 @@ export function PlanQuestion({
 	const busy = acting.busy !== null;
 	const single = view.question.kind === "single_suggested";
 	const replan = view.question.kind === "replan_approval";
-	const ciBlock = view.question.approvalBlock;
 	const question = view.question;
 	const offered = (id: string) => question.choices.some(choice => choice.id === id);
 	const canApprove = offered(single ? "run_single" : "approve");
-	// The rule Slack reads too: open questions and the approval block hold an approval back.
-	const held = (id: string) => approvalHeld(plan, question, id, review.answers);
+	// The rule Slack reads too: open questions hold an approval back.
+	const held = (id: string) => approvalHeld(plan, id, review.answers);
 	const refused = review.refusal;
 	const unplaceable = single
 		? []
@@ -201,13 +200,7 @@ export function PlanQuestion({
 					</span>
 				</p>
 			) : null}
-			{ciBlock && (
-				<p className="callout callout-warn" role="status">
-					<WarnIcon />
-					<span>{ciBlock}</span>
-				</p>
-			)}
-			{refused && refused !== ciBlock ? (
+			{refused ? (
 				<div className="callout callout-bad plan-refused" role="alert">
 					<WarnIcon />
 					<span>{refused}</span>

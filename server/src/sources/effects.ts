@@ -10,6 +10,7 @@ import type { BindingOf, SourceId } from "./types.js";
 import type { EndNote, NoticeKind } from "./issue.js";
 import type { LinearChange } from "./linear.js";
 import type { ItemUpdate } from "./updates.js";
+import { endedUnchanged } from "./wording.js";
 
 export type LinearEffect = { kind: "linear_write" } & LinearChange;
 /**
@@ -31,6 +32,11 @@ export type IssueEffect =
 	| { kind: "feedback_ack"; key: string }
 	| { kind: "issue_comment"; key: "link"; revision: number; note?: EndNote }
 	| { kind: "issue_notice"; key: string; notice: NoticeKind; question?: string; note?: EndNote }
+	/**
+	 * Closes the issue as completed when its item ended done with no pull request, as its person accepted (`no_change_claim`):
+	 * a merged pull request closes it on its own, and Linear and Jira move to their done states either way.
+	 */
+	| { kind: "issue_close"; key: "close" }
 	| { kind: "register_issue"; key: string };
 export type SourceEffect = LinearEffect | JiraEffect | SlackEffect | IssueEffect;
 
@@ -91,6 +97,7 @@ function issueEffects(
 				effects.push({ kind: "issue_notice", key: `ready:${next.revision}`, notice: "ready" });
 			else if (update.kind === "failed")
 				effects.push({ kind: "issue_notice", key: `failed:${next.revision}`, notice: "failed", ...note });
+			else if (update.kind === "done" && endedUnchanged(next)) effects.push({ kind: "issue_close", key: "close" });
 		}
 	if (registers && updates.some(update => update.kind === "reopened" && update.from === "failed"))
 		effects.push({ kind: "register_issue", key: String(next.revision) });
@@ -149,8 +156,7 @@ function linearEffects({ updates, next }: Rendering): LinearEffect[] {
 /** The code-host issue's status and notices (`issueEffects`) as Jira comments, and the issue's status moves. */
 function jiraEffects(rendering: Rendering): JiraEffect[] {
 	const effects: JiraEffect[] = issueEffects(rendering, { registers: false }, false).flatMap((effect): JiraEffect[] => {
-		const note = effect.kind !== "feedback_ack" &&
-			effect.kind !== "register_issue" &&
+		const note = (effect.kind === "issue_comment" || effect.kind === "issue_notice") &&
 			effect.note && { note: effect.note };
 		if (effect.kind === "issue_comment")
 			return [{ kind: "jira_comment", write: "status", key: "status", revision: effect.revision, ...note }];

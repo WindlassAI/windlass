@@ -355,13 +355,17 @@ If you or another repository writer pushes while the item is working or waiting,
 
 #### When the agent finds nothing to change
 
-An agent that changes nothing on a single item, before it has pushed anything, can say why in its report (`no_change_needed`): that the task is already done or needs no change, and what it checked. Then the item does not retry or ask you. A second agent checks the claim at the base branch's current commit, with no pull request: it reads the task, checks the code and runs what it needs, then reads the agent's reason.
+An agent that changes nothing on a single item, before it has pushed anything, can say why in its report (`no_change_needed`): that the task is already done or needs no change, and what it checked. Then the item does not retry. A second agent checks the claim at the commit the base branch was at when the agent said it, with no pull request (a later push to the branch does not stop it): it reads the task, checks the code and runs what it needs, then reads the agent's reason. Agents never end the item on their own: you decide.
 
-- **It agrees**: the item ends **Done without a change**. Its page shows the agent's reason under **Why no change is needed**, with the review. Slack and the issue say "Done without a change: the agent found the task needed none, and a second agent agreed."
-- **It finds work still to do**: its findings go to the agent, as after any review. If the agent then changes something, its commit is checked, pushed and reviewed as usual. If it says again that nothing needs changing, the second agent checks once more, and if it still disagrees the item asks you.
-- **It needs you**, or nobody can check the claim (second reviews are off, or the review could not run): the item asks you, with the agent's report.
+- **It agrees**: the item asks you, with the agent's reason: "The agent found the task needed no change, and a second agent agreed." **Accept: no change needed** ends it **Done without a change**: a Linear issue moves to its completed state, a Jira issue to Done, and a GitHub issue is closed as completed, as a merged pull request would have closed it. Slack and the issue say "Done without a change: the agent found the task needed none, and it was accepted." **Have the agent work on it** sends it back to the agent with your note.
+- **It finds work still to do** (it asks for changes, blocking or not): its findings go to the agent, as after any review. If the agent then changes something, its commit is checked, pushed and reviewed as usual. If it says again that nothing needs changing, the second agent checks once more, and if it still disagrees the item asks you.
+- **It needs you**, or nobody can check the claim (second reviews are off, the reviewer was refused or filed nothing the platform could read, or the commit could not be checked out): the item asks you, with the agent's reason, and offers **Accept: no change needed** besides having the agent work on it.
+
+The agent's reason shows on the item's page under **Why no change is needed** only for a turn that changed nothing; a turn that changed files is handled as any other, and its reason is dropped.
 
 Without a reason in the report, or when the platform could not read the base branch's commit, a turn that changed nothing is tried once more, then the item asks you, and its question shows what the report said.
+
+GitLab items and the parts of a feature are not covered: a turn of theirs that changed nothing is tried once more, then the item asks you.
 
 On a feature, blocking findings start a fix part on the feature branch. After it joins, CI and the whole-feature review run again. Repeated findings or two completed review fixes bring the choice to you: try another fix, hand over with changes requested, or give up.
 

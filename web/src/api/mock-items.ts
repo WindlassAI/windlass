@@ -1639,10 +1639,51 @@ function seeds(state: MockItemsState, at: number, machines: MachineSummary[] | n
 		},
 	];
 
+	// A builder that found nothing to change, a second agent that agreed: the person decides (review-flow.ts `askClaim`).
+	// Last, and filed before every other seed, so that each keeps its place: seeded usage follows the order (`withSeededUsage`).
+	const noChangeClaim: Seed = {
+		n: 209,
+		title: "Accept negative amounts in the converter",
+		body: "The converter should accept negative amounts and keep their sign.",
+		on: HARBOR,
+		state: "waiting",
+		// The oldest seed: the items are sorted newest first before their usage is seeded by place.
+		filed: 40_000,
+		question: {
+			kind: "no_change_claim",
+			text: "The agent found the task needed no change, and a second agent agreed.\nWhy: convert() already keeps the sign: src/convert.ts line 12 takes Math.abs only for the rounding step, and the test 'negative amounts' in convert.test.ts passes.",
+			choices: [
+				...choices("accept_no_change"),
+				{ id: "again", label: "Have the agent work on it, with your note" },
+				...choices("give_up"),
+			],
+			asked: 41,
+		},
+		run: {
+			n: 1,
+			started: 79,
+			stopReason: null,
+			rounds: { plan: 0, gate: 0, ci: 0, conflict: 0 },
+			step: { n: 2, kind: "review", started: 60 },
+		},
+		events: [
+			[79, "Started.", undefined, true],
+			[78, "The turn started.", [1, 1, "implement"]],
+			[
+				60,
+				"The agent changed nothing and says the task needs no change. A second agent checks that at 4e1f2a9.",
+				[1, 1, "implement"],
+			],
+			[42, "The second agent agrees that the task needs no change. It goes to you to accept.", [1, 2, "review"]],
+			[41, "Asked: The agent found the task needed no change, and a second agent agreed.", [1, 2, "review"]],
+		],
+		spent: { tokens: 410_000, turns: 2, activeSeconds: 22 * 60, hostedSeconds: 22 * 60 },
+	};
+
 	if (state === "none" || state === "loading" || state === "failed" || state === "off") return [];
 	if (state === "few" || state === "features") return all.filter(seed => [3, 18, 21, 22, 24].includes(seed.n));
-	if (state === "many") return [...all, ...onMachines(), ...manyEnded()];
-	return [...all, ...onMachines()];
+	if (state === "many") return [...all, ...onMachines(), ...manyEnded(), noChangeClaim];
+	return [...all, ...onMachines(), noChangeClaim];
 
 	/** Ended items of a long-used factory: done mostly, some failed or cancelled, one every few hours, the oldest weeks ago. */
 	function manyEnded(): Seed[] {
