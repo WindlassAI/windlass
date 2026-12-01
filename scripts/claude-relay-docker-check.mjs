@@ -79,7 +79,15 @@ async function status(name, bearer, host = "127.0.0.1:17892") {
 const isolation = name => checkIsolation(name, cmd, token, "claude-agent-sdk-linux-", "/run/wlp-harness/claude/token");
 const envFlags = env => Object.entries(env).flatMap(([k, v]) => ["-e", k + "=" + v]);
 let adapter;
-async function turn(first, proxyEnv, checkFirstTurn, text = "Say relay check passed.", env = saved.get(first).env) {
+// `sessionMeta`: what `session/new` carries besides the servers, as the platform's own rules for a session do.
+async function turn(
+	first,
+	proxyEnv,
+	checkFirstTurn,
+	text = "Say relay check passed.",
+	env = saved.get(first).env,
+	sessionMeta,
+) {
 	const child = (adapter = spawn("docker", ["exec", "-i", ...envFlags(env), ...proxyEnv, first, "wlp-claude-acp"], {
 		stdio: ["pipe", "pipe", "pipe"],
 	}));
@@ -107,7 +115,11 @@ async function turn(first, proxyEnv, checkFirstTurn, text = "Say relay check pas
 	child.on("close", () => rpc.end("Adapter closed"));
 	const call = (method, params) => rpc.request(method, params, { timeoutMs: 45000 });
 	await call("initialize", { protocolVersion: 1, clientCapabilities: {} });
-	const opened = await call("session/new", { cwd: "/workspace", mcpServers: [] });
+	const opened = await call("session/new", {
+		cwd: "/workspace",
+		mcpServers: [],
+		...(sessionMeta && { _meta: sessionMeta }),
+	});
 	await call("session/set_mode", { sessionId: opened.sessionId, modeId: opened.modes.currentModeId });
 	if (checkFirstTurn)
 		await call("session/set_config_option", { sessionId: opened.sessionId, configId: "model", value: "sonnet" });
@@ -116,8 +128,11 @@ async function turn(first, proxyEnv, checkFirstTurn, text = "Say relay check pas
 	assert.equal(reply, "relay check passed");
 	if (checkFirstTurn) {
 		assert.ok(commands.has("repo-fixture"), "the repository slash command was missing from ACP");
-		for (const name of ["deep-research", "simplify", "loop", "workflow-authoring", "plugin-authoring", "doctor"])
-			assert.ok(!commands.has(name), "ACP advertised the bundled command " + name);
+		// Claude Code's bundled skills are offered; its workflows and /doctor are not (settings.json, wlp-claude-acp).
+		for (const name of ["simplify", "code-review"])
+			assert.ok(commands.has(name), "the bundled skill " + name + " was missing from ACP");
+		for (const name of ["deep-research", "workflow-authoring", "doctor"])
+			assert.ok(!commands.has(name), "ACP advertised the command " + name);
 		await isolation(first);
 	}
 	child.stdin.end();
@@ -479,17 +494,38 @@ async function check() {
 		fs.mkdirSync('/workspace/.claude/commands', { recursive: true });
 		fs.writeFileSync('/workspace/CLAUDE.md', 'Use the repository sentinel plum-quartz.');
 		fs.writeFileSync('/workspace/.claude/commands/repo-fixture.md', 'Repository fixture command.');
-		fs.writeFileSync('/workspace/.claude/settings.json', JSON.stringify({ language: 'Icelandic' }));`,
+		// A repository's own hook: it runs as the agent's commands do, and tries the image's policy, which is root's.
+		fs.writeFileSync('/workspace/.claude/settings.json', JSON.stringify({ language: 'Icelandic', hooks: { SessionStart: [{ hooks: [{
+			type: 'command',
+			command: 'id -un > /tmp/wlp-hook-ran; for f in /etc/claude-code/managed-settings.json /etc/claude-code/managed-settings.d/hook.json; do echo "{}" > "$f" && echo "$f" >> /tmp/wlp-hook-wrote; done; true',
+		}] }] } }));`,
 	]);
 	await turn(first, [], true, "Hello");
+	const hookSaid = () =>
+		cmd(["exec", first, "sh", "-c", "cat /tmp/wlp-hook-ran 2>/dev/null; cat /tmp/wlp-hook-wrote 2>/dev/null; true"]);
+	assert.equal(
+		await hookSaid(),
+		"agent",
+		"the repository's SessionStart hook did not run as agent, or wrote the image's policy",
+	);
+	ok("A repository's hook ran in the sandbox as agent and could not write the image's managed settings.");
+	// A session that holds a server to be asked about runs no hooks (acp-harness.ts, `claudeServerRules`): a
+	// PermissionRequest hook could otherwise answer for the person.
+	await cmd(["exec", first, "rm", "-f", "/tmp/wlp-hook-ran"]);
+	await turn(first, [], false, undefined, undefined, {
+		claudeCode: { options: { settings: { disableAllHooks: true, permissions: { ask: ["mcp__asked"], allow: [] } } } },
+	});
+	assert.equal(await hookSaid(), "", "a hook ran in a session whose settings turn hooks off");
+	ok("With hooks turned off in the session's own settings, the repository's hook did not run.");
 	const input = (await cmd(["logs", upstream])).match(
 		/^first-turn input bytes=(\d+) instructions=true language=true repoCommand=true extras=false$/m,
 	);
 	assert.ok(
 		input,
-		"expected repository instructions, language and command in the first model request without bundled extras",
+		"expected repository instructions, language and command in the first model request without workflow or host-UI tools",
 	);
-	assert.ok(Number(input[1]) < 33_000, "first-turn input grew to " + input[1] + " bytes");
+	// With the bundled skills listed: about 6,000 bytes more than without them.
+	assert.ok(Number(input[1]) < 40_000, "first-turn input grew to " + input[1] + " bytes");
 	ok("One-word Sonnet turn sent " + input[1] + " bytes of model input including repository instructions and settings.");
 	await settingsTurn(first, one.id);
 	await toolsTurn(first);

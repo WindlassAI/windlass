@@ -2480,6 +2480,7 @@ async function ownServersCheck(
 						claudeCode: {
 							options: {
 								settings: {
+									disableAllHooks: true,
 									permissions: {
 										ask: ["mcp__asked"],
 										allow: ["mcp__apply", "mcp__External", "mcp__tracker", "mcp__docs"],

@@ -309,13 +309,16 @@ interface AcpQuirks {
  * Claude Code's permission rules for the person's servers, as settings of the session's own
  * (`_meta.claudeCode.options.settings`, which claude-agent-acp 0.109.0 hands to the CLI as its flag settings). An ask
  * rule is asked about in every mode, bypassPermissions too, with no "always" among the answers, and is read before
- * any allow rule, whichever settings file holds that one: a repository's cannot answer for the person.
+ * any allow rule, whichever settings file holds that one: a repository's cannot answer for the person. A hook
+ * could (a `PermissionRequest` hook lets a call that would be asked about run), so a session that holds a server to
+ * be asked about runs no hooks: `disableAllHooks` here outranks a repository's and the home's settings.
  */
 const claudeServerRules = (ask: readonly string[], unasked: readonly string[]): Fields => ({
 	_meta: {
 		claudeCode: {
 			options: {
 				settings: {
+					...(ask.length > 0 && { disableAllHooks: true }),
 					permissions: {
 						ask: ask.map(n => `mcp__${n}`),
 						allow: unasked.map(n => `mcp__${n}`),

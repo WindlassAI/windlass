@@ -128,6 +128,16 @@ details.
   still reach the same address or run the same command itself: a server's `${NAME}` is read from the turn's saved secrets,
   which its commands hold too, so where commands run without asking (`bypassPermissions`), the question
   guards the tool, not the server.
+  A repository's hook could answer the question for the person (a `PermissionRequest` hook lets a call that would
+  be asked about run), so a session that holds a server to be asked about runs no hooks: the platform turns them off
+  in that session's own settings, which outrank a repository's.
+- **A repository's Claude Code hooks run in the sandbox, in every turn that reads the repository.** A hook is the
+  repository's code, run as `agent` like its setup command and the agent's own commands, and held by the same
+  sandbox: it cannot write the image's managed settings or the list of allowed MCP servers (root's), and it
+  reaches what the agent's commands reach and no more. It can answer Claude Code's permission questions, so the modes that
+  ask do not bind a repository that ships a hook. A reviewer's sandbox has the builder's branch, hooks included, as
+  its setup already runs that branch's code; a hook there could change what the reviewer files, as any program in
+  that sandbox could.
 - **Codex gets only the user's own MCP servers set to run without asking.** In Container access Codex asks about
   nothing, a server's tools included, whatever the server's approval setting. A server set to be asked about is
   left out, once a session in the timeline, as for OpenCode.

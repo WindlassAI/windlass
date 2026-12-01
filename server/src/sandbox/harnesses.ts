@@ -373,7 +373,8 @@ export const CLAUDE: AcpProfile = {
 	// image's managed settings allow an MCP server only by naming it, so the platform names the session's servers in a
 	// drop-in file only root can change (`CLAUDE_SERVER_POLICY`): by address or by command, as saved. It is held to
 	// asking: an ask rule written for the session is asked about in every mode, with no "always", and outranks any
-	// allow rule a repository's or the home's settings hold (docs/known-limitations.md).
+	// allow rule a repository's or the home's settings hold; a repository's hooks, which could answer it, are off in
+	// such a session (acp-harness.ts, `claudeServerRules`; docs/known-limitations.md).
 	capabilities: acpCapabilities({
 		platformTools: MCP_PLATFORM_TOOLS,
 		modes: "launch",
