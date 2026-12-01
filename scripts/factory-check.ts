@@ -3897,6 +3897,51 @@ drive("an answer to another question is ignored, and the person's note goes with
 	},
 ]);
 
+// The report is not read for "no change needed": the turn is retried once, then the person is asked, whatever it says.
+const noChangeReport = "No change needed: add() already handles negative numbers, and its test covers them.";
+drive("a builder whose report says no change is needed is still retried once, then asks", newItem(), [
+	{ fact: () => ({ kind: "start", by: "person:u1" }), state: "queued", effects: ["deliver", "check_turn"] },
+	{ fact: started(), state: "working", effects: ["check_turn"] },
+	{
+		fact: ended("succeeded", PASSED, { changes: false, report: noChangeReport }),
+		state: "working",
+		effects: ["deliver", "check_turn"],
+		also: o => holds(o.item.question === null, "the first no-change turn is retried without asking"),
+	},
+	{
+		fact: ended("succeeded", PASSED, { changes: false, report: noChangeReport }),
+		state: "waiting",
+		wait: "person",
+		effects: ["ask"],
+		also: o =>
+			holds(
+				o.item.question?.kind === "no_change" &&
+					o.item.question.text === "The agent ended its turn without changing anything." &&
+					!o.item.question.text.includes("already handles"),
+				"the question does not carry the report's reason",
+			),
+	},
+]);
+
+// GitHub keeps a push with no checks "pending" when one of the last default-branch commits had CI (github/ci.ts
+// `recentDefaultBranchCi`). Nothing in the factory ends that wait: only a workflow GitHub reports in progress has a limit.
+drive("a push with no checks, read as pending, waits with no deadline", newItem(), [
+	...begun,
+	{ fact: published(H(1)), state: "waiting", wait: "ci", effects: ["verified_check", "poll_ci"] },
+	{
+		fact: ci(H(1), { ...ciRead([]), state: "pending" }, null),
+		after: 48 * 60 * MINUTE,
+		state: "waiting",
+		wait: "ci",
+		effects: ["poll_ci"],
+		also: o =>
+			holds(
+				o.item.question === null && o.item.wait?.sentence === `Waiting for CI to start on ${H(1).slice(0, 7)}.`,
+				`two days later it still waits, asking nothing: ${o.item.wait?.sentence}`,
+			),
+	},
+]);
+
 drive("CI cannot be read for lack of permission", newItem(), [
 	...begun,
 	{ fact: published(H(1)), state: "waiting", wait: "ci", effects: ["verified_check", "poll_ci"] },
@@ -5746,6 +5791,24 @@ const pushedRun = (head: string) => [
 	assert.ok(!effect(revised.last, "deliver"));
 	const failed = walk(critic.item, [finish("approve", [], "error")]);
 	assert.equal(failed.item.question?.kind, "plan_approval");
+	// The critic is Windlass on Hosted. Where nothing pays for Windlass its launch is refused (user.ts
+	// `internalPlanCritic` → `makeSession`) and the plan goes to the owner with the refusal as the only reason.
+	const unpaidCritic = "Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key on Connections.";
+	const refused = walk(critic.item, [
+		{
+			kind: "review_ended",
+			outcome: "error",
+			said: null,
+			refused: unpaidCritic,
+			review: null,
+			spend: { tokens: 0, hostedSeconds: 0 },
+		},
+	]);
+	assert.equal(refused.item.question?.kind, "plan_approval");
+	assert.equal(refused.item.question?.criticReason, unpaidCritic);
+	assert.ok(refused.item.question?.text.startsWith(unpaidCritic + "\n"));
+	assert.ok(refused.item.question?.choices.some(c => c.id === "approve"));
+	expect("an unpaid critic hands the plan to the owner, saying only what to connect", true);
 	assert.equal(start(plan, false).item.question?.kind, "plan_approval");
 	for (const proposal of [
 		{ ...plan, subtasks: ["a", "b", "c", "d"].map(key => part(key, 1000)) },
