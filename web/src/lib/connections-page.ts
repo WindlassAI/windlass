@@ -173,8 +173,10 @@ function accountDefault(where: PayPlace, inputs: ConnectionInputs): string | und
 	if (!inputs.canConnectChatgpt) return undefined;
 	const narrowed = narrowingChoice(inputs.payWith, DEFAULT_AGENT);
 	const keys = narrowed === "plan" ? [] : inputs.keys.filter(one => one.ok);
+	// A plan that stopped working pays for no turn: its list gives way to the keys' (`modelsOf`).
+	const stopped = inputs.plans.plans.some(plan => plan.provider === "openai" && plan.ok && plan.health === "invalid");
 	const list =
-		unpaidPlanModels(inputs.plans.allowed, where === "machine", keys, false, true, narrowed) ??
+		unpaidPlanModels(inputs.plans.allowed, where === "machine", keys, stopped, true, narrowed) ??
 		(inputs.chatgpt ? null : windlassModels(standInModels("signed-out"), keys));
 	return list?.defaultModel;
 }

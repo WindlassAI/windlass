@@ -233,16 +233,20 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	expect(row("plan-openai")?.querySelector(".conn-limit-note")?.textContent).toBe(
 		"When Windlass runs, at its limit, items wait for the reset and a session's prompt is turned away until then.",
 	);
-	expect(card.querySelector("label[for='pay-codex-with']")?.textContent).toBe("When Codex runs: pay with");
-	const meaning = () => card.querySelector(".conn-pay-meaning")?.textContent;
-	expect(meaning()).toBe(
-		"When Codex runs, at the plan's limit, items wait and offer your key and sessions ask you first.",
+	// The row is led by its agent, under its plan's heading; the labels name no agent.
+	expect(card.querySelector(".conn-pay-agent")?.textContent).toBe("Codex");
+	expect(card.getAttribute("aria-label")).toBe("Codex");
+	expect(card.closest(".conn-pay-plan")?.querySelector(".conn-pay-head")?.textContent).toMatch(
+		/^ChatGPT plan.*ada@example\.com.*OpenAI key …1234$/,
 	);
+	expect(card.querySelector("label[for='pay-codex-with']")?.textContent).toBe("Pay with");
+	const meaning = () => card.querySelector(".conn-pay-meaning")?.textContent;
+	expect(meaning()).toBe("At the plan's limit, items wait and offer your key and sessions ask you first.");
 	const limited = card.querySelector<HTMLButtonElement>("#pay-codex-limited")!;
 	expect(limited.disabled).toBe(false);
 	await chooseOption(limited, "key");
 	await settle();
-	expect(meaning()).toBe("When Codex runs, at the plan's limit, items and sessions switch to your OpenAI key.");
+	expect(meaning()).toBe("At the plan's limit, items and sessions switch to your OpenAI key.");
 	await chooseOption(card.querySelector<HTMLButtonElement>("#pay-codex-with")!, "plan");
 	await settle();
 	// Plan only: the limit choice no longer applies, but the one saved can still go back to the default.
@@ -263,7 +267,7 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	).rejects.toMatchObject({ reason: "bad_input" });
 });
 
-it("gives Windlass the Pay with card the other agents have, and shows an account that ran on its key as Key only", async () => {
+it("gives Windlass the Pay with row the other agents have, each row led by its agent under its plan's heading", async () => {
 	client = createMockClient({ pace: 0, machine: "none", chatgpt: true, keys: "openai" });
 	render("/connections#pay-windlass");
 	await settle();
@@ -271,38 +275,42 @@ it("gives Windlass the Pay with card the other agents have, and shows an account
 	const payWith = () => host.querySelector<HTMLButtonElement>("#pay-windlass-with")!;
 	const meaning = () => card().querySelector(".conn-pay-meaning")?.textContent;
 	// No choice saved: the plan first, the key as the fallback at the plan's limit.
-	expect(card().querySelector("label[for='pay-windlass-with']")?.textContent).toBe("When Windlass runs: pay with");
+	expect(card().querySelector(".conn-pay-agent")?.textContent).toBe("Windlass");
+	expect(card().querySelector("label[for='pay-windlass-with']")?.textContent).toBe("Pay with");
 	expect(payWith().dataset.value).toBe("plan-then-key");
-	expect(meaning()).toBe(
-		"When Windlass runs, at the plan's limit, items wait and offer your key and sessions ask you first.",
-	);
+	expect(meaning()).toBe("At the plan's limit, items wait and offer your key and sessions ask you first.");
 	expect(runLine()).toMatch(/^Windlass on .+, paid by your ChatGPT plan/);
 	// Codex, on the same plan, keeps a card and a choice of its own.
 	expect(host.querySelector<HTMLElement>("#pay-codex-with")?.dataset.value).toBe("plan-then-key");
 	await chooseOption(payWith(), "key");
 	await settle();
-	expect(meaning()).toBe("When Windlass runs, only your OpenAI key pays. The plan is not used.");
+	expect(meaning()).toBe("Only your OpenAI key pays. The plan is never used, so its limit changes nothing.");
 	expect(runLine()).toMatch(/^Windlass on .+, paid by your OpenAI key\.$/);
 	expect(host.querySelector<HTMLElement>("#pay-codex-with")?.dataset.value).toBe("plan-then-key");
 	await chooseOption(payWith(), "plan");
 	await settle();
 	expect(meaning()).toBe(
-		"When Windlass runs, only the plan pays. At its limit, items wait for the reset and a session's prompt is turned away until then.",
+		"Only the plan pays. At its limit, items wait for the reset and a session's prompt is turned away until then.",
 	);
 	expect(runLine()).toMatch(/^Windlass on .+, paid by your ChatGPT plan\.$/);
 
-	// An account whose saved Windlass model is its OpenAI key's, from before Windlass had the choice: Key only is
-	// its current choice, shown and changeable, and its work keeps running on the key.
+	// Three agents on two plans: each plan is named once, with its account and key, and each row by its agent.
 	act(() => root.unmount());
-	client = createMockClient({ pace: 0, machine: "none", chatgpt: true, keys: "openai", keyPick: true });
-	render("/connections#pay-windlass");
+	client = createMockClient({ pace: 0, machine: "none", chatgpt: true, keys: true, claudePlan: true });
+	render("/connections");
 	await settle();
-	expect(payWith().dataset.value).toBe("key");
-	expect(runLine()).toMatch(/^Windlass on .+, paid by your OpenAI key\.$/);
-	// Without both a plan and a key, the same saved model changes nothing.
-	act(() => root.unmount());
-	client = createMockClient({ pace: 0, machine: "none", keys: "openai", keyPick: true });
-	expect((await client.user(ada).payWith()).find(one => one.harness === "windlass")?.updatedAt).toBeNull();
+	const plans = [...host.querySelectorAll<HTMLElement>("#connections-pay .conn-pay-plan")];
+	expect(plans.map(plan => plan.querySelector(".conn-pay-head .conn-limit-name")?.textContent)).toEqual([
+		"ChatGPT plan",
+		"Claude plan",
+	]);
+	expect(plans.map(plan => [...plan.querySelectorAll(".conn-pay-agent")].map(name => name.textContent))).toEqual([
+		["Windlass", "Codex"],
+		["Claude Code"],
+	]);
+	expect(plans[0]?.querySelectorAll(".conn-pay-head .conn-pay-what")).toHaveLength(1);
+	expect(plans[0]?.querySelector(".conn-pay-head .conn-pay-what")?.textContent).toMatch(/Plus.*OpenAI key …/);
+	expect(plans[0]?.querySelectorAll(".conn-pay .conn-pay-what")).toHaveLength(0);
 });
 
 it("pays as the saved Pay with choice says: a Claude plan and a key, key only, Claude Code chosen", async () => {
@@ -337,7 +345,7 @@ it("pays as the saved Pay with choice says: a Claude plan and a key, key only, C
 	// The saved choice is not the default, so the card stays to undo it.
 	expect(host.querySelector("#pay-claude-with")?.getAttribute("data-value")).toBe("key");
 	expect(host.querySelector("#pay-claude .conn-pay-meaning")?.textContent).toBe(
-		"When Claude Code runs, only your Anthropic key pays. The plan is not used.",
+		"Only your Anthropic key pays. The plan is never used, so its limit changes nothing.",
 	);
 });
 

@@ -452,10 +452,7 @@ test("the ChatGPT sign-in pays for Windlass where the user may pay with it: laun
 		credentials: [{ provider: "openai" as const, checkedAt: 1, models: ["gpt-5.5"] }],
 		chatgpt: signIn(true, false),
 	};
-	// Plan first, then key: the key's version of the plan's model pays, as its turn decides; a model no key offers
-	// is refused with what the keys can do.
-	assert.equal(said(launch(withKey, "session", "gpt-5.5")), "yes");
-	assert.match(said(launch(withKey, "session", "gpt-6")), /or choose a model of one of your keys\.$/);
+	assert.match(said(launch(withKey, "session", "gpt-5.5")), /or choose a model of one of your keys\.$/);
 	assert.equal(said(launch(withKey, "session", "openai/gpt-5.5")), "yes");
 	// The turn says what launch says, from the same credentials (agent-session.ts asks `windlassRefusal`).
 	assert.equal(
@@ -507,7 +504,7 @@ test("the ChatGPT sign-in pays for Windlass where the user may pay with it: laun
 		"Your ChatGPT plan isn't enabled for hosted runs on this account. Add a key on Connections.",
 	);
 	assert.equal(
-		noMachines(withKey, "gpt-6"),
+		noMachines(withKey, "gpt-5.5"),
 		"Your ChatGPT plan isn't enabled for hosted runs on this account. Choose a model of one of your keys.",
 	);
 	// On their machine the ChatGPT plan may pay for Windlass, so it is offered there.

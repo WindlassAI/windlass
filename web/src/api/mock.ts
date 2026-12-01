@@ -15,7 +15,6 @@ import {
 import { cleanDefaults, DefaultsProblem } from "../../../server/src/repository-defaults";
 import { changedPlace, changesPlace, placeProblem, savedPlace } from "../../../server/src/factory/default-place";
 import {
-	keptKeyPick,
 	listedPaying,
 	narrowingChoice,
 	PAY_WITH_HARNESSES,
@@ -308,12 +307,6 @@ export interface MockOptions {
 	keys?: boolean | ModelProvider;
 	/** Starts the user with each plan agent's Pay with set to "Key only" or "Plan only" (`?paywith=key|plan`). */
 	payWith?: "key" | "plan";
-	/**
-	 * Starts the user as an account that ran Windlass on its OpenAI key before Pay with decided for it (`?keypick=1`):
-	 * its saved model is the key's, and with a ChatGPT plan and an OpenAI key it reads as "Key only" (the server's
-	 * `keepKeyPicks`).
-	 */
-	keyPick?: boolean;
 	/** Starts the user with a Claude plan connected (`?claudePlan=1`). */
 	claudePlan?: boolean;
 	/** Starts the user signed in to ChatGPT (`?chatgpt=1`). */
@@ -1585,20 +1578,6 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			if (options.payWith && kind === "user")
 				for (const harness of PAY_WITH_HARNESSES)
 					world.payWith.set(harness, { harness, payWith: options.payWith, whenLimited: null, updatedAt: realNow() });
-			if (options.keyPick && kind === "user") {
-				const model = `openai/${MODELS[0]}`;
-				world.account.defaults = { model, updatedAt: realNow() - 30 * 24 * HOUR };
-				const connected = {
-					plans: plansOf(world).map(plan => plan.provider),
-					keys: [...world.account.providers.keys()],
-				};
-				for (const harness of PAY_WITH_HARNESSES) {
-					// The saved model is the account's, for the agent on the account's models (the server reads whose it is).
-					const models = harness === DEFAULT_AGENT ? [model] : [];
-					const payWith = world.payWith.has(harness) ? null : keptKeyPick(harness, connected, models);
-					if (payWith) world.payWith.set(harness, { harness, payWith, whenLimited: null, updatedAt: realNow() });
-				}
-			}
 			if (!options.fresh) seed(world);
 			// The items, each with its agent session, are there with the agents (`seedItemSession`).
 			items.prepare(auth);

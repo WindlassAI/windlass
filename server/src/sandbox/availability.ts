@@ -412,7 +412,9 @@ function windlassPayer(credentials: Credentials, model: string | undefined): Ref
 			? !!offers && windlassKeyModel(model, offers) !== null
 			: keyModels;
 	const rule = payWithFor(credentials.payWith ?? [], DEFAULT_AGENT, "item", key);
-	if (payerUnder(rule, chatgpt && !provider, key)) return null;
+	// Only a named model of the plan's needs the key to stand in for the plan (`keyStandsIn`): a key's own model is the
+	// key's, and with none named either pays for its own.
+	if (payerUnder(model && !provider ? rule : { payWith: rule.payWith }, chatgpt && !provider, key)) return null;
 	const stopped = !provider && credentials.chatgptStopped;
 	// A saved "Key only" or "Plan only" that leaves nothing is the cause, as for any agent a plan pays for.
 	const narrowed = narrowingChoice(credentials.payWith, DEFAULT_AGENT);

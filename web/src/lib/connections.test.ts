@@ -712,7 +712,7 @@ describe("what a plan's limit does, in the card's words", () => {
 		// Windlass has the same choices: only its key, or only its plan.
 		const keyOnly = choose("windlass", "key");
 		expect(limitMeaning(keyOnly, "windlass", row({ ...withKey, payWith: keyOnly }), "Windlass", now)).toBe(
-			"When Windlass runs, only your OpenAI key pays. The plan is not used.",
+			"When Windlass runs, only your OpenAI key pays. The plan is never used, so its limit changes nothing.",
 		);
 		const windlassPlan = choose("windlass", "plan");
 		expect(limitMeaning(windlassPlan, "windlass", row({ ...withKey, payWith: windlassPlan }), "Windlass", now)).toBe(

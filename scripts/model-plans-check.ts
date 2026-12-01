@@ -753,7 +753,11 @@ test("Windlass's turn pays as Pay with decides, hosted behind WLP_PLAN_USERS and
 	const { PAY_ONCE_TABLE, turnPayer } = await import("../server/src/actors/user-payer.js");
 	const a = account("plan-check-a"),
 		off = account("plan-check-off");
+	// A deployment with machines: a refusal offers one where the plan pays only there.
+	const machines = config.machines;
+	(config as { machines: unknown }).machines = {};
 	t.after(() => {
+		(config as { machines: unknown }).machines = machines;
 		a.sql.close();
 		off.sql.close();
 	});
@@ -819,15 +823,17 @@ test("Windlass's turn pays as Pay with decides, hosted behind WLP_PLAN_USERS and
 	};
 	const turn = resolver(a, "plan-check-a");
 	const byKey = { model: "openai/gpt-5.5", key: { provider: "openai", generation: "key-g" } };
-	// No plan connected: plan first, then key, so the OpenAI key pays with its version of the model, where plans are on
-	// for the account and where they are off. A model no key offers is refused with what to connect.
-	assert.deepEqual(await turn("gpt-5.5"), byKey);
-	assert.deepEqual(await resolver(off, "plan-check-off")("gpt-5.5"), byKey);
+	// No plan connected and no choice saved: a plan model is refused in the launch check's sentence, and the key is
+	// not charged by itself (pay-with.ts `keyStandsIn`); "use my key" this once pays with the key's version of it.
 	await assert.rejects(
-		turn("gpt-6"),
-		refused("Connect your ChatGPT plan or add a key on Connections to run Windlass here."),
+		turn("gpt-5.5"),
+		refused(
+			"Nothing connected can pay for gpt-5.5 with Windlass. Connect your ChatGPT plan on Connections, or choose a model of one of your keys.",
+		),
 		"no plan connected",
 	);
+	assert.deepEqual(await turn("gpt-5.5", {}, undefined, true), byKey);
+	assert.deepEqual(await resolver(off, "plan-check-off")("gpt-5.5", {}, undefined, true), byKey);
 	await writeChatgptSignIn(a.context.db, { sealed: "sealed-1", generation: "g1", shortNoted: false });
 	const plan = { provider: "openai", plan: true, generation: "g1" };
 	assert.deepEqual(await turn("gpt-5.5"), { model: "gpt-5.5", key: plan });
@@ -873,10 +879,19 @@ test("Windlass's turn pays as Pay with decides, hosted behind WLP_PLAN_USERS and
 	await savePayWith(a.context.db, { harness: "windlass", payWith: "key", whenLimited: null });
 	assert.deepEqual(await turn("gpt-5.5", desk), byKey);
 	await savePayWith(a.context.db, { harness: "windlass", payWith: "plan-then-key", whenLimited: null });
-	// A plan that stopped working pays for nothing, on a machine as on Hosted: the key does.
+	// A plan that stopped working pays for nothing, on a machine as on Hosted. With no choice saved the turn is
+	// refused with the reconnect sentence; with "Plan first, then key" saved by the person, the key pays.
 	a.sql.prepare("UPDATE model_plan SET health = ?").run(JSON.stringify({ health: "invalid" }));
+	a.sql.exec("DELETE FROM pay_with");
+	const stopped = refused(
+		"Your ChatGPT plan stopped working: the provider refused it twice in a row. Reconnect it on Connections, or choose a model of one of your keys.",
+	);
+	await assert.rejects(turn("gpt-5.5", desk), stopped);
+	await assert.rejects(turn("gpt-5.5"), stopped);
+	await savePayWith(a.context.db, { harness: "windlass", payWith: "plan-then-key", whenLimited: null });
 	assert.deepEqual(await turn("gpt-5.5", desk), byKey);
 	assert.deepEqual(await turn("gpt-5.5"), byKey);
+	a.sql.exec("DELETE FROM pay_with");
 	a.sql.exec("UPDATE model_plan SET health = NULL");
 	await writeChatgptSignIn(a.context.db, { sealed: "sealed-2", generation: "g2", shortNoted: false });
 	await assert.rejects(
@@ -884,12 +899,30 @@ test("Windlass's turn pays as Pay with decides, hosted behind WLP_PLAN_USERS and
 		/The plan for this turn changed or was removed/,
 	);
 
-	// Off for an account (`WLP_PLAN_USERS`): its sign-in is still there, but no hosted Windlass turn pays with it; its
-	// key still does, and a model the key lacks is refused without offering a plan it may not use here.
+	// Off for an account that never connected the plan: it hears what pays for the model, as at launch, not that a plan is
+	// off, and is not offered a plan it may not use here.
 	const offTurn = resolver(off, "plan-check-off");
+	await assert.rejects(
+		offTurn("gpt-5.5"),
+		refused(
+			"Nothing connected can pay for gpt-5.5 with Windlass. Choose a model of one of your keys, or connect your ChatGPT plan and run Windlass on your own machine.",
+		),
+	);
+	// Off for an account: its sign-in is still there, but no hosted Windlass turn pays with it; its key still does.
 	await writeChatgptSignIn(off.context.db, { sealed: "sealed-off", generation: "g1", shortNoted: false });
-	assert.deepEqual(await offTurn("gpt-5.5"), byKey);
-	await assert.rejects(offTurn("gpt-6"), refused("Add a key on Connections to run Windlass here."));
+	// It hears what the launch check says to the same account: the plan is off here, and its key's models would do.
+	const planOff = refused(
+		"Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or choose a model of one of your keys.",
+	);
+	await assert.rejects(offTurn("gpt-5.5"), planOff);
+	await assert.rejects(offTurn("gpt-5.5", {}, { model: "gpt-5.5" }), planOff);
+	// The turn's sentence is the launch check's, from the same rows.
+	await assert.rejects(
+		offTurn("gpt-5.5"),
+		refused(
+			windlassRefusal(windlassCredentials(await readPaying(off.context.db, "plan-check-off"), false, true), "gpt-5.5")!,
+		),
+	);
 	// Launched on Hosted with no model named, it runs its key's model: there the sign-in counts as signed out, so the
 	// account's default is the key's (`modelsOf` with the place), and what launch judges is what runs.
 	const { modelsOf } = await import("../server/src/actors/user/signin.js");

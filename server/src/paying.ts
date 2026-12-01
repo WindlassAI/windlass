@@ -182,15 +182,14 @@ function fromTurn(
 	answer: TurnPayerAnswer,
 ): Paying {
 	const { decision, ref, rule, key, plan } = answer;
+	// A backup pays by itself once the plan cannot; a key offered only at the limit is not one.
+	const backs = rule.payWith === "plan-then-key" && !rule.keyAtLimitOnly && key;
 	if ("pay" in decision && ref) {
 		const pays = { provider: ref.provider, ...(ref.plan && { plan: true as const }) };
-		const backup = ref.plan && rule.payWith === "plan-then-key" && key ? { backup: key.provider } : {};
-		return { pays, ...backup };
+		return { pays, ...(ref.plan && backs && { backup: key.provider }) };
 	}
-	if ("wait" in decision) {
-		const backup = rule.payWith === "plan-then-key" && key ? { backup: key.provider } : {};
-		return { waits: decision.wait.sentence, plan: plan ?? "openai", ...backup };
-	}
+	if ("wait" in decision)
+		return { waits: decision.wait.sentence, plan: plan ?? "openai", ...(backs && { backup: key.provider }) };
 	if ("ask" in decision) return { asks: decision.ask.sentence };
 	const refused = "refuse" in decision ? decision.refuse : "Nothing can pay for this turn.";
 	return { refused, at: "turn", cause: causeOf(account, agent, model, onMachine, rule) };

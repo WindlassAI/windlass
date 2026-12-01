@@ -38,6 +38,7 @@ import {
 	machineHarness,
 	planAllowedAt,
 	planProviders,
+	usesAccountModels,
 	windlassKeyModel,
 	windlassProvider,
 } from "./sandbox/harnesses.js";
@@ -97,45 +98,6 @@ export async function savePayWith(db: DefaultsDb, patch: PayWithPatch, now = Dat
 }
 
 /**
- * The choice an account keeps that saved none for `harness` and whose saved models (the account's, its repositories'
- * and its items') name a key's (`provider/…`) though a plan of that provider is connected too: "Key only". Before
- * Pay with decided for such an agent, that model ran on the key. Null: the default stands.
- */
-export function keptKeyPick(
-	harness: HarnessId,
-	connected: { plans: readonly string[]; keys: readonly string[] },
-	models: readonly (string | null)[],
-): PayWith | null {
-	const both = planProviders(harness).filter(p => connected.plans.includes(p) && connected.keys.includes(p));
-	return models.some(model => both.some(p => p === windlassProvider(model ?? undefined))) ? "key" : null;
-}
-
-/**
- * Once per account, the first time this build opens it (the user actor's migration): saves `keptKeyPick` for each
- * plan agent with no saved choice. The table records that it ran, so a model picked later, the plan's or a key's,
- * changes no choice.
- */
-export async function keepKeyPicks(db: DefaultsDb, now = Date.now()): Promise<void> {
-	const [ran] = await db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'key_picks_read'");
-	if (ran) return;
-	await db.execute("CREATE TABLE key_picks_read (at INTEGER NOT NULL)");
-	const providers = async (table: string) =>
-		(await db.execute<{ provider: string }>(`SELECT provider FROM ${table}`)).map(row => row.provider);
-	const connected = { plans: await providers("model_plan"), keys: await providers("model_provider") };
-	const saved = await db.execute<{ harness: string | null; model: string | null }>(
-		`SELECT json_extract(settings, '$.harness') AS harness, json_extract(settings, '$.model') AS model FROM repository_defaults
-		UNION ALL SELECT json_extract(summary, '$.agent.harness'), json_extract(summary, '$.agent.model') FROM items`,
-	);
-	const chosen = (await db.execute<{ harness: string }>("SELECT harness FROM pay_with")).map(row => row.harness);
-	for (const harness of PAY_WITH_HARNESSES) {
-		if (chosen.includes(harness)) continue;
-		const models = saved.filter(row => (row.harness ?? DEFAULT_AGENT) === harness).map(row => row.model);
-		const payWith = keptKeyPick(harness, connected, models);
-		if (payWith) await savePayWith(db, { harness, payWith, whenLimited: null }, now);
-	}
-}
-
-/**
  * Whether a plan can pay for a turn of `harness` on `model`: any model of an agent a plan pays for, except one that
  * names its key's provider (`provider/…`), which only that key runs.
  */
@@ -143,10 +105,28 @@ export function planPays(harness: HarnessId | undefined, model?: string): boolea
 	return PAY_WITH_HARNESSES.includes(harness ?? DEFAULT_AGENT) && !windlassProvider(model);
 }
 
-/** Pay with as `decidePayer` applies it. */
+/**
+ * Pay with as `decidePayer` applies it. `keyAtLimitOnly`: under "Plan first, then key" the key pays only at the plan's
+ * limit (asked for, offered on the item's banner, or "use my key"), never by itself where the plan cannot pay at all
+ * (`keyStandsIn`).
+ */
 export interface PayRule {
 	payWith: PayWith;
 	whenLimited: WhenLimited;
+	keyAtLimitOnly?: true;
+}
+
+/**
+ * Whether, under "Plan first, then key", the key pays by itself where the plan cannot pay at all: none is connected,
+ * it stopped working, or it may not pay at this place (`WLP_PLAN_USERS`). A choice the person saved says so. With none
+ * saved, it does for an agent whose models are its own; for an agent on the account's models (its list offers the
+ * keys' models beside the plan's, so a plan model was picked as the plan's) the turn is refused, as it was before
+ * that agent had the choice.
+ *
+ * OWNER DECISION PENDING: to let the key pay automatically for every agent, return true here.
+ */
+export function keyStandsIn(choices: readonly PayWithChoice[], harness: HarnessId): boolean {
+	return !usesAccountModels(harness) || choices.some(one => one.harness === harness && one.updatedAt !== null);
 }
 
 /**
@@ -165,7 +145,11 @@ export function payWithFor(
 	// Key only: the plan never pays, so its limit never matters. Plan only: the key is never used, nor offered.
 	// Without a saved key there is nothing to switch to or ask about.
 	if (choice.payWith !== "plan-then-key" || !hasKey) return { payWith: choice.payWith, whenLimited: "wait" };
-	return { payWith: choice.payWith, whenLimited: choice.whenLimited ?? WHEN_LIMITED_DEFAULTS[origin] };
+	return {
+		payWith: choice.payWith,
+		whenLimited: choice.whenLimited ?? WHEN_LIMITED_DEFAULTS[origin],
+		...(!keyStandsIn(choices, harness) && { keyAtLimitOnly: true as const }),
+	};
 }
 
 /**
@@ -174,10 +158,14 @@ export function payWithFor(
  * nothing. The one answer launch (`availability`; a machine's listing, `listedPaying`), plan approval (which asks
  * `availability`) and the turn's start (`decidePayer`) give.
  */
-export function payerUnder(rule: Pick<PayRule, "payWith">, plan: boolean, key: boolean): "plan" | "key" | null {
+export function payerUnder(
+	rule: Pick<PayRule, "payWith" | "keyAtLimitOnly">,
+	plan: boolean,
+	key: boolean,
+): "plan" | "key" | null {
 	if (rule.payWith === "key") return key ? "key" : null;
 	if (plan) return "plan";
-	return rule.payWith === "plan-then-key" && key ? "key" : null;
+	return rule.payWith === "plan-then-key" && !rule.keyAtLimitOnly && key ? "key" : null;
 }
 
 /** The Pay with choice the person saved for `harness` where it narrows what pays: "key" only or "plan" only; else null. */
@@ -272,6 +260,8 @@ export interface PayerInput {
 	keyMessage: string;
 	/** The sentence when "Plan only" finds no plan. Absent: the generic one. */
 	planMessage?: string;
+	/** The sentence when the plan stopped working and nothing else pays. Absent: the generic one. */
+	stoppedMessage?: string;
 	/** Where the sentences send the person (`OnPage`). Absent: Connections. */
 	on?: OnPage;
 	at: number;
@@ -316,7 +306,8 @@ export function decidePayer(input: PayerInput): PayerDecision {
 	const pays = payerUnder(rule, !!plan && !stopped, hasKey);
 	if (pays === "key") return { pay: "key" };
 	if (pays === null) {
-		if (stopped && rule.payWith !== "key") return { refuse: `${planStopped(name)} ${reconnect(on)}` };
+		if (stopped && rule.payWith !== "key")
+			return { refuse: input.stoppedMessage ?? `${planStopped(name)} ${reconnect(on)}` };
 		if (rule.payWith === "plan")
 			return { refuse: input.planMessage ?? `Connect your plan${page(on)} to run this agent here.` };
 		return { refuse: input.keyMessage };
@@ -377,6 +368,11 @@ export interface TurnPayerAsk {
 	filer?: ItemFiler;
 	/** The person chose the key for this one turn. */
 	keyOnce: boolean;
+	/**
+	 * Why nothing the account connected pays for this turn, in the launch check's sentence for the same state
+	 * (availability.ts `windlassRefusal`), where the launch has one: the turn then says what the launch says.
+	 */
+	unpaid?: string;
 	on?: OnPage;
 }
 
@@ -431,7 +427,11 @@ export function turnPayerDecision(context: TurnPayerContext, ask: TurnPayerAsk):
 	const capped = !!machineHarness(harness);
 	const provider = planProviders(harness)[0] ?? null;
 	const plan = provider && planPays(harness, model) ? (context.plans.get(provider) ?? null) : null;
-	const rule = payWithFor(context.choices, harness, origin, key !== null);
+	const chosen = payWithFor(context.choices, harness, origin, key !== null);
+	// A model only its key runs is the key's: nothing stands in for a plan there (`keyStandsIn`).
+	const rule: PayRule = planPays(harness, model)
+		? chosen
+		: { payWith: chosen.payWith, whenLimited: chosen.whenLimited };
 	// A saved "Key only" or "Plan only" that leaves nothing is the cause, and the sentence names it.
 	const narrowed = narrowingChoice(context.choices, harness);
 	const decision = decidePayer({
@@ -449,16 +449,18 @@ export function turnPayerDecision(context: TurnPayerContext, ask: TurnPayerAsk):
 		filer: ask.filer,
 		keyOnce: ask.keyOnce,
 		// The agent's plan is offered only where it may pay at this place (a ChatGPT plan on a machine always may).
+		...(ask.unpaid && { stoppedMessage: ask.unpaid }),
 		keyMessage:
-			narrowed === "key"
+			ask.unpaid ??
+			(narrowed === "key"
 				? payWithLine(harness, "key", on)
 				: hostedKeyMessage(
 						harness,
 						model,
 						provider ? planAllowedAt(provider, ask.plansAllowed, ask.onMachine) : ask.plansAllowed,
 						on,
-					),
-		...(narrowed === "plan" && { planMessage: payWithLine(harness, "plan", on) }),
+					)),
+		...(narrowed === "plan" && { planMessage: ask.unpaid ?? payWithLine(harness, "plan", on) }),
 		on,
 		at: context.at,
 	});

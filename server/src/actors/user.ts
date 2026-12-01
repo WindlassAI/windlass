@@ -230,7 +230,7 @@ import { AccountModels, MODELS_TABLE, checkItemEffort, chosenModel, standInModel
 import { modelProviderActions } from "../credentials/keys.js";
 import { CREDENTIAL_TABLES, credentialActions } from "../credentials/index.js";
 import { type Connections, connectedDefault } from "../sandbox/connected-default.js";
-import { PAY_WITH_TABLE, PayWithProblem, keepKeyPicks, payWithPatchOf, readPayWith, savePayWith } from "../pay-with.js";
+import { PAY_WITH_TABLE, PayWithProblem, payWithPatchOf, readPayWith, savePayWith } from "../pay-with.js";
 import { PAY_ONCE_TABLE, type PayerAnswer, turnPayer, useKeyOnce } from "./user-payer.js";
 import { planReading, relaySeenOf } from "../credentials/plan-health.js";
 import { MODEL_PLAN_COLUMNS, moveSignInToPlan, observePlan, planStatuses } from "../credentials/plans.js";
@@ -2294,7 +2294,6 @@ export const user = actor({
 			await moveWindlassLimits(db);
 			await billingTables(db);
 			await db.execute(IMPORT_HOLD_TABLE);
-			await keepKeyPicks(db);
 		},
 	}),
 
