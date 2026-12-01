@@ -1255,6 +1255,7 @@ export function ask(
 		| "inherited"
 		| "criticReason"
 		| "criticFindings"
+		| "claim"
 	> &
 		Recovery = {},
 ): void {

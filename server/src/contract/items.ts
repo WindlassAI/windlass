@@ -339,7 +339,15 @@ export interface ItemQuestion {
 	};
 	/** An `out_of_memory` question's next hosted size: what "Go on in a larger sandbox" makes. */
 	largerSize?: HostedSize;
+	/**
+	 * A `no_change_claim`'s claim: the builder's reason (untrusted builder text, like `asked`) and whether a second agent
+	 * agreed with it, disputed it, or nobody checked it.
+	 */
+	claim?: { reason: string; checked: ClaimCheck };
 }
+
+/** Whether a second agent agreed that a task needs no change, disputed it, or nobody checked it. */
+export type ClaimCheck = "agreed" | "disputed" | "unchecked";
 
 /** An entry of an item's log, oldest first: every change of the item, and what caused it. */
 export interface ItemEvent {

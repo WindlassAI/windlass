@@ -23,6 +23,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { AgentReport } from "../server/src/agent-publish.js";
 import type {
 	ChoiceId,
+	ClaimCheck,
 	ItemReview,
 	ReviewRecommendation,
 	UsageNumbers,
@@ -4050,10 +4051,13 @@ const finishes = (writes: string[]) =>
 	writes.filter(
 		w => w === "linear_write:complete:" || w.startsWith("jira_comment:move:done") || w.startsWith("issue_close"),
 	);
-const claimQuestion = (o: Outcome, first: ChoiceId, text: RegExp) =>
+const claimQuestion = (o: Outcome, first: ChoiceId, text: RegExp, checked: ClaimCheck) =>
 	holds(
 		o.item.question?.kind === "no_change_claim" &&
 			o.item.question.choices[0]?.id === first &&
+			o.item.question.recommended === first &&
+			o.item.question.claim?.checked === checked &&
+			o.item.question.claim.reason === noChangeReason &&
 			o.item.question.choices.some(c => c.id === "accept_no_change") &&
 			o.item.question.choices.some(c => c.id === "again") &&
 			text.test(o.item.question.text) &&
@@ -4072,6 +4076,7 @@ const agreed: Row = {
 			o,
 			"accept_no_change",
 			/^The agent found the task needed no change, and a second agent agreed\./,
+			"agreed",
 		);
 	},
 };
@@ -4094,7 +4099,15 @@ drive(
 			},
 		},
 		{
+			// An API token's or an MCP client's answer is not the person's: it ends nothing.
 			fact: answer("accept_no_change"),
+			state: "waiting",
+			wait: "person",
+			effects: [],
+			unchanged: true,
+		},
+		{
+			fact: answer("accept_no_change", { person: true }),
 			state: "done",
 			effects: [],
 			also: o => {
@@ -4171,7 +4184,7 @@ drive("no change needed, and the second agent needs the person: they decide, wit
 		state: "waiting",
 		wait: "person",
 		effects: ["ask"],
-		also: o => claimQuestion(o, "again", /the second agent needs you to decide/),
+		also: o => claimQuestion(o, "again", /the second agent needs you to decide/, "disputed"),
 	},
 ]);
 drive("no change needed, with second reviews off: the person decides, with the reason", newItem(), [
@@ -4182,7 +4195,7 @@ drive("no change needed, with second reviews off: the person decides, with the r
 		state: "waiting",
 		wait: "person",
 		effects: ["ask"],
-		also: o => claimQuestion(o, "accept_no_change", /Second reviews are off, so nobody checked it\./),
+		also: o => claimQuestion(o, "again", /Second reviews are off, so nobody checked it\./, "unchecked"),
 	},
 ]);
 drive("no change needed, and the reviewer is refused: the person decides, with the reason", reviewerOn(), [
@@ -4196,7 +4209,7 @@ drive("no change needed, and the reviewer is refused: the person decides, with t
 		wait: "person",
 		effects: ["ask"],
 		also: o =>
-			claimQuestion(o, "accept_no_change", /No second agent could check it: the branch main no longer contains/),
+			claimQuestion(o, "again", /No second agent could check it: the branch main no longer contains/, "unchecked"),
 	},
 ]);
 drive("no change needed, and the reviewer files nothing readable: the person decides, with the reason", reviewerOn(), [
@@ -4207,7 +4220,7 @@ drive("no change needed, and the reviewer files nothing readable: the person dec
 		state: "waiting",
 		wait: "person",
 		effects: ["ask"],
-		also: o => claimQuestion(o, "accept_no_change", /The reviewer did not file a review the platform could read/),
+		also: o => claimQuestion(o, "again", /The reviewer did not file a review the platform could read/, "unchecked"),
 	},
 ]);
 drive("no change needed, and the second agent disagrees: its findings go to the builder", reviewerOn(), [

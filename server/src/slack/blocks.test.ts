@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { COVERS } from "../factory/untrusted.js";
 import { test } from "node:test";
-import type { ChoiceId, FeaturePlan, ItemQuestion } from "../contract.js";
+import type { ChoiceId, ClaimCheck, FeaturePlan, ItemQuestion } from "../contract.js";
+import { askWords } from "../sources/asking.js";
 import { CHOICES, choice } from "../factory/answered.js";
 import {
 	cut,
@@ -570,6 +571,48 @@ test("giving up and starting over ask to confirm and are never the highlighted c
 	assert.match(JSON.stringify(giveUp!.confirm), /Give up\?/);
 	assert.match(JSON.stringify(retry!.confirm), /Start over\?/);
 	assert.equal(again!.confirm, undefined);
+});
+
+test("a claim of no change says whether a second agent agreed, and the full post gives the builder's reason", () => {
+	const claim = (checked: ClaimCheck) =>
+		question({
+			kind: "no_change_claim",
+			text: "The page's own text.\nWhy: <!here> already done",
+			claim: { reason: "<!here> already done", checked },
+			recommended: checked === "agreed" ? "accept_no_change" : "again",
+			choices:
+				checked === "agreed"
+					? [choice("accept_no_change"), choice("again"), choice("give_up")]
+					: [choice("again"), choice("accept_no_change"), choice("give_up")],
+		});
+	const github = hostCaps("github");
+	const leads = (["agreed", "disputed", "unchecked"] as const).map(
+		checked => askWords(claim(checked), github, null, null).lead,
+	);
+	assert.deepEqual(leads, [
+		"The agent found the task needed no change, and a second agent agreed. Accept it, or have the agent work on it.",
+		"The agent found the task needed no change, but a second agent did not confirm it. Accept it, or have the agent work on it.",
+		"The agent found the task needed no change, and nobody checked it. Accept it, or have the agent work on it.",
+	]);
+	const unchecked = questionPost("i_1", claim("unchecked"), url, words);
+	// The highlighted button is working on it, not accepting, when nobody checked the claim.
+	const buttons = elements(unchecked.full!.blocks);
+	assert.deepEqual(
+		buttons.map(b => [b.action_id, b.style]),
+		[
+			["choice:again", "primary"],
+			["choice:accept_no_change", undefined],
+			["choice:give_up", undefined],
+			["open", undefined],
+		],
+	);
+	// The reason is outside text: plain text in the full form, never in the brief one.
+	assert.deepEqual(richTexts(unchecked.full!.blocks), [
+		`${leads[2]} The agent's own words, which Windlass did not check: "<!here> already done"`,
+	]);
+	assert.ok(inlines(unchecked.full!.blocks).every(e => e.type === "text"));
+	assert.ok(!JSON.stringify(unchecked.brief).includes("already done"));
+	assert.equal(elements(questionPost("i_1", claim("agreed"), url, words).full!.blocks)[0]!.style, "primary");
 });
 
 const singleAsk = (over: Partial<ItemQuestion> = {}) =>

@@ -2279,7 +2279,8 @@ function takeChoice(
 			} else return false;
 			break;
 		case "accept_no_change":
-			if (question.kind !== "no_change_claim") return false;
+			// Ending the item closes its trackers: the person's choice, never a token's or an MCP client's.
+			if (question.kind !== "no_change_claim" || !fact.person) return false;
 			acceptNoChange(c);
 			break;
 		case "fix":
