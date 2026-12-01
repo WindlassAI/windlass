@@ -1147,6 +1147,8 @@ describe("agents in a feature's plan", () => {
 		[...row(key).querySelectorAll(".plan-task-facts > div")]
 			.find(candidate => candidate.querySelector("dt")?.textContent === term)
 			?.querySelector("dd")?.textContent ?? null;
+	const agentPill = (key: string) => row(key).querySelector('button[aria-label^="Agent:"]') as HTMLButtonElement;
+	const modelPill = (key: string) => row(key).querySelector('button[aria-label^="Model:"]') as HTMLButtonElement;
 	const pill = (label: string, within: ParentNode = host) =>
 		[...within.querySelectorAll("button")].find(
 			candidate => candidate.getAttribute("aria-label") === label,
@@ -1193,7 +1195,7 @@ describe("agents in a feature's plan", () => {
 				delete part.place;
 				part.repo = "sibling";
 				part.resolved!.place = "hosted";
-				part.review!.places = [{ place: { kind: "hosted" }, name: "hosted", sendSecrets: true, payer: "windlass" }];
+				part.review!.places = [{ place: { kind: "hosted" }, name: "hosted", sendSecrets: true, payer: "plan openai" }];
 			}
 			return view;
 		});
@@ -1201,8 +1203,11 @@ describe("agents in a feature's plan", () => {
 		await api().setMachineSecrets({ machineId: "m_nas", send: false });
 		await show(`/items/${feature.id}`);
 		expect(host.querySelectorAll(".plan-route-places")[1]?.textContent).toContain("Hosted gets secrets");
-		act(() => pill("Agent: Windlass", row("sender")).click());
-		expect(menuRow("OpenCode")).toBeTruthy(); // nas offers only Claude Code.
+		act(() => agentPill("sender").click());
+		// Only the agents decideRun runs the part on at Hosted, after the automatic one.
+		const rows = [...document.querySelectorAll('[role="menuitemradio"]')];
+		expect(rows[0]?.textContent).toMatch(/^Automatic \(/);
+		expect(rows.some(one => one.getAttribute("aria-disabled") === "true")).toBe(false);
 	});
 
 	it("reads the current default for inherited agents, Codex among them", async () => {
@@ -1220,46 +1225,29 @@ describe("agents in a feature's plan", () => {
 		expect(updated.plan?.subtasks.map(t => t.resolved?.agent)).toEqual(["claude", "codex"]);
 	});
 
-	it("changes a subtask's agent among what its place offers and saves it, with nothing to confirm", async () => {
+	it("offers a part the models decideRun runs at its place, model first, and saves the agent that runs it", async () => {
 		make({ items: "features" }, undefined, false);
 		const feature = await featureNamed("Email tide alerts to subscribers");
 		await show(`/items/${feature.id}`);
-		act(() => pill("Agent: Claude Code", row("sender")).click());
-		// "nas" reports Claude Code only, signed in. Every agent is listed; the ones that cannot build a part there are
-		// disabled, each with why: the runner was not started with Codex or OpenCode, and this account connected
-		// nothing that pays for Windlass.
-		const rows = [...document.querySelectorAll('[role="menuitemradio"]')];
-		// Automatic is the agent the account's connections give a part there: nothing pays for Windlass, and "nas" has
-		// Claude Code signed in, so Claude Code, as the server resolves it from the item's context.
-		expect(rows.map(one => one.querySelector(".ui-item-label")?.textContent)).toEqual([
-			"Automatic (Claude Code)",
-			"Windlass",
-			"Claude Code",
-			"Codex",
-			"OpenCode",
-		]);
-		expect(rows.map(one => one.getAttribute("aria-disabled") === "true")).toEqual([false, true, false, true, true]);
-		expect(rows[1]?.textContent).toContain(
-			"Nothing connected can pay for Windlass. Connect your ChatGPT plan or add a key",
-		);
-		expect(rows[0]?.textContent).not.toContain("Nothing connected can pay for Windlass.");
-		expect(rows[3]?.textContent).toContain("was not started with Codex");
-		expect(rows[4]?.textContent).toContain("was not started with OpenCode");
-		act(() => menuRow("Claude Code")!.click());
+		// "nas" reports Claude Code only: each model it runs there says so, with what pays.
+		act(() => modelPill("sender").click());
+		const models = [...document.querySelectorAll('[role="menuitemradio"]')];
+		const claude = models.find(one => one.textContent?.includes("Claude Code")) as HTMLElement;
+		expect(claude).toBeTruthy();
+		act(() => claude.click());
 		await settle(2);
 		await act(async () => button("Save as version 2")?.click());
 		await settle();
-		expect((await api().item(feature.id)).plan?.subtasks[1]?.agent).toEqual({ harness: "claude" });
-		expect(button("Approve version 2")?.disabled).toBe(false);
-		// Back to Automatic for the templates: no agent is named for it, and the automatic agent there is Claude Code.
-		act(() => pill("Agent: Claude Code", row("templates")).click());
+		expect((await api().item(feature.id)).plan?.subtasks[1]?.agent).toMatchObject({ harness: "claude" });
+		// The agent is an override after the model: Automatic first, then only the agents decideRun accepts.
+		act(() => agentPill("sender").click());
+		const agents = [...document.querySelectorAll('[role="menuitemradio"]')];
+		expect(agents[0]?.querySelector(".ui-item-label")?.textContent).toMatch(/^Automatic \(/);
+		expect(agents.some(one => one.getAttribute("aria-disabled") === "true")).toBe(false);
 		act(() => menuRow("Automatic")!.click());
 		await act(async () => button("Save as version 3")?.click());
 		await settle();
-		const saved = (await api().item(feature.id)).plan?.subtasks[0];
-		expect(saved?.agent).toBeUndefined();
-		expect(saved?.resolved?.agent).toBe("claude");
-		expect(button("Approve version 3")?.disabled).toBe(false);
+		expect((await api().item(feature.id)).plan?.subtasks[1]?.agent).toBeUndefined();
 	});
 
 	it("locks an approved agent when its job is queued before the child appears", async () => {

@@ -37,9 +37,7 @@ import {
 	machineHarness,
 	planAllowedAt,
 	planProviders,
-	usesAccountModels,
 	providerOf,
-	rawKeyProvider,
 	windlassKeyModel,
 } from "./sandbox/harnesses.js";
 
@@ -97,13 +95,16 @@ export async function savePayWith(db: DefaultsDb, patch: PayWithPatch, now = Dat
 	return readPayWith(db);
 }
 
-/**
- * Whether a plan can pay for a turn of `harness` on `model`: any model of an agent a plan pays for, except one whose
- * raw stored id names its key's provider (`provider/…`), which only that key runs (`rawKeyProvider`, the legacy
- * reading: a canonical id always names a provider, so this must not be asked of one).
- */
-export function planPays(harness: HarnessId | undefined, model?: string): boolean {
-	return PAY_WITH_HARNESSES.includes(harness ?? DEFAULT_AGENT) && !rawKeyProvider(model);
+/** Which of the plan and the key a run was decided to pay with (decideRun): the turn holds to it. */
+export type Via = "plan" | "key";
+
+/** The payer kind of a run's payer (`SessionSummary.payer`); undefined for a machine's own login, or none recorded. */
+export const viaOf = (payer: string | null | undefined): Via | undefined =>
+	payer?.startsWith("key ") ? "key" : payer?.startsWith("plan ") ? "plan" : undefined;
+
+/** Whether a plan can pay for a turn of `harness` decided to pay `via`: any of an agent a plan pays for, unless a key was. */
+export function planPays(harness: HarnessId | undefined, via?: Via): boolean {
+	return PAY_WITH_HARNESSES.includes(harness ?? DEFAULT_AGENT) && via !== "key";
 }
 
 /**
@@ -118,15 +119,13 @@ export interface PayRule {
 }
 
 /**
- * Whether, under "Plan first, then key", the key pays by itself where the plan cannot pay at all: none is connected,
- * it stopped working, or it may not pay at this place (`WLP_PLAN_USERS`). A choice the person saved says so. With none
- * saved, it does for an agent whose models are its own; for an agent on the account's models (its list offers the
- * keys' models beside the plan's, so a plan model was picked as the plan's) the turn is refused with the sentence
- * that says why, as it was before that agent had the choice. Making every agent do the same here is a separate
- * decision; this is the one place it would change.
+ * Whether, under "Plan first, then key", the key pays by itself where the plan cannot pay at all: it stopped working,
+ * or it may not pay at this place (`WLP_PLAN_USERS`). Only where the person saved that choice, for every agent alike
+ * (decided by the owner, 2026-12-01): with none saved the turn is refused and says why. A run with no plan to pay for
+ * it was decided to pay with the key (`Via`), so this never stands between a key-only account and its key.
  */
 export function keyStandsIn(choices: readonly PayWithChoice[], harness: HarnessId): boolean {
-	return !usesAccountModels(harness) || choices.some(one => one.harness === harness && one.updatedAt !== null);
+	return choices.some(one => one.harness === harness && one.updatedAt !== null);
 }
 
 /**
@@ -218,20 +217,35 @@ export function machinePaysWith(harness: HarnessId, offered: { signIn?: string }
 }
 
 /**
+ * Whether a plan of `harness`'s is connected at all (`connected`: every plan the account connected, whatever its health,
+ * its check or whether plans may pay here). With nothing saved under Pay with, a connected plan that cannot pay holds
+ * the key back and the run is refused; with none connected, the key pays by default (decided by the owner, 2026-12-01).
+ */
+export function planConnected(harness: HarnessId, connected: readonly PlanProvider[]): boolean {
+	return planProviders(harness).some(provider => connected.includes(provider as PlanProvider));
+}
+
+/** The rule a launch check applies (`payerUnder`): where no plan of the agent's is connected, the key is not held back. */
+export const connectedRule = (rule: PayRule, harness: HarnessId, connected: readonly PlanProvider[]) =>
+	planConnected(harness, connected) ? rule : { payWith: rule.payWith };
+
+/**
  * A machine's agent as the Machines page lists it (`listedHarness`), with Pay with applied (`payerUnder`): an agent a
  * plan can pay for with no login of its own there pays only with what its choice leaves (`plans` are the plans that
- * work on a machine). What launch, plan approval, the default and the web read of a machine.
+ * work on a machine; `connected`, every plan the account connected, `planConnected`). What launch, plan approval, the
+ * default and the web read of a machine.
  */
 export function listedPaying<T extends Parameters<typeof listedHarness>[0]>(
 	entry: T,
 	saved: readonly ModelProvider[],
 	plans: readonly PlanProvider[],
-	choices: readonly PayWithChoice[] = [],
+	choices: readonly PayWithChoice[],
+	connected: readonly PlanProvider[],
 ): ReturnType<typeof listedHarness<T>> {
 	if (!machinePaysWith(entry.id, entry)) return listedHarness(entry, saved, plans);
 	const key = !!entry.keyRelay && keyProviders(entry.id).some(provider => saved.includes(provider));
 	const plan = planProviders(entry.id).some(provider => plans.includes(provider as PlanProvider));
-	const pays = payerUnder(payWithFor(choices, entry.id, "item", key), plan, key);
+	const pays = payerUnder(connectedRule(payWithFor(choices, entry.id, "item", key), entry.id, connected), plan, key);
 	return listedHarness(entry, pays === "key" ? saved : [], pays === "plan" ? plans : []);
 }
 
@@ -359,6 +373,8 @@ export interface TurnPayerAsk {
 	cap: number;
 	/** The person chose the key for this one turn. */
 	keyOnce: boolean;
+	/** What the run was decided to pay with (decideRun): a key's run is the key's, whatever plan is connected. */
+	via?: Via;
 	/**
 	 * Why nothing the account connected pays for this turn, in the launch check's sentence for the same state
 	 * (availability.ts `windlassRefusal`), where the launch has one: the turn then says what the launch says.
@@ -387,11 +403,12 @@ function keyFor(
 	harness: HarnessId,
 	model: string,
 	context: TurnPayerContext,
+	via?: Via,
 ): { key: CredentialRef; model?: string } | null {
 	if (!machineHarness(harness)) {
-		// A `provider/…` model is that provider's key's. One the plan lists runs on the OpenAI key in its `openai/`
+		// A run decided for the key runs its key's spelling. One the plan pays runs on the OpenAI key in its `openai/`
 		// version, where the key offers it.
-		const keyModel = rawKeyProvider(model) ? model : windlassKeyModel(model, context.offers);
+		const keyModel = via === "key" ? model : windlassKeyModel(model, context.offers);
 		const key = context.keys.find(ref => ref.provider === providerOf(keyModel));
 		if (!key || !keyModel) return null;
 		return keyModel === model ? { key } : { key, model: keyModel };
@@ -412,14 +429,14 @@ function keyFor(
 export function turnPayerDecision(context: TurnPayerContext, ask: TurnPayerAsk): TurnPayerAnswer {
 	const { harness, model, origin } = ask;
 	const on = ask.on ?? ON_CONNECTIONS;
-	const keyed = keyFor(harness, model, context);
+	const keyed = keyFor(harness, model, context, ask.via);
 	const key = keyed?.key ?? null;
 	const capped = !!machineHarness(harness);
 	const provider = planProviders(harness)[0] ?? null;
-	const plan = provider && planPays(harness, model) ? (context.plans.get(provider) ?? null) : null;
+	const plan = provider && planPays(harness, ask.via) ? (context.plans.get(provider) ?? null) : null;
 	const chosen = payWithFor(context.choices, harness, origin, key !== null);
-	// A model only its key runs is the key's: nothing stands in for a plan there (`keyStandsIn`).
-	const rule: PayRule = planPays(harness, model)
+	// A run decided for its key is the key's: nothing stands in for a plan there (`keyStandsIn`).
+	const rule: PayRule = planPays(harness, ask.via)
 		? chosen
 		: { payWith: chosen.payWith, whenLimited: chosen.whenLimited };
 	// A saved "Key only" or "Plan only" that leaves nothing is the cause, and the sentence names it.

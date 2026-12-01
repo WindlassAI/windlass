@@ -6,7 +6,7 @@
 import { PLAN_NAMES, type PayWith, type PayWithChoice, type WhenLimited } from "@contract";
 import { Loading, Select, Skeleton, SkeletonField } from "./ui";
 import { HARNESS_NAMES } from "../lib/acp";
-import { type LimitRow, limitMeaning, savingChanges, stoppedMeaning } from "../lib/connection-limits";
+import { type LimitRow, limitMeaning, stoppedMeaning } from "../lib/connection-limits";
 import { SOURCE_NAMES } from "../lib/models";
 
 const PAY_WITH_WORDS: Record<PayWith, string> = {
@@ -97,12 +97,9 @@ function LimitCard({
 	const limitedFixed = !limitedApplies && choice.whenLimited === null;
 	const ids = { pay: `pay-${harness}-with`, limited: `pay-${harness}-limited` };
 	const name = HARNESS_NAMES[harness];
-	// Nothing saved: the default is marked as one. Where saving "Plan first, then key" would pay differently (what
-	// happens once the plan stops working), that choice is offered beside it; the sentence below says which holds.
+	// Nothing saved: the default is marked as one, and listed once.
 	const unsaved = choice.updatedAt === null;
-	const offered = (Object.keys(PAY_WITH_WORDS) as PayWith[]).filter(
-		id => !unsaved || id !== choice.payWith || savingChanges(choices, harness),
-	);
+	const offered = (Object.keys(PAY_WITH_WORDS) as PayWith[]).filter(id => !unsaved || id !== choice.payWith);
 	const stopped = stoppedMeaning(choices, harness, row);
 	return (
 		// biome-ignore lint/a11y/useSemanticElements: a fieldset's legend cannot sit in the row's grid.

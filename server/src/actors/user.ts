@@ -14,17 +14,15 @@ import {
 import type { DraftRequest, NoteInput, NoteDecision, SetupPublication } from "../repo-setup/types.js";
 import { setupBranchRefusal } from "../repo-setup/own-head.js";
 import {
-	deploymentSize,
-	drafterRefusal,
-	resolveRun,
-	checkPlacedFor,
-	rulesAt,
-	runFor,
-	runPlace,
-	setupContext,
-	type PlacedRun,
+	type ResolvedRun,
+	type RunAccount,
 	type RunContext,
-} from "../factory/resolve-run.js";
+	canonicalLayer,
+	decideRun,
+	deploymentSize,
+	isRefused,
+	runPlace,
+} from "../factory/decide-run.js";
 import { checkRunPlace, changesPlace, changedPlace, hasRoom, placeProblem } from "../factory/default-place.js";
 import type {
 	AccountDefaultsPatch,
@@ -34,8 +32,8 @@ import type {
 } from "../contract.js";
 import { digest, snapshotGeneration } from "../sandbox/snapshot-key.js";
 import {
-	type PlaceRules,
 	accountConnections,
+	decidedOrThrow,
 	payingAccountOf,
 	paymentJudged,
 	placementInventory,
@@ -218,15 +216,15 @@ import {
 	type Code,
 	availability,
 	credentialsOf,
-	criticUnpaid,
+	CRITIC_UNPAID,
 	hostedPays,
 	refusalText,
 	windlassCredentials,
 	windlassLaunchRefusal,
 } from "../sandbox/availability.js";
 import {
-	DEFAULT_AGENT,
 	capabilitiesOf,
+	harnessName,
 	hostedCatalog,
 	hostedKeyMessage,
 	availableCatalog,
@@ -240,9 +238,9 @@ import {
 import { hostedAgentScreenshots } from "../sandbox/hosted-settings.js";
 import { AccountModels, MODELS_TABLE, checkItemEffort, chosenModel, standInModels } from "../account-models.js";
 import { modelProviderActions } from "../credentials/keys.js";
-import { CREDENTIAL_TABLES, credentialActions, readPaying } from "../credentials/index.js";
-import { type Connections, connectedDefault } from "../sandbox/connected-default.js";
-import { PAY_WITH_TABLE, PayWithProblem, payWithPatchOf, readPayWith, savePayWith } from "../pay-with.js";
+import { CREDENTIAL_TABLES, credentialActions } from "../credentials/index.js";
+import type { Connections } from "../paying.js";
+import { PAY_WITH_TABLE, PayWithProblem, payWithPatchOf, readPayWith, savePayWith, viaOf } from "../pay-with.js";
 import { PAY_ONCE_TABLE, type PayerAnswer, turnPayer, useKeyOnce } from "./user-payer.js";
 import { planReading, relaySeenOf } from "../credentials/plan-health.js";
 import { MODEL_PLAN_COLUMNS, moveSignInToPlan, observePlan, planStatuses } from "../credentials/plans.js";
@@ -268,7 +266,6 @@ import {
 	readServers,
 } from "../personal-servers.js";
 import { refreshSecretRows } from "../signin/secret-rows.js";
-import { CRITIC_ON_MACHINE, criticAllowed } from "../factory/review.js";
 import {
 	MAX_SECRETS_PER_USER,
 	SecretProblem,
@@ -322,7 +319,7 @@ import { MAX_SETUP_COMMANDS, SetupCommandProblem, cleanSetupCommand, setupProjec
 import { keyOf } from "../codehost/ref.js";
 import { Attempts, type Submission, SubmissionProblem, isRepeat, submissionOf } from "../submissions.js";
 import { serverSealer } from "../signin/seal.js";
-import { recordTurnTokens, tokensOn, usesPlatformModel, type TokenReceipt, hostedLimitsApply } from "../usage.js";
+import { paidByPlan, recordTurnTokens, tokensOn, type TokenReceipt, hostedLimitsApply } from "../usage.js";
 import { OFFLINE_REPOSITORY } from "../runner/egress.js";
 import { HOSTED_OFFLINE_REPOSITORY } from "../sandbox/hosted-network.js";
 import {
@@ -1411,35 +1408,43 @@ async function makeSession(
 		build?: EnvironmentBuildOrigin;
 		readiness?: SessionCreateInput["readiness"];
 		continued?: ContinuedSession;
-		/** Repository setup's run, held to its place as an item's is (`runFor`). */
-		run?: PlacedRun;
+		/** Repository setup's run, as decideRun decided it for its place. */
+		run?: ResolvedRun;
 	} = {},
 ): Promise<SessionSummary> {
 	if (input.size !== undefined && ![1, 2, 4].includes(input.size))
 		throw new UserError("Choose a sandbox size of 1, 2 or 4 slots.", { code: "bad_input" });
-	// An item's or setup's session runs its run, held to its place (`runFor`): the model is that run's.
-	const placed = item?.run ?? setupRun;
-	if (placed) {
-		checkPlacedFor(placed, input.place?.kind);
-		input = { ...input, model: placed.model ?? undefined };
-	}
 	const size = item?.size ?? input.size ?? 1;
-	// With no agent or no place named, what the account's connections pay for, under what was named
-	// (`connectedDefault`): the person's choice is honoured or refused, never replaced.
 	const named = input.place === undefined ? undefined : launchPlace(input.place);
 	const asked = input.harness === undefined ? undefined : knownHarness(input.harness);
 	if (asked === null) throw new UserError("Choose an available harness.", { code: "bad_input" });
-	// What the account connected, read once for the default and for what pays below.
+	// What the account connected, read once for what pays below.
 	let read: Promise<Connections> | undefined;
 	const connections = () => (read ??= accountConnections(c, c.key[0]!));
-	const connected =
-		profile.demo || (asked !== undefined && named !== undefined)
-			? null
-			: connectedDefault(await connections(), { harness: asked, place: named && runPlace(named) }, "session");
+	// An item's or setup's session runs the run decided for it; a person's session is decided here (decideRun), on the
+	// agent, place and model they named: the choice is honoured or refused, never replaced. An environment build runs no agent.
+	let decided = item?.run ?? setupRun;
+	if (decided) {
+		if (named && JSON.stringify(runPlace(named)) !== JSON.stringify(decided.place) && decided.place !== "any-machine")
+			throw new Error("a run decided for another place was given to this session");
+	} else if (!build) {
+		const choice = canonicalLayer({ harness: asked, model: input.model ?? null });
+		const account = await runAccount(c, profile.demo);
+		decided = decidedOrThrow(
+			decideRun(account, { item: choice }, "session", {
+				...(asked && { agent: asked }),
+				...(named && { place: runPlace(named) }),
+			}),
+		);
+	}
+	if (decided) input = { ...input, model: decided.model ?? undefined };
 	const place =
 		named ??
-		(connected?.place ? { kind: "machine" as const, machineId: connected.place.machine } : { kind: "hosted" as const });
-	const harness = asked ?? connected?.harness ?? DEFAULT_AGENT;
+		(decided && typeof decided.place === "object"
+			? { kind: "machine" as const, machineId: decided.place.machine }
+			: { kind: "hosted" as const });
+	const harness = asked ?? decided?.agent;
+	if (!harness) throw new UserError("Choose an agent.", { code: "bad_input" });
 	// The ACP agent's record; null for Windlass.
 	const acp = machineHarness(harness);
 	const caps = capabilitiesOf(harness);
@@ -1522,7 +1527,12 @@ async function makeSession(
 		// no agent: neither is judged.
 		const windlass =
 			caps.models === "account" && paymentJudged(profile) && !build
-				? windlassCredentials(await connections(), place.kind === "machine", config.machines !== null)
+				? windlassCredentials(
+						await connections(),
+						place.kind === "machine",
+						config.machines !== null,
+						viaOf(decided?.payer),
+					)
 				: null;
 		// Whether this agent can do this work here, in this profile (availability.ts). A work item is not watched, so
 		// it also needs its agent paid for already. The repository's network is judged above; an agent's model's
@@ -1628,6 +1638,7 @@ async function makeSession(
 			...modes,
 			...(options && { harnessModels: models }),
 			model,
+			...(decided?.payer && { payer: decided.payer }),
 			repoUrl,
 			...(repo
 				? {
@@ -1674,10 +1685,6 @@ async function makeSession(
 							...(item.childBranch && { childBranch: item.childBranch }),
 							...(size > 1 && { size }),
 							...(item.run.effort && { effort: item.run.effort }),
-							...(offered && {
-								payer: "machine" as const,
-								payerSource: "deployment" as const,
-							}),
 							...(itemSignIn && { signIn: itemSignIn }),
 						},
 					}
@@ -1705,6 +1712,7 @@ async function makeSession(
 			...(!item && { mode: modes.mode }),
 			...(options && { harnessOptions: options }),
 			model,
+			...(decided?.payer && { payer: decided.payer }),
 			repoUrl,
 			repo,
 			publishUnasked: unasked,
@@ -1888,29 +1896,14 @@ async function assessRepository(
 		);
 		const repoDefaults = await readDefaults(c.db, project),
 			account = await readAccountDefaults(c.db);
-		// Setup runs the agent the account's connections pay for at the place the saved settings name (Hosted when none),
-		// never a saved "Builds with" agent, and never a machine the default would pick (resolve-run.ts `setupContext`).
-		const connections = profile.demo ? null : await accountConnections(c, profile.uid);
-		const hosted = connections?.credentials ?? [];
-		const layers = setupContext({ account, repository: repoDefaults }, connections);
-		const destination = checkRunPlace(resolveRun(layers, "setup"), itemMachines(c.vars.machines));
-		if (destination.wait) throw new UserError(destination.wait, { code: "place_unavailable" });
-		// Setup's run at the place it goes to (`runFor`): a saved model or effort that place does not take gives way.
-		// Its launch (`makeSession`) refuses an agent nothing pays for there: nobody watches setup to connect one later.
-		const at = destination.place.kind;
-		const where = destination.place.kind === "hosted" ? "hosted" : { machine: destination.place.machineId };
-		const run = runFor(layers, "setup", await (await placeRules(c, profile.demo))(where), at);
+		// Setup runs the agent the account's connections pay for, never a saved one, where something pays: the saved
+		// place, else Hosted, else a machine (decideRun). Nobody watches setup to connect something later: it refuses now.
+		const run = decidedOrThrow(
+			decideRun(await runAccount(c, profile.demo), { account, repository: repoDefaults }, "setup"),
+		);
 		const agent = run.agent;
-		if (destination.place.kind === "hosted") {
-			// Whether the agent can set up there (availability.ts), in Hosted's one profile.
-			const verdict = availability({
-				agent,
-				role: "setup",
-				place: { kind: "hosted", profile: (await getLayer()).sandboxes.profile() },
-				credentials: credentialsOf(hosted),
-			});
-			if (!verdict.ok) throw new UserError(refusalText(verdict), { code: REFUSAL_CODES[verdict.code] });
-		}
+		const destination = checkRunPlace(run, itemMachines(c.vars.machines));
+		if (destination.wait) throw new UserError(destination.wait, { code: "place_unavailable" });
 		let draft: DraftRequest | undefined;
 		if (selected) {
 			const { notes, publication } = await setupKnowledge(c.db, profile.uid, project);
@@ -1963,8 +1956,10 @@ async function assessRepository(
 				throw new UserError("The setup session has ended. Run setup again.", { code: "bad_input" });
 			// The drafter's session keeps the agent and place it was made with: the answer runs there only if
 			// setup still would.
-			const changed = drafterRefusal(drafter, { harness: agent, place: destination.place });
-			if (changed) throw new UserError(changed, { code: "bad_input" });
+			if (drafter.harness !== agent)
+				throw new UserError("Setup now runs on another agent. Run setup again.", { code: "bad_input" });
+			if (JSON.stringify(runPlace(drafter.place)) !== JSON.stringify(runPlace(destination.place)))
+				throw new UserError("Setup now runs at another place. Run setup again.", { code: "bad_input" });
 			await sessionActor(c, profile.uid, pending.drafter).internalAssessRepository(prompt, readiness);
 			return;
 		}
@@ -2107,22 +2102,55 @@ function environmentHost(c: EnvironmentCtx): EnvironmentHost {
 }
 
 /**
- * What a run is held to at each place (`runFor`): every agent's models there (`modelsAt`: the account's own, a hosted
- * agent's from what pays for it, a machine agent's from its runner), the account's Pay with choices, and what pays as
- * the launch judges it (`rulesAt`). The account is read once; each place reads only its own lists. The demo, which
- * pays for nothing, has its own list alone.
+ * The account as decideRun reads it, read once: what pays (`payingAccountOf`), every agent's models at each place
+ * (`modelsAt`: the account's own, a hosted agent's from what pays for it, a machine agent's from its runner) and the
+ * machines. The demo, which pays for nothing, has its own lists alone.
  */
-async function placeRules(c: CreateCtx, demo: boolean): Promise<PlaceRules> {
-	if (demo) return place => modelsOf(c, demo, { onMachine: place !== "hosted" });
-	const [connections, paying] = await Promise.all([accountConnections(c, c.key[0]!), payingAccountOf(c)]);
-	return async place => {
-		const account = await modelsOf(c, demo, { onMachine: place !== "hosted" });
-		const machine =
-			typeof place === "object" ? connections.machines.find(m => m.machineId === place.machine) : undefined;
-		const there = machine && (await machineModelLists(c, [machine], () => true))[machine.machineId];
-		const lists = { ...modelsAt({ account, credentials: connections.credentials }, place), ...there };
-		return rulesAt(paying, lists, place, machine);
+async function runAccount(c: CreateCtx, demo: boolean): Promise<RunAccount> {
+	const machines = itemMachines(c.vars.machines);
+	const [paying, connections, hosted, onMachine, catalogs] = await Promise.all([
+		demo ? null : payingAccountOf(c),
+		demo ? null : accountConnections(c, c.key[0]!),
+		modelsOf(c, demo, { onMachine: false }),
+		modelsOf(c, demo, { onMachine: true }),
+		machineModelLists(c, machines, () => true),
+	]);
+	return {
+		paying,
+		machines,
+		hasRoom,
+		models: place => ({
+			...modelsAt(
+				{
+					account: place === "hosted" ? hosted : onMachine,
+					...(connections && { credentials: connections.credentials }),
+				},
+				place,
+			),
+			...(typeof place === "object" && catalogs[place.machine]),
+		}),
 	};
+}
+
+/**
+ * The plan critic's run: where the builder runs, Windlass where something pays for it there, else the builder's agent
+ * (decideRun). Its approval starts work unasked, so it is taken only through a channel no process in the sandbox can
+ * forge: the restricted reviewer's host tool. An agent without one cannot be the critic, and the plan goes to the person.
+ */
+async function criticRun(
+	c: CreateCtx,
+	profile: UserProfile,
+	builder: SessionSummary,
+	context: RunContext,
+): Promise<ResolvedRun | string> {
+	const decided = decideRun(await runAccount(c, profile.demo), context, "critic", {
+		place: runPlace(builder.place),
+		...(builder.harness && { agent: builder.harness }),
+	});
+	if (isRefused(decided)) return `${CRITIC_UNPAID} If you want plans checked automatically: ${decided.refused}`;
+	if (!capabilitiesOf(decided.agent).restrictedReview)
+		return `Nothing pays for Windlass where this item runs, and ${harnessName(decided.agent)} can't file a plan verdict the platform can trust, so this plan needs your approval.`;
+	return decided;
 }
 
 /** `makeSession` for an item's session, as user-items.ts asks for it, with the action's own context. */
@@ -2132,7 +2160,7 @@ function itemSession(c: CreateCtx): MakeSession {
 			makeSession(c, profile, input, null, item),
 		{
 			accountModels: (demo: boolean, place: { onMachine: boolean }) => modelsOf(c, demo, place),
-			placeRules: (demo: boolean) => placeRules(c, demo),
+			runAccount: (demo: boolean) => runAccount(c, demo),
 		},
 	);
 }
@@ -3291,48 +3319,29 @@ export const user = actor({
 			itemActions.internalDefaultBuilder(c, input, itemSession(c)),
 		/**
 		 * Why the plan critic of this builder's item cannot run, judged before it is delivered (blueprint.ts
-		 * `considerCritic`): a machine place, or nothing paying for Windlass on Hosted. Null when it can, or when only its
-		 * launch can tell (`internalPlanCritic`).
+		 * `considerCritic`): its run where the builder runs (`criticRun`) refused. Null when it can.
 		 */
 		internalCriticProblem: async (c, builderId: string, context: RunContext): Promise<string | null> => {
 			requireServiceFor(c, "call");
 			const builder = c.vars.sessions.get(builderId),
 				profile = c.vars.profile;
-			if (!builder || !profile) return null;
-			if (!criticAllowed(builder.place)) return CRITIC_ON_MACHINE;
-			if (!paymentJudged(profile)) return null;
-			const models = await modelsOf(c, profile.demo, { onMachine: false });
-			const run = runFor(context, "critic", await (await placeRules(c, profile.demo))("hosted"), "hosted");
-			// As the launch reads it: the keys, the ChatGPT sign-in and the saved Pay with choice.
-			const connected = { ...(await readPaying(c.db, c.key[0]!)), payWith: await readPayWith(c.db) };
-			const paying = windlassCredentials(connected, false, config.machines !== null);
-			return criticUnpaid(paying, models, run.model);
+			if (!builder || !profile || !paymentJudged(profile)) return null;
+			const run = await criticRun(c, profile, builder, context);
+			return typeof run === "string" ? run : null;
 		},
 		internalPlanCritic: async (c, builderId: string, context: RunContext): Promise<void> => {
 			requireServiceFor(c, "call");
 			const builder = c.vars.sessions.get(builderId),
 				profile = c.vars.profile;
-			if (
-				!profile ||
-				!builder?.item ||
-				builder.item.role === "reviewer" ||
-				!builder.repository ||
-				!criticAllowed(builder.place)
-			)
-				// The second check of a plan runs hosted, in the critic's restricted reviewer session.
-				throw new UserError(
-					builder?.place.kind === "machine"
-						? CRITIC_ON_MACHINE
-						: "Windlass couldn't check this plan automatically in this sandbox, so this plan needs your approval.",
-					{ code: "bad_profile" },
-				);
+			if (!profile || !builder?.item || builder.item.role === "reviewer" || !builder.repository)
+				throw new UserError("This item's session is gone, so its plan needs your approval.", {
+					code: "session_not_found",
+				});
 			const sessionId = criticSessionId(builder.item.id);
 			if (c.vars.sessions.has(sessionId)) return;
 			const { id, branch } = builder.repository;
-			// The critic's run at its place (`runFor`): a saved model or effort that place does not take gives way.
-			const at = builder.place.kind;
-			const where = builder.place.kind === "hosted" ? "hosted" : { machine: builder.place.machineId };
-			const run = runFor(context, "critic", await (await placeRules(c, profile.demo))(where), at);
+			const run = await criticRun(c, profile, builder, context);
+			if (typeof run === "string") throw new UserError(run, { code: "bad_profile" });
 			await makeSession(
 				c,
 				profile,
@@ -4758,7 +4767,7 @@ export const user = actor({
 			// cannot start its next turn until we answer, so this is its actual starting count.
 			const own =
 				asking && hostedLimitsApply(asking.place) ? await sessionActor(c, uid, sessionId).internalSummary() : null;
-			const tokenWait = asking && usesPlatformModel(asking.harness, model ?? asking.model) ? accountTokenWait(c) : null;
+			const tokenWait = asking && paidByPlan(asking.payer) ? accountTokenWait(c) : null;
 			// From here to the `set` nothing is awaited: the count and the claim are one step.
 			const entry = c.vars.sessions.get(sessionId);
 			if (!entry) return { ok: false, running: others().length, known: false, until: null, claim: null };

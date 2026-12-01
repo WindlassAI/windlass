@@ -21,9 +21,9 @@ import {
 	keyProviders,
 	machineHarness,
 	ownLoginPlan,
-	usesAccountModels,
 	WINDLASS_KEY_PROVIDERS,
 	windlassKeyModels,
+	windlassModels,
 } from "../../../server/src/sandbox/harnesses.js";
 import { narrowingChoice, payWithFor } from "../../../server/src/pay-with.js";
 import {
@@ -33,7 +33,10 @@ import {
 	windlassCredentials,
 	windlassRefusal,
 } from "../../../server/src/sandbox/availability.js";
-import { type Connections, connectedDefault } from "../../../server/src/sandbox/connected-default.js";
+import { type Connections, type PayingAccount, hostedCredentialsOf } from "../../../server/src/paying.js";
+import type { ListedProfile } from "../../../server/src/sandbox/availability.js";
+import { standInModels } from "../../../server/src/account-models.js";
+import { heldPaying } from "../../../server/src/factory/decide-run.js";
 import type { ReportedHarness } from "./acp";
 import { clockTime } from "./format";
 import { SOURCE_NAMES } from "./models";
@@ -50,6 +53,19 @@ export interface ConnectionInputs {
 	machinesOffered?: boolean;
 	/** The saved Pay with choices: a hosted cell shows what they make pay, not the default. */
 	payWith?: readonly PayWithChoice[];
+}
+
+/** The inputs as the server's account (`PayingAccount`), which `whatPays` and decideRun decide from. */
+export function payingAccount(inputs: ConnectionInputs & { hostedProfile?: ListedProfile }): PayingAccount {
+	return {
+		keys: inputs.keys,
+		// The ChatGPT plan's row is the sign-in's: listed only while it is connected.
+		plans: inputs.plans.plans.filter(plan => plan.provider !== "openai" || inputs.chatgpt),
+		plansAllowed: inputs.plans.allowed,
+		payWith: inputs.payWith ?? [],
+		machinesOffered: inputs.machinesOffered ?? true,
+		...(inputs.hostedProfile && { hostedProfile: inputs.hostedProfile }),
+	};
 }
 
 /**
@@ -117,19 +133,12 @@ export type ConnectionPlace = "hosted" | string;
 /** The id of an agent's cell at a place: what a disabled agent in the composer links to (`/connections#claude-hosted`). */
 export const cellId = (harness: HarnessId, place: ConnectionPlace) => `${harness}-${place}`;
 
-/** The connected plans hosted turns can pay with, where the account may use plans. */
+/**
+ * The connected plans as hosted turns read them (the server's `hostedCredentialsOf`): usable ones where the account may
+ * use plans; one stopped, failing its check or left out by plans being off pays for nothing, but is connected.
+ */
 export function planCredentials(plans: ModelPlans): HostedCredential[] {
-	if (!plans.allowed) return [];
-	return plans.plans
-		.filter(plan => plan.ok)
-		.map(plan => ({
-			provider: plan.provider,
-			plan: true as const,
-			checkedAt: plan.checkedAt,
-			models: plan.models,
-			// A plan that stopped working pays for nothing (the server's `hostedCredentials` lists it so).
-			...(plan.health === "invalid" && { stopped: true as const }),
-		}));
+	return hostedCredentialsOf([], plans.plans, plans.allowed);
 }
 
 /** What hosted turns can pay with, as the server's `hostedCredentials` counts them: checked keys, and plans where allowed. */
@@ -145,7 +154,7 @@ export const chatgptPlanUsable = (signedIn: boolean, plans: ModelPlans): boolean
 	signedIn && plans.plans.find(plan => plan.provider === "openai")?.ok !== false;
 
 /**
- * What the account connected, as the server's default agent and place read it (`connectedDefault`): what pays on
+ * What the account connected, as the server's checks read it (`readConnections`): what pays on
  * Hosted, the ChatGPT sign-in with whether this user may pay with plans there, the machines and the hosted profiles.
  */
 export function connectionsOf(
@@ -210,9 +219,22 @@ export function hostedCell(
 				inputs.plans.plans.find(one => one.provider === "openai"),
 				now,
 			);
-		// Only a key that gives Windlass a model pays for it (`windlassKeyModels`).
+		// Only a key that gives Windlass a model pays for it (`windlassKeyModels`), for the model the keys' list starts on
+		// (`windlassModels`), as decideRun holds Pay with (`heldPaying`): with nothing saved, a ChatGPT plan that is
+		// connected but cannot pay holds back the OpenAI key's models.
 		const modelKeys = narrowed === "plan" ? [] : okKeys.filter(key => windlassKeyModels([key]).length > 0);
-		if (windlassRefusal(paying) === null && modelKeys.length)
+		const keyModel = modelKeys.length ? windlassModels(standInModels("signed-out"), modelKeys).defaultModel : null;
+		const keysPay =
+			keyModel !== null &&
+			!(
+				"refused" in
+				heldPaying(payingAccount(inputs), {
+					agent: harness,
+					place: onMachine ? { kind: "machine" } : { kind: "hosted" },
+					model: keyModel,
+				})
+			);
+		if (keysPay)
 			return {
 				id,
 				state: "key",
@@ -469,31 +491,14 @@ export function withMachineLoginNote(
 	return kept ? { ...cell, detail: HOSTED_NEEDS_WINDLASS(harness) } : cell;
 }
 
-/** Whether any agent can run anywhere yet: a plan, a checked key, the ChatGPT sign-in, or a machine's signed-in agent. */
+/**
+ * Whether any agent can run anywhere yet: a plan, a checked key, the ChatGPT sign-in, or a machine's signed-in agent.
+ * A plan that is connected but held (its check failed, or plans are off here) runs nothing.
+ */
 export function anyAgentConnected(inputs: ConnectionInputs, machines: readonly MachineSummary[]): boolean {
 	return (
 		inputs.chatgpt ||
-		hostedCredentialsFrom(inputs).length > 0 ||
+		hostedCredentialsFrom(inputs).some(one => !one.held) ||
 		machines.some(machine => machine.harnesses?.some(entry => entry.signIn === "token"))
-	);
-}
-
-/**
- * Why the agent the server runs by default cannot launch anywhere (`connectedDefault`), in the launch check's sentence;
- * null where it launches. The default falls back to an agent on Hosted only where nothing connected runs anything at any
- * place: Windlass (`windlassRefusal`), or an agent that only its saved Pay with choice keeps from running, whose
- * refusal names that choice (`hostedPayProblem`).
- */
-export function defaultRefusal(connections: Connections, machinesOffered: boolean): string | null {
-	const chosen = connectedDefault(connections);
-	if (chosen.place) return null;
-	if (usesAccountModels(chosen.harness))
-		return windlassRefusal(windlassCredentials(connections, false, machinesOffered));
-	// Any other agent was picked because it runs, or because Pay with alone keeps it from running.
-	const credentials = credentialsOf(connections.credentials, connections.payWith);
-	return hostedPayProblem(
-		chosen.harness as Exclude<typeof chosen.harness, "windlass">,
-		credentials,
-		connections.chatgpt.plansAllowed,
 	);
 }

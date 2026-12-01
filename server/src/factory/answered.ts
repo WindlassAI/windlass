@@ -15,6 +15,7 @@ export const CHOICES: Record<ChoiceId, string> = {
 	use_windlass: harnessName("windlass"),
 	use_claude: harnessName("claude"),
 	use_opencode: harnessName("opencode"),
+	use_codex: harnessName("codex"),
 	send_back: "Hand it back",
 	dismiss: "Dismiss",
 	send: "Send it to the agent",

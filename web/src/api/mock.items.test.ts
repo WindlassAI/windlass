@@ -20,7 +20,7 @@ import { type CleanPage, ItemPageProblem, cleanItemPage, itemPage, nextCursor } 
 import type { GateEvidence } from "../../../server/src/factory/types";
 import { ciSentence as serverCiSentence, verdictOf, verdictWords } from "../../../server/src/factory/verdict";
 import { createMockClient, type MockMachineState } from "./mock";
-import { gaveWayWords } from "../../../server/src/factory/resolve-run";
+import { gaveWayWords } from "../../../server/src/factory/decide-run";
 import { GaveWayLine as ItemScreenLine } from "../components/GaveWayLine";
 import { withChatgpt } from "../test/connected";
 import {
@@ -206,7 +206,7 @@ describe("the mock's work items", () => {
 	});
 
 	it("gives each item an agent session of its own, listed with the user's sessions and marked as the item's, as the server does", async () => {
-		const mock = make();
+		const mock = paying();
 		const user = mock.user(auth);
 		const items = await user.listItems();
 		const sessions = await user.listSessions();
@@ -252,9 +252,13 @@ describe("the mock's work items", () => {
 		const task = { title: "Log the release's checksum", body: "", mode: "single" as const };
 		// This repository saved a model the plan no longer lists: the item runs the default, and its run says so.
 		const stale = await user.item((await user.createItem({ ...task, repository: { id: 7102 } })).id);
-		expect(stale.resolved).toMatchObject({ model: null, gaveWay: { model: "gpt-5.5-terra" } });
+		expect(stale.resolved).toMatchObject({
+			model: "gpt-6.1-sol",
+			payer: "plan openai",
+			gaveWay: { model: "gpt-5.5-terra" },
+		});
 		expect(gaveWayWords(stale.resolved!)).toBe(
-			"gpt-5.5-terra can't run on Windlass here, so it runs its default model.",
+			"gpt-5.5-terra can't run on Windlass here, so it runs gpt-6.1-sol, paid the same way.",
 		);
 		const html = renderToStaticMarkup(createElement(ItemScreenLine, { run: stale.resolved! }));
 		expect(html).toContain("gpt-5.5-terra can&#x27;t run on Windlass here");
@@ -268,17 +272,22 @@ describe("the mock's work items", () => {
 		const online = paying(undefined, "online");
 		const user = online.user(auth);
 		const task = { repository: { id: 7101 }, title: "Log the release's checksum", body: "", mode: "single" as const };
-		await expect(user.createItem({ ...task, harness: "claude", place: { kind: "hosted" } })).rejects.toMatchObject({
+		await expect(
+			user.createItem({ ...task, harness: "claude", model: "opus", place: { kind: "hosted" } }),
+		).rejects.toMatchObject({ reason: "harness_signed_out" });
+		// The repository's saved Windlass model is no model Claude Code runs: refused, saying what to change.
+		await expect(user.createItem({ ...task, harness: "claude" })).rejects.toMatchObject({
 			reason: "harness_signed_out",
 		});
-		// With no place chosen, the agent chosen runs where it can: the machine it is signed in on.
-		expect((await user.createItem({ ...task, harness: "claude" })).place).toEqual({
+		// With no place chosen, the agent and model chosen run where they can: the machine it is signed in on.
+		expect((await user.createItem({ ...task, harness: "claude", model: "opus" })).place).toEqual({
 			kind: "machine",
 			machineId: "m_nas",
 		});
 		const feature = await user.createItem({
 			...task,
 			harness: "claude",
+			model: "opus",
 			mode: "orchestrate",
 			place: { kind: "machine", machineId: "m_nas" },
 		});
@@ -286,6 +295,7 @@ describe("the mock's work items", () => {
 		const claude = await user.createItem({
 			...task,
 			harness: "claude",
+			model: "opus",
 			place: { kind: "machine", machineId: "m_nas" },
 		});
 		expect(claude.agent).toMatchObject({ harness: "claude", tokens: "not_reported", reportedTokens: 0 });
@@ -297,7 +307,7 @@ describe("the mock's work items", () => {
 		online.dispose();
 		const fresh = make(undefined, "fresh");
 		const there = { ...task, place: { kind: "machine" as const, machineId: "m_workshop" } };
-		await expect(fresh.user(auth).createItem({ ...there, harness: "claude" })).rejects.toMatchObject({
+		await expect(fresh.user(auth).createItem({ ...there, harness: "claude", model: "opus" })).rejects.toMatchObject({
 			reason: "harness_signed_out",
 		});
 		expect((await fresh.user(auth).createItem({ ...there, harness: "opencode" })).agent?.harness).toBe("opencode");
@@ -312,16 +322,14 @@ describe("the mock's work items", () => {
 		const windlass = await user.createItem({ ...task, effort: "high" });
 		expect(windlass.agent).toMatchObject({ harness: "windlass", effort: "high" });
 		expect((await user.createItem(task)).agent?.effort).toBeUndefined();
-		await expect(user.createItem({ ...task, effort: "ultra" })).rejects.toMatchObject({ reason: "bad_effort" });
+		await expect(user.createItem({ ...task, harness: "windlass", effort: "ultra" })).rejects.toMatchObject({
+			reason: "bad_effort",
+		});
 		const claude = await user.createItem({ ...task, harness: "claude", place: nas, model: "opus", effort: "high" });
 		expect(claude.agent).toMatchObject({ harness: "claude", model: "opus", effort: "high" });
 		await expect(
 			user.createItem({ ...task, harness: "claude", place: nas, model: "opus", effort: "ultra" }),
 		).rejects.toMatchObject({ reason: "bad_effort" });
-		// Claude Code's default model takes no effort here.
-		await expect(user.createItem({ ...task, harness: "claude", place: nas, effort: "high" })).rejects.toMatchObject({
-			reason: "bad_effort",
-		});
 		online.dispose();
 	});
 
@@ -589,48 +597,35 @@ describe("the mock's work items", () => {
 		const waiting = await user.item(away.id);
 		expect(waiting).toMatchObject({
 			state: "waiting",
-			wait: { reason: "machine", sentence: 'Waiting for your machine "workshop" to come back online.' },
+			wait: { reason: "machine", sentence: "“workshop” is offline." },
 		});
-		expect(waiting.events.at(-1)?.said).toBe('Waiting for your machine "workshop" to come back online.');
+		expect(waiting.events.at(-1)?.said).toBe("“workshop” is offline.");
 		expect(waiting.spent).toEqual({ tokens: 0, rawTokens: 0, turns: 0, activeSeconds: 0, hostedSeconds: 0 });
 		// Without a place, it is hosted, as before.
 		expect((await user.createItem({ ...input, title: "Hosted" })).place).toEqual({ kind: "hosted" });
 		mock.dispose();
 	});
 
-	it("refuses a machine an item cannot run on, with the server's reason and sentence", async () => {
-		const input = {
-			repository: { id: 7101 },
-			title: "On a machine",
-			body: "",
-			place: { kind: "machine" as const, machineId: "m_nas" },
-		};
-		const cases: Array<[MockMachineState, string, string, string]> = [
-			["online", "m_gone", "machine_not_found", "That machine is not in your account."],
-			[
-				"outdated",
-				"m_nas",
-				"runner_outdated",
-				"Update your runner on “nas” to 0.3.13 or later, then start the agent again.",
-			],
-			[
-				"pairing",
-				"m_nas",
-				"machine_not_connected",
-				'"nas" has not connected yet. Start its runner, and once the Machines page shows it online, start the agent again.',
-			],
-			// The server's rule and the machine's own reason, instead of a sentence of the mock's.
-			["docker", "m_nas", "bad_profile", "A sandbox can't be made on “nas” now."],
-			["off", "m_nas", "machines_off", "Machines are not available on this platform."],
+	it("refuses a machine an item cannot run on, with decideRun's sentence, and waits for one it may yet run on", async () => {
+		const input = { repository: { id: 7101 }, title: "On a machine", body: "" };
+		const refused: Array<[MockMachineState, string]> = [
+			["outdated", "The runner on “nas” is too old for this platform."],
+			["pairing", "The runner on “nas” has not connected yet."],
+			["docker", "A sandbox can't be made on “nas” now."],
 		];
-		for (const [machine, machineId, reason, message] of cases) {
-			const mock = make("none", machine);
-			const refused = mock.user(auth).createItem({ ...input, place: { kind: "machine", machineId } });
-			await expect(refused, machine).rejects.toMatchObject({ reason, message: expect.stringContaining(message) });
+		for (const [machine, message] of refused) {
+			const mock = paying("none", machine);
+			const filing = mock.user(auth).createItem({ ...input, place: { kind: "machine", machineId: "m_nas" } });
+			await expect(filing, machine).rejects.toMatchObject({ message: expect.stringContaining(message) });
 			// Nothing was filed.
 			expect(await mock.user(auth).listItems()).toEqual([]);
 			mock.dispose();
 		}
+		// A machine not listed is none the run can go to yet: the item waits, as the server's check of the place says.
+		const mock = paying("none", "online");
+		const gone = await mock.user(auth).createItem({ ...input, place: { kind: "machine", machineId: "m_gone" } });
+		expect((await mock.user(auth).item(gone.id)).events.at(-1)?.said).toBe("No paired machine matches this choice.");
+		mock.dispose();
 	});
 
 	it("asks the person when an item's machine is removed, and then offers only handing over or giving up", async () => {

@@ -71,7 +71,7 @@ import { setupProjectOf } from "../../setup-command.js";
 import { VerificationLog, groupReviewPaths } from "../../verified.js";
 import { turnTokens } from "../../factory/budget.js";
 import { addTurn, noUsage, turnCost, turnMeter } from "../../factory/cost.js";
-import { reportedModelUsage, usesPlatformModel } from "../../usage.js";
+import { paidByPlan, reportedModelUsage } from "../../usage.js";
 import { PlatformChecks } from "../../sandbox/platform-checks.js";
 import { type Handoff, itemActor, modelKeyActor, secretsActor, userActor } from "../internal.js";
 import { openSavedCredential } from "../../credentials/transit.js";
@@ -883,7 +883,7 @@ export async function checkHarness(
 		account,
 		accountLocation({
 			...account,
-			provider: usesPlatformModel(meta.harness, credential.model) ? undefined : key?.provider,
+			provider: key?.plan && !machineHarness(meta.harness) ? undefined : key?.provider,
 		}),
 	);
 	// A plan's limits are its own, apart from the key of the same provider (provider-accounts.ts).
@@ -1842,7 +1842,7 @@ function windlassInputOf(
 	const { sandbox, layer, item, planner, planning, held, setup, browser, repoTools, platformTool, credential, caps } =
 		l;
 	// Receipted against the Settings key it names; the ChatGPT plan's tokens count against the daily allowance, as before.
-	const key = usesPlatformModel(meta.harness, credential.model) ? undefined : credential.key;
+	const key = credential.key?.plan ? undefined : credential.key;
 	return {
 		...launchInput(t, l),
 		// Windlass gets the repository's secrets and the account's, with the names its commands are and are not to have in their environment; every saved value is taken out of what it says.
@@ -2351,7 +2351,7 @@ export async function closeTurn(
 		// Windlass's summary event, or what an ACP agent answered its prompt with; with what the turn's earlier segments used.
 		const usage = addUsage(run?.usage ?? null, segmentUsage);
 		// Settle all reported requests before this turn's completion can admit more work.
-		if (usesPlatformModel(meta.harness, meta.model)) {
+		if (paidByPlan(meta.payer)) {
 			await serial(c, () => writeItems(c));
 			await sendOutbox(c, meta.uid);
 		}

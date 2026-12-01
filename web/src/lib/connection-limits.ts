@@ -25,9 +25,10 @@ import {
 	hostedKeyMessage,
 	planAllowedAt,
 	planProviders,
-	usesAccountModels,
-	windlassKeyModel,
-	rawKeyProvider,
+	agentModelIds,
+	canonicalModelId,
+	capabilitiesOf,
+	windlassKeyModels,
 } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "./acp";
 import { SOURCE_NAMES } from "./models";
@@ -86,9 +87,9 @@ export function limitRows(
 		if (!plan) return [];
 		// An agent on the account's models pays with the key only for a model the key offers (pay-with.ts `keyFor`).
 		const model = context.model;
+		const spelled = agentModelIds(harness, canonicalModelId(model, harness), ["key"]);
 		const offered =
-			!usesAccountModels(harness) ||
-			(!!model && (rawKeyProvider(model) === provider || windlassKeyModel(model, keys) !== null));
+			capabilitiesOf(harness).models !== "account" || windlassKeyModels(keys).some(one => spelled.includes(one.id));
 		const key = (offered && keys.find(one => one.provider === provider)) || null;
 		return [
 			{
@@ -102,16 +103,6 @@ export function limitRows(
 			},
 		];
 	});
-}
-
-/**
- * Whether a choice the person saves for `harness` would pay differently from having none saved, where the plan cannot
- * pay at all (pay-with.ts `keyStandsIn`): the page then offers "Plan first, then key" beside the default.
- */
-export function savingChanges(choices: readonly PayWithChoice[], harness: HarnessId): boolean {
-	const saved = [{ harness, payWith: "plan-then-key" as const, whenLimited: null, updatedAt: 0 }];
-	const pays = (given: readonly PayWithChoice[]) => payerUnder(payWithFor(given, harness, "item", true), false, true);
-	return !choices.some(one => one.harness === harness && one.updatedAt !== null) && pays(choices) !== pays(saved);
 }
 
 /**

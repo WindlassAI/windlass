@@ -6,7 +6,7 @@
 import { type HarnessId, type MachineHarnessId, type MachineSummary } from "@contract";
 import { useEffect, useState } from "react";
 import { OWN_LOGIN_COMMANDS } from "../../../server/src/contract/machine-setup.js";
-import type { ResolvedRun } from "../../../server/src/factory/resolve-run";
+import type { ResolvedRun } from "../../../server/src/factory/decide-run";
 import { machineHarness } from "../../../server/src/sandbox/harnesses.js";
 import { Command } from "./Command";
 import { MachineIcon } from "./Icons";

@@ -1,6 +1,6 @@
 import type { PlanSubtask } from "@contract";
 import { describe, expect, it } from "vitest";
-import { partRun } from "../../../server/src/factory/resolve-run";
+import type { ResolvedRun } from "../../../server/src/factory/decide-run";
 import { withAgent } from "./subtask-agents";
 
 describe("agent edits", () => {
@@ -13,7 +13,7 @@ describe("agent edits", () => {
 			acceptance: [],
 			dependsOn: [],
 			budget: { tokens: 245001 },
-			resolved: partRun({ account: { harness: "codex" } }, {}),
+			resolved: { agent: "codex" } as ResolvedRun,
 			placementProblem: "Codex cannot build parts.",
 		};
 		const edited = withAgent(task, { harness: "windlass" });

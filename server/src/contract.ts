@@ -381,6 +381,8 @@ export interface SessionSummary {
 	/** Hosted, where the deployment offers sizes: the size of its sandboxes. */
 	hostedSize?: HostedSize;
 	model: string;
+	/** What pays for its turns, as decideRun decided it at launch: the turn's payer reads this, never the model's spelling. */
+	payer?: import("./contract/account.js").RunPayer;
 	/** The effort the next turn runs at unless its prompt names another; null (or absent, on older summaries) is the model's default. */
 	effort?: string | null;
 	/** A git repository cloned into the workspace when the sandbox was created, if any. */

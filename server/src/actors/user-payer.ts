@@ -24,9 +24,10 @@ import {
 	type PayRule,
 	planPays,
 	readPayWith,
+	viaOf,
 	turnPayerDecision,
 } from "../pay-with.js";
-import { type CheckedProvider, DEFAULT_AGENT, machineHarness, planProviders } from "../sandbox/harnesses.js";
+import { type CheckedProvider, machineHarness, planProviders } from "../sandbox/harnesses.js";
 import type { ItemsCtx } from "./user-items.js";
 
 /** How long a session's place stays held after it was taken, while its summary has not yet said it started. */
@@ -125,12 +126,12 @@ export interface PayerAnswer {
  * (`planPays`); or on a machine (`onMachine`, from the session's turn), of a plan agent with no login of its own there.
  */
 export function paysWithRule(
-	session: Pick<SessionSummary, "place" | "harness">,
+	session: Pick<SessionSummary, "place" | "harness" | "payer">,
 	onMachine = false,
 	model?: string,
 ): boolean {
-	if (session.place.kind === "hosted") return planPays(session.harness, model);
-	return onMachine && PAY_WITH_HARNESSES.includes(session.harness ?? DEFAULT_AGENT);
+	if (session.place.kind === "hosted") return planPays(session.harness, viaOf(session.payer));
+	return onMachine && !!session.harness && PAY_WITH_HARNESSES.includes(session.harness);
 }
 
 /** Pay with for one turn of `session`, synchronously from `context` (pay-with.ts `turnPayerDecision` is the rule). */
@@ -148,7 +149,12 @@ export function payerOf(
 	const unpaid = machineHarness(harness)
 		? null
 		: windlassRefusal(
-				windlassCredentials({ ...context.paying, payWith: context.choices }, onMachine, config.machines !== null),
+				windlassCredentials(
+					{ ...context.paying, payWith: context.choices },
+					onMachine,
+					config.machines !== null,
+					viaOf(session.payer),
+				),
 				model,
 			);
 	const { key: _key, ...answer } = turnPayerDecision(context, {
@@ -160,6 +166,7 @@ export function payerOf(
 		running: provider && machineHarness(harness) ? planRunning(c, provider, session.id, context.at) : 0,
 		cap: config.planParallelTurns,
 		keyOnce: keyOnce || context.keyOnce.has(session.id),
+		...(viaOf(session.payer) && { via: viaOf(session.payer) }),
 		...(unpaid && { unpaid }),
 	});
 	return answer;

@@ -304,7 +304,7 @@ describe("the start composer's agent picker", () => {
 	 * signed out, build-box not at all) and opens the start composer, on no repository: the agent
 	 * then starts as the user's newest did, on this platform in Windlass's sandbox.
 	 */
-	async function open(machine: "full" | "fresh" = "full"): Promise<void> {
+	async function open(machine: "full" | "fresh" = "full", keys?: "anthropic"): Promise<void> {
 		created = [];
 		catalogsRead = [];
 		feeds = new Set();
@@ -313,7 +313,9 @@ describe("the start composer's agent picker", () => {
 		document.body.append(host);
 		root = createRoot(host);
 		// Signed in to ChatGPT, so the agent starts on this platform with Windlass and not on nas's signed-in agent.
-		client = withChatgpt(createMockClient({ pace: 0, origin: "http://localhost:5173", machine }));
+		client = withChatgpt(
+			createMockClient({ pace: 0, origin: "http://localhost:5173", machine, ...(keys && { keys }) }),
+		);
 		saveAuth("mock", auth);
 		const user = client.user.bind(client);
 		(client as { user: (auth: AuthResult) => UserApi }).user = who => {
@@ -391,14 +393,17 @@ describe("the start composer's agent picker", () => {
 	const switchAgent = (id: keyof typeof HARNESS_NAMES) => {
 		act(() => pop()!.querySelector<HTMLButtonElement>(`.agent-switch [aria-label="${HARNESS_NAMES[id]}"]`)!.click());
 	};
+	/** Switches to an agent and takes its default model: the models are listed first, the agent is the override. */
 	const agent = (id: keyof typeof HARNESS_NAMES) => {
 		switchAgent(id);
-		const rows = [...pop()!.querySelectorAll<HTMLElement>(`[data-value^="${id}:"]`)];
-		const row =
-			rows.find(candidate => candidate.dataset.value === `${id}:default` || candidate.querySelector(".ui-tag")) ??
-			rows[0]!;
-		act(() => row.click());
+		act(() => pop()!.querySelector<HTMLElement>('[data-value="inherit"]')!.click());
 	};
+	/** The models the open picker lists, by name, each with whether it is chosen (the default first). */
+	const modelRows = () =>
+		[...(pop()?.querySelectorAll<HTMLElement>('[data-value="inherit"], [data-value*="/"]') ?? [])].map(row => [
+			row.querySelector(".ui-item-label")?.textContent,
+			row.getAttribute("aria-checked") === "true",
+		]);
 	/** The approval choices in the open options menu's Mode group. */
 	const modeRows = () => {
 		const groups = pop()?.querySelectorAll('[role="group"][aria-labelledby]') ?? [];
@@ -444,15 +449,17 @@ describe("the start composer's agent picker", () => {
 	const showCommands = () => act(() => (pop()?.querySelector(".agent-commands summary") as HTMLElement).click());
 
 	it("offers Windlass or Claude Code on a machine that reports it, and what pays for it there", async () => {
-		await open();
+		// An Anthropic key pays for Claude Code where it is signed out (workshop); in decideRun's order.
+		await open("full", "anthropic");
 		place("m_workshop");
 		await settle();
-		expect(agents()).toEqual(["Windlass", "Claude Code", "Codex", "OpenCode"]);
+		expect(agents()).toEqual(["Windlass", "Claude Code", "OpenCode", "Codex"]);
+		// The agent row says what pays, as decideRun decided it: OpenCode's own sign-in on workshop.
 		switchAgent("opencode");
-		expect(text()).toContain("OpenAI login · workshop");
+		expect(text()).toContain("Paid with its own sign-in there · on workshop");
 		switchAgent("claude");
-		// Claude Code pays with the account's plan or key there: no login command is offered.
-		expect(text()).toContain("It pays with your plan or key, as Connections sets.");
+		// Claude Code pays with the account's key there: no login command is offered.
+		expect(text()).toContain("Paid with your Anthropic key · on workshop");
 		if (pop()?.querySelector(".agent-commands")) showCommands();
 		expect(pop()?.querySelector(".machine-harness pre")).toBeNull();
 		chip("agent", true);
@@ -461,24 +468,26 @@ describe("the start composer's agent picker", () => {
 		await settle();
 		expect(agents()).toEqual(["Windlass", "Claude Code"]);
 		switchAgent("claude");
-		expect(text()).toContain("Claude subscription · nas");
+		expect(text()).toContain("Paid with its own sign-in there · on nas");
 	}, 30_000);
 
 	it("offers both reported catalogs on a fresh machine and launches OpenCode in its selected mode", async () => {
-		await open("fresh");
+		// An Anthropic key pays for Claude Code there, signed out as it is on a fresh machine.
+		await open("fresh", "anthropic");
 		const [machine] = await client.user(auth).machines();
 		expect(machine).toMatchObject({ agents: 0, sandboxes: [] });
 		expect(machine!.harnesses!.every(h => h.optionsDigest && !("options" in h))).toBe(true);
-		expect(catalogsRead).toEqual([]);
+		// decideRun judges each machine's agents by their catalogs, so the composer reads them as it opens.
+		expect([...new Set(catalogsRead)].sort()).toEqual(["claude", "codex", "opencode"]);
 		place("m_workshop");
 		agents();
 		await settle();
-		const catalog = (id: string) =>
-			Array.from(pop()!.querySelectorAll(`[data-value^="${id}:"] .ui-item-label`), row => row.textContent);
+		// The models listed once the agent is chosen: its own, after the row for its default.
+		const catalog = () => modelRows().map(([name]) => name);
 		switchAgent("claude");
-		expect(catalog("claude")).toEqual(["Default (recommended)", "Opus", "Haiku"]);
+		expect(catalog()).toEqual(["Default model", "Opus", "Haiku"]);
 		switchAgent("opencode");
-		expect(catalog("opencode")).toEqual(["GPT-5.4", "GPT-5.4 mini"]);
+		expect(catalog()).toEqual(["Default model", "GPT-5.4", "GPT-5.4 Mini"]);
 		act(() => {
 			for (const feed of feeds)
 				feed.onMachineHost?.({
@@ -487,9 +496,9 @@ describe("the start composer's agent picker", () => {
 				});
 		});
 		await settle();
-		expect([...catalogsRead].sort()).toEqual(["claude", "codex", "opencode"]);
+		expect([...new Set(catalogsRead)].sort()).toEqual(["claude", "codex", "opencode"]);
 		switchAgent("codex");
-		expect(catalog("codex")).toEqual(["6.2 Sol"]);
+		expect(catalog()).toEqual(["Default model", "GPT-6.2 Sol"]);
 
 		agent("opencode");
 		expect(value("agent")).toContain("GPT-5.4");
@@ -505,8 +514,9 @@ describe("the start composer's agent picker", () => {
 
 	it("offers no other agent on a machine that reports none, nor on this platform", async () => {
 		await open();
-		expect(agents()).toEqual(["Windlass"]);
-		// Hosted Claude Code needs a Settings key.
+		// On Hosted the ChatGPT sign-in pays for Windlass and Codex alike.
+		expect(agents()).toEqual(["Windlass", "Codex"]);
+		// Hosted Claude Code needs a Claude plan or an Anthropic key.
 		expect(pop()?.querySelector('.agent-switch [aria-label="Claude Code"]')?.getAttribute("aria-disabled")).toBe(
 			"true",
 		);
@@ -523,10 +533,10 @@ describe("the start composer's agent picker", () => {
 			[...pop()!.querySelectorAll('.agent-switch button[aria-disabled="true"]')].map(button =>
 				button.getAttribute("aria-label"),
 			),
-		).toEqual(["Claude Code", "Codex", "OpenCode"]);
+		).toEqual(["Claude Code", "OpenCode", "Codex"]);
 		chip("agent", true);
 		place("platform");
-		expect(agents()).toEqual(["Windlass"]);
+		expect(agents()).toEqual(["Windlass", "Codex"]);
 	});
 
 	it("launches Claude Code in the hardened container, on its default model, with the line that says what that means", async () => {
@@ -536,16 +546,13 @@ describe("the start composer's agent picker", () => {
 		agents();
 		agent("claude");
 		agents();
-		expect(text()).toContain("It uses its own sign-in on this machine.");
+		expect(text()).toContain("Paid with its own sign-in there · on nas");
 		expect(value("on")).toContain("nas");
 		// nas's runner reported Claude Code's models: its default is named as the adapter names it, and chosen.
 		expect(value("agent")).toBe("Claude Code · Default (recommended)");
-		const rows = [...(pop()?.querySelectorAll('[data-value^="claude:"]') ?? [])].map(row => [
-			row.querySelector(".ui-item-label")?.textContent,
-			row.getAttribute("aria-checked") === "true",
-		]);
-		expect(rows).toEqual([
-			["Default (recommended)", true],
+		// The models it lists there, its default (none named, so none sent) first and chosen.
+		expect(modelRows()).toEqual([
+			["Default model", true],
 			["Opus", false],
 			["Haiku", false],
 		]);

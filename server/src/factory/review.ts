@@ -7,7 +7,6 @@ import {
 	MAX_PUBLISH_BODY_CHARS,
 	MAX_PUBLISH_TITLE_CHARS,
 	REVIEW_LIMITS as limit,
-	type SandboxPlace,
 	type WindlassEvent,
 	type ItemReview,
 	type ItemReport,
@@ -27,15 +26,6 @@ import { data, fence } from "./reviewer-task.js";
 import type { CheckReview, EarlierFinding } from "./types.js";
 import { hostCaps } from "../codehost/capabilities.js";
 import { flagWords, sectionOf } from "../verified.js";
-
-/** The plan's critic runs hosted, in its restricted reviewer session (no write, edit, shell or subagent tool). */
-export function criticAllowed(place: SandboxPlace): boolean {
-	return place.kind === "hosted";
-}
-
-/** Why automatic approval does not check a plan whose item runs on a machine. */
-export const CRITIC_ON_MACHINE =
-	"Automatic approval runs its Windlass check of a plan only on Hosted, and this item runs on your machine, so this plan needs your approval.";
 
 export const REVIEW_OFF_REASON = {
 	machine: "at the time, second reviews ran only on hosted sandboxes",

@@ -100,10 +100,11 @@ it("shows a repository's inherited place and agent with their source, overrides 
 		await press(row("Plans & reviews"), "Override for this repository");
 		await press(row("Plans & reviews"), "Same as building");
 		await act(async () =>
-			document.querySelector<HTMLElement>('[role="menuitemradio"][data-value="gpt-6-sol"]')!.click(),
+			document.querySelector<HTMLElement>('[role="menuitemradio"][data-value="openai/gpt-6-sol"]')!.click(),
 		);
 		await settle();
-		expect((await user.repository(7103)).defaults).toMatchObject({ model: null, reviewModel: "gpt-6-sol" });
+		expect(host.querySelector(".run-said")?.textContent).toBe("Saved.");
+		expect((await user.repository(7103)).defaults).toMatchObject({ model: null, reviewModel: "openai/gpt-6-sol" });
 		expect(row("Plans & reviews").textContent).toContain("set for this repository");
 		await press(row("Plans & reviews"), "Use your default");
 		expect(row("Plans & reviews").textContent).toContain("your default");
@@ -133,12 +134,50 @@ it("warns of what pays for the agent that plans and reviews, not of Windlass whe
 		for (let i = 0; i < 20; i++) await act(async () => void (await new Promise(r => setTimeout(r, 2))));
 		expect(host.textContent).toContain("Claude Code plans, reviews and summarizes its own work.");
 		expect(host.textContent).toContain(
-			"You approve its plans, unless automatic approval is on and something pays for Windlass: then a Windlass check may approve them.",
+			"You approve its plans, unless automatic approval is on: then a plan check may approve them.",
 		);
 		expect(host.textContent).not.toContain("Nothing connected can pay for Windlass");
 	} finally {
 		act(() => root.unmount());
 		host.remove();
 		client.dispose();
+	}
+});
+
+it("keeps the planning model to choose where a saved model Windlass no longer runs hands the building to another agent", async () => {
+	// The demo judges no payment; ada/tide-tables saves GPT-5.5 Terra, which Windlass's list no longer has.
+	const client = createMockClient({ pace: 0 });
+	const auth = await client.login.demo();
+	const user = client.user(auth);
+	const start = (await user.repository(7102)).defaults;
+	saveAuth("mock", auth);
+	function Page() {
+		const { client } = useApp();
+		const signedIn = useAuth();
+		const [defaults, setDefaults] = useState<RepositoryDefaults>(start);
+		return createElement(RepositoryOverrides, {
+			account: useAccount(),
+			defaults,
+			save: change => client.user(signedIn).saveRepositoryDefaults(7102, change),
+			onSaved: setDefaults,
+		});
+	}
+	const host = document.body.appendChild(document.createElement("div"));
+	const root = createRoot(host);
+	const row = (title: string) =>
+		[...host.querySelectorAll<HTMLElement>(".run-row")].find(
+			r => r.querySelector(".run-row-title")?.textContent === title,
+		);
+	try {
+		await act(async () => root.render(createElement(AppProvider, { client, children: createElement(Page) })));
+		for (let i = 0; i < 20; i++) await act(async () => void (await new Promise(r => setTimeout(r, 2))));
+		expect(row("Agent")?.textContent).not.toContain("Windlass");
+		// Windlass plans on a planning model of its own: picking one is how the person moves planning back to it.
+		expect(row("Plans & reviews")).toBeDefined();
+	} finally {
+		act(() => root.unmount());
+		host.remove();
+		client.dispose();
+		localStorage.clear();
 	}
 });

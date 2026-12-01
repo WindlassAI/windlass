@@ -28,7 +28,7 @@ import type { MachineUpdate } from "./machine.js";
 import { asPairingError, pairingGone } from "./machine-pairing.js";
 
 import { savedModelKeys } from "../credentials/keys.js";
-import { usablePlan } from "../credentials/plans.js";
+import { planStatuses, usablePlan } from "../credentials/plans.js";
 import { machineHarness } from "../sandbox/harnesses.js";
 import { listedPaying, readPayWith } from "../pay-with.js";
 import { runnable, modelsAt } from "../factory/agent-models.js";
@@ -125,6 +125,11 @@ export function itemMachines(machines: ReadonlyMap<string, MachineSummary>) {
 	return config.machines ? [...machines.values()] : [];
 }
 
+/** Every plan the account connected, whatever its health (pay-with.ts `planConnected`). */
+async function connectedPlans(db: RawAccess): Promise<PlanProvider[]> {
+	return (await planStatuses(db)).map(plan => plan.provider);
+}
+
 /**
  * The account's plans a machine's agents can pay with now (`planAllowed` with `onMachine`), as their turn reads them
  * (`usablePlan`): not one that stopped working, which the turn refuses (pay-with.ts `decidePayer`).
@@ -159,10 +164,11 @@ export async function listMachines(c: {
 	const accounts = await providerAccounts(c.db, Date.now());
 	const keys = (await savedModelKeys(c.db)).map(k => k.provider);
 	const plans = await machinePlans(c.db, c.key[0]!);
+	const connected = await connectedPlans(c.db);
 	const choices = await readPayWith(c.db);
 	return rows.map(row => {
 		const { report, ...facts }: MachineUpdate = JSON.parse(row.facts);
-		const harnesses = report?.harnesses?.map(h => listedPaying(h, keys, plans, choices));
+		const harnesses = report?.harnesses?.map(h => listedPaying(h, keys, plans, choices, connected));
 		const sessions = [...c.vars.sessions.values()].filter(
 			s => s.place.kind === "machine" && s.place.machineId === row.id,
 		);
@@ -254,6 +260,7 @@ export async function launchMachineProfiles(db: RawAccess, uid: string, id: stri
 		);
 	const keys = (await savedModelKeys(db)).map(k => k.provider);
 	const plans = await machinePlans(db, uid);
+	const connected = await connectedPlans(db);
 	const choices = await readPayWith(db);
 	return {
 		name,
@@ -264,7 +271,7 @@ export async function launchMachineProfiles(db: RawAccess, uid: string, id: stri
 		slots: report.slots,
 		egress: report.egress,
 		allowedProfiles: report.allowedProfiles,
-		harnesses: report.harnesses?.map(h => listedPaying(h, keys, plans, choices)),
+		harnesses: report.harnesses?.map(h => listedPaying(h, keys, plans, choices, connected)),
 		profile: machineProfile(name, report),
 	};
 }

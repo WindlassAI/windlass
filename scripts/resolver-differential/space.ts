@@ -18,13 +18,17 @@ import {
 } from "../../server/src/contract.js";
 import { standInModels } from "../../server/src/account-models.js";
 import type { ModelSources } from "../../server/src/factory/agent-models.js";
-import type { RunSettings } from "../../server/src/factory/resolve-run.js";
+import type { RunSettings as Settings } from "../../server/src/factory/decide-run.js";
 import { machineProfile } from "../../server/src/machines/profiles.js";
 import { PAY_WITH_HARNESSES, listedPaying } from "../../server/src/pay-with.js";
 import { type PayingAccount, hostedCredentialsOf } from "../../server/src/paying.js";
 import type { Role } from "../../server/src/sandbox/availability.js";
-import type { Connections } from "../../server/src/sandbox/connected-default.js";
-import { planAllowedAt, planProviders, usesAccountModels, windlassModels } from "../../server/src/sandbox/harnesses.js";
+import type { Connections } from "../../server/src/paying.js";
+import { machineHarness, planAllowedAt, planProviders, windlassModels } from "../../server/src/sandbox/harnesses.js";
+
+/** A layer as main stored it when the outcomes were frozen: another agent's model and effort in their own fields. */
+export type RunSettings = Settings & { machineModel?: string | null; machineEffort?: string | null };
+const usesAccountModels = (id: HarnessId) => !machineHarness(id);
 
 /** A fixed clock: a limited plan's reset is an hour after it, and nothing here reads the time of day. */
 export const NOW = 1_800_000_000_000;
@@ -297,7 +301,15 @@ export function caseAt(digits: number[], n = -1): Case {
 		egress: "open",
 		warnings: [],
 		profile: machineProfile("box", { docker: { ok: true }, egress: "open" } as never),
-		harnesses: MACHINES[box]!.report.map(entry => listedPaying(entry, okKeys, machinePlans, payWith)),
+		harnesses: MACHINES[box]!.report.map(entry =>
+			listedPaying(
+				entry,
+				okKeys,
+				machinePlans,
+				payWith,
+				plans.map(plan => plan.provider),
+			),
+		),
 	};
 	// The account's list as signin.ts `modelsOf` reads it: the plan's own, then the keys' models.
 	const listed: ModelList = chatgpt

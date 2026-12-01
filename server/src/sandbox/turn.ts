@@ -56,7 +56,7 @@ import {
 	randomId,
 } from "./provider.js";
 import { hostedKeyEnv, redactKeyLease, windlassPlanEnv } from "./hosted-keys.js";
-import { modelIdParts, rawKeyProvider, unpaidTurn, WINDLASS_CAPABILITIES } from "./harnesses.js";
+import { modelIdParts, unpaidTurn, WINDLASS_CAPABILITIES } from "./harnesses.js";
 import { openModelKeyRelay, rotatePlanToken, turnTokenFilePath, writePlanPlaceholder } from "./token-file.js";
 import { config } from "../config.js";
 import { errorText, sleep } from "../util.js";
@@ -177,16 +177,12 @@ export class SandboxWindlass implements Windlass {
 				stderrTail: "",
 				failure: null,
 			};
-		const provider = rawKeyProvider(input.model);
-		// A qualified model runs on its provider's Settings key; an unqualified one on the ChatGPT plan. Only a scripted turn calls no model.
+		// What pays was decided before the turn (the key handed to it): a Settings key runs the model on its provider,
+		// the ChatGPT plan on the plan. Only a scripted turn calls no model.
 		const key = input.modelKey?.key;
-		if (
-			(!key && input.script === undefined) ||
-			provider !== (key?.plan ? undefined : key?.provider) ||
-			(key?.plan && key.provider !== "openai")
-		)
+		if ((!key && input.script === undefined) || (key?.plan && key.provider !== "openai"))
 			throw new Error(unpaidTurn("windlass"));
-		if (provider) input = { ...input, model: modelIdParts(input.model!).model };
+		if (input.model) input = { ...input, model: modelIdParts(input.model).model };
 		return new Turn(sandbox, input, this.options).run();
 	}
 }

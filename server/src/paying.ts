@@ -31,6 +31,7 @@ import {
 	type TurnPayerAnswer,
 	type TurnPayerContext,
 	type TurnPlan,
+	type Via,
 	planPays,
 	turnPayerDecision,
 } from "./pay-with.js";
@@ -44,6 +45,7 @@ import {
 	windlassRefusal,
 } from "./sandbox/availability.js";
 import {
+	type ChatgptSignIn,
 	type HostedCredential,
 	harnessName,
 	machineHarness,
@@ -52,6 +54,18 @@ import {
 	planProviders,
 	selectedKey,
 } from "./sandbox/harnesses.js";
+
+/** What the account connected, as the launch's checks read it (`readConnections`). */
+export interface Connections {
+	/** The plans and keys that pay on Hosted (`hostedCredentials`: plans only where the user may use them). */
+	credentials: readonly HostedCredential[];
+	chatgpt: ChatgptSignIn;
+	machines: readonly MachineSummary[];
+	/** The deployment's hosted profile, as listed (`sandboxes.profile()`); null where it runs no hosted sandboxes. */
+	hosted: HostedProfile | null;
+	/** Connections → Pay with. Absent: the defaults. */
+	payWith?: readonly PayWithChoice[];
+}
 
 // ---- an account, as the server reads it (the rule itself is pay-with.ts `turnPayerDecision`) ---------------------
 
@@ -100,7 +114,12 @@ export function payerView(account: PayingAccount): PayingAccount {
 	};
 }
 
-/** What pays on Hosted (credentials/index.ts `hostedCredentials`): checked keys, and usable plans where plans are on. */
+/**
+ * What pays on Hosted (credentials/index.ts `hostedCredentials`): checked keys, and usable plans where plans are on.
+ * Every other connected plan is listed too, paying for nothing (`canPayWith`): one that stopped working (`stopped`,
+ * which a refusal names), and one whose check failed or that plans being off leave out (`held`). A connected plan holds
+ * its agent's key back where nothing is saved under Pay with (`planConnected`).
+ */
 export function hostedCredentialsOf(
 	keys: readonly ModelProviderStatus[],
 	plans: readonly ModelPlanStatus[],
@@ -108,18 +127,13 @@ export function hostedCredentialsOf(
 ): HostedCredential[] {
 	return [
 		...keys.filter(k => k.ok),
-		...(plansAllowed
-			? plans
-					.filter(p => p.ok)
-					.map(p => ({
-						provider: p.provider,
-						plan: true as const,
-						checkedAt: p.checkedAt,
-						models: p.models,
-						// A plan that stopped working is listed so that a refusal can say so; it pays for nothing (`canPayWith`).
-						...(p.health === "invalid" && { stopped: true as const }),
-					}))
-			: []),
+		...plans.map(p => ({
+			provider: p.provider,
+			plan: true as const,
+			checkedAt: p.checkedAt,
+			models: p.models,
+			...(!plansAllowed || !p.ok ? { held: true as const } : p.health === "invalid" && { stopped: true as const }),
+		})),
 	];
 }
 
@@ -175,18 +189,20 @@ export interface PayingAsk {
 	at?: number;
 	/** Windlass's launch sentence as the Connections page says it, which does not send the person to that page. */
 	onConnections?: boolean;
+	/** Pay with held to one payer, as decideRun asks: only the plan, or only the key. Absent: Pay with as saved. */
+	via?: Via;
 }
 
 /** Why nothing pays for `agent`, in terms of what the account connected. */
 function causeOf(
 	account: PayingAccount,
 	agent: HarnessId,
-	model: string,
+	via: Via | undefined,
 	onMachine: boolean,
 	rule?: PayRule,
 ): UnpaidCause {
 	const [provider] = planProviders(agent);
-	if (!provider || !planPays(agent, model)) return "other";
+	if (!provider || !planPays(agent, via)) return "other";
 	const connected = account.plans.find(p => p.provider === provider);
 	if (connected && planAllowedAt(provider, account.plansAllowed, onMachine)) {
 		if (!connected.ok) return "check-failed";
@@ -207,7 +223,7 @@ function causeOf(
 function fromTurn(
 	account: PayingAccount,
 	agent: HarnessId,
-	model: string,
+	via: Via | undefined,
 	onMachine: boolean,
 	answer: TurnPayerAnswer,
 ): Paying {
@@ -222,7 +238,7 @@ function fromTurn(
 		return { waits: decision.wait.sentence, plan: plan ?? "openai", ...(backs && { backup: key.provider }) };
 	if ("ask" in decision) return { asks: decision.ask.sentence, ...(plan && { plan }) };
 	const refused = "refuse" in decision ? decision.refuse : "Nothing can pay for this turn.";
-	return { refused, at: "turn", cause: causeOf(account, agent, model, onMachine, rule) };
+	return { refused, at: "turn", cause: causeOf(account, agent, via, onMachine, rule) };
 }
 
 /**
@@ -240,7 +256,15 @@ export const listedPaysWith = (entry: { paysWith?: true } | undefined): boolean 
  * by that login. A place "machine" with no machine judges what pays through the platform there: the turn only.
  */
 export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
-	const { agent, place } = ask;
+	const { agent, place, via } = ask;
+	// Held to one payer: Pay with for this agent says only that one, for the launch check and the turn alike.
+	if (via)
+		account = {
+			...account,
+			payWith: account.payWith.map(one =>
+				one.harness === agent ? { ...one, payWith: via, updatedAt: one.updatedAt ?? 0 } : one,
+			),
+		};
 	const onMachine = place.kind === "machine";
 	const machine = place.kind === "machine" ? place.machine : undefined;
 	const model = ask.model ?? "default";
@@ -255,6 +279,7 @@ export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
 		{ credentials, chatgpt: signIn, payWith: account.payWith },
 		onMachine,
 		account.machinesOffered,
+		via,
 	);
 	/** Windlass's refusal, in the Connections page's form where asked (it does not send the person to that page). */
 	const windlassSays = (asked?: string) =>
@@ -262,7 +287,7 @@ export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
 	const refused = (sentence: string, step: "launch" | "turn", rule?: PayRule): Paying => ({
 		refused: sentence,
 		at: step,
-		cause: causeOf(account, agent, model, onMachine, rule),
+		cause: causeOf(account, agent, via, onMachine, rule),
 	});
 	const turn = () =>
 		turnPayerDecision(turnContextOf(account, onMachine, at), {
@@ -274,6 +299,7 @@ export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
 			running: 0,
 			cap: Number.POSITIVE_INFINITY,
 			keyOnce: false,
+			...(via && { via }),
 		});
 
 	// The launch check, as the launch passes it.
@@ -303,7 +329,7 @@ export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
 	const unpaid = windlass && windlassSays(ask.model);
 	if (unpaid) return refused(unpaid, "launch", payWithFor(account.payWith, agent, origin, true));
 
-	if (place.kind === "hosted") return fromTurn(account, agent, model, false, turn());
+	if (place.kind === "hosted") return fromTurn(account, agent, via, false, turn());
 
 	// Pay with decides for a plan agent with no login of its own there (`listedPaysWith`).
 	const entry = machine?.harnesses?.find(h => h.id === agent);
@@ -325,5 +351,5 @@ export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
 	// No machine named, or the agent not on it: what pays through the platform on a machine, the turn's rule alone.
 	if (!PAY_WITH_HARNESSES.includes(agent))
 		return refused(`${harnessName(agent)} pays with its own sign-in on a machine, which none here has.`, "turn");
-	return fromTurn(account, agent, model, true, turn());
+	return fromTurn(account, agent, via, true, turn());
 }

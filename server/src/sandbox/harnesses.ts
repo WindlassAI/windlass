@@ -552,10 +552,6 @@ export function planProviders(harness: HarnessId | undefined): readonly PlanProv
 	return harness === "windlass" ? WINDLASS_PLAN_PROVIDERS : (machineHarness(harness)?.planProviders ?? []);
 }
 
-/** Whether its models come from the account (Windlass's), not from the agent itself. */
-export const usesAccountModels = (harness: HarnessId | undefined): boolean =>
-	capabilitiesOf(harness).models === "account";
-
 /** Windlass's counterpart of `AcpProfile.modelSpelling`: one OpenAI model is `x` on the ChatGPT plan and `openai/x` on the key. */
 export const WINDLASS_MODEL_SPELLING: ModelSpelling = { bare: "openai", qualified: WINDLASS_KEY_PROVIDERS };
 
@@ -639,20 +635,9 @@ export function runnableModelId(
 	);
 }
 
-/**
- * The LEGACY reading of a raw stored id of an agent on the account's models (Windlass): written `provider/model`, it
- * was picked from that provider's key's part of the list and only that key runs it; written bare, it is the plan's.
- * So a raw id also says what pays, which a canonical id (always `provider/model`) cannot: never give this a canonical
- * id, and build nothing new on it. It goes when ids are stored canonically and Pay with alone says what pays.
- */
-export function rawKeyProvider(raw: string | null | undefined): ModelProvider | undefined {
-	return providerOf(raw);
-}
-
 /** The saved key a model runs on: its one provider's, or the provider the id names for an agent that names its keys' models `provider/model`. */
 export function selectedKey(harness: HarnessId | undefined, model: string | undefined, keys: readonly ModelProvider[]) {
-	// An agent on the account's models has the plan's ids beside its keys' (`rawKeyProvider`).
-	const named = usesAccountModels(harness) ? rawKeyProvider(model) : providerOf(model);
+	const named = providerOf(model);
 	return keyProviders(harness).find(
 		provider => keys.includes(provider) && (!spellingOf(harness).qualified || provider === named),
 	);
@@ -661,7 +646,7 @@ export function selectedKey(harness: HarnessId | undefined, model: string | unde
 /**
  * The key's spelling of one of Windlass's ChatGPT plan models, where a checked key offers it: what "use my key" runs
  * for one turn while the plan is limited. Null where no key offers it, and for a raw id that names a provider, which
- * is no plan model (`rawKeyProvider`).
+ * is no plan model.
  */
 export function windlassKeyModel(model: string | undefined, keys: readonly CheckedProvider[]): string | null {
 	// A session whose row records no model has no plan model to stand in for.
@@ -946,7 +931,7 @@ export function hostedKeyMessage(
 ): string {
 	const provider = selectedKey(id, model, MODEL_PROVIDERS);
 	const plan =
-		!plansAllowed || (provider && usesAccountModels(id))
+		!plansAllowed || (provider && !machineHarness(id))
 			? undefined
 			: planProviders(id).find(p => !provider || p === provider);
 	const key = provider ? keyWords(provider) : "a key";
@@ -958,14 +943,15 @@ export type CheckedProvider = Pick<ModelProviderStatus, "provider" | "checkedAt"
 /**
  * What a hosted turn can pay with, as pickers and the resolver see it: checked Settings keys and, with `plan`, connected
  * plans. `stopped`: a plan the provider refused twice in a row (its health "invalid"): a turn refuses it, so it pays
- * for nothing, but a refusal can say why.
+ * for nothing, but a refusal can say why. `held`: a plan connected but not usable on Hosted (its check failed, or plans
+ * are off for the user): it pays for nothing, but is connected (`planConnected`).
  */
-export type HostedCredential = CheckedProvider & { plan?: true; stopped?: true };
+export type HostedCredential = CheckedProvider & { plan?: true; stopped?: true; held?: true };
 
-/** Any agent runs on a key of its providers; only a plan agent runs on a plan, and not on one that stopped working. */
+/** Any agent runs on a key of its providers; only a plan agent runs on a plan, and not on one that stopped working or is held. */
 function canPayWith(harness: HarnessId, credential: HostedCredential): boolean {
 	if (!credential.plan) return keyProviders(harness).includes(credential.provider);
-	if (credential.stopped) return false;
+	if (credential.stopped || credential.held) return false;
 	return (
 		(machineHarness(harness)?.planProviders as readonly ModelProvider[] | undefined)?.includes(credential.provider) ??
 		false
@@ -1165,14 +1151,18 @@ export function itemTurnSignIn(
 	return { method, refusal };
 }
 
-/** How an item counts its agent's tokens, by the sign-in method it was filed with where that decides. */
-export function itemTokensOf(profile: AcpProfile, signIn: SignInMethod | undefined): "budget" | "subscription" {
-	if (profile.itemTokens !== "sign-in") return profile.itemTokens;
-	// Claude Code on a machine with no recorded sign-in is taken as its subscription. If a machine's Claude login can
-	// ever be an API key, this must change: that key's turns would be counted as a plan's and escape the budget.
-	return signIn === "subscription" || signIn === "chatgpt" || (profile.id === "claude" && !signIn)
-		? "subscription"
-		: "budget";
+/**
+ * Whether a turn's tokens are paid per token, by what paid it, the same for every agent: a Settings key, or a login of
+ * the agent's own on a key. A plan's or a subscription's turns are its flat fee. `signIn`: the login a machine agent
+ * used where no key was handed to it; none recorded is its record's (`itemTokens`: OpenCode's own login is on a key).
+ */
+export function paidPerToken(
+	key: { plan?: true } | undefined,
+	signIn: SignInMethod | undefined,
+	agent?: Pick<AcpProfile, "itemTokens">,
+): boolean {
+	if (key) return !key.plan;
+	return signIn ? signIn === "api-key" : agent?.itemTokens === "budget";
 }
 
 /** "windlass" or an id of `machineHarnesses`; null for anything else. */
@@ -1331,5 +1321,5 @@ export function itemSignInMessage(
 	return signIn === "none" ? machineLoginMessage(profile, machine) : null;
 }
 
-/** The agents the account's own plans and keys pay for, wherever they run (`usesAccountModels`): Windlass. */
-export const ACCOUNT_AGENTS: readonly HarnessId[] = HARNESS_IDS.filter(usesAccountModels);
+/** The agents on the account's own model list, wherever they run (their record's `models`): Windlass. */
+export const ACCOUNT_AGENTS: readonly HarnessId[] = HARNESS_IDS.filter(id => capabilitiesOf(id).models === "account");

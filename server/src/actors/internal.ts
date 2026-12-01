@@ -68,6 +68,8 @@ export interface SessionCreateInput {
 	machineName?: string;
 	profile: SandboxProfileId;
 	model: string;
+	/** What pays for its turns, as decideRun decided it at launch (`SessionSummary.payer`). */
+	payer?: import("../contract.js").RunPayer;
 	repoUrl: string | null;
 	/** Set when the session is launched on a repository of the user's GitHub connection; `repoUrl` is then its address. */
 	repo?: StoredRepository | null;
@@ -92,8 +94,6 @@ export interface SessionCreateInput {
 		size?: number;
 		effort?: string;
 		signIn?: SignInMethod;
-		payer?: import("../contract.js").CredentialSource;
-		payerSource?: "account" | "deployment";
 	};
 	/** Set for a session that only builds the repository's prepared environment at its place (user-environments.ts). */
 	environmentBuild?: EnvironmentBuildOrigin;
@@ -316,14 +316,14 @@ export interface UserInternal {
 
 	/** `key`: the repository's `repoKey` (GitHub's bare id still reads as its key). */
 	internalRepositoryAutonomy(key: string | GithubId): Promise<RepositoryAutonomy>;
-	internalPlanCritic(builderId: string, context: import("../factory/resolve-run.js").RunContext): Promise<void>;
+	internalPlanCritic(builderId: string, context: import("../factory/decide-run.js").RunContext): Promise<void>;
 	internalCriticProblem(
 		builderId: string,
-		context: import("../factory/resolve-run.js").RunContext,
+		context: import("../factory/decide-run.js").RunContext,
 	): Promise<string | null>;
 	internalPlanner(
 		builderId: string,
-		context: import("../factory/resolve-run.js").RunContext,
+		context: import("../factory/decide-run.js").RunContext,
 		binding: import("../factory/intake.js").SessionBinding,
 	): Promise<void>;
 	internalPlacementInventory(
@@ -563,7 +563,7 @@ export interface ItemInternal {
 	): Promise<void>;
 	/** `repository`: a cross-repo feature's child's own repository and base; null for a one-repository feature. */
 	internalChildRequest(child: string): Promise<{
-		settings: import("../factory/resolve-run.js").RunContext;
+		settings: import("../factory/decide-run.js").RunContext;
 		paused?: boolean;
 		job: import("../factory/types.js").FeatureJob;
 		sessionId: string;

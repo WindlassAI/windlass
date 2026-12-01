@@ -1,4 +1,4 @@
-import { type ResolvedRun, gaveWayWords } from "../../../server/src/factory/resolve-run";
+import { type ResolvedRun, gaveWayWords } from "../../../server/src/factory/decide-run";
 
 /** The one line for a saved model that does not run (`gaveWayWords`); nothing where none gave way. */
 export function GaveWayLine({

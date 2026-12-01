@@ -73,6 +73,8 @@ export interface AccountSecret {
 export const MODEL_CHECKS_PER_MINUTE = 12;
 export const MODEL_PROVIDERS = ["openai", "anthropic", "google", "openrouter"] as const;
 export type ModelProvider = (typeof MODEL_PROVIDERS)[number];
+/** What pays for a run (decideRun): a plan, a key, or the agent's own login on the machine. */
+export type RunPayer = `plan ${import("./connect.js").PlanProvider}` | `key ${ModelProvider}` | "machine";
 /** Each provider's name, as a sentence names its key ("an OpenAI key"). */
 export const PROVIDER_NAMES: Record<ModelProvider, string> = {
 	openai: "OpenAI",

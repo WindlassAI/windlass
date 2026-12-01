@@ -12,7 +12,7 @@ import {
 	hostedProviders,
 	keyProviders,
 	planProviders,
-	usesAccountModels,
+	capabilitiesOf,
 } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_DISPLAY_ORDER, HARNESS_NAMES } from "./acp";
 import { andList } from "./format";
@@ -141,20 +141,22 @@ export function credentialRows(
 		const key = inputs.keys.find(one => one.provider === provider);
 		// The agent on the account's models runs on a key only where the key offers it a model (`hostedCatalog`).
 		const offersModel = (harness: HarnessId) =>
-			!usesAccountModels(harness) ||
+			capabilitiesOf(harness).models !== "account" ||
 			(key !== undefined && (hostedCatalog(harness, [key])?.models.some(model => model.id !== "default") ?? false));
 		const could = key?.ok
 			? HARNESS_DISPLAY_ORDER.filter(harness => keyProviders(harness).includes(provider) && offersModel(harness))
 			: [];
 		const serves = could.filter(harness => payWithLets(harness, "key", inputs));
 		const aside = could.filter(harness => !serves.includes(harness));
-		// Behind a plan that pays for the agent's default, the key is that plan's backup (`paidBy`'s `backup`).
-		const backsUp = (harness: HarnessId) => {
-			const payer = paidBy(harness, undefined, "hosted", inputs);
-			return payer?.plan === true && payer.backup === provider;
-		};
-		const backupFor = serves.filter(backsUp);
-		const runs = serves.filter(harness => !backupFor.includes(harness));
+		// Behind a plan that pays for the agent's default, the key is that plan's backup (`paidBy`'s `backup`) where Pay
+		// with makes it one, and runs nothing for it otherwise. It runs the agent only where a key is what pays: a plan
+		// that stopped working or failed its check holds the key back unless Pay with lets it pay (decideRun).
+		const payers = new Map(serves.map(harness => [harness, paidBy(harness, undefined, "hosted", inputs)]));
+		const backupFor = serves.filter(harness => payers.get(harness)?.plan && payers.get(harness)?.backup === provider);
+		const runs = serves.filter(harness => {
+			const payer = payers.get(harness);
+			return !!payer && !payer.plan;
+		});
 		const id = `key-${provider}` as const;
 		rows.push({
 			id,

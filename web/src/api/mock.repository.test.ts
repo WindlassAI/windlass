@@ -11,6 +11,7 @@ import { NetworkProblem, cleanEntries } from "../../../server/src/repository-net
 import { readinessItem } from "../../../server/src/factory/readiness";
 import { PlatformError, type SessionFeed } from "./client";
 import { MOCK_FORGETTING, createMockClient } from "./mock";
+import { withChatgpt } from "../test/connected";
 
 const ada = {
 	token: "mock:user:u_repo:ada@example.com",
@@ -65,7 +66,8 @@ describe("the mock's repository page", () => {
 	});
 
 	it("shows the current setup checks, finishes setup and files a failed check once", async () => {
-		const mock = make();
+		// Something pays for Windlass: an item is filed only where decideRun runs it.
+		const mock = withChatgpt(make());
 		const user = mock.user(ada);
 		const partial = (await user.repository(7101)).readiness;
 		expect(partial).toMatchObject({ weekly: false, run: "new", latest: { passed: 3 } });

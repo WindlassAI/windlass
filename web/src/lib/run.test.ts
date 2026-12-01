@@ -1,76 +1,15 @@
-/** The run line's payer: what the Connections page says pays at the run's place, never a payer saved on the item. */
-import type { AccountDefaults, MachineSummary, ModelPlanStatus } from "@contract";
+/** The run line's words come from decideRun's answer (server/src/factory/decide-run.ts), read from what the page read. */
+import type { AccountDefaults, MachineSummary } from "@contract";
 import { describe, expect, it } from "vitest";
-import type { Connections } from "../../../server/src/sandbox/connected-default.js";
 import type { ConnectionInputs } from "./connections";
-import { payerWords, runOf } from "./run";
-
-const plan: ModelPlanStatus = {
-	provider: "openai",
-	account: "a@b.com",
-	addedAt: 1,
-	checkedAt: 1,
-	ok: true,
-	health: "ok",
-	limitedUntil: null,
-	resetKnown: false,
-	windows: [],
-	healthAt: null,
-};
-const inputs: ConnectionInputs = {
-	keys: [{ provider: "openai", last4: "1hqa", addedAt: 1, checkedAt: 1, ok: true, models: ["gpt-5.5"] }],
-	plans: { allowed: true, plans: [plan] },
-	chatgpt: true,
-	canConnectChatgpt: true,
-};
-const vm = {
-	machineId: "m_vm",
-	name: "oracle-vm",
-	// As the server lists it for this account (`listedPaying`): no login of its own there, so the ChatGPT plan pays.
-	harnesses: [
-		{
-			id: "codex",
-			adapter: "",
-			image: "",
-			signIn: "token",
-			method: "chatgpt",
-			paysWith: true,
-			platformKeys: ["openai"],
-		},
-	],
-} as MachineSummary;
+import { payerWords, runAccountFrom, runContext, shownRun } from "./run";
 
 describe("payerWords", () => {
-	it("says Pay with's answer for Codex on a machine, whatever payer the item saved", () => {
-		for (const payer of ["machine", "key", "unconfirmed"] as const)
-			expect(payerWords({ agent: "codex", payer, place: { machine: "m_vm" } }, [vm], inputs)).toBe(
-				"ChatGPT plan · key as backup",
-			);
-		expect(payerWords({ agent: "codex", payer: "key", place: "hosted" }, [vm], inputs)).toBe(
-			"ChatGPT plan · key as backup",
-		);
-	});
-
-	it("says nothing until the inputs are read, nothing for Windlass's plan, and your key for its openai/ models", () => {
-		expect(payerWords({ agent: "codex", payer: "machine", place: "hosted" }, [], null)).toBeNull();
-		expect(payerWords({ agent: "windlass", payer: "windlass", place: "hosted" }, [], inputs)).toBeNull();
-		expect(payerWords({ agent: "windlass", payer: "key", place: "hosted" }, [], inputs)).toBe("your key");
-	});
-
-	it("says nothing pays where nothing connected pays for Windlass's model, as the server refuses it at launch", () => {
-		const keyOnly = { ...inputs, chatgpt: false, plans: { allowed: true, plans: [] } };
-		const run = { agent: "windlass", payer: "windlass", place: "hosted" } as const;
-		expect(payerWords({ ...run, model: "gpt-5.5" }, [], keyOnly)).toBe("nothing connected pays for it");
-		expect(payerWords({ ...run, model: "anthropic/claude-sonnet-5" }, [], keyOnly)).toBe(
-			"nothing connected pays for it",
-		);
-		expect(payerWords({ ...run, model: "openai/gpt-5.5" }, [], keyOnly)).toBeNull();
-		expect(payerWords({ ...run, model: null }, [], keyOnly)).toBeNull();
-		expect(payerWords({ ...run, model: "gpt-5.5" }, [], { ...keyOnly, keys: [] })).toBe(
-			"nothing connected pays for it",
-		);
-		// The demo calls no model.
-		expect(payerWords({ ...run, model: "gpt-5.5" }, [], { ...keyOnly, canConnectChatgpt: false })).toBeNull();
+	it("says the payer decideRun chose, and nothing where payment is not judged", () => {
+		expect(payerWords("plan openai")).toBe("your ChatGPT plan");
+		expect(payerWords("key anthropic")).toBe("your Anthropic key");
+		expect(payerWords("machine")).toBe("its own sign-in there");
+		expect(payerWords(null)).toBeNull();
 	});
 });
 
@@ -82,46 +21,46 @@ const machineOf = (name: string, signedIn: ("claude" | "codex")[]) =>
 		status: "online",
 		egress: "open",
 		warnings: [],
+		sandboxes: [],
 		profile: { id: "docker-hardened", available: true },
 		harnesses: (["claude", "codex"] as const).map(id => ({
 			id,
+			adapter: "",
+			image: "",
 			signIn: signedIn.includes(id) ? "token" : "none",
 			method: id === "codex" ? "chatgpt" : "subscription",
 		})),
 	}) as unknown as MachineSummary;
-const connections = (credentials: Connections["credentials"], machines: MachineSummary[] = []): Connections => ({
-	credentials,
-	chatgpt: { connected: false, plansAllowed: true },
-	machines,
-	hosted: { id: "e2b-open", available: true, platformKeys: true },
-});
-const claudePlan = { provider: "anthropic" as const, plan: true as const, checkedAt: 1 };
+const nothing: ConnectionInputs = {
+	keys: [],
+	plans: { allowed: true, plans: [] },
+	chatgpt: false,
+	canConnectChatgpt: true,
+};
 
-describe("the agent with nothing saved or chosen", () => {
-	it("is the one the account's connections pay for, under any saved or chosen agent", () => {
-		expect(runOf({}).agent).toBe("windlass");
-		const claude = connections([claudePlan]);
-		expect(runOf({ connections: claude }).agent).toBe("claude");
-		expect(runOf({ connections: claude }, "planner").agent).toBe("claude");
-		expect(runOf({ connections: claude, item: { harness: "windlass" } }).agent).toBe("windlass");
-		expect(runOf({ connections: claude, item: { machineModel: "opus" } }).model).toBe("opus");
+describe("the run with only machines linked", () => {
+	const mac = machineOf("mac", ["claude"]);
+	const nas = machineOf("nas", ["codex"]);
+	const account = runAccountFrom({ list: null, inputs: nothing, machines: [mac, nas] });
+
+	it("runs the agent signed in on a machine, paid by that machine", () => {
+		const run = shownRun(account, runContext({}));
+		expect([run.place, run.agent, run.payer, run.refused]).toEqual([
+			{ machine: "m_mac" },
+			"claude",
+			"machine",
+			undefined,
+		]);
+		expect(run.sources).toMatchObject({ place: "deployment", agent: "deployment" });
 	});
 
-	it("runs on a machine an agent is signed in on where nothing pays on Hosted, matching what is saved or chosen", () => {
-		const mac = machineOf("mac", ["claude"]);
-		const nas = machineOf("nas", ["codex"]);
-		const given = connections([], [mac, nas]);
-		const run = runOf({ connections: given });
-		expect([run.place, run.agent, run.payer]).toEqual([{ machine: "m_mac" }, "claude", "machine"]);
-		expect(run.sources).toMatchObject({ place: "deployment", agent: "deployment" });
-		expect(runOf({ connections: given }).place).toEqual(runOf({ connections: given }, "planner").place);
-		// A saved or chosen place wins, and the agent is one that runs there: none on Hosted pays, so Windlass.
-		const hosted = runOf({ connections: given, account: { place: "hosted" } as AccountDefaults });
-		expect([hosted.place, hosted.agent]).toEqual(["hosted", "windlass"]);
-		const onNas = runOf({ connections: given, item: { place: { machine: "m_nas" } } });
-		expect([onNas.place, onNas.agent]).toEqual([{ machine: "m_nas" }, "codex"]);
-		// A chosen agent runs where it is signed in, not on the machine another agent is.
-		const chosen = runOf({ connections: given, item: { harness: "codex" } });
+	it("keeps a saved place and a chosen agent, and says why where nothing pays", () => {
+		const onNas = shownRun(account, runContext({ item: { place: { machine: "m_nas" } } }));
+		expect([onNas.place, onNas.agent, onNas.payer]).toEqual([{ machine: "m_nas" }, "codex", "machine"]);
+		const chosen = shownRun(account, runContext({ item: { harness: "codex" } }));
 		expect([chosen.place, chosen.agent]).toEqual([{ machine: "m_nas" }, "codex"]);
+		const hosted = shownRun(account, runContext({ account: { place: "hosted" } as AccountDefaults }));
+		expect(hosted.place).toBe("hosted");
+		expect(hosted.refused).toBeTruthy();
 	});
 });

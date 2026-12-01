@@ -35,7 +35,7 @@ import type {
 	UsageNumbers,
 } from "../contract.js";
 import { addTurn, itemCost, noUsage, PAID_BY_TOKEN, type TurnMeter } from "./cost.js";
-import { itemTokensOf, machineHarness, type SignInMethod } from "../sandbox/harnesses.js";
+import { machineHarness, paidPerToken, type SignInMethod } from "../sandbox/harnesses.js";
 import { nextUtcDay, spellSeconds, type UsageEntry } from "../usage.js";
 import type {
 	AgentTurn,
@@ -124,9 +124,8 @@ export const noSpend = (): ItemSpend => ({
 
 /**
  * What a machine harness reported of a turn, read from the turn's usage (the `session/prompt` answer) and
- * its last ACP usage update. Its tokens count against the item's budget only where the harness bills by
- * token (`itemTokensOf`: "budget", or an API key where the sign-in decides): a subscription's are shown,
- * not counted. `signIn`: the method used for this turn. Undefined for Windlass.
+ * its last ACP usage update. Its tokens count against the item's budget only where what paid it bills by token
+ * (`paidPerToken`: a key, or a login on a key); a plan's or a subscription's are shown, not counted. Undefined for Windlass.
  */
 export function agentTurn(
 	harness: HarnessId | undefined,
@@ -134,13 +133,14 @@ export function agentTurn(
 	context?: { cost: { amount: number; currency: string } | null; fiveHourUsedPct?: number } | null,
 	fiveHourAtStart?: number,
 	signIn?: SignInMethod,
+	key?: { plan?: true },
 ): AgentTurn | undefined {
 	const machine = machineHarness(harness);
 	if (!machine) return undefined;
 	const end = context?.fiveHourUsedPct;
 	return {
 		reported: usage === null ? null : turnTokens(usage),
-		counted: itemTokensOf(machine, signIn) === "budget",
+		counted: paidPerToken(key, signIn, machine),
 		cost: context?.cost ?? null,
 		fiveHour: end === undefined ? null : { start: fiveHourAtStart ?? end, end },
 	};

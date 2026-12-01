@@ -278,14 +278,14 @@ export interface FeedbackDecision {
 export interface FactoryItem {
 	/**
 	 * Windlass's model lists at each place from the last placement inventory a fact brought (`AgentModels`), so that
-	 * the runs this item shows are held to the list of their place (`shownPartRun`, `shownRunAt`) between inventories.
+	 * the runs this item shows are held to the list of their place (decideRun's `models`) between inventories.
 	 */
 	windlassModels?: import("./placement.js").WindlassLists;
 	/** The code host of the item's repository, for its words there ("merge request", "pipeline"). Absent: GitHub. */
 	host?: import("../contract.js").HostId;
-	context?: import("./resolve-run.js").RunContext;
-	resolved?: import("./resolve-run.js").ResolvedRun;
-	runRole?: import("./resolve-run.js").RunRole;
+	context?: import("./decide-run.js").RunContext;
+	resolved?: import("./decide-run.js").ResolvedRun;
+	runRole?: import("./decide-run.js").RunRole;
 	ranWith?: import("../contract.js").ItemSummary["ranWith"];
 	requestedReview?: RequestedReview;
 	/** Waiting for the builder to bind to a machine before its first run. */
@@ -555,10 +555,10 @@ export type Fact =
 			at: number;
 			place: SandboxPlace;
 			agent: NonNullable<FactoryItem["agent"]>;
-			/** The settings' lowest layer the item started with: the account's default at that moment (`withConnectedDefault`). */
-			defaults?: import("./resolve-run.js").RunSettings;
+			/** The settings' lowest layer the item started with (the deployment's), kept so the item reads what it started on. */
+			defaults?: import("./decide-run.js").RunSettings;
 			/** The run its builder was made from, held to its place (`runFor`). Absent in facts taken before it was kept. */
-			resolved?: import("./resolve-run.js").ResolvedRun;
+			resolved?: import("./decide-run.js").ResolvedRun;
 	  }
 	| {
 			kind: "default_place_wait";
@@ -566,7 +566,7 @@ export type Fact =
 			at: number;
 			sentence: string;
 			/** The builder started, its reviewer waits: the lowest layer it started with (`default_place_ready`'s `defaults`). */
-			defaults?: import("./resolve-run.js").RunSettings;
+			defaults?: import("./decide-run.js").RunSettings;
 	  }
 	| ({ kind: "github_feedback"; at: number } & FeedbackInput)
 	| { kind: "reverify"; at: number; head: string }
@@ -737,10 +737,9 @@ export type StepFact =
 			kind: "turn_started";
 			at: number;
 			key: string;
-			role?: import("./resolve-run.js").RunRole;
-			actual?: Pick<import("./resolve-run.js").ResolvedRun, "place" | "agent" | "model" | "effort" | "payer"> & {
+			role?: import("./decide-run.js").RunRole;
+			actual?: Pick<import("./decide-run.js").ResolvedRun, "place" | "agent" | "model" | "effort" | "payer"> & {
 				size?: HostedSize | number | null;
-				payerSource?: "account" | "deployment";
 			};
 	  }
 	/** The session's answer to `check_turn`: that turn still runs. `key` is the check's. */

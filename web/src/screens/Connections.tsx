@@ -2,15 +2,25 @@
  * Connections: what the account connected and what each connection is used for (lib/connections.ts
  * `credentialRows`), then the agent and model that run work with nothing chosen, what each paired machine runs on,
  * and, for a provider with both a plan and a key, what happens at the plan's limit (Pay with, saved per agent in the
- * user's actor: server/src/pay-with.ts). One connection is enough: the agent follows from it (`connectedDefault`),
- * and Settings → Models overrides it. A link names a row as the fragment (`/connections#plan-openai`); an agent's Hosted
+ * user's actor: server/src/pay-with.ts). One connection is enough: the agent follows from it (decideRun with nothing
+ * saved), and Settings → Models overrides it; where a feature won't run with what is linked, the page says so. A link names a row as the fragment (`/connections#plan-openai`); an agent's Hosted
  * anchor (`#codex-hosted`) lands on the plan or key that pays or would pay for it.
  */
-import { type HarnessId, type MachineSummary, PLAN_NAMES, type PlanProvider } from "@contract";
+import { type HarnessId, type MachineSummary, type ModelList, PLAN_NAMES, type PlanProvider } from "@contract";
 import { useEffect, useRef } from "react";
-import type { ResolvedRun } from "../../../server/src/factory/resolve-run";
+import {
+	type Decision,
+	type ResolvedRun,
+	type RunAccount,
+	type RunContext,
+	type RunRole,
+	asShown,
+	decideRun,
+	isRefused,
+} from "../../../server/src/factory/decide-run";
+import { runnable } from "../../../server/src/factory/agent-models.js";
 import { PAY_WITH_HARNESSES, payWithCause, payWithChange } from "../../../server/src/pay-with.js";
-import { planProviders, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
+import { capabilitiesOf, harnessName, planProviders } from "../../../server/src/sandbox/harnesses.js";
 import { ChatgptPlan } from "../components/ChatgptPlan";
 import { ClaudePlan } from "../components/ClaudePlan";
 import { DefaultsProblem } from "../components/StartComposer";
@@ -21,16 +31,14 @@ import { SettingsGroup, SettingsLayout } from "../components/SettingsGroups";
 import { LoadError, Loading, Skeleton, SkeletonButton } from "../components/ui";
 import { AgentGlyph } from "../components/ui/Pill";
 import { HARNESS_NAMES } from "../lib/acp";
-import { agentModelsAt, windlassModelsAt } from "../lib/availability";
 import { anyAgentConnected } from "../lib/connections";
 import {
 	type ConnectionInputs,
 	type CredentialRowId,
-	connectionsOf,
-	hostedCredentialsFrom,
+	clause,
+	refusedRunWords,
 	runLine,
 	pageInputsOf,
-	runPayer,
 } from "../lib/connections-page";
 import {
 	type CredentialRow,
@@ -42,10 +50,11 @@ import {
 import { type LimitRow, limitMeaning, limitRows } from "../lib/connection-limits";
 import { machineLabel, settingsKeyUpgrade } from "../lib/machines";
 import { linkProps, useHash } from "../lib/router";
-import { placeName, runModelName, runOf } from "../lib/run";
+import { andList } from "../lib/format";
+import { payerWords, placeName, runAccountFrom, runContext, runModelName } from "../lib/run";
 import { useApp, useAuth } from "../state/app";
 import { useConnectionInputs, useDefaultReads, usePayWith } from "../state/connections";
-import { useAccount, useModels } from "../state/hooks";
+import { useAccount, useCatalogs, useModels } from "../state/hooks";
 import { useMachines } from "../state/machines";
 
 // ---- your connections ---------------------------------------------------------------------------------------------
@@ -190,7 +199,46 @@ type RunNow =
 	| { state: "problem"; problem: string; retry(): void }
 	/** Nothing pays yet; `failed`: a connected plan whose last check failed, which is why. */
 	| { state: "none"; failed: PlanProvider | null }
-	| { state: "ready"; run: ResolvedRun; line: string; row: CredentialRowId | null };
+	| { state: "ready"; run: ResolvedRun; line: string; row: CredentialRowId | null; wont: Wont[] };
+
+/** Features decideRun refuses with what is linked now, and why: one sentence for the roles it holds alike. */
+interface Wont {
+	roles: string[];
+	why: string;
+}
+
+/** Each role decideRun knows besides the builder (the run line says that one), as the note names it. */
+const ROLE_WORDS: Partial<Record<RunRole, string>> = {
+	planner: "planning Plan-first items",
+	part: "a plan's parts",
+	reviewer: "reviewing the work",
+	critic: "approving plans automatically",
+	setup: "repository setup",
+	session: "agents you start",
+};
+
+/**
+ * Where something won't run with what is linked: each role decideRun refuses, with its sentence. The critic as the
+ * server runs it (user.ts `criticRun`): where the builder runs, and only on an agent that can file a verdict the
+ * platform can trust.
+ */
+function wontWork(account: RunAccount, context: RunContext, builder: Decision): Wont[] {
+	const wont: Wont[] = [];
+	for (const [role, words] of Object.entries(ROLE_WORDS) as [RunRole, string][]) {
+		const ask = role === "critic" ? { place: builder.place, agent: builder.agent } : {};
+		const decided = decideRun(account, context, role, ask);
+		const why = isRefused(decided)
+			? decided.refused
+			: role === "critic" && !capabilitiesOf(decided.agent).restrictedReview
+				? `Nothing pays for Windlass where items run, and ${harnessName(decided.agent)} can't file a plan verdict the platform can trust, so plans need your approval.`
+				: null;
+		if (!why) continue;
+		const same = wont.find(one => one.why === why);
+		if (same) same.roles.push(words);
+		else wont.push({ roles: [words], why });
+	}
+	return wont;
+}
 
 /**
  * The agent, model and payer that run work with nothing chosen: the account's defaults over what it connected. Told
@@ -205,9 +253,9 @@ function useRunNow(
 	models: ReturnType<typeof useModels>,
 ): RunNow {
 	const { platform } = useApp();
-	const auth = useAuth();
 	const account = useAccount();
 	const reads = useDefaultReads(read, machines);
+	const catalogs = useCatalogs(machines ? machines.list : []);
 	if (!platform.info && platform.error) return { state: "problem", problem: platform.error, retry: platform.reload };
 	if (reads.problem) return { state: "problem", problem: reads.problem, retry: reads.retry };
 	if (payWith.error && !payWith.choices)
@@ -232,37 +280,40 @@ function useRunNow(
 			problem: `Your models could not be read: ${models.error ?? "no answer"}`,
 			retry: reads.retry,
 		};
-	const credentials = hostedCredentialsFrom(inputs);
-	const layers = {
-		account: defaults,
-		sizes: platform.info.hostedSizes,
-		// As everywhere else (`useConnections`): the demo user starts on the deployment's agent.
-		connections: auth.profile.demo ? undefined : connectionsOf(inputs, list, platform.info.profile),
+	const runAccount = runAccountFrom({ list: models.list, inputs, machines: list, catalogs });
+	const context = runContext({ account: defaults, sizes: platform.info.hostedSizes });
+	const decided = decideRun(runAccount, context, "builder");
+	const run = asShown(decided);
+	// A refusal names the model it judged: an agent on the account's models, its list's default there.
+	// The web's account lists whole `ModelList`s (`runAccountFrom`), with the names the line uses.
+	const runList = runnable(runAccount.models(run.place)[run.agent]) as ModelList | null;
+	const model = run.model ?? (capabilitiesOf(run.agent).models === "account" ? (runList?.defaultModel ?? null) : null);
+	const place = run.place;
+	const machine = typeof place === "object" ? list.find(one => one.machineId === place.machine) : undefined;
+	// What pays as decideRun decided it; nothing said where it judges nothing (the demo). Why nothing pays, in this
+	// page's words (`refusedRunWords`): its rows are above, and a Pay with choice is said in full on the one it sets aside.
+	const words = isRefused(decided)
+		? (refusedRunWords(
+				run.agent,
+				model ?? undefined,
+				run.place === "hosted" ? "hosted" : (machine ?? "machine"),
+				inputs,
+			) ?? clause(decided.refused))
+		: payerWords(run.payer);
+	const paid = words === null ? null : { words, paying: !isRefused(decided) };
+	const row = run.payer && run.payer !== "machine" ? (run.payer.replace(" ", "-") as CredentialRowId) : null;
+	const said = {
+		agent: run.agent,
+		model: runModelName({ model }, runList),
+		place: run.place === "hosted" ? null : placeName(run.place, list),
 	};
-	const placed = runOf(layers);
-	// Windlass's models as the server lists them at the run's place (`windlassModelsAt`), and the run held to them.
-	const offered = windlassModelsAt(models.list, inputs, placed.place !== "hosted");
-	const run = runOf({ ...layers, offered });
-	const runList = agentModelsAt({ list: models.list, inputs, credentials }, run.agent, {
-		onMachine: placed.place !== "hosted",
-		machine: null,
-	});
-	const modelId = run.model ?? (usesAccountModels(run.agent) ? (runList?.defaultModel ?? null) : null);
-	const machine =
-		run.place === "hosted" || run.place === "any-machine"
-			? null
-			: (list.find(one => one.machineId === (run.place as { machine: string }).machine) ?? null);
-	const payer = runPayer(run.agent, modelId, run.place === "hosted" ? "hosted" : machine, inputs);
-	const line = runLine(
-		{
-			agent: run.agent,
-			model: runModelName(run, runList),
-			place: run.place === "hosted" ? null : placeName(run.place, list),
-		},
-		payer.paid,
-	);
-	return { state: "ready", run, line, row: payer.row };
+	// A refusal that is not about what pays (a saved model or effort) is said as it is.
+	const line = isRefused(decided) && decided.code !== "nothing_pays" ? decided.refused : runLine(said, paid);
+	const wont = wontWork(runAccount, context, decided);
+	return { state: "ready", run, line, row, wont };
 }
+
+const capitalize = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 
 function RunsYourWork({ now }: { now: RunNow }) {
 	const settingsLink = (
@@ -315,6 +366,18 @@ function RunsYourWork({ now }: { now: RunNow }) {
 				{chosen ? "You chose this agent." : "Picked from what you connected."} Change it in {settingsLink}, or for one
 				item when you start it.
 			</p>
+			{now.wont.length ? (
+				<div className="conn-wont" role="note" aria-label="Where something won't work">
+					<p className="conn-runs-note">Where something won't work:</p>
+					<ul className="field-note">
+						{now.wont.map(one => (
+							<li key={one.why}>
+								<strong>{capitalize(andList(one.roles))}</strong>: {one.why}
+							</li>
+						))}
+					</ul>
+				</div>
+			) : null}
 		</div>
 	);
 }

@@ -1,30 +1,22 @@
 /**
  * The repository as the place a user's agents are gathered under: how the list of agents is grouped,
- * how much of a long group is shown, which pull requests a repository's page lists, and what a new
- * agent starts with: its user's choice, then its repository's default, then the account's and deployment's defaults.
+ * how much of a long group is shown, and which pull requests a repository's page lists.
  *
  * Everything here is worked out from what the web app already holds: the summaries of the user's
- * sessions, as their actor broadcasts them, the deployment's own information, and the user's models.
+ * sessions, as their actor broadcasts them, and the deployment's own information.
  * Nothing is asked of GitHub or of a sandbox to draw a list.
  */
 import {
 	MAX_TITLE_CHARS,
-	type AccountDefaults,
 	type GithubId,
-	type HarnessId,
 	type ItemFeed,
 	type ItemSummary,
-	type ModelList,
 	type PullRequestInfo,
 	type RepoAddress,
 	type SessionRepository,
 	type SessionSummary,
 } from "@contract";
 import { keyOf } from "../../../server/src/codehost/ref.js";
-import { usesAccountModels, rawKeyProvider } from "../../../server/src/sandbox/harnesses.js";
-import { uncheckedProviderModel } from "../../../server/src/account-models.js";
-import { cleanModelName } from "./models";
-import { HARNESS_NAMES } from "./acp";
 
 // ---- the user's own agents, and the sessions of their work items -------------------------------------
 
@@ -235,125 +227,6 @@ export function openPulls(sessions: readonly SessionSummary[], repositoryId: Git
 		if (pull && (pull.state === "open" || pull.state === "draft")) open.push({ pull, session });
 	}
 	return open.sort((a, b) => b.pull.pushedAt - a.pull.pushedAt || b.pull.number - a.pull.number);
-}
-
-// ---- what a new agent starts with --------------------------------------------------------------------
-
-export interface StartingChoices {
-	/** The default model, when one is saved and it is among the user's models. */
-	model: string | null;
-	/** What is saved and is not used, each with a sentence that says why; null where nothing is left out. */
-	ignored: { model: string | null };
-}
-
-/**
- * Saved defaults held against what can be chosen now: a repository's, or with `whose` "account" the
- * account's. The model is held against the user's own
- * (`models`), and is not judged while that list is not known. A default that names
- * a model that is not in the user's list
- * is left out, and `ignored` says so in words: of a list that only stands in for the plan's, that the
- * model is left out for now.
- */
-export function startingChoices(
-	defaults: AccountDefaults | null,
-	models: ModelList | null,
-	whose: "repository" | "account" = "repository",
-): StartingChoices {
-	const choices: StartingChoices = { model: null, ignored: { model: null } };
-	if (defaults === null) return choices;
-	const the = whose === "account" ? "Your account's default" : "The default";
-	if (defaults.model !== null && models !== null) {
-		const name = cleanModelName(defaults.model);
-		const provider = rawKeyProvider(defaults.model);
-		// A stand-in in place of a plan's list that could not be read judges none of the plan's models: it runs as saved.
-		const unknown = models.standIn && !provider;
-		if (unknown || models.models.some(model => model.id === defaults.model)) choices.model = defaults.model;
-		// A provider's model is left out for its key, whatever the list's source says of the ChatGPT plan's models.
-		else if (provider)
-			choices.ignored.model = `${the} model, ${name}, ${uncheckedProviderModel(provider)} It is ignored until then.`;
-		else if (models.source === "account")
-			choices.ignored.model = `${the} model, ${name}, is not among the models your ChatGPT plan offers now, so it is ignored.`;
-		// Why the plan's models are not offered here is the list's note (`modelsNote`), said once under it.
-		else if (models.source === "plans-off") choices.ignored.model = `${the} model, ${name}, is ignored here.`;
-		else if (models.source === "signed-out")
-			choices.ignored.model = `${the} model, ${name}, is a ChatGPT plan model, and no ChatGPT plan is connected, so it is ignored.`;
-		else if (models.source === "plan-stopped")
-			choices.ignored.model = `${the} model, ${name}, is a ChatGPT plan model, and your ChatGPT plan stopped working, so it is ignored.`;
-		else if (models.source === "key-only")
-			choices.ignored.model = `${the} model, ${name}, is a ChatGPT plan model, and Windlass is set to pay with your key only, so it is ignored.`;
-		else if (models.source === "demo")
-			choices.ignored.model = `${the} model, ${name}, is not offered here any more, so it is ignored.`;
-		// Only a plan's list that could not be read is stood in for (`standIn`), and it ignores none of the plan's models.
-		else
-			choices.ignored.model = `${the} model, ${name}, is not in the list that stands in for your plan's models, so it is ignored for now.`;
-	}
-	return choices;
-}
-
-/** Whose default a choice of a new agent stands on. */
-export type DefaultSource = "repository" | "account";
-
-/** The defaults a launch starts from, each field by itself, and whose each is; null where neither the repository nor the account has one that can be used. */
-export interface LayeredChoices {
-	model: string | null;
-	from: { model: DefaultSource | null };
-}
-
-/**
- * The chosen repository's defaults over the account's, field by field: a repository that saves only
- * no model leaves it to the account. Both were held against the deployment already
- * (`startingChoices`), so a default that cannot be used gives way to the next.
- */
-export function layerChoices(
-	repository: Pick<StartingChoices, "model">,
-	account: Pick<StartingChoices, "model">,
-): LayeredChoices {
-	return {
-		model: repository.model ?? account.model,
-		from: {
-			model: repository.model !== null ? "repository" : account.model !== null ? "account" : null,
-		},
-	};
-}
-
-export function startingModel(
-	chosen: string,
-	choices: Pick<StartingChoices, "model">,
-	models: ModelList | null,
-): string {
-	const unknown = models?.standIn && !rawKeyProvider(chosen);
-	if (chosen !== "" && (models === null || unknown || models.models.some(model => model.id === chosen))) return chosen;
-	if (choices.model !== null) return choices.model;
-	return models?.defaultModel ?? "";
-}
-
-/**
- * A model the person picked, kept whatever agent runs: the composer and the New item dialog judge it with this. It is
- * used while the list of the agent that runs here offers it (a stand-in list takes any model of no key's provider, as
- * `startingModel` judges it); while it does not, no model is used, the agent runs its default, and `note` says so and
- * why. Nothing is sent that launch would refuse, and nothing picked is forgotten unsaid: back where it is offered, it
- * applies again. A list not read yet judges nothing. `pickedFor` is the agent it was picked under, where known; `name`
- * the model's name as that agent's list gave it.
- */
-export function keptModel(
-	picked: string,
-	agent: HarnessId,
-	list: ModelList | null,
-	pickedFor: HarnessId | null = null,
-	name?: string | null,
-): { model: string; note: string | null } {
-	if (picked === "" || list === null) return { model: picked, note: null };
-	const standIn = usesAccountModels(agent) && list.standIn && !rawKeyProvider(picked);
-	if (standIn || list.models.some(model => model.id === picked)) return { model: picked, note: null };
-	const shown = name || cleanModelName(picked);
-	const here = `${HARNESS_NAMES[agent]} here runs its default. Pick a model or switch back.`;
-	return {
-		model: "",
-		note:
-			pickedFor && pickedFor !== agent
-				? `${shown} is ${HARNESS_NAMES[pickedFor]}'s model; ${here}`
-				: `${shown} is not one of ${HARNESS_NAMES[agent]}'s models here; it runs its default. Pick a model or switch back.`,
-	};
 }
 
 /** Keep the repository selected when opening the composer from the agents home. */

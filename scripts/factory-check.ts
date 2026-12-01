@@ -3744,7 +3744,7 @@ const hosted = (left: number) => ({
 });
 
 {
-	const { dailyTokenWait, recordTurnTokens, TOKEN_USAGE_TABLE, tokensOn, usesPlatformModel } = await import(
+	const { dailyTokenWait, recordTurnTokens, TOKEN_USAGE_TABLE, tokensOn, paidByPlan } = await import(
 		"../server/src/usage.js"
 	);
 	const sqlite = new DatabaseSync(":memory:");
@@ -3770,8 +3770,12 @@ const hosted = (left: number) => ({
 		(await admission(MIDNIGHT)).ok && (await tokensOn(db, MIDNIGHT)) === 0,
 	);
 	expect(
-		"Only Windlass uses the platform model allowance",
-		usesPlatformModel() && !usesPlatformModel("claude") && !usesPlatformModel("opencode"),
+		"Only a plan's turns use the platform model allowance, for every agent",
+		paidByPlan("plan openai") &&
+			paidByPlan("plan anthropic") &&
+			!paidByPlan("key openai") &&
+			!paidByPlan("machine") &&
+			!paidByPlan(null),
 	);
 	sqlite.close();
 }
@@ -5129,6 +5133,7 @@ expect(
 		});
 	const usage = { inputTokens: 33_000, cachedInputTokens: 30_000, outputTokens: 500, reasoningTokens: 100 };
 	const claudeTurn = agentTurn("claude", usage, { cost: null, fiveHourUsedPct: 41 }, 38);
+	// SPEC: OpenCode on its own login (no key handed to it) counts its tokens ("One link does everything", 4).
 	const openCodeTurn = agentTurn("opencode", usage, { cost: { amount: 0.42, currency: "USD" } });
 	expect(
 		"Claude Code's reported tokens are shown, not counted (subscription), with the 5h window at the turn's start and end",
@@ -5146,6 +5151,15 @@ expect(
 		turnSpend(usage, openCodeTurn).tokens === 6_500 &&
 			turnSpend(usage, openCodeTurn).rawTokens === 33_500 &&
 			openCodeTurn?.cost?.amount === 0.42,
+	);
+	// Tokens count by what paid the turn, the same for every agent: a key's turns count, a plan's do not.
+	expect(
+		"a key's turn counts and a plan's does not, for every machine agent",
+		(["claude", "codex", "opencode"] as const).every(
+			agent =>
+				agentTurn(agent, usage, null, undefined, undefined, {})?.counted === true &&
+				agentTurn(agent, usage, null, undefined, undefined, { plan: true })?.counted === false,
+		),
 	);
 	expect(
 		"Windlass has no agent report: its tokens count, cost-weighted",
@@ -6938,26 +6952,41 @@ const pushedRun = (head: string) => [
 			.item.featurePlan!.subtasks[0]!.agent,
 		undefined,
 	);
-	assert.throws(
-		() =>
-			walk(limited, [
-				{ kind: "set_subtask_agent", key: "third", agent: { harness: "windlass", model: "m9" }, inventory },
-			]),
-		/not among/,
-	);
-	const restore = walk({ ...chosen, context: { account: { harness: "claude" } } }, [
-		{
-			kind: "set_subtask_agent",
-			key: "third",
-			agent: null,
-			inventory: {
-				machines: [],
-				hosted: { id: "e2b-open" as const, available: true, platformKeys: true as const },
-				hostedCredentials: [{ provider: "anthropic", checkedAt: 1 }],
+	// SPEC: a model chosen on the part never gives way (rule 5): one its agent does not list is refused with the reason.
+	let unlisted: string | null = null;
+	try {
+		walk(limited, [
+			{ kind: "set_subtask_agent", key: "third", agent: { harness: "windlass", model: "m9" }, inventory },
+		]);
+	} catch (error) {
+		unlisted = error instanceof Error ? error.message : String(error);
+	}
+	expect("a part's chosen model its agent does not list is refused, saying why", unlisted !== null, String(unlisted));
+	// SPEC: with no plan connected and no Pay with saved, the Anthropic key pays for Claude Code on Hosted (rule 4:
+	// plan then key by default; decision A refuses only a stopped or switched-off plan).
+	let restored: string;
+	try {
+		const restore = walk({ ...chosen, context: { account: { harness: "claude" } } }, [
+			{
+				kind: "set_subtask_agent",
+				key: "third",
+				agent: null,
+				inventory: {
+					machines: [],
+					hosted: { id: "e2b-open" as const, available: true, platformKeys: true as const },
+					hostedCredentials: [{ provider: "anthropic", checkedAt: 1 }],
+				},
 			},
-		},
-	]);
-	assert.match(restore.last.events.at(-1)!.said, /will run Claude Code/);
+		]);
+		restored = restore.last.events.at(-1)!.said;
+	} catch (error) {
+		restored = error instanceof Error ? error.message : String(error);
+	}
+	expect(
+		"a part's agent set back to the feature's runs on its key alone",
+		/will run Claude Code/.test(restored),
+		restored,
+	);
 	expect("an approved feature changes the agent of a subtask that has not started only", true);
 
 	const done = update(hosted, "first", "done", 0, seconds / 2);
@@ -7081,10 +7110,21 @@ const pushedRun = (head: string) => [
 			},
 		},
 	]);
-	assert.equal(placedRepair.item.question, null);
-	assert.equal(placedRepair.item.jobs!.at(-1)!.task.resolved?.agent, "claude");
-	assert.equal(placedRepair.item.jobs!.at(-1)!.placement?.place.kind, "hosted");
-	assert.equal(effect(placedRepair.last, "dispatch")?.child, newFix.id);
+	// SPEC: the Anthropic key alone pays for Claude Code on Hosted with no Pay with saved (rule 4; decision A is only
+	// about a stopped or switched-off plan).
+	const placedFix = placedRepair.item.jobs!.at(-1)!;
+	expect(
+		"a generated repair on Claude Code is placed on Hosted, paid by the Anthropic key alone",
+		placedRepair.item.question === null &&
+			placedFix.task.resolved?.agent === "claude" &&
+			placedFix.placement?.place.kind === "hosted" &&
+			effect(placedRepair.last, "dispatch")?.child === newFix.id,
+		JSON.stringify({
+			question: placedRepair.item.question?.text,
+			placement: placedFix.placement,
+			wait: placedFix.wait,
+		}),
+	);
 	// A repair question left open from before repairs stopped asking: its Approve starts the repair, so nobody is stuck.
 	const oldOffer = structuredClone(
 		walk(generated, [

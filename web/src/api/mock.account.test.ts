@@ -411,7 +411,7 @@ describe("the mock's Windlass launch and turn, as the server judges them", () =>
 		plansOff.dispose();
 	});
 
-	it("refuses hosted Claude Code on a Claude plan whose check Anthropic refused, and runs it on a key, as the server does", async () => {
+	it("refuses hosted Claude Code on a Claude plan whose check Anthropic refused, and runs it on a key Pay with names", async () => {
 		const anthropicKey = ["sk", "ant", "api03", "x".repeat(32)].join("-");
 		for (const plansOff of [false, true]) {
 			const refused = createMockClient({ pace: 0, claudePlanRefused: true, plansOff });
@@ -422,6 +422,11 @@ describe("the mock's Windlass launch and turn, as the server judges them", () =>
 				reason: "harness_signed_out",
 			});
 			await user.saveModelProvider({ provider: "anthropic", key: anthropicKey });
+			// The key pays only where Pay with says so (decided by the owner): with nothing saved, still refused.
+			await expect(
+				user.createSession({ harness: "claude", profile: "docker-hardened", place: { kind: "hosted" } }),
+			).rejects.toMatchObject({ reason: "harness_signed_out" });
+			await user.savePayWith({ harness: "claude", payWith: "key", whenLimited: null });
 			const made = await user.createSession({
 				harness: "claude",
 				profile: "docker-hardened",
@@ -450,17 +455,13 @@ describe("the mock's Windlass launch and turn, as the server judges them", () =>
 		keyOnly.dispose();
 	});
 
-	it("refuses a turn whose model nothing pays for in the launch check's words", async () => {
+	it("refuses a turn on a model its list does not offer: a model's spelling never says a key pays", async () => {
 		const mock = withChatgpt(createMockClient({ pace: 0 }));
 		const made = await mock.user(off).createSession({});
-		// A provider's model without its key: the same sentence the server's turn gives (`windlassRefusal`).
+		expect(made.payer).toBe("plan openai");
 		await expect(
 			mock.session(off, made.id).prompt({ text: "Go on.", model: "google/gemini-2.5-flash" }),
-		).rejects.toMatchObject({
-			reason: "harness_signed_out",
-			message:
-				"Nothing connected can pay for google/gemini-2.5-flash with Windlass. Add a key for its provider on Connections, or choose another model.",
-		});
+		).rejects.toMatchObject({ reason: "bad_model" });
 		mock.dispose();
 	});
 });

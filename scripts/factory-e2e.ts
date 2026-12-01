@@ -4365,6 +4365,8 @@ async function memoryChecks(): Promise<void> {
 			status: "idle",
 			sandbox: "none",
 			place: { kind: "hosted" },
+			// Windlass on the ChatGPT plan, as decided at launch: its turns spend the daily allowance.
+			payer: "plan openai",
 			...(item ? { item: { id: `i_${id}` } } : {}),
 		});
 		const sessions = new Map([
@@ -4675,11 +4677,21 @@ async function memoryChecks(): Promise<void> {
 					q.c.vars.sessions.set(ids.sessionId, summary as never);
 					return summary;
 				},
-				// Every real context lists the account's models at the place (user.ts `modelsOf`): here, the key's, which
-				// are also what a run is held to there (user.ts `placeRules`).
+				// The account as decideRun reads it (user.ts `runAccount`): a checked Anthropic key, its models Windlass's list.
 				{
-					accountModels: async () => keyModels,
-					placeRules: async () => async () => keyModels,
+					runAccount: async () => ({
+						paying: {
+							keys: [
+								{ provider: "anthropic", ok: true, last4: "", addedAt: 1, checkedAt: 1, models: ["claude-sonnet-5"] },
+							],
+							plans: [],
+							plansAllowed: false,
+							payWith: [],
+							machinesOffered: true,
+						},
+						machines: [],
+						models: () => ({ windlass: keyModels }),
+					}),
 				},
 			);
 			const file = (title: string, reviewModel?: string) =>
@@ -4762,20 +4774,23 @@ async function memoryChecks(): Promise<void> {
 				(q.c as { client: unknown }).client = () => ({
 					workItem: { get: () => ({ internalSummary: async () => ({ awaitingPlace: true, state: "waiting" }) }) },
 				});
-				// On "any machine" no machine's lists are known; on the machine, Codex's list there, which the machine pays.
+				// On the machine, Codex's list there; the demo's payment is not judged.
 				const codex = { defaultModel: "gpt-5.5-codex", models: [{ id: "gpt-5.5-codex", efforts: [] }] };
-				const rules = async (place: unknown) =>
-					typeof place === "object" ? { lists: { codex }, paidBy: () => "machine" } : { lists: {} };
+				const account = {
+					paying: null,
+					machines: [box],
+					models: (place: unknown) => (typeof place === "object" ? { codex } : {}),
+				};
 				const made: { model?: string | null; gaveWay?: unknown }[] = [];
 				const makeSession = Object.assign(
 					async (_owner: unknown, input: { place: unknown }, ids: { sessionId: string; run: (typeof made)[0] }) => {
 						made.push(ids.run);
 						return { id: ids.sessionId, place: input.place, repository: { id: 1, branch: "main" } };
 					},
-					{ accountModels: async () => codex, placeRules: async () => rules },
+					{ runAccount: async () => account },
 				);
 				const job = {
-					context: { account: { harness: "codex", place: "any-machine", machineModel: "gpt-gone" } },
+					context: { account: { harness: "codex", place: "any-machine", model: "openai/gpt-gone" } },
 					role: "builder",
 					repository: { id: 1 },
 					title: "Retried",
@@ -4789,7 +4804,7 @@ async function memoryChecks(): Promise<void> {
 				assert(
 					made[0]?.model === null &&
 						run?.model === null &&
-						JSON.stringify(run?.gaveWay) === JSON.stringify({ model: "gpt-gone" }),
+						JSON.stringify(run?.gaveWay) === JSON.stringify({ model: "openai/gpt-gone" }),
 					`session made from ${JSON.stringify(made[0])}; recorded ${JSON.stringify(run && { model: run.model, gaveWay: run.gaveWay })}`,
 				);
 				return "the session and the recorded run both gave way from gpt-gone on the machine";

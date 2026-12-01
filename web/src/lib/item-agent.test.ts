@@ -1,6 +1,6 @@
 import type { ItemAgent } from "@contract";
 import { describe, expect, it } from "vitest";
-import { resolveRun } from "../../../server/src/factory/resolve-run";
+import type { ResolvedRun } from "../../../server/src/factory/decide-run";
 import { agentFacts, agentLine, agentTokens, agentWhenStarts } from "./item-agent";
 
 const agent = (patch: Partial<ItemAgent>): ItemAgent => ({
@@ -48,9 +48,10 @@ describe("an item's agent on its page", () => {
 });
 
 describe("a waiting item's agent", () => {
-	it("is said to be chosen when it starts where it is the connections' default, and named where it was chosen", () => {
-		const fromDefault = resolveRun({ deployment: { harness: "claude", place: "hosted" } }, "builder");
-		const chosen = resolveRun({ deployment: { harness: "claude" }, item: { harness: "claude" } }, "builder");
+	it("is said to be chosen when it starts where none is saved, and named where it was chosen", () => {
+		const run = (agent: ResolvedRun["sources"]["agent"]) => ({ sources: { agent } }) as ResolvedRun;
+		const fromDefault = run("deployment");
+		const chosen = run("item");
 		expect(agentWhenStarts({ awaitingPlace: true, resolved: fromDefault })).toBe(true);
 		expect(agentWhenStarts({ awaitingPlace: true, resolved: chosen })).toBe(false);
 		// Once it started, the agent it started on is its own.

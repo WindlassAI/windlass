@@ -4,18 +4,14 @@
  * and the Pay-with choices (server/src/pay-with.ts).
  */
 import type { HarnessId, MachineSummary, PayWithChoice, PayWithPatch } from "@contract";
-import { usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
+import { capabilitiesOf } from "../../../server/src/sandbox/harnesses.js";
 import { useCallback, useEffect, useState } from "react";
-import type { Connections } from "../../../server/src/sandbox/connected-default.js";
-import {
-	type ConnectionInputs,
-	anyAgentConnected,
-	chatgptPlanUsable,
-	connectionsOf,
-	defaultRefusal,
-} from "../lib/connections";
+import type { Connections } from "../../../server/src/paying.js";
+import { type ConnectionInputs, anyAgentConnected, chatgptPlanUsable, connectionsOf } from "../lib/connections";
 import { useApp, useAuth } from "./app";
-import { PROVIDERS_CHANGED, readKeysAndPlans, useChatgpt, watchModelChanges } from "./hooks";
+import { PROVIDERS_CHANGED, readKeysAndPlans, useChatgpt, useModels, watchModelChanges } from "./hooks";
+import { decideRun, isRefused } from "../../../server/src/factory/decide-run";
+import { runAccountFrom } from "../lib/run";
 
 /** Reads the keys and plans again, wherever they are shown. */
 const rereadProviders = () => window.dispatchEvent(new Event(PROVIDERS_CHANGED));
@@ -85,7 +81,7 @@ export function useConnectionInputs(): {
 }
 
 /**
- * What the account connected, as the server's default agent and place read it (`connectionsOf`), from one read of the
+ * What the account connected, as the server's launch checks read it (`connectionsOf`), from one read of the
  * connections. Undefined for the demo, and while the connections, the ChatGPT sign-in or the machines (null) are not
  * known: a ChatGPT status that could not be read is not taken for "not connected".
  */
@@ -123,30 +119,29 @@ export const NOTHING_RUNS = "Nothing you connected can run an agent yet.";
 const lastWhatRuns = new Map<string, WhatRuns>();
 
 /**
- * Whether anything the account connected launches an agent at any place, as the server's default reads it
- * (`connectedDefault` over `connectionsOf`). `machines` is the machines read (`useMachines`), null where the deployment
- * has none: a failed read of them is said, never taken for no machines. A read that has not answered in
- * `DEFAULT_READ_MS` is said too.
+ * Whether anything the account connected launches an agent at any place, as decideRun answers with nothing saved.
+ * `machines` is the machines read (`useMachines`), null where the deployment has none: a failed read of them is said,
+ * never taken for no machines. A read that has not answered in `DEFAULT_READ_MS` is said too.
  */
 export function useWhatRuns(
 	machines: { list: readonly MachineSummary[] | null; error: string | null } | null,
 ): WhatRuns & { stale?: string } {
 	const read = useConnectionInputs();
+	const inputs = usePayerInputs(read);
+	const models = useModels();
 	const { platform } = useApp();
 	const uid = useAuth().profile.uid;
 	const info = platform.info;
 	const now = ((): WhatRuns => {
 		if (!read.inputs && read.error) return { state: "error", error: read.error };
 		if (read.chatgptError) return { state: "error", error: read.chatgptError };
-		if (!read.inputs || read.chatgptUnknown || !info) return { state: "reading" };
+		if (!inputs || read.chatgptUnknown || !info || models.reading) return { state: "reading" };
 		const judge = (list: readonly MachineSummary[]): WhatRuns => {
-			// A deployment whose hosted profile cannot be used runs nothing on Hosted.
-			const connections = connectionsOf(read.inputs!, list, info.profile.available ? info.profile : null);
-			const why = defaultRefusal(connections, info.machines != null);
-			if (why === null) return { state: "runs" };
-			const connected = anyAgentConnected(read.inputs!, list) || read.inputs!.plans.plans.some(plan => plan.ok);
+			const decided = decideRun(runAccountFrom({ list: models.list, inputs, machines: list }), {}, "builder");
+			if (!isRefused(decided)) return { state: "runs" };
+			const connected = anyAgentConnected(inputs, list) || inputs.plans.plans.some(plan => plan.ok);
 			if (!connected) return { state: "none" };
-			return { state: "refused", why: read.inputs!.chatgpt ? why : NOTHING_RUNS };
+			return { state: "refused", why: inputs.chatgpt ? decided.refused : NOTHING_RUNS };
 		};
 		if (!machines || machines.list) return judge(machines?.list ?? []);
 		// The machines are not known (still read, or the read failed). Machines only add places to run: where Hosted
@@ -182,14 +177,14 @@ export const DEFAULT_READ_MS = 15_000;
 
 /**
  * Which reads the current choice depends on: none where the agent, the place and the model are all chosen; the
- * machines not where Hosted is chosen. An agent with models of its own (not `usesAccountModels`) starts on its own
+ * machines not where Hosted is chosen. An agent with models of its own (not on the account's models) starts on its own
  * default, so a model left to it depends on nothing read here.
  */
 export function defaultNeeds(chosen: { agent: HarnessId | null; place: "hosted" | "machine" | null; model: boolean }): {
 	connections: boolean;
 	machines: boolean;
 } {
-	const model = chosen.model || (chosen.agent !== null && !usesAccountModels(chosen.agent));
+	const model = chosen.model || (chosen.agent !== null && capabilitiesOf(chosen.agent).models !== "account");
 	const all = chosen.agent !== null && chosen.place !== null && model;
 	return { connections: !all, machines: !all && chosen.place !== "hosted" };
 }

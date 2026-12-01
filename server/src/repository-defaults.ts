@@ -14,6 +14,7 @@ import {
 	readStored,
 	isHostedSize,
 } from "./contract.js";
+import { DEFAULT_AGENT, agentModelIds } from "./sandbox/harnesses.js";
 import { startPlaceProblem } from "./start-place.js";
 
 const ACCOUNT = "account";
@@ -121,7 +122,10 @@ export function cleanDefaults(
 	for (const key of ["model", "reviewModel"] as const) {
 		const model = input[key];
 		if (model === undefined) continue;
-		const refusal = model === null ? null : modelRefusal(models, model);
+		// A model is saved canonical (`openai/gpt-6-luna`): the list has it under any of Windlass's spellings of it.
+		const listed =
+			typeof model === "string" && agentModelIds(DEFAULT_AGENT, model).some(id => models.models.some(m => m.id === id));
+		const refusal = model === null || listed ? null : modelRefusal(models, model);
 		if (refusal !== null) throw new DefaultsProblem("bad_model", refusal);
 		change[key] = model as string | null;
 	}

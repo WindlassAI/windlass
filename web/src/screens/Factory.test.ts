@@ -569,7 +569,8 @@ describe("filing a work item from the Factory page", () => {
 	it("files the effort chosen with the item's agent and model", async () => {
 		await show("/");
 		act(() => (pill("agent") as HTMLButtonElement).click());
-		act(() => (pop()?.querySelector('[data-value="windlass:gpt-6.1-sol"]') as HTMLElement).click());
+		// Model first: the model is the choice, and decideRun picks the agent that runs it.
+		act(() => (pop()?.querySelector('[data-value="openai/gpt-6.1-sol"]') as HTMLElement).click());
 		act(() => (pill("effort") as HTMLButtonElement).click());
 		act(() => (pop()?.querySelector('[data-value="high"]') as HTMLElement).click());
 		expect(pill("agent")?.getAttribute("data-value")).toBe("Windlass · GPT-6.1 Sol");
@@ -581,7 +582,12 @@ describe("filing a work item from the Factory page", () => {
 				void field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })),
 		);
 		await settle();
-		expect(filed[0]).toMatchObject({ title: "Rename the tide table columns", model: "gpt-6.1-sol", effort: "high" });
+		// The model is filed as chosen, canonical: nothing in it says what pays (decideRun decides that).
+		expect(filed[0]).toMatchObject({
+			title: "Rename the tide table columns",
+			model: "openai/gpt-6.1-sol",
+			effort: "high",
+		});
 		expect((await listed()).find(item => item.title === "Rename the tide table columns")?.agent).toMatchObject({
 			harness: "windlass",
 			effort: "high",

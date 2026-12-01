@@ -29,7 +29,7 @@ export function resolveStartPlace(input: {
 	launch?: SandboxPlace;
 	repository?: StartPlace | null;
 	account?: StartPlace | null;
-	/** The machine an account with nothing paying on Hosted starts on (`connectedDefault`), under every saved place. */
+	/** The machine decideRun runs a session on with no place saved or chosen, under every saved place. */
 	connected?: { machine: string };
 	machines: readonly MachineSummary[] | null;
 }): StartDestination {

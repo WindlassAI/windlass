@@ -10,7 +10,9 @@ import type { HarnessId, ModelList } from "@contract";
 import { useId, type ReactNode } from "react";
 import type { ReportedHarness } from "../lib/acp";
 import { HARNESS_NAMES } from "../lib/acp";
-import { usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
+import { capabilitiesOf, providerOf } from "../../../server/src/sandbox/harnesses.js";
+import type { OfferedModel } from "../lib/run";
+import { payerWords } from "../lib/run";
 import {
 	MODEL_SOURCES,
 	SOURCE_NAMES,
@@ -19,6 +21,7 @@ import {
 	effortChoices,
 	modelsBySource,
 	modelsNote,
+	modelWords,
 	saysDefault,
 	sourceOf,
 	type ModelSource,
@@ -39,7 +42,8 @@ export function ProviderGlyph({ source }: { source: ModelSource }) {
 
 /** A model's name as every picker shows it: an agent's own name for it where it gave one, its id in words otherwise. */
 export function modelDisplay(harness: HarnessId, list: ModelList | null, id: string): string {
-	const reported = usesAccountModels(harness) ? null : (list?.models.find(model => model.id === id)?.name ?? null);
+	const reported =
+		capabilitiesOf(harness).models === "account" ? null : (list?.models.find(model => model.id === id)?.name ?? null);
 	return cleanModelName(id, reported);
 }
 
@@ -149,7 +153,7 @@ export function modelMenu(
 ): MenuSpec {
 	const { list, harness } = options;
 	const standIn =
-		usesAccountModels(harness) && list !== null && list.source !== "account" && modelsNote(list) ? (
+		capabilitiesOf(harness).models === "account" && list !== null && list.source !== "account" && modelsNote(list) ? (
 			<p className="ui-menu-note">{modelsNote(list)}</p>
 		) : null;
 	return {
@@ -268,6 +272,128 @@ export function EffortSelect({
 				>
 					<EffortBars level={Math.max(0, effortChoices(efforts).indexOf(value))} of={efforts.length} />
 					<span className="select-text">{value || "default"}</span>
+				</button>
+			)}
+		/>
+	);
+}
+
+/** A model as decideRun runs it, in a few words: "Claude Code · your Claude plan". */
+export const offeredWords = ({ run }: OfferedModel): string =>
+	[HARNESS_NAMES[run.agent], payerWords(run.payer)].filter(Boolean).join(" · ");
+
+/**
+ * The models decideRun accepts as the person's choice (`offeredModels`), grouped by vendor, each saying the agent and
+ * what pays: model first, the agent an optional override after it. `chosen` is a canonical id; "" checks `inherit`.
+ */
+export function offeredGroups({
+	offered,
+	chosen,
+	onChoose,
+	inherit,
+}: {
+	offered: readonly OfferedModel[] | null;
+	chosen: string;
+	onChoose(model: string): void;
+	inherit?: { label: string; description?: string };
+}): MenuGroup[] {
+	const row = (one: OfferedModel): MenuItem => {
+		const name = modelWords(one.model);
+		return {
+			id: one.model,
+			value: one.model,
+			label: name,
+			description: offeredWords(one),
+			textValue: `${name} ${one.model} ${HARNESS_NAMES[one.run.agent]}`,
+			icon: <ProviderGlyph source={providerOf(one.model) ?? "other"} />,
+			checked: chosen === one.model,
+			onSelect: () => onChoose(one.model),
+		};
+	};
+	const lead: MenuItem[] = [];
+	if (inherit)
+		lead.push({
+			id: "inherit",
+			value: "inherit",
+			label: inherit.label,
+			description: inherit.description,
+			textValue: inherit.label,
+			checked: chosen === "",
+			onSelect: () => onChoose(""),
+		});
+	// A saved model decideRun does not run as a choice now: shown checked, so it is plain why nothing else is.
+	if (chosen !== "" && offered && !offered.some(one => one.model === chosen))
+		lead.push({
+			id: chosen,
+			value: chosen,
+			label: modelWords(chosen),
+			description: "not offered now",
+			tone: "warn",
+			icon: <ProviderGlyph source={providerOf(chosen) ?? "other"} />,
+			checked: true,
+			disabled: true,
+		});
+	const groups: MenuGroup[] = lead.length ? [{ id: "lead", items: lead }] : [];
+	const vendors = new Map<ModelSource, OfferedModel[]>();
+	for (const one of offered ?? []) {
+		const vendor = providerOf(one.model) ?? "other";
+		vendors.set(vendor, [...(vendors.get(vendor) ?? []), one]);
+	}
+	for (const source of MODEL_SOURCES) {
+		const models = vendors.get(source);
+		if (models) groups.push({ id: `vendor:${source}`, label: SOURCE_NAMES[source], items: models.map(row) });
+	}
+	return groups;
+}
+
+/** The model in a form, model first: a select-styled button opening `offeredGroups`. `value` "" is `inherit`. */
+export function OfferedModelSelect({
+	id,
+	offered,
+	value,
+	inherit,
+	onChange,
+	disabled = false,
+	label = "Model",
+}: {
+	id?: string;
+	offered: readonly OfferedModel[] | null;
+	value: string;
+	inherit: { label: string; description?: string };
+	onChange(model: string): void;
+	disabled?: boolean;
+	label?: string;
+}) {
+	const spec: MenuSpec = {
+		label,
+		width: 340,
+		maxHeight: 460,
+		filter: (offered?.length ?? 0) > 7 ? { placeholder: "Filter models…" } : undefined,
+		groups: offeredGroups({ offered, chosen: value, onChoose: onChange, inherit }),
+		empty: offered === null ? "Reading the models…" : "No model runs here with what you connected.",
+		hints: false,
+	};
+	return (
+		<Menu
+			spec={spec}
+			trigger={props => (
+				<button
+					type="button"
+					{...props}
+					id={id}
+					className={`select${value === "" ? " is-inherited" : ""}`}
+					data-picker="model"
+					data-value={value}
+					disabled={disabled}
+				>
+					{value === "" ? (
+						<span className="select-text">{inherit.label}</span>
+					) : (
+						<>
+							<ProviderGlyph source={providerOf(value) ?? "other"} />
+							<span className="select-text">{modelWords(value)}</span>
+						</>
+					)}
 				</button>
 			)}
 		/>

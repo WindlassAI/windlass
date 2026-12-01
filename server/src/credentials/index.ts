@@ -23,7 +23,7 @@ import { accountOf, cleanMaterial, NO_MATERIAL, type SignInMaterial, signInOnly 
 import { connectCodeDigest, connectTransitSubject } from "./connect-code.js";
 import { keyGeneration, MODEL_PROVIDER_TABLES, providerStatuses, savedKey } from "./keys.js";
 import type { ChatgptSignIn, HostedCredential } from "../sandbox/harnesses.js";
-import type { Connections } from "../sandbox/connected-default.js";
+import type { Connections } from "../paying.js";
 import { hostedCredentialsOf } from "../paying.js";
 import { PAY_WITH_TABLE, readPayWith } from "../pay-with.js";
 import {
@@ -86,7 +86,7 @@ export async function chatgptSignIn(db: DefaultsDb, uid: string): Promise<Chatgp
 	return { connected, plansAllowed: plansAllowed(uid), ...(stopped && { stopped: true }) };
 }
 
-/** What the account connected, as the default agent and place read it (`connectedDefault`). */
+/** What the account connected, as decideRun and the launch's checks read it. */
 export async function readConnections(
 	db: DefaultsDb,
 	uid: string,

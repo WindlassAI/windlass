@@ -1,13 +1,13 @@
 // A feature's parts: dispatching subtasks, the feature branch's CI and updates, and approving the plan.
 import { isDeepStrictEqual } from "node:util";
 import { ciPollEvery } from "../codehost/ci.js";
-import { runPlace } from "./resolve-run.js";
+import { runPlace } from "./decide-run.js";
 import {
 	approveRoutes,
 	reviewPart,
 	placeKey,
-	shownPartRun,
-	shownRunAt,
+	itemPartRun,
+	itemRun,
 	type PlacementInventory,
 	type PlacementRoute,
 } from "./placement.js";
@@ -316,7 +316,7 @@ function queueRepair(
 		id: childItemId(item.id, plan.version, task.key),
 		task: {
 			...task,
-			resolved: item.context && shownPartRun(item.context, task, item.windlassModels, "repair"),
+			resolved: item.context && itemPartRun(item.windlassModels, item.context, task, "repair"),
 			dependsOn: [],
 			budget,
 		},
@@ -613,8 +613,8 @@ export function runSingle(c: Change) {
 	c.item.runRole = "builder";
 	if (c.item.context) {
 		const context = c.item.context;
-		context.item = { ...context.item, harness: "windlass", place: runPlace(c.item.place) };
-		c.item.resolved = shownRunAt(context, "builder", c.item.windlassModels);
+		context.item = { ...context.item, harness: c.item.agent?.harness, place: runPlace(c.item.place) };
+		c.item.resolved = itemRun(c.item.windlassModels, context, "builder");
 	}
 	c.item.budget = singleAfterPlanning(c.item.singleBudget!, c.item.spent);
 	if (plan && c.item.filedTurn === c.key) {

@@ -14,6 +14,7 @@ import { choice, CHOICES } from "./answered.js";
 import { feedbackWords, fixText, replanText } from "./feedback.js";
 import type { FeedbackDecision, FeedbackInput } from "./types.js";
 import { subtaskMinimum, approvalText, planRecovery } from "./feature-plan.js";
+import { replacementChoices } from "./placement.js";
 import { crossRepo, plannerText } from "./cross-repo.js";
 import { MAX_PROVIDER_WAIT, MINUTE, providerWait, usageRefusal } from "../provider-usage.js";
 import { PLATFORM_TOOLS, refusalMessage } from "../provider-refusal.js";
@@ -1072,7 +1073,9 @@ export function askPlan(c: Change, criticReason?: string, criticFindings?: strin
 					: ""),
 			[choice("run_single"), choice("orchestrate_anyway")],
 		);
-	const recovery = planRecovery(p, completedKeys(c.item));
+	const recovery = planRecovery(p, completedKeys(c.item), part =>
+		replacementChoices(c.item.windlassModels, c.item.context ?? {}, part),
+	);
 	if (recovery) return askOwner(c.item.replans ? "replan_approval" : "plan_approval", recovery.text, recovery.choices);
 	const unanswered = p.questions.filter(q => !q.answer);
 	askOwner(
@@ -1086,9 +1089,8 @@ export function askPlan(c: Change, criticReason?: string, criticFindings?: strin
 
 export function askPlacement(c: Change, job: FeatureJob) {
 	const choices: Question["choices"] = [
-		...(job.task.resolved?.agent === "codex"
-			? [choice("use_windlass"), choice("use_claude"), choice("use_opencode")]
-			: []),
+		// Another agent, where something pays for it to build this part (Codex included).
+		...replacementChoices(c.item.windlassModels, c.item.context ?? {}, job.task).map(id => choice(id)),
 		...(job.askMachine ? [choice("wait")] : []),
 		...(job.offerHosted ? [hostedChoice()] : []),
 		{ id: "revise" as const, label: "Revise the placement" },

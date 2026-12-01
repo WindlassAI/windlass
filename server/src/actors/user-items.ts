@@ -21,36 +21,25 @@
  */
 
 import {
-	deploymentSize,
-	filedAgentSettings,
-	partRun,
-	resolveRun,
-	runPlace,
-	withConnectedDefault,
+	type Decision,
 	type ResolvedRun,
+	type RunAccount,
+	type RunAsk,
 	type RunContext,
 	type RunRole,
 	type RunSettings,
-	partRunFor,
-	plainRun,
-	runFor,
-	type Held,
-	type PlacedAt,
-	type PlacedRun,
-	runsOnMachine,
-	startedOn,
-} from "../factory/resolve-run.js";
-import type { Connections } from "../sandbox/connected-default.js";
-import { type DefaultDestination, checkRunPlace, placeMachines } from "../factory/default-place.js";
+	asShown,
+	canonicalLayer,
+	decideRun,
+	deploymentSize,
+	isRefused,
+	partContext,
+	runPlace,
+} from "../factory/decide-run.js";
+import type { Connections } from "../paying.js";
+import { type DefaultDestination, checkRunPlace } from "../factory/default-place.js";
 import { isBranchName } from "../github/git.js";
-import { readStored, type SandboxPlace, type SessionRepository } from "../contract.js";
-import {
-	rawKeyProvider,
-	hostedProvider,
-	hostedProviders,
-	selectedKey,
-	type HostedCredential,
-} from "../sandbox/harnesses.js";
+import { readStored, type ModelProvider, type SessionRepository } from "../contract.js";
 import {
 	accountFor,
 	accountKey,
@@ -69,23 +58,14 @@ import {
 	type PlacementRoute,
 } from "../factory/placement.js";
 import { plannerMachines } from "../machines/details.js";
-import type {
-	ChildPlacement,
-	DefaultPlace,
-	HostedSize,
-	HostedSplit,
-	ItemFeed,
-	PlanSubtask,
-	SpendUsage,
-} from "../contract.js";
+import type { ChildPlacement, HostedSize, HostedSplit, ItemFeed, PlanSubtask, SpendUsage } from "../contract.js";
 import { mergeUsage, modelUsageSince } from "../factory/cost.js";
 import { providerStatuses } from "../credentials/keys.js";
 import { planStatuses, plansAllowed } from "../credentials/plans.js";
 import { readPayWith } from "../pay-with.js";
 import type { PayingAccount } from "../paying.js";
-import { hostedCredentials, readConnections } from "../credentials/index.js";
-import { itemHarnessProblem, knownHarness, subtaskHarnessProblem, usesAccountModels } from "../sandbox/harnesses.js";
-import { windlassCredentials, windlassLaunchProblem } from "../sandbox/availability.js";
+import { readConnections } from "../credentials/index.js";
+import { itemHarnessProblem, knownHarness, subtaskHarnessProblem } from "../sandbox/harnesses.js";
 import { itemSessionId, plannerSessionId } from "../factory/feature-ids.js";
 import { featureBranch, subtaskBranch } from "../github/feature.js";
 import { githubIntake } from "./github-intake.js";
@@ -151,7 +131,6 @@ import {
 	machineLabel,
 	type GithubId,
 	type ApiToken,
-	type ModelList,
 	type ApiItemList,
 	type ApiTokenScope,
 	type CreateItemInput,
@@ -216,7 +195,7 @@ import { accountLimits, LIMITS_AUDIT_TABLE, readUserLimits, type UserLimits } fr
 import {
 	dailyTokenWait,
 	TOKEN_USAGE_TABLE,
-	usesPlatformModel,
+	paidByPlan,
 	type UsageBook,
 	dayOf,
 	hostedLimitsApply,
@@ -224,7 +203,7 @@ import {
 } from "../usage.js";
 import { createItemActor, isRefusal, isSessionGone, itemActor, sessionActor, type ActorClient } from "./internal.js";
 import type { TurnAnswer, TurnRelease, TurnRequest } from "./session-inbox.js";
-import { itemMachines, launchPlace, machineModelLists } from "./user-machines.js";
+import { itemMachines, launchPlace } from "./user-machines.js";
 import type { ItemMeta } from "./work-item.js";
 
 declare module "./internal.js" {
@@ -447,9 +426,8 @@ export interface ItemsCtx {
 }
 
 export interface ItemSessionInput {
-	payer?: ResolvedRun["payer"];
-	/** The run its session is made with, held to its place (`runFor`): its model and effort come from here only. */
-	run: PlacedRun;
+	/** The run its session is made with, as decideRun decided it for its place: its model, effort and payer come from here only. */
+	run: ResolvedRun;
 	sessionId: string;
 	itemId: string;
 	role: "builder" | "reviewer";
@@ -466,10 +444,8 @@ export interface ItemSessionInput {
 }
 export interface MakeSession {
 	(owner: UserProfile, input: CreateSessionInput, item: ItemSessionInput): Promise<SessionSummary>;
-	/** The account's Windlass models as they can be paid for at a place (`modelsOf`), which a session's run is held to (`runFor`). */
-	accountModels(demo: boolean, place: { onMachine: boolean }): Promise<ModelList>;
-	/** What a run is held to at each place (user.ts `placeRules`): every agent's models there, Pay with, and what pays. */
-	placeRules(demo: boolean): Promise<PlaceRules>;
+	/** The account as decideRun reads it (user.ts `runAccount`): what pays, every agent's models at each place, the machines. */
+	runAccount(demo: boolean): Promise<RunAccount>;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -969,6 +945,8 @@ async function bindRepositories(
 export interface DefaultBuilder {
 	context: RunContext;
 	role: "builder" | "planner" | "part" | "repair";
+	/** Where the person sent it after it waited ("Use Hosted"). */
+	place?: "hosted";
 	repository: CreateItemInput["repository"];
 	title: string;
 	issue?: { number: number; installationId: GithubId };
@@ -993,11 +971,11 @@ async function defaultBuilder(
 	owner: UserProfile,
 	itemId: string,
 	job: DefaultBuilder,
-	given: PlacedRun,
+	given: ResolvedRun,
 	makeSession: MakeSession,
 	phase: "file" | "retry",
 	child?: Pick<ItemSessionInput, "owns" | "size" | "subtaskScreenshots" | "childBranch">,
-): Promise<{ session: SessionSummary | null; destination: DefaultDestination; run: PlacedRun }> {
+): Promise<{ session: SessionSummary | null; destination: DefaultDestination; run: ResolvedRun }> {
 	const sessionId = itemSessionId(itemId);
 	const existing = c.vars.sessions.get(sessionId);
 	if (existing)
@@ -1007,56 +985,26 @@ async function defaultBuilder(
 			run: given,
 		};
 	const machines = itemMachines(c.vars.machines);
-	// On "any machine" the run is placed for each machine in turn, held to that machine's own lists (`placedRun`): a
-	// saved model one machine lacks gives way there, and the first machine that takes the run is the one it is for.
-	let run = given;
-	const rules = await makeSession.placeRules(owner.demo);
-	if (!child && given.place === "any-machine")
-		for (const { machineId: machine } of machines) {
-			const there = await placedRun(job.context, job.role, rules, "machine", { machine });
-			if (checkRunPlace({ ...there, place: { machine } }, machines).wait) continue;
-			run = there;
-			break;
-		}
-	let models: AgentModels | undefined;
-	if (!child && run.place !== "hosted" && run.agent !== "windlass" && (run.model || run.effort)) {
-		models = { machines: await machineModelLists(c, placeMachines(run.place, machines), id => id === run.agent) };
-	}
+	const run = given;
 	const destination: DefaultDestination =
 		child && typeof run.place === "object"
-			? {
-					place: { kind: "machine", machineId: run.place.machine },
-					harness: run.agent,
-				}
-			: checkRunPlace(run, machines, models);
+			? { place: { kind: "machine", machineId: run.place.machine }, harness: run.agent }
+			: checkRunPlace(run, machines);
 	// Explicit filing choices fail at the call site. A saved default or a retry can wait for availability.
-	const filedChoice =
-		phase === "file" && [run.sources.place, run.sources.agent, run.sources.model, run.sources.effort].includes("item");
+	const filedChoice = phase === "file" && [run.sources.place, run.sources.agent].includes("item");
 	if (filedChoice && destination.refusal)
 		throw new UserError(destination.refusal.message, { code: destination.refusal.code });
 	if (destination.wait && !child) return { session: null, destination, run };
 	try {
-		// A Plan-first item's own session is its builder's from the start, on the build model held to its place
-		// (`placedRun`): its planner has a session of its own (user.ts `internalPlanner`), made when it first plans.
+		// A Plan-first item's own session is its builder's from the start, on the build model at the place it goes to:
+		// its planner has a session of its own (user.ts `internalPlanner`), made when it first plans.
 		const built =
 			job.role === "planner"
-				? await placedRun(job.context, "builder", rules, destination.place.kind, machineOf(destination.place))
+				? await decided(makeSession, owner, job.context, "builder", {
+						place: runPlace(destination.place),
+						agent: run.agent,
+					})
 				: run;
-		// Where its planner runs another model than it builds with, the place is asked about the build model too.
-		if (built !== run && destination.place.kind === "machine") {
-			const builds = checkRunPlace({ ...built, place: { machine: destination.place.machineId } }, machines, models);
-			if (filedChoice && builds.refusal) throw new UserError(builds.refusal.message, { code: builds.refusal.code });
-			if (builds.wait && !child) return { session: null, destination: builds, run };
-		}
-		// Its planner's session is made later, at the first planning turn: its run is judged now, as that launch will
-		// judge it (`windlassLaunchProblem`), so a planning model nothing here pays for is refused when the item is filed.
-		if (job.role === "planner" && usesAccountModels(run.agent) && paymentJudged(owner)) {
-			const onMachine = run.placedFor === "machine";
-			const paying = windlassCredentials(await accountConnections(c, owner.uid), onMachine, config.machines !== null);
-			const list = await makeSession.accountModels(owner.demo, { onMachine });
-			const problem = windlassLaunchProblem(paying, list, run, "planning");
-			if (problem) throw new UserError(problem.message, { code: problem.code });
-		}
 		const session = await makeSession(
 			owner,
 			{
@@ -1071,7 +1019,6 @@ async function defaultBuilder(
 				sessionId,
 				itemId,
 				role: "builder",
-				payer: built.payer,
 				issue: job.issue,
 				gitlab: job.gitlab,
 				run: built,
@@ -1105,9 +1052,12 @@ async function bindReviewer(
 	const reviewerSessionId = `s_${hex16(`review\n${itemId}`)}`;
 	if (!c.vars.sessions.has(reviewerSessionId)) {
 		const { id, branch } = session.repository!;
-		const rules = await makeSession.placeRules(owner.demo);
-		const run = await placedRun(job.context, "reviewer", rules, session.place.kind, machineOf(session.place));
 		try {
+			// The reviewer runs the builder's agent where it runs (decideRun), on the planning model.
+			const run = await decided(makeSession, owner, job.context, "reviewer", {
+				place: runPlace(session.place),
+				...(session.harness && { agent: session.harness }),
+			});
 			await makeSession(
 				owner,
 				{
@@ -1156,29 +1106,22 @@ async function waitingRepository(c: ItemsCtx, job: DefaultBuilder): Promise<Sess
 	};
 }
 
-/** The machine a session is on, as the place its run is held to; none on Hosted. */
-const machineOf = (place: SandboxPlace) => (place.kind === "machine" ? { machine: place.machineId } : undefined);
+/** A decided run, or its refusal as the launch says it. */
+export function decidedOrThrow(decision: Decision): ResolvedRun {
+	if (!isRefused(decision)) return decision;
+	const code = decision.code === "nothing_pays" ? "harness_signed_out" : decision.code;
+	throw new UserError(decision.refused, { code });
+}
 
-/** What a run is held to at each place (user.ts `placeRules`), the account read once. */
-export type PlaceRules = (place: DefaultPlace) => Promise<Held>;
-
-/**
- * The run of a session made for `role` at a place of kind `at` (absent: where the settings resolve to run), held to
- * the rules there (`runFor`): a saved model or effort that place does not take gives way, where the rule lets it.
- */
-async function placedRun(
+/** The run decideRun gives a step of an item, with the account read now. */
+async function decided(
+	makeSession: MakeSession,
+	owner: UserProfile,
 	context: RunContext,
 	role: RunRole,
-	rules: PlaceRules,
-	at?: PlacedAt,
-	/** The machine chosen for it, where one is: its own lists are the ones the run is held to. */
-	machine?: { machine: string },
-): Promise<PlacedRun> {
-	const { place } = resolveRun(context, role);
-	const kind = at ?? (runsOnMachine({ place }) ? "machine" : "hosted");
-	// The place of that kind the settings name: Hosted, their machine, or any machine where they name none.
-	const where = kind === "hosted" ? "hosted" : (machine ?? (place === "hosted" ? "any-machine" : place));
-	return runFor(context, role, await rules(where), kind);
+	ask: RunAsk = {},
+): Promise<ResolvedRun> {
+	return decidedOrThrow(decideRun(await makeSession.runAccount(owner.demo), context, role, ask));
 }
 
 /** The account as `whatPays` reads it (paying.ts), as the Connections page gives it. */
@@ -1215,17 +1158,6 @@ export async function accountConnections(
 	return readConnections(c.db, uid, { machines: itemMachines(c.vars.machines), hosted });
 }
 
-/** The settings with the default the account's connections give now for this work (`withConnectedDefault`); as saved for the demo. */
-async function withConnections(
-	c: ItemsCtx,
-	profile: UserProfile,
-	context: RunContext,
-	role: RunRole,
-): Promise<RunContext> {
-	if (profile.demo) return context;
-	return withConnectedDefault(context, await accountConnections(c, profile.uid), role);
-}
-
 /**
  * Makes the item: its session (`makeSession`, under an id derived from the item's), then the item
  * actor, then its row in the index, in one step at the end. Both actors are made under ids fixed
@@ -1241,7 +1173,7 @@ async function makeItem(
 	makeSession: MakeSession,
 	intake?: Intake,
 	child?: {
-		resolved: PlacedRun;
+		resolved: ResolvedRun;
 		context: RunContext;
 		role: "part" | "repair";
 		screenshots: boolean;
@@ -1291,19 +1223,18 @@ async function makeItem(
 			accountLimits(c.vars.items.limits).plan,
 		);
 		context.deployment = { hostedSize: deploymentSize(offered.map(s => s.id)) };
-		context.item = {
+		// What the person chose for this item: models kept as one id (`provider/model`), whichever agent runs them.
+		context.item = canonicalLayer({
 			place: input.place,
-			reviewModel: input.reviewModel,
 			harness: input.harness,
 			hostedSize: input.hostedSize,
-		};
+			model: input.model ?? null,
+			effort: input.effort,
+			reviewModel: canonicalLayer({ model: input.reviewModel ?? null }).model,
+		});
 	}
-	// Where nothing is saved or chosen, what the account's connections give now; kept once the item starts on it.
-	const current = child ? context : await withConnections(c, profile, context, role);
-	// A model and effort chosen belong to the agent that runs them: the one the item resolves to, the default included.
-	if (context.item && !child) Object.assign(context.item, filedAgentSettings(current, input.model, input.effort));
-	// The run at the place it resolves to, held to that place's list (`placedRun`).
-	const run = child?.resolved ?? (await placedRun(current, role, await makeSession.placeRules(profile.demo)));
+	// The run decideRun gives it: its agent, model, payer and place, or a refusal that files nothing.
+	const run = child?.resolved ?? (await decided(makeSession, profile, context, role));
 	const job: DefaultBuilder = {
 		context,
 		role,
@@ -1355,7 +1286,7 @@ async function makeItem(
 			c,
 			profile,
 			itemId,
-			{ ...job, context: current },
+			job,
 			run,
 			makeSession,
 			"file",
@@ -1372,7 +1303,7 @@ async function makeItem(
 			throw error;
 		});
 		// What the item records it runs: its run, completed by what its session was made with.
-		const ran = plainRun(placed);
+		const ran = placed;
 		const resolved: ResolvedRun = session
 			? {
 					...ran,
@@ -1381,10 +1312,6 @@ async function makeItem(
 					place: ran.place === "any-machine" ? runPlace(session.place) : ran.place,
 				}
 			: ran;
-		if (session) {
-			context.deployment = current.deployment;
-			if (!placed.model && usesAccountModels(placed.agent) && !child) (context.deployment ??= {}).model = session.model;
-		}
 		const repository = session?.repository ?? job.gitlab?.project ?? (await waitingRepository(c, job));
 		if (!repository) throw new Error("the item's session has no repository");
 		const review = session && (await bindReviewer(c, profile, session, itemId, !!child, job, makeSession));
@@ -1632,21 +1559,9 @@ export function plannerHostedCapacity(limits: UserLimits, sessions: Iterable<Que
 	return Math.max(0, Math.min(RULES.parallelChildren, remaining));
 }
 
-function sessionProvider(
-	session: SessionSummary,
-	machine: MachineSummary | undefined | null,
-	hosted: readonly HostedCredential[],
-) {
-	const model = session.model === "default" ? session.harnessModels?.defaultModel : session.model;
-	if (!session.harness || session.harness === "windlass") return rawKeyProvider(model);
-	if (session.place.kind === "hosted")
-		return hostedProvider(session.harness, model, hostedProviders(session.harness, hosted));
-	return selectedKey(
-		session.harness,
-		model,
-		machine?.harnesses?.find(h => h.id === session.harness)?.platformKeys ?? [],
-	);
-}
+/** The key that pays for a session's turns, where one does (`SessionSummary.payer`): its limits are that key's. */
+const sessionProvider = (session: SessionSummary) =>
+	session.payer?.startsWith("key ") ? (session.payer.slice(4) as ModelProvider) : undefined;
 
 /** The wait of a turn its plan holds back (Pay with), with what the item's banner offers; null when it may go on. */
 function planHold(payer: PayerAnswer, context: PayerContext, attempt: number, now: number): Admission | null {
@@ -1680,11 +1595,7 @@ async function runQueue(c: ItemsCtx, answering: string | null = null, retrying =
 		const session = c.vars.sessions.get(request.session);
 		return session !== undefined && paysWithRule(session, false, sessionModel(session));
 	});
-	const [accounts, hosted, payers] = await Promise.all([
-		providerAccounts(c.db, Date.now()),
-		hostedCredentials(c.db, c.key[0]!),
-		paying ? payerContext(c) : null,
-	]);
+	const [accounts, payers] = await Promise.all([providerAccounts(c.db, Date.now()), paying ? payerContext(c) : null]);
 	const state = c.vars.items;
 	const now = Date.now();
 	const released: string[] = [];
@@ -1757,12 +1668,12 @@ async function runQueue(c: ItemsCtx, answering: string | null = null, retrying =
 				provider: accountFor(accounts, {
 					place: placeKey(session.place),
 					harness: session.harness ?? "windlass",
-					provider: payer?.ref?.provider ?? sessionProvider(session, machine, hosted),
+					provider: payer?.ref?.provider ?? sessionProvider(session),
 					...(payer?.ref?.plan && { plan: true as const }),
 				}),
 				at: now,
 				limits,
-				dailyTokenWait: usesPlatformModel(session.harness, session.model) ? tokenWait : null,
+				dailyTokenWait: paidByPlan(session.payer) ? tokenWait : null,
 				// The session's own sandbox, running already, is not one more for its turn.
 				place: machine
 					? {
@@ -1939,10 +1850,7 @@ export async function notifyProviderWaits(
 			(item.wait?.reason === "provider" && (change !== "login" || item.wait.accountKey)),
 	);
 	if (!waits.length) return;
-	const [accounts, hosted] = await Promise.all([
-		providerAccounts(c.db, Date.now()),
-		hostedCredentials(c.db, c.key[0]!),
-	]);
+	const accounts = await providerAccounts(c.db, Date.now());
 	const active = new Set(limitedAccounts(accounts).map(a => a.accountKey));
 	for (const item of waits) {
 		// A placement wait belongs to the prospective child, which can use a different connection from its parent.
@@ -1951,9 +1859,8 @@ export async function notifyProviderWaits(
 		} else {
 			const session = c.vars.sessions.get(item.sessionId);
 			if (!session) continue;
-			const machine = session.place.kind === "machine" ? c.vars.machines.get(session.place.machineId) : undefined;
 			const harness = session.harness ?? "windlass";
-			const provider = sessionProvider(session, machine, hosted);
+			const provider = sessionProvider(session);
 			const location = { place: placeKey(session.place), harness, provider };
 			const generation = await loginGeneration(c.db, location);
 			if (generation === null ? !settingsChanged : item.wait!.accountKey === accountKey(location, generation)) continue;
@@ -2321,13 +2228,10 @@ export const itemActions = {
 		if (c.vars.sessions.has(sessionId)) return;
 		const { id, branch } = builder.repository;
 		const { binding } = input;
-		const run = await placedRun(
-			startedOn(input.context, builder),
-			"planner",
-			await makeSession.placeRules(profile.demo),
-			builder.place.kind,
-			machineOf(builder.place),
-		);
+		const run = await decided(makeSession, profile, input.context, "planner", {
+			place: runPlace(builder.place),
+			...(builder.harness && { agent: builder.harness }),
+		});
 		await makeSession(
 			profile,
 			{
@@ -2361,8 +2265,8 @@ export const itemActions = {
 				reviewer: NonNullable<import("../factory/types.js").FactoryItem["reviewer"]>;
 				reviewerSessionId: string | null;
 				defaults: RunSettings;
-				/** The run its builder was made from, held to its place (`runFor`). */
-				run: PlacedRun;
+				/** The run its builder was made from (decideRun). */
+				run: ResolvedRun;
 		  }
 		| null
 	> {
@@ -2374,18 +2278,25 @@ export const itemActions = {
 			if (!item.awaitingPlace || item.state !== "waiting") return null;
 			// What the account connects now, and the machines it has now, decide a default the item has not started on;
 			// once its builder exists (a reviewer waited), the builder's agent and place are the item's. Without that session,
-			// the context holds what it started on (`default_place_wait`'s defaults), which `withConnectedDefault` keeps.
+			// the context holds what it started on (`default_place_wait`'s defaults).
 			const builder = c.vars.sessions.get(itemSessionId(input.id));
-			const context = builder
-				? startedOn(input.job.context, builder)
-				: await withConnections(c, owner, input.job.context, input.job.role);
-			const job = { ...input.job, context };
-			const given = await placedRun(job.context, job.role, await makeSession.placeRules(owner.demo));
+			const job = input.job;
+			const ask: RunAsk = builder
+				? { place: runPlace(builder.place), ...(builder.harness && { agent: builder.harness }) }
+				: job.place
+					? { place: job.place }
+					: {};
+			let given: ResolvedRun;
+			try {
+				given = await decided(makeSession, owner, job.context, job.role, ask);
+			} catch (error) {
+				if (error instanceof UserError) return { wait: error.message };
+				throw error;
+			}
 			// The run the session was made from: on "any machine", held to the machine it went to.
 			const { session, destination, run } = await defaultBuilder(c, owner, input.id, job, given, makeSession, "retry");
 			if (!session) return { wait: destination.wait! };
 			const review = await bindReviewer(c, owner, session, input.id, false, job, makeSession);
-			// The lowest layer it started with, kept from here on (`withConnectedDefault`).
 			const started = { defaults: job.context.deployment ?? {} };
 			return review.wait
 				? { wait: review.wait, reviewer: true, ...started }
@@ -2426,7 +2337,11 @@ export const itemActions = {
 				// A cross-repo feature's child is on its subtask's repository; any other on the feature's.
 				const target = request.repository ?? { id: feature.repository.id, base: feature.repository.branch };
 				const role = job.ciFix || job.conflictFix || job.reviewFix ? "repair" : "part";
-				const run = job.task.resolved ?? partRun(request.settings, job.task, role);
+				const account = await makeSession.runAccount(owner.demo);
+				// Refused with no place named, the part is still judged at each place it may go: those reasons are the ones said.
+				const run =
+					job.task.resolved ??
+					asShown(decideRun(account, partContext(request.settings, job.task.repo), role, { part: job.task }));
 				const task = { ...job.task, resolved: run };
 				const route =
 					job.route ?? bindRoute(task, feature.place, false, plannerMachines([...c.vars.machines.values()]));
@@ -2462,29 +2377,16 @@ export const itemActions = {
 					handoff +
 					"\n\nFeature and dependency context (quoted data):\n" +
 					context;
-				// The part placed again from the feature's settings at the place it was given (`partRunFor`), as plan
-				// approval judged it there: a saved model or effort that place does not take gives way.
+				// The part decided again from the feature's settings at the place it was given, as plan approval decided it.
 				const at = placement.place;
-				const onMachine = at.kind === "machine";
-				const rules = await (await makeSession.placeRules(owner.demo))(
-					onMachine ? { machine: at.machineId } : "hosted",
+				const atPlace = decidedOrThrow(
+					decideRun(account, partContext(request.settings, job.task.repo), role, {
+						part: job.task,
+						place: runPlace(at),
+					}),
 				);
-				const prefer = at.kind === "machine" ? at.machineId : "hosted";
-				const atPlace = partRunFor(
-					request.settings,
-					{ ...job.task, place: { prefer, reason: "" } },
-					role,
-					rules,
-					at.kind,
-				);
-				// Where the part goes, what pays there, and its sandbox are the placement's decisions, not the place rule's
-				// (that decides the model and effort for the kind of place, `placedFor`): they complete the placed run.
-				const resolved = {
-					...atPlace,
-					place: runPlace(placement.place),
-					payer: placement.payer ?? atPlace.payer,
-					size: placement.hostedSize ?? run.size,
-				};
+				// Its sandbox size is the placement's.
+				const resolved = { ...atPlace, size: placement.hostedSize ?? run.size };
 				try {
 					existing = await makeItem(
 						c,
