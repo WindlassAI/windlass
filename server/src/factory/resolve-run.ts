@@ -263,7 +263,7 @@ export type { PlaceList };
 export interface At {
 	lists: Partial<Record<HarnessId, PlaceList | null>>;
 	payWith?: readonly PayWithChoice[];
-	/** What pays (`whatPays`): "plan openai", "key anthropic", "machine"; null where nothing does. No model: the agent's default. */
+	/** What pays (`whatPays`): "plan openai", "key anthropic", "machine", "asks anthropic" (the person is asked about that plan); null where nothing does. No model: the agent's default. */
 	paidBy?: (agent: HarnessId, model: string | null) => string | null;
 }
 
@@ -298,7 +298,8 @@ export function rulesAt(
 		const paying = whatPays(account, { agent, place: where, ...(asked && { model: asked }) });
 		if ("pays" in paying)
 			return paying.pays === "machine" ? "machine" : `${paying.pays.plan ? "plan" : "key"} ${paying.pays.provider}`;
-		return "waits" in paying ? `plan ${paying.plan}` : "asks" in paying ? "plan" : null;
+		if ("waits" in paying) return `plan ${paying.plan}`;
+		return "asks" in paying ? `asks ${paying.plan ?? ""}`.trim() : null;
 	};
 	return { lists, payWith: account.payWith, paidBy };
 }
@@ -550,7 +551,8 @@ export function shownRun(
 		const paid = (id: string) => {
 			if (!paidBy) return false;
 			const by = paidBy(id);
-			return by !== null && (by.startsWith("plan") || by === byDefault || !!choice || keyed);
+			// A plan pays, or asks the person about it.
+			return by !== null && (/^(plan|asks) /.test(by) || by === byDefault || !!choice || keyed);
 		};
 		// A model saved in a key's own spelling keeps the key first (`OpenAI/x` finds `openai/x`), the plan after it.
 		const ordered = (order || keyed) && { order: order ?? (["key", "plan"] as const) };

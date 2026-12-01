@@ -380,3 +380,52 @@ test("a payer saved on an item is read and ignored: the place alone says where t
 		assert.deepEqual([hosted.payer, hosted.sources.payer], ["key", "deployment"]);
 	}
 });
+
+test("on a machine, a part is held to what pays there as the launch holds it: the machine, where its agent signs in", async () => {
+	const { caseAt, MACHINE_ID } = await import("./resolver-differential/space.js");
+	const { modelsAt, runnable } = await import("../server/src/factory/agent-models.js");
+	const { shownPartRun } = await import("../server/src/factory/placement.js");
+	// Nothing connected to the account: Claude Code is paid only by its own sign-in on the machine, and its `haiku`
+	// is not in the machine's list.
+	const digits = Array(16).fill(0);
+	digits[6] = 2; // account agent: claude
+	digits[8] = 2; // its own model: one no list has (`haiku`)
+	const one = caseAt(digits);
+	const there = modelsAt(one.sources, { machine: MACHINE_ID });
+	const models = {
+		windlass: runnable(there.windlass),
+		machines: { [MACHINE_ID]: { claude: runnable(there.claude)! } },
+		paying: one.account,
+	};
+	const task = { place: { prefer: MACHINE_ID, reason: "" } };
+	const placed = shownPartRun(one.layers, task, models, "part", undefined, one.connections);
+	assert.deepEqual([placed.agent, placed.model, placed.gaveWay], ["claude", null, { model: "haiku" }]);
+	// Without the machine, what pays there is not judged: the saved model is kept, as the launch would not judge it either.
+	const unknown = shownPartRun(one.layers, task, models, "part");
+	assert.deepEqual([unknown.model, unknown.gaveWay], ["haiku", undefined]);
+});
+
+test("an item keeps only what the payer check reads of the account, so a check or a sighting rewrites nothing", async () => {
+	const { caseAt } = await import("./resolver-differential/space.js");
+	const { keptWindlassLists } = await import("../server/src/factory/placement.js");
+	const digits = Array(16).fill(0);
+	digits[0] = 6; // an OpenAI and an Anthropic key
+	digits[1] = 5; // the ChatGPT plan
+	const { account } = caseAt(digits);
+	const kept = keptWindlassLists(undefined, {}, account)!.paying!;
+	assert.deepEqual(
+		kept.keys.map(k => [k.last4, k.addedAt]),
+		account.keys.map(() => ["", 0]),
+	);
+	assert.deepEqual(
+		kept.plans.map(p => [p.account, p.windows, p.healthAt]),
+		account.plans.map(() => [null, [], null]),
+	);
+	const later = {
+		...account,
+		keys: account.keys.map(k => ({ ...k, checkedAt: 99 })),
+		plans: account.plans.map(p => ({ ...p, healthAt: 99 })),
+	};
+	const again = keptWindlassLists({ paying: kept }, {}, later);
+	assert.equal(again?.paying, kept, "a later check or sighting rewrote the item");
+});

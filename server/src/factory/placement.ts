@@ -29,7 +29,7 @@ import {
 	type RunContext,
 	type RunRole,
 } from "./resolve-run.js";
-import { type PayingAccount, hostedCredentialsOf } from "../paying.js";
+import { type PayingAccount, hostedCredentialsOf, payerView } from "../paying.js";
 import type { Connections } from "../sandbox/connected-default.js";
 import { runnable, modelsAt, placeListOf } from "./agent-models.js";
 import { PlanError, subtaskHarness } from "./feature-plan.js";
@@ -77,7 +77,7 @@ export interface AgentModels {
 
 /**
  * Windlass's lists at each place as an item keeps them (`FactoryItem.windlassModels`), what the rule reads of each,
- * and the account as `whatPays` reads it (`paying`): what a run is held to (`placeRulesFrom`).
+ * and the account as `whatPays` reads it (`paying`, only that: `payerView`): what a run is held to (`placeRulesFrom`).
  */
 export type WindlassLists = { windlass?: PlaceList | null; windlassHosted?: PlaceList | null; paying?: PayingAccount };
 
@@ -91,7 +91,7 @@ export function keptWindlassLists(
 	models: AgentModels,
 	paying?: PayingAccount,
 ): WindlassLists | undefined {
-	const next: WindlassLists = { ...kept, ...(paying && { paying }) };
+	const next: WindlassLists = { ...kept, ...(paying && { paying: payerView(paying) }) };
 	for (const key of ["windlass", "windlassHosted"] as const) {
 		const list = models[key];
 		// A stand-in in place of a list that could not be read never replaces a known one, as null does not.
@@ -105,15 +105,19 @@ export function keptWindlassLists(
 /**
  * What a run is held to at a place, as its launch there holds it (user.ts `placeRules`): every agent's list there
  * (Windlass's, a hosted agent's from what pays for it, a machine agent's from its runner), the account's Pay with
- * and what pays (`rulesAt`). Without the account (the demo, where nothing pays), Windlass's list alone.
+ * and what pays (`rulesAt`), on a machine with that machine as the server lists it (`machines`). Without the account
+ * (the demo, where nothing pays), or on a machine without the machines (an item between inventories), Windlass's list
+ * alone: what pays there is not judged without the machine, and the next inventory places the run.
  */
 export function placeRulesFrom(
 	models: (WindlassLists & Pick<AgentModels, "machines">) | undefined,
 	place: DefaultPlace,
+	machines?: readonly MachineSummary[],
 ): Held {
 	const account = windlassListAt(models, place !== "hosted");
 	const paying = models?.paying;
-	if (!paying) return account;
+	if (!paying || (typeof place === "object" && !machines)) return account;
+	const machine = typeof place === "object" ? machines?.find(m => m.machineId === place.machine) : undefined;
 	const credentials = hostedCredentialsOf(paying.keys, paying.plans, paying.plansAllowed);
 	const others =
 		place === "hosted"
@@ -125,6 +129,7 @@ export function placeRulesFrom(
 		paying,
 		{ ...others, ...Object.fromEntries(ACCOUNT_AGENTS.map(agent => [agent, account ?? null])) },
 		place,
+		machine,
 	);
 }
 
@@ -133,8 +138,12 @@ export function placeRulesFrom(
  * place, then held to that place's rules (`placeRulesFrom`), as its launch there holds it. What the plan view, the
  * item and the prompts say runs.
  */
-function shownWhereItRuns(models: WindlassLists | undefined, resolve: (held?: Held) => ResolvedRun) {
-	return resolve(placeRulesFrom(models, resolve().place));
+function shownWhereItRuns(
+	models: WindlassLists | undefined,
+	resolve: (held?: Held) => ResolvedRun,
+	machines?: readonly MachineSummary[],
+) {
+	return resolve(placeRulesFrom(models, resolve().place, machines));
 }
 
 /** A part's run as shown where it resolves to run (`shownWhereItRuns` over `partLayers`). */
@@ -147,12 +156,17 @@ export function shownPartRun(
 	connections?: Connections | null,
 ): ResolvedRun {
 	const layers = partLayers(context, task, role, machines, connections);
-	return shownWhereItRuns(models, held => shownRun(layers, role, held, task));
+	return shownWhereItRuns(models, held => shownRun(layers, role, held, task), connections?.machines);
 }
 
 /** Any run as shown where it resolves to run (`shownWhereItRuns`): the item's run, and the runs a planner is told of. */
-export function shownRunAt(context: RunContext, role: RunRole, models: WindlassLists | undefined): ResolvedRun {
-	return shownWhereItRuns(models, held => shownRun(context, role, held));
+export function shownRunAt(
+	context: RunContext,
+	role: RunRole,
+	models: WindlassLists | undefined,
+	machines?: readonly MachineSummary[],
+): ResolvedRun {
+	return shownWhereItRuns(models, held => shownRun(context, role, held), machines);
 }
 
 /** Windlass's model list at a place, as a session there is made against it. The one source of Windlass's default. */
@@ -702,6 +716,7 @@ export function choosePlacement(
 		const held = placeRulesFrom(
 			{ ...inventory.models, paying: inventory.paying },
 			place.kind === "hosted" ? "hosted" : { machine: place.machineId },
+			inventory.connections?.machines,
 		);
 		const prefer = place.kind === "hosted" ? "hosted" : place.machineId;
 		const here = { ...task, place: { prefer, reason: "" } };
