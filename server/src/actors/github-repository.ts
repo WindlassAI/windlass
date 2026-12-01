@@ -8,7 +8,7 @@ import { actor } from "rivetkit";
 import { db } from "rivetkit/db";
 import { githubIdKey } from "../github/events.js";
 import { internalConnection, requireServiceFor } from "../auth.js";
-import { postGuideCheck } from "../repo-setup/freshness.js";
+import { postGuideCheck, postGuideCheckOff } from "../repo-setup/freshness.js";
 import type { GuideCheckStatus } from "../repo-setup/types.js";
 import { githubApp } from "../github/app.js";
 import { exportPage, exportSchema } from "../export/actions.js";
@@ -120,8 +120,6 @@ export const githubRepository = actor({
 		},
 		internalGuideCheck: async (c, installation: GithubId, base: string, head: string, pull: boolean) => {
 			requireServiceFor(c, "call");
-			// Without Repo setup on this deployment there is no guide check to post.
-			if (!config.repoSetup) return;
 			const enabled = async () =>
 				!!(await c.db.execute("SELECT 1 FROM guide_settings WHERE enabled=1 AND installation=?", String(installation)))
 					.length;
@@ -129,6 +127,17 @@ export const githubRepository = actor({
 			const app = githubApp(),
 				repositoryId = githubId(c.key[0])!;
 			if (!app) throw Error("GitHub is unavailable.");
+			// Without Repo setup on this deployment nothing is checked; a repository that had the check on may require
+			// it, so each head still gets a run, which says so and ends neutral.
+			if (!config.repoSetup) {
+				await app.withToken(
+					installation,
+					{ repositoryId, permissions: { metadata: "read", checks: "write" } },
+					async token => postGuideCheckOff(app, token, await app.repositoryById(token, repositoryId), head),
+					{ revokeAfter: true },
+				);
+				return;
+			}
 			const result = await app.withToken(
 				installation,
 				{ repositoryId, permissions: { metadata: "read", contents: "read", checks: "write" } },

@@ -739,6 +739,8 @@ export type StepFact =
 			/** What the work's changed paths are (usage-summary.ts `workType`); absent where git named none. */
 			workType?: import("../contract.js").WorkType;
 			autoApprovePlans?: boolean;
+			/** Why the plan's critic cannot run (user.ts `internalCriticProblem`): the plan goes to the owner with it. */
+			criticProblem?: string;
 			at: number;
 			key: string;
 			outcome: TurnOutcome;

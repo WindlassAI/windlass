@@ -207,6 +207,7 @@ import {
 	type Code,
 	availability,
 	credentialsOf,
+	criticUnpaid,
 	hostedPays,
 	refusalText,
 	windlassCredentials,
@@ -228,7 +229,7 @@ import {
 import { hostedAgentScreenshots } from "../sandbox/hosted-settings.js";
 import { AccountModels, MODELS_TABLE, checkItemEffort, chosenModel, standInModels } from "../account-models.js";
 import { modelProviderActions } from "../credentials/keys.js";
-import { CREDENTIAL_TABLES, credentialActions } from "../credentials/index.js";
+import { CREDENTIAL_TABLES, credentialActions, readPaying } from "../credentials/index.js";
 import { type Connections, connectedDefault } from "../sandbox/connected-default.js";
 import { PAY_WITH_TABLE, PayWithProblem, payWithPatchOf, readPayWith, savePayWith } from "../pay-with.js";
 import { PAY_ONCE_TABLE, type PayerAnswer, turnPayer, useKeyOnce } from "./user-payer.js";
@@ -256,7 +257,7 @@ import {
 	readServers,
 } from "../personal-servers.js";
 import { refreshSecretRows } from "../signin/secret-rows.js";
-import { criticAllowed } from "../factory/review.js";
+import { CRITIC_ON_MACHINE, criticAllowed } from "../factory/review.js";
 import {
 	MAX_SECRETS_PER_USER,
 	SecretProblem,
@@ -3085,6 +3086,25 @@ export const user = actor({
 			}),
 		internalDefaultBuilder: (c, input: { id: string; job: import("./user-items.js").DefaultBuilder }) =>
 			itemActions.internalDefaultBuilder(c, input, itemSession(c)),
+		/**
+		 * Why the plan critic of this builder's item cannot run, judged before it is delivered (blueprint.ts
+		 * `considerCritic`): a machine place, or nothing paying for Windlass on Hosted. Null when it can, or when only its
+		 * launch can tell (`internalPlanCritic`).
+		 */
+		internalCriticProblem: async (c, builderId: string, context: RunContext): Promise<string | null> => {
+			requireServiceFor(c, "call");
+			const builder = c.vars.sessions.get(builderId),
+				profile = c.vars.profile;
+			if (!builder || !profile) return null;
+			if (!criticAllowed(builder.place)) return CRITIC_ON_MACHINE;
+			if (!paymentJudged(profile)) return null;
+			const models = await modelsOf(c, profile.demo, { onMachine: false });
+			const run = runFor(context, "critic", models, "hosted");
+			// As the launch reads it: the keys, the ChatGPT sign-in and the saved Pay with choice.
+			const connected = { ...(await readPaying(c.db, c.key[0]!)), payWith: await readPayWith(c.db) };
+			const paying = windlassCredentials(connected, false, config.machines !== null);
+			return criticUnpaid(paying, models, run.model);
+		},
 		internalPlanCritic: async (c, builderId: string, context: RunContext): Promise<void> => {
 			requireServiceFor(c, "call");
 			const builder = c.vars.sessions.get(builderId),
@@ -3098,7 +3118,9 @@ export const user = actor({
 			)
 				// The second check of a plan runs hosted, in the critic's restricted reviewer session.
 				throw new UserError(
-					`Windlass couldn't double-check this plan automatically ${builder?.place.kind === "machine" ? "on your machine" : "in this sandbox"}. Review it yourself, then approve or ask for changes.`,
+					builder?.place.kind === "machine"
+						? CRITIC_ON_MACHINE
+						: "Windlass couldn't check this plan automatically in this sandbox, so this plan needs your approval.",
 					{ code: "bad_profile" },
 				);
 			const sessionId = criticSessionId(builder.item.id);

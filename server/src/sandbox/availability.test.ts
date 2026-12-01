@@ -30,7 +30,9 @@ import {
 	type Credentials,
 	type Place,
 	type Role,
+	CRITIC_UNPAID,
 	availability,
+	criticUnpaid,
 	refusalText,
 	windlassCredentials,
 	windlassLaunchRefusal,
@@ -703,6 +705,65 @@ test("a session judges what pays for Windlass's model before the model: a ChatGP
 	assert.equal(unpaidPlanModels(false, true, [key]), null);
 	// Where payment is not judged (the demo, a build), nothing is refused here.
 	assert.equal(windlassLaunchRefusal(null, listed, "gpt-6.1-sol"), null);
+	// The plan critic, judged before it launches: what is wrong is said once, and its fix is an option.
+	assert.equal(criticUnpaid(credentials, listed, null), null);
+	assert.equal(
+		criticUnpaid(credentials, listed, "gpt-6.1-sol"),
+		`${CRITIC_UNPAID} If you want plans checked automatically: Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or choose a model of one of your keys.`,
+	);
+	assert.equal(
+		criticUnpaid({ chatgpt: false, keys: [] }, listed, "gpt-5.5"),
+		`${CRITIC_UNPAID} If you want plans checked automatically: Connect your ChatGPT plan or add a key on Connections.`,
+	);
+});
+
+test("the plan critic follows Windlass's Pay with choice: Key only is paid by a key that offers the model, Plan only is not paid by a stopped plan", async () => {
+	const { windlassModels } = await import("./harnesses.js");
+	const openai = { provider: "openai" as const, checkedAt: 1, models: ["gpt-5.5"] };
+	const choice = (payWith: "key" | "plan") => [
+		{ harness: "windlass" as const, payWith, whenLimited: null, updatedAt: 1 },
+	];
+	const plan: import("../contract.js").ModelList = {
+		source: "account",
+		models: [{ id: "gpt-5.5", name: null, efforts: [] }],
+		defaultModel: "gpt-5.5",
+		fetchedAt: 1,
+	};
+	// Key only, with a working plan beside the key: the critic runs on the keys' list, and the key pays for its
+	// default and for the plan's model in the key's version.
+	const keyOnly = windlassCredentials(
+		{ credentials: [openai], chatgpt: { connected: true, plansAllowed: true }, payWith: choice("key") },
+		false,
+		true,
+	);
+	const keys = windlassModels({ ...plan, source: "key-only" }, [openai]);
+	assert.equal(keys.defaultModel, "openai/gpt-5.5");
+	assert.equal(criticUnpaid(keyOnly, keys, null), null);
+	assert.equal(criticUnpaid(keyOnly, keys, "gpt-5.5"), null);
+	// Key only with no key that offers the model: the critic cannot be paid, and the choice is named as the cause.
+	const keyless = windlassCredentials(
+		{ credentials: [], chatgpt: { connected: true, plansAllowed: true }, payWith: choice("key") },
+		false,
+		true,
+	);
+	assert.equal(
+		criticUnpaid(keyless, plan, null),
+		`${CRITIC_UNPAID} If you want plans checked automatically: Windlass is set to pay with your key only, and no OpenAI key is saved. Add one, or change what pays for it on Connections.`,
+	);
+	// Plan only with a plan that stopped working: the key beside it never pays, and the sentence says the plan stopped.
+	const stopped = windlassCredentials(
+		{
+			credentials: [openai],
+			chatgpt: { connected: true, plansAllowed: true, stopped: true },
+			payWith: choice("plan"),
+		},
+		false,
+		true,
+	);
+	assert.equal(
+		criticUnpaid(stopped, plan, null),
+		`${CRITIC_UNPAID} If you want plans checked automatically: Your ChatGPT plan stopped working: the provider refused it twice in a row. Reconnect it on the Connections page.`,
+	);
 });
 
 test("a Windlass part with no model of its own is judged on the default of the place it lands on", async () => {

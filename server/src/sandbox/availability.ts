@@ -511,13 +511,19 @@ export function windlassRefusal(
 	model?: string,
 	{ onConnections = false }: { onConnections?: boolean } = {},
 ): string | null {
+	const words = windlassUnpaidWords(credentials, model, onConnections ? "" : ON_CONNECTIONS);
+	return words && `${words.says} ${words.fix}`;
+}
+
+/** `windlassRefusal` in its two parts: what is wrong, and what fixes it. */
+function windlassUnpaidWords(credentials: Credentials, model: string | undefined, on: OnPage) {
 	const found = windlassPayer(credentials, model);
 	if (!found) return null;
 	const agent = harnessName(DEFAULT_AGENT);
-	const on: OnPage = onConnections ? "" : ON_CONNECTIONS;
+	// A saved "Key only" or "Plan only" that leaves nothing, as every agent a plan pays for says it.
 	if (found.cause) {
 		const w = { id: DEFAULT_AGENT, on } as Words;
-		return `${causeSays(w, found.cause)} ${causeFix(w, found.cause).text}`;
+		return { code: found.code, says: causeSays(w, found.cause), fix: causeFix(w, found.cause).text };
 	}
 	const unpaid = found.unpaid ?? UNPAID;
 	const { says, fix } =
@@ -526,7 +532,23 @@ export function windlassRefusal(
 			: found.code === "plan_stopped"
 				? { says: planStopped(PLAN_NAMES.openai), fix: planStoppedFix(unpaid, on) }
 				: windlassUnpaid(agent, found.detail, unpaid, on);
-	return `${says} ${fix.text}`;
+	return { code: found.code, says, fix: fix.text };
+}
+
+/** Why automatic approval cannot check a plan: Windlass checks it, and nothing connected pays for Windlass. */
+export const CRITIC_UNPAID =
+	"Automatic approval runs a Windlass check of the plan, and nothing connected pays for Windlass, so this plan needs your approval.";
+
+/**
+ * The plan critic's launch judged before it is tried (blueprint.ts `considerCritic`): `CRITIC_UNPAID`, then the
+ * fix offered as an option, where nothing pays for Windlass with the critic's model (`asked`, else the default).
+ */
+export function criticUnpaid(credentials: Credentials, models: ModelList, asked: string | null): string | null {
+	const words = windlassUnpaidWords(credentials, asked || models.defaultModel, ON_CONNECTIONS);
+	if (!words) return null;
+	// "Nothing connected can pay" is said already; another cause (a plan turned off or stopped) is said with its fix.
+	const option = words.code === "windlass_not_connected" ? words.fix : `${words.says} ${words.fix}`;
+	return `${CRITIC_UNPAID} If you want plans checked automatically: ${option}`;
 }
 
 /**

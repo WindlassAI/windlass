@@ -245,6 +245,37 @@ export function wiringReadOnly(events: "windlass" | "acp"): WiringDiagnosis["rea
 	return events === "windlass" ? "tools" : "instruction";
 }
 
+/**
+ * The turn callbacks the pass keeps: the ones that watch or steer a turn. Every other `on…` callback is left out, so
+ * no platform tool is served (platform-tools.ts `turnPlatformTools` offers one per callback it finds) and the pass
+ * files and asks nothing; a tool added later stays out until it is named here.
+ */
+const KEPT_CALLBACKS: ReadonlySet<string> = new Set<keyof RunTurnInput>([
+	"onCheckpoint",
+	"onStartMark",
+	"onEffortFallback",
+	"onAcpModes",
+	"onAcpNote",
+	"onOwnSignIn",
+	"onServerLeft",
+	"onChecks",
+	"onUnasked",
+	"onEvent",
+	"onAcpUpdate",
+	"onQuestion",
+	"onServerQuestion",
+	"onServerApproved",
+	"onServers",
+	"onControl",
+	"onHostTools",
+]);
+
+/** The draft turn's input as the wiring pass takes it: everything but the callbacks not in `KEPT_CALLBACKS`. */
+export function passInput(input: RunTurnInput): RunTurnInput {
+	const kept = Object.entries(input).filter(([key]) => !/^on[A-Z]/.test(key) || KEPT_CALLBACKS.has(key));
+	return Object.fromEntries(kept) as unknown as RunTurnInput;
+}
+
 /** The most of the agent's reply the pass reads. */
 const MAX_REPLY = 200_000;
 
@@ -288,22 +319,10 @@ export async function runWiring(
 	let result: RunTurnResult;
 	try {
 		result = await run({
-			...input,
+			...passInput(input),
 			prompt: setup.redact(wiringPrompt(inputs.history, setup.repository)),
 			windlassSessionId: undefined,
 			fresh: undefined,
-			// No platform tool is served (platform-tools.ts `turnPlatformTools`): the pass files and asks nothing.
-			onSetup: undefined,
-			onSetupReview: undefined,
-			onReview: undefined,
-			onPlan: undefined,
-			onPlanReview: undefined,
-			onPublish: undefined,
-			onReport: undefined,
-			onAsk: undefined,
-			onRequestSecret: undefined,
-			onPush: undefined,
-			onFetchBase: undefined,
 			// The ACP harness refuses `onEvent`, so each kind is given only its own reader.
 			...(setup.events === "windlass"
 				? {

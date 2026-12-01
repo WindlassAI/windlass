@@ -548,8 +548,14 @@ export async function readCi(
 					const listing = await listCommitCi(app, token, repo, target.head, branch);
 					const reading = await readRuns(app, token, target, listing, baseResultsOnly);
 					if (!baseResultsOnly && reading.kind === "read" && ciState(reading) === "none") {
-						const gracePeriod = Date.now() - since < CI_POLLING.noneAfterMs;
-						if (gracePeriod || (await recentDefaultBranchCi(app, token, target, repo, reading.head)))
+						const waited = Date.now() - since;
+						const gracePeriod = waited < CI_POLLING.noneAfterMs;
+						// Recent default-branch CI says a check may still come, until `firstCheckMs`.
+						if (
+							gracePeriod ||
+							(waited < CI_POLLING.firstCheckMs &&
+								(await recentDefaultBranchCi(app, token, target, repo, reading.head)))
+						)
 							reading.state = "pending";
 					}
 					return reading;
