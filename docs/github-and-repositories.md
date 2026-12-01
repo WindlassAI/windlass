@@ -1029,7 +1029,7 @@ from a repository (a repository's are in `.windlass/config.json`: [A project's M
 
   Claude Code is held to asking ([Known limitations](known-limitations.md)). The platform writes it an ask rule
   (`mcp__<server>`) for each server to be asked about and an allow rule for each of the others
-  (`claudeServerRules`, `server/src/sandbox/acp-harness.ts`): Claude Code asks about an ask rule's tools in every
+  (`claudeSessionRules`, `server/src/sandbox/acp-harness.ts`): Claude Code asks about an ask rule's tools in every
   mode, `bypassPermissions` too, offers no "always", and reads it before any allow rule, so a repository's
   `.claude/settings.json` cannot answer for the person. A work item's turn, where nobody answers, gets none that
   would be asked about. A name holding a `.` or `__` is left out for Claude Code: it names a tool `mcp__<server>__<tool>` and

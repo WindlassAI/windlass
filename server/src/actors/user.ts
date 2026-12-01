@@ -214,7 +214,6 @@ import {
 	refusalText,
 	windlassCredentials,
 	windlassLaunchRefusal,
-	windlassRefusal,
 } from "../sandbox/availability.js";
 import {
 	DEFAULT_AGENT,
@@ -3251,7 +3250,9 @@ export const user = actor({
 			if (!paymentJudged(profile)) return null;
 			const models = await modelsOf(c, profile.demo, { onMachine: false });
 			const run = runFor(context, "critic", models, "hosted");
-			const paying = windlassCredentials(await readPaying(c.db, c.key[0]!), false, config.machines !== null);
+			// As the launch reads it: the keys, the ChatGPT sign-in and the saved Pay with choice.
+			const connected = { ...(await readPaying(c.db, c.key[0]!)), payWith: await readPayWith(c.db) };
+			const paying = windlassCredentials(connected, false, config.machines !== null);
 			return criticUnpaid(paying, models, run.model);
 		},
 		internalPlanCritic: async (c, builderId: string, context: RunContext): Promise<void> => {
@@ -4386,18 +4387,6 @@ export const user = actor({
 		): Promise<PayerAnswer | null> => {
 			requireServiceFor(c, "call");
 			return turnPayer(c, input.sessionId, input.model, input.keyOnce === true, input.machine === true);
-		},
-		/**
-		 * Why nothing the account connects now pays for Windlass's `model` at a place, in the launch check's words
-		 * (`windlassRefusal`), for a turn that finds no credential; null when something does.
-		 */
-		internalWindlassRefusal: async (c, input: { model: string; onMachine: boolean }): Promise<string | null> => {
-			requireServiceFor(c, "call");
-			const paying = await readPaying(c.db, c.key[0]!);
-			return windlassRefusal(
-				windlassCredentials(paying, input.onMachine === true, config.machines !== null),
-				String(input.model),
-			);
 		},
 		/** What a plan's relay saw the provider say of it (credentials/plan-health.ts), while it is at `generation`. */
 		internalObservePlan: async (c, provider: PlanProvider, generation: string, seen: RelaySeen): Promise<void> => {

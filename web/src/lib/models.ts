@@ -51,6 +51,8 @@ export function modelsNote(list: ModelList): string | null {
 			return `${planStopped(PLAN_NAMES.openai)} Its models are not offered until you reconnect it on Connections.`;
 		case "plans-off":
 			return `${PLAN_OFF} Its models are not offered here.`;
+		case "key-only":
+			return "Windlass is set to pay with your key only, so only your keys’ models are offered. Change what pays for it on Connections.";
 		case "unavailable":
 			return "Your plan’s models could not be loaded. Some may be missing.";
 	}

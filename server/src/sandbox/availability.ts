@@ -57,8 +57,10 @@ import {
 	signInWords,
 	userServersUnaskedOnly,
 	userServersWithheld,
+	windlassKeyModel,
 	windlassProvider,
 	windlassKeyModels,
+	type CheckedProvider,
 } from "./harnesses.js";
 
 export const ROLES = ["session", "quick", "planner", "part", "reviewer", "critic", "repair", "setup"] as const;
@@ -133,15 +135,15 @@ export interface Credentials {
 	chatgptMay?: boolean;
 	/** Whether the deployment lets users pair machines of their own (`WLP_MACHINES`): a sentence offers one only then. Absent: it does. */
 	machines?: boolean;
-	/** Whether a key gives Windlass a model (`windlassKeyModels`), not merely is connected. Absent: every key does. */
-	keyModels?: boolean;
+	/** The checked keys, for the models each gives Windlass (`windlassKeyModels`). Absent: every key gives it one. */
+	offers?: readonly CheckedProvider[];
 	/** The other agents that take a connected key, by name: what a key that gives Windlass no model is good for. */
 	keyAgents?: readonly string[];
 	/** Connections → Pay with. Absent: the defaults. */
 	payWith?: readonly PayWithChoice[];
 	/** Connected plans that stopped working (health "invalid"): they pay for nothing, and a refusal says why. */
 	stopped?: readonly PlanProvider[];
-	/** The ChatGPT plan is connected and may pay here, but stopped working: a hosted turn refuses it. */
+	/** The ChatGPT plan is connected and may pay here, but stopped working: a turn refuses it. */
 	chatgptStopped?: boolean;
 }
 
@@ -393,16 +395,34 @@ function causeOf(agent: HarnessId, credentials: Credentials): Cause | undefined 
 }
 
 /**
- * Windlass, at any place: its own models run on the ChatGPT plan where it may pay there, a `provider/…` model on that
- * provider's key. No model named is the account's default (`windlassModels`), which anything that pays here pays for.
+ * Windlass, at any place, as its turn's start decides it (pay-with.ts `turnPayerDecision`): whether the ChatGPT plan
+ * (its own models, where it may pay there) and a key (a `provider/…` model's own; for one of the plan's, the OpenAI
+ * key's version of it) can pay, then Pay with (`payerUnder`). No model named is the account's default
+ * (`windlassModels`), which anything that pays here pays for.
  */
 function windlassPayer(credentials: Credentials, model: string | undefined): Refusal | null {
-	const { chatgpt, chatgptOff, keys } = credentials;
+	const { chatgpt, chatgptOff, keys, offers } = credentials;
 	if (chatgpt === undefined) return null;
 	const provider = windlassProvider(model);
 	// A key pays for the default only where it gives Windlass a model (`windlassKeyModels`).
-	const keyModels = credentials.keyModels ?? keys.length > 0;
-	if (provider ? keys.includes(provider) : chatgpt || (!model && keyModels)) return null;
+	const keyModels = offers ? windlassKeyModels(offers).length > 0 : keys.length > 0;
+	const key = provider
+		? keys.includes(provider)
+		: model
+			? !!offers && windlassKeyModel(model, offers) !== null
+			: keyModels;
+	const rule = payWithFor(credentials.payWith ?? [], DEFAULT_AGENT, "item", key);
+	// Only a named model of the plan's needs the key to stand in for the plan (`keyStandsIn`): a key's own model is the
+	// key's, and with none named either pays for its own.
+	if (payerUnder(model && !provider ? rule : { payWith: rule.payWith }, chatgpt && !provider, key)) return null;
+	const stopped = !provider && credentials.chatgptStopped;
+	// A saved "Key only" or "Plan only" that leaves nothing is the cause, as for any agent a plan pays for.
+	const narrowed = narrowingChoice(credentials.payWith, DEFAULT_AGENT);
+	if (narrowed)
+		return {
+			code: "nothing_pays",
+			cause: stopped && narrowed === "plan" ? { stopped: PLAN_NAMES.openai } : { payWith: narrowed },
+		};
 	const unpaid: Unpaid = {
 		planMay: credentials.chatgptMay ?? true,
 		keys: keys.length === 0 ? "none" : keyModels ? "models" : "others",
@@ -410,7 +430,7 @@ function windlassPayer(credentials: Credentials, model: string | undefined): Ref
 		signedIn: chatgpt || !!chatgptOff || !!credentials.chatgptStopped,
 		machines: credentials.machines ?? true,
 	};
-	if (!provider && credentials.chatgptStopped) return { code: "plan_stopped", unpaid };
+	if (stopped) return { code: "plan_stopped", unpaid };
 	if (!provider && chatgptOff) return { code: "chatgpt_plan_off", unpaid };
 	if (!chatgpt && !chatgptOff && keys.length === 0) return { code: "windlass_not_connected", unpaid };
 	return { code: "windlass_not_connected", detail: model, unpaid };
@@ -500,6 +520,11 @@ function windlassUnpaidWords(credentials: Credentials, model: string | undefined
 	const found = windlassPayer(credentials, model);
 	if (!found) return null;
 	const agent = harnessName(DEFAULT_AGENT);
+	// A saved "Key only" or "Plan only" that leaves nothing, as every agent a plan pays for says it.
+	if (found.cause) {
+		const w = { id: DEFAULT_AGENT, on } as Words;
+		return { code: found.code, says: causeSays(w, found.cause), fix: causeFix(w, found.cause).text };
+	}
 	const unpaid = found.unpaid ?? UNPAID;
 	const { says, fix } =
 		found.code === "chatgpt_plan_off"
@@ -646,8 +671,9 @@ export const credentialsOf = (
 });
 
 /**
- * What pays for Windlass at a place, as `Credentials`: the checked keys, and the ChatGPT sign-in where it may pay there
- * (`chatgptPays`: on Hosted only where plans are allowed). The launch check, the plan check and the web judge this.
+ * What pays for Windlass at a place, as `Credentials`: the checked keys, the ChatGPT sign-in where it may pay there
+ * (`chatgptPays`: on Hosted only where plans are allowed) and the Pay with choices. The launch check, the plan check
+ * and the web judge this.
  */
 export function windlassCredentials(
 	given: { credentials: readonly HostedCredential[]; chatgpt: ChatgptSignIn; payWith?: readonly PayWithChoice[] },
@@ -655,6 +681,7 @@ export function windlassCredentials(
 	machinesOffered: boolean,
 ): Credentials {
 	const chatgpt = chatgptPays(given.chatgpt, onMachine);
+	const chatgptMay = chatgptPays({ connected: true, plansAllowed: given.chatgpt.plansAllowed }, onMachine);
 	const keys = credentialsOf(given.credentials).keys;
 	// The other agents a connected key pays for, in the records' order (`keyProviders`).
 	const keyAgents = Object.values(machineHarnesses)
@@ -662,14 +689,15 @@ export function windlassCredentials(
 		.map(agent => harnessName(agent.id));
 	return {
 		keys,
-		keyModels: windlassKeyModels(given.credentials).length > 0,
+		offers: given.credentials.filter(one => !one.plan),
 		keyAgents,
 		chatgpt,
 		// A stopped plan says so; one `WLP_PLAN_USERS` leaves out says that.
-		chatgptOff: given.chatgpt.connected && !chatgpt && !(given.chatgpt.plansAllowed && given.chatgpt.stopped),
-		chatgptStopped: given.chatgpt.connected && !chatgpt && given.chatgpt.plansAllowed && !!given.chatgpt.stopped,
-		chatgptMay: chatgptPays({ connected: true, plansAllowed: given.chatgpt.plansAllowed }, onMachine),
+		chatgptOff: given.chatgpt.connected && !chatgptMay,
+		chatgptStopped: given.chatgpt.connected && chatgptMay && !!given.chatgpt.stopped,
+		chatgptMay,
 		machines: machinesOffered,
+		...(given.payWith && { payWith: given.payWith }),
 	};
 }
 

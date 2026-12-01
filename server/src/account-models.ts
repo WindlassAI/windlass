@@ -77,10 +77,10 @@ export function standInModels(source: Exclude<ModelList["source"], "account" | "
 }
 
 /**
- * Windlass's models at a place where the ChatGPT sign-in cannot pay (`chatgptPays`: on Hosted only where plans are
- * allowed, and not once the plan stopped working): the keys' only, one of them the default, as for an account signed
- * out. Null where it can pay: the account's list stands. The server's lists (`modelsOf`) and the web's pickers ask
- * this, so they show one default.
+ * Windlass's models at a place where the ChatGPT sign-in does not pay (`chatgptPays`: on Hosted only where plans are
+ * allowed, and not once the plan stopped working), or never does (Pay with "Key only"): the keys' only, one of them
+ * the default, as for an account signed out. Null where it pays: the account's list stands. Under "Plan only" the
+ * keys' models are in neither. The server's lists (`modelsOf`) and the web's pickers ask this, so they show one default.
  */
 export function unpaidPlanModels(
 	plansAllowed: boolean,
@@ -89,11 +89,15 @@ export function unpaidPlanModels(
 	stopped = false,
 	/** Whether a ChatGPT plan is connected at all: the list says why the plan's models are missing. */
 	signedIn = true,
+	/** The saved Pay with choice where it narrows what pays (pay-with.ts `narrowingChoice`). */
+	narrowed: "plan" | "key" | null = null,
 ): ModelList | null {
-	if (chatgptPays({ connected: true, plansAllowed, stopped }, onMachine)) return null;
-	// Why the plan's models are not listed: none is connected, the one connected stopped working, or plans are off here.
-	const why = !signedIn ? "signed-out" : stopped && plansAllowed ? "plan-stopped" : "plans-off";
-	return windlassModels(standInModels(why), keys);
+	if (narrowed !== "key" && chatgptPays({ connected: true, plansAllowed, stopped }, onMachine)) return null;
+	// Why the plan's models are not listed: the choice, none is connected, plans are off here, or the one connected
+	// stopped working.
+	const off = !chatgptPays({ connected: true, plansAllowed }, onMachine);
+	const why = narrowed === "key" ? "key-only" : !signedIn ? "signed-out" : off ? "plans-off" : "plan-stopped";
+	return windlassModels(standInModels(why), narrowed === "plan" ? [] : keys);
 }
 
 /** How long a plan's list is served before Windlass is asked again. */

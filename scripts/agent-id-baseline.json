@@ -34,7 +34,6 @@
 	},
 	"server/src/actors/agent-session.ts": {
 		"harness === \"opencode\"": 2,
-		"harness === \"windlass\"": 2,
 		"meta.harness !== \"windlass\"": 1,
 		"meta.harness === \"codex\"": 1,
 		"offered.id === \"codex\"": 1
@@ -95,10 +94,7 @@
 		"id === \"windlass\"": 1
 	},
 	"server/src/sandbox/profiles.ts": {
-		"harness !== \"windlass\"": 1,
-		"harness === \"claude\"": 1,
-		"harness === \"codex\"": 1,
-		"harness === \"opencode\"": 1
+		"harness !== \"windlass\"": 1
 	},
 	"server/src/sandbox/sandboxes.ts": {
 		"harness === \"codex\"": 1

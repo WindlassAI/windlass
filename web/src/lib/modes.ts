@@ -3,7 +3,8 @@
  * the one chosen for its next prompt (`SessionSummary.mode`).
  *
  * - External agents use the machine's report before their first turn, then the open session's
- *   modes. Older runner reports can omit options. Claude defaults to Auto and OpenCode to Build.
+ *   modes. Older runner reports can omit options. Each starts in its record's `sessionMode` where that is
+ *   offered: Claude Code in Auto, OpenCode in Full, which an image from before it does not report.
  * - Windlass: Ask, and the approval the sandbox profile was built for (Auto with Windlass's command
  *   sandbox, Full without one), which is the default.
  *
@@ -17,9 +18,10 @@ import {
 	type SessionMode,
 	type SessionSummary,
 } from "@contract";
+import { CLAUDE, CODEX, OPENCODE } from "../../../server/src/sandbox/harnesses.js";
 
 /** What Claude Code is launched in unless chosen otherwise (server/src/sandbox/acp-harness.ts). */
-export const CLAUDE_DEFAULT_MODE = "auto";
+export const CLAUDE_DEFAULT_MODE = CLAUDE.sessionMode;
 
 /** The sandbox profile the agent would launch in; null while none is known, and Windlass then has no modes to offer yet. */
 type LaunchProfile = object | null;
@@ -27,8 +29,8 @@ type LaunchModes = { modes: SessionMode[]; default: string };
 
 const LAUNCH_MODES: Record<HarnessId, (profile: LaunchProfile) => LaunchModes | null> = {
 	claude: () => ({ modes: [...CLAUDE_LAUNCH_MODES], default: CLAUDE_DEFAULT_MODE }),
-	codex: () => ({ modes: [], default: CODEX_MODE.id }),
-	opencode: () => ({ modes: [], default: "build" }),
+	codex: () => ({ modes: [], default: CODEX.sessionMode }),
+	opencode: () => ({ modes: [], default: OPENCODE.sessionMode }),
 	windlass: profile => (profile === null ? null : { modes: WINDLASS_MODES, default: "full" }),
 };
 

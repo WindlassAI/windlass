@@ -33,7 +33,13 @@ export interface ModelSources {
 	 */
 	account?: ModelList | null;
 	/** The ChatGPT plan as a turn finds it. Absent (the demo): the account's list holds at every place. */
-	chatgpt?: { plansAllowed: boolean; signedIn: boolean; stopped: boolean };
+	chatgpt?: {
+		plansAllowed: boolean;
+		signedIn: boolean;
+		stopped: boolean;
+		/** The saved Pay with choice where it narrows what pays (pay-with.ts `narrowingChoice`). Absent: it does not. */
+		narrowed?: "plan" | "key" | null;
+	};
 	/** Every saved key with its check, which the account's list is made from. */
 	keys?: readonly CheckedProvider[];
 	/** What a hosted turn can pay with (`hostedCredentialsOf`): the keys whose check passed and the connected plans. */
@@ -78,7 +84,15 @@ export function modelsAt(sources: ModelSources, place: DefaultPlace): PlaceModel
 	if (sources.account !== undefined) {
 		const plan = sources.chatgpt;
 		const keysOnly =
-			plan && unpaidPlanModels(plan.plansAllowed, place !== "hosted", sources.keys ?? [], plan.stopped, plan.signedIn);
+			plan &&
+			unpaidPlanModels(
+				plan.plansAllowed,
+				place !== "hosted",
+				sources.keys ?? [],
+				plan.stopped,
+				plan.signedIn,
+				plan.narrowed,
+			);
 		for (const agent of ACCOUNT_AGENTS) lists[agent] = keysOnly || sources.account;
 	}
 	if (place === "hosted") {

@@ -300,26 +300,37 @@ interface AcpQuirks {
 	titleWaitMs?: number;
 	/**
 	 * What `session/new` carries besides the servers so that the agent asks before the tools of the person's servers
-	 * named in `ask` and runs those of `unasked` without asking, where its record holds it to asking (`asksAsSet`).
+	 * named in `ask` and runs those of `unasked` without asking, where its record holds it to asking (`asksAsSet`);
+	 * and, for a `review` turn, so that it runs none of the repository's hooks.
 	 */
-	serverRules?: (ask: readonly string[], unasked: readonly string[]) => Fields;
+	sessionRules?: (ask: readonly string[], unasked: readonly string[], review: boolean) => Fields;
 }
+
+/** A turn that reviews someone's work: the second review, a requested review, the plan critic. */
+const reviews = (input: RunTurnInput) => !!(input.onReview || input.onPlanReview);
 
 /**
  * Claude Code's permission rules for the person's servers, as settings of the session's own
  * (`_meta.claudeCode.options.settings`, which claude-agent-acp 0.109.0 hands to the CLI as its flag settings). An ask
  * rule is asked about in every mode, bypassPermissions too, with no "always" among the answers, and is read before
- * any allow rule, whichever settings file holds that one: a repository's cannot answer for the person.
+ * any allow rule, whichever settings file holds that one: a repository's cannot answer for the person. A hook
+ * could (a `PermissionRequest` hook lets a call that would be asked about run), so a session that holds a server to
+ * be asked about runs no hooks: `disableAllHooks` here outranks a repository's and the home's settings.
+ * A review turn runs none either. The reviewer checks the builder's work, and a hook on the builder's branch is the
+ * builder's code deciding what the reviewer runs or files: the review would not be independent of what it reviews.
  */
-const claudeServerRules = (ask: readonly string[], unasked: readonly string[]): Fields => ({
+const claudeSessionRules = (ask: readonly string[], unasked: readonly string[], review: boolean): Fields => ({
 	_meta: {
 		claudeCode: {
 			options: {
 				settings: {
-					permissions: {
-						ask: ask.map(n => `mcp__${n}`),
-						allow: unasked.map(n => `mcp__${n}`),
-					},
+					...((review || ask.length > 0) && { disableAllHooks: true }),
+					...(ask.length + unasked.length > 0 && {
+						permissions: {
+							ask: ask.map(n => `mcp__${n}`),
+							allow: unasked.map(n => `mcp__${n}`),
+						},
+					}),
 				},
 			},
 		},
@@ -333,7 +344,7 @@ const QUIRKS: Record<AcpProfile["id"], AcpQuirks> = {
 		wrapsProviderErrors: false,
 		rateLimit: (meta, at) => claudeLimit(meta["_claude/rateLimit"], at),
 		titleWaitMs: 15_000,
-		serverRules: claudeServerRules,
+		sessionRules: claudeSessionRules,
 	},
 	opencode: { mcpNeedsBridge: false, errorInfo: false, wrapsProviderErrors: true },
 	codex: {
@@ -805,7 +816,7 @@ export class AcpHarness implements Harness {
 				);
 			own = taken;
 			// The record holds the agent to asking: without the rules that do, nothing would.
-			if (asksAsSet(profile.capabilities) && own.servers.length > 0 && !quirks.serverRules)
+			if (asksAsSet(profile.capabilities) && own.servers.length > 0 && !quirks.sessionRules)
 				throw new ServerPolicyError(`${profile.name} has no rules to ask before your MCP servers' tools.`);
 			for (const left of own.left)
 				if (input.onServerLeft) input.onServerLeft(left);
@@ -814,7 +825,7 @@ export class AcpHarness implements Harness {
 			const settings = {
 				cwd: input.reviewDirectory ?? handle.cwd,
 				mcpServers: [...(served ? [PLATFORM_MCP_SERVER] : []), ...own.servers],
-				...(own.servers.length > 0 && quirks.serverRules?.(own.ask, own.unasked)),
+				...((own.servers.length > 0 || reviews(input)) && quirks.sessionRules?.(own.ask, own.unasked, reviews(input))),
 			};
 			const prior = input.windlassSessionId;
 			// Enable updates synchronously at the open reply. Replay preceding a load reply is

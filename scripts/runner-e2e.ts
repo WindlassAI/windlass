@@ -172,7 +172,8 @@ class Server {
  * `e2eMeta`, which reads its stored meta for a check (no page shows the machine's name kept at launch), and
  * `e2eCheckpoint`, the turn whose checkpoint is stored (runner/journal.ts), or null, and `e2ePaying`, which makes a
  * session no demo's so that its turns pay. With WLP_TEST_MACHINE_PLAN the user's ChatGPT plan is a fixed stand-in:
- * its generation and an access token that lasts an hour, opened as the credential actions open a real one.
+ * its generation and an access token that lasts an hour, opened as the credential actions open a real one, and what
+ * Pay with answers for a machine turn of Windlass.
  */
 async function serverNode(): Promise<void> {
 	if (process.env.WLP_TEST_MODEL_SCRIPT) {
@@ -255,6 +256,19 @@ async function serverNode(): Promise<void> {
 						expiresAt: Date.now() + 3_600_000,
 					})
 				: credential(c, ref, nonce, onMachine);
+		// Pay with decides a machine turn of the platform's own agent (user-payer.ts `turnPayer`): the stand-in plan pays.
+		const { machineHarness } = await import("../server/src/sandbox/harnesses.js");
+		const payer = userActions.internalTurnPayer;
+		userActions.internalTurnPayer = async (c, input) =>
+			input.machine && !machineHarness(c.vars.sessions.get(input.sessionId)?.harness)
+				? {
+						decision: { pay: "plan" },
+						ref: { provider: "openai", generation: "e2e-plan", plan: true },
+						plan: "openai",
+						rule: { payWith: "plan-then-key", whenLimited: "wait" },
+						capped: false,
+					}
+				: payer(c, input);
 	}
 	const readSecrets = userActions.internalSessionSecrets;
 	userActions.internalSessionSecrets = async (c, id) => {

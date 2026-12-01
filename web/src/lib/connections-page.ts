@@ -14,11 +14,11 @@ import {
 	type PayWithChoice,
 } from "@contract";
 import {
+	narrowingChoice,
 	payWithFor,
 	payWithCause,
 	payWithChange,
 	planCheckFailed,
-	planWithoutChoice,
 } from "../../../server/src/pay-with.js";
 import { standInModels } from "../../../server/src/account-models.js";
 import {
@@ -31,13 +31,13 @@ import {
 } from "../../../server/src/paying.js";
 import { type ListedProfile } from "../../../server/src/sandbox/availability.js";
 import {
+	DEFAULT_AGENT,
 	hostedKeyMessage,
 	keyProviders,
 	machineHarness,
 	planProviders,
 	usesAccountModels,
 	windlassModels,
-	DEFAULT_AGENT,
 } from "../../../server/src/sandbox/harnesses.js";
 import { runnable, modelsAt } from "../../../server/src/factory/agent-models.js";
 import type { ReportedHarness } from "./acp";
@@ -168,12 +168,16 @@ export interface Payer {
 
 /**
  * The model the agent on the account's models (Windlass) runs at `where` with none chosen, as the server lists them
- * there (`modelsAt`): a key's where the ChatGPT plan does not pay there (none connected, plans off, or it stopped);
- * the plan's own (undefined: the server's) where it does. The demo's list is the deployment's.
+ * there (`modelsAt`): a key's where the ChatGPT plan does not pay there (none connected, plans off, it stopped, or Pay
+ * with "Key only"); the plan's own (undefined: the server's) where it does. The demo's list is the deployment's.
  */
 function accountDefault(where: PayPlace, inputs: ConnectionInputs): string | undefined {
 	if (!inputs.canConnectChatgpt) return undefined;
-	const account = inputs.chatgpt ? null : windlassModels(standInModels("signed-out"), inputs.keys);
+	// Signed out, the server's list is the keys' (none under Pay with "Plan only", `modelsOf`); signed in, the plan's.
+	const narrowed = narrowingChoice(inputs.payWith, DEFAULT_AGENT);
+	const account = inputs.chatgpt
+		? null
+		: windlassModels(standInModels("signed-out"), narrowed === "plan" ? [] : inputs.keys);
 	const place = where === "machine" ? "any-machine" : "hosted";
 	return runnable(modelsAt(accountSources(account, inputs), place)[DEFAULT_AGENT])?.defaultModel;
 }
@@ -392,8 +396,8 @@ export function machineCell(
 		// One action per agent: a connect is on the page's plan and key rows.
 		return { ...here, id, action: null, account: true, ...(same && { followsHosted: true as const }) };
 	};
-	// Windlass pays as the account does: the ChatGPT sign-in where it pays there, else its keys.
-	if (planWithoutChoice(harness)) return asAccount();
+	// The platform's own agent is on every machine, and pays there as the account does.
+	if (!machineHarness(harness)) return asAccount();
 	const entry = machine.harnesses?.find(one => one.id === harness);
 	if (!entry) return { id, state: "absent", label: "Not on this machine", detail: null, action: { kind: "machines" } };
 	const ownLogin = machineHarness(harness)?.ownMachineLogin === true;

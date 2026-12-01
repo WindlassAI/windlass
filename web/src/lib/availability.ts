@@ -15,6 +15,7 @@ import {
 	usesAccountModels,
 } from "../../../server/src/sandbox/harnesses.js";
 import { type ModelSources, runnable, modelsAt } from "../../../server/src/factory/agent-models.js";
+import { narrowingChoice } from "../../../server/src/pay-with.js";
 import type { ModelList } from "@contract";
 import { type ConnectionInputs, connectionsOf } from "./connections";
 
@@ -97,15 +98,21 @@ export function accountSources(list: ModelList | null, inputs: ConnectionInputs)
 		keys: inputs.keys,
 		// The demo cannot connect a plan: its list is the deployment's at every place.
 		...(inputs.canConnectChatgpt && {
-			chatgpt: { plansAllowed: inputs.plans.allowed, signedIn: inputs.chatgpt, stopped },
+			chatgpt: {
+				plansAllowed: inputs.plans.allowed,
+				signedIn: inputs.chatgpt,
+				stopped,
+				narrowed: narrowingChoice(inputs.payWith, DEFAULT_AGENT),
+			},
 		}),
 	};
 }
 
 /**
- * Windlass's models at a place as the server lists them there (`modelsAt`): where the ChatGPT sign-in cannot pay,
- * only the keys', a key's model the default, so what is shown is what runs. Null until the list and the connections
- * are read; the account's list as it is for the demo.
+ * Windlass's models at a place as the server lists them there (`modelsAt`): where the ChatGPT sign-in does not pay
+ * (also under Pay with "Key only"), only the keys', a key's model the default, so what is shown is what runs. `list`
+ * already follows the choice (the server's `modelsOf`). Null until the list and the connections are read; the
+ * account's list as it is for the demo.
  */
 export function windlassModelsAt(
 	list: ModelList | null,

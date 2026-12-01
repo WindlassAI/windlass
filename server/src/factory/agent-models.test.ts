@@ -165,31 +165,44 @@ test("modelsAt lists for every agent, on Hosted and on machines, what the launch
 					};
 					const said = `${JSON.stringify(keySpecs)} ${JSON.stringify(planSpecs)} plans ${plansAllowed ? "on" : "off"}`;
 
-					const windlassBefore = (onMachine: boolean) =>
-						unpaidPlanModels(plansAllowed, onMachine, keys, stopped, signedIn) ?? windlassModels(own, keys);
 					const hosted = modelsAt(sources, "hosted");
 					const machine = modelsAt(sources, { machine: "m1" });
 					const anyMachine = modelsAt(sources, "any-machine");
-					for (const agent of ACCOUNT_AGENTS) {
-						assert.deepEqual(hosted[agent], windlassBefore(false), `${agent} on Hosted: ${said}`);
-						assert.deepEqual(machine[agent], windlassBefore(true), `${agent} on a machine: ${said}`);
-						assert.deepEqual(anyMachine[agent], windlassBefore(true), `${agent} on any machine: ${said}`);
+					// Pay with's "Key only" and "Plan only" narrow the list as they narrow what pays; null is no such choice.
+					for (const narrowed of [null, "key", "plan"] as const) {
+						const chosen = { ...sources.chatgpt, narrowed };
+						// As `modelsOf` makes the account's list: under "Plan only" none of the keys' models are in it.
+						const listed = windlassModels(own, narrowed === "plan" ? [] : keys);
+						const under = { ...sources, account: listed, chatgpt: chosen };
+						const windlassBefore = (onMachine: boolean) =>
+							unpaidPlanModels(plansAllowed, onMachine, keys, stopped, signedIn, narrowed) ?? listed;
+						const lists = {
+							hosted: modelsAt(under, "hosted"),
+							machine: modelsAt(under, { machine: "m1" }),
+							anyMachine: modelsAt(under, "any-machine"),
+						};
+						for (const agent of ACCOUNT_AGENTS) {
+							const where = `${said}, pay with ${narrowed}`;
+							assert.deepEqual(lists.hosted[agent], windlassBefore(false), `${agent} on Hosted: ${where}`);
+							assert.deepEqual(lists.machine[agent], windlassBefore(true), `${agent} on a machine: ${where}`);
+							assert.deepEqual(lists.anyMachine[agent], windlassBefore(true), `${agent} on any machine: ${where}`);
+						}
+						// With no account list, only the keys' list where the plan does not pay: `modelsOf` asks this first.
+						for (const [place, onMachine] of [
+							["hosted", false],
+							["any-machine", true],
+						] as const)
+							assert.deepEqual(
+								modelsAt({ account: null, chatgpt: chosen, keys }, place),
+								Object.fromEntries(
+									ACCOUNT_AGENTS.map(agent => [
+										agent,
+										unpaidPlanModels(plansAllowed, onMachine, keys, stopped, signedIn, narrowed),
+									]),
+								),
+								`unread account at ${place}: ${said}, pay with ${narrowed}`,
+							);
 					}
-					// With no account list, only the keys' list where the plan does not pay: `modelsOf` asks this first.
-					for (const [place, onMachine] of [
-						["hosted", false],
-						["any-machine", true],
-					] as const)
-						assert.deepEqual(
-							modelsAt({ account: null, chatgpt: sources.chatgpt, keys }, place),
-							Object.fromEntries(
-								ACCOUNT_AGENTS.map(agent => [
-									agent,
-									unpaidPlanModels(plansAllowed, onMachine, keys, stopped, signedIn),
-								]),
-							),
-							`unread account at ${place}: ${said}`,
-						);
 					for (const { id } of Object.values(machineHarnesses)) {
 						// user.ts `makeSession` refuses an agent nothing pays for on Hosted (`hostedPays`), and gives the
 						// one it runs its credentials' catalog, its default alone where they list none. Before, `modelsAt`

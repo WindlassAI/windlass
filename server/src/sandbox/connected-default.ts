@@ -6,16 +6,21 @@
  * It depends on `./harnesses.ts` and `./availability.ts`, which import neither it nor each other's dependents.
  */
 import type { DefaultPlace, HarnessId, MachineSummary, PayWithChoice } from "../contract.js";
-import { type HostedProfile, type Role, availability, credentialsOf } from "./availability.js";
+import {
+	type HostedProfile,
+	type Role,
+	availability,
+	credentialsOf,
+	windlassCredentials,
+	windlassRefusal,
+} from "./availability.js";
 import {
 	type ChatgptSignIn,
 	DEFAULT_AGENT,
 	type HostedCredential,
-	chatgptPays,
 	hostedProviders,
 	machineHarnesses,
 	usesAccountModels,
-	windlassKeyModels,
 } from "./harnesses.js";
 
 /** What the account connected, as the default reads it now. */
@@ -76,13 +81,13 @@ export function connectedDefault(
 	let fallback = { harness: agents[0] ?? DEFAULT_AGENT };
 	const place = fixed.place ?? null;
 	const doesAll = (judge: (role: Role) => boolean) => work.every(judge);
-	// Windlass is paid for at a place where its list there has a model something pays for, as its launch judges it:
-	// the ChatGPT plan where it may pay, else a key's Windlass model (`windlassKeyModels`), never a key alone.
-	const windlassPaid = (onMachine: boolean) =>
-		chatgptPays(chatgpt, onMachine) || windlassKeyModels(credentials).length > 0;
+	// Windlass is paid for at a place where its list there has a model something pays for, as its launch judges it
+	// (`windlassRefusal`): the ChatGPT plan where it may pay, a key's Windlass model, and Pay with between them.
+	const windlassPaid = (onMachine: boolean, choices = payWith) =>
+		windlassRefusal(windlassCredentials({ credentials, chatgpt, payWith: choices }, onMachine, true)) === null;
 	// What pays is judged here; the rest (roles, profiles, the relay) is the agent's own rule on Hosted.
 	const runsOnHosted = (agent: HarnessId, choices = payWith) =>
-		(usesAccountModels(agent) ? windlassPaid(false) : hostedProviders(agent, credentials).length > 0) &&
+		(usesAccountModels(agent) ? windlassPaid(false, choices) : hostedProviders(agent, credentials).length > 0) &&
 		doesAll(
 			role =>
 				availability({

@@ -14,7 +14,7 @@
 import type { EgressMode, HarnessId, SandboxProfile, SessionMode, SessionSummary } from "../contract.js";
 import { itemModeOf, machineHarness } from "./harnesses.js";
 import { hostedNetworkText } from "./hosted-network.js";
-import { CODEX_MODE, WINDLASS_MODES, openLine } from "../contract/profiles.js";
+import { WINDLASS_MODES, openLine } from "../contract/profiles.js";
 
 export function cpuFlags(cpus: number) {
 	return ["--cpu-shares", "256", "--cpus", String(cpus)];
@@ -116,7 +116,8 @@ export function profileFor(
 }
 
 /**
- * A session's first mode and the modes it lists. A work item's (`fixed`) session of a machine harness
+ * A session's first mode and the modes it lists. A person's session starts in its agent's own choice
+ * (`sessionMode`; Windlass's Full) where the modes reported have it, else in the first of them. A work item's (`fixed`) session of a machine harness
  * starts in that harness's mode for items (`itemMode`), which never asks, whether or not the machine's
  * last report listed it: the turn refuses to start where the agent does not offer it (acp-harness.ts, `unattended`).
  */
@@ -130,8 +131,7 @@ export function initialSessionModes(
 	if (machine?.fixedModes) reported = [...machine.fixedModes];
 	const itemMode = fixed ? itemModeOf(harness) : undefined;
 	if (machine && itemMode !== undefined) return { mode: itemMode, availableModes: reported ?? [] };
-	const preferred =
-		harness === "claude" ? "auto" : harness === "opencode" ? "build" : harness === "codex" ? CODEX_MODE.id : "full";
+	const preferred = machine?.sessionMode ?? "full";
 	const availableModes = reported ?? (fixed || (harness && harness !== "windlass") ? [] : WINDLASS_MODES);
 	return {
 		mode:

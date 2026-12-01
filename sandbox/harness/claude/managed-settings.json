@@ -1,5 +1,4 @@
 {
-  "disableAllHooks": true,
   "allowManagedMcpServersOnly": true,
   "allowedMcpServers": [{ "serverUrl": "http://127.0.0.1:*/mcp-d2luZGxhc3MtcGxhdGZvcm0" }],
   "strictPluginOnlyCustomization": ["mcp"],
