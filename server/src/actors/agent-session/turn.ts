@@ -79,7 +79,7 @@ import { attachmentStore, uploadShots } from "../../sandbox/attach.js";
 import { REPORT_TAKEN, askPerson, requestSecret, secretRequestNotice } from "../../agent-publish.js";
 import { RULES } from "../../factory/blueprint.js";
 import { DATA_DIR } from "../../sandbox/provider.js";
-import { takePlanReview } from "../../factory/autonomy.js";
+import { PLAN_VERDICT_ASK, UNREAD_VERDICT, planVerdictOf, takePlanReview } from "../../factory/autonomy.js";
 import { WLP_SHOT_USAGE, reviewerTask } from "../../factory/reviewer-task.js";
 import { accountKey, accountLocation, type AccountLocation } from "../provider-accounts.js";
 import { resetTime, type LimitEvent, type UsageObservation } from "../../provider-usage.js";
@@ -900,12 +900,13 @@ export async function checkHarness(
 	const caps = await harness.capabilities(sandbox);
 	const profile = layer.sandboxes.profile();
 	const platformTool = (tool: (typeof caps.platformTools)[number]) => caps.platformTools.includes(tool);
-	// The plan critic needs the restricted Windlass profile. Every reviewer needs its filing tool.
+	// The plan critic needs a verdict channel no other process can write to, and with the host tool's, that tool. Every
+	// other reviewer needs its filing tool.
 	if (
 		reviewer &&
-		((critic && !caps.restrictedReview) ||
-			(!critic && !checkout) ||
-			!platformTool(critic ? "file_plan_review" : "file_review"))
+		(critic
+			? !caps.planVerdict || (caps.planVerdict === "host-tool" && !platformTool("file_plan_review"))
+			: !checkout || !platformTool("file_review"))
 	) {
 		const reason = "The reviewer’s filing tool is unavailable.";
 		if (active.item) active.item.refused = reason;
@@ -1462,6 +1463,7 @@ fi`,
 		if (tree.exitCode !== 0 || tree.timedOut || tree.aborted || !tree.stdout.endsWith("\0"))
 			throw new TurnProblem("The critic could not read the tracked repository tree.");
 		t.text += "\n\nTracked repository tree: " + JSON.stringify(tree.stdout.split("\0").slice(0, -1));
+		if (caps.planVerdict) t.text += "\n\n" + PLAN_VERDICT_ASK[caps.planVerdict];
 	}
 	if (checkout) {
 		const paths = await changedReviewPaths(sandbox, directory, checkout.baseSha, checkout.head, !!requested);
@@ -1672,6 +1674,16 @@ export async function runAcpAgent(c: Ctx, t: TurnScope, l: TurnLaunch): Promise<
 			passEnv: [],
 			redactor: held.redactor,
 		},
+		// The plan critic's verdict is its own last message, as its stream brought it here (`planVerdict`).
+		...(t.critic &&
+			item && {
+				onFinalMessage: (message: string) => {
+					if (item.planReview || item.withdrawn) return;
+					const review = planVerdictOf(message);
+					if (review) item.planReview = review;
+					else item.refused ??= UNREAD_VERDICT;
+				},
+			}),
 		// ACP checks are run by the platform after the agent's prompt ends.
 		forceChecks: item?.row.agent === "run_checks",
 		onChecks: (event, said) => {
@@ -1839,8 +1851,7 @@ function windlassInputOf(
 	clearPlanner: boolean,
 ): RunTurnInput {
 	const { meta, active, turn, signal, run, reviewer, critic } = t;
-	const { sandbox, layer, item, planner, planning, held, setup, browser, repoTools, platformTool, credential, caps } =
-		l;
+	const { sandbox, layer, item, planner, planning, held, setup, browser, repoTools, platformTool, credential } = l;
 	// Receipted against the Settings key it names; the ChatGPT plan's tokens count against the daily allowance, as before.
 	const key = credential.key?.plan ? undefined : credential.key;
 	return {
@@ -1868,8 +1879,8 @@ function windlassInputOf(
 			critic && item
 				? async (request, withdrawn) => {
 						if (withdrawn.aborted || item.planReview) return "This critic filing is closed.";
-						// Stamped from the harness, as a review filing is: taken only from the restricted reviewer's host tool.
-						const taken = takePlanReview(held.redactor.deep(request.arguments), request.via, caps.restrictedReview);
+						// Stamped from the harness, as a review filing is: taken only through the host tool, never over MCP.
+						const taken = takePlanReview(held.redactor.deep(request.arguments), request.via);
 						if ("refused" in taken) return taken.refused;
 						item.planReview = taken.review;
 						return "Plan review filed. End your turn.";

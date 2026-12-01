@@ -225,7 +225,6 @@ import {
 } from "../sandbox/availability.js";
 import {
 	capabilitiesOf,
-	harnessName,
 	hostedCatalog,
 	hostedKeyMessage,
 	availableCatalog,
@@ -2201,8 +2200,8 @@ export function switchedDecision(
 
 /**
  * The plan critic's run: where the builder runs, Windlass where something pays for it there, else the builder's agent
- * (decideRun). Its approval starts work unasked, so it is taken only through a channel no process in the sandbox can
- * forge: the restricted reviewer's host tool. An agent without one cannot be the critic, and the plan goes to the person.
+ * (decideRun). Its approval starts work unasked, so decideRun runs only an agent with a verdict channel no process in
+ * the sandbox can forge (`planVerdict`); with none paid for there, the plan goes to the person.
  */
 async function criticRun(
 	c: CreateCtx,
@@ -2214,10 +2213,7 @@ async function criticRun(
 		place: runPlace(builder.place),
 		...(builder.harness && { agent: builder.harness }),
 	});
-	if (isRefused(decided)) return `${CRITIC_UNPAID} If you want plans checked automatically: ${decided.refused}`;
-	if (!capabilitiesOf(decided.agent).restrictedReview)
-		return `Nothing pays for Windlass where this item runs, and ${harnessName(decided.agent)} can't file a plan verdict the platform can trust, so this plan needs your approval.`;
-	return decided;
+	return isRefused(decided) ? `${CRITIC_UNPAID} If you want plans checked automatically: ${decided.refused}` : decided;
 }
 
 /** `makeSession` for an item's session, as user-items.ts asks for it, with the action's own context. */

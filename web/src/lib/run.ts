@@ -209,12 +209,15 @@ export function payerWords(payer: RunPayer | null | undefined): string | null {
 }
 
 /**
- * Who approves a plan another agent files: the person. Only Windlass's plan critic can approve a plan by itself (its
- * verdict comes through the restricted reviewer's host tool, which only Windlass has), and only where automatic
- * approval is on and something pays for Windlass.
+ * Who approves a plan another agent files, with automatic approval on: Windlass's plan check where something pays for
+ * it, else the agent's own, where its record gives it a verdict channel the sandbox can't fake (`planVerdict`);
+ * otherwise the person.
  */
-export const OTHER_AGENT_PLAN_APPROVAL =
-	"You approve its plans. With automatic approval on, only Windlass's plan check can approve one, where something pays for Windlass.";
+export function otherAgentPlanApproval(agent: HarnessId): string {
+	return capabilitiesOf(agent).planVerdict
+		? "With automatic approval on, Windlass checks its plans where something pays for Windlass, and it checks them itself where nothing does."
+		: "You approve its plans. With automatic approval on, only Windlass's plan check can approve one, where something pays for Windlass.";
+}
 
 /**
  * Who plans a Plan-first item and who reviews it, in one line, from decideRun's planner: Windlass plans on the
@@ -223,5 +226,5 @@ export const OTHER_AGENT_PLAN_APPROVAL =
 export function planningLine(planner: HarnessId, model: string): string {
 	return capabilitiesOf(planner).models === "account"
 		? `Planning and review run on Windlass with ${model}.`
-		: `${HARNESS_NAMES[planner]} plans and reviews the work too. ${OTHER_AGENT_PLAN_APPROVAL}`;
+		: `${HARNESS_NAMES[planner]} plans and reviews the work too. ${otherAgentPlanApproval(planner)}`;
 }

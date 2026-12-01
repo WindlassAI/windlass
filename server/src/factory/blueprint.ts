@@ -1800,7 +1800,9 @@ function finishCritic(c: Change, fact: Extract<Fact, { kind: "review_ended" }>) 
 	if (fact.stepLimit !== undefined) return needsOwner(`The reviewer reached its limit of ${fact.stepLimit} steps.`);
 	if (fact.outcome !== "succeeded") return needsOwner(`The review turn ended with outcome “${fact.outcome}”.`);
 	if (!review) return needsOwner("The reviewer ended its turn without filing a decision.");
-	if (fact.spend.tokens <= 0) return needsOwner("The review turn reported no token spend.");
+	// A plan's turn is not counted (budget.ts `turnSpend`): what its agent reported shows that the model ran.
+	if (fact.spend.tokens <= 0 && !fact.spend.agent?.reported)
+		return needsOwner("The review turn reported no token spend.");
 	if (review.decision === "revise") return askPlan(c, "The reviewer recommends revision.", review.findings);
 	if (fact.approvalProblem) return needsOwner(fact.approvalProblem);
 	if (fact.by !== "critic") return needsOwner("The platform could not verify the approval.");

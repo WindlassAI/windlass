@@ -6066,6 +6066,27 @@ const pushedRun = (head: string) => [
 		),
 	);
 	assert.ok(!approved.item.question && effect(approved.last, "dispatch"));
+	// Another agent's critic on a plan: its turn counts no tokens, and what it reported shows that its model ran.
+	const agent = { reported: 900, counted: false, cost: null, fiveHour: null };
+	const planPaid = (reported: number | null) =>
+		walk(critic.item, [
+			{
+				...finish("approve", ["Covers the requested change."]),
+				spend: { tokens: 0, rawTokens: 0, hostedSeconds: 0, agent: { ...agent, reported } },
+			},
+		]).item;
+	assert.equal(planPaid(900).approvedPlan?.approvedBy, "critic");
+	assert.equal(planPaid(null).question?.kind, "plan_approval");
+	// A critic whose last message was no verdict (agent-session/turn.ts `onFinalMessage`) leaves the plan to its owner.
+	const { UNREAD_VERDICT } = await import("../server/src/factory/autonomy.js");
+	const unread = walk(critic.item, [{ ...finish("approve", []), planReview: undefined, refused: UNREAD_VERDICT }]);
+	assert.equal(unread.item.question?.kind, "plan_approval");
+	assert.match(unread.item.question!.text, /not a verdict the platform could read/);
+	assert.ok(!unread.item.approvedPlan);
+	expect(
+		"another agent's plan-paid critic approves automatically; one with no readable verdict leaves it to you",
+		true,
+	);
 	const newline = {
 		id: "newline",
 		text: "Should each file end with a trailing newline?",
@@ -6211,8 +6232,8 @@ const pushedRun = (head: string) => [
 	assert.ok(!effect(revised.last, "deliver"));
 	const failed = walk(critic.item, [finish("approve", [], "error")]);
 	assert.equal(failed.item.question?.kind, "plan_approval");
-	// The critic is Windlass on Hosted. Where it cannot run (a machine item, nothing paying for Windlass) the actor says
-	// why with the planner's turn (user.ts `internalCriticProblem`): no critic is delivered, the plan goes to the owner.
+	// The critic runs where the builder runs: Windlass where something pays for it, else the builder's agent if that one
+	// has a verdict channel. Where none can run there, the actor says why with the planner's turn (user.ts `internalCriticProblem`): no critic is delivered, the plan goes to the owner.
 	const { CRITIC_UNPAID } = await import("../server/src/sandbox/availability.js");
 	const unpaidCritic = `${CRITIC_UNPAID} If you want plans checked automatically: Connect your ChatGPT plan or add a key on Connections.`;
 	const unchecked = walk(feature, [
@@ -6265,21 +6286,33 @@ const pushedRun = (head: string) => [
 		["a", "b"],
 	);
 	expect("a plan the critic approved is approved automatically whichever agent's planner filed it", true);
-	// The critic's filing is taken only from the restricted reviewer's host tool, as the harness stamps it.
-	const { takePlanReview } = await import("../server/src/factory/autonomy.js");
+	// The critic's filing through the host tool counts; one over MCP, which any process in the container can reach, does not.
+	const { PLAN_VERDICT_ASK, planVerdictOf, takePlanReview } = await import("../server/src/factory/autonomy.js");
 	const decision = { decision: "approve", findings: ["Covers the requested change."] };
-	assert.deepEqual(takePlanReview(decision, undefined, true), { review: decision });
-	for (const [via, restricted] of [
-		["mcp", true],
-		[undefined, false],
-		["mcp", false],
-	] as const)
-		assert.ok("refused" in takePlanReview(decision, via, restricted), `${via ?? "host"}, restricted ${restricted}`);
+	assert.deepEqual(takePlanReview(decision, undefined), { review: decision });
+	assert.ok("refused" in takePlanReview(decision, "mcp"), "a filing over MCP is refused");
 	assert.match(
-		(takePlanReview({ decision: "revise", findings: [] }, undefined, true) as { refused: string }).refused,
+		(takePlanReview({ decision: "revise", findings: [] }, undefined) as { refused: string }).refused,
 		/concrete finding/,
 	);
-	expect("a plan review counts only from an agent with the restricted reviewer, through its host tool", true);
+	// Another agent's verdict is its whole last message, one JSON decision, bare or fenced; anything else is no verdict.
+	const json = JSON.stringify(decision);
+	assert.deepEqual(planVerdictOf(json), decision);
+	assert.deepEqual(planVerdictOf("\n```json\n" + json + "\n```\n"), decision);
+	for (const malformed of [
+		"",
+		"Looks good to me.",
+		"Approved. " + json,
+		json + "\nThat is my decision.",
+		'{"decision": "approve"}',
+		'{"decision": "revise", "findings": []}',
+		'{"decision": "ship", "findings": ["x"]}',
+		"{not json}",
+		"```\n" + json + "\n```\n```\n" + json + "\n```",
+	])
+		assert.equal(planVerdictOf(malformed), null, malformed);
+	assert.match(PLAN_VERDICT_ASK["final-message"], /only this JSON object/);
+	expect("a plan review counts through the host tool or as the whole last message, never over MCP or malformed", true);
 	// The planner's own session refused at launch (nothing pays for its model): the planning turn ends with the
 	// launch's sentence, for its owner to answer (work-item.ts takes it as the turn's refusal).
 	// Its fact as work-item.ts builds it from the launch's refusal: for good only where `isLaunchRefusal` says so.

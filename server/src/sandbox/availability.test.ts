@@ -398,8 +398,8 @@ test("a refusal is one sentence and what to do about it", () => {
 		"On that machine, run: docker exec -it windlass-runner windlass-runner login opencode",
 	);
 
-	const critic = availability({ agent: "claude", role: "critic", place: hosted, credentials: everything });
-	assert.equal(!critic.ok && critic.message, "Windlass does the plan review for now, whatever agent builds.");
+	const critic = availability({ agent: "codex", role: "critic", place: hosted, credentials: everything });
+	assert.equal(!critic.ok && critic.message, `${harnessName("codex")} can't do the plan review yet.`);
 });
 
 test("what pays for Windlass is judged against its model, wherever it runs, in one sentence that names a way to pay", () => {
@@ -679,11 +679,13 @@ test("an agent that can file a review reviews, where it can build", () => {
 	);
 	// Nobody watches a review either: the agent must be paid for there already.
 	assert.equal(review("claude", machines.signedOut), "nothing_pays");
-	// The plan's critic stays Windlass's.
-	assert.equal(
-		cell(availability({ agent: "claude", role: "critic", place: hosted, credentials: everything })),
-		"role_is_windlass_only",
-	);
+	// The plan's critic: Windlass, or an agent with a verdict channel the sandbox can't fake (`planVerdict`).
+	assert.equal(cell(availability({ agent: "claude", role: "critic", place: hosted, credentials: everything })), "yes");
+	for (const agent of ["codex", "opencode"] as const)
+		assert.equal(
+			cell(availability({ agent, role: "critic", place: hosted, credentials: everything })),
+			"role_is_windlass_only",
+		);
 });
 
 test("an agent that builds Plan-first parts plans the items it builds, where it can build", () => {
