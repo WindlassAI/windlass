@@ -33,7 +33,7 @@ Types and inputs:
 - `./types.ts` defines `FactoryItem`, `Fact`, `Effect`, `Outcome`, `Question`, `Run` and gate evidence; it re-exports item types from `server/src/contract.ts`.
 - `./answered.ts` maps `ChoiceId` to button labels and words a logged answer.
 - `./intake.ts` turns GitHub and Linear issues into item input and bindings, with the refusal sentences.
-- `./resolve-run.ts` resolves the agent, model, size and place for each `RunRole` (builder, planner, part, reviewer and so on).
+- `./decide-run.ts` holds `decideRun`: the agent, model (spelled for the agent), effort, payer and place of every run for each `RunRole`, or a refusal that says what to change; `offeredModels` is what a picker lists.
 - `./agent-models.ts` holds `modelsAt`: the models every agent can run at a place (Hosted, a machine, any machine), from the account's list, its keys and plans, and what each machine reported. `server/src/factory/agent-models.test.ts` holds it to the readers it replaced.
 - `./default-place.ts` picks a saved place and checks machines for room and allowed profiles.
 - `./placement.ts` turns a planner's named places into destinations from the owner's inventory.
@@ -69,7 +69,7 @@ Review and readiness:
 
 ## Pitfalls
 
-- The web imports `agent-models`, `budget`, `cost`, `usage-summary`, `default-place`, `feature-plan`, `placement`, `readiness`, `readiness-track`, `resolve-run`, `answered`, `types` and `verdict`. Keep their runtime imports browser-safe and run the web typecheck too.
+- The web imports `agent-models`, `budget`, `cost`, `usage-summary`, `default-place`, `feature-plan`, `placement`, `readiness`, `readiness-track`, `decide-run`, `answered`, `types` and `verdict`. Keep their runtime imports browser-safe and run the web typecheck too.
 - Do not import a later flow module from an earlier one; the order above avoids cycles.
 - Never decide by harness id. Use the capability flags on records in `server/src/sandbox/harnesses.ts`.
 

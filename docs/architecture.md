@@ -437,23 +437,17 @@ user's sign-in is held by the platform ([Sign-ins](#sign-ins)), the platform ask
   turn runs on (`bad_effort`: "The effort for gpt-6-luna must be one of: low, medium"). A prompt that names
   neither asks nothing. A session keeps the model it has when the list no longer has it; of such a model
   the platform says nothing and Windlass decides.
-- **One saved model, read as one id.** The run of an item, a part or a step is worked out in one place
-  (`server/src/factory/resolve-run.ts`, `shownRun`). Each layer's saved model (deployment, account,
-  repository, item) is read as one id, `provider/model`, by one mapping over every stored field
-  (`savedModelOf`: `model` is always the account's own agent's, `machineModel` the agent's in scope).
-  Nothing stored is rewritten. The agent that runs takes the model saved for it, in a spelling it can run
-  at the place: its own list there (`modelsAt`) and what pays (`rulesAt`, which asks `whatPays`). Listed as
-  it was saved, a model runs as saved, so one picked from a key's list keeps running on that key. In another
-  spelling it runs only where it is paid as the person asked: by a plan, by what pays for the agent's
-  default there, by a Pay with choice they saved, or by a key where they saved the key's own spelling. A
-  model the person chose for the item is kept and judged at launch. A saved default the agent cannot run
-  there, or that does not take an effort the person chose, gives way to the next saved layer's model or the
-  agent's default only where that is paid the same way the saved model would have been (the same plan, or
-  the same provider's key) and takes the effort; else it is kept and the launch refuses it with its reason.
-  Windlass's model its list lacks as saved gives way as it always has. The run records what gave way
-  (`gaveWay`), also where Claude Code runs a family's current model for a full id, and the launch form and
-  the item say it in one line. Placement and the runs the plan view shows are held to the same rules
-  (`placeRulesFrom`). A model saved for another agent is not borrowed.
+- **One decision for every run.** Every launch and every screen that says what runs asks one function,
+  `decideRun` (`server/src/factory/decide-run.ts`), with the account (what pays, every agent's models at each
+  place, the machines), the saved layers (account, repository, item), the role and what the caller fixes.
+  Each layer holds one model as one id, `provider/model`, for whichever agent runs it; nothing saved says what
+  pays. The model is the nearest layer's (the planning model for planner, reviewer and critic); the agent is
+  the nearest saved or chosen one, else the first that runs the model where something pays (Windlass first),
+  else Windlass where something pays, else the first connected agent. What pays is `whatPays` in Pay with's
+  order, and the model is spelled for that payer (`agentModelIds`). A saved model the agent cannot run gives
+  way to its default only where that is paid the same way; a chosen one is refused. The run records its payer
+  (`SessionSummary.payer`), which the turn's payer, the budget and the daily allowance read; nothing reads
+  what pays from a model's spelling. Pickers list `offeredModels`: exactly what `decideRun` accepts.
 
 ```sh
 cd server && npx tsx ../scripts/models-check.ts   # the list's rules, and the real `windlass --models` against a stand-in for the provider's endpoint

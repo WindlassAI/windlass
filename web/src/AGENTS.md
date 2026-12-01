@@ -33,8 +33,8 @@ Run one command from the repository root.
 
 - Screens import components, state and lib. Components import state and lib, never screens. lib imports neither.
 - A hook or label two screens share goes in `./state/` or `./lib/`, not in the screen that wrote it first.
-- Web imports some server modules directly (for example `../../server/src/sandbox/harnesses.ts`, `../../server/src/factory/resolve-run.ts`, `../../server/src/item-pages.ts`) so that both sides share one rule. Those files must stay browser-safe: no `node:` imports. The web typecheck runs them under stricter flags, so server can pass while web fails.
-- Choose agent behaviour by the harness records' capabilities (`usesAccountModels`, `capabilitiesOf`), not by comparing a harness id.
+- Web imports some server modules directly (for example `../../server/src/sandbox/harnesses.ts`, `../../server/src/factory/decide-run.ts`, `../../server/src/item-pages.ts`) so that both sides share one rule. Those files must stay browser-safe: no `node:` imports. The web typecheck runs them under stricter flags, so server can pass while web fails.
+- Choose agent behaviour by the harness records' capabilities (`capabilitiesOf`, `machineHarness`), not by comparing a harness id.
 
 ## Naming pitfalls
 
