@@ -12,15 +12,8 @@ import {
 	decideRun,
 	isRefused,
 } from "../../server/src/factory/decide-run.js";
-import { whatPays } from "../../server/src/paying.js";
-import {
-	agentModelIds,
-	canonicalModelId,
-	capabilitiesOf,
-	machineHarness,
-	planProviders,
-} from "../../server/src/sandbox/harnesses.js";
-import { type Case, MACHINE_ID, NOW, type RunSettings } from "./space.js";
+import { canonicalModelId, capabilitiesOf, machineHarness } from "../../server/src/sandbox/harnesses.js";
+import type { Case, RunSettings } from "./space.js";
 
 export interface Outcome {
 	state: "launched" | "waits" | "refused";
@@ -127,15 +120,17 @@ function outcome(one: Case, decided: Decision, chosen: Outcome["chosen"], stage:
 	};
 }
 
+/** The agent whose models the person picks from: the one they named, else the one saved, else Windlass. */
+export const shownAgent = ({ chosen, role, layers }: Case): HarnessId =>
+	chosen.agent ??
+	(role === "session" ? undefined : (layers.repository?.harness ?? layers.account.harness)) ??
+	"windlass";
+
 /** The case's outcome under decideRun, by the path the server takes for its role; `upTo` its item's builder's. */
 export function outcomeOf(one: Case, upTo?: "builder"): Outcome {
 	const account = accountOf(one);
 	const { role, chosen } = one;
-	// The person picks a model from what the picker shows: the agent they named, else the one saved, else Windlass's.
-	const shown =
-		chosen.agent ??
-		(role === "session" ? undefined : (one.layers.repository?.harness ?? one.layers.account.harness)) ??
-		"windlass";
+	const shown = shownAgent(one);
 	const model = canonicalModelId(chosen.model(shown), shown);
 	const chose = [model && "model", chosen.effort && "effort"].filter(Boolean).join("+") as Outcome["chosen"];
 	const named = one.place === "hosted" || (one.place && typeof one.place === "object") ? one.place : undefined;
@@ -182,33 +177,4 @@ export function outcomeOf(one: Case, upTo?: "builder"): Outcome {
 		: undefined;
 	const part = decideRun(account, context, role, { place: builder.place, part: { ...(agent && { agent }) } });
 	return outcome(one, part, chose, "step");
-}
-
-/**
- * What would pay for `agent` on a model (canonical) at a place, as Pay with orders it: its saved choice, else the plan
- * then the key, each with its own spelling (whatPays held to that payer).
- */
-export function payerFor(one: Case, agent: HarnessId, place: "hosted" | "machine", model: string | null): string {
-	const machine = place === "machine" ? one.machines.find(m => m.machineId === MACHINE_ID) : undefined;
-	const choice = one.account.payWith.find(c => c.harness === agent && c.updatedAt !== null)?.payWith;
-	const kinds =
-		choice === "key" ? (["key"] as const) : choice === "plan" ? (["plan"] as const) : (["plan", "key"] as const);
-	for (const via of kinds) {
-		// A plan pays only for its own vendor's models.
-		if (via === "plan" && model && !planProviders(agent).some(p => model.startsWith(`${p}/`))) continue;
-		const spelled = model ? agentModelIds(agent, model, [via])[0] : undefined;
-		if (model && !spelled) continue;
-		const paying = whatPays(one.account, {
-			agent,
-			place: machine ? { kind: "machine", machine } : { kind: "hosted" },
-			...(spelled && { model: spelled }),
-			at: NOW,
-			via,
-		});
-		if ("pays" in paying)
-			return paying.pays === "machine" ? "machine" : `${paying.pays.plan ? "plan" : "key"} ${paying.pays.provider}`;
-		if ("waits" in paying) return `plan ${paying.plan}`;
-		if ("asks" in paying && paying.plan) return `plan ${paying.plan}`;
-	}
-	return "nothing";
 }

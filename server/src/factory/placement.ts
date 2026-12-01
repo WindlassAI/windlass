@@ -54,7 +54,6 @@ import {
 	credentialsOf,
 	refusalText,
 } from "../sandbox/availability.js";
-import { checkItemEffort, chosenModel, ModelProblem } from "../account-models.js";
 
 /**
  * The models each agent offers, as a session would be checked against them (user.ts, `makeSession`):
@@ -347,39 +346,6 @@ export function machineSlots(machine: Pick<MachineSummary, "slots" | "turns" | "
 export const freeMachineSlots = ({ max, busy }: Pick<ReturnType<typeof machineSlots>, "max" | "busy">) =>
 	max === null ? 1 : Math.max(0, max - busy);
 
-/**
- * Why the model or effort a subtask chose is not one its agent offers, by `list`; null where it is, or nothing
- * was chosen. Windlass without a model of its own runs `runs` (the default of its place, `windlassModelAt`): an
- * effort alone is held to that model, and is not judged where it is not known.
- */
-export function agentModelRefusal(agent: PlanSubtask["agent"], list: ModelList | null | undefined, runs?: string) {
-	if (!agent || !list || (agent.model === undefined && agent.effort === undefined)) return null;
-	const machine = machineHarness(agent.harness) !== null;
-	if (agent.model === undefined && !machine && runs === undefined) return null;
-	try {
-		const model = chosenModel(list, agent.model ?? (machine ? undefined : runs));
-		if (agent.effort !== undefined) checkItemEffort(list, model, agent.effort, machine);
-		return null;
-	} catch (error) {
-		if (error instanceof ModelProblem) {
-			return {
-				code: error.code,
-				message: error.message,
-				reason: `${harnessName(agent.harness)}: ${error.message.replace(/[.:]?\s*$/, "")}`,
-			};
-		}
-		throw error;
-	}
-}
-
-export function agentModelProblem(
-	agent: PlanSubtask["agent"],
-	list: ModelList | null | undefined,
-	runs?: string,
-): string | null {
-	return agentModelRefusal(agent, list, runs)?.reason ?? null;
-}
-
 /** A reason a place cannot run a subtask: a fragment said after the machine's name, or a whole sentence of its own. */
 type Unfit = { text: string; whole?: true };
 
@@ -656,14 +622,20 @@ function candidate(
 }
 
 /** A part as decideRun makes it at `place`: from the feature's settings where they are known, else its stored run. */
-function decidedAt(account: RunAccount, task: PlanSubtask, place: SandboxPlace, defaults?: RunContext) {
+function decidedAt(
+	account: RunAccount,
+	task: PlanSubtask,
+	place: SandboxPlace,
+	defaults?: RunContext,
+	role: "part" | "repair" = "part",
+) {
 	const at = runPlace(place);
-	if (defaults) return decideRun(account, partContext(defaults, task.repo), "part", { part: task, place: at });
+	if (defaults) return decideRun(account, partContext(defaults, task.repo), role, { part: task, place: at });
 	const stored = task.resolved;
 	// Neither the feature's settings nor a stored run: the part's own choices alone, judged at the place.
-	if (!stored) return decideRun(account, {}, "part", { part: task, place: at });
+	if (!stored) return decideRun(account, {}, role, { part: task, place: at });
 	const own = { harness: stored.agent, model: canonicalModelId(stored.model, stored.agent), effort: stored.effort };
-	return decideRun(account, { item: { ...own, hostedSize: stored.size } }, "part", { part: task, place: at });
+	return decideRun(account, { item: { ...own, hostedSize: stored.size } }, role, { part: task, place: at });
 }
 
 /**
@@ -676,12 +648,14 @@ export function choosePlacement(
 	inventory: PlacementInventory,
 	warm: string[] = [],
 	at = Date.now(),
+	/** A repair (a CI, conflict or review fix) is decided as one, not as a part. */
+	role: "part" | "repair" = "part",
 ) {
 	const account = runAccountOf({ ...inventory.models, paying: inventory.paying }, inventory.connections?.machines);
 	const candidates = [route.preferred, ...route.alternatives].map((place, i): Candidate => {
 		// The part as decideRun makes it at this place, from the feature's settings and its own choices; a row stored
 		// without the feature's settings keeps its stored run as its choice.
-		const decided = decidedAt(account, task, place, inventory.defaults);
+		const decided = decidedAt(account, task, place, inventory.defaults, role);
 		if (decided && isRefused(decided)) return { refused: decided.refused, permanent: true, cannotRun: true };
 		const own = decided ? { ...task, agent: runAgent(decided) } : task;
 		return candidate(

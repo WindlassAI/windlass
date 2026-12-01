@@ -2167,6 +2167,7 @@ async function childLaunch(
 	warm: string[],
 	agentModels: () => Promise<AgentModels>,
 	repositoryId: GithubId,
+	role: "part" | "repair",
 ): Promise<ReturnType<typeof choosePlacement>> {
 	const [row] = await c.db.execute<{ placement: string }>("SELECT placement FROM child_launch WHERE id=?", id);
 	const pinned = row && readStored<ChildPlacement>(row.placement);
@@ -2177,6 +2178,8 @@ async function childLaunch(
 		pinned ? { preferred: pinned.place, alternatives: [], names: { [placeKey(pinned.place)]: pinned.name } } : route,
 		inventory,
 		warm,
+		undefined,
+		role,
 	);
 	if (!selected.decision) return selected;
 	if (pinned) {
@@ -2345,7 +2348,17 @@ export const itemActions = {
 				const task = { ...job.task, resolved: run };
 				const route =
 					job.route ?? bindRoute(task, feature.place, false, plannerMachines([...c.vars.machines.values()]));
-				const fit = await childLaunch(c, job.id, request.settings, task, route, job.warm ?? [], agentModels, target.id);
+				const fit = await childLaunch(
+					c,
+					job.id,
+					request.settings,
+					task,
+					route,
+					job.warm ?? [],
+					agentModels,
+					target.id,
+					role,
+				);
 				if (!fit.decision) {
 					if (job.dispatchKey)
 						await parentActor.internalFact({

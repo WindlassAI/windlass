@@ -130,6 +130,15 @@ const pill = (name: string) => host.querySelector(`.start [data-picker="${name}"
 /** The open picker, the newest one, drawn at the end of the page. */
 const pop = () => ([...document.querySelectorAll(".ui-pop")].at(-1) ?? null) as HTMLElement | null;
 /** Opens the repository's picker: the last row of the where menu. */
+/**
+ * Picks a model in the composer's tray. The form starts on ada/tide-tables, the newest item's repository, whose saved
+ * model this deployment no longer offers: the run is refused until another model is picked (no model is swapped in).
+ */
+function pickModel(model = "openai/gpt-6.1-sol"): void {
+	act(() => (pill("agent") as HTMLButtonElement).click());
+	act(() => (pop()?.querySelector(`[data-value="${model}"]`) as HTMLElement).click());
+}
+
 async function openRepo(): Promise<void> {
 	act(() => (pill("where") as HTMLButtonElement).click());
 	act(() => (pop()?.querySelector('[data-value="repo"]') as HTMLElement).click());
@@ -523,6 +532,7 @@ describe("the live feed's ended items beyond its first page", () => {
 describe("filing a work item from the Factory page", () => {
 	it("files it with the composer on Work item, started, and stays: the row comes in through the live list", async () => {
 		await show("/");
+		pickModel();
 		const before = (await listed()).length;
 		write("Add the tests command to the README\nSay how to run the unit tests, with its command.");
 		expect(host.querySelector<HTMLInputElement>(".start-title input")?.value).toBe(
@@ -596,6 +606,7 @@ describe("filing a work item from the Factory page", () => {
 
 	it("files a draft from the line under it, into Drafts", async () => {
 		await show("/");
+		pickModel();
 		write("Rename the tide table columns again");
 		act(() => (host.querySelector(".ui-split-more") as HTMLButtonElement).click());
 		await act(async () =>
@@ -633,6 +644,7 @@ describe("filing a work item from the Factory page", () => {
 
 	it("has the same tray as the Agents page: agent, effort, where (the place and the repository), options and File, on one line", async () => {
 		await show("/");
+		pickModel();
 		const tray = host.querySelector(".start-tools") as HTMLElement;
 		expect([...tray.querySelectorAll("[data-picker]")].map(control => (control as HTMLElement).dataset.picker)).toEqual(
 			["agent", "effort", "where", "options"],

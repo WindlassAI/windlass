@@ -12,7 +12,7 @@ import {
 	windlassCredentials,
 	windlassRefusal,
 } from "../../../server/src/sandbox/availability.js";
-import { cleanDefaults, DefaultsProblem } from "../../../server/src/repository-defaults";
+import { cleanDefaults, DefaultsProblem, type SaveOffer, savedModels } from "../../../server/src/repository-defaults";
 import { changedPlace, changesPlace, hasRoom, placeProblem } from "../../../server/src/factory/default-place";
 import {
 	type RunAccount,
@@ -4781,11 +4781,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		if (githubOn) {
 			// New agents on acme/harbor start on the second model: the launch form shows it once it is picked.
 			world.defaults.set(7101, {
-				model: MODELS[1] as string,
+				model: `openai/${MODELS[1]}`,
 				updatedAt: start - 2 * 24 * HOUR,
 			});
 			// ada/tide-tables has a default model this deployment stopped offering: its page says so, and the launch form leaves it out.
-			world.defaults.set(7102, { model: "gpt-5.5-terra", updatedAt: start - 40 * 24 * HOUR });
+			world.defaults.set(7102, { model: "openai/gpt-5.5-terra", updatedAt: start - 40 * 24 * HOUR });
 			// acme/quay has a secret and no agent: the list of agents names it under the groups.
 			world.secrets.set(7105, new Map([["QUAY_TOKEN", { updatedAt: start - 6 * 24 * HOUR }]]));
 			world.names.set(7105, "acme/quay");
@@ -5298,6 +5298,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	/** Each repository's saved hosted size. */
 	const hostedSizes = new Map<GithubId, HostedSize>();
 	function saveDefaults(
+		auth: AuthResult,
 		world: World,
 		machines: MachineSummary[],
 		repositoryId: GithubId,
@@ -5322,7 +5323,12 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			throw new PlatformError("user", "Screenshots must be true or false.", { reason: "bad_input" });
 		if (hostedSize !== undefined && hostedSize !== null && !isHostedSize(hostedSize))
 			throw new PlatformError("user", "Choose one of the hosted sizes: Small, Medium, Large.", { reason: "bad_input" });
-		const next = changedDefaults(world.defaults.get(repositoryId) ?? null, change, modelsFor(world.profile), machines);
+		const models = savedModels(
+			runAccountFor(auth),
+			{ account: accountDefaultsOf(world), repository: defaultsOf(world, repositoryId) },
+			"repository",
+		);
+		const next = changedDefaults(world.defaults.get(repositoryId) ?? null, change, models, machines);
 		if (hostedSize === null) hostedSizes.delete(repositoryId);
 		else if (hostedSize !== undefined) hostedSizes.set(repositoryId, hostedSize);
 		if (next === null) world.defaults.delete(repositoryId);
@@ -5442,7 +5448,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	function changedDefaults(
 		before: SavedDefaults | null,
 		change: AccountDefaultsPatch,
-		models: ModelList,
+		offer: SaveOffer,
 		machines: MachineSummary[],
 	): SavedDefaults | null {
 		const saved: SavedDefaults = before ?? { model: null, updatedAt: 0 };
@@ -5450,7 +5456,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		try {
 			const patch = cleanDefaults(
 				change,
-				models,
+				offer,
 				MOCK_SIZES.map(size => size.id),
 				machines,
 			);
@@ -7018,7 +7024,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			): Promise<RepositoryDefaults> {
 				await latency(300);
 				nameAtSave(world(), repositoryId);
-				return saveDefaults(world(), machinesView(auth), repositoryId, change);
+				return saveDefaults(auth, world(), machinesView(auth), repositoryId, change);
 			},
 			async forgetRepositoryApproval(repositoryId: GithubId, name: string): Promise<RepositoryView> {
 				await serversLatency(360);
@@ -7060,7 +7066,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				current.account.defaults = changedDefaults(
 					current.account.defaults,
 					change,
-					modelsFor(current.profile),
+					savedModels(runAccountFor(auth), { account: accountDefaultsOf(current) }, "account"),
 					machinesView(auth),
 				);
 				return accountDefaultsOf(current);

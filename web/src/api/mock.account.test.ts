@@ -148,11 +148,15 @@ describe("the mock's account settings", () => {
 		const named = await user.saveAccountDefaults({ profile: "docker-hardened" } as never);
 		expect(named).not.toHaveProperty("profile");
 		expect(named.model).toBeNull();
-		expect(await user.saveAccountDefaults({ model: "gpt-6-luna" })).toMatchObject({ model: "gpt-6-luna" });
-		expect((await refusal(user.saveAccountDefaults({ model: "gpt-3" }))).reason).toBe("bad_model");
+		expect(await user.saveAccountDefaults({ model: "openai/gpt-6-luna" })).toMatchObject({
+			model: "openai/gpt-6-luna",
+		});
+		// Canonical ids only, and only a model decideRun runs: a bare id is refused even where the list has it.
+		for (const model of ["gpt-3", "gpt-6-luna", "openai/gpt-3"])
+			expect((await refusal(user.saveAccountDefaults({ model }))).reason).toBe("bad_model");
 		// A refused save changed nothing, and a repository's defaults are its own.
-		expect((await user.account()).defaults).toMatchObject({ model: "gpt-6-luna" });
-		expect((await user.repository(7101)).defaults).toMatchObject({ model: "gpt-6-luna" });
+		expect((await user.account()).defaults).toMatchObject({ model: "openai/gpt-6-luna" });
+		expect((await user.repository(7101)).defaults).toMatchObject({ model: "openai/gpt-6-luna" });
 		expect((await user.repository(7110)).defaults).toMatchObject({ model: null });
 		expect(await user.saveAccountDefaults({ model: null })).toEqual({ model: null, updatedAt: null });
 		mock.dispose();

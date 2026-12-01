@@ -175,7 +175,9 @@ export interface TokenReceipt {
 export async function recordTurnTokens(db: Pick<RawAccess, "execute">, session: string, receipt: TokenReceipt) {
 	if (![receipt.seq, receipt.tokens, receipt.at].every(n => Number.isSafeInteger(n) && n > 0))
 		throw new Error("Invalid token receipt.");
-	if (receipt.key) {
+	// A Settings key's turn is the key's (`model_key_usage`, counted against the item's budget). A plan's turn, of any
+	// agent, and Windlass's on the ChatGPT plan with no key named, spend the daily allowance (`token_usage`) alone.
+	if (receipt.key && !receipt.key.plan) {
 		const { provider, generation } = receipt.key;
 		const rows = await db.execute(
 			"INSERT INTO model_key_usage(day,session,seq,tokens,provider,generation) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING seq",

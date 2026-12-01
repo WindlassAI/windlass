@@ -329,7 +329,7 @@ export function whatPays(account: PayingAccount, ask: PayingAsk): Paying {
 			const rule = verdict.code === "nothing_pays" ? payWithFor(account.payWith, agent, origin, true) : undefined;
 			// Windlass's payment rules, said in the form asked for; every other rule as the launch says it.
 			const own = windlass && (rule || WINDLASS_UNPAID.includes(verdict.code));
-			return refused((own && windlassSays()) || refusalText(verdict), "launch", rule, verdict.code);
+			return refused((own && windlassSays(ask.model)) || refusalText(verdict), "launch", rule, verdict.code);
 		}
 	}
 

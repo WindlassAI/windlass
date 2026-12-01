@@ -33,6 +33,7 @@ import {
 import { modelsAt, runnable, type ModelSources } from "../../../server/src/factory/agent-models.js";
 import { hasRoom } from "../../../server/src/factory/default-place";
 import { capabilitiesOf } from "../../../server/src/sandbox/harnesses.js";
+import type { ListedProfile } from "../../../server/src/sandbox/availability.js";
 import { HARNESS_NAMES } from "./acp";
 import { accountSources } from "./availability";
 import { type ConnectionInputs, hostedCredentialsFrom } from "./connections";
@@ -52,14 +53,19 @@ export interface RunRead {
 	machines: readonly MachineSummary[];
 	/** The machines' catalogs as the page read them: an agent whose catalog is not read is not judged there. */
 	catalogs?: Catalogs;
+	/**
+	 * The deployment's hosted profile (its info's `profile`), as the server's account carries it: Hosted's launch check
+	 * (a relay, a profile) is judged only where it is given. Absent while the info is read.
+	 */
+	hostedProfile?: ListedProfile | null;
 }
 
 /**
  * The account as decideRun reads it, from what the page read, as the server's `runAccount` builds it: what pays
- * (`payingAccount`; none for the demo, which judges nothing), every agent's models at each place (`modelsAt`) and the
- * machines.
+ * (`payingAccount`, with the deployment's hosted profile; none for the demo, which judges nothing), every agent's
+ * models at each place (`modelsAt`) and the machines.
  */
-export function runAccountFrom({ list, inputs, machines, catalogs = {} }: RunRead): RunAccount {
+export function runAccountFrom({ list, inputs, machines, catalogs = {}, hostedProfile }: RunRead): RunAccount {
 	const sources: ModelSources = {
 		...accountSources(list, inputs),
 		credentials: hostedCredentialsFrom(inputs),
@@ -72,7 +78,9 @@ export function runAccountFrom({ list, inputs, machines, catalogs = {} }: RunRea
 		),
 	};
 	return {
-		paying: inputs.canConnectChatgpt ? payingAccount(inputs) : null,
+		paying: inputs.canConnectChatgpt
+			? { ...payingAccount(inputs), ...(hostedProfile !== undefined && { hostedProfile }) }
+			: null,
 		machines,
 		hasRoom,
 		models: place => modelsAt(sources, place),
@@ -98,6 +106,10 @@ export function runContext(layers: {
 /** decideRun's answer as a view shows it: a refusal is the run it was judged for, with why (`refused`). */
 export const shownRun = (account: RunAccount, context: RunContext, role: RunRole = "builder", ask: RunAsk = {}) =>
 	asShown(decideRun(account, context, role, ask));
+
+/** Whether decideRun refuses the run for its model (rule 5, no substitution): another pick in the model picker answers it. */
+export const refusedForModel = (run: Pick<ResolvedRun, "refused" | "refusedCode">) =>
+	!!run.refused && run.refusedCode === "bad_model";
 
 const PLANNING: readonly RunRole[] = ["planner", "reviewer", "critic"];
 
@@ -138,11 +150,15 @@ export function sourceOf(
 		.reduce((a, b) => (ORDER.indexOf(b) > ORDER.indexOf(a) ? b : a), "deployment");
 }
 
-/** The agent with none chosen on this layer, as an agent picker's first row says it: "Automatic (Claude Code)". */
-export const automaticWords = (agent: HarnessId | null) => `Automatic (${agent ? HARNESS_NAMES[agent] : "none runs"})`;
+/**
+ * The agent with none chosen on this layer, as an agent picker's first row says it: "Automatic (Claude Code)". A run
+ * decideRun refuses names no agent: just "Automatic".
+ */
+export const automaticWords = (run: Pick<ResolvedRun, "agent" | "refused"> | null | undefined) =>
+	run && !run.refused ? `Automatic (${HARNESS_NAMES[run.agent]})` : "Automatic";
 
 /** An agent picker's choices: the agent decideRun picks with none chosen here, then those it accepts. */
-export const agentOptions = (automatic: HarnessId | null, agents: readonly HarnessId[]) => [
+export const agentOptions = (automatic: Pick<ResolvedRun, "agent" | "refused">, agents: readonly HarnessId[]) => [
 	{ value: "" as const, label: automaticWords(automatic) },
 	...agents.map(agent => ({ value: agent, label: HARNESS_NAMES[agent] })),
 ];
@@ -193,11 +209,12 @@ export function payerWords(payer: RunPayer | null | undefined): string | null {
 }
 
 /**
- * Who approves a plan another agent files: the person, unless automatic approval is on; then the plan critic
- * (Windlass where something pays for it, else the agent in its review mode) may approve it (decideRun's critic).
+ * Who approves a plan another agent files: the person. Only Windlass's plan critic can approve a plan by itself (its
+ * verdict comes through the restricted reviewer's host tool, which only Windlass has), and only where automatic
+ * approval is on and something pays for Windlass.
  */
 export const OTHER_AGENT_PLAN_APPROVAL =
-	"You approve its plans, unless automatic approval is on: then a plan check may approve them.";
+	"You approve its plans. With automatic approval on, only Windlass's plan check can approve one, where something pays for Windlass.";
 
 /**
  * Who plans a Plan-first item and who reviews it, in one line, from decideRun's planner: Windlass plans on the

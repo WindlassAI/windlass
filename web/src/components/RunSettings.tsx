@@ -1,7 +1,7 @@
 /**
  * Where work runs and which agent does it: the account's defaults (Machines: the place; Settings →
  * Models: the agent), a repository's overrides, and the line that says what an item will run with.
- * Every value shown comes from the server's resolver (lib/run.ts); a save patches only what changed.
+ * Every value shown is decideRun's answer (lib/run.ts); a save patches only what changed.
  */
 import type { AccountDefaultsPatch, HarnessId, MachineSummary, RepositoryDefaults } from "@contract";
 import { useId, useState, type ReactNode } from "react";
@@ -35,7 +35,7 @@ import { useApp, useAuth } from "../state/app";
 import type { AccountState } from "../state/hooks";
 import { CloudIcon, MachineIcon } from "./Icons";
 import { EffortSelect, OfferedModelSelect } from "./ModelPicker";
-import { GaveWayLine } from "./GaveWayLine";
+import { RefusalNote } from "./RefusalNote";
 import { AgentGlyph } from "./ui/Pill";
 import { Segmented } from "./ui/Segmented";
 import { Select } from "./ui/Select";
@@ -81,11 +81,6 @@ function useRunInputs() {
 	return { info, list, sizes: info?.hostedSizes ?? [], account };
 }
 type RunInputs = ReturnType<typeof useRunInputs>;
-
-/** Why the run cannot be made (decideRun's refusal), or which saved model gave way. */
-export function RunNotes({ run }: { run: ResolvedRun }) {
-	return run.refused ? <p className="field-note tone-warn">{run.refused}</p> : <GaveWayLine run={run} />;
-}
 
 // ---- fields ---------------------------------------------------------------------------------------
 
@@ -227,6 +222,8 @@ function AgentFields({
 	const automatic = shownRun(account, without({ harness: null }), role);
 	const efforts = runEfforts(account, run);
 	const own = review ? saved.reviewModel : saved.model;
+	// "Pick another model" under a refusal for the model opens this picker.
+	const [picking, setPicking] = useState(false);
 	return (
 		<>
 			<div className="run-fields">
@@ -240,6 +237,8 @@ function AgentFields({
 						offered={offeredModels(account, without({ [key]: null }), role)}
 						value={canonicalModelId(own) ?? ""}
 						disabled={disabled}
+						open={picking}
+						onOpenChange={setPicking}
 						inherit={{
 							label: review
 								? "Same as building"
@@ -284,10 +283,7 @@ function AgentFields({
 							disabled={disabled}
 							onChange={harness => onChange({ harness: harness || null })}
 							options={[
-								...agentOptions(
-									automatic.refused ? null : automatic.agent,
-									agentsFor(account, without({ harness: null }), role),
-								),
+								...agentOptions(automatic, agentsFor(account, without({ harness: null }), role)),
 								// A saved agent decideRun does not run here: shown, so the refusal below reads against it.
 								...(saved.harness && !agentsFor(account, without({ harness: null }), role).includes(saved.harness)
 									? [{ value: saved.harness, label: HARNESS_NAMES[saved.harness], disabled: true }]
@@ -297,7 +293,7 @@ function AgentFields({
 					</div>
 				) : null}
 			</div>
-			<RunNotes run={run} />
+			<RefusalNote run={run} onPickModel={() => setPicking(true)} />
 		</>
 	);
 }

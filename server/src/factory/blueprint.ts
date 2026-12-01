@@ -831,7 +831,14 @@ function stepFact(c: Change, fact: StepFact): boolean {
 			}
 			if (job.placement) return false;
 			job.route ??= bindRoute(job.task, c.item.place, false, fact.inventory.machines);
-			const fit = choosePlacement(job.task, job.route, { ...fact.inventory, defaults: c.item.context }, job.warm, c.at);
+			const fit = choosePlacement(
+				job.task,
+				job.route,
+				{ ...fact.inventory, defaults: c.item.context },
+				job.warm,
+				c.at,
+				repair(job) ? "repair" : "part",
+			);
 			if (fit.decision) {
 				delete job.placementWaitSince;
 				job.placement = fit.decision;

@@ -1,4 +1,3 @@
-import { GaveWayLine } from "../components/GaveWayLine";
 import { filingSource, originIssue } from "../lib/origin";
 import {
 	MAX_NOTE_CHARS,
@@ -1154,6 +1153,8 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 	const payer = payerWords(
 		view.ranWith?.[view.mode === "orchestrate" ? "planner" : "builder"]?.payer ?? view.resolved?.payer,
 	);
+	// The agent that built it, as it ran, else as decideRun decided it: no glyph until one is known.
+	const builtBy = view.agent?.harness ?? view.resolved?.agent;
 	// A part on a subscription agent spends no counted token: its turns and time are what it cost.
 	const subscribed = children.filter(child => child.agent?.tokens === "subscription");
 	const facts = [
@@ -1181,13 +1182,12 @@ function Cost({ view, now }: { view: ItemView; now: number }) {
 			) : (
 				<p className="usage-note">
 					{partAgents.length > 0 ? "Planned by" : "Built by"}{" "}
-					<AgentGlyph harness={view.agent?.harness ?? "windlass"} size={11} inline />
+					{builtBy ? <AgentGlyph harness={builtBy} size={11} inline /> : null}
 					{agentLine(view.agent)}
 					{payer ? `, paid by ${payer}` : ""}
 					{partAgents.length > 0 ? `; parts built by ${partAgents.join(" and ")}` : ""}.
 				</p>
 			)}
-			{view.resolved ? <GaveWayLine run={view.resolved} /> : null}
 			{view.state === "working" && view.spent.turns === 0 && step?.turn === "started" && (
 				<p className="usage-note">
 					Spend is counted when the running turn ends. This step started {sandboxTime((now - step.startedAt) / 1000)}{" "}

@@ -18,8 +18,8 @@ import {
 	type Waiting,
 } from "@contract";
 import { useId, useState, type CSSProperties, type ReactNode } from "react";
-import { approvalHeld, singleAfterPlanning, subtaskHarness } from "../../../server/src/factory/feature-plan.js";
-import { DEFAULT_AGENT, canonicalModelId } from "../../../server/src/sandbox/harnesses.js";
+import { approvalHeld, singleAfterPlanning } from "../../../server/src/factory/feature-plan.js";
+import { canonicalModelId } from "../../../server/src/sandbox/harnesses.js";
 import { ArrowDownIcon, ChevronIcon, InfoIcon, WarnIcon } from "../components/Icons";
 import { ItemSpend } from "../components/ItemSpend";
 import { FOLD_WORDS, FoldList, FoldToggle, LongText, PathList } from "../components/Fold";
@@ -41,7 +41,7 @@ import {
 } from "../lib/run";
 import type { ResolvedRun, RunAccount, RunAsk, RunContext } from "../../../server/src/factory/decide-run";
 import { HARNESS_NAMES } from "../lib/acp";
-import { GaveWayLine } from "../components/GaveWayLine";
+import { RefusalNote } from "../components/RefusalNote";
 import {
 	HOSTED,
 	OWNER_REASON,
@@ -609,7 +609,7 @@ function PlanBody({
 		return {
 			task,
 			draft,
-			// With no agent of its own, a part runs the resolved default: the feature's, the repository's or yours.
+			// With no agent of its own, a part runs what decideRun gives it: the feature's, the repository's or your settings.
 			inherited: task.review?.inherited ?? (!task.agent ? task.resolved : undefined),
 			resolved: edited.resolved,
 			changed: editing && agentChanged(task, review.agents[task.key]),
@@ -1315,7 +1315,7 @@ function agentMenu(row: AgentRow, title: string): MenuSpec {
 				items: [
 					{
 						id: "default",
-						label: automaticWords(automatic?.agent ?? null),
+						label: automaticWords(automatic),
 						description:
 							automatic?.refused ??
 							(automatic && `${runModelName(automatic)}, ${SOURCE_WORDS[sourceOf(automatic, ["agent", "model"])]}.`),
@@ -1395,8 +1395,11 @@ function SubtaskAgentFact({
 	disabled: boolean;
 }) {
 	const { inherited } = row;
+	// "Pick another model" under a refusal for the part's model opens its model picker.
+	const [picking, setPicking] = useState(false);
 	const run = partShown(row);
-	const harness = run?.agent ?? row.draft?.harness ?? DEFAULT_AGENT;
+	// The part's agent as decideRun runs it, else as drafted: nothing until one is known.
+	const harness = run?.agent ?? row.draft?.harness ?? null;
 	const parts = run
 		? { name: HARNESS_NAMES[run.agent], model: runModelName(run), effort: run.effort }
 		: agentParts(row.draft);
@@ -1408,9 +1411,11 @@ function SubtaskAgentFact({
 	// A refusal the place's own problem already says is not said twice.
 	const said =
 		run?.refused && run.refused !== row.task.placementProblem ? (
-			<p className="plan-route-problem">{run.refused}</p>
-		) : run ? (
-			<GaveWayLine run={run} className="tone-dim" />
+			<RefusalNote
+				run={run}
+				className="plan-route-problem"
+				onPickModel={editing && !disabled ? () => setPicking(true) : undefined}
+			/>
 		) : null;
 	if (child?.agent) {
 		const ran = cleanAgent({
@@ -1435,6 +1440,7 @@ function SubtaskAgentFact({
 		);
 	}
 	const efforts = run && row.account ? runEfforts(row.account, run) : [];
+	if (!harness || !parts) return null;
 	return (
 		<div className="plan-agent">
 			<dt>agent</dt>
@@ -1460,6 +1466,8 @@ function SubtaskAgentFact({
 						/>
 						<Menu
 							spec={modelMenu(row)}
+							open={picking}
+							onOpenChange={setPicking}
 							trigger={props => (
 								<Pill
 									{...props}
@@ -1554,10 +1562,14 @@ function PlanRoutes({ view, plan, refusal }: { view: ItemView; plan: FeaturePlan
 					const route = task.review;
 					const problem = refusalFor(task, refusal) ?? task.placementProblem ?? task.resolved?.refused;
 					const wait = !problem && task.placementWait;
-					const harness = task.resolved?.agent ?? subtaskHarness(task);
 					const agent = task.resolved
-						? { name: HARNESS_NAMES[harness], model: runModelName(task.resolved), effort: task.resolved.effort }
-						: agentParts(task.agent);
+						? {
+								harness: task.resolved.agent,
+								name: HARNESS_NAMES[task.resolved.agent],
+								model: runModelName(task.resolved),
+								effort: task.resolved.effort,
+							}
+						: task.agent && { harness: task.agent.harness, ...agentParts(task.agent) };
 					return (
 						<li key={task.key} className="plan-route">
 							<span className="plan-route-n" aria-hidden="true">
@@ -1565,15 +1577,17 @@ function PlanRoutes({ view, plan, refusal }: { view: ItemView; plan: FeaturePlan
 							</span>
 							<div className="plan-route-main">
 								<p className="plan-route-title">{task.title}</p>
-								<p className="plan-route-agent">
-									<AgentGlyph harness={harness} size={11} inline />
-									<span className="plan-agent-name">{agent.name}</span>
-									<span className="tone-dim">
-										{" "}
-										· {agent.model}
-										{agent.effort ? ` · ${agent.effort} effort` : ""}
-									</span>
-								</p>
+								{agent ? (
+									<p className="plan-route-agent">
+										<AgentGlyph harness={agent.harness} size={11} inline />
+										<span className="plan-agent-name">{agent.name}</span>
+										<span className="tone-dim">
+											{" "}
+											· {agent.model}
+											{agent.effort ? ` · ${agent.effort} effort` : ""}
+										</span>
+									</p>
+								) : null}
 								{problem ? <p className="plan-route-problem">Can't be placed: {problem}</p> : null}
 								{wait ? <p className="plan-route-wait">If approved now: {wait}</p> : null}
 							</div>

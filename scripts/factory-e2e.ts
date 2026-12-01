@@ -4787,7 +4787,7 @@ async function memoryChecks(): Promise<void> {
 					machines: [box],
 					models: (place: unknown) => (typeof place === "object" ? { codex } : {}),
 				};
-				const made: { model?: string | null; gaveWay?: unknown }[] = [];
+				const made: { model?: string | null; place?: unknown }[] = [];
 				const makeSession = Object.assign(
 					async (_owner: unknown, input: { place: unknown }, ids: { sessionId: string; run: (typeof made)[0] }) => {
 						made.push(ids.run);
@@ -4796,7 +4796,7 @@ async function memoryChecks(): Promise<void> {
 					{ runAccount: async () => account },
 				);
 				const job = {
-					context: { account: { harness: "codex", place: "any-machine", model: "openai/gpt-gone" } },
+					context: { account: { harness: "codex", place: "any-machine", model: "openai/gpt-5.5-codex" } },
 					role: "builder",
 					repository: { id: 1 },
 					title: "Retried",
@@ -4807,13 +4807,12 @@ async function memoryChecks(): Promise<void> {
 					makeSession as never,
 				);
 				const run = result && "run" in result ? result.run : null;
+				const held = JSON.stringify({ machine: box.machineId });
 				assert(
-					made[0]?.model === null &&
-						run?.model === null &&
-						JSON.stringify(run?.gaveWay) === JSON.stringify({ model: "openai/gpt-gone" }),
-					`session made from ${JSON.stringify(made[0])}; recorded ${JSON.stringify(run && { model: run.model, gaveWay: run.gaveWay })}`,
+					made[0]?.model === "gpt-5.5-codex" && run?.model === "gpt-5.5-codex" && JSON.stringify(run?.place) === held,
+					`session made from ${JSON.stringify(made[0])}; recorded ${JSON.stringify(run && { model: run.model, place: run.place })}`,
 				);
-				return "the session and the recorded run both gave way from gpt-gone on the machine";
+				return "the session and the recorded run both run gpt-5.5-codex, held to the machine it went to";
 			} finally {
 				config.machines = machines;
 				q.close();
@@ -6046,7 +6045,7 @@ async function subtaskAgentChecks(): Promise<void> {
 					);
 					// decideRun's refusal, the model named as Claude Code names it.
 					assert(
-						/\bopus isn't offered to Claude Code on this machine/.test(notOffered) &&
+						/\bOpus isn't offered to Claude Code on this machine/.test(notOffered) &&
 							!notOffered.includes("anthropic/"),
 						notOffered,
 					);

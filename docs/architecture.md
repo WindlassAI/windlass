@@ -444,8 +444,9 @@ user's sign-in is held by the platform ([Sign-ins](#sign-ins)), the platform ask
   pays. The model is the nearest layer's (the planning model for planner, reviewer and critic); the agent is
   the nearest saved or chosen one, else the first that runs the model where something pays (Windlass first),
   else Windlass where something pays, else the first connected agent. What pays is `whatPays` in Pay with's
-  order, and the model is spelled for that payer (`agentModelIds`). A saved model the agent cannot run gives
-  way to its default only where that is paid the same way; a chosen one is refused. The run records its payer
+  order, and the model is spelled for that payer (`agentModelIds`). A saved or chosen model the agent cannot run
+  there is refused, saying to pick another; no other model runs in its place. So is an effort the model does
+  not take. Nothing saved runs the agent's default. The run records its payer
   (`SessionSummary.payer`), which the turn's payer, the budget and the daily allowance read; nothing reads
   what pays from a model's spelling. Pickers list `offeredModels`: exactly what `decideRun` accepts.
 

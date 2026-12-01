@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { openPlanQuestions } from "../../../server/src/factory/feature-plan.js";
 import { budgetProblems, featureTotal, parseTokenInput, sumBudgets, tokenInput } from "../lib/feature";
 import { placeChanged, placeDraftOf, withPlace, type PlaceDraft } from "../lib/placement";
-import { agentChanged, cleanAgent, featureContext, withAgent } from "../lib/subtask-agents";
+import { agentChanged, cleanAgent, featureContext, partBase, withAgent } from "../lib/subtask-agents";
 import { useApp } from "../state/app";
 import { useConnectionInputs } from "../state/connections";
 import { useMachines } from "../state/machines";
@@ -61,7 +61,8 @@ export function usePlanReview(view: ItemView | null, acting: PlanActing) {
 	const machines = useMachines(listsMachines).list;
 	// What a part runs and what its pickers offer: decideRun over the account and the feature's own run.
 	const account = useRunAccount(listsMachines ? machines : [], useConnectionInputs());
-	const context = featureContext(view?.resolved);
+	const base = partBase(view);
+	const context = featureContext(base.run, base.planning);
 
 	// Feed updates to the same version keep edits.
 	useEffect(() => {

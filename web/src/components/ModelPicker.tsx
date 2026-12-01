@@ -1,9 +1,9 @@
 /**
  * The one way a model is chosen anywhere: the models grouped by who serves them (a ChatGPT plan, a
  * provider's Settings key, a machine's sign-in), each group with its logo and whose credential it
- * uses, the names cleaned of their provider prefix, the list's default tagged. The start composer
- * builds its tray menu from `modelGroups`; forms (settings, the filing dialog, a work item's agent)
- * open the same menu from a select-styled trigger (`ModelSelect`), and the effort, where a model takes
+ * uses, the names cleaned of their provider prefix, the list's default tagged (`modelMenu`, a running
+ * agent's composer). A new run's pickers list the models decideRun accepts, model first (`offeredGroups`:
+ * the launch form and the plan view; `OfferedModelSelect`: settings), and the effort, where a model takes
  * one, is its own small control beside it (`EffortSelect`).
  */
 import type { HarnessId, ModelList } from "@contract";
@@ -32,7 +32,7 @@ import { Menu, type MenuGroup, type MenuItem, type MenuSpec } from "./ui/Menu";
 import { AgentGlyph } from "./ui/Pill";
 
 /** A model's provider mark in the square an agent's badge has (`AgentGlyph`). */
-export function ProviderGlyph({ source }: { source: ModelSource }) {
+function ProviderGlyph({ source }: { source: ModelSource }) {
 	return (
 		<span className="ui-glyph ui-glyph-logo" aria-hidden="true" data-source={source}>
 			<ProviderLogo provider={source === "other" ? "opencode" : source} size={12} />
@@ -45,20 +45,6 @@ export function modelDisplay(harness: HarnessId, list: ModelList | null, id: str
 	const reported =
 		capabilitiesOf(harness).models === "account" ? null : (list?.models.find(model => model.id === id)?.name ?? null);
 	return cleanModelName(id, reported);
-}
-
-/** An agent's own default, as an unset model choice says it: "Opus (Claude Code's default)", or just "Claude Code's default" where its name says so already. */
-export function agentDefaultLabel(harness: HarnessId, list: ModelList | null): string {
-	const whose = `${HARNESS_NAMES[harness]}'s default`;
-	if (!list) return whose;
-	const name = modelDisplay(harness, list, list.defaultModel);
-	return saysDefault(name) ? whose : `${name} (${whose})`;
-}
-
-/** The glyph a model is drawn with: its provider's, or the agent's for an agent's own unnamed default. */
-export function modelGlyph(harness: HarnessId, id: string): ReactNode {
-	const source = sourceOf(harness, id);
-	return source ? <ProviderGlyph source={source} /> : <AgentGlyph harness={HARNESS_NAMES[harness]} />;
 }
 
 export interface ModelGroupsOptions {
@@ -83,7 +69,7 @@ export interface ModelGroupsOptions {
 }
 
 /** The models as menu groups, one per provider, in the order every picker lists them. */
-export function modelGroups({
+function modelGroups({
 	harness,
 	list,
 	chosen,
@@ -175,64 +161,6 @@ export function modelMenu(
 	};
 }
 
-/**
- * The model in a form: a select-styled button that opens the model menu. `value` "" is the inherited
- * model, said in quiet text by `inherit.label`.
- */
-export function ModelSelect({
-	id,
-	harness,
-	list,
-	value,
-	inherit,
-	onChange,
-	disabled = false,
-	describedBy,
-	entry,
-	machine,
-	label = "Model",
-}: {
-	id?: string;
-	harness: HarnessId;
-	list: ModelList | null;
-	value: string;
-	inherit: { label: string; description?: string };
-	onChange(id: string): void;
-	disabled?: boolean;
-	describedBy?: string;
-	entry?: ReportedHarness | null;
-	machine?: string | null;
-	label?: string;
-}) {
-	const spec = modelMenu({ harness, list, chosen: value, onChoose: onChange, inherit, entry, machine, label });
-	return (
-		<Menu
-			spec={spec}
-			trigger={props => (
-				<button
-					type="button"
-					{...props}
-					id={id}
-					className={`select${value === "" ? " is-inherited" : ""}`}
-					data-picker="model"
-					data-value={value}
-					disabled={disabled}
-					aria-describedby={describedBy}
-				>
-					{value === "" ? (
-						<span className="select-text">{inherit.label}</span>
-					) : (
-						<>
-							{modelGlyph(harness, value)}
-							<span className="select-text">{modelDisplay(harness, list, value)}</span>
-						</>
-					)}
-				</button>
-			)}
-		/>
-	);
-}
-
 /** The effort in a form: a small select-styled button with the effort's bars, opening the composer's effort menu. */
 export function EffortSelect({
 	id,
@@ -279,7 +207,7 @@ export function EffortSelect({
 }
 
 /** A model as decideRun runs it, in a few words: "Claude Code · your Claude plan". */
-export const offeredWords = ({ run }: OfferedModel): string =>
+const offeredWords = ({ run }: OfferedModel): string =>
 	[HARNESS_NAMES[run.agent], payerWords(run.payer)].filter(Boolean).join(" · ");
 
 /**
@@ -355,6 +283,8 @@ export function OfferedModelSelect({
 	onChange,
 	disabled = false,
 	label = "Model",
+	open,
+	onOpenChange,
 }: {
 	id?: string;
 	offered: readonly OfferedModel[] | null;
@@ -363,6 +293,9 @@ export function OfferedModelSelect({
 	onChange(model: string): void;
 	disabled?: boolean;
 	label?: string;
+	/** Controlled, where the form opens it from elsewhere too ("Pick another model" under a refusal). */
+	open?: boolean;
+	onOpenChange?(open: boolean): void;
 }) {
 	const spec: MenuSpec = {
 		label,
@@ -376,6 +309,8 @@ export function OfferedModelSelect({
 	return (
 		<Menu
 			spec={spec}
+			open={open}
+			onOpenChange={onOpenChange}
 			trigger={props => (
 				<button
 					type="button"

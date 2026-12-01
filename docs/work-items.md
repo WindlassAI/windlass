@@ -454,8 +454,8 @@ An older plan's `needs.harness` is read as the agent. A machine harness with `ne
 Placement (`agentFit` in `server/src/factory/placement.ts`) refuses permanently, at approval and at
 dispatch: a machine harness on hosted; a machine that does not report it, reports it signed out
 (`signIn: "none"`) or does not allow `docker-hardened`; and a model or effort outside the
-lists in `PlacementInventory.models` (`agentModelProblem`, the same `chosenModel` and `checkItemEffort` a
-session is held to). `work-item.ts` fills those lists from the user actor's `internalAgentModels`: the
+lists in `PlacementInventory.models` (decideRun's answer for the part at that place, as a session's
+run is decided). `work-item.ts` fills those lists from the user actor's `internalAgentModels`: the
 account's models for Windlass, each machine harness's catalog, or only its default where it reported none.
 A list it cannot read is left out and the child's creation judges it. A placed machine-harness child has
 `ChildPlacement.harness` and the hardened profile. Usage limits apply only where `limited[].harness` is

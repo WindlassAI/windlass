@@ -557,7 +557,7 @@ export type Fact =
 			agent: NonNullable<FactoryItem["agent"]>;
 			/** The settings' lowest layer the item started with (the deployment's), kept so the item reads what it started on. */
 			defaults?: import("./decide-run.js").RunSettings;
-			/** The run its builder was made from, held to its place (`runFor`). Absent in facts taken before it was kept. */
+			/** The run its builder was made from, as decideRun gave it at its place. Absent in facts taken before it was kept. */
 			resolved?: import("./decide-run.js").ResolvedRun;
 	  }
 	| {

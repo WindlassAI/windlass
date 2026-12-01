@@ -1,42 +1,145 @@
-// The comparison of the resolver differential (scripts/resolver-differential.ts). Behaviour may differ from the frozen
-// outcomes wherever the run rules say so (the vault's "Run rules - decideRun"); what may not differ is money. Every
-// difference is put in a kind (how it ended before and after, and what changed) for the report, and every outcome is
-// held to the money invariants:
-// - what pays never moves from a plan to a key, nor to another vendor's key, unless the person chose it: a Pay with
-//   choice saved for the agent, or the model that runs is one they saved or chose;
-// - no run moves to a dearer model the person did not save or choose;
-// - nothing waits on a model;
-// - a run that launches where it did not (refused → launched) is paid as the model it had to run would be: a model
-//   saved or chosen for it as Pay with pays that model; a default in its place as the saved model would have been.
-import { canonicalModelId, harnessName, modelIdParts } from "../../server/src/sandbox/harnesses.js";
-import { type Outcome, newLayer, payerFor } from "./launch.js";
-import { type Case, caseSize, caseWords, tierOf } from "./space.js";
+// The checks of the resolver differential (scripts/resolver-differential.ts). Every outcome, refusals included, is held
+// to the run rules' money invariants directly, never by what main did (the vault's "Run rules - decideRun"):
+// (a) what pays is one the person's Pay with (and its tickbox) lets pay for that agent: a plan of the agent's for the
+//     model's vendor, a key of that vendor, the machine on a machine; a key never where a plan of theirs that works
+//     there offers the model, unless Pay with says "Key only";
+// (b) a connected plan that can't pay there (stopped, its check failed, plans switched off) never lets a key pay
+//     unless Pay with says so ("Key only", or "If the plan stops, let my key pay" ticked);
+// (c) the model that runs is exactly the one saved or chosen (as the agent spells it), else the agent's default; a
+//     refusal names the saved or chosen one;
+// (d) "Plan only" never yields a key, and "Key only" never a plan;
+// and nothing waits on a model.
+// The comparison with the frozen outcomes (how a case ended before and after, and what changed) is information only.
+import type { DefaultPlace, HarnessId, PayWithChoice } from "../../server/src/contract.js";
+import { runnable } from "../../server/src/factory/agent-models.js";
+import {
+	canonicalModelId,
+	harnessName,
+	modelIdParts,
+	planAllowedAt,
+	planProviders,
+	providerOf,
+	runnableModelId,
+} from "../../server/src/sandbox/harnesses.js";
+import { type Outcome, accountOf, newLayer, shownAgent } from "./launch.js";
+import { type Case, MACHINE_ID, caseSize, caseWords } from "./space.js";
 
 const launched = (o: Outcome) => o.state === "launched";
-const plain = (payer: string) => payer.replace(/^waits /, "");
-const kindOf = (payer: string) => plain(payer).split(" ")[0] as "plan" | "key" | "machine" | "nothing" | "asks";
-const vendorOf = (payer: string) => plain(payer).split(" ")[1];
 const runsId = (o: Outcome) => (o.agent ? canonicalModelId(o.runs, o.agent) : null);
-const planning = (one: Case) => one.role === "planner" || one.role === "reviewer" || one.role === "critic";
+const PLANNING = new Set(["planner", "reviewer", "critic"]);
 
-/** The models the person saved or chose that this role reads, nearest first, as one id each. */
-export function savedFor(one: Case): string[] {
-	const shown =
-		one.chosen.agent ??
-		(one.role === "session" ? undefined : (one.layers.repository?.harness ?? one.layers.account.harness)) ??
-		"windlass";
-	const chosen = one.chosen.model(shown);
-	const layers = [newLayer(one.layers.repository), newLayer(one.layers.account)];
-	// A person's session reads only what they chose; setup only what is saved; a part its own choice (none here).
-	const part = one.role === "part" || one.role === "repair";
-	const own = one.role === "setup" ? null : part ? one.chosen.agent && one.chosen.model(one.chosen.agent) : chosen;
-	const ids = [
-		canonicalModelId(own, part ? (one.chosen.agent ?? undefined) : shown),
-		...(one.role === "session" ? [] : planning(one) ? layers.map(l => l?.reviewModel) : []),
-		...(one.role === "session" ? [] : layers.map(l => l?.model)),
-	];
-	return ids.filter((id): id is string => !!id);
+/** The model decideRun must run for the outcome's stage: the nearest saved or chosen one (rule 1); null for none. */
+export function expectedModel(one: Case, stage: Outcome["stage"]): string | null {
+	const shown = shownAgent(one);
+	const chosen = canonicalModelId(one.chosen.model(shown), shown);
+	const [repo, account] = [newLayer(one.layers.repository), newLayer(one.layers.account)];
+	const ownPart = one.role === "part" || one.role === "repair";
+	const role = stage === "builder" ? "builder" : one.role;
+	const first = (...ids: (string | null | undefined)[]) => ids.find(id => !!id) ?? null;
+	if (role === "session") return chosen;
+	if (role === "setup") return first(repo?.model, account?.model);
+	// A part's own choice is the part's; its item's builder reads no choice of the part's.
+	const item = ownPart ? null : chosen;
+	if (PLANNING.has(role)) return first(repo?.reviewModel, account?.reviewModel, item, repo?.model, account?.model);
+	if (role === "part" || role === "repair") {
+		const agent = one.chosen.agent;
+		return first(agent && canonicalModelId(one.chosen.model(agent), agent), repo?.model, account?.model);
+	}
+	return first(item, repo?.model, account?.model);
 }
+
+/** The agent's saved Pay with, where one is saved. */
+const choiceOf = (one: Case, agent: HarnessId): PayWithChoice | undefined =>
+	one.account.payWith.find(c => c.harness === agent && c.updatedAt !== null);
+
+export type Invariant = "a" | "b" | "c" | "d" | "waits";
+export interface Violation {
+	invariant: Invariant;
+	line: string;
+}
+
+/** The invariants an outcome breaks, each with what it broke. */
+export function violations(one: Case, a: Outcome): Violation[] {
+	const found: Violation[] = [];
+	const say = (invariant: Invariant, line: string) => found.push({ invariant, line });
+	if (a.state === "waits" && (a.code === "bad_model" || a.code === "bad_effort")) say("waits", "it waits on a model");
+	const expected = expectedModel(one, a.stage);
+	if (!launched(a) || !a.agent || !a.place) {
+		// (c) A refusal names the model it was asked for.
+		if (a.state === "refused" && canonicalModelId(a.model) !== expected)
+			say("c", `refused naming ${a.model ?? "no model"}, where ${expected ?? "none"} was saved or chosen`);
+		return found;
+	}
+	const agent = a.agent;
+	const place: DefaultPlace = a.place === "hosted" ? "hosted" : { machine: MACHINE_ID };
+
+	// (c) Exactly the saved or chosen model, as spelled for the agent (Claude Code's family of it included); else the default.
+	if (expected) {
+		if (!a.model || runnableModelId(agent, expected, { offered: [a.model] }) !== a.model)
+			say("c", `runs ${a.model ?? "its default"}, where ${expected} was saved or chosen`);
+	} else if (a.model !== null) {
+		const list = runnable(accountOf(one).models(place)[agent]);
+		if (canonicalModelId(a.model, agent) !== canonicalModelId(list?.defaultModel, agent))
+			say("c", `runs ${a.model} with nothing saved, where its default is ${list?.defaultModel ?? "its own"}`);
+	}
+
+	const [kind, provider] = a.payer.split(" ") as [string, string | undefined];
+	const choice = choiceOf(one, agent);
+	// The model's vendor; none for an agent's own default, which it picks itself among what pays for it there.
+	const vendor = (a.model && providerOf(canonicalModelId(a.model, agent))) ?? null;
+	// (d) "Plan only" and "Key only" hold.
+	if (choice?.payWith === "plan" && kind === "key")
+		say("d", `"Plan only" for ${harnessName(agent)}, paid by ${a.payer}`);
+	if (choice?.payWith === "key" && kind === "plan")
+		say("d", `"Key only" for ${harnessName(agent)}, paid by ${a.payer}`);
+
+	// (a) A payer Pay with lets pay for the agent.
+	if (kind === "machine") {
+		if (a.place !== "machine") say("a", "paid by a machine off a machine");
+	} else if (kind === "plan") {
+		if (!planProviders(agent).some(p => p === provider)) say("a", `${harnessName(agent)} paid by ${a.payer}`);
+		else if (vendor && provider !== vendor) say("a", `${runsId(a)} paid by ${a.payer}`);
+	} else if (kind === "key") {
+		if (vendor && provider !== vendor) say("a", `${runsId(a)} paid by ${a.payer}`);
+	} else say("a", `launched, paid by ${a.payer}`);
+
+	if (kind !== "key" || choice?.payWith === "key") return found;
+	// The agent's plans for the model's vendor (its own where the model names none), as connected.
+	const plans = one.account.plans.filter(
+		p => planProviders(agent).some(own => own === p.provider) && (!vendor || p.provider === vendor),
+	);
+	for (const plan of plans) {
+		const works =
+			plan.ok &&
+			plan.health !== "invalid" &&
+			planAllowedAt(plan.provider, one.account.plansAllowed, a.place === "machine");
+		if (!works) {
+			// (b) A plan that can't pay lets the key pay only where Pay with says so.
+			if (!(choice?.payWith === "plan-then-key" && choice.keyIfStopped))
+				say(
+					"b",
+					`${plan.provider} plan can't pay ${a.place === "hosted" ? "on Hosted" : "on the machine"}, paid by ${a.payer}`,
+				);
+			continue;
+		}
+		// (a) A plan that works there and offers the model pays for it before any key.
+		const model = a.model ?? null;
+		const offers =
+			!model ||
+			!plan.models?.length ||
+			runnableModelId(agent, canonicalModelId(model, agent), { offered: plan.models, order: ["plan"] }) !== "default";
+		if (offers) say("a", `the ${plan.provider} plan offers ${model ?? "its default"}, paid by ${a.payer}`);
+	}
+	return found;
+}
+
+export interface Difference {
+	one: Case;
+	before: Outcome;
+	after: Outcome;
+	kind: string;
+}
+
 const sameModel = (a: string | null, b: string | null) => {
 	if (a === null || b === null) return a === b;
 	const [pa, ma] = [modelIdParts(a), modelIdParts(b)];
@@ -45,15 +148,8 @@ const sameModel = (a: string | null, b: string | null) => {
 		(pa.provider === ma.provider && (ma.model.split("-").includes(pa.model) || pa.model.split("-").includes(ma.model)))
 	);
 };
-
-export interface Difference {
-	one: Case;
-	before: Outcome;
-	after: Outcome;
-	kind: string;
-	breaks: string[];
-}
-
+const plain = (payer: string) => payer.replace(/^waits /, "");
+const kindOf = (payer: string) => plain(payer).split(" ")[0];
 const ended = (o: Outcome) => (launched(o) ? "launched" : `${o.state} (${o.code})`);
 function kindOfDifference(b: Outcome, a: Outcome): string {
 	const head = `${ended(b)} → ${ended(a)}${b.stage === a.stage ? "" : `, at the ${a.stage === "builder" ? "builder" : "step"} now`}`;
@@ -69,43 +165,7 @@ function kindOfDifference(b: Outcome, a: Outcome): string {
 	return `${head}: ${changed.join(", ") || "same run"}`;
 }
 
-/** The money invariants an outcome breaks against the frozen one. */
-function money(one: Case, b: Outcome, a: Outcome): string[] {
-	const breaks: string[] = [];
-	if (a.state === "waits" && (a.code === "bad_model" || a.code === "bad_effort")) breaks.push("it waits on a model");
-	if (!launched(a) || !a.agent) return breaks;
-	const saved = savedFor(one);
-	const runsSaved = saved.some(id => sameModel(id, runsId(a)));
-	const choice = one.account.payWith.some(c => c.harness === a.agent && c.updatedAt !== null);
-	// Saving a model is choosing what pays for it: a run in its place paid as it would be is the person's choice too.
-	const asSaved = !!saved[0] && !!a.place && plain(payerFor(one, a.agent, a.place, saved[0])) === plain(a.payer);
-	const chose = choice || runsSaved || asSaved;
-	const [was, is] = [kindOf(b.payer), kindOf(a.payer)];
-	if (launched(b)) {
-		if (was === "plan" && is === "key" && !chose) breaks.push("what pays moved from a plan to a key");
-		// With nothing saved or chosen, the agent is the first something pays for (decideRun's order): no vendor was picked.
-		const picked = saved.length > 0 || !!one.chosen.agent;
-		if (
-			is === "key" &&
-			(was === "plan" || was === "key") &&
-			vendorOf(b.payer) !== vendorOf(a.payer) &&
-			!chose &&
-			picked
-		)
-			breaks.push("what pays moved to another vendor's key");
-		if (tierOf(a.runs) > tierOf(b.runs) && !runsSaved) breaks.push("it runs a dearer model nobody saved");
-	}
-	// Paid as the model it had to run would be: a saved or chosen one as Pay with pays it; a default in its place as
-	// the saved model would have been. Where whatPays names nothing for that model, there is nothing to hold it to.
-	const had = saved.find(id => sameModel(id, runsId(a))) ?? (a.model === null || !runsSaved ? saved[0] : undefined);
-	if (!launched(b) && had && a.place) {
-		const expected = payerFor(one, a.agent, a.place, had);
-		if (expected !== "nothing" && plain(expected) !== plain(a.payer) && !(choice && runsSaved))
-			breaks.push(`it launches where it did not, paid by ${a.payer}, where ${had} is paid by ${expected}`);
-	}
-	return breaks;
-}
-
+/** The cases whose outcome differs from the frozen one, each with its kind: information, not a check. */
 export function compare(
 	cases: readonly Case[],
 	before: readonly Outcome[],
@@ -116,7 +176,7 @@ export function compare(
 	cases.forEach((one, i) => {
 		const [b, a] = [before[i]!, after[i]!];
 		if (encode({ ...b, chosen: "" }) === encode({ ...a, chosen: "" })) return;
-		differences.push({ one, before: b, after: a, kind: kindOfDifference(b, a), breaks: money(one, b, a) });
+		differences.push({ one, before: b, after: a, kind: kindOfDifference(b, a) });
 	});
 	return differences;
 }
@@ -131,33 +191,47 @@ export function outcomeWords(o: Outcome): string {
 	return `${o.state === "waits" ? "waits" : "refused"} (${o.code}): ${agent} ${where} on ${model}${effort}`;
 }
 
-/** The report: each kind with its count and its smallest cases, then every money breach. Returns whether any breaks. */
-export function report(differences: readonly Difference[], say: (line: string) => void, examples = 2): boolean {
-	const smallest = (some: readonly Difference[], n: number) =>
-		[...some].sort((x, y) => caseSize(x.one) - caseSize(y.one) || x.one.n - y.one.n).slice(0, n);
-	const show = (d: Difference) => {
-		say(`      case ${d.one.n} (${d.one.role}): ${caseWords(d.one)}`);
-		say(`        before: ${outcomeWords(d.before)}`);
-		say(`        after:  ${outcomeWords(d.after)}`);
-		for (const line of d.breaks) say(`        BREAKS: ${line}`);
-	};
+const smallest = <T extends { one: Case }>(some: readonly T[], n: number) =>
+	[...some].sort((x, y) => caseSize(x.one) - caseSize(y.one) || x.one.n - y.one.n).slice(0, n);
+
+/** The class table: each kind of difference with its count and its smallest cases. */
+export function report(differences: readonly Difference[], say: (line: string) => void, examples = 2) {
 	const kinds = new Map<string, Difference[]>();
 	for (const d of differences) kinds.set(d.kind, [...(kinds.get(d.kind) ?? []), d]);
 	for (const [kind, some] of [...kinds].sort((x, y) => y[1].length - x[1].length)) {
 		say(`  ${String(some.length).padStart(7)}  ${kind}`);
-		smallest(some, examples).forEach(show);
-	}
-	const breaking = differences.filter(d => d.breaks.length > 0);
-	if (breaking.length) {
-		say(`  ${String(breaking.length).padStart(7)}  BREAKING A MONEY INVARIANT`);
-		const by = new Map<string, Difference[]>();
-		for (const d of breaking)
-			for (const line of d.breaks)
-				by.set(line.replace(/paid by .*$/, ""), [...(by.get(line.replace(/paid by .*$/, "")) ?? []), d]);
-		for (const [line, some] of by) {
-			say(`    ${String(some.length).padStart(6)}  ${line}`);
-			smallest(some, 1).forEach(show);
+		for (const d of smallest(some, examples)) {
+			say(`      case ${d.one.n} (${d.one.role}): ${caseWords(d.one)}`);
+			say(`        before: ${outcomeWords(d.before)}`);
+			say(`        after:  ${outcomeWords(d.after)}`);
 		}
 	}
-	return breaking.length > 0;
+}
+
+/** Every outcome's broken invariants, counted by invariant, with the smallest case of each. Returns the counts. */
+export function reportViolations(
+	cases: readonly Case[],
+	after: readonly Outcome[],
+	say: (line: string) => void,
+	examples = 1,
+): Record<Invariant, number> {
+	const counts: Record<Invariant, number> = { a: 0, b: 0, c: 0, d: 0, waits: 0 };
+	const by = new Map<string, { one: Case; after: Outcome; line: string }[]>();
+	cases.forEach((one, i) => {
+		const seen = new Set<Invariant>();
+		for (const v of violations(one, after[i]!)) {
+			if (!seen.has(v.invariant)) counts[v.invariant]++;
+			seen.add(v.invariant);
+			const key = `(${v.invariant}) ${v.line.replace(/,? paid by .*$/, "")}`;
+			by.set(key, [...(by.get(key) ?? []), { one, after: after[i]!, line: v.line }]);
+		}
+	});
+	for (const [key, some] of [...by].sort((x, y) => y[1].length - x[1].length)) {
+		say(`  ${String(some.length).padStart(7)}  BREAKS ${key}`);
+		for (const d of smallest(some, examples)) {
+			say(`      case ${d.one.n} (${d.one.role}): ${caseWords(d.one)}`);
+			say(`        ${outcomeWords(d.after)}: ${d.line}`);
+		}
+	}
+	return counts;
 }

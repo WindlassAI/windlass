@@ -1,7 +1,7 @@
 /**
  * The Connections page's grid (screens/Connections.tsx): for each agent and each place it runs (Hosted, each paired
- * machine), what pays for it now and the one action that connects it. Hosted follows the turn resolver as it is
- * (`hostedPayer`: a connected plan first, then a key); a machine follows its runner's report: an agent a plan can pay
+ * machine), what pays for it now and the one action that connects it. Hosted follows what pays as the server decides
+ * it (`heldPaying`: a connected plan first, then a key where Pay with lets it); a machine follows its runner's report: an agent a plan can pay
  * for with no login of its own there (`paysWith`) pays as hosted, Pay with deciding. Pure: no React, no client.
  */
 import {
@@ -59,8 +59,9 @@ export interface ConnectionInputs {
 export function payingAccount(inputs: ConnectionInputs & { hostedProfile?: ListedProfile }): PayingAccount {
 	return {
 		keys: inputs.keys,
-		// The ChatGPT plan's row is the sign-in's: listed only while it is connected.
-		plans: inputs.plans.plans.filter(plan => plan.provider !== "openai" || inputs.chatgpt),
+		// The ChatGPT plan's row is the sign-in's: listed while it is connected, and while its check failed (`ok` false,
+		// which `chatgpt` leaves out), so that a run is refused under decision A as the server refuses it.
+		plans: inputs.plans.plans.filter(plan => plan.provider !== "openai" || inputs.chatgpt || !plan.ok),
 		plansAllowed: inputs.plans.allowed,
 		payWith: inputs.payWith ?? [],
 		machinesOffered: inputs.machinesOffered ?? true,

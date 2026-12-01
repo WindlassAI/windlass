@@ -280,7 +280,13 @@ function useRunNow(
 			problem: `Your models could not be read: ${models.error ?? "no answer"}`,
 			retry: reads.retry,
 		};
-	const runAccount = runAccountFrom({ list: models.list, inputs, machines: list, catalogs });
+	const runAccount = runAccountFrom({
+		list: models.list,
+		inputs,
+		machines: list,
+		catalogs,
+		hostedProfile: platform.info.profile,
+	});
 	const context = runContext({ account: defaults, sizes: platform.info.hostedSizes });
 	const decided = decideRun(runAccount, context, "builder");
 	const run = asShown(decided);

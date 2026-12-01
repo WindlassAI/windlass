@@ -1,5 +1,4 @@
 /** Account and repository run choices share a schema. Saves patch only the settings they name. */
-import { modelRefusal } from "./account-models.js";
 import {
 	type AccountDefaults,
 	type ItemPlaceDefaults,
@@ -7,14 +6,14 @@ import {
 	type StartPlace,
 	type HostedSize,
 	MAX_REPOSITORY_DEFAULTS,
-	type ModelList,
 	type RepositoryAutonomy,
 	type RepositoryDefaults,
 	HOSTED_SIZE_NAMES,
 	readStored,
 	isHostedSize,
 } from "./contract.js";
-import { DEFAULT_AGENT, agentModelIds } from "./sandbox/harnesses.js";
+import { runnable } from "./factory/agent-models.js";
+import { type OfferedModel, type RunAccount, type RunContext, offeredModels } from "./factory/decide-run.js";
 import { startPlaceProblem } from "./start-place.js";
 
 const ACCOUNT = "account";
@@ -78,14 +77,57 @@ export function repositoryDefaultsLog(uid: string, project: string, change: Defa
 	return fields.join(" ");
 }
 
+/** A layer's model field: the builder's model, or the planning model (planner, reviewer, critic). */
+export type ModelKey = "model" | "reviewModel";
+
 /**
- * What a client sent, as a change: `screenshots` is an optional boolean; `model` may be omitted,
- * null, or one of the user's models (account-models.ts). Throws DefaultsProblem otherwise. A `profile` a
- * client still sends is not read: a place has one profile, so there is none to save.
+ * What a layer may save as its models, as decideRun judges them (`savedModels`): the canonical ids its pickers list,
+ * and the efforts those take where they run.
+ */
+export interface SaveOffer {
+	models(key: ModelKey): readonly string[];
+	efforts(key: ModelKey): readonly string[];
+}
+
+/**
+ * The models a layer may save: exactly those its Settings picker lists (`offeredModels` over the layers, this one's
+ * model left out; the builder's for `model`, the critic's for `reviewModel`), and the efforts those models take. Read
+ * once per key, only where a save names one.
+ */
+export function savedModels(account: RunAccount, context: RunContext, layer: "account" | "repository"): SaveOffer {
+	const read = new Map<ModelKey, OfferedModel[]>();
+	const offered = (key: ModelKey) => {
+		let found = read.get(key);
+		if (!found) {
+			const without: RunContext = { ...context, [layer]: { ...context[layer], [key]: null } };
+			found = offeredModels(account, without, key === "model" ? "builder" : "critic");
+			read.set(key, found);
+		}
+		return found;
+	};
+	return {
+		models: key => offered(key).map(one => one.model),
+		efforts: key => [
+			...new Set(
+				offered(key).flatMap(({ run }) => {
+					const list = runnable(account.models(run.place)[run.agent]);
+					const id = run.model ?? list?.defaultModel;
+					return list?.models.find(model => model.id === id)?.efforts ?? [];
+				}),
+			),
+		],
+	};
+}
+
+/**
+ * What a client sent, as a change: `screenshots` is an optional boolean; `model` and `reviewModel` may be omitted,
+ * null, or a canonical id (`provider/model`) the layer's picker lists (`savedModels`, decideRun's lists), and an effort
+ * one those models take. Throws DefaultsProblem otherwise. A `profile` a client still sends is not read: a place has
+ * one profile, so there is none to save.
  */
 export function cleanDefaults(
 	raw: unknown,
-	models: ModelList,
+	offer: SaveOffer,
 	sizes: readonly HostedSize[] = [],
 	machines: readonly MachineSummary[] = [],
 ): DefaultsChange {
@@ -112,22 +154,36 @@ export function cleanDefaults(
 			throw new DefaultsProblem("bad_input", "Screenshots must be true or false.");
 		change.screenshots = input.screenshots;
 	}
-	for (const key of ["effort", "reviewEffort"] as const) {
+	for (const [key, models] of [
+		["effort", "model"],
+		["reviewEffort", "reviewModel"],
+	] as const) {
 		const effort = input[key];
 		if (effort === undefined) continue;
-		if (effort !== null && (typeof effort !== "string" || !models.models.some(m => m.efforts.includes(effort))))
+		if (effort !== null && (typeof effort !== "string" || !offer.efforts(models).includes(effort)))
 			throw new DefaultsProblem("bad_input", "Choose an effort offered by the model.");
 		change[key] = effort;
 	}
 	for (const key of ["model", "reviewModel"] as const) {
 		const model = input[key];
 		if (model === undefined) continue;
-		// A model is saved canonical (`openai/gpt-6-luna`): the list has it under any of Windlass's spellings of it.
-		const listed =
-			typeof model === "string" && agentModelIds(DEFAULT_AGENT, model).some(id => models.models.some(m => m.id === id));
-		const refusal = model === null || listed ? null : modelRefusal(models, model);
-		if (refusal !== null) throw new DefaultsProblem("bad_model", refusal);
-		change[key] = model as string | null;
+		if (model !== null) {
+			// Saved canonical only (`openai/gpt-6-luna`), and only a model decideRun runs as this layer's choice: what the
+			// picker lists. A bare id, read once as a plan's or a key's, is not taken.
+			if (typeof model !== "string" || model === "")
+				throw new DefaultsProblem("bad_model", "Choose a model from the list.");
+			if (!/^[^/\s]+\/\S+$/.test(model))
+				throw new DefaultsProblem(
+					"bad_model",
+					`Save a model by its full id (provider/model), as the model list names it, not "${model}".`,
+				);
+			if (!offer.models(key).includes(model))
+				throw new DefaultsProblem(
+					"bad_model",
+					`${model} isn't a model you can run with what you connected. Pick one from the model list.`,
+				);
+		}
+		change[key] = model;
 	}
 	if (input.hostedSize !== undefined) {
 		// The saved choice stays explicit if the deployment later withdraws a size.

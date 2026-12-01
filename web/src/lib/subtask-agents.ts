@@ -3,9 +3,9 @@
  * (`PlanSubtask.agent`). What a part runs and what its pickers offer are decideRun's (lib/run.ts), over the
  * feature's own run as layers (`featureContext`).
  */
-import type { HarnessId, HarnessOptions, MachineSummary, PlanSubtask, SubtaskAgent } from "@contract";
+import type { HarnessId, HarnessOptions, ItemView, MachineSummary, PlanSubtask, SubtaskAgent } from "@contract";
 import type { ResolvedRun, RunContext, RunSettings, Source } from "../../../server/src/factory/decide-run";
-import { DEFAULT_AGENT, canonicalModelId, capabilitiesOf } from "../../../server/src/sandbox/harnesses.js";
+import { canonicalModelId, capabilitiesOf } from "../../../server/src/sandbox/harnesses.js";
 import { HARNESS_NAMES } from "./acp";
 import { machineLabel } from "./machines";
 import { cleanModelName } from "./models";
@@ -26,34 +26,56 @@ export function preferredMachine(
 /** The catalogs its digests name, as the page read them, by machine id and agent. */
 export type Catalogs = Record<string, Partial<Record<HarnessId, HarnessOptions>>>;
 
-/** A subtask's agent in short words: its name, model and effort. No model: the feature's for an agent on the account's models. */
-export function agentParts(agent: SubtaskAgent | undefined): { name: string; model: string; effort: string | null } {
-	const harness = agent?.harness ?? DEFAULT_AGENT;
-	const model = agent?.model
+/**
+ * A subtask's agent in short words: its name, model and effort. No model: the feature's for an agent on the account's
+ * models. No agent named: nothing to say until decideRun's run for it is known.
+ */
+type AgentParts = { name: string; model: string; effort: string | null };
+export function agentParts(agent: SubtaskAgent): AgentParts;
+export function agentParts(agent: SubtaskAgent | undefined): AgentParts | null;
+export function agentParts(agent: SubtaskAgent | undefined): AgentParts | null {
+	if (!agent) return null;
+	const model = agent.model
 		? cleanModelName(agent.model)
-		: capabilitiesOf(harness).models === "account"
+		: capabilitiesOf(agent.harness).models === "account"
 			? "the feature's model"
 			: "its default model";
-	return { name: HARNESS_NAMES[harness], model, effort: agent?.effort ?? null };
+	return { name: HARNESS_NAMES[agent.harness], model, effort: agent.effort ?? null };
+}
+
+/**
+ * The run a feature's parts are judged over (`featureContext`): the server's run of a part that names no agent of its
+ * own, which is exactly what the feature's layers give a part, on the build model. The feature's own run is its
+ * planner's, on the planning model, so it gives only the agent where no such part is known.
+ */
+export function partBase(view: Pick<ItemView, "resolved" | "plan" | "mode"> | null | undefined): {
+	run: ResolvedRun | undefined;
+	planning: boolean;
+} {
+	const part = view?.plan?.subtasks.find(task => !task.agent && task.resolved)?.resolved;
+	if (part) return { run: part, planning: false };
+	return { run: view?.resolved, planning: view?.mode === "orchestrate" };
 }
 
 /**
  * The feature's own run as layers decideRun reads for its parts: each of its agent, model and effort in the layer it
- * came from, so a part's pickers are judged as the server judges the part.
+ * came from, so a part's pickers are judged as the server judges the part. A planner's run (`planning`) gives only
+ * its agent: its model and effort are the planning model's, not the build model a part runs.
  */
-export function featureContext(run: ResolvedRun | undefined): RunContext {
+export function featureContext(run: ResolvedRun | undefined, planning = false): RunContext {
 	const context: RunContext = {};
 	if (!run) return context;
 	const put = (source: Source, patch: RunSettings) => {
 		if (source !== "deployment") context[source] = { ...context[source], ...patch };
 	};
 	put(run.sources.agent, { harness: run.agent });
-	put(run.sources.model, { model: canonicalModelId(run.gaveWay?.model ?? run.model, run.agent) });
+	if (planning) return context;
+	put(run.sources.model, { model: canonicalModelId(run.model, run.agent) });
 	put(run.sources.effort, { effort: run.effort });
 	return context;
 }
 
-/** The agent a draft names, as the plan saves it. No agent runs the resolved default; Windlass is a choice of its own. */
+/** The agent a draft names, as the plan saves it. No agent runs what decideRun gives the part; Windlass is a choice of its own. */
 export function cleanAgent(agent: SubtaskAgent | null | undefined): SubtaskAgent | undefined {
 	if (!agent) return undefined;
 	return {

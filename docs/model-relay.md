@@ -11,7 +11,7 @@ One mechanism pays for every plan-paid hosted turn: the turn pins a `CredentialR
 generation, and a plan relay sends its requests with the plan's current token. Hosted Windlass on an unqualified
 (ChatGPT) model pins `{ provider: "openai", plan: true }`, the ChatGPT plan, exactly as hosted Codex does
 (`turnCredential` in `server/src/actors/agent-session.ts`). The plan is the user's ChatGPT sign-in, so its
-generation is the sign-in's, and the daily ChatGPT allowance counts these turns (`usesPlatformModel`). `WLP_PLAN_USERS` gates it like every plan: a user it leaves out gets "Your ChatGPT
+generation is the sign-in's, and the daily token allowance counts these turns, as it counts every agent's plan-paid turns (`paidByPlan` and `recordTurnTokens` in `server/src/usage.ts`; a Settings key's turn counts against the item's budget instead). `WLP_PLAN_USERS` gates it like every plan: a user it leaves out gets "Your ChatGPT
 plan isn't enabled for hosted runs on this account" for a hosted Windlass turn on a ChatGPT model, while Settings-key
 models and machines still work. Where the plan's requests go:
 

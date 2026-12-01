@@ -13,7 +13,7 @@
  */
 
 import { config } from "../config.js";
-import { type CredentialRef, type PlanProvider, type SessionSummary } from "../contract.js";
+import { type CredentialRef, type PlanProvider, type RunPayer, type SessionSummary } from "../contract.js";
 import { providerStatuses, savedModelKeys } from "../credentials/keys.js";
 import { readPaying } from "../credentials/index.js";
 import { plansAllowed, usablePlan } from "../credentials/plans.js";
@@ -179,9 +179,17 @@ export function sessionModel(session: SessionSummary, model?: string): string {
 	return chosen === "default" ? (session.harnessModels?.defaultModel ?? chosen) : chosen;
 }
 
+/** A session with the payer its turn holds to (`payer`, from the session's own record), where it says one. */
+export function withPayer(session: SessionSummary, payer: RunPayer | null | undefined): SessionSummary {
+	if (payer === undefined) return session;
+	const { payer: _recorded, ...rest } = session;
+	return payer === null ? rest : { ...rest, payer };
+}
+
 /**
  * Decides at a turn's start and, when the plan pays, holds the session's place under its cap. A key chosen once for an
- * item's next turn is used up here.
+ * item's next turn is used up here. `payer`: what the session's own record says pays (decideRun's, at its launch or at
+ * its last model switch); absent, the index's copy of it.
  */
 export async function turnPayer(
 	c: ItemsCtx,
@@ -189,9 +197,11 @@ export async function turnPayer(
 	model: string,
 	keyOnce: boolean,
 	onMachine = false,
+	payer?: RunPayer | null,
 ): Promise<PayerAnswer | null> {
-	const session = c.vars.sessions.get(sessionId);
-	if (!session) return null;
+	const stored = c.vars.sessions.get(sessionId);
+	if (!stored) return null;
+	const session = withPayer(stored, payer);
 	// Hosted, it decides for every agent and model: one no plan pays for pays with its key (`payWithFor`).
 	if (session.place.kind !== "hosted" && !paysWithRule(session, onMachine)) return null;
 	const context = await payerContext(c, onMachine);

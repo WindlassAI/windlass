@@ -107,9 +107,7 @@ describe("the mock's models", () => {
 		// A session's model is decideRun's to judge, as the server's `makeSession` does: no agent linked runs it.
 		const unknown = await refusal(user.createSession({ model: "gpt-nope" }));
 		expect(unknown.reason).toBe("bad_model");
-		expect(unknown.message).toBe(
-			"No agent you linked runs openai/gpt-nope on Hosted. openai/gpt-nope isn't offered to Windlass on Hosted. Pick a model it lists there.",
-		);
+		expect(unknown.message).toBe("GPT-Nope isn't offered on Hosted. Pick another model.");
 		const session = await user.createSession({ model: some.id });
 		expect(session.model).toBe(some.id);
 		expect((await user.createSession({})).model).toBe(list.defaultModel);

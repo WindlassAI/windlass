@@ -2695,8 +2695,8 @@ test("the planner's proposal cannot pick an agent the place does not offer, one 
 		models,
 	});
 	assert.equal(unchecked.decision?.harness, "claude");
-	refused({ harness: "claude", model: "opus" }, agentMac(), /opus isn't offered to Claude Code on this machine/);
-	refused({ harness: "claude", model: "sonnet", effort: "max" }, agentMac(), /sonnet doesn't take the effort max/);
+	refused({ harness: "claude", model: "opus" }, agentMac(), /Opus isn't offered to Claude Code on this machine/);
+	refused({ harness: "claude", model: "sonnet", effort: "max" }, agentMac(), /Sonnet doesn't take max effort/);
 	refused({ harness: "windlass", model: "o9" }, agentMac(), /o9 isn't offered to Windlass on this machine/);
 	// Codex builds parts too: this machine was not started with it, which is the reason given.
 	refused({ harness: "codex" }, agentMac(), /The runner on “Mac” was not started with Codex/);
@@ -2940,8 +2940,8 @@ test("a Windlass subtask choosing only an effort is held to the model its place 
 			...(defaultModel && { models: { windlass: { ...windlassModels, defaultModel } } }),
 			defaults: {},
 		});
-	assert.match(String(fit("max", "gpt-5.5").refused), /gpt-5\.5 doesn't take the effort max/);
-	assert.match(String(fit("high", "gpt-5.5-mini").refused), /gpt-5\.5-mini doesn't take the effort high/);
+	assert.match(String(fit("max", "gpt-5.5").refused), /GPT-5\.5 doesn't take max effort/);
+	assert.match(String(fit("high", "gpt-5.5-mini").refused), /GPT-5\.5 Mini doesn't take high effort/);
 	assert.equal(fit("high", "gpt-5.5").decision?.place.kind, "machine");
 	// No list known: the child's creation judges it.
 	assert.equal(fit("max").decision?.place.kind, "machine");
@@ -2964,7 +2964,7 @@ test("a Windlass subtask choosing only an effort is held to the model its place 
 					models: { windlass: windlassModels },
 				},
 			}),
-		/index: .*gpt-5\.5 doesn't take the effort max/,
+		/index: .*GPT-5\.5 doesn't take max effort/,
 	);
 });
 
@@ -2989,7 +2989,7 @@ test("dispatch places a subtask by its agent's models: overflow skips a machine 
 	);
 	assert.deepEqual(nowhere.delivered, []);
 	// SPEC: rule 8. The reason names what to change (the model the machines don't list), not Hosted's reason.
-	assert.match(String(why), /sonnet isn't offered to Claude Code/);
+	assert.match(String(why), /Sonnet isn't offered to Claude Code/);
 });
 
 test("the models each agent offers are read from every machine at once", async () => {
@@ -3114,7 +3114,7 @@ test("a plan with mixed agents is approved, and every child starts on its own ag
 		(error: Error) => error.message,
 	);
 	assert.deepEqual(saved.sessions, []);
-	assert.match(String(why), /gpt-5\.5/);
+	assert.match(String(why), /GPT-5\.5 isn't offered/);
 	// The fixture’s saved Windlass model and effort apply to a part with no override.
 	const windlass = await childCreation(t, false, feature);
 	await windlass.create();

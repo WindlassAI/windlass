@@ -6952,7 +6952,7 @@ const pushedRun = (head: string) => [
 			.item.featurePlan!.subtasks[0]!.agent,
 		undefined,
 	);
-	// SPEC: a model chosen on the part never gives way (rule 5): one its agent does not list is refused with the reason.
+	// SPEC: no substitution (rule 5): a model chosen on the part that its agent does not list is refused with the reason.
 	let unlisted: string | null = null;
 	try {
 		walk(limited, [

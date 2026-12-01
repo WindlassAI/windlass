@@ -334,6 +334,16 @@ test("Settings key usage and refusals follow the provider and key generation acr
 		],
 	);
 	assert.equal(await tokensOn(db, at), 0);
+	// A Claude Code turn its Claude plan paid spends the daily allowance, like Windlass's on ChatGPT, and is no key's.
+	const plan = { provider: "anthropic" as const, generation: "plan-1", plan: true as const };
+	assert.ok(await recordTurnTokens(db, "claude-code", { seq: 3, tokens: 7, at, key: plan }));
+	assert.equal(await recordTurnTokens(db, "claude-code", { seq: 3, tokens: 7, at, key: plan }), false);
+	assert.equal(await tokensOn(db, at), 7);
+	assert.equal(
+		sql.prepare("SELECT COUNT(*) AS n FROM model_key_usage WHERE provider = 'anthropic'").get()?.n,
+		0,
+		"a plan's turn is not written as key usage",
+	);
 });
 
 test("a Settings change retries a waiting subtask even while its former account is limited", async () => {

@@ -931,3 +931,163 @@ test("an account with a plan, a key and a saved `openai/` model has no saved cho
 		(config as { plans: unknown }).plans = plans;
 	}
 });
+
+test("a turn holds to the payer its run was decided with, the session's report keeps it, and a model switch decides again", async () => {
+	const { CREDENTIAL_TABLES } = await import("../server/src/credentials/index.js");
+	const payer = await import("../server/src/actors/user-payer.js");
+	const { summaryOf } = await import("../server/src/actors/agent-session/summary.js");
+	const { switchedDecision } = await import("../server/src/actors/user.js");
+	const { runAccountOf } = await import("../server/src/factory/placement.js");
+	const { providerStatuses } = await import("../server/src/credentials/keys.js");
+	const { planStatuses } = await import("../server/src/credentials/plans.js");
+	const { unpaidWindlassTurn } = await import("../server/src/sandbox/turn.js");
+	const { config } = await import("../server/src/config.js");
+	const plans = config.plans;
+	(config as { plans: unknown }).plans = "all";
+	try {
+		// The session's report carries the payer decided at launch, so the user's index keeps it after the first report.
+		const reported = summaryOf({
+			sessionId: "s1",
+			harness: "claude",
+			place: { kind: "hosted" },
+			model: "sonnet",
+			payer: "key anthropic",
+			status: "idle",
+			turns: 1,
+		} as never);
+		assert.equal(reported.payer, "key anthropic");
+		assert.equal(payer.withPayer({ ...reported, payer: "plan anthropic" }, undefined).payer, "plan anthropic");
+		assert.equal(payer.withPayer(reported, null).payer, undefined);
+
+		// A key-only account: Claude Code's run was decided for the Anthropic key. Its second turn still pays with the
+		// key, though Pay with now says "Plan only", and though the index lost the payer (the session's record says it).
+		const keyOnly = account();
+		for (const table of [...CREDENTIAL_TABLES, payer.PAY_ONCE_TABLE]) keyOnly.sql.exec(table);
+		keyOnly.sql.exec(
+			"INSERT INTO model_provider (provider, sealed, generation, last4, added_at, checked_at, check_ok) VALUES ('anthropic', 'x', 'k1', 'abcd', 1, 1, 1)",
+		);
+		await savePayWith(keyOnly.db, { harness: "claude", payWith: "plan", whenLimited: null });
+		const claude = {
+			id: "c1",
+			harness: "claude",
+			model: "sonnet",
+			place: { kind: "hosted" },
+			status: "idle",
+			turns: 1,
+		};
+		const keyCtx = {
+			key: ["u_keyonly"],
+			db: keyOnly.db,
+			vars: { sessions: new Map([["c1", claude]]), items: { items: new Map() } },
+		} as unknown as Parameters<typeof payer.payerOf>[0];
+		const second = await payer.turnPayer(keyCtx, "c1", "sonnet", false, false, "key anthropic");
+		assert.deepEqual({ ...second?.ref }, { provider: "anthropic", generation: "k1" });
+
+		// Windlass decided "key anthropic" with a ChatGPT plan linked: it stays on the Anthropic key, whatever Pay with says.
+		const linked = account();
+		for (const table of [...CREDENTIAL_TABLES, payer.PAY_ONCE_TABLE]) linked.sql.exec(table);
+		linked.sql.exec(
+			`INSERT INTO model_plan (provider, sealed, generation, added_at, checked_at, check_ok, models) VALUES ('openai', 'x', 'p1', 1, 1, 1, '["gpt-5"]')`,
+		);
+		for (const provider of ["openai", "anthropic"])
+			linked.sql
+				.prepare(
+					`INSERT INTO model_provider (provider, sealed, generation, last4, added_at, checked_at, check_ok, models) VALUES (?, 'x', 'k1', 'abcd', 1, 1, 1, '["gpt-5","claude-sonnet-5"]')`,
+				)
+				.run(provider);
+		await savePayWith(linked.db, { harness: "windlass", payWith: "plan", whenLimited: null });
+		const windlass = {
+			id: "w1",
+			harness: "windlass",
+			model: "anthropic/claude-sonnet-5",
+			place: { kind: "hosted" },
+			status: "idle",
+			turns: 1,
+			payer: "key anthropic",
+		};
+		const sessions = new Map<string, unknown>([["w1", windlass]]);
+		const linkedCtx = {
+			key: ["u_linked"],
+			db: linked.db,
+			vars: { sessions, items: { items: new Map() } },
+		} as unknown as Parameters<typeof payer.payerOf>[0];
+		const keyed = await payer.turnPayer(linkedCtx, "w1", "anthropic/claude-sonnet-5", false);
+		assert.deepEqual({ ...keyed?.ref }, { provider: "anthropic", generation: "k1" });
+		// A plan's run stays the plan's though Pay with now says "Key only" for it: only where the plan can't pay does the key.
+		await savePayWith(linked.db, { harness: "windlass", payWith: "key", whenLimited: null });
+		sessions.set("w2", { ...windlass, id: "w2", model: "gpt-5", payer: "plan openai" });
+		const planned = await payer.turnPayer(linkedCtx, "w2", "gpt-5", false);
+		assert.deepEqual({ ...planned?.ref }, { provider: "openai", generation: "p1", plan: true });
+		// The ChatGPT plan pays only for OpenAI models: a plan's run on another vendor's model is refused, never sent on
+		// the plan's token; with no payer recorded, the model's own vendor's key pays for it.
+		for (const model of ["anthropic/claude-sonnet-5", "openrouter/meta/llama-5"]) {
+			sessions.set("w3", { ...windlass, id: "w3", model, payer: "plan openai" });
+			const foreign = (await payer.turnPayer(linkedCtx, "w3", model, false))!;
+			assert.equal(foreign.ref, null, model);
+			assert.ok("refuse" in foreign.decision && /pays only for OpenAI models/.test(foreign.decision.refuse), model);
+		}
+		const { whatPays } = await import("../server/src/paying.js");
+		const linkedPaying = {
+			keys: await providerStatuses(linked.db),
+			plans: await planStatuses(linked.db),
+			plansAllowed: true,
+			payWith: await readPayWith(linked.db),
+			machinesOffered: false,
+		};
+		const held = whatPays(linkedPaying, {
+			agent: "windlass",
+			place: { kind: "hosted" },
+			model: "anthropic/claude-sonnet-5",
+			via: "plan",
+		});
+		assert.ok("refused" in held, JSON.stringify(held));
+		sessions.set("w4", { ...windlass, id: "w4", payer: undefined });
+		const unrecorded = await payer.turnPayer(linkedCtx, "w4", "anthropic/claude-sonnet-5", false);
+		assert.deepEqual({ ...unrecorded?.ref }, { provider: "anthropic", generation: "k1" });
+
+		// A model switch decides again, as a launch does: the plan's run switched to an Anthropic model is the key's;
+		// one nothing pays for is refused, and says what to change.
+		await savePayWith(linked.db, { harness: "windlass", payWith: "plan-then-key", whenLimited: null });
+		const paying = {
+			keys: await providerStatuses(linked.db),
+			plans: await planStatuses(linked.db),
+			plansAllowed: true,
+			payWith: await readPayWith(linked.db),
+			machinesOffered: false,
+		};
+		const list = {
+			defaultModel: "gpt-5",
+			models: [
+				{ id: "gpt-5", efforts: [] },
+				{ id: "openai/gpt-5", efforts: [] },
+				{ id: "anthropic/claude-sonnet-5", efforts: [] },
+				{ id: "google/gemini-3", efforts: [] },
+			],
+		};
+		const runs = runAccountOf({ windlass: list, paying });
+		const hosted = { harness: "windlass" as const, place: { kind: "hosted" as const } };
+		assert.equal(switchedDecision(runs, hosted, "gpt-5").payer, "plan openai");
+		assert.equal(switchedDecision(runs, hosted, "anthropic/claude-sonnet-5").payer, "key anthropic");
+		assert.throws(
+			() => switchedDecision(runs, hosted, "google/gemini-3"),
+			(error: Error & { code?: string }) => error.code === "harness_signed_out" && /\bAdd\b|change/.test(error.message),
+		);
+
+		// The turn itself refuses a key of another vendor than its model's, read from the model's one id.
+		const key = (provider: "openai" | "anthropic", plan?: true) => ({
+			model: "unused",
+			key: { provider, generation: "g", ...(plan && { plan }) },
+		});
+		assert.equal(unpaidWindlassTurn({ model: "anthropic/claude-sonnet-5", modelKey: key("openai") as never }), true);
+		assert.equal(unpaidWindlassTurn({ model: "gpt-5", modelKey: key("anthropic") as never }), true);
+		assert.equal(
+			unpaidWindlassTurn({ model: "anthropic/claude-sonnet-5", modelKey: key("anthropic") as never }),
+			false,
+		);
+		assert.equal(unpaidWindlassTurn({ model: "gpt-5", modelKey: key("openai", true) as never }), false);
+		assert.equal(unpaidWindlassTurn({ model: "openai/gpt-5", modelKey: key("openai") as never }), false);
+		assert.equal(unpaidWindlassTurn({ model: "gpt-5" }), true);
+	} finally {
+		(config as { plans: unknown }).plans = plans;
+	}
+});

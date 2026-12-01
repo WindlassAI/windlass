@@ -137,7 +137,11 @@ export function useWhatRuns(
 		if (read.chatgptError) return { state: "error", error: read.chatgptError };
 		if (!inputs || read.chatgptUnknown || !info || models.reading) return { state: "reading" };
 		const judge = (list: readonly MachineSummary[]): WhatRuns => {
-			const decided = decideRun(runAccountFrom({ list: models.list, inputs, machines: list }), {}, "builder");
+			const decided = decideRun(
+				runAccountFrom({ list: models.list, inputs, machines: list, hostedProfile: info.profile }),
+				{},
+				"builder",
+			);
 			if (!isRefused(decided)) return { state: "runs" };
 			const connected = anyAgentConnected(inputs, list) || inputs.plans.plans.some(plan => plan.ok);
 			if (!connected) return { state: "none" };

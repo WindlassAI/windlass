@@ -56,7 +56,7 @@ import {
 	randomId,
 } from "./provider.js";
 import { hostedKeyEnv, redactKeyLease, windlassPlanEnv } from "./hosted-keys.js";
-import { modelIdParts, unpaidTurn, WINDLASS_CAPABILITIES } from "./harnesses.js";
+import { canonicalModelId, modelIdParts, unpaidTurn, WINDLASS_CAPABILITIES } from "./harnesses.js";
 import { openModelKeyRelay, rotatePlanToken, turnTokenFilePath, writePlanPlaceholder } from "./token-file.js";
 import { config } from "../config.js";
 import { errorText, sleep } from "../util.js";
@@ -177,14 +177,25 @@ export class SandboxWindlass implements Windlass {
 				stderrTail: "",
 				failure: null,
 			};
-		// What pays was decided before the turn (the key handed to it): a Settings key runs the model on its provider,
-		// the ChatGPT plan on the plan. Only a scripted turn calls no model.
-		const key = input.modelKey?.key;
-		if ((!key && input.script === undefined) || (key?.plan && key.provider !== "openai"))
-			throw new Error(unpaidTurn("windlass"));
+		if (unpaidWindlassTurn(input)) throw new Error(unpaidTurn("windlass"));
 		if (input.model) input = { ...input, model: modelIdParts(input.model).model };
 		return new Turn(sandbox, input, this.options).run();
 	}
+}
+
+/**
+ * Whether a Windlass turn is refused for what pays it, before anything starts. What pays was decided before the turn
+ * (the key handed to it): a Settings key runs the model on its provider, the ChatGPT plan on the plan. Only a
+ * scripted turn calls no model. The model's provider, read from its one id (`canonicalModelId`, never from how it is
+ * spelled), is the paying key's: no key pays for another vendor's model.
+ */
+export function unpaidWindlassTurn(input: Pick<RunTurnInput, "model" | "modelKey" | "script">): boolean {
+	const key = input.modelKey?.key;
+	if (!key) return input.script === undefined;
+	if (key.plan && key.provider !== "openai") return true;
+	const named = canonicalModelId(input.model);
+	const provider = named ? modelIdParts(named).provider : undefined;
+	return provider !== undefined && provider !== key.provider;
 }
 
 /** Windlass's events that are the model's output: what the first of them in a turn marks (`output`). */

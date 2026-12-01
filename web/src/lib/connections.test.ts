@@ -468,8 +468,13 @@ describe("when a plan hits its limit", () => {
 		expect(limitRows(inputs({ plans: { allowed: true, plans: [plan("anthropic")] } }), saved)[0]?.choosable).toBe(true);
 	});
 
-	it("has no limit for the ChatGPT sign-in where plans are off: it pays for no hosted turn", () => {
-		expect(limitRows(inputs({ ...signedIn(false), keys: [key("openai")] }), choices)).toEqual([]);
+	it("keeps the ChatGPT plan's card where plans are off, so its key can be let pay for a hosted turn", () => {
+		// The plan pays for no hosted turn; the run is refused until "If the plan stops, let my key pay" is ticked
+		// (decision A), so the card with that tickbox stays.
+		const rows = limitRows(inputs({ ...signedIn(false), keys: [key("openai")] }), choices);
+		expect(rows.map(row => [row.harness, row.plan, row.stopped?.provider, row.choosable])).toEqual([
+			["codex", null, "openai", true],
+		]);
 	});
 });
 
@@ -792,16 +797,19 @@ describe("a limit card says only what can be done", () => {
 
 	it("has a card for Codex on a machine where plans are off and it pays through the platform there", () => {
 		const off = inputs({ ...signedIn(false), keys: [key("openai")] });
-		expect(limitRows(off, [])).toEqual([]);
+		// On Hosted, the plan can't pay: its card stays only for the tickbox that lets the key pay.
+		expect(limitRows(off, []).map(row => [row.harness, row.where, !!row.stopped])).toEqual([["codex", "hosted", true]]);
 		const mac = listedFor(off, [{ id: "codex", adapter: "", image: "", signIn: "none" }]);
 		const row = limitRows(off, [], { machines: [mac] }).find(one => one.harness === "codex");
 		expect(row).toMatchObject({ provider: "openai", harness: "codex", where: "machine", choosable: true });
 		expect(limitMeaning([], "codex", row!)).toBe(
 			"When Codex runs on your own machines, at the plan's limit, items wait and offer your key and sessions ask you first.",
 		);
-		// Codex with a login of its own there pays with that login: no card.
+		// Codex with a login of its own there pays with that login: no card for the machine, only Hosted's.
 		const own = machine([{ id: "codex", adapter: "", image: "", signIn: "token" }]);
-		expect(limitRows(off, [], { machines: [own] }).filter(one => one.harness === "codex")).toEqual([]);
+		expect(
+			limitRows(off, [], { machines: [own] }).filter(one => one.harness === "codex" && one.where === "machine"),
+		).toEqual([]);
 	});
 
 	it("lands Claude Code's link on its plan that stopped working, though Plan only is saved", () => {

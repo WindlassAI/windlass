@@ -134,7 +134,7 @@ it("warns of what pays for the agent that plans and reviews, not of Windlass whe
 		for (let i = 0; i < 20; i++) await act(async () => void (await new Promise(r => setTimeout(r, 2))));
 		expect(host.textContent).toContain("Claude Code plans, reviews and summarizes its own work.");
 		expect(host.textContent).toContain(
-			"You approve its plans, unless automatic approval is on: then a plan check may approve them.",
+			"You approve its plans. With automatic approval on, only Windlass's plan check can approve one, where something pays for Windlass.",
 		);
 		expect(host.textContent).not.toContain("Nothing connected can pay for Windlass");
 	} finally {
@@ -144,9 +144,9 @@ it("warns of what pays for the agent that plans and reviews, not of Windlass whe
 	}
 });
 
-it("says on a repository's page that a saved model no agent lists gave way, and keeps the planning model to choose", async () => {
-	// The demo judges no payment; ada/tide-tables saves GPT-5.5 Terra, which no agent's list has: no agent without a
-	// list runs it unseen, so Windlass runs its default, and the page says so.
+it("refuses on a repository's page a saved model no agent lists, with a way to pick another, and swaps in none", async () => {
+	// The demo judges no payment; ada/tide-tables saves GPT-5.5 Terra, which no agent's list has: no other model runs in
+	// its place (rule 5), and the page says why and opens the model picker.
 	const client = createMockClient({ pace: 0 });
 	const auth = await client.login.demo();
 	const user = client.user(auth);
@@ -172,12 +172,15 @@ it("says on a repository's page that a saved model no agent lists gave way, and 
 	try {
 		await act(async () => root.render(createElement(AppProvider, { client, children: createElement(Page) })));
 		for (let i = 0; i < 20; i++) await act(async () => void (await new Promise(r => setTimeout(r, 2))));
-		expect(row("Agent")?.textContent).toContain("Automatic (Windlass)");
-		expect(row("Agent")?.textContent).toContain(
-			"gpt-5.5-terra can't run on Windlass here, so it runs gpt-6.1-sol, paid the same way.",
-		);
-		// Windlass plans on a planning model of its own: picking one is how the person moves planning back to it.
-		expect(row("Plans & reviews")).toBeDefined();
+		expect(row("Agent")?.textContent).not.toContain("Automatic (");
+		expect(row("Agent")?.textContent).toContain("GPT-5.5 Terra isn't offered on Hosted any more");
+		// One sentence with the display name: the raw id is not said, and "Pick another model" is the button.
+		expect(row("Agent")?.textContent).not.toContain("openai/gpt-5.5-terra");
+		expect(row("Agent")?.textContent).not.toContain("paid the same way");
+		const pick = row("Agent")?.querySelector<HTMLButtonElement>('[data-action="pick-model"]');
+		expect(pick?.textContent).toBe("Pick another model");
+		await act(async () => pick!.click());
+		expect(document.querySelector('[role="menuitemradio"][data-value="openai/gpt-6.1-sol"]')).not.toBeNull();
 	} finally {
 		act(() => root.unmount());
 		host.remove();

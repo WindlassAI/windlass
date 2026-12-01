@@ -13,7 +13,6 @@ import {
 	type RunRole,
 	asShown,
 	decideRun,
-	gaveWayWords,
 	isRefused,
 } from "../server/src/factory/decide-run.js";
 import { partRunAt } from "../server/src/factory/placement.js";
@@ -194,38 +193,79 @@ test("what pays follows Pay with, and spelling follows what pays: a plan's model
 	refused(decide({ account: { harness: "claude" } }, "builder", {}, google), "nothing_pays", /Anthropic key/);
 });
 
-test("a saved model the agent can't run gives way to a default paid the same way, and says so; a chosen one is refused", () => {
-	// Claude Code runs the family of a full id its list lacks, and says so.
+test("no substitution: a saved or chosen model the agent can't run is refused, saying to pick another", () => {
+	// Claude Code runs the family of a full id its list lacks: a spelling of the model, not another one.
 	const family = ran(decide({ account: { harness: "claude", model: "anthropic/claude-opus-4-1" } }));
-	assert.deepEqual([family.model, family.gaveWay], ["opus", { model: "anthropic/claude-opus-4-1" }]);
-	assert.equal(
-		gaveWayWords(family),
-		"anthropic/claude-opus-4-1 can't run on Claude Code here, so it runs opus, paid the same way.",
-	);
-	assert.equal(gaveWayWords(ran(decide({ account: { model: "openai/gpt-6-sol" } }))), null);
-	// The Anthropic key alone pays for OpenCode's default as for the saved Opus: it gives way.
+	assert.deepEqual([family.model, family.payer], ["opus", "key anthropic"]);
+	// OpenCode doesn't list the saved Opus: refused, though the Anthropic key would pay for its default.
 	const anthropic = accountOf(paying(["anthropic"], []));
 	const opus: RunContext = { account: { harness: "opencode", model: "anthropic/claude-opus-4-1" } };
-	const gave = ran(decide(opus, "builder", {}, anthropic));
-	assert.deepEqual([gave.model, gave.payer, gave.gaveWay], [null, "key anthropic", { model: opus.account!.model }]);
-	// The same model chosen on the item never gives way.
-	refused(decide({ item: opus.account }, "builder", {}, anthropic), "bad_model", /isn't offered to OpenCode/);
-	refused(decide({ item: { model: "openai/gpt-gone" } }), "bad_model", /gpt-gone/);
+	for (const context of [opus, { item: opus.account }])
+		refused(decide(context, "builder", {}, anthropic), "bad_model", /isn't offered to OpenCode.*Pick another model/);
+	refused(decide({ item: { model: "openai/gpt-gone" } }), "bad_model", /GPT-Gone.*Pick another model/);
+	refused(decide({ account: { model: "openai/gpt-gone" } }), "bad_model", /GPT-Gone.*Pick another model/);
 });
 
-test("the effort goes with its model: dropped where that model does not take it or gives way; a chosen one refused", () => {
-	// Saved beside a model that takes it: kept. Beside one that does not: dropped.
+test("the effort goes with its model, and an effort the model does not take is refused, saved or chosen", () => {
 	assert.equal(ran(decide({ account: { model: "openai/gpt-6-sol", effort: "high" } })).effort, "high");
-	const luna = ran(decide({ account: { model: "openai/gpt-6-luna", effort: "high" } }));
-	assert.deepEqual([luna.model, luna.effort, luna.sources.effort], ["gpt-6-luna", null, "deployment"]);
-	assert.equal(ran(decide({ account: { harness: "claude", model: "anthropic/opus", effort: "max" } })).effort, null);
-	// Dropped with a model that gives way.
-	const anthropic = accountOf(paying(["anthropic"], []));
-	const opus = { harness: "opencode" as const, model: "anthropic/claude-opus-4-1", effort: "high" };
-	assert.equal(ran(decide({ account: opus }, "builder", {}, anthropic)).effort, null);
-	// Chosen for the item, an effort the model does not take is refused.
+	refused(
+		decide({ account: { model: "openai/gpt-6-luna", effort: "high" } }),
+		"bad_effort",
+		/doesn't take high effort/,
+	);
+	refused(decide({ account: { harness: "claude", model: "anthropic/opus", effort: "max" } }), "bad_effort", /max/);
 	refused(decide({ item: { harness: "claude", model: "anthropic/opus", effort: "max" } }), "bad_effort", /max/);
-	refused(decide({ item: { model: "openai/gpt-6-luna", effort: "high" } }), "bad_effort", /doesn't take the effort/);
+	refused(decide({ item: { model: "openai/gpt-6-luna", effort: "high" } }), "bad_effort", /doesn't take high effort/);
+});
+
+test('"Plan only" never lets a key pay, and "Key only" never a plan, whatever the model\'s vendor', () => {
+	// Windlass has no Anthropic plan: under "Plan only" a Claude model is refused, not put on the Anthropic key.
+	const planOnly = accountOf(paying(["openai", "anthropic"], ["openai"], { payWith: choice("plan") }));
+	const sonnet: RunContext = { account: { harness: "windlass", model: "anthropic/claude-sonnet-4-5" } };
+	refused(decide(sonnet, "builder", {}, planOnly), "nothing_pays", /./);
+	assert.deepEqual(runs(decide({}, "builder", {}, planOnly)), ["windlass", "gpt-6-sol", null, "plan openai"]);
+	const keyOnly = accountOf(paying(["openai"], ["openai"], { payWith: choice("key") }));
+	assert.equal(ran(decide({}, "builder", {}, keyOnly)).payer, "key openai");
+});
+
+test("a refusal held to one payer names the payer missing, not a Pay with choice the person never saved", async () => {
+	const { caseAt } = await import("./resolver-differential/space.js");
+	const { modelsAt } = await import("../server/src/factory/agent-models.js");
+	// An Anthropic key whose check failed and the ChatGPT plan, limited; a Claude model saved, no Pay with saved.
+	const digits = Array(16).fill(0);
+	[digits[0], digits[1]] = [5, 6];
+	const one = caseAt(digits);
+	const account: RunAccount = { paying: one.account, machines: [], models: p => modelsAt(one.sources, p) };
+	const sonnet: RunContext = { repository: { model: "anthropic/claude-sonnet-5-5" } };
+	for (const role of ["setup", "builder"] as const) {
+		const decision = decideRun(account, sonnet, role, { place: "hosted" });
+		refused(decision, "nothing_pays", /No working Anthropic key is linked for Claude Sonnet 5\.5/);
+		assert.doesNotMatch((decision as { refused: string }).refused, /is set to pay with|OpenAI key/);
+	}
+});
+
+test("held to the key, Windlass on a Claude model names the Anthropic key, and a vendor takes its article", async () => {
+	const { whatPays } = await import("../server/src/paying.js");
+	const { withArticle } = await import("../server/src/pay-with.js");
+	const { caseAt } = await import("./resolver-differential/space.js");
+	// The ChatGPT plan alone, on the launch check's Hosted.
+	const digits = Array(16).fill(0);
+	digits[1] = 5;
+	const paid = whatPays(caseAt(digits).account, {
+		agent: "windlass",
+		place: { kind: "hosted" },
+		model: "anthropic/claude-sonnet-5-5",
+		via: "key",
+	});
+	assert.ok("refused" in paid, JSON.stringify(paid));
+	assert.match(paid.refused, /Anthropic key/);
+	assert.doesNotMatch(paid.refused, /OpenAI key/);
+	assert.deepEqual(["OpenAI", "Anthropic", "Google", "OpenRouter"].map(withArticle), [
+		"an OpenAI",
+		"an Anthropic",
+		"a Google",
+		"an OpenRouter",
+	]);
 });
 
 test("parts and repairs take their own repository's settings and their own agent, model and effort", () => {
@@ -243,7 +283,7 @@ test("parts and repairs take their own repository's settings and their own agent
 	}
 });
 
-test("on a machine, its agent's own sign-in pays, and a saved model it doesn't list gives way to its default there", async () => {
+test("on a machine, its agent's own sign-in pays, and a saved model it doesn't list is refused there", async () => {
 	const { caseAt, MACHINE_ID } = await import("./resolver-differential/space.js");
 	const { modelsAt } = await import("../server/src/factory/agent-models.js");
 	// Nothing connected to the account; each agent signed in on the machine.
@@ -251,13 +291,14 @@ test("on a machine, its agent's own sign-in pays, and a saved model it doesn't l
 	const account: RunAccount = { paying: one.account, machines: one.machines, models: p => modelsAt(one.sources, p) };
 	const place = { machine: MACHINE_ID };
 	const haiku: RunContext = { account: { harness: "claude", model: "anthropic/haiku" } };
-	const run = ran(decideRun(account, haiku, "builder", { place }));
-	assert.deepEqual(
-		[run.agent, run.model, run.payer, run.gaveWay],
-		["claude", null, "machine", { model: "anthropic/haiku" }],
-	);
-	// Chosen on the item, it is refused.
-	refused(decideRun(account, { item: haiku.account }, "builder", { place }), "bad_model", /haiku/);
+	assert.deepEqual(runs(decideRun(account, { account: { harness: "claude" } }, "builder", { place })), [
+		"claude",
+		null,
+		null,
+		"machine",
+	]);
+	for (const context of [haiku, { item: haiku.account }])
+		refused(decideRun(account, context, "builder", { place }), "bad_model", /Haiku.*Pick another model/);
 });
 
 test("out of memory keeps the workspace until the owner approves the size and rate", async () => {
@@ -333,20 +374,17 @@ test("Windlass's plan models are judged against Windlass's own list, not the pla
 });
 
 test("a list not known offers nothing it doesn't name on Hosted; a machine's catalog still being read runs the model as saved", async () => {
-	// OpenCode with no list on Hosted: a saved model gives way to its default only where that is paid the same way.
-	const unlisted = (pays: PayingAccount): RunAccount => ({ paying: pays, machines: [], models: () => ({}) });
+	// OpenCode with no list on Hosted: a saved or chosen model is refused, its default running only with nothing saved.
+	const unlisted: RunAccount = { paying: paying(["openai"], []), machines: [], models: () => ({}) };
 	const gone: RunContext = { repository: { harness: "opencode", model: "openai/gpt-gone" } };
-	const gave = ran(decide(gone, "builder", {}, unlisted(paying(["openai"], []))));
-	assert.deepEqual([gave.model, gave.payer, gave.gaveWay], [null, "key openai", { model: "openai/gpt-gone" }]);
-	assert.equal(
-		gaveWayWords(gave),
-		"openai/gpt-gone can't run on OpenCode here, so it runs its default model, paid the same way.",
-	);
-	// Its default on the OpenAI key, the saved model on the Anthropic one: refused, saying why.
-	const claude: RunContext = { repository: { harness: "opencode", model: "anthropic/claude-gone" } };
-	const both = unlisted(paying(["openai", "anthropic"], []));
-	refused(decide(claude, "builder", {}, both), "bad_model", /isn't offered to OpenCode on Hosted.*isn't paid the way/);
-	refused(decide({ item: gone.repository }, "builder", {}, both), "bad_model", /gpt-gone isn't offered to OpenCode/);
+	for (const context of [gone, { item: gone.repository }])
+		refused(decide(context, "builder", {}, unlisted), "bad_model", /GPT-Gone isn't offered to OpenCode on Hosted/);
+	assert.deepEqual(runs(decide({ repository: { harness: "opencode" } }, "builder", {}, unlisted)), [
+		"opencode",
+		null,
+		null,
+		"key openai",
+	]);
 	// A machine's catalog not read yet: the model runs as saved, and the launch holds it to the catalog once read.
 	const { caseAt, MACHINE_ID } = await import("./resolver-differential/space.js");
 	const { modelsAt } = await import("../server/src/factory/agent-models.js");
@@ -361,5 +399,5 @@ test("a list not known offers nothing it doesn't name on Hosted; a machine's cat
 	};
 	const haiku: RunContext = { account: { harness: "claude", model: "anthropic/haiku" } };
 	const run = ran(decideRun(reading, haiku, "builder", { place: { machine: MACHINE_ID } }));
-	assert.deepEqual([run.agent, run.model, run.payer, run.gaveWay], ["claude", "haiku", "machine", undefined]);
+	assert.deepEqual([run.agent, run.model, run.payer], ["claude", "haiku", "machine"]);
 });

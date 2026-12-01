@@ -13,22 +13,25 @@
  * 3. Spelling follows what pays (`agentModelIds`), never the other way round.
  * 4. What pays is `whatPays` alone, in Pay with's order: a plan the person connected that offers the model pays for it
  *    unless Pay with says otherwise; a key pays only where Pay with lets it, or the model is one no plan of theirs runs.
- * 5. A saved model the agent can't run there runs the default only where the default is paid the same way; a chosen one
- *    never gives way. A list not known offers nothing it doesn't name, except a machine's catalog still being read.
- * 6. The effort goes with the model it was saved beside; a chosen effort the model does not take is refused.
+ * 5. No substitution: a saved or chosen model the agent can't run there is refused, saying to pick another; nothing
+ *    saved runs the agent's default. A list not known offers nothing it doesn't name, except a machine's catalog still
+ *    being read.
+ * 6. The effort goes with the model it was saved beside; an effort the model does not take is refused, saved or chosen.
  */
-import type {
-	DefaultPlace,
-	HarnessId,
-	HostedSize,
-	ItemPlaceDefaults,
-	MachineSummary,
-	PlanProvider,
-	PlanSubtask,
-	RunPayer,
-	SandboxPlace,
+import {
+	PROVIDER_NAMES,
+	type DefaultPlace,
+	type HarnessId,
+	type HostedSize,
+	type ItemPlaceDefaults,
+	type MachineSummary,
+	type PlanProvider,
+	type PlanSubtask,
+	type RunPayer,
+	type SandboxPlace,
 } from "../contract.js";
 import { ITEM_HOSTED_SIZE } from "../contract/hosted-sizes.js";
+import { payWithCause } from "../pay-with.js";
 import { type PayingAccount, type PayingAsk, type Paying, whatPays } from "../paying.js";
 import type { Role } from "../sandbox/availability.js";
 import {
@@ -38,6 +41,7 @@ import {
 	capabilitiesOf,
 	harnessName,
 	machineHarnesses,
+	modelWords,
 	planProviders,
 	providerOf,
 	runnableModelId,
@@ -76,10 +80,9 @@ export interface ResolvedRun {
 	/** Null where payment is not judged (the demo, or an account not read). */
 	payer: RunPayer | null;
 	sources: Record<"place" | "fallback" | "agent" | "model" | "effort" | "size", Source>;
-	/** The saved model that gave way to the agent's default, paid the same way (`gaveWayWords`). */
-	gaveWay?: { model: string; effort?: string };
-	/** Where this is a refusal as a view shows it (`asShown`): why it cannot run. */
+	/** Where this is a refusal as a view shows it (`asShown`): why it cannot run, and its kind. */
 	refused?: string;
+	refusedCode?: RefusalCode;
 }
 export type ActualRun = Omit<ResolvedRun, "size"> & { size: HostedSize | number | null };
 export const runAgent = (run: Pick<ResolvedRun, "agent" | "model" | "effort">) => ({
@@ -104,8 +107,19 @@ export const isRefused = (decision: Decision): decision is RunRefusal => "code" 
 /** A decision as a view or a part's row keeps it: a refusal is the run it was judged for, with why. */
 export function asShown(decision: Decision): ResolvedRun {
 	if (!isRefused(decision)) return decision;
-	const { refused, agent, place, model, sources } = decision;
-	return { place, fallback: "wait", agent, model, effort: null, size: ITEM_HOSTED_SIZE, payer: null, sources, refused };
+	const { refused, code, agent, place, model, sources } = decision;
+	return {
+		place,
+		fallback: "wait",
+		agent,
+		model,
+		effort: null,
+		size: ITEM_HOSTED_SIZE,
+		payer: null,
+		sources,
+		refused,
+		refusedCode: code,
+	};
 }
 
 /** What the account has, as decideRun reads it. */
@@ -176,13 +190,6 @@ export function canonicalLayer({ harness, model, ...rest }: RunSettings): RunSet
 	return { ...rest, ...(harness && { harness }), model: canonicalModelId(model, harness ?? undefined) };
 }
 
-/** The one line for a saved model that gave way: which, and what runs instead. Null where none did. */
-export function gaveWayWords(run: Pick<ResolvedRun, "agent" | "model" | "gaveWay">): string | null {
-	if (!run.gaveWay) return null;
-	const runs = run.model ?? "its default model";
-	return `${run.gaveWay.model} can't run on ${harnessName(run.agent)} here, so it runs ${runs}, paid the same way.`;
-}
-
 /** The payer of `whatPays`'s answer; null where nothing pays. */
 export function payerOfPaying(paying: Paying): RunPayer | null {
 	if ("pays" in paying)
@@ -220,7 +227,8 @@ const byPreference = (room?: (m: MachineSummary) => boolean) => (a: MachineSumma
  * model's vendor comes first wherever the person connected it, unless Pay with says otherwise; under the default ("Plan
  * first, then key", saved or not) the key pays only where no such plan is connected or it does not offer the model: a
  * stopped or switched-off plan refuses; only "If the plan stops, let my key pay" ticked lets the key stand in (decided
- * by the owner, 2026-12-01). `paying` null: payment is not judged.
+ * by the owner, 2026-12-01). "Plan only" and "Key only" hold whatever the model's vendor: a model no plan of the
+ * agent's runs is refused under "Plan only", never put on a key. `paying` null: payment is not judged.
  */
 export function payKindsOf(
 	paying: PayingAccount | null,
@@ -230,11 +238,11 @@ export function payKindsOf(
 	ownList?: readonly string[] | null,
 ): ("plan" | "key")[] {
 	const provider = model ? providerOf(model) : planProviders(agent)[0];
-	const plan = planProviders(agent).find(p => p === provider);
-	if (!plan) return ["key"];
 	const saved = paying?.payWith.find(one => one.harness === agent && one.updatedAt !== null);
 	if (saved?.payWith === "key") return ["key"];
 	if (saved?.payWith === "plan") return ["plan"];
+	const plan = planProviders(agent).find(p => p === provider);
+	if (!plan) return ["key"];
 	if (saved?.payWith === "plan-then-key" && saved.keyIfStopped) return ["plan", "key"];
 	const connected = paying?.plans.find(p => p.provider === plan);
 	if (!connected) return paying ? ["key"] : ["plan", "key"];
@@ -294,7 +302,6 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 	const modelLayer = reviewed ?? nearest("model");
 	const saved = reviewed ? reviewed[1].reviewModel : modelLayer?.[1].model;
 	const target = canonicalModelId(saved);
-	const chosenModel = modelLayer?.[0] === "item";
 	// The effort chosen for this item or part; else the one saved beside the model; else the nearest saved.
 	const effortOf = (s: RunSettings) => (reviewed ? (s.reviewEffort ?? s.effort) : s.effort);
 	const chosenEffort = layers
@@ -318,6 +325,8 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 		effort: effortSource,
 		size: sizeLayer?.[0] ?? "deployment",
 	};
+	// A saved model that no longer runs is one the person picked before: "any more"; one chosen now is just not offered.
+	const anyMore = sources.model === "item" ? "" : " any more";
 	const base = {
 		fallback: fallbackLayer?.[1].placeFallback ?? "wait",
 		size: sizeLayer?.[1].hostedSize ?? ITEM_HOSTED_SIZE,
@@ -350,9 +359,7 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 	const payKinds = (agent: HarnessId, model: string | null, place: DefaultPlace) =>
 		payKindsOf(paying, agent, model, ownList(agent, place));
 
-	type Spelled =
-		| { model: string | null; payer: RunPayer | null; family?: boolean }
-		| { why: string; code: RefusalCode; held?: true };
+	type Spelled = { model: string | null; payer: RunPayer | null } | { why: string; code: RefusalCode; held?: true };
 	/** Whether, under the default Pay with (saved or not, its box unticked), the agent's connected plan is the only payer for `model` (`payKinds`). */
 	const heldToPlan = (agent: HarnessId, model: string | null, place: DefaultPlace) =>
 		!!paying &&
@@ -371,27 +378,57 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 		const unread = listed === undefined ? place !== "hosted" : listed === null || !!list?.standIn;
 		let why: string | null = null;
 		let whyCode: string | undefined;
+		const vendor = model ? providerOf(model) : undefined;
+		const payWith = paying?.payWith.find(one => one.harness === agent && one.updatedAt !== null)?.payWith;
+		/**
+		 * Why one payer refused, held to it (`via`): whatPays then reads Pay with as saved to that payer, so where the
+		 * person saved no such choice its "is set to pay with" (`payWithCause`) is not why; the payer missing is. Any
+		 * other reason (a plan stopped, limited or switched off; nothing linked for the model) is kept. Held to a plan,
+		 * or with no model named, the launch's own sentence (`said`: a plan off, stopped or failed) comes first (`generic`).
+		 */
+		let generic: string | null = null;
+		const whyHeld = (kind: "plan" | "key", paid: Extract<Paying, { refused: string }>): string | null => {
+			const choiceSaid = [payWithCause(agent, kind), payWithCause(agent, kind, vendor)];
+			if (payWith === kind || !choiceSaid.some(said => paid.refused.startsWith(said))) return paid.refused;
+			const what = model ? modelWords(model) : `${harnessName(agent)} ${placeWords(place)}`;
+			const provider = vendor ?? planProviders(agent)[0];
+			const keyWhy =
+				kind === "key" &&
+				provider &&
+				`No working ${PROVIDER_NAMES[provider]} key is linked for ${what}. Add one on Connections, or pick another model.`;
+			// A model of a vendor's named: that vendor's key is why. Else the launch's sentence comes first.
+			if (keyWhy && vendor) return keyWhy;
+			generic ??= keyWhy || `No plan of yours can pay for ${what}. Pick another model, or add a key on Connections.`;
+			return null;
+		};
 		for (const kind of payKinds(agent, model, place)) {
 			let id: string | null = null;
-			let family = false;
 			if (model) {
 				const ids = agentModelIds(agent, model, [kind]);
 				if (!ids.length) continue;
 				if (known) {
 					const runs = runnableModelId(agent, model, { offered: known.models.map(m => m.id), order: [kind] });
 					if (runs === "default") continue;
+					// Claude Code's family name for a full id its list lacks is a spelling of it, not another model.
 					id = runs;
-					family = !ids.includes(runs);
 				} else if (unread) id = ids[0]!;
 				else continue;
 			}
 			const paid = pays(agent, place, id, kind);
-			if (!paid) return { model: id, payer: null, ...(family && { family }) };
+			if (!paid) return { model: id, payer: null };
 			const payer = payerOfPaying(paid);
-			if (payer && (payer === "machine" || payer.startsWith(kind)))
-				return { model: id, payer, ...(family && { family }) };
-			if (!why && "refused" in paid) [why, whyCode] = [paid.refused, paid.code];
+			// Paid as asked: by the machine, or by a plan or key of the model's own vendor (never the ChatGPT plan for a Claude model).
+			if (payer && (payer === "machine" || (payer.startsWith(kind) && (!vendor || payer === `${kind} ${vendor}`))))
+				return { model: id, payer };
+			const heldWhy: string | null = !why && "refused" in paid ? whyHeld(kind, paid) : null;
+			if (heldWhy && "refused" in paid) [why, whyCode] = [heldWhy, paid.code];
 		}
+		// "Plan only" for a model no plan of the agent's runs: Pay with is why, whatever the key would do.
+		if (payWith === "plan" && vendor && !planProviders(agent).some(p => p === vendor))
+			return {
+				why: `${modelWords(model!)} needs a key, and Pay with for ${harnessName(agent)} is “Plan only”. Pick another model, or change Pay with.`,
+				code: "nothing_pays",
+			};
 		// Why, in Pay with's own words for the agent: the launch's sentence.
 		const said = pays(agent, place, model && agentModelIds(agent, model)[0] ? agentModelIds(agent, model)[0]! : null);
 		// Held to its plan only where paying is why: a place that can't run the agent at all holds no other agent back.
@@ -407,19 +444,22 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 				const payer = paid && payerOfPaying(paid);
 				return payer === "machine" || payer === `${kind} ${providerOf(model)}`;
 			});
+		// The reason the payer Pay with lets pay gave, held to it, first; else the launch's own sentence.
+		if (why && !listLacks) return { why, code: "nothing_pays", ...heldBy(whyCode) };
 		if (said && "refused" in said && !listLacks)
 			return { why: said.refused, code: "nothing_pays", ...heldBy(said.code) };
+		if (generic && !listLacks) return { why: generic, code: "nothing_pays", ...heldBy(undefined) };
 		if (listed && "none" in listed)
 			return { why: `${harnessName(agent)} has no model to run ${placeWords(place)}.`, code: "nothing_pays" };
 		if (model && !agentModelIds(agent, model).length)
 			return {
-				why: `${harnessName(agent)} can't run ${model}. Pick a model ${harnessName(agent)} runs, or another agent.`,
+				why: `${harnessName(agent)} can't run ${modelWords(model)}. Pick another model or agent.`,
 				code: "bad_model",
 			};
-		if (why && !listLacks) return { why, code: "nothing_pays", ...heldBy(whyCode) };
 		return {
-			// Named as the agent names it where it has one name for it (Claude Code's `opus`), as its list there would.
-			why: `${spelledOnce(agent, model) ?? "Its default model"} isn't offered to ${harnessName(agent)} ${placeWords(place)}. Pick a model it lists there.`,
+			why: model
+				? `${modelWords(model)} isn't offered to ${harnessName(agent)} ${placeWords(place)}${anyMore}. Pick another model.`
+				: `${harnessName(agent)} has no default model ${placeWords(place)}. Pick a model.`,
 			code: "bad_model",
 		};
 	};
@@ -433,8 +473,8 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 		return spell(agent, place, canonicalModelId(list?.defaultModel, agent));
 	};
 
-	/** The run of `agent` at `place`, or why not. */
-	const runOf = (agent: HarnessId, place: DefaultPlace, mayGiveWay: boolean): Decision => {
+	/** The run of `agent` at `place`, or why not. A model saved or chosen runs as it is or not at all (rule 5). */
+	const runOf = (agent: HarnessId, place: DefaultPlace): Decision => {
 		const refusal = (refused: string, code: RefusalCode): RunRefusal => ({
 			refused,
 			code,
@@ -443,75 +483,25 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 			model: saved ?? null,
 			sources,
 		});
-		const list = runnable(account.models(place)[agent]);
-		let found = target ? spell(agent, place, target) : byDefault(agent, place);
-		let gaveWay: ResolvedRun["gaveWay"];
-		let runsEffort = effort;
+		const found = target ? spell(agent, place, target) : byDefault(agent, place);
 		if ("why" in found) {
 			if (found.held) held.add(agent);
-			if (!target || chosenModel || !mayGiveWay) return refusal(found.why, found.code);
-			// A saved model gives way to the default only where the default is paid as the saved model would be.
-			const would = wouldPay(place);
-			const instead = byDefault(agent, place);
-			// Where what pays is not judged (the demo), only the list is, and the default runs.
-			if (!("why" in instead) && (!paying || (would !== null && instead.payer === would))) {
-				gaveWay = { model: saved! };
-				found = instead;
-				if (!chosenEffort) runsEffort = null;
-			} else
-				return refusal(
-					`${found.why}${would === null ? "" : ` ${harnessName(agent)}'s default here isn't paid the way ${saved} would be, so it doesn't run in its place.`}`,
-					found.code,
-				);
+			return refusal(found.why, found.code);
 		}
-		if (found.family && !gaveWay) gaveWay = { model: saved! };
-		if (runsEffort) {
-			const fits = takes(list, found.model, runsEffort, agent !== DEFAULT_AGENT);
-			if (fits === false) {
-				if (chosenEffort)
-					return refusal(
-						`${found.model ?? "Its default model"} doesn't take the effort ${runsEffort}. Pick another effort or model.`,
-						"bad_effort",
-					);
-				runsEffort = null;
-			}
-		}
+		if (effort && takes(runnable(account.models(place)[agent]), found.model, effort, agent !== DEFAULT_AGENT) === false)
+			return refusal(
+				`${found.model ? modelWords(found.model) : `${harnessName(agent)}'s default model`} doesn't take ${effort} effort. Pick another effort.`,
+				"bad_effort",
+			);
 		return {
 			...base,
 			place,
 			agent,
 			model: found.model,
-			effort: runsEffort,
+			effort,
 			payer: found.payer,
-			sources: { ...sources, effort: runsEffort ? sources.effort : "deployment" },
-			...(gaveWay && { gaveWay }),
+			sources,
 		};
-	};
-	/** What would pay for the saved model as Pay with orders it, whether or not the place lists it. */
-	const payerOfSaved = (agent: HarnessId, place: DefaultPlace, model: string): RunPayer | null => {
-		for (const kind of payKinds(agent, model, place)) {
-			const id = agentModelIds(agent, model, [kind])[0];
-			if (!id) continue;
-			const paid = pays(agent, place, id, kind);
-			const payer = paid && payerOfPaying(paid);
-			if (payer && (payer === "machine" || payer.startsWith(kind))) return payer;
-		}
-		return null;
-	};
-
-	/**
-	 * What would pay for the saved model at a place: as the first agent to try that something pays for it would be
-	 * paid, never as another agent would pay for it (a plan model is the plan's, whichever agent gives way).
-	 */
-	const paidAs = new Map<string, RunPayer | null>();
-	const wouldPay = (place: DefaultPlace): RunPayer | null => {
-		const key = JSON.stringify(place);
-		if (!paidAs.has(key))
-			paidAs.set(
-				key,
-				agentsAt().reduce<RunPayer | null>((found, agent) => found ?? payerOfSaved(agent, place, target!), null),
-			);
-		return paidAs.get(key)!;
 	};
 
 	/** The agents to try at a place, in order. */
@@ -532,44 +522,32 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 		return ["hosted", ...machines];
 	};
 
-	// Where the agent is not fixed, one that runs the saved model as saved comes before one whose default runs instead.
 	const agents = agentsAt();
-	const passes = agents.length > 1 && target && !chosenModel ? [false, true] : [true];
 	// An agent whose connected plan cannot pay now, with no Pay with saved, is refused, and no other agent runs in its
 	// place on another payer (decided by the owner, 2026-12-01): the person is told and chooses.
 	const held = new Set<HarnessId>();
 	let first: RunRefusal | undefined;
 	let blocked: RunRefusal | undefined;
-	/**
-	 * Where no agent runs the saved model as saved, the agent is the one with no model saved would run: the first whose
-	 * default something pays for here (Windlass first). Only its default may give way; no other agent is tried in its
-	 * place.
-	 */
-	const givingWay = (place: DefaultPlace) => agents.filter(agent => !("why" in byDefault(agent, place))).slice(0, 1);
 	places: for (const place of placesToTry())
-		for (const mayGiveWay of passes)
-			for (const agent of mayGiveWay && passes.length > 1 ? givingWay(place) : agents) {
-				const decided = runOf(agent, place, mayGiveWay);
-				if (!isRefused(decided)) return decided;
-				// A chosen effort the model does not take is refused, not moved to another agent.
-				if (decided.code === "bad_effort") return decided;
-				first ??= decided;
-				if (held.has(agent) && agents.length > 1) {
-					blocked ??= decided;
-					continue places;
-				}
+		for (const agent of agents) {
+			const decided = runOf(agent, place);
+			if (!isRefused(decided)) return decided;
+			// An effort the model does not take is refused, not moved to another agent.
+			if (decided.code === "bad_effort") return decided;
+			first ??= decided;
+			if (held.has(agent) && agents.length > 1) {
+				blocked ??= decided;
+				continue places;
 			}
+		}
 	if (blocked) return blocked;
-	// No agent the person linked runs the saved model here: say that first, then why the first agent does not.
-	if (agents.length > 1 && target && first)
-		return { ...first, refused: `No agent you linked runs ${saved} ${placeWords(first.place)}. ${first.refused}` };
+	// No agent runs the model here: one sentence, with no agent named, as the person chose none.
+	if (agents.length > 1 && target && first?.code === "bad_model")
+		return {
+			...first,
+			refused: `${modelWords(target)} isn't offered ${placeWords(first.place)}${anyMore}. Pick another model.`,
+		};
 	return first!;
-}
-
-/** The agent's one name for a canonical model; the canonical id where it has two (Windlass's plan and key) or none. */
-function spelledOnce(agent: HarnessId, model: string | null): string | null {
-	const ids = agentModelIds(agent, model);
-	return ids.length === 1 ? ids[0]! : model;
 }
 
 function placeWords(place: DefaultPlace): string {

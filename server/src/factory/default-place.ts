@@ -6,22 +6,9 @@ import {
 	type SandboxPlace,
 } from "../contract.js";
 import { type Code, availability, refusalText } from "../sandbox/availability.js";
-import { DEFAULT_AGENT, knownHarness } from "../sandbox/harnesses.js";
+import { knownHarness } from "../sandbox/harnesses.js";
 import type { ResolvedRun } from "./decide-run.js";
 import { machineSlots, runnerProblem } from "./placement.js";
-
-/** The place, agent and fallback the nearest saved layer names, where one names any. */
-export function savedPlace(
-	repo?: ItemPlaceDefaults | null,
-	account?: ItemPlaceDefaults | null,
-): ItemPlaceDefaults | undefined {
-	if (!repo?.place && !account?.place && !repo?.harness && !account?.harness) return;
-	return {
-		place: repo?.place ?? account?.place ?? "hosted",
-		harness: repo?.harness ?? account?.harness ?? null,
-		placeFallback: repo?.placeFallback ?? account?.placeFallback ?? "wait",
-	};
-}
 
 export function placeMachines(place: ItemPlaceDefaults["place"], machines: readonly MachineSummary[]) {
 	if (place === "any-machine") return machines;
@@ -87,13 +74,6 @@ export interface DefaultDestination {
 	harness: HarnessId;
 	wait?: string;
 	refusal?: { code: "bad_input"; message: string };
-}
-
-export function resolveDefaultPlace(
-	defaults: ItemPlaceDefaults,
-	machines: readonly MachineSummary[],
-): DefaultDestination {
-	return checkRunPlace({ place: defaults.place ?? "hosted", agent: defaults.harness ?? DEFAULT_AGENT }, machines);
 }
 
 /**

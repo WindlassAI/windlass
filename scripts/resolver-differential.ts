@@ -1,14 +1,15 @@
 // cd server && npx tsx ../scripts/resolver-differential.ts
 //
-// decideRun against what main did: for a fixed sample of cases (what an account connected, what it saved and chose,
-// the role, the place) the run decideRun gives and what it is refused for, compared with the same frozen from main.
-// Behaviour may differ wherever the run rules say so; money may not: every difference is reported by its kind, and
-// any that breaks a money invariant fails (classes.ts).
+// decideRun held to the run rules' money invariants: for a fixed sample of cases (what an account connected, what it
+// saved and chose, the role, the place) the run decideRun gives or what it is refused for, each outcome checked
+// directly (classes.ts: the payer is one Pay with allows, a plan that can't pay never lets a key pay unless chosen, the
+// model is exactly the saved or chosen one, "Plan only" and "Key only" hold). Any breach fails. The differences from
+// the outcomes frozen from main are reported by kind, as information only: behaviour may differ where the rules say so.
 //
 // What is where (scripts/resolver-differential/):
 // - space.ts     the cases: the dimensions, the sample, each case in words;
 // - launch.ts    what happens to a case: decideRun for its role, the item's builder first, as launched or refused;
-// - classes.ts   the kinds of difference, and the money invariants;
+// - classes.ts   the money invariants, and the kinds of difference;
 // - before.json.gz, before.json   the frozen outcomes, and what they were frozen from.
 //
 // "Before" is data, not code: an outcome per case, as the tree gave it at the commit before.json names. It is frozen
@@ -21,9 +22,18 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { compare, report } from "./resolver-differential/classes.js";
+import { compare, report, reportViolations } from "./resolver-differential/classes.js";
 import { type Outcome, decode, encode, outcomeOf } from "./resolver-differential/launch.js";
-import { type Case, SAMPLE, SPACE_HASH, TOTAL, caseOf, uncoveredPairs } from "./resolver-differential/space.js";
+import {
+	type Case,
+	EXTRA_SAMPLE,
+	SAMPLE,
+	SPACE_HASH,
+	TOTAL,
+	caseOf,
+	extraCaseOf,
+	uncoveredPairs,
+} from "./resolver-differential/space.js";
 
 const DATA = fileURLToPath(new URL("./resolver-differential/before.json.gz", import.meta.url));
 const MANIFEST = fileURLToPath(new URL("./resolver-differential/before.json", import.meta.url));
@@ -91,10 +101,20 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 
 const differences = compare(cases, before, after, encode);
 console.log(
-	`${SAMPLE} of ${TOTAL} cases, frozen from ${manifest.frozenFrom.slice(0, 8)}: ${differences.length} differ (${((Date.now() - started) / 1000).toFixed(0)} s)`,
+	`${SAMPLE} of ${TOTAL} cases, frozen from ${manifest.frozenFrom.slice(0, 8)}: ${differences.length} differ (information only)`,
 );
 console.log(`  after: ${JSON.stringify(tally(after))}`);
 const examples = Number(process.env.WLP_DIFF_EXAMPLES ?? 1);
-const failed = report(differences, line => console.log(line), examples);
-assert.ok(!failed, "a difference breaks a money invariant");
-console.log("ok  no difference from the frozen outcomes breaks a money invariant");
+report(differences, line => console.log(line), examples);
+
+// The invariants, on every outcome: the frozen sample's, and a walk over what the frozen space predates.
+const extra = Array.from({ length: EXTRA_SAMPLE }, (_, n) => extraCaseOf(n));
+const all = [...cases, ...extra];
+console.log(`invariants on ${all.length} outcomes (${EXTRA_SAMPLE} beyond the frozen space):`);
+const counts = reportViolations(all, [...after, ...extra.map(one => outcomeOf(one))], line => console.log(line));
+console.log(`  violations by invariant: ${JSON.stringify(counts)} (${((Date.now() - started) / 1000).toFixed(0)} s)`);
+assert.ok(
+	Object.values(counts).every(n => n === 0),
+	"an outcome breaks a money invariant",
+);
+console.log("ok  no outcome breaks a money invariant");

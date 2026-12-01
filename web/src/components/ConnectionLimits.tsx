@@ -46,13 +46,20 @@ export function LimitCards({
 	return plans.map(provider => {
 		const onPlan = rows.filter(row => row.provider === provider);
 		const plan = onPlan.find(row => row.plan)?.plan;
+		const stopped = plan ? undefined : onPlan.find(row => row.stopped)?.stopped;
 		const key = onPlan.find(row => row.key)?.key;
 		return (
 			<section key={provider} className="conn-pay-plan" aria-label={PLAN_NAMES[provider]}>
 				<header className="conn-pay-head">
 					<h3 className="conn-limit-name">{PLAN_NAMES[provider]}</h3>
 					<p className="conn-pay-what">
-						<span>{plan ? (plan.account ?? "Connected") : "Not connected"}</span>
+						<span>
+							{plan
+								? (plan.account ?? "Connected")
+								: stopped
+									? `${stopped.account ? `${stopped.account} · ` : ""}Can't pay now`
+									: "Not connected"}
+						</span>
 						{key ? <span>{`${SOURCE_NAMES[provider]} key …${key.last4}`}</span> : null}
 					</p>
 				</header>

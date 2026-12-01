@@ -135,7 +135,7 @@ for (const previouslyMigrated of [false, true])
 		}
 		await saveDefaults(db, "github:1", "", { model: "changed" }, 40);
 		assert.deepEqual((await readDefaults(db, "github:1")).previousStartPlace, startNow);
-		const keep = cleanDefaults({ startPlace: { kind: "hosted" } }, { models: [] } as never);
+		const keep = cleanDefaults({ startPlace: { kind: "hosted" } }, { models: () => [], efforts: () => [] });
 		await saveDefaults(db, "github:1", "", keep, 41);
 		await userSchema.onMigrate(db as never);
 		assert.equal((await readDefaults(db, "github:1")).previousStartPlace, undefined);

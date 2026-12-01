@@ -994,7 +994,7 @@ describe("what the start composer starts on", () => {
 	it("puts the account's saved default before the newest agent's, and the repository's before the account's", async () => {
 		await show({
 			before: async mock => (
-				await lastOnNas(mock), void (await mock.user(ada).saveAccountDefaults({ model: "gpt-6.1-sol" }))
+				await lastOnNas(mock), void (await mock.user(ada).saveAccountDefaults({ model: "openai/gpt-6.1-sol" }))
 			),
 		});
 		created = [];
@@ -1009,7 +1009,7 @@ describe("what the start composer starts on", () => {
 		// Opened from acme/harbor's page: its saved defaults come first.
 		await show({
 			repositoryId: 7101,
-			before: async mock => void (await mock.user(ada).saveAccountDefaults({ model: "gpt-6.1-sol" })),
+			before: async mock => void (await mock.user(ada).saveAccountDefaults({ model: "openai/gpt-6.1-sol" })),
 		});
 		write("Look around");
 		await enter();
@@ -1211,8 +1211,9 @@ it("opens an item's repository placement in the composer and honors an explicit 
 	// Claude Code plans the item it builds: hosted, with nothing to pay for it, the item is refused when filed.
 	await launchMenu("File as a draft");
 	await settle();
+	// The form judges Hosted's launch check as the server does (its hosted profile), so it says the launch's sentence.
 	expect(host.querySelector(".start-item")?.textContent).toContain(
-		"Connect your Claude plan or add an Anthropic key on Connections to run Claude Code here.",
+		"Nothing connected can pay for Claude Code on Hosted. Connect a plan or add a key on Connections.",
 	);
 	expect((await user.listItems()).find(i => i.title === "Check  hosted placement")).toBeUndefined();
 	await user.saveModelProvider({ provider: "anthropic", key: `sk-ant-api03-${"x".repeat(32)}` });

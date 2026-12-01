@@ -79,7 +79,7 @@ export interface SessionCreateInput {
 	createdAt: number;
 	/**
 	 * Set for a work item's session: its prompts come from that item (session-inbox.ts). Absent: a person's.
-	 * `signIn`: how the machine's agent signed in when the item was filed, where that counts its tokens (harnesses.ts, `itemTokensOf`).
+	 * `signIn`: how the machine's agent signed in when the item was filed, where that counts its tokens for a turn whose credential does not say what paid (harnesses.ts, `paidPerToken`).
 	 */
 	origin?: {
 		kind: "item";
@@ -312,7 +312,14 @@ export interface UserInternal {
 		model: string;
 		keyOnce?: boolean;
 		machine?: boolean;
+		/** What the session's own record says pays (`SessionMeta.payer`); null: none. Absent: the index's copy. */
+		payer?: import("../contract.js").RunPayer | null;
 	}): Promise<import("./user-payer.js").PayerAnswer | null>;
+	/** decideRun again for a session whose model the person switches: the payer of its turns from then, or the refusal. */
+	internalSwitchedRun(input: {
+		sessionId: string;
+		model: string;
+	}): Promise<{ payer: import("../contract.js").RunPayer | null; model: string | null }>;
 
 	/** `key`: the repository's `repoKey` (GitHub's bare id still reads as its key). */
 	internalRepositoryAutonomy(key: string | GithubId): Promise<RepositoryAutonomy>;
@@ -341,6 +348,7 @@ export interface UserInternal {
 	internalAcquireRun(
 		sessionId: string,
 		model?: string,
+		planPaid?: boolean,
 	): Promise<{
 		dailyTokenWait?: string;
 		ok: boolean;

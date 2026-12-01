@@ -145,6 +145,7 @@ import {
 	type MachineHostUpdate,
 	type SavedRepository,
 	type RepositoryStage,
+	type RunPayer,
 	type SessionSummary,
 	type UsageNumbers,
 	type UserProfile,
@@ -292,6 +293,7 @@ import {
 	type DefaultsChange,
 	DefaultsProblem,
 	cleanDefaults,
+	savedModels,
 	repositoryDefaultsLog,
 	readAccountDefaults,
 	saveAccountDefaults,
@@ -481,6 +483,8 @@ async function storeSession(c: UserCtx, summary: SessionSummary, submission: Sub
 async function storeReport(c: UserCtx, summary: SessionSummary, checkedAt = 0): Promise<void> {
 	const known = c.vars.sessions.get(summary.id);
 	if (!known || summary.turns < known.turns) return;
+	// The payer decided at launch stays with the session: a report from a session that does not say it keeps it.
+	if (!summary.payer && known.payer) summary = { ...summary, payer: known.payer };
 	const until = c.vars.launchUntil.get(summary.id);
 	if (until !== undefined && until > checkedAt && summary.turns === known.turns) {
 		summary = { ...summary, status: "starting" };
@@ -1786,15 +1790,25 @@ interface EnvironmentCtx extends CreateCtx {
 	};
 }
 
+/**
+ * A save of run defaults, judged as the layer's picker lists: a model only where decideRun runs it as this layer's
+ * choice (`savedModels`), over the account's defaults and, for a repository (`project`), its own.
+ */
 async function cleanRunDefaults(
 	c: CreateCtx,
 	input: AccountDefaultsPatch | RepositoryDefaultsPatch,
 	profile: UserProfile,
+	project?: string,
 ) {
 	const layer = await getLayer();
+	const [account, repository, runs] = await Promise.all([
+		readAccountDefaults(c.db),
+		project ? readDefaults(c.db, project) : undefined,
+		runAccount(c, profile.demo),
+	]);
 	return cleanDefaults(
 		input,
-		await modelsOf(c, profile.demo),
+		savedModels(runs, { account, repository }, project ? "repository" : "account"),
 		sizesOf(c, layer).map(size => size.id),
 		itemMachines(c.vars.machines),
 	);
@@ -2149,6 +2163,40 @@ async function runAccount(c: CreateCtx, demo: boolean): Promise<RunAccount> {
 			...(typeof place === "object" && catalogs[place.machine]),
 		}),
 	};
+}
+
+/**
+ * A session's run once the person switches its model (agent-session.ts `startPrompt`): decideRun again, on the
+ * session's agent and place with the new model as the one chosen, so its payer is decided as a launch's is; or the
+ * refusal, which names what to change. The session records the payer with the turn it starts.
+ */
+async function switchedRun(
+	c: CreateCtx,
+	session: SessionSummary,
+	model: string,
+): Promise<{ payer: RunPayer | null; model: string | null }> {
+	return switchedDecision(await runAccount(c, c.vars.profile?.demo === true), session, model);
+}
+
+/** `switchedRun` with the account read: the run decideRun gives the session's agent and place on `model`. */
+export function switchedDecision(
+	account: RunAccount,
+	session: Pick<SessionSummary, "harness" | "place">,
+	model: string,
+): { payer: RunPayer | null; model: string | null } {
+	const agent = session.harness;
+	if (!agent) throw new UserError("This agent's model can't be changed.", { code: "bad_model" });
+	const decision = decideRun(account, { item: canonicalLayer({ harness: agent, model }) }, "session", {
+		agent,
+		place: runPlace(session.place),
+	});
+	// As the launch says it: a model a machine agent's reported list lacks is bad input.
+	if (isRefused(decision) && decision.code === "bad_model" && machineHarness(agent) && session.place.kind === "machine")
+		throw new UserError(decision.refused, { code: "bad_input" });
+	const run = decidedOrThrow(decision);
+	if (run.agent !== agent)
+		throw new UserError("This model runs on another agent: start a new session for it.", { code: "bad_model" });
+	return { payer: run.payer, model: run.model };
 }
 
 /**
@@ -2722,7 +2770,8 @@ export const user = actor({
 			requireServiceFor(c, "call");
 			// The session can already be out of the index while its deletion settles its last receipt.
 			const inserted = await recordTurnTokens(c.db, input.sessionId, input.receipt);
-			if (!input.receipt.key) {
+			// A plan's turn, of any agent, spends the daily allowance (`recordTurnTokens`); a key's does not.
+			if (!input.receipt.key || input.receipt.key.plan) {
 				const { at } = input.receipt;
 				c.vars.usage.noteModelTokens(at, await tokensOn(c.db, at));
 				if (inserted && accountTokenWait(c)) queueChanged(c);
@@ -4215,7 +4264,7 @@ export const user = actor({
 			if (input.offer !== undefined) return (await repoPolicy(c, project, false, null, input)).defaults;
 			let change: DefaultsChange;
 			try {
-				change = await cleanRunDefaults(c, input, profile);
+				change = await cleanRunDefaults(c, input, profile, project);
 				if (change.screenshots === true && !config.factory.screenshots)
 					throw new DefaultsProblem(
 						"bad_input",
@@ -4472,10 +4521,21 @@ export const user = actor({
 		/** Pay with at a turn's start (user-payer.ts); null for a turn the rule does not decide. */
 		internalTurnPayer: async (
 			c,
-			input: { sessionId: string; model: string; keyOnce?: boolean; machine?: boolean },
+			input: { sessionId: string; model: string; keyOnce?: boolean; machine?: boolean; payer?: RunPayer | null },
 		): Promise<PayerAnswer | null> => {
 			requireServiceFor(c, "call");
-			return turnPayer(c, input.sessionId, input.model, input.keyOnce === true, input.machine === true);
+			return turnPayer(c, input.sessionId, input.model, input.keyOnce === true, input.machine === true, input.payer);
+		},
+		/** The session's run with the model the person switched to (`switchedRun`): its payer, or the refusal. */
+		internalSwitchedRun: async (
+			c,
+			input: { sessionId: string; model: string },
+		): Promise<{ payer: RunPayer | null; model: string | null }> => {
+			requireServiceFor(c, "call");
+			const session = c.vars.sessions.get(input.sessionId);
+			if (!session || typeof input.model !== "string" || !input.model)
+				throw new UserError("That agent does not exist.", { code: "session_not_found" });
+			return switchedRun(c, session, input.model);
 		},
 		/** What a plan's relay saw the provider say of it (credentials/plan-health.ts), while it is at `generation`. */
 		internalObservePlan: async (c, provider: PlanProvider, generation: string, seen: RelaySeen): Promise<void> => {
@@ -4740,6 +4800,8 @@ export const user = actor({
 			c,
 			sessionId: string,
 			model?: string,
+			/** Whether a plan pays for this turn (the turn's credential): only then does the daily allowance apply. */
+			planPaid?: boolean,
 		): Promise<{
 			dailyTokenWait?: string;
 			ok: boolean;
@@ -4787,7 +4849,7 @@ export const user = actor({
 			// cannot start its next turn until we answer, so this is its actual starting count.
 			const own =
 				asking && hostedLimitsApply(asking.place) ? await sessionActor(c, uid, sessionId).internalSummary() : null;
-			const tokenWait = asking && paidByPlan(asking.payer) ? accountTokenWait(c) : null;
+			const tokenWait = asking && (planPaid ?? paidByPlan(asking.payer)) ? accountTokenWait(c) : null;
 			// From here to the `set` nothing is awaited: the count and the claim are one step.
 			const entry = c.vars.sessions.get(sessionId);
 			if (!entry) return { ok: false, running: others().length, known: false, until: null, claim: null };

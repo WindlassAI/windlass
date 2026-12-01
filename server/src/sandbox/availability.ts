@@ -233,7 +233,11 @@ interface Words {
  * leaves nothing, or its plan stopped working (`stopped`, naming the plan).
  */
 /** `keyed`: a key of the plan's provider is saved, so the fix is letting it pay (`letKeyPay`), not adding one. */
-type Cause = { payWith: "plan" | "key" } | { stopped: string; keyed?: true } | { held: string; keyed?: true };
+/** `key`: under "Key only", the vendor of the model a key would pay for. */
+type Cause =
+	| { payWith: "plan" | "key"; key?: ModelProvider }
+	| { stopped: string; keyed?: true }
+	| { held: string; keyed?: true };
 
 /**
  * What could pay for Windlass that does not now: whether a ChatGPT plan may pay here, whether there are keys, whether
@@ -265,7 +269,7 @@ const connect = (on: OnPage): Fix => ({ text: payWithHint(on), where: "connectio
 /** The cause in words, the same the turn says (pay-with.ts `payWithCause`, `payWithChange`, `decidePayer`). */
 const causeSays = (w: Words, cause: Cause) =>
 	"payWith" in cause
-		? payWithCause(w.id, cause.payWith)
+		? payWithCause(w.id, cause.payWith, cause.key)
 		: "stopped" in cause
 			? planStopped(cause.stopped)
 			: `Your ${cause.held} can't pay here now: its last check failed, or plans are off for your account.`;
@@ -463,7 +467,10 @@ function windlassPayer(credentials: Credentials, model: string | undefined): Ref
 	if (narrowed)
 		return {
 			code: "nothing_pays",
-			cause: stopped && narrowed === "plan" ? { stopped: PLAN_NAMES.openai } : { payWith: narrowed },
+			cause:
+				stopped && narrowed === "plan"
+					? { stopped: PLAN_NAMES.openai }
+					: { payWith: narrowed, ...(narrowed === "key" && providerOf(model) && { key: providerOf(model) }) },
 		};
 	const unpaid: Unpaid = {
 		planMay: credentials.chatgptMay ?? true,

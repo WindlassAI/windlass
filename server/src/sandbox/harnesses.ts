@@ -220,7 +220,7 @@ export interface AcpProfile {
 	 * How a work item counts the tokens this agent reports. "budget": against the item's token budget (an
 	 * API key, billed by token). "subscription": shown, never counted, since a subscription is not billed by
 	 * token; the item's turns and active time bound it instead. "sign-in": by the machine's sign-in method,
-	 * kept on the item when it is filed (`itemTokensOf`).
+	 * kept on the item when it is filed. A turn whose payer is known counts by it instead (`paidPerToken`).
 	 */
 	itemTokens: "budget" | "subscription" | "sign-in";
 	/** With `itemTokens` "sign-in": the methods a work item may be filed with. The machine reports which it has. */
@@ -1323,3 +1323,27 @@ export function itemSignInMessage(
 
 /** The agents on the account's own model list, wherever they run (their record's `models`): Windlass. */
 export const ACCOUNT_AGENTS: readonly HarnessId[] = HARNESS_IDS.filter(id => capabilitiesOf(id).models === "account");
+
+const MODEL_WORDS_UPPER = new Set(["oss", "gpt", "glm"]);
+
+/** A model id in words: "anthropic/claude-haiku-5-5" is "Claude Haiku 5.5", "gpt-6.1-sol" "GPT-6.1 Sol". */
+export function modelWords(id: string): string {
+	const slug = (id.split("/").at(-1) ?? id).replace(/-(\d{8}|\d{4}-\d{2}-\d{2})$/, "");
+	const parts: string[] = [];
+	for (const part of slug.split("-")) {
+		const last = parts.at(-1);
+		if (/^\d+$/.test(part) && last !== undefined && /^\d+(\.\d+)?$/.test(last))
+			parts[parts.length - 1] = `${last}.${part}`;
+		else parts.push(part);
+	}
+	const words = parts.map(part =>
+		MODEL_WORDS_UPPER.has(part)
+			? part.toUpperCase()
+			: /^o\d/.test(part)
+				? part
+				: part.charAt(0).toUpperCase() + part.slice(1),
+	);
+	// "GPT-6.1", as OpenAI writes it.
+	if (words[0] === "GPT" && words.length > 1) words.splice(0, 2, `GPT-${words[1]}`);
+	return words.join(" ");
+}
