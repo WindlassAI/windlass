@@ -123,7 +123,7 @@ it.each(["claude", "opencode", "codex"] as const)(
 				? ["Container access"]
 				: harness === "claude"
 					? ["Manual", "Accept edits", "Plan", "Auto", "Bypass permissions"]
-					: ["build", "plan"];
+					: ["build", "full", "plan"];
 		expect(host.querySelector("#panel-session")?.textContent).toContain("no turns yet");
 		if (harness === "codex") {
 			expect(host.querySelector(".composer-selects")?.textContent).toContain("6.2 Sol");
@@ -302,6 +302,29 @@ describe("an agent's mode on its page", () => {
 		expect(host.querySelector("#panel-sandbox")?.closest("section")?.querySelector(".facts")?.textContent).toContain(
 			"approvalPlanPlan the work before editing.",
 		);
+	});
+
+	it("has OpenCode's picker on Full, lists what each mode asks about, and takes Build", async () => {
+		await open({ harness: "opencode" });
+		expect(picker()?.dataset.value).toBe("full");
+		expect(panelMode()).toBe("full");
+		await act(async () => picker()?.click());
+		expect(
+			[...document.querySelectorAll('.ui-pop [role="menuitemradio"]')].map(option => [
+				option.querySelector(".ui-item-label")?.textContent,
+				(option as HTMLElement).title,
+			]),
+		).toEqual([
+			["build", "Asks before commands and edits."],
+			["full", "Runs and edits without asking."],
+			["plan", "Plan mode. Disallows all edit tools."],
+		]);
+		await act(async () => picker()?.click());
+		await pick("build");
+		await wait(2);
+		expect(picker()?.dataset.value).toBe("build");
+		expect(picker()?.textContent).toBe("build");
+		expect(panelMode()).toBe("build");
 	});
 
 	it("follows the mode Claude Code changes itself: a current_mode_update in the turn moves the picker and the panel", async () => {

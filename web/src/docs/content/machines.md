@@ -425,7 +425,7 @@ docker exec windlass-runner windlass-runner logout opencode
 
 Connect a plan once with `npx @windlassai/cli connect claude` or `npx @windlassai/cli connect codex`, and every machine of yours can use it. For each turn the plan pays for, the runner starts a relay container on the machine, `wlp-plan-relay-<sandbox>`. The platform hands it the plan's token at the turn's start, and a fresh one before a ChatGPT token expires. The token stays in the relay's memory: it is never written to the machine's disk, a volume or the agent's container. The agent gets the relay's address, `http://127.0.0.1:17893`, and a placeholder that works only for that turn. When the turn ends, the relay and its token are gone.
 
-- **Windlass** pays for its ChatGPT models with your ChatGPT plan.
+- **Windlass** uses your ChatGPT plan or your Settings keys, as **Connections → Pay with** says.
 - **Claude Code and Codex** follow **Connections → Pay with**, as hosted agents do: the plan, your key, or the plan and then your key, and what to do when the plan reaches its limit.
 
 ## The Windlass model relay

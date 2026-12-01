@@ -227,8 +227,7 @@ It is the same program as in a microVM, `sandbox/relay/plan.cjs`, with the same 
   `WLP_MODEL_RELAY_TURN_REQUESTS` (the `planRelay` operation's `requestLimit`), as a microVM's relay does without the
   platform counting for it, and answers 429 past it. The count lives with the relay, so a taken-up turn keeps it.
 
-Who pays on a machine: Windlass's unqualified models pin the ChatGPT plan (`machineChatgptPlan` in
-`server/src/actors/agent-session.ts`); Claude Code and Codex follow Pay with as hosted turns do (`machinePaysWith`,
+Who pays on a machine: Windlass, Claude Code and Codex follow Pay with as hosted turns do (`machinePaysWith`,
 `internalTurnPayer` with `machine`), unless Claude Code's own login is kept on the machine
 (`windlass-runner login claude`), which then wins. Codex has no login of its own on a machine. A Claude plan stays
 behind `WLP_PLAN_USERS` on machines; the ChatGPT plan does not (`planAllowed` in `server/src/credentials/plans.ts`).

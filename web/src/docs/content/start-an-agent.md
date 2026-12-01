@@ -59,7 +59,9 @@ There are four agents, each shown by its own logo. The row of logos at the top o
 
 The agent menu explains what to connect for a disabled agent. The platform runs the repository’s matching saved checks after either agent changes files. The **agent** menu groups the models under each agent's name, with its sign-in state. An agent offered only on another machine of yours says "choose that machine first". For OpenCode on a machine, **Sign-in command** shows the command that signs it in there.
 
-On machines with the updated runner, Claude Code reads the repository’s `CLAUDE.md` and `.claude/` settings, skills and commands. New sandboxes start with bundled skills such as `/deep-research`, the plugin-authoring plugin, dynamic workflows and account skill and plugin sync turned off. The built-in tools for code-review findings and loop wakeups are disabled. Claude uses shorter tool descriptions and keeps the platform tools and their usual approvals.
+Claude Code runs a repository’s own hooks and its bundled skills, except in reviews and in a session that holds an MCP server of yours set to ask first.
+
+On machines with the updated runner, Claude Code reads the repository’s `CLAUDE.md` and `.claude/` settings, skills, commands and hooks, and has its bundled skills, such as `/simplify` and `/code-review`. A repository’s hooks run in the sandbox as the agent’s commands do, in work items too. A review runs none: a hook on the builder’s branch would be the builder’s code deciding what its reviewer runs or files. A hook can also answer Claude Code’s permission questions, so a session that has one of your MCP servers set to ask first runs none either. Three things stay off. Dynamic workflows run in the background, and a turn’s process ends with the turn. Skills and plugins from your Claude.ai account are not synced, because your Claude sign-in never enters the sandbox. The built-in tools for code-review findings and loop wakeups are disabled: a session has nowhere to show the first, and nothing would fire the second. Claude uses shorter tool descriptions and keeps the platform tools and their usual approvals. A machine with an older runner runs no hooks and has no bundled skills.
 
 See [Agents on your machine](/docs/machines#agents-on-your-machine) to set them up.
 
@@ -98,7 +100,9 @@ Once the machine reports Claude Code's own list of modes, **Options** shows that
 
 ### OpenCode modes
 
-OpenCode starts in **build**. Its modes are the ones OpenCode reports, for example **build**, which runs tools as OpenCode's permissions allow, and **plan**, which allows no edits. On Windlass, OpenCode asks you before it runs a command, edits a file or works outside the workspace.
+OpenCode sessions start in **full**, which runs and edits without asking; **build** asks.
+
+**Full** is the default, as the other agents’ default modes are. Choose **build** to have OpenCode ask you before it runs a command, edits a file or works outside the workspace, or **plan**, which allows no edits. The asking is OpenCode’s own setting, and its commands could change it: the sandbox holds what OpenCode does, not the question. A machine with an older runner lists **build** and **plan** only, and OpenCode starts in **build** there.
 
 ### Codex modes
 

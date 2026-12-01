@@ -63,7 +63,7 @@ Helpers inside the `user` actor:
 - `./gitlab-item.ts` resolves a work item's GitLab host, token and pipelines for `work-item` and `agentSession`.
 - `./github-item.ts` applies issue edits and closes to filed items.
 - `./provider-accounts.ts` tracks model-provider usage and refusals per account location; a plan's go to its own row, keyed as the plan. Windlass's own account (its ChatGPT models, where no key pays) is the ChatGPT plan's (`accountLocation`).
-- `./user-payer.ts` applies Pay with at a hosted turn's start, for the turn queue and `internalTurnPayer`: plan or key, an item's wait for its plan, the plan's parallel-turn cap and "Use my key now" (`pay_once`). Hosted Windlass's ChatGPT models follow it too, with no choice of their own; the key it switches to runs the OpenAI key's version of the same model (`keyModel`).
+- `./user-payer.ts` applies Pay with at a turn's start, for the turn queue and `internalTurnPayer`: plan or key, an item's wait for its plan, the plan's parallel-turn cap and "Use my key now" (`pay_once`). Windlass follows it too, hosted and on a machine, with a choice of its own; the key that pays for one of its plan's models runs the OpenAI key's version of the same model (`keyModel`).
 - `./continue-session.ts` holds `continueSession`'s settings for the new session and the copy of the agent's session in the backup store.
 
 Helpers inside `agentSession` (`./agent-session/`):

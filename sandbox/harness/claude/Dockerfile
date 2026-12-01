@@ -21,7 +21,10 @@ COPY --chmod=0755 wlp-claude-acp /usr/local/bin/wlp-claude-acp
 # (server/src/sandbox/provider.ts, POLICY_FILE_SCRIPT): root's, like the settings beside it.
 RUN chmod 0755 /etc/claude-code && install -d -o root -g root -m 0755 /etc/claude-code/managed-settings.d
 USER agent
-# User-scope defaults let a repository supply its own Claude settings.
+# User-scope defaults let a repository supply its own Claude settings. What they leave off: workflows (they run in
+# the background, and a turn's process ends with the turn), Claude.ai skill and plugin sync (it needs the person's
+# Claude sign-in, which never enters the sandbox), and two tools with nothing behind them here (ReportFindings shows
+# in a host UI, ScheduleWakeup wakes a process that is gone). A repository's hooks and the bundled skills are on.
 RUN mkdir -p /home/agent/.claude
 COPY --chown=agent:agent --chmod=0644 settings.json /home/agent/.claude/settings.json
 # SHA-256 from https://downloads.claude.ai/claude-code-releases/2.1.328/manifest.json

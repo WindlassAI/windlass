@@ -521,7 +521,8 @@ const MOCK_CODEX_MODELS: ModelList = {
 	fetchedAt: null,
 };
 const MOCK_OPENCODE_MODES = [
-	{ id: "build", name: "build", description: "The default agent. Executes tools based on configured permissions." },
+	{ id: "build", name: "build", description: "Asks before commands and edits." },
+	{ id: "full", name: "full", description: "Runs and edits without asking." },
 	{ id: "plan", name: "plan", description: "Plan mode. Disallows all edit tools." },
 ];
 
@@ -5234,7 +5235,15 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 						defaultModel: MODELS[0] as string,
 						fetchedAt: listedAt - 12 * MINUTE,
 					};
-		return windlassModels(account, [...(worlds.get(profile.uid)?.account.providers.values() ?? [])]);
+		const world = worlds.get(profile.uid);
+		// Pay with, as the server's `modelsOf`: "Key only" lists the keys' models alone, "Plan only" none of them.
+		const narrowed = world ? narrowingChoice(payWithOf(world), DEFAULT_AGENT) : null;
+		const keys = narrowed === "plan" ? [] : [...(world?.account.providers.values() ?? [])];
+		if (narrowed === "key") {
+			const chatgpt = { plansAllowed, signedIn: true, stopped: false, narrowed };
+			return modelsAt({ account: null, chatgpt, keys }, "hosted")[DEFAULT_AGENT] ?? account;
+		}
+		return windlassModels(account, keys);
 	}
 	/** Windlass's models at a place, as the server lists them there (`modelsOf` with the place, `modelsAt`). */
 	function placedModelsFor(world: World, onMachine: boolean): ModelList {
@@ -5242,7 +5251,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		const keys = [...world.account.providers.values()];
 		const stopped = plansOf(world).some(p => p.provider === "openai" && p.ok && p.health === "invalid");
 		const signedIn = world.planConnected || !!world.chatgptOnly;
-		const sources = { account: modelsFor(world.profile), chatgpt: { plansAllowed, signedIn, stopped }, keys };
+		const narrowed = narrowingChoice(payWithOf(world), DEFAULT_AGENT);
+		const chatgpt = { plansAllowed, signedIn, stopped, narrowed };
+		const sources = { account: modelsFor(world.profile), chatgpt, keys };
 		return modelsAt(sources, onMachine ? "any-machine" : "hosted")[DEFAULT_AGENT] ?? sources.account;
 	}
 	/** What pays for Windlass at a place, as the server reads it (`windlassCredentials`); null for the demo. */
@@ -5256,7 +5267,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			plansAllowed,
 			...(stopped && { stopped }),
 		};
-		return windlassCredentials({ credentials: hostedCredentialsOf(world), chatgpt }, onMachine, machineState !== "off");
+		return windlassCredentials(
+			{ credentials: hostedCredentialsOf(world), chatgpt, payWith: payWithOf(world) },
+			onMachine,
+			machineState !== "off",
+		);
 	}
 	/** Why Windlass cannot launch on `asked` at a place, as the server judges it first (`windlassLaunchRefusal`). */
 	function windlassLaunchProblem(world: World, onMachine: boolean, models: ModelList, asked: unknown): string | null {
@@ -6215,10 +6230,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 							: harness === "codex"
 								? [CODEX_MODE]
 								: harness === "opencode"
-									? [
-											{ id: "build", name: "Build", description: null },
-											{ id: "plan", name: "Plan", description: null },
-										]
+									? MOCK_OPENCODE_MODES
 									: undefined),
 				);
 				if (input.mode !== undefined) {
@@ -7521,7 +7533,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				}
 				const requested = input.model || session.summary.model;
 				const provider = windlassProvider(requested);
-				// What pays for the turn's model at the session's place, in the server's words (agent-session.ts `windlassUnpaid`).
+				// What pays for the turn's model at the session's place, in the launch check's words (`windlassRefusal`).
 				const paying = windlassPaying(world, session.summary.place.kind === "machine");
 				const unpaid = paying && windlassRefusal(paying, requested);
 				if (unpaid) throw new PlatformError("user", unpaid, { reason: "harness_signed_out" });

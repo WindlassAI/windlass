@@ -493,7 +493,8 @@ describe("the start composer's agent picker", () => {
 		agent("opencode");
 		expect(value("agent")).toContain("GPT-5.4");
 		expect(modes().map(({ name, chosen }) => [name, chosen])).toEqual([
-			["build", true],
+			["build", false],
+			["full", true],
 			["plan", false],
 		]);
 		mode("plan");

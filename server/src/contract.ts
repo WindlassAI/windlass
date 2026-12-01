@@ -145,9 +145,10 @@ export interface ModelList {
 	/**
 	 * An unavailable list has neither a fresh answer nor a cached account list. `signed-out`: no ChatGPT plan is
 	 * connected. `plans-off`: the ChatGPT sign-in is connected but cannot pay at this place (`WLP_PLAN_USERS` on Hosted).
-	 * `plan-stopped`: it is connected but stopped working. In those three only the keys' models are listed.
+	 * `plan-stopped`: it is connected but stopped working. `key-only`: Pay with keeps the plan from paying. In those
+	 * four only the keys' models are listed.
 	 */
-	source: "account" | "harness" | "demo" | "signed-out" | "plans-off" | "plan-stopped" | "unavailable";
+	source: "account" | "harness" | "demo" | "signed-out" | "plans-off" | "plan-stopped" | "key-only" | "unavailable";
 	models: ModelChoice[];
 	/** The model a session starts on where nothing else says: one of `models`. */
 	defaultModel: string;
