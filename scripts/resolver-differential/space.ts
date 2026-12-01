@@ -40,7 +40,7 @@ type PlanSpec = { provider: PlanProvider; ok?: boolean; health?: "limited" | "in
 /** Each key's models. The OpenAI key and the ChatGPT plan offer the same two, so one model has both spellings. */
 const KEY_MODELS: Record<ModelProvider, string[]> = {
 	openai: ["gpt-6.1-sol", "gpt-5.5-codex"],
-	anthropic: ["claude-sonnet-5-5"],
+	anthropic: ["claude-sonnet-5-5", "claude-opus-5-5"],
 	google: ["gemini-3-pro"],
 	openrouter: ["qwen/qwen3-coder"],
 };
@@ -105,7 +105,7 @@ const options = (ids: string[]): HarnessOptions => ({
 const REPORTED: Record<Exclude<HarnessId, "windlass">, string[]> = {
 	claude: ["default", "sonnet", "opus"],
 	codex: ["gpt-5.5-codex", "gpt-6.1-sol"],
-	opencode: ["openai/gpt-6.1-sol", "anthropic/claude-sonnet-5-5", "opencode/zen"],
+	opencode: ["openai/gpt-6.1-sol", "anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5", "opencode/zen"],
 };
 type Reported = NonNullable<MachineSummary["harnesses"]>[number];
 /** A runner's report with the catalog its digest names already read (user-machines.ts `machineModelLists`). */
@@ -132,13 +132,20 @@ const MACHINES: { name: string; report: Raw[] }[] = [
 type Agent = HarnessId | null;
 const AGENTS: Agent[] = [null, ...HARNESS_IDS];
 /** Windlass's saved `model`: none, the plan's, a key's pick, another provider's key's, one no list has. */
-const SAVED_MODELS = [null, "gpt-5.5-codex", "openai/gpt-6.1-sol", "anthropic/claude-sonnet-5-5", "gpt-gone"];
+const SAVED_MODELS = [
+	null,
+	"gpt-5.5-codex",
+	"openai/gpt-6.1-sol",
+	"anthropic/claude-sonnet-5-5",
+	"anthropic/claude-opus-5-5",
+	"gpt-gone",
+];
 /** Each agent's own model: one its lists can have, and one none has. */
 const OWN: Record<HarnessId, [offered: string, gone: string]> = {
 	windlass: ["openai/gpt-6.1-sol", "gpt-gone"],
 	claude: ["opus", "haiku"],
 	codex: ["gpt-6.1-sol", "gpt-gone"],
-	opencode: ["anthropic/claude-sonnet-5-5", "opencode/gone"],
+	opencode: ["anthropic/claude-opus-5-5", "opencode/gone"],
 };
 const REVIEW: RunSettings[] = [{}, { reviewModel: "openai/gpt-6.1-sol", reviewEffort: "low" }];
 /** The last machine agent on record, for a repository that overrides the agent. */
@@ -234,8 +241,10 @@ function digitsOf(n: number): number[] {
 	});
 }
 
-export function caseOf(n: number): Case {
-	const digits = digitsOf(n);
+export const caseOf = (n: number): Case => caseAt(digitsOf(n), n);
+
+/** The case of these digits, one per dimension in order: any case of the space, in the sample or not. */
+export function caseAt(digits: number[], n = -1): Case {
 	const [k, p, on, pay, where, box, agent, model, own, effort, review, repo, cAgent, cModel, cEffort, role] =
 		digits as [
 			number,
@@ -346,6 +355,13 @@ export function caseOf(n: number): Case {
 		override: !!saved || !!REPOSITORY[repo]?.harness || !!chosenAgent,
 	};
 }
+
+/**
+ * How dear a model is, among the ones here: Opus-class above the rest, Haiku below. The comparison holds that no run
+ * moves to a dearer one the person did not save for that agent.
+ */
+export const tierOf = (model: string | null): number =>
+	!model ? 2 : model.includes("opus") ? 3 : model.includes("haiku") ? 1 : 2;
 
 /** A case in plain words: every dimension that is not at its plain value. Its size is how many those are. */
 export function caseWords(one: Pick<Case, "digits">): string {
