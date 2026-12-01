@@ -399,7 +399,7 @@ test("a refusal is one sentence and what to do about it", () => {
 	);
 
 	const critic = availability({ agent: "codex", role: "critic", place: hosted, credentials: everything });
-	assert.equal(!critic.ok && critic.message, "Windlass does the plan review for now, whatever agent builds.");
+	assert.equal(!critic.ok && critic.message, "Codex can't do the plan review yet.");
 });
 
 test("what pays for Windlass is judged against its model, wherever it runs, in one sentence that names a way to pay", () => {

@@ -3351,6 +3351,8 @@ async function criticVerdictCheck() {
 	assert.deepEqual(options.tools, ["Read", "Grep", "Glob"]);
 	assert.deepEqual(options.settingSources, []);
 	assert.equal(options.strictMcpConfig, true);
+	// Claude Code's own git for its prompt reads no home or system config that could name a command.
+	assert.deepEqual(options.env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_ATTR_NOSYSTEM: "1" });
 	assert.deepEqual((opened[0] as { mcpServers: unknown[] }).mcpServers, []);
 	const settings = options.settings as Record<string, unknown>;
 	assert.equal(settings.disableAllHooks, true);

@@ -306,8 +306,9 @@ interface AcpQuirks {
 	sessionRules?: (ask: readonly string[], unasked: readonly string[], review: boolean) => Fields;
 	/**
 	 * What `session/new` carries for a plan critic (`RunTurnInput.onFinalMessage`), in place of `sessionRules`, so that
-	 * its run starts no process: no command, edit, subagent, hook, helper, MCP server or language server, and no file of
-	 * the home's or the repository's to say otherwise. Then nothing in the sandbox but the agent itself can write on its
+	 * its run runs no command the repository or the home can choose: no shell, edit, subagent, hook, helper, MCP server
+	 * or language server, git with no config of the home's or the system's, and no file of the home's or the repository's
+	 * to say otherwise. Then nothing in the sandbox but the agent itself can write on its
 	 * ACP stream, and its last message is its own. Only for an agent whose record says so (`planVerdict`
 	 * "final-message"); absent, its critic turn does not run.
 	 */
@@ -376,6 +377,8 @@ const CLAUDE_CRITIC_RULES: Fields = {
 			options: {
 				tools: ["Read", "Grep", "Glob"],
 				settingSources: [],
+				// Claude Code runs git for its prompt; no git config of the home or the system may name a command for it.
+				env: { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_ATTR_NOSYSTEM: "1" },
 				strictMcpConfig: true,
 				settings: {
 					disableAllHooks: true,
@@ -568,7 +571,7 @@ export class AcpHarness implements Harness {
 			return result;
 		}
 		const questions = new AbortController();
-		// A plan critic whose verdict is its last message: only where its run can be held to starting no process.
+		// A plan critic whose verdict is its last message: only where its run can be held to no command anyone else chose.
 		const critic = input.onFinalMessage !== undefined;
 		if (critic && (profile.capabilities.planVerdict !== "final-message" || !quirks.criticRules)) {
 			result.failure = { reason: "engine", message: `${profile.name} cannot check a plan here.` };

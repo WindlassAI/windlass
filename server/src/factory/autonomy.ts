@@ -67,8 +67,9 @@ export function planReviewOf(value: unknown): PlanReview | null {
  *   host-tool      Windlass's restricted reviewer calls its host tool. It has no shell, write, edit or subagent tool
  *                  and no MCP server, so nothing but the engine runs to write on the engine's connection.
  *   final-message  The agent's own last message, as its ACP stream brought it to the server, in the one form the
- *                  prompt asks for. The run is held to starting no process (acp-harness.ts, `AcpQuirks.criticRules`):
- *                  no shell, no edits, no subagents, hooks, MCP servers or language servers. What a tool reads comes
+ *                  prompt asks for. The run is held to no command the repository or the home can choose
+ *                  (acp-harness.ts, `AcpQuirks.criticRules`): no shell, no edits, no subagents, hooks, MCP servers or
+ *                  language servers, and its own git reads no home or system config. What a tool reads comes
  *                  back as a tool call's output, never as the agent's message, and the platform's MCP server is not
  *                  served at all, so a file, a tool's output or a call over MCP cannot file a verdict.
  */

@@ -292,7 +292,7 @@ const causeFix = (w: Words, cause: Cause): Fix => ({
 /** One sentence and one fix per rule. */
 const RULES: Record<Code, { says: (w: Words) => string; fix?: (w: Words) => Fix }> = {
 	role_is_windlass_only: {
-		says: w => `Windlass does the ${STEPS[w.role] ?? "step"} for now, whatever agent builds.`,
+		says: w => `${w.agent} can't do the ${STEPS[w.role] ?? "step"} yet.`,
 	},
 	agent_quick_only: {
 		says: w => `${w.agent} runs Quick items only for now, not Plan-first parts.`,
