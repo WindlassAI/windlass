@@ -3,7 +3,14 @@
 /** The hosted Windlass platform; `--platform <url>` or `WINDLASS_PLATFORM` names another (a self-hosted one). */
 export const DEFAULT_PLATFORM = "https://usewindlass.com";
 
-export class CliError extends Error {}
+export class CliError extends Error {
+	/** The CLI's exit code, where a command it ran failed with its own. */
+	readonly exitCode: number;
+	constructor(message: string, exitCode = 1) {
+		super(message);
+		this.exitCode = exitCode;
+	}
+}
 
 /** The platform's origin: https, or http on a loopback address (development). */
 export function platformOrigin(raw: string | undefined): string {

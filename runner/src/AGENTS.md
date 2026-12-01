@@ -22,7 +22,7 @@ Run one command from the repository root.
 
 CLI and state:
 
-- `./main.ts` is the owner CLI: `run`, `setup`, `pair`, `login`, `logout`, `status`, `prune`, `log` and more. The running service holds the state lock. `login opencode` signs OpenCode in; `login claude` keeps a Claude Code login on this machine only, which wins over the account's plans and keys for that machine (`--token-stdin` takes a piped token: the CLI's `connect claude --this-machine`); `login codex` keeps Codex's ChatGPT login on this machine only, which wins likewise.
+- `./main.ts` is the owner CLI: `run`, `setup`, `pair`, `login`, `logout`, `status`, `prune`, `log` and more. The running service holds the state lock. `login opencode` signs OpenCode in; `login claude` keeps a Claude Code login on this machine only, which wins over the account's plans and keys for that machine (`--token-stdin` takes a piped token: the CLI's `connect claude --this-machine`); `login codex` keeps Codex's ChatGPT login on this machine only, which wins likewise (it needs a terminal: the CLI's `connect codex --this-machine` runs it attached).
 - `./state.ts` reads and writes runner state under `WLP_RUNNER_STATE_DIR` and defines `RunnerError` and `Refusal`.
 - `./pair-command.ts` lets a local `pair` or `login` command ask the running service over a private socket.
 - `./machine-name.ts` resolves the machine's display name; `./audit.ts` writes and shows the operation log with sanitised sentences.

@@ -8,6 +8,7 @@ npx @windlassai/cli connect claude
 npx @windlassai/cli connect codex
 npx @windlassai/cli connect --machine
 npx @windlassai/cli connect claude --this-machine
+npx @windlassai/cli connect codex --this-machine
 ```
 
 ## connect claude
@@ -50,8 +51,9 @@ Needs Docker. Run it on the computer you want your agents to run on.
    machine's agents use the plans and keys connected to your account.
 
 5. Last, it asks how Claude Code on this machine pays: your Claude plan from Windlass (recommended, and what
-   Enter picks), or a login kept on this machine only (see `connect claude --this-machine` below).
-   `--local-claude` picks the second without asking; with no terminal to ask at, it is the plan.
+   Enter picks), or a login kept on this machine only (see `connect claude --this-machine` below). Then the same
+   for Codex: your ChatGPT plan or OpenAI key from Windlass, or a login kept here (`connect codex --this-machine`).
+   `--local-claude` picks Claude Code's login without asking; with no terminal to ask at, Windlass pays for both.
 
 The machine is named after this computer. To change its settings later, run the runner's `setup` (see the
 platform's Use your own machine docs). On a machine that is already paired, the command keeps the pairing: it
@@ -70,12 +72,25 @@ Keeps a Claude login on this computer only, for the Claude Code of the machine p
 The runner reports the login itself; Connections then shows "This machine's own login · stays on this machine" for
 that machine's Claude Code. **Switch back to your plan** there removes it again. `--token-stdin` works here too.
 
+## connect codex --this-machine
+
+Keeps a ChatGPT login on this computer only, for the Codex of the machine paired here. Pair it first with
+`connect --machine`; without a running Windlass runner the command says so and does nothing.
+
+The command runs the runner's own sign-in, `docker exec -it windlass-runner windlass-runner login codex`, attached to
+your terminal: Codex's device sign-in shows an address and a code there. Open the address, enter the code and sign in
+to ChatGPT. The runner keeps the login in its Codex login volume; the CLI never sees it, and nothing goes to Windlass.
+If the runner does not keep it, the command says so and exits with the runner's exit code. Run it in a terminal.
+
+Do not copy a `~/.codex/auth.json` to the machine instead: a ChatGPT login renews itself, and two copies renewing the
+same login sign each other out. That is why there is no `--token-stdin` for Codex.
+
 ## Options
 
 - `--platform <url>` or `WINDLASS_PLATFORM`: a self-hosted platform (default `https://usewindlass.com`).
 - `--no-browser`: print the connect page's address instead of opening it (for `--machine` too).
 - `--token-stdin` (`connect claude` only): read the setup token from standard input instead of running `claude setup-token`.
-- `--this-machine` (`connect claude` only): keep the login on this computer's runner instead of connecting the plan to your account.
+- `--this-machine` (`connect claude` and `connect codex`): keep the login on this computer's runner instead of connecting the plan to your account.
 - `--local-claude` (`connect --machine` only): keep a Claude login on this machine without asking.
 
 Needs Node.js 18 or later. On Linux and macOS, `claude setup-token` runs under `script`, a pseudo-terminal, so

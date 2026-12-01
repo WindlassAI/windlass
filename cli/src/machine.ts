@@ -5,7 +5,7 @@
  * pair and pairs as always; this only shows the code and machine key it reports and opens the page that approves
  * them (`machineApproveUrl`). The machine's key never leaves the container and its volume; nothing here holds a
  * secret. No agent signs in here: the machine's agents pay with the plans and keys on the account, unless the
- * question that follows (local-login.ts `chooseClaudeHere`) keeps a Claude login on this machine.
+ * questions that follow (local-login.ts `chooseLoginsHere`) keep a Claude Code or Codex login on this machine.
  */
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
