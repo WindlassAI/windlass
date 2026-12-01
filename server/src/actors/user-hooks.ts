@@ -85,6 +85,13 @@ function enabled(): void {
 const publicUrl = () =>
 	(process.env.WLP_PUBLIC_URL?.trim() || `http://localhost:${config.httpPort}`).replace(/\/+$/, "");
 
+/** Tells the user's open pages the webhooks as they are now (`UserEvents.hooks`), and answers with them. */
+async function told(c: ItemsCtx): Promise<Hook[]> {
+	const hooks = await listHooks(c.db);
+	c.broadcast("hooks", hooks);
+	return hooks;
+}
+
 function hookInput<T>(step: () => Promise<T>): Promise<T> {
 	return step().catch(error => {
 		if (error instanceof HookProblem) throw new UserError(error.message, { code: error.code });
@@ -183,6 +190,7 @@ export const hookSettingsActions = {
 			return hookInput(() => createHook(tx, profile.uid, { ...asked, repository: bound.repository }, Date.now()));
 		});
 		console.log(`[wlp] hook.created uid=${profile.uid} hook=${made.hook.id} signing=${made.hook.signing ?? "none"}`);
+		await told(c);
 		return {
 			hook: made.hook,
 			url: publicUrl() + HOOKS_PATH + made.address,
@@ -204,6 +212,7 @@ export const hookSettingsActions = {
 			return setHookSigning(c.db, profile.uid, id, signing);
 		});
 		console.log(`[wlp] hook.signing uid=${profile.uid} hook=${changed.hook.id} signing=${changed.hook.signing}`);
+		await told(c);
 		return changed;
 	},
 
@@ -212,7 +221,7 @@ export const hookSettingsActions = {
 		enabled();
 		await revokeHook(c.db, id);
 		console.log(`[wlp] hook.revoked uid=${profile.uid} hook=${String(id).slice(0, 40)}`);
-		return await listHooks(c.db);
+		return await told(c);
 	},
 };
 
@@ -418,7 +427,8 @@ export function drainHooks(c: ItemsCtx, file: FileHook): Promise<void> {
 
 async function drain(c: ItemsCtx, file: FileHook): Promise<void> {
 	const uid = c.key[0];
-	for (const delivery of await dueDeliveries(c.db, Date.now())) {
+	const due = await dueDeliveries(c.db, Date.now());
+	for (const delivery of due) {
 		let problem: string | null;
 		try {
 			problem = await inIntakeQueue(c, () => fileDelivery(c, delivery, file));
@@ -444,6 +454,8 @@ async function drain(c: ItemsCtx, file: FileHook): Promise<void> {
 		await c.db.execute("UPDATE hook SET problem = ? WHERE id = ?", problem, delivery.hook);
 		if (problem) console.log(`[wlp] hook.filing.refused uid=${uid} hook=${delivery.hook}`);
 	}
+	// When it was used and why its latest delivery filed nothing may have changed.
+	if (due.length) await told(c);
 	// Counts of alerts whose items ended long ago are of no use any more.
 	await c.db.execute("DELETE FROM hook_repeat WHERE noted_at < ?", Date.now() - 7 * DAY_MS);
 }

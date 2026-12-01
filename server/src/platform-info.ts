@@ -109,6 +109,8 @@ export async function platformInfo(): Promise<PlatformInfo> {
 			reviewer: config.factory.reviewer,
 			orchestrate: process.env.WLP_FACTORY_ORCHESTRATE !== "0",
 			screenshots: config.factory.screenshots,
+			...(config.schedules && { schedules: true as const }),
+			...(config.inboundHooks && { webhooks: true as const }),
 		};
 	return info;
 }

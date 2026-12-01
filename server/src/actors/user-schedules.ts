@@ -85,6 +85,13 @@ function view(row: Row): Schedule {
 const list = async (db: RawAccess) =>
 	(await db.execute<Row>(`SELECT ${COLUMNS} FROM item_schedule ORDER BY created_at, id`)).map(view);
 
+/** Tells the user's open pages the schedules as they are now (`UserEvents.schedules`), and answers with them. */
+async function told(c: ItemsCtx): Promise<Schedule[]> {
+	const schedules = await list(c.db);
+	c.broadcast("schedules", schedules);
+	return schedules;
+}
+
 async function rowOf(db: RawAccess, id: unknown): Promise<Row> {
 	const [row] =
 		typeof id === "string" ? await db.execute<Row>(`SELECT ${COLUMNS} FROM item_schedule WHERE id = ?`, id) : [];
@@ -327,6 +334,7 @@ function perform(c: ItemsCtx, run: Run, makeSession: MakeSession): Promise<void>
 				run.schedule,
 			);
 		});
+		await told(c);
 		const what = result.kind === "skipped" ? result.why : result.kind;
 		console.log(`[wlp] schedule.run uid=${c.key[0]} schedule=${run.schedule} run=${run.n} result=${what}`);
 	});
@@ -374,6 +382,7 @@ export function pauseAllSchedules(c: ItemsCtx): Promise<void> {
 	return inOrder(c, async () => {
 		await pauseSchedulesIn(c.db);
 		await arm(c);
+		await told(c);
 	});
 }
 
@@ -388,6 +397,7 @@ function change(c: ItemsCtx, id: string, write: (row: Row) => Promise<void>): Pr
 	return inOrder(c, async () => {
 		await write(await rowOf(c.db, id));
 		await arm(c);
+		await told(c);
 		return view(await rowOf(c.db, id));
 	});
 }
@@ -437,6 +447,7 @@ export const scheduleActions = {
 				enabled ? SCHEDULE_CLOCK.next(spec.cron, spec.timeZone, now) : null,
 			);
 			await arm(c);
+			await told(c);
 			return view(await rowOf(c.db, id));
 		});
 	},
@@ -491,7 +502,7 @@ export const scheduleActions = {
 				await tx.execute("DELETE FROM item_schedule_run WHERE schedule = ?", id);
 			});
 			await arm(c);
-			return list(c.db);
+			return told(c);
 		});
 	},
 

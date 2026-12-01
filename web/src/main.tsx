@@ -111,6 +111,9 @@ async function createPlatformClient(): Promise<PlatformClient> {
 			resume: params.get("resume") === "1",
 			longTimeline: params.get("timeline") === "long",
 			reviewer: params.get("reviewer") !== "off",
+			// `?schedules=off` and `?webhooks=off` a deployment without schedules or webhooks: Settings shows none.
+			schedules: params.get("schedules") !== "off",
+			webhooks: params.get("webhooks") !== "off",
 			fresh,
 		});
 		// For looking at states by hand, in the console: `__wlpMock.simulateDrop(4000)` (reconnecting),

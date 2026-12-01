@@ -65,10 +65,11 @@ See [configuration.md](configuration.md#linear).
 A schedule files a work item on a timer: "every Monday at 09:00, update dependencies in acme/web". Schedules
 are off unless the deployment sets `WLP_SCHEDULES=1` beside `WLP_ITEMS=1`; off, the `user` actor's schedule
 actions refuse with `schedules_off` and no schedule files anything, while the schedules made before stay
-stored and keep their times, so they run again from their next time once the setting is back. This release
-has the actions only (`ScheduleActions` in `server/src/contract/schedules.ts`: `schedules`, `createSchedule`,
-`updateSchedule`, `pauseSchedule`, `resumeSchedule`, `runScheduleNow`, `deleteSchedule`); the Settings screen
-for them follows.
+stored and keep their times, so they run again from their next time once the setting is back. The `user`
+actor's actions (`ScheduleActions` in `server/src/contract/schedules.ts`: `schedules`, `createSchedule`,
+`updateSchedule`, `pauseSchedule`, `resumeSchedule`, `runScheduleNow`, `deleteSchedule`) back the Settings
+card **Schedules** (`web/src/components/Schedules.tsx`), which `PlatformInfo.items.schedules` shows; every
+change and run is sent to open pages as the `schedules` event.
 
 A schedule belongs to one account, which keeps at most 20. It holds a name, a repository of the account's
 GitHub connection that the account can push to (one it can only read is refused with `github_denied` when the
@@ -845,8 +846,9 @@ A webhook belongs to one user and is bound to one repository the account can fil
 it has write access to, or the GitLab project selected in Settings), a base branch (the default branch
 when left out), a mode (Quick, or Plan first on GitHub) and a name. The `user` actor's `createHook`,
 `hooks`, `setHookSigning` and `revokeHook` actions make, list, re-sign and revoke them
-(`server/src/actors/user-hooks.ts`, `server/src/hooks/store.ts`); the web app's Settings screen for them is
-not built yet. An account keeps at most 20.
+(`server/src/actors/user-hooks.ts`, `server/src/hooks/store.ts`), behind the Settings card **Webhooks**
+(`web/src/components/Webhooks.tsx`), which `PlatformInfo.items.webhooks` shows; every change, and every
+delivery filed or refused, is sent to open pages as the `hooks` event. An account keeps at most 20.
 
 ```ts
 const made = await user.createHook({ name: "Ops alerts", repository: { id: 123456789 }, mode: "single" });

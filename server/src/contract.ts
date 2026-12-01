@@ -109,8 +109,12 @@ export interface PlatformInfo {
 	github?: GithubInfo | null;
 	/** Absent disables the machines route. */
 	machines?: MachinesInfo;
-	/** Absent disables items and API token actions. A deployment-wide screenshot refusal overrides repository settings. */
-	items?: { reviewer: boolean; orchestrate?: boolean; screenshots?: boolean };
+	/**
+	 * Absent disables items and API token actions. A deployment-wide screenshot refusal overrides repository settings.
+	 * `schedules` (WLP_SCHEDULES) and `webhooks` (WLP_INBOUND_WEBHOOKS) are true where those are on; absent, Settings
+	 * shows nothing of them.
+	 */
+	items?: { reviewer: boolean; orchestrate?: boolean; screenshots?: boolean; schedules?: true; webhooks?: true };
 	/** Present when the deployment offers Repo setup (WLP_REPO_SETUP=1); absent, the pages leave it out. */
 	repoSetup?: true;
 	/** Set when the deployment takes payment for plans (WLP_BILLING_PROVIDER). Absent: no plans, the deployment's own limits, and nothing of billing shown. */
