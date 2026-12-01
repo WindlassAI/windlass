@@ -1,0 +1,30 @@
+{
+	"frozenFrom": "4b3eb87b4576bfedc45769e9b497b4f8f61ff08c",
+	"why": "after Pay with for Windlass (#175); a later step now needs its builder's session to launch",
+	"space": "e5a85d94e5cc159e",
+	"total": 2032128000,
+	"cases": 180000,
+	"sha256": "a8109ce39cdb96a0e39c47f69f6eba8104b0fdee3756d19e349ae0438635f68a",
+	"outcomes": {
+		"launched": 41024,
+		"refused: bad_effort": 12892,
+		"refused: bad_input": 3745,
+		"refused: bad_model": 21885,
+		"refused: chatgpt_plan_off": 1197,
+		"refused: critic_on_machine": 1830,
+		"refused: critic_unpaid": 207,
+		"refused: harness_signed_out": 13736,
+		"refused: machine_lacks_agent": 1231,
+		"refused: model_list_unread": 3993,
+		"refused: not_signed_in": 80,
+		"refused: nothing_pays": 34808,
+		"refused: place_unavailable": 543,
+		"refused: plan_stopped": 1266,
+		"refused: windlass_not_connected": 8444,
+		"waits: bad_effort": 4281,
+		"waits: bad_input": 2393,
+		"waits: bad_model": 12486,
+		"waits: harness_signed_out": 2074,
+		"waits: place": 11885
+	}
+}
