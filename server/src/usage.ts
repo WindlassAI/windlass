@@ -62,7 +62,7 @@ import type {
 	UsageNumbers,
 	UsageSession,
 } from "./contract.js";
-import { rawKeyProvider, usesAccountModels } from "./sandbox/harnesses.js";
+import { providerOf, usesAccountModels } from "./sandbox/harnesses.js";
 import { USAGE_HISTORY_DAYS } from "./contract.js";
 import { meterPeriod, monthOf, type MeterPeriod, type SubscriptionDates } from "./billing/meter.js";
 import { PLANS } from "./billing/plans.js";
@@ -112,7 +112,7 @@ export function nextUtcDay(at: number) {
 
 /** Only ChatGPT turns spend the platform’s daily model allowance. */
 export function usesPlatformModel(harness: HarnessId = "windlass", model?: string): boolean {
-	return usesAccountModels(harness) && !rawKeyProvider(model);
+	return usesAccountModels(harness) && !providerOf(model);
 }
 
 /** Count each child from its durable spawn.ended total. Its streamed child.event copies cover the same requests. */

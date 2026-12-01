@@ -1,5 +1,4 @@
 /** Account and repository run choices share a schema. Saves patch only the settings they name. */
-import { modelRefusal } from "./account-models.js";
 import {
 	type AccountDefaults,
 	type ItemPlaceDefaults,
@@ -7,7 +6,6 @@ import {
 	type StartPlace,
 	type HostedSize,
 	MAX_REPOSITORY_DEFAULTS,
-	type ModelList,
 	type RepositoryAutonomy,
 	type RepositoryDefaults,
 	HOSTED_SIZE_NAMES,
@@ -15,6 +13,7 @@ import {
 	isHostedSize,
 } from "./contract.js";
 import { startPlaceProblem } from "./start-place.js";
+import { canonicalModelId } from "./sandbox/harnesses.js";
 
 const ACCOUNT = "account";
 /** What a saved start place on a machine keeps as its profile: the one a machine has. It marks the place as one chosen for personal launches too (`personalPlace`). */
@@ -78,13 +77,12 @@ export function repositoryDefaultsLog(uid: string, project: string, change: Defa
 }
 
 /**
- * What a client sent, as a change: `screenshots` is an optional boolean; `model` may be omitted,
- * null, or one of the user's models (account-models.ts). Throws DefaultsProblem otherwise. A `profile` a
- * client still sends is not read: a place has one profile, so there is none to save.
+ * What a client sent, as a change: `screenshots` is an optional boolean; `model` may be omitted, null, or a
+ * canonical id (provider/model), which the run's agent spells and its list judges at launch. Throws DefaultsProblem
+ * otherwise. A `profile` a client still sends is not read: a place has one profile, so there is none to save.
  */
 export function cleanDefaults(
 	raw: unknown,
-	models: ModelList,
 	sizes: readonly HostedSize[] = [],
 	machines: readonly MachineSummary[] = [],
 ): DefaultsChange {
@@ -114,16 +112,16 @@ export function cleanDefaults(
 	for (const key of ["effort", "reviewEffort"] as const) {
 		const effort = input[key];
 		if (effort === undefined) continue;
-		if (effort !== null && (typeof effort !== "string" || !models.models.some(m => m.efforts.includes(effort))))
+		if (effort !== null && (typeof effort !== "string" || !/^[\w-]{1,40}$/.test(effort)))
 			throw new DefaultsProblem("bad_input", "Choose an effort offered by the model.");
 		change[key] = effort;
 	}
 	for (const key of ["model", "reviewModel"] as const) {
 		const model = input[key];
 		if (model === undefined) continue;
-		const refusal = model === null ? null : modelRefusal(models, model);
-		if (refusal !== null) throw new DefaultsProblem("bad_model", refusal);
-		change[key] = model as string | null;
+		if (model !== null && (typeof model !== "string" || canonicalModelId(model) !== model))
+			throw new DefaultsProblem("bad_model", "Choose a model from the list.");
+		change[key] = model;
 	}
 	if (input.hostedSize !== undefined) {
 		// The saved choice stays explicit if the deployment later withdraws a size.

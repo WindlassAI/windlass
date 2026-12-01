@@ -58,7 +58,7 @@ import {
 	userServersUnaskedOnly,
 	userServersWithheld,
 	windlassKeyModel,
-	rawKeyProvider,
+	providerOf,
 	windlassKeyModels,
 	type CheckedProvider,
 } from "./harnesses.js";
@@ -403,7 +403,7 @@ function causeOf(agent: HarnessId, credentials: Credentials): Cause | undefined 
 function windlassPayer(credentials: Credentials, model: string | undefined): Refusal | null {
 	const { chatgpt, chatgptOff, keys, offers } = credentials;
 	if (chatgpt === undefined) return null;
-	const provider = rawKeyProvider(model);
+	const provider = providerOf(model);
 	// A key pays for the default only where it gives Windlass a model (`windlassKeyModels`).
 	const keyModels = offers ? windlassKeyModels(offers).length > 0 : keys.length > 0;
 	const key = provider
@@ -488,7 +488,7 @@ function windlassUnpaid(
 		const text = planMay ? `Connect your ChatGPT plan or add a key${on}.` : `Add a key${on}${elsewhere}`;
 		return { says: `Nothing connected can pay for ${agent}.`, fix: { text, where: "connections" } };
 	}
-	const text = rawKeyProvider(model)
+	const text = providerOf(model)
 		? `Add a key for its provider${on}, or choose another model.`
 		: planMay
 			? choice

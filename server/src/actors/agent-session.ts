@@ -107,7 +107,7 @@ import { plansAllowed } from "../credentials/plans.js";
 import { AcpPromptRequired } from "../sandbox/acp-harness.js";
 import { initialSessionModes } from "../sandbox/profiles.js";
 import {
-	rawKeyProvider,
+	providerOf,
 	hostedKeyMessage,
 	selectedKey,
 	machinePayerProblem,
@@ -1251,7 +1251,7 @@ async function startPrompt(
 		if (
 			caps.events === "windlass" &&
 			meta.windlassSessionId &&
-			rawKeyProvider(requested) !== rawKeyProvider(meta.model)
+			providerOf(requested) !== providerOf(meta.model)
 		)
 			throw new UserError("Start a new Windlass session to change providers.", { code: "bad_model" });
 		const switches = input.model !== undefined && input.model !== null && input.model !== "";

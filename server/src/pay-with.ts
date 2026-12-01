@@ -40,7 +40,6 @@ import {
 	planProviders,
 	usesAccountModels,
 	providerOf,
-	rawKeyProvider,
 	windlassKeyModel,
 } from "./sandbox/harnesses.js";
 
@@ -99,12 +98,11 @@ export async function savePayWith(db: DefaultsDb, patch: PayWithPatch, now = Dat
 }
 
 /**
- * Whether a plan can pay for a turn of `harness` on `model`: any model of an agent a plan pays for, except one whose
- * raw stored id names its key's provider (`provider/…`), which only that key runs (`rawKeyProvider`, the legacy
- * reading: a canonical id always names a provider, so this must not be asked of one).
+ * Whether a plan can pay for a turn of `harness` on `model`, in the spelling the turn runs: any model of an agent a
+ * plan pays for, except a key's spelling (`provider/…`), which the resolver gives only where the key pays.
  */
 export function planPays(harness: HarnessId | undefined, model?: string): boolean {
-	return PAY_WITH_HARNESSES.includes(harness ?? DEFAULT_AGENT) && !rawKeyProvider(model);
+	return PAY_WITH_HARNESSES.includes(harness ?? DEFAULT_AGENT) && !providerOf(model);
 }
 
 /**
@@ -401,7 +399,7 @@ function keyFor(
 	if (!machineHarness(harness)) {
 		// A `provider/…` model is that provider's key's. One the plan lists runs on the OpenAI key in its `openai/`
 		// version, where the key offers it.
-		const keyModel = rawKeyProvider(model) ? model : windlassKeyModel(model, context.offers);
+		const keyModel = providerOf(model) ? model : windlassKeyModel(model, context.offers);
 		const key = context.keys.find(ref => ref.provider === providerOf(keyModel));
 		if (!key || !keyModel) return null;
 		return keyModel === model ? { key } : { key, model: keyModel };

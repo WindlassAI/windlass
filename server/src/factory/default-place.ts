@@ -22,8 +22,6 @@ export function savedPlace(
 		place: run.place,
 		harness: run.agent,
 		placeFallback: run.fallback,
-		machineModel: run.model,
-		machineEffort: run.effort,
 	};
 }
 
@@ -51,14 +49,7 @@ const NO_WAIT_CURES: readonly Code[] = ["machine_lacks_agent", "profile_unknown"
 const NO_CREDENTIALS = { keys: [] };
 
 export function placeProblem(policy: ItemPlaceDefaults, machines: readonly MachineSummary[]): string | null {
-	const { place, harness, placeFallback, machineModel, machineEffort } = policy;
-	if (
-		[machineModel, machineEffort].some(
-			id => id != null && (typeof id !== "string" || !/^[\w.:/@+\[\]-]{1,200}$/.test(id)),
-		)
-	)
-		return "Choose a model and effort from the list.";
-	if ((machineModel || machineEffort) && harness === "windlass") return "Choose a machine agent for this model.";
+	const { place, harness, placeFallback } = policy;
 	if (placeFallback != null && placeFallback !== "wait" && placeFallback !== "hosted")
 		return "Choose whether to wait or run hosted.";
 	if (harness != null && !knownHarness(harness)) return "Choose an agent from the list.";
@@ -169,19 +160,13 @@ export function checkRunPlace(
 }
 
 export const changesPlace = (change: ItemPlaceDefaults) =>
-	[change.place, change.harness, change.placeFallback, change.machineModel, change.machineEffort].some(
-		v => v !== undefined,
-	);
+	[change.place, change.harness, change.placeFallback].some(v => v !== undefined);
 
 export function changedPlace(before: ItemPlaceDefaults, change: ItemPlaceDefaults): ItemPlaceDefaults {
 	const place = change.place === undefined ? before.place : change.place;
-	// Another agent starts on its own default model.
-	const agent = change.harness === undefined || change.harness === before.harness ? before : {};
 	return {
 		place: typeof place === "object" && place ? { machine: place.machine } : (place ?? null),
 		harness: change.harness === undefined ? (before.harness ?? null) : change.harness,
 		placeFallback: change.placeFallback === undefined ? (before.placeFallback ?? null) : change.placeFallback,
-		machineModel: change.machineModel === undefined ? (agent.machineModel ?? null) : change.machineModel,
-		machineEffort: change.machineEffort === undefined ? (agent.machineEffort ?? null) : change.machineEffort,
 	};
 }

@@ -1735,18 +1735,9 @@ interface EnvironmentCtx extends CreateCtx {
 	};
 }
 
-async function cleanRunDefaults(
-	c: CreateCtx,
-	input: AccountDefaultsPatch | RepositoryDefaultsPatch,
-	profile: UserProfile,
-) {
+async function cleanRunDefaults(c: CreateCtx, input: AccountDefaultsPatch | RepositoryDefaultsPatch) {
 	const layer = await getLayer();
-	return cleanDefaults(
-		input,
-		await modelsOf(c, profile.demo),
-		sizesOf(c, layer).map(size => size.id),
-		itemMachines(c.vars.machines),
-	);
+	return cleanDefaults(input, sizesOf(c, layer).map(size => size.id), itemMachines(c.vars.machines));
 }
 
 async function applyPlaceChange(
@@ -4166,7 +4157,7 @@ export const user = actor({
 			if (input.offer !== undefined) return (await repoPolicy(c, project, false, null, input)).defaults;
 			let change: DefaultsChange;
 			try {
-				change = await cleanRunDefaults(c, input, profile);
+				change = await cleanRunDefaults(c, input);
 				if (change.screenshots === true && !config.factory.screenshots)
 					throw new DefaultsProblem(
 						"bad_input",
@@ -4280,7 +4271,7 @@ export const user = actor({
 			const profile = requireUser(c);
 			let change: DefaultsChange;
 			try {
-				change = await cleanRunDefaults(c, input, profile);
+				change = await cleanRunDefaults(c, input);
 			} catch (error) {
 				if (error instanceof DefaultsProblem) throw new UserError(error.message, { code: error.code });
 				throw clientError(c.log, error, "The defaults could not be saved. Try again.");

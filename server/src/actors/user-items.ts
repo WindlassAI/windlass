@@ -22,7 +22,7 @@
 
 import {
 	deploymentSize,
-	filedAgentSettings,
+	filedModel,
 	partRun,
 	resolveRun,
 	runPlace,
@@ -45,7 +45,7 @@ import { type DefaultDestination, checkRunPlace, placeMachines } from "../factor
 import { isBranchName } from "../github/git.js";
 import { readStored, type SandboxPlace, type SessionRepository } from "../contract.js";
 import {
-	rawKeyProvider,
+	providerOf,
 	hostedProvider,
 	hostedProviders,
 	selectedKey,
@@ -1282,15 +1282,14 @@ async function makeItem(
 		context.deployment = { hostedSize: deploymentSize(offered.map(s => s.id)) };
 		context.item = {
 			place: input.place,
-			reviewModel: input.reviewModel,
 			harness: input.harness,
 			hostedSize: input.hostedSize,
 		};
 	}
 	// Where nothing is saved or chosen, what the account's connections give now; kept once the item starts on it.
 	const current = child ? context : await withConnections(c, profile, context, role);
-	// A model and effort chosen belong to the agent that runs them: the one the item resolves to, the default included.
-	if (context.item && !child) Object.assign(context.item, filedAgentSettings(current, input.model, input.effort));
+	// A model and effort chosen are picked in the spelling of the agent the item resolves to, the default included.
+	if (context.item && !child) Object.assign(context.item, filedModel(current, input));
 	// The run at the place it resolves to, held to that place's list (`placedRun`).
 	const run = child?.resolved ?? (await placedRun(profile, current, role, makeSession));
 	const job: DefaultBuilder = {
@@ -1627,7 +1626,7 @@ function sessionProvider(
 	hosted: readonly HostedCredential[],
 ) {
 	const model = session.model === "default" ? session.harnessModels?.defaultModel : session.model;
-	if (!session.harness || session.harness === "windlass") return rawKeyProvider(model);
+	if (!session.harness || session.harness === "windlass") return providerOf(model);
 	if (session.place.kind === "hosted")
 		return hostedProvider(session.harness, model, hostedProviders(session.harness, hosted));
 	return selectedKey(

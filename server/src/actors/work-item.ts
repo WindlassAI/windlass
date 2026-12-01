@@ -1313,83 +1313,6 @@ async function load(db: RawAccess): Promise<Stored | null> {
 	return stored;
 }
 
-type OldBuilder = Omit<DefaultBuilder, "context" | "role"> & {
-	policy: RunSettings;
-	mode: "single" | "orchestrate";
-	model: string | null;
-	effort: string | null;
-	machineModel?: string;
-	machineEffort?: string;
-	hostedSize?: RunSettings["hostedSize"];
-};
-
-/** Upgrade the filed job and every copy of an approved task before the outbox can retry them. */
-async function loadOnWake(c: Pick<Ctx, "db" | "client">) {
-	const stored = await load(c.db);
-	if (!stored) return null;
-	const { item, meta } = stored;
-	const pending = meta.pendingBuilder as DefaultBuilder | OldBuilder | undefined;
-	const old = pending && "policy" in pending ? pending : undefined;
-	// A bound single item has no builder to place or subtasks to resolve.
-	if (!old && (item.mode !== "orchestrate" || (item.context && item.runRole))) return stored;
-	const { defaultPlace } = meta as ItemMeta & { defaultPlace?: RunSettings };
-	const role = item.parent ? "part" : (old?.mode ?? item.mode) === "orchestrate" ? "planner" : "builder";
-	const settings: RunSettings = { ...defaultPlace };
-	if (old) {
-		Object.assign(settings, old.policy, {
-			hostedSize: old.hostedSize,
-			model: old.model,
-			effort: old.effort,
-			machineModel: old.machineModel,
-			machineEffort: old.machineEffort,
-		});
-		// Old Plan-first jobs always selected Windlass.
-		if (old.mode === "orchestrate") settings.harness = "windlass";
-	} else {
-		// A bound session wins over the filing policy, which may have overflowed to Hosted.
-		const session: SessionSummary | null = await sessionActor(c, meta.uid, meta.sessionId)
-			.internalSummary()
-			.catch(error => {
-				if (isSessionGone(error)) return null;
-				throw error;
-			});
-		const agent = itemAgent(item);
-		const place = session?.place ?? item.place;
-		const model = session?.model ?? agent.model;
-		settings.place = runPlace(place);
-		settings.harness = session?.harness ?? agent.harness;
-		settings.placeFallback = "wait";
-		if (settings.harness === "windlass") Object.assign(settings, { model, effort: agent.effort });
-		else Object.assign(settings, { machineModel: model, machineEffort: agent.effort });
-		if (place.kind === "hosted") settings.hostedSize = session?.hostedSize ?? item.placement?.hostedSize;
-	}
-	// A proposal already refreshed on a newer server can have repository layers but no filed item layer.
-	const context = (item.context = { ...item.context, item: { ...settings, ...item.context?.item } });
-	item.runRole = role;
-	item.resolved = resolveRun(context, role);
-	if (old) meta.pendingBuilder = { context, role, title: old.title, repository: old.repository, issue: old.issue };
-	delete (meta as ItemMeta & { defaultPlace?: RunSettings }).defaultPlace;
-
-	function recoverPart(task: PlanSubtask, route = item.routes?.[task.key]) {
-		if (task.resolved) return;
-		const place = route?.preferred ?? item.place;
-		const part = {
-			place: runPlace(place),
-			model: settings.model,
-			effort: task.agent?.model ? task.agent.effort : settings.effort,
-			hostedSize: task.needs?.hostedSize ?? hostedSizeFor(task.needs ?? {}) ?? undefined,
-		};
-		// Resolve the saved machine id from the approved route, never a possibly renamed display name.
-		task.resolved = partRun({ item: part }, { ...task, place: undefined });
-	}
-	for (const plan of [item.approvedPlan, item.featurePlan]) {
-		if (plan?.status === "approved") for (const task of plan.subtasks) recoverPart(task);
-	}
-	for (const job of item.jobs ?? []) recoverPart(job.task, job.route);
-	await c.db.execute("UPDATE item SET data=? WHERE id=1", JSON.stringify(stored));
-	return stored;
-}
-
 // Only the oldest Slack write competes for the timer. A rate-limited acknowledgement
 // holds later replies in commit order, without holding up any non-Slack effect.
 const RUNNABLE_EFFECT = `(id NOT GLOB 'slack_write:*' OR rowid = (SELECT MIN(rowid) FROM effects WHERE id GLOB 'slack_write:*'))`;
@@ -4781,7 +4704,7 @@ export const workItem = actor({
 	createVars: async (c): Promise<ItemVars> => {
 		const [row] = await c.db.execute<{ due: string | null }>("SELECT due FROM item WHERE id = 1");
 		return {
-			stored: await loadOnWake(c),
+			stored: await load(c.db),
 			writing: Promise.resolve(),
 			performing: new Set(),
 			handoff: Promise.resolve(),

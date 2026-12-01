@@ -1,7 +1,7 @@
 /**
  * Which settings run, and with what (docs/architecture.md, "Models"). In brief:
- * - `shownRun`: the one rule. The layers (deployment, account, repository, item), each saved model read as one id
- *   (`savedModelOf`) and given to the run's agent in its own spelling, held to what the agent can run at a place
+ * - `shownRun`: the one rule. The layers (deployment, account, repository, item), each saved model one canonical id
+ *   given to the run's agent in its own spelling, held to what the agent can run at a place
  *   (`At`: its list there, Pay with's order, what pays); what is shown or hinted;
  * - `resolveRun`: that rule with no place, where each value came from;
  * - `runFor`: that rule plus the brand a session is made from (`PlacedRun`, for the place it was held to);
@@ -26,8 +26,7 @@ import {
 	agentModelIds,
 	canonicalModelId,
 	harnessName,
-	modelIdParts,
-	rawKeyProvider,
+	providerOf,
 	runnableModelId,
 	usesAccountModels,
 } from "../sandbox/harnesses.js";
@@ -39,17 +38,13 @@ import type { NoModels, PlaceList } from "./agent-models.js";
 
 export type RunRole = "builder" | "planner" | "part" | "repair" | "reviewer" | "critic" | "setup" | "environment";
 type Source = "deployment" | "account" | "repository" | "item";
+/** One layer's settings. Each model is a canonical id (provider/model), read for whichever agent runs. */
 export interface RunSettings extends ItemPlaceDefaults {
 	reviewModel?: string | null;
 	reviewEffort?: string | null;
 	model?: string | null;
 	effort?: string | null;
 	hostedSize?: HostedSize | null;
-	/**
-	 * Read from older filings and ignored: what pays is Pay with's answer at the turn (pay-with.ts), or a login kept on
-	 * the machine, never a choice saved on the item.
-	 */
-	payer?: CredentialSource | "unconfirmed" | null;
 }
 export interface RunContext {
 	deployment?: RunSettings;
@@ -94,11 +89,7 @@ export function runAgent(run: ResolvedRun) {
 
 /** The context with the item at another place. */
 export function contextAtPlace(context: RunContext, place: DefaultPlace): RunContext {
-	const previous =
-		context.item?.place ?? context.repository?.place ?? context.account?.place ?? context.deployment?.place ?? "hosted";
-	const item = { ...context.item, place };
-	if ((previous === "hosted") !== (place === "hosted")) delete item.payer;
-	return { ...context, item };
+	return { ...context, item: { ...context.item, place } };
 }
 
 /**
@@ -355,15 +346,12 @@ export function runFor(
  */
 export function storedLayers(run: ResolvedRun): RunContext {
 	const from = (key: "model" | "effort") => (run.sources[key] === "item" ? "item" : "account");
-	const fields = usesAccountModels(run.agent)
-		? (["model", "effort"] as const)
-		: (["machineModel", "machineEffort"] as const);
 	const layers: Record<"account" | "item", RunSettings> = {
 		account: { harness: run.agent, place: run.place },
 		item: {},
 	};
-	layers[from("model")][fields[0]] = run.model;
-	layers[from("effort")][fields[1]] = run.effort;
+	layers[from("model")].model = canonicalModelId(run.model, run.agent);
+	layers[from("effort")].effort = run.effort;
 	return layers;
 }
 
@@ -374,14 +362,17 @@ export function storedLayers(run: ResolvedRun): RunContext {
  */
 export const runsOnMachine = (run: Pick<ResolvedRun, "place">): boolean => run.place !== "hosted";
 
-/**
- * Store a filed model and effort under the agent they belong to, including an inherited agent. Either one pins that
- * agent on the item: a default worked out again later (`withConnectedDefault`) could name another, which ignores them.
- */
-export function filedAgentSettings(context: RunContext, model: string | null, effort: string | null): RunSettings {
-	const agent = agentLayerOf(runLayers(context))?.[1].harness ?? "windlass";
-	const settings = usesAccountModels(agent) ? { model, effort } : { machineModel: model, machineEffort: effort };
-	return model || effort ? { harness: agent, ...settings } : settings;
+/** The models and effort filed for an item, picked in the spelling of the agent it resolves to, as the ids it saves. */
+export function filedModel(
+	context: RunContext,
+	chosen: { model?: string | null; effort?: string | null; reviewModel?: string | null },
+): RunSettings {
+	const agent = agentLayerOf(runLayers(context))?.[1].harness ?? DEFAULT_AGENT;
+	return {
+		model: canonicalModelId(chosen.model, agent),
+		effort: chosen.effort ?? null,
+		reviewModel: canonicalModelId(chosen.reviewModel, agent),
+	};
 }
 
 /** The run as its settings give it, held to no place: a saved model goes as saved. `runFor` and `shownRun` hold it to one. */
@@ -393,24 +384,8 @@ export function resolveRun(
 	return shownRun(context, role, null, part);
 }
 
-/** A model a layer saved, as the one id it names (`canonicalModelId`). */
-export interface SavedModel {
-	/** As stored: an old row keeps the spelling of the agent it was saved for. */
-	raw: string;
-	id: string | null;
-	/** Whose it was: the account's own agent's (`model`, always, whatever agent the layer names), or the agent's in scope (`machineModel`). */
-	of: "account" | HarnessId;
-}
-
-/**
- * The one mapping from what is stored to the models a layer saved: every field an old or a new row keeps one in.
- * `scope` is the agent in scope at the layer, whose spelling `machineModel` is in; `model` is never read under it.
- */
-export function savedModelOf(layer: RunSettings, scope: HarnessId): SavedModel[] {
-	const one = (raw: string | null | undefined, of: SavedModel["of"]) =>
-		raw == null ? [] : [{ raw, id: canonicalModelId(raw, of === "account" ? undefined : of), of }];
-	return [...one(layer.model, "account"), ...one(layer.machineModel, scope)];
-}
+/** A layer's saved model: its canonical id (`canonicalModelId`, provider/model), or none where it is not one. */
+const savedModel = (raw: string | null | undefined): string | null => (raw && canonicalModelId(raw) === raw ? raw : null);
 
 /** Whether `model` of `list` takes `effort`, as the launch judges an item's (`checkItemEffort`). */
 function takes(list: PlaceList, model: string | null, effort: string, harness: boolean): boolean {
@@ -423,21 +398,16 @@ function takes(list: PlaceList, model: string | null, effort: string, harness: b
 }
 
 /**
- * The one rule: the run for `role`, each layer's saved model read as one id (`savedModelOf`) and given to the run's
- * agent in a spelling it can run at the place (`at`). What the person chose for this item or part (`sources` "item")
- * stays, to be judged at launch. What came from a saved default gives way (`gaveWay` says which, and why):
- * - only the model saved for the agent that runs applies: the account's own agent reads `model`, another agent its
- *   own `machineModel`. A model saved for another agent is not borrowed: it could move a run to a key or a dearer
- *   model nobody chose. The planning model is the account's own agent's; another agent's planner or reviewer takes
- *   one only where it was chosen for the item;
- * - listed as it was saved, a model runs as saved, so one picked from a key's list (`openai/x`) runs on that key;
- * - where the list lacks it as saved, or the person saved a Pay with choice for the agent, it runs in another
- *   spelling of the same model (`runnableModelId`) where something pays for that and it is paid as they asked
- *   (`named`); else it is left out, with the effort saved beside it, so the next saved layer's model applies, else
- *   the agent's default there;
+ * The one rule: the run for `role`, each layer's saved model (a canonical id) given to the run's agent in a spelling
+ * it can run at the place (`at`). What the person chose for this item or part (`sources` "item") stays, to be judged
+ * at launch. What came from a saved default gives way (`gaveWay` says which, and why):
+ * - a saved model runs in the agent's spelling that the place lists and that is paid as the person asked: by a plan,
+ *   by what pays for the agent's default there, or by their Pay with choice, which alone orders the spellings
+ *   (`agentModelIds`). Else it is left out, with the effort saved beside it, so the next saved layer's model applies,
+ *   else the agent's default there;
  * - a saved model that does not take the effort the person chose gives way to one that does;
  * - a saved effort goes where the model that runs does not take it, or is not the one saved beside it for this role
- *   (a review role's effort is saved with the review model).
+ *   (a planning role's effort is saved with the planning model).
  * Where the agent's list is not known (no place, or a stand-in), nothing saved is judged.
  */
 export function shownRun(
@@ -450,10 +420,9 @@ export function shownRun(
 	const layers = runLayers(context);
 	if (part) {
 		const { agent, needs } = part;
-		const own = usesAccountModels(agent?.harness)
-			? { model: agent?.model, effort: agent?.effort }
-			: { machineModel: agent?.model, machineEffort: agent?.effort };
-		layers.push(["item", { harness: agent?.harness, ...own, hostedSize: needs?.hostedSize }]);
+		// A part's agent and model are the planner's, in that agent's own spelling.
+		const model = canonicalModelId(agent?.model, agent?.harness ?? DEFAULT_AGENT);
+		layers.push(["item", { harness: agent?.harness, model, effort: agent?.effort, hostedSize: needs?.hostedSize }]);
 	}
 
 	const priority = [...layers].reverse();
@@ -499,53 +468,36 @@ export function shownRun(
 	const known = at?.lists[agent];
 	const list = known && !known.standIn ? known : null;
 	const listed = (id: string) => !!list?.models.some(model => model.id === id);
-	// A Pay with choice the person saved for the agent orders its spellings of a model; with none, a model runs as saved.
+	// A Pay with choice the person saved for the agent orders its spellings of a model; with none, the plan's first.
 	const choice = at?.payWith?.find(one => one.harness === agent && one.updatedAt !== null)?.payWith;
 	const order: PayOrder | undefined = choice === "key" ? ["key"] : choice === "plan" ? ["plan"] : undefined;
-	/** The agent in scope at each layer. */
-	let scope: HarnessId = DEFAULT_AGENT;
-	const scopes = layers.map(([, layer]) => (scope = layer.harness ?? scope));
-	/** The model a layer saved for the run's agent: the account's own agent reads `model`, another its `machineModel`. */
-	const own = (layer: RunSettings, i: number) =>
-		savedModelOf(layer, scopes[i]!).find(saved => (saved.of === "account" ? account : saved.of === agent));
 	// The effort the person chose, which a saved model must take to run.
-	const wanted = layers.reduce<string | null>((found, [source, layer], i) => {
-		if (source !== "item") return found;
-		const chosen = account
-			? (planning && layer.reviewEffort) || layer.effort
-			: scopes[i] === agent && layer.machineEffort;
-		return chosen || found;
-	}, null);
+	const wanted = layers.reduce<string | null>(
+		(found, [source, layer]) =>
+			source === "item" ? (planning && layer.reviewEffort) || layer.effort || found : found,
+		null,
+	);
 	/**
-	 * A model saved for the agent as it runs here, or why it gives way. A choice is judged at launch, and with no list
-	 * nothing saved is: both go as saved. Listed as saved, it runs as saved. In another spelling (the list lacks it as
-	 * saved, or a Pay with choice orders the spellings) it runs where something pays for that spelling and it is paid
-	 * as the person asked: by a plan, by what pays for the agent's default there, by their saved choice, or by a key
-	 * where the model was saved in a key's own spelling.
+	 * A saved model in the agent's spelling, or why it gives way. A choice is judged at launch, and with no list nothing
+	 * saved is: both run in the agent's first spelling (the one the place lists, for a choice). Else it runs in a
+	 * spelling the list has, the model takes the effort chosen, and it is paid as the person asked: by a plan, by what
+	 * pays for the agent's default there, or by their saved choice.
 	 */
-	const named = (
-		saved: Pick<SavedModel, "raw" | "id">,
-		chosen: boolean,
-	): string | NonNullable<ResolvedRun["gaveWay"]> => {
-		if (chosen || !list) return saved.raw;
-		const fits = (id: string) => !wanted || takes(list, id, wanted, !account);
-		if (!choice && listed(saved.raw) && fits(saved.raw)) return saved.raw;
-		const keyed = modelIdParts(saved.raw).provider !== undefined;
-		const paid = (id: string) => {
-			const by = at?.paidBy?.(agent, id) ?? null;
-			return by !== null && (by.startsWith("plan") || by === at?.paidBy?.(agent, null) || !!choice || keyed);
+	const named = (id: string, chosen: boolean): string | NonNullable<ResolvedRun["gaveWay"]> => {
+		const ids = agentModelIds(agent, id, order);
+		const first = ids.find(listed) ?? ids[0];
+		if (first === undefined) return { model: id };
+		if (chosen || !list) return first;
+		const fits = (spelled: string) => !wanted || takes(list, spelled, wanted, !account);
+		const paid = (spelled: string) => {
+			const by = at?.paidBy?.(agent, spelled) ?? null;
+			return by !== null && (by.startsWith("plan") || by === at?.paidBy?.(agent, null) || !!choice);
 		};
-		const ids = list.models.map(model => model.id);
-		// A model saved in a key's own spelling keeps the key first (`OpenAI/x` finds `openai/x`), the plan after it.
-		const runs = runnableModelId(agent, saved.id, {
-			offered: ids.filter(id => (id === saved.raw || paid(id)) && fits(id)),
-			...((order || keyed) && { order: order ?? ["key", "plan"] }),
-		});
+		const offered = list.models.map(model => model.id).filter(spelled => paid(spelled) && fits(spelled));
+		const runs = runnableModelId(agent, id, { offered, ...(order && { order }) });
 		if (runs !== "default") return runs;
-		// No spelling the choice pays for runs here: as saved, where the list has it, for the launch to judge.
-		if (listed(saved.raw) && fits(saved.raw)) return saved.raw;
-		// It gave way for the effort where, but for the effort, it would have run as saved.
-		return { model: saved.raw, ...(wanted && listed(saved.raw) && { effort: wanted }) };
+		// It gave way for the effort where, but for the effort, it would have run.
+		return { model: first, ...(wanted && ids.some(listed) && { effort: wanted }) };
 	};
 	// The build model and the planning model, each with the saved model that gave way to it.
 	let gaveWay: ResolvedRun["gaveWay"];
@@ -553,43 +505,34 @@ export function shownRun(
 	let reviewGaveWay: ResolvedRun["gaveWay"];
 	// The model saved beside the effort that runs.
 	let beside: string | undefined;
-	layers.forEach(([source, layer], i) => {
+	for (const [source, layer] of layers) {
 		set("fallback", layer.placeFallback, source);
 		set("size", layer.hostedSize, source);
 		const chosen = source === "item";
-		const saved = own(layer, i);
-		const build = saved && named(saved, chosen);
+		const saved = savedModel(layer.model);
+		const build = saved ? named(saved, chosen) : undefined;
 		// A layer that sets the model has the last word: what gave way below it is no longer said.
 		if (typeof build === "string") {
 			set("model", build, source);
 			gaveWay = undefined;
 		} else if (build) gaveWay = build;
-		// The planning model is the account's own agent's. Another agent's planner or reviewer takes one chosen for the
-		// item, where it can name it, to be judged at launch like a build model; a saved one is not its own.
-		let planned: ReturnType<typeof named> | undefined;
-		if (planning && layer.reviewModel != null) {
-			const id = canonicalModelId(layer.reviewModel);
-			if (account) planned = named({ raw: layer.reviewModel, id }, chosen);
-			else if (chosen) planned = agentModelIds(agent, id)[0];
-		}
+		const reviewSaved = planning ? savedModel(layer.reviewModel) : null;
+		const planned = reviewSaved ? named(reviewSaved, chosen) : undefined;
 		if (typeof planned === "string") {
 			review = { model: planned, source };
 			reviewGaveWay = undefined;
 		} else if (planned) reviewGaveWay = planned;
-		// The effort saved for this agent, the planning one first for a step that plans, unless the model beside it gave way.
+		// The effort saved for this role, the planning one first for a step that plans, unless the model beside it gave way.
 		const efforts: [string | null | undefined, string | undefined][] = [
-			[account && planning && typeof planned !== "object" ? layer.reviewEffort : null, planned as string | undefined],
-			[
-				typeof build === "object" ? null : account ? layer.effort : scopes[i] === agent ? layer.machineEffort : null,
-				build as string | undefined,
-			],
+			[planning && typeof planned !== "object" ? layer.reviewEffort : null, planned as string | undefined],
+			[typeof build === "object" ? null : layer.effort, build as string | undefined],
 		];
 		const found = efforts.find(([value]) => value != null);
 		if (found) {
 			set("effort", found[0], source);
 			beside = found[1];
 		}
-	});
+	}
 	// A planning model at any layer takes precedence over the build model.
 	if (review) {
 		set("model", review.model, review.source);
@@ -598,7 +541,7 @@ export function shownRun(
 	gaveWay = reviewGaveWay ?? gaveWay;
 	// A saved effort beside another model than the one that runs, or one that model does not take, goes.
 	if (list && values.effort && sources.effort !== "item") {
-		const another = account && !!beside && beside !== values.model;
+		const another = !!beside && beside !== values.model;
 		// A model the list does not have is the launch's to judge, with its effort; so is any effort of an agent whose
 		// list says nothing of efforts (a hosted agent's catalog), as it always was.
 		const judged =
@@ -608,7 +551,7 @@ export function shownRun(
 			sources.effort = "deployment";
 		}
 	}
-	// The spelling of the account's own agent says what pays for the run: its key's are `provider/model`.
-	if (account && rawKeyProvider(values.model)) set("payer", "key", sources.model);
+	// Windlass's spelling of the model that runs says what pays for it: a key's is `provider/model` (`agentModelIds`).
+	if (account && providerOf(values.model)) set("payer", "key", sources.model);
 	return { ...values, sources, ...(gaveWay && { gaveWay }) };
 }

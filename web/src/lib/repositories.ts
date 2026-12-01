@@ -21,7 +21,7 @@ import {
 	type SessionSummary,
 } from "@contract";
 import { keyOf } from "../../../server/src/codehost/ref.js";
-import { usesAccountModels, rawKeyProvider } from "../../../server/src/sandbox/harnesses.js";
+import { DEFAULT_AGENT, agentModelIds, providerOf, usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import { uncheckedProviderModel } from "../../../server/src/account-models.js";
 import { cleanModelName } from "./models";
 import { HARNESS_NAMES } from "./acp";
@@ -262,12 +262,15 @@ export function startingChoices(
 	const choices: StartingChoices = { model: null, ignored: { model: null } };
 	if (defaults === null) return choices;
 	const the = whose === "account" ? "Your account's default" : "The default";
-	if (defaults.model !== null && models !== null) {
-		const name = cleanModelName(defaults.model);
-		const provider = rawKeyProvider(defaults.model);
+	// The saved model in Windlass's spelling: the one its list offers, the plan's first.
+	const spellings = agentModelIds(DEFAULT_AGENT, defaults.model);
+	const saved = spellings.find(id => models?.models.some(model => model.id === id)) ?? spellings[0];
+	if (saved !== undefined && models !== null) {
+		const name = cleanModelName(saved);
+		const provider = providerOf(saved);
 		// A stand-in in place of a plan's list that could not be read judges none of the plan's models: it runs as saved.
 		const unknown = models.standIn && !provider;
-		if (unknown || models.models.some(model => model.id === defaults.model)) choices.model = defaults.model;
+		if (unknown || models.models.some(model => model.id === saved)) choices.model = saved;
 		// A provider's model is left out for its key, whatever the list's source says of the ChatGPT plan's models.
 		else if (provider)
 			choices.ignored.model = `${the} model, ${name}, ${uncheckedProviderModel(provider)} It is ignored until then.`;
@@ -321,7 +324,7 @@ export function startingModel(
 	choices: Pick<StartingChoices, "model">,
 	models: ModelList | null,
 ): string {
-	const unknown = models?.standIn && !rawKeyProvider(chosen);
+	const unknown = models?.standIn && !providerOf(chosen);
 	if (chosen !== "" && (models === null || unknown || models.models.some(model => model.id === chosen))) return chosen;
 	if (choices.model !== null) return choices.model;
 	return models?.defaultModel ?? "";
@@ -343,7 +346,7 @@ export function keptModel(
 	name?: string | null,
 ): { model: string; note: string | null } {
 	if (picked === "" || list === null) return { model: picked, note: null };
-	const standIn = usesAccountModels(agent) && list.standIn && !rawKeyProvider(picked);
+	const standIn = usesAccountModels(agent) && list.standIn && !providerOf(picked);
 	if (standIn || list.models.some(model => model.id === picked)) return { model: picked, note: null };
 	const shown = name || cleanModelName(picked);
 	const here = `${HARNESS_NAMES[agent]} here runs its default. Pick a model or switch back.`;

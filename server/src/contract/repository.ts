@@ -562,9 +562,6 @@ export interface ItemPlaceDefaults {
 	place?: DefaultPlace | null;
 	placeFallback?: "wait" | "hosted" | null;
 	harness?: HarnessId | null;
-	/** The machine agent's model and effort, by id; null runs its default. Plan-first subtasks on that agent start with them. */
-	machineModel?: string | null;
-	machineEffort?: string | null;
 }
 
 export type StartPlace = { kind: "hosted" } | { kind: "machine"; machineId: string };
@@ -579,7 +576,7 @@ export interface RepositoryDefaults extends RepositoryAutonomy, ItemPlaceDefault
 	reviewModel?: string | null;
 	reviewEffort?: string | null;
 	effort?: string | null;
-	/** The model; null when none is saved. */
+	/** The model, as a canonical id (provider/model) whichever agent runs it; null when none is saved. */
 	model: string | null;
 	/** The hosted sandbox size of the repository's agents and work items; null when none is saved (agents small, work items standard). */
 	hostedSize?: HostedSize | null;

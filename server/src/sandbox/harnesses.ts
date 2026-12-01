@@ -633,20 +633,10 @@ export function runnableModelId(
 	);
 }
 
-/**
- * The LEGACY reading of a raw stored id of an agent on the account's models (Windlass): written `provider/model`, it
- * was picked from that provider's key's part of the list and only that key runs it; written bare, it is the plan's.
- * So a raw id also says what pays, which a canonical id (always `provider/model`) cannot: never give this a canonical
- * id, and build nothing new on it. It goes when ids are stored canonically and Pay with alone says what pays.
- */
-export function rawKeyProvider(raw: string | null | undefined): ModelProvider | undefined {
-	return providerOf(raw);
-}
-
 /** The saved key a model runs on: its one provider's, or the provider the id names for an agent that names its keys' models `provider/model`. */
 export function selectedKey(harness: HarnessId | undefined, model: string | undefined, keys: readonly ModelProvider[]) {
-	// An agent on the account's models has the plan's ids beside its keys' (`rawKeyProvider`).
-	const named = usesAccountModels(harness) ? rawKeyProvider(model) : providerOf(model);
+	// An agent on the account's models has the plan's ids beside its keys': a key's names its provider.
+	const named = providerOf(model);
 	return keyProviders(harness).find(
 		provider => keys.includes(provider) && (!spellingOf(harness).qualified || provider === named),
 	);
@@ -654,8 +644,8 @@ export function selectedKey(harness: HarnessId | undefined, model: string | unde
 
 /**
  * The key's spelling of one of Windlass's ChatGPT plan models, where a checked key offers it: what "use my key" runs
- * for one turn while the plan is limited. Null where no key offers it, and for a raw id that names a provider, which
- * is no plan model (`rawKeyProvider`).
+ * for one turn while the plan is limited. Null where no key offers it, and for a key's spelling (`provider/model`),
+ * which is no plan model.
  */
 export function windlassKeyModel(model: string | undefined, keys: readonly CheckedProvider[]): string | null {
 	// A session whose row records no model has no plan model to stand in for.
