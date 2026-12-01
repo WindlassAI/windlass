@@ -7,6 +7,8 @@ import {
 	defaultPlaceRetryAt,
 	resolveDefaultPlace,
 } from "../../../server/src/factory/default-place";
+import type { PayingAccount } from "../../../server/src/paying.js";
+import { placeRulesOf } from "../lib/run";
 import {
 	filedAgentSettings,
 	runAgent,
@@ -134,6 +136,8 @@ export interface MockItemsDeps {
 	runContext(auth: AuthResult, repo: GithubId): RunContext;
 	/** What the account connected, as the server reads it for the default agent and place (`accountConnections`); null for the demo. */
 	connections(auth: AuthResult): Connections | null;
+	/** The same account as `whatPays` reads it (paying.ts `PayingAccount`); null for the demo. */
+	paying(auth: AuthResult): PayingAccount | null;
 	waitingRepository(auth: AuthResult, input: CreateItemInput["repository"]): Promise<SessionRepository>;
 	state?: MockItemsState;
 	/** True writes the seeded features' texts at length (`?long=1`, `longFeatures`). */
@@ -5662,7 +5666,10 @@ export function createMockItems(deps: MockItemsDeps) {
 					{ reviewModel: input.reviewModel },
 					filedAgentSettings(context, input.model ?? null, input.effort ?? null),
 				);
-				const resolved = runFor(context, role, offered, filedAt === "hosted" ? "hosted" : "machine");
+				// Held as the server's launch holds it (user.ts `placeRules`).
+				const paying = deps.paying(auth);
+				const rules = paying ? placeRulesOf(paying, offered, filedAt, deps.connections(auth)?.machines) : offered;
+				const resolved = runFor(context, role, rules, filedAt === "hosted" ? "hosted" : "machine");
 				input.model = resolved.model ?? undefined;
 				input.effort = resolved.effort ?? undefined;
 				const policy = !input.place ? deps.defaultPlace(auth, input.repository.id) : undefined;

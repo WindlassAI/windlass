@@ -3,6 +3,7 @@
  * timeline and broadcast transient deltas until the next durable event. This client owns the
  * timers for replay, pending questions and cancellation.
  */
+import { payingAccount } from "../lib/connections-page";
 import { modelRefusal, turnEffort } from "../../../server/src/account-models.js";
 import { modelsAt, runnable } from "../../../server/src/factory/agent-models.js";
 import {
@@ -1381,18 +1382,11 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		connections: auth => {
 			const world = worldOf(auth);
 			if (world.profile.demo) return null;
-			const inputs = {
-				keys: [...world.account.providers.values()],
-				plans: { allowed: !options.plansOff, plans: plansOf(world) },
-				// As the server's `chatgptSignIn`: signed in, and the plan usable (`chatgptPlanUsable`).
-				chatgpt: chatgptPlanUsable(world.planConnected || !!world.chatgptOnly, {
-					allowed: true,
-					plans: plansOf(world),
-				}),
-				canConnectChatgpt: true,
-				payWith: payWithOf(world),
-			};
-			return connectionsOf(inputs, machineState === "off" ? [] : machinesView(auth), hostedProfile);
+			return connectionsOf(payerInputsOf(world), machineState === "off" ? [] : machinesView(auth), hostedProfile);
+		},
+		paying: auth => {
+			const world = worldOf(auth);
+			return world.profile.demo ? null : { ...payingAccount(payerInputsOf(world)), hostedProfile };
 		},
 		checks: (auth, repositoryId) => checksOf(worldOf(auth), repositoryId).checks.length,
 		machines: auth =>
@@ -1431,6 +1425,21 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 	}
 
 	/** Each plan agent's Pay-with choice, the defaults where none was saved, as the server's `readPayWith`. */
+	/** What the account connected, as the Connections page reads it (`ConnectionInputs`). */
+	function payerInputsOf(world: World) {
+		return {
+			keys: [...world.account.providers.values()],
+			plans: { allowed: !options.plansOff, plans: plansOf(world) },
+			// As the server's `chatgptSignIn`: signed in, and the plan usable (`chatgptPlanUsable`).
+			chatgpt: chatgptPlanUsable(world.planConnected || !!world.chatgptOnly, {
+				allowed: true,
+				plans: plansOf(world),
+			}),
+			canConnectChatgpt: true,
+			payWith: payWithOf(world),
+		};
+	}
+
 	function payWithOf(world: World): PayWithChoice[] {
 		return PAY_WITH_HARNESSES.map(
 			harness =>

@@ -6,6 +6,7 @@
 import {
 	machineLabel,
 	type AccountDefaults,
+	type DefaultPlace,
 	type HarnessId,
 	type HostedSizeOption,
 	type MachineSummary,
@@ -15,7 +16,10 @@ import {
 import {
 	deploymentSize,
 	withConnectedDefault,
+	resolveRun,
+	rulesAt,
 	shownRun,
+	type At,
 	type ResolvedRun,
 	type RunRole,
 	type RunSettings,
@@ -24,6 +28,8 @@ import { HARNESS_NAMES } from "./acp";
 import { windlassProblem } from "./availability";
 import { type ConnectionInputs, paidByWords } from "./connections";
 import { cleanModelName } from "./models";
+import { modelsAt } from "../../../server/src/factory/agent-models.js";
+import { type PayingAccount, hostedCredentialsOf } from "../../../server/src/paying.js";
 import { usesAccountModels } from "../../../server/src/sandbox/harnesses.js";
 import type { Connections } from "../../../server/src/sandbox/connected-default.js";
 
@@ -40,6 +46,8 @@ export function runOf(
 		connections?: Connections;
 		/** Windlass's models where this runs: the run is held to them, as filing and launch hold it (`runFor`). */
 		offered?: ModelList | null;
+		/** The account as `whatPays` reads it (`payingAccount`): what pays for a model in another spelling than it was saved in. */
+		paying?: PayingAccount | null;
 	},
 	role: RunRole = "builder",
 ): ResolvedRun {
@@ -55,7 +63,29 @@ export function runOf(
 		// An item's parts run at its default, which its planner's work decides as much (server: the item's role).
 		role === "part" ? "planner" : role,
 	);
-	return shownRun(context, role, layers.offered);
+	// Held as the server's launch holds it (user.ts `placeRules`): the account's list, on Hosted every other agent's
+	// from what pays for it, Pay with, and what pays (`whatPays`). A machine agent's own list is the machine's, not read
+	// here. Without the account (`paying`) only the account's own list judges, and a model runs only as saved.
+	const { offered, paying } = layers;
+	if (!offered || !paying) return shownRun(context, role, offered);
+	const { place } = resolveRun(context, role);
+	return shownRun(context, role, placeRulesOf(paying, offered, place, layers.connections?.machines));
+}
+
+/**
+ * What a run is held to at a place, as the server's launch holds it (user.ts `placeRules`): the account's list, on
+ * Hosted every other agent's from what pays for it, Pay with, and what pays (`rulesAt`).
+ */
+export function placeRulesOf(
+	paying: PayingAccount,
+	offered: ModelList,
+	place: DefaultPlace,
+	machines: readonly MachineSummary[] | undefined,
+): At {
+	const credentials = hostedCredentialsOf(paying.keys, paying.plans, paying.plansAllowed);
+	const lists = modelsAt({ account: offered, ...(place === "hosted" && { credentials }) }, place);
+	const machine = typeof place === "object" ? machines?.find(m => m.machineId === place.machine) : undefined;
+	return rulesAt(paying, lists, place, machine);
 }
 
 /** The strongest source among some of the run's parts: an item's choice over a repository's over yours. */

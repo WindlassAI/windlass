@@ -20,6 +20,8 @@ import { type CleanPage, ItemPageProblem, cleanItemPage, itemPage, nextCursor } 
 import type { GateEvidence } from "../../../server/src/factory/types";
 import { ciSentence as serverCiSentence, verdictOf, verdictWords } from "../../../server/src/factory/verdict";
 import { createMockClient, type MockMachineState } from "./mock";
+import { gaveWayWords } from "../../../server/src/factory/resolve-run";
+import { GaveWayLine as ItemScreenLine } from "../components/GaveWayLine";
 import { withChatgpt } from "../test/connected";
 import {
 	REMOVED_MACHINE_ID,
@@ -225,6 +227,24 @@ describe("the mock's work items", () => {
 			item: { id: filed.id },
 			status: "running",
 		});
+		mock.dispose();
+	});
+
+	it("says on the item which saved model gave way, and nothing where none did", async () => {
+		const mock = paying();
+		const user = mock.user(auth);
+		const task = { title: "Log the release's checksum", body: "", mode: "single" as const };
+		// This repository saved a model the plan no longer lists: the item runs the default, and its run says so.
+		const stale = await user.item((await user.createItem({ ...task, repository: { id: 7102 } })).id);
+		expect(stale.resolved).toMatchObject({ model: null, gaveWay: { model: "gpt-5.5-terra" } });
+		expect(gaveWayWords(stale.resolved!)).toBe(
+			"gpt-5.5-terra can't run on Windlass here, so it runs its default model.",
+		);
+		const html = renderToStaticMarkup(createElement(ItemScreenLine, { run: stale.resolved! }));
+		expect(html).toContain("gpt-5.5-terra can&#x27;t run on Windlass here");
+		// A repository with nothing saved says nothing.
+		const plain = await user.item((await user.createItem({ ...task, repository: { id: 7101 } })).id);
+		expect(plain.resolved?.gaveWay).toBeUndefined();
 		mock.dispose();
 	});
 
