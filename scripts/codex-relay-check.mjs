@@ -6,6 +6,8 @@ import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
 import test from "node:test";
 import { codexLogin, DOMAIN } from "../sandbox/relay/codex.cjs";
+// A placeholder minted for the Claude relay must not open the Codex relay.
+const CLAUDE_RELAY_DOMAIN = "windlass-claude-relay-v2";
 
 const machine = "m_" + "c".repeat(16);
 const nonce = "a".repeat(32);
@@ -22,7 +24,7 @@ test("only the session's own signed placeholder is taken", async () => {
 	assert.equal(await provider.authorize(placeholder(nonce), nonce), true);
 	assert.equal(await provider.authorize(placeholder(nonce), "b".repeat(32)), false);
 	assert.equal(await provider.authorize(placeholder("b".repeat(32)), nonce), false);
-	assert.equal(await provider.authorize(placeholder(nonce, privateKey, "windlass-claude-relay-v2"), nonce), false);
+	assert.equal(await provider.authorize(placeholder(nonce, privateKey, CLAUDE_RELAY_DOMAIN), nonce), false);
 	assert.equal(await provider.authorize(placeholder(nonce, generateKeyPairSync("ed25519").privateKey), nonce), false);
 	assert.equal(await provider.authorize(undefined, nonce), false);
 });

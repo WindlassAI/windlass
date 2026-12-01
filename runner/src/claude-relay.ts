@@ -365,9 +365,12 @@ function signedPlaceholder(m: MachineDocker, key: KeyObject, domain: string, non
 }
 
 /** Claude Code's relay for a login kept on this machine (`login claude`), with the session's signed placeholder. */
+/** What a Claude relay placeholder signs, so one minted for another relay is refused (sandbox/relay/server.cjs). */
+const CLAUDE_RELAY_DOMAIN = "windlass-claude-relay-v2";
+
 export async function prepareRelay(m: MachineDocker, nonce = randomBytes(16).toString("hex")) {
 	const { key } = await ensureRelay(m);
-	const placeholder = signedPlaceholder(m, key, "windlass-claude-relay-v2", nonce);
+	const placeholder = signedPlaceholder(m, key, CLAUDE_RELAY_DOMAIN, nonce);
 	return { env: { ANTHROPIC_BASE_URL: relayUrl, CLAUDE_CODE_OAUTH_TOKEN: placeholder }, nonce };
 }
 
