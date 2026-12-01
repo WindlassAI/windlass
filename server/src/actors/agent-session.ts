@@ -394,7 +394,8 @@ export async function turnCredential(
 ): Promise<TurnCredential> {
 	const hosted = meta.place.kind === "hosted";
 	const harness = meta.harness ?? "windlass";
-	if (!machineHarness(harness) && (meta.demo || meta.environmentBuild)) return { model: pinned?.model ?? model };
+	// A build's turn ends before any agent starts, whichever agent's image it runs on.
+	if (meta.environmentBuild || (!machineHarness(harness) && meta.demo)) return { model: pinned?.model ?? model };
 	// A hosted turn of the platform's own agent paused before anything paid pinned nothing: Pay with decides now.
 	if (pinned && !pinned.key && hosted && !machineHarness(harness)) {
 		model = pinned.model;

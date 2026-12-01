@@ -20,13 +20,33 @@ export interface SnapshotSource extends SnapshotRequest {
 	created: number;
 }
 export const DEFERRED_INPUTS = "cold";
+/**
+ * Where an agent keeps its sign-in, relative to the agent user's home, which the check reads in the sandbox: no build
+ * signs one in, and a prepared image holding any of them is never saved. Claude Code's ~/.claude.json is not one: it
+ * holds settings and state, and an API key it may hold is found by the key scan below.
+ */
+export const AGENT_SIGN_IN_FILES = [".claude/.credentials.json", ".codex/auth.json", ".local/share/opencode/auth.json"];
+/** Codex's CODEX_HOME in its image (sandbox/harness/codex/Dockerfile): its sign-in is there, not in the home. */
+const CODEX_HOME = "/opt/wlp-codex/home";
+/** An Anthropic or OpenAI key (`sk-ant-…`, `sk-proj-…`, `sk-…`), for `grep -E`. */
+export const MODEL_KEY_PATTERN = "\\bsk-(ant-|proj-)?[A-Za-z0-9_-]{32,}";
+/**
+ * Shell lines run as root before a save: each prints `refused <what>` and exits when the sandbox holds an agent's
+ * sign-in file, or a model key in the agents' homes, or when the agent user's home cannot be read. Silent otherwise.
+ */
+export const AGENT_SECRETS_CHECK = [
+	`h=$(getent passwd agent | cut -d: -f6); case "$h" in /?*) ;; *) echo "refused home"; exit 0;; esac`,
+	`for f in ${AGENT_SIGN_IN_FILES.map(f => `"$h/${f}"`).join(" ")} ${CODEX_HOME}/auth.json; do if [ -e "$f" ] || [ -L "$f" ]; then echo "refused sign-in"; exit 0; fi; done`,
+	`timeout 60 grep -rqIE --exclude-dir=.cache --exclude-dir=node_modules '${MODEL_KEY_PATTERN}' "$h" ${CODEX_HOME} 2>/dev/null`,
+	'case $? in 0) echo "refused key"; exit 0;; 124) echo "refused scan"; exit 0;; esac',
+];
 export const SNAPSHOT_MIN_SETUP_MS = 30_000;
 export const snapshotGeneration = (repo: string, savedAt: number | null, connectedAt: number) =>
 	digest([repo, savedAt, connectedAt]);
 export const SHA = /^[a-f0-9]{40}$/;
 export const HASH = /^[a-f0-9]{64}$/;
-export function canReuseSnapshot(enabled: boolean, harness: string | undefined, repositorySecretCount: number) {
-	return enabled && (!harness || harness === "windlass") && repositorySecretCount === 0;
+export function canReuseSnapshot(enabled: boolean, repositorySecretCount: number) {
+	return enabled && repositorySecretCount === 0;
 }
 export function snapshotWriter(origin: { role?: string; owns?: string[] } | undefined) {
 	return origin?.role !== "reviewer" && origin?.owns === undefined;

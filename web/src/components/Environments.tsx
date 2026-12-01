@@ -12,6 +12,7 @@ import {
 	type RepositoryEnvironments,
 } from "@contract";
 import { useCallback, useEffect, useId, useState } from "react";
+import { HARNESS_NAMES } from "../lib/acp";
 import { absoluteTime, relativeTime } from "../lib/format";
 import { useApp, useAuth } from "../state/app";
 import { useNow } from "../state/hooks";
@@ -136,7 +137,7 @@ export function EnvironmentRow({
 								at <code>{ready.commit.slice(0, 10)}</code>
 							</>
 						) : null}
-						{` · built ${TRIGGER_WORDS[ready.trigger]}`}
+						{`${ready.harness ? ` · for ${HARNESS_NAMES[ready.harness]}` : ""} · built ${TRIGGER_WORDS[ready.trigger]}`}
 						{ready.snapshot ? null : " · setup is quick, so sessions start cold"}
 					</>
 				) : env.state !== "building" && !failure ? (

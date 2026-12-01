@@ -613,9 +613,19 @@ sandbox like any session (`sessionSandboxInput`), so a new part of the key, such
 by adding it to that input and to the record's sandbox fields beside `profile`; the record itself is keyed by repository and
 place only.
 
-**Follow-up, not promised.** Sessions of Claude Code, OpenCode and Codex start cold: reusing a snapshot is
-Windlass-only (`canReuseSnapshot`). The builds themselves run no agent, so extending reuse to the other agents is a
-change to that rule, not to builds.
+**Every agent.** Windlass, Claude Code, Codex and OpenCode each run on their own image (the agents' images are the
+sandbox image with the agent added, `sandbox/harness/`), so a prepared image serves one agent only. A build runs no
+agent turn and calls no model, so nothing has to pay for it, whatever its agent. It is made on the image of the agent of
+the repository's latest own session at the place: a person's session or an item's builder, never the plan critic, the
+reviewer, repository setup or a demo account's. Where the place cannot build for that agent (hosted without the
+platform model relay, or a runner that does not name the `harness-snapshots` capability or offer the agent), the build
+is Windlass's, before any setup runs. The record keeps the agent (`harness`) beside the screenshots variant and the
+size: only that agent's sessions start from it, and another agent's start cold without marking it stale. A cold start
+of the person's own work with another agent asks for one build for it once the ready one is a day old
+(`AGENT_SWITCH_MS`), so two agents used in turn switch the environment at most once a day. The snapshot key holds the
+agent through its base image (Docker's image ID, E2B's per-agent template). Before a save, E2B's disk check and Docker
+both refuse a sandbox holding an agent's sign-in file (found under the agent user's home as the sandbox reports it, and Codex's `CODEX_HOME`) or an Anthropic or OpenAI key in those directories; Claude Code's `~/.claude.json` holds settings, not a sign-in, so only the key scan reads it
+(`AGENT_SECRETS_CHECK`).
 
 **What a runner needs.** Builds use only what runners already do. A runner that names the `environment-image`
 capability also says in a connect which image the sandbox was made from (`image`), which the record then shows

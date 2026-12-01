@@ -4,6 +4,7 @@ import { mirrorOwner, mirrorSlot } from "./git-mirrors.js";
 import { MIRROR_ROOT, MIRROR_VOLUME, snapshotLimits, type StoreLimits } from "./store-limits.js";
 import { docker, LABEL, DATA_DIR, NO_LOGS, randomId } from "./docker.js";
 import {
+	AGENT_SECRETS_CHECK,
 	DEFERRED_INPUTS,
 	digest,
 	HASH,
@@ -71,6 +72,24 @@ export async function relieveDiskPressure<T extends { used: number }>(
 		await retire(row);
 	}
 	return (await available()) >= floor;
+}
+
+/**
+ * The environment a container made from `image` holds, sorted: `docker run -e` replaces an image variable of the
+ * same name (Codex's INITIAL_AGENT_MODE) rather than adding a second one.
+ */
+export function containerEnv(image: readonly string[], network: Record<string, string>, agent: readonly string[]) {
+	const env = new Map<string, string>();
+	for (const entry of [...image, ...Object.entries(network).map(([k, v]) => k + "=" + v), ...agent])
+		env.set(entry.slice(0, entry.indexOf("=")), entry);
+	return [...env.values()].sort();
+}
+
+/** Whether the container holds an agent's sign-in file or a model key (`AGENT_SECRETS_CHECK`), or cannot be checked. */
+export async function holdsAgentSecrets(container: string): Promise<boolean> {
+	const script = [...AGENT_SECRETS_CHECK, "echo ok"].join("\n");
+	const result = await docker(["exec", "--user", "root", container, "/bin/sh", "-c", script], { timeoutMs: 90_000 });
+	return result.code !== 0 || result.stdout.trim().split("\n").pop() !== "ok";
 }
 
 async function hasTransportStaging(container: string) {
@@ -387,7 +406,14 @@ export class DockerSnapshots {
 		return { image: image ?? base.Id, key, hit: !!image };
 	}
 
-	async save(container: string, uid: string, profile: string, source: SnapshotSource) {
+	/** `agentEnv`: what a harness container is started with beyond the image's and the network's environment. */
+	async save(
+		container: string,
+		uid: string,
+		profile: string,
+		source: SnapshotSource,
+		agentEnv: readonly string[] = [],
+	) {
 		if (
 			!valid(source) ||
 			!SHA.test(source.commit) ||
@@ -416,6 +442,11 @@ export class DockerSnapshots {
 					(m: { Type: string; Name: string; Destination: string }) =>
 						!(mirror && m.Type === "volume" && m.Name === MIRROR_VOLUME && m.Destination === mirrorPath),
 				);
+				// Windlass's data volume is its only other mount; an agent's container has none.
+				const harness = labels[LABEL + ".harness"];
+				const mountsFit = harness
+					? mounts.length === 0
+					: mounts.length === 1 && mounts[0].Type === "volume" && mounts[0].Destination === DATA_DIR;
 				if (
 					box.Image !== base.Id ||
 					(labels[S + ".candidate"] !== key && labels[S + ".candidate"] !== this.coldKey(source, uid, profile)) ||
@@ -423,10 +454,7 @@ export class DockerSnapshots {
 					labels[LABEL + ".uid"] !== uid ||
 					labels[LABEL + ".profile"] !== profile ||
 					(labels[LABEL + ".machine"] ?? "") !== this.machine ||
-					labels[LABEL + ".harness"] ||
-					mounts.length !== 1 ||
-					mounts[0].Type !== "volume" ||
-					mounts[0].Destination !== DATA_DIR
+					!mountsFit
 				)
 					return false;
 				// Commit merges container Config. Refuse extra labels or env (including Docker client proxy credentials).
@@ -443,11 +471,12 @@ export class DockerSnapshots {
 					S + ".candidate",
 					S + ".attempt",
 					variantLabel,
+					...(harness ? [LABEL + ".harness", LABEL + ".relay-session"] : []),
 				]);
-				const env = [...base.Config.Env, ...Object.entries(this.network?.env ?? {}).map(([k, v]) => k + "=" + v)];
+				const env = containerEnv(base.Config.Env, this.network?.env ?? {}, agentEnv);
 				if (
 					Object.keys(labels).some(k => !allowed.has(k)) ||
-					JSON.stringify([...box.Config.Env].sort()) !== JSON.stringify(env.sort())
+					JSON.stringify([...box.Config.Env].sort()) !== JSON.stringify(env)
 				)
 					return false;
 				const marker = this.namespace + "-refused-" + key;
@@ -480,6 +509,7 @@ export class DockerSnapshots {
 							timeoutMs: 30_000,
 						});
 				}
+				if (await holdsAgentSecrets(box.Id)) return false;
 				await docker(["pause", box.Id], { check: true });
 				try {
 					// Freeze background setup processes across the final diff, size check and commit.
@@ -511,8 +541,14 @@ export class DockerSnapshots {
 						[S + ".base-size"]: String(base.Size),
 						[S + ".writable"]: String(writable),
 					};
-					// Docker commit inherits container labels. A consumer must reconnect at its own requested size.
-					for (const label of [LABEL + ".slots", LABEL + ".requested-slots"]) {
+					// Docker commit inherits container labels. A consumer must reconnect at its own requested size, and
+					// sets its own agent and relay session.
+					for (const label of [
+						LABEL + ".slots",
+						LABEL + ".requested-slots",
+						LABEL + ".harness",
+						LABEL + ".relay-session",
+					]) {
 						if (label in labels) metadata[label] = "";
 					}
 					await docker(

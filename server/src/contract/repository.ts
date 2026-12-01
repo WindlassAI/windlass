@@ -70,6 +70,8 @@ export interface EnvironmentBuild {
 	commit: string;
 	/** Whether the build used the screenshots image. */
 	screenshots?: true;
+	/** The agent whose image it was built on: only that agent's sessions start from it. */
+	harness: HarnessId;
 	/** The image the sandbox was made from, as the place says it; "" where it does not (an older runner). */
 	image: string;
 	/** Digests of the setup command and of the checks as they were when the build started. */

@@ -210,6 +210,8 @@ const harnessId = oneOf(...MACHINE_HARNESS_IDS);
  *                    operations, and the `forget-backup` and `backup-forgotten` frames: the runner
  *                    keeps copies of its sessions' agent sessions in a volume on the machine
  *                    (sandbox/machine-backups.ts)
+ *   harness-snapshots  the report's `harnessSnapshots`: a Claude Code, Codex or OpenCode sandbox is made
+ *                    from, and saved as, a prepared image of its own agent's image, as Windlass's is
  */
 export const SERVER_CAPABILITIES = [
 	"environment-build",
@@ -230,6 +232,7 @@ export const SERVER_CAPABILITIES = [
 	"server-policy",
 	"session-backups",
 	"harness-screenshots",
+	"harness-snapshots",
 ] as const;
 export type Capability = (typeof SERVER_CAPABILITIES)[number];
 /**
@@ -477,6 +480,8 @@ const report = object({
 	resumableConversation: optional(boolean),
 	/** The runner keeps copies of its sessions' agent sessions on the machine (`session-backups`, sandbox/machine-backups.ts). */
 	sessionBackups: optional(boolean),
+	/** Agent sandboxes start from, and are saved as, prepared images too (`harness-snapshots`). */
+	harnessSnapshots: optional(boolean),
 	freeDiskBytes: nullable(count),
 	/** `usedAt` by the runner's clock: the actor corrects it by the offset from the hello. */
 	sandboxes: list(
@@ -529,6 +534,7 @@ export function reportFor<R extends Report>(report: R, named: readonly string[] 
 		"store-limits": "storeLimits",
 		"resumable-conversation": "resumableConversation",
 		"session-backups": "sessionBackups",
+		"harness-snapshots": "harnessSnapshots",
 	};
 	const kept: Report = { ...report };
 	for (const [capability, field] of Object.entries(fields) as [Capability, keyof Report][])

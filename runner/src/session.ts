@@ -126,7 +126,7 @@ class Conversation {
 		switch (op.name) {
 			case "create": {
 				const { harness, prepared } = op.args;
-				if (prepared && harness) throw new Refusal("This harness cannot use snapshots.");
+				if (prepared && harness && !o.harnessSnapshots) throw new Refusal("This harness cannot use snapshots.");
 				if (harness) o.requireHarness(harness);
 				const existing = await o.serial(() => {
 					this.requireActive();

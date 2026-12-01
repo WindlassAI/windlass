@@ -164,7 +164,7 @@ export interface ForkSource {
 /** What a build session reports: its build, without what the user actor set when it started it. */
 export type EnvironmentBuildResult = Omit<
 	EnvironmentBuild,
-	"trigger" | "retries" | "interrupted" | "startedAt" | "setupHash" | "checksHash" | "profile"
+	"trigger" | "retries" | "interrupted" | "startedAt" | "setupHash" | "checksHash" | "profile" | "harness"
 >;
 
 export type EnvironmentBuildReport = EnvironmentBuildResult | { interrupted: true } | { waiting: string };

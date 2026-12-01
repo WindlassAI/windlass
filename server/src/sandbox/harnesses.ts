@@ -214,6 +214,8 @@ export interface AcpProfile {
 	 * one that runs commands in the sandbox without asking first, or decides that itself (Claude Code's Auto).
 	 */
 	sessionMode: string;
+	/** Variables its sandbox container starts with beyond its image's (`docker run -e`), as `NAME=value`. */
+	containerEnv?: readonly string[];
 	/**
 	 * How a work item counts the tokens this agent reports. "budget": against the item's token budget (an
 	 * API key, billed by token). "subscription": shown, never counted, since a subscription is not billed by
@@ -502,6 +504,8 @@ export const CODEX: AcpProfile = {
 	// Container access asks nothing (contract/profiles.ts).
 	itemMode: "agent-full-access",
 	sessionMode: CODEX_MODE.id,
+	// Its image's own INITIAL_AGENT_MODE is read-only: the container starts in the platform's mode.
+	containerEnv: ["INITIAL_AGENT_MODE=" + CODEX_MODE.id],
 	itemTokens: "sign-in",
 	itemSignIns: ["chatgpt", "api-key"],
 	items: true,

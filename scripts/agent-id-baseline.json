@@ -41,9 +41,6 @@
 	"server/src/actors/internal.ts": {
 		"session.harness !== \"windlass\"": 1
 	},
-	"server/src/actors/user-environments.ts": {
-		"(s.harness ?? \"windlass\") === \"windlass\"": 1
-	},
 	"server/src/actors/user-items.ts": {
 		"run.agent !== \"windlass\"": 1,
 		"session.harness === \"windlass\"": 1
@@ -87,12 +84,6 @@
 	},
 	"server/src/sandbox/profiles.ts": {
 		"harness !== \"windlass\"": 1
-	},
-	"server/src/sandbox/sandboxes.ts": {
-		"harness === \"codex\"": 1
-	},
-	"server/src/sandbox/snapshot-key.ts": {
-		"harness === \"windlass\"": 1
 	},
 	"server/src/sandbox/token-file.ts": {
 		"key.harness === \"windlass\"": 1

@@ -1,5 +1,5 @@
 /**
- * acme/signal-flags is ready hosted, retrying on "build-box" and failed on "nas" (its pnpm version).
+ * acme/signal-flags is ready hosted for Claude Code, retrying on "build-box" and failed on "nas" (its pnpm version).
  * Rebuild runs for a few seconds and passes. Records last as long as the page is open.
  */
 import type {
@@ -31,6 +31,7 @@ function build(at: number, over: Partial<EnvironmentBuild> = {}): EnvironmentBui
 		setupHash: "s",
 		checksHash: "c",
 		profile: "docker-hardened",
+		harness: "windlass",
 		checks: [passed("test", 41_000), passed("types", 63_000)],
 		failure: null,
 		snapshot: true,
@@ -77,6 +78,7 @@ function seed(repositoryId: GithubId, now: number): RepositoryEnvironments {
 				placeName: "Hosted",
 				state: "ready",
 				ready: build(now - 9 * HOUR, {
+					harness: "claude",
 					checks: [
 						passed("test", 41_000),
 						passed("types", 63_000),

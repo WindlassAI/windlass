@@ -247,6 +247,7 @@ function applyCapabilities(owner: Executor, named: readonly string[] | undefined
 	owner.startTimes = has("start-times");
 	owner.environmentImage = has("environment-image");
 	owner.sessionBackups = has("session-backups");
+	owner.harnessSnapshots = has("harness-snapshots");
 }
 
 export async function control(

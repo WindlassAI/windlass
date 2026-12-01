@@ -155,6 +155,8 @@ export interface Ask {
 	model?: string;
 	/** Whether the work clones a repository. Absent: a session has none, every other role has one. */
 	repo?: boolean;
+	/** False: the work calls no model (an environment build), so what pays for the agent is not judged. */
+	paid?: boolean;
 	/** The sentence is shown on the Connections page itself: it does not send the person there. */
 	onConnections?: boolean;
 }
@@ -716,6 +718,7 @@ function refusal(ask: Ask): Refusal | null {
 	const acp = machineHarness(agent);
 	const repo = ask.repo ?? unattended(role);
 	const offered = profileOf(place);
+	const paid = ask.paid !== false;
 
 	if (!AGENT_ROLES[agent].includes(role)) {
 		if (role === "quick") return { code: "agent_sessions_only" };
@@ -727,9 +730,9 @@ function refusal(ask: Ask): Refusal | null {
 		if (!offered.available) return { code: "profile_unavailable", detail: offered.unavailableReason };
 		// A hosted ACP agent is paid for through the deployment's model relay only (`hostedHarness`).
 		if (acp && !offered.platformKeys) return { code: "no_relay" };
-		if (acp && !hostedPays(acp.id, model, credentials))
+		if (paid && acp && !hostedPays(acp.id, model, credentials))
 			return { code: "nothing_pays", cause: causeOf(acp.id, credentials) };
-		const payer = acp ? null : windlassPayer(credentials, model);
+		const payer = acp || !paid ? null : windlassPayer(credentials, model);
 		if (payer) return payer;
 		return repo && place.egress === "none" ? { code: "no_network_for_repo" } : null;
 	}
@@ -743,7 +746,7 @@ function refusal(ask: Ask): Refusal | null {
 	if (!offered.available) return { code: "profile_unavailable", detail: offered.unavailableReason };
 	if (acp && entry) {
 		// A runner that could not check the sign-in holds nothing back: a signed-out agent says so when its turn starts.
-		if (unattended(role) && entry.signIn !== "unknown") {
+		if (paid && unattended(role) && entry.signIn !== "unknown") {
 			// An agent a plan pays for is connected on Connections; the others sign in on the machine.
 			if (entry.signIn === "none")
 				return acp.planProviders.length
@@ -758,7 +761,7 @@ function refusal(ask: Ask): Refusal | null {
 			if (machinePayerProblem(entry, model, entry.platformKeys ?? []))
 				return { code: "model_not_payable", detail: model };
 		}
-	} else {
+	} else if (paid) {
 		const payer = windlassPayer(credentials, model);
 		if (payer) return payer;
 	}

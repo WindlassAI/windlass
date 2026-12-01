@@ -197,6 +197,15 @@ expect(
 			JSON.stringify({ ...shotsReport, harnesses: [{ ...shotsReport.harnesses[0], screenshots: false }] }),
 		) === null,
 );
+// `harnessSnapshots`: agent sandboxes start from prepared images. A server that does not read it never gets it.
+const agentSnapshots = { ...mirrorReport, harnessSnapshots: true };
+expect(
+	"a report says harnessSnapshots only to a server that named harness-snapshots",
+	parseRunnerFrame(JSON.stringify(agentSnapshots))?.kind === "report" &&
+		welcomeCapabilities(CAPABILITIES_RUNNER_VERSION).capabilities?.includes("harness-snapshots") === true &&
+		reportFor(agentSnapshots as unknown as Report, ["harness-snapshots"]).harnessSnapshots === true &&
+		!("harnessSnapshots" in reportFor(agentSnapshots as unknown as Report, [])),
+);
 // Every supported runner has the machine's model relay and the plan relay: neither is negotiated any more.
 const relayReport = { ...mirrorReport, modelRelay: true };
 expect(
