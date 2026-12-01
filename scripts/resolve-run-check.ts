@@ -2,7 +2,7 @@
 // Anthropic key, on Hosted, each agent's list as `modelsAt` gives it, and what pays judged by `whatPays`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ModelProvider, PayWithChoice, PlanProvider } from "../server/src/contract.js";
+import type { DefaultPlace, ModelProvider, PayWithChoice, PlanProvider } from "../server/src/contract.js";
 import type { PlaceList } from "../server/src/factory/agent-models.js";
 import {
 	type Decision,
@@ -322,6 +322,39 @@ test("on a machine, its agent's own sign-in pays, and a saved model it doesn't l
 	]);
 	for (const context of [haiku, { item: haiku.account }])
 		refused(decideRun(account, context, "builder", { place }), "bad_model", /Haiku.*Pick another model/);
+});
+
+test("a plan's list binds what the plan or a key pays, never the agent's own sign-in on a machine", async () => {
+	const { caseAt, MACHINE_ID } = await import("./resolver-differential/space.js");
+	const { modelsAt, runnable } = await import("../server/src/factory/agent-models.js");
+	const place = { machine: MACHINE_ID };
+	const haiku: RunContext = { item: { harness: "claude", model: "anthropic/haiku" } };
+	// The differential's case 3351 of its extra walk: a Claude plan listing sonnet and opus, Claude Code signed in on
+	// the machine, its list not read yet; haiku chosen. The machine's sign-in pays.
+	const reading = caseAt([2, 1, 1, 5, 3, 2, 1, 1, 2, 0, 0, 0, 2, 2, 0, 1, 2, 0, 1, 0]);
+	const machines = reading.machines.map(m => ({ ...m, status: "online" as const }));
+	const unread: RunAccount = { paying: reading.account, machines, models: p => modelsAt(reading.sources, p) };
+	assert.deepEqual(runs(decideRun(unread, haiku, "builder", { place })), ["claude", "haiku", null, "machine"]);
+	// Each agent signed in there, its list read and naming haiku; the account's Claude plan lists sonnet and opus only.
+	const one = caseAt([0, 1, ...Array(14).fill(0)]);
+	assert.deepEqual(
+		one.account.plans.map(p => [p.provider, p.models]),
+		[["anthropic", ["sonnet", "opus"]]],
+	);
+	const withHaiku = (p: DefaultPlace) => {
+		const lists = modelsAt(one.sources, p);
+		const claude = runnable(lists.claude);
+		if (p === "hosted" || !claude) return lists;
+		return { ...lists, claude: { ...claude, models: [...claude.models, { id: "haiku", efforts: [] }] } };
+	};
+	const read: RunAccount = { paying: one.account, machines: one.machines, models: withHaiku };
+	assert.deepEqual(runs(decideRun(read, haiku, "builder", { place })), ["claude", "haiku", null, "machine"]);
+	// On Hosted the plan would pay, and its list doesn't name haiku: refused.
+	refused(
+		decideRun(read, haiku, "builder", { place: "hosted" }),
+		"bad_model",
+		/Haiku isn't offered.*Pick another model/,
+	);
 });
 
 test("out of memory keeps the workspace until the owner approves the size and rate", async () => {

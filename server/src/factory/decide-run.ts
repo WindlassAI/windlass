@@ -404,7 +404,11 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 			generic ??= keyWhy || `No plan of yours can pay for ${what}. Pick another model, or add a key on Connections.`;
 			return null;
 		};
-		for (const kind of payKinds(agent, model, place)) {
+		const kinds = payKinds(agent, model, place);
+		// A plan's list that refuses the model (`payKindsOf`) binds what the plan or a key pays, not the agent's own
+		// sign-in on a machine: there the machine's list decides, and only the machine may pay.
+		const machineOnly = !kinds.length && typeof place === "object";
+		for (const kind of machineOnly ? (["key"] as const) : kinds) {
 			let id: string | null = null;
 			if (model) {
 				const ids = agentModelIds(agent, model, [kind]);
@@ -420,9 +424,12 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 			if (!paid) return { model: id, payer: null };
 			const payer = payerOfPaying(paid);
 			// Paid as asked: by the machine, or by a plan or key of the model's own vendor (never the ChatGPT plan for a Claude model).
-			if (payer && (payer === "machine" || (payer.startsWith(kind) && (!vendor || payer === `${kind} ${vendor}`))))
+			if (
+				payer &&
+				(payer === "machine" || (!machineOnly && payer.startsWith(kind) && (!vendor || payer === `${kind} ${vendor}`)))
+			)
 				return { model: id, payer };
-			const heldWhy: string | null = !why && "refused" in paid ? whyHeld(kind, paid) : null;
+			const heldWhy: string | null = !machineOnly && !why && "refused" in paid ? whyHeld(kind, paid) : null;
 			if (heldWhy && "refused" in paid) [why, whyCode] = [heldWhy, paid.code];
 		}
 		// "Plan only" for a model no plan of the agent's runs: Pay with is why, whatever the key would do.

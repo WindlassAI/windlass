@@ -9,6 +9,7 @@
 // (c) the model that runs is exactly the one saved or chosen (as the agent spells it, never a family name standing in
 //     for a full id), else the agent's default; a refusal names the saved or chosen one;
 // (d) "Plan only" never yields a key, and "Key only" never a plan;
+// (e) a run the agent's own sign-in on the machine pays is never refused for a model the machine lists (or hasn't read);
 // and nothing waits on a model.
 // The comparison with the frozen outcomes (how a case ended before and after, and what changed) is information only.
 import type { DefaultPlace, HarnessId, PayWithChoice } from "../../server/src/contract.js";
@@ -53,7 +54,7 @@ export function expectedModel(one: Case, stage: Outcome["stage"]): string | null
 const choiceOf = (one: Case, agent: HarnessId): PayWithChoice | undefined =>
 	one.account.payWith.find(c => c.harness === agent && c.updatedAt !== null);
 
-export type Invariant = "a" | "b" | "c" | "d" | "waits";
+export type Invariant = "a" | "b" | "c" | "d" | "e" | "waits";
 export interface Violation {
 	invariant: Invariant;
 	line: string;
@@ -65,6 +66,18 @@ export function violations(one: Case, a: Outcome): Violation[] {
 	const say = (invariant: Invariant, line: string) => found.push({ invariant, line });
 	if (a.state === "waits" && (a.code === "bad_model" || a.code === "bad_effort")) say("waits", "it waits on a model");
 	const expected = expectedModel(one, a.stage);
+	// (e) A run the agent's own sign-in on the machine pays is not refused for a model the machine's list names (or
+	// hasn't read yet): no plan's list binds it.
+	if (a.state === "refused" && a.code === "bad_model" && a.agent && a.place === "machine" && expected) {
+		const box = one.machines.find(m => m.machineId === MACHINE_ID && m.status === "online");
+		const entry = box?.harnesses?.find(h => h.id === a.agent);
+		if (entry?.machineSignIns?.some(p => p === providerOf(expected))) {
+			const listed = accountOf(one).models({ machine: MACHINE_ID })[a.agent];
+			const ids = agentModelIds(a.agent, expected);
+			if (listed === undefined || ids.some(id => runnable(listed)?.models.some(m => m.id === id)))
+				say("e", `refused ${expected}, which ${harnessName(a.agent)}'s own sign-in on the machine runs`);
+		}
+	}
 	if (!launched(a) || !a.agent || !a.place) {
 		// (c) A refusal names the model it was asked for.
 		if (a.state === "refused" && canonicalModelId(a.model) !== expected)
@@ -220,7 +233,7 @@ export function reportViolations(
 	say: (line: string) => void,
 	examples = 1,
 ): Record<Invariant, number> {
-	const counts: Record<Invariant, number> = { a: 0, b: 0, c: 0, d: 0, waits: 0 };
+	const counts: Record<Invariant, number> = { a: 0, b: 0, c: 0, d: 0, e: 0, waits: 0 };
 	const by = new Map<string, { one: Case; after: Outcome; line: string }[]>();
 	cases.forEach((one, i) => {
 		const seen = new Set<Invariant>();
