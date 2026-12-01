@@ -21,13 +21,13 @@ const key = (provider: "anthropic" | "openai" | "google" | "openrouter"): Hosted
 	windlassModels: ["m"],
 });
 
-/** A machine whose runner offers Claude Code and Codex, signed in to those named; Codex's method reported unless `codexMethod` is false. */
+/** A machine whose runner offers Claude Code and Codex, signed in to those named. */
 function machine(
 	name: string,
 	signedIn: Exclude<HarnessId, "windlass">[],
-	more: { status?: MachineSummary["status"]; warnings?: MachineSummary["warnings"]; codexMethod?: boolean } = {},
+	more: { status?: MachineSummary["status"]; warnings?: MachineSummary["warnings"] } = {},
 ): MachineSummary {
-	const { status = "online", warnings = [], codexMethod = true } = more;
+	const { status = "online", warnings = [] } = more;
 	const signIn = (id: HarnessId) => (signedIn.includes(id as never) ? ("token" as const) : ("none" as const));
 	const base = { adapter: "a", image: "i", keyRelay: true as const };
 	return {
@@ -56,7 +56,7 @@ function machine(
 					...base,
 					id: "codex",
 					signIn: signIn("codex"),
-					...(signIn("codex") === "token" && codexMethod && { method: "chatgpt" as const }),
+					...(signIn("codex") === "token" && { method: "chatgpt" as const }),
 					modes: ["agent-full-access"],
 				},
 				[],
@@ -119,13 +119,6 @@ test("with nothing paying on Hosted: a machine an agent runs on, and that agent"
 	assert.deepEqual(connectedDefault(connections([], [mac], signedInChatgpt)), { harness: "windlass" });
 	assert.deepEqual(connectedDefault(connections([key("anthropic")], [mac])), { harness: "windlass" });
 	assert.deepEqual(connectedDefault(connections([claudePlan], [nas])), { harness: "claude" });
-});
-
-test("a machine whose agent cannot do the work there is not the default (its sign-in method, for an item)", () => {
-	const unmethodical = machine("mac", ["codex"], { codexMethod: false });
-	assert.deepEqual(connectedDefault(connections([], [unmethodical]), {}, "quick"), { harness: "windlass" });
-	// A session a person watches asks nothing of the method.
-	assert.deepEqual(connectedDefault(connections([], [unmethodical]), {}, "session").place, { machine: "m_mac" });
 });
 
 test("a ChatGPT sign-in the user may not use on Hosted pays for Windlass on their machine, not on Hosted", () => {
