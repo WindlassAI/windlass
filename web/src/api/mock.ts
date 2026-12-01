@@ -36,6 +36,8 @@ import {
 	hostedCatalog,
 	type HostedCredential,
 	initialHarnessModels,
+	machineHarnesses,
+	machineLoginMessage,
 	sessionCapabilities,
 } from "../../../server/src/sandbox/harnesses.js";
 import { hostedItemAgentProblem, sessionAgentProblem } from "../lib/availability";
@@ -444,7 +446,8 @@ export const MOCK_PLANS: PlanInfo[] = [
  * "stale" (the list is read once, then reading it again fails), "failed" (it cannot be read at all),
  * "loading" (it is never answered), "off" (the deployment offers no machines), and "unnamed" (beside "nas",
  * a machine whose runner runs in a container and reported the container's id for its host name), and "sources" (a Mac
- * whose Claude Code, Codex and OpenCode are signed in there, beside "nas"; with `?keys=1` each could also use a Settings key). In the add dialog any
+ * whose Claude Code, Codex and OpenCode are signed in there, beside "nas"; with `?keys=1` each could also use a Settings key), and
+ * "codex-login" ("nas" keeping a Codex login of its own, `windlass-runner login codex`). In the add dialog any
  * well-formed code is found, except ZZZZ-ZZZZ.
  */
 export const MOCK_MACHINE_STATES = [
@@ -454,6 +457,7 @@ export const MOCK_MACHINE_STATES = [
 	"fresh",
 	"claude-signed-out",
 	"claude-unchecked",
+	"codex-login",
 	"offline",
 	"pairing",
 	"outdated",
@@ -5841,6 +5845,10 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 			// The runner could not check Claude Code's sign-in: it may well run.
 			case "claude-unchecked":
 				return [nas({ harnesses: [{ ...claude, signIn: "unknown" }] })];
+			case "codex-login": {
+				const codex = externalHarnesses.find(entry => entry.id === "codex")!;
+				return [nas({ harnesses: [claude, { ...codex, signIn: "token", loginGeneration: "c0de".padEnd(32, "0") }] })];
+			}
 			case "pairing":
 				return [
 					nas({
@@ -6025,7 +6033,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 		| "confirmMachine"
 		| "denyMachine"
 		| "removeMachine"
-		| "removeMachineClaudeLogin"
+		| "removeMachineLogin"
 		| "setMachineDetails"
 		| "setMachineSecrets"
 	> {
@@ -6127,8 +6135,12 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 				machinesChanged(auth);
 				return machinesView(auth);
 			},
-			async removeMachineClaudeLogin({ machineId }) {
+			async removeMachineLogin({ machineId, harness }) {
 				machinesOn();
+				if (!machineHarnesses[harness].ownMachineLogin)
+					throw new PlatformError("user", "That agent keeps no login of its own on a machine.", {
+						reason: "bad_input",
+					});
 				await latency(600);
 				const machine = machineOf(auth, machineId);
 				if (machine.status !== "online")
@@ -6136,7 +6148,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 						reason: "machine_not_connected",
 					});
 				machine.harnesses = machine.harnesses?.map(entry =>
-					entry.id === "claude" ? { ...entry, signIn: "none" as const } : entry,
+					entry.id === harness ? { ...entry, signIn: "none" as const } : entry,
 				);
 				machinesChanged(auth);
 				return machinesView(auth);
@@ -7552,16 +7564,16 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					if (unpaid) throw new PlatformError("user", unpaid, { reason: "harness_signed_out" });
 					if (!hosted && unreachable === null && !offered)
 						throw new PlatformError("user", `This machine does not offer ${name}.`, { reason: "bad_input" });
-					if (unreachable === null && offered?.signIn === "none")
+					if (unreachable === null && offered?.signIn === "none") {
+						const narrowed = offered.paysWith ? narrowingChoice(payWithOf(world), harness) : undefined;
 						throw new PlatformError(
 							"user",
-							offered.paysWith
-								? narrowingChoice(payWithOf(world), harness)
-									? `${payWithCause(harness, narrowingChoice(payWithOf(world), harness)!)} ${payWithChange(narrowingChoice(payWithOf(world), harness)!)}`
-									: `Nothing can pay for ${name} on “${machine?.name ?? "your machine"}” yet. Connect a plan or add a key on Connections.`
-								: `${name} on “${machine?.name ?? "your machine"}” is not signed in. Run windlass-runner login ${harness} there.`,
+							narrowed
+								? `${payWithCause(harness, narrowed)} ${payWithChange(narrowed)}`
+								: machineLoginMessage(machineHarnesses[offered.id], machine?.name ?? "your machine"),
 							{ reason: "harness_signed_out" },
 						);
+					}
 					const listed = session.summary.harnessModels ?? null;
 					if (input.model !== undefined && !(listed?.models ?? [{ id: "default" }]).some(one => one.id === input.model))
 						throw new PlatformError("user", `${name} offers no model "${input.model}".`, { reason: "bad_model" });

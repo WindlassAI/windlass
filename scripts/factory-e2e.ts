@@ -5509,7 +5509,12 @@ async function machineChecks(): Promise<void> {
 					if (filed.state === "draft") await user.actOnItem({ id: filed.id, action: { kind: "start" } });
 					const stopped = await untilItem(user, filed.id, "the sign-in question", view => !!view.question);
 					assert(stopped.question!.text.includes("Authentication required"), stopped.question!.text);
-					assert(/Connect a plan or add a key on Connections\./.test(stopped.question!.text), stopped.question!.text);
+					assert(
+						/Connect a plan or add a key on Connections, or run windlass-runner login claude there\./.test(
+							stopped.question!.text,
+						),
+						stopped.question!.text,
+					);
 					const prompts = runner.acpInput.slice(from).join("").split('"session/prompt"').length - 1;
 					assert(prompts === 1, `${prompts} prompts reached the agent before the item asked`);
 					const unchecked = [stopped.question!.text];

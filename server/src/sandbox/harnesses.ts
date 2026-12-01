@@ -261,8 +261,9 @@ export interface AcpProfile {
 	/** The providers whose subscription plan it can run on, hosted, through the relay: Claude Code on a Claude plan, Codex on a ChatGPT plan. */
 	planProviders: readonly PlanProvider[];
 	/**
-	 * Whether a machine's owner can keep a login of its own on that machine in place of the plan (Claude Code's
-	 * `windlass-runner login claude`, made with `connect claude --this-machine`). Kept there, it wins on that machine.
+	 * Whether a machine's owner can keep a login of its own on that machine in place of the plan
+	 * (`windlass-runner login <id>`; Claude Code's is also made with `connect claude --this-machine`). Kept there, it
+	 * wins on that machine and pays as its plan provider's sign-in (`ownLoginMethod`).
 	 */
 	ownMachineLogin?: true;
 	/**
@@ -527,6 +528,7 @@ export const CODEX: AcpProfile = {
 	serverPolicy: CODEX_SERVER_POLICY,
 	keyProviders: ["openai"],
 	planProviders: ["openai"],
+	ownMachineLogin: true,
 	modelSpelling: { bare: "openai" },
 };
 
@@ -833,6 +835,21 @@ export const onPage = (onConnections = false): OnPage => (onConnections ? "" : O
 export const payWithHint = (on: OnPage = ON_CONNECTIONS) => `Connect a plan or add a key${on}.`;
 export const PAY_WITH_HINT = payWithHint();
 
+/** The sign-in method a plan's turns count by: a ChatGPT plan's "chatgpt", a Claude plan's "subscription". */
+export const planMethod = (plan: PlanProvider): SignInMethod => (plan === "openai" ? "chatgpt" : "subscription");
+
+/** The plan whose provider a login kept on the machine (`ownMachineLogin`) signs in with; none for other agents. */
+export function ownLoginPlan(harness: HarnessId | undefined): PlanProvider | undefined {
+	const profile = machineHarness(harness);
+	return profile?.ownMachineLogin ? profile.planProviders[0] : undefined;
+}
+
+/** The method a login kept on the machine (`ownMachineLogin`) pays with: its plan provider's. */
+export function ownLoginMethod(harness: HarnessId | undefined): SignInMethod | undefined {
+	const plan = ownLoginPlan(harness);
+	return plan && planMethod(plan);
+}
+
 /** Combine a runner report with the owner's Settings keys its turns may use. */
 export function withSettingsKeys<
 	T extends KeyHarness & { signIn: "token" | "none" | "unknown"; method?: SignInMethod },
@@ -848,13 +865,14 @@ export function withSettingsKeys<
 			(entry.id !== "opencode" || !model || model === "default" || providerOf(model) === provider),
 	);
 	if (keys.length) return { ...entry, signIn: "token" as const, method: "api-key" as const, platformKeys: keys };
-	return entry.id === "claude" && entry.signIn === "token" ? { ...entry, method: "subscription" as const } : entry;
+	const own = entry.signIn === "token" ? ownLoginMethod(entry.id) : undefined;
+	return own ? { ...entry, method: own } : entry;
 }
 
 /**
- * A machine's agent as the Machines page lists it, with what pays for its turns there. Claude Code with its own login
- * kept on the machine (`windlass-runner login claude`) pays with that login. Any other agent a plan can pay for (Claude
- * Code, Codex) pays as hosted, through Connections → Pay with (`paysWith`): its `signIn` is "token" when one of the
+ * A machine's agent as the Machines page lists it, with what pays for its turns there. An agent with its own login
+ * kept on the machine (`ownMachineLogin`: `windlass-runner login claude` or `login codex`) pays with that login. Any
+ * other agent a plan can pay for (Claude Code, Codex) pays as hosted, through Connections → Pay with (`paysWith`): its `signIn` is "token" when one of the
  * account's plans usable on a machine (`plans`) or a saved key can pay, with the plan's method first. OpenCode pays with
  * its own logins on the machine, and a saved key for each provider it has no login for.
  */
@@ -872,7 +890,7 @@ export function listedHarness<T extends KeyHarness & ReportedSignIn>(
 			return {
 				...keyed,
 				signIn: "token",
-				method: plan === "openai" ? "chatgpt" : "subscription",
+				method: planMethod(plan),
 				paysWith: true,
 			};
 		return keyed.platformKeys ? { ...keyed, paysWith: true } : { ...entry, paysWith: true };
@@ -1285,10 +1303,16 @@ export function initialHarnessModels(options?: HarnessOptions): ModelList {
 	};
 }
 
-/** Why an agent cannot run a turn on the machine: nothing pays for it. A plan's agent pays through Pay with; OpenCode signs in there. */
+/**
+ * Why an agent cannot run a turn on the machine: nothing pays for it. A plan's agent pays through Pay with, or with a
+ * login of its own kept there (`ownMachineLogin`); OpenCode signs in there.
+ */
 export function machineLoginMessage(profile: AcpProfile, machine: string): string {
+	const login = `windlass-runner login ${profile.id}`;
+	if (profile.ownMachineLogin)
+		return `Nothing can pay for ${profile.name} on “${machine}” yet. Connect a plan or add a key${ON_CONNECTIONS}, or run ${login} there.`;
 	if (profile.planProviders.length) return `Nothing can pay for ${profile.name} on “${machine}” yet. ${PAY_WITH_HINT}`;
-	return `${profile.name} on “${machine}” is not signed in. Run windlass-runner login ${profile.id} there.`;
+	return `${profile.name} on “${machine}” is not signed in. Run ${login} there.`;
 }
 
 /**

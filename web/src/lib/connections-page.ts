@@ -35,6 +35,8 @@ import {
 	hostedKeyMessage,
 	keyProviders,
 	machineHarness,
+	ownLoginMethod,
+	ownLoginPlan,
 	planProviders,
 	usesAccountModels,
 	windlassModels,
@@ -368,9 +370,9 @@ function machineMethodWords(entry: ReportedHarness): string | null {
 	if (entry.machineMethod === "chatgpt") return "ChatGPT";
 	if (entry.machineMethod === "api-key") return "its own API key";
 	if (entry.machineProviders?.length) return entry.machineProviders.join(", ");
-	// A subscription sign-in is the agent's own plan's provider (its record's `planProviders`), kept on the machine.
-	const [plan] = entry.method === "subscription" ? planProviders(entry.id) : [];
-	return plan ? PLAN_NAMES[plan] : null;
+	// A login kept on the machine (`ownMachineLogin`) is of the agent's own plan's provider.
+	const plan = ownLoginPlan(entry.id);
+	return plan && entry.method === ownLoginMethod(entry.id) ? PLAN_NAMES[plan] : null;
 }
 
 /** Whether two cells say the same: what pays, and how it stands. */

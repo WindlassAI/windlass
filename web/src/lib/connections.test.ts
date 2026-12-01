@@ -222,10 +222,18 @@ describe("a machine's cell", () => {
 		expect(machineCell("claude", machine([{ ...entry, signIn: "token" }]), inputs()).ownLogin?.otherwise.state).toBe(
 			"none",
 		);
-		// Codex keeps no login on a machine: nothing to offer.
+		// Codex keeps a login of its own on a machine too (`windlass-runner login codex`): offered beside the ChatGPT
+		// plan, and kept, it wins there with the way back.
+		const chatgptHosted = inputs(signedIn());
 		expect(
-			machineCell("codex", listedFor(inputs(), [{ ...entry, id: "codex", signIn: "none" }]), inputs()).ownLogin,
-		).toBeUndefined();
+			machineCell("codex", listedFor(chatgptHosted, [{ ...entry, id: "codex", signIn: "none" }]), chatgptHosted),
+		).toMatchObject({ state: "plan", label: "ChatGPT plan", ownLogin: { state: "offered", machineId: "m_mac" } });
+		expect(machineCell("codex", machine([{ ...entry, id: "codex", signIn: "token" }]), chatgptHosted)).toMatchObject({
+			id: "codex-m_mac",
+			state: "machine",
+			label: "This machine's own login",
+			ownLogin: { state: "kept", machineId: "m_mac", otherwise: { state: "plan", label: "ChatGPT plan" } },
+		});
 		// No plan pays for OpenCode: its machine logins, as before.
 		expect(
 			machineCell("opencode", machine([{ ...entry, id: "opencode", signIn: "none" }]), claudeHosted),

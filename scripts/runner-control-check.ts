@@ -1437,32 +1437,39 @@ try {
 		},
 	);
 	await checkControl(
-		"forget-claude-login removes the machine's own Claude login and answers whether it went, keeping the socket",
+		"forget-login removes the machine's own login of the agent named and answers whether it went, keeping the socket",
 		async () => {
-			for (const fails of [false, true]) {
+			for (const [harness, fails] of [
+				["claude", false],
+				["codex", false],
+				["codex", true],
+			] as const) {
 				await withControl([lease()], async r => {
-					let asked = 0;
+					const asked: string[] = [];
 					Object.assign(r.owner, {
-						forgetClaudeLogin: async () => {
-							asked++;
-							if (fails) throw new Error("Docker could not update the Claude login volume.");
+						forgetLogin: async (agent: string) => {
+							asked.push(agent);
+							if (fails) throw new Error("Docker could not update the login volume.");
 						},
 					});
 					const ws = await r.online(0);
-					ws.frame({ kind: "forget-claude-login" });
-					await until(() => ws.sent.some(f => f.kind === "claude-login-forgotten"));
-					assert.equal(asked, 1);
+					ws.frame({ kind: "forget-login", harness });
+					await until(() => ws.sent.some(f => f.kind === "login-forgotten"));
+					assert.deepEqual(asked, [harness]);
 					assert.deepEqual(
-						ws.sent.filter(f => f.kind === "claude-login-forgotten"),
-						[{ kind: "claude-login-forgotten", ok: !fails }],
+						ws.sent.filter(f => f.kind === "login-forgotten"),
+						[{ kind: "login-forgotten", harness, ok: !fails }],
 					);
 					assert.equal(ws.readyState, 1);
 				});
 			}
-			assert.ok(parseServerFrame(JSON.stringify({ kind: "forget-claude-login" })));
-			assert.equal(parseServerFrame(JSON.stringify({ kind: "forget-claude-login", token: "x" })), null);
-			assert.ok(parseRunnerFrame(JSON.stringify({ kind: "claude-login-forgotten", ok: false })));
-			assert.equal(parseRunnerFrame(JSON.stringify({ kind: "claude-login-forgotten" })), null);
+			assert.ok(parseServerFrame(JSON.stringify({ kind: "forget-login", harness: "codex" })));
+			assert.equal(parseServerFrame(JSON.stringify({ kind: "forget-login" })), null);
+			assert.equal(parseServerFrame(JSON.stringify({ kind: "forget-login", harness: "windlass" })), null);
+			assert.equal(parseServerFrame(JSON.stringify({ kind: "forget-login", harness: "claude", token: "x" })), null);
+			assert.ok(parseRunnerFrame(JSON.stringify({ kind: "login-forgotten", harness: "claude", ok: false })));
+			assert.equal(parseRunnerFrame(JSON.stringify({ kind: "login-forgotten", ok: true })), null);
+			assert.equal(parseRunnerFrame(JSON.stringify({ kind: "login-forgotten", harness: "codex" })), null);
 		},
 	);
 	await checkControl(

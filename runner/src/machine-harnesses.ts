@@ -1,8 +1,15 @@
 // What the runner does differently per machine harness, one record each, so callers read a field instead of comparing ids.
 import type { ModelProvider } from "../../server/src/contract.js";
-import { keyRelayUrl, openCodeCredentials, prepareRelay, type ProviderLogin } from "./claude-relay.js";
+import {
+	codexCredentials,
+	keyRelayUrl,
+	openCodeCredentials,
+	prepareRelay,
+	type ProviderLogin,
+} from "./claude-relay.js";
+import { changeCodexLogin, codexLogin, installedCodexLogin } from "./codex-login.js";
 import { changeClaudeLogin, claudeLoginFromStdin } from "./harness-login.js";
-import { changeProviderLogin, currentProvider } from "./opencode-login.js";
+import { changeProviderLogin, currentProvider, installedProvider } from "./opencode-login.js";
 import type { MachineDocker, MachineHarness } from "./policy.js";
 import { MODEL_RELAY_URL } from "../../server/src/sandbox/model-relay.js";
 import { Refusal } from "./state.js";
@@ -18,9 +25,7 @@ export interface MachineHarnessRecord {
 	missingImage?: string;
 	/** Whether its sandbox names may lack the harness prefix: Claude's predate it (`migrateClaudeNames`). */
 	unprefixedNames: boolean;
-	/** Whether its key relay shares the relay's port 17892 (the forwarder's "codex" mode); others take keys on 17894. */
-	keysOnRelayPort: boolean;
-	/** The machine's own sign-in the relay serves; none where the relay reads the login volume itself (Claude). */
+	/** The machine's own sign-in the relay serves, as the runner recorded it; none where the relay reads the login volume itself (Claude). */
 	machineLogin: (m: MachineDocker) => ProviderLogin | undefined;
 	/** The refusal for a turn with no plan, no key and no machine sign-in; none where its relay can start without (Claude). */
 	noCredential?: string;
@@ -32,6 +37,8 @@ export interface MachineHarnessRecord {
 	credentials: (m: MachineDocker, nonce: string, login: ProviderLogin | undefined, keys: Keys) => Promise<Credentials>;
 	/** `login` / `logout <agent>`; refuses for an agent with no login of its own on the machine. */
 	changeLogin: (m: MachineDocker, login: boolean, signal: AbortSignal, provider?: string) => Promise<unknown>;
+	/** Its own login kept on this machine, which setup offers to make; none where setup signs it not in (Claude). */
+	installedLogin?: (m: MachineDocker) => Promise<ProviderLogin | undefined>;
 	/** Whether `login` takes `--provider`. */
 	takesProvider: boolean;
 	/** `login --token-stdin`: keeps a token piped in, with no questions (Claude Code's setup token). */
@@ -51,7 +58,6 @@ export const MACHINE_HARNESSES: Record<MachineHarness, MachineHarnessRecord> = {
 		missingImage:
 			"The pinned Claude Code image is missing on this machine. Update the runner and start it with --harness claude.",
 		unprefixedNames: true,
-		keysOnRelayPort: false,
 		machineLogin: () => undefined,
 		keyEnv: keys =>
 			keys.anthropic ? { ANTHROPIC_BASE_URL: keyRelayUrl, ANTHROPIC_API_KEY: keys.anthropic } : undefined,
@@ -65,29 +71,22 @@ export const MACHINE_HARNESSES: Record<MachineHarness, MachineHarnessRecord> = {
 	codex: {
 		notEnabled: "Start the runner with --harness codex.",
 		unprefixedNames: false,
-		keysOnRelayPort: true,
-		// No login of its own on the machine: the ChatGPT plan (its relay here) or a Settings key pays.
-		machineLogin: () => undefined,
-		noCredential: "Codex on this machine pays with your ChatGPT plan or an OpenAI key. Connect one on Connections.",
-		keyEnv: keys => (keys.openai ? { WLP_SESSION_BEARER: keys.openai } : undefined),
+		// Its own ChatGPT login kept here (`login codex`), served by its relay; else a plan (its relay here) or a key pays.
+		machineLogin: codexLogin,
+		noCredential:
+			"Codex on this machine pays with your ChatGPT plan or an OpenAI key from Connections, or its own login here: run windlass-runner login codex.",
+		keyEnv: keys =>
+			keys.openai ? { WLP_CODEX_BASE_URL: `${keyRelayUrl}/codex/v1`, WLP_SESSION_BEARER: keys.openai } : undefined,
 		planEnv: placeholder => ({ WLP_CODEX_BASE_URL: `${PLAN_RELAY_ORIGIN}/v1`, WLP_SESSION_BEARER: placeholder }),
-		credentials: async () => {
-			throw new Refusal(
-				"Codex on this machine pays with your ChatGPT plan or an OpenAI key. Connect one on Connections.",
-			);
-		},
-		changeLogin: async () => {
-			throw new Refusal(
-				"Codex has no login on this machine: it pays with your ChatGPT plan or OpenAI key from Connections.",
-			);
-		},
+		credentials: (m, nonce, login) => codexCredentials(m, nonce, login),
+		changeLogin: changeCodexLogin,
+		installedLogin: installedCodexLogin,
 		takesProvider: false,
 		signedOut: "signed out.",
 	},
 	opencode: {
 		notEnabled: "Start the runner with --harness opencode.",
 		unprefixedNames: false,
-		keysOnRelayPort: false,
 		machineLogin: currentProvider,
 		noCredential: "Run windlass-runner login opencode on this machine.",
 		keyEnv: () => undefined,
@@ -97,6 +96,7 @@ export const MACHINE_HARNESSES: Record<MachineHarness, MachineHarnessRecord> = {
 		},
 		credentials: openCodeCredentials,
 		changeLogin: changeProviderLogin,
+		installedLogin: installedProvider,
 		takesProvider: true,
 		signedOut: "signed out.",
 	},

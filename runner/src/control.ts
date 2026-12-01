@@ -539,16 +539,16 @@ export async function control(
 						}
 						audit(f.sessionId, null, "forget-backup", "done");
 						if (ws.readyState === 1) send({ kind: "backup-forgotten", sessionId: f.sessionId });
-					} else if (f.kind === "forget-claude-login") {
+					} else if (f.kind === "forget-login") {
 						let ok = true;
 						try {
-							await owner.forgetClaudeLogin();
+							await owner.forgetLogin(f.harness);
 						} catch (error) {
 							ok = false;
-							audit(null, null, "forget-claude-login", category(error));
+							audit(null, null, `forget-login-${f.harness}`, category(error));
 						}
-						if (ok) audit(null, null, "forget-claude-login", "done");
-						if (ws.readyState === 1) send({ kind: "claude-login-forgotten", ok });
+						if (ok) audit(null, null, `forget-login-${f.harness}`, "done");
+						if (ws.readyState === 1) send({ kind: "login-forgotten", harness: f.harness, ok });
 					} else if (f.kind !== "heartbeat") {
 						reason = "Unexpected control frame";
 						disconnect();

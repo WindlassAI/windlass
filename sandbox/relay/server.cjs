@@ -844,7 +844,7 @@ if (process.env.WLP_HARNESS_KEYS) {
 		.createRelay({
 			harness,
 			machine: process.env["WLP_" + harness.toUpperCase() + "_RELAY_MACHINE"],
-			host: harness === "codex" ? "127.0.0.1:17892" : "127.0.0.1:17894",
+			host: "127.0.0.1:17894",
 		})
 		.listen(socket);
 } else if (process.env.WLP_CLAUDE_RELAY_PUBLIC_KEY) {

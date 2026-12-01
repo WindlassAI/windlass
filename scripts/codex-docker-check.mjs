@@ -41,10 +41,10 @@ Object.assign(globalThis, {
 	SANDBOX_IMAGE: pin,
 	SHOTS_IMAGE_PIN: "",
 	HARNESS_IMAGES: { codex: pin },
-	// The Codex key relay is server.cjs's `WLP_HARNESS_KEYS` mode (runner/src/claude-relay.ts `RELAYS`).
-	CLAUDE_RELAY_SCRIPT: (
+	// The Codex key relay is server.cjs's `WLP_HARNESS_KEYS` mode, in Codex's relay bundle (runner/src/claude-relay.ts `RELAYS`).
+	CODEX_RELAY_SCRIPT: (
 		await build({
-			entryPoints: [join(root, "sandbox/relay/server.cjs")],
+			entryPoints: [join(root, "sandbox/relay/codex.cjs")],
 			bundle: true,
 			platform: "node",
 			format: "cjs",
@@ -67,7 +67,7 @@ const args = ["--filter", "label=dev.windlass-platform.machine=" + machineId];
 const boxes = [];
 const boxName = id => "wlp-session-codex-" + id.slice(-12);
 const probe =
-	"fetch('http://127.0.0.1:17892/codex/v1/models',{headers:{authorization:'Bearer '+process.env.WLP_SESSION_BEARER}}).then(r=>console.log(r.status))";
+	"fetch('http://127.0.0.1:17894/codex/v1/models',{headers:{authorization:'Bearer '+process.env.WLP_SESSION_BEARER}}).then(r=>console.log(r.status))";
 const keyLease = raw =>
 	runner.openTurnKey(raw, "codex", {
 		provider: "openai",
@@ -168,10 +168,10 @@ async function check() {
 		stdio: "pipe",
 	});
 	storePair(who, generateKeyPairSync("ed25519").privateKey, "https://fixture.invalid");
-	// Codex has no login on a machine: the ChatGPT plan (its relay there) or a Settings key pays.
+	// Codex's own login on a machine is ChatGPT's device sign-in, in the owner's terminal: none without one.
 	const login = spawnSync(process.execPath, [join(dir, "runner.cjs"), "login", "codex"], { encoding: "utf8" });
 	assert.notEqual(login.status, 0);
-	assert.match(login.stdout + login.stderr, /Codex has no login on this machine/);
+	assert.match(login.stdout + login.stderr, /Use an interactive terminal for device sign-in/);
 	await runner.refresh();
 	assert.ok(runner.report().docker.ok, JSON.stringify(runner.report().docker));
 	await runner.loginChanged(false);
@@ -189,7 +189,7 @@ async function check() {
 	const first = boxName(boxes[0]);
 	await assert.rejects(
 		runner.turnCredentials("codex-" + boxes[0].slice(-12), "codex", {}),
-		/ChatGPT plan or an OpenAI key/,
+		/ChatGPT plan or an OpenAI key from Connections, or its own login here/,
 	);
 	await keyTurn("first", boxes[0]);
 	assert.match(await cmd(["logs", upstream]), /settings POST \/model-relay\/v1\/responses/);

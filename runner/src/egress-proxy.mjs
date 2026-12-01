@@ -424,12 +424,8 @@ export function forward(port, path, nonce) {
 if (process.argv[1] === "wlp-egress-forward") {
 	if (process.argv[2] === "restricted") forward(17891, socket);
 	if (process.argv[3]) {
-		// The pinned Codex adapter takes its key on the relay's port: Codex has only a key relay on a machine.
-		if (process.argv[4] === "codex") forward(17892, "/run/wlp-relay/keys.sock", process.argv[3]);
-		else {
-			forward(17892, "/run/wlp-relay/relay.sock", process.argv[3]);
-			forward(17894, "/run/wlp-relay/keys.sock", process.argv[3]);
-		}
+		forward(17892, "/run/wlp-relay/relay.sock", process.argv[3]);
+		forward(17894, "/run/wlp-relay/keys.sock", process.argv[3]);
 	}
 }
 // Windlass's model relay (docs/model-relay.md): one forwarder per turn, in the session's network namespace,

@@ -210,7 +210,7 @@ export const reconnect = (on: OnPage = ON_CONNECTIONS) => `Reconnect it${page(on
 
 /**
  * Whether Pay with decides a plan agent's turn on a machine, as it does hosted: a plan's token goes to the plan relay
- * there. Only a login of the agent's own kept on the machine wins (Claude Code's `windlass-runner login claude`); an
+ * there. Only a login of the agent's own kept on the machine wins (`ownMachineLogin`: `windlass-runner login <id>`); an
  * agent the machine does not list (`offered` absent: the platform's own) keeps none there.
  */
 export function machinePaysWith(harness: HarnessId, offered: { signIn?: string } | undefined): boolean {

@@ -1,12 +1,13 @@
 /**
  * Connections' machines block (screens/Connections.tsx): each paired machine's agents and what pays for each there
- * (lib/connections.ts `machineCell`): as on Hosted, a login of its own kept there (Claude Code's, with the way back),
+ * (lib/connections.ts `machineCell`): as on Hosted, a login of its own kept there (Claude Code's or Codex's, with the way back),
  * its own sign-in, or what to do on the Machines page.
  */
-import { type HarnessId, type MachineSummary } from "@contract";
+import { type HarnessId, type MachineHarnessId, type MachineSummary } from "@contract";
 import { useEffect, useState } from "react";
-import { THIS_MACHINE_CLAUDE_COMMAND } from "../../../server/src/contract/machine-setup.js";
+import { OWN_LOGIN_COMMANDS } from "../../../server/src/contract/machine-setup.js";
 import type { ResolvedRun } from "../../../server/src/factory/resolve-run";
+import { machineHarness } from "../../../server/src/sandbox/harnesses.js";
 import { Command } from "./Command";
 import { MachineIcon } from "./Icons";
 import { AgentGlyph } from "./ui/Pill";
@@ -28,16 +29,17 @@ const TONES: Record<ConnectionCell["state"], StatusTone> = {
 };
 
 /**
- * A machine's agent that can keep a login of its own there (Claude Code): the plan from Windlass, or that login.
- * Choosing the login shows the command to run on the machine; its runner's report turns the row over to "kept" by
- * itself. A kept login offers the way back, which the runner carries out (`removeMachineClaudeLogin`).
+ * A machine's agent that can keep a login of its own there (`ownMachineLogin`: Claude Code, Codex): the plan from
+ * Windlass, or that login. Choosing the login shows the command to run on the machine (`OWN_LOGIN_COMMANDS`); its
+ * runner's report turns the row over to "kept" by itself. A kept login offers the way back, which the runner carries
+ * out (`removeMachineLogin`).
  */
 function OwnLogin({
 	harness,
 	own,
 	onMachines,
 }: {
-	harness: HarnessId;
+	harness: MachineHarnessId;
 	own: NonNullable<ConnectionCell["ownLogin"]>;
 	onMachines(list: MachineSummary[]): void;
 }) {
@@ -59,7 +61,7 @@ function OwnLogin({
 			setError(null);
 			client
 				.user(auth)
-				.removeMachineClaudeLogin({ machineId: own.machineId })
+				.removeMachineLogin({ machineId: own.machineId, harness })
 				.then(onMachines, failure => setError(explain(failure)))
 				.finally(() => setBusy(false));
 		};
@@ -91,6 +93,7 @@ function OwnLogin({
 		);
 	}
 	const name = `own-login-${harness}-${own.machineId}`;
+	const login = OWN_LOGIN_COMMANDS[harness];
 	return (
 		<fieldset className="conn-own">
 			<legend className="visually-hidden">How {HARNESS_NAMES[harness]} pays on this machine</legend>
@@ -104,11 +107,12 @@ function OwnLogin({
 			</label>
 			{choosing ? (
 				<div className="conn-own-command">
-					<Command text={THIS_MACHINE_CLAUDE_COMMAND} label="The command for this machine" />
-					<p className="field-note">
-						Run it in a terminal on this machine. It runs <code>claude setup-token</code> there and hands the token to
-						the machine's runner, not to Windlass.
-					</p>
+					{login ? (
+						<>
+							<Command text={login.command} label="The command for this machine" />
+							<p className="field-note">Run it in a terminal on this machine. {login.note}</p>
+						</>
+					) : null}
 					<Waiting>Waiting for the machine to report the login…</Waiting>
 				</div>
 			) : null}
@@ -137,6 +141,7 @@ function MachineAgent({
 	const unpaid = cell.account && cell.state === "none";
 	// An agent not signed in there is only a quiet fact, unless it is the one that runs work.
 	const needed = selected && cell.state === "none" && !cell.account;
+	const agent = machineHarness(harness)?.id;
 	const tag = same ? "Same as Hosted" : unpaid ? "Nothing pays yet" : needed ? "Sign in needed" : cell.label;
 	const tone = same ? "good" : unpaid ? "quiet" : needed ? "warn" : TONES[cell.state];
 	const detail = same ? cell.label : unpaid ? null : cell.detail;
@@ -167,7 +172,7 @@ function MachineAgent({
 					</a>
 				) : null}
 			</span>
-			{cell.ownLogin ? <OwnLogin harness={harness} own={cell.ownLogin} onMachines={onMachines} /> : null}
+			{cell.ownLogin && agent ? <OwnLogin harness={agent} own={cell.ownLogin} onMachines={onMachines} /> : null}
 		</li>
 	);
 }

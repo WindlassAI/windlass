@@ -19,6 +19,21 @@ export const DOCKER_SOCKET = "/var/run/docker.sock";
 export const RUNNER_CONTAINER = "windlass-runner";
 
 /**
+ * For each agent that can keep a login of its own on a paired machine (`ownMachineLogin` in
+ * server/src/sandbox/harnesses.ts), the command that makes it there and what it does, which Connections shows.
+ */
+export const OWN_LOGIN_COMMANDS: Readonly<Partial<Record<string, { command: string; note: string }>>> = {
+	claude: {
+		command: THIS_MACHINE_CLAUDE_COMMAND,
+		note: "It runs claude setup-token there and hands the token to the machine's runner, not to Windlass.",
+	},
+	codex: {
+		command: `docker exec -it ${RUNNER_CONTAINER} windlass-runner login codex`,
+		note: "It signs in with ChatGPT's device sign-in in that terminal. The login stays in the machine's runner, not in Windlass.",
+	},
+};
+
+/**
  * `docker` arguments of the setup's one-off container. `terminal`: the setup's questions on this terminal
  * (install.sh). `connect`: no questions; the setup takes its defaults, signs no agent in and writes its progress
  * as `SetupEvent` lines for the CLI. Docker keeps no log of it, as sign-ins may happen in it.

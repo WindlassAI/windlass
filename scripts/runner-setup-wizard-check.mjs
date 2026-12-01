@@ -1,6 +1,6 @@
 // The setup wizard end to end in its plain-line mode, with a fake Docker and a fake platform:
 // node --test scripts/runner-setup-wizard-check.mjs
-// It pairs, signs in only OpenCode (Claude Code and Codex pay with the account's plans and keys), starts the runner service itself with the
+// It pairs, signs in OpenCode, offers Codex's own login (Claude Code pays with the account's plans and keys), starts the runner service itself with the
 // flags built from the answers, offers the saved answers on a re-run, re-runs one section, and with no
 // terminal takes the defaults. WIZARD_RECORD=<dir> also keeps a transcript of each run there.
 import assert from "node:assert/strict";
@@ -15,7 +15,7 @@ async function record(name, text) {
 	if (process.env.WIZARD_RECORD) await writeFile(join(process.env.WIZARD_RECORD, name + ".txt"), text);
 }
 
-test("the setup wizard in lines pairs, signs in only OpenCode, starts the runner and remembers its answers", async () => {
+test("the setup wizard in lines pairs, signs in OpenCode, offers Codex's login, starts the runner and remembers its answers", async () => {
 	const m = await fakeMachine();
 	try {
 		const first = await m.terminal(
@@ -27,6 +27,7 @@ test("the setup wizard in lines pairs, signs in only OpenCode, starts the runner
 				["OpenCode: sign in now?", ""],
 				["OpenCode provider", "openai"],
 				["Enter the openai API key", secret],
+				["Codex: sign in on this machine?", ""],
 				["What may the agents", "2"],
 				["Public hosts commands may reach [@npm,@pypi,@github]", "@npm,example.com"],
 				["Limits:", ""],
@@ -35,13 +36,15 @@ test("the setup wizard in lines pairs, signs in only OpenCode, starts the runner
 		);
 		await record("lines-first-run", first.output.replaceAll(secret, "[key]"));
 		assert.equal(first.code, 0, first.output.replaceAll(secret, "[key]"));
-		assert.equal(first.answered, 10);
+		assert.equal(first.answered, 11);
 		assert.ok(!first.output.includes(secret));
 		assert.match(first.output, /docker-desktop" is the name of Docker's VM/);
 		assert.match(first.output, /2\. Enter {5}WXYZ-1210/);
 		assert.match(first.output, /3\. Check {5}the page shows machine key [A-Z0-9]{5}-[A-Z0-9]{5}/);
 		assert.match(first.output, /OpenCode: signed in\./);
-		assert.doesNotMatch(first.output, /Claude Code: sign in|Codex: sign in|login claude|login codex/);
+		assert.doesNotMatch(first.output, /Claude Code: sign in|login claude/);
+		// Codex's own login is offered; Enter keeps its plans and keys.
+		assert.match(first.output, /Codex uses your plans and keys\. To keep its own login on this machine: .*login codex/);
 		assert.match(first.output, /Claude Code, OpenCode \(signed in\), Codex/);
 		assert.match(first.output, /OK: Online/);
 		const runs = await m.serviceRuns();
@@ -74,12 +77,13 @@ test("the setup wizard in lines pairs, signs in only OpenCode, starts the runner
 				["Machine name [Build box]", ""],
 				["Numbers separated by commas, 0 for none [1,2,3]", ""],
 				["OpenCode: signed in on this machine", ""],
+				["Codex: sign in on this machine?", ""],
 				["Only some public hosts - a list such as @npm,@pypi,@github,example.com  [default]", "q"],
 			],
 		);
 		await record("lines-rerun-cancel", again.output);
 		assert.equal(again.code, 1, again.output);
-		assert.equal(again.answered, 6);
+		assert.equal(again.answered, 7);
 		assert.match(again.output, /Keep this pairing \(m_b{16}\) {2}\[default\]/);
 		assert.match(again.output, /Setup cancelled\. Nothing more was changed\. The pairing is kept/);
 		assert.equal((await m.serviceRuns()).length, 1);

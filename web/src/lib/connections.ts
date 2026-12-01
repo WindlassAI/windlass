@@ -20,6 +20,7 @@ import {
 	hostedPayer,
 	keyProviders,
 	machineHarness,
+	ownLoginPlan,
 	usesAccountModels,
 	WINDLASS_KEY_PROVIDERS,
 	windlassKeyModels,
@@ -336,12 +337,16 @@ export function hostedCell(
 	return { id, state: "none", label: "Not connected", detail: null, action: connectAction(harness, inputs) };
 }
 
+/** The account a login kept on the machine (`ownLoginPlan`) is of. */
+const OWN_LOGIN_ACCOUNTS: Record<PlanProvider, string> = { anthropic: "Claude account", openai: "ChatGPT account" };
+
 /** How a machine's agent signs in there, in a few words. */
 function machineMethodWords(entry: ReportedHarness): string | null {
 	if (entry.machineMethod === "chatgpt") return "ChatGPT";
 	if (entry.machineMethod === "api-key") return "its own API key";
 	if (entry.machineProviders?.length) return entry.machineProviders.join(", ");
-	return entry.id === "claude" ? "Claude account" : null;
+	const plan = ownLoginPlan(entry.id);
+	return plan ? OWN_LOGIN_ACCOUNTS[plan] : null;
 }
 
 /** An agent on a machine, from its runner's report: its own sign-in, the owner's key, or what to do there. */

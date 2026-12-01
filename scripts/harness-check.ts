@@ -1913,7 +1913,7 @@ async function clientCheck(state: string) {
 	assert.equal(signedOut.failure?.reason, "harness_signed_out");
 	assert.equal(
 		signedOut.failure.message,
-		"Authentication required Nothing can pay for Claude Code on “Bench” yet. Connect a plan or add a key on Connections.",
+		"Authentication required Nothing can pay for Claude Code on “Bench” yet. Connect a plan or add a key on Connections, or run windlass-runner login claude there.",
 	);
 	// A turn that only answered in words, with no tokens reported and no step, is a turn: a working agent whose
 	// provider reports no usage ends the same way, and is not called signed out.
@@ -1931,9 +1931,9 @@ async function clientCheck(state: string) {
 	assert.equal(codex.failure?.reason, "harness_signed_out");
 	assert.match(
 		codex.failure.message,
-		/Nothing can pay for Codex on “Bench” yet\. Connect a plan or add a key on Connections\./,
+		/Nothing can pay for Codex on “Bench” yet\. Connect a plan or add a key on Connections, or run windlass-runner login codex there\./,
 	);
-	ok("Codex -32000 names the machine and where to make a plan or key pay");
+	ok("Codex -32000 names the machine, where to make a plan or key pay, and its own login");
 
 	// Codex runs Quick items, not Plan-first subtasks. Its sign-in method decides how its tokens count; items take ChatGPT only for now.
 	{

@@ -3,7 +3,8 @@
  * `refreshLogin`), against a stand-in `docker` on PATH. A check that cannot run says why, in the log and in the
  * report, and is tried again; one that then works flips the state to "token". Where Docker's archive stat of the
  * login file cannot be had (as under Docker Desktop), the started helper's `test -s` decides. A token piped to
- * `login claude --token-stdin` is kept as a pasted one is, and the platform's `forget-claude-login` removes it. Run with:
+ * `login claude --token-stdin` is kept as a pasted one is, and the platform's `forget-login` removes it. Codex's ChatGPT
+ * login (runner/src/codex-login.ts) is read from Codex's auth.json and kept the same way: on a helper's stdin only. Run with:
  *
  *   cd server && npx tsx ../scripts/runner-signin-check.ts
  */
@@ -27,6 +28,7 @@ Object.assign(globalThis, {
 	HARNESS_IMAGES: { claude: "claude@sha256:" + "2".repeat(64) },
 	CLAUDE_RELAY_SCRIPT: "",
 	OPENCODE_RELAY_SCRIPT: "",
+	CODEX_RELAY_SCRIPT: "",
 	EGRESS_SOURCE: "",
 });
 process.env.WLP_RUNNER_STATE_DIR = state;
@@ -40,7 +42,7 @@ const fs = require("node:fs"), a = process.argv.slice(2), plan = JSON.parse(fs.r
 fs.appendFileSync(${JSON.stringify(calls)}, a.slice(0, 2).join(" ") + "\\n");
 if (a[0] === "run") fs.appendFileSync(${JSON.stringify(runs)}, JSON.stringify({ args: a, stdin: fs.readFileSync(0, "utf8") }) + "\\n");
 const labels = { "dev.windlass-platform": "1", "dev.windlass-platform.machine": ${JSON.stringify(machineId)}, "dev.windlass-platform.uid": ${JSON.stringify(uid)} };
-if (a[0] === "volume" && a[1] === "ls") console.log("wlp-harness-claude-${machineId}");
+if (a[0] === "volume" && a[1] === "ls") console.log("wlp-harness-claude-${machineId}\\nwlp-harness-codex-${machineId}");
 else if (a[0] === "volume" && a[1] === "inspect") console.log(JSON.stringify([{ Driver: "local", Labels: labels }]));
 else if (a[0] === "container" && a[1] === "inspect") { console.error("Error: No such container: " + a[2]); process.exit(1); }
 else if (a[0] === "version" || (a[0] === "image" && a[1] === "inspect")) console.log("linux/amd64");
@@ -66,14 +68,14 @@ writeFileSync(
 );
 const TOKEN = "sk-ant-oat01-" + "Lq7_x-2".repeat(12) + "ZZAA";
 /** The helper containers the login ran (`docker run`), with what each got on standard input. */
-function helperRuns(): { args: string[]; stdin: string }[] {
+function helperRuns(mount = "/run/wlp-harness/claude"): { args: string[]; stdin: string }[] {
 	if (!existsSync(runs)) return [];
 	const found = readFileSync(runs, "utf8")
 		.split("\n")
 		.filter(Boolean)
 		.map(line => JSON.parse(line));
 	rmSync(runs);
-	return found.filter((run: { args: string[] }) => run.args.includes("/run/wlp-harness/claude"));
+	return found.filter((run: { args: string[] }) => run.args.includes(mount));
 }
 /** A helper's arguments without its random container name, to compare two of them. */
 const shape = (args: string[]) => args.map((arg, i) => (args[i - 1] === "--name" ? "<name>" : arg));
@@ -186,16 +188,52 @@ try {
 	writeFileSync(plan, JSON.stringify({ create: "ok", dial: "fail", start: 1 }));
 	let published = 0;
 	executor.publishReport = () => published++;
-	await executor.forgetClaudeLogin();
+	await executor.forgetLogin("claude");
 	clearTimeout(internals.signInRetry as ReturnType<typeof setTimeout>);
 	const [removal] = helperRuns();
-	ok("forget-claude-login removes the token as logout does, then reports Claude Code with no login", () => {
+	ok("forget-login removes the Claude token as logout does, then reports Claude Code with no login", () => {
 		assert.ok(removal, "no helper removed the login");
 		assert.equal(removal.stdin, "");
 		assert.ok(removal.args.some(arg => arg.includes('rm -f -- "$1/token"')));
 		assert.equal(claude()?.signIn, "none");
 		assert.ok(published > 0, "no report was published");
 	});
+
+	const { codexLogin, credentialOf, storeCodexLogin } = await import("../runner/src/codex-login.js");
+	const jwt = (claims: object) => ["e30", Buffer.from(JSON.stringify(claims)).toString("base64url"), "sig"].join(".");
+	const access = jwt({ exp: 2_000_000_000 });
+	const auth = JSON.stringify({
+		OPENAI_API_KEY: null,
+		tokens: { id_token: jwt({}), access_token: access, refresh_token: "rt_codex-refresh", account_id: "acct-1" },
+		last_refresh: "2026-12-01T00:00:00Z",
+	});
+	ok("Codex's auth.json of a ChatGPT sign-in becomes the relay's record, its expiry from the token", () => {
+		assert.deepEqual(credentialOf(auth), {
+			access,
+			refresh: "rt_codex-refresh",
+			expires: 2_000_000_000_000,
+			accountId: "acct-1",
+		});
+		assert.throws(() => credentialOf(JSON.stringify({ OPENAI_API_KEY: "sk-key", tokens: null })), /ChatGPT login/);
+		assert.throws(() => credentialOf("not json"), /ChatGPT login/);
+	});
+	helperRuns();
+	await storeCodexLogin(executor, credentialOf(auth));
+	const [codexStore, ...codexMore] = helperRuns("store-codex");
+	const kept = codexLogin(executor);
+	ok("login codex keeps the login in its volume through a helper's stdin only, and records its generation", () => {
+		assert.ok(codexStore, "no helper wrote the Codex login volume");
+		assert.deepEqual(codexMore, []);
+		assert.ok(codexStore.args.some(arg => arg.startsWith(`type=volume,src=wlp-harness-codex-${machineId},`)));
+		assert.ok(!codexStore.args.some(arg => arg.includes("rt_codex-refresh") || arg.includes(access)));
+		const stored = JSON.parse(codexStore.stdin);
+		assert.equal(stored.refresh, "rt_codex-refresh");
+		assert.match(kept?.generation ?? "", /^[a-f0-9]{32}$/);
+		assert.equal(stored.generation, kept?.generation);
+	});
+	await executor.forgetLogin("codex");
+	clearTimeout(internals.signInRetry as ReturnType<typeof setTimeout>);
+	ok("forget-login of Codex drops its login", () => assert.equal(codexLogin(executor), undefined));
 } finally {
 	console.log = log;
 	rmSync(dir, { recursive: true, force: true });

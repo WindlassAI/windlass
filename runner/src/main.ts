@@ -12,6 +12,7 @@ import { resolveMachineName } from "./machine-name.js";
 import { category, control, pair } from "./control.js";
 import { cleanClaudeOutput } from "./claude-output.js";
 import { claudeSignIn } from "./harness-login.js";
+import { installedCodexLogin } from "./codex-login.js";
 import { installedProvider, terminalQuestion } from "./opencode-login.js";
 import { MACHINE_HARNESSES } from "./machine-harnesses.js";
 import { setupAgents, setupImageAndMounts, shellCommand } from "./setup.js";
@@ -84,7 +85,12 @@ async function showMachineStatus(
 			`  Claude Code${offered && current ? " (offered)" : ""}: ${signIn === "token" ? "login kept on this machine" : signIn === "none" ? "pays with your plans and keys" : "unknown"}`,
 		);
 	}
-	for (const relay of ["opencode", "claude"] as const) {
+	if (harnessImage("codex")) {
+		console.log(
+			`  Codex: ${(await installedCodexLogin(executor)) ? "login kept on this machine" : "pays with your plans and keys"}`,
+		);
+	}
+	for (const relay of ["opencode", "claude", "codex"] as const) {
 		const notes = await relayNotes(executor, relay).catch(() => []);
 		if (notes.length)
 			console.log(`  ${HARNESS_LABELS[relay]} relay, latest notes:\n${notes.map(line => "    " + line).join("\n")}`);
@@ -169,7 +175,7 @@ async function main() {
 		: positionals.length <= (wizard ? 2 : 1) && ["setup", "run", "pair", "status", "log", "prune"].includes(command);
 	if (!validCommand)
 		throw new RunnerError(
-			"Use windlass-runner [setup [--quick|--no-tui|--connect|name|agents|opencode|network|limits]|run|pair|status|capabilities|log|prune|login opencode|login claude [--token-stdin]|logout opencode|logout claude] [--platform URL] [--name TEXT] [--max-sandboxes N] [--max-running N] [--spares 0|1|2] [--slots N | --max-turns N] [--slot-cpus X] [--slot-memory Nm|Ng] [--sandbox-memory Ng] [--snapshot-disk SIZE] [--snapshot-user SIZE] [--keep-free SIZE] [--screenshots] [--harness claude] [--harness opencode] [--harness codex] [--allow-profile ID ...] [--egress open|restricted|none] [--egress-allow host[,host]] [--egress-domains host|*.host|@preset[,...]].",
+			"Use windlass-runner [setup [--quick|--no-tui|--connect|name|agents|opencode|network|limits]|run|pair|status|capabilities|log|prune|login opencode|login claude [--token-stdin]|login codex|logout opencode|logout claude|logout codex] [--platform URL] [--name TEXT] [--max-sandboxes N] [--max-running N] [--spares 0|1|2] [--slots N | --max-turns N] [--slot-cpus X] [--slot-memory Nm|Ng] [--sandbox-memory Ng] [--snapshot-disk SIZE] [--snapshot-user SIZE] [--keep-free SIZE] [--screenshots] [--harness claude] [--harness opencode] [--harness codex] [--allow-profile ID ...] [--egress open|restricted|none] [--egress-allow host[,host]] [--egress-domains host|*.host|@preset[,...]].",
 		);
 	if (values.name !== undefined && (!["setup", "run", "pair"].includes(command) || !validMachineName(values.name)))
 		throw new RunnerError("Use --name with setup, run or pair and a printable name of 1 to 64 characters.");

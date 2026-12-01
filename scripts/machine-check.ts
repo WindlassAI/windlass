@@ -508,13 +508,13 @@ async function check() {
 		await eventually(() => returned.frames.some(f => f.kind === "forget-backup" && f.sessionId === "s_deleted"));
 		delete runner.report.sessionBackups;
 		step(
-			"Switch back to your plan: the runner removes the machine's own Claude login and answers; offline, nothing to ask",
+			"Stop using this machine's login: the runner removes the agent's own login and answers; offline, nothing to ask",
 		);
-		assert.equal(await service().internalForgetClaudeLogin(), "removed");
-		assert.ok(returned.frames.some(f => f.kind === "forget-claude-login"));
+		assert.equal(await service().internalForgetLogin("codex"), "removed");
+		assert.ok(returned.frames.some(f => f.kind === "forget-login" && f.harness === "codex"));
 		returned.ws.close();
 		await eventually(async () => (await row()).status === "offline");
-		assert.equal(await service().internalForgetClaudeLogin(), "offline");
+		assert.equal(await service().internalForgetLogin("claude"), "offline");
 
 		step("the real runner connects, and a second process epoch is refused without either control loop exiting");
 		// Use the real control loop and Docker executor. A missing local socket makes the Docker

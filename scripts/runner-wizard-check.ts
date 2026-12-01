@@ -192,13 +192,15 @@ test("a first setup: Back keeps choices, a failed and a skipped sign-in carry on
 		}),
 		select(/^Pairing$/, "keep"),
 		text(/Machine name/, "Studio Mac"),
-		// Only OpenCode signs in: Claude Code and Codex pay with the account's plans and keys.
+		// OpenCode signs in; Claude Code pays with the account's plans and keys.
 		multi(/Which agents/, ["claude", "opencode"], q => assert.deepEqual(q.initial, [])),
 		select(/OpenCode: sign in now/, "now"),
 		select(/network/, BACK, q => assert.equal(q.initial, "restricted")),
 		multi(/Which agents/, ["claude", "opencode"], q => assert.deepEqual(q.initial, ["claude", "opencode"])),
 		select(/OpenCode: sign in now/, BACK),
 		multi(/Which agents/, ["codex", "opencode"]),
+		// Codex's own login is offered, its plans and keys the default.
+		select(/^Codex: sign in on this machine\?$/, "skip", q => assert.equal(q.initial, "skip")),
 		select(/OpenCode: sign in now/, "skip"),
 		select(/network/, "domains", q => assert.equal(q.initial, "restricted")),
 		text(/Public hosts/, BACK, q => {

@@ -9,6 +9,7 @@ import {
 	sessionTitle,
 	PLAN_PROVIDERS,
 	type HarnessOptions,
+	type MachineHarnessId,
 	type PlanProvider,
 	type MachineClaim,
 	type MachineSummary,
@@ -28,6 +29,7 @@ import { asPairingError, pairingGone } from "./machine-pairing.js";
 
 import { savedModelKeys } from "../credentials/keys.js";
 import { usablePlan } from "../credentials/plans.js";
+import { machineHarness } from "../sandbox/harnesses.js";
 import { listedPaying, readPayWith } from "../pay-with.js";
 import { runnable, modelsAt } from "../factory/agent-models.js";
 import { PROVIDER_TABLE, accountsAt, providerAccounts } from "./provider-accounts.js";
@@ -416,16 +418,20 @@ export const machineActions = {
 		return listMachines(c);
 	},
 	/**
-	 * "Switch back to your plan": the machine's runner removes the Claude Code login kept there, so its Claude Code
-	 * pays through Pay with again. Its next report says so; the list is read after the runner answered.
+	 * "Stop using this machine's login": the machine's runner removes the login of one agent kept there
+	 * (`ownMachineLogin`), so that agent pays through Pay with again. Its next report says so; the list is read after
+	 * the runner answered.
 	 */
-	async removeMachineClaudeLogin(c: Ctx, input: { machineId: string }): Promise<MachineSummary[]> {
+	async removeMachineLogin(c: Ctx, input: { machineId: string; harness: MachineHarnessId }): Promise<MachineSummary[]> {
 		requireUser(c);
 		enabled();
-		if (typeof input?.machineId !== "string" || (await machineSecrets(c.db, input.machineId)) === null) throw missing();
+		const profile = machineHarness(input?.harness);
+		if (!profile?.ownMachineLogin)
+			throw new UserError("That agent keeps no login of its own on a machine.", { code: "bad_input" });
+		if (typeof input.machineId !== "string" || (await machineSecrets(c.db, input.machineId)) === null) throw missing();
 		let answer;
 		try {
-			answer = await machine(c, input.machineId).internalForgetClaudeLogin();
+			answer = await machine(c, input.machineId).internalForgetLogin(profile.id);
 		} catch (error) {
 			if (isActorGone(error)) throw missing();
 			throw error;
@@ -436,8 +442,8 @@ export const machineActions = {
 			});
 		if (answer === "failed")
 			throw new UserError(
-				"The machine could not remove its Claude login. Try again, or run docker exec windlass-runner windlass-runner logout claude on it.",
-				{ code: "claude_login_kept" },
+				`The machine could not remove its ${profile.name} login. Try again, or run docker exec windlass-runner windlass-runner logout ${profile.id} on it.`,
+				{ code: "login_kept" },
 			);
 		return listMachines(c);
 	},
