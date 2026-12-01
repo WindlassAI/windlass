@@ -80,6 +80,7 @@ import type {
 	RepositorySetup,
 	RepositoryView,
 	SavedRepository,
+	RepositoryStage,
 } from "./repository.js";
 import type { AcpContext, LiveDelta, ModelKeySpend, NetworkBlockedItem, TimelineItem, TurnUsage } from "./timeline.js";
 import type { BillingPeriod, BillingView, UsageNumbers, UsageView } from "./usage.js";
@@ -222,6 +223,8 @@ export interface UserActions extends SlackSettingsActions, LinkedAccountsActions
 	forgetRepository(repositoryId: GithubId): Promise<RepositoryView>;
 	/** The repositories something is kept for, by name. Asks GitHub nothing. */
 	savedRepositories(): Promise<SavedRepository[]>;
+	/** The onboarding stage of every repository with a setup run (`RepositoryStage`), the newest first. */
+	repositoryStages(): Promise<RepositoryStage[]>;
 	/** The account's settings: the defaults for new sessions and the user's own MCP servers. No secret's value. */
 	account(): Promise<AccountSettings>;
 	/** Omission preserves a field and null clears it. Repository overrides still take precedence. */

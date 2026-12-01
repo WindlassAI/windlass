@@ -69,6 +69,7 @@ import type {
 	RepositorySetup,
 	RepositoryView,
 	SavedRepository,
+	RepositoryStage,
 	SessionServers,
 	SessionSnapshot,
 	TimelinePage,
@@ -298,6 +299,8 @@ export interface UserApi
 	forgetRepository(repositoryId: GithubId): Promise<RepositoryView>;
 	/** The repositories something is kept for. Asks GitHub nothing. */
 	savedRepositories(): Promise<SavedRepository[]>;
+	/** The onboarding stage of every repository with a setup run (`RepositoryStage`), the newest first. */
+	repositoryStages(): Promise<RepositoryStage[]>;
 	/** The account's settings: the defaults for new agents and the user's own MCP servers. No secret's value. */
 	account(): Promise<AccountSettings>;
 	/** Saves what new agents start with where neither the launch form nor the repository says: a field left out stays, null saves none. Throws as `saveRepositoryDefaults` does. */

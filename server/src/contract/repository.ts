@@ -623,3 +623,27 @@ export interface SavedRepository {
 	/** As `RepositoryView.name`. */
 	name: string | null;
 }
+
+/**
+ * Where a repository stands in onboarding: one word the setup card, the Factory's rows and the repository head share.
+ * `onboardingStage` (web/src/lib/repo-onboarding.ts) reads it from a repository view; `repositoryStages` answers it
+ * for every repository at once.
+ */
+export type OnboardingStage = "new" | "running" | "review" | "failed" | "closed" | "ready";
+
+/** A repository's onboarding stage, for the Factory's rows: one call answers for every repository the user set up. */
+export interface RepositoryStage {
+	id: GithubId;
+	/** As `RepositoryView.name`. */
+	name: string | null;
+	/** "new" is not listed: a repository with no setup run has no row. */
+	stage: Exclude<OnboardingStage, "new">;
+	/** While "running": the step the run is on, once the session has said; null otherwise. */
+	step: import("../factory/readiness.js").SetupProgress | null;
+	/** When the stage began, ms since the epoch: the run's start, the guide pull request's last push, or the later of both. */
+	since: number;
+	/** The guide pull request while in "review" or "closed"; null otherwise. */
+	pull: { number: number; url: string } | null;
+	/** Why the latest run failed, while "failed"; null otherwise. As `RepositoryReadiness.runError`. */
+	error: string | null;
+}

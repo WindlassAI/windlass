@@ -146,6 +146,7 @@ import {
 	type MachineSummary,
 	type MachineHostUpdate,
 	type SavedRepository,
+	type RepositoryStage,
 	type SessionSummary,
 	type UsageNumbers,
 	type UserProfile,
@@ -333,6 +334,7 @@ import {
 	recordSetupProgress,
 	repositoryReadiness,
 	READINESS_TABLE,
+	onboardingStages,
 	READINESS_TICK,
 	SETUP_LEASE_MS,
 	readWeeklyCrons,
@@ -798,6 +800,22 @@ const MAX_SAVED_REPOSITORIES = 500;
 function repositoryIdOf(project: string): GithubId | null {
 	const id = /^github:([1-9][0-9]{0,18})$/.exec(project)?.[1];
 	return githubId(id);
+}
+
+/** The label something saved for each repository keeps: settings rows first, then live approvals. */
+async function savedLabels(c: UserCtx): Promise<Map<GithubId, string>> {
+	const rows = await c.db.execute<{ project: string; label: string }>(
+		"SELECT project, MAX(label) AS label FROM (SELECT project, label FROM setup_command UNION ALL SELECT project, label FROM repository_checks UNION ALL SELECT project, label FROM repo_secret UNION ALL SELECT project, label FROM repository_defaults UNION ALL SELECT project, label FROM repository_network) GROUP BY project",
+	);
+	const now = Date.now();
+	const found = new Map<GithubId, string>();
+	const note = (project: string, label: string) => {
+		const id = repositoryIdOf(project);
+		if (id !== null && (found.get(id) ?? "") === "") found.set(id, label);
+	};
+	for (const row of rows) note(row.project, row.label);
+	for (const approval of c.vars.approvals.all()) if (approval.expiresAt > now) note(approval.project, approval.label);
+	return found;
 }
 
 async function repositoryName(c: UserCtx, repositoryId: GithubId, project: string): Promise<string> {
@@ -4243,19 +4261,7 @@ export const user = actor({
 		savedRepositories: async (c): Promise<SavedRepository[]> => {
 			requireUser(c);
 			try {
-				const rows = await c.db.execute<{ project: string; label: string }>(
-					"SELECT project, MAX(label) AS label FROM (SELECT project, label FROM setup_command UNION ALL SELECT project, label FROM repository_checks UNION ALL SELECT project, label FROM repo_secret UNION ALL SELECT project, label FROM repository_defaults UNION ALL SELECT project, label FROM repository_network) GROUP BY project",
-				);
-				const now = Date.now();
-				const found = new Map<GithubId, string>();
-				const note = (project: string, label: string) => {
-					const id = repositoryIdOf(project);
-					if (id !== null && (found.get(id) ?? "") === "") found.set(id, label);
-				};
-				for (const row of rows) note(row.project, row.label);
-				for (const approval of c.vars.approvals.all())
-					if (approval.expiresAt > now) note(approval.project, approval.label);
-				return [...found]
+				return [...(await savedLabels(c))]
 					.map(([id, label]) => ({ id, name: repositoryLabel(c.vars, id) || label || null }))
 					.sort(
 						(a, b) =>
@@ -4266,6 +4272,21 @@ export const user = actor({
 					.slice(0, MAX_SAVED_REPOSITORIES);
 			} catch (error) {
 				throw clientError(c.log, error, "The repositories something is saved for could not be listed. Try again.");
+			}
+		},
+
+		repositoryStages: async (c): Promise<RepositoryStage[]> => {
+			requireUser(c);
+			if (!config.repoSetup) return [];
+			try {
+				const labels = await savedLabels(c);
+				return (await onboardingStages(c.db, Date.now())).flatMap(({ project, ...stage }) => {
+					const id = repositoryIdOf(project);
+					if (id === null) return [];
+					return [{ id, name: repositoryLabel(c.vars, id) || labels.get(id) || null, ...stage }];
+				});
+			} catch (error) {
+				throw clientError(c.log, error, "Setup progress could not be read. Try again.");
 			}
 		},
 

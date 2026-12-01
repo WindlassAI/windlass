@@ -49,6 +49,7 @@ import {
 	saveSetupScan,
 	claimAssessment,
 	finishAssessment,
+	onboardingStages,
 	recordSetupProgress,
 	READINESS_TABLE,
 	readWeeklyCrons,
@@ -2075,6 +2076,83 @@ test("a running setup shows its latest step, and a late earlier step does not mo
 	await finishAssessment(db, "attempt", "Could not read repository.");
 	await recordSetupProgress(db, "attempt", "guide");
 	assert.deepEqual([(await view()).run, (await view()).phase], ["finished", null]);
+	sqlite.close();
+});
+
+test("onboarding stages come from the latest attempt and the guide pull request, leaving out new repositories", async () => {
+	const { PUBLICATION_TABLE } = await import("../server/src/repo-setup/notes.js");
+	const sqlite = new DatabaseSync(":memory:");
+	sqlite.exec(READINESS_TABLE);
+	sqlite.exec(PUBLICATION_TABLE);
+	const db = { execute: async (q: string, ...args: SQLInputValue[]) => sqlite.prepare(q).all(...args) } as Parameters<
+		typeof claimAssessment
+	>[0];
+	const publish = (project: string, number: number, state: string, pushedAt: number) =>
+		sqlite
+			.prepare("INSERT OR REPLACE INTO setup_publication VALUES (?,?)")
+			.run(
+				project,
+				JSON.stringify({ pull: { number, url: `https://github.com/o/r/pull/${number}`, state, pushedAt }, files: [] }),
+			);
+	const pull = (number: number) => ({ number, url: `https://github.com/o/r/pull/${number}` });
+	const stages = async () =>
+		Object.fromEntries((await onboardingStages(db, now)).map(({ project, ...stage }) => [project, stage]));
+
+	await claimAssessment(db, "github:1", "running", now - 60_000);
+	await recordSetupProgress(db, "running", "learn");
+	await claimAssessment(db, "github:2", "reviewed", now - 3_600_000);
+	await finishAssessment(db, "reviewed", { findings: [] });
+	publish("github:2", 42, "open", now - 3_000_000);
+	// A run that ended with an error stays failed even though an earlier guide was merged.
+	await claimAssessment(db, "github:3", "merged", now - 7_200_000);
+	await finishAssessment(db, "merged", "Could not read repository.");
+	publish("github:3", 7, "merged", now - 7_000_000);
+	// A guide pull request with no run on record is new, so it has no row.
+	publish("github:4", 9, "closed", now);
+	// A run that never ended and lost its lease was interrupted.
+	await claimAssessment(db, "github:5", "lost", now - 24 * 3_600_000);
+	await claimAssessment(db, "github:6", "closed", now - 5_000_000);
+	await finishAssessment(db, "closed", { findings: [] });
+	publish("github:6", 12, "closed", now - 4_000_000);
+	// An open guide pull request waits for review whatever the latest run's error.
+	await claimAssessment(db, "github:7", "erred", now - 2_000_000);
+	await finishAssessment(db, "erred", "The push may not have completed.");
+	publish("github:7", 15, "open", now - 2_500_000);
+	assert.deepEqual(await stages(), {
+		"github:1": { stage: "running", step: "learn", since: now - 60_000, pull: null, error: null },
+		"github:2": { stage: "review", step: null, since: now - 3_000_000, pull: pull(42), error: null },
+		"github:3": {
+			stage: "failed",
+			step: null,
+			since: now - 7_000_000,
+			pull: null,
+			error: "Could not read repository.",
+		},
+		"github:5": {
+			stage: "failed",
+			step: null,
+			since: now - 24 * 3_600_000,
+			pull: null,
+			error: "The setup check was interrupted.",
+		},
+		"github:6": { stage: "closed", step: null, since: now - 4_000_000, pull: pull(12), error: null },
+		"github:7": { stage: "review", step: null, since: now - 2_500_000, pull: pull(15), error: null },
+	});
+	// Newest first, ties by key: github:10 sorts after github:3 by number, not before it as text.
+	await claimAssessment(db, "github:10", "tied", now - 7_200_000);
+	await finishAssessment(db, "tied", { findings: [] });
+	publish("github:10", 11, "merged", now - 7_000_000);
+	assert.equal((await stages())["github:10"]?.stage, "ready");
+	assert.deepEqual(
+		(await onboardingStages(db, now)).map(stage => stage.project),
+		["github:1", "github:7", "github:2", "github:6", "github:3", "github:10", "github:5"],
+	);
+
+	// A new run on a repository whose guide waits shows as running until it ends, then as the guide to review again.
+	await claimAssessment(db, "github:2", "rerun", now - 1_000);
+	assert.equal((await stages())["github:2"]?.stage, "running");
+	await finishAssessment(db, "rerun", { findings: [] });
+	assert.equal((await stages())["github:2"]?.stage, "review");
 	sqlite.close();
 });
 
