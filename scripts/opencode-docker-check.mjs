@@ -846,7 +846,8 @@ async function check() {
 	await storeProvider(owner, { provider: "opencode-go", key: token + "-go" });
 	await storeProvider(owner, { provider: "zai-coding-plan", key: token + "-glm" });
 	const both = await create("both", owner);
-	const blocked = await docker([
+	// A provider's host is not refused to commands (403), as in every agent's session.
+	const direct = await docker([
 		"exec",
 		both,
 		"curl",
@@ -863,7 +864,7 @@ async function check() {
 		"%{http_connect}",
 		"https://api.z.ai/",
 	]);
-	assert.equal(blocked.stdout.trim(), "403");
+	assert.notEqual(direct.stdout.trim(), "403");
 	await channelTurn(owner, "both", saved.get(both).id, "opencode-go/kimi-k3");
 	await channelTurn(owner, "both", saved.get(both).id, "zai-coding-plan/glm-5.3");
 	const log = await cmd(["logs", upstream]);
@@ -880,7 +881,7 @@ async function check() {
 	);
 	await ownServersTurns(both, "opencode-go/kimi-k3");
 	ok(
-		"Two stored providers, native Go and GLM streaming in one restricted sandbox, blocked direct CONNECT, placeholder scans.",
+		"Two stored providers, native Go and GLM streaming in one restricted sandbox, a direct CONNECT not refused, placeholder scans.",
 	);
 	await storeProvider(owner);
 }

@@ -107,6 +107,11 @@ export interface Run extends ItemRun {
 	confirmFeatureCi?: true;
 	/** Read CI once before the owner takes the branch. */
 	takingPush?: true;
+	/**
+	 * The builder changed nothing and said why (its report's `no_change_needed`): a second agent checks that claim at
+	 * `head`, the base branch's commit, with no pull request. Cleared when the builder pushes work after all.
+	 */
+	noChange?: { reason: string; head: string };
 	/** Ordered policy positions taken and the evidence that prompted each one. */
 	autoHistory?: Record<string, { position: number; fingerprint: string }[]>;
 	/** Delivery and original commit of the automatic local verification attempt. */
@@ -341,6 +346,11 @@ export interface FactoryItem {
 	placement?: ChildPlacement;
 	jobs?: FeatureJob[];
 	featureCi?: FeatureCi;
+	/**
+	 * A one-repository feature whose CI does not run on pushes to its `windlass/` branches: each part joins on its saved
+	 * checks, and the feature is handed over on whatever its pull request's own CI shows, saying what verified it.
+	 */
+	noPushCi?: { savedChecks: boolean };
 	joinOnGate?: boolean;
 	joining?: { child: string; key: string };
 	/** Target commit pinned when requested. Waits behind a part already holding the join grant. */
@@ -434,11 +444,11 @@ export interface Question extends ItemQuestion {
 }
 
 /** base is the target branch. The actor supplies its pinned SHA to reviewerTask. */
-export type ReviewCheckout = { head: string; base: string; pr: number };
+export type ReviewCheckout = { head: string; base: string; pr: number | null };
 export type ReviewerInput = Pick<
 	ReviewerTaskInput,
 	"round" | "task" | "pr" | "head" | "previousHead" | "verdictWords" | "records" | "filings" | "decisions" | "questions"
-> & { verdictId: string; earlier: EarlierFinding[] };
+> & { verdictId: string; earlier: EarlierFinding[]; claim?: string };
 export type CheckReview = { recommendation: ReviewRecommendation; blocking: number };
 export type HandoffReview =
 	| { review: string; reviewNone: null; assessment?: CheckReview }
@@ -674,6 +684,12 @@ export type StepFact =
 	| {
 			kind: "feature_ready";
 			waitForCiOnEachPart?: boolean;
+			/** One repository: whether its CI runs on pushes to the feature branch. */
+			pushCi?: boolean;
+			/** The repository asks for CI on each part, and its CI does not run on pushes to the parts' branches. */
+			noPartCi?: true;
+			/** With `pushCi` false: whether the repository has saved checks. */
+			savedChecks?: boolean;
 			at: number;
 			key: string;
 			head: string;
@@ -735,6 +751,8 @@ export type StepFact =
 	| { kind: "machine_away"; deadline?: number; at: number; key: string; since: number; machine: string | null }
 	| {
 			kind: "turn_ended";
+			/** With a report saying no change is needed: the base branch's commit now, for a second agent to check it at. */
+			baseHead?: string;
 			taskKind?: import("./readiness-track.js").TaskKind;
 			/** What the work's changed paths are (usage-summary.ts `workType`); absent where git named none. */
 			workType?: import("../contract.js").WorkType;

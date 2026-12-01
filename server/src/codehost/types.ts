@@ -97,7 +97,8 @@ export interface CodeHost<Connection, StoredRepo, Delivery> {
 	/** `pull`: the pull or merge request whose pipelines may also have run the head (GitLab's merge request pipelines). */
 	readCi(
 		target: CiTarget,
-		options?: { baseResultsOnly?: boolean; since?: number; branch?: string; pull?: number },
+		/** `noPushCi`: the repository's CI is known not to run on this push, so nothing holds an empty reading past the grace. */
+		options?: { baseResultsOnly?: boolean; since?: number; branch?: string; pull?: number; noPushCi?: boolean },
 	): Promise<CiReading>;
 	jobLog(token: string, owner: string, name: string, jobId: string): Promise<Response>;
 	rerunJobs(target: CiTarget, jobs: RerunnableJob[]): Promise<{ accepted: string[]; said: string }>;

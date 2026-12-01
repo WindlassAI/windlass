@@ -1700,6 +1700,43 @@ print("\n== R4: the second review sends the builder back");
 		},
 	]);
 
+	// A fix turn for the review that changes nothing, even saying no change is needed: the same head is reviewed again.
+	drive("R4: a review fix that changes nothing has the same head reviewed again, as before", reviewerOn(), [
+		...reviewing,
+		sentBack,
+		{ fact: started(), state: "working", effects: ["check_turn"] },
+		{
+			fact: k => ({
+				kind: "turn_ended",
+				key: k.key,
+				outcome: "succeeded",
+				verified: PASSED,
+				flags: [],
+				changes: false,
+				report: {
+					title: "Already right",
+					description: "",
+					lookAt: "",
+					concerns: "",
+					screenshots: [],
+					noChangeNeeded: "The finding is wrong: the range already includes its end.",
+				},
+				baseHead: H(9),
+				spend: { tokens: 1, hostedSeconds: 0 },
+			}),
+			state: "working",
+			effects: ["verdict", "verified_check", "deliver", "check_turn", "poll_pr"],
+			also: o =>
+				holds(
+					effect(o, "deliver")?.to === "review" &&
+						effect(o, "deliver")?.checkout?.pr === 7 &&
+						effect(o, "deliver")?.checkout?.head === reviewHead &&
+						o.events.some(e => e.said.startsWith("The agent changed nothing for the review")),
+					"the pushed head is reviewed again with the builder's report",
+				),
+		},
+	]);
+
 	// 3
 	drive("R4 3: round 2 asks for the same changes and stops as repeated", reviewerOn(), [
 		...round2,
@@ -3873,7 +3910,10 @@ drive("an answer to another question is ignored, and the person's note goes with
 		state: "working",
 		effects: ["deliver", "check_turn"],
 		also: o =>
-			holds(!!effect(o, "deliver")?.text.includes("use report"), "retry omitted the no-change reporting instruction"),
+			holds(
+				!!effect(o, "deliver")?.text.includes("no_change_needed"),
+				"retry omitted the no-change reporting instruction",
+			),
 	},
 	{
 		fact: ended("succeeded", PASSED, { changes: false }),
@@ -3897,9 +3937,154 @@ drive("an answer to another question is ignored, and the person's note goes with
 	},
 ]);
 
-// The report is not read for "no change needed": the turn is retried once, then the person is asked, whatever it says.
+// The builder changed nothing and its report says why (`no_change_needed`): a second agent checks the claim at the base
+// branch's commit, with no pull request. The actor reads that commit (`baseHead`) with the turn's end.
+const BASE_TIP = H(9);
+const { statusLine, statusOf } = await import("../server/src/sources/wording.js");
+const { hostCaps: hostOf } = await import("../server/src/codehost/capabilities.js");
+const githubPlace = { host: hostOf("github"), public: true, subject: "this issue", retry: "x", restart: "y" };
+const noChangeReason = "add() already handles negative numbers: src/add.ts line 4, and npm test covers it.";
+const claimTurn =
+	(more: { changes?: boolean; baseHead?: string | null; reason?: string | null } = {}): Row["fact"] =>
+	k => ({
+		kind: "turn_ended",
+		key: k.key,
+		outcome: "succeeded",
+		verified: PASSED,
+		flags: [],
+		changes: more.changes ?? false,
+		report: {
+			title: "Nothing to change",
+			description: "",
+			lookAt: "",
+			concerns: "",
+			screenshots: [],
+			...(more.reason !== null && { noChangeNeeded: more.reason ?? noChangeReason }),
+		},
+		...(more.baseHead !== null && { baseHead: more.baseHead ?? BASE_TIP }),
+		spend: { tokens: 100_000, hostedSeconds: 0 },
+	});
+const claimFiling =
+	(recommendation: ReviewRecommendation): Row["fact"] =>
+	k => ({
+		kind: "review_ended",
+		key: k.key,
+		outcome: "succeeded",
+		said: null,
+		spend: { tokens: 19, hostedSeconds: 7 },
+		review: { ...filing(recommendation, k.key), verdictId: k.key, head: BASE_TIP, base: BASE_TIP },
+	});
+const claimed: Row[] = [
+	{ fact: () => ({ kind: "start", by: "person:u1" }), state: "queued", effects: ["deliver", "check_turn"] },
+	{ fact: started(), state: "working", effects: ["check_turn"] },
+	{
+		fact: claimTurn(),
+		state: "working",
+		effects: ["deliver", "check_turn"],
+		also: o => {
+			const sent = effect(o, "deliver");
+			return holds(
+				sent?.to === "review" &&
+					sent.checkout?.pr === null &&
+					sent.checkout.head === BASE_TIP &&
+					sent.reviewerInput?.claim === noChangeReason &&
+					o.item.question === null,
+				"the claim goes to a second agent at the base branch's commit, with no pull request and no question",
+			);
+		},
+	},
+];
+drive("no change needed, and the second agent agrees: the item ends done without a change", reviewerOn(), [
+	...claimed,
+	{
+		fact: claimFiling("approve"),
+		state: "done",
+		effects: [],
+		also: o =>
+			holds(
+				o.item.pr === null &&
+					statusLine(statusOf(o.item), githubPlace, "") ===
+						"Done without a change: the agent found the task needed none, and a second agent agreed." &&
+					o.events.some(e => /agrees that the task needs no change/.test(e.said)),
+				`ended without a change: ${statusLine(statusOf(o.item), githubPlace, "")}`,
+			),
+	},
+]);
+drive("no change needed, and the second agent disagrees: its findings go to the builder", reviewerOn(), [
+	...claimed,
+	{
+		fact: claimFiling("changes_requested"),
+		state: "working",
+		effects: ["deliver", "check_turn"],
+		also: o =>
+			holds(
+				o.item.run?.step.kind === "review_fix" &&
+					/Off by one/.test(effect(o, "deliver")?.text ?? "") &&
+					o.item.question === null,
+				"the builder gets the findings",
+			),
+	},
+	{
+		// The builder changes nothing again: the second agent checks the new claim, and asks the person when it still disagrees.
+		fact: claimTurn(),
+		state: "working",
+		effects: ["deliver", "check_turn"],
+		also: o => holds(effect(o, "deliver")?.to === "review" && o.item.run?.review?.round === 2, "a second round"),
+	},
+	{
+		fact: k =>
+			({
+				...(claimFiling("changes_requested")(k) as object),
+				review: { ...filing("changes_requested", k.key), verdictId: k.key, head: BASE_TIP, base: BASE_TIP, round: 2 },
+			}) as never,
+		state: "waiting",
+		wait: "person",
+		effects: ["ask"],
+		also: o =>
+			holds(
+				o.item.question?.kind === "review_question" && o.item.question.choices.some(c => c.id === "again"),
+				"the person decides",
+			),
+	},
+]);
+drive("no change needed, but the base commit could not be read: the question shows the report", reviewerOn(), [
+	{ fact: () => ({ kind: "start", by: "person:u1" }), state: "queued", effects: ["deliver", "check_turn"] },
+	{ fact: started(), state: "working", effects: ["check_turn"] },
+	{ fact: claimTurn({ baseHead: null }), state: "working", effects: ["deliver", "check_turn"] },
+	{
+		fact: claimTurn({ baseHead: null }),
+		state: "waiting",
+		wait: "person",
+		effects: ["ask"],
+		also: o =>
+			holds(
+				o.item.question?.kind === "no_change" && o.item.question.text.includes(noChangeReason),
+				`the question carries what the report said: ${o.item.question?.text}`,
+			),
+	},
+]);
+drive("no reason in the report: retried once, then asked, as before", reviewerOn(), [
+	{ fact: () => ({ kind: "start", by: "person:u1" }), state: "queued", effects: ["deliver", "check_turn"] },
+	{ fact: started(), state: "working", effects: ["check_turn"] },
+	{ fact: claimTurn({ reason: null }), state: "working", effects: ["deliver", "check_turn"] },
+	{
+		fact: claimTurn({ reason: null }),
+		state: "waiting",
+		wait: "person",
+		effects: ["ask"],
+		also: o =>
+			holds(
+				o.item.question?.kind === "no_change" &&
+					o.item.question.text === "The agent ended its turn without changing anything.\nIts report: Nothing to change",
+				`the question shows the report: ${o.item.question?.text}`,
+			),
+	},
+]);
+
+// A report in plain text, without the `no_change_needed` field, is not a claim to check: the turn is retried once, then
+// the person is asked, and the question shows what the report said.
 const noChangeReport = "No change needed: add() already handles negative numbers, and its test covers them.";
-drive("a builder whose report says no change is needed is still retried once, then asks", newItem(), [
+drive("a builder whose plain report says no change is needed is retried once, then asked with the report", newItem(), [
 	{ fact: () => ({ kind: "start", by: "person:u1" }), state: "queued", effects: ["deliver", "check_turn"] },
 	{ fact: started(), state: "working", effects: ["check_turn"] },
 	{
@@ -3916,9 +4101,8 @@ drive("a builder whose report says no change is needed is still retried once, th
 		also: o =>
 			holds(
 				o.item.question?.kind === "no_change" &&
-					o.item.question.text === "The agent ended its turn without changing anything." &&
-					!o.item.question.text.includes("already handles"),
-				"the question does not carry the report's reason",
+					o.item.question.text === "The agent ended its turn without changing anything.\nIts report: " + noChangeReport,
+				`the question shows the report: ${o.item.question?.text}`,
 			),
 	},
 ]);
@@ -8914,6 +9098,8 @@ try {
 		assert.equal(ciState(await readCi(app, emptyPush, afterGrace)), "pending");
 		const late = { since: Date.now() - CI_POLLING.firstCheckMs };
 		assert.equal(ciState(await readCi(app, emptyPush, late)), "none", "recent default-branch CI holds it only so long");
+		// A feature with no push CI (`noPushCi`): default-branch CI holds nothing past the grace.
+		assert.equal(ciState(await readCi(app, emptyPush, { ...afterGrace, noPushCi: true })), "none");
 	}
 	repo.ci.set(HEAD, ciData);
 	assert.equal(ciState(await readCi(app, emptyPush, { since: Date.now() })), "pending");

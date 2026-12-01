@@ -209,6 +209,8 @@ async function check() {
 	} finally {
 		await lease.close();
 	}
+	// The proxy treats OpenAI's hosts as any public host, as in every agent's session: it does not refuse them (403).
+	// Whether the tunnel then reaches the host depends on this machine's network.
 	for (const host of ["chatgpt.com", "api.openai.com"]) {
 		const res = await docker([
 			"exec",
@@ -222,8 +224,7 @@ async function check() {
 			"%{http_connect}",
 			"https://" + host,
 		]);
-		assert.equal(res.stdout.trim(), "403");
-		assert.notEqual(res.code, 0);
+		assert.notEqual(res.stdout.trim(), "403", host);
 	}
 	await cmd(["exec", first, "sh", "-ec", 'test ! -e "$CODEX_HOME/auth.json"']);
 	assert.equal(await scan(first), 0);

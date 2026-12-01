@@ -968,21 +968,27 @@ export const isSha = (head: string) => /^[0-9a-f]{40}$/.test(head);
 export const NO_GATE = "integration/no-gate";
 export const SUBTASK_CHECK_QUESTION =
 	"Local checks did not verify this subtask commit. Run them again or use passing CI for integration.";
+/** What a review of a claim of no change is told in place of a verdict: there is nothing of the builder's to check. */
+export const NO_CHANGE_VERDICT =
+	"The agent changed nothing: there is no pull request, no commit of its own and no CI run to show. Your review decides whether the task needed no change.";
 export const subtaskChoices = () => [choice("run_checks"), choice("ci_alone"), choice("give_up")];
 
-function reviewerInput(c: Change, ci: CiProgress, pr: number): ReviewerInput {
+function reviewerInput(c: Change, ci: CiProgress, pr: number | null): ReviewerInput {
 	// A refile gets the verdict originally pinned to the checkout, even if a PR read since observed a move.
 	const { verdict, words } = c.storeVerdict ?? verdictAt(c, { ...ci, moved: null });
-	const records: ReviewRecord[] = [
-		...verdict.gate.required.map(({ name, status }, i) => ({
-			kind: "check" as const,
-			ref: `check/${i}`,
-			name,
-			status,
-		})),
-		...verdict.ci.runs.map((run, i) => ({ kind: "ci" as const, ref: `ci/${i}`, ...run })),
-		...verdict.flags.map(flag => ({ kind: "flag" as const, ref: `flag/${flag.kind}`, flag })),
-	];
+	const claim = c.run.noChange;
+	const records: ReviewRecord[] = claim
+		? []
+		: [
+				...verdict.gate.required.map(({ name, status }, i) => ({
+					kind: "check" as const,
+					ref: `check/${i}`,
+					name,
+					status,
+				})),
+				...verdict.ci.runs.map((run, i) => ({ kind: "ci" as const, ref: `ci/${i}`, ...run })),
+				...verdict.flags.map(flag => ({ kind: "flag" as const, ref: `flag/${flag.kind}`, flag })),
+			];
 	const plan = c.item.approvedPlan;
 	const task = plan
 		? {
@@ -1004,8 +1010,9 @@ function reviewerInput(c: Change, ci: CiProgress, pr: number): ReviewerInput {
 		pr,
 		head: ci.head,
 		previousHead: review?.previousHead ?? null,
-		verdictId: verdict.id,
-		verdictWords: words,
+		verdictId: claim ? (review?.verdictId ?? verdict.id) : verdict.id,
+		verdictWords: claim ? NO_CHANGE_VERDICT : words,
+		...(claim && { claim: claim.reason }),
 		records,
 		filings: RULES.reviewFilings,
 		earlier: review?.earlier ?? [],

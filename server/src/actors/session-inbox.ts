@@ -265,8 +265,9 @@ export function deliveryOf(input: unknown): Delivery | null {
 		checkout &&
 		(!/^[0-9a-f]{40}$/.test(checkout.head) ||
 			!/^[0-9a-f]{40}$/.test(checkout.baseSha) ||
-			!Number.isSafeInteger(checkout.pr) ||
-			checkout.pr < 1)
+			(checkout.pr === null
+				? typeof checkout.claim !== "string" || !checkout.claim
+				: !Number.isSafeInteger(checkout.pr) || checkout.pr < 1))
 	)
 		return null;
 	const asksLeft =

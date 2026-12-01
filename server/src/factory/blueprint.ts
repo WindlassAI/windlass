@@ -153,7 +153,7 @@ import {
 	turnBudgetStop,
 	withNote,
 } from "./change.js";
-import { ciProgress, conflictPlan, featureCiBranch, rerunKey } from "./ci-reading.js";
+import { NO_PART_CI, NO_PUSH_CI, ciProgress, conflictPlan, featureCiBranch, rerunKey } from "./ci-reading.js";
 import {
 	approveFeature,
 	cancelActive,
@@ -181,6 +181,7 @@ import {
 	fixAfterReview,
 	keptReview,
 	MOVED,
+	noChangeReviewable,
 	PERSON_HANDOVER,
 	prPollKey,
 	prRead,
@@ -188,6 +189,7 @@ import {
 	readyAnswer,
 	readForHandoff,
 	reviewEnded,
+	reviewNoChange,
 	skippedReview,
 	startReview,
 	subtaskCheckPlan,
@@ -207,7 +209,7 @@ export {
 } from "./change.js";
 export { rerunKey, featureCiBranch } from "./ci-reading.js";
 export { featureCiQuestion, featureUpdateChoice, canUpdateFeature, watchingParts } from "./feature-flow.js";
-export { upgradeSubtaskQuestion, requestedDelivery, prPollKey, nextPrPoll } from "./review-flow.js";
+export { upgradeSubtaskQuestion, requestedDelivery, prPollKey, nextPrPoll, noChangeReviewable } from "./review-flow.js";
 
 export function reviewSendsBack(item: FactoryItem): boolean {
 	return (
@@ -1001,7 +1003,13 @@ function stepFact(c: Change, fact: StepFact): boolean {
 			else {
 				c.item.pr = fact.pr;
 				c.item.head = fact.head;
-				if (!fact.waitForCiOnEachPart) c.item.featureCi = { head: fact.head, since: c.at };
+				if (fact.pushCi === false) {
+					c.item.noPushCi = { savedChecks: fact.savedChecks === true };
+					c.say(NO_PUSH_CI);
+				} else {
+					if (fact.noPartCi) c.say(NO_PART_CI);
+					if (!fact.waitForCiOnEachPart) c.item.featureCi = { head: fact.head, since: c.at };
+				}
 			}
 			nextChild(c);
 			return true;
@@ -1445,15 +1453,26 @@ function turnEnded(c: Change, fact: Extract<Fact, { kind: "turn_ended" }>): void
 	}
 	// A checks-only turn can verify the existing commit. Publish confirms its SHA before CI is read.
 	if (!fact.changes && kind !== "run_checks") {
+		const report = typeof fact.report === "object" ? fact.report : null;
+		// The builder says why nothing needs changing: a second agent checks that, rather than the builder being asked again.
+		if (
+			report?.noChangeNeeded &&
+			(kind === "implement" || kind === "review_fix") &&
+			noChangeReviewable(item) &&
+			fact.baseHead &&
+			isSha(fact.baseHead)
+		)
+			return reviewNoChange(c, report.noChangeNeeded, fact.baseHead);
 		const resume: TurnPlan = {
 			...IMPLEMENT,
 			kind,
-			text: "You changed nothing. Finish the task or use report to explain why it needs no change.",
+			text: "You changed nothing. Finish the task, or, if it needs no change, say why in report's no_change_needed.",
 		};
+		const said = reportSaid(fact.report);
 		return ask(
 			c,
 			"no_change",
-			"The agent ended its turn without changing anything.",
+			"The agent ended its turn without changing anything." + (said ? `\nIts report: ${said}` : ""),
 			[choice("again"), ...handOver(item), choice("give_up")],
 			null,
 			resume,
@@ -2377,4 +2396,15 @@ function raise(
 		default:
 			break;
 	}
+}
+
+/** What a builder's report said, in one bounded line, for the question asked when its turn changed nothing. */
+function reportSaid(report: Extract<Fact, { kind: "turn_ended" }>["report"]): string {
+	if (!report) return "";
+	const text =
+		typeof report === "string"
+			? report
+			: [report.title, report.noChangeNeeded, report.description, report.concerns].filter(Boolean).join(" — ");
+	const line = text.replace(/\s+/g, " ").trim();
+	return line.length > 600 ? line.slice(0, 600) + "…" : line;
 }

@@ -11,6 +11,7 @@ import { type ModeReason, SOURCE_IDS, type SourceId } from "../sources/types.js"
 import { resolution, type Resolution } from "../sources/updates.js";
 import {
 	costOf,
+	endedUnchanged,
 	modeLine,
 	notices,
 	type Place,
@@ -206,7 +207,7 @@ function eventStatus(s: SlackItem, effect: SlackEffect): Status | null {
 		case "ready":
 			return pr === null ? null : { kind: "ready", pr, cost };
 		case "done":
-			return { kind: "done", pr, cost };
+			return { kind: "done", pr, cost, ...(endedUnchanged(s.item) && { unchanged: true as const }) };
 		case "failed":
 			return { kind: "failed", stop: s.item.run?.stopReason ?? null, by: note?.by ?? null };
 		case "cancelled":

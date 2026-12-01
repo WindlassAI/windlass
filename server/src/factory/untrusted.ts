@@ -59,7 +59,10 @@ export const untrustedWords = {
 	push: (head: string, pusher: string) => `commit ${short(head)} pushed by @${pusher}`,
 	feedback: (writers: string) => `GitHub feedback from ${writers}`,
 	review: (head: string) => `the second reviewer's findings on ${short(head)}`,
-	builder: (pr: number) => `the builder's report on pull request #${pr}`,
+	builder: (pr: number | null) =>
+		pr === null
+			? "the builder's report and its reason that no change is needed"
+			: `the builder's report on pull request #${pr}`,
 	reports: "reports of the feature's subtasks",
 	earlier: "reports of earlier subtasks",
 	conversation: "earlier agent messages from the session timeline",

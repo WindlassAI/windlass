@@ -1380,6 +1380,21 @@ export class GithubStandin {
 				const data = execFileSync("git", ["cat-file", "blob", blob[1]], { cwd: repository.path });
 				return answer(200, { encoding: "base64", content: data.toString("base64") });
 			}
+			// The pull requests a commit is the head of: push CI reads it to tell a branch push from a pull request's.
+			const commitPulls = /^\/commits\/([0-9a-f]{40})\/pulls$/.exec(rest);
+			if (method === "GET" && commitPulls) {
+				if (!this.allows(token, repository, "pull_requests", "read")) return denied();
+				return answer(
+					200,
+					this.pulls
+						.filter(
+							pull =>
+								pull.repository === repository.id &&
+								(pull.headSha ?? this.branchHead(repository, pull.head)) === commitPulls[1],
+						)
+						.map(pull => ({ number: pull.number, state: pull.state })),
+				);
+			}
 			const commitCi = /^\/commits\/([^/]+)\/(check-runs|status)$/.exec(rest);
 			const job = /^\/actions\/jobs\/(\d+)(\/logs)?$/.exec(rest);
 			if (method === "GET" && (commitCi || job)) {

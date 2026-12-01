@@ -531,7 +531,8 @@ export async function readCi(
 		baseResultsOnly = false,
 		since = Date.now(),
 		branch,
-	}: { baseResultsOnly?: boolean; since?: number; branch?: string } = {},
+		noPushCi = false,
+	}: { baseResultsOnly?: boolean; since?: number; branch?: string; noPushCi?: boolean } = {},
 ): Promise<CiReading> {
 	// GitHub's answer to a call of the reading, as against one to the request for its token.
 	let answered: GithubError | null = null;
@@ -553,7 +554,8 @@ export async function readCi(
 						// Recent default-branch CI says a check may still come, until `firstCheckMs`.
 						if (
 							gracePeriod ||
-							(waited < CI_POLLING.firstCheckMs &&
+							(!noPushCi &&
+								waited < CI_POLLING.firstCheckMs &&
 								(await recentDefaultBranchCi(app, token, target, repo, reading.head)))
 						)
 							reading.state = "pending";

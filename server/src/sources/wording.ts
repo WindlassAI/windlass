@@ -72,7 +72,8 @@ export type Status =
 	| { kind: "question_waiting" }
 	| { kind: "pull_request"; pr: number }
 	| { kind: "ready"; pr: number; cost: number | null }
-	| { kind: "done"; pr: number | null; cost: number | null }
+	/** `unchanged`: it ended with no change, as a second agent agreed with the builder (`Run.noChange`). */
+	| { kind: "done"; pr: number | null; cost: number | null; unchanged?: true }
 	| { kind: "failed"; stop: string | null; by: string | null }
 	| { kind: "cancelled"; by: string | null; why: string | null }
 	| { kind: "running_again"; by: string | null };
@@ -97,6 +98,9 @@ export const planQuestionsOpen = (item: FactoryItem) =>
 export const questionsFirst = (n: number) =>
 	`${n === 1 ? "1 question" : `${n} questions`} to answer before it can be approved`;
 
+/** The item ended with no change and no pull request, as a second agent agreed (`Run.noChange`). */
+export const endedUnchanged = (item: FactoryItem) => item.state === "done" && item.pr === null && !!item.run?.noChange;
+
 /** Where `item` stands. `note`: what its last ending or reopening said, taken while the item is still in that state. */
 export function statusOf(item: FactoryItem, note: StatusNote | null = null): Status {
 	const pr = item.pr?.number ?? null;
@@ -104,7 +108,7 @@ export function statusOf(item: FactoryItem, note: StatusNote | null = null): Sta
 		case "draft":
 			return { kind: "draft" };
 		case "done":
-			return { kind: "done", pr, cost: costOf(item) };
+			return { kind: "done", pr, cost: costOf(item), ...(endedUnchanged(item) && { unchanged: true as const }) };
 		case "failed":
 			return { kind: "failed", stop: item.run?.stopReason ?? null, by: note?.kind === "failed" ? note.by : null };
 		case "cancelled":
@@ -201,7 +205,13 @@ export function statusLine(status: Status, place: Place, _owner: string): string
 		case "ready":
 			return `${capital(changeName(place, status.pr))} is ready for review.${cost(status.cost)}`;
 		case "done":
-			return (status.pr === null ? "Done." : `Done: ${changeName(place, status.pr)} was merged.`) + cost(status.cost);
+			return (
+				(status.unchanged
+					? "Done without a change: the agent found the task needed none, and a second agent agreed."
+					: status.pr === null
+						? "Done."
+						: `Done: ${changeName(place, status.pr)} was merged.`) + cost(status.cost)
+			);
 		case "failed":
 			return stopped(status, place, "Stopped");
 		case "cancelled": {
