@@ -27,6 +27,8 @@ Hosted uses a connected plan first, then a key. For a plan with a key of the sam
 - **Pay with**: **Plan first, then key** (the default), **Plan only**, or **Key only**.
 - **At the plan's limit**: what a turn does when the plan hits its limit: **Wait for the reset**, **Use my key**, or **Ask me**. By default work items wait and your own sessions ask. Without a saved key a limited plan always waits.
 
+Until you choose, **Pay with** shows its value as **(default)**. The line under the two choices says what happens at the plan's limit and what happens if the plan stops working: your key pays, or the agent stops and tells you.
+
 A plan pays only for your own work, never a teammate's, and only for the real Claude Code or Codex. An item filed from Slack, Linear or Jira by someone whose account there is not linked to yours never runs on your plan: it uses your key, or asks. A plan runs a few turns at once (three by default); more wait for one to finish, like a limit.
 
 A plan's row shows how the platform last saw it:

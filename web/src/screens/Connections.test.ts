@@ -241,12 +241,22 @@ it("says a lone plan's limit in its own row, and chooses what pays only where a 
 	);
 	expect(card.querySelector("label[for='pay-codex-with']")?.textContent).toBe("Pay with");
 	const meaning = () => card.querySelector(".conn-pay-meaning")?.textContent;
-	expect(meaning()).toBe("At the plan's limit, items wait and offer your key and sessions ask you first.");
+	// What Codex does today once its plan stops working is said too: its key pays.
+	expect(meaning()).toBe(
+		"At the plan's limit, items wait and offer your key and sessions ask you first. If the plan stops working, your OpenAI key pays.",
+	);
+	// Nothing saved yet: the select marks its value as the default.
+	expect(card.querySelector<HTMLElement>("#pay-codex-with")?.dataset.value).toBe("default");
+	expect(card.querySelector("#pay-codex-with")?.textContent).toBe("Plan first, then key (default)");
 	const limited = card.querySelector<HTMLButtonElement>("#pay-codex-limited")!;
 	expect(limited.disabled).toBe(false);
 	await chooseOption(limited, "key");
 	await settle();
-	expect(meaning()).toBe("At the plan's limit, items and sessions switch to your OpenAI key.");
+	expect(meaning()).toBe(
+		"At the plan's limit, items and sessions switch to your OpenAI key. If the plan stops working, your OpenAI key pays.",
+	);
+	// Saved now: no longer marked as the default.
+	expect(card.querySelector("#pay-codex-with")?.textContent).toBe("Plan first, then key");
 	await chooseOption(card.querySelector<HTMLButtonElement>("#pay-codex-with")!, "plan");
 	await settle();
 	// Plan only: the limit choice no longer applies, but the one saved can still go back to the default.
@@ -277,20 +287,31 @@ it("gives Windlass the Pay with row the other agents have, each row led by its a
 	// No choice saved: the plan first, the key as the fallback at the plan's limit.
 	expect(card().querySelector(".conn-pay-agent")?.textContent).toBe("Windlass");
 	expect(card().querySelector("label[for='pay-windlass-with']")?.textContent).toBe("Pay with");
-	expect(payWith().dataset.value).toBe("plan-then-key");
-	expect(meaning()).toBe("At the plan's limit, items wait and offer your key and sessions ask you first.");
+	// With nothing saved its key pays only at the limit: once the plan stops working Windlass stops, and says so.
+	expect(payWith().dataset.value).toBe("default");
+	expect(payWith().textContent).toBe("Plan first, then key (default)");
+	expect(meaning()).toBe(
+		"At the plan's limit, items wait and offer your key and sessions ask you first. If the plan stops working, Windlass stops and tells you.",
+	);
+	// Choosing "Plan first, then key" is a different rule there, so it is offered beside the default.
+	await chooseOption(payWith(), "plan-then-key");
+	await settle();
+	expect(payWith().textContent).toBe("Plan first, then key");
+	expect(meaning()).toBe(
+		"At the plan's limit, items wait and offer your key and sessions ask you first. If the plan stops working, your OpenAI key pays.",
+	);
 	expect(runLine()).toMatch(/^Windlass on .+, paid by your ChatGPT plan/);
 	// Codex, on the same plan, keeps a card and a choice of its own.
-	expect(host.querySelector<HTMLElement>("#pay-codex-with")?.dataset.value).toBe("plan-then-key");
+	expect(host.querySelector<HTMLElement>("#pay-codex-with")?.dataset.value).toBe("default");
 	await chooseOption(payWith(), "key");
 	await settle();
 	expect(meaning()).toBe("Only your OpenAI key pays. The plan is never used, so its limit changes nothing.");
 	expect(runLine()).toMatch(/^Windlass on .+, paid by your OpenAI key\.$/);
-	expect(host.querySelector<HTMLElement>("#pay-codex-with")?.dataset.value).toBe("plan-then-key");
+	expect(host.querySelector<HTMLElement>("#pay-codex-with")?.dataset.value).toBe("default");
 	await chooseOption(payWith(), "plan");
 	await settle();
 	expect(meaning()).toBe(
-		"Only the plan pays. At its limit, items wait for the reset and a session's prompt is turned away until then.",
+		"Only the plan pays. At its limit, items wait for the reset and a session's prompt is turned away until then. If the plan stops working, Windlass stops and tells you.",
 	);
 	expect(runLine()).toMatch(/^Windlass on .+, paid by your ChatGPT plan\.$/);
 

@@ -6,7 +6,7 @@
 import { PLAN_NAMES, type PayWith, type PayWithChoice, type WhenLimited } from "@contract";
 import { Loading, Select, Skeleton, SkeletonField } from "./ui";
 import { HARNESS_NAMES } from "../lib/acp";
-import { type LimitRow, limitMeaning } from "../lib/connection-limits";
+import { type LimitRow, limitMeaning, savingChanges, stoppedMeaning } from "../lib/connection-limits";
 import { SOURCE_NAMES } from "../lib/models";
 
 const PAY_WITH_WORDS: Record<PayWith, string> = {
@@ -21,6 +21,8 @@ const WHEN_LIMITED_WORDS: Record<WhenLimited, string> = {
 };
 /** The select's value for "no choice saved": the defaults by origin. */
 const DEFAULT_LIMITED = "default";
+/** Pay with's value while nothing is saved: the default, marked as one. */
+const DEFAULT_PAY = "default";
 
 /**
  * Pay with's cards: a heading per plan (who it is connected as, the key beside it), then a row per agent that runs on
@@ -95,6 +97,13 @@ function LimitCard({
 	const limitedFixed = !limitedApplies && choice.whenLimited === null;
 	const ids = { pay: `pay-${harness}-with`, limited: `pay-${harness}-limited` };
 	const name = HARNESS_NAMES[harness];
+	// Nothing saved: the default is marked as one. Where saving "Plan first, then key" would pay differently (what
+	// happens once the plan stops working), that choice is offered beside it; the sentence below says which holds.
+	const unsaved = choice.updatedAt === null;
+	const offered = (Object.keys(PAY_WITH_WORDS) as PayWith[]).filter(
+		id => !unsaved || id !== choice.payWith || savingChanges(choices, harness),
+	);
+	const stopped = stoppedMeaning(choices, harness, row);
 	return (
 		// biome-ignore lint/a11y/useSemanticElements: a fieldset's legend cannot sit in the row's grid.
 		<div
@@ -112,13 +121,16 @@ function LimitCard({
 				<label className="label" htmlFor={ids.pay}>
 					Pay with
 				</label>
-				<Select<PayWith>
+				<Select<string>
 					id={ids.pay}
 					menuLabel={`${name}: pay with`}
-					value={choice.payWith}
+					value={unsaved ? DEFAULT_PAY : choice.payWith}
 					disabled={saving}
-					onChange={payWith => onSave({ ...choice, payWith })}
-					options={(Object.keys(PAY_WITH_WORDS) as PayWith[]).map(id => ({ value: id, label: PAY_WITH_WORDS[id] }))}
+					onChange={payWith => onSave({ ...choice, payWith: payWith as PayWith })}
+					options={[
+						...(unsaved ? [{ value: DEFAULT_PAY, label: `${PAY_WITH_WORDS[choice.payWith]} (default)` }] : []),
+						...offered.map(id => ({ value: id as string, label: PAY_WITH_WORDS[id] })),
+					]}
 				/>
 			</div>
 			<div className="conn-pay-field conn-pay-limited">
@@ -141,6 +153,7 @@ function LimitCard({
 			</div>
 			<p className="conn-pay-meaning" role="status">
 				{limitMeaning(choices, harness, row)}
+				{stopped ? ` ${stopped}` : null}
 			</p>
 		</div>
 	);

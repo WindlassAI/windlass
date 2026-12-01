@@ -120,10 +120,9 @@ export interface PayRule {
  * Whether, under "Plan first, then key", the key pays by itself where the plan cannot pay at all: none is connected,
  * it stopped working, or it may not pay at this place (`WLP_PLAN_USERS`). A choice the person saved says so. With none
  * saved, it does for an agent whose models are its own; for an agent on the account's models (its list offers the
- * keys' models beside the plan's, so a plan model was picked as the plan's) the turn is refused, as it was before
- * that agent had the choice.
- *
- * OWNER DECISION PENDING: to let the key pay automatically for every agent, return true here.
+ * keys' models beside the plan's, so a plan model was picked as the plan's) the turn is refused with the sentence
+ * that says why, as it was before that agent had the choice. Making every agent do the same here is a separate
+ * decision; this is the one place it would change.
  */
 export function keyStandsIn(choices: readonly PayWithChoice[], harness: HarnessId): boolean {
 	return !usesAccountModels(harness) || choices.some(one => one.harness === harness && one.updatedAt !== null);

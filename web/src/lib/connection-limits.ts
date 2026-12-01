@@ -13,7 +13,13 @@ import {
 	type PlanProvider,
 	type TurnOrigin,
 } from "@contract";
-import { decidePayer, PAY_WITH_HARNESSES, type PayerDecision, payWithFor } from "../../../server/src/pay-with.js";
+import {
+	decidePayer,
+	PAY_WITH_HARNESSES,
+	type PayerDecision,
+	payerUnder,
+	payWithFor,
+} from "../../../server/src/pay-with.js";
 import { payWithCause, payWithChange } from "../../../server/src/pay-with.js";
 import {
 	hostedKeyMessage,
@@ -96,6 +102,29 @@ export function limitRows(
 			},
 		];
 	});
+}
+
+/**
+ * Whether a choice the person saves for `harness` would pay differently from having none saved, where the plan cannot
+ * pay at all (pay-with.ts `keyStandsIn`): the page then offers "Plan first, then key" beside the default.
+ */
+export function savingChanges(choices: readonly PayWithChoice[], harness: HarnessId): boolean {
+	const saved = [{ harness, payWith: "plan-then-key" as const, whenLimited: null, updatedAt: 0 }];
+	const pays = (given: readonly PayWithChoice[]) => payerUnder(payWithFor(given, harness, "item", true), false, true);
+	return !choices.some(one => one.harness === harness && one.updatedAt !== null) && pays(choices) !== pays(saved);
+}
+
+/**
+ * What happens to `harness`'s turns once its plan stops working (or cannot pay where they run), as their start
+ * decides it (`payerUnder`): the key pays, or the agent stops and says why. Null where the plan never pays ("Key
+ * only") or there is none.
+ */
+export function stoppedMeaning(choices: readonly PayWithChoice[], harness: HarnessId, row: LimitRow): string | null {
+	const rule = payWithFor(choices, harness, "item", row.key !== null);
+	if (rule.payWith === "key" || !row.plan) return null;
+	return payerUnder(rule, false, row.key !== null)
+		? `If the plan stops working, your ${SOURCE_NAMES[row.provider]} key pays.`
+		: `If the plan stops working, ${HARNESS_NAMES[harness]} stops and tells you.`;
 }
 
 /** What a limited plan does to a turn of each origin, as `decidePayer` decides it. */
