@@ -175,7 +175,8 @@ export interface SlackFiling {
 	/** The channel's repository, as the mapping names it. */
 	repository: { id: GithubId; owner: string; name: string };
 	generation: string;
-	filer?: import("../contract.js").ItemFiler;
+	/** The linked Slack member who asked: slack-workspace.ts files nothing for an unlinked one. */
+	filer: import("../contract.js").ItemFiler;
 }
 
 export interface SlackBinding {

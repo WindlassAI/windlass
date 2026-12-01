@@ -13,7 +13,7 @@
  */
 
 import { config } from "../config.js";
-import { type CredentialRef, type ItemFiler, type PlanProvider, type SessionSummary } from "../contract.js";
+import { type CredentialRef, type PlanProvider, type SessionSummary } from "../contract.js";
 import { providerStatuses, savedModelKeys } from "../credentials/keys.js";
 import { readPaying } from "../credentials/index.js";
 import { plansAllowed, usablePlan } from "../credentials/plans.js";
@@ -120,12 +120,6 @@ export interface PayerAnswer {
 	capped: boolean;
 }
 
-/** The item filer of a session's item, when the item came from another surface (`ItemFiler`). */
-function filerOf(c: ItemsCtx, session: SessionSummary): ItemFiler | undefined {
-	const item = session.item ? c.vars.items.items.get(session.item.id) : undefined;
-	return item?.origin?.filer;
-}
-
 /**
  * Whether a plan could pay for this session's turns of `model` under Pay with: hosted, a model a plan can pay for
  * (`planPays`); or on a machine (`onMachine`, from the session's turn), of a plan agent with no login of its own there.
@@ -165,7 +159,6 @@ export function payerOf(
 		onMachine,
 		running: provider && machineHarness(harness) ? planRunning(c, provider, session.id, context.at) : 0,
 		cap: config.planParallelTurns,
-		filer: filerOf(c, session),
 		keyOnce: keyOnce || context.keyOnce.has(session.id),
 		...(unpaid && { unpaid }),
 	});

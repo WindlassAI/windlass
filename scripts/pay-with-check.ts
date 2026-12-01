@@ -324,19 +324,6 @@ test("Pay with: past the plan's parallel-turn cap a turn waits like at a limit, 
 	);
 });
 
-test("Pay with: an item filed by an unverified account never pays with the owner's plan", () => {
-	const stranger = { surface: "Slack", externalUserId: "U123", verified: false };
-	assert.equal(kind(decidePayer(input({ filer: stranger }))), "key");
-	const refused = decidePayer(input({ filer: stranger, hasKey: false }));
-	assert.ok("refuse" in refused && /filed from Slack by an account not linked to yours/.test(refused.refuse));
-	assert.equal(
-		kind(decidePayer(input({ filer: stranger, rule: { payWith: "plan", whenLimited: "wait" }, hasKey: false }))),
-		"refuse",
-	);
-	assert.equal(kind(decidePayer(input({ filer: { ...stranger, verified: true } }))), "plan");
-	assert.equal(kind(decidePayer(input({}))), "plan", "no filer: the owner's own item");
-});
-
 test("the user actor counts a plan's turns by session for its cap, and a key chosen once pays the item's next turn", async () => {
 	process.env.WLP_PLAN_USERS = "*";
 	process.env.WLP_PLAN_PARALLEL_TURNS = "2";

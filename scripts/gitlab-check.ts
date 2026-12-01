@@ -311,7 +311,7 @@ async function intakeChecks(
 			assert.deepEqual(row.origin, {
 				gitlab: { iid: String(target.iid), url: target.web_url, author: target.author.username, trusted: own },
 				sender: fixture.user.username,
-				filer: { surface: "gitlab", externalUserId: String(fixture.user.id), verified: true },
+				filer: { surface: "gitlab", externalUserId: String(fixture.user.id) },
 			});
 			assert.equal(view.events[0]?.said.startsWith(`Filed from GitLab issue #${target.iid}`), true);
 			// One status note, the same renderer as GitHub's, edited in place. The owner's own account writes it: signed as

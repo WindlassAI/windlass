@@ -142,7 +142,7 @@ async function deliver(c: Ctx, d: SlackDelivery, generation: string | null, uid:
 	}
 	if (asksHelp(d.text)) return say(slackReplies.usage);
 	const repository: SlackMapping["repository"] = JSON.parse(current.repository);
-	const filer = { surface: "slack", externalUserId: d.userId, verified: true };
+	const filer = { surface: "slack", externalUserId: d.userId };
 	const result = await userActor(c, uid).internalSlackIntake({ delivery: d, repository, generation, filer });
 	if (result.kind === "refused") await say(result.reason);
 }
