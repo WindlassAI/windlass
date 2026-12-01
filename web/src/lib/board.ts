@@ -1,5 +1,5 @@
 /**
- * The Factory's board (`/factory`, Board view): every work item as one card in the column of where it
+ * The Factory's board (`/`, wider than a phone): every work item as one card in the column of where it
  * really is on its way to its person, read from the summary the feed already carries (its state, the
  * step its run is at, what it waits for, its second review). Nothing here is a state of the server's:
  * the columns are a reading of those fields.
@@ -9,9 +9,8 @@
  * stands under "Needs you". A subtask whose feature is not in the list (filtered out) stands as a card
  * of its own.
  *
- * A card has a kind: "item" today. The person's own agents can join the board later as another kind,
- * read into the same columns (an agent that asks: "Needs you"; one at work: "Building"; one idle: its
- * own lane), without changing the item cards.
+ * The cards here are work items. The person's own agents and their repositories' setups stand in the same
+ * columns as cards of their own (components/FactoryCards.tsx), without changing the item cards.
  */
 import type { ItemSummary } from "@contract";
 

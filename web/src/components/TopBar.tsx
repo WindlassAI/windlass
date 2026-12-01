@@ -221,7 +221,7 @@ function SignedInMenu() {
 }
 
 /**
- * The app's places: Agents, the Factory where the deployment offers work items, Machines where it
+ * The app's places: the Factory (the user's agents and work items), Machines where the deployment
  * offers them, Connections (what pays for each agent), and Settings, the account's. `current` is the section of the page you are on, on every
  * page; `asking`, how many work items ask their person something, said beside "Factory" when there are any.
  */
@@ -237,29 +237,20 @@ export function ListTabs({ current, asking = 0 }: { current?: Section | null; as
 		>
 			<a
 				className="topbar-tab"
-				aria-current={current === "agents" ? "page" : undefined}
-				{...linkProps({ name: "home" })}
+				aria-current={current === "factory" ? "page" : undefined}
+				{...linkProps({ name: "factory" })}
 			>
-				Agents
-			</a>
-			{pending || platform.info?.items ? (
-				<a
-					className="topbar-tab"
-					aria-current={current === "factory" ? "page" : undefined}
-					{...linkProps({ name: "factory" })}
-				>
-					Factory
-					{asking > 0 ? (
-						<span className="topbar-tab-count">
-							<span className="topbar-tab-dot" aria-hidden="true">
-								{" · "}
-							</span>
-							{asking}
-							<span className="visually-hidden"> {asking === 1 ? "needs" : "need"} you</span>
+				Factory
+				{asking > 0 ? (
+					<span className="topbar-tab-count">
+						<span className="topbar-tab-dot" aria-hidden="true">
+							{" · "}
 						</span>
-					) : null}
-				</a>
-			) : null}
+						{asking}
+						<span className="visually-hidden"> {asking === 1 ? "needs" : "need"} you</span>
+					</span>
+				) : null}
+			</a>
 			{pending || platform.info?.machines ? (
 				<a
 					className="topbar-tab"
@@ -311,7 +302,7 @@ export function TopBar({
 		<header className={`topbar${children ? " topbar-deep" : ""}`}>
 			<a
 				className="topbar-home"
-				{...linkProps(auth ? { name: "home" } : { name: "signin" })}
+				{...linkProps(auth ? { name: "factory" } : { name: "signin" })}
 				aria-label="Windlass, home"
 			>
 				<Wordmark />

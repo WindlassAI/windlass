@@ -1,16 +1,21 @@
-## The Agents home
+## The Factory
 
-**Agents** is the home page. Your repositories are in a rail on the left, each with a small tile of its initials, grouped under their owner with the owner's GitHub picture. Choose an owner's row to fold its repositories away; your browser remembers it. A repository shows a lime ring while something on it runs and an amber count of what needs you. A quiet one, with neither, is dimmer and shows no count; one with only saved settings shows **saved**. **Active now**, above the owners, repeats the repositories with something running or asking. Hover a repository for **New agent here** and **Saved settings**. The foot of the rail shows today's sandbox time, what is working and the sandboxes you keep, and leads to **Usage**.
+**Factory** is the home page, at `/`. It holds your own agents and your work items together, by what they need from you.
 
-**Everything** at the top of the rail is one feed of your agents and work items: **Needs you**, then **Working now**, then **Recent**, each newest first. Each row shows its agent and model, a line on where it stands, its repository and when. **Answer** opens an agent that asks you something, **Open** a work item that does, and a finished one shows its pull request. A repository with nothing going on does not appear here; choose it in the rail. **No repository** lists the agents that were launched without one.
+At the top, **Agent** and **Work item** choose what the field starts. **Agent** launches an agent you talk with turn by turn. **Work item** hands off work that comes back as a pull request ([The Factory](/docs/factory)). Your browser remembers the choice. Where the deployment offers no work items, the field only launches agents.
 
-Choose a repository to open it on the right, at `/repositories/<id>`. Its head shows what is running, what needs you, its agents, its work items and its default branch, with **Pull requests** and **Saved settings**. The field under it launches an agent on that repository. **Overview** shows its agents and a table of its work items, what needs you first. **Agents** and **Work items** show all of them; **New work item…** is under **Work items**.
+Your agents stand beside the work items, each tagged **Agent** with its agent's logo:
 
-Press <kbd>/</kbd> to search the rail, and the arrow keys to move through it. <kbd>Ctrl</kbd>+<kbd>B</kbd> (<kbd>⌘</kbd>+<kbd>B</kbd> on a Mac) hides the rail and shows it again. On a phone, the rail opens from the repository button at the top, with a strip of repositories under it.
+- **Needs you**: an agent that asks you something, with **Answer**.
+- **In progress** (on the board, **Building**): an agent at work.
+- **Recent agents**: idle agents you can continue, newest first, as one row of small cards between **Needs you** and the board. **Show all** opens every idle agent as a row, where you can rename or delete it.
+- **Ended**: an agent whose last turn failed, could not run or was stopped.
 
-### Filters
+Your repositories are in a rail on the left, each with a small tile of its initials, grouped under their owner with the owner's GitHub picture. Choose an owner's row to fold its repositories away; your browser remembers it. A repository shows a lime ring while something on it is in progress and an amber count of what needs you. A quiet one, with neither, is dimmer and shows no count. **Active now**, above the owners, repeats the repositories with something in progress or asking. Hover a repository for its **Saved settings**. The foot of the rail shows today's sandbox time, what is working and the sandboxes you keep, and leads to **Usage**.
 
-**Filter**, on the **Recent** heading of **Everything** and on a repository's lists, narrows the lists and the rail by status (**Running**, **Needs you**, **Done**, **Failed**), by agent, by where it runs (**Hosted** or one of your machines) and by kind (agent sessions or work items). The filters that are on show as chips; choose one to take it off. Your browser remembers the filters, and whether the rail is hidden, for your next visit.
+**Everything** at the top of the rail shows all of it. **No repository** shows the agents launched without one, at `/?repository=none`. Choose a repository to filter the page to it, at `/?repository=<id>`. A head then shows what is in progress, what needs you, its agents, its work items and its default branch, with **Pull requests** and **Saved settings** (`/repositories/<id>/pulls` and `/repositories/<id>/settings`). Under the head stands its setup until the repository is ready ([Repo setup](/docs/factory#repo-setup)), then one line with its trust level and **Setup details**. The field launches on that repository.
+
+Press <kbd>/</kbd> to search the rail, and the arrow keys to move through it. <kbd>Ctrl</kbd>+<kbd>B</kbd> (<kbd>⌘</kbd>+<kbd>B</kbd> on a Mac) hides the rail and shows it again; your browser remembers whether it is hidden. On a phone, a **repo** filter stands for the rail.
 
 ## The session page
 

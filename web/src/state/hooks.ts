@@ -3,6 +3,7 @@ import { planCredentials } from "../lib/connections";
 import { monthState } from "../lib/hosted";
 import type {
 	AccountSettings,
+	AuthResult,
 	ChatgptStatus,
 	CostRates,
 	FactoryLimits,
@@ -18,7 +19,7 @@ import type {
 import type { HarnessOptions } from "@contract";
 import type { Catalogs } from "../lib/subtask-agents";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { type ConnectionState, PlatformError } from "../api/client";
+import { type ConnectionState, type PlatformClient, PlatformError } from "../api/client";
 import { useApp, useAuth } from "./app";
 import { createSessionStore, type SessionState } from "./sessionStore";
 
@@ -169,21 +170,63 @@ export function useModels(): ModelsState {
 	return state;
 }
 
-export function useSessions(): SessionsState {
-	const { client, explain } = useApp();
-	const auth = useAuth();
-	const [state, setState] = useState<SessionsState>({ sessions: null, connection: "connecting", error: null });
-	useEffect(() => {
-		setState({ sessions: null, connection: "connecting", error: null });
-		return client.user(auth).watch({
-			onSessions: sessions => setState(current => ({ ...current, sessions })),
+const NO_SESSIONS: SessionsState = { sessions: null, connection: "connecting", error: null };
+
+/** One live list per client and sign-in, shared by every reader: the app reads it on every page, and each watch is a connection of its own. */
+interface SessionsFeed {
+	state: SessionsState;
+	readers: Set<() => void>;
+	stop(): void;
+}
+const sessionsFeeds = new WeakMap<PlatformClient, Map<AuthResult, SessionsFeed>>();
+
+function joinSessions(
+	client: PlatformClient,
+	auth: AuthResult,
+	explain: (error: unknown) => unknown,
+	notify: () => void,
+): () => void {
+	let feeds = sessionsFeeds.get(client);
+	if (!feeds) sessionsFeeds.set(client, (feeds = new Map()));
+	let feed = feeds.get(auth);
+	if (!feed) {
+		const created: SessionsFeed = { state: NO_SESSIONS, readers: new Set(), stop: () => {} };
+		const set = (next: Partial<SessionsState>) => {
+			created.state = { ...created.state, ...next };
+			for (const reader of created.readers) reader();
+		};
+		created.stop = client.user(auth).watch({
+			onSessions: sessions => set({ sessions }),
 			onConnection: (connection, error) => {
 				if (error) explain(error);
-				setState(current => ({ ...current, connection, error: error ?? null }));
+				set({ connection, error: error ?? null });
 			},
 		});
-	}, [client, auth, explain]);
-	return state;
+		feeds.set(auth, created);
+		feed = created;
+	}
+	const joined = feed;
+	joined.readers.add(notify);
+	return () => {
+		joined.readers.delete(notify);
+		if (joined.readers.size > 0) return;
+		joined.stop();
+		feeds.delete(auth);
+	};
+}
+
+/** The user's agents, live. Signed out, nothing is asked and they stay null. */
+export function useSessions(): SessionsState {
+	const { client, explain, auth } = useApp();
+	const subscribe = useCallback(
+		(notify: () => void) => (auth ? joinSessions(client, auth, explain, notify) : () => {}),
+		[client, auth, explain],
+	);
+	const read = useCallback(
+		() => (auth ? (sessionsFeeds.get(client)?.get(auth)?.state ?? NO_SESSIONS) : NO_SESSIONS),
+		[client, auth],
+	);
+	return useSyncExternalStore(subscribe, read);
 }
 
 /** The ChatGPT connection of a real user; null for the demo user and until it is known. */

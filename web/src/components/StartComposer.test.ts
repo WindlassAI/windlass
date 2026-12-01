@@ -8,7 +8,6 @@ import {
 	type AuthResult,
 	type CreateItemInput,
 	type CreateSessionInput,
-	type GithubId,
 	type HarnessOptions,
 	type MachineSummary,
 	type PromptInput,
@@ -22,12 +21,17 @@ import { modelWords } from "../lib/models";
 import { PLAN_OFF } from "../../../server/src/sandbox/availability.js";
 import { withChatgpt } from "../test/connected";
 import { saveAuth } from "../lib/authStore";
-import { PROVIDERS_CHANGED } from "../state/hooks";
+import { PROVIDERS_CHANGED, useSessions } from "../state/hooks";
 import { StartComposer } from "./StartComposer";
-import { NewAgent } from "../screens/NewAgent";
 import { AppProvider } from "../state/app";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** The composer as the Factory has it on "Agent", over the user's live sessions. */
+function Composer() {
+	const { sessions } = useSessions();
+	return createElement(StartComposer, { sessions, autoFocus: true });
+}
 
 const ada: AuthResult = {
 	token: "mock:user:u_ada:ada@example.com",
@@ -52,7 +56,7 @@ beforeEach(() => {
 	root = null;
 	created = [];
 	prompted = [];
-	history.replaceState(null, "", "/new");
+	history.replaceState(null, "", "/");
 	sessionStorage.clear();
 });
 
@@ -115,7 +119,7 @@ function mock(
 	return made;
 }
 
-/** Signs in and shows the new agent's page, as `/new` or a repository's `/new` does. */
+/** Signs in and shows the start composer, as the Factory at `/` has it on "Agent". */
 async function show(
 	options: {
 		who?: AuthResult;
@@ -135,7 +139,7 @@ async function show(
 		root?.render(
 			createElement(AppProvider, {
 				client,
-				children: createElement(NewAgent, { repositoryId: options.repositoryId as GithubId | undefined }),
+				children: createElement(Composer),
 			}),
 		),
 	);

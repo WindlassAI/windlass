@@ -14,7 +14,7 @@ import { ownAgents } from "../lib/repositories";
 import { sectionOf, useHash } from "../lib/router";
 import { useApp, useAuth } from "../state/app";
 import { useAccount, useNow } from "../state/hooks";
-import type { RepositoryPage } from "./Repository";
+import type { RepositoryPage } from "../state/repository";
 import { Check } from "../components/ui/Check";
 import { LoadError } from "../components/ui";
 

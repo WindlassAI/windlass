@@ -95,9 +95,6 @@
 	"web/src/components/ItemRow.tsx": {
 		"item.agent.harness !== \"windlass\"": 1
 	},
-	"web/src/components/ItemTable.tsx": {
-		"harness === \"windlass\"": 1
-	},
 	"web/src/components/ModelPicker.tsx": {
 		"harness === \"windlass\"": 1
 	},
@@ -149,9 +146,6 @@
 	},
 	"web/src/screens/FeaturePlan.tsx": {
 		"task.resolved.agent === \"windlass\"": 1
-	},
-	"web/src/screens/Items.tsx": {
-		"agent === \"windlass\"": 2
 	},
 	"web/src/screens/Machines.tsx": {
 		"info.runnerHarnesses?.includes(\"claude\")": 1,

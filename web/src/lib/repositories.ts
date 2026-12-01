@@ -37,7 +37,7 @@ export const ownAgents = (sessions: readonly SessionSummary[]): SessionSummary[]
 	sessions.filter(session => session.item === undefined);
 
 /**
- * What is at work, in the parts the home page names. `ceilinged` is what the server counts against
+ * What is at work, in the parts the Factory's header names. `ceilinged` is what the server counts against
  * the ceiling on running turns (`FactoryLimits.runningTurns`, server/src/actors/user.ts,
  * `internalAcquireRun`): the user's own agents at work on this platform's sandboxes, and every work
  * item's turn wherever it runs. `items` is how many of those are work items'. `onMachines`: the user's

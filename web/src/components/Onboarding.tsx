@@ -1,5 +1,5 @@
 /**
- * The first-run setup on Home's empty page (lib/onboarding.ts says when it opens and what it keeps): ① install the
+ * The first-run setup on the Factory's empty page (lib/onboarding.ts says when it opens and what it keeps): ① install the
  * GitHub App, ② pick a repository, ③ connect the agents (a plan, an API key, or a computer of the user's own, the
  * same connects the Connections page has), ④ file a first work item from a starter task or the user's own words.
  * Dismissible at every step and resumed where it was left.
@@ -65,7 +65,7 @@ import { StatusTag } from "./ui/StatusTag";
 const PLAN_KINDS: Record<PlanProvider, string> = { anthropic: "Pro, Max or Team", openai: "Plus, Pro or Business" };
 
 /**
- * Home's empty page: the setup where it opens (`shouldOnboard`), else `children`, with the way back to a dismissed
+ * The Factory's empty page: the setup where it opens (`shouldOnboard`), else `children`, with the way back to a dismissed
  * setup while the account is still not set up.
  */
 export function OnboardingGate({
@@ -78,7 +78,7 @@ export function OnboardingGate({
 	sessions: number | null;
 	items: number | null;
 	machines: readonly MachineSummary[];
-	/** Told whether the setup is on the page: while it is, Home leaves out what an empty account has nothing in. */
+	/** Told whether the setup is on the page: while it is, the Factory leaves out what an empty account has nothing in. */
 	onShowing?(showing: boolean): void;
 	children: ReactNode;
 }) {

@@ -350,13 +350,6 @@
 	grid-column: 2;
 }
 
-/* The home screen's line about the day, and the composer's. */
-.home-usage {
-	margin-top: 6px;
-}
-.home-usage strong {
-	font-variant-numeric: tabular-nums;
-}
 .composer-allowance {
 	color: var(--ink-dim);
 }

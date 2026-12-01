@@ -1,8 +1,8 @@
 /**
  * Where a page belongs and how it is reached. Every page lives in one section of the app, decided by
- * what it shows, never by its path: a work item and the agents that work on it (`summary.item`) are
- * the Factory's; the user's own agents and their repositories are Agents'; machines are Machines'; what pays
- * for the agents is Connections'; usage, settings and plans are the account's, under the Settings tab.
+ * what it shows, never by its path: agents, work items and repositories are the Factory's; machines are
+ * Machines'; what pays for the agents is Connections'; usage, settings and plans are the account's, under the
+ * Settings tab.
  *
  * A page further in has a fixed trail that starts with its section ("Factory › tide-tables › Fix the
  * timezone"), and the header's back control returns to where you came from (lib/router.ts `useBack`),
@@ -12,11 +12,10 @@ import { itemSessionRole, type SessionSummary, type SessionRepository } from "@c
 import type { RepositoryPaneView, Route } from "./router";
 import { repoAddress } from "../../../server/src/codehost/ref.js";
 
-export type Section = "agents" | "factory" | "machines" | "connections" | "account";
+export type Section = "factory" | "machines" | "connections" | "account";
 
 /** Each section's name, as its tab says it: the account's tab is Settings. */
 export const SECTION_NAME: Record<Section, string> = {
-	agents: "Agents",
 	factory: "Factory",
 	machines: "Machines",
 	connections: "Connections",
@@ -25,25 +24,20 @@ export const SECTION_NAME: Record<Section, string> = {
 
 /** Each section's own page, the one its tab opens. */
 export const SECTION_ROUTE: Record<Section, Route> = {
-	agents: { name: "home" },
 	factory: { name: "factory" },
 	machines: { name: "machines" },
 	connections: { name: "connections" },
 	account: { name: "settings" },
 };
 
-/** The section a page belongs to. A session's is its item's when it works on one (`itemSession`). */
-export function sectionOfPage(route: Route, itemSession = false): Section | null {
+/** The section a page belongs to. */
+export function sectionOfPage(route: Route): Section | null {
 	switch (route.name) {
-		case "home":
-		case "new":
-		case "repository":
-			return "agents";
 		case "factory":
+		case "repository":
 		case "item":
-			return "factory";
 		case "session":
-			return itemSession ? "factory" : "agents";
+			return "factory";
 		case "machines":
 			return "machines";
 		case "connections":
@@ -65,8 +59,6 @@ export interface Crumb {
 }
 
 const VIEW_NAME: Record<RepositoryPaneView, string> = {
-	agents: "Agents",
-	items: "Work items",
 	pulls: "Pull requests",
 	settings: "Saved settings",
 };
@@ -74,14 +66,10 @@ const VIEW_NAME: Record<RepositoryPaneView, string> = {
 /** What a page is called where nothing more is known of it: the back control's words for it. */
 export function routeLabel(route: Route): string {
 	switch (route.name) {
-		case "home":
-			return route.scope === "none" ? "No repository" : "Agents";
 		case "repository":
-			return route.view ? VIEW_NAME[route.view] : "Repository";
-		case "new":
-			return "New agent";
+			return VIEW_NAME[route.view];
 		case "factory":
-			return "Factory";
+			return route.none ? factoryLabel("No repository") : "Factory";
 		case "item":
 			return "Work item";
 		case "session":
@@ -103,9 +91,9 @@ export function routeLabel(route: Route): string {
 	}
 }
 
-/** A repository chosen in the Agents home, as the back control names it: "tide-tables · Work items". */
-export function repositoryLabel(name: string, view?: RepositoryPaneView): string {
-	return view ? `${name} · ${VIEW_NAME[view]}` : name;
+/** A repository's own page, as the back control names it: "tide-tables · Pull requests". */
+export function repositoryLabel(name: string, view: RepositoryPaneView): string {
+	return `${name} · ${VIEW_NAME[view]}`;
 }
 
 /** The Factory, filtered to one repository or not. */
@@ -141,8 +129,8 @@ export function itemTrail(view: ItemLike | null): Crumb[] {
 }
 
 /**
- * A session's trail. A work item's agent is the Factory's: the item's trail, the item linked, then the
- * role (Builder, Code review or Plan review). The user's own: Agents › its repository › its title.
+ * A session's trail. A work item's agent: the item's trail, the item linked, then the role (Builder,
+ * Code review or Plan review). The user's own: Factory › its repository (the Factory filtered to it) › its title.
  */
 export function sessionTrail(
 	session: { title: string | null; repository?: Repo | null; item?: SessionSummary["item"] },
@@ -159,12 +147,7 @@ export function sessionTrail(
 			{ label: itemSessionRole(session.item) },
 		];
 	}
-	const repository = session.repository ?? null;
-	return [
-		{ label: "Agents", route: { name: "home" } },
-		...(repository ? [{ label: repository.name, route: { name: "repository", id: repository.id } as Route }] : []),
-		{ label: session.title ?? "Agent" },
-	];
+	return [...factoryCrumbs(session.repository), { label: session.title ?? "Agent" }];
 }
 
 /** An account page's trail: Settings › Usage. */

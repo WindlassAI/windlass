@@ -3232,7 +3232,6 @@ async function memoryChecks(): Promise<void> {
 	await check(
 		"memory: Recent keeps its activity time on a wake that polls an open PR, then advances on merge",
 		async () => {
-			const { feedOf } = await import("../web/src/lib/feed.js");
 			const m = publishedItem();
 			const review = m.send(cleanCi);
 			const poll = review.effects.find(effect => effect.kind === "poll_pr");
@@ -3269,7 +3268,8 @@ async function memoryChecks(): Promise<void> {
 					"an unchanged PR poll moved the item in Recent",
 				);
 				const other = { ...unchanged, id: "other", updatedAt: T + 30_000 };
-				const newest = (item: ItemSummary) => feedOf({ sessions: [], items: [item, other] }).recent[0]?.at;
+				// The Factory's lanes put the newest change first (screens/Factory.tsx, `factoryGroups`).
+				const newest = (item: ItemSummary) => [item, other].sort((a, b) => b.updatedAt - a.updatedAt)[0]?.updatedAt;
 				assert(newest(unchanged) === other.updatedAt, "the polled item overtook newer work");
 				state = "merged";
 				Date.now = () => T + 120_000;

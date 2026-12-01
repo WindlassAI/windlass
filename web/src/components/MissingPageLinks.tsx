@@ -1,6 +1,6 @@
 import { linkProps } from "../lib/router";
 
-export function MissingPageLinks({ section }: { section: "home" | "factory" | "both" | "signin" }) {
+export function MissingPageLinks({ section }: { section: "factory" | "signin" }) {
 	const navigation = (window as Window & { navigation?: { canGoBack: boolean } }).navigation;
 	const canGoBack = navigation?.canGoBack ?? history.length > 1;
 	return (
@@ -10,14 +10,9 @@ export function MissingPageLinks({ section }: { section: "home" | "factory" | "b
 					Back
 				</button>
 			)}
-			{(section === "factory" || section === "both") && (
+			{section === "factory" && (
 				<a className="button button-outline" {...linkProps({ name: "factory" })}>
 					Go to the Factory
-				</a>
-			)}
-			{(section === "home" || section === "both") && (
-				<a className="button button-outline" {...linkProps({ name: "home" })}>
-					Go to Agents
 				</a>
 			)}
 			{section === "signin" && (

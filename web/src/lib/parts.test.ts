@@ -253,8 +253,9 @@ describe("formatting", () => {
 
 describe("routes", () => {
 	it("reads the screen from the address", () => {
-		expect(parseRoute("/")).toEqual({ name: "home" });
-		expect(parseRoute("/new")).toEqual({ name: "new" });
+		expect(parseRoute("/")).toEqual({ name: "factory" });
+		expect(parseRoute("/new")).toEqual({ name: "notfound" });
+		expect(parseRoute("/factory")).toEqual({ name: "notfound" });
 		expect(parseRoute("/signin/")).toEqual({ name: "signin" });
 		expect(parseRoute("/agents/add-test")).toEqual({ name: "session", id: "add-test" });
 		expect(parseRoute("/agents/a%20b")).toEqual({ name: "session", id: "a b" });
@@ -263,17 +264,14 @@ describe("routes", () => {
 		expect(parseRoute("/nowhere")).toEqual({ name: "notfound" });
 	});
 
-	it("reads a repository's views in the Agents home, the agents on no repository, and the old new agent's pages", () => {
-		expect(parseRoute("/repositories/7101")).toEqual({ name: "repository", id: 7101 });
-		expect(parseRoute("/repositories/7101/")).toEqual({ name: "repository", id: 7101 });
+	it("reads the Factory's filters, and a repository's own pages: its pull requests and saved settings", () => {
+		expect(parseRoute("/", "?repository=7101&from=web")).toEqual({ name: "factory", repository: 7101, from: "web" });
+		expect(parseRoute("/", "?repository=none")).toEqual({ name: "factory", none: true });
 		expect(parseRoute("/repositories/7101/settings")).toEqual({ name: "repository", id: 7101, view: "settings" });
-		expect(parseRoute("/repositories/7101/agents")).toEqual({ name: "repository", id: 7101, view: "agents" });
-		expect(parseRoute("/repositories/7101/items")).toEqual({ name: "repository", id: 7101, view: "items" });
-		expect(parseRoute("/repositories/7101/pulls")).toEqual({ name: "repository", id: 7101, view: "pulls" });
-		expect(parseRoute("/repositories/none")).toEqual({ name: "home", scope: "none" });
-		expect(parseRoute("/repositories/7101/new")).toEqual({ name: "new", repository: 7101 });
-		expect(parseRoute("/repositories/7101/settings/new")).toEqual({ name: "new", repository: 7101, over: "settings" });
-		expect(parseRoute("/repositories/7101/work")).toEqual({ name: "notfound" });
+		expect(parseRoute("/repositories/7101/pulls/")).toEqual({ name: "repository", id: 7101, view: "pulls" });
+		expect(parseRoute("/repositories/7101")).toEqual({ name: "notfound" });
+		expect(parseRoute("/repositories/7101/items")).toEqual({ name: "notfound" });
+		expect(parseRoute("/repositories/none")).toEqual({ name: "notfound" });
 		expect(parseRoute("/repositories/0/settings")).toEqual({ name: "notfound" });
 		expect([sectionOf("#checks"), sectionOf("#forget"), sectionOf("#nothing"), sectionOf("")]).toEqual([
 			"checks",
@@ -287,28 +285,28 @@ describe("routes", () => {
 		const was = globalThis.location;
 		try {
 			globalThis.location = { search: "?mock=1" } as Location;
-			expect(href({ name: "repository", id: 7101 })).toBe("/repositories/7101?mock=1");
 			expect(href({ name: "repository", id: 7101, view: "settings" })).toBe("/repositories/7101/settings?mock=1");
-			// A section is on the settings whether or not the view is said.
-			expect(href({ name: "repository", id: 7101, section: "defaults" })).toBe(
+			// A section is on the settings whatever the view says.
+			expect(href({ name: "repository", id: 7101, view: "pulls", section: "defaults" })).toBe(
 				"/repositories/7101/settings?mock=1#defaults",
 			);
-			expect(href({ name: "new", repository: 7101, over: "settings" })).toBe("/repositories/7101/settings/new?mock=1");
+			expect(href({ name: "factory", repository: 7101 })).toBe("/?repository=7101&mock=1");
 			globalThis.location = { search: "" } as Location;
 			expect(href({ name: "repository", id: 7101, view: "settings", section: "checks" })).toBe(
 				"/repositories/7101/settings#checks",
 			);
 			expect(href({ name: "repository", id: 7101, view: "pulls" })).toBe("/repositories/7101/pulls");
-			expect(href({ name: "home", scope: "none" })).toBe("/repositories/none");
+			expect(href({ name: "factory", none: true })).toBe("/?repository=none");
 			for (const route of [
-				{ name: "repository", id: 7101 },
 				{ name: "repository", id: 7101, view: "settings" },
-				{ name: "repository", id: 7101, view: "agents" },
-				{ name: "repository", id: 7101, view: "items" },
-				{ name: "home", scope: "none" },
-				{ name: "new", repository: 7101, over: "settings" },
-			] as const)
-				expect(parseRoute(href(route))).toEqual(route);
+				{ name: "repository", id: 7101, view: "pulls" },
+				{ name: "factory" },
+				{ name: "factory", none: true },
+				{ name: "factory", repository: 7101, from: "linear" },
+			] as const) {
+				const [path = "", query] = href(route).split("?");
+				expect(parseRoute(path, query ? `?${query}` : "")).toEqual(route);
+			}
 		} finally {
 			globalThis.location = was;
 		}

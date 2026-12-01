@@ -159,12 +159,6 @@ a.agent-group-name:hover .agent-group-owner {
 	scroll-margin-top: calc(var(--topbar) + 20px);
 }
 
-/* The agents: the list of the home screen, under the section's own rule. */
-.repo-agents {
-	margin-top: 12px;
-	border-top: 1px solid var(--line);
-}
-
 /* The open pull requests: hairline rows in a card. */
 .repo-pulls {
 	margin-top: 14px;
@@ -706,14 +700,10 @@ a.agent-group-name:hover .agent-group-owner {
 	color: var(--warn-text, var(--warn));
 }
 
-
-
 .repo-setup {
 	font-size: var(--size-small);
 }
-.repo-setup .ws-list-head {
-	padding-bottom: 0;
-}
+
 .setup-weekly input {
 	appearance: none;
 	width: 28px;

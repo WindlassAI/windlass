@@ -507,14 +507,11 @@ export function Session({
 	);
 
 	if (state.phase === "missing") {
-		const from = history.state?.fromPage;
-		const fromItem = from === "item" || from === "factory";
-		const section = state.missingSection ?? (fromItem ? "factory" : platform.info?.items ? "both" : "home");
 		return (
 			<main className="state state-page">
 				<Mark size={56} />
 				<h1 className="display display-small">This agent was deleted</h1>
-				<MissingPageLinks section={section} />
+				<MissingPageLinks section="factory" />
 			</main>
 		);
 	}

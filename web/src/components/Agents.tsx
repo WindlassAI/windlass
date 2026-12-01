@@ -1,10 +1,10 @@
 /**
- * A list of agents as the home screen and a repository's page show it: one row per agent, with rename
- * and delete, and a long list folded so that the page stays readable. What a fold hides is said in
- * numbers, and an agent that is at work or waits on its user is never among it.
+ * The user's agents as rows, with rename and delete: among the work items in the Factory's lanes (`useAgentRows`,
+ * each row tagged "Agent"), or as a list of their own, folded so that the page stays readable (`AgentList`). What a
+ * fold hides is said in numbers, and an agent that is at work or waits on its user is never among it.
  */
 import { MAX_TITLE_CHARS, type PullRequestInfo, type SessionSummary, type TurnOutcome } from "@contract";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { acpHarnessName, sessionModelWords } from "../lib/acp";
 import { absoluteTime, clockDuration, plural, relativeTime } from "../lib/format";
 import { foldGroup } from "../lib/repositories";
@@ -21,50 +21,24 @@ function repoName(url: string): string {
 	return url.replace(/^https:\/\//, "").replace(/\.git$/, "");
 }
 
-/** `grouped`: the row stands under its repository's name, so it says the branch and not the repository again. */
+/**
+ * `grouped`: the row stands under its repository's name, so it says the branch and not the repository again.
+ * `tagged`: it stands among work items, so it says it is an agent, and on which repository.
+ */
 function AgentRow({
 	session,
 	now,
 	grouped,
+	tagged = false,
 	onDelete,
 }: {
 	session: SessionSummary;
 	now: number;
 	grouped: boolean;
+	tagged?: boolean;
 	onDelete(session: SessionSummary): void;
 }) {
-	const { client, explain } = useApp();
-	const auth = useAuth();
-	const [renaming, setRenaming] = useState(false);
-	const [title, setTitle] = useState(session.title);
-	const [saving, setSaving] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-	const input = useRef<HTMLInputElement>(null);
-	const renameButton = useRef<HTMLButtonElement>(null);
-
-	useEffect(() => {
-		if (renaming) input.current?.select();
-	}, [renaming]);
-
-	const closeRename = () => {
-		setRenaming(false);
-		setError(null);
-		requestAnimationFrame(() => renameButton.current?.focus());
-	};
-
-	const save = async (event: FormEvent) => {
-		event.preventDefault();
-		if (!title.trim() || title === session.title) return closeRename();
-		setSaving(true);
-		try {
-			await client.user(auth).renameSession(session.id, title);
-			closeRename();
-		} catch (failure) {
-			setError(explain(failure));
-		} finally {
-			setSaving(false);
-		}
-	};
+	const actions = useAgentActions(session, onDelete);
 
 	const active = session.status !== "idle";
 	const waiting = session.status === "waiting";
@@ -81,65 +55,25 @@ function AgentRow({
 				<RowGlyph session={session} />
 			</span>
 			<div className="agent-main">
-				{renaming ? (
-					<form className="agent-rename" onSubmit={save}>
-						<label className="visually-hidden" htmlFor={`rename-${session.id}`}>
-							New title for {session.title}
-						</label>
-						<input
-							ref={input}
-							id={`rename-${session.id}`}
-							className="input input-md"
-							value={title}
-							maxLength={MAX_TITLE_CHARS}
-							onChange={event => setTitle(event.target.value)}
-							onKeyDown={event => {
-								if (event.key === "Escape") {
-									event.preventDefault();
-									setTitle(session.title);
-									closeRename();
-								}
-							}}
-							disabled={saving}
-						/>
-						<button
-							type="submit"
-							className="button button-primary button-small"
-							disabled={saving || title.trim() === ""}
-						>
-							{saving ? "Saving…" : "Save"}
-						</button>
-						<button
-							type="button"
-							className="button button-quiet button-small"
-							onClick={() => {
-								setTitle(session.title);
-								closeRename();
-							}}
-							disabled={saving}
-						>
-							Cancel
-						</button>
-						{error ? (
-							<p className="field-note tone-bad" role="alert">
-								{error}
-							</p>
-						) : null}
-					</form>
-				) : (
+				{actions.form ?? (
 					<a className="agent-title" {...linkProps({ name: "session", id: session.id })}>
 						{session.title}
 						{waiting ? <span className="visually-hidden"> (waiting for your answer)</span> : null}
 					</a>
 				)}
 				<p className="agent-meta">
+					{tagged ? <AgentTag /> : null}
 					<span className="agent-harness">
 						<AgentGlyph harness={session.harness ?? "windlass"} size={11} inline />
 						{acpHarnessName(session) ?? "Windlass"}
 						<span className="agent-model"> · {sessionModelWords(session)}</span>
 					</span>
 					<span>{session.place.kind === "machine" ? "your machine" : "hosted"}</span>
-					{grouped && session.repository ? (
+					{tagged && session.repository ? (
+						<span className="agent-repo">
+							{session.repository.owner}/{session.repository.name}
+						</span>
+					) : grouped && session.repository ? (
 						<span className="agent-repo">{session.repository.branch}</span>
 					) : session.repoUrl ? (
 						<span className="agent-repo">{repoName(session.repoUrl)}</span>
@@ -173,33 +107,132 @@ function AgentRow({
 				) : null}
 			</div>
 			<RowTime session={session} now={now} working={working} />
-			<div className="agent-actions">
-				<button
-					ref={renameButton}
-					type="button"
-					className="icon-button"
-					aria-label={`Rename ${session.title}`}
-					title="Rename"
-					onClick={() => {
-						setTitle(session.title);
-						setRenaming(true);
-					}}
-				>
-					<PencilIcon />
-				</button>
-				<button
-					type="button"
-					className="icon-button icon-button-danger"
-					aria-label={`Delete ${session.title}`}
-					title="Delete"
-					onClick={() => onDelete(session)}
-				>
-					<TrashIcon />
-				</button>
-			</div>
+			{actions.buttons}
 			{/* The line paying out under an agent at work: it runs while the drum turns. */}
 			{working ? <span className="agent-line" aria-hidden="true" /> : null}
 		</li>
+	);
+}
+
+/**
+ * Renaming an agent in place and deleting it, wherever it is shown (a row, a board card, an ended line): `form`
+ * stands where its title was while it is renamed, `buttons` are the two actions. `onDelete` asks first.
+ */
+export function useAgentActions(
+	session: SessionSummary,
+	onDelete: (session: SessionSummary) => void,
+): { form: ReactNode | null; buttons: ReactNode } {
+	const { client, explain } = useApp();
+	const auth = useAuth();
+	const [renaming, setRenaming] = useState(false);
+	const [title, setTitle] = useState(session.title);
+	const [saving, setSaving] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const input = useRef<HTMLInputElement>(null);
+	const renameButton = useRef<HTMLButtonElement>(null);
+
+	useEffect(() => {
+		if (renaming) input.current?.select();
+	}, [renaming]);
+
+	const closeRename = () => {
+		setRenaming(false);
+		setError(null);
+		requestAnimationFrame(() => renameButton.current?.focus());
+	};
+
+	const save = async (event: FormEvent) => {
+		event.preventDefault();
+		if (!title.trim() || title === session.title) return closeRename();
+		setSaving(true);
+		try {
+			await client.user(auth).renameSession(session.id, title);
+			closeRename();
+		} catch (failure) {
+			setError(explain(failure));
+		} finally {
+			setSaving(false);
+		}
+	};
+
+	const form = renaming ? (
+		<form className="agent-rename" onSubmit={save}>
+			<label className="visually-hidden" htmlFor={`rename-${session.id}`}>
+				New title for {session.title}
+			</label>
+			<input
+				ref={input}
+				id={`rename-${session.id}`}
+				className="input input-md"
+				value={title}
+				maxLength={MAX_TITLE_CHARS}
+				onChange={event => setTitle(event.target.value)}
+				onKeyDown={event => {
+					if (event.key === "Escape") {
+						event.preventDefault();
+						setTitle(session.title);
+						closeRename();
+					}
+				}}
+				disabled={saving}
+			/>
+			<button type="submit" className="button button-primary button-small" disabled={saving || title.trim() === ""}>
+				{saving ? "Saving…" : "Save"}
+			</button>
+			<button
+				type="button"
+				className="button button-quiet button-small"
+				onClick={() => {
+					setTitle(session.title);
+					closeRename();
+				}}
+				disabled={saving}
+			>
+				Cancel
+			</button>
+			{error ? (
+				<p className="field-note tone-bad" role="alert">
+					{error}
+				</p>
+			) : null}
+		</form>
+	) : null;
+
+	const buttons = (
+		<span className="agent-actions">
+			<button
+				ref={renameButton}
+				type="button"
+				className="icon-button"
+				aria-label={`Rename ${session.title}`}
+				title="Rename"
+				onClick={() => {
+					setTitle(session.title);
+					setRenaming(true);
+				}}
+			>
+				<PencilIcon />
+			</button>
+			<button
+				type="button"
+				className="icon-button icon-button-danger"
+				aria-label={`Delete ${session.title}`}
+				title="Delete"
+				onClick={() => onDelete(session)}
+			>
+				<TrashIcon />
+			</button>
+		</span>
+	);
+	return { form, buttons };
+}
+
+/** What sets one of the user's own agents apart among work items: they are filed, it is talked with turn by turn. */
+export function AgentTag() {
+	return (
+		<span className="agent-tag" title="Your own agent, not a work item">
+			Agent
+		</span>
 	);
 }
 
@@ -339,6 +372,25 @@ function DeleteDialog({ session, onClose }: { session: SessionSummary; onClose()
 	);
 }
 
+/**
+ * Rows of agents to stand among other rows, as the Factory's lanes have them: `row` makes one, tagged "Agent";
+ * `dialog` is the question before one is deleted, rendered once beside them. `remove` asks that question for an
+ * agent shown some other way (the board's cards, `useAgentActions`).
+ */
+export function useAgentRows(
+	now: number,
+	tagged = true,
+): { row(session: SessionSummary): ReactNode; dialog: ReactNode; remove(session: SessionSummary): void } {
+	const [deleting, setDeleting] = useState<SessionSummary | null>(null);
+	return {
+		row: session => (
+			<AgentRow key={session.id} session={session} now={now} grouped={false} tagged={tagged} onDelete={setDeleting} />
+		),
+		dialog: deleting ? <DeleteDialog session={deleting} onClose={() => setDeleting(null)} /> : null,
+		remove: setDeleting,
+	};
+}
+
 /** The lists a user unfolded, by `foldKey`: they stay unfolded while the page is open, also across a visit to an agent. */
 const unfolded = new Set<string>();
 
@@ -347,7 +399,7 @@ export function AgentList({
 	limit,
 	foldKey,
 	label,
-	grouped,
+	tagged = false,
 	now,
 }: {
 	/** In the order they are shown. */
@@ -356,11 +408,11 @@ export function AgentList({
 	limit: number;
 	foldKey: string;
 	label: string;
-	grouped: boolean;
+	tagged?: boolean;
 	now: number;
 }) {
 	const [open, setOpen] = useState(() => unfolded.has(foldKey));
-	const [deleting, setDeleting] = useState<SessionSummary | null>(null);
+	const rows = useAgentRows(now, tagged);
 	const listId = useId();
 	const folded = foldGroup(sessions, limit);
 	const shown = open ? sessions : folded.shown;
@@ -373,9 +425,7 @@ export function AgentList({
 	return (
 		<>
 			<ul className="agents" aria-label={label} id={listId}>
-				{shown.map(session => (
-					<AgentRow key={session.id} session={session} now={now} grouped={grouped} onDelete={setDeleting} />
-				))}
+				{shown.map(rows.row)}
 			</ul>
 			{folded.hidden > 0 ? (
 				<p className="agents-fold">
@@ -388,7 +438,7 @@ export function AgentList({
 					{open ? null : <span>used before the ones above; none of them is working</span>}
 				</p>
 			) : null}
-			{deleting ? <DeleteDialog session={deleting} onClose={() => setDeleting(null)} /> : null}
+			{rows.dialog}
 		</>
 	);
 }

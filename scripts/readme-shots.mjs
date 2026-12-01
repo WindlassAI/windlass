@@ -69,7 +69,7 @@ const PAGE_HELPERS = `
 const SHOTS = [
 	{
 		name: "home",
-		alt: "Home: the composer and the agents that need you",
+		alt: "The Factory: the composer and what needs you",
 		path: "/",
 		viewport: DESKTOP,
 		ready: `__shot.text("Needs you") && !!document.querySelector("textarea")`,
@@ -104,13 +104,13 @@ const SHOTS = [
 	{
 		name: "factory",
 		alt: "The Factory: work items, what each one needs, and the hosted slots in use",
-		path: "/factory",
+		path: "/",
 		viewport: DESKTOP,
 		ready: `__shot.text("Migrate the docs search to the new index") && __shot.text("slots busy")`,
 	},
 	{
 		name: "phone",
-		alt: "Home on a phone",
+		alt: "The Factory on a phone",
 		path: "/",
 		viewport: PHONE,
 		ready: `__shot.text("Needs you") && !!document.querySelector("textarea")`,

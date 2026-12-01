@@ -1250,7 +1250,10 @@ function BlockedHost({
 				<AllowHost host={host} context={{ allow: interactive?.allowHost ?? null, repositoryId }} listLink={!setting} />
 			) : null}
 			{setting ? (
-				<a className="link" {...linkProps({ name: "repository", id: repositoryId, section: "network" })}>
+				<a
+					className="link"
+					{...linkProps({ name: "repository", id: repositoryId, view: "settings", section: "network" })}
+				>
 					Change the network setting ({NETWORK_SETTING_NAMES[setting]})
 				</a>
 			) : null}

@@ -1,6 +1,6 @@
 ## Account settings
 
-Choose **Settings** in the top bar (in the account menu on a phone). What you save here holds for every agent of yours, whatever the repository. What you save for one repository is under **Saved settings** when you choose it in **Agents**.
+Choose **Settings** in the top bar (in the account menu on a phone). What you save here holds for every agent of yours, whatever the repository. What you save for one repository is under **Saved settings**, beside its name in the Factory's list of repositories.
 
 ### Where each choice lives
 
@@ -11,7 +11,7 @@ Three places choose what runs, each saving as soon as you change it:
 - **Settings → Models** has two choices. **Builds with** sets the agent, model and effort. **Plans & reviews with** sets the Windlass model and effort for planning and summaries, and for the review of what Windlass builds. Work another agent builds is reviewed by that agent, on the model it builds with; its approval never merges on its own. **Same as building** uses the usual Windlass model.
 - **A repository's Overrides**: a different place, build agent, planning model or hosted sandbox for that repository only.
 
-An item's own choice comes first, then the repository's, then yours, then the deployment's. The composer, the **New work item** form and each part of a plan show one line of what will run and where it comes from, for example "nas · Codex · Astra — your default", with **Change** for that item only.
+An item's own choice comes first, then the repository's, then yours, then the deployment's. The composer and each part of a plan show one line of what will run and where it comes from, for example "nas · Codex · Astra — your default", with **Change** for that item only.
 
 ### Connections
 
@@ -194,7 +194,7 @@ A **hosted minute** is one minute of a Medium sandbox on the platform (2 vCPU, 4
 | Past the included minutes | Hosted agents stop until the month resets | Monthly Pro bills $0.006 a minute up to your spend cap. Yearly Pro stops at 1,800 minutes a month. |
 
 - **Reset dates.** Free resets at 00:00 UTC on the first of the month. Pro starts when your subscription starts. Monthly Pro resets at the end of your billing period. Yearly Pro resets on each monthly anniversary, on the last day of a shorter month. Settings shows your next reset.
-- **Near the limit** the Agents page shows how many of your minutes you've used. **At the limit** hosted agents can't start, and a running turn stops when the time it holds is over, with its files kept. Agents on your own machines keep running.
+- **Near the limit** the Factory shows how many of your minutes you've used. **At the limit** hosted agents can't start, and a running turn stops when the time it holds is over, with its files kept. Agents on your own machines keep running.
 - **Spend cap.** On monthly Pro, minutes past the included 1,800 are billed at $0.006 each, up to the cap. The cap starts at $20 per billing period. Set it lower under **Spend cap**, or to $0 for no overage. At the cap hosted agents stop until the period resets, so you're never billed past it.
 - **Yearly Pro** has no overage or spend cap. Switch to monthly Pro for overage.
 - **Upgrade** opens the payment provider's checkout. Choose **Monthly** or **Yearly** on the **Plans** page first. Pro's limits apply as soon as the payment goes through.
@@ -209,7 +209,7 @@ Without plans, the platform's operator sets your limits, and **Usage** shows the
 
 ## Repository settings
 
-Choose a repository in the rail of **Agents**, then **Saved settings**. Sections such as **Checks** have a direct address, for example `/repositories/<id>/settings#checks`.
+Choose a repository in the Factory's rail, then **Saved settings**. Sections such as **Checks** have a direct address, for example `/repositories/<id>/settings#checks`.
 
 ### Overrides
 

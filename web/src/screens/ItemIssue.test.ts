@@ -14,10 +14,14 @@ import { href, parseRoute } from "../lib/router";
 import { filterItems } from "./Factory";
 import { AppProvider } from "../state/app";
 import { Item, useItem } from "./Item";
-import { RepositoryPane, useRepository } from "./Repository";
+import { Factory } from "./Factory";
 import { useItems } from "../state/items";
+import { useSessions } from "../state/hooks";
+import { useRepositoryStages } from "../state/repo-stages";
+
+/** What the app reads once for every page and hands the Factory (App.tsx): the agents, and no setups. */
+const useAppFeeds = () => ({ sessions: useSessions(), stages: useRepositoryStages(false, null) });
 import { ItemRow } from "../components/ItemRow";
-import { NO_FILTERS } from "../lib/workspace";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -113,18 +117,10 @@ describe("an item from a GitHub issue", () => {
 
 	it("links to its issue from its row in the work list, and a row from the web has no such link", async () => {
 		await render(() =>
-			createElement(RepositoryPane, {
-				page: useRepository(7101),
-				view: "items",
-				items: useItems(true),
-				filters: NO_FILTERS,
-				onFilters: () => undefined,
-				machines: [],
-			}),
+			createElement(Factory, { filters: { repository: 7101 }, items: useItems(true), ...useAppFeeds() }),
 		);
-		const section = host.querySelector("section[aria-labelledby='repo-items']") as HTMLElement;
 		const rowOf = (item: ItemSummary) =>
-			[...section.querySelectorAll("li.item-row")].find(row =>
+			[...host.querySelectorAll("li.item-row")].find(row =>
 				row.querySelector(".agent-title")?.textContent?.startsWith(item.title),
 			) as HTMLElement;
 		for (const item of [fromIssue(false), fromIssue(true)]) {
@@ -242,14 +238,7 @@ describe.each([
 
 	it("links its row to the issue and flags the outside author", async () => {
 		await render(() =>
-			createElement(RepositoryPane, {
-				page: useRepository(7101),
-				view: "items",
-				items: useItems(true),
-				filters: NO_FILTERS,
-				onFilters: () => undefined,
-				machines: [],
-			}),
+			createElement(Factory, { filters: { repository: 7101 }, items: useItems(true), ...useAppFeeds() }),
 		);
 		const link = [...host.querySelectorAll("li.item-row a")].find(one => one.textContent === key) as HTMLAnchorElement;
 		expect(link.getAttribute("href")).toBe(url);

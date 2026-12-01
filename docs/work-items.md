@@ -10,7 +10,7 @@ person to check and which the verdict lists. Each item has an agent session of i
 user's other agents, that only the item's steps send prompts to ("This agent works for a work item, whose
 steps send its prompts. Answer the item, or send its work back with a note.") and that cannot be deleted
 while the item has it; the item is cancelled instead, and the agent and what it did stay readable. An
-item is filed from the Factory page, on its repository's Work view ("New work item…"), from a GitHub issue
+item is filed from the Factory page (the home, with "Work item" chosen above the field), from a GitHub issue
 (where the deployment has a webhook), from a mapped Linear issue, by a [schedule](#schedules), through the API
 below or by another system's post to a [webhook](#webhooks), and has a page
 of its own (`/items/<id>`) with its step, its log, its verdicts and its cost. The home screen lists, under

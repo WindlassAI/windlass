@@ -1,6 +1,6 @@
 ## The start composer
 
-You start an agent from the field at the top of **Agents**, the home page. With a repository chosen in the rail, the field launches on that repository. The prompt comes first. Type what the agent should do in **What should an agent do?**, then adjust the choices under the field if you need to.
+You start an agent from the field at the top of the **Factory**, the home page, with **Agent** chosen above it. With a repository chosen in the rail, the field launches on that repository. The prompt comes first. Type what the agent should do in **What should an agent do?**, then adjust the choices under the field if you need to.
 
 - Press <kbd>Enter</kbd> or choose **Launch** to create the agent and send the prompt.
 - Press <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line.

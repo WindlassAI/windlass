@@ -1685,7 +1685,7 @@ export function Item({ page }: { page: ItemPage }) {
 						<a
 							{...(repository.provider === "gitlab"
 								? { href: repository.url, target: "_blank", rel: "noreferrer" }
-								: linkProps({ name: "repository", id: repository.id }))}
+								: linkProps({ name: "factory", repository: repository.id }))}
 						>
 							{repository.owner}/{repository.name}
 						</a>{" "}

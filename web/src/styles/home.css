@@ -14,9 +14,7 @@
 	gap: 14px 32px;
 	flex-wrap: wrap;
 }
-.home-title {
-	min-width: 0;
-}
+
 .home-head .display {
 	font-size: var(--text-24);
 	font-weight: var(--weight-strong);
@@ -38,30 +36,6 @@
 	font-weight: var(--weight-medium);
 	color: var(--ink-dim);
 	font-variant-numeric: tabular-nums;
-}
-.home-fact {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-}
-.home-fact::before {
-	content: "";
-	width: 6px;
-	height: 6px;
-	border-radius: 50%;
-	background: var(--line-field);
-}
-.home-fact-working {
-	color: var(--accent-text);
-}
-.home-fact-working::before {
-	background: var(--accent);
-}
-.home-fact-needs {
-	color: var(--needs);
-}
-.home-fact-needs::before {
-	background: var(--needs);
 }
 
 /* Who is signed in, quieter than the facts: one line, in the faint ink. */
@@ -88,54 +62,6 @@
 	height: 5px;
 	border-radius: 50%;
 	background: var(--ok);
-}
-
-/* The day's sandbox time: words, a small meter, the sandboxes kept. The whole of it leads to Usage. */
-.home-usage {
-	display: inline-flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 6px 10px;
-	margin-bottom: 1px;
-	padding: 4px 8px;
-	margin-right: -8px;
-	border-radius: var(--r-item);
-	font-size: var(--text-12);
-	color: var(--ink-faint);
-	text-decoration: none;
-	transition: background-color var(--dur-hover) var(--ease), color var(--dur-hover) var(--ease);
-}
-.home-usage:hover {
-	background: var(--bg-hover);
-	color: var(--ink-dim);
-}
-.home-usage strong {
-	font-weight: var(--weight-medium);
-	color: var(--ink-dim);
-	font-variant-numeric: tabular-nums;
-}
-.home-meter {
-	position: relative;
-	width: 72px;
-	height: 4px;
-	border-radius: 2px;
-	background: var(--bg-active);
-	overflow: hidden;
-}
-.home-meter-fill {
-	position: absolute;
-	inset: 0 auto 0 0;
-	border-radius: 2px;
-	background: var(--ink-dim);
-	transition: width 400ms var(--ease-out);
-}
-.home-usage-warn,
-.home-usage-warn strong,
-.home-usage-full {
-	color: var(--warn);
-}
-.home-usage-warn .home-meter-fill {
-	background: var(--warn);
 }
 
 .home > .callout {
@@ -276,48 +202,6 @@
 .agent-rename .field-note {
 	flex-basis: 100%;
 	margin: 0;
-}
-
-/* ---- the groups, on Home: a quiet sans head over a ruled list ----------------------------------- */
-
-.home-agents .agent-group {
-	margin-top: 30px;
-}
-.home-agents .agent-group-head {
-	align-items: center;
-	padding: 0 2px 8px;
-	border-bottom: 1px solid var(--line);
-	font-family: var(--font-text);
-	font-size: 0.78125rem;
-}
-.home-agents .agent-group-name {
-	display: inline-flex;
-	align-items: center;
-	font-weight: var(--weight-medium);
-	color: var(--ink-dim);
-}
-.home-agents .agent-group-name::before {
-	/* The repository's glyph, as the composer's repository pill has it. */
-	content: "";
-	flex: none;
-	width: 13px;
-	height: 13px;
-	margin-right: 7px;
-	background: currentColor;
-	opacity: 0.55;
-	-webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 12.5v-9A1.5 1.5 0 0 1 5 2h7.5v10H5a1.5 1.5 0 0 0-1.5 1.5A1.5 1.5 0 0 0 5 15h7.5'/%3E%3C/svg%3E") center / contain no-repeat;
-	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 12.5v-9A1.5 1.5 0 0 1 5 2h7.5v10H5a1.5 1.5 0 0 0-1.5 1.5A1.5 1.5 0 0 0 5 15h7.5'/%3E%3C/svg%3E") center / contain no-repeat;
-}
-.home-agents a.agent-group-name:hover {
-	color: var(--ink);
-	text-decoration: none;
-}
-.home-agents .agent-group-owner {
-	color: var(--ink-faint);
-}
-.home-agents .agent-group-count {
-	font-family: var(--font-mono);
-	font-size: var(--text-11);
 }
 
 /* ---- Needs you: one amber card, the lamp left on ---------------------------------------------------- */
@@ -857,9 +741,7 @@
 		align-items: stretch;
 		gap: 10px;
 	}
-	.home-usage {
-		margin: 0 -8px;
-	}
+
 	.needs {
 		margin-top: 22px;
 	}
@@ -904,27 +786,5 @@
 		margin-top: -2px;
 	}
 
-	/*
-	 * The composer docks at the foot of the screen, under the thumb, as a chat's does: last in the
-	 * page's column, held to the bottom while the list scrolls under it.
-	 */
-	.home-agents {
-		display: flex;
-		flex-direction: column;
-		padding-bottom: 0;
-	}
-	.home-agents > .home-start {
-		order: 50;
-		position: sticky;
-		bottom: 0;
-		z-index: 5;
-		margin: 18px calc(-1 * var(--gutter)) 0;
-		padding: 18px var(--gutter) calc(12px + env(safe-area-inset-bottom));
-		/* Solid from the composer's first line (its limit line included) down; the fade only in the padding above it. */
-		background: linear-gradient(to top, var(--bg) calc(100% - 18px), transparent);
-	}
-	.home-agents > .home-saved {
-		order: 40;
-	}
 }
 

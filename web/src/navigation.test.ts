@@ -82,37 +82,30 @@ describe("missing pages", () => {
 	it("links a missing work item to the Factory and can go back to the previous page", async () => {
 		await open("/machines");
 		act(() => navigate({ name: "item", id: "missing" }));
-		await until(() => expect(links()).toEqual([["Go to the Factory", "/factory"]]));
+		await until(() => expect(links()).toEqual([["Go to the Factory", "/"]]));
 		act(() => button("Back")!.click());
 		await until(() => expect(location.pathname).toBe("/machines"));
 	});
 
-	it.each([true, false])("returns a deleted agent to its section (item agent: %s)", async itemAgent => {
+	it.each([true, false])("returns a deleted agent to the Factory (item agent: %s)", async itemAgent => {
 		const sessions = await client.user(auth).listSessions();
 		const agent = sessions.find(one => Boolean(one.item) === itemAgent)!;
 		await open("/agents/" + agent.id);
 		await until(() => expect(document.title).toContain(agent.title));
 		await act(async () => client.user(auth).deleteSession(agent.id));
-		await until(() =>
-			expect(links()).toEqual(itemAgent ? [["Go to the Factory", "/factory"]] : [["Go to Agents", "/"]]),
-		);
+		await until(() => expect(links()).toEqual([["Go to the Factory", "/"]]));
 	});
 
 	it("links to the Factory when an item's agent is already gone", async () => {
 		await open("/items/missing");
 		act(() => navigate({ name: "session", id: "s_1234" }));
-		await until(() => expect(links()).toEqual([["Go to the Factory", "/factory"]]));
+		await until(() => expect(links()).toEqual([["Go to the Factory", "/"]]));
 	});
 
-	it.each(["/unknown", "/agents/unknown"])("offers both sections at %s when the object is unknown", async path => {
+	it.each(["/unknown", "/agents/unknown"])("offers the Factory at %s when the object is unknown", async path => {
 		vi.spyOn(history, "length", "get").mockReturnValue(1);
 		await open(path);
-		await until(() =>
-			expect(links()).toEqual([
-				["Go to the Factory", "/factory"],
-				["Go to Agents", "/"],
-			]),
-		);
+		await until(() => expect(links()).toEqual([["Go to the Factory", "/"]]));
 		expect(button("Back")).toBeUndefined();
 	});
 });
@@ -149,7 +142,7 @@ describe("closing Add a machine", () => {
 
 describe("Open Windlass in Docs", () => {
 	it("keeps the last app address in the header and drawer across docs pages and a fresh render", async () => {
-		const path = "/factory?repository=7102&from=github&mock=1";
+		const path = "/?repository=7102&from=github&mock=1";
 		await open(path);
 		history.replaceState(history.state, "", path + "#work");
 		act(() => navigate({ name: "docs", slug: "" }));

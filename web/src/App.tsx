@@ -6,7 +6,7 @@ import { Mark } from "./components/Icons";
 import { BackLink, PageTrail } from "./components/Nav";
 import { TopBar } from "./components/TopBar";
 import { repoAddress } from "../../server/src/codehost/ref.js";
-import { accountTrail, factoryLabel, itemTrail, sectionOfPage } from "./lib/nav";
+import { accountTrail, factoryLabel, itemTrail } from "./lib/nav";
 import {
 	navigate,
 	pageFrom,
@@ -19,10 +19,9 @@ import {
 import { useTheme } from "./lib/theme";
 import { Factory } from "./screens/Factory";
 import { Item, useItem } from "./screens/Item";
-import { asking } from "./lib/items";
 import { useItems, type ItemsState } from "./state/items";
+import { useRepositoryStages, type RepositoryStages } from "./state/repo-stages";
 import { Machines } from "./screens/Machines";
-import { NewAgent } from "./screens/NewAgent";
 import { Session, SessionCrumb, useSessionMachine } from "./screens/Session";
 import { Connect } from "./screens/Connect";
 import { Connections } from "./screens/Connections";
@@ -30,10 +29,11 @@ import { Settings } from "./screens/Settings";
 import { Plans } from "./screens/Plans";
 import { LinkCallback, SignIn } from "./screens/SignIn";
 import { Usage } from "./screens/Usage";
-import { Workspace, type Selection } from "./screens/Workspace";
+import { RepositoryScreen } from "./screens/Repository";
 import { LANDING_TITLE } from "./site/content";
 import { useApp } from "./state/app";
-import { useSession } from "./state/hooks";
+import { useSession, useSessions, type SessionsState } from "./state/hooks";
+import { agentLanes, needsYou } from "./lib/agent-lanes";
 
 /** The public docs, in their own chunk: the app reaches them when one of its links leads there without a page load. */
 const DocsApp = lazy(() => import("./docs/Docs").then(module => ({ default: module.DocsApp })));
@@ -49,7 +49,7 @@ function useHidden(): boolean {
 	return hidden;
 }
 
-/** What every signed-in page's bar is given: the theme, and the Factory's needs-you count, read once for the whole app. */
+/** What every signed-in page's bar is given: the theme, and the Factory's needs-you count (`needsYou`), read once for the whole app. */
 type Bar = { theme: ReturnType<typeof useTheme>[0]; onToggleTheme(): void; asking: number };
 
 function SessionRoute({ sessionId, bar }: { sessionId: string; bar: Bar }) {
@@ -71,11 +71,9 @@ function SessionRoute({ sessionId, bar }: { sessionId: string; bar: Bar }) {
 		document.title = title ? `${mark}${title} · Windlass` : "Windlass";
 	}, [title, waiting, hidden]);
 	usePageLabel(title);
-	// Its section is known once its summary is: a work item's agent is the Factory's.
-	const section = state.summary ? sectionOfPage({ name: "session", id: sessionId }, Boolean(state.summary.item)) : null;
 	return (
 		<div className="app app-fixed">
-			<TopBar {...bar} current={section}>
+			<TopBar {...bar} current="factory">
 				<SessionCrumb
 					title={state.summary?.title ?? null}
 					status={state.summary?.status ?? null}
@@ -115,47 +113,61 @@ function ItemRoute({ itemId, bar }: { itemId: string; bar: Bar }) {
 	);
 }
 
-/**
- * The Agents home: everything, the agents on no repository, or one repository, chosen in its rail. A
- * repository's every view, its saved settings too, is part of Agents.
- */
-function WorkspaceRoute({ selection, items, bar }: { selection: Selection; items: ItemsState; bar: Bar }) {
-	useEffect(() => {
-		// A repository's side names itself in the title.
-		if (selection.kind !== "repository")
-			document.title = selection.kind === "none" ? "No repository · Agents · Windlass" : "Agents · Windlass";
-	}, [selection.kind]);
-	return (
-		<div className="app app-workspace">
-			<TopBar {...bar} current="agents" />
-			<Workspace selection={selection} items={items} />
-		</div>
-	);
-}
-
-/** The Factory page, its repository filter chosen in its rail. */
+/** The Factory, the app's home, its repository filter chosen in its rail. */
 function FactoryRoute({
 	route,
 	items,
+	sessions,
+	stages,
 	bar,
 }: {
 	route: Extract<Route, { name: "factory" }>;
 	items: ItemsState;
+	sessions: SessionsState;
+	stages: RepositoryStages;
 	bar: Bar;
 }) {
 	useEffect(() => {
 		document.title = `${bar.asking > 0 ? `(${bar.asking}) ` : ""}Factory · Windlass`;
 	}, [bar.asking]);
-	const repository =
-		route.repository === undefined
+	// The filtered repository's name, from its work items or the user's own agents on it.
+	const repositories = [
+		...(items.list ?? []).map(item => item.repository),
+		...(sessions.sessions ?? []).flatMap(session => (session.repository ? [session.repository] : [])),
+	];
+	const repository = route.none
+		? "No repository"
+		: route.repository === undefined
 			? null
-			: (items.list?.find(item => String(repoAddress(item.repository)) === String(route.repository))?.repository.name ??
-				null);
+			: (repositories.find(one => String(repoAddress(one)) === String(route.repository))?.name ?? null);
 	usePageLabel(factoryLabel(repository));
 	return (
 		<div className="app app-workspace">
 			<TopBar {...bar} current="factory" />
-			<Factory filters={{ repository: route.repository, from: route.from }} items={items} />
+			<Factory
+				filters={{ repository: route.repository, none: route.none, from: route.from }}
+				items={items}
+				sessions={sessions}
+				stages={stages}
+			/>
+		</div>
+	);
+}
+
+/** A repository's open pull requests or saved settings, under its head, with the way back to the Factory filtered to it. */
+function RepositoryRoute({
+	route,
+	items,
+	bar,
+}: {
+	route: Extract<Route, { name: "repository" }>;
+	items: ItemsState;
+	bar: Bar;
+}) {
+	return (
+		<div className="app">
+			<TopBar {...bar} current="factory" />
+			<RepositoryScreen key={route.id} id={route.id} view={route.view} items={items} />
 		</div>
 	);
 }
@@ -164,10 +176,13 @@ export function App() {
 	const route = useRoute();
 	const { auth, platform } = useApp();
 	const [theme, toggleTheme] = useTheme();
-	// The user's work items, read once for every page: the bar's needs-you count on each, the Agents home and the Factory.
+	// The user's work items, agents and setups, read once for every page: the bar's needs-you count on each, and the Factory.
 	const offered = Boolean(platform.info?.items);
 	const items = useItems(offered && auth !== null);
-	const bar: Bar = { theme, onToggleTheme: toggleTheme, asking: offered ? asking(items.list ?? []).length : 0 };
+	const sessions = useSessions();
+	const stages = useRepositoryStages(Boolean(platform.info?.repoSetup), sessions.sessions);
+	const asking = needsYou(offered ? (items.list ?? []) : [], agentLanes(sessions.sessions, {}), stages.list ?? []);
+	const bar: Bar = { theme, onToggleTheme: toggleTheme, asking };
 
 	useEffect(() => {
 		if (route.name === "docs") return;
@@ -176,11 +191,8 @@ export function App() {
 		return () => window.removeEventListener("pagehide", rememberAppPage);
 	}, [route]);
 
-	// Home is the landing page for someone who is not signed in, so it is the one list that does not send them to sign in.
+	// The Factory is the landing page for someone who is not signed in, so it is the one list that does not send them to sign in.
 	const needsAuth =
-		(route.name === "home" && route.scope === "none") ||
-		route.name === "factory" ||
-		route.name === "new" ||
 		route.name === "usage" ||
 		route.name === "settings" ||
 		route.name === "plans" ||
@@ -193,14 +205,7 @@ export function App() {
 	/** A deployment that does not offer machines has no such page. While its information loads, the page says it is loading. */
 	const noMachines = route.name === "machines" && auth !== null && platform.info !== null && !platform.info.machines;
 	/** Nor one that does not offer work items an item's page. */
-	const noItems =
-		(route.name === "item" || route.name === "factory") &&
-		auth !== null &&
-		platform.info !== null &&
-		!platform.info.items;
-	/** The repository chosen in the Agents home: its own address, or the address that once launched a new agent on it. */
-	const repositoryId =
-		route.name === "repository" ? route.id : route.name === "new" ? (route.repository ?? null) : null;
+	const noItems = route.name === "item" && auth !== null && platform.info !== null && !platform.info.items;
 	useEffect(() => {
 		if (!needsAuth || auth) return;
 		// The connect page is opened by a terminal; after signing in, the visitor comes back to its code.
@@ -211,11 +216,7 @@ export function App() {
 	useEffect(() => {
 		if (route.name === "docs") return;
 		if (
-			(route.name !== "session" &&
-				route.name !== "item" &&
-				route.name !== "home" &&
-				route.name !== "factory" &&
-				repositoryId === null) ||
+			(route.name !== "session" && route.name !== "item" && route.name !== "factory" && route.name !== "repository") ||
 			noItems
 		)
 			document.title =
@@ -233,15 +234,11 @@ export function App() {
 										? "Plans · Windlass"
 										: route.name === "machines"
 											? "Machines · Windlass"
-											: route.name === "connections"
-												? "Connections · Windlass"
-												: route.name === "new"
-													? "New agent · Windlass"
-													: "Agents · Windlass";
-	}, [route.name, repositoryId, noMachines, noItems]);
+											: "Connections · Windlass";
+	}, [route.name, noMachines, noItems]);
 
 	useEffect(() => {
-		if (route.name === "home" && !auth) document.title = LANDING_TITLE;
+		if (route.name === "factory" && !auth) document.title = LANDING_TITLE;
 	}, [route.name, auth]);
 
 	// Open to everyone, signed in or not.
@@ -261,13 +258,13 @@ export function App() {
 					<Mark size={56} />
 					<p className="eyebrow">404</p>
 					<h1 className="display display-small">Nothing at this address</h1>
-					<MissingPageLinks section={!auth ? "signin" : platform.info?.items ? "both" : "home"} />
+					<MissingPageLinks section={!auth ? "signin" : "factory"} />
 				</main>
 			</div>
 		);
 	}
 
-	if (route.name === "home" && !auth) return <SignIn theme={theme} onToggleTheme={toggleTheme} />;
+	if (route.name === "factory" && !auth) return <SignIn theme={theme} onToggleTheme={toggleTheme} />;
 
 	if (route.name === "signin" || !auth) {
 		// While the redirect above is on its way, the sign-in screen is the right thing to show.
@@ -281,28 +278,7 @@ export function App() {
 
 	if (route.name === "item") return <ItemRoute key={route.id} itemId={route.id} bar={bar} />;
 
-	if (repositoryId !== null)
-		return (
-			<WorkspaceRoute
-				selection={{
-					kind: "repository",
-					id: repositoryId,
-					view: route.name === "repository" ? route.view : undefined,
-					launching: route.name === "new",
-				}}
-				items={items}
-				bar={bar}
-			/>
-		);
-
-	if (route.name === "home")
-		return (
-			<WorkspaceRoute
-				selection={route.scope === "none" ? { kind: "none" } : { kind: "everything" }}
-				items={items}
-				bar={bar}
-			/>
-		);
+	if (route.name === "repository") return <RepositoryRoute route={route} items={items} bar={bar} />;
 
 	if (route.name === "usage") {
 		return (
@@ -360,12 +336,5 @@ export function App() {
 		);
 	}
 
-	if (route.name === "factory") return <FactoryRoute route={route} items={items} bar={bar} />;
-
-	return (
-		<div className="app">
-			<TopBar {...bar} current="agents" />
-			<NewAgent />
-		</div>
-	);
+	return <FactoryRoute route={route} items={items} sessions={sessions} stages={stages} bar={bar} />;
 }
