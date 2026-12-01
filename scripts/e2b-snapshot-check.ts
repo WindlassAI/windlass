@@ -409,7 +409,15 @@ async function fakeChecks() {
 	});
 
 	await section("what the save refuses", async () => {
-		for (const answer of ["refused staging", "refused data", "refused token", "refused git-config", "refused scan"]) {
+		for (const answer of [
+			"refused staging",
+			"refused data",
+			"refused token",
+			"refused git-config",
+			"refused scan",
+			"refused sign-in",
+			"refused key",
+		]) {
 			const w = world();
 			w.state.audit = answer;
 			const { ok } = await w.saved("u1");
@@ -542,6 +550,17 @@ async function fakeChecks() {
 				"git credentials and extra headers",
 				AUDIT_SCRIPT.includes("extraheader") && AUDIT_SCRIPT.includes(".git-credentials"),
 			],
+			[
+				"every agent's sign-in file (Claude Code, Codex, OpenCode)",
+				[
+					"/home/agent/.claude/.credentials.json",
+					"/home/agent/.claude.json",
+					"/home/agent/.codex/auth.json",
+					"/opt/wlp-codex/home/auth.json",
+					"/home/agent/.local/share/opencode/auth.json",
+				].every(path => AUDIT_SCRIPT.includes(path)),
+			],
+			["Anthropic and OpenAI keys in the agents' homes", AUDIT_SCRIPT.includes("sk-(ant-|proj-)?")],
 			["a flush to disk last", AUDIT_SCRIPT.trim().split("\n").slice(-3).join(" ").includes("sync")],
 		] as const)
 			expect(`it covers ${what}`, found);

@@ -615,11 +615,17 @@ place only.
 
 **Every agent.** Windlass, Claude Code, Codex and OpenCode each run on their own image (the agents' images are the
 sandbox image with the agent added, `sandbox/harness/`), so a prepared image serves one agent only. A build runs no
-agent turn, but it is made on the image of the agent of the repository's latest session at the place, and the record
-keeps that agent (`harness`) beside the screenshots variant and the size: only that agent's sessions start from it,
-and another agent's start cold without marking it stale. The snapshot key holds the agent through its base image
-(Docker's image ID, E2B's per-agent template). A runner makes and saves an agent's prepared image only once it names
-the `harness-snapshots` capability; on an older runner an agent's build ends with "could not be saved here".
+agent turn and calls no model, so nothing has to pay for it, whatever its agent. It is made on the image of the agent of
+the repository's latest own session at the place: a person's session or an item's builder, never the plan critic, the
+reviewer, repository setup or a demo account's. Where the place cannot build for that agent (hosted without the
+platform model relay, or a runner that does not name the `harness-snapshots` capability or offer the agent), the build
+is Windlass's, before any setup runs. The record keeps the agent (`harness`) beside the screenshots variant and the
+size: only that agent's sessions start from it, and another agent's start cold without marking it stale. A cold start
+of the person's own work with another agent asks for one build for it once the ready one is a day old
+(`AGENT_SWITCH_MS`), so two agents used in turn switch the environment at most once a day. The snapshot key holds the
+agent through its base image (Docker's image ID, E2B's per-agent template). Before a save, E2B's disk check and Docker
+both refuse a sandbox holding an agent's sign-in file or an Anthropic or OpenAI key in the agents' homes
+(`AGENT_SECRETS_CHECK`).
 
 **What a runner needs.** Builds use only what runners already do. A runner that names the `environment-image`
 capability also says in a connect which image the sandbox was made from (`image`), which the record then shows

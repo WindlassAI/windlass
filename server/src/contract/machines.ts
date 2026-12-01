@@ -93,6 +93,8 @@ export interface MachineSummary extends Partial<MachineDetails> {
 	/** With `egress` restricted: how many public hosts the owner's list allows. Absent: any public host. */
 	egressDomains?: number;
 	claudeRelay?: true;
+	/** Its runner makes and saves prepared images of agent sandboxes too (runner `harness-snapshots`). */
+	harnessSnapshots?: true;
 	/**
 	 * `signInReason`: with `signIn` "unknown", why the runner could not check the sign-in (runner 0.3.4 and later).
 	 * `machineSignIns`: the providers the machine's own sign-in serves. `platformKeys`: the Settings keys its turns

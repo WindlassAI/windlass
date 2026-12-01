@@ -4,6 +4,7 @@ import { mirrorOwner, mirrorSlot } from "./git-mirrors.js";
 import { MIRROR_ROOT, MIRROR_VOLUME, snapshotLimits, type StoreLimits } from "./store-limits.js";
 import { docker, LABEL, DATA_DIR, NO_LOGS, randomId } from "./docker.js";
 import {
+	AGENT_SECRETS_CHECK,
 	DEFERRED_INPUTS,
 	digest,
 	HASH,
@@ -71,6 +72,24 @@ export async function relieveDiskPressure<T extends { used: number }>(
 		await retire(row);
 	}
 	return (await available()) >= floor;
+}
+
+/**
+ * The environment a container made from `image` holds, sorted: `docker run -e` replaces an image variable of the
+ * same name (Codex's INITIAL_AGENT_MODE) rather than adding a second one.
+ */
+export function containerEnv(image: readonly string[], network: Record<string, string>, agent: readonly string[]) {
+	const env = new Map<string, string>();
+	for (const entry of [...image, ...Object.entries(network).map(([k, v]) => k + "=" + v), ...agent])
+		env.set(entry.slice(0, entry.indexOf("=")), entry);
+	return [...env.values()].sort();
+}
+
+/** Whether the container holds an agent's sign-in file or a model key (`AGENT_SECRETS_CHECK`), or cannot be checked. */
+export async function holdsAgentSecrets(container: string): Promise<boolean> {
+	const script = [...AGENT_SECRETS_CHECK, "echo ok"].join("\n");
+	const result = await docker(["exec", "--user", "root", container, "/bin/sh", "-c", script], { timeoutMs: 90_000 });
+	return result.code !== 0 || result.stdout.trim().split("\n").pop() !== "ok";
 }
 
 async function hasTransportStaging(container: string) {
@@ -388,7 +407,13 @@ export class DockerSnapshots {
 	}
 
 	/** `agentEnv`: what a harness container is started with beyond the image's and the network's environment. */
-	async save(container: string, uid: string, profile: string, source: SnapshotSource, agentEnv: string[] = []) {
+	async save(
+		container: string,
+		uid: string,
+		profile: string,
+		source: SnapshotSource,
+		agentEnv: readonly string[] = [],
+	) {
 		if (
 			!valid(source) ||
 			!SHA.test(source.commit) ||
@@ -448,14 +473,10 @@ export class DockerSnapshots {
 					variantLabel,
 					...(harness ? [LABEL + ".harness", LABEL + ".relay-session"] : []),
 				]);
-				const env = [
-					...base.Config.Env,
-					...Object.entries(this.network?.env ?? {}).map(([k, v]) => k + "=" + v),
-					...agentEnv,
-				];
+				const env = containerEnv(base.Config.Env, this.network?.env ?? {}, agentEnv);
 				if (
 					Object.keys(labels).some(k => !allowed.has(k)) ||
-					JSON.stringify([...box.Config.Env].sort()) !== JSON.stringify(env.sort())
+					JSON.stringify([...box.Config.Env].sort()) !== JSON.stringify(env)
 				)
 					return false;
 				const marker = this.namespace + "-refused-" + key;
@@ -488,6 +509,7 @@ export class DockerSnapshots {
 							timeoutMs: 30_000,
 						});
 				}
+				if (await holdsAgentSecrets(box.Id)) return false;
 				await docker(["pause", box.Id], { check: true });
 				try {
 					// Freeze background setup processes across the final diff, size check and commit.

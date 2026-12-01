@@ -41,7 +41,7 @@ import {
 	randomId,
 } from "./docker.js";
 import { commonRunFlags, resourceFlags, profileFor } from "./profiles.js";
-import { CODEX_MODE, currentProfile } from "../contract/profiles.js";
+import { currentProfile } from "../contract/profiles.js";
 import {
 	type Answer,
 	type InternalExecResult,
@@ -569,8 +569,8 @@ export type DockerSandboxOptions = {
 );
 
 /** What a harness container's environment holds beyond its image's and the network's (`docker run -e`). */
-function harnessEnv(harness: string | undefined): string[] {
-	return harness === "codex" ? ["INITIAL_AGENT_MODE=" + CODEX_MODE.id] : [];
+function harnessEnv(harness: string | undefined): readonly string[] {
+	return machineHarness(harness)?.containerEnv ?? [];
 }
 
 export class DockerSandboxes implements Sandboxes {

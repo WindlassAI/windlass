@@ -547,6 +547,19 @@ test("the ChatGPT sign-in pays for Windlass where the user may pay with it: laun
 	assert.ok("decision" in approve());
 });
 
+test("work that calls no model (an environment build) is not refused for what pays, only for where it can run", () => {
+	const unpaid: Credentials = { chatgpt: false, keys: [] };
+	const build = (agent: HarnessId, place: Ask["place"]) =>
+		cell(availability({ agent, role: "session", place, credentials: unpaid, repo: true, paid: false }));
+	assert.equal(
+		cell(availability({ agent: "claude", role: "session", place: hosted, credentials: unpaid })),
+		"nothing_pays",
+	);
+	assert.equal(build("claude", hosted), "yes");
+	assert.equal(build("windlass", hosted), "yes");
+	assert.equal(build("claude", { ...hosted, profile: profile("e2b-open") }), "no_relay");
+});
+
 test("it names the place's profile, else says why not", () => {
 	const quick = (agent: HarnessId, machine: MachineSummary) =>
 		availability({ agent, role: "quick", place: on(machine), credentials: everything });

@@ -26,6 +26,7 @@ import type {
 } from "../contract.js";
 import { resolveRun, type RunSettings } from "../factory/resolve-run.js";
 import { machineLabel } from "../contract.js";
+import { machineHarness } from "../sandbox/harnesses.js";
 import {
 	afterChange,
 	afterPush,
@@ -66,6 +67,10 @@ export interface SavedInputs {
 	deployment?: RunSettings;
 	/** Hosted's one profile, where a sandbox can be made in it now. */
 	hosted?: SandboxProfileId;
+	/** Hosted runs Claude Code, Codex and OpenCode too (the deployment has the platform model relay). */
+	hostedAgents: boolean;
+	/** A demo account: its sessions run a scripted model, so their agent picks no build. */
+	demo: boolean;
 	label: string;
 }
 
@@ -228,14 +233,39 @@ async function rearm(host: EnvironmentHost): Promise<void> {
 	if (wake !== null) await host.arm(Math.max(wake, host.now()));
 }
 
-/** The build is made like the repository's latest session at the place: its agent's image, and its screenshots variant. */
+/** A minimum time between builds for different agents at one place, so two agents in turn do not rebuild it each switch. */
+export const AGENT_SWITCH_MS = 24 * 3_600_000;
+
+/**
+ * Whether a session's agent may choose what the environment is built for: the person's own sessions and an item's
+ * builder, not the plan critic (always Windlass), the reviewer, repository setup or a build.
+ */
+export function choosesAgent(s: Pick<SessionSummary, "environmentBuild" | "readiness" | "item">): boolean {
+	return !s.environmentBuild && !s.readiness && !s.item?.planCritic && s.item?.role !== "reviewer";
+}
+
+/**
+ * Whether an agent's build can run and be saved at the place: Windlass's anywhere; another agent's hosted where the
+ * deployment runs agents, and on a machine whose runner offers it and saves its prepared images.
+ */
+function buildable(harness: HarnessId, place: EnvironmentPlace, saved: SavedInputs, machine?: MachineSummary): boolean {
+	if (!machineHarness(harness)) return true;
+	if (place === HOSTED) return saved.hostedAgents;
+	return !!machine?.harnessSnapshots && !!machine.harnesses?.some(h => h.id === harness);
+}
+
+/**
+ * The build is made like the repository's latest own session at the place: its agent's image, and its screenshots
+ * variant. An agent the place cannot build for gets Windlass's, rather than a build that is refused again and again.
+ */
 async function buildSandbox(host: EnvironmentHost, project: string, place: EnvironmentPlace, saved: SavedInputs) {
 	const latest = host
 		.sessions()
-		.filter(s => !s.environmentBuild && String(s.repository?.id ?? "") === repoOf(project) && placeOf(s) === place)
+		.filter(s => choosesAgent(s) && String(s.repository?.id ?? "") === repoOf(project) && placeOf(s) === place)
 		.sort((a, b) => b.updatedAt - a.updatedAt)[0];
 	const allowed = config.factory.screenshots && saved.defaults.screenshots;
-	const machine = place !== HOSTED && (await host.machines()).find(m => m.machineId === place);
+	const machine = place !== HOSTED ? (await host.machines()).find(m => m.machineId === place) : undefined;
+	const wanted = saved.demo ? "windlass" : (latest?.harness ?? "windlass");
 	const deployment = saved.deployment ?? {};
 	const run = resolveRun(
 		{
@@ -252,7 +282,7 @@ async function buildSandbox(host: EnvironmentHost, project: string, place: Envir
 	if (!profile) return null;
 	return {
 		profile,
-		harness: latest?.harness ?? "windlass",
+		harness: buildable(wanted, place, saved, machine) ? wanted : "windlass",
 		screenshots: latest ? itemScreenshots(latest.item, latest.harness, allowed) : allowed,
 		...(place === HOSTED && (run.sources.size !== "deployment" || deployment.hostedSize) && { hostedSize: run.size }),
 	};
@@ -498,12 +528,17 @@ export async function nudge(
 	place: EnvironmentPlace,
 	kind: "missed" | "cold",
 	image: SessionImage,
+	ownWork = true,
 ): Promise<void> {
 	const saved = await host.saved(project);
 	if (unavailable(host, saved)) return;
 	const row = await rowFor(host, project, place);
 	// Another agent, image variant or hosted size starts cold and leaves the ready build available to matching sessions.
-	if (row.ready && !matchesImage(row.ready, place, image)) return;
+	if (row.ready && !matchesImage(row.ready, place, image)) {
+		if (kind === "cold" && ownWork && matchesImage(row.ready, place, { ...image, harness: row.ready.harness }))
+			await switchAgent(host, row, saved, image.harness);
+		return;
+	}
 	if (kind === "missed") {
 		if (!row.ready || row.stale !== null) return;
 		await writeEnvironment(host.db, {
@@ -527,6 +562,22 @@ export async function nudge(
 			return;
 		await writeEnvironment(host.db, { ...row, dueAt: host.now() + 60_000, dueTrigger: "first_use" });
 	}
+	await rearm(host);
+}
+
+/**
+ * A cold start of the person's own work with another agent than the ready build's: one build for that agent, when
+ * the ready one was validated more than AGENT_SWITCH_MS ago, so two agents used in turn switch it at most once a day.
+ */
+async function switchAgent(host: EnvironmentHost, row: EnvironmentRow, saved: SavedInputs, harness: HarnessId) {
+	const ready = row.ready!;
+	if (row.session !== null || row.dueAt !== null || saved.demo) return;
+	if (host.now() - (ready.finishedAt ?? ready.startedAt) < AGENT_SWITCH_MS) return;
+	if (row.attempt && row.attempt.startedAt > ready.startedAt && (row.attempt.failure || row.attempt.interrupted))
+		return;
+	const machine = row.place === HOSTED ? undefined : (await host.machines()).find(m => m.machineId === row.place);
+	if (!buildable(harness, row.place, saved, machine)) return;
+	await writeEnvironment(host.db, { ...row, dueAt: host.now() + 60_000, dueTrigger: "first_use" });
 	await rearm(host);
 }
 

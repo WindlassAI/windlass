@@ -93,9 +93,6 @@
 	"server/src/sandbox/profiles.ts": {
 		"harness !== \"windlass\"": 1
 	},
-	"server/src/sandbox/sandboxes.ts": {
-		"harness === \"codex\"": 1
-	},
 	"server/src/sandbox/token-file.ts": {
 		"key.harness === \"windlass\"": 1
 	},

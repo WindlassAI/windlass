@@ -347,6 +347,7 @@ import {
 	environmentsView,
 	forgetEnvironments,
 	nudge as environmentNudge,
+	choosesAgent,
 	pushed as environmentPushed,
 	rebuild as rebuildEnvironments,
 	saveSchedule,
@@ -1480,8 +1481,9 @@ async function makeSession(
 			throw new UserError(HOSTED_OFFLINE_REPOSITORY, { code: "bad_input" });
 		const offered = machine?.harnesses?.find(entry => entry.id === harness);
 		// A hosted agent's own model list comes from the checks of the plans and keys that can pay for it (`hostedCatalog`).
+		// A build calls no model, so it reads none.
 		const credentials =
-			place.kind === "hosted" && caps.models === "harness" ? (await connections()).credentials : undefined;
+			place.kind === "hosted" && caps.models === "harness" && !build ? (await connections()).credentials : undefined;
 		// Connections → Pay with: launch applies the choice the turn will (`payerUnder`), on Hosted and on a machine.
 		const payWith = acp && !profile.demo ? (await connections()).payWith : undefined;
 		// On a machine the listing says what pays (`listedPaying`); a plan that stopped working is named as the cause.
@@ -1512,6 +1514,8 @@ async function makeSession(
 					},
 			credentials: windlass ?? credentialsOf(credentials ?? stoppedPlans, payWith),
 			repo: false,
+			// A build calls no model, for any agent: nothing needs to pay for it.
+			paid: !build,
 		});
 		if (!verdict.ok) throw new UserError(refusalText(verdict), { code: REFUSAL_CODES[verdict.code] });
 		const itemSignIn = item && acp?.itemTokens === "sign-in" ? (machine ? offered?.method : "api-key") : undefined;
@@ -1992,6 +1996,8 @@ function environmentHost(c: EnvironmentCtx): EnvironmentHost {
 				secrets: n,
 				deployment,
 				...(sandboxes.profile().available && { hosted: sandboxes.profile().id }),
+				hostedAgents: sandboxes.profile().platformKeys === true,
+				demo: c.vars.profile?.demo === true,
 				account: await readAccountDefaults(c.db),
 				defaults: await readDefaults(c.db, project),
 				label: label?.label ?? project,
@@ -3680,11 +3686,18 @@ export const user = actor({
 			const project = sessionSetupKey(session);
 			if (!session || !project || session.environmentBuild || (kind !== "missed" && kind !== "cold")) return;
 			await changeEnvironments(c, host =>
-				environmentNudge(host, project, session.place.kind === "hosted" ? HOSTED : session.place.machineId, kind, {
-					harness: session.harness ?? "windlass",
-					hostedSize: session.hostedSize,
-					screenshots,
-				}),
+				environmentNudge(
+					host,
+					project,
+					session.place.kind === "hosted" ? HOSTED : session.place.machineId,
+					kind,
+					{
+						harness: session.harness ?? "windlass",
+						hostedSize: session.hostedSize,
+						screenshots,
+					},
+					choosesAgent(session),
+				),
 			);
 		},
 		internalEnvironmentPushed: async (c, repositoryId: GithubId): Promise<void> => {

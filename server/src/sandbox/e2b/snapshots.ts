@@ -71,6 +71,7 @@
 
 import type { SnapshotLimits } from "../hosted-settings.js";
 import {
+	AGENT_SECRETS_CHECK,
 	DEFERRED_INPUTS,
 	digest,
 	HASH,
@@ -145,6 +146,7 @@ export const AUDIT_SCRIPT = [
 	"if grep -qE '://[^/@[:space:]]+@' /workspace/.git/config 2>/dev/null; then echo \"refused remote\"; exit 0; fi",
 	"timeout 60 grep -rqIE --exclude-dir=.cache --exclude-dir=node_modules --exclude-dir=objects 'gh[opsu]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|wlpm1[._-][A-Za-z0-9_.-]{20,}' /workspace/.git /home/agent /tmp /var/tmp \"$data\" 2>/dev/null",
 	'case $? in 0) echo "refused token"; exit 0;; 124) echo "refused scan"; exit 0;; esac',
+	...AGENT_SECRETS_CHECK,
 	"sync",
 	"used=$(df -B1 --output=used / | tail -n 1 | tr -d ' ')",
 	'echo "ok $used"',

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { snapshotDeployment } from "../server/src/sandbox/snapshot-deployment.js";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import {
+	AGENT_SECRETS_CHECK,
 	canReuseSnapshot,
 	canSaveSnapshot,
 	dependencyHash,
@@ -17,6 +18,7 @@ import {
 import {
 	attemptLabel,
 	candidateLabel,
+	containerEnv,
 	DockerSnapshots,
 	evictions,
 	relieveDiskPressure,
@@ -76,6 +78,12 @@ assert.throws(() => hash([files[1], { ...files[0], mode: "120000" }]));
 assert.equal(canReuseSnapshot(true, 0), true);
 assert.equal(canReuseSnapshot(true, 1), false);
 assert.equal(canReuseSnapshot(false, 0), false);
+// Codex's image sets INITIAL_AGENT_MODE, which its container replaces: the save expects one value, the container's.
+assert.deepEqual(
+	containerEnv(["PATH=/bin", "INITIAL_AGENT_MODE=read-only"], { HTTP_PROXY: "http://p" }, ["INITIAL_AGENT_MODE=full"]),
+	["HTTP_PROXY=http://p", "INITIAL_AGENT_MODE=full", "PATH=/bin"],
+);
+assert.ok(AGENT_SECRETS_CHECK.join("\n").includes("/home/agent/.claude/.credentials.json"));
 assert.equal(canSaveSnapshot(undefined, 0, true, 30000), true);
 for (const eligible of [
 	canSaveSnapshot(undefined, 1, true, 30000),

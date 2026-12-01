@@ -20,6 +20,25 @@ export interface SnapshotSource extends SnapshotRequest {
 	created: number;
 }
 export const DEFERRED_INPUTS = "cold";
+/** Where an agent keeps its sign-in. No build signs one in; a prepared image holding any of them is never saved. */
+export const AGENT_SIGN_IN_FILES = [
+	"/home/agent/.claude/.credentials.json",
+	"/home/agent/.claude.json",
+	"/home/agent/.codex/auth.json",
+	"/opt/wlp-codex/home/auth.json",
+	"/home/agent/.local/share/opencode/auth.json",
+] as const;
+/** An Anthropic or OpenAI key (`sk-ant-…`, `sk-proj-…`, `sk-…`), for `grep -E`. */
+export const MODEL_KEY_PATTERN = "\\bsk-(ant-|proj-)?[A-Za-z0-9_-]{32,}";
+/**
+ * Shell lines run as root before a save: each prints `refused <what>` and exits when the sandbox holds an agent's
+ * sign-in file, or a model key in the agents' homes. Silent otherwise.
+ */
+export const AGENT_SECRETS_CHECK = [
+	`for f in ${AGENT_SIGN_IN_FILES.join(" ")}; do if [ -e "$f" ] || [ -L "$f" ]; then echo "refused sign-in"; exit 0; fi; done`,
+	`timeout 60 grep -rqIE --exclude-dir=.cache --exclude-dir=node_modules '${MODEL_KEY_PATTERN}' /home/agent /opt/wlp-codex/home 2>/dev/null`,
+	'case $? in 0) echo "refused key"; exit 0;; 124) echo "refused scan"; exit 0;; esac',
+];
 export const SNAPSHOT_MIN_SETUP_MS = 30_000;
 export const snapshotGeneration = (repo: string, savedAt: number | null, connectedAt: number) =>
 	digest([repo, savedAt, connectedAt]);

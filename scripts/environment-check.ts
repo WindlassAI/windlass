@@ -46,6 +46,7 @@ import {
 	buildResult,
 	environmentsView,
 	nudge,
+	AGENT_SWITCH_MS,
 	pushed,
 	rebuild,
 	sameSize,
@@ -334,7 +335,7 @@ interface Stand {
 	started: BuildRequest[];
 	removed: string[];
 	clock: { now: number };
-	saved: { command: string; checks: RepositoryCheck[]; secrets: number };
+	saved: { command: string; checks: RepositoryCheck[]; secrets: number; hostedAgents: boolean; demo: boolean };
 	refuse: string | null;
 	machines: MachineSummary[];
 	watched: string[];
@@ -343,7 +344,7 @@ interface Stand {
 function stand(): Stand {
 	const db = database();
 	const clock = { now: Date.UTC(2026, 10, 23, 12) };
-	const saved = { command: "npm ci", checks: CHECKS, secrets: 0 };
+	const saved = { command: "npm ci", checks: CHECKS, secrets: 0, hostedAgents: true, demo: false };
 	const started: BuildRequest[] = [],
 		removed: string[] = [],
 		watched: string[] = [];
@@ -769,6 +770,59 @@ async function run(): Promise<void> {
 		);
 		await nudge(s.host, PROJECT, HOSTED, "missed", WINDLASS);
 		expect("a miss for another agent leaves the build ready", (await prepared("claude"))?.usable === true);
+		const row = async () => (await readEnvironments(s.host.db, PROJECT)).find(r => r.place === HOSTED)!;
+		await nudge(s.host, PROJECT, HOSTED, "cold", WINDLASS);
+		expect("a cold start of another agent within a day of validation builds nothing", (await row()).dueAt === null);
+		s.clock.now += AGENT_SWITCH_MS;
+		await nudge(s.host, PROJECT, HOSTED, "cold", WINDLASS, false);
+		expect("nor does a reviewer's or plan critic's, a day later", (await row()).dueAt === null);
+		await nudge(s.host, PROJECT, HOSTED, "cold", WINDLASS);
+		expect(
+			"a day later, a cold start of the person's own work with another agent asks for one build",
+			(await row()).dueTrigger === "first_use",
+		);
+	}
+
+	// The agent comes from the person's own work, and from one the place can build for.
+	{
+		const s = stand();
+		const [own] = s.host.sessions();
+		own.harness = "claude";
+		s.host.sessions().push({
+			...own,
+			id: "s_critic",
+			harness: "windlass",
+			item: { id: "i_1", planCritic: true },
+			updatedAt: own.updatedAt + 1,
+		} as SessionSummary);
+		await rebuild(s.host, PROJECT, HOSTED);
+		expect("a later plan critic's Windlass does not choose the agent", s.started[0].harness === "claude", s.started);
+	}
+	{
+		const s = stand();
+		s.host.sessions()[0].harness = "claude";
+		s.saved.hostedAgents = false;
+		await rebuild(s.host, PROJECT, HOSTED);
+		expect("where hosted runs no agents, the build is Windlass's", s.started[0].harness === "windlass", s.started);
+	}
+	for (const harnessSnapshots of [false, true]) {
+		const s = stand();
+		s.host.sessions()[1].harness = "codex";
+		s.machines = [
+			{
+				...s.machines[0],
+				harnesses: [{ id: "codex", signIn: "token" }],
+				...(harnessSnapshots && { harnessSnapshots: true }),
+			} as unknown as MachineSummary,
+		];
+		await rebuild(s.host, PROJECT, "m_box");
+		expect(
+			harnessSnapshots
+				? "a runner that saves agents' images builds for the agent"
+				: "a runner without harness-snapshots builds Windlass's, not an agent build it cannot save",
+			s.started[0].harness === (harnessSnapshots ? "codex" : "windlass"),
+			s.started,
+		);
 	}
 
 	// A red main: promoted, with the checks that failed on its code.
