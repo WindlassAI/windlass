@@ -1592,7 +1592,9 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 					keys: [...world.account.providers.keys()],
 				};
 				for (const harness of PAY_WITH_HARNESSES) {
-					const payWith = world.payWith.has(harness) ? null : keptKeyPick(harness, connected, [model]);
+					// The saved model is the account's, for the agent on the account's models (the server reads whose it is).
+					const models = harness === DEFAULT_AGENT ? [model] : [];
+					const payWith = world.payWith.has(harness) ? null : keptKeyPick(harness, connected, models);
 					if (payWith) world.payWith.set(harness, { harness, payWith, whenLimited: null, updatedAt: realNow() });
 				}
 			}
