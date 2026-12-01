@@ -63,6 +63,27 @@ const savedNotTaken = (o: Outcome) =>
 	((o.code === "bad_model" && !o.chosen.includes("model")) ||
 		(o.code === "bad_effort" && !o.chosen.includes("effort")));
 
+/** The steps that plan or review: the planning model, saved at any layer, comes before a build model, chosen or not. */
+const plans = (one: Case) => one.role === "planner" || one.role === "reviewer" || one.role === "critic";
+/** The fields this agent's kind already read a model from. */
+const ownField = (one: Case, agent: HarnessId): string[] =>
+	usesAccountModels(agent) ? ["model", "chosen", ...(plans(one) ? ["reviewModel"] : [])] : ["machineModel", "chosen"];
+/** Refusals that are about the model the run had: it was not listed, did not take the effort, or nothing paid for it. */
+const ABOUT_THE_MODEL = ["bad_model", "bad_effort", "harness_signed_out", "critic_unpaid"];
+/**
+ * What the classes of a saved model that now runs share: "after" launches the same agent at the same step on another
+ * model; "before" launched, or was refused for something about the model it had; and a build model the person chose
+ * is replaced only by the planning model of a step that plans or reviews.
+ */
+const runsSaved = (one: Case, b: Outcome, a: Outcome) =>
+	launched(a) &&
+	a.agent === b.agent &&
+	a.stage === b.stage &&
+	a.model !== b.model &&
+	a.model !== null &&
+	(launched(b) || ABOUT_THE_MODEL.includes(b.code ?? "")) &&
+	(!b.chosen.includes("model") || plans(one));
+
 export interface Class {
 	name: string;
 	/** The invariant: what must hold of a difference for it to be this class. */
@@ -94,47 +115,41 @@ export const CLASSES: readonly Class[] = [
 		lifts: ["payer"],
 	},
 	{
-		// The same agent launched both times, "before" on its default; "after" runs a model the case saved in the field
-		// this agent's kind already read (`model` for an account agent, `machineModel` for another), which "before" left
-		// out only because its spelling was not in the list. What pays may change with the spelling.
+		// The person chose an effort, and "before" ran a saved model that does not take it, so it did not launch (for the
+		// effort, or for a rule judged before it). "After" the saved model gives way to one that takes the effort: the
+		// same agent at the same step, on another model, launched or stopped by the next rule.
+		name: "a saved model that does not take the effort the person chose gives way",
+		fits: (_one, b, a) =>
+			!launched(b) && b.chosen === "effort" && a.stage === b.stage && a.agent === b.agent && a.model !== b.model,
+		lifts: ["payer"],
+	},
+	{
+		// "After" runs a model the case saved in the field this agent's kind already read (`model` for an account
+		// agent, with the planning model for its planning steps; `machineModel` for another), which "before" left out
+		// because its spelling was not in the list. What pays may change with the spelling.
 		name: "a saved model runs in the spelling the place offers, not the default",
 		fits: (one, b, a) =>
-			launched(b) &&
-			launched(a) &&
-			a.agent === b.agent &&
-			b.model === null &&
-			a.model !== null &&
-			savedModels(one).some(
-				s => s.field === (usesAccountModels(a.agent!) ? "model" : "machineModel") && sameModel(s.id, runsId(a)),
-			),
+			runsSaved(one, b, a) &&
+			savedModels(one).some(s => ownField(one, a.agent!).includes(s.field) && sameModel(s.id, runsId(a))),
 		lifts: ["payer"],
 	},
 	{
-		// The same agent launched both times; "after" runs a model the case saved for another agent's kind.
+		// "After" runs a model the case saved for another agent's kind.
 		name: "an agent runs the model saved for another agent",
 		fits: (one, b, a) =>
-			launched(b) &&
-			launched(a) &&
-			a.agent === b.agent &&
-			a.model !== b.model &&
+			runsSaved(one, b, a) &&
 			savedModels(one).some(
-				s =>
-					s.field !== "reviewModel" &&
-					s.field !== (usesAccountModels(a.agent!) ? "model" : "machineModel") &&
-					sameModel(s.id, runsId(a)),
+				s => s.field !== "reviewModel" && !ownField(one, a.agent!).includes(s.field) && sameModel(s.id, runsId(a)),
 			),
 		lifts: ["payer"],
 	},
 	{
-		// A planner or a reviewer of an agent other than Windlass, launched both times; "after" runs the planning model.
+		// A planner or a reviewer of an agent other than Windlass: "after" runs the planning model.
 		name: "another agent's planner or reviewer runs the planning model",
 		fits: (one, b, a) =>
 			(one.role === "planner" || one.role === "reviewer") &&
-			launched(b) &&
-			launched(a) &&
-			a.agent === b.agent &&
 			!usesAccountModels(a.agent!) &&
-			a.model !== b.model &&
+			runsSaved(one, b, a) &&
 			savedModels(one).some(s => s.field === "reviewModel" && sameModel(s.id, runsId(a))),
 		lifts: ["payer"],
 	},
@@ -215,7 +230,8 @@ export function compare(
 	const differences: Difference[] = [];
 	cases.forEach((one, i) => {
 		const [b, a] = [before[i]!, after[i]!];
-		if (encode(b) === encode(a)) return;
+		// What the person chose is read by the classes, not compared: it is not something that happens.
+		if (encode({ ...b, chosen: "" }) === encode({ ...a, chosen: "" })) return;
 		const found = CLASSES.find(c => c.fits(one, b, a));
 		differences.push({
 			one,
@@ -258,7 +274,17 @@ export function report(differences: readonly Difference[], say: (line: string) =
 	const breaking = differences.filter(d => d.class !== null && d.breaks.length > 0);
 	if (unclassed.length) {
 		say(`  ${String(unclassed.length).padStart(7)}  IN NO CLASS`);
-		smallest(unclassed).forEach(show);
+		// By how they ended before and after, each kind with its smallest case: what to read first.
+		const kinds = new Map<string, Difference[]>();
+		const ended = (o: Outcome) => (o.state === "launched" ? "launched" : `${o.state} (${o.code})`);
+		for (const d of unclassed) {
+			const kind = `${ended(d.before)} -> ${ended(d.after)}${d.before.stage === d.after.stage ? "" : ", at another stage"}`;
+			kinds.set(kind, [...(kinds.get(kind) ?? []), d]);
+		}
+		for (const [kind, some] of [...kinds].sort((x, y) => y[1].length - x[1].length)) {
+			say(`    ${String(some.length).padStart(6)}  ${kind}`);
+			smallest(some).slice(0, 1).forEach(show);
+		}
 	}
 	if (breaking.length) {
 		say(`  ${String(breaking.length).padStart(7)}  IN A CLASS, BREAKING A GLOBAL INVARIANT`);

@@ -37,9 +37,11 @@
 //    alone; it becomes any agent's that can run it, and stays the build model's where it cannot.
 // 5. "the effort follows the model it was saved beside". An effort saved with a model goes where that model gives
 //    way, and comes with it where another agent runs it and takes it.
-// 6. "a step whose builder gave way is reached". A reviewer, a critic, a part or a repair of an item whose builder was
+// 6. "a saved model that does not take the effort the person chose gives way". An effort chosen for the item is kept
+//    and judged; a saved model that does not list it does not run, so the choice meets a model that may take it.
+// 7. "a step whose builder gave way is reached". A reviewer, a critic, a part or a repair of an item whose builder was
 //    refused under class 1 now exists, and ends by its own rules: it launches, or is refused for its own reason.
-// 7. "refused or waiting both times for the same reason". Where a run launches neither before nor after, at the same
+// 8. "refused or waiting both times for the same reason". Where a run launches neither before nor after, at the same
 //    step with the same code, the model it would have run may differ: nobody sees one.
 // Not expected from that step, so in no class: a change of agent (choosing the agent from the model is the step after),
 // a change of place, and any launch that worked becoming a refusal. Since the earlier run of this comparison two of
@@ -153,6 +155,9 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 // that makes a difference a person would not expect, which must end in no class or break a global invariant.
 {
 	const some = cases.filter((_, n) => n % 9 === 0);
+	// A stand-in for a class presupposes the resolver the outcomes were frozen from: once the resolver judged makes those
+	// differences itself, the frozen comparison below tries the classes, and only the look-alikes are tried here.
+	const stands = AFTER === "main";
 	const was = outcomesOf(main, some);
 	const yields = (run: Run, lists: Lists): Run => {
 		const list = lists(run.place === "hosted" ? "hosted" : run.place)[run.agent];
@@ -171,17 +176,24 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 		part: (context, task, role, lists, at, connections) =>
 			yields(main.part(context, task, role, lists, at, connections), lists),
 	};
-	const gave = compare(some, was, outcomesOf(givesWay, some), encode);
-	assert.ok(gave.length > 0, "the stand-in that gives way changed nothing");
-	if (gave.some(d => d.class === null || d.breaks.length)) report(gave, line => console.log(line));
-	const names = [...new Set(gave.map(d => d.class))].sort();
-	const allowed = [CLASSES[0]!.name, CLASSES[1]!.name, CLASSES.at(-1)!.name].sort();
-	assert.deepEqual(names, allowed, "giving way is its own class, the steps it lets through, and refusals unchanged");
-	assert.deepEqual(
-		gave.filter(d => d.breaks.length),
-		[],
-		"giving way breaks no global invariant",
-	);
+	if (stands) {
+		const gave = compare(some, was, outcomesOf(givesWay, some), encode);
+		assert.ok(gave.length > 0, "the stand-in that gives way changed nothing");
+		if (gave.some(d => d.class === null || d.breaks.length)) report(gave, line => console.log(line));
+		const names = new Set(gave.map(d => d.class));
+		const allowed = [CLASSES[0]!.name, CLASSES[1]!.name, CLASSES[2]!.name, CLASSES.at(-1)!.name];
+		assert.ok(names.has(CLASSES[0]!.name), "nothing gave way");
+		assert.deepEqual(
+			[...names].filter(name => name === null || !allowed.includes(name)),
+			[],
+			"giving way is its own class, the steps it lets through, a chosen effort met, and refusals unchanged",
+		);
+		assert.deepEqual(
+			gave.filter(d => d.breaks.length),
+			[],
+			"giving way breaks no global invariant",
+		);
+	}
 	// One that reads Windlass's saved model as one id (its plan's `x` and its key's `openai/x` are one model) changes
 	// only runs that were on the default, and what pays may change with the spelling: the second class, and no other.
 	const respelled = (run: Run, context: RunContext, lists: Lists): Run => {
@@ -208,17 +220,19 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 			return found.run.sources.model === "item" ? found : { ...found, run: respelled(found.run, found.context, lists) };
 		},
 	};
-	const spelled = compare(some, was, outcomesOf(oneId, some), encode);
-	assert.ok(
-		spelled.some(d => d.class === CLASSES[2]!.name),
-		"the stand-in that reads one id changed nothing",
-	);
-	if (spelled.some(d => d.class === null || d.breaks.length)) report(spelled, line => console.log(line));
-	assert.deepEqual(
-		spelled.filter(d => d.class === null || d.breaks.length),
-		[],
-		"reading one id breaks nothing",
-	);
+	if (stands) {
+		const spelled = compare(some, was, outcomesOf(oneId, some), encode);
+		assert.ok(
+			spelled.some(d => d.class === CLASSES[3]!.name),
+			"the stand-in that reads one id changed nothing",
+		);
+		if (spelled.some(d => d.class === null || d.breaks.length)) report(spelled, line => console.log(line));
+		assert.deepEqual(
+			spelled.filter(d => d.class === null || d.breaks.length),
+			[],
+			"reading one id breaks nothing",
+		);
+	}
 	// The three classes left: each has a stand-in that makes only its difference (the positive case), and a twin that
 	// makes one a person would not expect (the negative case), which must end in no class.
 	type Change = (run: Run, context: RunContext, role: RunRole, lists: Lists) => Run;
@@ -239,6 +253,7 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 		saved ? [saved, saved.replace(/^[^/]+\//, ""), `openai/${saved}`].find(id => ids.includes(id)) : undefined;
 	const untouched = (run: Run) => run.model !== null || run.sources.effort === "item";
 	const judged = (name: string, under: Resolver, allowed: readonly string[], must: string | null) => {
+		if (must !== null && !stands) return;
 		// A stand-in for a class makes its change only where the run then launches, as a resolver that holds a saved
 		// model to what pays would: a model in the list is not paid for under every Pay with choice or on every machine.
 		const made = outcomesOf(under, some).map((o, i) => (must === null || o.state === "launched" ? o : was[i]!));
@@ -251,7 +266,8 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 		if (must !== null && names.has(null)) report(found, line => console.log(line));
 		if (must !== null) assert.ok(!names.has(null), `${name}: a difference in no class`);
 	};
-	const [gaveWay, reached, spelling, another, planning, effort, same] = CLASSES.map(c => c.name) as [
+	const [gaveWay, reached, chose, spelling, another, planning, effort, same] = CLASSES.map(c => c.name) as [
+		string,
 		string,
 		string,
 		string,
@@ -270,14 +286,14 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 		// launch that worked would be refused. The step itself has to hold a saved model to what pays, not to the list alone.
 		return model && !model.includes("/") ? { ...run, model, effort: null } : run;
 	};
-	judged("another agent's model", changed(others), [another, spelling, same], another);
+	judged("another agent's model", changed(others), [another, chose, spelling, same], another);
 	// The twin runs a listed model nobody saved.
 	const unsaved: Change = (run, _context, _role, lists) => {
 		const list = listOf(run, lists);
 		const model = list?.models.map(m => m.id).find(id => id !== list.defaultModel && id !== "default");
 		return machineHarness(run.agent) || untouched(run) || !list || list.standIn || !model ? run : { ...run, model };
 	};
-	judged("a model nobody saved", changed(unsaved), [gaveWay, reached, spelling, another, effort, same], null);
+	judged("a model nobody saved", changed(unsaved), [gaveWay, reached, chose, spelling, another, effort, same], null);
 	// Another agent's planner or reviewer runs the saved planning model, where its own list has it.
 	const plans =
 		(roles: readonly RunRole[]): Change =>
@@ -292,14 +308,14 @@ assert.deepEqual(uncoveredPairs(), [], "the sample leaves a pair of values out")
 	judged(
 		"the planning model",
 		changed(plans(["planner", "reviewer"])),
-		[planning, gaveWay, reached, spelling, another, same],
+		[planning, gaveWay, reached, chose, spelling, another, same],
 		planning,
 	);
 	// The twin gives the planning model to the builder and the parts, which it was never saved for.
 	judged(
 		"the planning model for a builder",
 		changed(plans(["builder", "part", "repair"])),
-		[planning, gaveWay, reached, spelling, another, same],
+		[planning, gaveWay, reached, chose, spelling, another, same],
 		null,
 	);
 	// A saved effort goes, where the person chose none.

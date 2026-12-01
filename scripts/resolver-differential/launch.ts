@@ -276,15 +276,18 @@ export function outcomeOf(one: Case, resolver: Resolver): Outcome {
 	const choice = ownPart ? { model: () => null, effort: null } : { model: chosen.model, effort: chosen.effort };
 	const filed = resolver.filed(layers, one.connections, planFirst ? "planner" : "builder", choice, lists);
 	const destination = destinationOf(one, filed.run);
-	// A later step of an item that has no builder ends there, at the builder.
-	const own = role === "quick" || role === "planner";
-	if ("state" in destination) return own ? destination : { ...destination, stage: "builder" };
+	// A step of an item that has no builder ends there, at the builder.
+	if ("state" in destination) return role === "quick" ? destination : { ...destination, stage: "builder" };
 	const { where } = destination;
 	if (role === "quick") return launch(one, filed.run, where, "quick", "item");
+	// Every other step needs the item's own session first, which is its builder's, on the build model (user-items.ts
+	// `defaultBuilder`): a builder the launch refuses leaves no item for the step.
+	const builder = planFirst ? resolver.placed(filed.context, "builder", lists, where.kind, one.connections) : filed.run;
+	const built = launch(one, builder, where, "quick", "item");
+	if (built.state !== "launched") return { ...built, stage: "builder" };
 	if (role === "planner") return launch(one, filed.run, where, "planner", "item");
 
 	// The steps made once the builder's session exists: its agent and place are the item's from then on (`startedOn`).
-	const builder = resolver.placed(filed.context, "builder", lists, where.kind, one.connections);
 	const started = startedOn(filed.context, { place: where, harness: builder.agent });
 	if (role === "reviewer")
 		return launch(
