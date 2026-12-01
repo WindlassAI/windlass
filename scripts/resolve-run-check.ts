@@ -323,3 +323,43 @@ test("an item keeps only what the payer check reads of the account, so a check o
 	const again = keptWindlassLists({ paying: kept }, {}, later);
 	assert.equal(again?.paying, kept, "a later check or sighting rewrote the item");
 });
+
+test("Windlass's plan models are judged against Windlass's own list, not the plan's checked catalog", () => {
+	// The ChatGPT plan's catalog lacks gpt-6-luna, but Windlass lists it from the plan: the plan pays, never the key.
+	const pays = paying(["openai"], ["openai"]);
+	pays.plans[0]!.models = ["gpt-6-sol"];
+	const run = ran(decide({ account: { model: "openai/gpt-6-luna" } }, "builder", {}, accountOf(pays)));
+	assert.deepEqual([run.agent, run.model, run.payer], ["windlass", "gpt-6-luna", "plan openai"]);
+});
+
+test("a list not known offers nothing it doesn't name on Hosted; a machine's catalog still being read runs the model as saved", async () => {
+	// OpenCode with no list on Hosted: a saved model gives way to its default only where that is paid the same way.
+	const unlisted = (pays: PayingAccount): RunAccount => ({ paying: pays, machines: [], models: () => ({}) });
+	const gone: RunContext = { repository: { harness: "opencode", model: "openai/gpt-gone" } };
+	const gave = ran(decide(gone, "builder", {}, unlisted(paying(["openai"], []))));
+	assert.deepEqual([gave.model, gave.payer, gave.gaveWay], [null, "key openai", { model: "openai/gpt-gone" }]);
+	assert.equal(
+		gaveWayWords(gave),
+		"openai/gpt-gone can't run on OpenCode here, so it runs its default model, paid the same way.",
+	);
+	// Its default on the OpenAI key, the saved model on the Anthropic one: refused, saying why.
+	const claude: RunContext = { repository: { harness: "opencode", model: "anthropic/claude-gone" } };
+	const both = unlisted(paying(["openai", "anthropic"], []));
+	refused(decide(claude, "builder", {}, both), "bad_model", /isn't offered to OpenCode on Hosted.*isn't paid the way/);
+	refused(decide({ item: gone.repository }, "builder", {}, both), "bad_model", /gpt-gone isn't offered to OpenCode/);
+	// A machine's catalog not read yet: the model runs as saved, and the launch holds it to the catalog once read.
+	const { caseAt, MACHINE_ID } = await import("./resolver-differential/space.js");
+	const { modelsAt } = await import("../server/src/factory/agent-models.js");
+	const one = caseAt(Array(16).fill(0));
+	const reading: RunAccount = {
+		paying: one.account,
+		machines: one.machines,
+		models: p => {
+			const { claude: _unread, ...rest } = modelsAt(one.sources, p);
+			return rest;
+		},
+	};
+	const haiku: RunContext = { account: { harness: "claude", model: "anthropic/haiku" } };
+	const run = ran(decideRun(reading, haiku, "builder", { place: { machine: MACHINE_ID } }));
+	assert.deepEqual([run.agent, run.model, run.payer, run.gaveWay], ["claude", "haiku", "machine", undefined]);
+});

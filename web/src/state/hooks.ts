@@ -403,43 +403,77 @@ export function allowanceState(numbers: UsageNumbers | null, lowShare: number): 
 	return numbers.leftSeconds < numbers.allowanceSeconds * lowShare ? "low" : "plenty";
 }
 
-/** Fetch each machine catalog once per digest. */
-export function useCatalogs(machines: readonly MachineSummary[] | null): Catalogs {
-	const { client } = useApp();
+type CatalogId = "claude" | "opencode" | "codex";
+
+/** One machine catalog as read: its options (none where the machine names none), or why it could not be read. */
+export interface CatalogRead {
+	options?: HarnessOptions;
+	reading: boolean;
+	error?: string;
+	retry(): void;
+}
+
+/**
+ * Each machine catalog, fetched once per digest: the catalogs read (`Catalogs`), and how one machine agent's read went
+ * (`read`). A screen that needs both reads them here once.
+ */
+export function useCatalogReads(machines: readonly MachineSummary[] | null): {
+	catalogs: Catalogs;
+	read(machine: MachineSummary | null, id: CatalogId): CatalogRead;
+} {
+	const { client, explain } = useApp();
 	const auth = useAuth();
-	const [catalogs, setCatalogs] = useState<Record<string, HarnessOptions>>({});
+	const [results, setResults] = useState<Record<string, { options?: HarnessOptions; error?: string }>>({});
+	const [retries, setRetries] = useState(0);
+	// Asked once per digest, also while a read is under way.
+	const asked = useRef(new Set<string>());
+	const keyOf = (machineId: string, id: string, digest: string) => `${machineId}/${id}/${digest}`;
 	const wanted = (machines ?? []).flatMap(machine =>
 		(machine.harnesses ?? [])
 			.filter(entry => entry.optionsDigest)
-			.map(entry => ({
-				machineId: machine.machineId,
-				id: entry.id as "claude" | "opencode" | "codex",
-				digest: entry.optionsDigest!,
-			})),
+			.map(entry => ({ machineId: machine.machineId, id: entry.id as CatalogId, digest: entry.optionsDigest! })),
 	);
-	const keys = wanted.map(one => `${one.machineId}/${one.id}/${one.digest}`).join(" ");
+	const keys = wanted.map(one => keyOf(one.machineId, one.id, one.digest)).join(" ");
 	useEffect(() => {
-		let current = true;
 		for (const one of wanted) {
-			const key = `${one.machineId}/${one.id}/${one.digest}`;
-			if (catalogs[key]) continue;
+			const key = keyOf(one.machineId, one.id, one.digest);
+			if (asked.current.has(key)) continue;
+			asked.current.add(key);
 			client
 				.user(auth)
 				.machineCatalog(one)
 				.then(
-					options => current && options && setCatalogs(now => ({ ...now, [key]: options })),
-					() => undefined,
+					options => setResults(now => ({ ...now, [key]: { options: options ?? undefined } })),
+					error => setResults(now => ({ ...now, [key]: { error: explain(error) } })),
 				);
 		}
-		return () => {
-			current = false;
-		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [client, auth, keys]);
-	const out: Catalogs = {};
+	}, [client, auth, keys, retries]);
+	const catalogs: Catalogs = {};
 	for (const one of wanted) {
-		const options = catalogs[`${one.machineId}/${one.id}/${one.digest}`];
-		if (options) (out[one.machineId] ??= {})[one.id] = options;
+		const options = results[keyOf(one.machineId, one.id, one.digest)]?.options;
+		if (options) (catalogs[one.machineId] ??= {})[one.id] = options;
 	}
-	return out;
+	const read = (machine: MachineSummary | null, id: CatalogId): CatalogRead => {
+		const digest = machine?.harnesses?.find(h => h.id === id)?.optionsDigest;
+		if (!machine || !digest) return { reading: false, retry: () => undefined };
+		const key = keyOf(machine.machineId, id, digest);
+		const result = results[key];
+		return {
+			options: result?.options,
+			reading: !result,
+			error: result?.error,
+			retry: () => {
+				asked.current.delete(key);
+				setResults(({ [key]: _dropped, ...rest }) => rest);
+				setRetries(n => n + 1);
+			},
+		};
+	};
+	return { catalogs, read };
+}
+
+/** Fetch each machine catalog once per digest. */
+export function useCatalogs(machines: readonly MachineSummary[] | null): Catalogs {
+	return useCatalogReads(machines).catalogs;
 }

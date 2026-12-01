@@ -478,7 +478,7 @@ describe("the start composer's agent picker", () => {
 		expect(machine).toMatchObject({ agents: 0, sandboxes: [] });
 		expect(machine!.harnesses!.every(h => h.optionsDigest && !("options" in h))).toBe(true);
 		// decideRun judges each machine's agents by their catalogs, so the composer reads them as it opens.
-		expect([...new Set(catalogsRead)].sort()).toEqual(["claude", "codex", "opencode"]);
+		expect([...catalogsRead].sort()).toEqual(["claude", "codex", "opencode"]);
 		place("m_workshop");
 		agents();
 		await settle();
@@ -496,7 +496,7 @@ describe("the start composer's agent picker", () => {
 				});
 		});
 		await settle();
-		expect([...new Set(catalogsRead)].sort()).toEqual(["claude", "codex", "opencode"]);
+		expect([...catalogsRead].sort()).toEqual(["claude", "codex", "opencode"]);
 		switchAgent("codex");
 		expect(catalog()).toEqual(["Default model", "GPT-6.2 Sol"]);
 

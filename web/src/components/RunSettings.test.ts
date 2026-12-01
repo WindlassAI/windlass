@@ -144,8 +144,9 @@ it("warns of what pays for the agent that plans and reviews, not of Windlass whe
 	}
 });
 
-it("keeps the planning model to choose where a saved model Windlass no longer runs hands the building to another agent", async () => {
-	// The demo judges no payment; ada/tide-tables saves GPT-5.5 Terra, which Windlass's list no longer has.
+it("says on a repository's page that a saved model no agent lists gave way, and keeps the planning model to choose", async () => {
+	// The demo judges no payment; ada/tide-tables saves GPT-5.5 Terra, which no agent's list has: no agent without a
+	// list runs it unseen, so Windlass runs its default, and the page says so.
 	const client = createMockClient({ pace: 0 });
 	const auth = await client.login.demo();
 	const user = client.user(auth);
@@ -171,7 +172,10 @@ it("keeps the planning model to choose where a saved model Windlass no longer ru
 	try {
 		await act(async () => root.render(createElement(AppProvider, { client, children: createElement(Page) })));
 		for (let i = 0; i < 20; i++) await act(async () => void (await new Promise(r => setTimeout(r, 2))));
-		expect(row("Agent")?.textContent).not.toContain("Windlass");
+		expect(row("Agent")?.textContent).toContain("Automatic (Windlass)");
+		expect(row("Agent")?.textContent).toContain(
+			"gpt-5.5-terra can't run on Windlass here, so it runs gpt-6.1-sol, paid the same way.",
+		);
 		// Windlass plans on a planning model of its own: picking one is how the person moves planning back to it.
 		expect(row("Plans & reviews")).toBeDefined();
 	} finally {

@@ -37,7 +37,6 @@ import {
 	type ItemMode,
 	type ItemSummary,
 	type HarnessId,
-	type HarnessOptions,
 	type MachineSummary,
 	type ModelList,
 	type RepositoryDefaults,
@@ -64,7 +63,7 @@ import { useRunAccount } from "../state/run";
 import { useApp, useAuth } from "../state/app";
 import { takeLaunchDraft, useGithub } from "../state/github";
 import { handOver } from "../state/handover";
-import { allowanceState, useAccount, useAllowance, useNow } from "../state/hooks";
+import { allowanceState, useAccount, useAllowance, useCatalogReads, useNow } from "../state/hooks";
 import { ArrowUpIcon, CheckIcon, CloudIcon, MachineIcon, PlusIcon, RepoIcon, SlidersIcon, WarnIcon } from "./Icons";
 import { modeMenu } from "./Modes";
 import { capabilitiesOf, subtaskHarnessProblem } from "../../../server/src/sandbox/harnesses.js";
@@ -177,46 +176,6 @@ export function DefaultsProblem({ problem, retry, quiet }: { problem: string; re
 			</button>
 		</p>
 	);
-}
-
-/** Fetch the chosen machine's catalog once per digest, even as its host samples change. */
-export function useCatalog(machine: MachineSummary | null, id: "claude" | "opencode" | "codex") {
-	const { client, explain } = useApp();
-	const auth = useAuth();
-	const machineId = machine?.machineId;
-	const entry = machine?.harnesses?.find(h => h.id === id);
-	const digest = entry?.optionsDigest;
-	const [result, setResult] = useState<{
-		machineId: string;
-		digest: string;
-		options?: HarnessOptions;
-		error?: string;
-	}>();
-	const [retry, setRetry] = useState(0);
-	useEffect(() => {
-		if (!machineId || !digest) return;
-		let current = true;
-		client
-			.user(auth)
-			.machineCatalog({ machineId, id, digest })
-			.then(
-				options => current && setResult({ machineId, digest, options: options ?? undefined }),
-				error => current && setResult({ machineId, digest, error: explain(error) }),
-			);
-		return () => {
-			current = false;
-		};
-	}, [client, auth, machineId, id, digest, explain, retry]);
-	const match = result?.machineId === machineId && result?.digest === digest ? result : undefined;
-	return {
-		options: match?.options,
-		reading: !!digest && !match,
-		error: match?.error,
-		retry: () => {
-			setResult(undefined);
-			setRetry(n => n + 1);
-		},
-	};
 }
 
 type Picker = "repo" | "where" | "agent" | "effort" | "options" | "plus";
@@ -455,10 +414,11 @@ export function StartComposer({
 		machines: placeChoice !== null,
 	});
 	// The account as decideRun reads it: the agent, model, payer and place below are all its answer.
-	const runAccount = useRunAccount(
-		machinesInfo === null ? [] : (machines.list ?? (machines.error || placeChoice === null ? [] : null)),
-		connectionRead,
-	);
+	const runMachines =
+		machinesInfo === null ? [] : (machines.list ?? (machines.error || placeChoice === null ? [] : null));
+	// One read of the machines' catalogs: decideRun's account and the chosen agent's models and modes below.
+	const catalogReads = useCatalogReads(runMachines);
+	const runAccount = useRunAccount(runMachines, connectionRead, catalogReads.catalogs);
 	const launchPlace: SandboxPlace | undefined =
 		placeChoice === undefined
 			? undefined
@@ -534,9 +494,9 @@ export function StartComposer({
 				? sizeChoice
 				: defaultSize;
 	const catalogs = {
-		codex: useCatalog(chosenMachine, "codex"),
-		claude: useCatalog(chosenMachine, "claude"),
-		opencode: useCatalog(chosenMachine, "opencode"),
+		codex: catalogReads.read(chosenMachine, "codex"),
+		claude: catalogReads.read(chosenMachine, "claude"),
+		opencode: catalogReads.read(chosenMachine, "opencode"),
 	};
 	const machineAgent = machineHarness(harness)?.id;
 	const catalog = machineAgent ? catalogs[machineAgent].options : undefined;

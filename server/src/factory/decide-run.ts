@@ -14,7 +14,7 @@
  * 4. What pays is `whatPays` alone, in Pay with's order: a plan the person connected that offers the model pays for it
  *    unless Pay with says otherwise; a key pays only where Pay with lets it, or the model is one no plan of theirs runs.
  * 5. A saved model the agent can't run there runs the default only where the default is paid the same way; a chosen one
- *    never gives way.
+ *    never gives way. A list not known offers nothing it doesn't name, except a machine's catalog still being read.
  * 6. The effort goes with the model it was saved beside; a chosen effort the model does not take is refused.
  */
 import type {
@@ -210,7 +210,13 @@ const byPreference = (room?: (m: MachineSummary) => boolean) => (a: MachineSumma
  * stopped or switched-off plan refuses; only "If the plan stops, let my key pay" ticked lets the key stand in (decided
  * by the owner, 2026-12-01). `paying` null: payment is not judged.
  */
-export function payKindsOf(paying: PayingAccount | null, agent: HarnessId, model: string | null): ("plan" | "key")[] {
+export function payKindsOf(
+	paying: PayingAccount | null,
+	agent: HarnessId,
+	model: string | null,
+	/** The agent's own list of the plan's models where it keeps one (Windlass: `windlass --models`); null: not read. */
+	ownList?: readonly string[] | null,
+): ("plan" | "key")[] {
 	const provider = model ? providerOf(model) : planProviders(agent)[0];
 	const plan = planProviders(agent).find(p => p === provider);
 	if (!plan) return ["key"];
@@ -220,11 +226,12 @@ export function payKindsOf(paying: PayingAccount | null, agent: HarnessId, model
 	if (saved?.payWith === "plan-then-key" && saved.keyIfStopped) return ["plan", "key"];
 	const connected = paying?.plans.find(p => p.provider === plan);
 	if (!connected) return paying ? ["key"] : ["plan", "key"];
-	// The plan's own list, families included (Claude Code's `sonnet` runs `claude-sonnet-5-5`); an unread one offers all.
+	// What the plan offers the agent: an agent on the account's models by its own list of them (Windlass's, not the
+	// provider's catalog), any other by the plan's checked list; families included (Claude Code's `sonnet` runs
+	// `claude-sonnet-5-5`). A list not read offers all.
+	const offered = capabilitiesOf(agent).models === "account" ? ownList : connected.models;
 	const offers =
-		!model ||
-		!connected.models?.length ||
-		runnableModelId(agent, model, { offered: connected.models, order: ["plan"] }) !== "default";
+		!model || !offered?.length || runnableModelId(agent, model, { offered, order: ["plan"] }) !== "default";
 	return offers ? ["plan"] : ["key"];
 }
 
@@ -317,26 +324,39 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 			...(via && { via }),
 		});
 	};
-	const payKinds = (agent: HarnessId, model: string | null) => payKindsOf(paying, agent, model);
+	/**
+	 * The agent's own list of the plan's models at a place: Windlass lists a plan's models by their own names beside its
+	 * keys' `provider/…` ones. Null where it lists none of a plan's (a stand-in, or a list of keys only): not read.
+	 */
+	const ownList = (agent: HarnessId, place: DefaultPlace) => {
+		const list = runnable(account.models(place)[agent]);
+		const plan = list && !list.standIn ? list.models.map(m => m.id).filter(id => !id.includes("/")) : [];
+		return plan.length ? plan : null;
+	};
+	const payKinds = (agent: HarnessId, model: string | null, place: DefaultPlace) =>
+		payKindsOf(paying, agent, model, ownList(agent, place));
 
 	type Spelled =
 		| { model: string | null; payer: RunPayer | null; family?: boolean }
 		| { why: string; code: RefusalCode; held?: true };
-	/** Whether, with no Pay with saved, the agent's connected plan is the only payer for `model` (`payKinds`). */
-	const heldToPlan = (agent: HarnessId, model: string | null) =>
+	/** Whether, under the default Pay with (saved or not, its box unticked), the agent's connected plan is the only payer for `model` (`payKinds`). */
+	const heldToPlan = (agent: HarnessId, model: string | null, place: DefaultPlace) =>
 		!!paying &&
 		!paying.payWith.some(
 			one => one.harness === agent && one.updatedAt !== null && (one.payWith !== "plan-then-key" || one.keyIfStopped),
 		) &&
 		paying.plans.some(p => planProviders(agent).includes(p.provider)) &&
-		payKinds(agent, model).join() === "plan";
+		payKinds(agent, model, place).join() === "plan";
 	/** The model as `agent` runs it at `place`, and what pays: in Pay with's order, the first spelling the place lists that something pays for. */
 	const spell = (agent: HarnessId, place: DefaultPlace, model: string | null): Spelled => {
 		const listed = account.models(place)[agent];
 		const list = runnable(listed);
 		const known = list && !list.standIn ? list : null;
+		// A list not known offers nothing it does not name, except one that judges nothing yet: a machine's catalog still
+		// being read (left out off Hosted; reading it ends, rule 7), a plan's list that could not be read, or its stand-in.
+		const unread = listed === undefined ? place !== "hosted" : listed === null || !!list?.standIn;
 		let why: string | null = null;
-		for (const kind of payKinds(agent, model)) {
+		for (const kind of payKinds(agent, model, place)) {
 			let id: string | null = null;
 			let family = false;
 			if (model) {
@@ -347,7 +367,8 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 					if (runs === "default") continue;
 					id = runs;
 					family = !ids.includes(runs);
-				} else id = ids[0]!;
+				} else if (unread) id = ids[0]!;
+				else continue;
 			}
 			const paid = pays(agent, place, id, kind);
 			if (!paid) return { model: id, payer: null, ...(family && { family }) };
@@ -358,11 +379,11 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 		}
 		// Why, in Pay with's own words for the agent: the launch's sentence.
 		const said = pays(agent, place, model && agentModelIds(agent, model)[0] ? agentModelIds(agent, model)[0]! : null);
-		const held = heldToPlan(agent, model) ? ({ held: true } as const) : {};
+		const held = heldToPlan(agent, model, place) ? ({ held: true } as const) : {};
 		// Where the model's own vendor pays for the agent here and only the model is not offered, that is the reason.
 		const listLacks =
 			!!model &&
-			payKinds(agent, null).some(kind => {
+			payKinds(agent, null, place).some(kind => {
 				const paid = pays(agent, place, null, kind);
 				const payer = paid && payerOfPaying(paid);
 				return payer === "machine" || payer === `${kind} ${providerOf(model)}`;
@@ -447,7 +468,7 @@ export function decideRun(account: RunAccount, context: RunContext, role: RunRol
 	};
 	/** What would pay for the saved model as Pay with orders it, whether or not the place lists it. */
 	const payerOfSaved = (agent: HarnessId, place: DefaultPlace, model: string): RunPayer | null => {
-		for (const kind of payKinds(agent, model)) {
+		for (const kind of payKinds(agent, model, place)) {
 			const id = agentModelIds(agent, model, [kind])[0];
 			if (!id) continue;
 			const paid = pays(agent, place, id, kind);
