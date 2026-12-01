@@ -159,10 +159,13 @@ export function askWords(
 				checked === "agreed"
 					? ", and a second agent agreed"
 					: checked === "disputed"
-						? ", but a second agent did not agree"
+						? ", but a second agent did not confirm it"
 						: ", and nobody checked it";
-			// The builder's reason is its own text: only where the place shows outside words.
-			const reason = safe && question.claim ? ` Its reason: ${safe(question.claim.reason)}` : "";
+			// The builder's reason is its own text: only where the place shows outside words, set apart as the agent's.
+			const reason =
+				safe && question.claim
+					? ` The agent's own words, which Windlass did not check: "${safe(question.claim.reason)}"`
+					: "";
 			return words(`The agent found the task needed no change${by}. Accept it, or have the agent work on it.${reason}`);
 		}
 		case "check_environment":

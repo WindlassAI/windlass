@@ -591,7 +591,7 @@ test("a claim of no change says whether a second agent agreed, and the full post
 	);
 	assert.deepEqual(leads, [
 		"The agent found the task needed no change, and a second agent agreed. Accept it, or have the agent work on it.",
-		"The agent found the task needed no change, but a second agent did not agree. Accept it, or have the agent work on it.",
+		"The agent found the task needed no change, but a second agent did not confirm it. Accept it, or have the agent work on it.",
 		"The agent found the task needed no change, and nobody checked it. Accept it, or have the agent work on it.",
 	]);
 	const unchecked = questionPost("i_1", claim("unchecked"), url, words);
@@ -607,7 +607,9 @@ test("a claim of no change says whether a second agent agreed, and the full post
 		],
 	);
 	// The reason is outside text: plain text in the full form, never in the brief one.
-	assert.deepEqual(richTexts(unchecked.full!.blocks), [`${leads[2]} Its reason: <!here> already done`]);
+	assert.deepEqual(richTexts(unchecked.full!.blocks), [
+		`${leads[2]} The agent's own words, which Windlass did not check: "<!here> already done"`,
+	]);
 	assert.ok(inlines(unchecked.full!.blocks).every(e => e.type === "text"));
 	assert.ok(!JSON.stringify(unchecked.brief).includes("already done"));
 	assert.equal(elements(questionPost("i_1", claim("agreed"), url, words).full!.blocks)[0]!.style, "primary");

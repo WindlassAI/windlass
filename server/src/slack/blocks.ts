@@ -337,7 +337,8 @@ const ELSEWHERE = { also: "Also in Windlass:", only: planHeadings.choices } as c
 /**
  * A question: the brief form names the item, says in its lead what is needed (with nothing from outside, sources/asking.ts
  * with no `safe`) and offers the buttons; the full form also gives the specifics the lead leaves out, names a secret
- * (never a value) and lists the choices only Windlass takes. Builder text never reaches a post. A secret request is
+ * (never a value) and lists the choices only Windlass takes. Builder text never reaches a post, except a claim of no
+ * change's reason in the full form, quoted as the agent's own words. A secret request is
  * answered in Windlass only. `plan`: the item's plan, which holds back approving it from a question that is not posted
  * as a plan. `host`: the repository's code host, for what it calls CI and a pull request.
  */
