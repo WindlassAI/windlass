@@ -21,7 +21,7 @@ import {
 	type SessionSummary,
 } from "@contract";
 import { keyOf } from "../../../server/src/codehost/ref.js";
-import { usesAccountModels, windlassProvider } from "../../../server/src/sandbox/harnesses.js";
+import { usesAccountModels, rawKeyProvider } from "../../../server/src/sandbox/harnesses.js";
 import { uncheckedProviderModel } from "../../../server/src/account-models.js";
 import { cleanModelName } from "./models";
 import { HARNESS_NAMES } from "./acp";
@@ -264,7 +264,7 @@ export function startingChoices(
 	const the = whose === "account" ? "Your account's default" : "The default";
 	if (defaults.model !== null && models !== null) {
 		const name = cleanModelName(defaults.model);
-		const provider = windlassProvider(defaults.model);
+		const provider = rawKeyProvider(defaults.model);
 		// A stand-in in place of a plan's list that could not be read judges none of the plan's models: it runs as saved.
 		const unknown = models.standIn && !provider;
 		if (unknown || models.models.some(model => model.id === defaults.model)) choices.model = defaults.model;
@@ -321,7 +321,7 @@ export function startingModel(
 	choices: Pick<StartingChoices, "model">,
 	models: ModelList | null,
 ): string {
-	const unknown = models?.standIn && !windlassProvider(chosen);
+	const unknown = models?.standIn && !rawKeyProvider(chosen);
 	if (chosen !== "" && (models === null || unknown || models.models.some(model => model.id === chosen))) return chosen;
 	if (choices.model !== null) return choices.model;
 	return models?.defaultModel ?? "";
@@ -343,7 +343,7 @@ export function keptModel(
 	name?: string | null,
 ): { model: string; note: string | null } {
 	if (picked === "" || list === null) return { model: picked, note: null };
-	const standIn = usesAccountModels(agent) && list.standIn && !windlassProvider(picked);
+	const standIn = usesAccountModels(agent) && list.standIn && !rawKeyProvider(picked);
 	if (standIn || list.models.some(model => model.id === picked)) return { model: picked, note: null };
 	const shown = name || cleanModelName(picked);
 	const here = `${HARNESS_NAMES[agent]} here runs its default. Pick a model or switch back.`;

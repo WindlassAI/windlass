@@ -29,7 +29,7 @@ Turns and harnesses
 
 - `./turn.ts` holds `SandboxWindlass`, the provider-independent Windlass turn over ACP: prompts, host tools, approvals, redaction, credential revocation and sweep.
 - `./harness.ts` defines the `Harness` interface, `WindlassHarness` and the per-session choice of harness.
-- `./harnesses.ts` holds `HarnessCapabilities`, `WINDLASS_CAPABILITIES`, the `AcpProfile` records `CLAUDE`, `OPENCODE`, `CODEX`, plus `keyProviders`, `usesAccountModels`, `capabilitiesOf` and the item and sign-in problem sentences.
+- `./harnesses.ts` holds `HarnessCapabilities`, `WINDLASS_CAPABILITIES`, the `AcpProfile` records `CLAUDE`, `OPENCODE`, `CODEX`, plus `keyProviders`, `usesAccountModels`, `capabilitiesOf` and the item and sign-in problem sentences. It is also the one place that converts model ids: `canonicalModelId` (any spelling to the one provider-qualified id), `agentModelIds` and `runnableModelId` (back to an agent's spelling), `providerOf`; `rawKeyProvider` is the legacy reading of a raw stored id.
 - `./connected-default.ts` holds `connectedDefault`: the agent and place an account runs where nothing is saved or chosen, coherent with what is (tested by `./connected-default.test.ts`).
 - `./availability.ts` answers whether an agent can do a kind of work at a place (`availability`, `availableProfiles`): one rule per refusal, with a code, one sentence and a fix. `./availability.golden.md` is its matrix.
 - `./acp-harness.ts` runs a Claude Code, OpenCode or Codex turn over ACP and refuses inputs its record lacks (`unsupported`). Each agent's protocol quirks are in its `QUIRKS` table.

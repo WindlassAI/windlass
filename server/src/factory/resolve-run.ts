@@ -16,7 +16,7 @@ import type {
 	PlanSubtask,
 	SandboxPlace,
 } from "../contract.js";
-import { DEFAULT_AGENT, usesAccountModels, windlassProvider } from "../sandbox/harnesses.js";
+import { DEFAULT_AGENT, usesAccountModels, rawKeyProvider } from "../sandbox/harnesses.js";
 import { type Connections, connectedDefault } from "../sandbox/connected-default.js";
 import type { Role } from "../sandbox/availability.js";
 import { ITEM_HOSTED_SIZE } from "../contract/hosted-sizes.js";
@@ -356,7 +356,7 @@ export function runAtPlace(run: ResolvedRun, list: PlaceList | null | undefined)
 	const dropped: ResolvedRun = {
 		...run,
 		model: null,
-		payer: windlassProvider(list.defaultModel) ? "key" : "windlass",
+		payer: rawKeyProvider(list.defaultModel) ? "key" : "windlass",
 		effort: run.sources.effort === "item" ? run.effort : null,
 		sources: {
 			...run.sources,
@@ -464,6 +464,6 @@ export function resolveRun(
 		const review = priority.find(([, layer]) => layer.reviewModel != null);
 		if (review) set("model", review[1].reviewModel, review[0]);
 	}
-	if (agent === "windlass" && windlassProvider(values.model ?? undefined)) set("payer", "key", sources.model);
+	if (usesAccountModels(agent) && rawKeyProvider(values.model)) set("payer", "key", sources.model);
 	return { ...values, sources };
 }

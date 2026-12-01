@@ -27,7 +27,14 @@ import {
 	type TurnUsage,
 	type UsageTokens,
 } from "../contract.js";
-import { itemTokensOf, machineHarness, selectedKey, type SignInMethod } from "../sandbox/harnesses.js";
+import {
+	itemTokensOf,
+	machineHarness,
+	modelIdParts,
+	providerOf,
+	selectedKey,
+	type SignInMethod,
+} from "../sandbox/harnesses.js";
 
 /** What one turn used, as the session saw it when the turn ended. */
 export interface TurnMeter {
@@ -218,7 +225,7 @@ export function modelPrice(
 	model: string,
 ): ModelPrice | null {
 	if (!models || !provider) return null;
-	const id = model.startsWith(provider + "/") ? model.slice(provider.length + 1) : model;
+	const id = providerOf(model) === provider ? modelIdParts(model).model : model;
 	return Object.hasOwn(models, `${provider}/${id}`) ? models[`${provider}/${id}`]! : null;
 }
 

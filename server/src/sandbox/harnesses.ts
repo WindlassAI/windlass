@@ -277,6 +277,21 @@ export interface AcpProfile {
 	 * the agent then answers nothing more: the turn is ended at once as a usage limit (acp-harness.ts).
 	 */
 	limitGiveUp?: RegExp;
+	/** How it spells a model (`ModelSpelling`). */
+	modelSpelling: ModelSpelling;
+}
+
+/**
+ * How an agent spells a model, against the one id the platform keeps for it (`canonicalModelId`): its vendor's own
+ * ids, and the only thing about a model's id that differs by agent.
+ */
+export interface ModelSpelling {
+	/** The provider whose models it names bare: Windlass's and Codex's OpenAI, Claude Code's Anthropic. */
+	bare?: ModelProvider;
+	/** The providers whose models it names `provider/model`: Windlass its keys'; OpenCode any (its keys', Zen's, a login's). */
+	qualified?: readonly ModelProvider[] | "any";
+	/** The family names it runs in place of a full id (Claude Code's `sonnet`, the family's current model), and the full ids' prefix. */
+	families?: { prefix: string; names: readonly string[] };
 }
 
 /** A server as a policy file names it: by its command and arguments, or by its address. */
@@ -391,6 +406,7 @@ export const CLAUDE: AcpProfile = {
 	planProviders: ["anthropic"],
 	ownMachineLogin: true,
 	reportedCost: "turn",
+	modelSpelling: { bare: "anthropic", families: { prefix: "claude-", names: ["sonnet", "opus", "haiku", "fable"] } },
 };
 
 /**
@@ -472,6 +488,7 @@ export const OPENCODE: AcpProfile = {
 	// OpenCode 1.19.6 retries a 429 three times, logs this, and never answers the prompt (wlp-opencode-acp prints its errors).
 	limitGiveUp:
 		/AI_RetryError: Failed after \d+ attempts\. Last error: The provider's usage or rate limit was reached\./,
+	modelSpelling: { qualified: "any" },
 };
 
 export const CODEX: AcpProfile = {
@@ -510,6 +527,7 @@ export const CODEX: AcpProfile = {
 	serverPolicy: CODEX_SERVER_POLICY,
 	keyProviders: ["openai"],
 	planProviders: ["openai"],
+	modelSpelling: { bare: "openai" },
 };
 
 /** Windlass's counterpart of `AcpProfile.keyProviders`. */
@@ -532,27 +550,119 @@ export function planProviders(harness: HarnessId | undefined): readonly PlanProv
 export const usesAccountModels = (harness: HarnessId | undefined): boolean =>
 	capabilitiesOf(harness).models === "account";
 
-export function selectedKey(harness: HarnessId | undefined, model: string | undefined, keys: readonly ModelProvider[]) {
-	return keyProviders(harness).find(
-		provider =>
-			keys.includes(provider) &&
-			((harness !== "opencode" && harness !== "windlass") || model?.startsWith(provider + "/")),
-	);
+/** Windlass's counterpart of `AcpProfile.modelSpelling`: one OpenAI model is `x` on the ChatGPT plan and `openai/x` on the key. */
+export const WINDLASS_MODEL_SPELLING: ModelSpelling = { bare: "openai", qualified: WINDLASS_KEY_PROVIDERS };
+
+/** How an agent spells a model; Windlass's for none, as a row that records no agent is Windlass's. */
+const spellingOf = (agent: HarnessId | undefined): ModelSpelling =>
+	machineHarness(agent)?.modelSpelling ?? WINDLASS_MODEL_SPELLING;
+
+/** A model id split at its first `/`: `openrouter/vendor/id` is OpenRouter's `vendor/id`. A bare id has no provider. */
+export function modelIdParts(id: string): { provider?: string; model: string } {
+	const at = id.indexOf("/");
+	return at < 0 ? { model: id } : { provider: id.slice(0, at), model: id.slice(at + 1) };
 }
 
-/** A qualified picker id selects one Settings key. Unqualified Windlass ids use ChatGPT. */
-export function windlassProvider(model?: string) {
-	return typeof model === "string" ? selectedKey("windlass", model, MODEL_PROVIDERS) : undefined;
+/** The provider a `provider/model` id names, where the platform knows it (exactly, as a canonical id writes it). */
+export function providerOf(id: string | null | undefined): ModelProvider | undefined {
+	const provider = id ? modelIdParts(id).provider : undefined;
+	return MODEL_PROVIDERS.find(known => known === provider);
 }
 
 /**
- * The OpenAI key's version of one of Windlass's ChatGPT plan models (`openai/<model>`), where a checked OpenAI key
- * offers it: what "use my key" runs for one turn while the plan is limited. Null where no key offers it.
+ * The one id the platform keeps for a model, from any stored or agent spelling of it: always `provider/model`, which
+ * names the model and never what pays (that is Pay with, pay-with.ts). A bare id is the bare provider's of the agent
+ * whose spelling it is (`scope`; Windlass's for none): Windlass's and Codex's `gpt-6-sol` is `openai/gpt-6-sol`,
+ * Claude Code's `sonnet` is `anthropic/sonnet`. A provider the platform knows is put in lower case; the rest is kept
+ * as written, so a canonical id reads as itself under any scope. Null for no model (`default`, nothing), for what is
+ * not an id (white space, an empty part) and for a bare id of an agent that names none bare.
  */
-export function windlassKeyModel(model: string, keys: readonly CheckedProvider[]): string | null {
-	if (windlassProvider(model)) return null;
-	const keyModel = `openai/${model}`;
-	return hostedCatalog("windlass", keys)?.models.some(m => m.id === keyModel) ? keyModel : null;
+export function canonicalModelId(id: string | null | undefined, scope?: HarnessId): string | null {
+	if (!id || id === "default" || /\s/.test(id)) return null;
+	const { provider = spellingOf(scope).bare, model } = modelIdParts(id);
+	if (!provider || model.split("/").includes("")) return null;
+	return `${MODEL_PROVIDERS.find(known => known === provider.toLowerCase()) ?? provider}/${model}`;
+}
+
+/** What can pay for a model, in the order Pay with gives: both, either first, or one only. */
+export type PayOrder = readonly ("plan" | "key")[];
+
+/**
+ * An agent's spellings of a canonical model, in the order of what pays (`order`, decided by the caller, not here):
+ * the plan's spelling is the bare one, the key's the qualified one, and an agent with one spelling runs it on either.
+ * Windlass's `openai/x` is `["x", "openai/x"]` plan first and `["openai/x"]` on the key only; Codex's is `["x"]`.
+ * Empty where the agent cannot name the model, and for no model.
+ */
+export function agentModelIds(
+	agent: HarnessId | undefined,
+	canonical: string | null | undefined,
+	order: PayOrder = ["plan", "key"],
+): string[] {
+	if (!canonical) return [];
+	const { bare, qualified } = spellingOf(agent);
+	const { provider, model } = modelIdParts(canonical);
+	if (provider === undefined) return [];
+	const short = provider === bare ? model : undefined;
+	const full = qualified === "any" || qualified?.some(known => known === provider) ? canonical : undefined;
+	const by = { plan: short ?? full, key: full ?? short };
+	return [...new Set(order.flatMap(payer => by[payer] ?? []))];
+}
+
+/** Whether a full id is one of a family's (`claude-sonnet-4-5` is a `sonnet`). */
+const inFamily = (id: string, family: string, families: NonNullable<ModelSpelling["families"]>) =>
+	id.startsWith(families.prefix) && id.split("-").includes(family);
+
+/**
+ * The spelling an agent runs for a canonical model: the first of `agentModelIds` that `offered` lists (the agent's
+ * list for the account or the machine), else `default`. An agent that runs families (Claude Code) runs the family of
+ * a full id its list lacks (`anthropic/claude-sonnet-4-5` runs `sonnet`, the family's current model): the one case
+ * where what runs is not exactly the model kept.
+ */
+export function runnableModelId(
+	agent: HarnessId | undefined,
+	canonical: string | null | undefined,
+	{ offered, order }: { offered: readonly string[]; order?: PayOrder },
+): string {
+	const ids = agentModelIds(agent, canonical, order);
+	const { families } = spellingOf(agent);
+	const family = (id: string) => families?.names.find(name => inFamily(id, name, families));
+	return (
+		ids.find(id => offered.includes(id)) ??
+		ids.flatMap(id => family(id) ?? []).find(name => offered.includes(name)) ??
+		"default"
+	);
+}
+
+/**
+ * The LEGACY reading of a raw stored id of an agent on the account's models (Windlass): written `provider/model`, it
+ * was picked from that provider's key's part of the list and only that key runs it; written bare, it is the plan's.
+ * So a raw id also says what pays, which a canonical id (always `provider/model`) cannot: never give this a canonical
+ * id, and build nothing new on it. It goes when ids are stored canonically and Pay with alone says what pays.
+ */
+export function rawKeyProvider(raw: string | null | undefined): ModelProvider | undefined {
+	return providerOf(raw);
+}
+
+/** The saved key a model runs on: its one provider's, or the provider the id names for an agent that names its keys' models `provider/model`. */
+export function selectedKey(harness: HarnessId | undefined, model: string | undefined, keys: readonly ModelProvider[]) {
+	// An agent on the account's models has the plan's ids beside its keys' (`rawKeyProvider`).
+	const named = usesAccountModels(harness) ? rawKeyProvider(model) : providerOf(model);
+	return keyProviders(harness).find(
+		provider => keys.includes(provider) && (!spellingOf(harness).qualified || provider === named),
+	);
+}
+
+/**
+ * The key's spelling of one of Windlass's ChatGPT plan models, where a checked key offers it: what "use my key" runs
+ * for one turn while the plan is limited. Null where no key offers it, and for a raw id that names a provider, which
+ * is no plan model (`rawKeyProvider`).
+ */
+export function windlassKeyModel(model: string | undefined, keys: readonly CheckedProvider[]): string | null {
+	// A session whose row records no model has no plan model to stand in for.
+	if (!model || modelIdParts(model).provider !== undefined) return null;
+	const offered = windlassKeyModels(keys).map(m => m.id);
+	const id = runnableModelId(DEFAULT_AGENT, canonicalModelId(model), { offered, order: ["key"] });
+	return id === "default" ? null : id;
 }
 
 /**
@@ -574,10 +684,10 @@ const KEY_DEFAULTS: Partial<Record<ModelProvider, readonly RegExp[]>> = {
 
 /** The model Windlass runs with nothing chosen on an account whose keys alone pay for it: the newest of the first key's preferred family. */
 function keyDefault(models: readonly ModelChoice[]): string | undefined {
-	const first = windlassProvider(models[0]?.id);
+	const first = providerOf(models[0]?.id);
 	if (!first) return models[0]?.id;
-	const own = models.map(m => m.id).filter(id => windlassProvider(id) === first);
-	const bare = (id: string) => id.slice(first.length + 1);
+	const own = models.map(m => m.id).filter(id => providerOf(id) === first);
+	const bare = (id: string) => modelIdParts(id).model;
 	for (const family of KEY_DEFAULTS[first] ?? []) {
 		const [newest] = own
 			.filter(id => family.test(bare(id)))
@@ -649,17 +759,20 @@ export function chatgptPays(signIn: ChatgptSignIn, onMachine: boolean): boolean 
 
 type KeyHarness = { id: AcpProfile["id"]; keyRelay?: true };
 
+/** The provider whose models a machine login reported by the runner runs: Zen's free models are `opencode/…`, ChatGPT's `openai/…`. */
+const loginProvider = (login: string) => (login === "free" ? "opencode" : login === "chatgpt" ? "openai" : login);
+
 /** OpenCode probes its pinned catalog offline. Offer only the providers available to this owner. */
 export function availableCatalog(
 	options: HarnessOptions | undefined,
 	entry?: { keyRelay?: true; machineProviders?: string[]; platformKeys?: ModelProvider[] },
 ) {
 	if (!options || !entry?.keyRelay || !entry.machineProviders) return options;
-	const providers = new Set([
-		...entry.machineProviders.map(p => (p === "free" ? "opencode" : p === "chatgpt" ? "openai" : p)),
+	const providers = new Set<string | undefined>([
+		...entry.machineProviders.map(loginProvider),
 		...(entry.platformKeys ?? []),
 	]);
-	const models = options.models.filter(m => providers.has(m.id.split("/")[0]!));
+	const models = options.models.filter(m => providers.has(modelIdParts(m.id).provider));
 	if (!models.length) return undefined;
 	if (models.some(m => m.id === options.defaultModel)) return { ...options, models };
 	return {
@@ -701,10 +814,8 @@ export function machinePayerProblem(
 		entry.id === "opencode" &&
 		model &&
 		model !== "default" &&
-		!keys.some(provider => model.startsWith(provider + "/")) &&
-		!(entry.machineProviders ?? []).some(p =>
-			model.startsWith((p === "free" ? "opencode" : p === "chatgpt" ? "openai" : p) + "/"),
-		)
+		!keys.some(provider => provider === providerOf(model)) &&
+		!(entry.machineProviders ?? []).some(login => loginProvider(login) === modelIdParts(model).provider)
 	)
 		return `The machine sign-in cannot run ${model}. Sign in to its provider or add a key on Connections.`;
 	return null;
@@ -734,7 +845,7 @@ export function withSettingsKeys<
 		provider =>
 			entry.keyRelay &&
 			saved.includes(provider) &&
-			(entry.id !== "opencode" || !model || model === "default" || model.startsWith(provider + "/")),
+			(entry.id !== "opencode" || !model || model === "default" || providerOf(model) === provider),
 	);
 	if (keys.length) return { ...entry, signIn: "token" as const, method: "api-key" as const, platformKeys: keys };
 	return entry.id === "claude" && entry.signIn === "token" ? { ...entry, method: "subscription" as const } : entry;
@@ -887,18 +998,17 @@ export function hostedCatalog(
 		}
 		if (!offered?.length) continue;
 		checkedAt = Math.max(checkedAt ?? at, at);
-		if (harness === "claude") {
-			for (const family of ["sonnet", "opus", "haiku", "fable"]) {
-				if (offered.some(id => id.startsWith("claude-") && id.split("-").includes(family))) ids.add(family);
-			}
-		} else if (harness === "codex") {
-			for (const model of codexModels(offered)) ids.add(model);
-		} else {
-			let models = offered;
-			if (harness === "windlass" && provider === "openai") models = codexModels(offered);
-			if (harness === "windlass" && (provider === "google" || provider === "openrouter")) models = windlassModels ?? [];
-			for (const model of models) ids.add(provider + "/" + model);
+		const { families } = spellingOf(harness);
+		if (families) {
+			// A key's full id offers its family, which is what the agent runs (`runnableModelId`).
+			for (const family of families.names) if (offered.some(id => inFamily(id, family, families))) ids.add(family);
+			continue;
 		}
+		let models = offered;
+		if (harness === "codex" || (harness === "windlass" && provider === "openai")) models = codexModels(offered);
+		if (harness === "windlass" && (provider === "google" || provider === "openrouter")) models = windlassModels ?? [];
+		// As the agent spells a key's model: Codex bare, Windlass and OpenCode `provider/model`.
+		for (const model of models) for (const id of agentModelIds(harness, `${provider}/${model}`, ["key"])) ids.add(id);
 	}
 	if (checkedAt === null) return undefined;
 	return {

@@ -44,7 +44,7 @@ import { type DefaultDestination, checkRunPlace, placeMachines } from "../factor
 import { isBranchName } from "../github/git.js";
 import { readStored, type SessionRepository } from "../contract.js";
 import {
-	windlassProvider,
+	rawKeyProvider,
 	hostedProvider,
 	hostedProviders,
 	selectedKey,
@@ -1570,7 +1570,7 @@ function sessionProvider(
 	hosted: readonly HostedCredential[],
 ) {
 	const model = session.model === "default" ? session.harnessModels?.defaultModel : session.model;
-	if (!session.harness || session.harness === "windlass") return windlassProvider(model);
+	if (!session.harness || session.harness === "windlass") return rawKeyProvider(model);
 	if (session.place.kind === "hosted")
 		return hostedProvider(session.harness, model, hostedProviders(session.harness, hosted));
 	return selectedKey(

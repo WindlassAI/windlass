@@ -748,7 +748,7 @@ test("Windlass's turn pays as Pay with decides, hosted behind WLP_PLAN_USERS and
 	const { writeChatgptSignIn } = await import("../server/src/credentials/plans.js");
 	const { readPaying } = await import("../server/src/credentials/index.js");
 	const { windlassCredentials, windlassRefusal } = await import("../server/src/sandbox/availability.js");
-	const { windlassProvider } = await import("../server/src/sandbox/harnesses.js");
+	const { rawKeyProvider } = await import("../server/src/sandbox/harnesses.js");
 	const { PAY_WITH_TABLE, savePayWith } = await import("../server/src/pay-with.js");
 	const { PAY_ONCE_TABLE, turnPayer } = await import("../server/src/actors/user-payer.js");
 	const a = account("plan-check-a"),
@@ -930,7 +930,7 @@ test("Windlass's turn pays as Pay with decides, hosted behind WLP_PLAN_USERS and
 		.prepare("UPDATE model_provider SET checked_at = 2, models = ?, windlass_models = ? WHERE provider = 'openai'")
 		.run(JSON.stringify(["gpt-5.5"]), JSON.stringify(["gpt-5.5"]));
 	const onHosted = await modelsOf({ ...off.context, key: ["plan-check-off"] } as never, false, { onMachine: false });
-	assert.ok(windlassProvider(onHosted.defaultModel), onHosted.defaultModel);
+	assert.ok(rawKeyProvider(onHosted.defaultModel), onHosted.defaultModel);
 	assert.equal(
 		windlassRefusal(
 			windlassCredentials(await readPaying(off.context.db, "plan-check-off"), false, true),

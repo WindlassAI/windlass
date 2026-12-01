@@ -37,7 +37,7 @@ import {
 	machineScreenshots,
 	screenshotsProblem,
 	usesAccountModels,
-	windlassProvider,
+	rawKeyProvider,
 	hostedProvider,
 	hostedProviders,
 	selectedKey,
@@ -481,7 +481,7 @@ function candidate(
 	const tokenWait = usesPlatformModel(harness, model) ? inventory.dailyTokenWait : null;
 	const provider =
 		harness === "windlass"
-			? windlassProvider(model)
+			? rawKeyProvider(model)
 			: place.kind === "hosted"
 				? hostedProvider(harness, model, hostedProviders(harness, inventory.hostedCredentials ?? []))
 				: selectedKey(harness, model, keys);
