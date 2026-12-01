@@ -271,7 +271,7 @@ export interface Probes {
 
 /**
  * A run that did not launch before and launches after, or waits on another model than it did. Where it runs a model
- * saved for its agent, that model's provider (or the machine) pays. Where a model saved for its agent gave way, what
+ * saved for its agent, it is paid as saved, or as the rules decide another spelling is paid (below). Where a model saved for its agent gave way, what
  * pays is what would have paid that model: nobody chose to pay another way. The account's own agent's model its list
  * lacks as saved gives way as it always did, to what pays for its default; so does a run with nothing saved for it.
  * A wait is held to the model: the default, or a saved one.
@@ -285,9 +285,22 @@ function moneyOfNew(one: Case, before: Outcome, after: Outcome, probes: Probes):
 	if (after.state === "waits")
 		return runsSaved || after.model === null ? [] : ["it waits on a model neither saved nor the default"];
 	if (runsSaved) {
+		// Paid as saved; or on the key that already pays the default (a plan's pick the key lists); or, picked in a key's
+		// spelling, by its own provider's plan (the spelling never decides what pays); or as a saved Pay with choice says.
+		const plain = (payer: string) => payer.replace(/^waits /, "");
+		const is = plain(after.payer);
 		const vendor = modelIdParts(runsSaved.id).provider;
-		if (after.payer === "machine" || after.payer.endsWith(` ${vendor}`)) return [];
-		return [`it runs a saved model paid by ${after.payer}, not by its provider`];
+		const keyed = modelIdParts(runsSaved.raw).provider !== undefined;
+		const choice = one.account.payWith.find(c => c.harness === agent && c.updatedAt !== null)?.payWith;
+		const byDefault = plain(probes.payer(one, after, null));
+		if (
+			is === plain(probes.payer(one, after, runsSaved.raw)) ||
+			(is.startsWith("key ") && is === byDefault) ||
+			(keyed && is === `plan ${vendor}`) ||
+			(!!choice && is === `${choice} ${vendor}`)
+		)
+			return [];
+		return [`it runs ${runsSaved.raw}, saved for it, paid by ${after.payer}: not as saved, chosen or decided`];
 	}
 	// The saved model that gave way: the planning model first for a step that plans, the strongest layer's.
 	const saved = own.filter(s => !s.field.startsWith("chosen"));
