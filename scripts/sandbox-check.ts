@@ -1861,8 +1861,8 @@ async function main(): Promise<void> {
 					info(`closing text: ${JSON.stringify(dataOf(last).text)}`);
 				if (name === "askForNetwork")
 					expect(
-						"the question scenario's second command reports that the request ran",
-						/The request ran: \d+ header lines saved/.test(outputOf(settled(td.events, `call_${n + 1}_2`))),
+						"the question scenario's second step reads the headers the request saved",
+						/HTTP\/[\d.]+ \d{3}/.test(outputOf(settled(td.events, `call_${n + 1}_2`))),
 						outputOf(settled(td.events, `call_${n + 1}_2`)).split("\n")[0],
 					);
 				if (name === "longCommand")

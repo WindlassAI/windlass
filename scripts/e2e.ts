@@ -4801,6 +4801,8 @@ async function idleChecks(
 			await watch.conn.answer({ questionId: asked.id, choice: "once" });
 			const ended = await watch.untilEnded(turn);
 			assert(ended.outcome === "succeeded", `outcome is ${ended.outcome}: ${ended.message ?? ""}`);
+			// Back to Full: the checks after this one prompt the same session and answer no question.
+			await watch.conn.setMode({ mode: "full" });
 			const line = await waitFor(
 				"the suspend after the answered turn",
 				() => lines(SUSPENDED)[1],
