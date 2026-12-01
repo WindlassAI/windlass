@@ -43,7 +43,7 @@ It checks that Docker is installed and running, and says what to do if it is not
 
 After you approve, it starts the runner in the background with the defaults: every agent in the runner image offered, **Restricted** [network access](#network-access) and limits sized for the computer. The machine's agents use the plans and keys connected on **Connections**.
 
-Last, it asks one question in the terminal: "Claude Code on this machine: use your Claude plan from Windlass (recommended), or keep a login on this machine only?" Press Enter for the plan. Choose the second to [keep Claude Code's own login on this machine](#claude-codes-own-login-on-this-machine) now. `--local-claude` chooses it without asking; without a terminal, the plan it is.
+Last, it asks two questions in the terminal: "Claude Code on this machine: use your Claude plan from Windlass (recommended), or keep a login on this machine only?", then the same for Codex with your ChatGPT plan or OpenAI key from Windlass. Press Enter for Windlass. Choose the second to keep [Claude Code's own login](#claude-codes-own-login-on-this-machine) or [Codex's own login](#codexs-own-login-on-this-machine) on this machine now. `--local-claude` chooses it for Claude Code without asking; without a terminal, Windlass pays for both.
 
 To change the settings later, run setup on the machine:
 
@@ -347,10 +347,10 @@ While the login is kept, it pays for Claude Code on that machine, whatever **Pay
 Codex on one machine can also use a ChatGPT login kept on that machine only, instead of your plan or key from Windlass. It never leaves the machine: Windlass never receives it. On **Connections**, Codex's line in the machine's block offers **This machine's own login — it never leaves this machine**. Choose it, then run the command it shows in a terminal on that machine, once it is paired:
 
 ```sh
-docker exec -it windlass-runner windlass-runner login codex
+npx @windlassai/cli connect codex --this-machine
 ```
 
-It runs Codex's own device sign-in (`codex login --device-auth`) in a short-lived container: open the address it shows, enter its code and sign in to ChatGPT. The runner keeps the login in its Codex login volume, and a relay on the machine is the only thing that reads it and renews it. Codex sessions get a placeholder for that relay, never the login. The runner reports that it has a login, and the line turns to **This machine's own login · Stays on this machine** by itself. Setup offers the same sign-in when you tick Codex.
+It runs the machine's runner's `login codex` in that terminal (`docker exec -it windlass-runner windlass-runner login codex` does the same by hand). That is Codex's own device sign-in (`codex login --device-auth`) in a short-lived container: open the address it shows, enter its code and sign in to ChatGPT. Without a runner on the computer, the command says "Pair this machine first: npx @windlassai/cli connect --machine". The runner keeps the login in its Codex login volume, and a relay on the machine is the only thing that reads it and renews it. Codex sessions get a placeholder for that relay, never the login. The runner reports that it has a login, and the line turns to **This machine's own login · Stays on this machine** by itself. Setup offers the same sign-in when you tick Codex.
 
 While the login is kept, it pays for Codex on that machine, whatever **Pay with** says, and a work item filed there counts its tokens as a ChatGPT plan's. Your plan and keys on Windlass still pay for Codex on Hosted and on your other machines.
 

@@ -2,11 +2,11 @@
  * `windlassai` (`npx @windlassai/cli`): connects what a user has on their own computer to Windlass.
  * `connect claude` hands over a Claude plan's setup token; `connect codex` signs in with ChatGPT through Windlass
  * here and hands over that sign-in, which the platform keeps and refreshes. `connect --machine` pairs this computer
- * as a machine through Docker. `connect claude --this-machine` keeps a Claude login on this computer's runner instead.
+ * as a machine through Docker. `connect claude|codex --this-machine` keeps a login on this computer's runner instead.
  */
 import { parseArgs } from "node:util";
 import { connectPlan, PLAN_SOURCES } from "./connect.ts";
-import { chooseClaudeHere, connectClaudeHere } from "./local-login.ts";
+import { chooseLoginsHere, connectHere, HERE, type HereAgent } from "./local-login.ts";
 import { connectMachine } from "./machine.ts";
 import { CliError, platformOrigin } from "./platform.ts";
 import { readStdin } from "./terminal.ts";
@@ -22,10 +22,14 @@ const USAGE = `Usage: npx @windlassai/cli connect claude|codex|--machine [--plat
                     computer. It never leaves this machine. Pair the machine first.
   connect codex     Connect your ChatGPT plan: approve in the browser, then sign in with
                     ChatGPT through Windlass here; the platform keeps and refreshes that sign-in.
+  connect codex --this-machine
+                    Keep a ChatGPT login on this machine only, for its Codex: the Windlass
+                    runner on this computer runs Codex's device sign-in in this terminal and
+                    keeps the login. It never leaves this machine. Pair the machine first.
   connect --machine Pair this computer as a machine (needs Docker): approve in the browser,
                     then the runner starts here in the background. Its agents use the
                     plans and keys connected to your account. At the end it asks how Claude
-                    Code on this machine pays.
+                    Code and Codex on this machine pay.
 
   --platform <url>  The Windlass platform (default: WINDLASS_PLATFORM, else the hosted one).
   --no-browser      Print the approval page instead of opening it.
@@ -60,12 +64,17 @@ async function main(argv: string[]): Promise<number> {
 		return 2;
 	}
 	if (values["this-machine"]) {
-		if (target !== "claude" || values.machine || values.platform !== undefined) {
-			console.error("--this-machine is for connect claude: it keeps a Claude login on this machine only.");
+		const agent = target !== undefined && Object.hasOwn(HERE, target) ? (target as HereAgent) : undefined;
+		if (!agent || values.machine || values.platform !== undefined) {
+			console.error("--this-machine is for connect claude or connect codex: it keeps a login on this machine only.");
+			return 2;
+		}
+		if (values["token-stdin"] && !HERE[agent].takesToken) {
+			console.error("--token-stdin is for connect claude: Codex signs in on this machine's runner itself.");
 			return 2;
 		}
 		const token = values["token-stdin"] ? await readStdin() : undefined;
-		await connectClaudeHere({ token });
+		await connectHere(agent, { token });
 		return 0;
 	}
 	const platform = platformOrigin(values.platform ?? process.env.WINDLASS_PLATFORM);
@@ -75,7 +84,7 @@ async function main(argv: string[]): Promise<number> {
 			return 2;
 		}
 		await connectMachine({ platform, browser: !values["no-browser"] });
-		await chooseClaudeHere(values["local-claude"] === true);
+		await chooseLoginsHere(values["local-claude"] ? ["claude"] : []);
 		return 0;
 	}
 	const source = target === undefined ? undefined : PLAN_SOURCES[target];
@@ -99,6 +108,6 @@ main(process.argv.slice(2)).then(
 	error => {
 		const known = error instanceof CliError || (error as { code?: unknown })?.code === "ERR_PARSE_ARGS_UNKNOWN_OPTION";
 		console.error(scrub(known ? (error as Error).message : `Something went wrong: ${String(error)}`));
-		process.exitCode = 1;
+		process.exitCode = error instanceof CliError ? error.exitCode : 1;
 	},
 );

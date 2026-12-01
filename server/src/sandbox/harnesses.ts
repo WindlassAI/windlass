@@ -264,7 +264,7 @@ export interface AcpProfile {
 	planProviders: readonly PlanProvider[];
 	/**
 	 * Whether a machine's owner can keep a login of its own on that machine in place of the plan
-	 * (`windlass-runner login <id>`; Claude Code's is also made with `connect claude --this-machine`). Kept there, it
+	 * (`windlass-runner login <id>`; also made with the CLI's `connect <id> --this-machine`). Kept there, it
 	 * wins on that machine and pays as its plan provider's sign-in (`ownLoginMethod`).
 	 */
 	ownMachineLogin?: true;

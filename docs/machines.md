@@ -423,7 +423,8 @@ reads the frame, so it is not gated on a capability.
 
 Codex keeps an own login the same way: `ownMachineLogin` on its profile, and Pay with is not asked on a machine that
 reports it. `docker exec -it windlass-runner windlass-runner login codex` (`runner/src/codex-login.ts`, also offered by
-the setup wizard, whose default is the account's plans and keys) runs `codex login --device-auth` in a container of
+the setup wizard, whose default is the account's plans and keys, and run attached by the CLI's
+`connect codex --this-machine`, which never holds the login) runs `codex login --device-auth` in a container of
 the pinned Codex image with `CODEX_HOME` on a tmpfs, reads the `auth.json` it wrote once, and removes the container.
 A base-image helper with no network writes the tokens to `wlp-harness-codex-<machine id>` from its standard input,
 and the runner records the login's generation (`codex-login-<machine id>.json`), which its report carries as

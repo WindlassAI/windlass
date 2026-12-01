@@ -1,7 +1,4 @@
 {
-	"cli/src/main.ts": {
-		"target !== \"claude\"": 1
-	},
 	"runner/src/claude-relay.ts": {
 		"harness === \"opencode\"": 1
 	},

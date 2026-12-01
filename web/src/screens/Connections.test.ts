@@ -642,9 +642,7 @@ it("a machine's own Codex login: kept with the way back, then offered beside the
 		"This machine's own login — it never leaves this machine",
 	]);
 	await act(async () => options[1]!.querySelector("input")!.click());
-	expect(row(id)?.querySelector("pre")?.textContent).toBe(
-		"docker exec -it windlass-runner windlass-runner login codex",
-	);
+	expect(row(id)?.querySelector("pre")?.textContent).toBe("npx @windlassai/cli connect codex --this-machine");
 	expect(row(id)?.textContent).toContain("ChatGPT's device sign-in");
 });
 

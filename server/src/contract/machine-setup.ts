@@ -10,6 +10,8 @@
 export const MACHINE_CONNECT_COMMAND = "npx @windlassai/cli connect --machine";
 /** The command that keeps a Claude login on a paired machine only, for its Claude Code (Connections shows it). */
 export const THIS_MACHINE_CLAUDE_COMMAND = "npx @windlassai/cli connect claude --this-machine";
+/** The same for Codex: the runner's `login codex` (Codex's device sign-in) in this terminal. */
+export const THIS_MACHINE_CODEX_COMMAND = "npx @windlassai/cli connect codex --this-machine";
 
 /** The volume that keeps the runner's state, its machine key among it, across containers and updates. */
 export const RUNNER_STATE_VOLUME = "windlass-runner";
@@ -28,8 +30,8 @@ export const OWN_LOGIN_COMMANDS: Readonly<Partial<Record<string, { command: stri
 		note: "It runs claude setup-token there and hands the token to the machine's runner, not to Windlass.",
 	},
 	codex: {
-		command: `docker exec -it ${RUNNER_CONTAINER} windlass-runner login codex`,
-		note: "It signs in with ChatGPT's device sign-in in that terminal. The login stays in the machine's runner, not in Windlass.",
+		command: THIS_MACHINE_CODEX_COMMAND,
+		note: "The machine's runner signs it in there with ChatGPT's device sign-in and keeps the login, not Windlass.",
 	},
 };
 
