@@ -207,6 +207,7 @@ import {
 	type Code,
 	availability,
 	credentialsOf,
+	criticUnpaid,
 	hostedPays,
 	refusalText,
 	windlassCredentials,
@@ -257,7 +258,7 @@ import {
 	readServers,
 } from "../personal-servers.js";
 import { refreshSecretRows } from "../signin/secret-rows.js";
-import { criticAllowed } from "../factory/review.js";
+import { CRITIC_ON_MACHINE, criticAllowed } from "../factory/review.js";
 import {
 	MAX_SECRETS_PER_USER,
 	SecretProblem,
@@ -3086,6 +3087,23 @@ export const user = actor({
 			}),
 		internalDefaultBuilder: (c, input: { id: string; job: import("./user-items.js").DefaultBuilder }) =>
 			itemActions.internalDefaultBuilder(c, input, itemSession(c)),
+		/**
+		 * Why the plan critic of this builder's item cannot run, judged before it is delivered (blueprint.ts
+		 * `considerCritic`): a machine place, or nothing paying for Windlass on Hosted. Null when it can, or when only its
+		 * launch can tell (`internalPlanCritic`).
+		 */
+		internalCriticProblem: async (c, builderId: string, context: RunContext): Promise<string | null> => {
+			requireServiceFor(c, "call");
+			const builder = c.vars.sessions.get(builderId),
+				profile = c.vars.profile;
+			if (!builder || !profile) return null;
+			if (!criticAllowed(builder.place)) return CRITIC_ON_MACHINE;
+			if (!paymentJudged(profile)) return null;
+			const models = await modelsOf(c, profile.demo, { onMachine: false });
+			const run = runFor(context, "critic", models, "hosted");
+			const paying = windlassCredentials(await readPaying(c.db, c.key[0]!), false, config.machines !== null);
+			return criticUnpaid(paying, models, run.model);
+		},
 		internalPlanCritic: async (c, builderId: string, context: RunContext): Promise<void> => {
 			requireServiceFor(c, "call");
 			const builder = c.vars.sessions.get(builderId),
@@ -3099,7 +3117,9 @@ export const user = actor({
 			)
 				// The second check of a plan runs hosted, in the critic's restricted reviewer session.
 				throw new UserError(
-					`Windlass couldn't double-check this plan automatically ${builder?.place.kind === "machine" ? "on your machine" : "in this sandbox"}. Review it yourself, then approve or ask for changes.`,
+					builder?.place.kind === "machine"
+						? CRITIC_ON_MACHINE
+						: "Windlass couldn't check this plan automatically in this sandbox, so this plan needs your approval.",
 					{ code: "bad_profile" },
 				);
 			const sessionId = criticSessionId(builder.item.id);

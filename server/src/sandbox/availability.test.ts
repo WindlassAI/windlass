@@ -30,7 +30,9 @@ import {
 	type Credentials,
 	type Place,
 	type Role,
+	CRITIC_UNPAID,
 	availability,
+	criticUnpaid,
 	refusalText,
 	windlassCredentials,
 	windlassLaunchRefusal,
@@ -703,6 +705,16 @@ test("a session judges what pays for Windlass's model before the model: a ChatGP
 	assert.equal(unpaidPlanModels(false, true, [key]), null);
 	// Where payment is not judged (the demo, a build), nothing is refused here.
 	assert.equal(windlassLaunchRefusal(null, listed, "gpt-6.1-sol"), null);
+	// The plan critic, judged before it launches: what is wrong is said once, and its fix is an option.
+	assert.equal(criticUnpaid(credentials, listed, null), null);
+	assert.equal(
+		criticUnpaid(credentials, listed, "gpt-6.1-sol"),
+		`${CRITIC_UNPAID} If you want plans checked automatically: Your ChatGPT plan isn't enabled for hosted runs on this account. Run Windlass on your own machine, or choose a model of one of your keys.`,
+	);
+	assert.equal(
+		criticUnpaid({ chatgpt: false, keys: [] }, listed, "gpt-5.5"),
+		`${CRITIC_UNPAID} If you want plans checked automatically: Connect your ChatGPT plan or add a key on Connections.`,
+	);
 });
 
 test("a Windlass part with no model of its own is judged on the default of the place it lands on", async () => {

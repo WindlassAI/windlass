@@ -315,6 +315,10 @@ export interface UserInternal {
 	/** `key`: the repository's `repoKey` (GitHub's bare id still reads as its key). */
 	internalRepositoryAutonomy(key: string | GithubId): Promise<RepositoryAutonomy>;
 	internalPlanCritic(builderId: string, context: import("../factory/resolve-run.js").RunContext): Promise<void>;
+	internalCriticProblem(
+		builderId: string,
+		context: import("../factory/resolve-run.js").RunContext,
+	): Promise<string | null>;
 	internalPlanner(
 		builderId: string,
 		context: import("../factory/resolve-run.js").RunContext,

@@ -1442,7 +1442,7 @@ function turnEnded(c: Change, fact: Extract<Fact, { kind: "turn_ended" }>): void
 		c.effects.push({ kind: "describe_feature", key: c.key });
 		return;
 	}
-	if (kind === "refine") return fact.autoApprovePlans ? considerCritic(c) : askPlan(c);
+	if (kind === "refine") return fact.autoApprovePlans ? considerCritic(c, fact.criticProblem) : askPlan(c);
 	// A builder that changed nothing for a review answers it in its report: the same head is reviewed again, with that report.
 	if (!fact.changes && kind === "review_fix" && run.ci && run.review && run.ci.head === item.head) {
 		if (run.ci.moved) return readForHandoff(c, run.ci, keptReview(run, run.ci));
@@ -1718,7 +1718,7 @@ export function singlePlanAlternative(item: FactoryItem) {
 		return { id: "run_single" as const, label: "Use the current session as one implementer" };
 }
 
-function considerCritic(c: Change) {
+function considerCritic(c: Change, criticProblem?: string) {
 	const { item } = c,
 		plan = item.featurePlan;
 	if (!plan || item.filedTurn !== c.key) return askPlan(c, "The planner did not file a plan for this turn.");
@@ -1755,6 +1755,7 @@ function considerCritic(c: Change) {
 		item.place,
 	);
 	if (stop) return askPlan(c, stop.sentence);
+	if (criticProblem) return askPlan(c, criticProblem);
 	c.enter("plan_review");
 	item.filedTurn = c.key;
 	c.run.step.turn = "delivered";

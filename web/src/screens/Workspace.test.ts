@@ -62,9 +62,15 @@ async function settle(steps = 14): Promise<void> {
 		await act(async () => void (await new Promise(resolve => setTimeout(resolve, 2))));
 }
 
-async function show(path: string, items?: "many", repoSetup = true, setupError = false): Promise<void> {
+async function show(
+	path: string,
+	items?: "many",
+	repoSetup = true,
+	setupError = false,
+	more: Parameters<typeof createMockClient>[0] = {},
+): Promise<void> {
 	history.replaceState(null, "", path);
-	client = createMockClient({ pace: 0, origin: "http://localhost:5173", items, repoSetup, setupError });
+	client = createMockClient({ pace: 0, origin: "http://localhost:5173", items, repoSetup, setupError, ...more });
 	saveAuth("mock", ada);
 	root = createRoot(host);
 	act(() => root?.render(createElement(AppProvider, { client, children: createElement(App) })));
@@ -282,6 +288,7 @@ describe("a repository's old addresses", () => {
 		expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Overview");
 		// Not onboarded yet: the card lists the four steps with what is saved, and the head says so beside the name.
 		expect(host.querySelector(".ws-head .stage-chip")?.textContent).toBe("Needs onboarding");
+		expect(host.querySelector(".ws-head .stage-chip")?.getAttribute("href")).toBe("#repo-setup");
 		const setup = host.querySelector("#repo-setup")!;
 		for (const words of [
 			"Onboard this repository",
@@ -311,6 +318,8 @@ describe("a repository's old addresses", () => {
 		await settle();
 		// The run opened the guide pull request: the card asks for its review and offers what the record earned.
 		expect(setup.textContent).toContain("Your guide is ready to review");
+		expect(setup.querySelector(".rob-kicker")?.textContent).toBe("Setup finished");
+		expect(setup.textContent).not.toMatch(/Step \d of \d|MCP/);
 		expect(setup.querySelector(".rob-foot a")?.textContent).toMatch(/^Review pull request #42/);
 		expect(host.querySelector(".ws-head .stage-chip")?.textContent).toBe("Guide to review");
 		// The wiring pass ran on an ACP agent: the review says it was read-only by instruction only.
@@ -415,6 +424,19 @@ describe("a repository's old addresses", () => {
 		expect(setup.querySelector(".rob-foot a")?.textContent).toMatch(/^Review pull request #32/);
 	});
 
+	it("are offered for onboarding on Home, by way of Connections while nothing can run an agent", async () => {
+		await show("/", undefined, true, false, { machine: "none" });
+		const action = () => host.querySelector(".home-onboard .home-onboard-actions a") as HTMLAnchorElement;
+		expect(action().textContent).toBe("Connect an agent first");
+		expect(action().getAttribute("href")).toBe("/connections");
+		expect(host.querySelector(".home-onboard-actions span")?.textContent).toContain(
+			"no plan, key or signed-in machine",
+		);
+		await show2("/", { claudePlan: true });
+		expect(action().textContent).toMatch(/^Set up /);
+		expect(action().getAttribute("href")).toMatch(/^\/repositories\/\d+$/);
+	});
+
 	it("open its saved settings and its pull requests in the same place, with the way back to the overview", async () => {
 		await show("/repositories/7101/settings");
 		expect(current()).toBe("harbor");
@@ -425,6 +447,8 @@ describe("a repository's old addresses", () => {
 		expect(host.querySelector('.ws-head-actions a[aria-current="page"]')?.textContent).toBe("Saved settings");
 		expect(host.querySelector(".ws-back a")?.getAttribute("href")).toBe("/repositories/7101");
 		expect(document.title).toBe("acme/harbor · Settings · Windlass");
+		// The setup card is on the overview, so the chip leads there rather than to this view's own setup section.
+		expect(host.querySelector(".ws-head .stage-chip")?.getAttribute("href")).toBe("/repositories/7101");
 		act(() => (host.querySelector(".ws-head-actions a") as HTMLAnchorElement).click());
 		await settle(4);
 		expect(location.pathname).toBe("/repositories/7101/pulls");
@@ -448,10 +472,10 @@ describe("a repository's old addresses", () => {
 });
 
 /** A second address in the same test: the first app is taken down first. */
-async function show2(path: string): Promise<void> {
+async function show2(path: string, more?: Parameters<typeof createMockClient>[0]): Promise<void> {
 	if (root) act(() => root?.unmount());
 	client.dispose();
-	await show(path);
+	await show(path, undefined, true, false, more);
 }
 
 describe("the filters", () => {

@@ -445,7 +445,9 @@ export function decideCi(c: Change, fact: Extract<Fact, { kind: "ci_read" }>): v
 		}
 		case "none":
 			if (since >= CI_POLLING.noneAfterMs) {
-				c.say(`No CI ran within ${spellSeconds(CI_POLLING.noneAfterMs / 1000)} of the push.`);
+				// A reading of none past `firstCheckMs` was held pending that long (github/ci.ts `readCi`).
+				const waited = since >= CI_POLLING.firstCheckMs ? CI_POLLING.firstCheckMs : CI_POLLING.noneAfterMs;
+				c.say(`No CI ran within ${spellSeconds(waited / 1000)} of the push.`);
 				if (canUpdateSubtask) return question("No passing CI reported on the subtask push.");
 				return afterCi(c, ci);
 			}

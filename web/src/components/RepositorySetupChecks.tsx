@@ -17,7 +17,12 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { offered } from "../../../server/src/factory/readiness-track";
-import { readinessCriteria, readinessItem, type CriterionId } from "../../../server/src/factory/readiness";
+import {
+	readinessCriteria,
+	readinessItem,
+	type CriterionId,
+	type SetupProgress,
+} from "../../../server/src/factory/readiness";
 import { absoluteTime, percent, plural } from "../lib/format";
 import { ONBOARDING_STEPS, onboardingStage } from "../lib/repo-onboarding";
 import { linkProps } from "../lib/router";
@@ -111,7 +116,7 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 	}
 
 	const settings = { name: "repository", id: page.id, view: "settings" } as const;
-	const stepNote: Record<(typeof ONBOARDING_STEPS)[number]["id"], ReactNode> = {
+	const stepNote: Record<SetupProgress, ReactNode> = {
 		install: view.saved.setup
 			? "Your saved setup command runs on a fresh checkout."
 			: "No setup command is saved. Agents then start from a bare checkout and install things themselves.",
@@ -323,21 +328,21 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 		: [];
 	const skillName = (path: string) => path.replace(/^.*skills\/([^/]+)\/SKILL\.md$/, "$1");
 	// Guides setup did not write (a requested guide at a symbolic link, such as AGENTS.md -> CLAUDE.md), and what a
-	// draft or review filed over MCP means for how far it can be trusted.
+	// draft or review filed over MCP means for how far it can be trusted, in words that need neither term.
 	const leftOut = data?.diagnosis?.leftOut ?? [];
 	const overMcp =
 		data?.diagnosis?.draftOverMcp || data?.diagnosis?.reviewOverMcp ? (
 			<div className="rob-mcp" role="note">
 				{data.diagnosis.draftOverMcp && (
 					<p>
-						Draft filed over MCP: any process in the sandbox may have filed these guides, not only the drafting agent.
-						Read them as instructions future agents will follow before merging.
+						Any process in the sandbox could have handed in these guides, not only the drafting agent. Read them before
+						merging: future agents will follow them as instructions.
 					</p>
 				)}
 				{data.diagnosis.reviewOverMcp && (
 					<p>
-						Review filed over MCP: any process in the sandbox may have filed it, so it is not an independent check of
-						these guides.
+						Any process in the sandbox could have handed in the review, so it is not an independent check of these
+						guides.
 					</p>
 				)}
 			</div>
@@ -444,7 +449,7 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 					<header className="rob-head">
 						<h2 id="setup-title">
 							{current >= 0
-								? `${ONBOARDING_STEPS[current]!.title} · step ${current + 1} of 4`
+								? `${ONBOARDING_STEPS[current]!.title} · step ${current + 1} of ${ONBOARDING_STEPS.length}`
 								: "Setting up this repository"}
 						</h2>
 						<p>Installing, running the checks, reading the code and drafting the guide. This takes about 10 minutes.</p>
@@ -497,7 +502,7 @@ export function RepositorySetupChecks({ page, offersItems }: { page: RepositoryP
 				<div className="rob-card">
 					<header className="rob-head rob-head-row">
 						<div>
-							<p className="rob-kicker">Step 4 of 4</p>
+							<p className="rob-kicker">Setup finished</p>
 							<h2 id="setup-title">Your guide is ready to review</h2>
 							<p>Merge the pull request when you are happy with it; agents use the guide right after.</p>
 						</div>

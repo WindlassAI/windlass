@@ -527,7 +527,9 @@ export function RepositoryPane({
 					) : null}
 					<div className="ws-title-row">
 						<h1 className="ws-title">{short}</h1>
-						{repoSetup && page.view ? <StageChip stage={onboardingStage(page.view)} /> : null}
+						{repoSetup && page.view ? (
+							<StageChip stage={onboardingStage(page.view)} id={page.id} onOverview={tab === "overview" && !aside} />
+						) : null}
 					</div>
 					{page.name === null && page.view !== null ? (
 						<p className="home-account">
@@ -671,10 +673,12 @@ function TabCount({ word, count }: { word: string; count: number | null }) {
 }
 
 /** Where the repository stands in onboarding, beside its name: the same words the Home card and setup card use. */
-function StageChip({ stage }: { stage: OnboardingStage }) {
+function StageChip({ stage, id, onOverview }: { stage: OnboardingStage; id: GithubId; onOverview: boolean }) {
 	const { label, tone } = STAGE_CHIP[stage];
+	// The setup card is on the overview only: from there the chip jumps to it, from any other view it opens the overview.
+	const link = onOverview ? { href: "#repo-setup" } : linkProps({ name: "repository", id });
 	return (
-		<a className={`stage-chip stage-chip-${tone}`} href="#repo-setup">
+		<a className={`stage-chip stage-chip-${tone}`} {...link}>
 			{label}
 		</a>
 	);

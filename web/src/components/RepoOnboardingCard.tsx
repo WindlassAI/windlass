@@ -3,8 +3,11 @@
  * its guide pull request was closed without merging (`NEEDS_SETUP`). It says what onboarding gives, with the way to
  * the repository's setup card and "Not now". The repositories come from the user's agents and from what is saved
  * for them; the first not onboarded and not put off in this browser gets the card, and the rest are counted.
+ *
+ * Setup is refused where nothing pays for its agent, so an account with no plan, key or signed-in machine agent is
+ * sent to Connections first instead of to a refusal.
  */
-import type { GithubId, SavedRepository, SessionSummary } from "@contract";
+import type { GithubId, MachineSummary, SavedRepository, SessionSummary } from "@contract";
 import { useEffect, useState } from "react";
 import {
 	dismissRepository,
@@ -13,8 +16,10 @@ import {
 	onboardingStage,
 	type OnboardingStage,
 } from "../lib/repo-onboarding";
+import { anyAgentConnected } from "../lib/connections";
 import { linkProps } from "../lib/router";
 import { useApp, useAuth } from "../state/app";
+import { useConnectionInputs } from "../state/connections";
 import { FileIcon } from "./Icons";
 
 /** How many repositories Home asks about: the ones the user's latest agents worked in come first. */
@@ -32,12 +37,17 @@ const KICKER: Partial<Record<OnboardingStage, string>> = {
 export function RepoOnboardingCard({
 	sessions,
 	saved,
+	machines,
 }: {
 	sessions: readonly SessionSummary[] | null;
 	saved: readonly SavedRepository[];
+	machines: readonly MachineSummary[];
 }) {
 	const { client } = useApp();
 	const auth = useAuth();
+	const { inputs } = useConnectionInputs();
+	// The demo account needs no connection; while the connections are still read, the card does not guess.
+	const connected = auth.profile.demo || inputs === null || anyAgentConnected(inputs, machines);
 	const [waiting, setWaiting] = useState<Waiting[]>([]);
 	const [dismissed, setDismissed] = useState(dismissedRepositories);
 
@@ -113,9 +123,15 @@ export function RepoOnboardingCard({
 				</li>
 			</ul>
 			<div className="home-onboard-actions">
-				<a className="button button-primary" {...linkProps({ name: "repository", id: first.id })}>
-					Set up {short}
-				</a>
+				{connected ? (
+					<a className="button button-primary" {...linkProps({ name: "repository", id: first.id })}>
+						Set up {short}
+					</a>
+				) : (
+					<a className="button button-primary" {...linkProps({ name: "connections" })}>
+						Connect an agent first
+					</a>
+				)}
 				<button
 					className="button button-outline"
 					type="button"
@@ -126,7 +142,11 @@ export function RepoOnboardingCard({
 				>
 					Not now
 				</button>
-				<span>About 10 minutes · runs in the background</span>
+				<span>
+					{connected
+						? "About 10 minutes · runs in the background"
+						: "Setup runs an agent, and no plan, key or signed-in machine is connected to run one."}
+				</span>
 			</div>
 			{shown.length > 1 ? (
 				<p className="home-onboard-more">

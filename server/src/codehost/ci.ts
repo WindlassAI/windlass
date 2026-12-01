@@ -8,6 +8,11 @@ export const CI_POLLING = {
 	crowdedAbove: 10,
 	/** Wait this long before checking recent default-branch commits for evidence of CI. */
 	noneAfterMs: 10 * 60_000,
+	/**
+	 * Stop waiting this long after the push for a first check that recent default-branch CI suggested: CI that runs
+	 * only on the default branch never reports on the push. As long as `unreachableMs`, room for slow external CI.
+	 */
+	firstCheckMs: 90 * 60_000,
 	/** Ask about a workflow GitHub reports as in progress for longer than this. */
 	inProgressLimitMs: 6 * 60 * 60_000,
 	/** Ask when CI could not be read at all (GitHub or the connection out of reach) for this long. */

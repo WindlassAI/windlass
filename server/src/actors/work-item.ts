@@ -796,8 +796,15 @@ async function takeSessionFact(c: Ctx, stored: Stored, fact: Fact): Promise<void
 		}
 		if (currentKey(item) === fact.key && (item.run?.step.kind === "refine" || item.run?.step.kind === "plan_review")) {
 			const enabled = await autoApprovePlans(c, stored);
-			if (fact.kind === "turn_ended") fact = { ...fact, autoApprovePlans: enabled === true };
-			else if (fact.planReview?.decision === "approve") {
+			if (fact.kind === "turn_ended") {
+				// Judged before the critic is delivered, so a critic that cannot run is never launched and refused.
+				const criticProblem = enabled
+					? await userActor(c, meta.uid)
+							.internalCriticProblem(meta.sessionId, item.context!)
+							.catch(() => null)
+					: null;
+				fact = { ...fact, autoApprovePlans: enabled === true, ...(criticProblem && { criticProblem }) };
+			} else if (fact.planReview?.decision === "approve") {
 				let checking = "read the available places for the subtasks";
 				try {
 					if (enabled === null) throw new PlanError("The repository’s automatic approval setting could not be read.");
@@ -3228,6 +3235,8 @@ async function pollCi(
 		const reading = await hub.host.readCi(target, {
 			since: branch.featureCi?.since ?? ci?.since,
 			branch: branch.featureCi ? featureBranch(item.id) : undefined,
+			// Read when the feature opened: default-branch CI does not mean a check will come to its pull request.
+			noPushCi: !!item.noPushCi,
 		});
 		// GitHub can still be computing mergeability, or the PR may have moved past the pushed head.
 		const pull = !number || item.parent ? null : await hub.pull(number).catch(() => null);
