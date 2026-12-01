@@ -116,7 +116,7 @@ async function turn(first, proxyEnv, scan, model) {
 	assert.equal(opened.modes, undefined);
 	assert.deepEqual(
 		opened.configOptions.find(o => o.category === "mode").options.map(o => o.value),
-		["build", "plan"],
+		["build", "full", "plan"],
 	);
 	const options = await call("session/set_config_option", {
 		sessionId: opened.sessionId,
@@ -300,9 +300,9 @@ async function pushTurn(name, model) {
 	assert.equal(reply, PUSH_REPLY);
 	turn.check(await cmd(["logs", upstream]));
 }
-// One turn of the image's wlp-opencode-acp in Build with `mcpServers` as given: what the model said, and the permission
-// requests OpenCode sent (each answered "allow once").
-async function serversTurn(name, model, mcpServers, prompt) {
+// One turn of the image's wlp-opencode-acp in `mode` (Build unless given) with `mcpServers` as given: what the model
+// said, and the permission requests OpenCode sent (each answered "allow once").
+async function serversTurn(name, model, mcpServers, prompt, mode = "build") {
 	const child = await startAdapter(name);
 	child.stderr.resume();
 	let reply = "";
@@ -336,7 +336,7 @@ async function serversTurn(name, model, mcpServers, prompt) {
 	});
 	assert.equal(initialized.agentInfo.version, "1.19.6");
 	const opened = await call("session/new", { cwd: "/workspace", mcpServers });
-	await call("session/set_config_option", { sessionId: opened.sessionId, configId: "mode", value: "build" });
+	await call("session/set_config_option", { sessionId: opened.sessionId, configId: "mode", value: mode });
 	await call("session/set_config_option", { sessionId: opened.sessionId, configId: "model", value: model });
 	const result = await call("session/prompt", {
 		sessionId: opened.sessionId,
@@ -520,6 +520,11 @@ async function ownServersTurns(name, model) {
 	// ~/.opencode/opencode.json granting "allow" as without it.
 	const base = await serversTurn(name, model, [], "Bash ask check.");
 	assert.ok(base.permissions.length >= 1, "OpenCode's bash did not ask as the image is: " + JSON.stringify(base));
+	// Full, the image's own agent (managed.json): the same command runs and nothing is asked.
+	const full = await serversTurn(name, model, [], "Bash ask check.", "full");
+	assert.deepEqual(full, { reply: base.reply, permissions: [] }, "OpenCode asked in Full: " + JSON.stringify(full));
+	assert.match(full.reply, /bash checked/);
+	ok("In Build OpenCode's bash asked first; in Full the same command ran with no question.");
 	await cmd([
 		"exec",
 		name,
@@ -705,7 +710,7 @@ async function check() {
 	assert.ok(catalog.checkedAt > 0);
 	assert.deepEqual(
 		catalog.modes.map(m => m.id),
-		["build", "plan"],
+		["build", "full", "plan"],
 	);
 	assert.ok(catalog.models.some(m => m.id === catalog.defaultModel));
 	const multi = await probeHarnessOptions(owner, image, ["opencode-go", "openai", "openrouter"]);
@@ -720,7 +725,7 @@ async function check() {
 	]);
 	assert.deepEqual(multi.models.find(m => m.id === "openrouter/moonshotai/kimi-k2.5")?.efforts, []);
 	ok(
-		"Offline inventory includes public models, both modes and model-specific efforts across " +
+		"Offline inventory includes public models, its three modes and model-specific efforts across " +
 			multi.models.length +
 			" configured provider models.",
 	);

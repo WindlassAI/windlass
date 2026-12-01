@@ -85,6 +85,15 @@ export const scenarios = {
 		yield message(`Answered: ${edit.optionId ?? edit.outcome}, ${test.optionId ?? test.outcome}.`);
 		return { stopReason: "end_turn", usage: { inputTokens: 1000, outputTokens: 400, thoughtTokens: 100, cachedReadTokens: 30000, cachedWriteTokens: 2000, totalTokens: 33500 } };
 	},
+	// A command, asked about first unless the session's mode runs commands without asking (OpenCode's `full`), then run.
+	*modework(session) {
+		const execute = call("execute", "npm test");
+		const answer = session?.mode === "full" ? { optionId: "not-asked" } : yield { permission: { toolCall: execute, options: permissionOptions } };
+		const ran = answer.optionId === "not-asked" || answer.optionId === "allow-once";
+		yield { sessionUpdate: "tool_call", ...execute };
+		yield progress(execute.toolCallId, ran ? "completed" : "failed", output(ran ? "tests passed" : "rejected"));
+		yield message(`Answered: ${answer.optionId ?? answer.outcome}.`);
+	},
 	// Five tool calls with a pause after each, so that a stop at the platform's step limit arrives while the turn runs.
 	*steps() {
 		for (let i = 1; i <= 5; i++) {
@@ -206,11 +215,11 @@ export const scenarios = {
 	},
 };
 
-export function scriptFor(prompt, table) {
+export function scriptFor(prompt, table, session) {
 	for (const match of prompt.matchAll(/\bsecret:(\S+)|\b([a-z]+)\b/gi)) {
 		if (match[1] !== undefined) return table.secret(match[1]);
 		const word = match[2].toLowerCase();
-		if (word !== "secret" && Object.hasOwn(table, word)) return table[word]();
+		if (word !== "secret" && Object.hasOwn(table, word)) return table[word](session);
 	}
 	return table.plain();
 }

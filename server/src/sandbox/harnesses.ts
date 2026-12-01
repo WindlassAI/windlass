@@ -210,6 +210,11 @@ export interface AcpProfile {
 	/** The mode a work item's session starts in, every turn: one that never asks, since nobody answers an item's questions. */
 	itemMode: string;
 	/**
+	 * The mode a person's session starts in where the agent offers it (`initialSessionModes`): for every agent, the
+	 * one that runs commands in the sandbox without asking first, or decides that itself (Claude Code's Auto).
+	 */
+	sessionMode: string;
+	/**
 	 * How a work item counts the tokens this agent reports. "budget": against the item's token budget (an
 	 * API key, billed by token). "subscription": shown, never counted, since a subscription is not billed by
 	 * token; the item's turns and active time bound it instead. "sign-in": by the machine's sign-in method,
@@ -359,6 +364,7 @@ export const CLAUDE: AcpProfile = {
 	signedOutCodes: [-32000],
 	// Offered where the adapter is not root (the container's agent user is uid 1000) and the managed settings do not disable it.
 	itemMode: "bypassPermissions",
+	sessionMode: "auto",
 	itemTokens: "sign-in",
 	itemSignIns: ["subscription", "api-key"],
 	items: true,
@@ -430,8 +436,12 @@ export const OPENCODE: AcpProfile = {
 	leftovers: "opencode",
 	steering: "_session/steering",
 	signedOutCodes: [-32000],
-	// Its permission config asks before edits and commands; an item's turn answers those itself (acp-harness.ts, `unattended`).
+	// Build asks before edits and commands, by the image's permission config; an item's turn answers those itself
+	// (acp-harness.ts, `unattended`), so an item runs on an image from before `full` too.
 	itemMode: "build",
+	// An agent of the image's own (sandbox/harness/opencode/managed.json) whose permissions allow what Build asks about.
+	// An image without it does not report it, and the session stays in Build (`initialSessionModes`).
+	sessionMode: "full",
 	itemTokens: "budget",
 	items: true,
 	subtasks: true,
@@ -472,6 +482,7 @@ export const CODEX: AcpProfile = {
 	signedOutCodes: [-32000],
 	// Container access asks nothing (contract/profiles.ts).
 	itemMode: "agent-full-access",
+	sessionMode: CODEX_MODE.id,
 	itemTokens: "sign-in",
 	itemSignIns: ["chatgpt", "api-key"],
 	items: true,

@@ -147,6 +147,9 @@ details.
   session in the timeline, rather than handed over with a promise that cannot be kept
   (`server/src/sandbox/acp-servers.ts`). Text from someone else does not take a server away: a turn that carries it
   does not start until the person chooses **Run it anyway**, and then runs with the servers as they are set.
+- **OpenCode's Build mode asks by OpenCode's own settings.** A session's **build** asks before commands and edits,
+  and **full** does not. For the same reasons nothing holds OpenCode to asking: Build is a courtesy of the agent, and
+  the sandbox is what holds its commands in either mode.
 - **OpenCode's local server has no password.** `opencode acp` listens on 127.0.0.1 and takes requests without one
   unless `OPENCODE_SERVER_PASSWORD` is set (OpenCode 1.19.6 `server/auth.ts`). Setting it would not keep it from the
   agent's commands: OpenCode reads it from its environment, and its commands run as the same user, as its children,

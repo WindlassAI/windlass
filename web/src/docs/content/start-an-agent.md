@@ -98,7 +98,7 @@ Once the machine reports Claude Code's own list of modes, **Options** shows that
 
 ### OpenCode modes
 
-OpenCode starts in **build**. Its modes are the ones OpenCode reports, for example **build**, which runs tools as OpenCode's permissions allow, and **plan**, which allows no edits. On Windlass, OpenCode asks you before it runs a command, edits a file or works outside the workspace.
+OpenCode starts in **full**, which runs commands and edits files without asking, as the other agents’ default modes do. Choose **build** to have OpenCode ask you before it runs a command, edits a file or works outside the workspace, or **plan**, which allows no edits. The asking is OpenCode’s own setting, and its commands could change it: the sandbox holds what OpenCode does, not the question. A machine with an older runner lists **build** and **plan** only, and OpenCode starts in **build** there.
 
 ### Codex modes
 

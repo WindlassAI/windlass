@@ -514,7 +514,8 @@ const MOCK_CODEX_MODELS: ModelList = {
 	fetchedAt: null,
 };
 const MOCK_OPENCODE_MODES = [
-	{ id: "build", name: "build", description: "The default agent. Executes tools based on configured permissions." },
+	{ id: "build", name: "build", description: "Asks before commands and edits." },
+	{ id: "full", name: "full", description: "Runs and edits without asking." },
 	{ id: "plan", name: "plan", description: "Plan mode. Disallows all edit tools." },
 ];
 
@@ -6166,10 +6167,7 @@ export function createMockClient(options: MockOptions = {}): MockClient {
 							: harness === "codex"
 								? [CODEX_MODE]
 								: harness === "opencode"
-									? [
-											{ id: "build", name: "Build", description: null },
-											{ id: "plan", name: "Plan", description: null },
-										]
+									? MOCK_OPENCODE_MODES
 									: undefined),
 				);
 				if (input.mode !== undefined) {
