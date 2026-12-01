@@ -613,9 +613,13 @@ sandbox like any session (`sessionSandboxInput`), so a new part of the key, such
 by adding it to that input and to the record's sandbox fields beside `profile`; the record itself is keyed by repository and
 place only.
 
-**Follow-up, not promised.** Sessions of Claude Code, OpenCode and Codex start cold: reusing a snapshot is
-Windlass-only (`canReuseSnapshot`). The builds themselves run no agent, so extending reuse to the other agents is a
-change to that rule, not to builds.
+**Every agent.** Windlass, Claude Code, Codex and OpenCode each run on their own image (the agents' images are the
+sandbox image with the agent added, `sandbox/harness/`), so a prepared image serves one agent only. A build runs no
+agent turn, but it is made on the image of the agent of the repository's latest session at the place, and the record
+keeps that agent (`harness`) beside the screenshots variant and the size: only that agent's sessions start from it,
+and another agent's start cold without marking it stale. The snapshot key holds the agent through its base image
+(Docker's image ID, E2B's per-agent template). A runner makes and saves an agent's prepared image only once it names
+the `harness-snapshots` capability; on an older runner an agent's build ends with "could not be saved here".
 
 **What a runner needs.** Builds use only what runners already do. A runner that names the `environment-image`
 capability also says in a connect which image the sandbox was made from (`image`), which the record then shows

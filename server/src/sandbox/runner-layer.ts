@@ -926,7 +926,8 @@ class RunnerSandboxes implements Sandboxes {
 			...(input.harness && { harness: input.harness }),
 			...(screenshots && { screenshots }),
 		};
-		if (input.fromSnapshot && !input.harness && config.machines?.identity) {
+		// An agent's sandbox starts from or is saved as a prepared image only where the runner says it can.
+		if (input.fromSnapshot && (!input.harness || report?.harnessSnapshots) && config.machines?.identity) {
 			await link.ready();
 			if (link.channel.authenticated) {
 				try {

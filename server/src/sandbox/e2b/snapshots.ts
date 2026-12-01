@@ -36,12 +36,12 @@
  * The cache key is the Docker key's, adapted: the deployment, the user, the repository, the settings
  * generation, the dependency inputs, the template's name and the build its tag points at (a rebuilt
  * template is a new key), the sandbox profile, the screenshots variant, and the deployment's network
- * mode and hosts. A snapshot is never used for another user: the key and the name hold the user, and the
+ * mode and hosts. Each agent has its own template (`templateFor`), so its snapshots are its own. A snapshot is never used for another user: the key and the name hold the user, and the
  * snapshot's own record (below) must name that user exactly before its sandbox is handed out.
  *
  * ## What is on the disk when it is saved
  *
- * Setup runs before Windlass is first started in the sandbox, so the disk then holds the template, the
+ * Setup runs before the agent is first started in the sandbox, so the disk then holds the template, the
  * repository's clone in /workspace and what setup wrote. Each thing the platform ever puts into an E2B
  * sandbox that must not be in a snapshot, and how it is kept out (`AUDIT_SCRIPT`, run as root just before):
  *
@@ -196,9 +196,12 @@ export class E2bSnapshots {
 	repoTag(uid: string, repo: string) {
 		return digest([this.settings.deployment, uid, repo]).slice(0, 10);
 	}
-	/** A size's template: a snapshot is of one template's sandbox and starts only sandboxes of that size, so the template is in its key. */
-	templateOf(screenshots: boolean, size: HostedSize = "small") {
-		return templateFor(this.settings, size, screenshots);
+	/**
+	 * A size's template, of the agent's image: a snapshot is of one template's sandbox and starts only sandboxes of
+	 * that size and agent, so the template is in its key.
+	 */
+	templateOf(screenshots: boolean, size: HostedSize = "small", harness?: string) {
+		return templateFor(this.settings, size, screenshots, harness);
 	}
 
 	/** The build the template's tag points at now, asked of E2B at most every five minutes. Null: unknown, and no snapshot is used or saved. */
@@ -218,6 +221,7 @@ export class E2bSnapshots {
 		screenshots: boolean,
 		build: string,
 		size: HostedSize = "small",
+		harness?: string,
 	) {
 		const network = this.settings.network;
 		return digest([
@@ -227,7 +231,7 @@ export class E2bSnapshots {
 			request.repo,
 			request.generation,
 			request.inputs,
-			this.templateOf(screenshots, size),
+			this.templateOf(screenshots, size, harness),
 			build,
 			profile,
 			screenshots,
@@ -301,8 +305,9 @@ export class E2bSnapshots {
 		profile: string,
 		screenshots: boolean,
 		size: HostedSize = "small",
+		harness?: string,
 	): Promise<Selected> {
-		const template = this.templateOf(screenshots, size);
+		const template = this.templateOf(screenshots, size, harness);
 		const base = { [SNAP_META.attempt]: request.attempt, [SNAP_META.variant]: screenshots ? "shots" : "base" };
 		const cold = (candidate: string, build: string | null): Selected => ({
 			hit: false,
@@ -315,7 +320,7 @@ export class E2bSnapshots {
 		if (build === null) return cold("", null);
 		if (request.inputs === DEFERRED_INPUTS) return cold(this.coldKey(request, uid, profile), build);
 		if (!HASH.test(request.inputs)) return cold("", null);
-		const key = this.key(request, uid, profile, screenshots, build, size);
+		const key = this.key(request, uid, profile, screenshots, build, size, harness);
 		let rows: SnapshotRow[];
 		try {
 			rows = await this.rows();

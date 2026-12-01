@@ -276,6 +276,38 @@ async function fakeChecks() {
 		);
 	});
 
+	await section("an agent's snapshot is of its own template, and starts only its sandboxes", async () => {
+		const w = world({ modelRelayOrigin: "https://relay.example" });
+		w.fake.builds.set("windlass-platform-sandbox-claude", "claude-1");
+		const claude = (fromSnapshot: SnapshotSelection) =>
+			w.sandboxes.create({
+				uid: "u1",
+				sessionId: "s-" + randomId(3),
+				profile: "e2b-open",
+				harness: "claude",
+				fromSnapshot,
+			});
+		const ask = request({ inputs: DEFERRED_INPUTS });
+		const id = await claude(ask);
+		const ok = await w.sandboxes.saveSnapshot!(id, {
+			repo: ask.repo,
+			generation: ask.generation,
+			inputs: INPUTS,
+			attempt: ask.attempt,
+			commit: COMMIT,
+			created: w.clock.now,
+		});
+		expect("a Claude Code sandbox's setup is saved", ok, w.lines.filter(l => l.includes("snapshot")).join(" "));
+		const next = w.fake.sandboxes.get(await claude(request({ writer: false })))!;
+		expect("a later Claude Code sandbox starts from it", !!next.metadata[SNAP_META.from]);
+		const windlass = w.fake.sandboxes.get(await w.create("u1", request({ writer: false })))!;
+		expect(
+			"a Windlass sandbox starts from its own template",
+			!windlass.metadata[SNAP_META.from] && windlass.template === "windlass-platform-sandbox",
+			windlass.template,
+		);
+	});
+
 	await section("environment build lifetime", async () => {
 		const w = world();
 		const { id, ok } = await w.saved("u1");

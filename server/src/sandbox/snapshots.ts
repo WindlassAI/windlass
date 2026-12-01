@@ -387,7 +387,8 @@ export class DockerSnapshots {
 		return { image: image ?? base.Id, key, hit: !!image };
 	}
 
-	async save(container: string, uid: string, profile: string, source: SnapshotSource) {
+	/** `agentEnv`: what a harness container is started with beyond the image's and the network's environment. */
+	async save(container: string, uid: string, profile: string, source: SnapshotSource, agentEnv: string[] = []) {
 		if (
 			!valid(source) ||
 			!SHA.test(source.commit) ||
@@ -416,6 +417,11 @@ export class DockerSnapshots {
 					(m: { Type: string; Name: string; Destination: string }) =>
 						!(mirror && m.Type === "volume" && m.Name === MIRROR_VOLUME && m.Destination === mirrorPath),
 				);
+				// Windlass's data volume is its only other mount; an agent's container has none.
+				const harness = labels[LABEL + ".harness"];
+				const mountsFit = harness
+					? mounts.length === 0
+					: mounts.length === 1 && mounts[0].Type === "volume" && mounts[0].Destination === DATA_DIR;
 				if (
 					box.Image !== base.Id ||
 					(labels[S + ".candidate"] !== key && labels[S + ".candidate"] !== this.coldKey(source, uid, profile)) ||
@@ -423,10 +429,7 @@ export class DockerSnapshots {
 					labels[LABEL + ".uid"] !== uid ||
 					labels[LABEL + ".profile"] !== profile ||
 					(labels[LABEL + ".machine"] ?? "") !== this.machine ||
-					labels[LABEL + ".harness"] ||
-					mounts.length !== 1 ||
-					mounts[0].Type !== "volume" ||
-					mounts[0].Destination !== DATA_DIR
+					!mountsFit
 				)
 					return false;
 				// Commit merges container Config. Refuse extra labels or env (including Docker client proxy credentials).
@@ -443,8 +446,13 @@ export class DockerSnapshots {
 					S + ".candidate",
 					S + ".attempt",
 					variantLabel,
+					...(harness ? [LABEL + ".harness", LABEL + ".relay-session"] : []),
 				]);
-				const env = [...base.Config.Env, ...Object.entries(this.network?.env ?? {}).map(([k, v]) => k + "=" + v)];
+				const env = [
+					...base.Config.Env,
+					...Object.entries(this.network?.env ?? {}).map(([k, v]) => k + "=" + v),
+					...agentEnv,
+				];
 				if (
 					Object.keys(labels).some(k => !allowed.has(k)) ||
 					JSON.stringify([...box.Config.Env].sort()) !== JSON.stringify(env.sort())
@@ -511,8 +519,14 @@ export class DockerSnapshots {
 						[S + ".base-size"]: String(base.Size),
 						[S + ".writable"]: String(writable),
 					};
-					// Docker commit inherits container labels. A consumer must reconnect at its own requested size.
-					for (const label of [LABEL + ".slots", LABEL + ".requested-slots"]) {
+					// Docker commit inherits container labels. A consumer must reconnect at its own requested size, and
+					// sets its own agent and relay session.
+					for (const label of [
+						LABEL + ".slots",
+						LABEL + ".requested-slots",
+						LABEL + ".harness",
+						LABEL + ".relay-session",
+					]) {
 						if (label in labels) metadata[label] = "";
 					}
 					await docker(

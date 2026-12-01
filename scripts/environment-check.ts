@@ -73,6 +73,8 @@ const CHECKS: RepositoryCheck[] = [
 	{ name: "types", command: "npm run typecheck", when: ["src/**"] },
 ];
 const COMMIT = "a".repeat(40);
+/** A Windlass session of the base image, small where hosted. */
+const WINDLASS = { harness: "windlass", screenshots: false } as const;
 
 // ---- the pure rules -------------------------------------------------------------------------------
 
@@ -85,6 +87,7 @@ const build = (over: Partial<EnvironmentBuild> = {}): EnvironmentBuild => ({
 	image: "sha256:" + "b".repeat(64),
 	...inputs,
 	profile: "docker-hardened",
+	harness: "windlass",
 	checks: [],
 	failure: null,
 	snapshot: true,
@@ -489,7 +492,7 @@ async function run(): Promise<void> {
 				s.started[0].screenshots === false,
 			s.started,
 		);
-		const told = await sessionEnvironment(s.host, PROJECT, HOSTED, "npm ci", CHECKS);
+		const told = await sessionEnvironment(s.host, PROJECT, HOSTED, "npm ci", CHECKS, WINDLASS);
 		expect(
 			"a session at the place is told it may start from it",
 			told?.usable === true && told.commit === COMMIT && told.checks === 1,
@@ -505,7 +508,7 @@ async function run(): Promise<void> {
 			"a failed build is recorded, and the ready one is kept and still used",
 			after.attempt?.failure?.kind === "package_manager" &&
 				after.ready?.commit === COMMIT &&
-				(await sessionEnvironment(s.host, PROJECT, HOSTED, "npm ci", CHECKS))?.usable === true,
+				(await sessionEnvironment(s.host, PROJECT, HOSTED, "npm ci", CHECKS, WINDLASS))?.usable === true,
 		);
 		const view = await environmentsView(s.host, PROJECT);
 		const hosted = view.environments.find(e => e.place === HOSTED)!;
@@ -520,7 +523,7 @@ async function run(): Promise<void> {
 		await settingsChanged(s.host, PROJECT);
 		expect(
 			"a new setup command makes it stale: sessions start cold",
-			(await sessionEnvironment(s.host, PROJECT, HOSTED, s.saved.command, CHECKS))?.usable === false,
+			(await sessionEnvironment(s.host, PROJECT, HOSTED, s.saved.command, CHECKS, WINDLASS))?.usable === false,
 		);
 		const changed = (await readEnvironments(s.host.db, PROJECT)).find(r => r.place === HOSTED)!;
 		expect(
@@ -600,7 +603,7 @@ async function run(): Promise<void> {
 			await buildResult(s.host, `s_env_${retry + 1}`, { interrupted: true });
 		}
 		s.clock.now += HOUR;
-		await nudge(s.host, PROJECT, "m_box", "cold");
+		await nudge(s.host, PROJECT, "m_box", "cold", WINDLASS);
 		await tick(s.host);
 		const capped = await view();
 		expect(
@@ -660,7 +663,7 @@ async function run(): Promise<void> {
 		const machineRow = async () => (await readEnvironments(s.host.db, PROJECT)).find(r => r.place === "m_box")!;
 		await rebuild(s.host, PROJECT, "m_box");
 		await buildResult(s.host, "s_env_1", passed({ snapshot: false }));
-		await nudge(s.host, PROJECT, "m_box", "cold");
+		await nudge(s.host, PROJECT, "m_box", "cold", WINDLASS);
 		await settingsChanged(s.host, PROJECT);
 		expect("unchanged validated inputs with no image do not queue another build", (await machineRow()).dueAt === null);
 		await pushed(s.host, PROJECT);
@@ -712,17 +715,19 @@ async function run(): Promise<void> {
 		expect("the record keeps the size the build was made in", ready?.hostedSize === "large", ready);
 		expect(
 			"a session of that size may start from it; one of another size starts cold",
-			(await sessionEnvironment(s.host, PROJECT, HOSTED, "npm ci", CHECKS, "large"))?.usable === true &&
-				(await sessionEnvironment(s.host, PROJECT, HOSTED, "npm ci", CHECKS, "small"))?.usable === false,
+			(await sessionEnvironment(s.host, PROJECT, HOSTED, "npm ci", CHECKS, { ...WINDLASS, hostedSize: "large" }))
+				?.usable === true &&
+				(await sessionEnvironment(s.host, PROJECT, HOSTED, "npm ci", CHECKS, { ...WINDLASS, hostedSize: "small" }))
+					?.usable === false,
 		);
-		await nudge(s.host, PROJECT, HOSTED, "missed", "small");
+		await nudge(s.host, PROJECT, HOSTED, "missed", { ...WINDLASS, hostedSize: "small" });
 		expect(
 			"a session of another size that started cold does not make the environment stale",
 			(await readEnvironments(s.host.db, PROJECT)).find(r => r.place === HOSTED)?.stale === null,
 		);
 		expect(
 			"a record without a size is small's, as is a session without one",
-			(await sessionEnvironment(s.host, PROJECT, "m_box", "npm ci", CHECKS)) === undefined &&
+			(await sessionEnvironment(s.host, PROJECT, "m_box", "npm ci", CHECKS, WINDLASS)) === undefined &&
 				sameSize({}, undefined) &&
 				sameSize({}, "small") &&
 				!sameSize({}, "standard"),
@@ -738,13 +743,32 @@ async function run(): Promise<void> {
 		expect("the build follows the latest subtask's screenshots choice", s.started[0].screenshots === screenshots);
 		await buildResult(s.host, "s_env_1", passed(screenshots ? { screenshots: true } : {}));
 		const prepared = (shots: boolean) =>
-			sessionEnvironment(s.host, PROJECT, HOSTED, "npm ci", CHECKS, undefined, shots);
+			sessionEnvironment(s.host, PROJECT, HOSTED, "npm ci", CHECKS, { ...WINDLASS, screenshots: shots });
 		expect(
 			"only sessions using the prepared variant can reuse it",
 			(await prepared(screenshots))?.usable === true && (await prepared(!screenshots))?.usable === false,
 		);
-		await nudge(s.host, PROJECT, HOSTED, "missed", undefined, !screenshots);
+		await nudge(s.host, PROJECT, HOSTED, "missed", { ...WINDLASS, screenshots: !screenshots });
 		expect("a miss for the other variant leaves the build ready", (await prepared(screenshots))?.usable === true);
+	}
+
+	// Each agent has its own image: the build is made on the latest session's agent's, and starts only its sessions.
+	{
+		const s = stand();
+		s.host.sessions()[0].harness = "claude";
+		await rebuild(s.host, PROJECT, HOSTED);
+		expect("the build runs on the latest session's agent", s.started[0].harness === "claude", s.started);
+		await buildResult(s.host, "s_env_1", passed());
+		const prepared = (harness: "claude" | "windlass") =>
+			sessionEnvironment(s.host, PROJECT, HOSTED, "npm ci", CHECKS, { ...WINDLASS, harness });
+		expect(
+			"the record keeps its agent, and only that agent's sessions start from it",
+			(await readEnvironments(s.host.db, PROJECT)).find(r => r.place === HOSTED)?.ready?.harness === "claude" &&
+				(await prepared("claude"))?.usable === true &&
+				(await prepared("windlass"))?.usable === false,
+		);
+		await nudge(s.host, PROJECT, HOSTED, "missed", WINDLASS);
+		expect("a miss for another agent leaves the build ready", (await prepared("claude"))?.usable === true);
 	}
 
 	// A red main: promoted, with the checks that failed on its code.
@@ -757,7 +781,7 @@ async function run(): Promise<void> {
 			"checks failing on main's code still promote it, and the record names them",
 			view.state === "ready" &&
 				view.ready?.codeFailures?.[0] === "test" &&
-				(await sessionEnvironment(s.host, PROJECT, HOSTED, "npm ci", CHECKS))?.usable === true,
+				(await sessionEnvironment(s.host, PROJECT, HOSTED, "npm ci", CHECKS, WINDLASS))?.usable === true,
 			view,
 		);
 	}
@@ -779,7 +803,7 @@ async function run(): Promise<void> {
 		const s = stand();
 		await rebuild(s.host, PROJECT, HOSTED);
 		await buildResult(s.host, "s_env_1", passed());
-		await nudge(s.host, PROJECT, HOSTED, "missed");
+		await nudge(s.host, PROJECT, HOSTED, "missed", WINDLASS);
 		const r = (await readEnvironments(s.host.db, PROJECT)).find(x => x.place === HOSTED)!;
 		expect(
 			"an image change is stale, not used, and rebuilt",
@@ -899,9 +923,9 @@ async function run(): Promise<void> {
 		const s = stand();
 		expect(
 			"no environment yet: a session is told nothing, so it starts cold",
-			(await sessionEnvironment(s.host, PROJECT, HOSTED, "npm ci", CHECKS)) === undefined,
+			(await sessionEnvironment(s.host, PROJECT, HOSTED, "npm ci", CHECKS, WINDLASS)) === undefined,
 		);
-		await nudge(s.host, PROJECT, HOSTED, "cold");
+		await nudge(s.host, PROJECT, HOSTED, "cold", WINDLASS);
 		const r = (await readEnvironments(s.host.db, PROJECT)).find(x => x.place === HOSTED);
 		expect("a cold start asks for a build at its place", r?.dueTrigger === "first_use");
 	}
@@ -915,7 +939,7 @@ async function run(): Promise<void> {
 		});
 		expect(
 			"checks that pass but an image the store refused (its caps) is not ready",
-			(await sessionEnvironment(s.host, PROJECT, HOSTED, "npm ci", CHECKS)) === undefined,
+			(await sessionEnvironment(s.host, PROJECT, HOSTED, "npm ci", CHECKS, WINDLASS)) === undefined,
 		);
 	}
 

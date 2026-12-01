@@ -15,6 +15,7 @@ import type {
 	EnvironmentPlace,
 	EnvironmentSchedule,
 	EnvironmentTrigger,
+	HarnessId,
 	HostedSize,
 	MachineSummary,
 	RepositoryCheck,
@@ -73,6 +74,8 @@ export interface BuildRequest {
 	place: EnvironmentPlace;
 	profile: SandboxProfileId;
 	screenshots: boolean;
+	/** The agent whose image the build runs on. */
+	harness: HarnessId;
 	trigger: EnvironmentTrigger;
 	repositoryId: string /** Hosted: the size the build's sandbox is asked for (`makeSession` holds it to the sizes offered). */;
 	hostedSize?: HostedSize;
@@ -90,13 +93,20 @@ export function sameSize(
 	return (built?.hostedSize ?? "small") === (session ?? "small");
 }
 
-function matchesImage(
-	ready: EnvironmentBuild,
-	place: EnvironmentPlace,
-	hostedSize: HostedSize | undefined,
-	screenshots: boolean,
-): boolean {
-	return (ready.screenshots === true) === screenshots && (place !== HOSTED || sameSize(ready, hostedSize));
+/** What a session's sandbox is made from, which a ready build must have been made from to start it. */
+export interface SessionImage {
+	harness: HarnessId;
+	hostedSize?: HostedSize;
+	screenshots: boolean;
+}
+
+/** Each agent runs on its own image, so a build starts only sessions of its agent, variant and (hosted) size. */
+function matchesImage(ready: EnvironmentBuild, place: EnvironmentPlace, image: SessionImage): boolean {
+	return (
+		ready.harness === image.harness &&
+		(ready.screenshots === true) === image.screenshots &&
+		(place !== HOSTED || sameSize(ready, image.hostedSize))
+	);
 }
 
 /** A known refusal before the build turn began (for example a sandbox quota). */
@@ -218,16 +228,11 @@ async function rearm(host: EnvironmentHost): Promise<void> {
 	if (wake !== null) await host.arm(Math.max(wake, host.now()));
 }
 
+/** The build is made like the repository's latest session at the place: its agent's image, and its screenshots variant. */
 async function buildSandbox(host: EnvironmentHost, project: string, place: EnvironmentPlace, saved: SavedInputs) {
 	const latest = host
 		.sessions()
-		.filter(
-			s =>
-				!s.environmentBuild &&
-				String(s.repository?.id ?? "") === repoOf(project) &&
-				placeOf(s) === place &&
-				(s.harness ?? "windlass") === "windlass",
-		)
+		.filter(s => !s.environmentBuild && String(s.repository?.id ?? "") === repoOf(project) && placeOf(s) === place)
 		.sort((a, b) => b.updatedAt - a.updatedAt)[0];
 	const allowed = config.factory.screenshots && saved.defaults.screenshots;
 	const machine = place !== HOSTED && (await host.machines()).find(m => m.machineId === place);
@@ -247,6 +252,7 @@ async function buildSandbox(host: EnvironmentHost, project: string, place: Envir
 	if (!profile) return null;
 	return {
 		profile,
+		harness: latest?.harness ?? "windlass",
 		screenshots: latest ? itemScreenshots(latest.item, latest.harness, allowed) : allowed,
 		...(place === HOSTED && (run.sources.size !== "deployment" || deployment.hostedSize) && { hostedSize: run.size }),
 	};
@@ -341,6 +347,7 @@ async function start(host: EnvironmentHost, due: DueBuild): Promise<void> {
 		image: "",
 		...inputs,
 		profile: sandbox.profile,
+		harness: sandbox.harness,
 		checks: [],
 		failure: null,
 		snapshot: false,
@@ -490,14 +497,13 @@ export async function nudge(
 	project: string,
 	place: EnvironmentPlace,
 	kind: "missed" | "cold",
-	hostedSize?: HostedSize,
-	screenshots = false,
+	image: SessionImage,
 ): Promise<void> {
 	const saved = await host.saved(project);
 	if (unavailable(host, saved)) return;
 	const row = await rowFor(host, project, place);
-	// A different image variant or hosted size starts cold and leaves the ready build available to matching sessions.
-	if (row.ready && !matchesImage(row.ready, place, hostedSize, screenshots)) return;
+	// Another agent, image variant or hosted size starts cold and leaves the ready build available to matching sessions.
+	if (row.ready && !matchesImage(row.ready, place, image)) return;
 	if (kind === "missed") {
 		if (!row.ready || row.stale !== null) return;
 		await writeEnvironment(host.db, {
@@ -531,13 +537,12 @@ export async function sessionEnvironment(
 	place: EnvironmentPlace,
 	command: string,
 	checks: RepositoryCheck[],
-	hostedSize?: HostedSize,
-	screenshots = false,
+	image: SessionImage,
 ): Promise<{ usable: boolean; commit: string; validatedAt: number; checks: number } | undefined> {
 	const row = (await readEnvironments(host.db, project)).find(r => r.place === place);
 	if (!row?.ready) return undefined;
 	return {
-		usable: usable(row, environmentInputs(command, checks)) && matchesImage(row.ready, place, hostedSize, screenshots),
+		usable: usable(row, environmentInputs(command, checks)) && matchesImage(row.ready, place, image),
 		commit: row.ready.commit,
 		validatedAt: row.ready.finishedAt ?? row.ready.startedAt,
 		checks: row.ready.checks.length,

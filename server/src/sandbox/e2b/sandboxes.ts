@@ -1139,11 +1139,11 @@ export class E2bProvider implements HostedSandboxProvider {
 		// The size asked for, or the largest the deployment has a template of below it (WLP_E2B_SIZES).
 		const size = offeredSize(this.settings, input.hostedSize);
 		const template = templateFor(this.settings, size, !!input.screenshots, input.harness);
-		// A post-setup snapshot of this user and repository, when the session asks for one and one fits (snapshots.ts). Of this size's template only: a snapshot starts sandboxes of its own size.
+		// A post-setup snapshot of this user and repository, when the session asks for one and one fits (snapshots.ts). Of this size's and agent's template only.
 		const selected =
-			!input.harness && input.fromSnapshot && this.snapshotStore
+			input.fromSnapshot && this.snapshotStore
 				? await this.snapshotStore
-						.select(input.fromSnapshot, input.uid, input.profile, !!input.screenshots, size)
+						.select(input.fromSnapshot, input.uid, input.profile, !!input.screenshots, size, input.harness)
 						.catch(() => null)
 				: null;
 		const build = input.environmentBuild || !!selected?.metadata[SNAP_META.candidate];
@@ -1601,11 +1601,12 @@ export class E2bProvider implements HostedSandboxProvider {
 				return refused("it was not made for this save");
 			const screenshots = m[SNAP_META.variant] === "shots";
 			const size = sandboxSize(m);
-			const build = await store.build(store.templateOf(screenshots, size));
+			const harness = m[META.harness];
+			const build = await store.build(store.templateOf(screenshots, size, harness));
 			if (build === null || build !== m[SNAP_META.build])
 				return refused("the template was rebuilt since the sandbox was made");
 			const profile = sandboxProfile(m);
-			const key = store.key(source, uid, profile, screenshots, build, size);
+			const key = store.key(source, uid, profile, screenshots, build, size, harness);
 			if (m[SNAP_META.candidate] !== key && m[SNAP_META.candidate] !== store.coldKey(source, uid, profile))
 				return refused("its setup is not the one it was made for");
 			const connection = await this.client.connect(id, this.settings.idleTimeoutMs);

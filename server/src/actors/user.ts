@@ -2032,8 +2032,8 @@ function environmentHost(c: EnvironmentCtx): EnvironmentHost {
 					{
 						place,
 						profile: request.profile,
-						// An environment build runs no agent: its session is the build's own, whatever the account connects.
-						harness: resolveRun({}, "environment").agent,
+						// A build runs no agent turn: the agent only picks the image setup and the checks run on.
+						harness: request.harness,
 						hostedSize: request.hostedSize,
 						repository: { id: githubId(request.repositoryId) ?? request.repositoryId },
 					},
@@ -3680,14 +3680,11 @@ export const user = actor({
 			const project = sessionSetupKey(session);
 			if (!session || !project || session.environmentBuild || (kind !== "missed" && kind !== "cold")) return;
 			await changeEnvironments(c, host =>
-				environmentNudge(
-					host,
-					project,
-					session.place.kind === "hosted" ? HOSTED : session.place.machineId,
-					kind,
-					session.hostedSize,
+				environmentNudge(host, project, session.place.kind === "hosted" ? HOSTED : session.place.machineId, kind, {
+					harness: session.harness ?? "windlass",
+					hostedSize: session.hostedSize,
 					screenshots,
-				),
+				}),
 			);
 		},
 		internalEnvironmentPushed: async (c, repositoryId: GithubId): Promise<void> => {
@@ -3881,8 +3878,7 @@ export const user = actor({
 						session.place.kind === "hosted" ? HOSTED : session.place.machineId,
 						snapshotSetup.command,
 						checks,
-						session.hostedSize,
-						browserImage,
+						{ harness: session.harness ?? "windlass", hostedSize: session.hostedSize, screenshots: browserImage },
 					)
 				: undefined;
 			return {

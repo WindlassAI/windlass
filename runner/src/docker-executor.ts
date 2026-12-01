@@ -308,7 +308,13 @@ export class Executor extends MachineDocker {
 				!!box.snapshot &&
 				!!box.image &&
 				box.image ===
-					(await this.provider.selectedImage(prepared, this.identity.uid, spec.args.profile, !!spec.args.screenshots))
+					(await this.providerFor(spec.args.harness).selectedImage(
+						prepared,
+						this.identity.uid,
+						spec.args.profile,
+						!!spec.args.screenshots,
+						spec.args.harness,
+					))
 			);
 		// A connected request carries a freshly authorized GitHub ref. Setup may depend
 		// on any source file, so its outputs cannot be carried to a different commit.
@@ -521,6 +527,8 @@ export class Executor extends MachineDocker {
 	environmentImage = false;
 	/** The server named `session-backups`: the runner keeps its sessions' copies (session-backups.ts). */
 	sessionBackups = false;
+	/** The server named `harness-snapshots`: agent sandboxes start from and save prepared images too. */
+	harnessSnapshots = false;
 	readonly backups: BackupStore;
 	readonly modelRelay: DockerModelRelay;
 	// Read from the pinned image at welcome. Windlass 0.7.1 supports all relay wires.
@@ -1073,6 +1081,7 @@ export class Executor extends MachineDocker {
 			gitMirrors: true,
 			sessionVolumes: true,
 			...(this.sessionBackups && { sessionBackups: true }),
+			...(this.harnessSnapshots && { harnessSnapshots: true }),
 			modelRelay: this.modelRelayReady,
 			egress: this.network.policy.mode,
 			slots: this.slots,
@@ -1209,7 +1218,14 @@ export class Executor extends MachineDocker {
 		const raw =
 			claimed ??
 			(harness
-				? await withLoginVolume(this, () => this.providerFor(harness).create({ ...input, harness, screenshots }))
+				? await withLoginVolume(this, () =>
+						this.providerFor(harness).create({
+							...input,
+							harness,
+							screenshots,
+							...(this.harnessSnapshots && { fromSnapshot: prepared }),
+						}),
+					)
 				: await this.provider.create({
 						...input,
 						fromSnapshot: prepared,
@@ -1225,7 +1241,7 @@ export class Executor extends MachineDocker {
 			harness,
 			size,
 			claim: claimed ? claim : undefined,
-			snapshotCandidate: !!prepared?.writer && !prepared.privateData && !harness,
+			snapshotCandidate: !!prepared?.writer && !prepared.privateData && (!harness || this.harnessSnapshots),
 			egress: this.network.policy.mode,
 			state: "running",
 			usedAt: Date.now(),
@@ -1311,11 +1327,11 @@ export class Executor extends MachineDocker {
 	}
 	async saveSnapshot(session: string, id: string, source: SnapshotSource) {
 		const box = this.running(id, session);
-		if (!box.snapshotCandidate || box.busy || box.harness) return false;
+		if (!box.snapshotCandidate || box.busy) return false;
 		box.snapshotCandidate = false;
 		box.savingSnapshot = true;
 		try {
-			return await this.provider.saveSnapshot(box.raw, source);
+			return await this.providerFor(box.harness).saveSnapshot(box.raw, source);
 		} finally {
 			box.savingSnapshot = false;
 		}

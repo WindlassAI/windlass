@@ -25,8 +25,8 @@ export const snapshotGeneration = (repo: string, savedAt: number | null, connect
 	digest([repo, savedAt, connectedAt]);
 export const SHA = /^[a-f0-9]{40}$/;
 export const HASH = /^[a-f0-9]{64}$/;
-export function canReuseSnapshot(enabled: boolean, harness: string | undefined, repositorySecretCount: number) {
-	return enabled && (!harness || harness === "windlass") && repositorySecretCount === 0;
+export function canReuseSnapshot(enabled: boolean, repositorySecretCount: number) {
+	return enabled && repositorySecretCount === 0;
 }
 export function snapshotWriter(origin: { role?: string; owns?: string[] } | undefined) {
 	return origin?.role !== "reviewer" && origin?.owns === undefined;

@@ -95,7 +95,7 @@ async function snapshotPlan(
 	if (
 		!secrets?.snapshotSetup ||
 		!layer.sandboxes.hasSnapshot ||
-		!canReuseSnapshot(snapshotsFor(meta.place), meta.harness, secrets.opened.length)
+		!canReuseSnapshot(snapshotsFor(meta.place), secrets.opened.length)
 	)
 		return null;
 	const repo = meta.repo,
@@ -686,7 +686,7 @@ export async function openSandbox(
 			!meta.environmentBuild &&
 			meta.repo &&
 			secrets?.snapshotSetup &&
-			canReuseSnapshot(snapshotsFor(meta.place), meta.harness, secrets.opened.length)
+			canReuseSnapshot(snapshotsFor(meta.place), secrets.opened.length)
 		) {
 			const kind = secrets.environment?.usable ? (plan && !handle.snapshot ? "missed" : null) : "cold";
 			if (kind)

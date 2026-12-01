@@ -395,6 +395,8 @@ export class DockerSandboxHandle implements TurnSandbox {
 
 interface Inspected {
 	session?: string;
+	/** The agent of a harness container (its `harness` label); absent for Windlass. */
+	harness?: string;
 	/** Made from the screenshots image; absent for a container made before each was labelled with its image. */
 	screenshots?: boolean;
 	snapshot?: SnapshotSource;
@@ -566,6 +568,11 @@ export type DockerSandboxOptions = {
 	  }
 );
 
+/** What a harness container's environment holds beyond its image's and the network's (`docker run -e`). */
+function harnessEnv(harness: string | undefined): string[] {
+	return harness === "codex" ? ["INITIAL_AGENT_MODE=" + CODEX_MODE.id] : [];
+}
+
 export class DockerSandboxes implements Sandboxes {
 	private readonly image: string;
 	private readonly shotsImage: string;
@@ -637,6 +644,7 @@ export class DockerSandboxes implements Sandboxes {
 			profile,
 			uid,
 			session: labels[LABEL + ".session"],
+			harness: labels[LABEL + ".harness"] || undefined,
 			ownData,
 			sharedData: ownName !== undefined && data !== undefined && !ownData,
 			// Absent on a container made before every one was labelled with its image.
@@ -746,13 +754,12 @@ export class DockerSandboxes implements Sandboxes {
 		const screenshots =
 			!!input.screenshots &&
 			(this.options.machine !== null || hostedAgentScreenshots(harness, this.options.agentScreenshots ?? []));
-		const base = harness ? this.harnessImage(harness, screenshots) : screenshots ? this.shotsImage : this.image;
-		const selected =
-			input.fromSnapshot && !harness
-				? await this.snapshots(base, screenshots)
-						.select(input.fromSnapshot, input.uid, input.profile)
-						.catch(() => null)
-				: null;
+		const base = this.baseImage(harness, screenshots);
+		const selected = input.fromSnapshot
+			? await this.snapshots(base, screenshots)
+					.select(input.fromSnapshot, input.uid, input.profile)
+					.catch(() => null)
+			: null;
 		const image = selected?.image ?? base;
 		if (input.profile !== "docker-hardened") throw new SandboxUserError("That sandbox is not made on Docker.");
 		// Older runners adopt only wlp-session-<12 hex>. Keep Claude sessions outside that namespace from creation.
@@ -831,7 +838,7 @@ export class DockerSandboxes implements Sandboxes {
 				...(!harness ? ["--ipc", "private"] : []),
 				...(harness ? ["--label", `${LABEL}.harness=${harness}`] : []),
 				...(relay ? ["--label", `${LABEL}.relay-session=${relay.nonce}`, ...relay.env] : []),
-				...(harness === "codex" ? ["-e", "INITIAL_AGENT_MODE=" + CODEX_MODE.id] : []),
+				...harnessEnv(harness).flatMap(env => ["-e", env]),
 				...(mirror ? ["--mount", mirror] : []),
 				...(volume ? ["-v", `${volume}:${DATA_DIR}`] : []),
 				image,
@@ -869,6 +876,12 @@ export class DockerSandboxes implements Sandboxes {
 			throw new Error(`could not set up the workspace: ${init.stderr.trim()}`);
 		}
 		return id;
+	}
+
+	/** The image a sandbox of this agent and variant is made from, and its snapshots are of. */
+	private baseImage(harness: string | undefined, screenshots: boolean): string {
+		if (harness) return this.harnessImage(harness, screenshots);
+		return screenshots ? this.shotsImage : this.image;
 	}
 
 	/**
@@ -998,18 +1011,25 @@ export class DockerSandboxes implements Sandboxes {
 		return this.snapshots().has(uid, repo);
 	}
 
-	async selectedImage(input: SnapshotSelection, uid: string, profile: SandboxProfileId, shots: boolean) {
-		const selection = await this.snapshots(shots ? this.shotsImage : this.image, shots).select(input, uid, profile);
+	async selectedImage(
+		input: SnapshotSelection,
+		uid: string,
+		profile: SandboxProfileId,
+		shots: boolean,
+		harness?: string,
+	) {
+		const selection = await this.snapshots(this.baseImage(harness, shots), shots).select(input, uid, profile);
 		return selection.hit ? selection.image : null;
 	}
 
 	async saveSnapshot(id: string, source: SnapshotSource) {
 		const found = await this.inspect(id);
-		if (!found || found.snapshot || this.options.sessionRelay) return false;
+		if (!found || found.snapshot) return false;
 		const name = containerName(id);
+		const shots = found.screenshots === true;
 		// Re-resolve the selected pin: a mutable tag may have moved during setup.
-		const base = found.screenshots ? this.shotsImage : this.image;
-		return this.snapshots(base, found.screenshots === true).save(name, found.uid, found.profile, source);
+		const base = this.baseImage(found.harness, shots);
+		return this.snapshots(base, shots).save(name, found.uid, found.profile, source, harnessEnv(found.harness));
 	}
 
 	async sweepSnapshots(retained: (uid: string) => Promise<ReadonlySet<string> | null>) {

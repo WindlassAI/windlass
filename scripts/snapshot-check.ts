@@ -73,10 +73,9 @@ for (const path of [
 for (const tree of [[], [files[0]], [files[0], files[2], blob(".tool-versions", "d")]])
 	assert.equal(await hash(tree), null);
 assert.throws(() => hash([files[1], { ...files[0], mode: "120000" }]));
-assert.equal(canReuseSnapshot(true, "windlass", 0), true);
-assert.equal(canReuseSnapshot(true, "windlass", 1), false);
-assert.equal(canReuseSnapshot(false, "windlass", 0), false);
-assert.equal(canReuseSnapshot(true, "claude", 0), false);
+assert.equal(canReuseSnapshot(true, 0), true);
+assert.equal(canReuseSnapshot(true, 1), false);
+assert.equal(canReuseSnapshot(false, 0), false);
 assert.equal(canSaveSnapshot(undefined, 0, true, 30000), true);
 for (const eligible of [
 	canSaveSnapshot(undefined, 1, true, 30000),
