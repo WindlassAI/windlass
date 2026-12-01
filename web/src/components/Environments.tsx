@@ -137,7 +137,7 @@ export function EnvironmentRow({
 								at <code>{ready.commit.slice(0, 10)}</code>
 							</>
 						) : null}
-						{` · for ${HARNESS_NAMES[ready.harness]} · built ${TRIGGER_WORDS[ready.trigger]}`}
+						{`${ready.harness ? ` · for ${HARNESS_NAMES[ready.harness]}` : ""} · built ${TRIGGER_WORDS[ready.trigger]}`}
 						{ready.snapshot ? null : " · setup is quick, so sessions start cold"}
 					</>
 				) : env.state !== "building" && !failure ? (
